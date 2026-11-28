@@ -2425,13 +2425,8 @@ export const Arrays: new(
       if (ast.rest.length === 0 && len > elementLen) {
         for (let i = elementLen; i < len; i++) {
           const unexpected = new SchemaIssue.UnexpectedKey(ast, input[i], options)
-          const issue = new SchemaIssue.Pointer([i], unexpected)
-          if (options.errors === "all") {
-            if (state.issues) state.issues.push(issue)
-            else state.issues = [issue]
-          } else {
-            return Effect.fail(new SchemaIssue.Composite(ast, [issue], input, options))
-          }
+          const failure = addIssue(state, ast, new SchemaIssue.Pointer([i], unexpected))
+          if (failure) return failure
         }
       }
       if (state.issues) {
@@ -2546,15 +2541,7 @@ export function stepArray(
   } else {
     const p = s.getParser(s.tailThreshold, i)
     if (isOptional(p.ast)) return
-    const issue = new SchemaIssue.Pointer([i], new SchemaIssue.MissingKey(p.ast.context?.annotations))
-    if (s.options.errors === "all") {
-      if (s.issues) s.issues.push(issue)
-      else s.issues = [issue]
-    } else {
-      return Exit.fail(
-        new SchemaIssue.Composite(s.ast, [issue], s.input, s.options)
-      )
-    }
+    return addIssue(s, s.ast, new SchemaIssue.Pointer([i], new SchemaIssue.MissingKey(p.ast.context?.annotations)))
   }
 }
 
@@ -2598,15 +2585,25 @@ const wrapPropertyKeyIssue = (
       )
     )
   }
-  const pointer = new SchemaIssue.Pointer([key], issue)
-  if (s.options.errors === "all") {
-    if (s.issues) s.issues.push(pointer)
-    else s.issues = [pointer]
-  } else {
-    return Exit.fail(
-      new SchemaIssue.Composite(ast, [pointer], s.input, s.options)
-    )
+  return addIssue(s, ast, new SchemaIssue.Pointer([key], issue))
+}
+
+// Keeps `issue` when the parse collects every error. Otherwise returns the
+// failure that ends the parse.
+const addIssue = (
+  s: {
+    readonly input: unknown
+    readonly options: ParseOptions
+    issues: Array<SchemaIssue.Issue> | undefined
+  },
+  ast: AST,
+  issue: SchemaIssue.Issue
+): Exit.Exit<never, SchemaIssue.Issue> | undefined => {
+  if (s.options.errors !== "all") {
+    return Exit.fail(new SchemaIssue.Composite(ast, [issue], s.input, s.options))
   }
+  if (s.issues) s.issues.push(issue)
+  else s.issues = [issue]
 }
 
 /**
@@ -3022,7 +3019,6 @@ export const Objects: new(
           issues: undefined as Arr.NonEmptyArray<SchemaIssue.Issue> | undefined,
           options
         }
-        const errorsAllOption = options.errors === "all"
         const onExcessPropertyError = options.onExcessProperty === "error"
         const concurrency = options.concurrency === undefined ? 1 : resolveConcurrency(options.concurrency)
 
@@ -3047,19 +3043,8 @@ export const Objects: new(
             if (!coveredKeys.has(key)) {
               // key is unexpected
               const unexpected = new SchemaIssue.UnexpectedKey(ast, record[key], options)
-              const issue = new SchemaIssue.Pointer([key], unexpected)
-              if (errorsAllOption) {
-                if (state.issues) {
-                  state.issues.push(issue)
-                } else {
-                  state.issues = [issue]
-                }
-                continue
-              } else {
-                return yield* Effect.fail(
-                  new SchemaIssue.Composite(ast, [issue], input, options)
-                )
-              }
+              const failure = addIssue(state, ast, new SchemaIssue.Pointer([key], unexpected))
+              if (failure) return yield* failure
             }
           }
         }
@@ -3159,18 +3144,8 @@ export const Objects: new(
         for (let index = 0; index < props.length; index++) {
           const property = props[index]
           const name = property.name
-          let value: unknown
-          let hasKey: boolean
-          if (property.ownOnly) {
-            hasKey = Object.hasOwn(record, name)
-            value = hasKey ? record[name] : InternalParser.missing
-          } else {
-            // Read first: a defined value proves the key is present, so only
-            // `undefined` needs the slower `in` check to rule out a missing key.
-            value = record[name]
-            hasKey = value !== undefined || name in record
-            if (!hasKey) value = InternalParser.missing
-          }
+          const hasKey = property.ownOnly ? Object.hasOwn(record, name) : name in record
+          const value = hasKey ? record[name] : InternalParser.missing
           const exit = property.parser(value, options)
           // The most common result
           if (InternalParser.isSameExit(exit)) {
@@ -3251,16 +3226,11 @@ export function stepProperty(
   }
   delete s.out[p.name]
   if (!isOptional(p.type)) {
-    const issue = new SchemaIssue.Pointer([p.name], new SchemaIssue.MissingKey(p.type.context?.annotations))
-    if (s.options.errors === "all") {
-      if (s.issues) s.issues.push(issue)
-      else s.issues = [issue]
-      return
-    } else {
-      return Exit.fail(
-        new SchemaIssue.Composite(s.ast, [issue], s.input, s.options)
-      )
-    }
+    return addIssue(
+      s,
+      s.ast,
+      new SchemaIssue.Pointer([p.name], new SchemaIssue.MissingKey(p.type.context?.annotations))
+    )
   }
 }
 

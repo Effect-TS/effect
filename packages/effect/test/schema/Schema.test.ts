@@ -686,6 +686,27 @@ Missing key
       assert.strictEqual(reads, 1)
     })
 
+    it("checks a key with the has trap before reading it with the get trap", () => {
+      const decode = Schema.decodeUnknownSync(Schema.Struct({
+        a: Schema.String,
+        b: Schema.optionalKey(Schema.String)
+      }))
+      const traps: Array<string> = []
+      // `has` hides "b", which `get` would still return
+      const input = new Proxy({ a: "a", b: "b" }, {
+        has: (target, key) => {
+          traps.push(`has ${String(key)}`)
+          return key !== "b" && key in target
+        },
+        get: (target, key, receiver) => {
+          traps.push(`get ${String(key)}`)
+          return Reflect.get(target, key, receiver)
+        }
+      })
+      assert.deepStrictEqual(decode(input), { a: "a" })
+      assert.deepStrictEqual(traps, ["has a", "get a", "has b"])
+    })
+
     it("allows duplicate property signatures in the low-level AST constructor", () => {
       const ast = new SchemaAST.Objects(
         [
@@ -1210,6 +1231,74 @@ Expected no excess property
   at [1]`
       )
     })
+
+    it("reads the length and each element once, stopping at the first rejected element", () => {
+      const reads: Array<string> = []
+      const tracked = (items: ReadonlyArray<unknown>) =>
+        new Proxy(items, {
+          get: (target, key, receiver) => {
+            reads.push(String(key))
+            return Reflect.get(target, key, receiver)
+          }
+        })
+      const decode = Schema.decodeUnknownSync(Schema.Array(Schema.String))
+
+      const input = tracked(["a", "b"])
+      const output = decode(input)
+      deepStrictEqual(output, ["a", "b"])
+      assert.notStrictEqual(output, input)
+      deepStrictEqual(reads, ["length", "0", "1"])
+
+      reads.length = 0
+      throws(
+        () => decode(tracked(["a", 1, "c", 2])),
+        `Expected string
+  at [1]`
+      )
+      deepStrictEqual(reads, ["length", "0", "1"])
+
+      reads.length = 0
+      throws(
+        () => decode(tracked(["a", 1, "c", 2]), { errors: "all" }),
+        `Expected string
+  at [1]
+Expected string
+  at [3]`
+      )
+      deepStrictEqual(reads, ["length", "0", "1", "2", "3"])
+    })
+
+    it.effect("keeps unchanged, transformed and suspended elements in order", () =>
+      Effect.gen(function*() {
+        const calls: Array<string> = []
+        const element = Schema.String.pipe(
+          Schema.decode({
+            decode: SchemaGetter.transformEffect((value) => {
+              calls.push(value)
+              if (value === "fail") return Effect.fail(new SchemaIssue.InvalidValue())
+              if (value === "upper") return Effect.succeed(value.toUpperCase())
+              return value === "yield" ? Effect.yieldNow.pipe(Effect.as(value)) : Effect.succeed(value)
+            }),
+            encode: SchemaGetter.passthrough()
+          })
+        )
+        const decode = Schema.decodeUnknownEffect(Schema.Array(element))
+
+        const program = decode(["a", "upper", "yield", "upper", "b"])
+        deepStrictEqual(yield* program, ["a", "UPPER", "yield", "UPPER", "b"])
+        // The returned effect runs again from the first element
+        deepStrictEqual(yield* program, ["a", "UPPER", "yield", "UPPER", "b"])
+        deepStrictEqual(calls, ["a", "upper", "yield", "upper", "b", "a", "upper", "yield", "upper", "b"])
+
+        calls.length = 0
+        const issue = yield* Effect.flip(decode(["a", "yield", "fail", "b"]))
+        strictEqual(
+          String(issue),
+          `SchemaError(Expected a valid value
+  at [2])`
+        )
+        deepStrictEqual(calls, ["a", "yield", "fail"])
+      }))
   })
 
   describe("mutable", () => {

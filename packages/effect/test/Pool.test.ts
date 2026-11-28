@@ -38,6 +38,21 @@ describe("Pool", () => {
       strictEqual(item.idleSince, 5000)
     }))
 
+  it.effect("a get effect leases again each time it is run, including after a wait", () =>
+    Effect.gen(function*() {
+      let acquired = 0
+      const pool = yield* Pool.make({ acquire: Effect.sync(() => ++acquired), size: 1 })
+      const get = Pool.get(pool)
+      strictEqual(yield* Effect.scoped(get), 1)
+      const scope = yield* Scope.make()
+      strictEqual(yield* Scope.provide(get, scope), 1)
+      const waiting = yield* Effect.forkChild(Effect.scoped(get), { startImmediately: true })
+      assert.isUndefined(waiting.pollUnsafe())
+      yield* Scope.close(scope, Exit.void)
+      strictEqual(yield* Fiber.join(waiting), 1)
+      strictEqual(acquired, 1)
+    }))
+
   it.effect("preallocates pool items", () =>
     Effect.gen(function*() {
       const count = yield* Ref.make(0)
