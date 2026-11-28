@@ -32,7 +32,7 @@ import {
   TxQueue,
   TxRef
 } from "effect"
-import { constFalse, constTrue, pipe } from "effect/Function"
+import { constFalse, constTrue, identity, pipe } from "effect/Function"
 import { TestClock } from "effect/testing"
 import { AsyncLocalStorage, AsyncResource, createHook } from "node:async_hooks"
 import { assertCauseFail } from "./utils/assert.ts"
@@ -3196,6 +3196,24 @@ describe("Effect", () => {
       }))
   })
 
+  it.effect("a finished fiber holds no continuations, however it ends", () =>
+    Effect.gen(function*() {
+      const nested = <A, E>(self: Effect.Effect<A, E>) =>
+        self.pipe(
+          Effect.map(identity),
+          Effect.onExit(() => Effect.void),
+          Effect.ensuring(Effect.yieldNow),
+          Effect.as(1)
+        )
+      const invalid = Effect.flatMap(Effect.void, () => 42 as unknown as Effect.Effect<never>)
+      for (const body of [Effect.succeed(0), Effect.fail("boom"), Effect.die("defect"), Effect.never, invalid]) {
+        const fiber = yield* Effect.forkChild(nested(body), { startImmediately: true })
+        yield* Fiber.interrupt(fiber)
+        assert.isDefined(fiber.pollUnsafe())
+        assert.strictEqual((fiber as unknown as { _stack: Array<unknown> })._stack.length, 0)
+      }
+    }))
+
   describe("fork options", () => {
     for (const name of ["forkChild", "forkDetach", "forkIn", "forkScoped"] as const) {
       it.effect(`${name} defers startup by default and starts synchronously when requested`, () =>
@@ -3521,6 +3539,26 @@ describe("Effect", () => {
           Exit.failCause(Cause.combine(Cause.fail("body"), Cause.fail("finalizer")))
         )
         assert.deepStrictEqual(observed, [Exit.succeed(1), Exit.fail("body"), Exit.succeed(1), Exit.fail("body")])
+      }))
+
+    it.effect("onExit finalizers that return an exit keep the original exit unless theirs is a failure", () =>
+      Effect.gen(function*() {
+        let calls = 0
+        const finalizer = <E>(result: Effect.Effect<unknown, E>) => () => {
+          calls++
+          return result
+        }
+        const failing = finalizer(Exit.fail("finalizer"))
+        for (const passing of [finalizer(Effect.void), finalizer(Exit.succeed("ignored"))]) {
+          assert.deepStrictEqual(yield* Effect.exit(Effect.onExit(Effect.succeed(1), passing)), Exit.succeed(1))
+          assert.deepStrictEqual(yield* Effect.exit(Effect.onExit(Effect.fail("body"), passing)), Exit.fail("body"))
+        }
+        assert.deepStrictEqual(yield* Effect.exit(Effect.onExit(Effect.succeed(1), failing)), Exit.fail("finalizer"))
+        assert.deepStrictEqual(
+          yield* Effect.exit(Effect.onExit(Effect.fail("body"), failing)),
+          Exit.failCause(Cause.combine(Cause.fail("body"), Cause.fail("finalizer")))
+        )
+        assert.strictEqual(calls, 6)
       }))
 
     it.effect("onExit runs a failing, suspending finalizer once when the fiber is interrupted", () =>

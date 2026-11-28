@@ -1300,15 +1300,11 @@ const asyncFinalizer: (
 ) => Primitive = makePrimitive({
   op: "AsyncFinalizer",
   [contAll](fiber) {
-    if (fiber.interruptible) {
-      fiber.interruptible = false
-      fiber._stack.push(setInterruptibleTrue)
-    }
+    fiberEnterUninterruptibleUnsafe(fiber)
   },
-  [contE](cause, _fiber) {
-    return hasInterrupts(cause)
-      ? new ContImpl(combineFinalizerCause(exitFailCause(cause), this[args]), returnPayload, failCause(cause))
-      : failCause(cause)
+  [contE](cause) {
+    const exit = exitFailCause(cause)
+    return hasInterrupts(cause) ? new ContImpl(combineFinalizerCause(exit, this[args]), returnPayload, exit) : exit
   }
 })
 
@@ -4271,6 +4267,18 @@ export const addFinalizer = <R>(
   )
 
 const OnExitImpl = (function() {
+  // Runs the finalizer for `exit`, then passes `exit` on. A finalizer that
+  // returns nothing, or `Effect.void`, has nothing left to run, so the exit
+  // passes through without a continuation.
+  const finalize = (self: any, exit: Exit.Exit<any, any>): Effect.Effect<any, any, any> => {
+    let eff: Effect.Effect<void, any, any> | undefined
+    try {
+      eff = self.onExit(exit)
+    } catch (defect) {
+      eff = exitDie(defect)
+    }
+    return eff && eff !== void_ ? new ContImpl(combineFinalizerCause(exit, eff), returnPayload, exit) : exit
+  }
   const Proto = makePrimitiveProto({
     op: "OnExit",
     [evaluate](this: any, fiber: FiberImpl) {
@@ -4278,30 +4286,13 @@ const OnExitImpl = (function() {
       return this.effect
     },
     [contAll](this: any, fiber) {
-      if (fiber.interruptible && this.interruptible !== true) {
-        fiber._stack.push(setInterruptibleTrue)
-        fiber.interruptible = false
-      }
+      if (this.interruptible !== true) fiberEnterUninterruptibleUnsafe(fiber)
     },
-    [contA](this: any, value, _, exit) {
-      exit ??= exitSucceed(value)
-      let eff: Effect.Effect<void, any, any> | undefined
-      try {
-        eff = this.onExit(exit)
-      } catch (defect) {
-        eff = exitDie(defect)
-      }
-      return eff ? new ContImpl(eff, returnPayload, exit) : exit
+    [contA](this: any, value, _, exit = exitSucceed(value)) {
+      return finalize(this, exit)
     },
-    [contE](this: any, cause, _, exit) {
-      exit ??= exitFailCause(cause)
-      let eff: Effect.Effect<void, any, any> | undefined
-      try {
-        eff = this.onExit(exit)
-      } catch (defect) {
-        eff = exitDie(defect)
-      }
-      return eff ? new ContImpl(combineFinalizerCause(exit, eff), returnPayload, exit) : exit
+    [contE](this: any, cause, _, exit = exitFailCause(cause)) {
+      return finalize(this, exit)
     }
   })
   const OnExitImpl = function(this: any, effect: any, onExit: any, interruptible: any) {
@@ -4669,9 +4660,7 @@ export const uninterruptible = <A, E, R>(
   self: Effect.Effect<A, E, R>
 ): Effect.Effect<A, E, R> =>
   withFiber((fiber) => {
-    if (!fiber.interruptible) return self
-    fiber.interruptible = false
-    fiber._stack.push(setInterruptibleTrue)
+    fiberEnterUninterruptibleUnsafe(fiber)
     return self
   })
 
@@ -4740,8 +4729,7 @@ export const uninterruptibleMask = <A, E, R>(
 ): Effect.Effect<A, E, R> =>
   withFiber((fiber) => {
     if (!fiber.interruptible) return f(identity)
-    fiber.interruptible = false
-    fiber._stack.push(setInterruptibleTrue)
+    fiberEnterUninterruptibleUnsafe(fiber)
     return f(interruptible)
   })
 

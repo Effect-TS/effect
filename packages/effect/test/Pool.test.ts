@@ -1264,6 +1264,43 @@ describe("Pool", () => {
       strictEqual(pool.state.usage, 0)
     }))
 
+  it.effect("a scope holding several leases returns each and admits a waiter for it", () =>
+    Effect.gen(function*() {
+      for (const strategy of ["sequential", "parallel"] as const) {
+        const pool = yield* Pool.make({ acquire: Effect.succeed("item"), size: 2 })
+        const scope = yield* Scope.make(strategy)
+        yield* Scope.provide(Pool.get(pool), scope)
+        yield* Scope.provide(Pool.get(pool), scope)
+        const waiters = yield* Effect.all(
+          Array.from({ length: 2 }, () => Effect.forkChild(Pool.use(pool, Effect.succeed), { startImmediately: true }))
+        )
+        strictEqual(pool.state.waiters.size, 2, strategy)
+
+        yield* Scope.close(scope, Exit.void)
+        deepStrictEqual(yield* Fiber.joinAll(waiters), ["item", "item"], strategy)
+        strictEqual(pool.state.usage, 0, strategy)
+      }
+    }))
+
+  it.effect("PoolItem.release returns the lease when its effect runs", () =>
+    Effect.gen(function*() {
+      const pool = yield* Pool.make({ acquire: Effect.succeed("item"), size: 1 })
+      const scope = yield* Scope.make()
+      yield* Scope.provide(Pool.get(pool), scope)
+      const [item] = pool.state.items
+      // A second lease, taken the way a custom strategy would
+      item.refCount++
+      pool.state.usage++
+
+      const release = item.release(Exit.void)
+      strictEqual(item.refCount, 2)
+      yield* release
+      strictEqual(item.refCount, 1)
+      yield* Scope.close(scope, Exit.void)
+      strictEqual(item.refCount, 0)
+      strictEqual(pool.state.usage, 0)
+    }))
+
   describe.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
     "usage TTL retention",
     () => {
