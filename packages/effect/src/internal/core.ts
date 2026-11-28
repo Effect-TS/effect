@@ -281,27 +281,58 @@ export const causeFromReasons = <E>(
   reasons: ReadonlyArray<Cause.Reason<E>>
 ): Cause.Cause<E> => new CauseImpl(reasons)
 
+// Up to this many reasons are compared pairwise, which needs no hashing.
+const dedupePairwiseLimit = 8
+
+/**
+ * Appends the reasons of `that` to the reasons of `self`, dropping duplicates.
+ * Returns `self` when it has no duplicates and `that` adds nothing.
+ */
 const dedupeReasons = <E>(
   self: ReadonlyArray<Cause.Reason<E>>,
   that: ReadonlyArray<Cause.Reason<E>>
-): Array<Cause.Reason<E>> => {
+): ReadonlyArray<Cause.Reason<E>> => {
   // Avoid importing Array.ts into the core bundle.
   // Snapshot both arrays before invoking user-defined hash or equality methods.
-  const buckets = new Map<number, Array<Cause.Reason<E>>>()
+  const all = self.concat(that)
   const out: Array<Cause.Reason<E>> = []
-  for (const reason of self.concat(that)) {
+  let changed = false
+  if (all.length <= dedupePairwiseLimit) {
+    for (let i = 0; i < all.length; i++) {
+      const reason = all[i]
+      let duplicate = false
+      for (let j = 0; j < out.length; j++) {
+        if (Equal.equals(out[j], reason)) {
+          duplicate = true
+          break
+        }
+      }
+      if (duplicate) {
+        if (i < self.length) changed = true
+      } else {
+        if (i >= self.length) changed = true
+        out.push(reason)
+      }
+    }
+    return changed ? out : self
+  }
+  const buckets = new Map<number, Array<Cause.Reason<E>>>()
+  for (let i = 0; i < all.length; i++) {
+    const reason = all[i]
     const hash = Hash.hash(reason)
     const bucket = buckets.get(hash)
     if (bucket === undefined) {
       buckets.set(hash, [reason])
     } else if (bucket.some((previous) => Equal.equals(previous, reason))) {
+      if (i < self.length) changed = true
       continue
     } else {
       bucket.push(reason)
     }
+    if (i >= self.length) changed = true
     out.push(reason)
   }
-  return out
+  return changed ? out : self
 }
 
 /** @internal */
@@ -316,10 +347,8 @@ export const causeCombine: {
     } else if (that.reasons.length === 0) {
       return self as Cause.Cause<E | E2>
     }
-    const newCause = new CauseImpl<E | E2>(
-      dedupeReasons<E | E2>(self.reasons, that.reasons)
-    )
-    return Equal.equals(self, newCause) ? self : newCause
+    const reasons = dedupeReasons<E | E2>(self.reasons, that.reasons)
+    return reasons === self.reasons ? self : new CauseImpl<E | E2>(reasons)
   }
 )
 

@@ -546,6 +546,33 @@ describe("Cause", () => {
       assert.strictEqual(Cause.combine(combined, Cause.fromReasons([duplicate])), combined)
     })
 
+    it("returns the same cause when the other adds no new reason", () => {
+      const cause = Cause.combine(Cause.fail("a"), Cause.die("b"))
+      assert.strictEqual(Cause.combine(cause, Cause.fail("a")), cause)
+      assert.strictEqual(Cause.combine(cause, Cause.combine(Cause.die("b"), Cause.fail("a"))), cause)
+    })
+
+    it("drops duplicates within the first cause when the other adds a reason", () => {
+      const a = Cause.makeFailReason("a")
+      const combined = Cause.combine(Cause.fromReasons([a, Cause.makeFailReason("a")]), Cause.fail("b"))
+      assert.deepStrictEqual(combined.reasons.map((reason) => Cause.isFailReason(reason) && reason.error), ["a", "b"])
+      assert.strictEqual(combined.reasons[0], a)
+      const deduped = Cause.combine(Cause.fromReasons([a, Cause.makeFailReason("a")]), Cause.fail("a"))
+      assert.strictEqual(deduped.reasons.length, 1)
+    })
+
+    it("removes duplicates when there are many reasons", () => {
+      const errors = Array.from({ length: 12 }, (_, i) => `e${i}`)
+      const left = Cause.fromReasons(errors.map((error) => Cause.makeFailReason(error)))
+      const right = Cause.fromReasons(["e3", "e11", "new", "e0", "new"].map((error) => Cause.makeFailReason(error)))
+      const combined = Cause.combine(left, right)
+      assert.deepStrictEqual(
+        combined.reasons.map((reason) => Cause.isFailReason(reason) && reason.error),
+        [...errors, "new"]
+      )
+      assert.strictEqual(Cause.combine(left, Cause.fromReasons([Cause.makeFailReason("e7")])), left)
+    })
+
     it("merges two causes (data-first)", () => {
       const combined = Cause.combine(Cause.fail("a"), Cause.fail("b"))
       assert.strictEqual(combined.reasons.length, 2)
