@@ -492,6 +492,7 @@ export const make = <A, E = never>(
     self.strategy = options?.strategy ?? "suspend"
     self.messages = MutableList.make()
     self.scheduleRunning = false
+    self.takeEffect = undefined
     self.state = {
       _tag: "Open",
       takers: new Set(),
@@ -1510,8 +1511,16 @@ export const takeBetween: {
  * @category taking
  * @since 2.0.0
  */
-export const take = <A, E>(self: Dequeue<A, E>): Effect<A, E> =>
-  suspendTake(() => takeUnsafe(self) ?? internalEffect.andThen(awaitTake(self, () => canTake(self, 1)), take(self)))
+export const take = <A, E>(self: Dequeue<A, E>): Effect<A, E> => (self as any).takeEffect ??= makeTake(self)
+
+// A take holds no per-run state, so each queue builds its take effect once
+const makeTake = <A, E>(self: Dequeue<A, E>): Effect<A, E> => {
+  let wait: Effect<A, E> | undefined
+  const effect: Effect<A, E> = suspendTake(() =>
+    takeUnsafe(self) ?? (wait ??= internalEffect.andThen(awaitTake(self, () => canTake(self, 1)), effect))
+  )
+  return effect
+}
 
 /**
  * Attempts to take one item from the queue without waiting.
@@ -2060,7 +2069,7 @@ const suspendTake: <A, E>(f: () => Effect<A, E>) => Effect<A, E> = core.makePrim
   op: "QueueTake",
   [core.evaluate](fiber) {
     const effect = this[core.args]()
-    return core.isExit(effect) ? (effect as unknown as core.Primitive)[core.evaluate](fiber) : effect
+    return internalEffect.effectIsExit(effect) ? (effect as unknown as core.Primitive)[core.evaluate](fiber) : effect
   }
 })
 

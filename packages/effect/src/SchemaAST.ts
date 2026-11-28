@@ -2405,6 +2405,8 @@ export const Arrays: new(
     type ElementParser = { readonly ast: AST; readonly parser: SchemaParser.Parser }
     let elements: Array<ElementParser> | undefined
     let rest: Array<ElementParser> | undefined
+    // Set when every item has one refinement, such as `Array(String)`
+    let itemRefinement: ((input: unknown) => boolean) | undefined
     const elementLen = ast.elements.length
     const tailLen = Math.max(0, ast.rest.length - 1)
 
@@ -2445,20 +2447,35 @@ export const Arrays: new(
       options: ParseOptions
     ): Effect.Effect<unknown, SchemaIssue.Issue, any> => {
       const len = input.length
+      const concurrency = resolveConcurrency(options.concurrency)
+      const output: Array<unknown> = []
+      const refinement = concurrency === 1 ? itemRefinement : undefined
+      let start = 0
+      let item: unknown
+      if (refinement !== undefined) {
+        // Leading items the refinement accepts are copied without a parser call
+        while (start < len && refinement(item = input[start])) output[start++] = item
+        if (start === len) return InternalParser.succeed(output)
+      }
       const state: ArrayParserState = {
         ast,
         getParser,
         input,
         len,
         tailThreshold: Math.max(elementLen, len - tailLen),
-        output: [],
+        output,
         issues: undefined,
         options
       }
+      if (refinement !== undefined) {
+        // The rejected item goes to its parser here, so that it is read once
+        const exit = rest![0].parser(item, options) as Exit.Exit<unknown, SchemaIssue.Issue>
+        const terminal = stepArray(state, item, exit, start++)
+        if (terminal) return terminal
+      }
       const end = ast.rest.length === 0 ? elementLen : Math.max(len, elementLen + tailLen)
-      const concurrency = options.concurrency === undefined ? 1 : resolveConcurrency(options.concurrency)
       const eff = concurrency === 1
-        ? parseArray(state, input, 0, end)
+        ? parseArray(state, input, start, end)
         : parseArrayConcurrent(state, input, { concurrency, end })
       if (!eff) return finish(state)
       if (effectIsExit(eff)) return Effect.flatMapEager(eff, () => finish(state))
@@ -2480,6 +2497,7 @@ export const Arrays: new(
         if (!elements) {
           elements = ast.elements.map((ast) => ({ ast, parser: compileField(ast) }))
           rest = ast.rest.map((ast) => ({ ast, parser: compileField(ast) }))
+          if (elementLen === 0 && rest.length === 1) itemRefinement = rest[0].parser.refinement
         }
         return parse(input, options)
       } catch (error) {
@@ -3159,18 +3177,8 @@ export const Objects: new(
         for (let index = 0; index < props.length; index++) {
           const property = props[index]
           const name = property.name
-          let value: unknown
-          let hasKey: boolean
-          if (property.ownOnly) {
-            hasKey = Object.hasOwn(record, name)
-            value = hasKey ? record[name] : InternalParser.missing
-          } else {
-            // Read first: a defined value proves the key is present, so only
-            // `undefined` needs the slower `in` check to rule out a missing key.
-            value = record[name]
-            hasKey = value !== undefined || name in record
-            if (!hasKey) value = InternalParser.missing
-          }
+          const hasKey = property.ownOnly ? Object.hasOwn(record, name) : name in record
+          const value = hasKey ? record[name] : InternalParser.missing
           const exit = property.parser(value, options)
           // The most common result
           if (InternalParser.isSameExit(exit)) {
@@ -4951,11 +4959,13 @@ function fromRefinement<T>(
   ast: AST,
   refinement: (input: unknown) => input is T
 ): SchemaParser.Parser {
-  return (input, options) => {
+  const parser: SchemaParser.Parser = (input, options) => {
     if (input === InternalParser.missing) return InternalParser.missingExit
     if (refinement(input)) return InternalParser.sameExit
     return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
   }
+  parser.refinement = refinement
+  return parser
 }
 
 function segmentTemplateLiteralParts(

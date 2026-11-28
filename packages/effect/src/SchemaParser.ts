@@ -1185,6 +1185,12 @@ export interface Parser {
     input: unknown,
     options: SchemaAST.ParseOptions
   ): Effect.Effect<unknown, SchemaIssue.Issue, any>
+  /**
+   * Set on a parser that only checks its input: it returns a present value
+   * unchanged exactly when the refinement accepts it. Arrays ask the
+   * refinement and skip the parser call for the items it accepts.
+   */
+  refinement?: ((input: unknown) => boolean) | undefined
 }
 
 /** @internal */

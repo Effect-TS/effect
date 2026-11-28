@@ -33,6 +33,7 @@ const PoolClock = Symbol()
 const Failures = Symbol()
 const ResizePending = Symbol()
 const Acquiring = Symbol()
+const Get = Symbol()
 
 interface PoolImpl<A, E> extends Pool<A, E> {
   readonly [Acquire]: Effect.Effect<A, E, Scope.Scope>
@@ -43,6 +44,8 @@ interface PoolImpl<A, E> extends Pool<A, E> {
   /** Whether a borrower forked a resize that has not read the target yet. */
   [ResizePending]: boolean
   [Acquiring]: number
+  /** The pool's `get` effect, built on first use. */
+  [Get]: Effect.Effect<A, E, Scope.Scope> | undefined
 }
 
 /**
@@ -426,6 +429,7 @@ export const makeWithStrategy = <A, E, R>(options: {
       [Failures]: 0,
       [ResizePending]: false,
       [Acquiring]: 0,
+      [Get]: undefined,
       config,
       state,
       pipe() {
@@ -497,7 +501,8 @@ const shutdown = Effect.fnUntraced(function*<A, E>(self: Pool<A, E>) {
  * @since 2.0.0
  */
 export const get = <A, E>(self: Pool<A, E>): Effect.Effect<A, E, Scope.Scope> =>
-  core.withFiber((fiber) => {
+  // A get holds no per-run state, so each pool builds its get effect once
+  (self as PoolImpl<A, E>)[Get] ??= core.withFiber((fiber) => {
     const state = self.state
     if (state.isShuttingDown) return internal.interrupt
     if (state.waiters.size === 0 && state.availableHead?.exit._tag === "Success") {
