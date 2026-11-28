@@ -7,12 +7,19 @@ import { median } from "../packages/effect/benchmark/hostperf/stats.ts"
 const [out, ...chunks] = process.argv.slice(2)
 const reports = chunks.map((path) => JSON.parse(readFileSync(path, "utf8")))
 const merged = reports[0]
+// Chunks may cover different hosts (alternate-lanes.sh runs one host per chunk), so
+// rounds are counted per host
+const hostRounds = new Map<string, number>(merged.hosts.map((h: any) => [h.host, merged.settings.rounds]))
 for (const report of reports.slice(1)) {
-  merged.settings.rounds += report.settings.rounds
   merged.durationMs += report.durationMs
   merged.git.dirty ||= report.git.dirty
   for (const host of report.hosts) {
+    hostRounds.set(host.host, (hostRounds.get(host.host) ?? 0) + report.settings.rounds)
     const target = merged.hosts.find((h: any) => h.host === host.host)
+    if (target === undefined) {
+      merged.hosts.push(host)
+      continue
+    }
     target.durationMs += host.durationMs
     target.errors.push(...host.errors)
     for (const result of host.cases) {
@@ -20,6 +27,9 @@ for (const report of reports.slice(1)) {
     }
   }
 }
+merged.settings.rounds = Math.max(...hostRounds.values())
+const hostOrder = ["node", "bun", "chromium", "webkit"]
+merged.hosts.sort((a: any, b: any) => hostOrder.indexOf(a.host) - hostOrder.indexOf(b.host))
 for (const host of merged.hosts) {
   for (const result of host.cases) {
     const samples: Array<number> = result.rounds.flatMap((round: any) => round.samples)
