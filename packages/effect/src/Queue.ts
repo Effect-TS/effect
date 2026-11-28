@@ -695,13 +695,11 @@ export const offer: {
 } = dual(
   2,
   <A, E>(self: Enqueue<A, E>, message: Types.NoInfer<A>): Effect<boolean> =>
-    internalEffect.suspend(() =>
-      offerUnsafe(self, message)
-        ? exitTrue
-        : self.state._tag === "Open" && self.strategy === "suspend"
-        ? offerOrWait(self, message)
-        : exitFalse
-    )
+    // A suspending queue goes straight to the wait, whose registration makes
+    // the offer: it resumes at once unless the queue is open and full.
+    self.strategy === "suspend"
+      ? offerOrWait(self, message)
+      : internalEffect.suspend(() => offerUnsafe(self, message) ? exitTrue : exitFalse)
 )
 
 /**
