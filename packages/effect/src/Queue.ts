@@ -694,15 +694,35 @@ export const offer: {
   <A, E>(self: Enqueue<A, E>, message: Types.NoInfer<A>): Effect<boolean>
 } = dual(
   2,
-  <A, E>(self: Enqueue<A, E>, message: Types.NoInfer<A>): Effect<boolean> =>
-    internalEffect.suspend(() =>
-      offerUnsafe(self, message)
+  <A, E>(self: Enqueue<A, E>, message: Types.NoInfer<A>): Effect<boolean> => new OfferImpl(self, message)
+)
+
+// `offer` as one primitive holding its arguments, rather than a `suspend` and
+// a closure per offer
+const OfferImpl = (function() {
+  const Proto = core.makePrimitiveProto({
+    op: "Suspend",
+    [core.evaluate](this: OfferImpl) {
+      const self = this[core.args]
+      const message = this.message
+      return offerUnsafe(self, message)
         ? exitTrue
         : self.state._tag === "Open" && self.strategy === "suspend"
         ? offerOrWait(self, message)
         : exitFalse
-    )
-)
+    }
+  })
+  const OfferImpl = function(this: OfferImpl, self: Enqueue<any, any>, message: unknown) {
+    this[core.args] = self
+    this.message = message
+  } as unknown as new(self: Enqueue<any, any>, message: unknown) => OfferImpl
+  OfferImpl.prototype = Proto
+  return OfferImpl
+})()
+interface OfferImpl extends Effect<boolean> {
+  [core.args]: Enqueue<any, any>
+  message: unknown
+}
 
 /**
  * Adds a message to the queue synchronously. Returns `false` without adding the
@@ -1510,8 +1530,19 @@ export const takeBetween: {
  * @category taking
  * @since 2.0.0
  */
-export const take = <A, E>(self: Dequeue<A, E>): Effect<A, E> =>
-  suspendTake(() => takeUnsafe(self) ?? internalEffect.andThen(awaitTake(self, () => canTake(self, 1)), take(self)))
+export const take: <A, E>(self: Dequeue<A, E>) => Effect<A, E> = core.makePrimitive({
+  // A primitive holding the queue rather than a `suspendTake` closure, since
+  // every take allocates it. Like `suspendTake`, it delivers a taken message in
+  // the same fiber step.
+  op: "QueueTake",
+  [core.evaluate](fiber) {
+    const self = this[core.args]
+    const exit = takeUnsafe(self)
+    return exit !== undefined
+      ? (exit as unknown as core.Primitive)[core.evaluate](fiber)
+      : internalEffect.andThen(awaitTake(self, () => canTake(self, 1)), take(self))
+  }
+})
 
 /**
  * Attempts to take one item from the queue without waiting.

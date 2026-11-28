@@ -150,6 +150,24 @@ describe("Effect", () => {
       return { scheduler, tasks, wasYielded: () => yielded }
     }
 
+    it.effect("a scoped effect gets a new scope each time it runs and restores the outer context", () =>
+      Effect.gen(function*() {
+        const scopes: Array<Scope.Scope> = []
+        const program = Effect.scoped(Effect.gen(function*() {
+          const scope = yield* Scope.Scope
+          scopes.push(scope)
+          yield* Effect.addFinalizer(() => Effect.sync(() => scopes.push(scope)))
+        }))
+        const before = yield* Effect.context<never>()
+        yield* program
+        yield* program
+        assert.strictEqual(yield* Effect.context<never>(), before)
+        assert.strictEqual(scopes.length, 4)
+        assert.strictEqual(scopes[0], scopes[1])
+        assert.strictEqual(scopes[2], scopes[3])
+        assert.notStrictEqual(scopes[0], scopes[2])
+      }))
+
     it.effect("scoped closes its scope when interrupted after installing it", () =>
       Effect.gen(function*() {
         let finalized = 0

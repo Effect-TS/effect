@@ -496,8 +496,11 @@ const shutdown = Effect.fnUntraced(function*<A, E>(self: Pool<A, E>) {
  * @category getters
  * @since 2.0.0
  */
-export const get = <A, E>(self: Pool<A, E>): Effect.Effect<A, E, Scope.Scope> =>
-  core.withFiber((fiber) => {
+export const get: <A, E>(self: Pool<A, E>) => Effect.Effect<A, E, Scope.Scope> = core.makePrimitive({
+  // A primitive holding the pool, rather than a `withFiber` closure per call
+  op: "WithFiber",
+  [core.evaluate](fiber) {
+    const self = this[core.args]
     const state = self.state
     if (state.isShuttingDown) return internal.interrupt
     if (state.waiters.size === 0 && state.availableHead?.exit._tag === "Success") {
@@ -508,7 +511,8 @@ export const get = <A, E>(self: Pool<A, E>): Effect.Effect<A, E, Scope.Scope> =>
       state.usage--
     }
     return getSlowWith(self, leaseItemWith)
-  })
+  }
+})
 
 /**
  * Borrows an item while an effect runs and returns it when the effect exits.

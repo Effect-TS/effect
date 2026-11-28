@@ -34,6 +34,30 @@ describe("Queue", () => {
       }))
   })
 
+  it.effect("an offer or take effect runs again each time it is run, including after a wait", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.bounded<number>(1)
+      const offer = Queue.offer(queue, 1)
+      const take = Queue.take(queue)
+      yield* offer
+      const waitingOffer = yield* Effect.forkChild(offer, { startImmediately: true })
+      assert.strictEqual(yield* take, 1)
+      assert.isTrue(yield* Fiber.join(waitingOffer))
+      assert.strictEqual(yield* take, 1)
+      const waitingTake = yield* Effect.forkChild(take, { startImmediately: true })
+      yield* offer
+      assert.strictEqual(yield* Fiber.join(waitingTake), 1)
+    }))
+
+  it.effect("an interrupted take leaves the next message for another taker", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.bounded<number>(1)
+      const interrupted = yield* Effect.forkChild(Queue.take(queue), { startImmediately: true })
+      yield* Fiber.interrupt(interrupted)
+      yield* Queue.offer(queue, 1)
+      assert.strictEqual(yield* Queue.take(queue), 1)
+    }))
+
   it.effect("the final take delivers before a closing queue notifies its awaiters", () =>
     Effect.gen(function*() {
       const queue = yield* Queue.bounded<number, Cause.Done>(1)

@@ -4206,17 +4206,21 @@ export const provideScope: {
 } = provideService(scopeTag)
 
 /** @internal */
-export const scoped = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, Exclude<R, Scope.Scope>> =>
-  withFiber((fiber) => {
-    const prev = fiber.context
-    const scope = scopeMakeUnsafe()
-    fiber.setContext(Context.add(fiber.context, scopeTag, scope))
-    onExitUnsafe<A, E>(fiber, (exit) => {
-      fiber.setContext(prev)
-      return scopeCloseUnsafe(scope, exit)
-    })
-    return self
-  }) as any
+export const scoped: <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, Exclude<R, Scope.Scope>> =
+  // A primitive holding `self`, rather than a `withFiber` closure per call
+  makePrimitive({
+    op: "WithFiber",
+    [evaluate](fiber) {
+      const prev = fiber.context
+      const scope = scopeMakeUnsafe()
+      fiber.setContext(Context.add(prev, scopeTag, scope))
+      onExitUnsafe(fiber, (exit) => {
+        fiber.setContext(prev)
+        return scopeCloseUnsafe(scope, exit)
+      })
+      return this[args]
+    }
+  })
 
 /** @internal */
 export const scopeUse: {
