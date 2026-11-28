@@ -28,3 +28,9 @@ node cpu-lines.mjs ../tmp/prof/*.cpuprofile 30
 ```
 
 Short filtered runs can disagree with a full `pnpm hostperf` run when the machine is busy. Re-measure main in the same session (`pnpm hostperf --out` from `tmp/bundle-base`) before attributing a gap to the code.
+
+To keep a measured checkout clean, add this branch as a separate worktree, link the checkout's `node_modules` next to it, and point the tools at the checkout:
+
+- `HC_ROOT=<checkout>` is read by `build-cases.mjs`, `bundle-bytes.ts` and `chromium-verify.mjs`. Bundles and probe output then land in this worktree's `tmp/`, so `HC_OUT` stays relative, such as `tmp/hc-head`.
+- `alternate-out.sh HEAD_DIR OUT_DIR TOOLS_DIR [chunks] [rounds] [first chunk]` is `alternate.sh` for that layout. It also writes the comparison against the main chunks. `first chunk` numbers a second run after the first, so both sets of chunks can be merged.
+

@@ -1,6 +1,7 @@
 // Runs in a real Chromium page via chromium-verify.mjs. Checks the browser
 // scheduler path: postTask yields, priority order, interruption, partial
-// scheduler globals, and how a throwing task is reported.
+// scheduler globals, cancelled runs, order across dispatchers, and how a
+// throwing task is reported.
 import { Effect, Fiber, Scheduler } from "effect"
 
 const macrotask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -21,6 +22,32 @@ export const run = async () => {
   dispatcher.scheduleTask(() => order.push("p-1"), -1)
   dispatcher.scheduleTask(() => order.push("p0-2"), 0)
   while (order.length < 4) await macrotask()
+
+  // A flush cancels the pending postTask run: its tasks run once, and the
+  // dispatcher still schedules later ones
+  const flushed: Array<string> = []
+  dispatcher.scheduleTask(() => flushed.push("a"), 0)
+  dispatcher.flush()
+  await macrotask()
+  await macrotask()
+  dispatcher.scheduleTask(() => flushed.push("b"), 0)
+  while (flushed.length < 2) await macrotask()
+
+  // Each dispatcher runs its own batch, in the order the batches were scheduled
+  const acrossDispatchers: Array<string> = []
+  const other = new Scheduler.MixedScheduler().makeDispatcher()
+  dispatcher.scheduleTask(() => acrossDispatchers.push("d1-1"), 0)
+  other.scheduleTask(() => acrossDispatchers.push("d2-1"), 0)
+  dispatcher.scheduleTask(() => acrossDispatchers.push("d1-2"), 0)
+  while (acrossDispatchers.length < 3) await macrotask()
+
+  // A fiber interrupted while its yield is pending does not resume from it
+  let resumedAfterYield = false
+  const yielding = Effect.runFork(Effect.andThen(Effect.yieldNow, Effect.sync(() => { resumedAfterYield = true })))
+  await Promise.resolve()
+  yielding.interruptUnsafe()
+  await macrotask()
+  await macrotask()
 
   let finalized = false
   const fiber = Effect.runFork(Effect.scoped(Effect.gen(function*() {
@@ -43,5 +70,8 @@ export const run = async () => {
   await macrotask()
   await macrotask()
 
-  return { hasPostTask, yields, yieldMs, order, finalized, interrupted, fallback, fallbackMs, restored }
+  return {
+    hasPostTask, yields, yieldMs, order, flushed, acrossDispatchers, resumedAfterYield,
+    finalized, interrupted, fallback, fallbackMs, restored
+  }
 }

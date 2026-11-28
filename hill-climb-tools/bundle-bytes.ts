@@ -4,10 +4,11 @@
 import { readdirSync } from "node:fs"
 import * as path from "node:path"
 import { gzipSync } from "node:zlib"
-import { rollup } from "../packages/tools/bundle/node_modules/rollup/dist/es/rollup.js"
-import { createPlugins } from "../packages/tools/bundle/src/Plugins.ts"
 
-const root = path.resolve(import.meta.dirname, "..")
+// HC_ROOT measures another checkout, for when the tools live outside the measured tree
+const root = path.resolve(import.meta.dirname, "..", process.env.HC_ROOT ?? "")
+const { rollup } = await import(path.join(root, "packages/tools/bundle/node_modules/rollup/dist/es/rollup.js"))
+const { createPlugins } = await import(path.join(root, "packages/tools/bundle/src/Plugins.ts"))
 const filters = process.argv.slice(2)
 const size = async (input: string) => {
   const bundle = await rollup({ input, plugins: createPlugins(path as any), onwarn: () => {} })
