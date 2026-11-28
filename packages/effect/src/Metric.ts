@@ -18,6 +18,7 @@ import * as Duration from "./Duration.ts"
 import type { Effect } from "./Effect.ts"
 import type { Exit } from "./Exit.ts"
 import { constUndefined, constVoid, dual, identity } from "./Function.ts"
+import { withFiber } from "./internal/core.ts"
 import * as InternalEffect from "./internal/effect.ts"
 import { FiberRuntimeMetricsKey as InternalFiberRuntimeMetricsKey } from "./internal/fiberCachedKeys.ts"
 import * as InternalRecord from "./internal/record.ts"
@@ -2662,11 +2663,7 @@ export const timer = (name: string, options?: {
  */
 export const value = <Input, State>(
   self: Metric<Input, State>
-): Effect<State> =>
-  InternalEffect.flatMap(
-    InternalEffect.context(),
-    (context) => InternalEffect.sync(() => self.valueUnsafe(context))
-  )
+): Effect<State> => withFiber((fiber) => InternalEffect.succeed(self.valueUnsafe(fiber.context)))
 
 /**
  * Modifies the metric with the specified input.
@@ -2718,10 +2715,10 @@ export const modify: {
   <Input>(input: Input) => <State>(self: Metric<Input, State>) => Effect<void>,
   <Input, State>(self: Metric<Input, State>, input: Input) => Effect<void>
 >(2, (self, input) =>
-  InternalEffect.flatMap(
-    InternalEffect.context(),
-    (context) => InternalEffect.sync(() => self.modifyUnsafe(input, context))
-  ))
+  withFiber((fiber) => {
+    self.modifyUnsafe(input, fiber.context)
+    return InternalEffect.void
+  }))
 
 /**
  * Updates the metric with the specified input.
@@ -2783,7 +2780,10 @@ export const update: {
 >(
   2,
   (self, input) =>
-    InternalEffect.contextWith((services) => InternalEffect.sync(() => self.updateUnsafe(input, services)))
+    withFiber((fiber) => {
+      self.updateUnsafe(input, fiber.context)
+      return InternalEffect.void
+    })
 )
 
 /**

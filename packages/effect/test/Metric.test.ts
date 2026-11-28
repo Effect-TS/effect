@@ -35,6 +35,31 @@ describe("Metric", () => {
       assert.deepStrictEqual(valueB, { count: 10, incremental: false })
     }))
 
+  it.effect("update, modify and value run each time the effect runs, not when it is created", () =>
+    Effect.gen(function*() {
+      const counter = Metric.counter(nextId())
+      const update = Metric.update(counter, 2)
+      const modify = Metric.modify(counter, 3)
+      const value = Metric.value(counter)
+      assert.strictEqual((yield* value).count, 0)
+
+      yield* update
+      yield* update
+      yield* modify
+      assert.strictEqual((yield* value).count, 7)
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
+
+  it.effect("reports an update or modify that throws as a defect", () =>
+    Effect.gen(function*() {
+      const error = new Error("boom")
+      const counter = Metric.mapInput(Metric.counter(nextId()), (_: number): number => {
+        throw error
+      })
+
+      assert.deepStrictEqual(yield* Effect.exit(Metric.update(counter, 1)), Exit.die(error))
+      assert.deepStrictEqual(yield* Effect.exit(Metric.modify(counter, 1)), Exit.die(error))
+    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
+
   it.effect("keeps attributed metrics scoped to the active registry", () =>
     Effect.gen(function*() {
       const counter = Metric.counter(nextId()).pipe(Metric.withAttributes(attributes))
