@@ -109,7 +109,6 @@ const host = Effect.fnUntraced(function*(
     receive: (payload: unknown) => Queue.offer(inbound, Effect.isEffect(onConnecting) ? payload : { attempt, payload }),
     sent,
     reconnects: () => written.filter((payload) => payload === Reconnect).length,
-    /** The socket opened again, as dfx's does after it drops the connection. */
     reopened: open
   }
 })

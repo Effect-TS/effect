@@ -235,7 +235,7 @@ describe("it.effect timeout retry finalizers", { concurrent: false }, () => {
   it.effect("retries after timing out while holding a resource", () => {
     const attempt = ++attempts
     if (attempt === 2) {
-      // Before Vitest 5.1.1 the retry inherits an aborted signal. Keep its assertion uninterruptible.
+      // Before Vitest 5.1.1, the inherited aborted signal would interrupt this assertion.
       return Effect.sync(() => {
         events.push("retry:start")
         assert.deepStrictEqual(events, [

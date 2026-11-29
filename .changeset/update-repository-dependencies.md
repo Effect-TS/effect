@@ -7,4 +7,4 @@
 "@effect/sql-mssql": patch
 ---
 
-Update repository dependencies to their latest compatible releases.
+Update dependencies without changing peer dependency ranges.
