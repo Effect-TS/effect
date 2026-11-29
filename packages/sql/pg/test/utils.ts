@@ -1,6 +1,6 @@
 import { PgClient, type PgConnection } from "@effect/sql-pg"
 import { PostgreSqlContainer } from "@testcontainers/postgresql"
-import { Clock, Context, Data, type Duration, Effect, Layer, Redacted, type Scope, String } from "effect"
+import { Clock, Context, Data, type Duration, Effect, Layer, Redacted, Schedule, type Scope, String } from "effect"
 import * as Fs from "node:fs"
 import { inspect } from "node:util"
 import { getContainerRuntimeClient, Wait } from "testcontainers"
@@ -72,10 +72,11 @@ const instrumentClient = <A, E, R>(
     inner.pipe(Layer.tap(() => Effect.addFinalizer(() => marker(containerId, `${name} disposal start`))))
   )
 
-// 404: already removed. 409 "already in progress": Docker is still finishing an
-// earlier attempt that timed out client-side.
+// 404: already removed. 409 "removal ... already in progress": Docker is still
+// finishing an earlier attempt that timed out client-side.
 const isRemoved = (error: any) =>
-  error?.statusCode === 404 || (error?.statusCode === 409 && /already in progress/.test(error.json?.message))
+  error?.statusCode === 404 ||
+  (error?.statusCode === 409 && /removal of container .* is already in progress/.test(error.json?.message))
 
 // Shared with the regression tests so they exercise the real container finalizer.
 export const releasePgContainer = Effect.fnUntraced(
@@ -99,7 +100,7 @@ export const releasePgContainer = Effect.fnUntraced(
       )
     ).pipe(
       Effect.timeout(options?.removeTimeout ?? "5 seconds"),
-      Effect.retry({ times: 2 })
+      Effect.retry({ times: 2, schedule: Schedule.spaced("500 millis") })
     )
     lifecycleLog(id, "container-release", "done", 0)
   },

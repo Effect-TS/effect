@@ -66,8 +66,10 @@ describe("PostgreSQL container lifecycle", () => {
         )
       } else if (id === "remove-fails") {
         if (steps.length === 1) return void response.flushHeaders()
-        // An unrelated conflict must still fail teardown.
-        response.writeHead(409).end(JSON.stringify({ message: "conflict: unable to remove container" }))
+        // A conflict from another operation must still fail teardown.
+        response.writeHead(409).end(
+          JSON.stringify({ message: `restart of container ${id} is already in progress` })
+        )
       } else {
         unexpected.push(request.method + " " + request.url)
         response.writeHead(404).end(JSON.stringify({ message: "Unexpected request" }))
