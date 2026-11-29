@@ -634,10 +634,12 @@ const overlayLookup = (self: ContextImpl<any>, key: string): unknown => {
  *
  * **Details**
  *
- * `options.maxDepth` sets how many services added with `add` or `merge` are
- * kept as overlays before the context is rebased into a flat map (default
- * `8`). Lower values make lookups cheaper, higher values make additions to a
- * large base cheaper. Invalid values fall back to the default.
+ * `options.maxDepth` sets how many distinct services `add` or `merge` keep as
+ * overlays before the context is rebased into a flat map (default `8`).
+ * Adding a service that is already overlaid replaces it without using a slot;
+ * adding another service at the limit triggers the rebase. Lower values make
+ * lookups cheaper, higher values make additions to a large base cheaper.
+ * Invalid values fall back to the default.
  *
  * Contexts derived with `add`, `pick`, `omit`, and `merge` keep the setting
  * (`merge` from its first non-empty argument). `make`, `empty`, and `mergeAll`

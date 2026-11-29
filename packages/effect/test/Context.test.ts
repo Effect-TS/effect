@@ -266,13 +266,18 @@ describe("Context", () => {
   })
 
   it("reuses the overlay slot when an overlaid key is added again", () => {
-    const base = Context.makeUnsafe<never>(new Map([[A.key, 0]]))
-    let context = Context.add(base, B, 0).pipe(Context.add(C, 0))
-    for (let i = 1; i <= 32; i++) {
-      context = Context.add(context, i % 2 === 0 ? B : C, i)
-    }
-    strictEqual((context as unknown as { depth: number }).depth, 2)
-    deepStrictEqual([...context.mapUnsafe], [[A.key, 0], [B.key, 32], [C.key, 31]])
+    const D = Context.Service<number>("ContextTest/D")
+    const E = Context.Service<number>("ContextTest/E")
+    const parent = Context.makeUnsafe<never>(new Map([[A.key, 0]])).pipe(
+      Context.add(B, 1),
+      Context.add(C, 2),
+      Context.add(D, 3),
+      Context.add(E, 4)
+    )
+    const child = Context.add(parent, B, 5)
+    strictEqual((child as unknown as { depth: number }).depth, 4)
+    deepStrictEqual([...child.mapUnsafe], [[A.key, 0], [B.key, 5], [C.key, 2], [D.key, 3], [E.key, 4]])
+    strictEqual(Context.get(parent, B), 1)
   })
 
   it("flattens after repeated base fall-throughs", () => {
