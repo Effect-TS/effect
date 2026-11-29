@@ -162,14 +162,16 @@ export class EventJournal extends Context.Service<EventJournal, {
   readonly changes: Effect.Effect<PubSub.Subscription<Entry>, never, Scope>
 
   /**
-   * The entries other journal instances sharing this storage, such as other
-   * browser tabs, commit and apply.
+   * The entries applied by other journal instances sharing this storage, such
+   * as other browser tabs, announced after they commit.
    *
    * **Details**
    *
-   * A remote import publishes the batch passed to its `effect`, after
-   * compaction. Delivery is best effort, and these entries are not published
-   * to `changes`. Journals without shared storage leave this `undefined`.
+   * A remote import announces the batch passed to its `effect`, after
+   * compaction and in the same order, so a compaction replacement may not be
+   * in `entries`. Delivery is best effort, and these entries are not
+   * published to `changes`. Journals without shared storage leave this
+   * `undefined`.
    */
   readonly externalChanges?: Effect.Effect<PubSub.Subscription<Entry>, never, Scope> | undefined
 
@@ -801,8 +803,8 @@ export const layerMemory: Layer.Layer<EventJournal> = Layer.effect(EventJournal,
  * browser database, publishes local changes, and requires `Scope` so the database
  * connection can be closed when the scope ends.
  *
- * When `BroadcastChannel` is available, entries other tabs using the same
- * database commit and apply are published to `externalChanges`. `EventLog` invalidates
+ * When `BroadcastChannel` is available, entries applied by other tabs using the
+ * same database are published to `externalChanges` after they commit. `EventLog` invalidates
  * their reactivity keys but does not run their handlers, which ran in the tab
  * that committed them, so keep projections in storage the tabs share.
  *
@@ -969,8 +971,10 @@ export const makeIndexedDb = (options?: {
           ? yield* options.compact(uncommittedRemotes)
           : uncommittedRemotes.map((remoteEntry) => remoteEntry.entry)
 
+        let applied: ReadonlyArray<Entry> = []
         if (Arr.isReadonlyArrayNonEmpty(compacted)) {
           const index = new ConflictIndex(compacted)
+          applied = index.batch
           yield* Effect.callback<void, EventJournalError>((resume) => {
             const tx = db.transaction("entries", "readonly")
             const conflicts = tx.objectStore("entries").index("conflict")
@@ -1012,8 +1016,8 @@ export const makeIndexedDb = (options?: {
           onTransactionDone(tx, "writeFromRemote", resume, constVoid)
           return Effect.sync(() => tx.abort())
         })
-        // Other tabs invalidate what the handlers applied, not the stored inputs.
-        external.post(compacted)
+        // Other tabs get what the handlers applied, in their order, not the stored inputs.
+        external.post(applied)
         yield* warnIfAhead(clock, uncommittedRemotes.map((remoteEntry) => remoteEntry.entry.id))
         return {
           duplicateEntries
