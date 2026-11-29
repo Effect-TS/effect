@@ -3,7 +3,14 @@ import { strictEqual } from "@effect/vitest/utils"
 import { Cause, Effect, Exit, Fiber, Redacted, Schema, Stream, Tracer } from "effect"
 import { Sse } from "effect/encoding"
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
-import { HttpApi, HttpApiClient, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
+import {
+  HttpApi,
+  HttpApiClient,
+  HttpApiEndpoint,
+  HttpApiGroup,
+  HttpApiMiddleware,
+  HttpApiSchema
+} from "effect/http-api"
 import { TestClock } from "effect/testing"
 
 describe("HttpApiClient", () => {
@@ -955,6 +962,42 @@ describe("HttpApiClient", () => {
         const decode = HttpApiClient.decodeResponse(WaitApi, { group: "containers", endpoint: "wait" })
         const error = yield* Effect.flip(decode(response))
         assert.deepStrictEqual(error, new EndpointError({ message: "no such container" }))
+      }))
+  })
+
+  describe("fromEndpoint", () => {
+    it.effect("runs a standalone endpoint with the HttpClient and client middleware from the context", () =>
+      Effect.gen(function*() {
+        class Auth extends HttpApiMiddleware.Service<Auth>()("Auth") {}
+        const GetUser = HttpApiEndpoint.get("getUser", "/users/:id", {
+          params: { id: Schema.String },
+          query: { page: Schema.FiniteFromString },
+          success: Schema.Struct({ id: Schema.String })
+        }).middleware(Auth)
+        const getUser = HttpApiClient.fromEndpoint(GetUser, { baseUrl: "https://api.example.com" })
+
+        let requestUrl: string | undefined
+        let middlewareGroup: HttpApiGroup.Top | undefined
+        const httpClient = HttpClient.make((request, url) =>
+          Effect.sync(() => {
+            requestUrl = url.toString()
+            return HttpClientResponse.fromWeb(request, Response.json({ id: "1" }))
+          })
+        )
+
+        const user = yield* getUser({ params: { id: "1" }, query: { page: 2 } }).pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.provide(HttpApiMiddleware.layerClient(Auth, ({ group, next, request }) => {
+            middlewareGroup = group
+            return next(request)
+          }))
+        )
+
+        assert.deepStrictEqual(user, { id: "1" })
+        strictEqual(requestUrl, "https://api.example.com/users/1?page=2")
+        strictEqual(middlewareGroup?.identifier, "getUser")
+        strictEqual(middlewareGroup?.topLevel, true)
+        strictEqual(middlewareGroup?.endpoints.getUser, GetUser)
       }))
   })
 
