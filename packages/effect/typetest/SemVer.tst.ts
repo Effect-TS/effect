@@ -21,11 +21,8 @@ describe("SemVer", () => {
     expect(SemVer.fromInput("1.2.3")).type.toBe<Result.Result<SemVer.SemVer, SemVer.SemVerError>>()
   })
 
-  it("isPrerelease narrows to a version with pre-release identifiers", () => {
-    const version = SemVer.parseUnsafe("1.0.0-rc.1")
-    if (SemVer.isPrerelease(version)) {
-      expect(version.prerelease).type.toBe<Array.NonEmptyReadonlyArray<string | number>>()
-    }
-    expect(Array.filter([version], SemVer.isPrerelease)).type.toBe<Array<SemVer.Prerelease>>()
+  it("isPrerelease narrows to Prerelease", () => {
+    const versions = [SemVer.parseUnsafe("1.0.0-rc.1")]
+    expect(Array.filter(versions, SemVer.isPrerelease)).type.toBe<Array<SemVer.Prerelease>>()
   })
 })

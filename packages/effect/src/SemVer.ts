@@ -159,14 +159,6 @@ const buildIdentifier = (identifier: string): string => {
   return identifier
 }
 
-const mapIdentifiers = <A, B>(items: ReadonlyArray<A>, map: (item: A) => B): ReadonlyArray<B> => {
-  const result = new Array<B>(items.length)
-  for (let i = 0; i < items.length; i++) {
-    result[i] = map(items[i])
-  }
-  return result
-}
-
 /** @internal */
 export type Core = Pick<SemVer, "major" | "minor" | "patch" | "prerelease">
 
@@ -333,8 +325,9 @@ export const make = (components: Components): SemVer =>
     checkComponent(components.major, "major"),
     checkComponent(components.minor, "minor"),
     checkComponent(components.patch, "patch"),
-    components.prerelease !== undefined ? mapIdentifiers(components.prerelease, prereleaseIdentifier) : [],
-    components.build !== undefined ? mapIdentifiers(components.build, buildIdentifier) : []
+    // Array.from visits holes, so sparse arrays are rejected instead of skipped
+    components.prerelease ? Array.from(components.prerelease, prereleaseIdentifier) : [],
+    components.build ? Array.from(components.build, buildIdentifier) : []
   )
 
 const parseOrThrow = (input: string): SemVer => {
@@ -462,12 +455,14 @@ export const format = (self: SemVer): string => {
 }
 
 /**
- * Checks whether a version has pre-release identifiers.
+ * Checks whether a version has pre-release identifiers, narrowing it to
+ * {@link Prerelease}.
  *
- * **When to use**
+ * **Details**
  *
- * Use to narrow a version before passing its pre-release identifiers to APIs
- * that require a non-empty array.
+ * Filtering with this guard infers `Array<Prerelease>` rather than
+ * `Array<SemVer>`. Annotate the result as `Array<SemVer>` if you later add
+ * versions without pre-release identifiers to it.
  *
  * **Example** (Reading pre-release channels)
  *
@@ -695,7 +690,7 @@ export const withPrerelease: {
 } = dual(
   2,
   (self: SemVer, prerelease: ReadonlyArray<string | number>): SemVer =>
-    unchecked(self.major, self.minor, self.patch, mapIdentifiers(prerelease, prereleaseIdentifier), self.build)
+    unchecked(self.major, self.minor, self.patch, Array.from(prerelease, prereleaseIdentifier), self.build)
 )
 
 /**
@@ -717,7 +712,7 @@ export const withBuild: {
 } = dual(
   2,
   (self: SemVer, build: ReadonlyArray<string>): SemVer =>
-    unchecked(self.major, self.minor, self.patch, self.prerelease, mapIdentifiers(build, buildIdentifier))
+    unchecked(self.major, self.minor, self.patch, self.prerelease, Array.from(build, buildIdentifier))
 )
 
 /**
