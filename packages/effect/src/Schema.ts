@@ -14835,7 +14835,8 @@ export const SignaturePublicKey = <A extends Signature_.Algorithm>(algorithm: A)
 
 /**
  * Schema that decodes a raw public key into a `Signature.PublicKey`: 32 bytes
- * for Ed25519, or an uncompressed SEC1 point for ECDSA.
+ * for Ed25519, an uncompressed SEC1 point for ECDSA, or the FIPS 204 encoding
+ * for ML-DSA.
  *
  * **Details**
  *
@@ -14850,7 +14851,7 @@ export const SignaturePublicKey = <A extends Signature_.Algorithm>(algorithm: A)
  * @since 4.0.0
  */
 export const SignaturePublicKeyFromBytes = <
-  A extends Signature_.Ed25519 | Signature_.Ecdsa
+  A extends Signature_.Ed25519 | Signature_.Ecdsa | Signature_.MlDsa
 >(algorithm: A): decodeTo<SignaturePublicKey<A>, Uint8Array> =>
   cryptoKeyFromBytes(
     "SignaturePublicKeyFromBytes",
@@ -14929,7 +14930,7 @@ export const SignaturePrivateKey = <A extends Signature_.Algorithm>(algorithm: A
   )
 
 /**
- * Schema that decodes an Ed25519 seed into a `Signature.PrivateKey`.
+ * Schema that decodes an Ed25519 or ML-DSA seed into a `Signature.PrivateKey`.
  *
  * **Details**
  *
@@ -14945,7 +14946,7 @@ export const SignaturePrivateKey = <A extends Signature_.Algorithm>(algorithm: A
  * @since 4.0.0
  */
 export const SignaturePrivateKeyFromBytes = <
-  A extends Signature_.Ed25519
+  A extends Signature_.Ed25519 | Signature_.MlDsa
 >(algorithm: A, options?: CryptoKeyOptions): decodeTo<SignaturePrivateKey<A>, Uint8Array> =>
   cryptoKeyFromBytes(
     "SignaturePrivateKeyFromBytes",
