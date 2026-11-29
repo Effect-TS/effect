@@ -177,6 +177,9 @@ const makeTempDirectory = makeTempDirectoryFactory("makeTempDirectory")
 
 // == remove
 
+const isEisdir = (error: Error.PlatformError) =>
+  (error.reason.cause as NodeJS.ErrnoException | undefined)?.code === "ERR_FS_EISDIR"
+
 const removeFactory = (method: string): FileSystem.FileSystem["remove"] => {
   const nodeRm = effectify(
     NFS.rm,
@@ -201,8 +204,6 @@ const removeFactory = (method: string): FileSystem.FileSystem["remove"] => {
   }
 }
 
-const isEisdir = (error: Error.PlatformError) =>
-  (error.reason.cause as NodeJS.ErrnoException | undefined)?.code === "ERR_FS_EISDIR"
 const remove = removeFactory("remove")
 
 // == makeTempDirectoryScoped
