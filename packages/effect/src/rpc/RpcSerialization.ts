@@ -62,8 +62,9 @@ const decodeText = (bytes: Uint8Array): string => (sharedTextDecoder ??= new Tex
 export class RpcSerialization extends Context.Service<RpcSerialization, {
   makeUnsafe(options?: {
     /**
-     * Receives each malformed NDJSON frame instead of `decode` throwing, so the
-     * frames around it still decode. Other decoding failures still throw.
+     * Receives each malformed NDJSON frame, and for JSON-RPC each value that is
+     * not a JSON-RPC message, instead of `decode` throwing or dropping it, so
+     * the frames around it still decode. Other decoding failures still throw.
      */
     readonly onDecodeError?: ((error: unknown) => void) | undefined
   }): Parser
@@ -112,6 +113,16 @@ export class MaxBufferSizeExceeded extends Data.TaggedError("MaxBufferSizeExceed
 export class NdjsonDecodeError extends Data.TaggedError("NdjsonDecodeError")<{
   readonly cause: unknown
 }> {}
+
+/**
+ * Error reported to `onDecodeError` when valid JSON is not a JSON-RPC message
+ * or batch, such as `42`, `{}` or `[]`.
+ *
+ * @stability unstable
+ * @category errors
+ * @since 4.2.0
+ */
+export class JsonRpcDecodeError extends Data.TaggedError("JsonRpcDecodeError")<{}> {}
 
 /**
  * Options shared by streaming RPC serialization formats.
@@ -197,6 +208,7 @@ export const makeNdjson = (options?: StreamOptions): RpcSerialization["Service"]
               try {
                 items.push(JSON.parse(line))
               } catch (cause) {
+                if (/^[ \t]*$/.test(line)) continue
                 const error = new NdjsonDecodeError({ cause })
                 if (onDecodeError === undefined) {
                   buffer = ""
@@ -260,7 +272,7 @@ export const jsonRpc = (options?: {
     contentType: options?.contentType ?? "application/json",
     includesFraming: false,
     codecFor: codecForJson,
-    makeUnsafe: () => {
+    makeUnsafe: (parserOptions) => {
       const controlMessages = options?.controlMessages ?? true
       const batches = new Map<string | number, {
         readonly size: number
@@ -271,7 +283,7 @@ export const jsonRpc = (options?: {
           const decoded: unknown = JSON.parse(
             typeof bytes === "string" ? bytes : decodeText(bytes)
           )
-          return decodeJsonRpcRaw(decoded, batches, controlMessages)
+          return decodeJsonRpcRaw(decoded, batches, controlMessages, parserOptions?.onDecodeError)
         },
         encode: (response) => {
           const encoded = encodeJsonRpcResponse(response as any, batches)
@@ -316,7 +328,7 @@ export const ndJsonRpc = (options?: {
           if (frames.length === 0) return []
           const messages: Array<RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded> = []
           for (let i = 0; i < frames.length; i++) {
-            messages.push(...decodeJsonRpcRaw(frames[i], batches, controlMessages))
+            messages.push(...decodeJsonRpcRaw(frames[i], batches, controlMessages, parserOptions?.onDecodeError))
           }
           return messages
         },
@@ -334,9 +346,13 @@ function decodeJsonRpcRaw(
     readonly size: number
     readonly responses: Map<string | number, RpcMessage.FromServerEncoded>
   }>,
-  controlMessages: boolean
+  controlMessages: boolean,
+  onDecodeError: ((error: unknown) => void) | undefined
 ) {
+  // Without a handler, keep decoding every object as before.
+  const isMessage = onDecodeError === undefined ? Predicate.isObject : isJsonRpcMessage
   if (Array.isArray(decoded)) {
+    if (decoded.length === 0) onDecodeError?.(new JsonRpcDecodeError())
     const batch = {
       size: 0,
       responses: new Map<string, RpcMessage.FromServerEncoded>()
@@ -344,7 +360,10 @@ function decodeJsonRpcRaw(
     const messages: Array<RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded> = []
     for (let i = 0; i < decoded.length; i++) {
       const item = decoded[i]
-      if (!Predicate.isObject(item)) continue
+      if (!isMessage(item)) {
+        onDecodeError?.(new JsonRpcDecodeError())
+        continue
+      }
       const message = decodeJsonRpcMessage(item as unknown as JsonRpcMessage, controlMessages)
       messages.push(message)
       if (message._tag === "Request" && !message.isNotification) {
@@ -354,10 +373,14 @@ function decodeJsonRpcRaw(
     }
     return messages
   }
-  return Predicate.isObject(decoded)
-    ? [decodeJsonRpcMessage(decoded as unknown as JsonRpcMessage, controlMessages)]
-    : []
+  if (isMessage(decoded)) return [decodeJsonRpcMessage(decoded as unknown as JsonRpcMessage, controlMessages)]
+  onDecodeError?.(new JsonRpcDecodeError())
+  return []
 }
+
+// Every message our encoder emits has one of these, including `"result": null`.
+const isJsonRpcMessage = (u: unknown): u is { [x: PropertyKey]: unknown } =>
+  Predicate.isObject(u) && (Object.hasOwn(u, "method") || Object.hasOwn(u, "result") || Object.hasOwn(u, "error"))
 
 function decodeJsonRpcMessage(
   decoded: JsonRpcMessage,
@@ -551,12 +574,15 @@ function encodeJsonRpcMessage(response: RpcMessage.FromServerEncoded | RpcMessag
           undefined
       } as any
     }
-    case "Defect":
-      if (hasProperty(response.defect, "name") && response.defect.name === "NdjsonDecodeError") {
+    case "Defect": {
+      const name = hasProperty(response.defect, "name") ? response.defect.name : undefined
+      if (name === "NdjsonDecodeError" || name === "JsonRpcDecodeError") {
         return {
           jsonrpc: "2.0",
           id: null,
-          error: { code: -32700, message: "Parse error" }
+          error: name === "NdjsonDecodeError"
+            ? { code: -32700, message: "Parse error" }
+            : { code: -32600, message: "Invalid Request" }
         }
       }
       return {
@@ -569,6 +595,7 @@ function encodeJsonRpcMessage(response: RpcMessage.FromServerEncoded | RpcMessag
           data: response.defect
         }
       }
+    }
     case "ClientProtocolError":
       return {} as never
   }

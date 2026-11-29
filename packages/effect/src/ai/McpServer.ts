@@ -2728,7 +2728,7 @@ const mcpStdioSerialization = (
     codecFor: serialization.codecFor,
     makeUnsafe: (options) => {
       const frames = RpcSerialization.ndjson.makeUnsafe(options)
-      const parser = serialization.makeUnsafe()
+      const parser = serialization.makeUnsafe(options)
       let selectedProtocol: McpProtocol.ProtocolAdapter | undefined
       return {
         decode: (data) => {
@@ -3146,8 +3146,8 @@ function mcpJsonRpcSerialization(options?: {
   const serialization = RpcSerialization.jsonRpc({ ...options, controlMessages: false })
   return RpcSerialization.RpcSerialization.of({
     ...serialization,
-    makeUnsafe: () => {
-      const parser = serialization.makeUnsafe()
+    makeUnsafe: (options) => {
+      const parser = serialization.makeUnsafe(options)
       const cancelledIds = new Set<string | number>()
       return {
         decode: parser.decode,

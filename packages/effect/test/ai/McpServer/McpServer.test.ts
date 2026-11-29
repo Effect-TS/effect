@@ -3813,6 +3813,35 @@ describe("McpServer", () => {
         assertTrue(response.result !== undefined)
       }))
 
+    it.effect("should route a client's elicitation result to the pending tool call", () =>
+      Effect.gen(function*() {
+        const tools = Toolkit.make(Tool.make("approve", {
+          success: Schema.Boolean,
+          dependencies: [McpSchema.McpServerClient]
+        }))
+        const handlers = tools.toLayer({
+          approve: () =>
+            McpServer.elicit({ message: "Approve", schema: Schema.Struct({ approved: Schema.Boolean }) }).pipe(
+              Effect.map(({ approved }) => approved),
+              Effect.orDie
+            )
+        })
+        const fixture = yield* makeMcpStdioHarness(
+          McpProtocol.v2025_06_18,
+          undefined,
+          // The stateful stdio server provides McpServerClient to each request.
+          McpServer.toolkit(tools).pipe(Layer.provide(handlers)) as Layer.Layer<never, never, McpServer.McpServer>
+        )
+        yield* fixture.initialize({ elicitation: {} })
+        const call = yield* fixture.startRequest("tools/call", { name: "approve", arguments: {} })
+        const elicitation = yield* fixture.awaitOutboundMethod("elicitation/create")
+        yield* fixture.respond(elicitation.id as number, { action: "accept", content: { approved: true } })
+        assert.deepStrictEqual((yield* call.response).result, {
+          content: [{ type: "text", text: "true" }],
+          isError: false
+        })
+      }))
+
     it.effect("should give each layerStdio server its own protocol in one layer graph", () =>
       Effect.gen(function*() {
         const encoder = new TextEncoder()
