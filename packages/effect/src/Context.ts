@@ -548,16 +548,15 @@ const applyOverlays = (map: Map<string, any>, overlay: Overlay | undefined): voi
   map.set(overlay.key, overlay.value)
 }
 
-// Returns the chain with the entry for `key` holding `value`, in its original
-// position so `mapUnsafe` keeps its order, or `undefined` when the chain does
-// not hold `key`. Loops instead of recursing, because every `add` scans the
-// whole chain and a large `maxDepth` would otherwise overflow the stack.
+// Returns a copy of the chain with `key` set to `value` in its original
+// position, so `mapUnsafe` order is kept, or `undefined` if `key` is absent.
+// Iterative, so a large `maxDepth` cannot overflow the stack.
 const replaceOverlay = (overlay: Overlay | undefined, key: string, value: unknown): Overlay | undefined => {
   let target = overlay
   while (target !== undefined && target.key !== key) target = target.parent
   if (target === undefined) return undefined
   const replaced: Overlay = { key, value, parent: target.parent }
-  // Copy the entries above `target`, head first, onto the replaced entry
+  // Copy only the nodes above `target`; the nodes below it are shared
   let head: Types.Mutable<Overlay> | undefined
   let tail: Types.Mutable<Overlay> | undefined
   for (let node = overlay!; node !== target; node = node.parent!) {
@@ -632,9 +631,9 @@ const overlayLookup = (self: ContextImpl<any>, key: string): unknown => {
  *
  * `options.maxDepth` sets how many distinct services `add` or `merge` keep as
  * overlays before the context is rebased into a flat map (default `8`).
- * Adding a service that is already overlaid replaces it without using a slot;
- * adding another service at the limit triggers the rebase. Lower values make
- * lookups cheaper, higher values make additions to a large base cheaper.
+ * Re-adding an overlaid service replaces it and does not count toward the
+ * limit. Lower values make lookups cheaper, higher values make additions to a
+ * large base cheaper.
  * Invalid values fall back to the default.
  *
  * Contexts derived with `add`, `pick`, `omit`, and `merge` keep the setting
@@ -910,8 +909,7 @@ export const addUnsafe = <Services, I, S>(
 ): Context<Services | I> => {
   const impl = self as ContextImpl<Services>
   const cacheRoot = fiberCachedKeys.has(key) ? undefined : impl.cacheRoot
-  // Overwriting an overlaid key reuses its slot, so nested updates of the
-  // same service never grow the chain towards a rebase.
+  // Replacing an overlaid key keeps the depth, so repeated updates never rebase
   const overlay = replaceOverlay(impl.overlay, key, service)
   if (overlay !== undefined) {
     return makeOverlay(cacheRoot, impl.base, overlay, impl.depth, impl.maxDepth)

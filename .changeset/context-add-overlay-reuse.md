@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Reuse the overlay slot when `Context.add` overwrites a service that was added since the last rebase, so nested `provideService`, `withSpan`, `Effect.fn` and `annotateLogs` calls no longer copy the whole service map every eighth add.
+`Context.add` no longer copies the whole service map when replacing a recently added service, cutting allocation in nested `Effect.provideService`, `Effect.withSpan` and `Effect.fn` calls.
