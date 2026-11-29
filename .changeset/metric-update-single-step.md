@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Run `Metric.update`, `Metric.modify`, `Metric.value` and `Metric.remove` in a single runtime step, so each call allocates less and counts once towards the scheduler's yield budget.
+Reduce the per-call allocation and run-loop cost of `Metric.update`, `Metric.modify`, `Metric.value` and `Metric.remove`.
