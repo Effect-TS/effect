@@ -1745,10 +1745,6 @@ class Reader {
     this.pos += n
     return out
   }
-  // Decoded bytes outlive the parser's buffer, so they are copied, not viewed.
-  takeCopy(n: number): Uint8Array<ArrayBuffer> {
-    return new Uint8Array(this.take(n))
-  }
   // Decode a bounded child value without allocating another reader.
   enter(len: number): number {
     if (this.pos + len > this.end) invalid("complete value", undefined, this.options)
@@ -5175,7 +5171,8 @@ function decodeValueUnchecked(layout: Layout, r: Reader): unknown {
     case "symbol":
       return globalThis.Symbol.for(r.readUtf8(r.end - r.pos))
     case "bytes":
-      return r.takeCopy(r.end - r.pos)
+      // Decoded bytes outlive the input buffer, so they are copied, not viewed.
+      return new Uint8Array(r.take(r.end - r.pos))
     case "bigint":
       return r.zigzag()
     case "i32":
