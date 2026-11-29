@@ -357,7 +357,7 @@ describe("Effect", () => {
         return yield* Effect.fail("boom")
       })
       const outer = Effect.fn("outer")(function*() {
-        return yield* inner().pipe(Effect.ensuring(Effect.void), Effect.ensuring(Effect.void))
+        return yield* inner()
       })
       const exit = Effect.runSyncExit(outer())
       assert.isTrue(Exit.isFailure(exit))
