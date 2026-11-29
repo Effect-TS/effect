@@ -1932,6 +1932,8 @@ const runWithRuntime = Effect.fnUntraced(function*(
         })
     })
   let writeFromClient!: (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
+  // Set when the stdio protocol stops, before RpcServer interrupts the handlers still running.
+  let stdioStopped = false
   const { core, notificationDelivery, notifications } = internalState.get(server)!
   const handlers = requestScoped?.handlers ?? (yield* runtime.installHandlers({
     core,
@@ -2083,9 +2085,14 @@ const runWithRuntime = Effect.fnUntraced(function*(
         if (requests !== undefined && requests.delete(key) && requests.size === 0) {
           activeRequests.delete(clientId)
         }
-        if (active?.cancelled === true) {
+        if (
+          active?.cancelled === true ||
+          // Stopping stdio abandons the requests it interrupts, like a client cancellation.
+          (stdioStopped && response.exit._tag === "Failure" &&
+            response.exit.cause.every((failure) => failure._tag === "Interrupt"))
+        ) {
           if (transport === "custom") return Effect.void
-          if (active.httpPost !== undefined) active.httpPost.expected--
+          if (active?.httpPost !== undefined) active.httpPost.expected--
           cancelledResponses.set(response, response.requestId)
           return protocol.send(clientId, response)
         }
@@ -2108,7 +2115,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
     },
     run: (f) => {
       writeFromClient = f
-      return protocol.run((clientId, request_) => {
+      const run = protocol.run((clientId, request_) => {
         const fiber = Fiber.getCurrent()!
         const request = request_ as unknown as
           | RpcMessage.FromServerEncoded
@@ -2350,6 +2357,14 @@ const runWithRuntime = Effect.fnUntraced(function*(
           }
         }
       })
+      return transport === "stdio"
+        ? Effect.ensuring(
+          run,
+          Effect.sync(() => {
+            stdioStopped = true
+          })
+        )
+        : run
     }
   })
   if (isHttp) {
@@ -2668,7 +2683,8 @@ const layerWithRuntime = (options: {
  * active requests, including tool handlers. Shutdown waits for their
  * finalizers without sending further responses or remote cancellation
  * notifications. Cleanup belongs in handler finalizers or the layer scope;
- * stopping the server does not report a client disconnect.
+ * stopping the server does not report a client disconnect. In either mode,
+ * stopping the server abandons the requests it interrupts without replying.
  *
  * **Gotchas**
  *
