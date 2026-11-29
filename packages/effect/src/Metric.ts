@@ -1769,7 +1769,7 @@ abstract class Metric$<in Input, out State> implements Metric<Input, State> {
         const merged = mergeAttributes(this.attributes, extraAttributes)
         series = {
           key: makeKey(this, merged),
-          attributes: Object.keys(extraAttributes).length > 0 ? merged : this.attributes
+          attributes: seen === "{}" ? this.attributes : merged
         }
         // Bounds the cache for attribute values that never repeat.
         if (cache.size >= 1024) cache.clear()
@@ -2055,34 +2055,39 @@ class SummaryMetric extends Metric$<readonly [value: number, timestamp: number],
 // register.
 class MetricTransform<Input, out State, in Input2> extends Metric$<Input2, State> {
   type: Metric.Type
-  readonly metric: Metric<Input, State>
+  readonly metric: Metric$<Input, State>
   readonly mapInput: (input: Input2, context: Context.Context<never>) => Input
   readonly mapContext: (context: Context.Context<never>) => Context.Context<never>
+  // The attributes added by `withAttributes`, so a nested call can collapse
+  // into one wrapper.
+  readonly added: Metric.Attributes | undefined
 
   constructor(
     metric: Metric<Input, State>,
     mapInput: (input: Input2, context: Context.Context<never>) => Input,
-    mapContext: (context: Context.Context<never>) => Context.Context<never>
+    mapContext: (context: Context.Context<never>) => Context.Context<never>,
+    added?: Metric.Attributes
   ) {
     super(metric.id, metric.description, metric.attributes)
-    this.metric = metric
+    this.metric = metric as Metric$<Input, State>
     this.mapInput = mapInput
     this.mapContext = mapContext
+    this.added = added
     this.type = metric.type
   }
   createHooks(): Metric.Hooks<Input2, State> {
-    return (this.metric as any).createHooks()
+    return this.metric.createHooks() as any
   }
   override valueUnsafe(context: Context.Context<never>, slot: Metric$<any, any> = this): State {
-    return (this.metric as Metric$<Input, State>).valueUnsafe(this.mapContext(context), slot)
+    return this.metric.valueUnsafe(this.mapContext(context), slot)
   }
   override updateUnsafe(input: Input2, context: Context.Context<never>, slot: Metric$<any, any> = this): void {
     const mapped = this.mapContext(context)
-    ;(this.metric as Metric$<Input, State>).updateUnsafe(this.mapInput(input, mapped), mapped, slot)
+    this.metric.updateUnsafe(this.mapInput(input, mapped), mapped, slot)
   }
   override modifyUnsafe(input: Input2, context: Context.Context<never>, slot: Metric$<any, any> = this): void {
     const mapped = this.mapContext(context)
-    ;(this.metric as Metric$<Input, State>).modifyUnsafe(this.mapInput(input, mapped), mapped, slot)
+    this.metric.modifyUnsafe(this.mapInput(input, mapped), mapped, slot)
   }
   override removeUnsafe(context: Context.Context<never>): void {
     removeUnsafe(this.metric, this.mapContext(context))
@@ -3120,7 +3125,13 @@ export const withAttributes: {
   self: Metric<Input, State>,
   attributes: Metric.Attributes
 ): Metric<Input, State> => {
-  return new MetricTransform(self, identity, addAttributesToContext(attributes))
+  // Wrapping a `withAttributes` wrapper adds to it instead, so sibling wrappers
+  // of a shared one pass the base metric stable attribute sets.
+  if (self instanceof MetricTransform && self.added !== undefined) {
+    attributes = mergeAttributes(attributes, self.added)
+    self = self.metric
+  }
+  return new MetricTransform(self, identity, addAttributesToContext(attributes), attributes)
 })
 
 // Metric Snapshots
