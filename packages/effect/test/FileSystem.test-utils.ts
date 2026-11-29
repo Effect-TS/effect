@@ -737,7 +737,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
       }).pipe(Effect.scoped)
     ))
 
-  it("copy duplicates directory trees and replaces files when overwrite is true", () =>
+  it("copy duplicates directory trees with relative symlinks and replaces files when overwrite is true", () =>
     runPromise(
       Effect.gen(function*() {
         const fs = yield* Fs.FileSystem
@@ -746,6 +746,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         const destination = `${root}/destination.txt`
         yield* fs.makeDirectory(`${source}/nested`, { recursive: true })
         yield* fs.writeFileString(`${source}/nested/file.txt`, "source")
+        yield* fs.symlink("file.txt", `${source}/nested/link`)
         yield* fs.writeFileString(destination, "destination")
 
         yield* fs.copy(source, `${root}/copy/`)
@@ -753,6 +754,8 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* fs.writeFileString(`${source}/nested/file.txt`, "changed")
 
         assert.strictEqual(yield* fs.readFileString(`${root}/copy/nested/file.txt`), "source")
+        assert.strictEqual(yield* fs.readLink(`${root}/copy/nested/link`), "file.txt")
+        assert.strictEqual(yield* fs.readFileString(`${root}/copy/nested/link`), "source")
         assert.strictEqual(yield* fs.readFileString(destination), "source")
 
         const missing = `${root}/missing`
@@ -760,25 +763,6 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
           reason: { _tag: "NotFound", method: "copy", pathOrDescriptor: missing }
         })
         assert.strictEqual(yield* fs.readFileString(destination), "source")
-      }).pipe(Effect.scoped)
-    ))
-
-  it("copy preserves relative symlinks in a directory", () =>
-    runPromise(
-      Effect.gen(function*() {
-        const fs = yield* Fs.FileSystem
-        const root = yield* fs.makeTempDirectoryScoped()
-        const source = `${root}/source`
-        const destination = `${root}/copy`
-        yield* fs.makeDirectory(source)
-        yield* fs.writeFileString(`${source}/target`, "content")
-        yield* fs.symlink("target", `${source}/link`)
-
-        yield* fs.copy(source, destination)
-        yield* fs.remove(source, { recursive: true })
-
-        assert.strictEqual(yield* fs.readLink(`${destination}/link`), "target")
-        assert.strictEqual(yield* fs.readFileString(`${destination}/link`), "content")
       }).pipe(Effect.scoped)
     ))
 
