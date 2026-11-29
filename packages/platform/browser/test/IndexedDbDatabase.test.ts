@@ -299,7 +299,19 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
       const rebuilt = yield* build(V1)
       yield* IndexedDbDatabase.IndexedDbDatabase.use((database) => database.rebuild).pipe(Effect.provide(rebuilt))
       const initial = yield* build(V1)
+      let notified = false
+      yield* V1.getQueryBuilder.pipe(
+        Effect.flatMap((api) =>
+          api.use((database) => {
+            database.onversionchange = () => {
+              notified = true
+            }
+          })
+        ),
+        Effect.provide(initial)
+      )
       yield* build(V2)
+      assert.isTrue(notified)
 
       for (const context of [initial, rebuilt]) {
         const api = yield* V1.getQueryBuilder.pipe(Effect.provide(context))
@@ -308,6 +320,6 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
         assert.strictEqual(select.reason, "TransactionError")
         assert.strictEqual(transaction.reason, "TransactionError")
       }
-    }).pipe(Effect.scoped)
+    })
   })
 })

@@ -502,7 +502,7 @@ const layer = <DatabaseName extends string>(
           const idbRequest = event.target as IDBRequest<IDBDatabase>
           const db = idbRequest.result
           // Let newer versions (e.g. in another tab) upgrade instead of being blocked
-          db.onversionchange = () => db.close()
+          db.addEventListener("versionchange", () => db.close())
           MutableRef.set(database, db)
           if (fiber) {
             // ensure migration errors are propagated
