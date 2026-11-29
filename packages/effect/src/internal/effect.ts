@@ -5090,30 +5090,44 @@ export const head = <A, E, R>(
     return result.done ? fail(new NoSuchElementError()) : succeed(result.value)
   })
 
+const arrayValues = Array.prototype[Symbol.iterator]
+
+// Runs inside the `suspend` of `forEach`.
 const forEachSequential = <A, B, E, R>(
   iterable: Iterable<A>,
   f: (a: A, index: number) => Effect.Effect<B, E, R>,
   options?: {
     readonly discard?: boolean | undefined
   }
-) =>
-  suspend(() => {
-    const out: Array<B> | undefined = options?.discard ? undefined : []
-    const iterator = iterable[Symbol.iterator]()
+): Effect.Effect<any, E, R> => {
+  const out: Array<B> | undefined = options?.discard ? undefined : []
+  const iterate = iterable[Symbol.iterator]
+  let index = 0
+  let loop: Effect.Effect<void, E, R>
+  if (iterate === arrayValues) {
+    // Same reads as the array iterator, including the live length, without a
+    // result object per item.
+    const items = iterable as ReadonlyArray<A>
+    if (items.length === 0) return out ? succeed(out) : void_
+    loop = whileLoop({
+      while: () => index < items.length,
+      body: () => f(items[index], index++),
+      step: out ? (b) => out.push(b) : constVoid
+    })
+  } else {
+    const iterator = iterate.call(iterable)
     let state = iterator.next()
-    let index = 0
-    return as(
-      whileLoop({
-        while: () => !state.done,
-        body: () => f(state.value!, index++),
-        step: (b) => {
-          if (out) out.push(b)
-          state = iterator.next()
-        }
-      }),
-      out
-    )
-  })
+    loop = whileLoop({
+      while: () => !state.done,
+      body: () => f(state.value!, index++),
+      step: (b) => {
+        if (out) out.push(b)
+        state = iterator.next()
+      }
+    })
+  }
+  return out ? as(loop, out) : loop
+}
 
 /** @internal */
 export const resolveConcurrency = (concurrency: Concurrency | undefined): number =>
