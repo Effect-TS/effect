@@ -550,12 +550,27 @@ const applyOverlays = (map: Map<string, any>, overlay: Overlay | undefined): voi
 
 // Returns the chain with the entry for `key` holding `value`, in its original
 // position so `mapUnsafe` keeps its order, or `undefined` when the chain does
-// not hold `key`.
+// not hold `key`. Loops instead of recursing, because every `add` scans the
+// whole chain and a large `maxDepth` would otherwise overflow the stack.
 const replaceOverlay = (overlay: Overlay, key: string, value: unknown): Overlay | undefined => {
-  if (overlay.key === key) return { key, value, parent: overlay.parent }
-  if (overlay.parent === undefined) return undefined
-  const parent = replaceOverlay(overlay.parent, key, value)
-  return parent === undefined ? undefined : { key: overlay.key, value: overlay.value, parent }
+  let target: Overlay | undefined = overlay
+  while (target.key !== key) {
+    target = target.parent
+    if (target === undefined) return undefined
+  }
+  const replaced: Overlay = { key, value, parent: target.parent }
+  if (target === overlay) return replaced
+  // Copy the entries above `target`, head first, onto the replaced entry
+  const head: { key: string; value: unknown; parent: Overlay } = {
+    key: overlay.key,
+    value: overlay.value,
+    parent: replaced
+  }
+  let tail = head
+  for (let node = overlay.parent!; node !== target; node = node.parent!) {
+    tail = tail.parent = { key: node.key, value: node.value, parent: replaced }
+  }
+  return head
 }
 
 const flatten = (self: ContextImpl<any>): ReadonlyMap<string, any> => {
