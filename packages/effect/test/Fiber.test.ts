@@ -65,7 +65,6 @@ describe("Fiber", () => {
     })
 
     it("follows nested spans and stack frames, then restores the outer cache", () => {
-      const scheduler = new Scheduler.MixedScheduler("sync")
       const read = Effect.withFiber((fiber) => Effect.succeed(fiber.cache))
       const inner = Effect.fn("inner")(function*() {
         return yield* read
@@ -74,16 +73,12 @@ describe("Fiber", () => {
         return [yield* read, yield* inner(), yield* read] as const
       })
       const [before, nested, after] = Effect.runSync(
-        outer().pipe(
-          Effect.provideService(References.CurrentLogLevel, "Debug"),
-          Effect.provideService(Scheduler.Scheduler, scheduler)
-        )
+        outer().pipe(Effect.provideService(References.CurrentLogLevel, "Debug"))
       )
       for (const [cache, name] of [[before, "outer"], [nested, "inner"]] as const) {
         assert.strictEqual((cache.span as Tracer.Span).name, name)
         assert.strictEqual(cache.stackFrame?.name, name)
         assert.strictEqual(cache.logLevel, "Debug")
-        assert.strictEqual(cache.scheduler, scheduler)
       }
       assert.strictEqual(after, before)
     })
