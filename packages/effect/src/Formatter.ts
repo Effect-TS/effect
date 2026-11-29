@@ -311,21 +311,16 @@ export function formatJson(input: unknown, options?: {
   readonly space?: number | string | undefined
 }): string {
   const ancestors: Array<object> = []
-  // Holders known to have only data properties, so a key can be read directly.
-  // Depth-first traversal means the holder is the last ancestor pushed.
-  const plain: Array<boolean> = []
   let sources: WeakMap<object, object> | undefined
   return JSON.stringify(
     input,
     function(this: object, key: string, value: unknown) {
-      while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) {
-        ancestors.pop()
-        plain.pop()
-      }
-      // The root holder is the wrapper JSON.stringify creates around the input.
-      const original = ancestors.length === 0 || plain[plain.length - 1]
+      // Every holder is either a redacting view or has no getters, so a key
+      // outside a view can be read directly without a property descriptor.
+      const source = sources?.get(this)
+      const original = source === undefined
         ? (this as any)[key]
-        : Object.getOwnPropertyDescriptor(sources?.get(this) ?? this, key)?.value
+        : Object.getOwnPropertyDescriptor(source, key)?.value
       const redacted = hasProperty(original, symbolRedactable)
         ? redact(original)
         : redact(value)
@@ -338,27 +333,23 @@ export function formatJson(input: unknown, options?: {
       const current = redacted instanceof Error && !hasProperty(redacted, "toJSON")
         ? { ...redacted, name: redacted.name, message: redacted.message }
         : redacted
+      while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) {
+        ancestors.pop()
+      }
       if (ancestors.includes(redacted)) {
         return undefined // circular reference
       }
       ancestors.push(redacted)
-      plain.push(false)
       if (current !== redacted) {
         ancestors.push(current)
-        plain.push(false)
       }
       // Leave boxed primitives intact so JSON.stringify can unbox them natively.
-      if (!hasGetter(current)) {
-        plain[plain.length - 1] = true
-        return current
-      }
-      if (isJsonPrimitiveWrapper(current)) {
+      if (!hasGetter(current) || isJsonPrimitiveWrapper(current)) {
         return current
       }
       const view = redactingView(current)
       ;(sources ??= new WeakMap()).set(view, current)
       ancestors.push(view)
-      plain.push(false)
       return view
     },
     options?.space
