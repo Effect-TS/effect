@@ -341,6 +341,25 @@ describe("Pool", () => {
       yield* Effect.timeout(Fiber.joinAll(fibers), Duration.seconds(1))
     }))
 
+  it.effect("stops acquiring once the last waiting borrower has its failure", () =>
+    Effect.gen(function*() {
+      let attempts = 0
+      const pool = yield* Pool.make({
+        acquire: Effect.suspend(() =>
+          Effect.delay(++attempts === 1 ? Effect.fail("boom") : Effect.succeed(attempts), "20 millis")
+        ),
+        size: 1
+      })
+      const failed = yield* Effect.forkChild(Effect.flip(Effect.scoped(Pool.get(pool))))
+      yield* TestClock.adjust("20 millis")
+      strictEqual(yield* Fiber.join(failed), "boom")
+      yield* TestClock.adjust("1 second")
+      strictEqual(attempts, 1)
+      const next = yield* Effect.forkChild(Effect.scoped(Pool.get(pool)))
+      yield* TestClock.adjust("20 millis")
+      strictEqual(yield* Fiber.join(next), 2)
+    }))
+
   it.effect("compositional retry", () =>
     Effect.gen(function*() {
       const cond = (i: number) => (i <= 10 ? Effect.fail(i) : Effect.succeed(i))
