@@ -725,9 +725,14 @@ describe("EventLog", () => {
       assert.deepStrictEqual(yield* Ref.get(projection), ["user-1"])
     }))
 
-  it.effect("replays through compactors before a replay layer is ready, and replays only the given groups", () =>
+  it.effect("replays through compactors in id order before a replay layer is ready, and replays only the given groups", () =>
     Effect.gen(function*() {
-      const journalLayer = Layer.succeed(EventJournal.EventJournal, yield* EventJournal.makeMemory)
+      const journal = yield* EventJournal.makeMemory
+      // The journal promises no read order.
+      const journalLayer = Layer.succeed(EventJournal.EventJournal, {
+        ...journal,
+        entries: Effect.map(journal.entries, (entries) => entries.slice().reverse())
+      })
       const handled = yield* Ref.make<ReadonlyArray<number>>([])
       const record = ({ payload }: { readonly payload: typeof ItemPayload.Type }) =>
         Ref.update(handled, (values) => [...values, payload.item])
@@ -738,7 +743,11 @@ describe("EventLog", () => {
           Layer.mergeAll(
             EventLog.group(ItemGroup, (handlers) => handlers.handle("ItemAdded", record)),
             EventLog.group(UncompactedItemGroup, (handlers) => handlers.handle("ItemObserved", record)),
-            EventLog.groupCompaction(ItemGroup, ({ events, write }) => write("ItemAdded", events.at(-1)!.payload))
+            // Spans both groups, so replaying only one of them skips it.
+            EventLog.groupCompaction(
+              ItemGroup.add({ tag: "ItemObserved", primaryKey: (payload) => payload.list, payload: ItemPayload }),
+              ({ events, write }) => write(events.at(-1)!._tag, events.at(-1)!.payload)
+            )
           ).pipe(Layer.provide(EventLog.layerRegistry)),
           options
         ).pipe(
@@ -759,9 +768,9 @@ describe("EventLog", () => {
       yield* Ref.set(handled, [])
 
       yield* Effect.gen(function*() {
-        assert.deepStrictEqual(yield* Ref.get(handled), [2, 3])
-        yield* EventLog.EventLog.use((log) => log.replay({ groups: [UncompactedItemGroup] }))
-        assert.deepStrictEqual(yield* Ref.get(handled), [2, 3, 3])
+        assert.deepStrictEqual(yield* Ref.get(handled), [3])
+        yield* EventLog.EventLog.use((log) => log.replay({ groups: [ItemGroup] }))
+        assert.deepStrictEqual(yield* Ref.get(handled), [3, 1, 2])
       }).pipe(Effect.provide(makeLayer({ replay: true })))
     }))
 

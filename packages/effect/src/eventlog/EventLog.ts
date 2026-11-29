@@ -145,7 +145,8 @@ export class EventLog extends Context.Service<EventLog, {
    *
    * Entries are compacted and applied as a new replica applies one remote
    * batch: in `Entry.Order`, with no conflicts, under the journal lock and in
-   * one `HandlerTransaction`. A handler or decode failure is a defect.
+   * one `HandlerTransaction`. A handler or decode failure is a defect. A
+   * compactor that also covers events outside `groups` is skipped.
    *
    * The projection must be empty first, because handlers that accumulate
    * apply every entry again. Handlers must already tolerate running more than
@@ -1253,6 +1254,13 @@ const compactionDelayMillis = { min: 60 * 1000, max: 5 * 60 * 1000 }
 // How many input batch headers share one journal lookup and one fetch.
 const compactionLookupBatches = 16
 
+const isSubset = (set: ReadonlySet<string>, of: ReadonlySet<string>): boolean => {
+  for (const value of set) {
+    if (!of.has(value)) return false
+  }
+  return true
+}
+
 const isNotFound = (error: EventLogRemoteError): boolean =>
   EventLogProtocolError.is(error.cause) && error.cause.code === "NotFound"
 
@@ -1286,8 +1294,10 @@ const make = Effect.gen(function*() {
     return false
   }
 
-  // Callers sort the output by anchor, so its order is irrelevant.
-  const compact = Effect.fnUntraced(function*(input: ReadonlyArray<Entry>) {
+  // Callers sort the output by anchor, so its order is irrelevant. With
+  // `selected`, a compactor that also covers other events would see only part
+  // of its group, so its entries pass through unchanged.
+  const compact = Effect.fnUntraced(function*(input: ReadonlyArray<Entry>, selected?: ReadonlySet<string>) {
     const output: Array<Entry> = []
     const inputs = new Map<string, Entry>()
     const outputCounts = new Map<Entry, number>()
@@ -1302,7 +1312,7 @@ const make = Effect.gen(function*() {
     for (const entry of input) {
       inputs.set(entry.idString, entry)
       const compactor = registry.compactors.get(entry.event)
-      if (!compactor) {
+      if (!compactor || (selected !== undefined && !isSubset(compactor.events, selected))) {
         output.push(entry)
         continue
       }
@@ -1603,17 +1613,15 @@ const make = Effect.gen(function*() {
     entries: journal.entries,
     replay: Effect.fnUntraced(
       function*(options) {
-        let entries = yield* journal.entries
-        const groups = options?.groups
-        if (groups !== undefined) {
-          const tags = new Set(groups.flatMap((group) =>
-            Object.keys(group.events)
-          ))
-          entries = entries.filter((entry) =>
-            tags.has(entry.event)
-          )
-        }
-        if (registry.compactors.size > 0) entries = yield* compact(entries)
+        const tags = options?.groups && new Set(options.groups.flatMap((group) =>
+          Object.keys(group.events)
+        ))
+        // The journal promises no read order, and compactors expect id order.
+        let entries = (yield* journal.entries).filter((entry) =>
+          tags === undefined || tags.has(entry.event)
+        )
+          .sort(Entry.Order)
+        if (registry.compactors.size > 0) entries = yield* compact(entries, tags)
         if (!Arr.isReadonlyArrayNonEmpty(entries)) return
         // With no stored entries added, the index sorts the batch by anchor and
         // gives every entry empty conflicts, as a new replica receives it.
@@ -1684,6 +1692,9 @@ export const layerEventLog: Layer.Layer<EventLog | Registry, never, EventJournal
  * for projections that start empty, such as in-memory ones; a persisted
  * projection would apply every entry again on each start. Only compactors
  * registered by the supplied layer take part, and a journal failure dies.
+ * The supplied layer itself is built before the replay, so an event it writes
+ * or a remote it registers is applied twice; provide those on top of the
+ * returned layer instead.
  *
  * @see {@link schema} for creating the schema argument from event groups
  * @see {@link group} for building the handler layer consumed by this layer
