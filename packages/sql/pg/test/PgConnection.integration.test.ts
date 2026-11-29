@@ -408,7 +408,6 @@ it.layer(PgContainer.layer, { timeout: "30 seconds" })("PgConnection", (it) => {
       const connection = yield* makeConnection()
       const values = [
         { months: 0, days: 0, microseconds: BigInt(0), extra: 1 },
-        // `microseconds` is inherited, so the own fields are months, days and extra.
         Object.assign(Object.create({ microseconds: BigInt(0) }), { months: 0, days: 0, extra: 1 })
       ]
       for (const value of values) {

@@ -1103,8 +1103,7 @@ const inferScalar = (value: unknown): PgTypes.Parameter => {
       new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     )
   }
-  // Only the exact own keys of a decoded interval, so no field is dropped. The
-  // interval codec checks the field types when encoding.
+  // Reject extra fields rather than discard them; the codec validates field types.
   if (
     typeof value === "object" && Reflect.ownKeys(value).length === 3 &&
     Object.hasOwn(value, "months") && Object.hasOwn(value, "days") && Object.hasOwn(value, "microseconds")

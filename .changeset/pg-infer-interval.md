@@ -2,4 +2,4 @@
 "@effect/sql-pg": patch
 ---
 
-Fix `PgClient` failing with `CodecError` when a decoded `interval` value is passed back as a query parameter.
+Allow `PgClient` to bind decoded intervals as query parameters, individually or in arrays, without a `PgTypes.interval` wrapper.
