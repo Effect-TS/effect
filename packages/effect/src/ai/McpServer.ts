@@ -1932,7 +1932,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
         })
     })
   let writeFromClient!: (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
-  // Set when the stdio protocol stops, before RpcServer interrupts the handlers still running.
+  // Set when stdio stops, before RpcServer interrupts handlers; their interrupts are then treated as cancellations.
   let stdioStopped = false
   const { core, notificationDelivery, notifications } = internalState.get(server)!
   const handlers = requestScoped?.handlers ?? (yield* runtime.installHandlers({
@@ -2087,7 +2087,6 @@ const runWithRuntime = Effect.fnUntraced(function*(
         }
         if (
           active?.cancelled === true ||
-          // Stopping stdio abandons the requests it interrupts, like a client cancellation.
           (stdioStopped && response.exit._tag === "Failure" && response.exit.cause.length > 0 &&
             response.exit.cause.every((failure) => failure._tag === "Interrupt"))
         ) {
