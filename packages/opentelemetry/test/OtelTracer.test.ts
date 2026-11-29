@@ -164,6 +164,7 @@ describe("Tracer", () => {
       Effect.gen(function*() {
         const active = Effect.sync(() => OtelApi.context.active())
         const services = yield* Effect.context<never>()
+        const outer = yield* Effect.currentSpan
         const context = yield* active
         assert.strictEqual(yield* active, context)
 
@@ -178,6 +179,7 @@ describe("Tracer", () => {
           () => Effect.runSyncWith(services)(active)
         )
         assert.strictEqual(other.getValue(key), "kept")
+        assert.strictEqual(OtelApi.trace.getSpanContext(other)?.spanId, outer.spanId)
       }).pipe(
         Effect.withSpan("outer"),
         Effect.provide(TracingLayer)
