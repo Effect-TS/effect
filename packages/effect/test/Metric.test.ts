@@ -261,8 +261,9 @@ describe("Metric", () => {
       }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
     it("updates a metric wrapped by another copy of the module", async () => {
-      // @ts-expect-error a query string loads a second instance of the module
-      const Other: typeof Metric = await import("../src/Metric.ts?copy")
+      // A query string loads a second instance of the module.
+      const copy = "../src/Metric.ts?copy"
+      const Other: typeof Metric = await import(copy)
       const context = Context.make(Metric.MetricRegistry, new Map())
       const counter = Metric.counter(nextId())
       const wrapped = Other.withAttributes(counter, { route: "/users" })
