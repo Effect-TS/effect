@@ -30,12 +30,13 @@ const ecdsa = [
 const rsaPss2048 = Signature.rsaPss({ hash: Digest.sha256, modulusLength: 2048 })
 const rsaPkcs1v15_2048 = Signature.rsaPkcs1v15({ hash: Digest.sha256, modulusLength: 2048 })
 
-// Each parameter set with its node:crypto name and its FIPS 204 public key and
-// signature lengths.
+// Each parameter set with its FIPS 204 public key and signature lengths, and
+// the SHA-256 of the public key for the seed 0707…07 from node:crypto
+// (OpenSSL), which Deno's node:crypto cannot compute.
 const mlDsa = [
-  [Signature.mlDsa44, "ml-dsa-44", 1312, 2420],
-  [Signature.mlDsa65, "ml-dsa-65", 1952, 3309],
-  [Signature.mlDsa87, "ml-dsa-87", 2592, 4627]
+  [Signature.mlDsa44, 1312, 2420, "86c769d3b468de487eb9a09f242f7fa0b997a07ef4ded49627e7bf9539f28b62"],
+  [Signature.mlDsa65, 1952, 3309, "d3a1e51ecf491b79ca7691bd269271f8d8e8d94313a6abcc6c8ae8bc34b5f9aa"],
+  [Signature.mlDsa87, 2592, 4627, "9e1e860361994891b3165e611dc5aefcdd37dfbf5f247943daaeb57141fe7b6e"]
 ] as const
 
 const seeded = Layer.succeed(SecureRandom.SecureRandom, SecureRandom.make((size) => new Uint8Array(size).fill(7)))
@@ -155,27 +156,23 @@ describe("Signature", () => {
       assert.isTrue(nodeVerify("sha256", yield* Signature.toBytes(pkcs1.publicKey), pkcs1Signed))
     }).pipe(Effect.provide(layer)))
 
-  it.effect("signs ML-DSA with keys from a SecureRandom seed, interoperating with node:crypto", () =>
+  it.effect("signs ML-DSA with keys from a SecureRandom seed", () =>
     Effect.gen(function*() {
       const signature = yield* Signature.Signature
       const seed = new Uint8Array(32).fill(7)
-      for (const [algorithm, asymmetricKeyType, publicLength, signatureLength] of mlDsa) {
+      for (const [algorithm, publicLength, signatureLength, publicDigest] of mlDsa) {
         const { privateKey, publicKey } = yield* signature.generateKeyPair(algorithm)
         assert.strictEqual(privateKey.algorithm, algorithm)
         assert.deepStrictEqual(yield* Signature.toBytes(privateKey), seed)
 
         // Public keys hold the raw FIPS 204 encoding.
-        const nodePublic = NodeCrypto.createPublicKey(
-          NodeCrypto.createPrivateKey({ key: Buffer.from(seed), format: "raw-seed", asymmetricKeyType })
-        )
-        const raw = new Uint8Array(nodePublic.export({ format: "raw-public" }))
+        const raw = yield* Signature.toBytes(publicKey)
         assert.strictEqual(raw.length, publicLength)
-        assert.deepStrictEqual(yield* Signature.toBytes(publicKey), raw)
+        assert.strictEqual(NodeCrypto.createHash("sha256").update(raw).digest("hex"), publicDigest)
         assert.deepStrictEqual(yield* Signature.toBytes(yield* signature.publicKeyOf(privateKey)), raw)
 
         const signed = yield* signature.sign(privateKey, data)
         assert.strictEqual(signed.length, signatureLength)
-        assert.isTrue(NodeCrypto.verify(null, data, nodePublic, signed))
         const imported = yield* Signature.publicKey(algorithm, raw)
         assert.isTrue(yield* signature.verify(imported, signed, data))
         assert.isFalse(yield* signature.verify(imported, signed, encode("other")))
