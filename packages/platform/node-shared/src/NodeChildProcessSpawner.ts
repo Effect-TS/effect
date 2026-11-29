@@ -324,11 +324,20 @@ const makeWith = Effect.fnUntraced(function*(
     inputFailure: Deferred.Deferred<never, PlatformError.PlatformError>
   ) => Effect.forkScoped(Stream.run(Stream.tapError(stream, (error) => Deferred.fail(inputFailure, error)), sink))
 
+  // A pipeline stage's outputs that are not forwarded to the next stage cannot
+  // be read, so they are discarded rather than left to fill up and block it
+  const isDiscarded = (pipe: ChildProcess.PipeOptions | undefined, fd: number): boolean => {
+    if (Predicate.isUndefined(pipe)) return false
+    const from = pipe.from ?? "stdout"
+    return from === "all" ? fd > 2 : fd !== (from === "stderr" ? 2 : ChildProcess.parseFdName(from) ?? 1)
+  }
+
   const setupAdditionalFds = Effect.fnUntraced(function*(
     command: ChildProcess.StandardCommand,
     childProcess: SpawnedProcess,
     additionalFds: ReadonlyArray<ResolvedAdditionalFd>,
-    inputFailure: Deferred.Deferred<never, PlatformError.PlatformError>
+    inputFailure: Deferred.Deferred<never, PlatformError.PlatformError>,
+    pipe: ChildProcess.PipeOptions | undefined
   ) {
     if (additionalFds.length === 0) {
       return {
@@ -408,7 +417,11 @@ const makeWith = Effect.fnUntraced(function*(
           break
         }
         case "output": {
-          setupOutput(fd, nodeStream, config.sink)
+          if (!isDiscarded(pipe, fd)) {
+            setupOutput(fd, nodeStream, config.sink)
+          } else if (nodeStream && "read" in nodeStream) {
+            nodeStream.on("error", () => {}).resume()
+          }
           break
         }
         case "duplex": {
@@ -688,12 +701,13 @@ const makeWith = Effect.fnUntraced(function*(
   }
 
   const spawnCommand: (
-    command: ChildProcess.Command
+    command: ChildProcess.Command,
+    pipe?: ChildProcess.PipeOptions | undefined
   ) => Effect.Effect<
     ChildProcessHandle,
     PlatformError.PlatformError,
     Scope.Scope
-  > = Effect.fnUntraced(function*(cmd) {
+  > = Effect.fnUntraced(function*(cmd, pipe) {
     switch (cmd._tag) {
       case "StandardCommand": {
         if (cmd.options.shell !== undefined && cmd.options.shell !== false && cmd.args.length > 0) {
@@ -708,6 +722,11 @@ const makeWith = Effect.fnUntraced(function*(
         const stderrConfig = resolveOutputOption(cmd.options, "stderr")
         const resolvedAdditionalFds = resolveAdditionalFds(cmd.options)
         const stdio = buildStdioArray(stdinConfig, stdoutConfig, stderrConfig, resolvedAdditionalFds)
+        for (const fd of [1, 2]) {
+          if (isDiscarded(pipe, fd) && (stdio[fd] === "pipe" || stdio[fd] === "overlapped")) {
+            stdio[fd] = "ignore"
+          }
+        }
         const invalidArgument = findNulCharacter(cmd) ?? findInvalidFd(stdio)
         if (invalidArgument !== undefined) {
           return yield* Effect.fail(PlatformError.badArgument({
@@ -785,7 +804,7 @@ const makeWith = Effect.fnUntraced(function*(
         const stdin = yield* Scope.provide(inputScope)(setupChildStdin(cmd, childProcess, stdinConfig, inputFailure))
         const { all, stderr, stdout } = setupChildOutputStreams(cmd, childProcess, stdoutConfig, stderrConfig)
         const { getInputFd, getOutputFd } = yield* Scope.provide(inputScope)(
-          setupAdditionalFds(cmd, childProcess, resolvedAdditionalFds, inputFailure)
+          setupAdditionalFds(cmd, childProcess, resolvedAdditionalFds, inputFailure, pipe)
         )
         // Fails once the exit status can no longer be observed
         const isRunning = Effect.suspend(() =>
@@ -838,7 +857,7 @@ const makeWith = Effect.fnUntraced(function*(
         const { commands, pipeOptions } = flattenCommand(cmd)
         const [root, ...pipeline] = commands
 
-        const handles = [yield* spawnCommand(root)]
+        const handles = [yield* spawnCommand(root, pipeOptions[0])]
 
         for (let i = 0; i < pipeline.length; i++) {
           const command = pipeline[i]
@@ -850,47 +869,25 @@ const makeWith = Effect.fnUntraced(function*(
             Effect.succeed(getSourceStream(handles[handles.length - 1], options.from))
           )
 
-          // Determine where to pipe: stdin or custom fd
-          const toOption = options.to ?? "stdin"
-
-          if (toOption === "stdin") {
-            // Pipe to stdin (default behavior)
-            handles.push(
-              yield* spawnCommand(ChildProcess.make(command.command, command.args, {
-                ...command.options,
-                stdin: { ...stdinConfig, stream: sourceStream }
-              }))
-            )
+          // Pipe to a custom fd (fd3, fd4, etc.), or to stdin by default and for
+          // invalid fd names
+          const fd = ChildProcess.parseFdName(options.to ?? "stdin")
+          let stageOptions: ChildProcess.CommandOptions
+          if (Predicate.isNotUndefined(fd)) {
+            const fdName = ChildProcess.fdName(fd) as `fd${number}`
+            const existingFds = command.options.additionalFds ?? {}
+            const existingFd = existingFds[fdName]
+            const fdConfig: ChildProcess.AdditionalFdConfig =
+              typeof existingFd === "object" && existingFd.type === "duplex"
+                ? { ...existingFd, stream: sourceStream }
+                : { type: "input", stream: sourceStream }
+            stageOptions = { ...command.options, additionalFds: { ...existingFds, [fdName]: fdConfig } }
           } else {
-            // Pipe to custom fd (fd3, fd4, etc.)
-            const fd = ChildProcess.parseFdName(toOption)
-            if (Predicate.isNotUndefined(fd)) {
-              const fdName = ChildProcess.fdName(fd) as `fd${number}`
-              const existingFds = command.options.additionalFds ?? {}
-              const existingFd = existingFds[fdName]
-              const fdConfig: ChildProcess.AdditionalFdConfig =
-                typeof existingFd === "object" && existingFd.type === "duplex"
-                  ? { ...existingFd, stream: sourceStream }
-                  : { type: "input", stream: sourceStream }
-              handles.push(
-                yield* spawnCommand(ChildProcess.make(command.command, command.args, {
-                  ...command.options,
-                  additionalFds: {
-                    ...existingFds,
-                    [fdName]: fdConfig
-                  }
-                }))
-              )
-            } else {
-              // Invalid fd name, fall back to stdin
-              handles.push(
-                yield* spawnCommand(ChildProcess.make(command.command, command.args, {
-                  ...command.options,
-                  stdin: { ...stdinConfig, stream: sourceStream }
-                }))
-              )
-            }
+            stageOptions = { ...command.options, stdin: { ...stdinConfig, stream: sourceStream } }
           }
+          handles.push(
+            yield* spawnCommand(ChildProcess.make(command.command, command.args, stageOptions), pipeOptions[i + 1])
+          )
         }
 
         const handle = handles[handles.length - 1]

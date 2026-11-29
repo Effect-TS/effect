@@ -804,6 +804,16 @@ export const suite = (
             assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
             assert.strictEqual(output, "error")
           }))
+
+        it.effect("should not block on large unforwarded output from earlier stages", () =>
+          Effect.gen(function*() {
+            const handle = yield* ChildProcess.make("sh", ["-c", "head -c 2000000 /dev/zero >&2; echo payload"]).pipe(
+              ChildProcess.pipeTo(ChildProcess.make("sh", ["-c", "cat >&2; head -c 2000000 /dev/zero"])),
+              ChildProcess.pipeTo(ChildProcess.make`cat`, { from: "stderr" })
+            )
+
+            assert.strictEqual(yield* decodeByteStream(handle.stdout), "payload")
+          }))
       })
 
       describe("error handling", () => {
@@ -1064,6 +1074,15 @@ export const suite = (
             assert.strictEqual(stdout, "stdout")
             assert.strictEqual(stderr, "stderr")
             assert.strictEqual(fd3Output, "fd3")
+          }))
+
+        it.effect("should not block on a large unforwarded output fd from an earlier stage", () =>
+          Effect.gen(function*() {
+            const handle = yield* ChildProcess.make("sh", ["-c", "head -c 2000000 /dev/zero >&3 && echo payload"], {
+              additionalFds: { fd3: { type: "output" } }
+            }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
+
+            assert.strictEqual(yield* decodeByteStream(handle.stdout), "payload")
           }))
 
         describe("duplex", () => {

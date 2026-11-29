@@ -149,6 +149,21 @@ const make = Effect.gen(function*() {
       ? "null"
       : "inherit"
 
+  // A pipeline stage's outputs that are not forwarded to the next stage cannot
+  // be read, so they are discarded rather than left to fill up and block it
+  const resolveStageOutput = (
+    options: ChildProcess.CommandOptions,
+    streamName: "stdout" | "stderr",
+    pipe: ChildProcess.PipeOptions | undefined
+  ): ChildProcess.StdoutConfig => {
+    const config = resolveOutputOption(options, streamName)
+    const from = pipe?.from ?? "stdout"
+    return pipe !== undefined && from !== "all" && from !== streamName &&
+        outputToStdioOption(config.stream) === "piped"
+      ? { stream: "ignore" }
+      : config
+  }
+
   const setupChildStdin = (
     command: ChildProcess.StandardCommand,
     childProcess: Deno.ChildProcess,
@@ -266,8 +281,12 @@ const make = Effect.gen(function*() {
   }
 
   const spawnCommand: (
-    command: ChildProcess.Command
-  ) => Effect.Effect<ChildProcessHandle, PlatformError.PlatformError, Scope.Scope> = Effect.fnUntraced(function*(cmd) {
+    command: ChildProcess.Command,
+    pipe?: ChildProcess.PipeOptions | undefined
+  ) => Effect.Effect<ChildProcessHandle, PlatformError.PlatformError, Scope.Scope> = Effect.fnUntraced(function*(
+    cmd,
+    pipe
+  ) {
     switch (cmd._tag) {
       case "StandardCommand": {
         if (cmd.options.additionalFds !== undefined) {
@@ -278,8 +297,8 @@ const make = Effect.gen(function*() {
         }
 
         const stdinConfig = resolveStdinOption(cmd.options)
-        const stdoutConfig = resolveOutputOption(cmd.options, "stdout")
-        const stderrConfig = resolveOutputOption(cmd.options, "stderr")
+        const stdoutConfig = resolveStageOutput(cmd.options, "stdout", pipe)
+        const stderrConfig = resolveStageOutput(cmd.options, "stderr", pipe)
         if (
           typeof stdinConfig.stream === "number" ||
           typeof stdoutConfig.stream === "number" ||
@@ -410,7 +429,7 @@ const make = Effect.gen(function*() {
       case "PipedCommand": {
         const { commands, pipeOptions } = flattenCommand(cmd)
         const [root, ...pipeline] = commands
-        const handles = [yield* spawnCommand(root)]
+        const handles = [yield* spawnCommand(root, pipeOptions[0])]
 
         for (let i = 0; i < pipeline.length; i++) {
           const command = pipeline[i]
@@ -426,10 +445,13 @@ const make = Effect.gen(function*() {
           }
           const sourceStream = getSourceStream(handles[handles.length - 1], from)
           handles.push(
-            yield* spawnCommand(ChildProcess.make(command.command, command.args, {
-              ...command.options,
-              stdin: { ...stdinConfig, stream: sourceStream }
-            }))
+            yield* spawnCommand(
+              ChildProcess.make(command.command, command.args, {
+                ...command.options,
+                stdin: { ...stdinConfig, stream: sourceStream }
+              }),
+              pipeOptions[i + 1]
+            )
           )
         }
 
