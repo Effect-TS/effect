@@ -117,11 +117,11 @@ export const make: Effect.Effect<Tracer.Tracer, never, OtelTracer> = Effect.map(
           return primitive["~effect/Effect/evaluate"](fiber)
         }
 
-        // This runs for every step of a fiber inside a span, so the context
-        // derived for a span is kept while the active context stays the same.
+        // Runs for every fiber step inside a span, so the derived context is
+        // reused until the active context changes.
         const active = Otel.context.active()
         let installed = installedContexts.get(currentSpan)
-        // Re-entered from inside this span: its context is already active.
+        // Re-entered from this span: its context is already active.
         if (installed?.context === active) {
           return primitive["~effect/Effect/evaluate"](fiber)
         }
@@ -543,7 +543,8 @@ const installedContexts = new WeakMap<
   { readonly active: Otel.Context; readonly context: Otel.Context }
 >()
 
-// Passed to `context.with` without a `thisArg`, which context managers bind.
+// Avoids a closure per step. Passing a `thisArg` instead would make context
+// managers bind a new function.
 const evaluatePrimitive = <X>(primitive: Tracer.EffectPrimitive<X>, fiber: Fiber.Fiber<any, any>): X =>
   primitive["~effect/Effect/evaluate"](fiber)
 
