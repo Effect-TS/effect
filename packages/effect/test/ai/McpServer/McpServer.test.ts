@@ -3796,6 +3796,23 @@ describe("McpServer", () => {
         assertTrue(response.result !== undefined)
       }))
 
+    it.effect("should skip blank lines, reject values that are not JSON-RPC messages and initialize from the same chunk", () =>
+      Effect.gen(function*() {
+        const fixture = yield* makeMcpStdioHarness(McpProtocol.v2025_06_18)
+        const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: initializePayload }
+        yield* fixture.sendChunk(` \n\t\n42\n{"id":5}\n${JSON.stringify(initialize)}\n`)
+        const invalidRequest = {
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32600, message: "Invalid Request" }
+        } as const
+        assert.deepStrictEqual(yield* fixture.takeMessage, invalidRequest)
+        assert.deepStrictEqual(yield* fixture.takeMessage, invalidRequest)
+        const response = yield* fixture.takeMessage
+        strictEqual(response.id, 1)
+        assertTrue(response.result !== undefined)
+      }))
+
     it.effect("should give each layerStdio server its own protocol in one layer graph", () =>
       Effect.gen(function*() {
         const encoder = new TextEncoder()
