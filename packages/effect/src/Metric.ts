@@ -1669,7 +1669,10 @@ export const MetricRegistry: Context.Reference<MetricRegistry> = Context.Referen
 
 const TypeId = "~effect/Metric"
 
-const maxCachedSeries = 1024
+interface Series {
+  readonly key: string
+  readonly attributes: Metric.AttributeSet | undefined
+}
 
 abstract class Metric$<in Input, out State> implements Metric<Input, State> {
   readonly [TypeId] = TypeId
@@ -1679,12 +1682,12 @@ abstract class Metric$<in Input, out State> implements Metric<Input, State> {
   declare readonly Input: Contravariant<Input>
   declare readonly State: Covariant<State>
 
+  // The series last resolved through this metric, and the contextual attribute
+  // set it was resolved for.
   #extraAttributes: Metric.AttributeSet | undefined
-  #mergedAttributes: Metric.AttributeSet | undefined
-  #key = ""
-  #series:
-    | Map<string, { readonly key: string; readonly attributes: Metric.AttributeSet | undefined }>
-    | undefined
+  #series: Series | undefined
+  // Every series resolved by this metric, by serialized contextual attributes.
+  #cache: Map<string, Series> | undefined
 
   readonly id: string
   readonly description: string | undefined
@@ -1700,42 +1703,45 @@ abstract class Metric$<in Input, out State> implements Metric<Input, State> {
     this.attributes = attributes
   }
 
-  valueUnsafe(context: Context.Context<never>): State {
-    return this.hook(context).get(context)
+  // `slot` is the metric the caller holds. It remembers the last series, so
+  // wrappers of one metric do not evict each other.
+  valueUnsafe(context: Context.Context<never>, slot?: Metric$<any, any>): State {
+    return this.hook(context, slot).get(context)
   }
 
-  modifyUnsafe(input: Input, context: Context.Context<never>): void {
-    return this.hook(context).modify(input, context)
+  modifyUnsafe(input: Input, context: Context.Context<never>, slot?: Metric$<any, any>): void {
+    return this.hook(context, slot).modify(input, context)
   }
 
-  updateUnsafe(input: Input, context: Context.Context<never>): void {
-    return this.hook(context).update(input, context)
+  updateUnsafe(input: Input, context: Context.Context<never>, slot?: Metric$<any, any>): void {
+    return this.hook(context, slot).update(input, context)
   }
 
   abstract createHooks(): Metric.Hooks<Input, State>
 
-  hook(context: Context.Context<never>): Metric.Hooks<Input, State> {
-    const key = this.key(context)
+  hook(context: Context.Context<never>, slot?: Metric$<any, any>): Metric.Hooks<Input, State> {
+    const series = this.series(context, slot)
     // The registry owns the series, so it is looked up on every update.
     const registry = Context.get(context, MetricRegistry)
-    let metadata = registry.get(key)
+    let metadata = registry.get(series.key)
     if (Predicate.isUndefined(metadata)) {
-      metadata = this.metadata(this.createHooks())
-      registry.set(key, metadata)
+      metadata = this.metadata(series, this.createHooks())
+      registry.set(series.key, metadata)
     }
     return metadata.hooks
   }
 
   removeUnsafe(context: Context.Context<never>): void {
-    Context.get(context, MetricRegistry).delete(this.key(context))
+    Context.get(context, MetricRegistry).delete(this.series(context).key)
   }
 
   registerUnsafe(context: Context.Context<never>, hooks: Metric.Hooks<Input, State>): Registration {
-    const key = this.key(context)
+    const series = this.series(context)
+    const key = series.key
     // Keep the registry from registration time, so removal does not depend on
     // the context it is called from.
     const registry = Context.get(context, MetricRegistry)
-    const metadata = this.metadata({ get: hooks.get, update: constVoid, modify: constVoid })
+    const metadata = this.metadata(series, { get: hooks.get, update: constVoid, modify: constVoid })
     registry.set(key, metadata)
     return {
       remove() {
@@ -1748,39 +1754,36 @@ abstract class Metric$<in Input, out State> implements Metric<Input, State> {
 
   // Merges the attributes once per contextual attribute set, so series key and
   // metadata share the result.
-  private key(context: Context.Context<never>): string {
+  private series(context: Context.Context<never>, slot: Metric$<any, any> = this): Series {
     const extraAttributes = Context.get(context, CurrentMetricAttributes)
-    if (extraAttributes !== this.#extraAttributes) {
-      this.#extraAttributes = extraAttributes
-      const merged = mergeAttributes(this.attributes, extraAttributes)
-      // A metric updated with several attribute sets in turn would otherwise
-      // sort and serialize its attributes on every update. Insertion order is
-      // enough to recognize a set seen before.
-      const seen = JSON.stringify(merged)
-      const cache = this.#series ??= new Map()
+    if (extraAttributes !== slot.#extraAttributes) {
+      slot.#extraAttributes = extraAttributes
+      // Recognizes a set seen before under another identity, such as a
+      // wrapper built on every update. Insertion order is enough for that.
+      const seen = JSON.stringify(extraAttributes)
+      const cache = this.#cache ??= new Map()
       let series = cache.get(seen)
       if (series === undefined) {
+        const merged = mergeAttributes(this.attributes, extraAttributes)
         series = {
           key: makeKey(this, merged),
           attributes: Object.keys(extraAttributes).length > 0 ? merged : this.attributes
         }
         // Bounds the cache for attribute values that never repeat.
-        if (cache.size >= maxCachedSeries) cache.clear()
+        if (cache.size >= 1024) cache.clear()
         cache.set(seen, series)
       }
-      this.#mergedAttributes = series.attributes
-      this.#key = series.key
+      slot.#series = series
     }
-    return this.#key
+    return slot.#series!
   }
 
-  // Must follow `key(context)`, which computes the merged attributes.
-  private metadata(hooks: Metric.Hooks<Input, State>): Metric.Metadata<Input, State> {
+  private metadata(series: Series, hooks: Metric.Hooks<Input, State>): Metric.Metadata<Input, State> {
     return {
       id: this.id,
       type: this.type,
       description: this.description,
-      attributes: this.#mergedAttributes,
+      attributes: series.attributes,
       hooks
     }
   }
@@ -2068,16 +2071,16 @@ class MetricTransform<Input, out State, in Input2> extends Metric$<Input2, State
   createHooks(): Metric.Hooks<Input2, State> {
     return (this.metric as any).createHooks()
   }
-  override valueUnsafe(context: Context.Context<never>): State {
-    return this.metric.valueUnsafe(this.mapContext(context))
+  override valueUnsafe(context: Context.Context<never>, slot: Metric$<any, any> = this): State {
+    return (this.metric as Metric$<Input, State>).valueUnsafe(this.mapContext(context), slot)
   }
-  override updateUnsafe(input: Input2, context: Context.Context<never>): void {
+  override updateUnsafe(input: Input2, context: Context.Context<never>, slot: Metric$<any, any> = this): void {
     const mapped = this.mapContext(context)
-    this.metric.updateUnsafe(this.mapInput(input, mapped), mapped)
+    ;(this.metric as Metric$<Input, State>).updateUnsafe(this.mapInput(input, mapped), mapped, slot)
   }
-  override modifyUnsafe(input: Input2, context: Context.Context<never>): void {
+  override modifyUnsafe(input: Input2, context: Context.Context<never>, slot: Metric$<any, any> = this): void {
     const mapped = this.mapContext(context)
-    this.metric.modifyUnsafe(this.mapInput(input, mapped), mapped)
+    ;(this.metric as Metric$<Input, State>).modifyUnsafe(this.mapInput(input, mapped), mapped, slot)
   }
   override removeUnsafe(context: Context.Context<never>): void {
     removeUnsafe(this.metric, this.mapContext(context))

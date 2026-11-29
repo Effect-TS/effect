@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Remember the series key for each attribute set a metric has been updated with, so a metric updated with several attribute sets in turn no longer sorts and serializes its attributes on every update.
+Metrics updated with several attribute sets in turn, such as alternating `Metric.withAttributes` wrappers, no longer rebuild the series key on every update.
