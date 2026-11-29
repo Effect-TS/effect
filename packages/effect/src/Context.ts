@@ -486,13 +486,19 @@ export interface Context<in Services> extends Equal.Equal, Pipeable, Inspectable
 }
 
 interface ContextImpl<in Services> extends Context<Services> {
-  cacheRoot: ContextImpl<any> | undefined
+  cacheRoot: CacheRoot
   base: ReadonlyMap<string, any>
   baseHits: number
   overlay: Overlay | undefined
   depth: number
   _flat: ReadonlyMap<string, any> | undefined
   maxDepth: number
+}
+
+// Identifies contexts that resolve every fiber-cached key identically. A token
+// rather than a context, so sharing it retains no services.
+interface CacheRoot {
+  _fiberCache?: unknown
 }
 
 interface Overlay {
@@ -506,12 +512,12 @@ interface Overlay {
 const FlattenAfterBaseHits = 8
 
 const makeFlat = <Services>(
-  cacheRoot: ContextImpl<any> | undefined,
+  cacheRoot: CacheRoot | undefined,
   base: ReadonlyMap<string, any>,
   maxDepth: number
 ): ContextImpl<Services> => {
   const self: ContextImpl<Services> = Object.create(Proto)
-  self.cacheRoot = cacheRoot ?? self
+  self.cacheRoot = cacheRoot ?? {}
   self.base = base
   self.depth = 0
   self.maxDepth = maxDepth
@@ -519,14 +525,14 @@ const makeFlat = <Services>(
 }
 
 const makeOverlay = <Services>(
-  cacheRoot: ContextImpl<any> | undefined,
+  cacheRoot: CacheRoot | undefined,
   base: ReadonlyMap<string, any>,
   overlay: Overlay,
   depth: number,
   maxDepth: number
 ): ContextImpl<Services> => {
   const self: ContextImpl<Services> = Object.create(OverlayProto)
-  self.cacheRoot = cacheRoot ?? self
+  self.cacheRoot = cacheRoot ?? {}
   self.base = base
   self.overlay = overlay
   self.depth = depth
@@ -548,6 +554,13 @@ const flatten = (self: ContextImpl<any>): ReadonlyMap<string, any> => {
   const map = new Map(self.base)
   applyOverlays(map, self.overlay)
   return self._flat = map
+}
+
+// Copies without flattening `self`, which would cache a second copy.
+const copyMap = (self: ContextImpl<any>): Map<string, any> => {
+  const map = new Map(self._flat ?? self.base)
+  if (!self._flat) applyOverlays(map, self.overlay)
+  return map
 }
 
 const withFlat = <B>(self: Context<any>, f: (map: Map<string, any>) => void): Context<B> => {
@@ -875,9 +888,7 @@ export const addUnsafe = <Services, I, S>(
   const impl = self as ContextImpl<Services>
   const cacheRoot = fiberCachedKeys.has(key) ? undefined : impl.cacheRoot
   if (impl.depth >= impl.maxDepth) {
-    // Avoid mapUnsafe: it would flatten the parent before copying.
-    const map = new Map(impl._flat ?? impl.base)
-    if (!impl._flat) applyOverlays(map, impl.overlay)
+    const map = copyMap(impl)
     map.set(key, service)
     return makeFlat(cacheRoot, map, impl.maxDepth)
   }
@@ -1247,25 +1258,37 @@ export const merge: {
   <R1>(that: Context<R1>): <Services>(self: Context<Services>) => Context<R1 | Services>
   <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1>
 } = dual(2, <Services, R1>(self: Context<Services>, that: Context<R1>): Context<Services | R1> => {
-  if (isEmpty(self)) return that as any
-  const thatMap = that.mapUnsafe
-  if (thatMap.size === 0) return self as any
-  if (thatMap.size <= (self as ContextImpl<Services>).maxDepth) {
-    // Adding a few services as overlays avoids copying a large left-hand map.
-    let out: Context<any> = self
-    thatMap.forEach((value, key) => {
-      out = addUnsafe(out, key, value)
+  const impl = self as ContextImpl<Services>
+  if (impl.overlay === undefined && impl.base.size === 0) return that as any
+  const right = that.mapUnsafe
+  if (right.size === 0) return self as any
+  if (right.size <= impl.maxDepth) {
+    // Rebuild the overlays instead of sharing them, so the result keeps no
+    // service that it or `self` has replaced.
+    const entries = new Map<string, any>()
+    applyOverlays(entries, impl.overlay)
+    let cacheRoot: CacheRoot | undefined = impl.cacheRoot
+    right.forEach((value, key) => {
+      entries.set(key, value)
+      if (fiberCachedKeys.has(key)) cacheRoot = undefined
     })
-    return out
+    let overlay: Overlay | undefined
+    if (entries.size <= impl.maxDepth) {
+      for (const [key, value] of entries) {
+        // Replacing a base service requires a copy.
+        if (impl.base.has(key)) {
+          overlay = undefined
+          break
+        }
+        overlay = { key, value, parent: overlay }
+      }
+    }
+    if (overlay) return makeOverlay(cacheRoot, impl.base, overlay, entries.size, impl.maxDepth)
   }
-  return withFlat(self, (map) => thatMap.forEach((value, key) => map.set(key, value)))
+  const map = copyMap(impl)
+  right.forEach((value, key) => map.set(key, value))
+  return makeFlat(undefined, map, impl.maxDepth)
 })
-
-// Avoids `mapUnsafe`, which would flatten an overlay context only to read its size.
-const isEmpty = (self: Context<any>): boolean => {
-  const impl = self as ContextImpl<any>
-  return impl.overlay === undefined && impl.base.size === 0
-}
 
 /**
  * Merges any number of `Context`s into one.

@@ -1,9 +1,12 @@
+import { assert, it as effectIt } from "@effect/vitest"
 import { assertFalse, assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Option from "effect/Option"
 import * as Redactable from "effect/Redactable"
 import { describe, it, vi } from "vitest"
+import { collectGarbage } from "./utils/gc.ts"
 
 interface ContextInternals {
   readonly _flat: unknown
@@ -13,6 +16,7 @@ describe("Context", () => {
   const A = Context.Service<number>("ContextTest/A")
   const B = Context.Service<number>("ContextTest/B")
   const C = Context.Service<number>("ContextTest/C")
+  const D = Context.Service<number>("ContextTest/D")
 
   it("keeps the source immutable across additions", () => {
     const source = Context.make(A, 1)
@@ -201,7 +205,7 @@ describe("Context", () => {
     }
 
     // A small merge adds one overlay, so two more additions reach the limit.
-    context = Context.merge(context, Context.make(A, 4)).pipe(Context.add(B, 5), Context.add(C, 6))
+    context = Context.merge(context, Context.make(D, 4)).pipe(Context.add(B, 5), Context.add(C, 6))
     strictEqual((context as unknown as { depth: number }).depth, 0)
 
     // A merge larger than the limit is flat, so three more additions reach it.
@@ -221,6 +225,36 @@ describe("Context", () => {
     assertTrue(Context.hasSameCache(left, merged))
     assertFalse(Context.hasSameCache(left, Context.merge(left, Context.make(Cached, 1))))
   })
+
+  effectIt.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
+    "merge does not retain replaced services",
+    () =>
+      Effect.gen(function*() {
+        const S = Context.Service<object>("ContextTest/Retained")
+        const Cached = Context.Reference<number>("ContextTest/RetainedCached", {
+          fiberCached: true,
+          defaultValue: () => 0
+        })
+        const next = {}
+        const fixtures: Array<(old: object) => Context.Context<never>> = [
+          // Replaced in the base, or hidden in the base by `self`
+          (old) => Context.merge(Context.make(S, old), Context.make(S, next)),
+          (old) => Context.merge(Context.add(Context.make(S, old), S, next), Context.make(A, 1)),
+          // Hidden in an overlay by `self`, or replaced in an overlay below a fiber-cached addition
+          (old) => Context.merge(Context.add(Context.add(Context.make(A, 1), S, old), S, next), Context.make(B, 1)),
+          (old) => Context.merge(Context.add(Context.add(Context.make(A, 1), S, old), Cached, 1), Context.make(S, next))
+        ]
+        const refs: Array<WeakRef<object>> = []
+        const merged = fixtures.map((fixture) => {
+          const old = {}
+          refs.push(new WeakRef(old))
+          return fixture(old)
+        })
+        yield* collectGarbage
+        for (const ref of refs) assert.isUndefined(ref.deref())
+        for (const context of merged) strictEqual(Context.getUnsafe(context, S), next)
+      })
+  )
 
   it("keeps maxDepth when picking zero or one key", () => {
     const source = Context.makeUnsafe(new Map([[A.key, 1]]), { maxDepth: 2 })
