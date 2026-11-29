@@ -2088,7 +2088,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
         if (
           active?.cancelled === true ||
           // Stopping stdio abandons the requests it interrupts, like a client cancellation.
-          (stdioStopped && response.exit._tag === "Failure" &&
+          (stdioStopped && response.exit._tag === "Failure" && response.exit.cause.length > 0 &&
             response.exit.cause.every((failure) => failure._tag === "Interrupt"))
         ) {
           if (transport === "custom") return Effect.void
