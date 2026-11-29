@@ -114,6 +114,36 @@ describe("SchemaParser", () => {
   })
 
   describe("element reads", () => {
+    it("an array reads its length and each element once, stopping at the first rejected element", () => {
+      const reads: Array<string> = []
+      const tracked = (items: ReadonlyArray<unknown>) =>
+        new Proxy(items, {
+          get: (target, key, receiver) => {
+            reads.push(String(key))
+            return Reflect.get(target, key, receiver)
+          }
+        })
+      const decode = SchemaParser.decodeUnknownSync(Schema.Array(Schema.String))
+
+      const input = tracked(["a", "b"])
+      const output = decode(input)
+      deepStrictEqual(output, ["a", "b"])
+      assertTrue(output !== input)
+      deepStrictEqual(reads, ["length", "0", "1"])
+
+      reads.length = 0
+      throws(() => decode(tracked(["a", 1, "c", 2])), (error) => {
+        assertSchemaIssueError(error, `Expected string\n  at [1]`)
+      })
+      deepStrictEqual(reads, ["length", "0", "1"])
+
+      reads.length = 0
+      throws(() => decode(tracked(["a", 1, "c", 2]), { errors: "all" }), (error) => {
+        assertSchemaIssueError(error, `Expected string\n  at [1]\nExpected string\n  at [3]`)
+      })
+      deepStrictEqual(reads, ["length", "0", "1", "2", "3"])
+    })
+
     it.effect("an array keeps unchanged, transformed and suspended elements in order", () =>
       Effect.gen(function*() {
         const calls: Array<string> = []
