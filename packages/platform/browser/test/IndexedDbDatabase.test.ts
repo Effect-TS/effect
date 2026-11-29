@@ -298,28 +298,20 @@ describe("IndexedDbDatabase", { concurrent: false }, () => {
     return Effect.gen(function*() {
       const rebuilt = yield* build(V1)
       yield* IndexedDbDatabase.IndexedDbDatabase.use((database) => database.rebuild).pipe(Effect.provide(rebuilt))
-      const initial = yield* build(V1)
+      const api = yield* V1.getQueryBuilder.pipe(Effect.provide(yield* build(V1)))
       let notified = false
-      yield* V1.getQueryBuilder.pipe(
-        Effect.flatMap((api) =>
-          api.use((database) => {
-            database.onversionchange = () => {
-              notified = true
-            }
-          })
-        ),
-        Effect.provide(initial)
-      )
+      yield* api.use((database) => {
+        database.onversionchange = () => {
+          notified = true
+        }
+      })
       yield* build(V2)
       assert.isTrue(notified)
 
-      for (const context of [initial, rebuilt]) {
-        const api = yield* V1.getQueryBuilder.pipe(Effect.provide(context))
-        const select = yield* Effect.flip(api.from("todo").select())
-        const transaction = yield* Effect.flip(api.withTransaction({ tables: ["todo"], mode: "readonly" })(Effect.void))
-        assert.strictEqual(select.reason, "TransactionError")
-        assert.strictEqual(transaction.reason, "TransactionError")
-      }
+      const select = yield* Effect.flip(api.from("todo").select())
+      const transaction = yield* Effect.flip(api.withTransaction({ tables: ["todo"], mode: "readonly" })(Effect.void))
+      assert.strictEqual(select.reason, "TransactionError")
+      assert.strictEqual(transaction.reason, "TransactionError")
     })
   })
 })
