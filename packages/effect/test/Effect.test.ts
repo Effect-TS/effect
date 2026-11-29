@@ -5877,6 +5877,18 @@ describe("Effect", () => {
       })
     }
 
+    it("resumes a fiber whose captured async context can no longer be entered", async () => {
+      // Cloudflare Workers refuses to enter a context captured during a request that has ended.
+      vi.spyOn(AsyncResource.prototype, "runInAsyncScope").mockImplementation(() => {
+        throw new Error("Cannot call this AsyncLocalStorage bound function outside of the request")
+      })
+      try {
+        assert.strictEqual(await Effect.runPromise(Effect.as(Effect.sleep(1), "resumed")), "resumed")
+      } finally {
+        vi.restoreAllMocks()
+      }
+    })
+
     // Bun's async_hooks report no trigger ids or destroy events, so any process.nextTick
     // in the worker, including from concurrent tests, would count as a leak.
     const itWithAsyncHooks = it.skipIf(process.versions.bun !== undefined)

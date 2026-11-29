@@ -533,6 +533,15 @@ const AsyncResource: (new(type: string) => AsyncContext) | undefined = (() => {
 const captureAsyncContext = (): AsyncContext | undefined =>
   AsyncResource === undefined ? undefined : new AsyncResource("effect/Fiber")
 
+// Whether the latest `runInAsyncScope` call reached its callback. Nested
+// evaluations leave it true, so only a failed entry leaves it false.
+let enteredAsyncContext = false
+
+function evaluateInAsyncContext(this: FiberImpl, effect: Primitive): void {
+  enteredAsyncContext = true
+  return this.evaluate(effect)
+}
+
 /** @internal */
 export const getCurrentFiber = (): Fiber.Fiber<any, any> | undefined => (globalThis as any)[currentFiberTypeId]
 
@@ -641,13 +650,20 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     } else if (this._asyncContext !== undefined) {
       const asyncContext = this._asyncContext
       this._asyncContext = undefined
+      enteredAsyncContext = false
       try {
-        return asyncContext.runInAsyncScope(this.evaluate, this, effect)
+        return asyncContext.runInAsyncScope(evaluateInAsyncContext, this, effect)
+      } catch (error) {
+        if (enteredAsyncContext) throw error
+        // Runtimes like Cloudflare Workers refuse to enter a context captured
+        // during a request that has ended, so resume without it.
+        enteredAsyncContext = true
       } finally {
         // Each captured context is resumed once, so release it for async_hooks
         // consumers like vitest's detectAsyncLeaks.
         asyncContext.emitDestroy()
       }
+      return this.evaluate(effect)
     } else if (this._yielded !== undefined) {
       const yielded = this._yielded as () => void
       this._yielded = undefined
