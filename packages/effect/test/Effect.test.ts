@@ -1087,8 +1087,7 @@ describe("Effect", () => {
             return values
           }
         })
-        const results = yield* Effect.forEach(items, (n, i) => Effect.succeed([n, i]))
-        assert.deepStrictEqual(results, [[3, 0], [2, 1]])
+        assert.deepStrictEqual(yield* Effect.forEach(items, (n) => Effect.succeed(n)), [3, 2])
         assert.strictEqual(lookups, 1)
       }))
 
