@@ -91,7 +91,7 @@ import type {
   EventLogRemoteError
 } from "./EventLogRemote.ts"
 import { maxBatchEntries } from "./internal/batches.ts"
-import { compareAnchors, setAnchor } from "./internal/conflicts.ts"
+import { ConflictIndex, setAnchor } from "./internal/conflicts.ts"
 import * as RemoteCompaction from "./internal/remoteCompaction.ts"
 
 /**
@@ -1264,29 +1264,17 @@ const make = Effect.gen(function*() {
 
   const reactivity = yield* Reactivity
   const handlerTransaction = yield* HandlerTransaction
-  const replayFromRemote = makeReplayBatchFromRemote({
-    handlers: registry.handlers,
-    storeId,
-    identity,
-    reactivity,
-    reactivityKeys: registry.reactivityKeys,
-    logAnnotations: {
-      service: "EventLog",
-      effect: "writeFromRemote"
-    }
-  })
-
-  const replayLocal = makeReplayBatchFromRemote({
-    handlers: registry.handlers,
-    storeId,
-    identity,
-    reactivity,
-    reactivityKeys: registry.reactivityKeys,
-    logAnnotations: {
-      service: "EventLog",
-      effect: "replay"
-    }
-  })
+  const makeReplay = (effect: string) =>
+    makeReplayBatchFromRemote({
+      handlers: registry.handlers,
+      storeId,
+      identity,
+      reactivity,
+      reactivityKeys: registry.reactivityKeys,
+      logAnnotations: { service: "EventLog", effect }
+    })
+  const replayFromRemote = makeReplay("writeFromRemote")
+  const replayLocal = makeReplay("replay")
 
   const invalidateReactivityEntries = (entries: ReadonlyArray<Entry>) =>
     Effect.forEach(entries, (entry) => invalidateEntry(reactivity, registry.reactivityKeys, entry), { discard: true })
@@ -1613,29 +1601,27 @@ const make = Effect.gen(function*() {
     writeMany: ((options: { readonly events: Arr.NonEmptyReadonlyArray<any> }) =>
       writeEvents(options.events)) as EventLog["Service"]["writeMany"],
     entries: journal.entries,
-    replay: (options) =>
-      journal.entries.pipe(
-        Effect.flatMap((entries) => {
-          const groups = options?.groups
-          if (groups !== undefined) {
-            entries = entries.filter((entry) =>
-              groups.some((group) =>
-                Object.hasOwn(group.events, entry.event)
-              )
-            )
-          }
-          return registry.compactors.size > 0 ? compact(entries) : Effect.succeed(entries)
-        }),
-        // Applying every entry in order onto an empty projection leaves none
-        // with a greater id already applied, so none has conflicts.
-        Effect.flatMap((entries) =>
-          entries.length === 0 ? Effect.void : handlerTransaction(replayLocal(
-            entries.slice().sort(compareAnchors).map((entry) => ({ entry, conflicts: [] }))
-          )).pipe(Effect.orDie)
-        ),
-        journal.withLock(storeId),
-        reactivity.withBatch
-      ),
+    replay: Effect.fnUntraced(
+      function*(options) {
+        let entries = yield* journal.entries
+        const groups = options?.groups
+        if (groups !== undefined) {
+          const tags = new Set(groups.flatMap((group) =>
+            Object.keys(group.events)
+          ))
+          entries = entries.filter((entry) =>
+            tags.has(entry.event)
+          )
+        }
+        if (registry.compactors.size > 0) entries = yield* compact(entries)
+        if (!Arr.isReadonlyArrayNonEmpty(entries)) return
+        // With no stored entries added, the index sorts the batch by anchor and
+        // gives every entry empty conflicts, as a new replica receives it.
+        yield* handlerTransaction(replayLocal(new ConflictIndex(entries).toBatch())).pipe(Effect.orDie)
+      },
+      journal.withLock(storeId),
+      reactivity.withBatch
+    ),
     destroy: journal.destroy,
     compact: (options) =>
       Effect.suspend(() => {
@@ -1718,10 +1704,8 @@ export const layer = <Groups extends EventGroup.Any, E, R>(
   E,
   Exclude<R, EventLog | Registry> | EventJournal | Identity
 > => {
-  const log = layer.pipe(Layer.provideMerge(layerEventLog))
-  return options?.replay
-    ? Layer.provideMerge(Layer.effectDiscard(Effect.orDie(EventLog.use((log) => log.replay()))), log)
-    : log
+  const log = Layer.provideMerge(layer, layerEventLog)
+  return options?.replay ? Layer.tap(log, (context) => Effect.orDie(Context.get(context, EventLog).replay())) : log
 }
 
 /**
