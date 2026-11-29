@@ -413,7 +413,7 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
 ): Effect.Effect<void> =>
   Effect.gen(function*() {
     const services = yield* Effect.context<never>()
-    // Error and service types of a custom client are tracked by the method types.
+    // The method types track the custom client's error and service types.
     const httpClient = withBaseUrl(options.httpClient as unknown as HttpClient.HttpClient, options.baseUrl)
 
     HttpApi.reflect(api, {
@@ -450,8 +450,8 @@ const withBaseUrl = <E, R>(
     ? httpClient
     : HttpClient.mapRequest(httpClient, HttpClientRequest.prependUrl(baseUrl.toString()))
 
-// Builds the encoders and decoder for one endpoint once, and returns a function
-// that executes a request with the given client and middleware context.
+// Builds an endpoint's encoders and decoder once; the returned function runs a
+// request with the given client and middleware context.
 const makeEndpointRun = (
   api: Pick<HttpApi.Top, "annotations">,
   options: ReflectedEndpoint,
@@ -817,20 +817,13 @@ export const endpoint = <
 }
 
 /**
- * Creates a client method for a standalone endpoint that is not part of an
- * `HttpApi`.
- *
- * **When to use**
- *
- * Use when calling a single endpoint without declaring an API and group around
- * it.
+ * Creates a client method for an endpoint that is not part of an `HttpApi`.
  *
  * **Details**
  *
- * The method reads `HttpClient` from the context on every call, so it can be
- * defined at module scope. Encoders and the response decoder are built once.
- * `transformClient` is applied to the client on each call. Parse options and
- * redacted names come from the endpoint's own annotations. Client middleware
+ * The method reads `HttpClient` from the context on each call, so it can be
+ * defined at module scope; `transformClient` is applied per call. Parse options
+ * and redacted names come from the endpoint's annotations. Client middleware
  * receives a synthesized top-level group named after the endpoint identifier.
  *
  * **Example** (Calling a standalone endpoint)
