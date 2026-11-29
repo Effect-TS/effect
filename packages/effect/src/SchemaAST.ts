@@ -2405,6 +2405,8 @@ export const Arrays: new(
     type ElementParser = { readonly ast: AST; readonly parser: SchemaParser.Parser }
     let elements: Array<ElementParser> | undefined
     let rest: Array<ElementParser> | undefined
+    // Set when every item is checked by one refinement, as in `Array(String)`
+    let itemRefinement: ((input: unknown) => boolean) | undefined
     const elementLen = ast.elements.length
     const tailLen = Math.max(0, ast.rest.length - 1)
 
@@ -2425,13 +2427,8 @@ export const Arrays: new(
       if (ast.rest.length === 0 && len > elementLen) {
         for (let i = elementLen; i < len; i++) {
           const unexpected = new SchemaIssue.UnexpectedKey(ast, input[i], options)
-          const issue = new SchemaIssue.Pointer([i], unexpected)
-          if (options.errors === "all") {
-            if (state.issues) state.issues.push(issue)
-            else state.issues = [issue]
-          } else {
-            return Effect.fail(new SchemaIssue.Composite(ast, [issue], input, options))
-          }
+          const failure = addIssue(state, ast, new SchemaIssue.Pointer([i], unexpected))
+          if (failure) return failure
         }
       }
       if (state.issues) {
@@ -2445,20 +2442,35 @@ export const Arrays: new(
       options: ParseOptions
     ): Effect.Effect<unknown, SchemaIssue.Issue, any> => {
       const len = input.length
+      const concurrency = options.concurrency === undefined ? 1 : resolveConcurrency(options.concurrency)
+      const output: Array<unknown> = []
+      const refinement = concurrency === 1 ? itemRefinement : undefined
+      let start = 0
+      let item: unknown
+      if (refinement !== undefined) {
+        // Leading items the refinement accepts are copied without a parser call
+        while (start < len && refinement(item = input[start])) output[start++] = item
+        if (start === len) return InternalParser.succeed(output)
+      }
       const state: ArrayParserState = {
         ast,
         getParser,
         input,
         len,
         tailThreshold: Math.max(elementLen, len - tailLen),
-        output: [],
+        output,
         issues: undefined,
         options
       }
+      if (refinement !== undefined) {
+        // The rejected item goes to its parser here, so that it is read once
+        const exit = rest![0].parser(item, options) as Exit.Exit<unknown, SchemaIssue.Issue>
+        const terminal = stepArray(state, item, exit, start++)
+        if (terminal) return terminal
+      }
       const end = ast.rest.length === 0 ? elementLen : Math.max(len, elementLen + tailLen)
-      const concurrency = options.concurrency === undefined ? 1 : resolveConcurrency(options.concurrency)
       const eff = concurrency === 1
-        ? parseArray(state, input, 0, end)
+        ? parseArray(state, input, start, end)
         : parseArrayConcurrent(state, input, { concurrency, end })
       if (!eff) return finish(state)
       if (effectIsExit(eff)) return Effect.flatMapEager(eff, () => finish(state))
@@ -2480,6 +2492,7 @@ export const Arrays: new(
         if (!elements) {
           elements = ast.elements.map((ast) => ({ ast, parser: compileField(ast) }))
           rest = ast.rest.map((ast) => ({ ast, parser: compileField(ast) }))
+          if (elementLen === 0 && rest.length === 1) itemRefinement = refinements.get(rest[0].parser)
         }
         return parse(input, options)
       } catch (error) {
@@ -2546,15 +2559,7 @@ export function stepArray(
   } else {
     const p = s.getParser(s.tailThreshold, i)
     if (isOptional(p.ast)) return
-    const issue = new SchemaIssue.Pointer([i], new SchemaIssue.MissingKey(p.ast.context?.annotations))
-    if (s.options.errors === "all") {
-      if (s.issues) s.issues.push(issue)
-      else s.issues = [issue]
-    } else {
-      return Exit.fail(
-        new SchemaIssue.Composite(s.ast, [issue], s.input, s.options)
-      )
-    }
+    return addIssue(s, s.ast, new SchemaIssue.Pointer([i], new SchemaIssue.MissingKey(p.ast.context?.annotations)))
   }
 }
 
@@ -2598,15 +2603,25 @@ const wrapPropertyKeyIssue = (
       )
     )
   }
-  const pointer = new SchemaIssue.Pointer([key], issue)
-  if (s.options.errors === "all") {
-    if (s.issues) s.issues.push(pointer)
-    else s.issues = [pointer]
-  } else {
-    return Exit.fail(
-      new SchemaIssue.Composite(ast, [pointer], s.input, s.options)
-    )
+  return addIssue(s, ast, new SchemaIssue.Pointer([key], issue))
+}
+
+// Keeps `issue` when the parse collects every error. Otherwise returns the
+// failure that ends the parse.
+const addIssue = (
+  s: {
+    readonly input: unknown
+    readonly options: ParseOptions
+    issues: Array<SchemaIssue.Issue> | undefined
+  },
+  ast: AST,
+  issue: SchemaIssue.Issue
+): Exit.Exit<never, SchemaIssue.Issue> | undefined => {
+  if (s.options.errors !== "all") {
+    return Exit.fail(new SchemaIssue.Composite(ast, [issue], s.input, s.options))
   }
+  if (s.issues) s.issues.push(issue)
+  else s.issues = [issue]
 }
 
 /**
@@ -3022,7 +3037,6 @@ export const Objects: new(
           issues: undefined as Arr.NonEmptyArray<SchemaIssue.Issue> | undefined,
           options
         }
-        const errorsAllOption = options.errors === "all"
         const onExcessPropertyError = options.onExcessProperty === "error"
         const concurrency = options.concurrency === undefined ? 1 : resolveConcurrency(options.concurrency)
 
@@ -3047,19 +3061,8 @@ export const Objects: new(
             if (!coveredKeys.has(key)) {
               // key is unexpected
               const unexpected = new SchemaIssue.UnexpectedKey(ast, record[key], options)
-              const issue = new SchemaIssue.Pointer([key], unexpected)
-              if (errorsAllOption) {
-                if (state.issues) {
-                  state.issues.push(issue)
-                } else {
-                  state.issues = [issue]
-                }
-                continue
-              } else {
-                return yield* Effect.fail(
-                  new SchemaIssue.Composite(ast, [issue], input, options)
-                )
-              }
+              const failure = addIssue(state, ast, new SchemaIssue.Pointer([key], unexpected))
+              if (failure) return yield* failure
             }
           }
         }
@@ -3240,16 +3243,11 @@ export function stepProperty(
   }
   delete s.out[p.name]
   if (!isOptional(p.type)) {
-    const issue = new SchemaIssue.Pointer([p.name], new SchemaIssue.MissingKey(p.type.context?.annotations))
-    if (s.options.errors === "all") {
-      if (s.issues) s.issues.push(issue)
-      else s.issues = [issue]
-      return
-    } else {
-      return Exit.fail(
-        new SchemaIssue.Composite(s.ast, [issue], s.input, s.options)
-      )
-    }
+    return addIssue(
+      s,
+      s.ast,
+      new SchemaIssue.Pointer([p.name], new SchemaIssue.MissingKey(p.type.context?.annotations))
+    )
   }
 }
 
@@ -4936,15 +4934,21 @@ function fromConst<const T>(
   }
 }
 
+// The refinement of each parser built by `fromRefinement`. Such a parser
+// returns a present input unchanged exactly when its refinement accepts it.
+const refinements = new WeakMap<SchemaParser.Parser, (input: unknown) => boolean>()
+
 function fromRefinement<T>(
   ast: AST,
   refinement: (input: unknown) => input is T
 ): SchemaParser.Parser {
-  return (input, options) => {
+  const parser: SchemaParser.Parser = (input, options) => {
     if (input === InternalParser.missing) return InternalParser.missingExit
     if (refinement(input)) return InternalParser.sameExit
     return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
   }
+  refinements.set(parser, refinement)
+  return parser
 }
 
 function segmentTemplateLiteralParts(
