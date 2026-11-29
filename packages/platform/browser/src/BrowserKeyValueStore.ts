@@ -78,100 +78,68 @@ export const layerIndexedDb = (options?: {
       )
 
       return KeyValueStore.make({
-        clear: Effect.suspend(() => {
-          return idbWriteRequest(
-            db,
-            { method: "clear", message: "Failed to clear backing store" },
-            (store) => store.clear()
-          )
-        }),
+        clear: idbWriteRequest(
+          db,
+          { method: "clear", message: "Failed to clear backing store" },
+          (store) => store.clear()
+        ),
         clearPrefix: (prefix: string) =>
-          Effect.asVoid(Effect.suspend(() => {
-            return idbWriteRequest(
-              db,
-              { method: "clearPrefix", message: "Failed to clear prefix in backing store", key: prefix },
-              (store) => {
-                const range = prefixKeyRange(IDBKeyRange, prefix)
-                return range === undefined ? store.clear() : store.delete(range)
-              }
-            )
-          })),
+          Effect.asVoid(idbWriteRequest(
+            db,
+            { method: "clearPrefix", message: "Failed to clear prefix in backing store", key: prefix },
+            (store) => {
+              const range = prefixKeyRange(IDBKeyRange, prefix)
+              return range === undefined ? store.clear() : store.delete(range)
+            }
+          )),
         get: (key: string) =>
           Effect.map(
-            Effect.suspend(() =>
-              idbReadRequest<{ key: string; value: string } | undefined>(
-                db,
-                {
-                  method: "get",
-                  message: "Failed to get value from backing store",
-                  key
-                },
-                (store) => store.get(key)
-              )
-            ),
+            idbRequest<{ key: string; value: string } | undefined>({
+              method: "get",
+              message: "Failed to get value from backing store",
+              key
+            }, () => getReadonlyStore(db).get(key)),
             (found) => typeof found?.value === "string" ? found.value : undefined
           ),
         getUint8Array: (key: string) =>
           Effect.map(
-            Effect.suspend(() =>
-              idbReadRequest<{ key: string; value: Uint8Array } | undefined>(
-                db,
-                {
-                  method: "getUint8Array",
-                  message: "Failed to get value from backing store",
-                  key
-                },
-                (store) => store.get(key)
-              )
-            ),
+            idbRequest<{ key: string; value: Uint8Array } | undefined>({
+              method: "getUint8Array",
+              message: "Failed to get value from backing store",
+              key
+            }, () => getReadonlyStore(db).get(key)),
             (found) => found?.value && found.value instanceof Uint8Array ? found.value : undefined
           ),
         has: (key: string) =>
           Effect.map(
-            Effect.suspend(() =>
-              idbReadRequest<number>(
-                db,
-                {
-                  method: "has",
-                  message: "Failed to check key in backing store",
-                  key
-                },
-                (store) => store.count(key)
-              )
-            ),
+            idbRequest<number>({
+              method: "has",
+              message: "Failed to check key in backing store",
+              key
+            }, () => getReadonlyStore(db).count(key)),
             (count) => count > 0
           ),
         set: (key: string, value: string | Uint8Array) =>
-          Effect.asVoid(Effect.suspend(() => {
-            return idbWriteRequest(
-              db,
-              { method: "set", message: "Failed to set value in backing store", key },
-              (store) => store.put({ key, value })
-            )
-          })),
-        size: Effect.suspend(() =>
-          idbReadRequest<number>(
+          Effect.asVoid(idbWriteRequest(
             db,
-            { method: "size", message: "Failed to get backing store size" },
-            (store) => store.count()
-          )
+            { method: "set", message: "Failed to set value in backing store", key },
+            (store) => store.put({ key, value })
+          )),
+        size: idbRequest<number>(
+          { method: "size", message: "Failed to get backing store size" },
+          () => getReadonlyStore(db).count()
         ),
-        keys: Effect.suspend(() =>
-          idbReadRequest(
-            db,
-            { method: "keys", message: "Failed to get backing store keys" },
-            // keys are always strings since `set` only accepts string keys
-            (store) => store.getAllKeys() as IDBRequest<Array<string>>
-          )
+        keys: idbRequest(
+          { method: "keys", message: "Failed to get backing store keys" },
+          // keys are always strings since `set` only accepts string keys
+          () => getReadonlyStore(db).getAllKeys() as IDBRequest<Array<string>>
         ),
         remove: (key: string) =>
-          Effect.asVoid(Effect.suspend(() => {
-            return idbWriteRequest(
-              db,
-              { method: "remove", message: "Failed to remove value from backing store", key },
-              (store) => store.delete(key)
-            )
-          }))
+          Effect.asVoid(idbWriteRequest(
+            db,
+            { method: "remove", message: "Failed to remove value from backing store", key },
+            (store) => store.delete(key)
+          ))
       })
     })
   )
@@ -195,30 +163,17 @@ const databaseVersion = 1
 const entriesStoreName = "entries"
 const openDatabase = Effect.fnUntraced(function*(database: string) {
   const idb = (yield* IndexedDb).indexedDB
-  const openRequest = yield* Effect.try({
-    try: () => idb.open(database, databaseVersion),
-    catch: (cause) =>
-      new KeyValueStore.KeyValueStoreError({
-        method: "open",
-        message: "Failed to open backing store database",
-        cause
-      })
-  })
-  openRequest.onupgradeneeded = () => {
-    const db = openRequest.result
-    if (!db.objectStoreNames.contains(entriesStoreName)) {
-      db.createObjectStore(entriesStoreName, { keyPath: "key" })
+  return yield* idbRequest({ method: "open", message: "Failed to open backing store database" }, () => {
+    const openRequest = idb.open(database, databaseVersion)
+    openRequest.onupgradeneeded = () => {
+      const db = openRequest.result
+      if (!db.objectStoreNames.contains(entriesStoreName)) {
+        db.createObjectStore(entriesStoreName, { keyPath: "key" })
+      }
     }
-  }
-  return yield* idbRequest({ method: "open", message: "Failed to open backing store database" }, () => openRequest)
+    return openRequest
+  })
 })
-
-const idbReadRequest = <A>(
-  db: IDBDatabase,
-  failArgs: { method: string; message: string; key?: string },
-  evaluate: (store: IDBObjectStore) => IDBRequest<A>
-): Effect.Effect<A, KeyValueStore.KeyValueStoreError> =>
-  idbRequest(failArgs, () => evaluate(getKvsEntriesStore(db, "readonly")))
 
 const idbRequest = <A>(
   failArgs: { method: string; message: string; key?: string },
@@ -232,9 +187,6 @@ const idbRequest = <A>(
       return resume(Effect.fail(new KeyValueStore.KeyValueStoreError({ ...failArgs, cause })))
     }
     if (request.readyState === "done") {
-      if (request.error !== null) {
-        return resume(Effect.fail(new KeyValueStore.KeyValueStoreError({ ...failArgs, cause: request.error })))
-      }
       return resume(Effect.succeed(request.result))
     }
     request.onsuccess = () => {
@@ -255,7 +207,9 @@ const idbWriteRequest = <A>(
   evaluate: (store: IDBObjectStore) => IDBRequest<A>
 ): Effect.Effect<A, KeyValueStore.KeyValueStoreError> =>
   Effect.callback<A, KeyValueStore.KeyValueStoreError>((resume) => {
+    let result: A
     let done = false
+
     const fail = (cause: unknown) => {
       if (done) return
       done = true
@@ -268,29 +222,11 @@ const idbWriteRequest = <A>(
       transaction = db.transaction(entriesStoreName, "readwrite")
       request = evaluate(transaction.objectStore(entriesStoreName))
     } catch (cause) {
-      if (transaction !== undefined) {
-        try {
-          transaction.abort()
-        } catch {
-          // ignore if the transaction is already inactive
-        }
-      }
-      fail(cause)
-      return
+      abort(transaction)
+      return fail(cause)
     }
 
-    let result: A
-
     if (request.readyState === "done") {
-      if (request.error !== null) {
-        try {
-          transaction.abort()
-        } catch {
-          // ignore if the transaction is already inactive
-        }
-        fail(request.error)
-        return
-      }
       result = request.result
     } else {
       request.onsuccess = () => {
@@ -308,17 +244,16 @@ const idbWriteRequest = <A>(
     transaction.onabort = () => fail(transaction.error)
 
     return Effect.sync(() => {
-      if (!done) {
-        try {
-          transaction.abort()
-        } catch {
-          // ignore if the transaction is already inactive
-        }
-      }
+      if (!done) abort(transaction)
     })
   })
 
-const getKvsEntriesStore = (db: IDBDatabase, mode: IDBTransactionMode) => {
-  const transaction = db.transaction(entriesStoreName, mode)
-  return transaction.objectStore(entriesStoreName)
+const abort = (transaction: IDBTransaction | undefined) => {
+  try {
+    transaction?.abort()
+  } catch {
+    // already committing or finished; keep the original failure
+  }
 }
+
+const getReadonlyStore = (db: IDBDatabase) => db.transaction(entriesStoreName, "readonly").objectStore(entriesStoreName)

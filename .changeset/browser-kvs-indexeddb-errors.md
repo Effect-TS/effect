@@ -2,4 +2,4 @@
 "@effect/platform-browser": patch
 ---
 
-Report IndexedDB open failures and synchronous IndexedDB exceptions as `KeyValueStoreError` in `BrowserKeyValueStore.layerIndexedDb` instead of defects.
+`BrowserKeyValueStore.layerIndexedDb` now fails with `KeyValueStoreError` instead of dying when IndexedDB cannot be opened or throws synchronously.
