@@ -273,7 +273,32 @@ describe("Metric", () => {
       assert.deepStrictEqual(Metric.snapshotUnsafe(context).map((m) => [m.attributes, m.state]), [
         [{ route: "/users" }, { count: 1, incremental: false }]
       ])
+      // `map` passes an index as an extra argument.
+      assert.deepStrictEqual([context].map(wrapped.valueUnsafe.bind(wrapped)), [{ count: 1, incremental: false }])
     })
+
+    it.effect("labels a series with the attribute values read when it is first resolved", () =>
+      Effect.gen(function*() {
+        const counter = Metric.counter(nextId())
+        const tenant = { tenant: "old" }
+        const nested = Metric.withAttributes(Metric.withAttributes(counter, tenant), { route: "/users" })
+        tenant.tenant = "current"
+        yield* Metric.update(nested, 1)
+
+        let reads = 0
+        const changing = {
+          get tenant() {
+            return reads++ === 0 ? "a" : "b"
+          }
+        }
+        yield* Metric.update(counter, 10).pipe(Effect.provideService(Metric.CurrentMetricAttributes, changing))
+        yield* Metric.update(counter, 100).pipe(Effect.provideService(Metric.CurrentMetricAttributes, { tenant: "a" }))
+
+        assert.deepStrictEqual(yield* series, [
+          [{ route: "/users", tenant: "current" }, 1],
+          [{ tenant: "a" }, 110]
+        ])
+      }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
     it.effect("follows the contextual attributes when they change between updates", () =>
       Effect.gen(function*() {

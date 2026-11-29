@@ -1753,8 +1753,9 @@ abstract class Metric$<in Input, out State> implements Metric<Input, State> {
 
   // Series key and metadata share one merged attribute set.
   private series(context: Context.Context<never>, slot: Metric$<any, any> = this): Series {
-    // A wrapper from another copy of this module lacks the private fields.
-    if (!(#series in slot)) return this.series(context)
+    // Ignore a slot without the private fields: a wrapper from another copy of
+    // this module, or an extra argument such as an array index.
+    if (!(#series in Object(slot))) return this.series(context)
     const extraAttributes = Context.get(context, CurrentMetricAttributes)
     if (extraAttributes !== slot.#extraAttributes) {
       slot.#extraAttributes = extraAttributes
@@ -1764,7 +1765,8 @@ abstract class Metric$<in Input, out State> implements Metric<Input, State> {
       const cache = this.#cache ??= new Map()
       let series = cache.get(seen)
       if (series === undefined) {
-        const merged = mergeAttributes(this.attributes, extraAttributes)
+        // Parse the key back, so the series uses the values it was keyed on.
+        const merged = mergeAttributes(this.attributes, JSON.parse(seen))
         series = {
           key: makeKey(this, merged),
           attributes: seen === "{}" ? this.attributes : merged
@@ -2056,21 +2058,24 @@ class MetricTransform<Input, out State, in Input2> extends Metric$<Input2, State
   readonly metric: Metric$<Input, State>
   readonly mapInput: (input: Input2, context: Context.Context<never>) => Input
   readonly mapContext: (context: Context.Context<never>) => Context.Context<never>
-  // Attributes added by `withAttributes`, so nested calls collapse into one
-  // wrapper.
+  // Attributes added by `withAttributes`, and the inner wrapper it collapsed,
+  // so nested calls collapse into one wrapper.
   readonly added: Metric.Attributes | undefined
+  readonly inner: MetricTransform<any, any, any> | undefined
 
   constructor(
     metric: Metric<Input, State>,
     mapInput: (input: Input2, context: Context.Context<never>) => Input,
     mapContext: (context: Context.Context<never>) => Context.Context<never>,
-    added?: Metric.Attributes
+    added?: Metric.Attributes,
+    inner?: MetricTransform<any, any, any>
   ) {
     super(metric.id, metric.description, metric.attributes)
     this.metric = metric as Metric$<Input, State>
     this.mapInput = mapInput
     this.mapContext = mapContext
     this.added = added
+    this.inner = inner
     this.type = metric.type
   }
   createHooks(): Metric.Hooks<Input2, State> {
@@ -3123,13 +3128,16 @@ export const withAttributes: {
   self: Metric<Input, State>,
   attributes: Metric.Attributes
 ): Metric<Input, State> => {
-  // Collapse nested wrappers, inner attributes winning, so siblings of a shared
-  // wrapper pass the base metric stable attribute sets.
-  if (self instanceof MetricTransform && self.added !== undefined) {
-    attributes = mergeAttributes(attributes, self.added)
-    self = self.metric
-  }
-  return new MetricTransform(self, identity, addAttributesToContext(attributes), attributes)
+  // Collapse nested wrappers, so siblings of a shared wrapper pass the base
+  // metric stable attribute sets.
+  const inner = self instanceof MetricTransform && self.added !== undefined ? self : undefined
+  return new MetricTransform(
+    inner ? inner.metric : self,
+    identity,
+    addAttributesToContext(attributes, inner),
+    attributes,
+    inner
+  )
 })
 
 // Metric Snapshots
@@ -3764,7 +3772,8 @@ function attributesToRecord(attributes?: Metric.Attributes): Metric.AttributeSet
 }
 
 function addAttributesToContext(
-  attributes: Metric.Attributes
+  attributes: Metric.Attributes,
+  inner: MetricTransform<any, any, any> | undefined
 ): (context: Context.Context<never>) => Context.Context<never> {
   // Merge once per contextual attribute set, so the wrapped metric can reuse its cached series key.
   let current: Metric.AttributeSet | undefined
@@ -3774,6 +3783,8 @@ function addAttributesToContext(
     if (extraAttributes !== current) {
       current = extraAttributes
       merged = mergeAttributes(extraAttributes, attributes)
+      // Inner attributes win, and are read now rather than when collapsed.
+      for (let t = inner; t !== undefined; t = t.inner) merged = mergeAttributes(merged, t.added)
     }
     return Context.add(context, CurrentMetricAttributes, merged)
   }
