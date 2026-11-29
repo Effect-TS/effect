@@ -5877,15 +5877,16 @@ describe("Effect", () => {
       })
     }
 
-    it("resumes a fiber whose captured async context can no longer be entered", async () => {
+    // Not concurrent, since the prototype mock is global.
+    it("resumes a fiber whose captured async context can no longer be entered", { concurrent: false }, async () => {
       // Cloudflare Workers refuses to enter a context captured during a request that has ended.
-      vi.spyOn(AsyncResource.prototype, "runInAsyncScope").mockImplementation(() => {
+      const spy = vi.spyOn(AsyncResource.prototype, "runInAsyncScope").mockImplementation(() => {
         throw new Error("Cannot call this AsyncLocalStorage bound function outside of the request")
       })
       try {
         assert.strictEqual(await Effect.runPromise(Effect.as(Effect.sleep(1), "resumed")), "resumed")
       } finally {
-        vi.restoreAllMocks()
+        spy.mockRestore()
       }
     })
 
