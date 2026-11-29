@@ -382,8 +382,7 @@ export const isPrivateKey = (u: unknown): u is PrivateKey => Predicate.hasProper
  */
 export const isPublicKey = (u: unknown): u is PublicKey => Predicate.hasProperty(u, PublicKeyTypeId)
 
-// FIPS 204 public key and signature lengths, and the last byte of the
-// RFC 9881 OID 2.16.840.1.101.3.4.3.(17|18|19).
+// FIPS 204 sizes, and the last arc of the RFC 9881 OID 2.16.840.1.101.3.4.3.x.
 const mlDsaSizes = {
   44: { publicKey: 1312, signature: 2420, oid: 17 },
   65: { publicKey: 1952, signature: 3309, oid: 18 },
@@ -392,7 +391,7 @@ const mlDsaSizes = {
 
 const mlDsaName = (algorithm: MlDsa) => `ML-DSA-${algorithm.parameterSet}`
 
-// RFC 9881: the AlgorithmIdentifier, which has no parameters.
+// The RFC 9881 AlgorithmIdentifier, which has no parameters.
 const mlDsaIdentifier = (oid: number) => [48, 11, 6, 9, 96, 134, 72, 1, 101, 3, 4, 3, oid]
 
 const specOf = (algorithm: Algorithm): Asymmetric.Spec => {
@@ -430,7 +429,7 @@ const specOf = (algorithm: Algorithm): Asymmetric.Spec => {
     case "MlDsa": {
       const name = mlDsaName(algorithm)
       const { oid, publicKey } = mlDsaSizes[algorithm.parameterSet]
-      // The PKCS#8 seed form and the SPKI encoding, each followed by the key.
+      // The PKCS#8 and SPKI prefixes of the seed and the raw public key.
       const spkiLength = publicKey + 18
       return {
         ...base,
@@ -757,8 +756,8 @@ export const publicKeyFromCryptoKey = <A extends Algorithm>(
  *
  * Returns a fresh `Uint8Array`: the seed or raw public key for Ed25519 and
  * ML-DSA, PKCS#8 or the uncompressed point for ECDSA, and PKCS#8 or SPKI DER
- * for RSA. A `CryptoKey`-backed key is exported on the `WebCrypto` reference, and
- * fails with a `NotExtractable` reason when the `CryptoKey` is not
+ * for RSA. A `CryptoKey`-backed key is exported on the `WebCrypto` reference,
+ * and fails with a `NotExtractable` reason when the `CryptoKey` is not
  * extractable.
  *
  * @stability unstable

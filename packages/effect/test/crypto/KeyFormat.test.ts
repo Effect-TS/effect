@@ -23,8 +23,8 @@ const ed25519 = NodeCrypto.generateKeyPairSync("ed25519")
 const x25519 = NodeCrypto.generateKeyPairSync("x25519")
 const rsa = NodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 })
 
-// RFC 9881 ML-DSA-44 PKCS#8 encodings of the seed 00…1f. The expanded key's
-// contents are ignored, so zeros stand in for them.
+// RFC 9881 ML-DSA-44 PKCS#8 for the seed 00…1f. The expanded key's contents
+// are ignored, so zeros stand in for them.
 const mlDsa44Seed = Uint8Array.from({ length: 32 }, (_, i) => i)
 const mlDsa44Expanded = Uint8Array.of(...bytes("04820a00"), ...new Uint8Array(2560))
 const mlDsa44Both = Uint8Array.of(
@@ -133,7 +133,6 @@ describe("KeyFormat", () => {
         "decodePrivate"
       )
 
-      // SPKI holds the raw public key after a fixed prefix.
       const publicKey = yield* (yield* Signature.Signature).publicKeyOf(privateKey)
       const encoded = yield* KeyFormat.encode(KeyFormat.spki, publicKey)
       assert.strictEqual(
@@ -151,7 +150,6 @@ describe("KeyFormat", () => {
         "decodePrivate"
       )
 
-      // The expanded key alone, without the seed.
       const expandedOnly = Uint8Array.of(
         ...bytes("30820a18020100300b060960864801650304031104820a04"),
         ...mlDsa44Expanded
@@ -174,7 +172,6 @@ describe("KeyFormat", () => {
         "decodePrivate"
       )
 
-      // ML-DSA keys are not read or written as JWK.
       assertReason(yield* Effect.flip(KeyFormat.encode(KeyFormat.jwk, privateKey)), "Unsupported", "encode")
       assertReason(
         yield* Effect.flip(

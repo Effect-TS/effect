@@ -24,12 +24,9 @@ export interface Spec {
   readonly seedPrefix: Uint8Array | undefined
   /** `raw` for Ed25519, X25519 and EC points, `spki` for RSA and ML-DSA. */
   readonly publicFormat: "raw" | "spki"
-  /**
-   * The fixed SPKI prefix of an ML-DSA key, whose public keys hold the raw
-   * key. Other `spki` public keys hold SPKI.
-   */
+  /** The fixed SPKI prefix of an ML-DSA key, whose public keys hold the raw key. */
   readonly publicPrefix?: Uint8Array | undefined
-  /** The length of the raw key after `publicPrefix`. */
+  /** The raw key length after `publicPrefix`. */
   readonly publicLength?: number | undefined
   /** Checks the curve or hash of a `CryptoKey`'s algorithm. */
   readonly check?: ((algorithm: KeyAlgorithm) => string | undefined) | undefined
@@ -216,7 +213,6 @@ const exportPrivate = async (subtle: SubtleCrypto, cryptoKey: CryptoKey, spec: S
     `${spec.name} private key was exported in an unexpected PKCS#8 form`
   )
 
-/** Exports a public `CryptoKey` to its stored form: the raw key for ML-DSA. */
 const exportPublic = async (subtle: SubtleCrypto, cryptoKey: CryptoKey, spec: Spec): Promise<Uint8Array> =>
   stripPrefix(
     await subtle.exportKey(spec.publicFormat, cryptoKey),

@@ -33,10 +33,10 @@
  *   uncompressed points.
  * - Ed25519 and X25519 private JWKs need a correct `x`. Bun and Deno accept
  *   `d` alone, and other runtimes reject it.
- * - ML-DSA keys are read and written in SPKI and PKCS#8 only. A PKCS#8 key
- *   that holds both the seed and the expanded key, as OpenSSL writes by
- *   default, is reduced to the seed, so the expanded key is not checked. One
- *   with only the expanded key fails with an `Unsupported` reason.
+ * - ML-DSA keys have no JWK form. A PKCS#8 key holding both the seed and the
+ *   expanded key, as OpenSSL writes by default, is reduced to the seed without
+ *   checking the expanded key. One without the seed fails with an
+ *   `Unsupported` reason.
  * - JWK members other than `kty`, `crv`, `alg`, and the key material are
  *   ignored on import, and written JWKs contain only `kty`, `crv`, and the key
  *   material.
@@ -418,18 +418,15 @@ const checkEcPkcs8 = (pkcs8: Uint8Array, curve: Asymmetric.Curve): Problem | und
   return ecFields.some((field) => field.tag === 0xa1) ? undefined : missingPoint
 }
 
-// FIPS 204 expanded private key lengths.
 const mlDsaExpandedLengths = { 44: 2560, 65: 4032, 87: 4896 } as const
 
-// RFC 9881: ML-DSA-PrivateKey ::= CHOICE { seed [0] OCTET STRING (SIZE (32)),
-// expandedKey OCTET STRING, both SEQUENCE { seed, expandedKey } }. "both" is
-// replaced by the seed form, since Bun cannot import it, keeping the other
-// PrivateKeyInfo fields for the runtime to validate. The expanded key's
-// contents are ignored. WebCrypto cannot import the expanded key alone.
+// RFC 9881 private keys are the `[0]` seed, the expanded key, or both. Bun
+// cannot import "both", so only its private key field is replaced by the seed.
+// WebCrypto cannot import the expanded key alone.
 const mlDsaPkcs8 = (pkcs8: Uint8Array, algorithm: Signature.MlDsa, spec: Asymmetric.Spec): Uint8Array | Problem => {
   const outer = Der.readOnly(pkcs8, Der.sequence)
   const fields = outer === undefined ? undefined : Der.children(pkcs8, outer)
-  // Leave malformed DER to the runtime's import validation.
+  // Malformed DER is left to the runtime's import.
   if (fields === undefined || fields.length < 3 || fields[2].tag !== Der.octetString) return pkcs8
   // The AlgorithmIdentifier is bytes 5 to 18 of the seed form.
   if (!Der.equals(Der.slice(pkcs8, fields[1]), spec.seedPrefix!.subarray(5, 18))) {
@@ -666,9 +663,8 @@ export const decodePublic = <A extends AsymmetricAlgorithm, Data>(
  * algorithm or curve, or a JWK without `d` fails with an `InvalidKey` reason.
  * An EC private key without its public point fails with an `Unsupported`
  * reason on every runtime, because Safari and Firefox before 132 cannot import
- * it. An ML-DSA key holding both the seed and the expanded key is reduced to
- * the seed, and one with only the expanded key fails with an `Unsupported`
- * reason.
+ * it. An ML-DSA key holding the expanded key is reduced to its seed, and one
+ * without the seed fails with an `Unsupported` reason.
  *
  * @stability unstable
  * @category decoding
@@ -726,8 +722,7 @@ const encodeAsymmetric = (
     const target = format._tag === "jwk" ? "jwk" : format._tag === "spki" ? "spki" : "pkcs8"
     if (target === "jwk" && key.algorithm._tag === "MlDsa") return unsupported("encode", mlDsaJwk)
     if (stored._tag === "Bytes") {
-      // Stored private keys are PKCS#8 or follow its prefix, and so are stored
-      // SPKI public keys.
+      // Stored keys are PKCS#8 or SPKI after the spec's prefix, if any.
       if (target === "pkcs8" && role === "private") {
         return Effect.succeed(Asymmetric.concat(spec.seedPrefix, stored.bytes))
       }
