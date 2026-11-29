@@ -23,46 +23,14 @@ const ed25519 = NodeCrypto.generateKeyPairSync("ed25519")
 const x25519 = NodeCrypto.generateKeyPairSync("x25519")
 const rsa = NodeCrypto.generateKeyPairSync("rsa", { modulusLength: 2048 })
 
-// RFC 9881, appendix C.1.1.3: the ML-DSA-44 key with the seed 000102…1f in the
-// form holding both the seed and the expanded key.
-const mlDsa44Both = Buffer.from(
-  "MIIKPgIBADALBglghkgBZQMEAxEEggoqMIIKJgQgAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8EggoA17K0clSq4NtF" +
-    "55MNSpjSyX2PE5fReJ2voXAksxbpvsk5zg9/d/jbVkTc2jZr/kc0vZX0Nf+aYTqlSqQcLGlMBDKaB7H6u0j1KjCfEaGJj4SOIyL/" +
-    "5iPsgQ2zvuM2hYVKiCadoyDVEgv8/omhjjD3EU2DqkBKZGtsmXOJhg0SUi7gAG4jhIGRhmGbJg0RhmTUpigiGESCQCiYFGFIpmFM" +
-    "QkihkgjCOClRJEgIoSXCCDEIxHEgFAkUg2wYp4CEEG7JwHAitWQIsGEMBwSYEkRRiGlZAEYikyBBBi5CtkwBFkkUKExBqFGARgpR" +
-    "FlFaCCACIkTcmEnRMlHhMGXTwIWSqFESoWQAOSIJRmIcxwzZCG3QBiZSQIWARDCRBixQyAkkxYQalm1KmCyZBm2kRDIgp2RaMm4R" +
-    "tXAgkmEkE44EhSwKSHLIoFHTCCqZIIBYJCAkB05ZFIgQpGRgwG3gso0bGQkgNCLAJEEJQ3EKISBhogFSIlIbgICaNAATk03TMiki" +
-    "FwqYkmkaFFEgJyGcwCBiooFIGGkahU2DRGlbIEEDEkLLGEYBqQ0MAjGDsCFaIkrIkgXZkGkEMGpLBkrSsgEcQECBQjJSMnJUpkBa" +
-    "GBAMMhKSwoBSEmJcgigLtGwDQo1TEAwUAQ7hNlKIhCSRAgpjRiYgBikRwijQIEgCs2yiNglahkjLtGGLRmLEQIIaiQkQAk0kskUg" +
-    "EiUkyQWIKIzJwE1ZSCIKJ27BNGRMkGBbRFCChklDiARDsoxgMICiiC2EpG2MpinQxoRCBkaJiFEAqY0BSY3kOA2kBo3TlHFCsmwa" +
-    "hGEboyhCtCgIoHEaxTHgoEwBN2UkKGIUKJAJEGHZQCIbM2AJApLQJIEgBAhJGESjIi1ciEQUmAikRmEBlWQLOQoMlFDKQGrSsiDA" +
-    "OAGCMI4TuQiRgIQUiCnAGJESNQ2gJCLiBAbZwoUEKBIcyYkYAnLSQCnCCBLYBiqZlHGbuGgjhCkaIokURRHcgkRQlkUMRITAsgSa" +
-    "pgVDhixEMm6IRCEgqEyaMHDjuC1jJogDJUkDQ4xIqAnKFHJTNE4SQwgbpwRZMCLZlIDiNCKBQhKcMCqUNCZhBEUkJigTRglKMm0R" +
-    "KAkYuCViKBETQQ1BshGQhEyLEhKixojJwDAiBgbSGI6EhjCQRFISiDHZIHETxShDBg4DMGDMpoRYJlJMiAEe9yViyF/6Q6z6SSF/" +
-    "Kxcte7wUYg5tmApxqrvfDEXpogbssUI/7hXezBdgEwAUnZIjzW5sbh+o5B/Hxkk4q2iQX9Pc2lDYcILn0NcdG8myuEyFUjyo/myt" +
-    "KUrfg74VsQj/ch0MyHvD3Tp1kBhLDoRWY6kfyeHDxTph2GdCCwTwkjVXU7xloGNo/UEpX9CZJBMsb5H2eWTBQmdKclw0ORTEzs9Y" +
-    "wHS8r0VYyXv3kR4Hqm0JOPLuK7PBqMWV1jXoQ0L96gHcJLIRrS/Cgc935ZEQx6vFS/DIbUgLm+J2Rx3J1gPO6Yz9qz6fz7cDeTVg" +
-    "VJ6kRQ+nsz+5FpxEtNJfucRX9JeRzT2gPqyWCVgTwQUTLM2k5j5JIozSPYofN4VvFC2TuQ2wn4KviSWMY6q4BHqAwDbJNX6iBG+N" +
-    "xjVPDFKV80K7QX08/rCx/TNiLCnhTLvZLhNjxl69RQS3USMpuWcOMuGyxnpU5/GlX4ufnqBOjKOnBeYqPF5jc3Svt6623ephLN4o" +
-    "8BogLXqk40ci0n3T+biYlNAZ/V1NcRnv43I7uhBMuLsJgeB03jr+IA2qrq2CbMRfJE2/Qxr6s07733gkdNL9VxGPZGIUk07ZnLo7" +
-    "AD6NZ6ODb28Z/EGRDOUWPuOumeuE1RTrdh5jaE6lb5eR0t1KrG5haLlIyBf3WiIqyw6M3APMSv6PZxV+GjY7f67/nxcrmJE2d8Wh" +
-    "3QhenuTCIFLBr1gZMRZnPc07/F80uFXcxsd4hWSennH0PUrqD0tyyn7aBXi6E9MaZY0tBgqaZv9p7RvnmXovsdJyPTj5v6vhj457" +
-    "PNqQbk6bXpQsjq6ylgcOv9NklHqUDMl4vtZrN3SebV3Ne+jElEQOK4TOz++5jAvt+zxB4zWdLNcZf75yDEiqbGtkZcHuY+NWnCrc" +
-    "dESRNwt/eCb+C3eh0Z1kEB0DK5GBBrQtLvc3R+VgH+S6UPI+3lIfAxqBfRUpSkNyLoN4eEttsM8bqeiukR2SAbnOnMMBnG9cJ8uY" +
-    "2iYUS2QiWnyTKzD3YeeKLVmh2Lg+xjRKL23UfnZXBtAL9KeaapJsO6kdgSyPLHl6sXlnCeXRaFZ3gpNSnwKG0BXDtTmWGWQqMz6e" +
-    "WT1uP1NTmUII6eajMoUdf2UlIqkouRfifi1tQhN9/i6/pvscZ7JsAlRShoX369vjFaaOqi2naeip9C0+YAB8cTMJJrLAAS2D6tTk" +
-    "/R7YcszRlyIB0rAn81RawtMM14vB10D+zLxvwqBEbG4w6sUfWmkJiqLUR/IIW05OS5LMwmkh0t5HhRjNCQziZ66i0nraV/2ItJdt" +
-    "ifuEPNzPSadsomeeaAG/p/sDGJb7UGKXBLmSOTa7XdOFMREhyt+xGZXlm3MDTPZ+0Dq4E4Z2SNAlgoCH6Umpr9FrldctmbHtyiV6" +
-    "rBMv+3oHCa7VqcD/BfsPK78oQJ7te19YAb6WTO0Bnhy3hR04UfECkGdOGf+wCLMBxKz2QaK7FCFuHWnKv1K17yJ0lrDzB5moVdEX" +
-    "+tN0Sm+jNQPqeYtS3dfuVCZgnb/NPwwTsWTWwFH37UoRlxmnEuOI0yhAIIH/E1S1VNLCN6/tOxUcS6jp9L3rhJmjBm4mu8aeivCJ" +
-    "3scXMdHcUp6rF+9zdHNMD+R1SUyDg2vdNKA7m8iZFHFgYb+5jsbmHD7UQ47cryUkPGRwhrnqcBiw2aigsAzssAq94kmNacIzYQGn" +
-    "csvk9XFSP1G9BYgs3zWLhJzBQKofryJCOhKFHODjP9SJdaSVn6XF/kGMk5CBkatudBt3v+AsvWmO55XEZtYVYZ5kQTgsbqwBg07p" +
-    "q3POqAu+I1x42pG9ebb4L4mXhdaHANOT5nXCIk1rehrSEyBJVnmtrtcBZ7UIZnE6UxCdt7b32BME7N/YOzGbHvJIMGtFrSnn3cyG" +
-    "PaxWBItdaeoXUBH3YUwAqGqGPN4YcqiTKHi5rH4axb2kmXtyBk8M119MgU4DTeEay5ATz36pJrTn6qzgcMe6IYjvrS5DHhIj1F3Q" +
-    "XE2EA8LkXO5kE+y+dSfoc+RVxOYQphg5qswL1W0kg+ePKYtmpHjrL1WMuvyoa+hHuusCxbIWyM2I/qTfJJsJ5nCiBwOrrCSwqRq8" +
-    "SlZGYBRCuhC+z9MJk4gAUdB/VqBak3nnqOa+/uPyL6oQY5j3cGAG5C6b4e+J0lwnLxGpUJXFh9cTcyKE3p29PHIXsGieIdjrD/aW" +
-    "aA==",
-  "base64"
+// RFC 9881 ML-DSA-44 PKCS#8 encodings of the seed 00…1f. The expanded key's
+// contents are ignored, so zeros stand in for them.
+const mlDsa44Seed = Uint8Array.from({ length: 32 }, (_, i) => i)
+const mlDsa44Expanded = Uint8Array.of(...bytes("04820a00"), ...new Uint8Array(2560))
+const mlDsa44Both = Uint8Array.of(
+  ...bytes("30820a3e020100300b060960864801650304031104820a2a30820a260420"),
+  ...mlDsa44Seed,
+  ...mlDsa44Expanded
 )
 
 const der = (key: NodeCrypto.KeyObject, type: "spki" | "pkcs8" | "pkcs1" | "sec1") =>
@@ -153,13 +121,12 @@ describe("KeyFormat", () => {
   // RFC 9881 and from node:crypto (OpenSSL) on Node.
   it.effect("decodes and encodes ML-DSA, reducing a PKCS#8 key holding the expanded key to its seed", () =>
     Effect.gen(function*() {
-      const seed = Uint8Array.from({ length: 32 }, (_, i) => i)
-      const seedForm = Uint8Array.of(...bytes("3034020100300b0609608648016503040311042280"), 32, ...seed)
+      const seedForm = Uint8Array.of(...bytes("3034020100300b0609608648016503040311042280"), 32, ...mlDsa44Seed)
       const privateKey = yield* KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa44, mlDsa44Both)
-      assert.deepStrictEqual(yield* Signature.toBytes(privateKey), seed)
+      assert.deepStrictEqual(yield* Signature.toBytes(privateKey), mlDsa44Seed)
       assert.deepStrictEqual(yield* KeyFormat.encode(KeyFormat.pkcs8, privateKey), seedForm)
       const fromSeedForm = yield* KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa44, seedForm)
-      assert.deepStrictEqual(yield* Signature.toBytes(fromSeedForm), seed)
+      assert.deepStrictEqual(yield* Signature.toBytes(fromSeedForm), mlDsa44Seed)
       assertReason(
         yield* Effect.flip(KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa65, seedForm)),
         "InvalidKey",
@@ -177,17 +144,17 @@ describe("KeyFormat", () => {
       assert.deepStrictEqual(yield* Signature.toBytes(decoded), encoded.subarray(22))
 
       // A sequence holding the seed without the expanded key is neither form.
-      const seedOnly = Uint8Array.of(...bytes("3036020100300b06096086480165030403110424302204"), 32, ...seed)
+      const seedOnly = Uint8Array.of(...bytes("3036020100300b06096086480165030403110424302204"), 32, ...mlDsa44Seed)
       assertReason(
         yield* Effect.flip(KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa44, seedOnly)),
         "InvalidKey",
         "decodePrivate"
       )
 
-      // RFC 9881, appendix C.1.1.2: the expanded key alone, without the seed.
+      // The expanded key alone, without the seed.
       const expandedOnly = Uint8Array.of(
         ...bytes("30820a18020100300b060960864801650304031104820a04"),
-        ...mlDsa44Both.subarray(-2564)
+        ...mlDsa44Expanded
       )
       assertReason(
         yield* Effect.flip(KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa44, expandedOnly)),
