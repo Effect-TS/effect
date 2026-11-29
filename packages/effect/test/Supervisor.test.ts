@@ -86,16 +86,24 @@ describe("Supervisor", () => {
       Effect.gen(function*() {
         const { supervisor, tagsOf } = recorder()
         const deferred = Deferred.makeUnsafe<number>()
-        const [completed, interrupted] = yield* Effect.all([
+        // A wait with a signal and a cleanup effect, which run when it is interrupted
+        const withCleanup = Effect.callback<void>((_resume, signal) => {
+          assert.isFalse(signal.aborted)
+          return Effect.void
+        })
+        const [completed, interrupted, cleanedUp] = yield* Effect.all([
           Effect.forkChild(Deferred.await(deferred), { startImmediately: true }),
-          Effect.forkChild(Effect.never, { startImmediately: true })
+          Effect.forkChild(Effect.never, { startImmediately: true }),
+          Effect.forkChild(withCleanup, { startImmediately: true })
         ]).pipe(Effect.provideService(Supervisor.Supervisor, supervisor))
         assert.deepStrictEqual(tagsOf(completed), ["start", "block"])
         yield* Deferred.succeed(deferred, 1)
         yield* Fiber.join(completed)
         yield* Fiber.interrupt(interrupted)
-        assert.deepStrictEqual(tagsOf(completed), ["start", "block", "unblock", "end"])
-        assert.deepStrictEqual(tagsOf(interrupted), ["start", "block", "unblock", "end"])
+        yield* Fiber.interrupt(cleanedUp)
+        for (const fiber of [completed, interrupted, cleanedUp]) {
+          assert.deepStrictEqual(tagsOf(fiber), ["start", "block", "unblock", "end"])
+        }
       }))
 
     it.effect("a fiber keeps its first Supervisor when its context changes, and its forks take the new one", () =>

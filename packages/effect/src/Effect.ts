@@ -16463,7 +16463,7 @@ const isTransactionConsistent = (state: TransactionMeta) => {
 
 const awaitPendingTransaction = (state: TransactionMeta) => {
   const refs = Array.from(state.journal.keys())
-  return internal.callback<void>((resume) => {
+  return internal.callbackNoSignal<void>((resume) => {
     // Validate the read set and register the waiter in one synchronous step.
     // A commit that landed after the reads has already signalled its waiters
     // and will not signal this one, so a stale read set reruns immediately.
@@ -16484,7 +16484,7 @@ const awaitPendingTransaction = (state: TransactionMeta) => {
       ref.pending.set(key, onCall)
     }
     return sync(clearPending)
-  }, { blockedOn: refs })
+  }, refs)
 }
 
 function commitTransaction(fiber: Fiber<unknown, unknown>, state: TransactionMeta) {
