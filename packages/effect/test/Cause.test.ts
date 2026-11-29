@@ -747,8 +747,7 @@ describe("Cause", () => {
 
     describe("reasons with their own annotate method", () => {
       class Key extends Context.Service<Key, number>()("Key") {}
-      const makeReason = (received: Array<Context.Context<never>>) => {
-        const reason = Cause.makeFailReason("error")
+      const makeReason = (received: Array<Context.Context<never>>, reason = Cause.makeFailReason("error")) => {
         return Object.assign(Object.create(reason), {
           annotate(this: Cause.Fail<string>, annotations: Context.Context<never>) {
             received.push(annotations)
@@ -765,7 +764,12 @@ describe("Cause", () => {
 
       it("receive the stack trace of a failing fiber through that method", () => {
         const received: Array<Context.Context<never>> = []
-        const reason = makeReason(received)
+        // A reason that already has a frame still receives the fiber's frame.
+        const stored = Cause.annotate(
+          Cause.fail("error"),
+          Context.make(Cause.StackTrace, { name: "stored", stack: () => undefined, parent: undefined })
+        )
+        const reason = makeReason(received, stored.reasons[0] as Cause.Fail<string>)
         const fail = Effect.fn("fail")(function*() {
           return yield* Effect.failCause(Cause.fromReasons([reason]))
         })

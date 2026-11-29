@@ -633,10 +633,14 @@ export const InterruptorStackTrace = {
   key: "effect/Cause/InterruptorStackTrace" satisfies typeof Cause.InterruptorStackTrace.key
 } as Context.Service<Cause.InterruptorStackTrace, StackFrame>
 
-// Annotation keeps the first frame, so a reason that has one needs no copy.
-const lacksStackFrame = (cause: Cause.Cause<unknown>): boolean => {
+// Annotation keeps the first frame, so a built-in reason that has one needs
+// no copy. Reasons with their own `annotate` method are always passed the frame.
+const needsStackFrame = (cause: Cause.Cause<unknown>): boolean => {
   for (let i = 0; i < cause.reasons.length; i++) {
-    if (!cause.reasons[i].annotations.has(StackTraceKey)) return true
+    const reason = cause.reasons[i]
+    if (reason.annotate as unknown !== ReasonBase.prototype.annotate || !reason.annotations.has(StackTraceKey)) {
+      return true
+    }
   }
   return false
 }
@@ -648,7 +652,7 @@ export const exitFailCause: <E>(cause: Cause.Cause<E>) => Exit.Exit<never, E> = 
   [evaluate](fiber) {
     let cause = this[args]
     let annotated = false
-    if (fiber.cache.stackFrame && lacksStackFrame(cause)) {
+    if (fiber.cache.stackFrame && needsStackFrame(cause)) {
       cause = causeAnnotateMap(cause, new Map([[StackTraceKey, fiber.cache.stackFrame]]))
       annotated = true
     }
