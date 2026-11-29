@@ -6217,13 +6217,14 @@ export const withSpanScoped: {
     )
 } as any
 
-const makeSpanFrame = (name: string, stack: (() => string | undefined) | undefined) => {
+const provideSpanStackFrame = (name: string, stack: (() => string | undefined) | undefined) => {
   stack = typeof stack === "function" ? stack : constUndefined
-  return (parent: StackFrame | undefined): StackFrame => ({ name, stack, parent })
+  return updateService(CurrentStackFrame, (parent) => ({
+    name,
+    stack,
+    parent
+  }))
 }
-
-const provideSpanStackFrame = (name: string, stack: (() => string | undefined) | undefined) =>
-  updateService(CurrentStackFrame, makeSpanFrame(name, stack))
 
 /** @internal */
 export const spanAnnotations: Effect.Effect<Readonly<Record<string, unknown>>> = TracerSpanAnnotations
@@ -6305,17 +6306,19 @@ const withSpanAndFrame = <A, E, R>(
   self: Effect.Effect<A, E, R>,
   name: string,
   options: Tracer.SpanOptionsNoTrace | undefined,
-  makeFrame: (parent: StackFrame | undefined) => StackFrame
+  makeFrame: (parent: StackFrame | undefined, spanName: string) => StackFrame
 ): Effect.Effect<A, E, R> =>
   withFiber((fiber) => {
     const prevContext = fiber.context
-    const frame = makeFrame(Context.getUnsafe(prevContext, CurrentStackFrame))
+    const parent = Context.getUnsafe(prevContext, CurrentStackFrame)
     let span: Tracer.Span
     try {
       span = makeSpanUnsafe(fiber, name, options)
     } catch (defect) {
-      return dieInFrame(defect, frame)
+      return dieInFrame(defect, makeFrame(parent, name))
     }
+    // The tracer may rename the span, so name the frame after the returned span.
+    const frame = makeFrame(parent, span.name)
     const clock = fiber.getRef(ClockRef)
     const timingEnabled = fiber.getRef(TracerTimingEnabled)
     fiber.setContext(Context.add(Context.add(prevContext, CurrentStackFrame, frame), Tracer.ParentSpan, span))
@@ -6377,7 +6380,13 @@ export const withSpan: {
   const dataFirst = typeof arguments[0] !== "string"
   const name = dataFirst ? arguments[1] : arguments[0]
   const traceOptions = addSpanStackTrace(arguments[2])
-  const makeFrame = makeSpanFrame(name, traceOptions?.captureStackTrace)
+  const captured = traceOptions?.captureStackTrace
+  const stack = typeof captured === "function" ? captured : constUndefined
+  const makeFrame = (parent: StackFrame | undefined, spanName: string): StackFrame => ({
+    name: spanName,
+    stack,
+    parent
+  })
   if (dataFirst) {
     return withSpanAndFrame(arguments[0], name, arguments[2], makeFrame)
   }

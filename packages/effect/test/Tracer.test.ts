@@ -74,6 +74,19 @@ describe("Tracer", () => {
         assert.match(errors[0].stack!, /^Error: boom\n    at test \(.*Tracer\.test\.ts:\d+:\d+\)$/)
       }))
 
+    it.effect("names the stack frame after the span the tracer returns", () =>
+      Effect.gen(function*() {
+        const tracer = Tracer.make({ span: (options) => new Tracer.NativeSpan({ ...options, name: "normalized" }) })
+        const cause = yield* Effect.fail("boom").pipe(
+          Effect.withSpan("requested"),
+          Effect.withTracer(tracer),
+          Effect.sandbox,
+          Effect.flip
+        )
+
+        assert.match(Cause.pretty(cause), /at normalized \(/)
+      }))
+
     it.effect("should capture the stack trace", () =>
       Effect.gen(function*() {
         const error = new Error("boom")
