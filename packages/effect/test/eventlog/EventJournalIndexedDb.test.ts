@@ -347,7 +347,7 @@ describe("EventJournal.makeIndexedDb", () => {
       })
     }))
 
-  it.effect("publishes entries another instance on the same database commits to externalChanges only", () =>
+  it.effect("publishes the entries another instance on the same database applies to externalChanges only", () =>
     Effect.gen(function*() {
       const database = uniqueName("journal")
       const writer = yield* EventJournal.makeIndexedDb({ database })
@@ -359,9 +359,17 @@ describe("EventJournal.makeIndexedDb", () => {
         writer.write({ event: "Repro", primaryKey, payload: new Uint8Array(), effect: Effect.succeed })
       const local = yield* write("local")
       const remote = entry(1, { primaryKey: "remote" })
-      yield* importEntries(writer, [remote])
+      // Compaction may replace an import with entries under other keys.
+      const replacement = entry(1, { primaryKey: "replacement" })
+      const importCompacted = writer.writeFromRemote({
+        remoteId: EventJournal.makeRemoteIdUnsafe(),
+        entries: remoteEntries([remote]),
+        compact: (uncommitted) => Effect.succeed(uncommitted.map(() => replacement)),
+        effect: () => Effect.void
+      })
+      yield* importCompacted
       // A repeated import commits nothing, so it is not published.
-      yield* importEntries(writer, [remote])
+      yield* importCompacted
       const last = yield* write("last")
       const received = yield* PubSub.takeBetween(readerExternal, 3, 3)
       assert.deepStrictEqual({
@@ -369,7 +377,7 @@ describe("EventJournal.makeIndexedDb", () => {
         readerChanges: yield* PubSub.remaining(readerChanges),
         writerExternal: yield* PubSub.remaining(writerExternal)
       }, {
-        received: [local, remote, last].map(describeEntry),
+        received: [local, replacement, last].map(describeEntry),
         readerChanges: 0,
         writerExternal: 0
       })
