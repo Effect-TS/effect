@@ -415,6 +415,34 @@ describe("RpcServer", () => {
       assert.strictEqual(exitCode(yield* Fiber.await(server)), 0)
     }))
 
+  it.effect("should skip blank ndJsonRpc stdio lines and reject values that are not JSON-RPC messages", () =>
+    Effect.gen(function*() {
+      const output: Array<string> = []
+      const group = RpcGroup.make(Rpc.make("hello", { payload: Schema.Struct({}), success: Schema.String }))
+      const server = yield* Layer.launch(
+        RpcServer.layer(group).pipe(
+          Layer.provide(group.toLayerHandler("hello", () => Effect.succeed("world"))),
+          Layer.provide(RpcServer.layerProtocolStdio()),
+          Layer.provide(RpcSerialization.layerNdJsonRpc()),
+          Layer.provide(Stdio.layerTest({
+            stdin: Stream.make(new TextEncoder().encode(
+              " \t\n42\n{\"id\":5}\n[]\n" +
+                `{"jsonrpc":"2.0","id":1,"method":"hello","params":{}}\n`
+            )),
+            stdout: () => Sink.forEach((data) => Effect.sync(() => output.push(String(data))))
+          }))
+        )
+      ).pipe(Effect.forkScoped)
+      assert.strictEqual(exitCode(yield* Fiber.await(server)), 0)
+      const invalidRequest = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }
+      assert.deepStrictEqual(output.join("").trim().split("\n").map((line) => JSON.parse(line)), [
+        invalidRequest,
+        invalidRequest,
+        invalidRequest,
+        { jsonrpc: "2.0", id: 1, result: "world" }
+      ])
+    }))
+
   it.effect("should drain the response when stdin ends during request startup", () =>
     Effect.gen(function*() {
       const started = yield* Deferred.make<void>()

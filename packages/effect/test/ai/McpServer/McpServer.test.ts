@@ -3781,19 +3781,53 @@ describe("McpServer", () => {
         Runtime.defaultTeardown(exit, (code) => assert.strictEqual(code, 0))
       }))
 
-    it.effect("should answer a malformed line with a parse error and initialize from the same chunk", () =>
+    it.effect("should skip blank lines, answer malformed and invalid lines with errors and initialize from the same chunk", () =>
       Effect.gen(function*() {
         const fixture = yield* makeMcpStdioHarness(McpProtocol.v2025_06_18)
         const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: initializePayload }
-        yield* fixture.sendChunk(`{\n${JSON.stringify(initialize)}\n`)
+        yield* fixture.sendChunk(` \t\n{\n{"id":5}\n${JSON.stringify(initialize)}\n`)
         assert.deepStrictEqual(yield* fixture.takeMessage, {
           jsonrpc: "2.0",
           id: null,
           error: { code: -32700, message: "Parse error" }
         })
+        assert.deepStrictEqual(yield* fixture.takeMessage, {
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32600, message: "Invalid Request" }
+        })
         const response = yield* fixture.takeMessage
         strictEqual(response.id, 1)
         assertTrue(response.result !== undefined)
+      }))
+
+    it.effect("should route a client's elicitation result to the pending tool call", () =>
+      Effect.gen(function*() {
+        const tools = Toolkit.make(Tool.make("approve", {
+          success: Schema.Boolean,
+          dependencies: [McpSchema.McpServerClient]
+        }))
+        const handlers = tools.toLayer({
+          approve: () =>
+            McpServer.elicit({ message: "Approve", schema: Schema.Struct({ approved: Schema.Boolean }) }).pipe(
+              Effect.map(({ approved }) => approved),
+              Effect.orDie
+            )
+        })
+        const fixture = yield* makeMcpStdioHarness(
+          McpProtocol.v2025_06_18,
+          undefined,
+          // The stateful stdio server provides McpServerClient to each request.
+          McpServer.toolkit(tools).pipe(Layer.provide(handlers)) as Layer.Layer<never, never, McpServer.McpServer>
+        )
+        yield* fixture.initialize({ elicitation: {} })
+        const call = yield* fixture.startRequest("tools/call", { name: "approve", arguments: {} })
+        const elicitation = yield* fixture.awaitOutboundMethod("elicitation/create")
+        yield* fixture.respond(elicitation.id as number, { action: "accept", content: { approved: true } })
+        assert.deepStrictEqual((yield* call.response).result, {
+          content: [{ type: "text", text: "true" }],
+          isError: false
+        })
       }))
 
     it.effect("should give each layerStdio server its own protocol in one layer graph", () =>
