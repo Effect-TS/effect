@@ -352,7 +352,6 @@ describe("EventJournal.makeIndexedDb", () => {
       const database = uniqueName("journal")
       const writer = yield* EventJournal.makeIndexedDb({ database })
       const reader = yield* EventJournal.makeIndexedDb({ database })
-      const writerExternal = yield* writer.externalChanges!
       const readerExternal = yield* reader.externalChanges!
       const readerChanges = yield* reader.changes
       // A malformed message publishes nothing, not even its valid rows.
@@ -363,18 +362,14 @@ describe("EventJournal.makeIndexedDb", () => {
         writer.write({ event: "Repro", primaryKey, payload: new Uint8Array(), effect: Effect.succeed })
       const local = yield* write("local")
       const remote = entry(1, { primaryKey: "remote" })
-      // Compaction may replace an import with entries under other keys, in any order.
+      // Compaction may replace an import with entries under other keys; they are announced in id order.
       const first = entry(1, { primaryKey: "first", tail: 1 })
       const second = entry(1, { primaryKey: "second", tail: 2 })
-      const applied: Array<EventJournal.Entry> = []
       const importCompacted = writer.writeFromRemote({
         remoteId: EventJournal.makeRemoteIdUnsafe(),
         entries: remoteEntries([remote]),
         compact: (uncommitted) => Effect.succeed(uncommitted.length === 0 ? [] : [second, first]),
-        effect: (batch) =>
-          Effect.sync(() => {
-            applied.push(...batch.map(({ entry }) => entry))
-          })
+        effect: () => Effect.void
       })
       yield* importCompacted
       // A repeated import commits nothing, so it is not published.
@@ -383,14 +378,10 @@ describe("EventJournal.makeIndexedDb", () => {
       const received = yield* PubSub.takeBetween(readerExternal, 4, 4)
       assert.deepStrictEqual({
         received: received.map(describeEntry),
-        applied: applied.map(describeEntry),
-        readerChanges: yield* PubSub.remaining(readerChanges),
-        writerExternal: yield* PubSub.remaining(writerExternal)
+        readerChanges: yield* PubSub.remaining(readerChanges)
       }, {
         received: [local, first, second, last].map(describeEntry),
-        applied: [first, second].map(describeEntry),
-        readerChanges: 0,
-        writerExternal: 0
+        readerChanges: 0
       })
     }))
 

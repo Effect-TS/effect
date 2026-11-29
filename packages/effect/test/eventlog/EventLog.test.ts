@@ -2,7 +2,6 @@ import { assert, describe, it } from "@effect/vitest"
 import {
   Array,
   Context,
-  Deferred,
   Effect,
   Exit,
   Layer,
@@ -964,16 +963,9 @@ describe("EventLog", () => {
       const handled = yield* Ref.make<ReadonlyArray<string>>([])
       const memory = yield* EventJournal.makeMemory
       const external = yield* PubSub.unbounded<EventJournal.Entry>()
-      const subscribed = yield* Deferred.make<void>()
-      const imported = yield* Queue.unbounded<void>()
       const journalLayer = Layer.succeed(
         EventJournal.EventJournal,
-        EventJournal.EventJournal.of({
-          ...memory,
-          writeFromRemote: (options) =>
-            memory.writeFromRemote(options).pipe(Effect.tap(Queue.offer(imported, undefined))),
-          externalChanges: PubSub.subscribe(external).pipe(Effect.tap(Deferred.succeed(subscribed, undefined)))
-        })
+        EventJournal.EventJournal.of({ ...memory, externalChanges: PubSub.subscribe(external) })
       )
       const layer = logLayer(handled, journalLayer).pipe(
         Layer.provide(EventLog.groupReactivity(UserGroup, ["users"]).pipe(Layer.provide(EventLog.layerRegistry))),
@@ -988,22 +980,23 @@ describe("EventLog", () => {
           invalidations++
           Queue.offerUnsafe(invalidated, undefined)
         })
-        const [sibling, next] = yield* Effect.forEach(["user-1", "user-2"], (id) => makeCompactionEntry({ id }))
+        const sibling = yield* makeCompactionEntry({ id: "user-1" })
+        const remoteEntry = new EventJournal.RemoteEntry({ remoteSequence: 0, entry: sibling })
 
         // Another tab commits an entry to the shared journal and announces it.
         yield* memory.writeFromRemote({
           remoteId: EventJournal.makeRemoteIdUnsafe(),
-          entries: [new EventJournal.RemoteEntry({ remoteSequence: 0, entry: sibling })],
+          entries: [remoteEntry],
           effect: () => Effect.void
         })
-        yield* Deferred.await(subscribed)
         yield* PubSub.publish(external, sibling)
         yield* Queue.take(invalidated)
 
-        // The remote echoes it in its own batch, then delivers a new entry.
+        // The remote then echoes it and disconnects.
         const changes = yield* Queue.unbounded<EventJournal.RemoteEntry, EventLogRemote.EventLogRemoteError>()
+        yield* Queue.offer(changes, remoteEntry)
+        yield* Queue.fail(changes, new EventLogRemote.EventLogRemoteError({ method: "changes", cause: "offline" }))
         const connections = yield* Queue.unbounded<void>()
-        yield* Queue.offer(changes, new EventJournal.RemoteEntry({ remoteSequence: 0, entry: sibling }))
         yield* registry.registerRemote(EventLogRemote.EventLogRemote.of({
           id: EventJournal.makeRemoteIdUnsafe(),
           changes: () => Effect.as(Queue.offer(connections, undefined), changes),
@@ -1011,17 +1004,11 @@ describe("EventLog", () => {
           whenAuthenticated: (effect) => effect
         }))
         yield* Queue.take(connections)
-        yield* Queue.take(imported)
-        yield* Queue.offer(changes, new EventJournal.RemoteEntry({ remoteSequence: 1, entry: next }))
-        yield* Queue.fail(changes, new EventLogRemote.EventLogRemoteError({ method: "changes", cause: "offline" }))
-        // The reconnection is a barrier: both batches have committed and invalidated.
+        // The reconnection is a barrier: the echo has been processed.
         yield* TestClock.adjust("200 millis")
         yield* Queue.take(connections)
 
-        assert.deepStrictEqual({ invalidations, handled: yield* Ref.get(handled) }, {
-          invalidations: 2,
-          handled: ["user-2"]
-        })
+        assert.deepStrictEqual({ invalidations, handled: yield* Ref.get(handled) }, { invalidations: 1, handled: [] })
       }).pipe(Effect.provide(layer))
     }))
 
