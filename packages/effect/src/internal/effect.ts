@@ -83,6 +83,7 @@ import {
   StackTraceKey as CauseStackTrace,
   TaggedError,
   withFiber,
+  withFiberSucceed,
   Yield
 } from "./core.ts"
 import * as doNotation from "./doNotation.ts"
@@ -668,7 +669,7 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     }
 
     this._exit = exit
-    this.cache.runtimeMetrics?.recordFiberEnd(this.context, this._exit)
+    this.cache.runtimeMetrics?.recordFiberEnd(this.context, exit)
     if (this._parent) {
       this._parent._children?.delete(this)
       this._parent = undefined
@@ -681,7 +682,8 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
         observers[i](exit)
       }
     }
-    this._stack.length = 0
+    // The stack is already empty: a fiber exits only once its continuations are
+    // popped, or after the run loop clears them for an invalid effect.
     this._children = undefined
     this.context = Context.empty()
     // The cache is shared with other fibers, so replace it rather than mutate
@@ -744,6 +746,7 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
           }
         } catch (error) {
           if (!hasProperty(current, evaluate)) {
+            this._stack.length = 0
             return exitDie(`Fiber.runLoop: Not a valid effect: ${String(current)}`)
           }
           current = exitDie(error) as any
@@ -793,9 +796,11 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     this._yielded = value
     return Yield
   }
-  yieldNow(effect: Primitive, priority = 0, automatic = false): Yield {
+  // Resumes with `effect` from a scheduled task, unless the fiber is resumed
+  // some other way first, such as by an interrupt.
+  yieldNow(effect: Primitive, priority = 0, automatic = false, dispatcher = this.currentDispatcher): Yield {
     let resumed = false
-    this.currentDispatcher.scheduleTask(() => {
+    dispatcher.scheduleTask(() => {
       if (resumed) return
       this._autoYielded = automatic
       this.evaluate(effect)
@@ -891,10 +896,10 @@ export const fiberAwait = <A, E>(
 ): Effect.Effect<Exit.Exit<A, E>> => {
   const impl = self as FiberImpl<A, E>
   if (impl._exit) return succeed(impl._exit)
-  return callback((resume) => {
+  return callbackNoSignal((resume) => {
     if (impl._exit) return resume(succeed(impl._exit))
     return sync(self.addObserver((exit) => resume(succeed(exit))))
-  }, { blockedOn: impl })
+  }, impl)
 }
 
 /** @internal */
@@ -912,7 +917,7 @@ export const fiberAwaitAll = <Fiber extends Fiber.Fiber<any, any>>(
     // Read once, when the effect runs: the Supervisor gets this array, and a
     // one-shot iterable is not consumed twice
     const fibers = Array.from(self as Iterable<any>) as Array<FiberImpl>
-    return callback((resume) => {
+    return callbackNoSignal((resume) => {
       const exits: Array<Exit.Exit<any, any>> = []
       let cancel: (() => void) | undefined = undefined
       function loop() {
@@ -932,17 +937,17 @@ export const fiberAwaitAll = <Fiber extends Fiber.Fiber<any, any>>(
       }
       loop()
       return sync(() => cancel?.())
-    }, { blockedOn: fibers })
+    }, fibers)
   })
 
 /** @internal */
 export const fiberJoin = <A, E>(self: Fiber.Fiber<A, E>): Effect.Effect<A, E> => {
   const impl = self as FiberImpl<A, E>
   if (impl._exit) return impl._exit
-  return callback((resume) => {
+  return callbackNoSignal((resume) => {
     if (impl._exit) return resume(impl._exit)
     return sync(self.addObserver(resume))
-  }, { blockedOn: impl })
+  }, impl)
 }
 
 /** @internal */
@@ -953,7 +958,7 @@ export const fiberJoinAll = <A extends Iterable<Fiber.Fiber<any, any>>>(self: A)
   suspend(() => {
     const fibers = Array.from(self) as Array<FiberImpl>
     if (fibers.length === 0) return succeed(Arr.empty() as any)
-    return callback((resume) => {
+    return callbackNoSignal((resume) => {
       const out = new Array<any>(fibers.length) as Arr.NonEmptyArray<any>
       const observers = Arr.empty<(exit: Exit.Exit<any, any>) => void>()
       const removeObservers = () => {
@@ -984,7 +989,7 @@ export const fiberJoinAll = <A extends Iterable<Fiber.Fiber<any, any>>>(self: A)
         failed = true
         removeObservers()
       })
-    }, { blockedOn: fibers })
+    }, fibers)
   })
 
 /** @internal */
@@ -1259,30 +1264,22 @@ const callbackOptions: <A, E = never, R = never>(
       }, controller?.signal)
       if (yielded !== false) return yielded
       yielded = true
-      if (fiber.supervisor === undefined) {
-        // V8 pretenures closures assigned to a property; a method argument avoids that and survives minification
-        fiber.yieldWith(() => {
-          resumed = true
-        })
-      } else {
-        fiber.supervisor.onBlock(fiber, this.blockedOn)
-        // Read from the fiber rather than captured, so that no blocked fiber's
-        // closure context grows by a slot
-        fiber.yieldWith(() => {
-          resumed = true
-          fiber.supervisor!.onUnblock(fiber)
-        })
-      }
-      if (controller === undefined && onCancel === undefined) {
-        return Yield
-      }
-      fiber._stack.push(
-        asyncFinalizer(() => {
-          resumed = true
-          controller?.abort()
-          return onCancel ?? exitVoid
-        })
-      )
+      fiber.supervisor?.onBlock(fiber, this.blockedOn)
+      // V8 pretenures closures assigned to a property; a method argument avoids
+      // that and survives minification. The supervisor is read from the fiber
+      // rather than captured, so that no blocked fiber's closure context grows
+      // by a slot.
+      fiber.yieldWith(() => {
+        resumed = true
+        fiber.supervisor?.onUnblock(fiber)
+      })
+      // The fiber runs the hook above before it continues, so `resumed` is
+      // already set when the finalizer runs.
+      const cancel = controller === undefined ? onCancel : suspend(() => {
+        controller.abort()
+        return onCancel ?? exitVoid
+      })
+      if (cancel !== undefined) fiber._stack.push(asyncFinalizer(cancel))
       return Yield
     }
   })
@@ -1298,7 +1295,7 @@ const callbackOptions: <A, E = never, R = never>(
 })()
 
 const asyncFinalizer: (
-  onInterrupt: () => Effect.Effect<void, any, any>
+  onInterrupt: Effect.Effect<void, any, any>
 ) => Primitive = makePrimitive({
   op: "AsyncFinalizer",
   [contAll](fiber) {
@@ -1309,7 +1306,7 @@ const asyncFinalizer: (
   },
   [contE](cause, _fiber) {
     return hasInterrupts(cause)
-      ? flatMap(combineFinalizerCause(exitFailCause(cause), this[args]()), () => failCause(cause))
+      ? new ContImpl(combineFinalizerCause(exitFailCause(cause), this[args]), returnPayload, failCause(cause))
       : failCause(cause)
   }
 })
@@ -1325,6 +1322,18 @@ export const callback = <A, E = never, R = never>(
     readonly blockedOn?: object | undefined
   } | undefined
 ): Effect.Effect<A, E, R> => callbackOptions(register as any, register.length >= 2, options?.blockedOn)
+
+/**
+ * `callback` for a register that never reads the AbortSignal. Internal waits
+ * use it because reading `length` from a fresh closure, as `callback` does to
+ * decide whether to create a signal, is slow in JavaScriptCore.
+ *
+ * @internal
+ */
+export const callbackNoSignal = <A, E = never, R = never>(
+  register: (resume: (effect: Effect.Effect<A, E, R>) => void) => void | Effect.Effect<void, E, R>,
+  blockedOn?: object
+): Effect.Effect<A, E, R> => callbackOptions(register, false, blockedOn)
 
 /** @internal */
 export const never: Effect.Effect<never> = (() => {
@@ -1545,7 +1554,7 @@ const fromIteratorUnsafe: (
       const iter = this.iterator
       while (true) {
         const state = iter.next(value)
-        if (state.done) return succeed(state.value)
+        if (state.done) return fiber.succeedWith(state.value)
         if (!effectIsExit(state.value)) {
           fiber._stack.push(this)
           return state.value
@@ -1733,7 +1742,7 @@ export const asVoid = <A, E, R>(
 /** @internal */
 export const sandbox = <A, E, R>(
   self: Effect.Effect<A, E, R>
-): Effect.Effect<A, Cause.Cause<E>, R> => catchCause(self, fail)
+): Effect.Effect<A, Cause.Cause<E>, R> => catchCauseUnary(self, fail)
 
 /** @internal */
 export const raceAll = <Eff extends Effect.Effect<any, any, any>>(
@@ -1753,7 +1762,7 @@ export const raceAll = <Eff extends Effect.Effect<any, any, any>>(
   withFiber((parent) => {
     const fibers = new Set<Fiber.Fiber<any, any>>()
     onExitUnsafe(parent, () => fibers.size === 0 ? undefined : fiberInterruptAll(fibers))
-    return callback((resume) => {
+    return callbackNoSignal((resume) => {
       const effects = Arr.fromIterable(all)
       const len = effects.length
       let doneCount = 0
@@ -1791,7 +1800,7 @@ export const raceAll = <Eff extends Effect.Effect<any, any, any>>(
         else fiber.evaluate(effects[i] as any)
         if (done) break
       }
-    }, { blockedOn: fibers })
+    }, fibers)
   })
 
 /** @internal */
@@ -1812,7 +1821,7 @@ export const raceAllFirst = <Eff extends Effect.Effect<any, any, any>>(
   withFiber((parent) => {
     const fibers = new Set<Fiber.Fiber<any, any>>()
     onExitUnsafe(parent, () => fibers.size === 0 ? undefined : fiberInterruptAll(fibers))
-    return callback((resume) => {
+    return callbackNoSignal((resume) => {
       let done = false
       let i = 0
       for (const effect of all) {
@@ -1837,7 +1846,7 @@ export const raceAllFirst = <Eff extends Effect.Effect<any, any, any>>(
         else fiber.evaluate(effect as any)
         if (done) break
       }
-    }, { blockedOn: fibers })
+    }, fibers)
   })
 
 // Interrupt the losers as soon as the race settles. Waiting for the parent to
@@ -2745,9 +2754,17 @@ export const catchCause: {
   <A, E, R, B, E2, R2>(
     self: Effect.Effect<A, E, R>,
     f: (cause: NoInfer<Cause.Cause<E>>) => Effect.Effect<B, E2, R2>
-  ): Effect.Effect<A | B, E2, R | R2> =>
-    new OnFailureImpl(self, f.length !== 1 ? (cause: Cause.Cause<E>) => f(cause) : f)
+  ): Effect.Effect<A | B, E2, R | R2> => catchCauseUnary(self, f.length !== 1 ? (cause: Cause.Cause<E>) => f(cause) : f)
 )
+
+// The run loop calls a failure handler with the cause, the fiber and the exit,
+// so `catchCause` wraps handlers that do not declare exactly one parameter.
+// Internal handlers take only the cause and skip that `length` read, which is
+// slow in JavaScriptCore.
+const catchCauseUnary = <A, E, R, B, E2, R2>(
+  self: Effect.Effect<A, E, R>,
+  f: (cause: Cause.Cause<E>) => Effect.Effect<B, E2, R2>
+): Effect.Effect<A | B, E2, R | R2> => new OnFailureImpl(self, f)
 const OnFailureProto = makePrimitiveProto({
   op: "OnFailure",
   [evaluate]: evaluateCont
@@ -2778,7 +2795,7 @@ export const catchCauseIf: {
     predicate: Predicate.Predicate<Cause.Cause<E>>,
     f: (cause: Cause.Cause<E>) => Effect.Effect<B, E2, R2>
   ): Effect.Effect<A | B, E | E2, R | R2> =>
-    catchCause(self, (cause): Effect.Effect<B, E | E2, R2> => {
+    catchCauseUnary(self, (cause): Effect.Effect<B, E | E2, R2> => {
       if (!predicate(cause)) {
         return failCause(cause) as any
       }
@@ -2806,7 +2823,7 @@ export const catchCauseFilter: {
     filter: Filter.Filter<Cause.Cause<E>, EB, X>,
     f: (failure: EB, cause: Cause.Cause<E>) => Effect.Effect<B, E2, R2>
   ): Effect.Effect<A | B, Cause.Cause.Error<X> | E2, R | R2> =>
-    catchCause(self, (cause): Effect.Effect<B, Cause.Cause.Error<X> | E2, R2> => {
+    catchCauseUnary(self, (cause): Effect.Effect<B, Cause.Cause.Error<X> | E2, R2> => {
       const eb = filter(cause)
       return Result.isFailure(eb) ? failCause(eb.failure) : f(eb.success, cause)
     })
@@ -2874,7 +2891,7 @@ export const tapCause: {
   <A, E, R, B, E2, R2>(
     self: Effect.Effect<A, E, R>,
     f: (cause: NoInfer<Cause.Cause<E>>) => Effect.Effect<B, E2, R2>
-  ): Effect.Effect<A, E | E2, R | R2> => catchCause(self, (cause) => andThen(f(cause), failCause(cause)))
+  ): Effect.Effect<A, E | E2, R | R2> => catchCauseUnary(self, (cause) => andThen(f(cause), failCause(cause)))
 )
 
 /** @internal */
@@ -2920,7 +2937,7 @@ export const tapCauseFilter: {
     filter: Filter.Filter<Cause.Cause<E>, EB, X>,
     f: (a: EB, cause: Cause.Cause<E>) => Effect.Effect<B, E2, R2>
   ): Effect.Effect<A, E | E2, R | R2> =>
-    catchCause(self, (cause) => {
+    catchCauseUnary(self, (cause) => {
       const result = filter(cause)
       if (Result.isFailure(result)) {
         return failCause(cause)
@@ -3057,7 +3074,7 @@ export const catchIf: {
     f: (e: E) => Effect.Effect<A2, E2, R2>,
     orElse?: ((e: E) => Effect.Effect<A3, E3, R3>) | undefined
   ): Effect.Effect<A | A2 | A3, E2 | E3, R | R2 | R3> =>
-    catchCause(self, (cause): Effect.Effect<A2 | A3, E2 | E3, R2 | R3> => {
+    catchCauseUnary(self, (cause): Effect.Effect<A2 | A3, E2 | E3, R2 | R3> => {
       const error = findRecoverableError(cause)
       if (Result.isFailure(error)) return failCause(error.failure)
       if (!predicate(error.success)) {
@@ -3090,7 +3107,7 @@ export const catchFilter: {
     f: (e: EB) => Effect.Effect<A2, E2, R2>,
     orElse?: ((e: X) => Effect.Effect<A3, E3, R3>) | undefined
   ): Effect.Effect<A | A2 | A3, E2 | E3, R | R2 | R3> =>
-    catchCause(self, (cause): Effect.Effect<A2 | A3, E2 | E3, R2 | R3> => {
+    catchCauseUnary(self, (cause): Effect.Effect<A2 | A3, E2 | E3, R2 | R3> => {
       const error = findRecoverableError(cause)
       if (Result.isFailure(error)) return failCause(error.failure)
       const result = filter(error.success)
@@ -3446,7 +3463,7 @@ export const mapError: {
   <A, E, R, E2>(
     self: Effect.Effect<A, E, R>,
     f: (e: E) => E2
-  ): Effect.Effect<A, E2, R> => catchCause(self, (cause) => failCause(causeMap(cause, f)))
+  ): Effect.Effect<A, E2, R> => catchCauseUnary(self, (cause) => failCause(causeMap(cause, f)))
 )
 
 /** @internal */
@@ -4054,7 +4071,7 @@ const combineFinalizerCause = <A, E, XE, XR>(
 ): Effect.Effect<void, E | XE, XR> =>
   exitIsSuccess(exit_)
     ? finalizer
-    : catchCause(finalizer, (cause) => failCause(causeElectDefects(causeCombine(exit_.cause, cause))))
+    : catchCauseUnary(finalizer, (cause) => failCause(causeElectDefects(causeCombine(exit_.cause, cause))))
 
 const scopeCloseFinalizers = fnUntraced(function*<A, E>(
   self: Scope.Scope,
@@ -4270,7 +4287,7 @@ const OnExitImpl = (function() {
       } catch (defect) {
         eff = exitDie(defect)
       }
-      return eff ? flatMap(eff, (_) => exit) : exit
+      return eff ? new ContImpl(eff, returnPayload, exit) : exit
     },
     [contE](this: any, cause, _, exit) {
       exit ??= exitFailCause(cause)
@@ -4280,7 +4297,7 @@ const OnExitImpl = (function() {
       } catch (defect) {
         eff = exitDie(defect)
       }
-      return eff ? flatMap(combineFinalizerCause(exit, eff), (_) => exit) : exit
+      return eff ? new ContImpl(combineFinalizerCause(exit, eff), returnPayload, exit) : exit
     }
   })
   const OnExitImpl = function(this: any, effect: any, onExit: any, interruptible: any) {
@@ -5186,7 +5203,7 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
           if (terminal) break
         } else if (!parentFiber) {
           fibers = new Set()
-          return callback((cb) => {
+          return callbackNoSignal((cb) => {
             parentFiber = getCurrentFiber()!
             effect = eff
             resume = cb
@@ -5204,7 +5221,7 @@ const iterateConcurrentImpl = <S, A, X, E, R, E2>(options: IterateOptions<S, A, 
                 () => terminal?._tag === "Failure" ? terminal : void_
               )
             })
-          }, { blockedOn: fibers })
+          }, fibers)
         } else {
           // Clear the effect cached before the parent fiber was available.
           effect = undefined
@@ -5588,15 +5605,15 @@ export const forkChild: {
     readonly uninterruptible?: boolean | "inherit"
   }
 ): Effect.Effect<Fiber.Fiber<A, E>, never, R> =>
-  withFiber((fiber) => {
+  withFiberSucceed((fiber) => {
     interruptChildrenPatch()
-    return succeed(forkUnsafe(
+    return forkUnsafe(
       fiber,
       self,
       options?.startImmediately,
       false,
       options?.uninterruptible ?? false
-    ))
+    )
   }))
 
 /** @internal */
@@ -5619,15 +5636,8 @@ export const forkUnsafe = <FA, FE, A, E, R>(
   } else {
     // Preserve the fork context rather than the dispatcher's context.
     child._asyncContext = captureAsyncContext()
-    // Cancel the deferred start if an interrupt runs first.
-    let resumed = false
-    child.yieldWith(() => {
-      resumed = true
-    })
-    parentRuntime.currentDispatcher.scheduleTask(() => {
-      if (resumed) return
-      child.evaluate(effect as any)
-    }, 0)
+    // Start from the parent's dispatcher; an interrupt that runs first cancels the start.
+    child.yieldNow(effect as any, 0, false, parentRuntime.currentDispatcher)
   }
   return child
 }
@@ -5657,7 +5667,7 @@ export const forkDetach: {
     readonly uninterruptible?: boolean | "inherit" | undefined
   }
 ): Effect.Effect<Fiber.Fiber<A, E>, never, R> =>
-  withFiber((fiber) => succeed(forkUnsafe(fiber, self, options?.startImmediately, true, options?.uninterruptible))))
+  withFiberSucceed((fiber) => forkUnsafe(fiber, self, options?.startImmediately, true, options?.uninterruptible)))
 
 /** @internal */
 export const awaitAllChildren = <A, E, R>(
@@ -5995,7 +6005,7 @@ class Latch implements _Latch.Latch {
     this.flushWaiters()
     return true
   }
-  await = callback<void>((resume) => {
+  await = callbackNoSignal<void>((resume) => {
     if (this._isOpen) {
       return resume(void_)
     }
@@ -6011,7 +6021,7 @@ class Latch implements _Latch.Latch {
         }
       }
     })
-  }, { blockedOn: this })
+  }, this)
   closeUnsafe() {
     if (!this._isOpen) return false
     this._isOpen = false
@@ -6442,7 +6452,7 @@ class ClockImpl implements Clock.Clock {
   private sleepMillis(millis: number): Effect.Effect<void> {
     if (millis <= 0) return yieldNow
     else if (!Number.isFinite(millis)) return never
-    return callback((resume) => {
+    return callbackNoSignal((resume) => {
       const continuation = millis > MAX_TIMER_MILLIS
         ? this.sleepMillis(millis - MAX_TIMER_MILLIS)
         : void_
