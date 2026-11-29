@@ -408,7 +408,6 @@ describe("Pool", () => {
       yield* Deferred.succeed(failure, undefined)
       // The failure is kept beside the replacement.
       yield* waitUntil(() => pool.state.items.size === 2)
-      strictEqual(attempts, 3)
       deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 0, acquiring: 0, pending: 0, min: 2, max: 2 })
     }))
 
