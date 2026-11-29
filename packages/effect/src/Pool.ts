@@ -1069,14 +1069,11 @@ const resizeLoop = <A, E>(self: Pool<A, E>, failures: number): Effect.Effect<voi
     const impl = self as PoolImpl<A, E>
     // The target read below counts every borrower so far.
     impl[ResizePending] = false
-    // After a failure, keep acquiring only while a borrower is asleep to take
-    // the next result. Each failure is delivered to one of them, so this ends.
-    if (impl[Failures] !== failures && failureRecipient(self) === undefined) {
-      return Effect.void
-    }
     const active = activeSize(self)
     const target = targetSize(self)
-    if (active >= target) {
+    // After a failure, keep acquiring only while a borrower is asleep to take
+    // the next result. Each failure is delivered to one of them, so this ends.
+    if (active >= target || (impl[Failures] !== failures && failureRecipient(self) === undefined)) {
       return Effect.void
     }
     const toAcquire = target - active
@@ -1104,12 +1101,11 @@ const resizeLoop = <A, E>(self: Pool<A, E>, failures: number): Effect.Effect<voi
           return internal.void
         })
     )
-    const next = resizeLoop(self, impl[Failures])
     return Effect.andThen(
       toAcquire === 1
         ? acquireOne
         : Effect.replicateEffect(acquireOne, toAcquire, { concurrency: toAcquire, discard: true }),
-      next
+      resizeLoop(self, impl[Failures])
     )
   })
 
