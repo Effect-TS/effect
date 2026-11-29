@@ -329,8 +329,7 @@ export const make = (options?: {
       })
     // Serialize writers so checkpoints cannot skip out-of-order commits.
     // Lock before callbacks in both paths to avoid projection-row deadlocks.
-    // `withLock` takes it too, so writers wait for a replay that read the
-    // journal before its handlers commit.
+    // `withLock` takes it too, so writers wait for a running replay.
     const lockWriters = sql.onDialectOrElse({
       pg: () => Effect.asVoid(sql`LOCK TABLE ${sequenceTableSql} IN SHARE ROW EXCLUSIVE MODE`),
       orElse: () => Effect.void

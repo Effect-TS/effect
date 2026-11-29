@@ -714,8 +714,8 @@ describe("EventLog", () => {
 
   it.effect("replay rebuilds a fresh projection from a persisted journal in id order, through compactors, before the layer is ready", () =>
     Effect.gen(function*() {
-      // One journal shared by both logs stands for persisted storage after a
-      // reload. It promises no read order.
+      // Shared by both logs, like storage persisted across a reload. Reversed,
+      // since journals promise no read order.
       const journal = yield* EventJournal.makeMemory
       const journalLayer = Layer.succeed(EventJournal.EventJournal, {
         ...journal,

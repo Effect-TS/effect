@@ -139,18 +139,17 @@ export class EventLog extends Context.Service<EventLog, {
   >
   readonly entries: Effect.Effect<ReadonlyArray<Entry>, EventJournalError>
   /**
-   * Runs the registered handlers over the journal, or over the entries of
-   * `groups`, to rebuild a projection. Nothing is written to the journal or
-   * sent to a remote.
+   * Runs the registered handlers over the journal, or only over the events
+   * of `groups`, to rebuild a projection. Writes nothing to the journal or a
+   * remote.
    *
-   * Entries are compacted and applied as a new replica applies one remote
-   * batch: in `Entry.Order`, with no conflicts, under the journal lock and in
-   * one `HandlerTransaction`. A handler or decode failure is a defect. A
-   * compactor that also covers events outside `groups` is skipped.
+   * Entries are applied as a new replica applies one remote batch: compacted,
+   * in `Entry.Order`, with no conflicts, under the journal lock and in one
+   * `HandlerTransaction`. Compactors that also cover events outside `groups`
+   * are skipped. Handler and decode failures are defects.
    *
-   * The projection must be empty first, because handlers that accumulate
-   * apply every entry again. Handlers must already tolerate running more than
-   * once for the same entry, as each replica runs them.
+   * The projection must be empty first, or accumulating handlers apply every
+   * entry again.
    */
   readonly replay: (options?: {
     readonly groups?: ReadonlyArray<EventGroup.AnyWithProps> | undefined
@@ -1294,9 +1293,8 @@ const make = Effect.gen(function*() {
     return false
   }
 
-  // Callers sort the output by anchor, so its order is irrelevant. With
-  // `selected`, a compactor that also covers other events would see only part
-  // of its group, so its entries pass through unchanged.
+  // Callers sort the output by anchor. A compactor covering events outside
+  // `selected` would see a partial group, so its entries pass through.
   const compact = Effect.fnUntraced(function*(input: ReadonlyArray<Entry>, selected?: ReadonlySet<string>) {
     const output: Array<Entry> = []
     const inputs = new Map<string, Entry>()
@@ -1623,8 +1621,7 @@ const make = Effect.gen(function*() {
           .sort(Entry.Order)
         if (registry.compactors.size > 0) entries = yield* compact(entries, tags)
         if (!Arr.isReadonlyArrayNonEmpty(entries)) return
-        // With no stored entries added, the index sorts the batch by anchor and
-        // gives every entry empty conflicts, as a new replica receives it.
+        // With no stored entries, the index only sorts by anchor.
         yield* handlerTransaction(replayLocal(new ConflictIndex(entries).toBatch())).pipe(Effect.orDie)
       },
       journal.withLock(storeId),
@@ -1688,13 +1685,12 @@ export const layerEventLog: Layer.Layer<EventLog | Registry, never, EventJournal
  * handler dies with `Event handler not found for: "<tag>"`.
  *
  * With `replay: true`, the layer runs `EventLog.replay` before it is ready,
- * so remotes and writers built on top of it start after the replay. Use it only
- * for projections that start empty, such as in-memory ones; a persisted
- * projection would apply every entry again on each start. Only compactors
- * registered by the supplied layer take part, and a journal failure dies.
- * The supplied layer itself is built before the replay, so an event it writes
- * or a remote it registers is applied twice; provide those on top of the
- * returned layer instead.
+ * so remotes and writers provided on top of it start afterwards. Use it only
+ * for projections that start empty, such as in-memory ones: a persisted one
+ * would apply every entry again on each start. The supplied layer is built
+ * before the replay, so events it writes or remotes it registers are applied
+ * twice; provide them on top of the returned layer. Only compactors from the
+ * supplied layer take part, and a journal failure dies.
  *
  * @see {@link schema} for creating the schema argument from event groups
  * @see {@link group} for building the handler layer consumed by this layer
