@@ -183,12 +183,26 @@ const removeFactory = (method: string): FileSystem.FileSystem["remove"] => {
     handleErrnoException("FileSystem", method),
     handleBadArgument(method)
   )
-  return (path, options) =>
-    nodeRm(
-      path,
-      { recursive: options?.recursive ?? false, force: options?.force ?? false }
-    )
+  const nodeRmdir = effectify(
+    NFS.rmdir,
+    handleErrnoException("FileSystem", method),
+    handleBadArgument(method)
+  )
+  return (path, options) => {
+    const force = options?.force ?? false
+    const effect = nodeRm(path, { recursive: options?.recursive ?? false, force })
+    if (options?.recursive) return effect
+    // `rm` rejects every directory without `recursive`; `rmdir` atomically removes
+    // only an empty one.
+    return Effect.catchIf(effect, isEisdir, () => {
+      const rmdir = nodeRmdir(path)
+      return force ? Effect.catchIf(rmdir, (error) => error.reason._tag === "NotFound", () => Effect.void) : rmdir
+    })
+  }
 }
+
+const isEisdir = (error: Error.PlatformError) =>
+  (error.reason.cause as NodeJS.ErrnoException | undefined)?.code === "ERR_FS_EISDIR"
 const remove = removeFactory("remove")
 
 // == makeTempDirectoryScoped
