@@ -347,6 +347,34 @@ describe("EventJournal.makeIndexedDb", () => {
       })
     }))
 
+  it.effect("publishes entries another instance on the same database commits to externalChanges only", () =>
+    Effect.gen(function*() {
+      const database = uniqueName("journal")
+      const writer = yield* EventJournal.makeIndexedDb({ database })
+      const reader = yield* EventJournal.makeIndexedDb({ database })
+      const writerExternal = yield* writer.externalChanges!
+      const readerExternal = yield* reader.externalChanges!
+      const readerChanges = yield* reader.changes
+      const write = (primaryKey: string) =>
+        writer.write({ event: "Repro", primaryKey, payload: new Uint8Array(), effect: Effect.succeed })
+      const local = yield* write("local")
+      const remote = entry(1, { primaryKey: "remote" })
+      yield* importEntries(writer, [remote])
+      // A repeated import commits nothing, so it is not published.
+      yield* importEntries(writer, [remote])
+      const last = yield* write("last")
+      const received = yield* PubSub.takeBetween(readerExternal, 3, 3)
+      assert.deepStrictEqual({
+        received: received.map(describeEntry),
+        readerChanges: yield* PubSub.remaining(readerChanges),
+        writerExternal: yield* PubSub.remaining(writerExternal)
+      }, {
+        received: [local, remote, last].map(describeEntry),
+        readerChanges: 0,
+        writerExternal: 0
+      })
+    }))
+
   it.effect("writeMany generates ids after entries another tab imported into the shared database", () =>
     Effect.gen(function*() {
       const database = uniqueName("journal")
