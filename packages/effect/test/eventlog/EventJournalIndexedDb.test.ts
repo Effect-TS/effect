@@ -362,7 +362,7 @@ describe("EventJournal.makeIndexedDb", () => {
         writer.write({ event: "Repro", primaryKey, payload: new Uint8Array(), effect: Effect.succeed })
       const local = yield* write("local")
       const remote = entry(1, { primaryKey: "remote" })
-      // Compaction may replace an import with entries under other keys; they are announced in id order.
+      // Replacements under other keys are announced in id order.
       const first = entry(1, { primaryKey: "first", tail: 1 })
       const second = entry(1, { primaryKey: "second", tail: 2 })
       const importCompacted = writer.writeFromRemote({

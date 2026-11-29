@@ -1478,7 +1478,7 @@ const make = Effect.gen(function*() {
             // A failed batch is not committed, so the remote redelivers it on retry.
             effect: (batch) => handlerTransaction(replayFromRemote(batch)).pipe(Effect.orDie)
           }).pipe(
-            // With `externalChanges`, the tab that committed a duplicate already announced it.
+            // The tab that committed a duplicate already announced it.
             Effect.tap(({ duplicateEntries }) =>
               journal.externalChanges === undefined ? invalidateReactivityEntries(duplicateEntries) : Effect.void
             ),
@@ -1579,7 +1579,7 @@ const make = Effect.gen(function*() {
     ) as Effect.Effect<Arr.NonEmptyArray<unknown>, unknown>
 
   if (journal.externalChanges !== undefined) {
-    // Their handlers ran in the tab that committed them.
+    // Handlers already ran in the committing tab.
     yield* PubSub.takeAll(yield* journal.externalChanges).pipe(
       Effect.flatMap((entries) => reactivity.withBatch(invalidateReactivityEntries(entries))),
       Effect.forever,

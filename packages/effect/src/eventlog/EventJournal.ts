@@ -162,16 +162,15 @@ export class EventJournal extends Context.Service<EventJournal, {
   readonly changes: Effect.Effect<PubSub.Subscription<Entry>, never, Scope>
 
   /**
-   * The entries applied by other journal instances sharing this storage, such
-   * as other browser tabs, announced after they commit.
+   * Entries applied by other journal instances sharing this storage, such as
+   * other browser tabs, announced after they commit.
    *
    * **Details**
    *
-   * A remote import announces the batch passed to its `effect`, after
-   * compaction and in the same order, so a compaction replacement may not be
-   * in `entries`. Delivery is best effort, and these entries are not
-   * published to `changes`. Journals without shared storage leave this
-   * `undefined`.
+   * Delivery is best effort and separate from `changes`. A remote import
+   * announces the batch passed to its `effect`, in that order, so compaction
+   * replacements may be absent from `entries`. Journals without shared
+   * storage leave this `undefined`.
    */
   readonly externalChanges?: Effect.Effect<PubSub.Subscription<Entry>, never, Scope> | undefined
 
@@ -803,10 +802,10 @@ export const layerMemory: Layer.Layer<EventJournal> = Layer.effect(EventJournal,
  * browser database, publishes local changes, and requires `Scope` so the database
  * connection can be closed when the scope ends.
  *
- * When `BroadcastChannel` is available, entries applied by other tabs using the
- * same database are published to `externalChanges` after they commit. `EventLog` invalidates
- * their reactivity keys but does not run their handlers, which ran in the tab
- * that committed them, so keep projections in storage the tabs share.
+ * When `BroadcastChannel` is available, entries other tabs commit to the same
+ * database are published to `externalChanges`. `EventLog` invalidates their
+ * reactivity keys without running their handlers, so keep projections in
+ * storage the tabs share.
  *
  * @stability unstable
  * @category constructors
@@ -1010,7 +1009,7 @@ export const makeIndexedDb = (options?: {
             "nextSequence",
             () => nextSequenceAfter(options.entries)
           )
-          // Other tabs get what the handlers applied, in their order, not the stored inputs.
+          // Announce what the handlers applied, not the stored inputs.
           onTransactionDone(tx, "writeFromRemote", resume, () => {
             if (index) external?.post(index.batch)
           })
@@ -1135,8 +1134,7 @@ export const advanceSequence = (
   return next
 }
 
-// Tabs may run other app versions, so a message is validated whole before any
-// entry is published.
+// Tabs may run other app versions, so each message is validated whole.
 const makeTabChannel = Effect.fnUntraced(function*(database: string) {
   if (typeof BroadcastChannel === "undefined") return undefined
   const channel = yield* Effect.acquireRelease(
@@ -1149,12 +1147,11 @@ const makeTabChannel = Effect.fnUntraced(function*(database: string) {
     if (entries._tag === "Some") { for (const entry of entries.value) PubSub.publishUnsafe(pubsub, entry) }
   }
   return {
-    // `postMessage` clones entries to plain rows.
     post: (entries: ReadonlyArray<Entry>) => {
       try {
         channel.postMessage(entries)
       } catch {
-        // The channel closes with the scope; a commit finishing during teardown is not announced.
+        // Closed during teardown.
       }
     },
     changes: PubSub.subscribe(pubsub)
