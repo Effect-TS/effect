@@ -355,13 +355,16 @@ export function formatJson(input: unknown, options?: {
 // descriptor. Engines without it fall back to the descriptor.
 const lookupGetter: ((this: object, key: string) => unknown) | undefined = (Object.prototype as any).__lookupGetter__
 
+function isGetter(object: object, key: string): boolean {
+  return (lookupGetter !== undefined
+    ? lookupGetter.call(object, key)
+    : Object.getOwnPropertyDescriptor(object, key)?.get) !== undefined
+}
+
 function hasGetter(object: object): boolean {
   const keys = Object.getOwnPropertyNames(object)
   for (let i = 0; i < keys.length; i++) {
-    const getter = lookupGetter !== undefined
-      ? lookupGetter.call(object, keys[i])
-      : Object.getOwnPropertyDescriptor(object, keys[i])?.get
-    if (getter !== undefined) {
+    if (isGetter(object, keys[i])) {
       return true
     }
   }
@@ -383,7 +386,7 @@ function redactingView(object: object): object {
       enumerable: true,
       get: () => {
         const value = Reflect.get(object, key)
-        return Object.getOwnPropertyDescriptor(object, key)?.get !== undefined ? redact(value) : value
+        return isGetter(object, key) ? redact(value) : value
       }
     })
   }
