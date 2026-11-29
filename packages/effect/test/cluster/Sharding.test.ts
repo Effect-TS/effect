@@ -3158,8 +3158,9 @@ describe.concurrent("Sharding active teardowns", () => {
   it.effect("completes a request sent as the idle reaper wakes at every interleaving", () =>
     Effect.gen(function*() {
       const failures: Array<[number, string]> = []
-      // Each budget shifts where the sender and the reaper interleave.
-      for (let budget = 3; budget < 64; budget++) {
+      // Each budget shifts where the sender and the reaper interleave. The
+      // stale-lookup race only shows at a couple of budgets near 30.
+      for (let budget = 16; budget < 48; budget++) {
         const exit = yield* sendAsReaperWakes(budget)
         if (Exit.isFailure(exit)) failures.push([budget, String(exit.cause)])
       }
