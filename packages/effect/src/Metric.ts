@@ -3137,9 +3137,8 @@ export const withAttributes: {
  * @category snapshotting
  * @since 2.0.0
  */
-export const snapshot: Effect<ReadonlyArray<Metric.Snapshot>> = InternalEffect.map(
-  InternalEffect.context(),
-  (context) => snapshotUnsafe(context)
+export const snapshot: Effect<ReadonlyArray<Metric.Snapshot>> = withFiberSucceed((fiber) =>
+  snapshotUnsafe(fiber.context)
 )
 
 /**
@@ -3197,8 +3196,8 @@ export const snapshot: Effect<ReadonlyArray<Metric.Snapshot>> = InternalEffect.m
  * @category formatting
  * @since 4.0.0
  */
-export const dump: Effect<string> = InternalEffect.flatMap(InternalEffect.context(), (context) => {
-  const metrics = snapshotUnsafe(context)
+export const dump: Effect<string> = withFiberSucceed((fiber) => {
+  const metrics = snapshotUnsafe(fiber.context)
   if (metrics.length > 0) {
     const maxNameLength = metrics.reduce((max, metric) => {
       const length = metric.id.length
@@ -3227,9 +3226,9 @@ export const dump: Effect<string> = InternalEffect.flatMap(InternalEffect.contex
         renderState(metric)
       ).join("\n")
     ).join("\n")
-    return InternalEffect.succeed(rendered)
+    return rendered
   }
-  return InternalEffect.succeed("")
+  return ""
 })
 
 /**
