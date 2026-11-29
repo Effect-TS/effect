@@ -533,10 +533,12 @@ const AsyncResource: (new(type: string) => AsyncContext) | undefined = (() => {
 const captureAsyncContext = (): AsyncContext | undefined =>
   AsyncResource === undefined ? undefined : new AsyncResource("effect/Fiber")
 
-// Clearing the captured context on entry lets `evaluate` tell a failed entry
+// Counts entered captured contexts, so `evaluate` can tell a failed entry
 // apart from an error thrown after the callback started.
+let asyncContextEntries = 0
+
 function evaluateInAsyncContext(this: FiberImpl, effect: Primitive): void {
-  this._asyncContext = undefined
+  asyncContextEntries++
   return this.evaluate(effect)
 }
 
@@ -647,13 +649,14 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
       return
     } else if (this._asyncContext !== undefined) {
       const asyncContext = this._asyncContext
+      this._asyncContext = undefined
+      const entries = asyncContextEntries
       try {
         return asyncContext.runInAsyncScope(evaluateInAsyncContext, this, effect)
       } catch (error) {
-        if (this._asyncContext !== asyncContext) throw error
+        if (asyncContextEntries !== entries) throw error
         // Runtimes like Cloudflare Workers refuse to enter a context captured
         // during a request that has ended, so resume without it.
-        this._asyncContext = undefined
       } finally {
         // Each captured context is resumed once, so release it for async_hooks
         // consumers like vitest's detectAsyncLeaks.

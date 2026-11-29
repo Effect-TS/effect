@@ -5877,17 +5877,22 @@ describe("Effect", () => {
       })
     }
 
-    // Not concurrent, since the prototype mock is global.
-    it("resumes a fiber whose captured async context can no longer be entered", { concurrent: false }, async () => {
+    it("resumes a fiber whose captured async context can no longer be entered", () => {
+      let resume!: (effect: Effect.Effect<string>) => void
+      const fiber = Effect.runFork(Effect.callback<string>((cb) => {
+        resume = cb
+      }))
       // Cloudflare Workers refuses to enter a context captured during a request that has ended.
+      // The resume is synchronous, so the global mock is restored before other tests run.
       const spy = vi.spyOn(AsyncResource.prototype, "runInAsyncScope").mockImplementation(() => {
         throw new Error("Cannot call this AsyncLocalStorage bound function outside of the request")
       })
       try {
-        assert.strictEqual(await Effect.runPromise(Effect.as(Effect.sleep(1), "resumed")), "resumed")
+        resume(Effect.succeed("resumed"))
       } finally {
         spy.mockRestore()
       }
+      assert.deepStrictEqual(fiber.pollUnsafe(), Exit.succeed("resumed"))
     })
 
     // Bun's async_hooks report no trigger ids or destroy events, so any process.nextTick
