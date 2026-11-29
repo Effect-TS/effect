@@ -1106,7 +1106,7 @@ const inferScalar = (value: unknown): PgTypes.Parameter => {
   throw new PgTypes.CodecError({ message: `Cannot infer a PostgreSQL type for ${String(value)}` })
 }
 
-/** Array text with every element quoted, so the string `"NULL"` stays distinct from SQL `NULL`. */
+/** Array text with every element quoted, so delimiters, whitespace and the string `"NULL"` survive. */
 const arrayLiteral = (values: ReadonlyArray<unknown>): string => {
   let literal = "{"
   for (let index = 0; index < values.length; index++) {
