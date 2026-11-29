@@ -1071,14 +1071,6 @@ const inferredParameter = (oid: number, value: unknown): PgTypes.Parameter => ({
   value
 })
 
-// Only the exact shape an interval column decodes to, so no field is dropped.
-const isInterval = (value: unknown): value is PgTypes.Interval =>
-  typeof value === "object" && value !== null &&
-  Reflect.ownKeys(value).length === 3 &&
-  Object.hasOwn(value, "months") && typeof (value as PgTypes.Interval).months === "number" &&
-  Object.hasOwn(value, "days") && typeof (value as PgTypes.Interval).days === "number" &&
-  Object.hasOwn(value, "microseconds") && typeof (value as PgTypes.Interval).microseconds === "bigint"
-
 const inferScalar = (value: unknown): PgTypes.Parameter => {
   if (PgTypes.isParameter(value)) return value
   if (value === null || value === undefined) return inferredParameter(0, null)
@@ -1111,7 +1103,14 @@ const inferScalar = (value: unknown): PgTypes.Parameter => {
       new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     )
   }
-  if (isInterval(value)) return inferredParameter(PgTypes.OID.interval, value)
+  // Only the exact own keys of a decoded interval, so no field is dropped. The
+  // interval codec checks the field types when encoding.
+  if (
+    typeof value === "object" && Reflect.ownKeys(value).length === 3 &&
+    Object.hasOwn(value, "months") && Object.hasOwn(value, "days") && Object.hasOwn(value, "microseconds")
+  ) {
+    return inferredParameter(PgTypes.OID.interval, value)
+  }
   throw new PgTypes.CodecError({ message: `Cannot infer a PostgreSQL type for ${String(value)}` })
 }
 
