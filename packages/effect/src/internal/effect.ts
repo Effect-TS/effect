@@ -4785,14 +4785,15 @@ export const all = <
   arg: Arg,
   options?: O
 ): Effect.All.Return<Arg, O> => {
-  const f = options?.mode === "result" ? result : identity
   if (isIterable(arg)) {
-    return (forEach as any)(arg, f, options)
+    return (forEach as any)(arg, options?.mode === "result" ? result : identity, options)
   }
   const fields = arg as Record<PropertyKey, Effect.Effect<any, any, any>>
   if (options?.discard) {
-    return (forEach as any)(InternalRecord.ownEnumerableKeys(fields).map((key) => fields[key]), f, options)
+    const effects = InternalRecord.ownEnumerableKeys(fields).map((key) => fields[key])
+    return (forEach as any)(effects, options.mode === "result" ? result : identity, options)
   }
+  const f = (effect: Effect.Effect<any, any, any>) => options?.mode === "result" ? result(effect) : effect
   return suspend(() => {
     const keys = InternalRecord.ownEnumerableKeys(fields)
     return map(
