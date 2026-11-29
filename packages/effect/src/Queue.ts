@@ -1508,8 +1508,18 @@ export const takeBetween: {
  * @category taking
  * @since 2.0.0
  */
-export const take = <A, E>(self: Dequeue<A, E>): Effect<A, E> =>
-  suspendTake(() => takeUnsafe(self) ?? internalEffect.andThen(awaitTake(self, () => canTake(self, 1)), take(self)))
+export const take: <A, E>(self: Dequeue<A, E>) => Effect<A, E> = core.makePrimitive({
+  // Holds the queue itself, so a take allocates no closure. Like
+  // `suspendTake`, it delivers an available message in the same fiber step.
+  op: "QueueTake",
+  [core.evaluate](fiber) {
+    const self = this[core.args]
+    const exit = takeUnsafe(self)
+    return exit !== undefined
+      ? (exit as unknown as core.Primitive)[core.evaluate](fiber)
+      : internalEffect.andThen(awaitTake(self, () => canTake(self, 1)), take(self))
+  }
+})
 
 /**
  * Attempts to take one item from the queue without waiting.

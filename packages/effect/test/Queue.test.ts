@@ -123,6 +123,20 @@ describe("Queue", () => {
       assert.deepStrictEqual(fiber.pollUnsafe(), Exit.succeed([]))
     }))
 
+  it.effect("one take effect takes a message each time it runs, waiting while the queue is empty", () =>
+    Effect.gen(function*() {
+      const queue = yield* Queue.bounded<number, Cause.Done>(2)
+      const take = Queue.take(queue)
+      yield* Queue.offer(queue, 1)
+      assert.strictEqual(yield* take, 1)
+      const waiting = yield* Effect.forkChild(take, { startImmediately: true })
+      assert.isUndefined(waiting.pollUnsafe())
+      yield* Queue.offer(queue, 2)
+      assert.strictEqual(yield* Fiber.join(waiting), 2)
+      yield* Queue.end(queue)
+      assert.deepStrictEqual(yield* Effect.flip(take), Cause.Done())
+    }))
+
   it.effect("an offer to a bounded queue waits only while the queue is open and full", () =>
     Effect.gen(function*() {
       const queue = yield* Queue.bounded<number, Cause.Done>(1)
