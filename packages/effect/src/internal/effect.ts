@@ -838,23 +838,20 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
   }
 }
 
-// A span or a stack frame is added on every traced call. When the context is
-// the previous one plus that single entry, the previous cache is copied with
-// the one field replaced, and the other keys are not read again.
+// Every traced call adds a span or stack frame on top of the previous
+// context, so copy its cache with that one field replaced.
 const deriveFiberContextCache = (
-  previous: Context.Context<never> | undefined,
-  context: Context.Context<never>
+  previous: any,
+  context: any
 ): Fiber.Fiber.Cache | undefined => {
-  const overlay = (context as any).overlay
+  const overlay = context.overlay
+  const cache: Fiber.Fiber.Cache | undefined = previous?.cacheRoot._fiberCache
   if (
-    previous === undefined || overlay === undefined || overlay.parent !== (previous as any).overlay ||
-    (context as any).base !== (previous as any).base
-  ) return undefined
-  const cache: Fiber.Fiber.Cache | undefined = (previous as any).cacheRoot._fiberCache
-  if (cache === undefined) return undefined
-  if (overlay.key === CurrentStackFrameKey) return { ...cache, stackFrame: overlay.value }
+    cache === undefined || overlay === undefined || overlay.parent !== previous.overlay ||
+    context.base !== previous.base
+  ) return
   if (overlay.key === ParentSpanKey) return { ...cache, span: overlay.value }
-  return undefined
+  if (overlay.key === CurrentStackFrameKey) return { ...cache, stackFrame: overlay.value }
 }
 
 const makeFiberContextCache = (context: Context.Context<never>): Fiber.Fiber.Cache => {
