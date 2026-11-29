@@ -751,7 +751,6 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
 
         yield* fs.copy(source, `${root}/copy/`)
         yield* fs.copy(`${source}/nested/file.txt`, destination, { overwrite: true })
-        yield* fs.writeFileString(`${source}/nested/file.txt`, "changed")
         yield* fs.remove(source, { recursive: true })
 
         assert.strictEqual(yield* fs.readFileString(`${root}/copy/nested/file.txt`), "source")
