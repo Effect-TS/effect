@@ -390,6 +390,8 @@ const mlDsaSizes = {
   87: { publicKey: 2592, signature: 4627, oid: 19 }
 } as const
 
+const mlDsaName = (algorithm: MlDsa) => `ML-DSA-${algorithm.parameterSet}`
+
 // RFC 9881: the AlgorithmIdentifier, which has no parameters.
 const mlDsaIdentifier = (oid: number) => [48, 11, 6, 9, 96, 134, 72, 1, 101, 3, 4, 3, oid]
 
@@ -426,7 +428,7 @@ const specOf = (algorithm: Algorithm): Asymmetric.Spec => {
       }
     }
     case "MlDsa": {
-      const name = `ML-DSA-${algorithm.parameterSet}`
+      const name = mlDsaName(algorithm)
       const { oid, publicKey } = mlDsaSizes[algorithm.parameterSet]
       // The PKCS#8 seed form and the SPKI encoding, each followed by the key.
       const spkiLength = publicKey + 18
@@ -474,7 +476,7 @@ const signParams = (algorithm: Algorithm): AlgorithmIdentifier | EcdsaParams | R
     case "RsaPkcs1v15":
       return { name: "RSASSA-PKCS1-v1_5" }
     case "MlDsa":
-      return { name: `ML-DSA-${algorithm.parameterSet}` }
+      return { name: mlDsaName(algorithm) }
   }
 }
 
@@ -663,7 +665,7 @@ export const privateKey = <
     algorithm,
     bytes,
     algorithm._tag === "MlDsa"
-      ? Asymmetric.checkLength(32, `ML-DSA-${algorithm.parameterSet} seed`)
+      ? Asymmetric.checkLength(32, `${mlDsaName(algorithm)} seed`)
       : Asymmetric.checkSeedLength("Ed25519", "private")
   )
 
@@ -701,7 +703,7 @@ export const publicKey = <
       : algorithm._tag === "MlDsa"
       ? Asymmetric.checkLength(
         mlDsaSizes[algorithm.parameterSet].publicKey,
-        `ML-DSA-${algorithm.parameterSet} public key`
+        `${mlDsaName(algorithm)} public key`
       )
       : Asymmetric.checkSeedLength("Ed25519", "public")
   )

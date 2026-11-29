@@ -83,10 +83,13 @@ export const checkLength = (length: number, what: string) => (bytes: Uint8Array)
  *
  * @internal
  */
-export const checkSeedLength = (name: string, role: Role) => (bytes: Uint8Array): string | undefined =>
-  role === "private" && bytes.length === 64
-    ? `Expected the 32-byte ${name} seed, not the 64-byte seed‖public key form: pass its first 32 bytes`
-    : checkLength(seedLength, `${name} ${role} key`)(bytes)
+export const checkSeedLength = (name: string, role: Role) => (bytes: Uint8Array): string | undefined => {
+  if (bytes.length === seedLength) return undefined
+  if (role === "private" && bytes.length === 64) {
+    return `Expected the 32-byte ${name} seed, not the 64-byte seed‖public key form: pass its first 32 bytes`
+  }
+  return `Expected a ${seedLength}-byte ${name} ${role} key, not ${bytes.length} bytes`
+}
 
 /**
  * Checks the encoding of a raw EC public key: an uncompressed SEC1 point,
@@ -167,7 +170,7 @@ export const importPrivate = (
 ): Promise<CryptoKey> =>
   subtle.importKey(
     "pkcs8",
-    (spec.seedPrefix === undefined ? bytes : concat(spec.seedPrefix, bytes)) as BufferSource,
+    concat(spec.seedPrefix, bytes) as BufferSource,
     spec.importParams,
     extractable,
     spec.privateUsages as Array<KeyUsage>
@@ -177,7 +180,7 @@ export const importPrivate = (
 export const importPublic = (subtle: SubtleCrypto, bytes: Uint8Array, spec: Spec): Promise<CryptoKey> =>
   subtle.importKey(
     spec.publicFormat,
-    (spec.publicPrefix === undefined ? bytes : concat(spec.publicPrefix, bytes)) as BufferSource,
+    concat(spec.publicPrefix, bytes) as BufferSource,
     spec.importParams,
     true,
     spec.publicUsages as Array<KeyUsage>
@@ -198,7 +201,7 @@ const stripPrefix = (
   if (bytes.length !== prefix.length + length! || !prefix.every((byte, i) => bytes[i] === byte)) {
     throw new internal.Failure(new CryptoError.Unsupported({ description }))
   }
-  return bytes.slice(prefix.length)
+  return bytes.subarray(prefix.length)
 }
 
 /**
