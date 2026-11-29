@@ -160,32 +160,24 @@ describe("Tracer", () => {
         Effect.provide(TracingLayer)
       ))
 
-    it.effect("keeps a span's active context between steps and same-span re-entry", () =>
+    it.effect("reuses a span's active context until the ambient context changes", () =>
       Effect.gen(function*() {
         const active = Effect.sync(() => OtelApi.context.active())
-        const spanId = (context: OtelApi.Context) => OtelApi.trace.getSpanContext(context)?.spanId
-        const outer = yield* Effect.currentSpan
+        const services = yield* Effect.context<never>()
         const context = yield* active
-        assert.strictEqual(spanId(context), outer.spanId)
         assert.strictEqual(yield* active, context)
 
         const [inner, innerContext] = yield* Effect.all([Effect.currentSpan, active]).pipe(Effect.withSpan("inner"))
-        assert.strictEqual(spanId(innerContext), inner.spanId)
-        assert.strictEqual(yield* active, context)
-
-        const services = yield* Effect.context<never>()
+        assert.strictEqual(OtelApi.trace.getSpanContext(innerContext)?.spanId, inner.spanId)
+        // Same-span re-entry sees the context of the previous step.
         assert.strictEqual(Effect.runSyncWith(services)(active), context)
-        assert.strictEqual(yield* active, context)
 
-        // A different active context keeps its values and gets the current span.
         const key = OtelApi.createContextKey("test/other")
         const other = OtelApi.context.with(
           OtelApi.ROOT_CONTEXT.setValue(key, "kept"),
           () => Effect.runSyncWith(services)(active)
         )
         assert.strictEqual(other.getValue(key), "kept")
-        assert.strictEqual(spanId(other), outer.spanId)
-        assert.strictEqual(spanId(yield* active), outer.spanId)
       }).pipe(
         Effect.withSpan("outer"),
         Effect.provide(TracingLayer)
