@@ -825,7 +825,8 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     // the derived cache object is computed once per root and shared by all
     // fibers running with that root (forked fibers reuse the parent's).
     const root: any = (context as any).cacheRoot
-    const cache: Fiber.Fiber.Cache = root._fiberCache ??= makeFiberContextCache(context)
+    const cache: Fiber.Fiber.Cache = root._fiberCache ??= deriveFiberContextCache(previous, context) ??
+      makeFiberContextCache(context)
     if (this.cache?.scheduler !== cache.scheduler) {
       this._dispatcher = undefined
     }
@@ -835,6 +836,23 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     const span = this.cache.span
     return span?._tag === "Span" ? span : undefined
   }
+}
+
+// Traced calls usually add one span or stack frame overlay on top of the
+// previous context, so copy its cache with that field replaced. Checking the
+// base rules out an unrelated flat `previous`.
+const deriveFiberContextCache = (
+  previous: any,
+  context: any
+): Fiber.Fiber.Cache | undefined => {
+  const overlay = context.overlay
+  const cache: Fiber.Fiber.Cache | undefined = previous?.cacheRoot._fiberCache
+  if (
+    cache === undefined || overlay === undefined || overlay.parent !== previous.overlay ||
+    context.base !== previous.base
+  ) return
+  if (overlay.key === ParentSpanKey) return { ...cache, span: overlay.value }
+  if (overlay.key === CurrentStackFrameKey) return { ...cache, stackFrame: overlay.value }
 }
 
 const makeFiberContextCache = (context: Context.Context<never>): Fiber.Fiber.Cache => {

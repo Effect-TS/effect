@@ -64,6 +64,43 @@ describe("Fiber", () => {
       assert.strictEqual(Context.get(ctx, Scheduler.Scheduler), scheduler)
     })
 
+    it("follows nested spans and stack frames, then restores the outer cache", () => {
+      const read = Effect.withFiber((fiber) => Effect.succeed(fiber.cache))
+      const inner = Effect.fn("inner")(function*() {
+        return yield* read
+      })
+      const outer = Effect.fn("outer")(function*() {
+        return [yield* read, yield* inner(), yield* read] as const
+      })
+      const [before, nested, after] = Effect.runSync(
+        outer().pipe(Effect.provideService(References.CurrentLogLevel, "Debug"))
+      )
+      for (const [cache, name] of [[before, "outer"], [nested, "inner"]] as const) {
+        assert.strictEqual((cache.span as Tracer.Span).name, name)
+        assert.strictEqual(cache.stackFrame?.name, name)
+        assert.strictEqual(cache.logLevel, "Debug")
+      }
+      assert.strictEqual(after, before)
+    })
+
+    it("reads every cached service when one changes together with a span", () => {
+      const span = Tracer.externalSpan({ spanId: "span", traceId: "trace" })
+      const read = Effect.withFiber((fiber) => Effect.succeed(fiber.cache))
+      for (
+        const context of [
+          Context.add(Context.empty(), References.CurrentLogLevel, "Error"),
+          Context.make(References.CurrentLogLevel, "Error")
+        ]
+      ) {
+        const cache = Effect.runSync(read.pipe(
+          Effect.setContext(Context.add(context, Tracer.ParentSpan, span)),
+          Effect.setContext(Context.empty())
+        ))
+        assert.strictEqual(cache.span, span)
+        assert.strictEqual(cache.logLevel, "Error")
+      }
+    })
+
     it("refreshes when a cached service is added by key", () => {
       // Complete on purpose: a new cache field has to name the key it reads
       const cached: {
