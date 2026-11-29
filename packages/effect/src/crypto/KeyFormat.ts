@@ -451,7 +451,12 @@ const mlDsaPkcs8 = (pkcs8: Uint8Array, algorithm: Signature.MlDsa, spec: Asymmet
     return { reason: "InvalidKey", description: `Malformed ${spec.name} private key` }
   }
   const seed = Der.encode(Der.octetString, Uint8Array.of(0x80, 32), pkcs8.subarray(both[0].start, both[0].end))
-  return Der.encode(Der.sequence, ...fields.map((field, i) => i === 2 ? seed : Der.slice(pkcs8, field)))
+  return Der.encode(
+    Der.sequence,
+    pkcs8.subarray(outer!.start, fields[2].offset),
+    seed,
+    pkcs8.subarray(fields[2].end, outer!.end)
+  )
 }
 
 interface Jose {
