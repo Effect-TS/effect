@@ -162,6 +162,17 @@ export class EventJournal extends Context.Service<EventJournal, {
   readonly changes: Effect.Effect<PubSub.Subscription<Entry>, never, Scope>
 
   /**
+   * The entries committed by other journal instances sharing this storage,
+   * such as other browser tabs.
+   *
+   * **Details**
+   *
+   * Delivery is best effort. These entries are not published to `changes`.
+   * Journals without shared storage leave this `undefined`.
+   */
+  readonly externalChanges?: Effect.Effect<PubSub.Subscription<Entry>, never, Scope> | undefined
+
+  /**
    * Remove all data
    */
   readonly destroy: Effect.Effect<void, EventJournalError>
@@ -789,6 +800,11 @@ export const layerMemory: Layer.Layer<EventJournal> = Layer.effect(EventJournal,
  * browser database, publishes local changes, and requires `Scope` so the database
  * connection can be closed when the scope ends.
  *
+ * When `BroadcastChannel` is available, entries committed by other tabs using
+ * the same database are published to `externalChanges`. `EventLog` invalidates
+ * their reactivity keys but does not run their handlers, which ran in the tab
+ * that committed them, so keep projections in storage the tabs share.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
@@ -857,6 +873,22 @@ export const makeIndexedDb = (options?: {
     const pubsub = yield* PubSub.unbounded<Entry>()
     const clock = yield* Clock.Clock
 
+    const entriesById = (ids: ReadonlyArray<EntryId>) =>
+      Effect.callback<Array<Entry | undefined>, EventJournalError>((resume) => {
+        const entries: Array<Entry | undefined> = ids.map(() => undefined)
+        const tx = db.transaction("entries", "readonly")
+        const store = tx.objectStore("entries")
+        for (let i = 0; i < ids.length; i++) {
+          const request = store.get(ids[i] as IDBValidKey)
+          request.onsuccess = () => {
+            if (request.result !== undefined) entries[i] = entryFromIdb(request.result)
+          }
+        }
+        onTransactionDone(tx, "entriesById", resume, () => entries)
+        return Effect.sync(() => tx.abort())
+      })
+    const external = yield* makeTabChannel(database, entriesById)
+
     // Other tabs share the database but not the entry id sequence.
     const latestEntryId = Effect.callback<ReadonlyArray<EntryId>, EventJournalError>((resume) => {
       const tx = db.transaction("entries", "readonly")
@@ -889,6 +921,7 @@ export const makeIndexedDb = (options?: {
                 }
                 onTransactionDone(tx, "writeMany", resume, constVoid)
               })),
+              Effect.tap(Effect.sync(() => external.post(committed))),
               Effect.tap(PubSub.publishAll(pubsub, committed))
             )
           )
@@ -903,20 +936,7 @@ export const makeIndexedDb = (options?: {
           .getAll()).pipe(
           Effect.map((rows) => rows.map(entryFromIdb))
         ),
-      entriesById: (ids) =>
-        Effect.callback<Array<Entry | undefined>, EventJournalError>((resume) => {
-          const entries: Array<Entry | undefined> = ids.map(() => undefined)
-          const tx = db.transaction("entries", "readonly")
-          const store = tx.objectStore("entries")
-          for (let i = 0; i < ids.length; i++) {
-            const request = store.get(ids[i] as IDBValidKey)
-            request.onsuccess = () => {
-              if (request.result !== undefined) entries[i] = entryFromIdb(request.result)
-            }
-          }
-          onTransactionDone(tx, "entriesById", resume, () => entries)
-          return Effect.sync(() => tx.abort())
-        }),
+      entriesById,
       write: ({ effect, ...entry }) => writeMany({ entries: [entry], effect: (entries) => effect(entries[0]) }),
       writeMany,
       writeFromRemote: Effect.fnUntraced(function*(options) {
@@ -992,6 +1012,7 @@ export const makeIndexedDb = (options?: {
           onTransactionDone(tx, "writeFromRemote", resume, constVoid)
           return Effect.sync(() => tx.abort())
         })
+        external.post(uncommittedRemotes.map((remoteEntry) => remoteEntry.entry))
         yield* warnIfAhead(clock, uncommittedRemotes.map((remoteEntry) => remoteEntry.entry.id))
         return {
           duplicateEntries
@@ -1072,6 +1093,7 @@ export const makeIndexedDb = (options?: {
           return Effect.sync(() => tx.abort())
         }),
       changes: PubSub.subscribe(pubsub),
+      externalChanges: external.changes,
       destroy: Effect.sync(() => {
         indexedDB.deleteDatabase(database)
       }),
@@ -1109,6 +1131,42 @@ export const advanceSequence = (
   }
   return next
 }
+
+// Tabs announce the ids of committed entries; receivers read them from the
+// shared database, so a message can only name entries that are stored.
+const makeTabChannel = Effect.fnUntraced(function*(
+  database: string,
+  entriesById: (ids: ReadonlyArray<EntryId>) => Effect.Effect<ReadonlyArray<Entry | undefined>, EventJournalError>
+) {
+  if (typeof BroadcastChannel === "undefined") {
+    return { post: constVoid as (entries: ReadonlyArray<Entry>) => void, changes: undefined }
+  }
+  const channel = yield* Effect.acquireRelease(
+    Effect.sync(() => new BroadcastChannel(`effect/eventlog/EventJournal/${database}`)),
+    (channel) => Effect.sync(() => channel.close())
+  )
+  const received = yield* PubSub.unbounded<ReadonlyArray<EntryId>>()
+  const receivedIds = yield* PubSub.subscribe(received)
+  channel.onmessage = ({ data }) => {
+    if (Array.isArray(data) && data.every((id): id is EntryId => id instanceof Uint8Array)) {
+      PubSub.publishUnsafe(received, data)
+    }
+  }
+  const pubsub = yield* PubSub.unbounded<Entry>()
+  yield* PubSub.takeAll(receivedIds).pipe(
+    Effect.flatMap((messages) => entriesById(messages.flat())),
+    Effect.flatMap((entries) => PubSub.publishAll(pubsub, entries.filter((entry) => entry !== undefined))),
+    Effect.ignore({ log: "Warn" }),
+    Effect.forever,
+    Effect.forkScoped
+  )
+  return {
+    post: (entries: ReadonlyArray<Entry>) => {
+      if (entries.length > 0) channel.postMessage(entries.map((entry) => entry.id))
+    },
+    changes: PubSub.subscribe(pubsub)
+  }
+})
 
 const makeBrowserWithLock = Effect.fnUntraced(function*(key: string) {
   if (typeof navigator !== "undefined" && "locks" in navigator) {
