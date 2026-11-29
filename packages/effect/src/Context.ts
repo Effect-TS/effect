@@ -564,7 +564,7 @@ const copyMap = (self: ContextImpl<any>): Map<string, any> => {
 }
 
 const withFlat = <B>(self: Context<any>, f: (map: Map<string, any>) => void): Context<B> => {
-  const map = new Map(self.mapUnsafe)
+  const map = copyMap(self as ContextImpl<any>)
   f(map)
   return makeFlat(undefined, map, (self as ContextImpl<any>).maxDepth)
 }
@@ -1262,34 +1262,32 @@ export const merge: {
   if (impl.overlay === undefined && impl.base.size === 0) return that as any
   const right = that.mapUnsafe
   if (right.size === 0) return self as any
+  // An older copy of Effect stores a context as the root, which would keep
+  // replaced services alive.
+  let cacheRoot: CacheRoot | undefined = isContext(impl.cacheRoot) ? undefined : impl.cacheRoot
+  right.forEach((_, key) => {
+    if (fiberCachedKeys.has(key)) cacheRoot = undefined
+  })
   if (right.size <= impl.maxDepth) {
     // Rebuild the overlays instead of sharing them, so the result keeps no
     // service that it or `self` has replaced.
     const entries = new Map<string, any>()
     applyOverlays(entries, impl.overlay)
-    // An older copy of Effect stores a context as the root, which would keep
-    // the discarded overlays alive.
-    let cacheRoot: CacheRoot | undefined = isContext(impl.cacheRoot) ? undefined : impl.cacheRoot
-    right.forEach((value, key) => {
-      entries.set(key, value)
-      if (fiberCachedKeys.has(key)) cacheRoot = undefined
-    })
+    right.forEach((value, key) => entries.set(key, value))
     let overlay: Overlay | undefined
-    if (entries.size <= impl.maxDepth) {
-      for (const [key, value] of entries) {
-        // Replacing a base service requires a copy.
-        if (impl.base.has(key)) {
-          overlay = undefined
-          break
-        }
-        overlay = { key, value, parent: overlay }
+    for (const [key, value] of entries) {
+      // Too many overlays, or replacing a base service, requires a copy.
+      if (entries.size > impl.maxDepth || impl.base.has(key)) {
+        overlay = undefined
+        break
       }
+      overlay = { key, value, parent: overlay }
     }
     if (overlay) return makeOverlay(cacheRoot, impl.base, overlay, entries.size, impl.maxDepth)
   }
   const map = copyMap(impl)
   right.forEach((value, key) => map.set(key, value))
-  return makeFlat(undefined, map, impl.maxDepth)
+  return makeFlat(cacheRoot, map, impl.maxDepth)
 })
 
 /**

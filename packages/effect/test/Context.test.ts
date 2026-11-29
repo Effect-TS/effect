@@ -1,15 +1,15 @@
-import { assert, it as effectIt } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import { assertFalse, assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Option from "effect/Option"
 import * as Redactable from "effect/Redactable"
-import { describe, it, vi } from "vitest"
 import { collectGarbage } from "./utils/gc.ts"
 
 interface ContextInternals {
   readonly _flat: unknown
+  readonly base: unknown
 }
 
 describe("Context", () => {
@@ -220,13 +220,15 @@ describe("Context", () => {
     const left = Context.add(Context.makeUnsafe<never>(base), B, 2)
     const merged = Context.merge(left, Context.make(C, 3))
 
-    strictEqual((merged as unknown as { base: unknown }).base, base)
+    strictEqual((merged as unknown as ContextInternals).base, base)
     strictEqual((left as unknown as ContextInternals)._flat, undefined)
     assertTrue(Context.hasSameCache(left, merged))
+    // Copying the left-hand map keeps the cache root too.
+    assertTrue(Context.hasSameCache(left, Context.merge(left, Context.make(A, 3))))
     assertFalse(Context.hasSameCache(left, Context.merge(left, Context.make(Cached, 1))))
   })
 
-  effectIt.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
+  it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
     "merge does not retain replaced services",
     () =>
       Effect.gen(function*() {
