@@ -332,6 +332,20 @@ const makeWith = Effect.fnUntraced(function*(
   const isDiscarded = (forwarded: number | "all" | undefined, fd: number): boolean =>
     forwarded !== undefined && (forwarded === "all" ? fd > 2 : fd !== forwarded)
 
+  // The pipeline handle cannot reach an unforwarded output, so its sink is fed
+  // here. The output is drained after the sink stops so the stage cannot block.
+  const feedUnforwardedSink = (
+    readable: NodeJS.ReadableStream,
+    stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>,
+    failure: Deferred.Deferred<never, PlatformError.PlatformError>
+  ) =>
+    Effect.forkScoped(
+      Stream.runDrain(stream).pipe(
+        Effect.catch((error) => Deferred.fail(failure, error)),
+        Effect.ensuring(Effect.sync(() => readable.unpipe().resume()))
+      )
+    )
+
   const setupAdditionalFds = Effect.fnUntraced(function*(
     command: ChildProcess.StandardCommand,
     childProcess: SpawnedProcess,
@@ -379,9 +393,10 @@ const makeWith = Effect.fnUntraced(function*(
       nodeStream: SpawnedProcess["stdio"][number],
       sink: Sink.Sink<Uint8Array, Uint8Array, never, PlatformError.PlatformError> | undefined
     ) => {
-      if (isDiscarded(forwarded, fd)) {
+      const discarded = isDiscarded(forwarded, fd)
+      if (discarded && !sink) {
         if (nodeStream && "read" in nodeStream) nodeStream.on("error", () => {}).resume()
-        return
+        return Effect.void
       }
       let stream: Stream.Stream<Uint8Array, PlatformError.PlatformError> = Stream.empty
       if (nodeStream && "read" in nodeStream) {
@@ -405,8 +420,12 @@ const makeWith = Effect.fnUntraced(function*(
       if (sink) {
         stream = Stream.transduce(stream, sink)
       }
+      if (discarded) {
+        return nodeStream && "read" in nodeStream ? feedUnforwardedSink(nodeStream, stream, inputFailure) : Effect.void
+      }
 
       outputStreams.set(fd, stream)
+      return Effect.void
     }
 
     for (const { config, fd } of additionalFds) {
@@ -421,11 +440,11 @@ const makeWith = Effect.fnUntraced(function*(
           break
         }
         case "output": {
-          setupOutput(fd, nodeStream, config.sink)
+          yield* setupOutput(fd, nodeStream, config.sink)
           break
         }
         case "duplex": {
-          setupOutput(fd, nodeStream, config.sink)
+          yield* setupOutput(fd, nodeStream, config.sink)
           yield* setupInput(fd, nodeStream, config.stream)
           break
         }
@@ -680,12 +699,13 @@ const makeWith = Effect.fnUntraced(function*(
 
   const spawnCommand: (
     command: ChildProcess.Command,
-    forwarded?: number | "all" | undefined
+    forwarded?: number | "all" | undefined,
+    failure?: Deferred.Deferred<never, PlatformError.PlatformError> | undefined
   ) => Effect.Effect<
     ChildProcessHandle,
     PlatformError.PlatformError,
     Scope.Scope
-  > = Effect.fnUntraced(function*(cmd, forwarded) {
+  > = Effect.fnUntraced(function*(cmd, forwarded, failure) {
     switch (cmd._tag) {
       case "StandardCommand": {
         if (cmd.options.shell !== undefined && cmd.options.shell !== false && cmd.args.length > 0) {
@@ -700,8 +720,11 @@ const makeWith = Effect.fnUntraced(function*(
         const stderrConfig = resolveOutputOption(cmd.options, "stderr")
         const resolvedAdditionalFds = resolveAdditionalFds(cmd.options)
         const stdio = buildStdioArray(stdinConfig, stdoutConfig, stderrConfig, resolvedAdditionalFds)
-        for (const fd of [1, 2]) {
-          if (isDiscarded(forwarded, fd) && (stdio[fd] === "pipe" || stdio[fd] === "overlapped")) {
+        for (const [fd, config] of [[1, stdoutConfig], [2, stderrConfig]] as const) {
+          if (
+            isDiscarded(forwarded, fd) && !Sink.isSink(config.stream) &&
+            (stdio[fd] === "pipe" || stdio[fd] === "overlapped")
+          ) {
             stdio[fd] = "ignore"
           }
         }
@@ -778,9 +801,17 @@ const makeWith = Effect.fnUntraced(function*(
           }
           return reref
         })
-        const inputFailure = Deferred.makeUnsafe<never, PlatformError.PlatformError>()
+        const inputFailure = failure ?? Deferred.makeUnsafe<never, PlatformError.PlatformError>()
         const stdin = yield* Scope.provide(inputScope)(setupChildStdin(cmd, childProcess, stdinConfig, inputFailure))
         const { all, stderr, stdout } = setupChildOutputStreams(cmd, childProcess, stdoutConfig, stderrConfig)
+        // Only an unforwarded output with a sink is still piped
+        for (
+          const [fd, readable, stream] of [[1, childProcess.stdout, stdout], [2, childProcess.stderr, stderr]] as const
+        ) {
+          if (readable && isDiscarded(forwarded, fd)) {
+            yield* Scope.provide(inputScope)(feedUnforwardedSink(readable, stream, inputFailure))
+          }
+        }
         const { getInputFd, getOutputFd } = yield* Scope.provide(inputScope)(
           setupAdditionalFds(cmd, childProcess, resolvedAdditionalFds, inputFailure, forwarded)
         )
@@ -836,8 +867,10 @@ const makeWith = Effect.fnUntraced(function*(
         const [root, ...pipeline] = commands
 
         const forwarded = pipeOptions.map((options) => sourceFd(options.from))
+        // A failed input stream or sink in any stage fails the pipeline's exit status
+        const failure = Deferred.makeUnsafe<never, PlatformError.PlatformError>()
 
-        const handles = [yield* spawnCommand(root, forwarded[0])]
+        const handles = [yield* spawnCommand(root, forwarded[0], failure)]
 
         for (let i = 0; i < pipeline.length; i++) {
           const command = pipeline[i]
@@ -862,7 +895,11 @@ const makeWith = Effect.fnUntraced(function*(
           }
           // `forwarded[i + 1]` is undefined for the final stage, whose outputs are returned
           handles.push(
-            yield* spawnCommand(ChildProcess.make(command.command, command.args, stageOptions), forwarded[i + 1])
+            yield* spawnCommand(
+              ChildProcess.make(command.command, command.args, stageOptions),
+              forwarded[i + 1],
+              failure
+            )
           )
         }
 

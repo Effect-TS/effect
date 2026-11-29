@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as FileSystem from "effect/FileSystem"
@@ -823,6 +824,32 @@ export const suite = (
             )
 
             assert.strictEqual(yield* decodeByteStream(handle.stdout), "payload")
+          }))
+
+        it.effect("should feed an unforwarded output sink after the forwarded output ends", () =>
+          Effect.gen(function*() {
+            const received = yield* Deferred.make<void>()
+            let bytes = 0
+            const sink = Sink.forEach((chunk: Uint8Array) => {
+              bytes += chunk.length
+              return bytes === 2000000 ? Deferred.succeed(received, undefined) : Effect.void
+            }).pipe(Sink.as(new Uint8Array()))
+            const handle = yield* ChildProcess.make("sh", ["-c", "exec 1>&-; head -c 2000000 /dev/zero >&2"], {
+              stderr: sink
+            }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
+
+            assert.strictEqual(yield* decodeByteStream(handle.stdout), "")
+            yield* Deferred.await(received)
+          }))
+
+        it.effect("should report a failed unforwarded output sink without blocking the stage", () =>
+          Effect.gen(function*() {
+            const handle = yield* ChildProcess.make("sh", ["-c", "head -c 2000000 /dev/zero >&2; echo payload"], {
+              stderr: Sink.fail(sourceError)
+            }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
+
+            assert.strictEqual(yield* decodeByteStream(handle.stdout), "payload")
+            assert.deepStrictEqual(yield* Effect.flip(handle.exitCode), sourceError)
           }))
       })
 
