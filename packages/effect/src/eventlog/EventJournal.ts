@@ -1135,8 +1135,8 @@ export const advanceSequence = (
   return next
 }
 
-// Same-origin code can write the shared database directly, so messages are
-// trusted like its rows.
+// Tabs may run other app versions, so a message is validated whole before any
+// entry is published.
 const makeTabChannel = Effect.fnUntraced(function*(database: string) {
   if (typeof BroadcastChannel === "undefined") return undefined
   const channel = yield* Effect.acquireRelease(
@@ -1145,8 +1145,8 @@ const makeTabChannel = Effect.fnUntraced(function*(database: string) {
   )
   const pubsub = yield* PubSub.unbounded<Entry>()
   channel.onmessage = ({ data }) => {
-    if (!Array.isArray(data)) return
-    for (const row of data) PubSub.publishUnsafe(pubsub, entryFromIdb(row))
+    const entries = decodeTabMessage(data)
+    if (entries._tag === "Some") { for (const entry of entries.value) PubSub.publishUnsafe(pubsub, entry) }
   }
   return {
     // `postMessage` clones entries to plain rows.
@@ -1160,6 +1160,8 @@ const makeTabChannel = Effect.fnUntraced(function*(database: string) {
     changes: PubSub.subscribe(pubsub)
   }
 })
+
+const decodeTabMessage = Schema.decodeUnknownOption(Schema.Array(Entry))
 
 const makeBrowserWithLock = Effect.fnUntraced(function*(key: string) {
   if (typeof navigator !== "undefined" && "locks" in navigator) {

@@ -355,6 +355,10 @@ describe("EventJournal.makeIndexedDb", () => {
       const writerExternal = yield* writer.externalChanges!
       const readerExternal = yield* reader.externalChanges!
       const readerChanges = yield* reader.changes
+      // A malformed message publishes nothing, not even its valid rows.
+      const foreign = new BroadcastChannel(`effect/eventlog/EventJournal/${database}`)
+      foreign.postMessage([entry(0, { primaryKey: "forged" }), null])
+      foreign.close()
       const write = (primaryKey: string) =>
         writer.write({ event: "Repro", primaryKey, payload: new Uint8Array(), effect: Effect.succeed })
       const local = yield* write("local")
