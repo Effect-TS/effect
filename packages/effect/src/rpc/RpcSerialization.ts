@@ -383,8 +383,9 @@ function decodeJsonRpcRaw(
 }
 
 // Every message our encoder emits has one of these, including `"result": null`.
+// Own keys only, so inherited properties cannot pass as an envelope.
 const isJsonRpcMessage = (u: unknown): u is { [x: PropertyKey]: unknown } =>
-  Predicate.isObject(u) && ("method" in u || "result" in u || "error" in u)
+  Predicate.isObject(u) && (Object.hasOwn(u, "method") || Object.hasOwn(u, "result") || Object.hasOwn(u, "error"))
 
 function decodeJsonRpcMessage(
   decoded: JsonRpcMessage,
