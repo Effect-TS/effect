@@ -317,6 +317,7 @@ export const ndJsonRpc = (options?: {
     codecFor: codecForJson,
     makeUnsafe: (parserOptions) => {
       const parser = makeNdjson({ maxBufferSize: options?.maxBufferSize }).makeUnsafe(parserOptions)
+      const onDecodeError = parserOptions?.onDecodeError
       const controlMessages = options?.controlMessages ?? true
       const batches = new Map<string, {
         readonly size: number
@@ -328,7 +329,7 @@ export const ndJsonRpc = (options?: {
           if (frames.length === 0) return []
           const messages: Array<RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded> = []
           for (let i = 0; i < frames.length; i++) {
-            messages.push(...decodeJsonRpcRaw(frames[i], batches, controlMessages, parserOptions?.onDecodeError))
+            messages.push(...decodeJsonRpcRaw(frames[i], batches, controlMessages, onDecodeError))
           }
           return messages
         },
@@ -352,7 +353,10 @@ function decodeJsonRpcRaw(
   // Without a handler, keep decoding every object as before.
   const isMessage = onDecodeError === undefined ? Predicate.isObject : isJsonRpcMessage
   if (Array.isArray(decoded)) {
-    if (decoded.length === 0) onDecodeError?.(new JsonRpcDecodeError())
+    if (decoded.length === 0) {
+      onDecodeError?.(new JsonRpcDecodeError())
+      return []
+    }
     const batch = {
       size: 0,
       responses: new Map<string, RpcMessage.FromServerEncoded>()
@@ -380,7 +384,7 @@ function decodeJsonRpcRaw(
 
 // Every message our encoder emits has one of these, including `"result": null`.
 const isJsonRpcMessage = (u: unknown): u is { [x: PropertyKey]: unknown } =>
-  Predicate.isObject(u) && (Object.hasOwn(u, "method") || Object.hasOwn(u, "result") || Object.hasOwn(u, "error"))
+  Predicate.isObject(u) && ("method" in u || "result" in u || "error" in u)
 
 function decodeJsonRpcMessage(
   decoded: JsonRpcMessage,
@@ -576,15 +580,12 @@ function encodeJsonRpcMessage(response: RpcMessage.FromServerEncoded | RpcMessag
     }
     case "Defect": {
       const name = hasProperty(response.defect, "name") ? response.defect.name : undefined
-      if (name === "NdjsonDecodeError" || name === "JsonRpcDecodeError") {
-        return {
-          jsonrpc: "2.0",
-          id: null,
-          error: name === "NdjsonDecodeError"
-            ? { code: -32700, message: "Parse error" }
-            : { code: -32600, message: "Invalid Request" }
-        }
-      }
+      const error = name === "NdjsonDecodeError"
+        ? { code: -32700, message: "Parse error" }
+        : name === "JsonRpcDecodeError"
+        ? { code: -32600, message: "Invalid Request" }
+        : undefined
+      if (error) return { jsonrpc: "2.0", id: null, error }
       return {
         jsonrpc: "2.0",
         id: jsonRpcInternalError,
