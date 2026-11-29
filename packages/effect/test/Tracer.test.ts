@@ -296,17 +296,21 @@ describe("Tracer", () => {
   })
 
   describe("Effect.fn", () => {
-    it.effect("keeps the function frame when the tracer fails to create the span", () =>
+    it.effect("keeps the function frame when the tracer throws", () =>
       Effect.gen(function*() {
-        const tracer = Tracer.make({
-          span: () => {
-            throw new Error("tracer failed")
-          }
-        })
+        const fail = () => {
+          throw new Error("tracer failed")
+        }
         const traced = Effect.fn("traced")(function*() {})
-        const cause = yield* traced().pipe(Effect.withTracer(tracer), Effect.sandbox, Effect.flip)
-
-        assert.match(Cause.pretty(cause), /at traced \(.*Tracer\.test\.ts:\d+:\d+\)/)
+        for (
+          const tracer of [
+            Tracer.make({ span: fail }),
+            Tracer.make({ span: (options) => Object.assign(new Tracer.NativeSpan(options), { end: fail }) })
+          ]
+        ) {
+          const cause = yield* traced().pipe(Effect.withTracer(tracer), Effect.sandbox, Effect.flip)
+          assert.match(Cause.pretty(cause), /at traced \([^)]*Tracer\.test\.ts:\d+:\d+\)/)
+        }
       }))
   })
 

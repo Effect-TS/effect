@@ -6315,19 +6315,26 @@ const withSpanAndFrame = <A, E, R>(
     try {
       span = makeSpanUnsafe(fiber, name, options)
     } catch (defect) {
-      // Keep the frame on the defect when the tracer throws.
-      return provideService(exitDie(defect), CurrentStackFrame, frame)
+      return dieInFrame(defect, frame)
     }
     const clock = fiber.getRef(ClockRef)
     const timingEnabled = fiber.getRef(TracerTimingEnabled)
     fiber.setContext(Context.add(Context.add(prevContext, CurrentStackFrame, frame), Tracer.ParentSpan, span))
     onExitUnsafe(fiber, (exit) => {
       fiber.setContext(prevContext)
-      endSpanUnsafe(span, exit, clock, timingEnabled)
+      try {
+        endSpanUnsafe(span, exit, clock, timingEnabled)
+      } catch (defect) {
+        return dieInFrame(defect, frame)
+      }
       return undefined
     })
     return self
   })
+
+// Keeps the frame on a defect thrown by the tracer outside the provided context.
+const dieInFrame = (defect: unknown, frame: StackFrame): Effect.Effect<never> =>
+  provideService(exitDie(defect), CurrentStackFrame, frame)
 
 /** @internal */
 export const withParentSpan: {
