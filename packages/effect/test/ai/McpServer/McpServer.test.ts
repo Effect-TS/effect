@@ -3907,6 +3907,56 @@ describe("McpServer", () => {
         )
       }))
 
+    it.effect("should finalize interrupted tool handlers without replying when the server is interrupted", () =>
+      Effect.gen(function*() {
+        const stdin = yield* Queue.unbounded<Uint8Array, Cause.Done>()
+        const output: Array<string> = []
+        const started = yield* Deferred.make<void>()
+        const encoder = new TextEncoder()
+        const decoder = new TextDecoder()
+        let finalized = false
+        const tools = Toolkit.make(Tool.make("hold", { success: Schema.String }))
+        const handlers = tools.toLayer({
+          hold: () =>
+            Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.ensuring(Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => {
+                finalized = true
+              }))))
+            )
+        })
+        const server = yield* Layer.launch(
+          McpServer.layerStdio({
+            name: "TestServer",
+            version: "1.0.0",
+            protocols: [McpProtocol.v2025_06_18],
+            registrations: McpServer.toolkit(tools).pipe(Layer.provide(handlers))
+          }).pipe(Layer.provide(Stdio.layerTest({
+            stdin: Stream.fromQueue(stdin),
+            stdout: () =>
+              Sink.forEach((chunk) =>
+                Effect.sync(() => {
+                  output.push(typeof chunk === "string" ? chunk : decoder.decode(chunk))
+                })
+              )
+          })))
+        ).pipe(Effect.forkScoped)
+        const write = (message: unknown) => Queue.offer(stdin, encoder.encode(`${JSON.stringify(message)}\n`))
+
+        yield* write({ jsonrpc: "2.0", id: 1, method: "initialize", params: initializePayload })
+        yield* write({ jsonrpc: "2.0", method: "notifications/initialized" })
+        yield* write({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "hold", arguments: {} } })
+        yield* Deferred.await(started)
+
+        yield* Fiber.interrupt(server)
+        assertTrue(finalized)
+        // only the initialize reply; the interrupted call is abandoned
+        assert.deepStrictEqual(
+          output.join("").trim().split("\n").map((line) => JSON.parse(line).id),
+          [1]
+        )
+      }))
+
     it.effect("should deliver stateless request notifications over stdio", () =>
       Effect.gen(function*() {
         const fixture = yield* makeMcpStdioHarness(McpProtocol.v2026_07_28)
