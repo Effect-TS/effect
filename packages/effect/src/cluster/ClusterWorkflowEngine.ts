@@ -1295,11 +1295,11 @@ const InterruptSignal = DurableDeferred.make("Workflow/InterruptSignal")
  * **Gotchas**
  *
  * Do not delete stored workflow messages or replies while a runner is live.
- * Workflow entities cache stored state until they go idle, so running a
- * workflow again with the same idempotency key can return stale results or
- * leave requests unanswered. Between tests, give each test its own idempotency
- * keys instead of clearing storage, or stop every runner sharing the store and
- * wait for their scopes to close before clearing it.
+ * Workflow entities cache stored state until they go idle, so reusing an
+ * idempotency key after deleting rows can return stale results or leave requests
+ * unanswered. Give each test unique idempotency keys instead of clearing storage,
+ * or stop every runner sharing the store and wait for their scopes to close
+ * before clearing it.
  *
  * @stability unstable
  * @category layers
