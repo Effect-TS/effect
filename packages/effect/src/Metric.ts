@@ -1755,6 +1755,8 @@ abstract class Metric$<in Input, out State> implements Metric<Input, State> {
   // Merges the attributes once per contextual attribute set, so series key and
   // metadata share the result.
   private series(context: Context.Context<never>, slot: Metric$<any, any> = this): Series {
+    // A wrapper from another copy of this module lacks the private fields.
+    if (!(#series in slot)) return this.series(context)
     const extraAttributes = Context.get(context, CurrentMetricAttributes)
     if (extraAttributes !== slot.#extraAttributes) {
       slot.#extraAttributes = extraAttributes

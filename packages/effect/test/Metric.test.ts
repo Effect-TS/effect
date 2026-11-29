@@ -260,6 +260,20 @@ describe("Metric", () => {
         ])
       }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
+    it("updates a metric wrapped by another copy of the module", async () => {
+      // @ts-expect-error a query string loads a second instance of the module
+      const Other: typeof Metric = await import("../src/Metric.ts?copy")
+      const context = Context.make(Metric.MetricRegistry, new Map())
+      const counter = Metric.counter(nextId())
+      const wrapped = Other.withAttributes(counter, { route: "/users" })
+
+      wrapped.updateUnsafe(1, context)
+
+      assert.deepStrictEqual(Metric.snapshotUnsafe(context).map((m) => [m.attributes, m.state]), [
+        [{ route: "/users" }, { count: 1, incremental: false }]
+      ])
+    })
+
     it.effect("follows the contextual attributes when they change between updates", () =>
       Effect.gen(function*() {
         const counter = Metric.withAttributes(Metric.counter(nextId()), { route: "/users" })
