@@ -5182,6 +5182,26 @@ describe("Effect", () => {
         assert.notStrictEqual(first.stack(), second.stack())
       })
     })
+
+    it.effect("should skip the call-site stack when captureStackTrace is false", () => {
+      const traced = Effect.fn("traced", { captureStackTrace: false })(function*() {
+        const span = yield* Effect.currentSpan
+        return { span: span.name, frame: (yield* References.CurrentStackFrame)! }
+      })
+      const caller = Effect.fn("caller")(() => traced())
+      return Effect.gen(function*() {
+        const { frame, span } = yield* caller()
+        assert.strictEqual(span, "traced")
+        assert.strictEqual(frame.name, "traced (definition)")
+        assert.include(frame.stack(), "Effect.test.ts")
+        assert.strictEqual(frame.parent?.name, "caller")
+
+        const unnamed = Effect.fn({ captureStackTrace: false })(function*() {
+          return (yield* References.CurrentStackFrame)!
+        })
+        assert.strictEqual((yield* unnamed()).name, "Effect.fn (definition)")
+      })
+    })
   })
 
   describe("catchReason", () => {
