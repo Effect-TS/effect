@@ -149,8 +149,7 @@ const make = Effect.gen(function*() {
       ? "null"
       : "inherit"
 
-  // A pipeline stage's outputs that are not forwarded to the next stage cannot
-  // be read, so they are discarded rather than left to fill up and block it
+  // Discard unforwarded output so a full pipe cannot block the stage.
   const resolveStageOutput = (
     options: ChildProcess.CommandOptions,
     streamName: "stdout" | "stderr",
@@ -482,7 +481,7 @@ const make = Effect.gen(function*() {
     }
   })
 
-  // Stage options stay internal, e.g. when `spawn` is passed to `Effect.forEach`
+  // Prevent callback arguments, such as an Effect.forEach index, from becoming stage options.
   return makeSpawner((command) => spawnCommand(command))
 })
 

@@ -324,13 +324,11 @@ const makeWith = Effect.fnUntraced(function*(
     inputFailure: Deferred.Deferred<never, PlatformError.PlatformError>
   ) => Effect.forkScoped(Stream.run(Stream.tapError(stream, (error) => Deferred.fail(inputFailure, error)), sink))
 
-  // The fd a pipe forwards to the next stage, or "all" for stdout and stderr.
   // Invalid fd names fall back to stdout.
   const sourceFd = (from: ChildProcess.PipeFromOption | undefined): number | "all" =>
     from === "all" ? "all" : from === "stderr" ? 2 : ChildProcess.parseFdName(from ?? "stdout") ?? 1
 
-  // A pipeline stage's outputs that are not forwarded to the next stage cannot
-  // be read, so they are discarded rather than left to fill up and block it
+  // Discard unforwarded output so a full pipe cannot block the stage.
   const isDiscarded = (forwarded: number | "all" | undefined, fd: number): boolean =>
     forwarded !== undefined && (forwarded === "all" ? fd > 2 : fd !== forwarded)
 
@@ -674,7 +672,6 @@ const makeWith = Effect.fnUntraced(function*(
     yield* Deferred.await(exitSignal)
   })
 
-  // The stream a pipe forwards from a process handle, given its `sourceFd`
   const getSourceStream = (
     handle: ChildProcessHandle,
     fd: number | "all"
@@ -848,8 +845,7 @@ const makeWith = Effect.fnUntraced(function*(
           const stdinConfig = resolveStdinOption(command.options)
           const sourceStream = getSourceStream(handles[handles.length - 1], forwarded[i])
 
-          // Pipe to a custom fd (fd3, fd4, etc.), or to stdin by default and for
-          // invalid fd names
+          // Invalid fd names fall back to stdin.
           const fd = ChildProcess.parseFdName(options.to ?? "stdin")
           let stageOptions: ChildProcess.CommandOptions
           if (Predicate.isNotUndefined(fd)) {
@@ -899,7 +895,7 @@ const makeWith = Effect.fnUntraced(function*(
     }
   })
 
-  // Stage options stay internal, e.g. when `spawn` is passed to `Effect.forEach`
+  // Prevent callback arguments, such as an Effect.forEach index, from becoming stage options.
   return makeSpawner((command) => spawnCommand(command))
 })
 
