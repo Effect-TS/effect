@@ -1103,6 +1103,13 @@ const inferScalar = (value: unknown): PgTypes.Parameter => {
       new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     )
   }
+  // Reject extra fields rather than discard them; the codec validates field types.
+  if (
+    typeof value === "object" && Reflect.ownKeys(value).length === 3 &&
+    Object.hasOwn(value, "months") && Object.hasOwn(value, "days") && Object.hasOwn(value, "microseconds")
+  ) {
+    return inferredParameter(PgTypes.OID.interval, value)
+  }
   throw new PgTypes.CodecError({ message: `Cannot infer a PostgreSQL type for ${String(value)}` })
 }
 
