@@ -362,9 +362,9 @@ describe("Pool", () => {
 
   it.live("a borrower that counted on a stopped resize still gets an item", () =>
     Effect.gen(function*() {
-      // The budget pauses the borrower between counting on the queued resize
-      // and sleeping, while the resize stops and another borrower takes the
-      // only healthy item.
+      // Some budget pauses the borrower after it relies on the queued resize
+      // but before it sleeps, while the resize stops and the healthy item is
+      // leased.
       for (let budget = 1; budget <= 16; budget++) {
         const first = yield* Deferred.make<void>()
         const second = yield* Deferred.make<void>()

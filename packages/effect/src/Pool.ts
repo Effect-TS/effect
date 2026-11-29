@@ -1062,8 +1062,8 @@ const invalidatePoolItem = <A, E>(self: Pool<A, E>, poolItem: PoolItem<A, E>): E
     )
   })
 
-// A borrower's resize, and every pass after the first, carries the failure
-// count when it was requested. Startup and invalidation refills do not.
+// `failures` is the failure count when a borrower requested the resize or the
+// previous pass ran. Startup and invalidation refills omit it.
 const resize = <A, E>(self: Pool<A, E>, failures?: number): Effect.Effect<void> =>
   self.state.resizeSemaphore.withPermits(1)(resizeLoop(self, failures))
 
@@ -1075,9 +1075,8 @@ const resizeLoop = <A, E>(self: Pool<A, E>, failures: number | undefined): Effec
     const active = activeSize(self)
     const target = targetSize(self)
     if (active >= target) return Effect.void
-    // After a failure, keep acquiring only while a borrower is asleep. Bumping
-    // the count makes a borrower that counted on this resize, but has not slept
-    // yet, check the pool again.
+    // After a failure, stop unless a borrower is asleep. The bump makes a
+    // borrower that relied on this resize, but has not slept yet, check again.
     if (failures !== undefined && impl[Failures] !== failures && firstSleepingWaiter(self) === undefined) {
       impl[Failures]++
       return Effect.void
