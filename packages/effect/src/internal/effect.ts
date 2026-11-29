@@ -2488,19 +2488,14 @@ export const provideService: {
     service: Context.Key<I, S>,
     implementation: S
   ): Effect.Effect<A, E, Exclude<R, I>>
-} = function() {
-  // The argument count is tested here, so that a call does not build a
-  // `dual` wrapper of its own.
-  const a = arguments[0]
-  const b = arguments[1]
+} = function(first: any, second?: any, third?: any) {
   switch (arguments.length) {
     case 1:
-      return dual(2, (self: any, impl: any) => provideServiceImpl(self, a, impl))
+      return dual(2, (self: any, implementation: any) => provideServiceImpl(self, first, implementation))
     case 2:
-      return (self: any) => provideServiceImpl(self, a, b)
-    default:
-      return provideServiceImpl(a, b, arguments[2])
+      return (self: any) => provideServiceImpl(self, first, second)
   }
+  return provideServiceImpl(first, second, third)
 } as any
 
 const provideServiceImpl = <A, E, R, I, S>(

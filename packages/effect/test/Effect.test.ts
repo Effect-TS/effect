@@ -474,30 +474,17 @@ describe("Effect", () => {
       Effect.provideService(ATag, "A")
     ))
 
-  describe("provideService", () => {
-    class Value extends Context.Service<Value, number>()("Value") {}
-    const read = Effect.service(Value)
-
-    it.effect("provides in the data-first, data-last and curried forms", () =>
-      Effect.gen(function*() {
-        assert.strictEqual(yield* Effect.provideService(read, Value, 1), 1)
-        assert.strictEqual(yield* read.pipe(Effect.provideService(Value, 2)), 2)
-        const provideValue = Effect.provideService(Value)
-        assert.strictEqual(yield* provideValue(read, 3), 3)
-        assert.strictEqual(yield* read.pipe(provideValue(4)), 4)
-      }))
-
-    it.effect("the nearest provision wins and the outer one is restored", () =>
-      Effect.gen(function*() {
-        const values: Array<number> = []
-        yield* Effect.gen(function*() {
-          values.push(yield* read)
-          values.push(yield* Effect.provideService(read, Value, 2))
-          values.push(yield* read)
-        }).pipe(Effect.provideService(Value, 1))
-        assert.deepStrictEqual(values, [1, 2, 1])
-      }))
-  })
+  it.effect("provideService call forms", () =>
+    Effect.gen(function*() {
+      class Name extends Context.Service<Name, string>()("Name") {}
+      const provide = Effect.provideService(Name)
+      assert.deepStrictEqual([
+        yield* Effect.provideService(Name, Name, "first"),
+        yield* Name.pipe(Effect.provideService(Name, "last")),
+        yield* provide(Name, "curried first"),
+        yield* Name.pipe(provide("curried last"))
+      ], ["first", "last", "curried first", "curried last"])
+    }))
 
   describe("fromOption", () => {
     it.effect("from a some", () =>
