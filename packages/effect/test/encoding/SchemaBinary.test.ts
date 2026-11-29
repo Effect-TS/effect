@@ -2865,6 +2865,7 @@ describe("SchemaBinary", () => {
       const [decoded] = parser.feedSync(input)
       input.fill(0)
 
+      assert.strictEqual(Object.getPrototypeOf(decoded.bytes), Uint8Array.prototype)
       assert.deepStrictEqual(decoded.bytes, value.bytes)
       parser.endSync()
     })
