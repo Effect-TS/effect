@@ -11,6 +11,7 @@
  * @stability unstable
  * @since 4.0.6
  */
+import type { NonEmptyReadonlyArray } from "./Array.ts"
 import * as Data from "./Data.ts"
 import * as Equal from "./Equal.ts"
 import * as Equ from "./Equivalence.ts"
@@ -60,6 +61,18 @@ export interface SemVer extends Pipeable, Equal.Equal, Inspectable {
   readonly patch: number
   readonly prerelease: ReadonlyArray<string | number>
   readonly build: ReadonlyArray<string>
+}
+
+/**
+ * Represents a version with at least one pre-release identifier.
+ *
+ * @see {@link isPrerelease} for narrowing a version to this type
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface Prerelease extends SemVer {
+  readonly prerelease: NonEmptyReadonlyArray<string | number>
 }
 
 /**
@@ -133,17 +146,25 @@ export const parseComponent = (value: string, label: string): number => {
 /** @internal */
 export const prereleaseIdentifier = (identifier: string | number): string | number => {
   if (typeof identifier === "number") return checkComponent(identifier, "numeric pre-release identifier")
-  if (!identifierPattern.test(identifier)) {
+  if (typeof identifier !== "string" || !identifierPattern.test(identifier)) {
     return invalid(`pre-release identifier must be non-empty [0-9A-Za-z-], received ${JSON.stringify(identifier)}`)
   }
   return digitsPattern.test(identifier) ? parseComponent(identifier, "numeric pre-release identifier") : identifier
 }
 
 const buildIdentifier = (identifier: string): string => {
-  if (!identifierPattern.test(identifier)) {
+  if (typeof identifier !== "string" || !identifierPattern.test(identifier)) {
     return invalid(`build identifier must be non-empty [0-9A-Za-z-], received ${JSON.stringify(identifier)}`)
   }
   return identifier
+}
+
+const mapIdentifiers = <A, B>(items: ReadonlyArray<A>, map: (item: A) => B): ReadonlyArray<B> => {
+  const result = new Array<B>(items.length)
+  for (let i = 0; i < items.length; i++) {
+    result[i] = map(items[i])
+  }
+  return result
 }
 
 /** @internal */
@@ -312,8 +333,8 @@ export const make = (components: Components): SemVer =>
     checkComponent(components.major, "major"),
     checkComponent(components.minor, "minor"),
     checkComponent(components.patch, "patch"),
-    components.prerelease?.map(prereleaseIdentifier) ?? [],
-    components.build?.map(buildIdentifier) ?? []
+    components.prerelease !== undefined ? mapIdentifiers(components.prerelease, prereleaseIdentifier) : [],
+    components.build !== undefined ? mapIdentifiers(components.build, buildIdentifier) : []
   )
 
 const parseOrThrow = (input: string): SemVer => {
@@ -443,11 +464,26 @@ export const format = (self: SemVer): string => {
 /**
  * Checks whether a version has pre-release identifiers.
  *
+ * **When to use**
+ *
+ * Use to narrow a version before passing its pre-release identifiers to APIs
+ * that require a non-empty array.
+ *
+ * **Example** (Reading pre-release channels)
+ *
+ * ```ts import.meta.vitest
+ * import { Array, SemVer } from "effect"
+ *
+ * const versions = ["1.0.0", "2.0.0-rc.1", "2.0.0-beta.3"].map(SemVer.parseUnsafe)
+ *
+ * Array.filter(versions, SemVer.isPrerelease).map((version) => Array.headNonEmpty(version.prerelease)) // => ["rc", "beta"]
+ * ```
+ *
  * @stability unstable
- * @category predicates
+ * @category guards
  * @since 4.0.6
  */
-export const isPrerelease = (self: SemVer): boolean => self.prerelease.length > 0
+export const isPrerelease = (self: SemVer): self is Prerelease => self.prerelease.length > 0
 
 /**
  * Checks whether a version has build metadata.
@@ -659,7 +695,7 @@ export const withPrerelease: {
 } = dual(
   2,
   (self: SemVer, prerelease: ReadonlyArray<string | number>): SemVer =>
-    unchecked(self.major, self.minor, self.patch, prerelease.map(prereleaseIdentifier), self.build)
+    unchecked(self.major, self.minor, self.patch, mapIdentifiers(prerelease, prereleaseIdentifier), self.build)
 )
 
 /**
@@ -681,7 +717,7 @@ export const withBuild: {
 } = dual(
   2,
   (self: SemVer, build: ReadonlyArray<string>): SemVer =>
-    unchecked(self.major, self.minor, self.patch, self.prerelease, build.map(buildIdentifier))
+    unchecked(self.major, self.minor, self.patch, self.prerelease, mapIdentifiers(build, buildIdentifier))
 )
 
 /**

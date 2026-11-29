@@ -1,5 +1,5 @@
 import type { Result } from "effect"
-import { SemVer } from "effect"
+import { Array, SemVer } from "effect"
 import { describe, expect, it } from "tstyche"
 
 describe("SemVer", () => {
@@ -19,5 +19,13 @@ describe("SemVer", () => {
     expect({ major: 1, minor: 2, patch: 3, prerelease: ["rc", 1] }).type.toBeAssignableTo<SemVer.Input>()
     expect({ major: 1, minor: 2 }).type.not.toBeAssignableTo<SemVer.Input>()
     expect(SemVer.fromInput("1.2.3")).type.toBe<Result.Result<SemVer.SemVer, SemVer.SemVerError>>()
+  })
+
+  it("isPrerelease narrows to a version with pre-release identifiers", () => {
+    const version = SemVer.parseUnsafe("1.0.0-rc.1")
+    if (SemVer.isPrerelease(version)) {
+      expect(version.prerelease).type.toBe<Array.NonEmptyReadonlyArray<string | number>>()
+    }
+    expect(Array.filter([version], SemVer.isPrerelease)).type.toBe<Array<SemVer.Prerelease>>()
   })
 })
