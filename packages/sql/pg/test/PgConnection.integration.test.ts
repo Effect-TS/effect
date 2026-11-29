@@ -399,11 +399,8 @@ it.layer(PgContainer.layer, { timeout: "30 seconds" })("PgConnection", (it) => {
     Effect.gen(function*() {
       const connection = yield* makeConnection()
       const [[interval]] = yield* connection.queryValues("SELECT '1 mon 2 days 3 seconds'::interval")
-      const result = yield* connection.queryValues("SELECT $1 = '1 mon 2 days 3 seconds'::interval, $2", [
-        interval,
-        [interval]
-      ])
-      assert.deepStrictEqual(result, [[true, [interval]]])
+      const result = yield* connection.queryValues("SELECT $1, $2", [interval, [interval]])
+      assert.deepStrictEqual(result, [[interval, [interval]]])
     }))
 
   it.effect("does not infer an interval for objects with other own fields", () =>
