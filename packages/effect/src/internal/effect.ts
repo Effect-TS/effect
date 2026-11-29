@@ -5091,6 +5091,7 @@ export const head = <A, E, R>(
   })
 
 const arrayValues = Array.prototype[Symbol.iterator]
+const noArgs: [] = []
 
 // Runs inside the `suspend` of `forEach`.
 const forEachSequential = <A, B, E, R>(
@@ -5105,17 +5106,21 @@ const forEachSequential = <A, B, E, R>(
   let index = 0
   let loop: Effect.Effect<void, E, R>
   if (iterate === arrayValues) {
-    // Same reads as the array iterator, including the live length, without a
-    // result object per item.
+    // Reads and truncates `length` once per step, as the array iterator does,
+    // without allocating a result object per item.
     const items = iterable as ReadonlyArray<A>
-    if (items.length === 0) return out ? succeed(out) : void_
+    let length = Math.trunc(items.length)
+    if (!(length > 0)) return out ? succeed(out) : void_
     loop = whileLoop({
-      while: () => index < items.length,
+      while: () => index < length,
       body: () => f(items[index], index++),
-      step: out ? (b) => out.push(b) : constVoid
+      step: (b) => {
+        if (out) out.push(b)
+        length = Math.trunc(items.length)
+      }
     })
   } else {
-    const iterator = iterate.call(iterable)
+    const iterator = Reflect.apply(iterate, iterable, noArgs)
     let state = iterator.next()
     loop = whileLoop({
       while: () => !state.done,

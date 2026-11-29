@@ -1053,29 +1053,36 @@ describe("Effect", () => {
         assertExitDefect(exit!, defect)
       }))
 
-    it.effect("sequential reads arrays live", () =>
+    it.effect("sequential reads arrays like the array iterator", () =>
       Effect.gen(function*() {
-        const items: Array<number | undefined> = [0]
-        items[2] = 2
-        const results = yield* Effect.forEach(items, (n, i) =>
-          Effect.sync(() => {
-            if (i === 0) items.push(3)
-            return [n, i]
-          }))
-        assert.deepStrictEqual(results, [[0, 0], [undefined, 1], [2, 2], [3, 3]])
+        const lengths = [1, 2, 2.5]
+        let reads = 0
+        const items = {
+          0: "a",
+          2: "c",
+          get length() {
+            return lengths[reads++]
+          },
+          [Symbol.iterator]: Array.prototype[Symbol.iterator]
+        }
+        const results = yield* Effect.forEach(items, (s, i) => Effect.succeed([s, i]))
+        assert.deepStrictEqual(results, [["a", 0], [undefined, 1]])
+        assert.strictEqual(reads, 3)
       }))
 
     it.effect("sequential looks up the iterator once", () =>
       Effect.gen(function*() {
         let lookups = 0
         const items = [1, 2, 3]
+        const values = function*() {
+          yield 3
+          yield 2
+        }
+        Object.defineProperty(values, "call", { value: undefined })
         Object.defineProperty(items, Symbol.iterator, {
           get() {
             lookups++
-            return function*() {
-              yield 3
-              yield 2
-            }
+            return values
           }
         })
         const results = yield* Effect.forEach(items, (n, i) => Effect.succeed([n, i]))
