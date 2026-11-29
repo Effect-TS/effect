@@ -159,7 +159,7 @@ const buildIdentifier = (identifier: string): string => {
   return identifier
 }
 
-// Indexed rather than `map` / `Array.from` so every slot, including holes, is validated
+// Validate holes even when a custom iterator skips them.
 const identifiers = <A, B>(items: ReadonlyArray<A>, validate: (item: A) => B): Array<B> => {
   if (!Array.isArray(items)) return invalid(`identifiers must be an array, received ${JSON.stringify(items)}`)
   const out: Array<B> = []

@@ -4,7 +4,7 @@ import { Array, Equal, Hash, Option, pipe, Result, SemVer } from "effect"
 
 const $ = SemVer.parseUnsafe
 const fmt = SemVer.format
-// A hole whose iterator yields nothing, so only index-based validation sees it
+// The iterator hides the hole from Array.from.
 const sparse = Object.assign(new globalThis.Array<string>(1), { [Symbol.iterator]: [].values.bind([]) })
 
 describe("SemVer", () => {
