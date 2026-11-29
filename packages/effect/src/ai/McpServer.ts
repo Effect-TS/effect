@@ -2115,7 +2115,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
     },
     run: (f) => {
       writeFromClient = f
-      const run = protocol.run((clientId, request_) => {
+      return protocol.run((clientId, request_) => {
         const fiber = Fiber.getCurrent()!
         const request = request_ as unknown as
           | RpcMessage.FromServerEncoded
@@ -2356,15 +2356,9 @@ const runWithRuntime = Effect.fnUntraced(function*(
             )
           }
         }
-      })
-      return transport === "stdio"
-        ? Effect.ensuring(
-          run,
-          Effect.sync(() => {
-            stdioStopped = true
-          })
-        )
-        : run
+      }).pipe(Effect.ensuring(Effect.sync(() => {
+        stdioStopped = transport === "stdio"
+      })))
     }
   })
   if (isHttp) {
