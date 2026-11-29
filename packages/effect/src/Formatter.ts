@@ -315,12 +315,7 @@ export function formatJson(input: unknown, options?: {
   return JSON.stringify(
     input,
     function(this: object, key: string, value: unknown) {
-      // Every holder is either a redacting view or has no getters, so a key
-      // outside a view can be read directly without a property descriptor.
-      const source = sources?.get(this)
-      const original = source === undefined
-        ? (this as any)[key]
-        : Object.getOwnPropertyDescriptor(source, key)?.value
+      const original = dataValue(sources?.get(this) ?? this, key)
       const redacted = hasProperty(original, symbolRedactable)
         ? redact(original)
         : redact(value)
@@ -356,9 +351,18 @@ export function formatJson(input: unknown, options?: {
   ) ?? "null"
 }
 
-// Annex B `__lookupGetter__` answers for an own property without allocating a
-// property descriptor. Engines without it fall back to the descriptor.
+// Annex B `__lookupGetter__` finds a getter without allocating a property
+// descriptor. Engines without it fall back to the descriptor.
 const lookupGetter: ((this: object, key: string) => unknown) | undefined = (Object.prototype as any).__lookupGetter__
+
+// Reads a key without calling a getter, which an earlier sibling's toJSON may
+// have installed after the holder was checked.
+function dataValue(object: object, key: string): unknown {
+  if (lookupGetter === undefined) {
+    return Object.getOwnPropertyDescriptor(object, key)?.value
+  }
+  return lookupGetter.call(object, key) === undefined ? (object as any)[key] : undefined
+}
 
 function hasGetter(object: object): boolean {
   const keys = Object.getOwnPropertyNames(object)

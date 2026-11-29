@@ -484,6 +484,22 @@ describe("Formatter", () => {
       strictEqual(formatJson(value), `{"first":1,"secret":{"secret":"[REDACTED]"}}`)
     })
 
+    it("should not call a getter installed by toJSON", () => {
+      const value = {
+        a: {
+          toJSON() {
+            Object.defineProperty(value, "a", {
+              get() {
+                throw new Error("unexpected read")
+              }
+            })
+            return 1
+          }
+        }
+      }
+      strictEqual(formatJson(value), `{"a":1}`)
+    })
+
     it("should keep a __proto__ getter as an own key", () => {
       strictEqual(
         formatJson({
