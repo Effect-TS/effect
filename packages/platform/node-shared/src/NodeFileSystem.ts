@@ -195,8 +195,7 @@ const removeFactory = (method: string): FileSystem.FileSystem["remove"] => {
     const force = options?.force ?? false
     const effect = nodeRm(path, { recursive: options?.recursive ?? false, force })
     if (options?.recursive) return effect
-    // `rm` rejects every directory without `recursive`; `rmdir` atomically removes
-    // only an empty one.
+    // `rm` rejects all directories; `rmdir` atomically removes only empty ones
     return Effect.catchIf(effect, isEisdir, () => {
       const rmdir = nodeRmdir(path)
       return force ? Effect.catchIf(rmdir, (error) => error.reason._tag === "NotFound", () => Effect.void) : rmdir
