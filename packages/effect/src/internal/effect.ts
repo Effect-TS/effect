@@ -1463,9 +1463,10 @@ const makeFn = (
       callError = new globalThis.Error()
       setStackTraceLimit(prevLimit)
     }
+    const makeFrame = makeCallFrame(callError)
     return addSpan
-      ? withSpanAndFrame(result, name, spanOptions, makeCallFrame(callError))
-      : updateService(result, CurrentStackFrame, makeCallFrame(callError))
+      ? withSpanAndFrame(result, name, spanOptions, makeFrame)
+      : updateService(result, CurrentStackFrame, makeFrame)
   })
 }
 
@@ -6216,14 +6217,13 @@ export const withSpanScoped: {
     )
 } as any
 
-const provideSpanStackFrame = (name: string, stack: (() => string | undefined) | undefined) => {
+const makeSpanFrame = (name: string, stack: (() => string | undefined) | undefined) => {
   stack = typeof stack === "function" ? stack : constUndefined
-  return updateService(CurrentStackFrame, (parent) => ({
-    name,
-    stack,
-    parent
-  }))
+  return (parent: StackFrame | undefined): StackFrame => ({ name, stack, parent })
 }
+
+const provideSpanStackFrame = (name: string, stack: (() => string | undefined) | undefined) =>
+  updateService(CurrentStackFrame, makeSpanFrame(name, stack))
 
 /** @internal */
 export const spanAnnotations: Effect.Effect<Readonly<Record<string, unknown>>> = TracerSpanAnnotations
@@ -6333,8 +6333,8 @@ const withSpanAndFrame = <A, E, R>(
   })
 
 // Keeps the frame on a defect thrown by the tracer outside the provided context.
-const dieInFrame = (defect: unknown, frame: StackFrame): Effect.Effect<never> =>
-  provideService(exitDie(defect), CurrentStackFrame, frame)
+const dieInFrame = (defect: unknown, frame: StackFrame): Exit.Exit<never> =>
+  exitFailCause(new CauseImpl([new Die(defect, new Map([[CauseStackTrace, frame]]))]))
 
 /** @internal */
 export const withParentSpan: {
@@ -6378,8 +6378,7 @@ export const withSpan: {
   const dataFirst = typeof arguments[0] !== "string"
   const name = dataFirst ? arguments[1] : arguments[0]
   const traceOptions = addSpanStackTrace(arguments[2])
-  const stack = typeof traceOptions?.captureStackTrace === "function" ? traceOptions.captureStackTrace : constUndefined
-  const makeFrame = (parent: StackFrame | undefined): StackFrame => ({ name, stack, parent })
+  const makeFrame = makeSpanFrame(name, traceOptions?.captureStackTrace)
   if (dataFirst) {
     return withSpanAndFrame(arguments[0], name, arguments[2], makeFrame)
   }
