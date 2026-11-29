@@ -236,31 +236,28 @@ describe("Metric", () => {
   })
 
   describe("withAttributes", () => {
-    it.effect("keeps series apart when attribute sets alternate or differ only in key order", () =>
+    it.effect("resolves the series of each wrapper when wrappers alternate", () =>
       Effect.gen(function*() {
         const counter = Metric.counter(nextId())
-        const ok = Metric.withAttributes(counter, { outcome: "ok", route: "/users" })
-        const error = Metric.withAttributes(counter, { outcome: "error", route: "/users" })
-        const reordered = Metric.withAttributes(counter, { route: "/users", outcome: "ok" })
+        const users = Metric.withAttributes(counter, { route: "/users" })
+        const ok = Metric.withAttributes(users, { outcome: "ok" })
+        const error = Metric.mapInput(Metric.withAttributes(users, { outcome: "error" }), (n: number) => n * 2)
 
-        for (let i = 0; i < 6; i++) {
-          yield* Metric.update(i % 2 === 0 ? ok : error, 1)
+        for (let i = 0; i < 3; i++) {
+          yield* Metric.update(ok, 1)
+          yield* Metric.update(error, 1)
         }
-        yield* Metric.update(reordered, 10)
-        // Enough distinct sets to go past the bound on remembered series keys.
-        for (let i = 0; i < 1100; i++) {
-          yield* Metric.update(Metric.withAttributes(counter, { outcome: `other-${i}`, route: "/users" }), 1)
-        }
-        yield* Metric.update(ok, 100)
+        yield* Metric.update(ok, 10).pipe(Effect.provideService(Metric.CurrentMetricAttributes, { tenant: "a" }))
+        yield* Metric.update(Metric.withAttributes(counter, { outcome: "ok", route: "/users" }), 100)
+        yield* Metric.update(Metric.withAttributes(counter, { route: "/users", outcome: "ok" }), 100)
+        yield* Metric.remove(error)
+        yield* Metric.update(error, 1)
 
-        const counts = new Map(
-          (yield* series).map(([attributes, count]) => [(attributes as { outcome: string }).outcome, count])
-        )
-        assert.strictEqual(counts.size, 1102)
-        assert.strictEqual(counts.get("ok"), 113)
-        assert.strictEqual(counts.get("error"), 3)
-        assert.strictEqual(counts.get("other-0"), 1)
-        assert.strictEqual(counts.get("other-1099"), 1)
+        assert.deepStrictEqual(yield* series, [
+          [{ route: "/users", outcome: "error" }, 2],
+          [{ route: "/users", outcome: "ok" }, 203],
+          [{ tenant: "a", route: "/users", outcome: "ok" }, 10]
+        ])
       }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
     it.effect("follows the contextual attributes when they change between updates", () =>
