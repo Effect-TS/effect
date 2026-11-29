@@ -4797,18 +4797,27 @@ export const all = <
       ? (forEach as any)(effects, result, options)
       : (forEach as any)(effects, identity, options)
   }
-  return suspend(() =>
-    map(
+  return suspend(() => {
+    // The values come back in key order, so the keys are paired with them by
+    // index and no entry is built per field.
+    const keys = InternalRecord.ownEnumerableKeys(fields)
+    return map(
       forEach(
-        InternalRecord.ownEnumerableKeys(fields).map((key) => [key, fields[key]] as const),
-        ([key, effect]) => map(options?.mode === "result" ? result(effect) : effect, (value) => [key, value] as const),
+        keys,
+        options?.mode === "result" ? (key) => result(fields[key]) : (key) => fields[key],
         {
           concurrency: options?.concurrency
         }
       ),
-      Object.fromEntries
+      (values) => {
+        const out = {}
+        for (let i = 0; i < keys.length; i++) {
+          InternalRecord.assignProperty(out, keys[i], values[i])
+        }
+        return out
+      }
     )
-  ) as any
+  }) as any
 }
 
 /** @internal */

@@ -1154,6 +1154,29 @@ describe("Effect", () => {
         assert.deepStrictEqual(results, [1, 2, 3])
       }))
 
+    it.effect("record keeps an own __proto__ key as an own property", () =>
+      Effect.gen(function*() {
+        const fields = Object.fromEntries([["a", Effect.succeed(1)], ["__proto__", Effect.succeed(2)]])
+        for (const concurrency of [1, 2]) {
+          const out = yield* Effect.all(fields, { concurrency })
+          assert.deepStrictEqual(Object.keys(out), ["a", "__proto__"])
+          assert.deepStrictEqual(Object.entries(out), [["a", 1], ["__proto__", 2]])
+          assert.strictEqual(Object.getPrototypeOf(out), Object.prototype)
+        }
+      }))
+
+    it.effect("record runs each field once per execution, in key order", () =>
+      Effect.gen(function*() {
+        const visited: Array<string> = []
+        const all = Effect.all({
+          b: Effect.sync(() => visited.push("b")),
+          a: Effect.sync(() => visited.push("a"))
+        })
+        assert.deepStrictEqual(yield* all, { b: 1, a: 2 })
+        assert.deepStrictEqual(yield* all, { b: 3, a: 4 })
+        assert.deepStrictEqual(visited, ["b", "a", "b", "a"])
+      }))
+
     it.effect("record", () =>
       Effect.gen(function*() {
         const results = (yield* Effect.all({
