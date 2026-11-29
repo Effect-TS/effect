@@ -2087,12 +2087,11 @@ const getOrCreateTransaction = (
   try {
     return database.transaction(tables, mode, options)
   } catch (cause) {
-    // e.g. the connection was closed by a newer version's `versionchange`
     throw new IndexedDbQueryError({ reason: "TransactionError", cause })
   }
 }
 
-// Turns the error thrown by `getOrCreateTransaction` into a failure; other throws remain defects
+// Fail on transaction errors; preserve unrelated defects.
 const transactionCallback = <A, E = never>(
   register: (resume: (effect: Effect.Effect<A, IndexedDbQueryError | E>) => void) => void
 ) =>

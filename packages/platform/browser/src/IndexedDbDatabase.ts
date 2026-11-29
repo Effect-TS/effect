@@ -501,7 +501,7 @@ const layer = <DatabaseName extends string>(
         request.onsuccess = (event) => {
           const idbRequest = event.target as IDBRequest<IDBDatabase>
           const db = idbRequest.result
-          // Let newer versions (e.g. in another tab) upgrade instead of being blocked
+          // Close this connection so schema upgrades can proceed.
           db.addEventListener("versionchange", () => db.close())
           MutableRef.set(database, db)
           if (fiber) {
