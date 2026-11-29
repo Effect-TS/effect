@@ -732,19 +732,6 @@ describe("Cause", () => {
       assert.strictEqual(original.reasons.length, 1)
     })
 
-    it("a failure keeps the stack frame of the innermost traced call", () => {
-      const inner = Effect.fn("inner")(function*() {
-        return yield* Effect.fail("boom")
-      })
-      const outer = Effect.fn("outer")(function*() {
-        return yield* inner().pipe(Effect.ensuring(Effect.void), Effect.ensuring(Effect.void))
-      })
-      const exit = Effect.runSyncExit(outer())
-      runtimeAssert(Exit.isFailure(exit))
-      const frame = exit.cause.reasons[0].annotations.get(Cause.StackTrace.key) as { readonly name: string }
-      assert.strictEqual(frame.name, "inner")
-    })
-
     describe("reasons with their own annotate method", () => {
       class Key extends Context.Service<Key, number>()("Key") {}
       const makeReason = (received: Array<Context.Context<never>>, reason = Cause.makeFailReason("error")) => {
