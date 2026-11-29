@@ -1120,6 +1120,7 @@ const arrayLiteral = (values: ReadonlyArray<unknown>): string => {
 const inferParameter = (value: unknown, registry: PgTypes.Registry | undefined): PgTypes.Parameter => {
   if (!Array.isArray(value)) return inferScalar(value)
   let elementOid: number | undefined
+  let strings = false
   const values: Array<unknown> = new Array(value.length)
   for (let index = 0; index < value.length; index++) {
     const element = value[index]
@@ -1131,17 +1132,23 @@ const inferParameter = (value: unknown, registry: PgTypes.Registry | undefined):
       throw new PgTypes.CodecError({ message: "Nested array parameters are not supported" })
     }
     values[index] = parameter.value
-    // An untyped null fits any element type.
-    if (parameter.oid === 0 && parameter.value === null) continue
+    if (parameter.oid === 0) {
+      if (parameter.value !== null) strings = true
+      continue
+    }
     if (elementOid === undefined) elementOid = parameter.oid
     else if (elementOid !== parameter.oid) {
       throw new PgTypes.CodecError({ message: "Array parameter elements must have the same inferred OID" })
     }
   }
-  if (elementOid === undefined || elementOid === 0) {
+  if (elementOid === undefined) {
     // Strings, nulls, or no elements: let the backend infer the array type
     // from the statement, as for scalar strings.
     return inferredParameter(0, arrayLiteral(values))
+  }
+  // Next to typed elements, plain strings bind as `text`.
+  if (strings && elementOid !== PgTypes.OID.text) {
+    throw new PgTypes.CodecError({ message: "Array parameter elements must have the same inferred OID" })
   }
   const arrayOid = PgTypes.arrayOidFor(elementOid, registry)
   if (arrayOid === undefined) {

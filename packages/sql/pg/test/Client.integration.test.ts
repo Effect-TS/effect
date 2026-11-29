@@ -129,6 +129,8 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
       assert.deepStrictEqual(yield* sql`SELECT ${id}::uuid = ANY(${[id]}) AS matches`, [{ matches: true }])
       const values = ["a\"b\\c", "NULL", null, "", "{x,y}", " padded "]
       assert.deepStrictEqual(yield* sql`SELECT ${values}::text[] AS values`, [{ values }])
+      // A typed element still names the array type for plain strings.
+      assert.deepStrictEqual(yield* sql`SELECT ${["a", PgTypes.text("b")]} AS items`, [{ items: ["a", "b"] }])
     }))
 
   it.effect("array helper", () =>
