@@ -1060,12 +1060,20 @@ const invalidatePoolItem = <A, E>(self: Pool<A, E>, poolItem: PoolItem<A, E>): E
   })
 
 const resize = <A, E>(self: Pool<A, E>): Effect.Effect<void> =>
-  self.state.resizeSemaphore.withPermits(1)(resizeLoop(self))
+  self.state.resizeSemaphore.withPermits(1)(resizeLoop(self, (self as PoolImpl<A, E>)[Failures]))
 
-const resizeLoop = <A, E>(self: Pool<A, E>): Effect.Effect<void> =>
+// `failures` is the failure count when the resize was requested or last
+// acquired.
+const resizeLoop = <A, E>(self: Pool<A, E>, failures: number): Effect.Effect<void> =>
   Effect.suspend(() => {
+    const impl = self as PoolImpl<A, E>
     // The target read below counts every borrower so far.
-    ;(self as PoolImpl<A, E>)[ResizePending] = false
+    impl[ResizePending] = false
+    // After a failure, keep acquiring only while a borrower is asleep to take
+    // the next result. Each failure is delivered to one of them, so this ends.
+    if (impl[Failures] !== failures && failureRecipient(self) === undefined) {
+      return Effect.void
+    }
     const active = activeSize(self)
     const target = targetSize(self)
     if (active >= target) {
@@ -1096,15 +1104,13 @@ const resizeLoop = <A, E>(self: Pool<A, E>): Effect.Effect<void> =>
           return internal.void
         })
     )
-    // After a failure, keep acquiring only while a borrower is asleep to take
-    // the next result. Each failure is delivered to one of them, so this ends.
-    const next = (failed: boolean) => failed && failureRecipient(self) === undefined ? Effect.void : resizeLoop(self)
-    return toAcquire === 1
-      ? Effect.flatMap(acquireOne, (item) => next(item.exit._tag === "Failure"))
-      : Effect.flatMap(
-        Effect.replicateEffect(acquireOne, toAcquire, { concurrency: toAcquire }),
-        (items) => next(items.some((_) => _.exit._tag === "Failure"))
-      )
+    const next = resizeLoop(self, impl[Failures])
+    return Effect.andThen(
+      toAcquire === 1
+        ? acquireOne
+        : Effect.replicateEffect(acquireOne, toAcquire, { concurrency: toAcquire, discard: true }),
+      next
+    )
   })
 
 const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
