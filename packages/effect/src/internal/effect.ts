@@ -4796,11 +4796,17 @@ export const all = <
   return suspend(() => {
     const keys = InternalRecord.ownEnumerableKeys(fields)
     return map(
-      (forEach as any)(keys.map((key) => fields[key]), f, options),
+      (forEach as any)(keys.map((key) => fields[key]), f, { concurrency: options?.concurrency }),
       (values: Array<unknown>) => {
-        const out = {}
+        const out: Record<PropertyKey, unknown> = {}
         for (let i = 0; i < keys.length; i++) {
-          InternalRecord.assignProperty(out, keys[i], values[i])
+          const key = keys[i]
+          // Like Object.fromEntries, bypass inherited setters such as __proto__
+          if (key in out) {
+            Object.defineProperty(out, key, { value: values[i], writable: true, enumerable: true, configurable: true })
+          } else {
+            out[key] = values[i]
+          }
         }
         return out
       }

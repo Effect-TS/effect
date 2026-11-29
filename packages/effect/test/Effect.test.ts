@@ -1170,11 +1170,30 @@ describe("Effect", () => {
         assert.deepStrictEqual(reads, ["b", "b"])
       }))
 
-    it.effect("record keeps an own __proto__ key as an own property", () =>
+    it.effect("record defines inherited keys as own properties", () =>
       Effect.gen(function*() {
-        const out = yield* Effect.all(Object.fromEntries([["a", Effect.succeed(1)], ["__proto__", Effect.succeed(2)]]))
-        assert.deepStrictEqual(Object.entries(out), [["a", 1], ["__proto__", 2]])
-        assert.strictEqual(Object.getPrototypeOf(out), Object.prototype)
+        const key = Symbol("inherited")
+        let sets = 0
+        // oxlint-disable-next-line no-extend-native
+        Object.defineProperty(Object.prototype, key, {
+          set() {
+            sets++
+          },
+          configurable: true
+        })
+        try {
+          const out = yield* Effect.all(
+            Object.fromEntries([["__proto__", Effect.succeed(1)], [key, Effect.succeed(2)]])
+          )
+          assert.strictEqual(sets, 0)
+          assert.strictEqual(Object.getPrototypeOf(out), Object.prototype)
+          assert.deepStrictEqual(Object.getOwnPropertyDescriptors(out), {
+            ["__proto__"]: { value: 1, writable: true, enumerable: true, configurable: true },
+            [key]: { value: 2, writable: true, enumerable: true, configurable: true }
+          })
+        } finally {
+          delete (Object.prototype as any)[key]
+        }
       }))
 
     it.effect("record", () =>
