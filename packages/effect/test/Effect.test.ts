@@ -2841,6 +2841,28 @@ describe("Effect", () => {
         assert.isTrue(cleanedUp)
       }))
 
+    it.effect("callback cleanup that suspends and then dies is awaited and added to the interruption", () =>
+      Effect.gen(function*() {
+        const events: Array<string> = []
+        const fiber = yield* Effect.callback<void>((_resume, signal) => {
+          signal.addEventListener("abort", () => events.push("abort"))
+          return Effect.yieldNow.pipe(
+            Effect.andThen(Effect.sync(() => events.push("cleanup"))),
+            Effect.andThen(Effect.die("cleanup defect"))
+          )
+        }).pipe(
+          Effect.onExit(() => Effect.sync(() => events.push("outer finalizer"))),
+          Effect.forkChild({ startImmediately: true })
+        )
+        const exit = yield* Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber)))
+        assert.deepStrictEqual(events, ["abort", "cleanup", "outer finalizer"])
+        assert.isTrue(Exit.hasInterrupts(exit))
+        assert.isTrue(
+          Exit.isFailure(exit) &&
+            exit.cause.reasons.some((reason) => Cause.isDieReason(reason) && reason.defect === "cleanup defect")
+        )
+      }))
+
     describe("uninterruptibleMask", () => {
       it.effect("defers a pending interrupt until the masked region completes", () =>
         Effect.gen(function*() {
@@ -3142,6 +3164,34 @@ describe("Effect", () => {
       }))
   })
 
+  it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
+    "a finished fiber releases its continuations, however it ends",
+    () =>
+      Effect.gen(function*() {
+        const invalid = Effect.flatMap(Effect.void, () => 42 as unknown as Effect.Effect<never>)
+        const references: Array<WeakRef<object>> = []
+        const fibers: Array<Fiber.Fiber<unknown, unknown>> = []
+        const nested = <A, E>(self: Effect.Effect<A, E>) => {
+          const continuation = (a: A) => a
+          references.push(new WeakRef(continuation))
+          return self.pipe(
+            Effect.map(continuation),
+            Effect.onExit(() => Effect.void),
+            Effect.ensuring(Effect.yieldNow),
+            Effect.as(1)
+          )
+        }
+        for (const body of [Effect.succeed(0), Effect.fail("boom"), Effect.die("defect"), Effect.never, invalid]) {
+          const fiber = yield* Effect.forkChild(nested(body), { startImmediately: true })
+          yield* Fiber.interrupt(fiber)
+          fibers.push(fiber)
+        }
+        yield* collectGarbage
+        assert.isTrue(fibers.every((fiber) => fiber.pollUnsafe() !== undefined))
+        for (const reference of references) assert.isUndefined(reference.deref())
+      })
+  )
+
   describe("fork options", () => {
     for (const name of ["forkChild", "forkDetach", "forkIn", "forkScoped"] as const) {
       it.effect(`${name} defers startup by default and starts synchronously when requested`, () =>
@@ -3379,6 +3429,17 @@ describe("Effect", () => {
       )
     })
 
+    it("deeply nested generators complete, with and without an asynchronous innermost step", async () => {
+      const nest = (n: number, innermost: Effect.Effect<number, string>): Effect.Effect<number, string> =>
+        n === 0 ? innermost : Effect.gen(function*() {
+          return (yield* nest(n - 1, innermost)) + 1
+        })
+      assert.strictEqual(Effect.runSync(nest(100_000, Effect.succeed(0))), 100_000)
+      assert.strictEqual(await Effect.runPromise(nest(100_000, Effect.as(Effect.yieldNow, 1))), 100_001)
+      const failing = nest(100_000, Effect.fail("innermost"))
+      assert.deepStrictEqual(Effect.runSyncExit(failing), Exit.fail("innermost"))
+    })
+
     it("lazily nested map continuations", () => {
       const loop = (n: number): Effect.Effect<number> =>
         n === 0 ? Effect.succeed(0) : Effect.map(Effect.suspend(() => loop(n - 1)), (n) => n + 1)
@@ -3400,6 +3461,24 @@ describe("Effect", () => {
           result,
           Exit.failCause(Cause.combine(Cause.die("body failure"), Cause.die("finalizer defect")))
         )
+      }))
+
+    it.effect("onExit keeps the original exit unless its finalizer fails, whether the finalizer suspends or returns an exit", () =>
+      Effect.gen(function*() {
+        const suspending = <A, E>(result: Effect.Effect<A, E>) => () => Effect.andThen(Effect.yieldNow, result)
+        const finalizers = [
+          [suspending(Effect.succeed("ignored")), suspending(Effect.fail("finalizer"))],
+          [() => Exit.succeed("ignored"), () => Exit.fail("finalizer")]
+        ] as const
+        for (const [passing, failing] of finalizers) {
+          assert.deepStrictEqual(yield* Effect.exit(Effect.onExit(Effect.succeed(1), passing)), Exit.succeed(1))
+          assert.deepStrictEqual(yield* Effect.exit(Effect.onExit(Effect.fail("body"), passing)), Exit.fail("body"))
+          assert.deepStrictEqual(yield* Effect.exit(Effect.onExit(Effect.succeed(1), failing)), Exit.fail("finalizer"))
+          assert.deepStrictEqual(
+            yield* Effect.exit(Effect.onExit(Effect.fail("body"), failing)),
+            Exit.failCause(Cause.combine(Cause.fail("body"), Cause.fail("finalizer")))
+          )
+        }
       }))
 
     it.effect("onExit reports a thrown finalizer on success", () =>
@@ -4550,6 +4629,28 @@ describe("Effect", () => {
   })
 
   describe("catchCause", () => {
+    it("passes handlers only the cause or error, however many parameters they declare", () => {
+      class Boom extends Data.TaggedError("Boom") {}
+      const failing: Effect.Effect<never, Boom> = Effect.fail(new Boom())
+      const argsOf = (...args: Array<unknown>) => Effect.succeed(args.length)
+      function nullary() {
+        // eslint-disable-next-line prefer-rest-params
+        return Effect.succeed(arguments.length)
+      }
+      assert.deepStrictEqual(
+        [
+          Effect.runSync(Effect.catchCause(failing, argsOf)),
+          Effect.runSync(Effect.catchCause(failing, nullary)),
+          Effect.runSync(Effect.catch(failing, argsOf)),
+          Effect.runSync(Effect.catchTag(failing, "Boom", argsOf)),
+          Effect.runSync(Effect.catchIf(failing, () => true, argsOf)),
+          Effect.runSync(Effect.catchCauseIf(failing, () => true, argsOf)),
+          Effect.runSync(Effect.sandbox(failing).pipe(Effect.catch(argsOf)))
+        ],
+        [1, 1, 1, 1, 1, 1, 1]
+      )
+    })
+
     it.effect("recovers from Effect.interrupt with the current fiber as interruptor", () =>
       Effect.gen(function*() {
         const id = yield* Effect.fiberId
