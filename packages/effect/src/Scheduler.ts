@@ -113,17 +113,46 @@ const setMicrotask = (f: () => void) => {
   }
 }
 
-const setTimer: (f: () => void) => () => void = "setImmediate" in globalThis
-  ? (f) => {
-    // @ts-ignore
-    const timer = globalThis.setImmediate(f)
-    // @ts-ignore
-    return (): void => globalThis.clearImmediate(timer)
+type TaskScheduler = { readonly postTask: (task: () => void) => unknown }
+
+// Browsers clamp nested `setTimeout(f, 0)` calls to 4ms, so a fiber that
+// yields repeatedly would wait that long on every yield. The Prioritized Task
+// Scheduling API queues an unclamped task, in FIFO order with other tasks of
+// the same priority.
+const postTask = (scheduler: TaskScheduler, f: () => void) => {
+  let cancelled = false
+  scheduler.postTask(() => {
+    if (cancelled) return
+    try {
+      f()
+    } catch (error) {
+      // A throw here would reject the promise `postTask` returns and be
+      // reported as an unhandled rejection. Rethrow it from a timer, so it is
+      // an uncaught error as it is with `setTimeout`.
+      setTimeout(() => {
+        throw error
+      }, 0)
+    }
+  })
+  return (): void => {
+    cancelled = true
   }
-  : (f) => {
-    const timer = setTimeout(f, 0)
-    return (): void => clearTimeout(timer)
-  }
+}
+
+const setTimer: (f: () => void) => () => void =
+  typeof (globalThis as { setImmediate?: unknown }).setImmediate === "function"
+    ? (f) => {
+      // @ts-ignore
+      const timer = globalThis.setImmediate(f)
+      // @ts-ignore
+      return (): void => globalThis.clearImmediate(timer)
+    }
+    : (f) => {
+      const scheduler = (globalThis as { scheduler?: Partial<TaskScheduler> }).scheduler
+      if (typeof scheduler?.postTask === "function") return postTask(scheduler as TaskScheduler, f)
+      const timer = setTimeout(f, 0)
+      return (): void => clearTimeout(timer)
+    }
 
 // Some runtimes (e.g. Cloudflare Workers) throw when a timer is set in global
 // scope. Fall back to a microtask so effects can still yield at module load.
@@ -132,34 +161,6 @@ const setImmediate = (f: () => void) => {
     return setTimer(f)
   } catch {
     return setMicrotask(f)
-  }
-}
-
-class PriorityBuckets {
-  buckets: Array<[priority: number, tasks: Array<() => void>]> = []
-
-  scheduleTask(task: () => void, priority: number): void {
-    const buckets = this.buckets
-    const len = buckets.length
-    let bucket: [number, Array<() => void>] | undefined
-    let index = 0
-    for (; index < len; index++) {
-      if (buckets[index][0] > priority) break
-      bucket = buckets[index]
-    }
-    if (bucket && bucket[0] === priority) {
-      bucket[1].push(task)
-    } else if (index === len) {
-      buckets.push([priority, [task]])
-    } else {
-      buckets.splice(index, 0, [priority, [task]])
-    }
-  }
-
-  drain() {
-    const buckets = this.buckets
-    this.buckets = []
-    return buckets
   }
 }
 
@@ -234,13 +235,12 @@ export class MixedScheduler implements Scheduler {
 }
 
 class MixedSchedulerDispatcher implements SchedulerDispatcher {
-  private tasks = new PriorityBuckets()
+  // Sorted by priority, each bucket holding its tasks in FIFO order
+  private buckets: Array<[priority: number, tasks: Array<() => void>]> = []
   private running: (() => void) | undefined = undefined
   readonly setImmediate: (f: () => void) => () => void
 
-  constructor(
-    setImmediateFn: (f: () => void) => () => void = setImmediate
-  ) {
+  constructor(setImmediateFn: (f: () => void) => () => void) {
     this.setImmediate = setImmediateFn
   }
 
@@ -248,10 +248,17 @@ class MixedSchedulerDispatcher implements SchedulerDispatcher {
    * @since 2.0.0
    */
   scheduleTask(task: () => void, priority: number) {
-    this.tasks.scheduleTask(task, priority)
-    if (this.running === undefined) {
-      this.running = this.setImmediate(this.afterScheduled)
+    const buckets = this.buckets
+    let index = 0
+    while (index < buckets.length && buckets[index][0] < priority) index++
+    if (index === buckets.length) {
+      buckets.push([priority, [task]])
+    } else if (buckets[index][0] === priority) {
+      buckets[index][1].push(task)
+    } else {
+      buckets.splice(index, 0, [priority, [task]])
     }
+    this.running ??= this.setImmediate(this.afterScheduled)
   }
 
   /**
@@ -266,7 +273,8 @@ class MixedSchedulerDispatcher implements SchedulerDispatcher {
    * @since 2.0.0
    */
   runTasks() {
-    const buckets = this.tasks.drain()
+    const buckets = this.buckets
+    this.buckets = []
     for (let i = 0; i < buckets.length; i++) {
       const toRun = buckets[i][1]
       for (let j = 0; j < toRun.length; j++) {
@@ -279,11 +287,9 @@ class MixedSchedulerDispatcher implements SchedulerDispatcher {
    * @since 2.0.0
    */
   flush() {
-    while (this.tasks.buckets.length > 0) {
-      if (this.running !== undefined) {
-        this.running()
-        this.running = undefined
-      }
+    while (this.buckets.length > 0) {
+      this.running?.()
+      this.running = undefined
       this.runTasks()
     }
   }
