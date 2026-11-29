@@ -28,6 +28,17 @@ describe("Pool", () => {
       deepStrictEqual(admitted, [0, 1, 2, 3, 4, 5])
     }))
 
+  it.effect("an item's release returns its lease when its effect runs, not when it is built", () =>
+    Effect.gen(function*() {
+      const pool = yield* Pool.make({ acquire: Effect.succeed("item"), size: 1 })
+      yield* Scope.provide(Pool.get(pool), yield* Scope.make())
+      const [item] = pool.state.items
+      const release = item.release(Exit.void)
+      strictEqual(item.refCount, 1)
+      yield* release
+      strictEqual(item.refCount, 0)
+    }))
+
   it.effect("preallocates pool items", () =>
     Effect.gen(function*() {
       const count = yield* Ref.make(0)

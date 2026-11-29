@@ -33,6 +33,7 @@ const PoolClock = Symbol()
 const Failures = Symbol()
 const ResizePending = Symbol()
 const Acquiring = Symbol()
+const ReturnLease = Symbol()
 
 interface PoolImpl<A, E> extends Pool<A, E> {
   readonly [Acquire]: Effect.Effect<A, E, Scope.Scope>
@@ -43,6 +44,14 @@ interface PoolImpl<A, E> extends Pool<A, E> {
   /** Whether a borrower forked a resize that has not read the target yet. */
   [ResizePending]: boolean
   [Acquiring]: number
+}
+
+interface PoolItemImpl<A, E> extends PoolItem<A, E> {
+  /**
+   * The finalizer of a lease. It returns the lease when called, while
+   * `release` returns it when its effect runs.
+   */
+  [ReturnLease]: () => Effect.Effect<void>
 }
 
 /**
@@ -573,7 +582,7 @@ const useItem = <A, E, B, E2, R2>(
   restore?: <AX, EX, RX>(effect: Effect.Effect<AX, EX, RX>) => Effect.Effect<AX, EX, RX>
 ): Effect.Effect<B, E | E2, R2> => {
   leaseItemBookkeeping(self, item)
-  internal.onExitUnsafe(fiber, item.release)
+  internal.onExitUnsafe(fiber, (item as PoolItemImpl<A, E>)[ReturnLease])
   let body: Effect.Effect<B, E2, R2>
   try {
     body = f((item.exit as Exit.Success<A, E>).value)
@@ -673,10 +682,11 @@ const leaseItem = <A, E>(
 ): Effect.Effect<A, E> => {
   leaseItemBookkeeping(self, item)
   const scope = Context.getUnsafe(fiber.context, Scope.Scope)
+  const returnLease = (item as PoolItemImpl<A, E>)[ReturnLease]
   if (scope.state._tag === "Closed") {
-    internal.onExitUnsafe(fiber, item.release)
+    internal.onExitUnsafe(fiber, returnLease)
   } else {
-    internal.scopeAddFinalizerUnsafe(scope, {}, item.release)
+    internal.scopeAddFinalizerUnsafe(scope, {}, returnLease)
   }
   return item.exit
 }
@@ -687,8 +697,13 @@ const leaseItemWith = <A, E>(
   fiber: Fiber.Fiber<unknown, unknown>
 ): Effect.Effect<A, E, Scope.Scope> => leaseItem(self, item, fiber)
 
-const releaseItem = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): Effect.Effect<void> =>
-  core.withFiber((fiber) => {
+// Builds `[ReturnLease]`. It returns the effect left to run: the wake of a
+// waiting borrower, the invalidation of an invalidated item, or `void`.
+const makeReturnLease = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): () => Effect.Effect<void> => {
+  // An effect, because the wake is scheduled on the dispatcher of the fiber
+  // that returns the lease.
+  const wake = core.withFiberSucceed((fiber) => wakeWaiters(self, fiber, 1))
+  return () => {
     const state = self.state
     item.refCount--
     state.usage--
@@ -705,10 +720,11 @@ const releaseItem = <A, E>(self: Pool<A, E>, item: PoolItem<A, E>): Effect.Effec
     // idempotent, so re-adding an available item is free.
     if (item.refCount < self.config.concurrency) {
       addAvailableFront(self, item)
-      wakeWaiters(self, fiber, 1)
+      if (state.waiters.size > 0) return wake
     }
     return internal.void
-  })
+  }
+}
 
 const firstHealthyAvailable = <A, E>(self: Pool<A, E>): PoolItem<A, E> | undefined => {
   let item = self.state.availableHead
@@ -1100,11 +1116,11 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
       fiber.setContext(Context.add(impl[AcquireContext], Scope.Scope, scope))
       let acquiring = true
       impl[Acquiring]++
-      const use = Effect.flatMap(Effect.exit(impl[Acquire]), (exit) => {
+      const use = Effect.flatMap(Effect.exit(impl[Acquire]), (exit): Effect.Effect<PoolItem<A, E>> => {
         // Publish completion and the item without yielding between them.
         acquiring = false
         impl[Acquiring]--
-        const item: PoolItem<A, E> = {
+        const item: PoolItemImpl<A, E> = {
           exit,
           finalizer: Effect.ignoreCause(Scope.close(scope, exit), {
             log: "Unhandled",
@@ -1116,9 +1132,11 @@ const allocate = <A, E>(self: Pool<A, E>): Effect.Effect<PoolItem<A, E>> =>
           isAvailable: false,
           availablePrevious: undefined,
           availableNext: undefined,
-          release: undefined as any
+          release: undefined as any,
+          [ReturnLease]: undefined as any
         }
-        item.release = constant(releaseItem(self, item))
+        item[ReturnLease] = makeReturnLease(self, item)
+        item.release = constant(internal.suspend(item[ReturnLease]))
         const onAcquire = Effect.suspend(() =>
           // A borrower may have removed the item before the callback runs.
           self.state.items.has(item) ? self.config.strategy.onAcquire(item) : Effect.void
