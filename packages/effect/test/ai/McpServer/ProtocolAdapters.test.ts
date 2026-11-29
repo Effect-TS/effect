@@ -1540,7 +1540,7 @@ describe("McpServer protocol adapters", () => {
     }))
 
   // Old wire projections map true to {} and false to { not: {} } without changing nested semantics,
-  // keep the $defs that property $refs resolve against, and drop other root keywords.
+  // and keep root $defs while dropping other root keywords.
   // https://json-schema.org/draft/2020-12/json-schema-core#section-4.3.2
   it.effect("should project old tool input schemas", () =>
     Effect.gen(function*() {
