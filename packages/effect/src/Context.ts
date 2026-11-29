@@ -1267,7 +1267,9 @@ export const merge: {
     // service that it or `self` has replaced.
     const entries = new Map<string, any>()
     applyOverlays(entries, impl.overlay)
-    let cacheRoot: CacheRoot | undefined = impl.cacheRoot
+    // An older copy of Effect stores a context as the root, which would keep
+    // the discarded overlays alive.
+    let cacheRoot: CacheRoot | undefined = isContext(impl.cacheRoot) ? undefined : impl.cacheRoot
     right.forEach((value, key) => {
       entries.set(key, value)
       if (fiberCachedKeys.has(key)) cacheRoot = undefined
