@@ -30,6 +30,14 @@ const ecdsa = [
 const rsaPss2048 = Signature.rsaPss({ hash: Digest.sha256, modulusLength: 2048 })
 const rsaPkcs1v15_2048 = Signature.rsaPkcs1v15({ hash: Digest.sha256, modulusLength: 2048 })
 
+// Each parameter set with its node:crypto name and its FIPS 204 public key and
+// signature lengths.
+const mlDsa = [
+  [Signature.mlDsa44, "ml-dsa-44", 1312, 2420],
+  [Signature.mlDsa65, "ml-dsa-65", 1952, 3309],
+  [Signature.mlDsa87, "ml-dsa-87", 2592, 4627]
+] as const
+
 const seeded = Layer.succeed(SecureRandom.SecureRandom, SecureRandom.make((size) => new Uint8Array(size).fill(7)))
 const layer = Signature.layerWebCrypto.pipe(Layer.provide(seeded))
 
@@ -145,6 +153,45 @@ describe("Signature", () => {
       assert.deepStrictEqual(yield* signature.sign(pkcs1.privateKey, data), pkcs1Signed)
       assert.isTrue(yield* signature.verify(pkcs1.publicKey, pkcs1Signed, data))
       assert.isTrue(nodeVerify("sha256", yield* Signature.toBytes(pkcs1.publicKey), pkcs1Signed))
+    }).pipe(Effect.provide(layer)))
+
+  it.effect("signs ML-DSA with keys from a SecureRandom seed, interoperating with node:crypto", () =>
+    Effect.gen(function*() {
+      const signature = yield* Signature.Signature
+      const seed = new Uint8Array(32).fill(7)
+      for (const [algorithm, asymmetricKeyType, publicLength, signatureLength] of mlDsa) {
+        const { privateKey, publicKey } = yield* signature.generateKeyPair(algorithm)
+        assert.strictEqual(privateKey.algorithm, algorithm)
+        assert.deepStrictEqual(yield* Signature.toBytes(privateKey), seed)
+
+        // Public keys hold the raw FIPS 204 encoding.
+        const nodePublic = NodeCrypto.createPublicKey(
+          NodeCrypto.createPrivateKey({ key: Buffer.from(seed), format: "raw-seed", asymmetricKeyType })
+        )
+        const raw = new Uint8Array(nodePublic.export({ format: "raw-public" }))
+        assert.strictEqual(raw.length, publicLength)
+        assert.deepStrictEqual(yield* Signature.toBytes(publicKey), raw)
+        assert.deepStrictEqual(yield* Signature.toBytes(yield* signature.publicKeyOf(privateKey)), raw)
+
+        const signed = yield* signature.sign(privateKey, data)
+        assert.strictEqual(signed.length, signatureLength)
+        assert.isTrue(NodeCrypto.verify(null, data, nodePublic, signed))
+        const imported = yield* Signature.publicKey(algorithm, raw)
+        assert.isTrue(yield* signature.verify(imported, signed, data))
+        assert.isFalse(yield* signature.verify(imported, signed, encode("other")))
+        assert.isFalse(yield* signature.verify(imported, signed.subarray(1), data))
+
+        assertReason(
+          yield* Effect.flip(Signature.publicKey(algorithm, raw.subarray(1))),
+          "InvalidKey",
+          "publicKey"
+        )
+        assertReason(
+          yield* Effect.flip(Signature.privateKey(algorithm, new Uint8Array(33))),
+          "InvalidKey",
+          "privateKey"
+        )
+      }
     }).pipe(Effect.provide(layer)))
 
   it.effect("checks the RSA-PSS salt length before signing or verifying", () =>
