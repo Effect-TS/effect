@@ -4785,31 +4785,19 @@ export const all = <
   arg: Arg,
   options?: O
 ): Effect.All.Return<Arg, O> => {
+  const f = options?.mode === "result" ? result : identity
   if (isIterable(arg)) {
-    return options?.mode === "result"
-      ? (forEach as any)(arg, result, options)
-      : (forEach as any)(arg, identity, options)
+    return (forEach as any)(arg, f, options)
   }
   const fields = arg as Record<PropertyKey, Effect.Effect<any, any, any>>
   if (options?.discard) {
-    const effects = InternalRecord.ownEnumerableKeys(fields).map((key) => fields[key])
-    return options.mode === "result"
-      ? (forEach as any)(effects, result, options)
-      : (forEach as any)(effects, identity, options)
+    return (forEach as any)(InternalRecord.ownEnumerableKeys(fields).map((key) => fields[key]), f, options)
   }
   return suspend(() => {
-    // The values come back in key order, so the keys are paired with them by
-    // index and no entry is built per field.
     const keys = InternalRecord.ownEnumerableKeys(fields)
     return map(
-      forEach(
-        keys,
-        options?.mode === "result" ? (key) => result(fields[key]) : (key) => fields[key],
-        {
-          concurrency: options?.concurrency
-        }
-      ),
-      (values) => {
+      (forEach as any)(keys.map((key) => fields[key]), f, options),
+      (values: Array<unknown>) => {
         const out = {}
         for (let i = 0; i < keys.length; i++) {
           InternalRecord.assignProperty(out, keys[i], values[i])

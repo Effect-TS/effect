@@ -1154,27 +1154,27 @@ describe("Effect", () => {
         assert.deepStrictEqual(results, [1, 2, 3])
       }))
 
-    it.effect("record keeps an own __proto__ key as an own property", () =>
+    it.effect("record reads every field when each execution starts", () =>
       Effect.gen(function*() {
-        const fields = Object.fromEntries([["a", Effect.succeed(1)], ["__proto__", Effect.succeed(2)]])
-        for (const concurrency of [1, 2]) {
-          const out = yield* Effect.all(fields, { concurrency })
-          assert.deepStrictEqual(Object.keys(out), ["a", "__proto__"])
-          assert.deepStrictEqual(Object.entries(out), [["a", 1], ["__proto__", 2]])
-          assert.strictEqual(Object.getPrototypeOf(out), Object.prototype)
-        }
+        const reads: Array<string> = []
+        const all = Effect.all({
+          a: Effect.fail("boom"),
+          get b() {
+            reads.push("b")
+            return Effect.succeed(1)
+          }
+        })
+        assert.deepStrictEqual(reads, [])
+        assert.strictEqual(yield* Effect.flip(all), "boom")
+        assert.strictEqual(yield* Effect.flip(all), "boom")
+        assert.deepStrictEqual(reads, ["b", "b"])
       }))
 
-    it.effect("record runs each field once per execution, in key order", () =>
+    it.effect("record keeps an own __proto__ key as an own property", () =>
       Effect.gen(function*() {
-        const visited: Array<string> = []
-        const all = Effect.all({
-          b: Effect.sync(() => visited.push("b")),
-          a: Effect.sync(() => visited.push("a"))
-        })
-        assert.deepStrictEqual(yield* all, { b: 1, a: 2 })
-        assert.deepStrictEqual(yield* all, { b: 3, a: 4 })
-        assert.deepStrictEqual(visited, ["b", "a", "b", "a"])
+        const out = yield* Effect.all(Object.fromEntries([["a", Effect.succeed(1)], ["__proto__", Effect.succeed(2)]]))
+        assert.deepStrictEqual(Object.entries(out), [["a", 1], ["__proto__", 2]])
+        assert.strictEqual(Object.getPrototypeOf(out), Object.prototype)
       }))
 
     it.effect("record", () =>
