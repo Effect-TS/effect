@@ -965,15 +965,16 @@ describe("HttpApiClient", () => {
       }))
   })
 
-  describe("fromEndpoint", () => {
-    it.effect("runs a standalone endpoint with the HttpClient and client middleware from the context", () =>
+  describe("fromGroup", () => {
+    it.effect("builds a group client with the HttpClient and client middleware from the context", () =>
       Effect.gen(function*() {
         class Auth extends HttpApiMiddleware.Service<Auth>()("Auth") {}
-        const GetUser = HttpApiEndpoint.get("getUser", "/users/:id", {
-          params: { id: Schema.String },
-          success: Schema.Struct({ id: Schema.String })
-        }).middleware(Auth)
-        const getUser = HttpApiClient.fromEndpoint(GetUser, { baseUrl: "https://api.example.com" })
+        const Users = HttpApiGroup.make("users").add(
+          HttpApiEndpoint.get("getUser", "/users/:id", {
+            params: { id: Schema.String },
+            success: Schema.Struct({ id: Schema.String })
+          })
+        ).middleware(Auth)
 
         let requestUrl: string | undefined
         let middlewareGroup: HttpApiGroup.Top | undefined
@@ -984,18 +985,18 @@ describe("HttpApiClient", () => {
           })
         )
 
-        const user = yield* getUser({ params: { id: "1" } }).pipe(
+        const users = yield* HttpApiClient.fromGroup(Users, { baseUrl: "https://api.example.com" }).pipe(
           Effect.provideService(HttpClient.HttpClient, httpClient),
           Effect.provide(HttpApiMiddleware.layerClient(Auth, ({ group, next, request }) => {
             middlewareGroup = group
             return next(request)
           }))
         )
+        const user = yield* users.getUser({ params: { id: "1" } })
 
         assert.deepStrictEqual(user, { id: "1" })
         strictEqual(requestUrl, "https://api.example.com/users/1")
-        strictEqual(middlewareGroup?.identifier, "getUser")
-        strictEqual(middlewareGroup?.topLevel, true)
+        strictEqual<unknown>(middlewareGroup, Users)
       }))
   })
 

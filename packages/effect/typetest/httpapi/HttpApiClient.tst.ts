@@ -1,5 +1,5 @@
 /** @effect-diagnostics missingEffectContext:skip-file */
-import { Effect, hole, Schema, type Stream } from "effect"
+import { Context, Effect, hole, Layer, Schema, type Stream } from "effect"
 import type * as Sse from "effect/encoding/Sse"
 import { FetchHttpClient, HttpClient, type HttpClientError, type HttpClientResponse } from "effect/http"
 import {
@@ -1569,23 +1569,27 @@ describe("HttpApiClient", () => {
     })
   })
 
-  describe("fromEndpoint", () => {
-    it("requires HttpClient and required client middleware", () => {
-      class RequiredMiddleware extends HttpApiMiddleware.Service<RequiredMiddleware>()("RequiredMiddleware", {
-        requiredForClient: true
+  describe("fromGroup", () => {
+    it("requires HttpClient when building a service and only the service when calling it", () => {
+      const Users = HttpApiGroup.make("users").add(
+        HttpApiEndpoint.get("getUser", "/users/:id", {
+          params: { id: Schema.String },
+          success: Schema.Struct({ id: Schema.String })
+        })
+      )
+
+      class UsersClient extends Context.Service<UsersClient>()("UsersClient", {
+        make: HttpApiClient.fromGroup(Users)
       }) {}
 
-      const GetUser = HttpApiEndpoint.get("getUser", "/users/:id", {
-        params: { id: Schema.String },
-        success: Schema.Struct({ id: Schema.String })
-      }).middleware(RequiredMiddleware)
-      const getUser = HttpApiClient.fromEndpoint(GetUser)
-
-      expect(getUser({ params: { id: "1" } })).type.toBe<
+      expect(Layer.effect(UsersClient, UsersClient.make)).type.toBe<
+        Layer.Layer<UsersClient, never, HttpClient.HttpClient>
+      >()
+      expect(Effect.flatMap(UsersClient, (users) => users.getUser({ params: { id: "1" } }))).type.toBe<
         Effect.Effect<
           { readonly id: string },
           HttpClientError.HttpClientError | Schema.SchemaError,
-          HttpClient.HttpClient | HttpApiMiddleware.ForClient<RequiredMiddleware>
+          UsersClient
         >
       >()
     })
