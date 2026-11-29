@@ -518,7 +518,7 @@ const fiberVariance = {
 let nextFiberId = 0
 
 interface AsyncContext {
-  runInAsyncScope<This, Arg, R>(fn: (this: This, arg: Arg) => R, thisArg: This, arg: Arg): R
+  runInAsyncScope<R>(fn: () => R): R
   emitDestroy(): void
 }
 
@@ -532,15 +532,6 @@ const AsyncResource: (new(type: string) => AsyncContext) | undefined = (() => {
 
 const captureAsyncContext = (): AsyncContext | undefined =>
   AsyncResource === undefined ? undefined : new AsyncResource("effect/Fiber")
-
-// Counts entered captured contexts, so `evaluate` can tell a failed entry
-// apart from an error thrown after the callback started.
-let asyncContextEntries = 0
-
-function evaluateInAsyncContext(this: FiberImpl, effect: Primitive): void {
-  asyncContextEntries++
-  return this.evaluate(effect)
-}
 
 /** @internal */
 export const getCurrentFiber = (): Fiber.Fiber<any, any> | undefined => (globalThis as any)[currentFiberTypeId]
@@ -650,11 +641,14 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     } else if (this._asyncContext !== undefined) {
       const asyncContext = this._asyncContext
       this._asyncContext = undefined
-      const entries = asyncContextEntries
+      let entered = false
       try {
-        return asyncContext.runInAsyncScope(evaluateInAsyncContext, this, effect)
+        return asyncContext.runInAsyncScope(() => {
+          entered = true
+          return this.evaluate(effect)
+        })
       } catch (error) {
-        if (asyncContextEntries !== entries) throw error
+        if (entered) throw error
         // Runtimes like Cloudflare Workers refuse to enter a context captured
         // during a request that has ended, so resume without it.
       } finally {
