@@ -180,11 +180,12 @@ const idbRequest = <A>(
   evaluate: () => IDBRequest<A>
 ): Effect.Effect<A, KeyValueStore.KeyValueStoreError> =>
   Effect.callback<A, KeyValueStore.KeyValueStoreError>((resume) => {
+    const fail = (cause: unknown) => resume(Effect.fail(new KeyValueStore.KeyValueStoreError({ ...failArgs, cause })))
     let request: IDBRequest<A>
     try {
       request = evaluate()
     } catch (cause) {
-      return resume(Effect.fail(new KeyValueStore.KeyValueStoreError({ ...failArgs, cause })))
+      return fail(cause)
     }
     if (request.readyState === "done") {
       return resume(Effect.succeed(request.result))
@@ -192,13 +193,7 @@ const idbRequest = <A>(
     request.onsuccess = () => {
       resume(Effect.succeed(request.result))
     }
-    request.onerror = () =>
-      resume(Effect.fail(
-        new KeyValueStore.KeyValueStoreError({
-          ...failArgs,
-          cause: request.error
-        })
-      ))
+    request.onerror = () => fail(request.error)
   })
 
 const idbWriteRequest = <A>(

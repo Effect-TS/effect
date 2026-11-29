@@ -17,6 +17,13 @@ describe("KeyValueStore / layerIndexedDb", () => {
     IndexedDb.IndexedDb,
     IndexedDb.make({ indexedDB, IDBKeyRange })
   )
+  const layerStub = (indexedDB: unknown) =>
+    BrowserKeyValueStore.layerIndexedDb().pipe(
+      Layer.provide(Layer.succeed(
+        IndexedDb.IndexedDb,
+        IndexedDb.make({ indexedDB: indexedDB as IDBFactory, IDBKeyRange })
+      ))
+    )
 
   testLayer(
     BrowserKeyValueStore.layerIndexedDb({ database: "kvs_test_db" }).pipe(
@@ -86,12 +93,7 @@ describe("KeyValueStore / layerIndexedDb", () => {
         return request
       }
     }
-    const layer = BrowserKeyValueStore.layerIndexedDb({ database: "transaction_repro" }).pipe(
-      Layer.provide(Layer.succeed(
-        IndexedDb.IndexedDb,
-        IndexedDb.make({ indexedDB: failingIndexedDb as unknown as IDBFactory, IDBKeyRange })
-      ))
-    )
+    const layer = layerStub(failingIndexedDb)
 
     return Effect.gen(function*() {
       const store = yield* KeyValueStore.KeyValueStore
@@ -103,19 +105,11 @@ describe("KeyValueStore / layerIndexedDb", () => {
 
   it.effect("fails with KeyValueStoreError when the database cannot be opened", () => {
     const cause = new DOMException("blocked", "SecurityError")
-    const layer = BrowserKeyValueStore.layerIndexedDb().pipe(
-      Layer.provide(Layer.succeed(
-        IndexedDb.IndexedDb,
-        IndexedDb.make({
-          indexedDB: {
-            open() {
-              throw cause
-            }
-          } as unknown as IDBFactory,
-          IDBKeyRange
-        })
-      ))
-    )
+    const layer = layerStub({
+      open() {
+        throw cause
+      }
+    })
 
     return Effect.gen(function*() {
       const error = yield* Effect.flip(Layer.build(layer))
@@ -145,15 +139,7 @@ describe("KeyValueStore / layerIndexedDb", () => {
         }
       }
     }
-    const layer = BrowserKeyValueStore.layerIndexedDb().pipe(
-      Layer.provide(Layer.succeed(
-        IndexedDb.IndexedDb,
-        IndexedDb.make({
-          indexedDB: { open: () => ({ readyState: "done", result: db }) } as unknown as IDBFactory,
-          IDBKeyRange
-        })
-      ))
-    )
+    const layer = layerStub({ open: () => ({ readyState: "done", result: db }) })
 
     return Effect.gen(function*() {
       const store = yield* KeyValueStore.KeyValueStore
