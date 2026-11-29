@@ -484,20 +484,11 @@ describe("Formatter", () => {
       strictEqual(formatJson(value), `{"first":1,"secret":{"secret":"[REDACTED]"}}`)
     })
 
-    it("should not call a getter installed by toJSON", () => {
-      const value = {
-        a: {
-          toJSON() {
-            Object.defineProperty(value, "a", {
-              get() {
-                throw new Error("unexpected read")
-              }
-            })
-            return 1
-          }
-        }
-      }
-      strictEqual(formatJson(value), `{"a":1}`)
+    it("should redact a stored Redactable that a Proxy unwraps on read", () => {
+      const value = new Proxy({ secret: data }, {
+        get: (target, key) => key === "secret" ? "my-secret-key" : Reflect.get(target, key)
+      })
+      strictEqual(formatJson(value), `{"secret":{"secret":"[REDACTED]"}}`)
     })
 
     it("should keep a __proto__ getter as an own key", () => {

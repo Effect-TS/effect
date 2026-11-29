@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-`Formatter.formatJson`, used by the JSON loggers, no longer creates a property descriptor for every key it formats: values under holders without getters are read directly and getters are detected without a descriptor where the engine allows it.
+`Formatter.formatJson`, used by the JSON loggers, no longer creates a property descriptor for every key when checking objects for getters, where the engine supports `__lookupGetter__`.
