@@ -477,13 +477,14 @@ describe("Effect", () => {
   it.effect("provideService call forms", () =>
     Effect.gen(function*() {
       class Name extends Context.Service<Name, string>()("Name") {}
+      const greet = Effect.map(Name, (name) => `hello ${name}`)
       const provide = Effect.provideService(Name)
       assert.deepStrictEqual([
-        yield* Effect.provideService(Name, Name, "first"),
-        yield* Name.pipe(Effect.provideService(Name, "last")),
-        yield* provide(Name, "curried first"),
-        yield* Name.pipe(provide("curried last"))
-      ], ["first", "last", "curried first", "curried last"])
+        yield* Effect.provideService(greet, Name, "first"),
+        yield* greet.pipe(Effect.provideService(Name, "last")),
+        yield* provide(greet, "curried first"),
+        yield* greet.pipe(provide("curried last"))
+      ], ["hello first", "hello last", "hello curried first", "hello curried last"])
     }))
 
   describe("fromOption", () => {
