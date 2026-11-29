@@ -710,7 +710,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
       }).pipe(Effect.scoped)
     ))
 
-  it("remove requires recursive for non-empty directories and force for missing paths", () =>
+  it("remove deletes empty directories, requires recursive for non-empty ones and force for missing paths", () =>
     runPromise(
       Effect.gen(function*() {
         const fs = yield* Fs.FileSystem
@@ -722,9 +722,14 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* fs.writeFileString(file, "content")
 
         expect(yield* Effect.flip(fs.remove(directory))).toMatchObject({
-          reason: { method: "remove", pathOrDescriptor: directory }
+          reason: { _tag: "DirectoryNotEmpty", method: "remove", pathOrDescriptor: directory }
         })
+        assert.strictEqual(yield* fs.readFileString(`${directory}/file`), "content")
         yield* fs.remove(`${directory}/`, { recursive: true })
+        assert.isFalse(yield* fs.exists(directory))
+
+        yield* fs.makeDirectory(directory)
+        yield* fs.remove(directory)
         assert.isFalse(yield* fs.exists(directory))
 
         expect(yield* Effect.flip(fs.remove(directory))).toMatchObject({
