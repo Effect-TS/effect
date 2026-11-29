@@ -3154,6 +3154,18 @@ describe.concurrent("Sharding active teardowns", () => {
       yield* storm(0)
       yield* storm(100)
     }).pipe(Effect.provide(ReapStormSharding)))
+
+  it.effect("completes a request sent as the idle reaper wakes at every interleaving", () =>
+    Effect.gen(function*() {
+      const failures: Array<[number, string]> = []
+      // Each budget shifts where the sender and the reaper interleave. The
+      // stale-lookup race only shows at a couple of budgets near 30.
+      for (let budget = 16; budget < 48; budget++) {
+        const exit = yield* sendAsReaperWakes(budget)
+        if (Exit.isFailure(exit)) failures.push([budget, String(exit.cause)])
+      }
+      assert.deepStrictEqual(failures, [])
+    }), 20_000)
 })
 
 const ReapStormEntity = Entity.make("ReapStormEntity", [
@@ -3161,6 +3173,45 @@ const ReapStormEntity = Entity.make("ReapStormEntity", [
 ])
 
 const ReapStormEntityLayer = ReapStormEntity.toLayer({ Ping: () => Effect.void })
+
+const ReaperProbe = Entity.make("ReaperProbe", [
+  Rpc.make("Ping").annotate(ClusterSchema.Persisted, false),
+  Rpc.make("Hold").annotate(ClusterSchema.Persisted, false)
+])
+
+const ReaperProbeSharding = (gate: Deferred.Deferred<void>) =>
+  ReaperProbe.toLayer({
+    Ping: () => Effect.void,
+    Hold: () => Deferred.await(gate)
+  }, { maxIdleTime: 1000 }).pipe(
+    Layer.provideMerge(Sharding.layer),
+    Layer.provide(RunnerStorage.layerMemory),
+    Layer.provide(RunnerHealth.layerNoop),
+    Layer.provide(Runners.layerNoop),
+    Layer.provide(MessageStorage.layerMemory),
+    Layer.provide(ShardingConfig.layer({ entityTerminationTimeout: 0 }))
+  )
+
+// Makes the entity idle, then sends `Hold` as the reaper wakes on its 5 second tick.
+const sendAsReaperWakes = Effect.fnUntraced(function*(budget: number) {
+  const gate = yield* Deferred.make<void>()
+  return yield* Effect.gen(function*() {
+    const reapAt = (yield* Clock.currentTimeMillis) + 5000
+    yield* TestClock.adjust(1)
+    const probe = (yield* ReaperProbe.client)("1")
+    yield* probe.Ping()
+    const held = yield* Effect.gen(function*() {
+      while ((yield* Clock.currentTimeMillis) < reapAt) yield* Effect.yieldNow
+      return yield* probe.Hold()
+    }).pipe(Effect.exit, Effect.forkChild({ startImmediately: true }))
+    yield* TestClock.adjust(reapAt - (yield* Clock.currentTimeMillis))
+    yield* Deferred.succeed(gate, undefined)
+    return yield* Fiber.join(held)
+  }).pipe(
+    Effect.provide(ReaperProbeSharding(gate)),
+    Effect.provideService(Scheduler.MaxOpsBeforeYield, budget)
+  )
+})
 
 describe.concurrent("Sharding residency cap", () => {
   // Repeated TestClock adjustments need wall-clock headroom under concurrent Deno CI load.
