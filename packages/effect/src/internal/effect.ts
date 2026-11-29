@@ -6299,9 +6299,8 @@ export const useSpan: {
 
 const provideParentSpan = provideService(Tracer.ParentSpan)
 
-// Runs `self` in a new span with the span and its stack frame provided. One
-// context update and one exit handler replace the three of `useSpan` around
-// `provideParentSpan` around `updateService`.
+// Runs `self` in a new span, providing the span and its stack frame with one
+// context update and one exit handler.
 const withSpanAndFrame = <A, E, R>(
   self: Effect.Effect<A, E, R>,
   name: string,
@@ -6332,7 +6331,7 @@ const withSpanAndFrame = <A, E, R>(
     return self
   })
 
-// Keeps the frame on a defect thrown by the tracer outside the provided context.
+// Attaches `frame` to a tracer defect raised while the frame is not in the context.
 const dieInFrame = (defect: unknown, frame: StackFrame): Exit.Exit<never> =>
   exitFailCause(new CauseImpl([new Die(defect, new Map([[CauseStackTrace, frame]]))]))
 
