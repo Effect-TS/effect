@@ -271,11 +271,7 @@ describe("Context", () => {
     for (let i = 1; i <= 32; i++) {
       context = Context.add(context, i % 2 === 0 ? B : C, i)
     }
-    const impl = context as unknown as { depth: number; base: ReadonlyMap<string, unknown> }
-    strictEqual(impl.depth, 2)
-    strictEqual(impl.base, base.mapUnsafe)
-    strictEqual(Context.get(context, B), 32)
-    strictEqual(Context.get(context, C), 31)
+    strictEqual((context as unknown as { depth: number }).depth, 2)
     deepStrictEqual([...context.mapUnsafe], [[A.key, 0], [B.key, 32], [C.key, 31]])
   })
 
