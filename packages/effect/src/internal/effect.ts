@@ -6310,14 +6310,17 @@ const withSpanAndFrame = <A, E, R>(
 ): Effect.Effect<A, E, R> =>
   withFiber((fiber) => {
     const prevContext = fiber.context
-    const span = makeSpanUnsafe(fiber, name, options)
+    const frame = makeFrame(Context.getUnsafe(prevContext, CurrentStackFrame))
+    let span: Tracer.Span
+    try {
+      span = makeSpanUnsafe(fiber, name, options)
+    } catch (defect) {
+      // Keep the frame on the defect when the tracer throws.
+      return provideService(exitDie(defect), CurrentStackFrame, frame)
+    }
     const clock = fiber.getRef(ClockRef)
     const timingEnabled = fiber.getRef(TracerTimingEnabled)
-    fiber.setContext(Context.add(
-      Context.add(prevContext, CurrentStackFrame, makeFrame(Context.getUnsafe(prevContext, CurrentStackFrame))),
-      Tracer.ParentSpan,
-      span
-    ))
+    fiber.setContext(Context.add(Context.add(prevContext, CurrentStackFrame, frame), Tracer.ParentSpan, span))
     onExitUnsafe(fiber, (exit) => {
       fiber.setContext(prevContext)
       endSpanUnsafe(span, exit, clock, timingEnabled)
