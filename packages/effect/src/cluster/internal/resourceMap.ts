@@ -59,9 +59,9 @@ export class ResourceMap<K, A, E> {
     )
   })
 
-  /** The resolved value, while its entry is still attached. */
+  /** The resolved value, while its entry is attached and the map is open. */
   getUnsafe(key: K): A | undefined {
-    return backingGet(this.entries, key)?.value
+    return MutableRef.get(this.isClosed) ? undefined : backingGet(this.entries, key)?.value
   }
 
   hasUnsafe(key: K): boolean {
@@ -94,8 +94,11 @@ export class ResourceMap<K, A, E> {
       entry.fiber = Effect.runForkWith(Fiber.getCurrent()!.context)(
         Effect.onExit(this.lookup(key, entry.scope), (exit) => {
           if (exit._tag === "Success") {
+            // Publish and complete in one step, so a waiter abandoning the
+            // entry never detaches a value `getUnsafe` already returned.
             entry.value = exit.value
-            return Deferred.done(entry.deferred, exit)
+            Deferred.doneUnsafe(entry.deferred, exit)
+            return Effect.void
           }
           this.deleteEntry(key, entry)
           return Effect.andThen(

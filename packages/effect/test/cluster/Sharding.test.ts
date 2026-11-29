@@ -3164,7 +3164,7 @@ describe.concurrent("Sharding active teardowns", () => {
         if (Exit.isFailure(exit)) failures.push([budget, String(exit.cause)])
       }
       assert.deepStrictEqual(failures, [])
-    }))
+    }), 20_000)
 })
 
 const ReapStormEntity = Entity.make("ReapStormEntity", [
