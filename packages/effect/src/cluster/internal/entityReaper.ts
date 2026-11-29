@@ -36,14 +36,15 @@ export class EntityReaper extends Context.Service<EntityReaper>()("effect/cluste
     yield* Effect.gen(function*() {
       while (true) {
         yield* Effect.sleep(currentResolution)
-        const now = clock.currentTimeMillisUnsafe()
         for (const { entities, maxIdleTime, servers } of registered) {
+          const isIdle = (state: EntityState) =>
+            state.keepAliveRequestId === undefined && state.activeRequests.size === 0 &&
+            clock.currentTimeMillisUnsafe() - state.lastActiveCheck >= maxIdleTime
           for (const state of servers.values()) {
-            const duration = now - state.lastActiveCheck
-            if (state.keepAliveRequestId !== undefined || state.activeRequests.size > 0 || duration < maxIdleTime) {
-              continue
-            }
-            yield* Effect.forkChild(entities.removeIgnore(state.address))
+            if (!isIdle(state)) continue
+            yield* Effect.forkChild(
+              entities.removeIgnore(state.address, (current) => current === state && isIdle(state))
+            )
           }
         }
       }

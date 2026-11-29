@@ -59,6 +59,11 @@ export class ResourceMap<K, A, E> {
     )
   })
 
+  /** The resolved value, while its entry is still attached. */
+  getUnsafe(key: K): A | undefined {
+    return backingGet(this.entries, key)?.value
+  }
+
   hasUnsafe(key: K): boolean {
     return backingGet(this.entries, key) !== undefined
   }
@@ -79,6 +84,7 @@ export class ResourceMap<K, A, E> {
       const entry: Entry<A, E> = {
         scope: Scope.makeUnsafe(),
         deferred: Deferred.makeUnsafe<A, E>(),
+        value: undefined,
         fiber: undefined as any,
         awaiters: 0
       }
@@ -88,6 +94,7 @@ export class ResourceMap<K, A, E> {
       entry.fiber = Effect.runForkWith(Fiber.getCurrent()!.context)(
         Effect.onExit(this.lookup(key, entry.scope), (exit) => {
           if (exit._tag === "Success") {
+            entry.value = exit.value
             return Deferred.done(entry.deferred, exit)
           }
           this.deleteEntry(key, entry)
@@ -126,19 +133,19 @@ export class ResourceMap<K, A, E> {
     }
   }
 
-  remove(key: K): Effect.Effect<void> {
-    return Effect.suspend(() => {
+  remove(key: K, when?: (value: A) => boolean): Effect.Effect<void> {
+    return Effect.uninterruptible(Effect.suspend(() => {
       const entry = backingGet(this.entries, key)
-      if (!entry) {
+      if (!entry || (when && (entry.value === undefined || !when(entry.value)))) {
         return Effect.void
       }
       backingDelete(this.entries, key)
       return Scope.close(entry.scope, Exit.void)
-    })
+    }))
   }
 
-  removeIgnore(key: K): Effect.Effect<void> {
-    return Effect.catchCause(this.remove(key), (cause) =>
+  removeIgnore(key: K, when?: (value: A) => boolean): Effect.Effect<void> {
+    return Effect.catchCause(this.remove(key, when), (cause) =>
       Effect.annotateLogs(Effect.logDebug(cause), {
         module: "ResourceMap",
         method: "removeIgnore",
@@ -158,6 +165,7 @@ type BackingMap<K, A, E> = {
 type Entry<A, E> = {
   readonly scope: Scope.Closeable
   readonly deferred: Deferred.Deferred<A, E>
+  value: A | undefined
   // Assigned as soon as the lookup is forked.
   fiber: Fiber.Fiber<unknown, unknown>
   awaiters: number
