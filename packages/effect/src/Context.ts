@@ -552,25 +552,21 @@ const applyOverlays = (map: Map<string, any>, overlay: Overlay | undefined): voi
 // position so `mapUnsafe` keeps its order, or `undefined` when the chain does
 // not hold `key`. Loops instead of recursing, because every `add` scans the
 // whole chain and a large `maxDepth` would otherwise overflow the stack.
-const replaceOverlay = (overlay: Overlay, key: string, value: unknown): Overlay | undefined => {
-  let target: Overlay | undefined = overlay
-  while (target.key !== key) {
-    target = target.parent
-    if (target === undefined) return undefined
-  }
+const replaceOverlay = (overlay: Overlay | undefined, key: string, value: unknown): Overlay | undefined => {
+  let target = overlay
+  while (target !== undefined && target.key !== key) target = target.parent
+  if (target === undefined) return undefined
   const replaced: Overlay = { key, value, parent: target.parent }
-  if (target === overlay) return replaced
   // Copy the entries above `target`, head first, onto the replaced entry
-  const head: { key: string; value: unknown; parent: Overlay } = {
-    key: overlay.key,
-    value: overlay.value,
-    parent: replaced
+  let head: Types.Mutable<Overlay> | undefined
+  let tail: Types.Mutable<Overlay> | undefined
+  for (let node = overlay!; node !== target; node = node.parent!) {
+    const copy = { key: node.key, value: node.value, parent: replaced }
+    if (tail === undefined) head = copy
+    else tail.parent = copy
+    tail = copy
   }
-  let tail = head
-  for (let node = overlay.parent!; node !== target; node = node.parent!) {
-    tail = tail.parent = { key: node.key, value: node.value, parent: replaced }
-  }
-  return head
+  return head ?? replaced
 }
 
 const flatten = (self: ContextImpl<any>): ReadonlyMap<string, any> => {
@@ -914,13 +910,11 @@ export const addUnsafe = <Services, I, S>(
 ): Context<Services | I> => {
   const impl = self as ContextImpl<Services>
   const cacheRoot = fiberCachedKeys.has(key) ? undefined : impl.cacheRoot
-  if (impl.overlay !== undefined) {
-    // Overwriting an overlaid key reuses its slot, so nested updates of the
-    // same service never grow the chain towards a rebase.
-    const overlay = replaceOverlay(impl.overlay, key, service)
-    if (overlay !== undefined) {
-      return makeOverlay(cacheRoot, impl.base, overlay, impl.depth, impl.maxDepth)
-    }
+  // Overwriting an overlaid key reuses its slot, so nested updates of the
+  // same service never grow the chain towards a rebase.
+  const overlay = replaceOverlay(impl.overlay, key, service)
+  if (overlay !== undefined) {
+    return makeOverlay(cacheRoot, impl.base, overlay, impl.depth, impl.maxDepth)
   }
   if (impl.depth >= impl.maxDepth) {
     const map = copyMap(impl)
