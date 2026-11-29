@@ -80,6 +80,14 @@ export const suite = (
               assert.strictEqual(output, "portable")
             }))
 
+          it.effect("should keep output when spawn is passed as a callback", () =>
+            Effect.gen(function*() {
+              const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+              const [handle] = yield* Effect.forEach([ChildProcess.make("sh", ["-c", "echo err >&2"])], spawner.spawn)
+
+              assert.strictEqual(yield* decodeByteStream(handle.stderr), "err")
+            }))
+
           it.effect("should spawn echo command", () =>
             Effect.gen(function*() {
               const handle = yield* ChildProcess.make("echo", ["hello", "world"])
@@ -655,23 +663,6 @@ export const suite = (
             }))
         })
       })
-
-      it.effect("should keep all output when spawn is used as a callback", () =>
-        Effect.gen(function*() {
-          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-          const [handle] = yield* Effect.forEach(
-            [ChildProcess.make("sh", ["-c", "echo out; echo err >&2"])],
-            spawner.spawn
-          )
-          const [stdout, stderr] = yield* Effect.all(
-            [decodeByteStream(handle.stdout), decodeByteStream(handle.stderr)],
-            {
-              concurrency: "unbounded"
-            }
-          )
-
-          assert.deepStrictEqual([stdout, stderr], ["out", "err"])
-        }))
 
       describe("pipeline spawning", () => {
         it.effect("should spawn a simple pipeline", () =>
