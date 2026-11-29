@@ -19,6 +19,7 @@ import {
   type Scope,
   type Sink,
   type Stream,
+  type Tracer,
   type Types,
   Unify
 } from "effect"
@@ -1131,6 +1132,11 @@ describe("Effect.fn", () => {
       return yield* Effect.fail("bye")
     })
     expect(fn).type.toBe<() => Effect.Effect<never, string, never>>()
+  })
+
+  it("accepts existing Tracer.SpanOptions values", () => {
+    const read = (options: Tracer.SpanOptions) => Effect.fn("read", options)
+    expect(read).type.toBe<(options: Tracer.SpanOptions) => Effect.fn.Traced>()
   })
 })
 

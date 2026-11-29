@@ -15318,6 +15318,7 @@ export const fnUntraced: fn.Untraced = internal.fnUntraced
 export const fn: fn.Traced & {
   (name: string, options?: SpanOptionsNoTrace & { readonly captureStackTrace?: boolean | undefined }): fn.Traced
   (options: { readonly captureStackTrace?: boolean | undefined }): fn.Traced
+  (name: string, options?: SpanOptionsNoTrace): fn.Traced
 } = internal.fn
 
 // ========================================================================
