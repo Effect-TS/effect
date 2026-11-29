@@ -260,44 +260,46 @@ describe("Metric", () => {
         ])
       }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
-    it("updates a metric wrapped by another copy of the module", async () => {
+    it("updates only the metric it is called on", async () => {
       // A query string loads a second instance of the module.
       const copy = "../src/Metric.ts?copy"
       const Other: typeof Metric = await import(copy)
       const context = Context.make(Metric.MetricRegistry, new Map())
-      const counter = Metric.counter(nextId())
-      const wrapped = Other.withAttributes(counter, { route: "/users" })
+      const a = Metric.counter("a")
+      const b = Metric.counter("b")
 
-      wrapped.updateUnsafe(1, context)
+      Other.withAttributes(a, { route: "/users" }).updateUnsafe(1, context)
+      b.updateUnsafe(10, context)
+      // `forEach` passes extra arguments, here another metric.
+      new Map([[b, context]]).forEach(a.updateUnsafe.bind(a, 100))
 
-      assert.deepStrictEqual(Metric.snapshotUnsafe(context).map((m) => [m.attributes, m.state]), [
-        [{ route: "/users" }, { count: 1, incremental: false }]
+      assert.deepStrictEqual(Metric.snapshotUnsafe(context).map((m) => [m.id, m.attributes, m.state]), [
+        ["a", { route: "/users" }, { count: 1, incremental: false }],
+        ["b", undefined, { count: 10, incremental: false }],
+        ["a", undefined, { count: 100, incremental: false }]
       ])
-      // `map` passes an index as an extra argument.
-      assert.deepStrictEqual([context].map(wrapped.valueUnsafe.bind(wrapped)), [{ count: 1, incremental: false }])
     })
 
-    it.effect("labels a series with the attribute values read when it is first resolved", () =>
+    it.effect("labels a series with the attribute values it reads", () =>
       Effect.gen(function*() {
         const counter = Metric.counter(nextId())
-        const tenant = { tenant: "old" }
-        const nested = Metric.withAttributes(Metric.withAttributes(counter, tenant), { route: "/users" })
-        tenant.tenant = "current"
-        yield* Metric.update(nested, 1)
-
+        const update = (attributes: Metric.Metric.AttributeSet, n: number) =>
+          Metric.update(counter, n).pipe(Effect.provideService(Metric.CurrentMetricAttributes, attributes))
         let reads = 0
         const changing = {
           get tenant() {
             return reads++ === 0 ? "a" : "b"
           }
         }
-        yield* Metric.update(counter, 10).pipe(Effect.provideService(Metric.CurrentMetricAttributes, changing))
-        yield* Metric.update(counter, 100).pipe(Effect.provideService(Metric.CurrentMetricAttributes, { tenant: "a" }))
+        const serialized = Object.defineProperty({ tenant: "private" }, "toJSON", {
+          value: () => ({ tenant: "public" })
+        })
 
-        assert.deepStrictEqual(yield* series, [
-          [{ route: "/users", tenant: "current" }, 1],
-          [{ tenant: "a" }, 110]
-        ])
+        yield* update(changing, 1)
+        yield* update({ tenant: "a" }, 10)
+        yield* update(serialized, 100)
+
+        assert.deepStrictEqual(yield* series, [[{ tenant: "a" }, 11], [{ tenant: "private" }, 100]])
       }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
     it.effect("follows the contextual attributes when they change between updates", () =>
