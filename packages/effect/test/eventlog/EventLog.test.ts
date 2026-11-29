@@ -725,6 +725,46 @@ describe("EventLog", () => {
       assert.deepStrictEqual(yield* Ref.get(projection), ["user-1"])
     }))
 
+  it.effect("replays through compactors before a replay layer is ready, and replays only the given groups", () =>
+    Effect.gen(function*() {
+      const journalLayer = Layer.succeed(EventJournal.EventJournal, yield* EventJournal.makeMemory)
+      const handled = yield* Ref.make<ReadonlyArray<number>>([])
+      const record = ({ payload }: { readonly payload: typeof ItemPayload.Type }) =>
+        Ref.update(handled, (values) => [...values, payload.item])
+      const itemSchema = EventLog.schema(ItemGroup, UncompactedItemGroup)
+      const makeLayer = (options?: { readonly replay: boolean }) =>
+        EventLog.layer(
+          itemSchema,
+          Layer.mergeAll(
+            EventLog.group(ItemGroup, (handlers) => handlers.handle("ItemAdded", record)),
+            EventLog.group(UncompactedItemGroup, (handlers) => handlers.handle("ItemObserved", record)),
+            EventLog.groupCompaction(ItemGroup, ({ events, write }) => write("ItemAdded", events.at(-1)!.payload))
+          ).pipe(Layer.provide(EventLog.layerRegistry)),
+          options
+        ).pipe(
+          Layer.provide(journalLayer),
+          Layer.provide(Layer.succeed(EventLog.Identity, testIdentity("test")))
+        )
+
+      yield* EventLog.EventLog.use((log) =>
+        log.writeMany({
+          schema: itemSchema,
+          events: [
+            { event: "ItemAdded", payload: { list: "a", item: 1 } },
+            { event: "ItemAdded", payload: { list: "a", item: 2 } },
+            { event: "ItemObserved", payload: { list: "a", item: 3 } }
+          ]
+        })
+      ).pipe(Effect.provide(makeLayer()))
+      yield* Ref.set(handled, [])
+
+      yield* Effect.gen(function*() {
+        assert.deepStrictEqual(yield* Ref.get(handled), [2, 3])
+        yield* EventLog.EventLog.use((log) => log.replay({ groups: [UncompactedItemGroup] }))
+        assert.deepStrictEqual(yield* Ref.get(handled), [2, 3, 3])
+      }).pipe(Effect.provide(makeLayer({ replay: true })))
+    }))
+
   it.effect("writes a batch of events under one lock and handler transaction and returns results in order", () =>
     Effect.gen(function*() {
       const timeline: Array<string> = []

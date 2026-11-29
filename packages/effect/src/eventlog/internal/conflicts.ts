@@ -38,8 +38,8 @@ export const setAnchor = (entry: Entry, source: Entry, index: number): void => {
 const anchorEntry = (entry: Entry): Entry => anchors.get(entry)?.entry ?? entry
 const anchorIndex = (entry: Entry): number => anchors.get(entry)?.index ?? 0
 
-// Sorts by anchor id, then by write order among one anchor's outputs.
-const compareAnchors = (a: Entry, b: Entry): number =>
+/** Sorts by anchor id, then by write order among one anchor's outputs. */
+export const compareAnchors = (a: Entry, b: Entry): number =>
   entryOrder(anchorEntry(a), anchorEntry(b)) || anchorIndex(a) - anchorIndex(b)
 
 /**
