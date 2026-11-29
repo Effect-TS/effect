@@ -447,7 +447,8 @@ const specOf = (algorithm: Algorithm): Asymmetric.Spec => {
           (publicKey + 1) >> 8,
           (publicKey + 1) & 255,
           0
-        )
+        ),
+        publicLength: publicKey
       }
     }
   }

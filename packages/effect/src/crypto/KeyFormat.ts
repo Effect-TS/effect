@@ -418,28 +418,40 @@ const checkEcPkcs8 = (pkcs8: Uint8Array, curve: Asymmetric.Curve): Problem | und
   return ecFields.some((field) => field.tag === 0xa1) ? undefined : missingPoint
 }
 
+// FIPS 204 expanded private key lengths.
+const mlDsaExpandedLengths = { 44: 2560, 65: 4032, 87: 4896 } as const
+
 // RFC 9881: ML-DSA-PrivateKey ::= CHOICE { seed [0] OCTET STRING (SIZE (32)),
 // expandedKey OCTET STRING, both SEQUENCE { seed, expandedKey } }. "both" is
-// reduced to the seed form, since Bun cannot import it, and the expanded key
-// is ignored. WebCrypto cannot import the expanded key alone.
-const mlDsaPkcs8 = (pkcs8: Uint8Array, seedPrefix: Uint8Array, name: string): Uint8Array | Problem => {
+// replaced by the seed form, since Bun cannot import it, keeping the other
+// PrivateKeyInfo fields for the runtime to validate. The expanded key's
+// contents are ignored. WebCrypto cannot import the expanded key alone.
+const mlDsaPkcs8 = (pkcs8: Uint8Array, algorithm: Signature.MlDsa, spec: Asymmetric.Spec): Uint8Array | Problem => {
   const outer = Der.readOnly(pkcs8, Der.sequence)
   const fields = outer === undefined ? undefined : Der.children(pkcs8, outer)
   // Leave malformed DER to the runtime's import validation.
   if (fields === undefined || fields.length < 3 || fields[2].tag !== Der.octetString) return pkcs8
   // The AlgorithmIdentifier is bytes 5 to 18 of the seed form.
-  if (!Der.equals(Der.slice(pkcs8, fields[1]), seedPrefix.subarray(5, 18))) {
-    return { reason: "InvalidKey", description: `Expected an ${name} private key` }
+  if (!Der.equals(Der.slice(pkcs8, fields[1]), spec.seedPrefix!.subarray(5, 18))) {
+    return { reason: "InvalidKey", description: `Expected an ${spec.name} private key` }
   }
   const key = Der.read(pkcs8, fields[2].start, fields[2].end)
-  if (key?.tag === Der.octetString) {
-    return { reason: "Unsupported", description: `${name} private keys must include the seed` }
+  if (key === undefined || key.end !== fields[2].end) return pkcs8
+  if (key.tag === Der.octetString) {
+    return { reason: "Unsupported", description: `${spec.name} private keys must include the seed` }
   }
-  if (key?.tag !== Der.sequence) return pkcs8
-  const seed = Der.read(pkcs8, key.start, key.end)
-  return seed?.tag === Der.octetString && seed.end - seed.start === 32
-    ? Asymmetric.concat(seedPrefix, pkcs8.subarray(seed.start, seed.end))
-    : pkcs8
+  if (key.tag !== Der.sequence) return pkcs8
+  const both = Der.children(pkcs8, key)
+  if (
+    both?.length !== 2 ||
+    both.some((part) => part.tag !== Der.octetString) ||
+    both[0].end - both[0].start !== 32 ||
+    both[1].end - both[1].start !== mlDsaExpandedLengths[algorithm.parameterSet]
+  ) {
+    return { reason: "InvalidKey", description: `Malformed ${spec.name} private key` }
+  }
+  const seed = Der.encode(Der.octetString, Uint8Array.of(0x80, 32), pkcs8.subarray(both[0].start, both[0].end))
+  return Der.encode(Der.sequence, ...fields.map((field, i) => i === 2 ? seed : Der.slice(pkcs8, field)))
 }
 
 interface Jose {
@@ -579,7 +591,7 @@ const decodeAsymmetric = <K>(
       } else if (format._tag === "pkcs8" && (algorithm._tag === "Ecdsa" || algorithm._tag === "Ecdh")) {
         converted = checkEcPkcs8(der, algorithm.namedCurve) ?? der
       } else if (format._tag === "pkcs8" && algorithm._tag === "MlDsa") {
-        converted = mlDsaPkcs8(der, spec.seedPrefix!, spec.name)
+        converted = mlDsaPkcs8(der, algorithm, spec)
       }
       if (!(converted instanceof Uint8Array)) {
         return converted.reason === "Unsupported"

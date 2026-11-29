@@ -176,6 +176,14 @@ describe("KeyFormat", () => {
       const decoded = yield* KeyFormat.decodePublic(KeyFormat.spki, Signature.mlDsa44, encoded)
       assert.deepStrictEqual(yield* Signature.toBytes(decoded), encoded.subarray(22))
 
+      // A sequence holding the seed without the expanded key is neither form.
+      const seedOnly = Uint8Array.of(...bytes("3036020100300b06096086480165030403110424302204"), 32, ...seed)
+      assertReason(
+        yield* Effect.flip(KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa44, seedOnly)),
+        "InvalidKey",
+        "decodePrivate"
+      )
+
       // RFC 9881, appendix C.1.1.2: the expanded key alone, without the seed.
       const expandedOnly = Uint8Array.of(
         ...bytes("30820a18020100300b060960864801650304031104820a04"),

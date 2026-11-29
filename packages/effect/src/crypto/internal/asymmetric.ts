@@ -29,6 +29,8 @@ export interface Spec {
    * key. Other `spki` public keys hold SPKI.
    */
   readonly publicPrefix?: Uint8Array | undefined
+  /** The length of the raw key after `publicPrefix`. */
+  readonly publicLength?: number | undefined
   /** Checks the curve or hash of a `CryptoKey`'s algorithm. */
   readonly check?: ((algorithm: KeyAlgorithm) => string | undefined) | undefined
 }
@@ -182,14 +184,18 @@ export const importPublic = (subtle: SubtleCrypto, bytes: Uint8Array, spec: Spec
   )
 
 /**
- * Strips the fixed prefix, which also fixes the DER lengths, from an export.
- * An export in another form is one the layer cannot read, so it fails with
- * `Unsupported`.
+ * Strips the fixed prefix from an export of a `length`-byte key. An export in
+ * another form is one the layer cannot read, so it fails with `Unsupported`.
  */
-const stripPrefix = (exported: ArrayBuffer, prefix: Uint8Array | undefined, description: string): Uint8Array => {
+const stripPrefix = (
+  exported: ArrayBuffer,
+  prefix: Uint8Array | undefined,
+  length: number | undefined,
+  description: string
+): Uint8Array => {
   const bytes = new Uint8Array(exported)
   if (prefix === undefined) return bytes
-  if (bytes.length <= prefix.length || !prefix.every((byte, i) => bytes[i] === byte)) {
+  if (bytes.length !== prefix.length + length! || !prefix.every((byte, i) => bytes[i] === byte)) {
     throw new internal.Failure(new CryptoError.Unsupported({ description }))
   }
   return bytes.slice(prefix.length)
@@ -203,6 +209,7 @@ const exportPrivate = async (subtle: SubtleCrypto, cryptoKey: CryptoKey, spec: S
   stripPrefix(
     await subtle.exportKey("pkcs8", cryptoKey),
     spec.seedPrefix,
+    seedLength,
     `${spec.name} private key was exported in an unexpected PKCS#8 form`
   )
 
@@ -211,6 +218,7 @@ const exportPublic = async (subtle: SubtleCrypto, cryptoKey: CryptoKey, spec: Sp
   stripPrefix(
     await subtle.exportKey(spec.publicFormat, cryptoKey),
     spec.publicPrefix,
+    spec.publicLength,
     `${spec.name} public key was exported in an unexpected SPKI form`
   )
 
