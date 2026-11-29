@@ -292,7 +292,7 @@ export const ToolInputSchema = Schema.Struct({
   properties: optional(Schema.Record(Schema.String, UnknownObject)),
   required: optional(Schema.Array(Schema.String)),
   // Keeps the definitions targeted by property `$ref`s.
-  $defs: optional(Schema.Record(Schema.String, Schema.Union([UnknownObject, Schema.Boolean])))
+  $defs: optional(UnknownObject)
 })
 
 /**
