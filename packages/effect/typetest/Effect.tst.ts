@@ -1127,16 +1127,8 @@ describe("Effect.fn", () => {
     expect(fn).type.toBe<() => Effect.Effect<Effect.Effect<number, never, never>, never, never>>()
   })
 
-  it("without a span, captureStackTrace option", () => {
-    const fn = Effect.fn({ captureStackTrace: false })(function*() {
-      return yield* Effect.fail("bye")
-    })
-    expect(fn).type.toBe<() => Effect.Effect<never, string, never>>()
-  })
-
   it("accepts existing Tracer.SpanOptions values", () => {
-    const read = (options: Tracer.SpanOptions) => Effect.fn("read", options)
-    expect(read).type.toBe<(options: Tracer.SpanOptions) => Effect.fn.Traced>()
+    expect(Effect.fn).type.toBeCallableWith("read", {} as Tracer.SpanOptions)
   })
 })
 

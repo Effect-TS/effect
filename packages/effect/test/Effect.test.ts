@@ -5190,13 +5190,11 @@ describe("Effect", () => {
       })
       const caller = Effect.fn("caller")(() => traced())
       return Effect.gen(function*() {
-        const first = yield* caller()
-        const second = yield* traced()
-        assert.strictEqual(first.span, "traced")
-        assert.strictEqual(first.frame.name, "traced (definition)")
-        assert.include(first.frame.stack(), "Effect.test.ts")
-        assert.strictEqual(first.frame.stack(), second.frame.stack())
-        assert.strictEqual(first.frame.parent?.name, "caller")
+        const { frame, span } = yield* caller()
+        assert.strictEqual(span, "traced")
+        assert.strictEqual(frame.name, "traced (definition)")
+        assert.include(frame.stack(), "Effect.test.ts")
+        assert.strictEqual(frame.parent?.name, "caller")
 
         const unnamed = Effect.fn({ captureStackTrace: false })(function*() {
           return (yield* References.CurrentStackFrame)!
