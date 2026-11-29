@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as FileSystem from "effect/FileSystem"
@@ -78,6 +79,14 @@ export const suite = (
 
               assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
               assert.strictEqual(output, "portable")
+            }))
+
+          it.effect("should keep output when spawn is passed as a callback", () =>
+            Effect.gen(function*() {
+              const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+              const [handle] = yield* Effect.forEach([ChildProcess.make("sh", ["-c", "echo err >&2"])], spawner.spawn)
+
+              assert.strictEqual(yield* decodeByteStream(handle.stderr), "err")
             }))
 
           it.effect("should spawn echo command", () =>
@@ -804,6 +813,81 @@ export const suite = (
             assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
             assert.strictEqual(output, "error")
           }))
+
+        it.effect("should not block on large unforwarded output from earlier stages", () =>
+          Effect.gen(function*() {
+            const handle = yield* ChildProcess.make("sh", ["-c", "head -c 2000000 /dev/zero >&2; echo payload"], {
+              stderr: {}
+            }).pipe(
+              ChildProcess.pipeTo(ChildProcess.make("sh", ["-c", "cat >&2; head -c 2000000 /dev/zero"])),
+              ChildProcess.pipeTo(ChildProcess.make`cat`, { from: "stderr" })
+            )
+
+            assert.strictEqual(yield* decodeByteStream(handle.stdout), "payload")
+          }))
+
+        it.effect("should feed an unforwarded output sink after the forwarded output ends", () =>
+          Effect.gen(function*() {
+            const received = yield* Deferred.make<void>()
+            let bytes = 0
+            const sink = Sink.forEach((chunk: Uint8Array) => {
+              bytes += chunk.length
+              return bytes === 2000000 ? Deferred.succeed(received, undefined) : Effect.void
+            }).pipe(Sink.as(new Uint8Array()))
+            const handle = yield* ChildProcess.make("sh", ["-c", "exec 1>&-; head -c 2000000 /dev/zero >&2"], {
+              stderr: sink
+            }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
+
+            assert.strictEqual(yield* decodeByteStream(handle.stdout), "")
+            yield* Deferred.await(received)
+          }))
+
+        it.effect("should drain an unforwarded output after its sink stops", () =>
+          Effect.gen(function*() {
+            const handle = yield* ChildProcess.make("sh", ["-c", "head -c 2000000 /dev/zero >&2; echo payload"], {
+              stderr: Sink.succeed(new Uint8Array())
+            }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
+
+            assert.strictEqual(yield* decodeByteStream(handle.stdout), "payload")
+            assert.strictEqual(yield* handle.exitCode, 0)
+          }))
+
+        it.effect("should fail the pipeline when an unforwarded output sink fails after the last stage exits", () =>
+          Effect.gen(function*() {
+            const sink = Sink.unwrap(
+              Effect.as(TestClock.withLive(Effect.sleep("100 millis")), Sink.fail(sourceError))
+            )
+            const handle = yield* ChildProcess.make("sh", ["-c", "exec 1>&-; echo error >&2"], {
+              stderr: sink
+            }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
+
+            assert.deepStrictEqual(yield* Effect.flip(handle.exitCode), sourceError)
+            assert.deepStrictEqual(yield* Effect.flip(handle.exitStatus), sourceError)
+          }))
+
+        it.effect("should report a sink defect without waiting for other sinks", () =>
+          Effect.gen(function*() {
+            const handle = yield* ChildProcess.make("echo", ["x"], { stderr: Sink.die("sink-defect") }).pipe(
+              ChildProcess.pipeTo(ChildProcess.make("cat", [], { stderr: Sink.unwrap(Effect.never) })),
+              ChildProcess.pipeTo(ChildProcess.make`cat`)
+            )
+
+            const defect = yield* Effect.catchDefect(Effect.as(handle.exitCode, undefined), Effect.succeed)
+            assert.strictEqual(defect, "sink-defect")
+          }))
+
+        it.effect("should keep a settled pipeline status when an earlier stage fails later", () =>
+          Effect.gen(function*() {
+            const gate = yield* Deferred.make<void>()
+            const handle = yield* ChildProcess.make("sh", ["-c", "exec 1>&-; cat >/dev/null"], {
+              stdin: Stream.unwrap(Effect.as(Deferred.await(gate), Stream.fail(sourceError)))
+            }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
+
+            assert.strictEqual(yield* handle.exitCode, 0)
+            yield* Deferred.succeed(gate, undefined)
+            yield* TestClock.withLive(Effect.sleep("100 millis"))
+            assert.strictEqual(yield* handle.exitCode, 0)
+          }))
       })
 
       describe("error handling", () => {
@@ -1064,6 +1148,18 @@ export const suite = (
             assert.strictEqual(stdout, "stdout")
             assert.strictEqual(stderr, "stderr")
             assert.strictEqual(fd3Output, "fd3")
+          }))
+
+        it.effect("should not block on large unforwarded fds from an earlier stage", () =>
+          Effect.gen(function*() {
+            const handle = yield* ChildProcess.make("sh", [
+              "-c",
+              "head -c 2000000 /dev/zero >&3 && head -c 2000000 /dev/zero >&4 && echo payload"
+            ], {
+              additionalFds: { fd3: { type: "output" }, fd4: { type: "duplex" } }
+            }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
+
+            assert.strictEqual(yield* decodeByteStream(handle.stdout), "payload")
           }))
 
         describe("duplex", () => {
