@@ -64,6 +64,61 @@ describe("Fiber", () => {
       assert.strictEqual(Context.get(ctx, Scheduler.Scheduler), scheduler)
     })
 
+    it("follows spans and stack frames while keeping the other cached services", () => {
+      const scheduler = new Scheduler.MixedScheduler("sync")
+      const read = Effect.withFiber((fiber) =>
+        Effect.succeed({
+          cache: fiber.cache,
+          span: Context.getOrUndefined(fiber.context, Tracer.ParentSpan),
+          stackFrame: fiber.getRef(References.CurrentStackFrame)
+        })
+      )
+      const inner = Effect.fn("inner")(function*() {
+        return yield* read
+      })
+      const outer = Effect.fn("outer")(function*() {
+        const before = yield* read
+        const nested = yield* inner()
+        const after = yield* read
+        return { before, nested, after }
+      })
+      const { after, before, nested } = Effect.runSync(
+        outer().pipe(
+          Effect.provideService(References.CurrentLogLevel, "Debug"),
+          Effect.provideService(References.MinimumLogLevel, "Trace"),
+          Effect.provideService(Scheduler.MaxOpsBeforeYield, 4096),
+          Effect.provideService(Scheduler.Scheduler, scheduler)
+        )
+      )
+      for (const { cache, span, stackFrame } of [before, nested, after]) {
+        assert.strictEqual(cache.span, span)
+        assert.strictEqual(cache.stackFrame, stackFrame)
+        assert.strictEqual(cache.logLevel, "Debug")
+        assert.strictEqual(cache.minimumLogLevel, "Trace")
+        assert.strictEqual(cache.maxOpsBeforeYield, 4096)
+        assert.strictEqual(cache.scheduler, scheduler)
+      }
+      assert.strictEqual(before.stackFrame?.name, "outer")
+      assert.strictEqual(nested.stackFrame?.name, "inner")
+      assert.strictEqual(nested.stackFrame?.parent?.parent, before.stackFrame)
+      assert.strictEqual((nested.span as Tracer.Span).name, "inner")
+      assert.strictEqual((before.span as Tracer.Span).name, "outer")
+      assert.strictEqual(after.cache, before.cache)
+      assert.notStrictEqual(nested.cache, before.cache)
+    })
+
+    it("reads a cached service that changes together with a span", () => {
+      const span = Tracer.externalSpan({ spanId: "span", traceId: "trace" })
+      const read = Effect.withFiber((fiber) => Effect.succeed(fiber.cache))
+      const cache = Effect.runSync(read.pipe(
+        Effect.updateContext((context: Context.Context<never>): Context.Context<never> =>
+          Context.add(Context.add(context, References.CurrentLogLevel, "Error"), Tracer.ParentSpan, span)
+        )
+      ))
+      assert.strictEqual(cache.span, span)
+      assert.strictEqual(cache.logLevel, "Error")
+    })
+
     it("refreshes when a cached service is added by key", () => {
       // Complete on purpose: a new cache field has to name the key it reads
       const cached: {
