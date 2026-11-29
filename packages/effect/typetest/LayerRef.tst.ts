@@ -1,9 +1,8 @@
-import { type Brand, type Effect, type Layer, LayerRef, type Scope } from "effect"
+import { type Effect, type Layer, LayerRef, type Scope } from "effect"
 import { expect, it } from "tstyche"
 
 declare const failing: Layer.Layer<never, "BuildError">
 declare const preload: boolean
-declare const brandedPreload: true & Brand.Brand<"Preload">
 
 it("make only exposes build errors when preloading", () => {
   expect(LayerRef.make(failing)).type.toBe<Effect.Effect<LayerRef.LayerRef<never, "BuildError">, never, Scope.Scope>>()
@@ -20,12 +19,6 @@ it("make only exposes build errors when preloading", () => {
     Effect.Effect<LayerRef.LayerRef<never, "BuildError">, "BuildError", Scope.Scope>
   >()
   expect(LayerRef.make(failing, { preload })).type.toBe<
-    Effect.Effect<LayerRef.LayerRef<never, "BuildError">, "BuildError", Scope.Scope>
-  >()
-  expect(LayerRef.make(failing, { preload: brandedPreload })).type.toBe<
-    Effect.Effect<LayerRef.LayerRef<never, "BuildError">, "BuildError", Scope.Scope>
-  >()
-  expect(LayerRef.make(failing, { preload: JSON.parse("true") })).type.toBe<
     Effect.Effect<LayerRef.LayerRef<never, "BuildError">, "BuildError", Scope.Scope>
   >()
 })

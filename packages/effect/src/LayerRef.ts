@@ -153,7 +153,7 @@ export const make = Effect.fnUntraced(
     } | undefined
   ): Effect.fn.Return<
     LayerRef<I, E>,
-    Preload extends false | undefined ? never : E,
+    Preload extends true ? E : never,
     Scope.Scope | R | SR
   > {
     const context = yield* Effect.context<never>()
@@ -353,7 +353,7 @@ export const Service = <Self>() =>
   I,
   E,
   R | SR,
-  Preload extends false | undefined ? never : E,
+  Preload extends true ? E : never,
   Deps[number]
 > => {
   const limit = getStackTraceLimit()
