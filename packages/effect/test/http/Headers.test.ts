@@ -79,6 +79,8 @@ describe("Headers", () => {
     assertFalse(Headers.isRedactedName("x-api-key-id", patterns))
     assertTrue(Headers.isRedactedName("x-secret-one", patterns))
     assertFalse(Headers.isRedactedName("X-Secret-One", patterns))
+    // "İ" lower-cases to "i\u0307", which changes the length.
+    assertTrue(Headers.isRedactedName("x-İd", ["X-I\u0307D"]))
   })
 
   it("works with for..in based headers polyfills", () => {

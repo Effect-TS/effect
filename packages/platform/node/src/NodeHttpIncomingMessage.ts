@@ -83,8 +83,9 @@ export abstract class NodeHttpIncomingMessage<E> extends Inspectable.Class
     return this === that
   }
 
+  private cachedHeaders: Headers.Headers | undefined
   get headers() {
-    return Headers.fromInput(this.source.headers as any)
+    return this.cachedHeaders ??= Headers.fromInput(this.source.headers as any)
   }
 
   get remoteAddress() {

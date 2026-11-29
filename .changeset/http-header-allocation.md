@@ -1,5 +1,8 @@
 ---
 "effect": patch
+"@effect/platform-node": patch
 ---
 
-`HttpClientResponse.headers` now converts the source headers once instead of on every read, and `Headers.isRedactedName` lower-cases a list of patterns once instead of for every header it checks.
+Reduce allocations when reading HTTP response headers and checking redacted names.
+
+`HttpClientResponse.headers` is now converted once per response and cached, so later changes to the source `Headers` of a hand-built `Response` passed to `fromWeb` are no longer seen. `Headers.isRedactedName` no longer lower-cases names or patterns for ASCII input.

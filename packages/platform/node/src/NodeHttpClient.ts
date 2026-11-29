@@ -404,8 +404,9 @@ class UndiciResponse extends Inspectable.Class implements HttpClientResponse, Pi
     return undefined
   }
 
+  cachedHeaders?: Headers.Headers
   get headers(): Headers.Headers {
-    return Headers.fromInput(this.source.headers)
+    return this.cachedHeaders ??= Headers.fromInput(this.source.headers)
   }
 
   cachedCookies?: Cookies.Cookies

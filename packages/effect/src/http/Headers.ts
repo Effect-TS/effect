@@ -462,28 +462,39 @@ export const isRedactedName = (
   name: string,
   patterns: ReadonlyArray<string | RegExp>
 ): boolean => {
-  let lowered = loweredPatterns.get(patterns)
-  if (lowered === undefined) {
-    lowered = patterns.map((pattern) => typeof pattern === "string" ? pattern.toLowerCase() : pattern)
-    loweredPatterns.set(patterns, lowered)
-  }
-  let lowerName: string | undefined
-  for (let i = 0; i < lowered.length; i++) {
-    const pattern = lowered[i]
-    if (typeof pattern === "string") {
-      // Header names are stored in lower case, so most matches need no conversion.
-      if (pattern === name || pattern === (lowerName ??= name.toLowerCase())) {
-        return true
-      }
-    } else if (name.search(pattern) !== -1) {
+  for (let i = 0; i < patterns.length; i++) {
+    const pattern = patterns[i]
+    if (typeof pattern === "string" ? equalsIgnoreCase(pattern, name) : name.search(pattern) !== -1) {
       return true
     }
   }
   return false
 }
 
-// The list is read from a context reference, so the same array comes back for every header.
-const loweredPatterns = new WeakMap<ReadonlyArray<string | RegExp>, ReadonlyArray<string | RegExp>>()
+// Same result as comparing `toLowerCase()` of both strings, without allocating for ASCII input.
+const equalsIgnoreCase = (a: string, b: string): boolean => {
+  if (a.length !== b.length) {
+    // Only non-ASCII characters can change length when lower-cased.
+    return (!isAscii(a) || !isAscii(b)) && a.toLowerCase() === b.toLowerCase()
+  }
+  for (let i = 0; i < a.length; i++) {
+    const x = a.charCodeAt(i)
+    const y = b.charCodeAt(i)
+    if (x !== y) {
+      if ((x | y) > 127) return a.toLowerCase() === b.toLowerCase()
+      const lower = x | 32
+      if (lower !== (y | 32) || lower < 97 || lower > 122) return false
+    }
+  }
+  return true
+}
+
+const isAscii = (s: string): boolean => {
+  for (let i = 0; i < s.length; i++) {
+    if (s.charCodeAt(i) > 127) return false
+  }
+  return true
+}
 
 /**
  * Context reference listing header names or patterns that should be redacted when `Headers` are inspected or rendered.
