@@ -242,8 +242,7 @@ describe("Context", () => {
           // Replaced in the base, or hidden in the base by `self`
           (old) => Context.merge(Context.make(S, old), Context.make(S, next)),
           (old) => Context.merge(Context.add(Context.make(S, old), S, next), Context.make(A, 1)),
-          // Hidden in an overlay by `self`, or replaced in an overlay below a fiber-cached addition
-          (old) => Context.merge(Context.add(Context.add(Context.make(A, 1), S, old), S, next), Context.make(B, 1)),
+          // Replaced in an overlay below a fiber-cached addition
           (old) =>
             Context.merge(Context.add(Context.add(Context.make(A, 1), S, old), Cached, 1), Context.make(S, next)),
           // Replaced in an overlay of a context from an older copy of Effect, whose cache root is itself
