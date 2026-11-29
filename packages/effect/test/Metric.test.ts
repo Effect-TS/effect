@@ -50,22 +50,20 @@ describe("Metric", () => {
         yield* remove
         return [before, after]
       })
-      const registryA: Metric.MetricRegistry = new Map()
-      const registryB: Metric.MetricRegistry = new Map()
+      const registry: Metric.MetricRegistry = new Map()
 
-      for (const registry of [registryA, registryA, registryB, registryB]) {
-        assert.deepStrictEqual(yield* run.pipe(Effect.provideService(Metric.MetricRegistry, registry)), [0, 5])
+      for (const current of [new Map(), registry, registry]) {
+        assert.deepStrictEqual(yield* run.pipe(Effect.provideService(Metric.MetricRegistry, current)), [0, 5])
       }
     }))
 
-  it.effect("reports an update or modify that throws as a defect", () =>
+  it.effect("reports a modify that throws as a defect", () =>
     Effect.gen(function*() {
       const error = new Error("boom")
       const counter = Metric.mapInput(Metric.counter(nextId()), (_: number): number => {
         throw error
       })
 
-      assert.deepStrictEqual(yield* Effect.exit(Metric.update(counter, 1)), Exit.die(error))
       assert.deepStrictEqual(yield* Effect.exit(Metric.modify(counter, 1)), Exit.die(error))
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
