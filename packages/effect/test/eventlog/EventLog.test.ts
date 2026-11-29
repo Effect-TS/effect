@@ -712,6 +712,19 @@ describe("EventLog", () => {
       }).pipe(Effect.provide(logLayer(handled)))
     }))
 
+  it.effect("replay rebuilds a fresh projection from the journal", () =>
+    Effect.gen(function*() {
+      // One journal shared by both logs simulates persisted storage after a reload.
+      const journalLayer = Layer.succeed(EventJournal.EventJournal, yield* EventJournal.makeMemory)
+      const write = EventLog.EventLog.use((log) =>
+        log.write({ schema, event: "UserCreated", payload: { id: "user-1" } })
+      )
+      yield* Effect.provide(write, logLayer(yield* Ref.make<ReadonlyArray<string>>([]), journalLayer))
+      const projection = yield* Ref.make<ReadonlyArray<string>>([])
+      yield* Effect.provide(EventLog.EventLog.use((log) => log.replay()), logLayer(projection, journalLayer))
+      assert.deepStrictEqual(yield* Ref.get(projection), ["user-1"])
+    }))
+
   it.effect("writes a batch of events under one lock and handler transaction and returns results in order", () =>
     Effect.gen(function*() {
       const timeline: Array<string> = []
