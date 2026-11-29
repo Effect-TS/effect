@@ -121,10 +121,11 @@ export const make: Effect.Effect<Tracer.Tracer, never, OtelTracer> = Effect.map(
         // derived for a span is kept while the active context stays the same.
         const active = Otel.context.active()
         let installed = installedContexts.get(currentSpan)
-        if (installed === undefined || installed.active !== active) {
-          if (installed !== undefined && installed.context === active) {
-            return primitive["~effect/Effect/evaluate"](fiber)
-          }
+        // Re-entered from inside this span: its context is already active.
+        if (installed?.context === active) {
+          return primitive["~effect/Effect/evaluate"](fiber)
+        }
+        if (installed?.active !== active) {
           const context = populateContext(active, currentSpan)
           installed = { active, context: context.setValue(EffectSpanKey, Otel.trace.getSpan(context)) }
           installedContexts.set(currentSpan, installed)
@@ -542,6 +543,7 @@ const installedContexts = new WeakMap<
   { readonly active: Otel.Context; readonly context: Otel.Context }
 >()
 
+// Passed to `context.with` without a `thisArg`, which context managers bind.
 const evaluatePrimitive = <X>(primitive: Tracer.EffectPrimitive<X>, fiber: Fiber.Fiber<any, any>): X =>
   primitive["~effect/Effect/evaluate"](fiber)
 

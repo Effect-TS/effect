@@ -163,7 +163,7 @@ describe("Tracer", () => {
     it.effect("keeps a span's active context between steps and same-span re-entry", () =>
       Effect.gen(function*() {
         const active = Effect.sync(() => OtelApi.context.active())
-        const spanId = (context: OtelApi.Context) => OtelApi.trace.getSpan(context)?.spanContext().spanId
+        const spanId = (context: OtelApi.Context) => OtelApi.trace.getSpanContext(context)?.spanId
         const outer = yield* Effect.currentSpan
         const context = yield* active
         assert.strictEqual(spanId(context), outer.spanId)
