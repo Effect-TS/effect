@@ -742,7 +742,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
       }).pipe(Effect.scoped)
     ))
 
-  it("copy duplicates directory trees and replaces files when overwrite is true", () =>
+  it("copy duplicates directory trees with relative symlinks and replaces files when overwrite is true", () =>
     runPromise(
       Effect.gen(function*() {
         const fs = yield* Fs.FileSystem
@@ -751,13 +751,16 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         const destination = `${root}/destination.txt`
         yield* fs.makeDirectory(`${source}/nested`, { recursive: true })
         yield* fs.writeFileString(`${source}/nested/file.txt`, "source")
+        yield* fs.symlink("file.txt", `${source}/nested/link`)
         yield* fs.writeFileString(destination, "destination")
 
         yield* fs.copy(source, `${root}/copy/`)
         yield* fs.copy(`${source}/nested/file.txt`, destination, { overwrite: true })
-        yield* fs.writeFileString(`${source}/nested/file.txt`, "changed")
+        yield* fs.remove(source, { recursive: true })
 
         assert.strictEqual(yield* fs.readFileString(`${root}/copy/nested/file.txt`), "source")
+        assert.strictEqual(yield* fs.readLink(`${root}/copy/nested/link`), "file.txt")
+        assert.strictEqual(yield* fs.readFileString(`${root}/copy/nested/link`), "source")
         assert.strictEqual(yield* fs.readFileString(destination), "source")
 
         const missing = `${root}/missing`
