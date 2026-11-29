@@ -329,6 +329,7 @@ describe("Tracer", () => {
     it.effect("ends the span once when reading its name throws", () =>
       Effect.gen(function*() {
         const defect = new Error("name failed")
+        const endDefect = new Error("end failed")
         const ends: Array<Exit.Exit<unknown, unknown>> = []
         const tracer = Tracer.make({
           span: (options) =>
@@ -338,7 +339,12 @@ describe("Tracer", () => {
                   throw defect
                 }
               },
-              end: { value: (_: bigint, exit: Exit.Exit<unknown, unknown>) => ends.push(exit) }
+              end: {
+                value: (_: bigint, exit: Exit.Exit<unknown, unknown>) => {
+                  ends.push(exit)
+                  if (Exit.isFailure(exit)) throw endDefect
+                }
+              }
             })
         })
 
@@ -351,9 +357,9 @@ describe("Tracer", () => {
         const exit = yield* Effect.void.pipe(Effect.withSpan("span"), Effect.withTracer(tracer), Effect.exit)
 
         deepStrictEqual(ends.map(Exit.isSuccess), [true, false])
-        for (const failed of [exit, ends[1]]) {
-          assert.isTrue(Exit.isFailure(failed) && Cause.squash(failed.cause) === defect)
-        }
+        assert.isTrue(Exit.isFailure(ends[1]) && Cause.squash(ends[1].cause) === defect)
+        const defects = Exit.isFailure(exit) ? exit.cause.reasons.filter(Cause.isDieReason).map((r) => r.defect) : []
+        deepStrictEqual(defects, [defect, endDefect])
       }))
   })
 

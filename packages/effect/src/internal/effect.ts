@@ -6323,10 +6323,9 @@ const withSpanAndFrame = <A, E, R>(
     try {
       frame = makeFrame(parent, span)
     } catch (defect) {
-      // `self` never runs, so end the span here.
-      const exit = exitDie(defect)
-      endSpanUnsafe(span, exit, clock, timingEnabled)
-      return exit
+      // `self` never runs, so end the span through the runtime's exit handling.
+      onExitUnsafe(fiber, (exit) => endSpan(span, exit, clock, timingEnabled))
+      return exitDie(defect)
     }
     fiber.setContext(Context.add(Context.add(prevContext, CurrentStackFrame, frame), Tracer.ParentSpan, span))
     onExitUnsafe(fiber, (exit) => {
