@@ -1963,6 +1963,8 @@ const runWithRuntime = Effect.fnUntraced(function*(
         })
     })
   let writeFromClient!: (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
+  // Set when stdio stops, before RpcServer interrupts handlers; their interrupts are then treated as cancellations.
+  let stdioStopped = false
   const { core, notificationDelivery, notifications } = internalState.get(server)!
   const handlers = requestScoped?.handlers ?? (yield* runtime.installHandlers({
     core,
@@ -2114,9 +2116,13 @@ const runWithRuntime = Effect.fnUntraced(function*(
         if (requests !== undefined && requests.delete(key) && requests.size === 0) {
           activeRequests.delete(clientId)
         }
-        if (active?.cancelled === true) {
+        if (
+          active?.cancelled === true ||
+          (stdioStopped && response.exit._tag === "Failure" && response.exit.cause.length > 0 &&
+            response.exit.cause.every((failure) => failure._tag === "Interrupt"))
+        ) {
           if (transport === "custom") return Effect.void
-          if (active.httpPost !== undefined) active.httpPost.expected--
+          if (active?.httpPost !== undefined) active.httpPost.expected--
           cancelledResponses.set(response, response.requestId)
           return protocol.send(clientId, response)
         }
@@ -2380,7 +2386,9 @@ const runWithRuntime = Effect.fnUntraced(function*(
             )
           }
         }
-      })
+      }).pipe(Effect.ensuring(Effect.sync(() => {
+        stdioStopped = transport === "stdio"
+      })))
     }
   })
   if (isHttp) {
@@ -2699,7 +2707,8 @@ const layerWithRuntime = (options: {
  * active requests, including tool handlers. Shutdown waits for their
  * finalizers without sending further responses or remote cancellation
  * notifications. Cleanup belongs in handler finalizers or the layer scope;
- * stopping the server does not report a client disconnect.
+ * stopping the server does not report a client disconnect. In either mode,
+ * stopping the server abandons the requests it interrupts without replying.
  *
  * **Gotchas**
  *
