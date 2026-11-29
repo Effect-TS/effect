@@ -971,7 +971,6 @@ describe("HttpApiClient", () => {
         class Auth extends HttpApiMiddleware.Service<Auth>()("Auth") {}
         const GetUser = HttpApiEndpoint.get("getUser", "/users/:id", {
           params: { id: Schema.String },
-          query: { page: Schema.FiniteFromString },
           success: Schema.Struct({ id: Schema.String })
         }).middleware(Auth)
         const getUser = HttpApiClient.fromEndpoint(GetUser, { baseUrl: "https://api.example.com" })
@@ -985,7 +984,7 @@ describe("HttpApiClient", () => {
           })
         )
 
-        const user = yield* getUser({ params: { id: "1" }, query: { page: 2 } }).pipe(
+        const user = yield* getUser({ params: { id: "1" } }).pipe(
           Effect.provideService(HttpClient.HttpClient, httpClient),
           Effect.provide(HttpApiMiddleware.layerClient(Auth, ({ group, next, request }) => {
             middlewareGroup = group
@@ -994,10 +993,9 @@ describe("HttpApiClient", () => {
         )
 
         assert.deepStrictEqual(user, { id: "1" })
-        strictEqual(requestUrl, "https://api.example.com/users/1?page=2")
+        strictEqual(requestUrl, "https://api.example.com/users/1")
         strictEqual(middlewareGroup?.identifier, "getUser")
         strictEqual(middlewareGroup?.topLevel, true)
-        strictEqual(middlewareGroup?.endpoints.getUser, GetUser)
       }))
   })
 

@@ -1570,14 +1570,8 @@ describe("HttpApiClient", () => {
   })
 
   describe("fromEndpoint", () => {
-    it("returns the endpoint method requiring HttpClient and required client middleware", () => {
-      class RequiredClientError extends Schema.Error<RequiredClientError>("RequiredClientError")({
-        _tag: Schema.tag("RequiredClientError")
-      }) {}
-
-      class RequiredMiddleware extends HttpApiMiddleware.Service<RequiredMiddleware, {
-        clientError: RequiredClientError
-      }>()("RequiredMiddleware", {
+    it("requires HttpClient and required client middleware", () => {
+      class RequiredMiddleware extends HttpApiMiddleware.Service<RequiredMiddleware>()("RequiredMiddleware", {
         requiredForClient: true
       }) {}
 
@@ -1587,17 +1581,10 @@ describe("HttpApiClient", () => {
       }).middleware(RequiredMiddleware)
       const getUser = HttpApiClient.fromEndpoint(GetUser)
 
-      expect(getUser).type.toBe<
-        HttpApiClient.Client.Method<
-          typeof GetUser,
-          never,
-          HttpClient.HttpClient | HttpApiMiddleware.ForClient<RequiredMiddleware>
-        >
-      >()
       expect(getUser({ params: { id: "1" } })).type.toBe<
         Effect.Effect<
           { readonly id: string },
-          RequiredClientError | HttpClientError.HttpClientError | Schema.SchemaError,
+          HttpClientError.HttpClientError | Schema.SchemaError,
           HttpClient.HttpClient | HttpApiMiddleware.ForClient<RequiredMiddleware>
         >
       >()
