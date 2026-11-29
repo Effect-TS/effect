@@ -712,23 +712,11 @@ describe("EventLog", () => {
       }).pipe(Effect.provide(logLayer(handled)))
     }))
 
-  it.effect("replay rebuilds a fresh projection from the journal", () =>
+  it.effect("replay rebuilds a fresh projection from a persisted journal in id order, through compactors, before the layer is ready", () =>
     Effect.gen(function*() {
-      // One journal shared by both logs simulates persisted storage after a reload.
-      const journalLayer = Layer.succeed(EventJournal.EventJournal, yield* EventJournal.makeMemory)
-      const write = EventLog.EventLog.use((log) =>
-        log.write({ schema, event: "UserCreated", payload: { id: "user-1" } })
-      )
-      yield* Effect.provide(write, logLayer(yield* Ref.make<ReadonlyArray<string>>([]), journalLayer))
-      const projection = yield* Ref.make<ReadonlyArray<string>>([])
-      yield* Effect.provide(EventLog.EventLog.use((log) => log.replay()), logLayer(projection, journalLayer))
-      assert.deepStrictEqual(yield* Ref.get(projection), ["user-1"])
-    }))
-
-  it.effect("replays through compactors in id order before a replay layer is ready, and replays only the given groups", () =>
-    Effect.gen(function*() {
+      // One journal shared by both logs stands for persisted storage after a
+      // reload. It promises no read order.
       const journal = yield* EventJournal.makeMemory
-      // The journal promises no read order.
       const journalLayer = Layer.succeed(EventJournal.EventJournal, {
         ...journal,
         entries: Effect.map(journal.entries, (entries) => entries.slice().reverse())
