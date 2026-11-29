@@ -495,8 +495,8 @@ interface ContextImpl<in Services> extends Context<Services> {
   maxDepth: number
 }
 
-// Identifies contexts that resolve every fiber-cached key identically. A token
-// rather than a context, so sharing it retains no services.
+// Shared by contexts that resolve every fiber-cached key identically. A plain
+// token rather than a context, so sharing it retains no services.
 interface CacheRoot {
   _fiberCache?: unknown
 }
@@ -556,7 +556,7 @@ const flatten = (self: ContextImpl<any>): ReadonlyMap<string, any> => {
   return self._flat = map
 }
 
-// Copies without flattening `self`, which would cache a second copy.
+// Copies without caching a flattened map on `self`.
 const copyMap = (self: ContextImpl<any>): Map<string, any> => {
   const map = new Map(self._flat ?? self.base)
   if (!self._flat) applyOverlays(map, self.overlay)
@@ -609,10 +609,10 @@ const overlayLookup = (self: ContextImpl<any>, key: string): unknown => {
  *
  * **Details**
  *
- * `options.maxDepth` sets how many `add` calls are kept as overlays before the
- * context is rebased into a flat map (default `8`). Lower values make lookups
- * cheaper, higher values make additions to a large base cheaper. Invalid
- * values fall back to the default.
+ * `options.maxDepth` sets how many services added with `add` or `merge` are
+ * kept as overlays before the context is rebased into a flat map (default
+ * `8`). Lower values make lookups cheaper, higher values make additions to a
+ * large base cheaper. Invalid values fall back to the default.
  *
  * Contexts derived with `add`, `pick`, `omit`, and `merge` keep the setting
  * (`merge` from its first non-empty argument). `make`, `empty`, and `mergeAll`
@@ -1231,6 +1231,11 @@ export const getOption: {
  * When both contexts contain the same service key, the service from `that`
  * overrides the service from `self`.
  *
+ * A few services from `that` (at most `maxDepth` overlays in total, see
+ * {@link makeUnsafe}) are added as overlays that share the map underlying
+ * `self`. If one of them replaces a service in that map, or there are more,
+ * `self` is copied instead.
+ *
  * **Example** (Merging two contexts)
  *
  * ```ts import.meta.vitest
@@ -1262,21 +1267,21 @@ export const merge: {
   if (impl.overlay === undefined && impl.base.size === 0) return that as any
   const right = that.mapUnsafe
   if (right.size === 0) return self as any
-  // An older copy of Effect stores a context as the root, which would keep
-  // replaced services alive.
+  // Older copies of Effect use the context itself as the root, which would
+  // retain replaced services.
   let cacheRoot: CacheRoot | undefined = isContext(impl.cacheRoot) ? undefined : impl.cacheRoot
   right.forEach((_, key) => {
     if (fiberCachedKeys.has(key)) cacheRoot = undefined
   })
   if (right.size <= impl.maxDepth) {
-    // Rebuild the overlays instead of sharing them, so the result keeps no
-    // service that it or `self` has replaced.
+    // Rebuild the overlays rather than share them, so replaced services are
+    // not retained.
     const entries = new Map<string, any>()
     applyOverlays(entries, impl.overlay)
     right.forEach((value, key) => entries.set(key, value))
     let overlay: Overlay | undefined
     for (const [key, value] of entries) {
-      // Too many overlays, or replacing a base service, requires a copy.
+      // Copy instead when over the limit or replacing a base service.
       if (entries.size > impl.maxDepth || impl.base.has(key)) {
         overlay = undefined
         break
