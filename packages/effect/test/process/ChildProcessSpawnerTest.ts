@@ -842,14 +842,27 @@ export const suite = (
             yield* Deferred.await(received)
           }))
 
-        it.effect("should report a failed unforwarded output sink without blocking the stage", () =>
+        it.effect("should drain an unforwarded output after its sink stops", () =>
           Effect.gen(function*() {
             const handle = yield* ChildProcess.make("sh", ["-c", "head -c 2000000 /dev/zero >&2; echo payload"], {
-              stderr: Sink.fail(sourceError)
+              stderr: Sink.succeed(new Uint8Array())
             }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
 
             assert.strictEqual(yield* decodeByteStream(handle.stdout), "payload")
+            assert.strictEqual(yield* handle.exitCode, 0)
+          }))
+
+        it.effect("should fail the pipeline when an unforwarded output sink fails after the last stage exits", () =>
+          Effect.gen(function*() {
+            const sink = Sink.unwrap(
+              Effect.as(TestClock.withLive(Effect.sleep("100 millis")), Sink.fail(sourceError))
+            )
+            const handle = yield* ChildProcess.make("sh", ["-c", "exec 1>&-; echo error >&2"], {
+              stderr: sink
+            }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
+
             assert.deepStrictEqual(yield* Effect.flip(handle.exitCode), sourceError)
+            assert.deepStrictEqual(yield* Effect.flip(handle.exitStatus), sourceError)
           }))
       })
 

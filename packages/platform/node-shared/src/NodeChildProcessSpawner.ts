@@ -41,6 +41,7 @@ import * as Deferred from "effect/Deferred"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as Fiber from "effect/Fiber"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import type * as Option from "effect/Option"
@@ -106,6 +107,25 @@ type ExitCodeWithSignal = readonly [code: number | null, signal: NodeJS.Signals 
 // Fails when the exit status can no longer be observed, such as when the proxy
 // process that launched the child exits first
 type ExitSignal = Deferred.Deferred<ExitCodeWithSignal, PlatformError.PlatformError>
+
+// Shared by the stages of a pipeline: a failed input stream or sink in any
+// stage fails the pipeline, and success waits for the unforwarded output sinks.
+interface Pipeline {
+  readonly failure: Deferred.Deferred<never, PlatformError.PlatformError>
+  readonly feeders: Array<Fiber.Fiber<unknown>>
+}
+
+const makePipeline = (): Pipeline => ({ failure: Deferred.makeUnsafe(), feeders: [] })
+
+const settlePipeline = <A>(
+  pipeline: Pipeline,
+  status: Effect.Effect<A, PlatformError.PlatformError>
+): Effect.Effect<A, PlatformError.PlatformError> =>
+  pipeline.feeders.length === 0 ? status : Effect.flatMap(Effect.exit(status), (exit) =>
+    Effect.andThen(
+      Fiber.awaitAll(pipeline.feeders),
+      Effect.suspend(() => Deferred.isDoneUnsafe(pipeline.failure) ? Deferred.await(pipeline.failure) : exit)
+    ))
 
 const processGroupGraceMillis = 1_000
 const processGroupPollIntervalMillis = 10
@@ -332,27 +352,31 @@ const makeWith = Effect.fnUntraced(function*(
   const isDiscarded = (forwarded: number | "all" | undefined, fd: number): boolean =>
     forwarded !== undefined && (forwarded === "all" ? fd > 2 : fd !== forwarded)
 
-  // The pipeline handle cannot reach an unforwarded output, so its sink is fed
-  // here. The output is drained after the sink stops so the stage cannot block.
+  // The pipeline handle cannot reach an unforwarded output, so its sink runs
+  // once here. The rest of the output is drained so the stage cannot block.
   const feedUnforwardedSink = (
     readable: NodeJS.ReadableStream,
     stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>,
-    failure: Deferred.Deferred<never, PlatformError.PlatformError>
+    sink: Sink.Sink<unknown, Uint8Array, unknown, PlatformError.PlatformError>,
+    pipeline: Pipeline
   ) =>
-    Effect.forkScoped(
-      Stream.runDrain(stream).pipe(
-        Effect.catch((error) => Deferred.fail(failure, error)),
-        Effect.ensuring(Effect.sync(() => readable.unpipe().resume()))
-      )
+    Stream.run(stream, sink).pipe(
+      Effect.catch((error) => Deferred.fail(pipeline.failure, error)),
+      Effect.ensuring(Effect.sync(() => readable.unpipe().resume())),
+      Effect.forkScoped,
+      Effect.map((fiber) => {
+        pipeline.feeders.push(fiber)
+      })
     )
 
   const setupAdditionalFds = Effect.fnUntraced(function*(
     command: ChildProcess.StandardCommand,
     childProcess: SpawnedProcess,
     additionalFds: ReadonlyArray<ResolvedAdditionalFd>,
-    inputFailure: Deferred.Deferred<never, PlatformError.PlatformError>,
+    pipeline: Pipeline,
     forwarded: number | "all" | undefined
   ) {
+    const inputFailure = pipeline.failure
     if (additionalFds.length === 0) {
       return {
         getInputFd: () => Sink.drain,
@@ -417,11 +441,13 @@ const makeWith = Effect.fnUntraced(function*(
         )
       }
 
+      if (discarded) {
+        return nodeStream && "read" in nodeStream && sink
+          ? feedUnforwardedSink(nodeStream, stream, sink, pipeline)
+          : Effect.void
+      }
       if (sink) {
         stream = Stream.transduce(stream, sink)
-      }
-      if (discarded) {
-        return nodeStream && "read" in nodeStream ? feedUnforwardedSink(nodeStream, stream, inputFailure) : Effect.void
       }
 
       outputStreams.set(fd, stream)
@@ -700,12 +726,12 @@ const makeWith = Effect.fnUntraced(function*(
   const spawnCommand: (
     command: ChildProcess.Command,
     forwarded?: number | "all" | undefined,
-    failure?: Deferred.Deferred<never, PlatformError.PlatformError> | undefined
+    parent?: Pipeline | undefined
   ) => Effect.Effect<
     ChildProcessHandle,
     PlatformError.PlatformError,
     Scope.Scope
-  > = Effect.fnUntraced(function*(cmd, forwarded, failure) {
+  > = Effect.fnUntraced(function*(cmd, forwarded, parent) {
     switch (cmd._tag) {
       case "StandardCommand": {
         if (cmd.options.shell !== undefined && cmd.options.shell !== false && cmd.args.length > 0) {
@@ -801,19 +827,27 @@ const makeWith = Effect.fnUntraced(function*(
           }
           return reref
         })
-        const inputFailure = failure ?? Deferred.makeUnsafe<never, PlatformError.PlatformError>()
+        const pipeline = parent ?? makePipeline()
+        const inputFailure = pipeline.failure
         const stdin = yield* Scope.provide(inputScope)(setupChildStdin(cmd, childProcess, stdinConfig, inputFailure))
-        const { all, stderr, stdout } = setupChildOutputStreams(cmd, childProcess, stdoutConfig, stderrConfig)
-        // Only an unforwarded output with a sink is still piped
+        const { all, stderr, stdout } = setupChildOutputStreams(
+          cmd,
+          childProcess,
+          isDiscarded(forwarded, 1) ? {} : stdoutConfig,
+          isDiscarded(forwarded, 2) ? {} : stderrConfig
+        )
         for (
-          const [fd, readable, stream] of [[1, childProcess.stdout, stdout], [2, childProcess.stderr, stderr]] as const
+          const [fd, readable, stream, config] of [
+            [1, childProcess.stdout, stdout, stdoutConfig],
+            [2, childProcess.stderr, stderr, stderrConfig]
+          ] as const
         ) {
-          if (readable && isDiscarded(forwarded, fd)) {
-            yield* Scope.provide(inputScope)(feedUnforwardedSink(readable, stream, inputFailure))
+          if (readable && isDiscarded(forwarded, fd) && Sink.isSink(config.stream)) {
+            yield* Scope.provide(inputScope)(feedUnforwardedSink(readable, stream, config.stream, pipeline))
           }
         }
         const { getInputFd, getOutputFd } = yield* Scope.provide(inputScope)(
-          setupAdditionalFds(cmd, childProcess, resolvedAdditionalFds, inputFailure, forwarded)
+          setupAdditionalFds(cmd, childProcess, resolvedAdditionalFds, pipeline, forwarded)
         )
         // Fails once the exit status can no longer be observed
         const isRunning = Effect.suspend(() =>
@@ -867,10 +901,9 @@ const makeWith = Effect.fnUntraced(function*(
         const [root, ...pipeline] = commands
 
         const forwarded = pipeOptions.map((options) => sourceFd(options.from))
-        // A failed input stream or sink in any stage fails the pipeline's exit status
-        const failure = Deferred.makeUnsafe<never, PlatformError.PlatformError>()
+        const state = makePipeline()
 
-        const handles = [yield* spawnCommand(root, forwarded[0], failure)]
+        const handles = [yield* spawnCommand(root, forwarded[0], state)]
 
         for (let i = 0; i < pipeline.length; i++) {
           const command = pipeline[i]
@@ -898,7 +931,7 @@ const makeWith = Effect.fnUntraced(function*(
             yield* spawnCommand(
               ChildProcess.make(command.command, command.args, stageOptions),
               forwarded[i + 1],
-              failure
+              state
             )
           )
         }
@@ -916,8 +949,8 @@ const makeWith = Effect.fnUntraced(function*(
 
         return makeHandle({
           pid: handle.pid,
-          exitCode: handle.exitCode,
-          exitStatus: handle.exitStatus,
+          exitCode: settlePipeline(state, handle.exitCode),
+          exitStatus: settlePipeline(state, handle.exitStatus),
           isRunning: handle.isRunning,
           kill,
           stdin: handles[0].stdin,

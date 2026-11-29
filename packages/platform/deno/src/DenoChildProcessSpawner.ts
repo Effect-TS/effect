@@ -12,6 +12,7 @@ import type * as Arr from "effect/Array"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
 import * as Path from "effect/Path"
 import * as PlatformError from "effect/PlatformError"
@@ -83,6 +84,25 @@ const unsupported = (option: "additionalFds" | "detached" | "file descriptor") =
     method: "spawn",
     description: `The ${option} option is unsupported because Deno has no equivalent`
   })
+
+// Shared by the stages of a pipeline: a failed input stream or sink in any
+// stage fails the pipeline, and success waits for the unforwarded output sinks.
+interface Pipeline {
+  readonly failure: Deferred.Deferred<never, PlatformError.PlatformError>
+  readonly feeders: Array<Fiber.Fiber<unknown>>
+}
+
+const makePipeline = (): Pipeline => ({ failure: Deferred.makeUnsafe(), feeders: [] })
+
+const settlePipeline = <A>(
+  pipeline: Pipeline,
+  status: Effect.Effect<A, PlatformError.PlatformError>
+): Effect.Effect<A, PlatformError.PlatformError> =>
+  pipeline.feeders.length === 0 ? status : Effect.flatMap(Effect.exit(status), (exit) =>
+    Effect.andThen(
+      Fiber.awaitAll(pipeline.feeders),
+      Effect.suspend(() => Deferred.isDoneUnsafe(pipeline.failure) ? Deferred.await(pipeline.failure) : exit)
+    ))
 
 const make = Effect.gen(function*() {
   const path = yield* Path.Path
@@ -167,27 +187,29 @@ const make = Effect.gen(function*() {
       : config
   }
 
-  // The pipeline handle cannot reach an unforwarded output, so its sink is fed
-  // here. The output is drained after the sink stops so the stage cannot block.
+  // The pipeline handle cannot reach an unforwarded output, so its sink runs
+  // once here. The rest of the output is drained so the stage cannot block.
   const feedUnforwardedSink = (
     command: ChildProcess.StandardCommand,
     streamName: "stdout" | "stderr",
     readable: ReadableStream<Uint8Array>,
-    sink: Sink.Sink<unknown, Uint8Array, Uint8Array, PlatformError.PlatformError>,
-    failure: Deferred.Deferred<never, PlatformError.PlatformError>
+    sink: Sink.Sink<unknown, Uint8Array, unknown, PlatformError.PlatformError>,
+    pipeline: Pipeline
   ) =>
     Stream.fromReadableStream({
       evaluate: () => readable,
       onError: (cause) => toPlatformError(`fromReadable(${streamName})`, cause, command),
       releaseLockOnEnd: true
     }).pipe(
-      Stream.transduce(sink),
-      Stream.runDrain,
-      Effect.catch((error) => Deferred.fail(failure, error)),
+      Stream.run(sink),
+      Effect.catch((error) => Deferred.fail(pipeline.failure, error)),
       Effect.ensuring(Effect.sync(() => {
         readable.pipeTo(new WritableStream()).catch(() => {})
       })),
-      Effect.forkScoped
+      Effect.forkScoped,
+      Effect.map((fiber) => {
+        pipeline.feeders.push(fiber)
+      })
     )
 
   const setupChildStdin = (
@@ -309,11 +331,11 @@ const make = Effect.gen(function*() {
   const spawnCommand: (
     command: ChildProcess.Command,
     pipe?: ChildProcess.PipeOptions | undefined,
-    failure?: Deferred.Deferred<never, PlatformError.PlatformError> | undefined
+    parent?: Pipeline | undefined
   ) => Effect.Effect<ChildProcessHandle, PlatformError.PlatformError, Scope.Scope> = Effect.fnUntraced(function*(
     cmd,
     pipe,
-    failure
+    parent
   ) {
     switch (cmd._tag) {
       case "StandardCommand": {
@@ -404,12 +426,13 @@ const make = Effect.gen(function*() {
           }
           return reref
         })
-        const inputFailure = failure ?? Deferred.makeUnsafe<never, PlatformError.PlatformError>()
+        const pipeline = parent ?? makePipeline()
+        const inputFailure = pipeline.failure
         const stdin = yield* setupChildStdin(cmd, childProcess, stdinConfig, inputFailure)
         const { all, stderr, stdout } = setupChildOutputStreams(cmd, childProcess, stdoutConfig, stderrConfig)
         for (const [streamName, config] of [["stdout", stdoutConfig], ["stderr", stderrConfig]] as const) {
           if (isUnforwarded(pipe, streamName) && Sink.isSink(config.stream)) {
-            yield* feedUnforwardedSink(cmd, streamName, childProcess[streamName], config.stream, inputFailure)
+            yield* feedUnforwardedSink(cmd, streamName, childProcess[streamName], config.stream, pipeline)
           }
         }
         const isRunning = Effect.map(Deferred.isDone(exitSignal), (done) => !done)
@@ -462,9 +485,8 @@ const make = Effect.gen(function*() {
       case "PipedCommand": {
         const { commands, pipeOptions } = flattenCommand(cmd)
         const [root, ...pipeline] = commands
-        // A failed input stream or sink in any stage fails the pipeline's exit status
-        const failure = Deferred.makeUnsafe<never, PlatformError.PlatformError>()
-        const handles = [yield* spawnCommand(root, pipeOptions[0], failure)]
+        const state = makePipeline()
+        const handles = [yield* spawnCommand(root, pipeOptions[0], state)]
 
         for (let i = 0; i < pipeline.length; i++) {
           const command = pipeline[i]
@@ -486,7 +508,7 @@ const make = Effect.gen(function*() {
                 stdin: { ...stdinConfig, stream: sourceStream }
               }),
               pipeOptions[i + 1],
-              failure
+              state
             )
           )
         }
@@ -502,8 +524,8 @@ const make = Effect.gen(function*() {
 
         return makeHandle({
           pid: handle.pid,
-          exitCode: handle.exitCode,
-          exitStatus: handle.exitStatus,
+          exitCode: settlePipeline(state, handle.exitCode),
+          exitStatus: settlePipeline(state, handle.exitStatus),
           isRunning: handle.isRunning,
           kill,
           stdin: handle.stdin,

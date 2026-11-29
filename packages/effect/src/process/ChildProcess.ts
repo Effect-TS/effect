@@ -356,6 +356,10 @@ export interface StdoutConfig {
    * A `Sink` only receives data while `handle.stdout` is being consumed. If
    * it is never consumed, the sink receives nothing and a child process that
    * writes more than the pipe buffer can block before it exits.
+   *
+   * In a pipeline, a sink on an earlier stage's stdout that is not forwarded
+   * to the next stage runs once in the background instead. The rest of the
+   * output is discarded, and a sink failure fails the pipeline's exit status.
    */
   readonly stream?: CommandOutput | undefined
 }
@@ -389,6 +393,10 @@ export interface StderrConfig {
    * A `Sink` only receives data while `handle.stderr` is being consumed. If
    * it is never consumed, the sink receives nothing and a child process that
    * writes more than the pipe buffer can block before it exits.
+   *
+   * In a pipeline, a sink on an earlier stage's stderr that is not forwarded
+   * to the next stage runs once in the background instead. The rest of the
+   * output is discarded, and a sink failure fails the pipeline's exit status.
    */
   readonly stream?: CommandOutput | undefined
 }
@@ -445,6 +453,10 @@ export type AdditionalFdConfig =
      * The sink only receives data while `handle.getOutputFd(fd)` is being
      * consumed. If it is never consumed, the sink receives nothing and a child
      * process that writes more than the pipe buffer can block before it exits.
+     *
+     * In a pipeline, a sink on an earlier stage's fd that is not forwarded
+     * to the next stage runs once in the background instead. The rest of the
+     * output is discarded, and a sink failure fails the pipeline's exit status.
      */
     readonly sink?: Sink.Sink<Uint8Array, Uint8Array, never, PlatformError.PlatformError> | undefined
   }
