@@ -656,6 +656,23 @@ export const suite = (
         })
       })
 
+      it.effect("should keep all output when spawn is used as a callback", () =>
+        Effect.gen(function*() {
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+          const [handle] = yield* Effect.forEach(
+            [ChildProcess.make("sh", ["-c", "echo out; echo err >&2"])],
+            spawner.spawn
+          )
+          const [stdout, stderr] = yield* Effect.all(
+            [decodeByteStream(handle.stdout), decodeByteStream(handle.stderr)],
+            {
+              concurrency: "unbounded"
+            }
+          )
+
+          assert.deepStrictEqual([stdout, stderr], ["out", "err"])
+        }))
+
       describe("pipeline spawning", () => {
         it.effect("should spawn a simple pipeline", () =>
           Effect.gen(function*() {

@@ -482,7 +482,8 @@ const make = Effect.gen(function*() {
     }
   })
 
-  return makeSpawner(spawnCommand)
+  // Stage options stay internal, e.g. when `spawn` is passed to `Effect.forEach`
+  return makeSpawner((command) => spawnCommand(command))
 })
 
 /**
