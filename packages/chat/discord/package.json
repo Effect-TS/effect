@@ -61,7 +61,7 @@
     "check": "tsc -b tsconfig.json"
   },
   "devDependencies": {
-    "dfx": "^1.1.1",
+    "dfx": "^1.1.2",
     "effect": "workspace:^"
   },
   "peerDependencies": {

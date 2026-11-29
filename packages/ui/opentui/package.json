@@ -76,8 +76,8 @@
   "devDependencies": {
     "@effect/platform-node": "workspace:^",
     "@effect/ui-devtools": "workspace:^",
-    "@opentui/core": "^0.9.9",
-    "@types/node": "^26.6.10",
+    "@opentui/core": "^0.9.12",
+    "@types/node": "^26.6.11",
     "effect": "workspace:^"
   }
 }

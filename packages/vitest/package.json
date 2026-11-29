@@ -54,8 +54,8 @@
     "vitest": ">=5.0.0 <6.0.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "effect": "workspace:^",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   }
 }
