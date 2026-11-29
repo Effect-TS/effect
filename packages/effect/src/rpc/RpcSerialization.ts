@@ -62,9 +62,9 @@ const decodeText = (bytes: Uint8Array): string => (sharedTextDecoder ??= new Tex
 export class RpcSerialization extends Context.Service<RpcSerialization, {
   makeUnsafe(options?: {
     /**
-     * Receives each malformed NDJSON frame, and for JSON-RPC each value that is
-     * not a JSON-RPC message, instead of `decode` throwing or dropping it, so
-     * the frames around it still decode. Other decoding failures still throw.
+     * Receives errors for malformed NDJSON frames and invalid JSON-RPC messages
+     * while allowing valid frames and batch entries to decode. Other decoding
+     * failures still throw.
      */
     readonly onDecodeError?: ((error: unknown) => void) | undefined
   }): Parser
@@ -382,8 +382,7 @@ function decodeJsonRpcRaw(
   return []
 }
 
-// Every message our encoder emits has one of these, including `"result": null`.
-// Own keys only, so inherited properties cannot pass as an envelope.
+// Accept null results, but do not let inherited properties identify a message.
 const isJsonRpcMessage = (u: unknown): u is { [x: PropertyKey]: unknown } =>
   Predicate.isObject(u) && (Object.hasOwn(u, "method") || Object.hasOwn(u, "result") || Object.hasOwn(u, "error"))
 
