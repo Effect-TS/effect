@@ -39,7 +39,7 @@ interface PoolImpl<A, E> extends Pool<A, E> {
   readonly [Acquire]: Effect.Effect<A, E, Scope.Scope>
   readonly [AcquireContext]: Context.Context<Scope.Scope>
   readonly [PoolClock]: Clock
-  /** Counts failed acquisitions. */
+  /** Counts failed acquisitions and resizes stopped after one. */
   [Failures]: number
   /** Whether a borrower forked a resize that has not read the target yet. */
   [ResizePending]: boolean
@@ -657,7 +657,10 @@ const getSlowWith = <A, E, X, R>(
       // borrower. A running one may not.
       if (impl[ResizePending] || targetSize(self) <= activeSize(self)) return step
       impl[ResizePending] = true
-      return internal.flatMap(Effect.forkIn(Effect.interruptible(resize(self)), state.scope), () => step)
+      return internal.flatMap(
+        Effect.forkIn(Effect.interruptible(resize(self, impl[Failures])), state.scope),
+        () => step
+      )
     })
     return loop
   })
@@ -1059,21 +1062,24 @@ const invalidatePoolItem = <A, E>(self: Pool<A, E>, poolItem: PoolItem<A, E>): E
     )
   })
 
-const resize = <A, E>(self: Pool<A, E>): Effect.Effect<void> =>
-  self.state.resizeSemaphore.withPermits(1)(resizeLoop(self, (self as PoolImpl<A, E>)[Failures]))
+// A borrower's resize, and every pass after the first, carries the failure
+// count when it was requested. Startup and invalidation refills do not.
+const resize = <A, E>(self: Pool<A, E>, failures?: number): Effect.Effect<void> =>
+  self.state.resizeSemaphore.withPermits(1)(resizeLoop(self, failures))
 
-// `failures` is the failure count when the resize was requested or last
-// acquired.
-const resizeLoop = <A, E>(self: Pool<A, E>, failures: number): Effect.Effect<void> =>
+const resizeLoop = <A, E>(self: Pool<A, E>, failures: number | undefined): Effect.Effect<void> =>
   Effect.suspend(() => {
     const impl = self as PoolImpl<A, E>
     // The target read below counts every borrower so far.
     impl[ResizePending] = false
     const active = activeSize(self)
     const target = targetSize(self)
-    // After a failure, keep acquiring only while a borrower is asleep to take
-    // the next result. Each failure is delivered to one of them, so this ends.
-    if (active >= target || (impl[Failures] !== failures && failureRecipient(self) === undefined)) {
+    if (active >= target) return Effect.void
+    // After a failure, keep acquiring only while a borrower is asleep. Bumping
+    // the count makes a borrower that counted on this resize, but has not slept
+    // yet, check the pool again.
+    if (failures !== undefined && impl[Failures] !== failures && firstSleepingWaiter(self) === undefined) {
+      impl[Failures]++
       return Effect.void
     }
     const toAcquire = target - active
