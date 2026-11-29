@@ -2,4 +2,4 @@
 "@effect/platform-browser": patch
 ---
 
-Close open `IndexedDbDatabase` connections on `versionchange` so schema upgrades are not blocked by existing tabs, and surface synchronous transaction errors on closed connections as typed `IndexedDbQueryError` failures instead of defects.
+Close `IndexedDbDatabase` connections when a newer version of the database is opened, so upgrades are no longer blocked, and fail queries on a closed connection with `IndexedDbQueryError` instead of a defect.

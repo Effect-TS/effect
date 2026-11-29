@@ -501,9 +501,8 @@ const layer = <DatabaseName extends string>(
         request.onsuccess = (event) => {
           const idbRequest = event.target as IDBRequest<IDBDatabase>
           const db = idbRequest.result
-          db.onversionchange = () => {
-            db.close()
-          }
+          // Let newer versions (e.g. in another tab) upgrade instead of being blocked
+          db.onversionchange = () => db.close()
           MutableRef.set(database, db)
           if (fiber) {
             // ensure migration errors are propagated
@@ -515,10 +514,7 @@ const layer = <DatabaseName extends string>(
       })
 
       yield* Effect.addFinalizer(() => {
-        if (database.current) {
-          database.current.onversionchange = null
-          database.current.close()
-        }
+        database.current?.close()
         return Effect.void
       })
       yield* open

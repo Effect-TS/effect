@@ -1158,9 +1158,7 @@ const applyModifyAll = Effect.fnUntraced(
       }
     }
 
-    return yield* transactionCallback<
-      Array<globalThis.IDBValidKey>
-    >((resume) => {
+    return yield* transactionCallback<Array<globalThis.IDBValidKey>>((resume) => {
       if (encodedValues.length === 0) {
         return resume(Effect.succeed([]))
       }
@@ -2009,24 +2007,17 @@ const QueryBuilderProto: Omit<
     readonly durability?: IDBTransactionDurability
   }) {
     return (effect) =>
-      Effect.suspend(() => {
-        let transaction: globalThis.IDBTransaction
-        try {
-          transaction = this.database.current.transaction(options.tables, options.mode, options)
-        } catch (cause) {
-          return Effect.fail(
-            new IndexedDbQueryError({
-              reason: "TransactionError",
-              cause
-            })
-          )
-        }
-        return Effect.provideService(effect, IndexedDbTransaction, transaction).pipe(
-          Effect.onExit((exit) =>
-            exit._tag === "Success" ? awaitTransaction(transaction) : abortTransaction(transaction)
-          )
-        )
+      Effect.try({
+        try: () => this.database.current.transaction(options.tables, options.mode, options),
+        catch: (cause) => new IndexedDbQueryError({ reason: "TransactionError", cause })
       }).pipe(
+        Effect.flatMap((transaction) =>
+          Effect.provideService(effect, IndexedDbTransaction, transaction).pipe(
+            Effect.onExit((exit) =>
+              exit._tag === "Success" ? awaitTransaction(transaction) : abortTransaction(transaction)
+            )
+          )
+        ),
         // To prevent async gaps between transaction queries
         Effect.provideService(References.PreventSchedulerYield, true)
       )
@@ -2084,24 +2075,6 @@ export const make = <Source extends IndexedDbVersion.AnyWithProps>({
   return self
 }
 
-const transactionCallback = <A, E = never>(
-  f: (resume: (effect: Effect.Effect<A, IndexedDbQueryError | E>) => void) => void
-): Effect.Effect<A, IndexedDbQueryError | E> =>
-  Effect.callback<A, IndexedDbQueryError | E>((resume) => {
-    try {
-      f(resume)
-    } catch (cause) {
-      resume(
-        Effect.fail(
-          new IndexedDbQueryError({
-            reason: "TransactionError",
-            cause
-          })
-        )
-      )
-    }
-  })
-
 const getOrCreateTransaction = (
   database: globalThis.IDBDatabase,
   tables: ReadonlyArray<string>,
@@ -2109,5 +2082,25 @@ const getOrCreateTransaction = (
   options?: IDBTransactionOptions
 ) => {
   const fiber = Fiber.getCurrent()!
-  return Context.getOrUndefined(fiber.context, IndexedDbTransaction) ?? database.transaction(tables, mode, options)
+  const transaction = Context.getOrUndefined(fiber.context, IndexedDbTransaction)
+  if (transaction !== undefined) return transaction
+  try {
+    return database.transaction(tables, mode, options)
+  } catch (cause) {
+    // e.g. the connection was closed by a newer version's `versionchange`
+    throw new IndexedDbQueryError({ reason: "TransactionError", cause })
+  }
 }
+
+// Turns the error thrown by `getOrCreateTransaction` into a failure; other throws remain defects
+const transactionCallback = <A, E = never>(
+  register: (resume: (effect: Effect.Effect<A, IndexedDbQueryError | E>) => void) => void
+) =>
+  Effect.callback<A, IndexedDbQueryError | E>((resume) => {
+    try {
+      register(resume)
+    } catch (error) {
+      if (!(error instanceof IndexedDbQueryError)) throw error
+      resume(Effect.fail(error))
+    }
+  })
