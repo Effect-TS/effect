@@ -248,7 +248,7 @@ const makeWith = Effect.fnUntraced(function*(
     if (typeof option !== "object" || Sink.isSink(option)) {
       return { stream: option }
     }
-    return { stream: option.stream }
+    return { stream: option.stream ?? "pipe" }
   }
 
   interface ResolvedAdditionalFd {
@@ -379,6 +379,10 @@ const makeWith = Effect.fnUntraced(function*(
       nodeStream: SpawnedProcess["stdio"][number],
       sink: Sink.Sink<Uint8Array, Uint8Array, never, PlatformError.PlatformError> | undefined
     ) => {
+      if (isDiscarded(pipe, fd)) {
+        if (nodeStream && "read" in nodeStream) nodeStream.on("error", () => {}).resume()
+        return
+      }
       let stream: Stream.Stream<Uint8Array, PlatformError.PlatformError> = Stream.empty
       if (nodeStream && "read" in nodeStream) {
         const passThrough = new PassThrough()
@@ -417,11 +421,7 @@ const makeWith = Effect.fnUntraced(function*(
           break
         }
         case "output": {
-          if (!isDiscarded(pipe, fd)) {
-            setupOutput(fd, nodeStream, config.sink)
-          } else if (nodeStream && "read" in nodeStream) {
-            nodeStream.on("error", () => {}).resume()
-          }
+          setupOutput(fd, nodeStream, config.sink)
           break
         }
         case "duplex": {

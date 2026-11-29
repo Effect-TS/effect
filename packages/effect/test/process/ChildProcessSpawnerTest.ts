@@ -807,7 +807,9 @@ export const suite = (
 
         it.effect("should not block on large unforwarded output from earlier stages", () =>
           Effect.gen(function*() {
-            const handle = yield* ChildProcess.make("sh", ["-c", "head -c 2000000 /dev/zero >&2; echo payload"]).pipe(
+            const handle = yield* ChildProcess.make("sh", ["-c", "head -c 2000000 /dev/zero >&2; echo payload"], {
+              stderr: {}
+            }).pipe(
               ChildProcess.pipeTo(ChildProcess.make("sh", ["-c", "cat >&2; head -c 2000000 /dev/zero"])),
               ChildProcess.pipeTo(ChildProcess.make`cat`, { from: "stderr" })
             )
@@ -1076,10 +1078,13 @@ export const suite = (
             assert.strictEqual(fd3Output, "fd3")
           }))
 
-        it.effect("should not block on a large unforwarded output fd from an earlier stage", () =>
+        it.effect("should not block on large unforwarded fds from an earlier stage", () =>
           Effect.gen(function*() {
-            const handle = yield* ChildProcess.make("sh", ["-c", "head -c 2000000 /dev/zero >&3 && echo payload"], {
-              additionalFds: { fd3: { type: "output" } }
+            const handle = yield* ChildProcess.make("sh", [
+              "-c",
+              "head -c 2000000 /dev/zero >&3 && head -c 2000000 /dev/zero >&4 && echo payload"
+            ], {
+              additionalFds: { fd3: { type: "output" }, fd4: { type: "duplex" } }
             }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
 
             assert.strictEqual(yield* decodeByteStream(handle.stdout), "payload")
