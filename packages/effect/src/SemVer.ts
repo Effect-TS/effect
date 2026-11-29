@@ -159,11 +159,13 @@ const buildIdentifier = (identifier: string): string => {
   return identifier
 }
 
-// Array.from visits holes, so sparse arrays are rejected instead of skipped
-const prereleaseIdentifiers = (identifiers: ReadonlyArray<string | number> = []) =>
-  Array.from(identifiers, prereleaseIdentifier)
-
-const buildIdentifiers = (identifiers: ReadonlyArray<string> = []) => Array.from(identifiers, buildIdentifier)
+// Indexed rather than `map` / `Array.from` so every slot, including holes, is validated
+const identifiers = <A, B>(items: ReadonlyArray<A>, validate: (item: A) => B): Array<B> => {
+  if (!Array.isArray(items)) return invalid(`identifiers must be an array, received ${JSON.stringify(items)}`)
+  const out: Array<B> = []
+  for (let i = 0; i < items.length; i++) out.push(validate(items[i]))
+  return out
+}
 
 /** @internal */
 export type Core = Pick<SemVer, "major" | "minor" | "patch" | "prerelease">
@@ -331,8 +333,8 @@ export const make = (components: Components): SemVer =>
     checkComponent(components.major, "major"),
     checkComponent(components.minor, "minor"),
     checkComponent(components.patch, "patch"),
-    prereleaseIdentifiers(components.prerelease),
-    buildIdentifiers(components.build)
+    identifiers(components.prerelease ?? [], prereleaseIdentifier),
+    identifiers(components.build ?? [], buildIdentifier)
   )
 
 const parseOrThrow = (input: string): SemVer => {
@@ -695,7 +697,7 @@ export const withPrerelease: {
 } = dual(
   2,
   (self: SemVer, prerelease: ReadonlyArray<string | number>): SemVer =>
-    unchecked(self.major, self.minor, self.patch, prereleaseIdentifiers(prerelease), self.build)
+    unchecked(self.major, self.minor, self.patch, identifiers(prerelease, prereleaseIdentifier), self.build)
 )
 
 /**
@@ -717,7 +719,7 @@ export const withBuild: {
 } = dual(
   2,
   (self: SemVer, build: ReadonlyArray<string>): SemVer =>
-    unchecked(self.major, self.minor, self.patch, self.prerelease, buildIdentifiers(build))
+    unchecked(self.major, self.minor, self.patch, self.prerelease, identifiers(build, buildIdentifier))
 )
 
 /**

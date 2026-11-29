@@ -71,7 +71,8 @@ describe("SemVer", () => {
         { major: 0, minor: 0, patch: 0, prerelease: ["a.b"] },
         { major: 0, minor: 0, patch: 0, prerelease: new globalThis.Array(1) },
         { major: 0, minor: 0, patch: 0, build: [""] },
-        { major: 0, minor: 0, patch: 0, build: new globalThis.Array(1) }
+        { major: 0, minor: 0, patch: 0, build: new globalThis.Array(1) },
+        { major: 0, minor: 0, patch: 0, build: "sha" as unknown as ReadonlyArray<string> }
       ]
     ) {
       throws(() => SemVer.make(components), (error) => {
