@@ -2524,7 +2524,7 @@ export const provideServiceEffect: {
     service: Context.Key<I, S>,
     acquire: Effect.Effect<S, E2, R2>
   ): Effect.Effect<A, E | E2, Exclude<R, I> | R2> =>
-    flatMap(acquire, (implementation) => provideService(self, service, implementation))
+    flatMap(acquire, (implementation) => provideServiceImpl(self, service, implementation))
 )
 
 // ----------------------------------------------------------------------------
