@@ -437,8 +437,12 @@ const mlDsaPkcs8 = (pkcs8: Uint8Array, algorithm: Signature.MlDsa, spec: Asymmet
   }
   const key = Der.read(pkcs8, fields[2].start, fields[2].end)
   if (key === undefined || key.end !== fields[2].end) return pkcs8
+  const expandedLength = mlDsaExpandedLengths[algorithm.parameterSet]
+  const malformed: Problem = { reason: "InvalidKey", description: `Malformed ${spec.name} private key` }
   if (key.tag === Der.octetString) {
-    return { reason: "Unsupported", description: `${spec.name} private keys must include the seed` }
+    return key.end - key.start === expandedLength
+      ? { reason: "Unsupported", description: `${spec.name} private keys must include the seed` }
+      : malformed
   }
   if (key.tag !== Der.sequence) return pkcs8
   const both = Der.children(pkcs8, key)
@@ -446,9 +450,9 @@ const mlDsaPkcs8 = (pkcs8: Uint8Array, algorithm: Signature.MlDsa, spec: Asymmet
     both?.length !== 2 ||
     both.some((part) => part.tag !== Der.octetString) ||
     both[0].end - both[0].start !== 32 ||
-    both[1].end - both[1].start !== mlDsaExpandedLengths[algorithm.parameterSet]
+    both[1].end - both[1].start !== expandedLength
   ) {
-    return { reason: "InvalidKey", description: `Malformed ${spec.name} private key` }
+    return malformed
   }
   const seed = Der.encode(Der.octetString, Uint8Array.of(0x80, 32), pkcs8.subarray(both[0].start, both[0].end))
   return Der.encode(

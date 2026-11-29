@@ -194,6 +194,18 @@ describe("KeyFormat", () => {
         "Unsupported",
         "decodePrivate"
       )
+      // An expanded key of the wrong length is corrupt rather than unsupported.
+      assertReason(
+        yield* Effect.flip(
+          KeyFormat.decodePrivate(
+            KeyFormat.pkcs8,
+            Signature.mlDsa44,
+            bytes("3014020100300b060960864801650304031104020400")
+          )
+        ),
+        "InvalidKey",
+        "decodePrivate"
+      )
 
       // ML-DSA keys are not read or written as JWK.
       assertReason(yield* Effect.flip(KeyFormat.encode(KeyFormat.jwk, privateKey)), "Unsupported", "encode")

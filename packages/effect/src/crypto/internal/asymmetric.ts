@@ -170,7 +170,7 @@ export const importPrivate = (
 ): Promise<CryptoKey> =>
   subtle.importKey(
     "pkcs8",
-    concat(spec.seedPrefix, bytes) as BufferSource,
+    (spec.seedPrefix === undefined ? bytes : concat(spec.seedPrefix, bytes)) as BufferSource,
     spec.importParams,
     extractable,
     spec.privateUsages as Array<KeyUsage>
@@ -180,7 +180,7 @@ export const importPrivate = (
 export const importPublic = (subtle: SubtleCrypto, bytes: Uint8Array, spec: Spec): Promise<CryptoKey> =>
   subtle.importKey(
     spec.publicFormat,
-    concat(spec.publicPrefix, bytes) as BufferSource,
+    (spec.publicPrefix === undefined ? bytes : concat(spec.publicPrefix, bytes)) as BufferSource,
     spec.importParams,
     true,
     spec.publicUsages as Array<KeyUsage>
