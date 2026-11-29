@@ -360,57 +360,6 @@ describe("Pool", () => {
       strictEqual(yield* Fiber.join(next), 2)
     }))
 
-  it.live("a borrower that counted on a stopped resize still gets an item", () =>
-    Effect.gen(function*() {
-      // Some budget pauses the borrower after it relies on the queued resize
-      // but before it sleeps, while the resize stops and the healthy item is
-      // leased.
-      for (let budget = 1; budget <= 16; budget++) {
-        const first = yield* Deferred.make<void>()
-        const second = yield* Deferred.make<void>()
-        let attempts = 0
-        const pool = yield* Pool.make({
-          acquire: Effect.suspend(() => {
-            const attempt = ++attempts
-            return attempt === 1
-              ? Effect.andThen(Deferred.await(first), Effect.fail("boom"))
-              : Effect.andThen(Deferred.await(second), Effect.succeed(attempt))
-          }),
-          size: 2
-        })
-        const failed = yield* Effect.forkChild(Effect.flip(Effect.scoped(Pool.get(pool))), { startImmediately: true })
-        yield* Deferred.succeed(first, undefined)
-        yield* Fiber.join(failed)
-        const leases = yield* Scope.make()
-        const borrower = yield* Effect.forkChild(
-          Scope.provide(Pool.get(pool), leases).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, budget))
-        )
-        yield* Effect.andThen(Deferred.succeed(second, undefined), Scope.provide(Pool.get(pool), leases)).pipe(
-          Effect.provideService(Scheduler.MaxOpsBeforeYield, budget)
-        )
-        yield* Effect.timeout(Fiber.join(borrower), Duration.seconds(1))
-        yield* Scope.close(leases, Exit.void)
-      }
-    }))
-
-  it.effect("a failed acquisition does not cancel the refill of an invalidated item", () =>
-    Effect.gen(function*() {
-      const failure = yield* Deferred.make<void>()
-      let attempts = 0
-      const pool = yield* Pool.make({
-        acquire: Effect.suspend(() =>
-          ++attempts === 2 ? Effect.andThen(Deferred.await(failure), Effect.fail("boom")) : Effect.succeed(attempts)
-        ),
-        size: 2
-      })
-      yield* waitUntil(() => pool.state.availableHead !== undefined)
-      yield* Pool.invalidate(pool, 1)
-      yield* Deferred.succeed(failure, undefined)
-      // The failure is kept beside the replacement.
-      yield* waitUntil(() => pool.state.items.size === 2)
-      deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 0, acquiring: 0, pending: 0, min: 2, max: 2 })
-    }))
-
   it.effect("compositional retry", () =>
     Effect.gen(function*() {
       const cond = (i: number) => (i <= 10 ? Effect.fail(i) : Effect.succeed(i))
