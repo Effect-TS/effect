@@ -1125,6 +1125,13 @@ describe("Effect.fn", () => {
     })
     expect(fn).type.toBe<() => Effect.Effect<Effect.Effect<number, never, never>, never, never>>()
   })
+
+  it("without a span, captureStackTrace option", () => {
+    const fn = Effect.fn({ captureStackTrace: false })(function*() {
+      return yield* Effect.fail("bye")
+    })
+    expect(fn).type.toBe<() => Effect.Effect<never, string, never>>()
+  })
 })
 
 describe("Effect.partition", () => {
