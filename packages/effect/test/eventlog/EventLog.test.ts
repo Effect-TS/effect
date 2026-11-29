@@ -958,6 +958,60 @@ describe("EventLog", () => {
       }).pipe(Effect.provide(layer))
     }))
 
+  it.effect("invalidates entries another tab commits once, without running their handlers", () =>
+    Effect.gen(function*() {
+      const handled = yield* Ref.make<ReadonlyArray<string>>([])
+      const memory = yield* EventJournal.makeMemory
+      const external = yield* PubSub.unbounded<EventJournal.Entry>()
+      const journalLayer = Layer.succeed(
+        EventJournal.EventJournal,
+        EventJournal.EventJournal.of({ ...memory, externalChanges: PubSub.subscribe(external) })
+      )
+      const layer = logLayer(handled, journalLayer).pipe(
+        Layer.provide(EventLog.groupReactivity(UserGroup, ["users"]).pipe(Layer.provide(EventLog.layerRegistry))),
+        Layer.merge(Reactivity.layer)
+      )
+      return yield* Effect.gen(function*() {
+        const registry = yield* EventLog.Registry
+        const reactivity = yield* Reactivity.Reactivity
+        const invalidated = yield* Queue.unbounded<void>()
+        let invalidations = 0
+        reactivity.registerUnsafe(["users"], () => {
+          invalidations++
+          Queue.offerUnsafe(invalidated, undefined)
+        })
+        const sibling = yield* makeCompactionEntry({ id: "user-1" })
+        const remoteEntry = new EventJournal.RemoteEntry({ remoteSequence: 0, entry: sibling })
+
+        // Another tab commits an entry to the shared journal and announces it.
+        yield* memory.writeFromRemote({
+          remoteId: EventJournal.makeRemoteIdUnsafe(),
+          entries: [remoteEntry],
+          effect: () => Effect.void
+        })
+        yield* PubSub.publish(external, sibling)
+        yield* Queue.take(invalidated)
+
+        // The remote then echoes it and disconnects.
+        const changes = yield* Queue.unbounded<EventJournal.RemoteEntry, EventLogRemote.EventLogRemoteError>()
+        yield* Queue.offer(changes, remoteEntry)
+        yield* Queue.fail(changes, new EventLogRemote.EventLogRemoteError({ method: "changes", cause: "offline" }))
+        const connections = yield* Queue.unbounded<void>()
+        yield* registry.registerRemote(EventLogRemote.EventLogRemote.of({
+          id: EventJournal.makeRemoteIdUnsafe(),
+          changes: () => Effect.as(Queue.offer(connections, undefined), changes),
+          write: () => Effect.void,
+          whenAuthenticated: (effect) => effect
+        }))
+        yield* Queue.take(connections)
+        // The reconnection is a barrier: the echo has been processed.
+        yield* TestClock.adjust("200 millis")
+        yield* Queue.take(connections)
+
+        assert.deepStrictEqual({ invalidations, handled: yield* Ref.get(handled) }, { invalidations: 1, handled: [] })
+      }).pipe(Effect.provide(layer))
+    }))
+
   it.effect("replays remote entries in their handler context, with the batch context and log identity taking precedence", () =>
     Effect.gen(function*() {
       const seen: Array<string> = []
