@@ -838,8 +838,9 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
   }
 }
 
-// Every traced call adds a span or stack frame on top of the previous
-// context, so copy its cache with that one field replaced.
+// Traced calls usually add one span or stack frame overlay on top of the
+// previous context, so copy its cache with that field replaced. Checking the
+// base rules out an unrelated flat `previous`.
 const deriveFiberContextCache = (
   previous: any,
   context: any
