@@ -404,15 +404,7 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
       readonly group: HttpApiGroup.Top
       readonly mergedAnnotations: Context.Context<never>
     }) => void
-    readonly onEndpoint: (options: {
-      readonly group: HttpApiGroup.Top
-      readonly endpoint: HttpApiEndpoint.Top
-      readonly mergedAnnotations: Context.Context<never>
-      readonly middleware: ReadonlySet<HttpApiMiddleware.AnyService>
-      readonly successes: ReadonlyMap<number, readonly [Schema.Top, ...Array<Schema.Top>]>
-      readonly errors: ReadonlyMap<number, readonly [Schema.Top, ...Array<Schema.Top>]>
-      readonly endpointFn: Function
-    }) => void
+    readonly onEndpoint: (options: ReflectedEndpoint & { readonly endpointFn: Function }) => void
     readonly transformResponse?:
       | ((effect: Effect.Effect<unknown, unknown, unknown>) => Effect.Effect<unknown, unknown, unknown>)
       | undefined
@@ -439,6 +431,8 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
     })
   })
 
+type ReflectedEndpoint = Parameters<Parameters<typeof HttpApi.reflect>[1]["onEndpoint"]>[0]
+
 type EndpointRequest = {
   readonly params: Record<string, string> | undefined
   readonly query: unknown
@@ -460,14 +454,7 @@ const withBaseUrl = <E, R>(
 // that executes a request with the given client and middleware context.
 const makeEndpointRun = (
   api: Pick<HttpApi.Top, "annotations">,
-  options: {
-    readonly group: HttpApiGroup.Top
-    readonly endpoint: HttpApiEndpoint.Top
-    readonly mergedAnnotations: Context.Context<never>
-    readonly middleware: ReadonlySet<HttpApiMiddleware.AnyService>
-    readonly successes: ReadonlyMap<number, readonly [Schema.Top, ...Array<Schema.Top>]>
-    readonly errors: ReadonlyMap<number, readonly [Schema.Top, ...Array<Schema.Top>]>
-  },
+  options: ReflectedEndpoint,
   clientOptions: {
     readonly transformResponse?:
       | ((effect: Effect.Effect<unknown, unknown, unknown>) => Effect.Effect<unknown, unknown, unknown>)
@@ -637,20 +624,22 @@ const executeMiddleware = (
   index: number
 ): Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError> => {
   if (index === -1) {
-    return httpClient.execute(request) as unknown as Effect.Effect<
-      HttpClientResponse.HttpClientResponse,
-      HttpClientError.HttpClientError
-    >
+    return httpClient.execute(request)
   }
   const middleware = services.mapUnsafe.get(middlewareKeys[index]) as
     | HttpApiMiddleware.HttpApiMiddlewareClient<any, any, any>
     | undefined
-  const next = (request: HttpClientRequest.HttpClientRequest) =>
-    executeMiddleware(httpClient, services, group, endpoint, request, middlewareKeys, index - 1)
   if (middleware === undefined) {
-    return next(request)
+    return executeMiddleware(httpClient, services, group, endpoint, request, middlewareKeys, index - 1)
   }
-  return middleware({ endpoint, group, request, next }) as Effect.Effect<
+  return middleware({
+    endpoint,
+    group,
+    request,
+    next(request) {
+      return executeMiddleware(httpClient, services, group, endpoint, request, middlewareKeys, index - 1)
+    }
+  }) as Effect.Effect<
     HttpClientResponse.HttpClientResponse,
     HttpClientError.HttpClientError
   >
@@ -893,8 +882,8 @@ export const fromEndpoint = <Endpoint extends HttpApiEndpoint.ConstraintRequest>
   const baseUrl = options?.baseUrl
   const transformClient = options?.transformClient
   return ((request: EndpointRequest | undefined) =>
-    Effect.contextWith((services: Context.Context<never>) => {
-      const httpClient = Context.get(services as Context.Context<HttpClient.HttpClient>, HttpClient.HttpClient)
+    Effect.contextWith((services: Context.Context<HttpClient.HttpClient>) => {
+      const httpClient = Context.get(services, HttpClient.HttpClient)
       return run(
         request,
         withBaseUrl(transformClient === undefined ? httpClient : transformClient(httpClient), baseUrl),
