@@ -15207,7 +15207,11 @@ export const fnUntraced: fn.Untraced = internal.fnUntraced
  * have a readable operation name and the returned `Effect` should create a
  * tracing span when run. {@link SpanOptionsNoTrace} configures span metadata
  * such as attributes, links, parent or root selection, kind, sampling, and log
- * level. Additional arguments after the generator body act like `pipe`
+ * level. Each call captures its call-site stack, which is costly on hot paths.
+ * Pass `captureStackTrace: false` in the named form's options, or call
+ * `Effect.fn({ captureStackTrace: false })(body, ...)`, to skip it while
+ * keeping the definition location and span. Additional arguments after the
+ * generator body act like `pipe`
  * transforms: each transform receives the previous result and the original
  * function arguments. When those transforms return an `Effect`, the returned
  * effect includes stack-frame metadata and, for the named form, a tracing span.
@@ -15312,7 +15316,8 @@ export const fnUntraced: fn.Untraced = internal.fnUntraced
  * @since 3.11.0
  */
 export const fn: fn.Traced & {
-  (name: string, options?: SpanOptionsNoTrace): fn.Traced
+  (name: string, options?: SpanOptionsNoTrace & { readonly captureStackTrace?: boolean | undefined }): fn.Traced
+  (options: { readonly captureStackTrace?: boolean | undefined }): fn.Traced
 } = internal.fn
 
 // ========================================================================

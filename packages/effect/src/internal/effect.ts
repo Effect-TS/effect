@@ -1406,8 +1406,10 @@ const fnStackCleaner = makeStackCleaner(2)
 /** @internal */
 export const fn: typeof Effect.fn = function() {
   const nameFirst = typeof arguments[0] === "string"
+  // `Effect.fn(options)` is the only single-argument call that is not a body
+  const curried = nameFirst || (arguments.length === 1 && typeof arguments[0] === "object")
   const name = nameFirst ? arguments[0] : "Effect.fn"
-  const spanOptions = nameFirst ? arguments[1] : undefined
+  const options = nameFirst ? arguments[1] : curried ? arguments[0] : undefined
 
   const prevLimit = getStackTraceLimit()
   let defError: Error | undefined
@@ -1417,9 +1419,9 @@ export const fn: typeof Effect.fn = function() {
     setStackTraceLimit(prevLimit)
   }
 
-  if (nameFirst) {
+  if (curried) {
     return (body: Function | { readonly self: any }, ...pipeables: Array<Function>) =>
-      makeFn(name, body, defError, pipeables, nameFirst, spanOptions)
+      makeFn(name, body, defError, pipeables, nameFirst, options)
   }
 
   return makeFn(
@@ -1428,7 +1430,7 @@ export const fn: typeof Effect.fn = function() {
     defError,
     Array.prototype.slice.call(arguments, 1),
     nameFirst,
-    spanOptions
+    options
   )
 } as any
 
@@ -1438,22 +1440,24 @@ const makeFn = (
   defError: Error | undefined,
   pipeables: Array<Function>,
   addSpan: boolean,
-  spanOptions: Tracer.SpanOptionsNoTrace | undefined
+  options: (Tracer.SpanOptionsNoTrace & { readonly captureStackTrace?: boolean | undefined }) | undefined
 ) => {
   const body = fnBody(bodyOrOptions, pipeables)
   const definitionName = `${name} (definition)`
   const definitionStack = defError ? fnStackCleaner(() => defError.stack) : constUndefined
+  const definitionFrame = (prev: StackFrame | undefined): StackFrame => ({
+    name: definitionName,
+    stack: definitionStack,
+    parent: prev
+  })
   // Built outside the traced function so the frame cannot capture its `arguments`,
   // which forked fibers inheriting the frame would otherwise keep alive.
   const makeCallFrame = (callError: Error | undefined) => (prev: StackFrame | undefined): StackFrame => ({
     name,
     stack: callError ? fnStackCleaner(() => callError.stack) : constUndefined,
-    parent: {
-      name: definitionName,
-      stack: definitionStack,
-      parent: prev
-    }
+    parent: definitionFrame(prev)
   })
+  const captureCallSite = options?.captureStackTrace !== false
 
   return defineFunctionLength(body.length, function(this: any, ...args: Array<any>) {
     let result = suspend(() => {
@@ -1466,19 +1470,24 @@ const makeFn = (
     if (!isEffect(result)) {
       return result
     }
-    const prevLimit = getStackTraceLimit()
-    let callError: Error | undefined
-    if (prevLimit !== 0) {
-      setStackTraceLimit(2)
-      callError = new globalThis.Error()
-      setStackTraceLimit(prevLimit)
+    let frame = definitionFrame
+    // Captured here so the two-frame stack starts at the caller
+    if (captureCallSite) {
+      const prevLimit = getStackTraceLimit()
+      let callError: Error | undefined
+      if (prevLimit !== 0) {
+        setStackTraceLimit(2)
+        callError = new globalThis.Error()
+        setStackTraceLimit(prevLimit)
+      }
+      frame = makeCallFrame(callError)
     }
     return updateService(
       addSpan ?
-        useSpan(name, spanOptions!, (span) => provideParentSpan(result, span)) :
+        useSpan(name, options!, (span) => provideParentSpan(result, span)) :
         result,
       CurrentStackFrame,
-      makeCallFrame(callError)
+      frame
     )
   })
 }
