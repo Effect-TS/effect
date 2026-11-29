@@ -114,12 +114,15 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
       expect(result[1]).toEqual(["Tim"])
     }))
 
-  it.effect("binds an empty array using the type inferred by PostgreSQL", () =>
+  it.effect("binds string and empty arrays using the type inferred by PostgreSQL", () =>
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
-      const ids: ReadonlyArray<string> = []
-      const rows = yield* sql`SELECT 1 WHERE 'a' = ANY(${ids})`
-      assert.deepStrictEqual(rows, [])
+      const id = "6f1c1b7e-8a37-4b8e-9d4c-1b2a3c4d5e6f"
+      assert.deepStrictEqual(yield* sql`SELECT ${id}::uuid = ANY(${[id]}) AS matches`, [{ matches: true }])
+      assert.deepStrictEqual(yield* sql`SELECT ${id}::uuid = ANY(${[]}) AS matches`, [{ matches: false }])
+      const values = ["a\"b\\c", "NULL", null, "", "{x,y}", " padded "]
+      assert.deepStrictEqual(yield* sql`SELECT ${values}::text[] AS values`, [{ values }])
+      assert.deepStrictEqual(yield* sql`SELECT ${["a", PgTypes.text("b")]} AS items`, [{ items: ["a", "b"] }])
     }))
 
   it.effect("array helper", () =>
