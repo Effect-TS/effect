@@ -1384,10 +1384,11 @@ export const fnUntraced: Effect.fn.Untraced = (
     ? function(this: any) {
       return suspend(() => fromIteratorUnsafe(body.apply(this, arguments)))
     }
-    : function(this: any) {
-      let effect = suspend(() => fromIteratorUnsafe(body.apply(this, arguments)))
+    // Rest parameters, because V8 spreads a captured `arguments` object slowly
+    : function(this: any, ...args: Array<any>) {
+      let effect = suspend(() => fromIteratorUnsafe(body.apply(this, args)))
       for (let i = 0; i < pipeables.length; i++) {
-        effect = pipeables[i](effect, ...arguments)
+        effect = pipeables[i](effect, ...args)
       }
       return effect
     }
@@ -1456,7 +1457,7 @@ const makeFn = (
 
   return defineFunctionLength(body.length, function(this: any, ...args: Array<any>) {
     let result = suspend(() => {
-      const iter = body.apply(this, arguments)
+      const iter = body.apply(this, args)
       return isEffect(iter) ? iter : fromIteratorUnsafe(iter)
     })
     for (let i = 0; i < pipeables.length; i++) {
@@ -1494,10 +1495,11 @@ export const fnUntracedEager: Effect.fn.Untraced = (
       ? function(this: any) {
         return fromIteratorEagerUnsafe(() => body.apply(this, arguments))
       }
-      : function(this: any) {
-        let effect = fromIteratorEagerUnsafe(() => body.apply(this, arguments))
+      // see fnUntraced
+      : function(this: any, ...args: Array<any>) {
+        let effect = fromIteratorEagerUnsafe(() => body.apply(this, args))
         for (const pipeable of pipeables) {
-          effect = pipeable(effect, ...arguments)
+          effect = pipeable(effect, ...args)
         }
         return effect
       }
