@@ -18,7 +18,7 @@ import * as Duration from "./Duration.ts"
 import type { Effect } from "./Effect.ts"
 import type { Exit } from "./Exit.ts"
 import { constUndefined, constVoid, dual, identity } from "./Function.ts"
-import { withFiber } from "./internal/core.ts"
+import { withFiberSucceed } from "./internal/core.ts"
 import * as InternalEffect from "./internal/effect.ts"
 import { FiberRuntimeMetricsKey as InternalFiberRuntimeMetricsKey } from "./internal/fiberCachedKeys.ts"
 import * as InternalRecord from "./internal/record.ts"
@@ -2663,7 +2663,7 @@ export const timer = (name: string, options?: {
  */
 export const value = <Input, State>(
   self: Metric<Input, State>
-): Effect<State> => withFiber((fiber) => InternalEffect.succeed(self.valueUnsafe(fiber.context)))
+): Effect<State> => withFiberSucceed((fiber) => self.valueUnsafe(fiber.context))
 
 /**
  * Modifies the metric with the specified input.
@@ -2714,11 +2714,7 @@ export const modify: {
 } = dual<
   <Input>(input: Input) => <State>(self: Metric<Input, State>) => Effect<void>,
   <Input, State>(self: Metric<Input, State>, input: Input) => Effect<void>
->(2, (self, input) =>
-  withFiber((fiber) => {
-    self.modifyUnsafe(input, fiber.context)
-    return InternalEffect.void
-  }))
+>(2, (self, input) => withFiberSucceed((fiber) => self.modifyUnsafe(input, fiber.context)))
 
 /**
  * Updates the metric with the specified input.
@@ -2779,11 +2775,7 @@ export const update: {
   <Input, State>(self: Metric<Input, State>, input: Input) => Effect<void>
 >(
   2,
-  (self, input) =>
-    withFiber((fiber) => {
-      self.updateUnsafe(input, fiber.context)
-      return InternalEffect.void
-    })
+  (self, input) => withFiberSucceed((fiber) => self.updateUnsafe(input, fiber.context))
 )
 
 /**
@@ -2850,7 +2842,7 @@ export interface Registration {
  * @since 4.0.6
  */
 export const remove = <Input, State>(self: Metric<Input, State>): Effect<void> =>
-  InternalEffect.contextWith((context) => InternalEffect.sync(() => removeUnsafe(self, context)))
+  withFiberSucceed((fiber) => removeUnsafe(self, fiber.context))
 
 /**
  * Removes the series of a metric for the attributes in the provided `Context`

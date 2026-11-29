@@ -35,24 +35,27 @@ describe("Metric", () => {
       assert.deepStrictEqual(valueB, { count: 10, incremental: false })
     }))
 
-  it.effect("update, modify and value use the context of each run", () =>
+  it.effect("update, modify, value and remove use the context of each run", () =>
     Effect.gen(function*() {
       const counter = Metric.counter(nextId())
       const update = Metric.update(counter, 2)
       const modify = Metric.modify(counter, 3)
       const value = Metric.value(counter)
-      const run = (registry: Metric.MetricRegistry) =>
-        Effect.gen(function*() {
-          const before = (yield* value).count
-          yield* update
-          yield* modify
-          return [before, (yield* value).count]
-        }).pipe(Effect.provideService(Metric.MetricRegistry, registry))
-      const registry: Metric.MetricRegistry = new Map()
+      const remove = Metric.remove(counter)
+      const run = Effect.gen(function*() {
+        const before = (yield* value).count
+        yield* update
+        yield* modify
+        const after = (yield* value).count
+        yield* remove
+        return [before, after]
+      })
+      const registryA: Metric.MetricRegistry = new Map()
+      const registryB: Metric.MetricRegistry = new Map()
 
-      assert.deepStrictEqual(yield* run(registry), [0, 5])
-      assert.deepStrictEqual(yield* run(registry), [5, 10])
-      assert.deepStrictEqual(yield* run(new Map()), [0, 5])
+      for (const registry of [registryA, registryA, registryB, registryB]) {
+        assert.deepStrictEqual(yield* run.pipe(Effect.provideService(Metric.MetricRegistry, registry)), [0, 5])
+      }
     }))
 
   it.effect("reports an update or modify that throws as a defect", () =>
