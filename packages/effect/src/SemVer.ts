@@ -159,6 +159,12 @@ const buildIdentifier = (identifier: string): string => {
   return identifier
 }
 
+// Array.from visits holes, so sparse arrays are rejected instead of skipped
+const prereleaseIdentifiers = (identifiers: ReadonlyArray<string | number> = []) =>
+  Array.from(identifiers, prereleaseIdentifier)
+
+const buildIdentifiers = (identifiers: ReadonlyArray<string> = []) => Array.from(identifiers, buildIdentifier)
+
 /** @internal */
 export type Core = Pick<SemVer, "major" | "minor" | "patch" | "prerelease">
 
@@ -325,9 +331,8 @@ export const make = (components: Components): SemVer =>
     checkComponent(components.major, "major"),
     checkComponent(components.minor, "minor"),
     checkComponent(components.patch, "patch"),
-    // Array.from visits holes, so sparse arrays are rejected instead of skipped
-    components.prerelease ? Array.from(components.prerelease, prereleaseIdentifier) : [],
-    components.build ? Array.from(components.build, buildIdentifier) : []
+    prereleaseIdentifiers(components.prerelease),
+    buildIdentifiers(components.build)
   )
 
 const parseOrThrow = (input: string): SemVer => {
@@ -690,7 +695,7 @@ export const withPrerelease: {
 } = dual(
   2,
   (self: SemVer, prerelease: ReadonlyArray<string | number>): SemVer =>
-    unchecked(self.major, self.minor, self.patch, Array.from(prerelease, prereleaseIdentifier), self.build)
+    unchecked(self.major, self.minor, self.patch, prereleaseIdentifiers(prerelease), self.build)
 )
 
 /**
@@ -712,7 +717,7 @@ export const withBuild: {
 } = dual(
   2,
   (self: SemVer, build: ReadonlyArray<string>): SemVer =>
-    unchecked(self.major, self.minor, self.patch, self.prerelease, Array.from(build, buildIdentifier))
+    unchecked(self.major, self.minor, self.patch, self.prerelease, buildIdentifiers(build))
 )
 
 /**
