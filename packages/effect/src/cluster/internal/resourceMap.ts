@@ -61,7 +61,9 @@ export class ResourceMap<K, A, E> {
 
   /** The resolved value, while its entry is attached and the map is open. */
   getUnsafe(key: K): A | undefined {
-    return MutableRef.get(this.isClosed) ? undefined : backingGet(this.entries, key)?.value
+    if (MutableRef.get(this.isClosed)) return undefined
+    const entry = backingGet(this.entries, key)
+    return entry && resolved(entry)?.value
   }
 
   hasUnsafe(key: K): boolean {
@@ -84,7 +86,6 @@ export class ResourceMap<K, A, E> {
       const entry: Entry<A, E> = {
         scope: Scope.makeUnsafe(),
         deferred: Deferred.makeUnsafe<A, E>(),
-        value: undefined,
         fiber: undefined as any,
         awaiters: 0
       }
@@ -94,9 +95,8 @@ export class ResourceMap<K, A, E> {
       entry.fiber = Effect.runForkWith(Fiber.getCurrent()!.context)(
         Effect.onExit(this.lookup(key, entry.scope), (exit) => {
           if (exit._tag === "Success") {
-            // Publish and complete in one step, so a waiter abandoning the
-            // entry never detaches a value `getUnsafe` already returned.
-            entry.value = exit.value
+            // Complete synchronously, so a waiter abandoning the entry never
+            // detaches a value `getUnsafe` already returned.
             Deferred.doneUnsafe(entry.deferred, exit)
             return Effect.void
           }
@@ -139,8 +139,10 @@ export class ResourceMap<K, A, E> {
   remove(key: K, when?: (value: A) => boolean): Effect.Effect<void> {
     return Effect.uninterruptible(Effect.suspend(() => {
       const entry = backingGet(this.entries, key)
-      if (!entry || (when && (entry.value === undefined || !when(entry.value)))) {
-        return Effect.void
+      if (!entry) return Effect.void
+      if (when) {
+        const exit = resolved(entry)
+        if (!exit || !when(exit.value)) return Effect.void
       }
       backingDelete(this.entries, key)
       return Scope.close(entry.scope, Exit.void)
@@ -168,10 +170,14 @@ type BackingMap<K, A, E> = {
 type Entry<A, E> = {
   readonly scope: Scope.Closeable
   readonly deferred: Deferred.Deferred<A, E>
-  value: A | undefined
   // Assigned as soon as the lookup is forked.
   fiber: Fiber.Fiber<unknown, unknown>
   awaiters: number
+}
+
+const resolved = <A, E>(entry: Entry<A, E>): Exit.Success<A, E> | undefined => {
+  const exit = entry.deferred.effect as Exit.Exit<A, E> | undefined
+  return exit && Exit.isSuccess(exit) ? exit : undefined
 }
 
 const backingGet = <K, A, E>(map: BackingMap<K, A, E>, key: K): Entry<A, E> | undefined => {
