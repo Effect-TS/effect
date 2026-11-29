@@ -1292,6 +1292,15 @@ const InterruptSignal = DurableDeferred.make("Workflow/InterruptSignal")
  * It requires cluster sharding and message storage, and also registers the
  * durable clock entity used for workflow wakeups.
  *
+ * **Gotchas**
+ *
+ * Do not delete stored workflow messages or replies while a runner is live.
+ * Workflow entities cache stored state until they go idle, so reusing an
+ * idempotency key after deleting rows can return stale results or leave requests
+ * unanswered. Give each test unique idempotency keys instead of clearing storage,
+ * or stop every runner sharing the store and wait for their scopes to close
+ * before clearing it.
+ *
  * @stability unstable
  * @category layers
  * @since 4.0.0

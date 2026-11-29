@@ -18,6 +18,10 @@
  * composed keys of any length are supported; shorter keys are stored as
  * plaintext, byte-compatible with rows written by previous versions.
  *
+ * Do not delete rows directly while a runner is live. Use `MessageRetention` to
+ * delete completed requests of ordinary entities, and see
+ * `ClusterWorkflowEngine.layer` for resetting workflow storage between tests.
+ *
  * On MySQL, `deleteProcessed` needs MySQL 8.0.1+ or MariaDB 10.6+ for
  * `SKIP LOCKED`. It runs at READ COMMITTED, which needs `binlog_format` `ROW`
  * or `MIXED`. Inside a caller's transaction it keeps that transaction's
