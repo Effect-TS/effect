@@ -1406,7 +1406,6 @@ const fnStackCleaner = makeStackCleaner(2)
 /** @internal */
 export const fn: typeof Effect.fn = function() {
   const nameFirst = typeof arguments[0] === "string"
-  // `Effect.fn(options)` is the only single-argument call that is not a body
   const curried = nameFirst || (arguments.length === 1 && typeof arguments[0] === "object")
   const name = nameFirst ? arguments[0] : "Effect.fn"
   const options = nameFirst ? arguments[1] : curried ? arguments[0] : undefined

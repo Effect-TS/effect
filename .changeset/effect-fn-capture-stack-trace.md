@@ -2,4 +2,4 @@
 "effect": minor
 ---
 
-Add a `captureStackTrace: false` option to `Effect.fn` that skips the per-call call-site stack while keeping the definition location and span.
+Add `captureStackTrace: false` to `Effect.fn` to skip call-site stack capture while retaining the definition location and, for named functions, the tracing span.

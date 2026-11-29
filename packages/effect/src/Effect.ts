@@ -15210,9 +15210,9 @@ export const fnUntraced: fn.Untraced = internal.fnUntraced
  * level. Each call captures its call-site stack, which is costly on hot paths.
  * Pass `captureStackTrace: false` in the named form's options, or call
  * `Effect.fn({ captureStackTrace: false })(body, ...)`, to skip it while
- * keeping the definition location and span. Additional arguments after the
- * generator body act like `pipe`
- * transforms: each transform receives the previous result and the original
+ * keeping the definition location and, for the named form, the tracing span.
+ * Additional arguments after the generator body act like `pipe` transforms:
+ * each transform receives the previous result and the original
  * function arguments. When those transforms return an `Effect`, the returned
  * effect includes stack-frame metadata and, for the named form, a tracing span.
  * Generator bodies may declare a `this` parameter; pass `{ self }` before the
