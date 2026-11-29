@@ -1231,10 +1231,10 @@ export const getOption: {
  * When both contexts contain the same service key, the service from `that`
  * overrides the service from `self`.
  *
- * A few services from `that` (at most `maxDepth` overlays in total, see
- * {@link makeUnsafe}) are added as overlays that share the map underlying
- * `self`. If one of them replaces a service in that map, or there are more,
- * `self` is copied instead.
+ * The result shares the map underlying `self` when the overlays of `self` and
+ * the services of `that` together have at most `maxDepth` distinct keys (see
+ * {@link makeUnsafe}) and none of those keys is in that map. Otherwise `self`
+ * is copied, so a replaced service is not kept alive.
  *
  * **Example** (Merging two contexts)
  *

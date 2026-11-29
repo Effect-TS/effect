@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-`Context.merge`, `Effect.provideContext` and `Effect.provide(context)` no longer copy a large context when adding a few new services to it.
+`Context.merge`, `Effect.provideContext` and `Effect.provide(context)` can avoid copying a large context when adding a few services to it.
