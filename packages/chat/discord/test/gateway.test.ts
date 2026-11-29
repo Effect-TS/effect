@@ -65,9 +65,11 @@ const host = Effect.fnUntraced(function*(
 ) {
   const inbound = yield* Queue.unbounded<any>()
   const written: Array<MessageSend> = []
+  // dfx 1.1.1 passes `onConnecting` as an Effect and reads raw payloads;
+  // 1.1.2 passes a callback and reads `{ attempt, payload }`.
   let attempt = 0
-  let onConnecting: OpenOpts["onConnecting"] = () => Effect.void
-  const open = Effect.suspend(() => onConnecting(++attempt))
+  let onConnecting: OpenOpts["onConnecting"] | Effect.Effect<void> = Effect.void
+  const open = Effect.suspend(() => Effect.isEffect(onConnecting) ? onConnecting : onConnecting(++attempt))
   const socket = Layer.succeed(
     DiscordWS,
     DiscordWS.of({
@@ -104,7 +106,7 @@ const host = Effect.fnUntraced(function*(
       payload.op === op
     ).map((payload) => payload.d)
   return {
-    receive: (payload: unknown) => Queue.offer(inbound, { attempt, payload }),
+    receive: (payload: unknown) => Queue.offer(inbound, Effect.isEffect(onConnecting) ? payload : { attempt, payload }),
     sent,
     reconnects: () => written.filter((payload) => payload === Reconnect).length,
     /** The socket opened again, as dfx's does after it drops the connection. */
