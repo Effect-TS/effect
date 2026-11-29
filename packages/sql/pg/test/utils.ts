@@ -1,6 +1,6 @@
 import { PgClient, type PgConnection } from "@effect/sql-pg"
 import { PostgreSqlContainer } from "@testcontainers/postgresql"
-import { Clock, Context, Data, type Duration, Effect, Layer, Redacted, Schedule, type Scope, String } from "effect"
+import { Clock, Context, Data, type Duration, Effect, Layer, Redacted, type Scope, String } from "effect"
 import * as Fs from "node:fs"
 import { inspect } from "node:util"
 import { getContainerRuntimeClient, Wait } from "testcontainers"
@@ -72,8 +72,10 @@ const instrumentClient = <A, E, R>(
     inner.pipe(Layer.tap(() => Effect.addFinalizer(() => marker(containerId, `${name} disposal start`))))
   )
 
-const isRemovalInProgress = (error: any) =>
-  error?.statusCode === 409 && /removal of container .* is already in progress/.test(error.json?.message)
+// 404: already removed. 409 "already in progress": Docker is still finishing an
+// earlier attempt that timed out client-side.
+const isRemoved = (error: any) =>
+  error?.statusCode === 404 || (error?.statusCode === 409 && /already in progress/.test(error.json?.message))
 
 // Shared with the regression tests so they exercise the real container finalizer.
 export const releasePgContainer = Effect.fnUntraced(
@@ -84,23 +86,20 @@ export const releasePgContainer = Effect.fnUntraced(
     lifecycleLog(id, "container-release", "start", 0)
     const client = yield* Effect.promise(() => lifecycle(id, "runtime-client", () => getContainerRuntimeClient()))
     const handle = client.container.getById(id)
-    // Force-remove in one request; retries are safe. A 404 means the container
-    // is gone. A 409 "removal ... already in progress" means Docker is still
-    // removing it after an earlier attempt timed out, so there is nothing left to do.
+    // Force-remove in one request; retries are safe because of isRemoved.
     yield* Effect.tryPromise((signal) =>
       lifecycle(
         id,
         "remove",
         () =>
           handle.remove({ force: true, v: true, abortSignal: signal }).catch((error) => {
-            if (error?.statusCode === 404 || isRemovalInProgress(error)) return
-            throw error
+            if (!isRemoved(error)) throw error
           }),
         signal
       )
     ).pipe(
       Effect.timeout(options?.removeTimeout ?? "5 seconds"),
-      Effect.retry({ times: 2, schedule: Schedule.spaced("500 millis") })
+      Effect.retry({ times: 2 })
     )
     lifecycleLog(id, "container-release", "done", 0)
   },
