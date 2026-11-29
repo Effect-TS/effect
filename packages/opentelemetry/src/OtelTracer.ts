@@ -424,7 +424,7 @@ export class OtelSpan implements Tracer.Span {
   readonly span: Otel.Span
   readonly spanId: string
   readonly traceId: string
-  #attributes: Map<string, unknown> | undefined
+  readonly attributes = new Map<string, unknown>()
   readonly sampled: boolean
   readonly parent: Option.Option<Tracer.AnySpan>
   status: Tracer.SpanStatus
@@ -475,12 +475,7 @@ export class OtelSpan implements Tracer.Span {
   attribute(key: string, value: unknown) {
     if (this.status._tag === "Ended") return
     this.span.setAttribute(key, unknownToAttributeValue(value))
-    ;(this.#attributes ??= new Map()).set(key, value)
-  }
-
-  // Created on first use: many spans never get an attribute.
-  get attributes(): ReadonlyMap<string, unknown> {
-    return this.#attributes ??= new Map()
+    this.attributes.set(key, value)
   }
 
   addLinks(links: ReadonlyArray<Tracer.SpanLink>): void {
