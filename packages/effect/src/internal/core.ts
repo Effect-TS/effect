@@ -633,8 +633,8 @@ export const InterruptorStackTrace = {
   key: "effect/Cause/InterruptorStackTrace" satisfies typeof Cause.InterruptorStackTrace.key
 } as Context.Service<Cause.InterruptorStackTrace, StackFrame>
 
-// Annotation keeps the first frame, so a built-in reason that has one needs
-// no copy. Reasons with their own `annotate` method are always passed the frame.
+// Annotation keeps the first frame, so skip it once every reason has one,
+// unless a reason has its own `annotate` method.
 const needsStackFrame = (cause: Cause.Cause<unknown>): boolean => {
   for (let i = 0; i < cause.reasons.length; i++) {
     const reason = cause.reasons[i]
