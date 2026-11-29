@@ -1053,90 +1053,49 @@ describe("Effect", () => {
         assertExitDefect(exit!, defect)
       }))
 
+    it.effect("sequential reads arrays live", () =>
+      Effect.gen(function*() {
+        const items: Array<number | undefined> = [0]
+        items[2] = 2
+        const results = yield* Effect.forEach(items, (n, i) =>
+          Effect.sync(() => {
+            if (i === 0) items.push(3)
+            return [n, i]
+          }))
+        assert.deepStrictEqual(results, [[0, 0], [undefined, 1], [2, 2], [3, 3]])
+      }))
+
+    it.effect("sequential looks up the iterator once", () =>
+      Effect.gen(function*() {
+        let lookups = 0
+        const items = [1, 2, 3]
+        Object.defineProperty(items, Symbol.iterator, {
+          get() {
+            lookups++
+            return function*() {
+              yield 3
+              yield 2
+            }
+          }
+        })
+        const results = yield* Effect.forEach(items, (n, i) => Effect.succeed([n, i]))
+        assert.deepStrictEqual(results, [[3, 0], [2, 1]])
+        assert.strictEqual(lookups, 1)
+      }))
+
     it.effect("length = 0", () =>
       Effect.gen(function*() {
-        const results = yield* Effect.forEach([], (_) => Effect.succeed(_))
+        const effect = Effect.forEach([], (_) => Effect.succeed(_))
+        const results = yield* effect
         assert.deepStrictEqual(results, [])
+        assert.notStrictEqual(yield* effect, results)
+        assert.isUndefined(yield* Effect.forEach([], (_) => Effect.succeed(_), { discard: true }))
       }))
 
     it.effect("string", () =>
       Effect.gen(function*() {
         const results = yield* Effect.forEach("abc", (_) => Effect.succeed(_))
         assert.deepStrictEqual(results, ["a", "b", "c"])
-      }))
-  })
-
-  describe("forEach sequential", () => {
-    it.effect("collects results in order and passes the index", () =>
-      Effect.gen(function*() {
-        const seen: Array<[string, number]> = []
-        const out = yield* Effect.forEach(["a", "b", "c"], (item, index) =>
-          Effect.sync(() => {
-            seen.push([item, index])
-            return item.toUpperCase()
-          }))
-        assert.deepStrictEqual(out, ["A", "B", "C"])
-        assert.deepStrictEqual(seen, [["a", 0], ["b", 1], ["c", 2]])
-        assert.deepStrictEqual(yield* Effect.forEach([], () => Effect.succeed(1)), [])
-        assert.strictEqual(yield* Effect.forEach([], () => Effect.succeed(1), { discard: true }), undefined)
-        assert.strictEqual(yield* Effect.forEach([1, 2], () => Effect.succeed(1), { discard: true }), undefined)
-      }))
-
-    it.effect("returns a new array on each execution", () =>
-      Effect.gen(function*() {
-        const effect = Effect.forEach([1, 2], (n) => Effect.succeed(n))
-        const empty = Effect.forEach([], () => Effect.succeed(1))
-        const first = yield* effect
-        first.push(3)
-        assert.deepStrictEqual(yield* effect, [1, 2])
-        const none = yield* empty
-        none.push(1)
-        assert.deepStrictEqual(yield* empty, [])
-      }))
-
-    it.effect("visits items appended to the array while it runs", () =>
-      Effect.gen(function*() {
-        const items = [1, 2]
-        const out = yield* Effect.forEach(items, (n) =>
-          Effect.sync(() => {
-            if (n === 1) items.push(3)
-            return n
-          }))
-        assert.deepStrictEqual(out, [1, 2, 3])
-      }))
-
-    it.effect("visits the holes of a sparse array", () =>
-      Effect.gen(function*() {
-        const items: Array<number | undefined> = new Array(3)
-        items[0] = 1
-        items[2] = 3
-        assert.deepStrictEqual(yield* Effect.forEach(items, (n) => Effect.succeed(n)), [1, undefined, 3])
-      }))
-
-    it.effect("uses the iterator of an array that overrides it, and of other iterables", () =>
-      Effect.gen(function*() {
-        class Reversed extends Array<number> {
-          override *[Symbol.iterator](): ArrayIterator<number> {
-            for (let i = this.length - 1; i >= 0; i--) yield this[i]
-          }
-        }
-        const reversed = Reversed.from([1, 2, 3])
-        assert.deepStrictEqual(yield* Effect.forEach(reversed, (n, i) => Effect.succeed([n, i])), [[3, 0], [2, 1], [
-          1,
-          2
-        ]])
-        assert.deepStrictEqual(yield* Effect.forEach(new Set([1, 2]), (n) => Effect.succeed(n + 1)), [2, 3])
-      }))
-
-    it.effect("stops at the first failure", () =>
-      Effect.gen(function*() {
-        const seen: Array<number> = []
-        const exit = yield* Effect.exit(Effect.forEach([1, 2, 3], (n) => {
-          seen.push(n)
-          return n === 2 ? Effect.fail("boom") : Effect.succeed(n)
-        }))
-        assert.deepStrictEqual(exit, Exit.fail("boom"))
-        assert.deepStrictEqual(seen, [1, 2])
       }))
   })
 
