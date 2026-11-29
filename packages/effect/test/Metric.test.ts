@@ -705,14 +705,16 @@ describe("Metric", () => {
   })
 
   describe("Frequency", () => {
-    it.effect("preserves earlier counts after updates", () =>
+    it.effect("reads are not changed by later updates", () =>
       Effect.gen(function*() {
         const frequency = Metric.frequency(nextId())
-        yield* Metric.update(frequency, "foo")
+        yield* Metric.update(frequency, "200")
         const before = yield* Metric.value(frequency)
-        yield* Metric.update(frequency, "foo")
-        yield* Metric.update(frequency, "bar")
-        assert.deepStrictEqual(before.occurrences, new Map([["foo", 1]]))
+        yield* Metric.update(frequency, "200")
+        yield* Metric.update(frequency, "503")
+        const after = yield* Metric.value(frequency)
+        assert.deepStrictEqual(before.occurrences, new Map([["200", 1]]))
+        assert.deepStrictEqual(after.occurrences, new Map([["200", 2], ["503", 1]]))
       }))
 
     it.effect("custom occurence with value", () =>
