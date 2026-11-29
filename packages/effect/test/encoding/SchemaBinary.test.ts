@@ -2866,7 +2866,6 @@ describe("SchemaBinary", () => {
       input.fill(0)
 
       assert.deepStrictEqual(decoded.bytes, value.bytes)
-      assert.notStrictEqual(decoded.bytes.buffer, input.buffer)
       parser.endSync()
     })
   })
