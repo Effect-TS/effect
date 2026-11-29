@@ -864,6 +864,30 @@ export const suite = (
             assert.deepStrictEqual(yield* Effect.flip(handle.exitCode), sourceError)
             assert.deepStrictEqual(yield* Effect.flip(handle.exitStatus), sourceError)
           }))
+
+        it.effect("should report a sink defect without waiting for other sinks", () =>
+          Effect.gen(function*() {
+            const handle = yield* ChildProcess.make("echo", ["x"], { stderr: Sink.die("sink-defect") }).pipe(
+              ChildProcess.pipeTo(ChildProcess.make("cat", [], { stderr: Sink.unwrap(Effect.never) })),
+              ChildProcess.pipeTo(ChildProcess.make`cat`)
+            )
+
+            const defect = yield* Effect.catchDefect(Effect.as(handle.exitCode, undefined), Effect.succeed)
+            assert.strictEqual(defect, "sink-defect")
+          }))
+
+        it.effect("should keep a settled pipeline status when an earlier stage fails later", () =>
+          Effect.gen(function*() {
+            const gate = yield* Deferred.make<void>()
+            const handle = yield* ChildProcess.make("sh", ["-c", "exec 1>&-; cat >/dev/null"], {
+              stdin: Stream.unwrap(Effect.as(Deferred.await(gate), Stream.fail(sourceError)))
+            }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
+
+            assert.strictEqual(yield* handle.exitCode, 0)
+            yield* Deferred.succeed(gate, undefined)
+            yield* TestClock.withLive(Effect.sleep("100 millis"))
+            assert.strictEqual(yield* handle.exitCode, 0)
+          }))
       })
 
       describe("error handling", () => {

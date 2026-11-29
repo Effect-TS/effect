@@ -117,15 +117,33 @@ interface Pipeline {
 
 const makePipeline = (): Pipeline => ({ failure: Deferred.makeUnsafe(), feeders: [] })
 
-const settlePipeline = <A>(
+// Settles the pipeline's status once, so a later failure cannot change a
+// reported result. A known failure is reported without waiting for the sinks.
+const settlePipeline = (
   pipeline: Pipeline,
-  status: Effect.Effect<A, PlatformError.PlatformError>
-): Effect.Effect<A, PlatformError.PlatformError> =>
-  pipeline.feeders.length === 0 ? status : Effect.flatMap(Effect.exit(status), (exit) =>
-    Effect.andThen(
-      Fiber.awaitAll(pipeline.feeders),
-      Effect.suspend(() => Deferred.isDoneUnsafe(pipeline.failure) ? Deferred.await(pipeline.failure) : exit)
-    ))
+  exitStatus: Effect.Effect<ExitStatus, PlatformError.PlatformError>
+): Effect.Effect<Effect.Effect<ExitStatus, PlatformError.PlatformError>> =>
+  Effect.cached(
+    Effect.raceFirst(
+      Deferred.await(pipeline.failure),
+      Effect.tap(exitStatus, () => Fiber.awaitAll(pipeline.feeders))
+    ).pipe(
+      Effect.flatMap((status) =>
+        Deferred.isDoneUnsafe(pipeline.failure) ? Deferred.await(pipeline.failure) : Effect.succeed(status)
+      )
+    )
+  )
+
+const toExitCode = (
+  status: ExitStatus,
+  command: ChildProcess.Command
+): Effect.Effect<ExitCode, PlatformError.PlatformError> => {
+  if (status._tag === "Exited") {
+    return Effect.succeed(status.code)
+  }
+  const error = new globalThis.Error(`Process interrupted due to receipt of signal: '${status.signal}'`)
+  return Effect.fail(toPlatformError("exitCode", error, command))
+}
 
 const processGroupGraceMillis = 1_000
 const processGroupPollIntervalMillis = 10
@@ -361,7 +379,7 @@ const makeWith = Effect.fnUntraced(function*(
     pipeline: Pipeline
   ) =>
     Stream.run(stream, sink).pipe(
-      Effect.catch((error) => Deferred.fail(pipeline.failure, error)),
+      Effect.catchCause((cause) => Deferred.failCause(pipeline.failure, cause)),
       Effect.ensuring(Effect.sync(() => readable.unpipe().resume())),
       Effect.forkScoped,
       Effect.map((fiber) => {
@@ -871,13 +889,7 @@ const makeWith = Effect.fnUntraced(function*(
             return Effect.succeed<ExitStatus>({ _tag: "Signaled", signal: signal! })
           }
         )
-        const exitCode = Effect.flatMap(exitStatus, (status) => {
-          if (status._tag === "Exited") {
-            return Effect.succeed(status.code)
-          }
-          const error = new globalThis.Error(`Process interrupted due to receipt of signal: '${status.signal}'`)
-          return Effect.fail(toPlatformError("exitCode", error, cmd))
-        })
+        const exitCode = Effect.flatMap(exitStatus, (status) => toExitCode(status, cmd))
         const kill = (options?: ChildProcess.KillOptions | undefined) =>
           terminateProcessGroup(cmd, childProcess, exitSignal, options)
 
@@ -937,6 +949,7 @@ const makeWith = Effect.fnUntraced(function*(
         }
 
         const handle = handles[handles.length - 1]
+        const exitStatus = yield* settlePipeline(state, handle.exitStatus)
         const kill = (options?: ChildProcess.KillOptions | undefined) =>
           Effect.forEach([...handles].reverse(), (handle) => Effect.ignore(handle.kill(options)), { discard: true })
         const unref = Effect.gen(function*() {
@@ -949,8 +962,8 @@ const makeWith = Effect.fnUntraced(function*(
 
         return makeHandle({
           pid: handle.pid,
-          exitCode: settlePipeline(state, handle.exitCode),
-          exitStatus: settlePipeline(state, handle.exitStatus),
+          exitCode: Effect.flatMap(exitStatus, (status) => toExitCode(status, commands[commands.length - 1])),
+          exitStatus,
           isRunning: handle.isRunning,
           kill,
           stdin: handles[0].stdin,
