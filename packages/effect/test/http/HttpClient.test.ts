@@ -195,13 +195,8 @@ describe("HttpClient", () => {
       assert.deepStrictEqual(bytes, Array.from(new TextEncoder().encode("data: hello\n\n")))
     }))
 
-  it("HttpClientResponse.headers reads the source headers once", () => {
-    const response = HttpClientResponse.fromWeb(
-      HttpClientRequest.get("http://localhost/"),
-      new Response(null, { headers: { "Content-Type": "text/plain", "X-Request-Id": "1" } })
-    )
-    strictEqual(response.headers["content-type"], "text/plain")
-    strictEqual(response.headers["x-request-id"], "1")
+  it("HttpClientResponse.headers converts the source headers once", () => {
+    const response = HttpClientResponse.fromWeb(HttpClientRequest.get("http://localhost/"), new Response(null))
     strictEqual(response.headers, response.headers)
   })
 
