@@ -157,9 +157,9 @@ const make = Effect.gen(function*() {
     pipe: ChildProcess.PipeOptions | undefined
   ): ChildProcess.StdoutConfig => {
     const config = resolveOutputOption(options, streamName)
-    const from = pipe?.from ?? "stdout"
-    return pipe !== undefined && from !== "all" && from !== streamName &&
-        outputToStdioOption(config.stream) === "piped"
+    if (pipe === undefined) return config
+    const from = pipe.from ?? "stdout"
+    return from !== "all" && from !== streamName && outputToStdioOption(config.stream) === "piped"
       ? { stream: "ignore" }
       : config
   }

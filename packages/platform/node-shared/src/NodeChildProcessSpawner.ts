@@ -324,20 +324,22 @@ const makeWith = Effect.fnUntraced(function*(
     inputFailure: Deferred.Deferred<never, PlatformError.PlatformError>
   ) => Effect.forkScoped(Stream.run(Stream.tapError(stream, (error) => Deferred.fail(inputFailure, error)), sink))
 
+  // The fd a pipe forwards to the next stage, or "all" for stdout and stderr.
+  // Invalid fd names fall back to stdout.
+  const sourceFd = (from: ChildProcess.PipeFromOption | undefined): number | "all" =>
+    from === "all" ? "all" : from === "stderr" ? 2 : ChildProcess.parseFdName(from ?? "stdout") ?? 1
+
   // A pipeline stage's outputs that are not forwarded to the next stage cannot
   // be read, so they are discarded rather than left to fill up and block it
-  const isDiscarded = (pipe: ChildProcess.PipeOptions | undefined, fd: number): boolean => {
-    if (Predicate.isUndefined(pipe)) return false
-    const from = pipe.from ?? "stdout"
-    return from === "all" ? fd > 2 : fd !== (from === "stderr" ? 2 : ChildProcess.parseFdName(from) ?? 1)
-  }
+  const isDiscarded = (forwarded: number | "all" | undefined, fd: number): boolean =>
+    forwarded !== undefined && (forwarded === "all" ? fd > 2 : fd !== forwarded)
 
   const setupAdditionalFds = Effect.fnUntraced(function*(
     command: ChildProcess.StandardCommand,
     childProcess: SpawnedProcess,
     additionalFds: ReadonlyArray<ResolvedAdditionalFd>,
     inputFailure: Deferred.Deferred<never, PlatformError.PlatformError>,
-    pipe: ChildProcess.PipeOptions | undefined
+    forwarded: number | "all" | undefined
   ) {
     if (additionalFds.length === 0) {
       return {
@@ -379,7 +381,7 @@ const makeWith = Effect.fnUntraced(function*(
       nodeStream: SpawnedProcess["stdio"][number],
       sink: Sink.Sink<Uint8Array, Uint8Array, never, PlatformError.PlatformError> | undefined
     ) => {
-      if (isDiscarded(pipe, fd)) {
+      if (isDiscarded(forwarded, fd)) {
         if (nodeStream && "read" in nodeStream) nodeStream.on("error", () => {}).resume()
         return
       }
@@ -672,42 +674,21 @@ const makeWith = Effect.fnUntraced(function*(
     yield* Deferred.await(exitSignal)
   })
 
-  /**
-   * Get the appropriate source stream from a process handle based on the
-   * `from` pipe option.
-   */
+  // The stream a pipe forwards from a process handle, given its `sourceFd`
   const getSourceStream = (
     handle: ChildProcessHandle,
-    from: ChildProcess.PipeFromOption | undefined
-  ): Stream.Stream<Uint8Array, PlatformError.PlatformError> => {
-    const fromOption = from ?? "stdout"
-    switch (fromOption) {
-      case "stdout":
-        return handle.stdout
-      case "stderr":
-        return handle.stderr
-      case "all":
-        return handle.all
-      default: {
-        // Handle fd3, fd4, etc.
-        const fd = ChildProcess.parseFdName(fromOption)
-        if (Predicate.isNotUndefined(fd)) {
-          return handle.getOutputFd(fd)
-        }
-        // Fallback to stdout for invalid fd names
-        return handle.stdout
-      }
-    }
-  }
+    fd: number | "all"
+  ): Stream.Stream<Uint8Array, PlatformError.PlatformError> =>
+    fd === "all" ? handle.all : fd === 1 ? handle.stdout : fd === 2 ? handle.stderr : handle.getOutputFd(fd)
 
   const spawnCommand: (
     command: ChildProcess.Command,
-    pipe?: ChildProcess.PipeOptions | undefined
+    forwarded?: number | "all" | undefined
   ) => Effect.Effect<
     ChildProcessHandle,
     PlatformError.PlatformError,
     Scope.Scope
-  > = Effect.fnUntraced(function*(cmd, pipe) {
+  > = Effect.fnUntraced(function*(cmd, forwarded) {
     switch (cmd._tag) {
       case "StandardCommand": {
         if (cmd.options.shell !== undefined && cmd.options.shell !== false && cmd.args.length > 0) {
@@ -723,7 +704,7 @@ const makeWith = Effect.fnUntraced(function*(
         const resolvedAdditionalFds = resolveAdditionalFds(cmd.options)
         const stdio = buildStdioArray(stdinConfig, stdoutConfig, stderrConfig, resolvedAdditionalFds)
         for (const fd of [1, 2]) {
-          if (isDiscarded(pipe, fd) && (stdio[fd] === "pipe" || stdio[fd] === "overlapped")) {
+          if (isDiscarded(forwarded, fd) && (stdio[fd] === "pipe" || stdio[fd] === "overlapped")) {
             stdio[fd] = "ignore"
           }
         }
@@ -804,7 +785,7 @@ const makeWith = Effect.fnUntraced(function*(
         const stdin = yield* Scope.provide(inputScope)(setupChildStdin(cmd, childProcess, stdinConfig, inputFailure))
         const { all, stderr, stdout } = setupChildOutputStreams(cmd, childProcess, stdoutConfig, stderrConfig)
         const { getInputFd, getOutputFd } = yield* Scope.provide(inputScope)(
-          setupAdditionalFds(cmd, childProcess, resolvedAdditionalFds, inputFailure, pipe)
+          setupAdditionalFds(cmd, childProcess, resolvedAdditionalFds, inputFailure, forwarded)
         )
         // Fails once the exit status can no longer be observed
         const isRunning = Effect.suspend(() =>
@@ -857,17 +838,15 @@ const makeWith = Effect.fnUntraced(function*(
         const { commands, pipeOptions } = flattenCommand(cmd)
         const [root, ...pipeline] = commands
 
-        const handles = [yield* spawnCommand(root, pipeOptions[0])]
+        const forwarded = pipeOptions.map((options) => sourceFd(options.from))
+
+        const handles = [yield* spawnCommand(root, forwarded[0])]
 
         for (let i = 0; i < pipeline.length; i++) {
           const command = pipeline[i]
           const options = pipeOptions[i] ?? {}
           const stdinConfig = resolveStdinOption(command.options)
-
-          // Get the appropriate stream from the source based on `from` option
-          const sourceStream = Stream.unwrap(
-            Effect.succeed(getSourceStream(handles[handles.length - 1], options.from))
-          )
+          const sourceStream = getSourceStream(handles[handles.length - 1], forwarded[i])
 
           // Pipe to a custom fd (fd3, fd4, etc.), or to stdin by default and for
           // invalid fd names
@@ -885,8 +864,9 @@ const makeWith = Effect.fnUntraced(function*(
           } else {
             stageOptions = { ...command.options, stdin: { ...stdinConfig, stream: sourceStream } }
           }
+          // `forwarded[i + 1]` is undefined for the final stage, whose outputs are returned
           handles.push(
-            yield* spawnCommand(ChildProcess.make(command.command, command.args, stageOptions), pipeOptions[i + 1])
+            yield* spawnCommand(ChildProcess.make(command.command, command.args, stageOptions), forwarded[i + 1])
           )
         }
 
