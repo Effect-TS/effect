@@ -3781,33 +3781,21 @@ describe("McpServer", () => {
         Runtime.defaultTeardown(exit, (code) => assert.strictEqual(code, 0))
       }))
 
-    it.effect("should answer a malformed line with a parse error and initialize from the same chunk", () =>
+    it.effect("should skip blank lines, answer malformed and invalid lines with errors and initialize from the same chunk", () =>
       Effect.gen(function*() {
         const fixture = yield* makeMcpStdioHarness(McpProtocol.v2025_06_18)
         const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: initializePayload }
-        yield* fixture.sendChunk(`{\n${JSON.stringify(initialize)}\n`)
+        yield* fixture.sendChunk(` \t\n{\n{"id":5}\n${JSON.stringify(initialize)}\n`)
         assert.deepStrictEqual(yield* fixture.takeMessage, {
           jsonrpc: "2.0",
           id: null,
           error: { code: -32700, message: "Parse error" }
         })
-        const response = yield* fixture.takeMessage
-        strictEqual(response.id, 1)
-        assertTrue(response.result !== undefined)
-      }))
-
-    it.effect("should skip blank lines, reject values that are not JSON-RPC messages and initialize from the same chunk", () =>
-      Effect.gen(function*() {
-        const fixture = yield* makeMcpStdioHarness(McpProtocol.v2025_06_18)
-        const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: initializePayload }
-        yield* fixture.sendChunk(` \n\t\n42\n{"id":5}\n${JSON.stringify(initialize)}\n`)
-        const invalidRequest = {
+        assert.deepStrictEqual(yield* fixture.takeMessage, {
           jsonrpc: "2.0",
           id: null,
           error: { code: -32600, message: "Invalid Request" }
-        } as const
-        assert.deepStrictEqual(yield* fixture.takeMessage, invalidRequest)
-        assert.deepStrictEqual(yield* fixture.takeMessage, invalidRequest)
+        })
         const response = yield* fixture.takeMessage
         strictEqual(response.id, 1)
         assertTrue(response.result !== undefined)

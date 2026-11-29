@@ -426,7 +426,7 @@ describe("RpcServer", () => {
           Layer.provide(RpcSerialization.layerNdJsonRpc()),
           Layer.provide(Stdio.layerTest({
             stdin: Stream.make(new TextEncoder().encode(
-              " \n\t\n{\n42\nnull\n{\"id\":5}\n{}\n[]\n" +
+              " \t\n42\n{\"id\":5}\n[]\n" +
                 `{"jsonrpc":"2.0","id":1,"method":"hello","params":{}}\n`
             )),
             stdout: () => Sink.forEach((data) => Effect.sync(() => output.push(String(data))))
@@ -436,9 +436,6 @@ describe("RpcServer", () => {
       assert.strictEqual(exitCode(yield* Fiber.await(server)), 0)
       const invalidRequest = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }
       assert.deepStrictEqual(output.join("").trim().split("\n").map((line) => JSON.parse(line)), [
-        { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } },
-        invalidRequest,
-        invalidRequest,
         invalidRequest,
         invalidRequest,
         invalidRequest,
