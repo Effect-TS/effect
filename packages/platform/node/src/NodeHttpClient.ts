@@ -953,6 +953,11 @@ class NodeHttpResponse extends NodeHttpIncomingMessage<Error.HttpClientError> im
     return this.source.statusCode!
   }
 
+  cachedHeaders?: Headers.Headers
+  override get headers(): Headers.Headers {
+    return this.cachedHeaders ??= super.headers
+  }
+
   get upgrade(): Effect.Effect<Socket.Socket, Error.HttpClientError> {
     return upgradeSocket(this, this.upgraded)
   }
