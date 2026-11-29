@@ -471,8 +471,7 @@ export const isRedactedName = (
   return false
 }
 
-// Same result as comparing `toLowerCase()` of both strings, without allocating unless a
-// differing character is non-ASCII.
+// Equivalent to `a.toLowerCase() === b.toLowerCase()`; allocates only when a differing character is non-ASCII.
 const equalsIgnoreCase = (a: string, b: string): boolean => {
   const length = Math.min(a.length, b.length)
   for (let i = 0; i < length; i++) {
@@ -484,7 +483,7 @@ const equalsIgnoreCase = (a: string, b: string): boolean => {
       if (lower !== (y | 32) || lower < 97 || lower > 122) return false
     }
   }
-  // Both prefixes lower-case to the same length and each extra character adds at least one more.
+  // Equal prefixes lower-case to equal lengths, and no character lower-cases to nothing.
   return a.length === b.length
 }
 
