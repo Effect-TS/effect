@@ -908,10 +908,9 @@ export const makeIndexedDb = (options?: {
                   store.put(encodeEntryIdb(entry))
                   sequence.add(entry.id as IDBValidKey)
                 }
-                onTransactionDone(tx, "writeMany", resume, constVoid)
+                onTransactionDone(tx, "writeMany", resume, () => external?.post(committed))
               })),
-              Effect.tap(PubSub.publishAll(pubsub, committed)),
-              Effect.tap(Effect.sync(() => external.post(committed)))
+              Effect.tap(PubSub.publishAll(pubsub, committed))
             )
           )
         )
@@ -971,10 +970,8 @@ export const makeIndexedDb = (options?: {
           ? yield* options.compact(uncommittedRemotes)
           : uncommittedRemotes.map((remoteEntry) => remoteEntry.entry)
 
-        let applied: ReadonlyArray<Entry> = []
-        if (Arr.isReadonlyArrayNonEmpty(compacted)) {
-          const index = new ConflictIndex(compacted)
-          applied = index.batch
+        const index = Arr.isReadonlyArrayNonEmpty(compacted) ? new ConflictIndex(compacted) : undefined
+        if (index) {
           yield* Effect.callback<void, EventJournalError>((resume) => {
             const tx = db.transaction("entries", "readonly")
             const conflicts = tx.objectStore("entries").index("conflict")
@@ -1013,11 +1010,12 @@ export const makeIndexedDb = (options?: {
             "nextSequence",
             () => nextSequenceAfter(options.entries)
           )
-          onTransactionDone(tx, "writeFromRemote", resume, constVoid)
+          // Other tabs get what the handlers applied, in their order, not the stored inputs.
+          onTransactionDone(tx, "writeFromRemote", resume, () => {
+            if (index) external?.post(index.batch)
+          })
           return Effect.sync(() => tx.abort())
         })
-        // Other tabs get what the handlers applied, in their order, not the stored inputs.
-        external.post(applied)
         yield* warnIfAhead(clock, uncommittedRemotes.map((remoteEntry) => remoteEntry.entry.id))
         return {
           duplicateEntries
@@ -1098,7 +1096,7 @@ export const makeIndexedDb = (options?: {
           return Effect.sync(() => tx.abort())
         }),
       changes: PubSub.subscribe(pubsub),
-      externalChanges: external.changes,
+      externalChanges: external?.changes,
       destroy: Effect.sync(() => {
         indexedDB.deleteDatabase(database)
       }),
@@ -1137,26 +1135,24 @@ export const advanceSequence = (
   return next
 }
 
-// Same-origin code can write the shared database directly, so messages are only
-// checked for shape.
+// Same-origin code can write the shared database directly, so messages are
+// trusted like its rows.
 const makeTabChannel = Effect.fnUntraced(function*(database: string) {
-  if (typeof BroadcastChannel === "undefined") {
-    return { post: constVoid as (entries: ReadonlyArray<Entry>) => void, changes: undefined }
-  }
+  if (typeof BroadcastChannel === "undefined") return undefined
   const channel = yield* Effect.acquireRelease(
     Effect.sync(() => new BroadcastChannel(`effect/eventlog/EventJournal/${database}`)),
     (channel) => Effect.sync(() => channel.close())
   )
   const pubsub = yield* PubSub.unbounded<Entry>()
   channel.onmessage = ({ data }) => {
-    const entries = decodeTabMessage(data)
-    if (entries._tag === "Some") { for (const entry of entries.value) PubSub.publishUnsafe(pubsub, entry) }
+    if (!Array.isArray(data)) return
+    for (const row of data) PubSub.publishUnsafe(pubsub, entryFromIdb(row))
   }
   return {
+    // `postMessage` clones entries to plain rows.
     post: (entries: ReadonlyArray<Entry>) => {
-      if (entries.length === 0) return
       try {
-        channel.postMessage(entries.map((entry) => encodeEntryIdb(entry)))
+        channel.postMessage(entries)
       } catch {
         // The channel closes with the scope; a commit finishing during teardown is not announced.
       }
@@ -1164,8 +1160,6 @@ const makeTabChannel = Effect.fnUntraced(function*(database: string) {
     changes: PubSub.subscribe(pubsub)
   }
 })
-
-const decodeTabMessage = Schema.decodeUnknownOption(Schema.Array(Entry))
 
 const makeBrowserWithLock = Effect.fnUntraced(function*(key: string) {
   if (typeof navigator !== "undefined" && "locks" in navigator) {
