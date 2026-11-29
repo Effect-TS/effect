@@ -139,19 +139,20 @@ const postTask = (scheduler: TaskScheduler, f: () => void) => {
   }
 }
 
-const setTimer: (f: () => void) => () => void = typeof (globalThis as { setImmediate?: unknown }).setImmediate === "function"
-  ? (f) => {
-    // @ts-ignore
-    const timer = globalThis.setImmediate(f)
-    // @ts-ignore
-    return (): void => globalThis.clearImmediate(timer)
-  }
-  : (f) => {
-    const scheduler = (globalThis as { scheduler?: Partial<TaskScheduler> }).scheduler
-    if (typeof scheduler?.postTask === "function") return postTask(scheduler as TaskScheduler, f)
-    const timer = setTimeout(f, 0)
-    return (): void => clearTimeout(timer)
-  }
+const setTimer: (f: () => void) => () => void =
+  typeof (globalThis as { setImmediate?: unknown }).setImmediate === "function"
+    ? (f) => {
+      // @ts-ignore
+      const timer = globalThis.setImmediate(f)
+      // @ts-ignore
+      return (): void => globalThis.clearImmediate(timer)
+    }
+    : (f) => {
+      const scheduler = (globalThis as { scheduler?: Partial<TaskScheduler> }).scheduler
+      if (typeof scheduler?.postTask === "function") return postTask(scheduler as TaskScheduler, f)
+      const timer = setTimeout(f, 0)
+      return (): void => clearTimeout(timer)
+    }
 
 // Some runtimes (e.g. Cloudflare Workers) throw when a timer is set in global
 // scope. Fall back to a microtask so effects can still yield at module load.
