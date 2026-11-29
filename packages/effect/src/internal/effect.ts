@@ -6306,7 +6306,7 @@ const withSpanAndFrame = <A, E, R>(
   self: Effect.Effect<A, E, R>,
   name: string,
   options: Tracer.SpanOptionsNoTrace | undefined,
-  makeFrame: (parent: StackFrame | undefined, spanName: string) => StackFrame
+  makeFrame: (parent: StackFrame | undefined, span: Tracer.Span | undefined) => StackFrame
 ): Effect.Effect<A, E, R> =>
   withFiber((fiber) => {
     const prevContext = fiber.context
@@ -6315,12 +6315,19 @@ const withSpanAndFrame = <A, E, R>(
     try {
       span = makeSpanUnsafe(fiber, name, options)
     } catch (defect) {
-      return dieInFrame(defect, makeFrame(parent, name))
+      return dieInFrame(defect, makeFrame(parent, undefined))
     }
-    // The tracer may rename the span, so name the frame after the returned span.
-    const frame = makeFrame(parent, span.name)
     const clock = fiber.getRef(ClockRef)
     const timingEnabled = fiber.getRef(TracerTimingEnabled)
+    let frame: StackFrame
+    try {
+      frame = makeFrame(parent, span)
+    } catch (defect) {
+      // `self` never runs, so end the span here.
+      const exit = exitDie(defect)
+      endSpanUnsafe(span, exit, clock, timingEnabled)
+      return exit
+    }
     fiber.setContext(Context.add(Context.add(prevContext, CurrentStackFrame, frame), Tracer.ParentSpan, span))
     onExitUnsafe(fiber, (exit) => {
       fiber.setContext(prevContext)
@@ -6382,8 +6389,9 @@ export const withSpan: {
   const traceOptions = addSpanStackTrace(arguments[2])
   const captured = traceOptions?.captureStackTrace
   const stack = typeof captured === "function" ? captured : constUndefined
-  const makeFrame = (parent: StackFrame | undefined, spanName: string): StackFrame => ({
-    name: spanName,
+  // The tracer may rename the span, so name the frame after the returned span.
+  const makeFrame = (parent: StackFrame | undefined, span: Tracer.Span | undefined): StackFrame => ({
+    name: span ? span.name : name,
     stack,
     parent
   })

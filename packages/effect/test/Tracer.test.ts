@@ -325,6 +325,36 @@ describe("Tracer", () => {
           assert.match(Cause.pretty(cause), /at traced \([^)]*Tracer\.test\.ts:\d+:\d+\)/)
         }
       }))
+
+    it.effect("ends the span once when reading its name throws", () =>
+      Effect.gen(function*() {
+        const defect = new Error("name failed")
+        const ends: Array<Exit.Exit<unknown, unknown>> = []
+        const tracer = Tracer.make({
+          span: (options) =>
+            Object.defineProperties(new Tracer.NativeSpan(options), {
+              name: {
+                get: () => {
+                  throw defect
+                }
+              },
+              end: { value: (_: bigint, exit: Exit.Exit<unknown, unknown>) => ends.push(exit) }
+            })
+        })
+
+        strictEqual(
+          yield* Effect.fn("traced")(function*() {
+            return 1
+          })().pipe(Effect.withTracer(tracer)),
+          1
+        )
+        const exit = yield* Effect.void.pipe(Effect.withSpan("span"), Effect.withTracer(tracer), Effect.exit)
+
+        deepStrictEqual(ends.map(Exit.isSuccess), [true, false])
+        for (const failed of [exit, ends[1]]) {
+          assert.isTrue(Exit.isFailure(failed) && Cause.squash(failed.cause) === defect)
+        }
+      }))
   })
 
   describe("Effect.useSpan", () => {
