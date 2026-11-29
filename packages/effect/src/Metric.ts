@@ -1682,11 +1682,10 @@ abstract class Metric$<in Input, out State> implements Metric<Input, State> {
   declare readonly Input: Contravariant<Input>
   declare readonly State: Covariant<State>
 
-  // The series last resolved through this metric, and the contextual attribute
-  // set it was resolved for.
+  // The last series resolved through this metric and its contextual attributes.
   #extraAttributes: Metric.AttributeSet | undefined
   #series: Series | undefined
-  // Every series resolved by this metric, by serialized contextual attributes.
+  // Series resolved by this metric, keyed by serialized contextual attributes.
   #cache: Map<string, Series> | undefined
 
   readonly id: string
@@ -1703,8 +1702,8 @@ abstract class Metric$<in Input, out State> implements Metric<Input, State> {
     this.attributes = attributes
   }
 
-  // `slot` is the metric the caller holds. It remembers the last series, so
-  // wrappers of one metric do not evict each other.
+  // `slot` is the metric the caller holds. It keeps its own last series, so
+  // sibling wrappers do not evict each other.
   valueUnsafe(context: Context.Context<never>, slot?: Metric$<any, any>): State {
     return this.hook(context, slot).get(context)
   }
@@ -1752,16 +1751,15 @@ abstract class Metric$<in Input, out State> implements Metric<Input, State> {
     }
   }
 
-  // Merges the attributes once per contextual attribute set, so series key and
-  // metadata share the result.
+  // Series key and metadata share one merged attribute set.
   private series(context: Context.Context<never>, slot: Metric$<any, any> = this): Series {
     // A wrapper from another copy of this module lacks the private fields.
     if (!(#series in slot)) return this.series(context)
     const extraAttributes = Context.get(context, CurrentMetricAttributes)
     if (extraAttributes !== slot.#extraAttributes) {
       slot.#extraAttributes = extraAttributes
-      // Recognizes a set seen before under another identity, such as a
-      // wrapper built on every update. Insertion order is enough for that.
+      // Finds a known set under a new object, such as a wrapper built per
+      // update. A different key order only costs a miss.
       const seen = JSON.stringify(extraAttributes)
       const cache = this.#cache ??= new Map()
       let series = cache.get(seen)
@@ -2058,8 +2056,8 @@ class MetricTransform<Input, out State, in Input2> extends Metric$<Input2, State
   readonly metric: Metric$<Input, State>
   readonly mapInput: (input: Input2, context: Context.Context<never>) => Input
   readonly mapContext: (context: Context.Context<never>) => Context.Context<never>
-  // The attributes added by `withAttributes`, so a nested call can collapse
-  // into one wrapper.
+  // Attributes added by `withAttributes`, so nested calls collapse into one
+  // wrapper.
   readonly added: Metric.Attributes | undefined
 
   constructor(
@@ -3125,8 +3123,8 @@ export const withAttributes: {
   self: Metric<Input, State>,
   attributes: Metric.Attributes
 ): Metric<Input, State> => {
-  // Wrapping a `withAttributes` wrapper adds to it instead, so sibling wrappers
-  // of a shared one pass the base metric stable attribute sets.
+  // Collapse nested wrappers, inner attributes winning, so siblings of a shared
+  // wrapper pass the base metric stable attribute sets.
   if (self instanceof MetricTransform && self.added !== undefined) {
     attributes = mergeAttributes(attributes, self.added)
     self = self.metric
