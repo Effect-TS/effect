@@ -122,6 +122,15 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
       assert.deepStrictEqual(rows, [])
     }))
 
+  it.effect("binds a string array using the type inferred by PostgreSQL", () =>
+    Effect.gen(function*() {
+      const sql = yield* SqlClient.SqlClient
+      const id = "6f1c1b7e-8a37-4b8e-9d4c-1b2a3c4d5e6f"
+      assert.deepStrictEqual(yield* sql`SELECT ${id}::uuid = ANY(${[id]}) AS matches`, [{ matches: true }])
+      const values = ["a\"b\\c", "NULL", null, "", "{x,y}", " padded "]
+      assert.deepStrictEqual(yield* sql`SELECT ${values}::text[] AS values`, [{ values }])
+    }))
+
   it.effect("array helper", () =>
     Effect.gen(function*() {
       const sql = yield* PgClient.PgClient

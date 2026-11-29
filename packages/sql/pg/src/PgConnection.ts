@@ -1106,12 +1106,19 @@ const inferScalar = (value: unknown): PgTypes.Parameter => {
   throw new PgTypes.CodecError({ message: `Cannot infer a PostgreSQL type for ${String(value)}` })
 }
 
+/** Array text with every element quoted, so the string `"NULL"` stays distinct from SQL `NULL`. */
+const arrayLiteral = (values: ReadonlyArray<unknown>): string => {
+  let literal = "{"
+  for (let index = 0; index < values.length; index++) {
+    if (index > 0) literal += ","
+    const value = values[index]
+    literal += value === null ? "NULL" : `"${String(value).replace(/[\\"]/g, "\\$&")}"`
+  }
+  return literal + "}"
+}
+
 const inferParameter = (value: unknown, registry: PgTypes.Registry | undefined): PgTypes.Parameter => {
   if (!Array.isArray(value)) return inferScalar(value)
-  if (value.length === 0) {
-    // Let the backend infer the array type from the statement, as for scalar strings.
-    return inferredParameter(0, "{}")
-  }
   let elementOid: number | undefined
   const values: Array<unknown> = new Array(value.length)
   for (let index = 0; index < value.length; index++) {
@@ -1120,26 +1127,21 @@ const inferParameter = (value: unknown, registry: PgTypes.Registry | undefined):
       throw new PgTypes.CodecError({ message: "Nested array parameters are not supported" })
     }
     const parameter = inferScalar(element)
-    // A scalar string binds untyped, but an array names its element type.
-    let oid = parameter.oid
-    if (oid === 0) {
-      if (parameter.value === null) {
-        values[index] = null
-        continue
-      }
-      oid = PgTypes.OID.text
-    }
     if (Array.isArray(parameter.value)) {
       throw new PgTypes.CodecError({ message: "Nested array parameters are not supported" })
     }
-    if (elementOid === undefined) elementOid = oid
-    else if (elementOid !== oid) {
+    values[index] = parameter.value
+    // An untyped null fits any element type.
+    if (parameter.oid === 0 && parameter.value === null) continue
+    if (elementOid === undefined) elementOid = parameter.oid
+    else if (elementOid !== parameter.oid) {
       throw new PgTypes.CodecError({ message: "Array parameter elements must have the same inferred OID" })
     }
-    values[index] = parameter.value
   }
-  if (elementOid === undefined) {
-    throw new PgTypes.CodecError({ message: "Cannot infer the type of an array containing only null values" })
+  if (elementOid === undefined || elementOid === 0) {
+    // Strings, nulls, or no elements: let the backend infer the array type
+    // from the statement, as for scalar strings.
+    return inferredParameter(0, arrayLiteral(values))
   }
   const arrayOid = PgTypes.arrayOidFor(elementOid, registry)
   if (arrayOid === undefined) {
