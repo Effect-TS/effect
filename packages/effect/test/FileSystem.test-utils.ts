@@ -710,7 +710,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
       }).pipe(Effect.scoped)
     ))
 
-  it("remove deletes empty directories, requires recursive for non-empty directories and force for missing paths", () =>
+  it("remove deletes empty directories, requires recursive for non-empty ones and force for missing paths", () =>
     runPromise(
       Effect.gen(function*() {
         const fs = yield* Fs.FileSystem
