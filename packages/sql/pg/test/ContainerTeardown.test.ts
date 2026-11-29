@@ -66,7 +66,6 @@ describe("PostgreSQL container lifecycle", () => {
         )
       } else if (id === "remove-fails") {
         if (steps.length === 1) return void response.flushHeaders()
-        // A conflict from another operation must still fail teardown.
         response.writeHead(409).end(
           JSON.stringify({ message: `restart of container ${id} is already in progress` })
         )

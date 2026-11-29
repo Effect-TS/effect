@@ -72,8 +72,8 @@ const instrumentClient = <A, E, R>(
     inner.pipe(Layer.tap(() => Effect.addFinalizer(() => marker(containerId, `${name} disposal start`))))
   )
 
-// 404: already removed. 409 "removal ... already in progress": Docker is still
-// finishing an earlier attempt that timed out client-side.
+// Docker can keep removing after a client timeout, so teardown accepts
+// "removal already in progress" without waiting for removal to finish.
 const isRemoved = (error: any) =>
   error?.statusCode === 404 ||
   (error?.statusCode === 409 && /removal of container .* is already in progress/.test(error.json?.message))
@@ -87,7 +87,6 @@ export const releasePgContainer = Effect.fnUntraced(
     lifecycleLog(id, "container-release", "start", 0)
     const client = yield* Effect.promise(() => lifecycle(id, "runtime-client", () => getContainerRuntimeClient()))
     const handle = client.container.getById(id)
-    // Force-remove in one request; retries are safe because of isRemoved.
     yield* Effect.tryPromise((signal) =>
       lifecycle(
         id,
