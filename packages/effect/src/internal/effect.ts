@@ -5105,9 +5105,10 @@ const forEachSequential = <A, B, E, R>(
   const iterate = iterable[Symbol.iterator]
   let index = 0
   let loop: Effect.Effect<void, E, R>
-  if (iterate === arrayValues) {
-    // Reads and truncates `length` once per step, as the array iterator does,
-    // without allocating a result object per item.
+  if (iterate === arrayValues && Array.isArray(iterable)) {
+    // Reads and truncates `length` once per step, as the array iterator does
+    // (proxies over arrays can return any length), without allocating a result
+    // object per item. Typed arrays and other receivers use the iterator.
     const items = iterable as ReadonlyArray<A>
     let length = Math.trunc(items.length)
     if (!(length > 0)) return out ? succeed(out) : void_

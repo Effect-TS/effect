@@ -1057,17 +1057,19 @@ describe("Effect", () => {
       Effect.gen(function*() {
         const lengths = [1, 2, 2.5]
         let reads = 0
-        const items = {
-          0: "a",
-          2: "c",
-          get length() {
-            return lengths[reads++]
-          },
-          [Symbol.iterator]: Array.prototype[Symbol.iterator]
-        }
+        const target = ["a"]
+        target[2] = "c"
+        const items = new Proxy(target, {
+          get: (target, key) => key === "length" ? lengths[reads++] : Reflect.get(target, key)
+        })
         const results = yield* Effect.forEach(items, (s, i) => Effect.succeed([s, i]))
         assert.deepStrictEqual(results, [["a", 0], [undefined, 1]])
         assert.strictEqual(reads, 3)
+
+        const bytes = new Uint8Array([40, 41])
+        Object.defineProperty(bytes, "length", { value: 1 })
+        Object.defineProperty(bytes, Symbol.iterator, { value: Array.prototype[Symbol.iterator] })
+        assert.deepStrictEqual(yield* Effect.forEach(bytes, (n) => Effect.succeed(n)), [40, 41])
       }))
 
     it.effect("sequential looks up the iterator once", () =>
