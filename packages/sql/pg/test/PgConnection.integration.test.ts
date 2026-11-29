@@ -406,14 +406,19 @@ it.layer(PgContainer.layer, { timeout: "30 seconds" })("PgConnection", (it) => {
       assert.deepStrictEqual(result, [[true, [interval]]])
     }))
 
-  it.effect("fails to infer an object with more keys than an interval", () =>
+  it.effect("does not infer an interval for objects with other own fields", () =>
     Effect.gen(function*() {
       const connection = yield* makeConnection()
-      const error = yield* Effect.flip(
-        connection.query("SELECT $1", [{ months: 0, days: 0, microseconds: BigInt(0), extra: 1 }])
-      )
-      assert.instanceOf(error.reason.cause, PgTypes.CodecError)
-      assert.include((error.reason.cause as PgTypes.CodecError).message, "Cannot infer a PostgreSQL type")
+      const values = [
+        { months: 0, days: 0, microseconds: BigInt(0), extra: 1 },
+        // `microseconds` is inherited, so the own fields are months, days and extra.
+        Object.assign(Object.create({ microseconds: BigInt(0) }), { months: 0, days: 0, extra: 1 })
+      ]
+      for (const value of values) {
+        const error = yield* Effect.flip(connection.query("SELECT $1", [value]))
+        assert.instanceOf(error.reason.cause, PgTypes.CodecError)
+        assert.include((error.reason.cause as PgTypes.CodecError).message, "Cannot infer a PostgreSQL type")
+      }
     }))
 
   it.effect("reparses a statement whose first execution failed at bind", () =>
