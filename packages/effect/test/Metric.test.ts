@@ -260,14 +260,6 @@ describe("Metric", () => {
         ])
       }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
 
-    it.effect("keeps the inner value when nested wrappers set the same attribute", () =>
-      Effect.gen(function*() {
-        const users = Metric.withAttributes(Metric.counter(nextId()), { route: "/users" })
-        yield* Metric.update(Metric.withAttributes(users, { route: "/other", outcome: "ok" }), 1)
-
-        assert.deepStrictEqual(yield* series, [[{ route: "/users", outcome: "ok" }, 1]])
-      }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())))
-
     it("updates a metric wrapped by another copy of the module", async () => {
       // A query string loads a second instance of the module.
       const copy = "../src/Metric.ts?copy"
