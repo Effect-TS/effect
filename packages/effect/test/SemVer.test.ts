@@ -4,6 +4,8 @@ import { Array, Equal, Hash, Option, pipe, Result, SemVer } from "effect"
 
 const $ = SemVer.parseUnsafe
 const fmt = SemVer.format
+// A hole whose iterator yields nothing, so only index-based validation sees it
+const sparse = Object.assign(new globalThis.Array<string>(1), { [Symbol.iterator]: [].values.bind([]) })
 
 describe("SemVer", () => {
   it("parses and formats SemVer 2.0.0 strings", () => {
@@ -69,9 +71,9 @@ describe("SemVer", () => {
         { major: 0, minor: 0, patch: Number.MAX_SAFE_INTEGER + 1 },
         { major: 0, minor: 0, patch: 0, prerelease: ["01"] },
         { major: 0, minor: 0, patch: 0, prerelease: ["a.b"] },
-        { major: 0, minor: 0, patch: 0, prerelease: new globalThis.Array(1) },
+        { major: 0, minor: 0, patch: 0, prerelease: sparse },
         { major: 0, minor: 0, patch: 0, build: [""] },
-        { major: 0, minor: 0, patch: 0, build: new globalThis.Array(1) },
+        { major: 0, minor: 0, patch: 0, build: sparse },
         { major: 0, minor: 0, patch: 0, build: "sha" as unknown as ReadonlyArray<string> }
       ]
     ) {
@@ -144,10 +146,10 @@ describe("SemVer", () => {
     strictEqual(fmt(SemVer.release($("1.2.3-rc.1+b"))), "1.2.3")
     throws(() => SemVer.withPrerelease($("1.2.3"), ["01"]))
     throws(() => SemVer.withBuild($("1.2.3"), ["a.b"]))
-    throws(() => SemVer.withPrerelease($("1.2.3"), new globalThis.Array(1)), (error) => {
+    throws(() => SemVer.withPrerelease($("1.2.3"), sparse), (error) => {
       assertTrue(SemVer.isSemVerError(error))
     })
-    throws(() => SemVer.withBuild($("1.2.3"), new globalThis.Array(1)), (error) => {
+    throws(() => SemVer.withBuild($("1.2.3"), sparse), (error) => {
       assertTrue(SemVer.isSemVerError(error))
     })
   })
