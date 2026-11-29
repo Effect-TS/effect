@@ -410,7 +410,7 @@ export const decode = <IE = never, Done = unknown>(options?: {
             }
           }
           if (start < chunk.length) {
-            // Copy, so a reused upstream buffer cannot change the line
+            // Copy, as the upstream may reuse its buffer. `Buffer#slice` returns a view.
             pending.push(new Uint8Array(chunk.subarray(start)))
             pendingBytes += chunk.length - start
           }
