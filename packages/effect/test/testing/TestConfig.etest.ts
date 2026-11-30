@@ -2,7 +2,7 @@ import { assert } from "@effect/vitest"
 
 import { Duration, Effect, FileSystem, Layer, Path, PathFilter } from "effect"
 
-import { Test, TestConfig, TestExecutor, TestLoader, TestRpc, TestRunner } from "effect/testing"
+import { Test, TestConfig, TestLoader, TestRunner } from "effect/testing"
 
 import { fileURLToPath } from "node:url"
 
@@ -139,31 +139,6 @@ export const testConfig = Test.suite("TestConfig", [
     assert.deepStrictEqual(error.projects, ["unit", "all"])
     assert.strictEqual(error.file, "/repo/src/a.test.ts")
   }).pipe(Test.provide(fileSystem)),
-  Test.test("run discovers the jobs of a configuration and runs them", function*() {
-    const config = yield* decode({
-      projects: [{ name: "unit", files: "src/**/*.test.ts", isolate: false }],
-      bail: 1
-    })
-    const summary = yield* TestConfig.run(config, { root: "/repo" })
-    assert.strictEqual(summary.passed, 1)
-    assert.strictEqual(summary.failed, 1)
-  }).pipe(
-    Test.provide(
-      // workers where each file is one test, which fails for b.test.ts
-      Layer.succeed(TestRunner.Workers, {
-        capacity: "unbounded",
-        spawn: () =>
-          Effect.succeed(TestRpc.Client.of({
-            Run: ({ module, options }) =>
-              TestExecutor.stream(
-                Test.test(module.url, module.url.endsWith("b.test.ts") ? Effect.fail("nope") : Effect.void),
-                options
-              )
-          }))
-      })
-    ),
-    Test.provide(fileSystem)
-  ),
   Test.test("load imports a configuration module and validates its default export", function*() {
     const config = yield* TestConfig.load(fileURLToPath(new URL("./fixtures/test-config.ts", import.meta.url)))
     assert.strictEqual(config.maxWorkers, 2)

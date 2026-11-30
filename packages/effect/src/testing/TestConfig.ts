@@ -12,9 +12,8 @@
  *   take. Compose `files` with `PathFilter`, such as restricting it with
  *   {@link ignored} to leave out `node_modules` and `.git`.
  * - {@link jobs} discovers the files of every project as `TestRunner.Job`s. A
- *   file may belong to one project only.
- * - {@link run} discovers the jobs of a configuration and runs them with
- *   `TestRunner`.
+ *   file may belong to one project only. Run them with `TestRunner.run`,
+ *   within the limits of the configuration (`maxWorkers`, `bail`).
  * - A configuration is data, validated with the {@link Config} schema, so it
  *   can come from a module ({@link load}), a file or a command line.
  *
@@ -56,7 +55,7 @@ import * as Schema from "../Schema.ts"
 import * as Test from "./Test.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 import type * as TestLoader from "./TestLoader.ts"
-import * as TestRunner from "./TestRunner.ts"
+import type * as TestRunner from "./TestRunner.ts"
 
 const isRule = (u: unknown): u is PathFilter.Rule =>
   Predicate.hasProperty(u, "_tag") && (u._tag === "Include" || u._tag === "Exclude") &&
@@ -333,29 +332,3 @@ export const jobs = (
     }
     return discovered
   })
-
-/**
- * Discovers the jobs of a configuration ({@link jobs}) and runs them with
- * `TestRunner.run`, within the limits of the configuration.
- *
- * @stability unstable
- * @category running
- * @since 4.1.8
- */
-export const run = (
-  config: Config,
-  options: {
-    readonly root: string
-    readonly onEvent?: ((event: TestRunner.Event) => Effect.Effect<void>) | undefined
-  }
-): Effect.Effect<
-  TestRunner.Summary,
-  PlatformError | ProjectOverlapError,
-  FileSystem.FileSystem | Path.Path | TestRunner.Workers
-> =>
-  Effect.flatMap(jobs(config, options), (discovered) =>
-    TestRunner.run(discovered, {
-      maxWorkers: config.maxWorkers,
-      bail: config.bail,
-      onEvent: options.onEvent
-    }))

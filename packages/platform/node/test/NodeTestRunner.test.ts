@@ -107,8 +107,9 @@ describe("NodeTestRunner", () => {
         maxWorkers: 2
       })
       const started: Array<string> = []
-      const summary = yield* TestConfig.run(config, {
-        root: fixtures,
+      const jobs = yield* TestConfig.jobs(config, { root: fixtures })
+      const summary = yield* TestRunner.run(jobs, {
+        maxWorkers: config.maxWorkers,
         onEvent: (event) =>
           Effect.sync(() => {
             if (event._tag === "FileStarted") started.push(`${event.project} ${event.file.slice(fixtures.length + 1)}`)
