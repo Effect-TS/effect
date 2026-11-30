@@ -45,7 +45,9 @@ const workersWith = (load: (file: string) => { readonly [name: string]: Test.Spe
     })
   ).pipe(
     Layer.provide(TestRunner.layerWorkersInProcess),
-    Layer.provide(Layer.succeed(TestRpc.Loader, TestRpc.Loader.of({ load: (file) => Effect.succeed(load(file)) })))
+    Layer.provide(
+      Layer.succeed(TestRpc.Importer, TestRpc.Importer.of({ import: ({ url: file }) => Effect.succeed(load(file)) }))
+    )
   )
 
 const workers = workersWith((file) => specs[file])

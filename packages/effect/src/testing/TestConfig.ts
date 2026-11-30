@@ -6,7 +6,8 @@
  *
  * - A {@link Project} selects files below its `root` with a `PathFilter`
  *   input (`files`), and says what its files need: the worker they run on
- *   (`TestRunner.WorkerSpec`), the options they run with, and how long one may
+ *   (`TestRunner.WorkerSpec`), the loader of their modules
+ *   (`TestLoader.Loader`), the options they run with, and how long one may
  *   take. Compose `files` with `PathFilter`, such as restricting it with
  *   {@link ignored} to leave out `node_modules` and `.git`.
  * - {@link jobs} discovers the files of every project as `TestRunner.Job`s. A
@@ -49,6 +50,7 @@ import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
 import * as Test from "./Test.ts"
 import * as TestExecutor from "./TestExecutor.ts"
+import * as TestLoader from "./TestLoader.ts"
 import * as TestRunner from "./TestRunner.ts"
 
 const isRule = (u: unknown): u is PathFilter.Rule =>
@@ -63,6 +65,8 @@ const isFilesInput = (u: unknown): u is PathFilter.Input =>
 const Files = Schema.declare(isFilesInput, {
   expected: "a PathFilter input: a pattern, a list of patterns and rules, or a PathFilter"
 })
+
+const Loader = Schema.declare(TestLoader.isLoader, { expected: "a TestLoader.Loader" })
 
 /**
  * A selection of test files and what they need.
@@ -79,6 +83,9 @@ const Files = Schema.declare(isFilesInput, {
  *   `node_modules` and `.git`.
  * - `worker`: the worker its files run on. A worker thread of their own by
  *   default (`{ kind: "thread", isolate: true }`).
+ * - `loader`: answers how workers get its files and the modules they import
+ *   (`TestLoader.Loader`). `TestLoader.native` by default. Projects with the
+ *   same loader value share it.
  * - `run`: the options its files run with (`TestExecutor.RunOptions`).
  * - `timeout`: the longest one of its files may take, such as `"30 seconds"`.
  *
@@ -94,6 +101,7 @@ export const Project = Schema.Struct({
     kind: Schema.optional(TestRunner.WorkerSpec.fields.kind),
     isolate: Schema.optional(Schema.Boolean)
   })),
+  loader: Schema.optional(Loader),
   run: Schema.optional(TestExecutor.RunOptions),
   timeout: Schema.optional(Schema.DurationFromString)
 })
@@ -300,6 +308,7 @@ export const jobs = (
           file,
           project: project.name,
           worker: workerOf(project),
+          loader: project.loader,
           run: config.failOnNoTests === undefined || project.run?.failOnNoTests !== undefined
             ? project.run
             : { ...project.run, failOnNoTests: config.failOnNoTests },

@@ -6,13 +6,15 @@
  *
  * - A {@link Job} is a file to run and the {@link WorkerSpec} it needs: in the
  *   same process, on a worker thread or in a child process, and whether it
- *   needs a worker of its own (`isolate`). Jobs usually come from the projects
- *   of a `TestConfig`.
+ *   needs a worker of its own (`isolate`). Its `TestLoader.Loader` answers how
+ *   the worker gets the file. Jobs usually come from the projects of a
+ *   `TestConfig`.
  * - {@link Workers} spawns a worker for a spec. The platform provides it, and
  *   {@link layerWorkersInProcess} runs files in the same process.
  * - {@link stream} schedules jobs on workers, at most `maxWorkers` at a time:
  *   an isolated job gets a fresh worker that is closed after it, and other
- *   jobs reuse an idle worker with the same spec. Each file's events come in a
+ *   jobs reuse an idle worker with the same spec and loader. Each loader
+ *   serves the whole run, made when a file first needs it. Each file's events come in a
  *   {@link FileEvent}, between a {@link FileStarted} and a {@link FileEnded}.
  *   A file that can't be loaded, times out, or whose worker fails reports a
  *   {@link FileFailed}.
@@ -28,15 +30,15 @@
  *   "math.ts": { adds: Test.test("adds", () => {}) }
  * }
  *
- * const loader = Layer.succeed(
- *   TestRpc.Loader,
- *   TestRpc.Loader.of({ load: (file) => Effect.succeed(files[file as keyof typeof files]) })
+ * const importer = Layer.succeed(
+ *   TestRpc.Importer,
+ *   TestRpc.Importer.of({ import: (module) => Effect.succeed(files[module.url as keyof typeof files]) })
  * )
  *
  * const program = TestRunner.run([
  *   { file: "math.ts", worker: { kind: "inProcess", isolate: false } }
  * ]).pipe(
- *   Effect.provide(TestRunner.layerWorkersInProcess.pipe(Layer.provide(loader)))
+ *   Effect.provide(TestRunner.layerWorkersInProcess.pipe(Layer.provide(importer)))
  * )
  * ```
  *
@@ -45,6 +47,7 @@
  */
 import * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
+import * as Deferred from "../Deferred.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
@@ -55,6 +58,7 @@ import * as Stream from "../Stream.ts"
 import { WorkerError, WorkerSpawnError } from "../workers/WorkerError.ts"
 import * as Test from "./Test.ts"
 import * as TestExecutor from "./TestExecutor.ts"
+import * as TestLoader from "./TestLoader.ts"
 import * as TestRpc from "./TestRpc.ts"
 
 // -----------------------------------------------------------------------------
@@ -93,15 +97,16 @@ export const WorkerSpec = Schema.Struct({
  */
 export type WorkerSpec = typeof WorkerSpec.Type
 
-const keyOf = (spec: WorkerSpec): string => `${spec.kind}:${spec.isolate}`
-
 /**
  * A test file to run, with what it needs: the {@link WorkerSpec} of its
- * worker, the options it runs with, and how long it may take.
+ * worker, the loader of its modules, the options it runs with, and how long it
+ * may take.
  *
  * **Details**
  *
  * - `project`: the project the file belongs to, reported with it.
+ * - `loader`: answers how the worker gets the file (`TestLoader.Loader`).
+ *   `TestLoader.native` by default.
  * - `run`: the options the file runs with (`TestExecutor.RunOptions`).
  * - `timeout`: the longest the file may take. When it passes, the file fails
  *   and its worker is closed.
@@ -114,6 +119,7 @@ export interface Job {
   readonly file: string
   readonly project?: string | undefined
   readonly worker: WorkerSpec
+  readonly loader?: TestLoader.Loader | undefined
   readonly run?: TestExecutor.RunOptions | undefined
   readonly timeout?: Duration.Input | undefined
 }
@@ -138,16 +144,16 @@ export class Workers extends Context.Service<Workers, {
 
 /**
  * Spawns `"inProcess"` workers only, which run files in the same process with
- * the `TestRpc.Loader` provided. Other kinds fail to spawn.
+ * the `TestRpc.Importer` provided. Other kinds fail to spawn.
  *
  * @stability unstable
  * @category workers
  * @since 4.1.8
  */
-export const layerWorkersInProcess: Layer.Layer<Workers, never, TestRpc.Loader> = Layer.effect(
+export const layerWorkersInProcess: Layer.Layer<Workers, never, TestRpc.Importer> = Layer.effect(
   Workers,
   Effect.gen(function*() {
-    const context = yield* Effect.context<TestRpc.Loader>()
+    const context = yield* Effect.context<TestRpc.Importer>()
     return Workers.of({
       capacity: "unbounded",
       spawn: (spec) =>
@@ -371,15 +377,25 @@ interface Pooled {
 }
 
 // The live workers of a run: isolated jobs get a fresh worker, others reuse an
-// idle one with the same spec. A job that needs a new worker when `maxWorkers`
+// idle one with the same spec and loader, as a worker keeps the modules it
+// loaded. A job that needs a new worker when `maxWorkers`
 // are alive closes the idle worker that waited longest. Jobs run at most
 // `maxWorkers` at a time, so then there is one.
 const makePool = Effect.fnUntraced(function*(workers: Workers["Service"], maxWorkers: number | "unbounded") {
   const idle: Array<Pooled> = []
   let live = 0
+  const loaderIds = new Map<TestLoader.Loader, number>()
+  const keyOf = (spec: WorkerSpec, loader: TestLoader.Loader): string => {
+    let id = loaderIds.get(loader)
+    if (id === undefined) {
+      id = loaderIds.size
+      loaderIds.set(loader, id)
+    }
+    return `${spec.kind}:${spec.isolate}:${id}`
+  }
   yield* Effect.addFinalizer(() => Effect.forEach(idle.splice(0), (worker) => worker.close, { discard: true }))
 
-  const spawn = (spec: WorkerSpec): Effect.Effect<Pooled, WorkerError> =>
+  const spawn = (spec: WorkerSpec, key: string): Effect.Effect<Pooled, WorkerError> =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function*() {
         const scope = yield* Scope.make()
@@ -389,19 +405,20 @@ const makePool = Effect.fnUntraced(function*(workers: Workers["Service"], maxWor
         const client = yield* restore(Scope.provide(workers.spawn(spec), scope)).pipe(
           Effect.onError((cause) => Effect.andThen(Scope.close(scope, Exit.failCause(cause)), released))
         )
-        return { key: keyOf(spec), client, close: Effect.andThen(Scope.close(scope, Exit.void), released) }
+        return { key, client, close: Effect.andThen(Scope.close(scope, Exit.void), released) }
       })
     )
 
-  const acquire = (spec: WorkerSpec): Effect.Effect<Pooled, WorkerError> =>
+  const acquire = (spec: WorkerSpec, loader: TestLoader.Loader): Effect.Effect<Pooled, WorkerError> =>
     Effect.suspend(() => {
+      const key = keyOf(spec, loader)
       if (!spec.isolate) {
-        const index = idle.findIndex((worker) => worker.key === keyOf(spec))
+        const index = idle.findIndex((worker) => worker.key === key)
         if (index >= 0) return Effect.succeed(idle.splice(index, 1)[0])
       }
       const evict = maxWorkers !== "unbounded" && live >= maxWorkers ? idle.shift()?.close ?? Effect.void : Effect.void
       live++
-      return Effect.andThen(evict, spawn(spec))
+      return Effect.andThen(evict, spawn(spec, key))
     })
 
   const release = (worker: Pooled, spec: WorkerSpec, reusable: boolean): Effect.Effect<void> =>
@@ -415,6 +432,29 @@ const makePool = Effect.fnUntraced(function*(workers: Workers["Service"], maxWor
 })
 
 type Pool = Effect.Success<ReturnType<typeof makePool>>
+
+// The loader instances of a run, each made when a file first needs it and
+// closed with the run
+const makeLoaders = Effect.fnUntraced(function*() {
+  const scope = yield* Effect.scope
+  const instances = new Map<TestLoader.Loader, Deferred.Deferred<TestLoader.Instance, TestLoader.LoadError>>()
+  return {
+    get: (loader: TestLoader.Loader): Effect.Effect<TestLoader.Instance, TestLoader.LoadError> =>
+      Effect.suspend(() => {
+        const made = instances.get(loader)
+        if (made !== undefined) return Deferred.await(made)
+        const deferred = Deferred.makeUnsafe<TestLoader.Instance, TestLoader.LoadError>()
+        instances.set(loader, deferred)
+        // made in the run's scope, so the file that first needs it can't interrupt it
+        return Effect.andThen(
+          Effect.forkIn(Deferred.into(Scope.provide(loader.make, scope), deferred), scope),
+          Deferred.await(deferred)
+        )
+      })
+  } as const
+})
+
+type Loaders = Effect.Success<ReturnType<typeof makeLoaders>>
 
 // The tests and suites of a file that started without ending, to end them
 // when the file fails.
@@ -462,11 +502,14 @@ const makeOpenEvents = () => {
   }
 }
 
-const runJob = (pool: Pool, job: Job): Stream.Stream<Event> => {
+const runJob = (pool: Pool, loaders: Loaders, job: Job): Stream.Stream<Event> => {
   const { file } = job
+  const loader = job.loader ?? TestLoader.native
   const open = makeOpenEvents()
-  const events = Stream.unwrap(Effect.map(pool.acquire(job.worker), (worker) => {
-    const run = worker.client.Run({ file, options: job.run })
+  const events = Stream.unwrap(Effect.gen(function*() {
+    const module = yield* Effect.flatMap(loaders.get(loader), (instance) => instance.load(file))
+    const worker = yield* pool.acquire(job.worker, loader)
+    const run = worker.client.Run({ module, options: job.run })
     const timeout = job.timeout
     const timed = timeout === undefined ? run : Stream.timeoutOrElse(run, {
       duration: timeout,
@@ -521,6 +564,7 @@ export const stream = (jobs: Iterable<Job>, options?: RunOptions): Stream.Stream
     const workers = yield* Workers
     const maxWorkers = options?.maxWorkers ?? workers.capacity
     const pool = yield* makePool(workers, maxWorkers)
+    const loaders = yield* makeLoaders()
     const bail = options?.bail
     let failures = 0
     return Stream.flatMap(
@@ -529,7 +573,7 @@ export const stream = (jobs: Iterable<Job>, options?: RunOptions): Stream.Stream
         Stream.unwrap(Effect.sync(() =>
           bail !== undefined && failures >= bail
             ? Stream.empty
-            : Stream.tap(runJob(pool, job), (event) =>
+            : Stream.tap(runJob(pool, loaders, job), (event) =>
               Effect.sync(() => {
                 failures += failuresOf(event)
               }))

@@ -4,7 +4,7 @@ import { Cause, Deferred, Effect, Layer, Stream } from "effect"
 
 import { RpcClientError } from "effect/rpc"
 
-import { Test, TestRpc, TestRunner } from "effect/testing"
+import { Test, TestLoader, TestRpc, TestRunner } from "effect/testing"
 
 const boom = new Error("boom")
 
@@ -14,12 +14,12 @@ type Files = Record<string, {
 
 const inProcess = (files: Files) =>
   TestRunner.layerWorkersInProcess.pipe(Layer.provide(Layer.succeed(
-    TestRpc.Loader,
-    TestRpc.Loader.of({
-      load: (file) =>
+    TestRpc.Importer,
+    TestRpc.Importer.of({
+      import: ({ url: file }) =>
         Object.hasOwn(files, file)
           ? Effect.succeed(files[file])
-          : Effect.fail(new TestRpc.LoadError({ file, cause: new Error("no such file") }))
+          : Effect.fail(new TestLoader.LoadError({ specifier: file, cause: new Error("no such file") }))
     })
   )))
 
@@ -215,6 +215,60 @@ export const testRunner = Test.suite("TestRunner", [
       const summary = yield* TestRunner.run([job("a.ts", { kind: "thread", isolate: true })])
       assert.strictEqual(summary.failed, 1)
       assert.include(Cause.pretty((summary.failures[0] as TestRunner.FileFailed).cause), "Only \"inProcess\"")
+    }).pipe(Test.provide(inProcess(files)))
+  ]),
+  Test.suite("loaders", [
+    Test.test("a job's loader answers how its worker gets the file", function*() {
+      const redirect = TestLoader.make(Effect.succeed({
+        load: (specifier) =>
+          Effect.succeed(TestLoader.External.make({ url: specifier === "a.ts" ? "b.ts" : specifier }))
+      }))
+      const summary = yield* TestRunner.run([{ ...job("a.ts"), loader: redirect }])
+      assert.strictEqual(summary.passed, 1)
+      assert.strictEqual(summary.failed, 1)
+      assert.strictEqual((summary.failures[0] as TestRunner.FileEvent).file, "a.ts")
+    }).pipe(Test.provide(inProcess(files))),
+    Test.test("a loader is made once per run and closed with the run", function*() {
+      const stats = { made: 0, closed: 0 }
+      const counted = TestLoader.make(Effect.gen(function*() {
+        stats.made++
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            stats.closed++
+          })
+        )
+        return { load: (specifier) => Effect.succeed(TestLoader.External.make({ url: specifier })) }
+      }))
+      const summary = yield* TestRunner.run([
+        { ...job("a.ts"), loader: counted },
+        { ...job("b.ts"), loader: counted },
+        job("a.ts")
+      ], { maxWorkers: 2 })
+      assert.strictEqual(summary.passed, 3)
+      assert.deepStrictEqual(stats, { made: 1, closed: 1 })
+    }).pipe(Test.provide(inProcess(files))),
+    Test.test("workers are shared only between jobs with the same loader", function*() {
+      const { layer, stats } = counting(files)
+      const other = TestLoader.make(Effect.succeed({
+        load: (specifier) => Effect.succeed(TestLoader.External.make({ url: specifier }))
+      }))
+      const thread: TestRunner.WorkerSpec = { kind: "thread", isolate: false }
+      yield* TestRunner.run([
+        job("a.ts", thread),
+        job("a.ts", thread),
+        { ...job("b.ts", thread), loader: other },
+        { ...job("b.ts", thread), loader: other }
+      ], { maxWorkers: 1 }).pipe(Effect.provide(layer))
+      assert.deepStrictEqual(stats.spawned, ["thread", "thread"])
+    }),
+    Test.test("a file whose loader fails fails, and the other files still run", function*() {
+      const broken = TestLoader.make(
+        Effect.fail(new TestLoader.LoadError({ specifier: "broken", cause: new Error("the loader did not start") }))
+      )
+      const summary = yield* TestRunner.run([{ ...job("a.ts"), loader: broken }, job("a.ts")], { maxWorkers: 1 })
+      assert.strictEqual(summary.passed, 1)
+      assert.strictEqual(summary.failed, 1)
+      assert.include(Cause.pretty((summary.failures[0] as TestRunner.FileFailed).cause), "the loader did not start")
     }).pipe(Test.provide(inProcess(files)))
   ]),
   Test.test("a file that exports no tests fails", function*() {

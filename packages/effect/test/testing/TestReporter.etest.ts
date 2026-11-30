@@ -2,7 +2,7 @@ import { assert } from "@effect/vitest"
 
 import { Cause, Console, Data, Effect, Layer, Schema } from "effect"
 
-import { Test, TestConsole, TestReporter, TestRpc, TestRunner } from "effect/testing"
+import { Test, TestConsole, TestLoader, TestReporter, TestRpc, TestRunner } from "effect/testing"
 
 import * as Assert from "node:assert/strict"
 
@@ -21,12 +21,12 @@ const workersFor = (
   }>
 ) =>
   TestRunner.layerWorkersInProcess.pipe(Layer.provide(Layer.succeed(
-    TestRpc.Loader,
-    TestRpc.Loader.of({
-      load: (file) =>
+    TestRpc.Importer,
+    TestRpc.Importer.of({
+      import: ({ url: file }) =>
         Object.hasOwn(files, file)
           ? Effect.succeed(files[file])
-          : Effect.fail(new TestRpc.LoadError({ file, cause: new Error("no such file") }))
+          : Effect.fail(new TestLoader.LoadError({ specifier: file, cause: new Error("no such file") }))
     })
   )))
 

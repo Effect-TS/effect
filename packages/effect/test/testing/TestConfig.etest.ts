@@ -2,7 +2,7 @@ import { assert } from "@effect/vitest"
 
 import { Duration, Effect, FileSystem, Layer, Path, PathFilter } from "effect"
 
-import { Test, TestConfig, TestRpc, TestRunner } from "effect/testing"
+import { Test, TestConfig, TestLoader, TestRpc, TestRunner } from "effect/testing"
 
 import { fileURLToPath } from "node:url"
 
@@ -66,6 +66,19 @@ export const testConfig = Test.suite("TestConfig", [
     )
     assert.isTrue(Duration.equals(Duration.fromInputUnsafe(jobs[2].timeout!), Duration.minutes(1)))
   }).pipe(Test.provide(fileSystem)),
+  Test.test("a project's loader goes with its jobs, and must be a TestLoader.Loader", function*() {
+    const loader = TestLoader.make(Effect.succeed({
+      load: (specifier) => Effect.succeed(TestLoader.External.make({ url: specifier }))
+    }))
+    const config = yield* decode({
+      projects: [{ name: "unit", files: "src/a.test.ts", loader }, { name: "slow", files: "test/*.ts" }]
+    })
+    const jobs = yield* TestConfig.jobs(config, { root: "/repo" })
+    assert.strictEqual(jobs[0].loader, loader)
+    assert.isUndefined(jobs[1].loader)
+    const error = yield* Effect.flip(TestConfig.decode({ projects: [{ name: "unit", files: "a", loader: "vite" }] }))
+    assert.include(error.message, "a TestLoader.Loader")
+  }).pipe(Test.provide(fileSystem)),
   Test.test("files is any PathFilter input, and selects only what it says", function*() {
     const discover = (files: PathFilter.Input) =>
       Effect.flatMap(
@@ -117,9 +130,9 @@ export const testConfig = Test.suite("TestConfig", [
   }).pipe(
     Test.provide(
       TestRunner.layerWorkersInProcess.pipe(Layer.provide(Layer.succeed(
-        TestRpc.Loader,
-        TestRpc.Loader.of({
-          load: (file) =>
+        TestRpc.Importer,
+        TestRpc.Importer.of({
+          import: ({ url: file }) =>
             Effect.succeed({
               spec: Test.test(file, file.endsWith("b.test.ts") ? Effect.fail("nope") : Effect.void)
             })

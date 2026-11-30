@@ -6,7 +6,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse, HttpEffect } from "e
 
 import { RpcClient, RpcSerialization, RpcServer } from "effect/rpc"
 
-import { Test, TestAnnotation, TestExecutor, TestRpc, TestRunner } from "effect/testing"
+import { Test, TestAnnotation, TestExecutor, TestLoader, TestRpc, TestRunner } from "effect/testing"
 
 import { fileURLToPath } from "node:url"
 
@@ -22,12 +22,12 @@ const files: Record<string, {
 }
 
 const LoaderTest = Layer.succeed(
-  TestRpc.Loader,
-  TestRpc.Loader.of({
-    load: (file) =>
+  TestRpc.Importer,
+  TestRpc.Importer.of({
+    import: ({ url: file }) =>
       Object.hasOwn(files, file)
         ? Effect.succeed(files[file])
-        : Effect.fail(new TestRpc.LoadError({ file, cause: new Error("no such file") }))
+        : Effect.fail(new TestLoader.LoadError({ specifier: file, cause: new Error("no such file") }))
   })
 )
 
@@ -68,7 +68,10 @@ export const testRpc = Test.suite("TestRpc", [
     return [
       Test.test("Run streams the events of a file, honouring the run options", function*() {
         const events = yield* Stream.runCollect(
-          (yield* client).Run({ file: "math.ts", options: { select: { ids: ["addition"] } } })
+          (yield* client).Run({
+            module: TestLoader.External.make({ url: "math.ts" }),
+            options: { select: { ids: ["addition"] } }
+          })
         )
         assert.deepStrictEqual(events.map(describeEvent), [
           "SuiteStarted ",
@@ -82,7 +85,9 @@ export const testRpc = Test.suite("TestRpc", [
         ])
       }),
       Test.test("tests run without the stack frames of the RPC handler that runs them", function*() {
-        const exit = yield* Stream.runCollect((yield* client).Run({ file: "math.ts" })).pipe(
+        const exit = yield* Stream.runCollect(
+          (yield* client).Run({ module: TestLoader.External.make({ url: "math.ts" }) })
+        ).pipe(
           Effect.map((events) =>
             events.flatMap((event) =>
               event._tag === "TestEnded" && event.result._tag === "Failed" ? [event.result.cause] : []
@@ -95,9 +100,11 @@ export const testRpc = Test.suite("TestRpc", [
         }
       }),
       Test.test("a file the loader can't read fails with a LoadError", function*() {
-        const error = yield* Effect.flip(Stream.runCollect((yield* client).Run({ file: "missing.ts" })))
-        assert.instanceOf(error, TestRpc.LoadError)
-        assert.strictEqual(error.file, "missing.ts")
+        const error = yield* Effect.flip(
+          Stream.runCollect((yield* client).Run({ module: TestLoader.External.make({ url: "missing.ts" }) }))
+        )
+        assert.instanceOf(error, TestLoader.LoadError)
+        assert.strictEqual(error.specifier, "missing.ts")
         assert.strictEqual(error.message, "could not load missing.ts")
       })
     ]
@@ -105,7 +112,7 @@ export const testRpc = Test.suite("TestRpc", [
   Test.suite("over the wire", [
     Test.test("Run streams events that decode into the same results", function*() {
       const client = yield* wireClient(RpcSerialization.layerJson)
-      const events = yield* Stream.runCollect(client.Run({ file: "math.ts" }))
+      const events = yield* Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "math.ts" }) }))
       const summary = events.reduce(TestExecutor.summarize, TestExecutor.emptySummary)
       assert.strictEqual(summary.passed, 2)
       assert.strictEqual(summary.failed, 1)
@@ -119,7 +126,7 @@ export const testRpc = Test.suite("TestRpc", [
     Test.test("annotations are serialized with the codec of the transport, and read with it on the host", function*() {
       for (const serialization of [RpcSerialization.layerJson, RpcSerialization.layerSchemaBinary()]) {
         const client = yield* wireClient(serialization)
-        const events = yield* Stream.runCollect(client.Run({ file: "math.ts" }))
+        const events = yield* Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "math.ts" }) }))
         const started = events.find((event) =>
           event._tag === "TestStarted" && event.id === "unit"
         ) as TestExecutor.TestStarted
@@ -157,25 +164,27 @@ export const testRpc = Test.suite("TestRpc", [
     }),
     Test.test("a LoadError reaches the host", function*() {
       const client = yield* wireClient(RpcSerialization.layerJson)
-      const error = yield* Effect.flip(Stream.runCollect(client.Run({ file: "missing.ts" })))
-      assert.instanceOf(error, TestRpc.LoadError)
+      const error = yield* Effect.flip(
+        Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "missing.ts" }) }))
+      )
+      assert.instanceOf(error, TestLoader.LoadError)
       assert.include(String(error.cause), "no such file")
     })
   ]),
   Test.suite("layerImport", [
-    Test.test("imports a file and keeps every spec it exports", function*() {
-      const loader = yield* TestRpc.Loader
-      const file = fileURLToPath(new URL("./fixtures/math-specs.ts", import.meta.url))
-      const specs = yield* loader.load(file)
+    Test.test("imports an External module and keeps every spec it exports", function*() {
+      const importer = yield* TestRpc.Importer
+      const url = fileURLToPath(new URL("./fixtures/math-specs.ts", import.meta.url))
+      const specs = yield* importer.import(TestLoader.External.make({ url }))
       assert.deepStrictEqual(Object.keys(specs), ["addition", "division"])
       const summary = yield* TestExecutor.run(specs)
       assert.strictEqual(summary.passed, 1)
       assert.strictEqual(summary.failed, 1)
     }).pipe(Test.provide(TestRpc.layerImport)),
     Test.test("fails with a LoadError when the import fails", function*() {
-      const loader = yield* TestRpc.Loader
-      const error = yield* Effect.flip(loader.load("./does-not-exist.ts"))
-      assert.strictEqual(error.file, "./does-not-exist.ts")
+      const importer = yield* TestRpc.Importer
+      const error = yield* Effect.flip(importer.import(TestLoader.External.make({ url: "./does-not-exist.ts" })))
+      assert.strictEqual(error.specifier, "./does-not-exist.ts")
     }).pipe(Test.provide(TestRpc.layerImport))
   ])
 ])
