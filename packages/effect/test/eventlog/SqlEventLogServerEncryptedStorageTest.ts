@@ -132,7 +132,7 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
           persisted[0].sequence,
           persisted[0].sequence + 1
         ])
-      }), { timeout: 60_000 })
+      }))
 
     it.effect("stores a competing partly known batch whole, once", () =>
       Effect.gen(function*() {
@@ -145,7 +145,7 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
           persisted[0].sequence,
           persisted[0].sequence + 1
         ])
-      }), { timeout: 60_000 })
+      }))
   })
 
 const makeIds = (count: number) => Array.from({ length: count }, () => EventJournal.makeEntryIdUnsafe())
