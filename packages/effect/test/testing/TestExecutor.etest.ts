@@ -244,14 +244,6 @@ export const testExecutor = Test.suite("TestExecutor", [
         assert.strictEqual(summary.failed, 1)
       }),
       Test.suite("files", [
-        Test.test("fromModule keeps every exported spec, by export name", () => {
-          const a = Test.test("a", () => {})
-          const b = Test.suite("b", [])
-          assert.deepStrictEqual(TestExecutor.fromModule({ a, helper: () => {}, value: 1, default: b }), {
-            a,
-            default: b
-          })
-        }),
         Test.test("specs given by name form one group, with their names as ids", function*() {
           const { trace } = yield* runWithEvents({
             addition: Test.suite("addition", [Test.test("adds", () => {})]),

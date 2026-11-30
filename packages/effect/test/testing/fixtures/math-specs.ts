@@ -1,4 +1,4 @@
-// A test file, as TestRpc.layerImport loads it
+// A test file, as TestLoader.layerImport loads it
 import { Effect } from "effect"
 import { Test } from "effect/testing"
 

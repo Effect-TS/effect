@@ -9,9 +9,8 @@
  *   it (`TestLoader.Answer`). {@link HostRpcs}, served by the host:
  *   `FetchModule` answers for a module that evaluated code imports. Requests, events and errors are Schemas, so they cross any RPC
  *   transport.
- * - A worker gets files with an {@link Importer}: {@link layerImport} imports
- *   `External` answers and evaluates `Code`, asking the {@link Host} for what
- *   it imports.
+ * - A worker gets files with a `TestLoader.Importer`. On a worker, its
+ *   `TestLoader.Loader` asks the host ({@link HostRpcs}).
  * - {@link layerWorker} is a worker's entry point: it serves {@link WorkerRpcs}
  *   to its host and asks it {@link HostRpcs}, both over the one channel of a
  *   worker (`WorkerRunnerPlatform`). {@link layerClientWorker} is the host's
@@ -31,9 +30,7 @@
 import * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
-import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
-import * as ModuleRunner from "../internal/moduleRunner.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Queue from "../Queue.ts"
@@ -51,7 +48,6 @@ import * as Stream from "../Stream.ts"
 import * as Worker from "../workers/Worker.ts"
 import type { WorkerError } from "../workers/WorkerError.ts"
 import * as WorkerRunner from "../workers/WorkerRunner.ts"
-import type * as Test from "./Test.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 import * as TestLoader from "./TestLoader.ts"
@@ -101,7 +97,7 @@ const deserializeEvent = (event: TestExecutor.Event, codecFor: RpcSerialization.
  * **Details**
  *
  * `module` is how the worker gets the file, as the host's loader answered
- * (`TestLoader.Answer`); the worker's {@link Importer} takes it.
+ * (`TestLoader.Answer`); the worker's `TestLoader.Importer` takes it.
  *
  * @stability unstable
  * @category rpcs
@@ -140,77 +136,7 @@ export class HostRpcs extends RpcGroup.make(
 ) {}
 
 /**
- * The host's loader, as a worker sees it: answers how the worker gets the
- * modules that evaluated code imports, by asking the host ({@link HostRpcs}).
- *
- * @stability unstable
- * @category services
- * @since 4.1.8
- */
-export class Host extends Context.Service<Host, TestLoader.Loader["Service"]>()("effect/testing/TestRpc/Host") {}
-
-/**
- * Gets the specs of a test file, on the worker, the way the host's loader
- * answered (`TestLoader.Answer`).
- *
- * @stability unstable
- * @category services
- * @since 4.1.8
- */
-export class Importer extends Context.Service<Importer, {
-  readonly import: (
-    module: TestLoader.Answer
-  ) => Effect.Effect<{ readonly [name: string]: Test.Spec<never> }, TestLoader.LoadError>
-}>()("effect/testing/TestRpc/Importer") {}
-
-const toLoadError = (specifier: string, cause: unknown): TestLoader.LoadError =>
-  cause instanceof TestLoader.LoadError ? cause : new TestLoader.LoadError({ specifier, cause })
-
-/**
- * Makes an {@link Importer} that gets a file as the host answered, and keeps
- * every spec it exports (`TestExecutor.fromModule`).
- *
- * **Details**
- *
- * - `External`: imports the URL with `import()`, which takes a URL or a path
- *   the runtime can import. Everything it imports loads the same way.
- * - `Code`: evaluates the code, in the format of Vite's module runner, and
- *   asks the {@link Host} how to get each module it imports.
- *
- * A module is got once and kept, by its URL.
- *
- * @stability unstable
- * @category constructors
- * @since 4.1.8
- */
-export const makeImporter: Effect.Effect<Importer["Service"], never, Host> = Effect.gen(function*() {
-  const host = yield* Host
-  const runPromise = Effect.runPromiseExitWith(yield* Effect.context<never>())
-  const runner = ModuleRunner.make(async (specifier, importer) => {
-    const exit = await runPromise(host.load(specifier, importer))
-    if (Exit.isSuccess(exit)) return exit.value
-    throw Cause.squash(exit.cause)
-  })
-  return Importer.of({
-    import: (module) =>
-      Effect.tryPromise({
-        try: () => runner.import(module),
-        catch: (cause) => toLoadError(module.url, cause)
-      }).pipe(Effect.map(TestExecutor.fromModule))
-  })
-})
-
-/**
- * An {@link Importer} that gets files as {@link makeImporter} does.
- *
- * @stability unstable
- * @category layers
- * @since 4.1.8
- */
-export const layerImport: Layer.Layer<Importer, never, Host> = Layer.effect(Importer, makeImporter)
-
-/**
- * The handlers of {@link WorkerRpcs}, which run files got by the {@link Importer}.
+ * The handlers of {@link WorkerRpcs}, which run files got by the `TestLoader.Importer`.
  *
  * **Details**
  *
@@ -225,10 +151,10 @@ export const layerImport: Layer.Layer<Importer, never, Host> = Layer.effect(Impo
 export const layerHandlers: Layer.Layer<
   Rpc.ToHandler<RpcGroup.Rpcs<typeof WorkerRpcs>>,
   never,
-  Importer | RpcServer.Protocol
+  TestLoader.Importer | RpcServer.Protocol
 > = WorkerRpcs
   .toLayer(Effect.gen(function*() {
-    const importer = yield* Importer
+    const importer = yield* TestLoader.Importer
     const { codecFor } = yield* RpcServer.Protocol
     return WorkerRpcs.of({
       Run: ({ module, options }) =>
@@ -236,7 +162,7 @@ export const layerHandlers: Layer.Layer<
           // the worker's own services are not the tests'
           const events = TestExecutor.stream(specs, options).pipe(
             Stream.updateContext((context: Context.Context<never>) =>
-              Context.omit(Host, Importer, RpcServer.Protocol)(context)
+              Context.omit(TestLoader.Loader, TestLoader.Importer, RpcServer.Protocol)(context)
             )
           )
           return Stream.mapEffect(events, (event) => Effect.orDie(serializeEvent(event, codecFor)))
@@ -246,14 +172,16 @@ export const layerHandlers: Layer.Layer<
 
 /**
  * A worker: serves {@link WorkerRpcs} over the `RpcServer.Protocol` provided to
- * it, running the files the {@link Importer} gets, with annotations serialized
+ * it, running the files the `TestLoader.Importer` gets, with annotations serialized
  * with the codec of the protocol.
  *
  * @stability unstable
  * @category layers
  * @since 4.1.8
  */
-export const layerServer: Layer.Layer<never, never, RpcServer.Protocol | Importer> = RpcServer.layer(WorkerRpcs).pipe(
+export const layerServer: Layer.Layer<never, never, RpcServer.Protocol | TestLoader.Importer> = RpcServer.layer(
+  WorkerRpcs
+).pipe(
   Layer.provide(layerHandlers)
 )
 
@@ -335,8 +263,8 @@ const makeChannel = Effect.fnUntraced(function*(
 /**
  * A worker's entry point, over the `WorkerRunnerPlatform` provided to it:
  * serves {@link WorkerRpcs} to the host and asks the host {@link HostRpcs},
- * both over the worker's one channel, and gets files as {@link makeImporter}
- * does. The worker stops when the channel closes.
+ * both over the worker's one channel, and gets files with
+ * `TestLoader.layerImport`. The worker stops when the channel closes.
  *
  * @stability unstable
  * @category layers
@@ -362,16 +290,19 @@ export const layerWorker: Layer.Layer<never, WorkerError, WorkerRunner.WorkerRun
       Effect.forkScoped
     )
     const client = yield* RpcClient.make(HostRpcs).pipe(Effect.provideService(RpcClient.Protocol, channel.client))
-    const host = Host.of({
+    // the host's loader, asked over the channel
+    const loader = TestLoader.Loader.of({
       load: (specifier, importer) =>
         client.FetchModule({ specifier, importer }).pipe(
-          Effect.mapError((cause) => toLoadError(specifier, cause))
+          Effect.mapError((cause) =>
+            cause instanceof TestLoader.LoadError ? cause : new TestLoader.LoadError({ specifier, cause })
+          )
         )
     })
     yield* Layer.build(
       layerServer.pipe(
-        Layer.provide(Layer.effect(Importer, makeImporter)),
-        Layer.provide(Layer.succeed(Host, host)),
+        Layer.provide(TestLoader.layerImport),
+        Layer.provide(Layer.succeed(TestLoader.Loader, loader)),
         Layer.provide(Layer.succeed(RpcServer.Protocol, channel.server))
       )
     )

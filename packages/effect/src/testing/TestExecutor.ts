@@ -261,8 +261,8 @@ export const summarize = (summary: Summary, event: Event): Summary => {
  * **Details**
  *
  * Given by name, the specs form one group, and each name is the id of its spec,
- * so the ids beneath stay the same when the specs are reordered. {@link fromModule}
- * reads them from a test file.
+ * so the ids beneath stay the same when the specs are reordered.
+ * `TestLoader.fromModule` reads them from a test file.
  *
  * @stability unstable
  * @category files
@@ -280,40 +280,6 @@ export type Specs = Test.Spec.Any | { readonly [name: string]: Test.Spec.Any }
 export type SpecsServices<S> = S extends Test.Spec.Any ? Test.Spec.Services<S>
   : S extends { readonly [name: string]: infer X } ? Test.Spec.Services<X>
   : never
-
-/**
- * The specs a test file exports, by export name: every export that is a
- * {@link Test.Spec}, named or default.
- *
- * **Details**
- *
- * The specs come in the order of the module's keys, which for a module
- * namespace is the order of the export names. Their services can't be checked
- * here: a file's specs must provide everything they need themselves.
- *
- * **Example** (Running a test file)
- *
- * ```ts
- * import { Effect } from "effect"
- * import { Test } from "effect/testing"
- *
- * const program = Effect.gen(function*() {
- *   const specs = Test.fromModule(yield* Effect.promise(() => import("./math.test.ts")))
- *   return yield* Test.run(specs)
- * })
- * ```
- *
- * @stability unstable
- * @category files
- * @since 4.1.8
- */
-export const fromModule = (module: object): { readonly [name: string]: Test.Spec<never> } => {
-  const specs: Record<string, Test.Spec<never>> = {}
-  for (const [name, value] of Object.entries(module)) {
-    if (Test.isSpec(value)) specs[name] = value as Test.Spec<never>
-  }
-  return specs
-}
 
 /**
  * Which tests to run. A test runs when it matches every field given.
