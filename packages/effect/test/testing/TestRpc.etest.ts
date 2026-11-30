@@ -1,6 +1,6 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Context, Effect, Layer, Stream } from "effect"
+import { Cause, Effect, Layer, Stream } from "effect"
 
 import { HttpClient, HttpClientRequest, HttpClientResponse, HttpEffect } from "effect/http"
 
@@ -60,56 +60,24 @@ const wireClient = Effect.fnUntraced(function*(serialization: Layer.Layer<RpcSer
 })
 
 export const testRpc = Test.suite("TestRpc", [
-  Test.suite("in the same process", function*() {
-    const client = Effect.map(
-      Layer.build(TestRpc.layerClientInProcess.pipe(Layer.provide(LoaderTest))),
-      Context.get(TestRpc.Client)
-    )
-    return [
-      Test.test("Run streams the events of a file, honouring the run options", function*() {
-        const events = yield* Stream.runCollect(
-          (yield* client).Run({
-            module: TestLoader.External.make({ url: "math.ts" }),
-            options: { select: { ids: ["addition"] } }
-          })
-        )
-        assert.deepStrictEqual(events.map(describeEvent), [
-          "SuiteStarted ",
-          "SuiteStarted addition",
-          "TestStarted addition/0",
-          "TestEnded addition/0 Succeeded",
-          "TestStarted addition/1",
-          "TestEnded addition/1 Failed",
-          "SuiteEnded addition",
-          "SuiteEnded "
-        ])
-      }),
-      Test.test("tests run without the stack frames of the RPC handler that runs them", function*() {
-        const exit = yield* Stream.runCollect(
-          (yield* client).Run({ module: TestLoader.External.make({ url: "math.ts" }) })
-        ).pipe(
-          Effect.map((events) =>
-            events.flatMap((event) =>
-              event._tag === "TestEnded" && event.result._tag === "Failed" ? [event.result.cause] : []
-            )
-          )
-        )
-        assert.strictEqual(exit.length, 1)
-        for (const reason of exit[0].reasons) {
-          assert.isUndefined(Context.getOrUndefined(Cause.reasonAnnotations(reason), Cause.StackTrace))
-        }
-      }),
-      Test.test("a file the loader can't read fails with a LoadError", function*() {
-        const error = yield* Effect.flip(
-          Stream.runCollect((yield* client).Run({ module: TestLoader.External.make({ url: "missing.ts" }) }))
-        )
-        assert.instanceOf(error, TestLoader.LoadError)
-        assert.strictEqual(error.specifier, "missing.ts")
-        assert.strictEqual(error.message, "could not load missing.ts")
-      })
-    ]
-  }),
   Test.suite("over the wire", [
+    Test.test("Run streams the events of a file, honouring the run options", function*() {
+      const client = yield* wireClient(RpcSerialization.layerJson)
+      const events = yield* Stream.runCollect(client.Run({
+        module: TestLoader.External.make({ url: "math.ts" }),
+        options: { select: { ids: ["addition"] } }
+      }))
+      assert.deepStrictEqual(events.map(describeEvent), [
+        "SuiteStarted ",
+        "SuiteStarted addition",
+        "TestStarted addition/0",
+        "TestEnded addition/0 Succeeded",
+        "TestStarted addition/1",
+        "TestEnded addition/1 Failed",
+        "SuiteEnded addition",
+        "SuiteEnded "
+      ])
+    }),
     Test.test("Run streams events that decode into the same results", function*() {
       const client = yield* wireClient(RpcSerialization.layerJson)
       const events = yield* Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "math.ts" }) }))
@@ -170,6 +138,7 @@ export const testRpc = Test.suite("TestRpc", [
         Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "missing.ts" }) }))
       )
       assert.instanceOf(error, TestLoader.LoadError)
+      assert.strictEqual(error.message, "could not load missing.ts")
       assert.include(String(error.cause), "no such file")
     })
   ]),

@@ -1,8 +1,8 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Console, Context, Data, Effect, Layer, Schema } from "effect"
+import { Cause, Console, Data, Effect, Layer, Schema, Stream } from "effect"
 
-import { Test, TestConsole, TestLoader, TestReporter, TestRpc, TestRunner } from "effect/testing"
+import { Test, TestConsole, TestExecutor, TestLoader, TestReporter, TestRpc, TestRunner } from "effect/testing"
 
 import * as Assert from "node:assert/strict"
 
@@ -20,22 +20,16 @@ const workersFor = (
     readonly [name: string]: Test.Spec<never>
   }>
 ) =>
-  // workers in this process, getting files from memory
+  // workers that run files from memory
   Layer.succeed(TestRunner.Workers, {
     capacity: "unbounded",
     spawn: () =>
-      Effect.map(
-        Layer.build(TestRpc.layerClientInProcess.pipe(Layer.provide(Layer.succeed(
-          TestRpc.Importer,
-          TestRpc.Importer.of({
-            import: ({ url: file }) =>
-              Object.hasOwn(files, file)
-                ? Effect.succeed(files[file])
-                : Effect.fail(new TestLoader.LoadError({ specifier: file, cause: new Error("no such file") }))
-          })
-        )))),
-        Context.get(TestRpc.Client)
-      )
+      Effect.succeed(TestRpc.Client.of({
+        Run: ({ module, options }) =>
+          Object.hasOwn(files, module.url)
+            ? TestExecutor.stream(files[module.url], options)
+            : Stream.fail(new TestLoader.LoadError({ specifier: module.url, cause: new Error("no such file") }))
+      }))
   })
 
 const workers = workersFor(files)

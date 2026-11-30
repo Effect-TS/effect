@@ -1,6 +1,6 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Console, Context, Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Cause, Console, Context, Deferred, Effect, Fiber, Layer, References, Schema, Stream } from "effect"
 
 import { SchemaBinary } from "effect/encoding"
 
@@ -111,6 +111,17 @@ export const testExecutor = Test.suite("TestExecutor", [
         const summary = yield* TestExecutor.run(spec).pipe(Effect.provideService(Layer.CurrentMemoMap, host))
         assert.strictEqual(summary.passed, 1)
         assert.strictEqual(built, 2)
+      }),
+      Test.test("tests run without the stack frames of whatever runs them", function*() {
+        const host: References.StackFrame = { name: "Host", stack: () => "at host", parent: undefined }
+        const { events } = yield* runWithEvents(Test.test("fails", Effect.fail(boom))).pipe(
+          Effect.provideService(References.CurrentStackFrame, host)
+        )
+        const result = endedResult(events, "")
+        assert.strictEqual(result._tag, "Failed")
+        for (const reason of (result as Test.Failure).cause.reasons) {
+          assert.isUndefined(Context.getOrUndefined(Cause.reasonAnnotations(reason), Cause.StackTrace))
+        }
       }),
       Test.test("Test.live runs tests with the live clock instead", function*() {
         const now = Test.test(

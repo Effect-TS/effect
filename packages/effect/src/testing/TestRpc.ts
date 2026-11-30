@@ -16,12 +16,10 @@
  *   to its host and asks it {@link HostRpcs}, both over the one channel of a
  *   worker (`WorkerRunnerPlatform`). {@link layerClientWorker} is the host's
  *   side of it.
- * - A host uses a {@link Client}: {@link layerClientWorker} for a worker,
- *   {@link layerClientInProcess} to run files in the same process with
- *   nothing serialized, or {@link layerClient} over any other
- *   `RpcClient.Protocol`, for files that load natively. A worker served with
- *   {@link layerServer} over any `RpcServer.Protocol` serves the same
- *   contract.
+ * - A host uses a {@link Client}: {@link layerClientWorker} for a worker, or
+ *   {@link layerClient} over any other `RpcClient.Protocol`, for files that
+ *   load natively. A worker served with {@link layerServer} over any
+ *   `RpcServer.Protocol` serves the same contract.
  * - Annotations cross as cluster request payloads do: the worker serializes
  *   them with the codec of its transport (`TestExecutor.serializeEvent`), and the host
  *   records the codec they were serialized with (`TestExecutor.deserializeEvent`).
@@ -46,7 +44,6 @@ import * as RpcGroup from "../rpc/RpcGroup.ts"
 import type { FromClientEncoded, FromServerEncoded } from "../rpc/RpcMessage.ts"
 import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as RpcServer from "../rpc/RpcServer.ts"
-import * as RpcTest from "../rpc/RpcTest.ts"
 import * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
@@ -104,12 +101,7 @@ export class HostRpcs extends RpcGroup.make(
 
 /**
  * The host's loader, as a worker sees it: answers how the worker gets the
- * modules that evaluated code imports.
- *
- * **Details**
- *
- * In a worker it asks the host ({@link HostRpcs}); in the same process it is
- * the loader itself.
+ * modules that evaluated code imports, by asking the host ({@link HostRpcs}).
  *
  * @stability unstable
  * @category services
@@ -182,20 +174,22 @@ export const layerImport: Layer.Layer<Importer, never, Host> = Layer.effect(Impo
  *
  * **Details**
  *
- * When an `RpcServer.Protocol` is provided, as {@link layerServer} provides
- * it, the handlers serialize annotations with its codec (`TestExecutor.serializeEvent`),
- * as a cluster runner serializes request payloads. Without one, as with
- * `RpcTest`, nothing is serialized.
+ * The handlers serialize annotations with the codec of the `RpcServer.Protocol`
+ * provided to them (`TestExecutor.serializeEvent`), as a cluster runner
+ * serializes request payloads.
  *
  * @stability unstable
  * @category layers
  * @since 4.1.8
  */
-export const layerHandlers: Layer.Layer<Rpc.ToHandler<RpcGroup.Rpcs<typeof TestRpcs>>, never, Importer> = TestRpcs
+export const layerHandlers: Layer.Layer<
+  Rpc.ToHandler<RpcGroup.Rpcs<typeof TestRpcs>>,
+  never,
+  Importer | RpcServer.Protocol
+> = TestRpcs
   .toLayer(Effect.gen(function*() {
     const importer = yield* Importer
-    const protocol = yield* Effect.serviceOption(RpcServer.Protocol)
-    const codecFor = Option.getOrUndefined(Option.map(protocol, (protocol) => protocol.codecFor))
+    const { codecFor } = yield* RpcServer.Protocol
     return TestRpcs.of({
       Run: ({ module, options }) =>
         Stream.unwrap(Effect.map(importer.import(module), (specs) => {
@@ -205,9 +199,7 @@ export const layerHandlers: Layer.Layer<Rpc.ToHandler<RpcGroup.Rpcs<typeof TestR
               Context.omit(Host, Importer, RpcServer.Protocol)(context)
             )
           )
-          return codecFor === undefined
-            ? events
-            : Stream.mapEffect(events, (event) => Effect.orDie(TestExecutor.serializeEvent(event, codecFor)))
+          return Stream.mapEffect(events, (event) => Effect.orDie(TestExecutor.serializeEvent(event, codecFor)))
         }))
     })
   }))
@@ -347,8 +339,7 @@ export const layerWorker: Layer.Layer<never, WorkerError, WorkerRunner.WorkerRun
 )
 
 /**
- * A host's client for {@link TestRpcs}: runs the files of a worker, or of the
- * same process ({@link layerClientInProcess}).
+ * A host's client for {@link TestRpcs}: runs the files of a worker.
  *
  * @stability unstable
  * @category services
@@ -394,25 +385,6 @@ export const makeClient: Effect.Effect<Client["Service"], never, RpcClient.Proto
  * @since 4.1.8
  */
 export const layerClient: Layer.Layer<Client, never, RpcClient.Protocol> = Layer.effect(Client, makeClient)
-
-/**
- * A {@link Client} that runs files in the same process, with the
- * {@link Importer} provided to it: the same contract as a worker, with nothing
- * serialized (`RpcTest`).
- *
- * @stability unstable
- * @category layers
- * @since 4.1.8
- */
-export const layerClientInProcess: Layer.Layer<Client, never, Importer> = Layer.effect(
-  Client,
-  Effect.gen(function*() {
-    const client = yield* RpcTest.makeClient(TestRpcs)
-    return Client.of({
-      Run: (payload) => client.Run(payload)
-    })
-  })
-).pipe(Layer.provide(layerHandlers))
 
 /**
  * A {@link Client} connected to one worker, spawned with the `Worker.Spawner`

@@ -1,8 +1,8 @@
 import { assert } from "@effect/vitest"
 
-import { Context, Duration, Effect, FileSystem, Layer, Path, PathFilter } from "effect"
+import { Duration, Effect, FileSystem, Layer, Path, PathFilter } from "effect"
 
-import { Test, TestConfig, TestLoader, TestRpc, TestRunner } from "effect/testing"
+import { Test, TestConfig, TestExecutor, TestLoader, TestRpc, TestRunner } from "effect/testing"
 
 import { fileURLToPath } from "node:url"
 
@@ -149,22 +149,17 @@ export const testConfig = Test.suite("TestConfig", [
     assert.strictEqual(summary.failed, 1)
   }).pipe(
     Test.provide(
-      // workers in this process: each file is one test, which fails for b.test.ts
+      // workers where each file is one test, which fails for b.test.ts
       Layer.succeed(TestRunner.Workers, {
         capacity: "unbounded",
         spawn: () =>
-          Effect.map(
-            Layer.build(TestRpc.layerClientInProcess.pipe(Layer.provide(Layer.succeed(
-              TestRpc.Importer,
-              TestRpc.Importer.of({
-                import: ({ url: file }) =>
-                  Effect.succeed({
-                    spec: Test.test(file, file.endsWith("b.test.ts") ? Effect.fail("nope") : Effect.void)
-                  })
-              })
-            )))),
-            Context.get(TestRpc.Client)
-          )
+          Effect.succeed(TestRpc.Client.of({
+            Run: ({ module, options }) =>
+              TestExecutor.stream(
+                Test.test(module.url, module.url.endsWith("b.test.ts") ? Effect.fail("nope") : Effect.void),
+                options
+              )
+          }))
       })
     ),
     Test.provide(fileSystem)
