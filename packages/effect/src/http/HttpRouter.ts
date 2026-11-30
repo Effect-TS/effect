@@ -1578,6 +1578,7 @@ export const toWebHandler = <
       context: Context.Context<ReqR>
     ) => Promise<Response>)
   readonly dispose: () => Promise<void>
+  readonly ready: () => Promise<void>
 } => {
   let middleware: any = options?.middleware
   if (options?.disableLogger !== true) {

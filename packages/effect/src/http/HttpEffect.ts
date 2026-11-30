@@ -474,6 +474,11 @@ export const toWebHandler: <E>(
  * Every call to `dispose` returns the same promise, which resolves once the
  * layer resources have been released.
  *
+ * `ready` returns a promise that resolves once the layer is built and the
+ * handler is in place, or rejects with the build error. A server can await it
+ * before it accepts connections, so that a slow or failing layer build shows
+ * at startup and not on the first request.
+ *
  * The layer is built immediately, so the cost is paid when the handler is
  * created rather than on the first request. A layer that performs asynchronous
  * work while building may still be in progress when the first request arrives,
@@ -507,6 +512,7 @@ export const toWebHandlerLayerWith = <
   }
 ): {
   readonly dispose: () => Promise<void>
+  readonly ready: () => Promise<void>
   readonly handler: [ReqR] extends [never] ? (
       request: Request,
       context?: Context.Context<never> | undefined
@@ -544,7 +550,8 @@ export const toWebHandlerLayerWith = <
     }
     return handlerPromise.then((f) => f(request, context))
   }
-  return { dispose, handler: handler as any } as const
+  const ready = () => handlerPromise.then(constVoid)
+  return { dispose, ready, handler: handler as any } as const
 }
 
 /**
@@ -577,6 +584,7 @@ export const toWebHandlerLayer = <E, R, Provided, LE, ReqR = Exclude<R, Provided
   } | undefined
 ): {
   readonly dispose: () => Promise<void>
+  readonly ready: () => Promise<void>
   readonly handler: [ReqR] extends [never]
     ? (request: Request, context?: Context.Context<never> | undefined) => Promise<globalThis.Response>
     : (
