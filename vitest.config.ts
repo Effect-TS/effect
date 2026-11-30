@@ -217,21 +217,12 @@ export default defineConfig({
         {},
         mssqlIntegrationTestsDisabled ? [...exclude, "**/*.integration.test.{ts,tsx}"] : undefined
       ),
-      // MySQL starts a fresh container per integration test suite, so avoid competing
-      // with the other container-backed projects on integration-test runners.
       ...project(
         "@effect/sql-mysql2",
         "packages/sql/mysql2",
         true,
         integrationTestsEnabled
-          ? {
-            test: {
-              fileParallelism: false,
-              sequence: {
-                groupOrder: 1
-              }
-            }
-          }
+          ? { test: { globalSetup: [path.join(import.meta.dirname, "packages/sql/mysql2/vitest.globalSetup.ts")] } }
           : {}
       ),
       ...project("@effect/sql-pg", "packages/sql/pg"),

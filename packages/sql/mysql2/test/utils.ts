@@ -1,34 +1,38 @@
 import { MysqlClient } from "@effect/sql-mysql2"
-import type { StartedMySqlContainer } from "@testcontainers/mysql"
-import { MySqlContainer } from "@testcontainers/mysql"
 import { Context, Data, Effect, Layer, Redacted, String } from "effect"
+import * as Reactivity from "effect/reactivity/Reactivity"
+import { inject } from "vitest"
 
 export class ContainerError extends Data.TaggedError("ContainerError")<{
   cause: unknown
 }> {}
 
-const makeMysqlContainer = () =>
-  new MySqlContainer("mysql:lts").withHealthCheck({
-    test: [
-      "CMD-SHELL",
-      "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysqladmin ping --protocol TCP --host 127.0.0.1 --user root --silent"
-    ],
-    interval: 250,
-    timeout: 1000,
-    retries: 1000
-  })
+const withDatabase = (url: string, database: string) => {
+  const parsed = new URL(url)
+  parsed.pathname = `/${database}`
+  return Redacted.make(parsed.toString())
+}
 
-export class MysqlContainer extends Context.Service<
-  MysqlContainer,
-  StartedMySqlContainer
->()("test/MysqlContainer") {
+// A fresh database on the server started by vitest.globalSetup.ts.
+export class MysqlContainer extends Context.Service<MysqlContainer, {
+  readonly url: Redacted.Redacted
+  readonly rootUrl: Redacted.Redacted
+}>()("test/MysqlContainer") {
   static readonly layer = Layer.effect(this)(
-    Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () => makeMysqlContainer().start(),
-        catch: (cause) => new ContainerError({ cause })
-      }),
-      (container) => Effect.promise(() => container.stop())
+    Effect.gen(function*() {
+      const server = inject("mysql")
+      const database = `test_${crypto.randomUUID().replaceAll("-", "")}`
+      const sql = yield* MysqlClient.make({ url: Redacted.make(server.rootUrl) })
+      yield* sql.unsafe(`CREATE DATABASE ${database}`)
+      yield* sql.unsafe(`GRANT ALL ON ${database}.* TO '${new URL(server.url).username}'@'%'`)
+      return {
+        url: withDatabase(server.url, database),
+        rootUrl: withDatabase(server.rootUrl, database)
+      }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Reactivity.layer),
+      Effect.mapError((cause) => new ContainerError({ cause }))
     )
   )
 
@@ -38,7 +42,7 @@ export class MysqlContainer extends Context.Service<
         const container = yield* MysqlContainer
         return MysqlClient.layer({
           ...options,
-          url: Redacted.make(container.getConnectionUri())
+          url: container.url
         })
       })
     )
@@ -52,7 +56,7 @@ export class MysqlContainer extends Context.Service<
     Effect.gen(function*() {
       const container = yield* MysqlContainer
       return MysqlClient.layer({
-        url: Redacted.make(container.getConnectionUri(true))
+        url: container.rootUrl
       })
     })
   ).pipe(Layer.provide(this.layer))
@@ -61,29 +65,10 @@ export class MysqlContainer extends Context.Service<
     Effect.gen(function*() {
       const container = yield* MysqlContainer
       return MysqlClient.layer({
-        url: Redacted.make(container.getConnectionUri()),
+        url: container.url,
         transformQueryNames: String.camelToSnake,
         transformResultNames: String.snakeToCamel
       })
     })
   )
-
-  static layerVitest = Layer.effect(
-    this,
-    Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () =>
-          new MySqlContainer("vitess/vttestserver:mysql80").withEnvironment({
-            KEYSPACES: "test,unsharded",
-            NUM_SHARDS: "1,1",
-            MYSQL_BIND_HOST: "0.0.0.0",
-            PORT: "3303"
-          }).start(),
-        catch: (cause) => new ContainerError({ cause })
-      }),
-      (container) => Effect.promise(() => container.stop())
-    )
-  )
-
-  static layerClientVitess = this.client.pipe(Layer.provide(this.layerVitest))
 }

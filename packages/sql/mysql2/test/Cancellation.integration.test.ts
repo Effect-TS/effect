@@ -16,7 +16,7 @@ it.layer(MysqlContainer.layer, { timeout: "90 seconds", excludeTestServices: tru
 
       const rows = yield* Fiber.interrupt(slow).pipe(
         Effect.andThen(sql<{ running: number }>`
-          SELECT COUNT(*) AS running FROM information_schema.processlist WHERE info = 'SELECT SLEEP(10)'
+          SELECT COUNT(*) AS running FROM information_schema.processlist WHERE db = DATABASE() AND info = 'SELECT SLEEP(10)'
         `),
         Effect.timeout("2 seconds")
       )

@@ -1,6 +1,6 @@
 import { MysqlClient } from "@effect/sql-mysql2"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Fiber, Layer, Redacted, Stream } from "effect"
+import { Effect, Fiber, Layer, Stream } from "effect"
 import * as Arr from "effect/Array"
 import * as Scheduler from "effect/Scheduler"
 import { SqlClient } from "effect/sql"
@@ -70,7 +70,7 @@ describe("MysqlClient", () => {
           // READ COMMITTED, where MySQL's default REPEATABLE READ would not see it
           assert.isTrue(sawConcurrentCommit)
         }).pipe(Effect.provide(MysqlClient.layer({
-          url: Redacted.make(container.getConnectionUri()),
+          url: container.url,
           maxConnections: 1
         })))
         // the failure rolled back the transaction's own insert
