@@ -41,7 +41,6 @@ import * as Option from "../Option.ts"
 import * as Queue from "../Queue.ts"
 import * as References from "../References.ts"
 import * as Schema from "../Schema.ts"
-import type * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import type * as Types from "../Types.ts"
 import * as Test from "./Test.ts"
@@ -406,7 +405,34 @@ export const RunOptions = Schema.Struct({
 export type RunOptions = typeof RunOptions.Type
 
 // What every part of one run shares.
+/**
+ * The services each test and each setup of a run gets, built for it alone.
+ *
+ * **Details**
+ *
+ * - `testServices`: {@link Test.testServices} by default (`TestClock`,
+ *   `TestConsole`, `TestLogger`).
+ * - `setupServices`: {@link Test.setupServices} by default (`TestLogger`).
+ *
+ * They can't fail to build. Services that can, such as a database, are
+ * provided to specs with {@link Test.provide} or {@link Test.provideShared}.
+ *
+ * They are not part of {@link RunOptions}, which cross process boundaries: a
+ * worker runs files with the defaults, and a spec changes what its tests get
+ * with aspects such as {@link Test.live} and {@link Test.provide}.
+ *
+ * @stability unstable
+ * @category running
+ * @since 4.1.8
+ */
+export interface Services {
+  readonly testServices?: Layer.Layer<never> | undefined
+  readonly setupServices?: Layer.Layer<never> | undefined
+}
+
 interface RunState {
+  readonly testServices: Layer.Layer<never>
+  readonly setupServices: Layer.Layer<never>
   readonly selection: Selection | undefined
   readonly bail: number | undefined
   failures: number
@@ -446,11 +472,11 @@ const resultOf = (
 }
 
 // Runs `effect` with `services` built for it alone, recording into `recorder`
-const withServices = <A, E, R, S>(
+const withServices = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
-  services: Layer.Layer<S>,
+  services: Layer.Layer<never>,
   recorder: TestAnnotation.Recorder
-): Effect.Effect<A, E, Exclude<R, S> | Scope.Scope> =>
+): Effect.Effect<A, E, any> =>
   Effect.flatMap(Layer.build(Layer.fresh(services)), (context) => Effect.provide(effect, context)).pipe(
     Effect.provideService(TestAnnotation.CurrentRecorder, recorder)
   )
@@ -500,7 +526,7 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
       return Effect.suspend(() => {
         if (hasBailed(run)) return Effect.void
         const recorder = TestAnnotation.makeRecorder()
-        return Effect.scoped(Effect.matchCauseEffect(withServices(spec.setup, Test.setupServices, recorder), {
+        return Effect.scoped(Effect.matchCauseEffect(withServices(spec.setup, run.setupServices, recorder), {
           onFailure: (cause) =>
             walk(spec.spec, { ...at, setupFailure: causeOf(cause), setupAnnotations: recorder.annotations() }),
           onSuccess: (context) => Effect.provide(walk(spec.spec, at), context)
@@ -537,7 +563,7 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
             Effect.andThen(
               // a scope and test services of its own, outside everything the spec wraps around
               // the test, so that aspects such as `Test.live` replace them
-              restore(Effect.scoped(withServices(spec.test, Test.testServices, recorder))).pipe(
+              restore(Effect.scoped(withServices(spec.test, run.testServices, recorder))).pipe(
                 // Runs however the test ends, including when the run is interrupted.
                 Effect.onExit((exit) =>
                   run.emit({
@@ -588,7 +614,7 @@ const definesTests = (spec: Test.Spec<any>): boolean => {
 
 const walkSpecs = (
   specs: Specs,
-  options: RunOptions | undefined,
+  options: (RunOptions & Services) | undefined,
   emit: (event: Event) => Effect.Effect<void>
 ): Effect.Effect<void, never, any> => {
   const entries = rootEntries(specs)
@@ -605,6 +631,8 @@ const walkSpecs = (
     )
   }
   const run: RunState = {
+    testServices: options?.testServices ?? Test.testServices,
+    setupServices: options?.setupServices ?? Test.setupServices,
     selection: options?.select,
     bail: options?.bail,
     failures: 0,
@@ -643,12 +671,12 @@ const walkSpecs = (
  *   aspect such as {@link Test.concurrent} says otherwise; the setting nearest to a
  *   group wins.
  * - Each test runs in its own `Scope`, with its own test services
- *   ({@link Test.testServices}: `TestClock`, `TestConsole`, `TestLogger`),
+ *   ({@link Services}: `TestClock`, `TestConsole`, `TestLogger` by default),
  *   unless an aspect such as {@link Test.live} replaces them. What it records
  *   while it runs (`TestAnnotation.record`), such as its output, is added to
  *   its result.
  * - Setup ({@link Test.setup}, {@link Test.provideShared}, {@link Test.aroundAll}) runs once,
- *   when the run reaches it, with its own services ({@link Test.setupServices}),
+ *   when the run reaches it, with its own services ({@link Services}),
  *   and its `Scope` closes as soon as everything beneath has run. When it
  *   fails, nothing beneath runs and every test beneath fails with its cause
  *   and with what it recorded.
@@ -682,7 +710,7 @@ const walkSpecs = (
  */
 export const run = <S extends Specs>(
   specs: S,
-  options?: RunOptions & {
+  options?: RunOptions & Services & {
     readonly onEvent?: ((event: Event) => Effect.Effect<void>) | undefined
   }
 ): Effect.Effect<Summary, never, SpecsServices<S>> =>
@@ -715,7 +743,7 @@ export const run = <S extends Specs>(
  */
 export const stream = <S extends Specs>(
   specs: S,
-  options?: RunOptions & {
+  options?: RunOptions & Services & {
     readonly bufferSize?: number | undefined
   }
 ): Stream.Stream<Event, never, SpecsServices<S>> =>

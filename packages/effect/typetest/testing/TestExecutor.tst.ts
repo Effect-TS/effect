@@ -1,4 +1,4 @@
-import { Context, Effect, type Stream } from "effect"
+import { Context, Effect, Layer, type Stream } from "effect"
 import { Test, TestExecutor, TestLoader } from "effect/testing"
 import { describe, expect, it } from "tstyche"
 
@@ -18,5 +18,17 @@ describe("running", () => {
     expect(TestExecutor.run(specs)).type.toBe<Effect.Effect<TestExecutor.Summary, never, A | B>>()
     expect(TestExecutor.stream(specs)).type.toBe<Stream.Stream<TestExecutor.Event, never, A | B>>()
     expect(TestExecutor.run(TestLoader.fromModule({}))).type.toBe<Effect.Effect<TestExecutor.Summary>>()
+  })
+
+  it("the services of tests and setup are any layers that can't fail and need nothing", () => {
+    const spec = Test.test("a", () => {})
+    expect(TestExecutor.run(spec, { testServices: Test.testServices, setupServices: Test.setupServices })).type
+      .toBe<Effect.Effect<TestExecutor.Summary>>()
+    expect(TestExecutor.stream(spec, { testServices: Layer.succeed(A, { a: 1 }) })).type
+      .toBe<Stream.Stream<TestExecutor.Event>>()
+    expect(TestExecutor.run).type.not.toBeCallableWith(spec, { testServices: Layer.effect(A, Effect.fail("no")) })
+    expect(TestExecutor.run).type.not.toBeCallableWith(spec, {
+      setupServices: Layer.effect(A, Effect.map(Effect.service(B), ({ b }) => ({ a: b })))
+    })
   })
 })

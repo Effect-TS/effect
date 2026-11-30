@@ -401,6 +401,20 @@ export const testExecutor = Test.suite("TestExecutor", [
         assert.strictEqual(ended.result._tag, "Failed")
         assert.deepStrictEqual(outputOf(ended), ["log Info connecting"])
       }),
+      Test.test("a run can give its tests and setup other services than the defaults", function*() {
+        const logs = Test.test("a", Effect.log("logged"))
+        const defaults = yield* Stream.runCollect(TestExecutor.stream(logs))
+        assert.deepStrictEqual(outputOf(endedOf(defaults, "")), ["log Info logged"])
+        // without a TestLogger, nothing is captured
+        const without = yield* Stream.runCollect(TestExecutor.stream(logs, { testServices: Layer.empty }))
+        assert.deepStrictEqual(outputOf(endedOf(without, "")), [])
+        const setup = Test.suite("s", [Test.test("a", () => {})]).pipe(
+          Test.beforeAll(Effect.andThen(Effect.log("connecting"), Effect.fail("no database")))
+        )
+        const failed = yield* Stream.runCollect(TestExecutor.stream(setup, { setupServices: Layer.empty }))
+        assert.strictEqual(endedOf(failed, "0").result._tag, "Failed")
+        assert.deepStrictEqual(outputOf(endedOf(failed, "0")), [])
+      }),
       Test.test("a test reads what it logged with TestLogger.entries", function*() {
         const spec = Test.test("a", function*() {
           yield* Effect.logWarning("checked")
