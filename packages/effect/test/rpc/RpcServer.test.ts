@@ -720,6 +720,46 @@ describe("RpcServer", () => {
       assert.deepStrictEqual(summarize(yield* Queue.take(messages)), ["1", ["Success", "served"]])
     }))
 
+  it.effect("isolates synchronous middleware throws when fatal defects are disabled", () =>
+    Effect.gen(function*() {
+      class Throws extends RpcMiddleware.Service<Throws>()("Throws") {}
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const group = RpcGroup.make(
+        Rpc.make("pending", { success: Schema.String }),
+        Rpc.make("guarded", { success: Schema.String }).middleware(Throws)
+      )
+      const requests = yield* Queue.unbounded<RpcMessage.FromClient<RpcGroup.Rpcs<typeof group>>>()
+      const { client, write } = yield* RpcClient.makeNoSerialization(group, {
+        onFromClient: ({ message }) => Queue.offer(requests, message)
+      })
+      const server = yield* RpcServer.makeNoSerialization(group, {
+        disableFatalDefects: true,
+        onFromServer: write
+      }).pipe(Effect.provide(Layer.mergeAll(
+        group.toLayer({
+          pending: () =>
+            Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as("served")),
+          guarded: () => Effect.succeed("guarded")
+        }),
+        Layer.succeed(Throws, () => {
+          throw "boom"
+        })
+      )))
+      yield* Stream.fromQueue(requests).pipe(
+        Stream.runForEach((message) => server.write(0, message)),
+        Effect.forkScoped
+      )
+
+      const pending = yield* client.pending().pipe(Effect.forkScoped)
+      yield* Deferred.await(started)
+      const guarded = yield* Effect.exit(client.guarded())
+      assert(Exit.isFailure(guarded))
+      assert.strictEqual(Cause.squash(guarded.cause), "boom")
+      yield* Deferred.succeed(release, undefined)
+      assert.deepStrictEqual(yield* Fiber.await(pending), Exit.succeed("served"))
+    }))
+
   class Guard extends RpcMiddleware.Service<Guard>()("Guard") {}
   const DiscardGroup = RpcGroup.make(
     Rpc.make("events", { success: Schema.String, stream: true }),
