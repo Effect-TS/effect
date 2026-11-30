@@ -38,10 +38,7 @@ describe("MysqlClient", () => {
         directResults.length,
         `Stream returned ${streamResults.length} rows, expected ${directResults.length}`
       )
-    }).pipe(
-      Effect.provide(MysqlDatabase.layerClient),
-      Effect.catchTag("DatabaseError", () => Effect.void)
-    ), { timeout: 60_000 })
+    }).pipe(Effect.provide(MysqlDatabase.layerClient)), { timeout: 60_000 })
 
   it.effect(
     "starts a transaction at the isolation level of a SET TRANSACTION BeginTransaction",

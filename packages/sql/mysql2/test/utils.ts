@@ -1,11 +1,7 @@
 import { MysqlClient } from "@effect/sql-mysql2"
-import { Context, Data, Effect, Layer, Redacted, String } from "effect"
+import { Context, Effect, Layer, Redacted, String } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { inject } from "vitest"
-
-export class DatabaseError extends Data.TaggedError("DatabaseError")<{
-  cause: unknown
-}> {}
 
 // A fresh database on the server started by vitest.globalSetup.ts.
 export class MysqlDatabase extends Context.Service<MysqlDatabase, {
@@ -21,8 +17,7 @@ export class MysqlDatabase extends Context.Service<MysqlDatabase, {
       return { url: Redacted.make(url.toString()) }
     }).pipe(
       Effect.scoped,
-      Effect.provide(Reactivity.layer),
-      Effect.mapError((cause) => new DatabaseError({ cause }))
+      Effect.provide(Reactivity.layer)
     )
   )
 

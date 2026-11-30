@@ -52,10 +52,5 @@ describe("sql", () => {
       )
       assert.deepStrictEqual(result, [{ result: 2 }])
       assert.deepStrictEqual(logs, [["executing sql"]])
-    }).pipe(
-      Effect.provide(MysqlDatabase.layerClient.pipe(
-        Layer.provideMerge(SqlLogger)
-      )),
-      Effect.catchTag("DatabaseError", () => Effect.void)
-    ), { timeout: 60_000 })
+    }).pipe(Effect.provide(MysqlDatabase.layerClient.pipe(Layer.provideMerge(SqlLogger)))), { timeout: 60_000 })
 })

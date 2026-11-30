@@ -89,7 +89,8 @@ const competingWrites = Effect.fnUntraced(function*(
 export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unknown>) =>
   it.layer(
     Layer.mergeAll(Reactivity.layer, EventLogEncryption.layerSubtle, Digest.layerWebCrypto, layer),
-    { timeout: "60 seconds", excludeTestServices: true }
+    // Sequential: awaitLockWait sees every lock wait in the database, including another test's.
+    { concurrent: false, timeout: "60 seconds", excludeTestServices: true }
   )(`SqlEventLogServerEncrypted storage (${name})`, (it) => {
     it.effect("stores a batch with more ids than one statement can bind", () =>
       Effect.gen(function*() {
