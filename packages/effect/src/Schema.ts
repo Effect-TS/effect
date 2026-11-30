@@ -2570,8 +2570,8 @@ export interface toType<S extends Constraint> extends
     S["~type.mutability"],
     S["~type.optionality"],
     S["~type.constructor.default"],
-    S["~encoded.mutability"],
-    S["~encoded.optionality"]
+    S["~type.mutability"],
+    S["~type.optionality"]
   >
 {
   readonly "Type": S["Type"]
@@ -2610,8 +2610,8 @@ export interface toEncoded<S extends Constraint> extends
     SchemaAST.AST,
     toEncoded<S>,
     ReadonlyArray<Constraint>,
-    S["~type.mutability"],
-    S["~type.optionality"],
+    S["~encoded.mutability"],
+    S["~encoded.optionality"],
     S["~type.constructor.default"],
     S["~encoded.mutability"],
     S["~encoded.optionality"]

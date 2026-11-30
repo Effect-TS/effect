@@ -495,6 +495,25 @@ describe("Schema", () => {
       expect(schema.schema).type.toBe<Schema.FiniteFromString>()
       expect(schema.annotate({})).type.toBe<Schema.toType<Schema.FiniteFromString>>()
     })
+
+    it("uses decoded key optionality when projecting a field with a decoding default", () => {
+      const count = Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(0)))
+      const original = Schema.Struct({ count })
+      const projected = Schema.Struct({ count: Schema.toType(count) })
+
+      expect(projected.Encoded).type.toBe<typeof original.Type>()
+    })
+
+    it("uses decoded key mutability when projecting a field", () => {
+      const mutableEncoded = Schema.mutableKey(Schema.String).pipe(Schema.decodeTo(Schema.String))
+      const mutableDecoded = Schema.String.pipe(Schema.decodeTo(Schema.mutableKey(Schema.String)))
+      const projected = Schema.Struct({
+        readonlyKey: Schema.toType(mutableEncoded),
+        mutableKey: Schema.toType(mutableDecoded)
+      })
+
+      expect(projected.Encoded).type.toBe<{ readonly readonlyKey: string; mutableKey: string }>()
+    })
   })
 
   describe("encodedCodec", () => {
@@ -509,6 +528,19 @@ describe("Schema", () => {
       expect(schema).type.toBe<Schema.toEncoded<Schema.FiniteFromString>>()
       expect(schema.schema).type.toBe<Schema.FiniteFromString>()
       expect(schema.annotate({})).type.toBe<Schema.toEncoded<Schema.FiniteFromString>>()
+    })
+
+    it("preserves encoded key optionality and mutability through toType", () => {
+      const count = Schema.mutableKey(Schema.Number).pipe(
+        Schema.decodeTo(Schema.Number),
+        Schema.withDecodingDefaultKey(Effect.succeed(0))
+      )
+      const original = Schema.Struct({ optional: count, required: Schema.flip(count) })
+      const projected = original.mapFields(Struct.map(Schema.toEncoded))
+      const reprojected = projected.mapFields(Struct.map(Schema.toType))
+
+      expect(projected.Type).type.toBe<typeof original.Encoded>()
+      expect(reprojected.Encoded).type.toBe<typeof original.Encoded>()
     })
   })
 
