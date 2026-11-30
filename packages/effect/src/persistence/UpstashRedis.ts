@@ -104,6 +104,8 @@ const make = Effect.fnUntraced(function*(options: UpstashRedisOptions) {
 /**
  * Provides the `Redis` service backed by the Upstash Redis REST API.
  *
+ * **Gotchas**
+ *
  * Requests have no timeout of their own; configure one on the `HttpClient`.
  *
  * @stability unstable

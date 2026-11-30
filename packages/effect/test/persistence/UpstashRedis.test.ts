@@ -48,7 +48,9 @@ describe("UpstashRedis", () => {
     const urls: Array<string> = []
     const client = HttpClient.make((request) => {
       urls.push(request.url)
-      return Effect.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request }) }))
+      return Effect.fail(
+        new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request }) })
+      )
     })
     const layer = UpstashRedis.layer({ url: "https://example.upstash.io/", token: Redacted.make("token") }).pipe(
       Layer.provide(Layer.succeed(HttpClient.HttpClient, client))
