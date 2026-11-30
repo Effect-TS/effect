@@ -1,0 +1,364 @@
+/**
+ * Values recorded on a test, such as its tags or how many times it was retried,
+ * keyed by the annotation that records them.
+ *
+ * **Details**
+ *
+ * - A {@link TestAnnotation} is the key: it has an `id` that names it across
+ *   processes, the `Schema` of its value, an initial value, and how two values
+ *   combine. Values are recorded and read through it ({@link add},
+ *   {@link get}).
+ * - {@link Annotations} hold the values of one test. They cross process
+ *   boundaries as cluster request payloads do: each value is serialized with
+ *   the codec of the transport ({@link serialize}), carried as it is, and read
+ *   with that codec on the other side ({@link deserialize}).
+ *
+ * @stability unstable
+ * @since 4.1.8
+ */
+import * as Effect from "../Effect.ts"
+import { dual } from "../Function.ts"
+import * as Predicate from "../Predicate.ts"
+import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
+import * as Schema from "../Schema.ts"
+import * as SchemaIssue from "../SchemaIssue.ts"
+import * as SchemaTransformation from "../SchemaTransformation.ts"
+
+/**
+ * A value recorded on a test. The annotation itself is the key: values are
+ * recorded and read through it ({@link add}, {@link get}).
+ *
+ * **Details**
+ *
+ * - `id` names the annotation when its values cross a process boundary. It must
+ *   be unique, so namespace it, as `Context.Service` keys are.
+ * - `schema` serializes the value ({@link serialize}), and decodes
+ *   it again when it is read on the other side.
+ * - `initial` is the value before anything is recorded, and `combine` merges
+ *   a recorded value with the one already there.
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.1.8
+ */
+export interface TestAnnotation<in out V> {
+  readonly id: string
+  readonly schema: Schema.Codec<V, unknown>
+  readonly initial: V
+  readonly combine: (self: V, that: V) => V
+}
+
+/**
+ * Creates an {@link TestAnnotation}.
+ *
+ * **Example** (A custom annotation)
+ *
+ * ```ts
+ * import { Schema } from "effect"
+ * import { TestAnnotation } from "effect/testing"
+ *
+ * const queries = TestAnnotation.make("my-app/Queries", {
+ *   schema: Schema.Number,
+ *   initial: 0,
+ *   combine: (a, b) => a + b
+ * })
+ * ```
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.1.8
+ */
+export const make = <V>(id: string, options: {
+  readonly schema: Schema.Codec<V, unknown>
+  readonly initial: V
+  readonly combine: (self: V, that: V) => V
+}): TestAnnotation<V> => ({ id, ...options })
+
+const AnnotationsTypeId = "~effect/testing/Test/Annotations"
+
+/**
+ * The values recorded on a test, by {@link TestAnnotation}.
+ *
+ * **Details**
+ *
+ * Annotations cross process boundaries as cluster envelopes do: each value is
+ * serialized with the codec of the transport before the annotations are
+ * encoded ({@link serialize}), carried as it is by the
+ * {@link Annotations} schema, and read with the codec it was serialized with
+ * on the other side ({@link deserialize}). A value is decoded when
+ * it is read through its annotation, so values whose annotation is unknown on
+ * a side are kept, and serialized again as they arrived.
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.1.8
+ */
+export interface Annotations {
+  readonly [AnnotationsTypeId]: typeof AnnotationsTypeId
+}
+
+// An annotation value as a codec serialized it, carried as it is: unchanged by
+// JSON and string tree codecs, and as bytes by binary ones, as cluster's
+// `Envelope.OpaqueHole`
+const OpaqueHole: Schema.declare<any> = Schema.declare((_: unknown): _ is any => true, {
+  expected: "an already-encoded value",
+  toCodecJson: () => undefined,
+  toCodecStringTree: () => undefined,
+  toCodec: () => Schema.link<any>()(Schema.Uint8Array, SchemaTransformation.passthrough())
+})
+
+// A recorded value: as recorded on this side (`decoded`), as serialized
+// (`serialized`, with the codec it was serialized with, once known), or both.
+// A value that was received serialized is decoded the first time it is read.
+interface Entry {
+  readonly serialized: { readonly value: unknown; readonly codecFor: RpcSerialization.CodecFor | undefined } | undefined
+  decoded: { readonly annotation: TestAnnotation<any>; readonly value: unknown } | undefined
+}
+
+class AnnotationsImpl implements Annotations {
+  readonly [AnnotationsTypeId] = AnnotationsTypeId
+  readonly entries: ReadonlyMap<string, Entry>
+  constructor(entries: ReadonlyMap<string, Entry>) {
+    this.entries = entries
+  }
+  toJSON(): unknown {
+    return Object.fromEntries(
+      Array.from(
+        this.entries,
+        ([id, entry]) => [id, entry.decoded === undefined ? entry.serialized!.value : entry.decoded.value]
+      )
+    )
+  }
+}
+
+const entriesOf = (self: Annotations): ReadonlyMap<string, Entry> => (self as AnnotationsImpl).entries
+
+const isAnnotations = (u: unknown): u is Annotations => Predicate.hasProperty(u, AnnotationsTypeId)
+
+/**
+ * No annotations.
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.1.8
+ */
+export const empty: Annotations = new AnnotationsImpl(new Map())
+
+/**
+ * Serializes every annotation value with `codecFor`, the codec of the
+ * transport the annotations will cross, as cluster serializes a request
+ * payload (`Message.serializeRequest`).
+ *
+ * **Details**
+ *
+ * A value that was received serialized is kept as it was received when it was
+ * deserialized with the same codec, or not deserialized at all. With another
+ * codec it is serialized again if it was read, and fails otherwise, since its
+ * schema is unknown on this side.
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.1.8
+ */
+export const serialize = (
+  self: Annotations,
+  codecFor: RpcSerialization.CodecFor
+): Effect.Effect<Annotations, Schema.SchemaError> =>
+  Effect.map(
+    Effect.forEach(entriesOf(self), ([id, entry]): Effect.Effect<readonly [string, Entry], Schema.SchemaError> => {
+      const serialized = entry.serialized
+      if (serialized !== undefined && (serialized.codecFor === undefined || serialized.codecFor === codecFor)) {
+        return Effect.succeed([id, entry])
+      }
+      if (entry.decoded === undefined) {
+        return Effect.fail(
+          new Schema.SchemaError(
+            new SchemaIssue.InvalidValue({
+              message:
+                `Annotation "${id}" was serialized with another codec, and can't be serialized again before it is read`
+            })
+          )
+        )
+      }
+      const decoded = entry.decoded
+      return Effect.map(
+        Schema.encodeEffect(codecFor(decoded.annotation.schema))(decoded.value),
+        (value) => [id, { serialized: { value, codecFor }, decoded }]
+      )
+    }),
+    (entries) => new AnnotationsImpl(new Map(entries))
+  )
+
+/**
+ * Records `codecFor` as the codec the serialized annotation values were
+ * serialized with, so they can be read, as cluster keeps the codec of an
+ * incoming request (`IncomingRequest.codecFor`). Values whose codec is known
+ * already keep it.
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.1.8
+ */
+export const deserialize = (self: Annotations, codecFor: RpcSerialization.CodecFor): Annotations =>
+  new AnnotationsImpl(
+    new Map(
+      Array.from(entriesOf(self), ([id, entry]) => [
+        id,
+        entry.serialized === undefined || entry.serialized.codecFor !== undefined
+          ? entry
+          : { serialized: { value: entry.serialized.value, codecFor }, decoded: entry.decoded }
+      ])
+    )
+  )
+
+/**
+ * The schema of {@link Annotations}: each annotation value under the
+ * annotation's `id`, carried as it was serialized ({@link serialize}).
+ *
+ * **Details**
+ *
+ * Encoding fails when a value is not serialized. Decoded annotations hold the
+ * values as they were received, to be read after {@link deserialize}.
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.1.8
+ */
+export const Annotations: Schema.declare<Annotations> = Schema.declare(isAnnotations, {
+  expected: "Annotations",
+  toCodecJson: () =>
+    Schema.link<Annotations>()(
+      Schema.Record(Schema.String, OpaqueHole),
+      SchemaTransformation.transformEffect({
+        decode: (record) =>
+          Effect.succeed<Annotations>(
+            new AnnotationsImpl(
+              new Map(
+                Object.entries(record).map((
+                  [id, value]
+                ) => [id, { serialized: { value, codecFor: undefined }, decoded: undefined }])
+              )
+            )
+          ),
+        encode: (annotations) => {
+          const record: Record<string, unknown> = {}
+          for (const [id, entry] of entriesOf(annotations)) {
+            if (entry.serialized === undefined) {
+              return Effect.fail(
+                new SchemaIssue.InvalidValue({
+                  message: `Annotation "${id}" is not serialized: serialize the annotations first (serialize)`
+                })
+              )
+            }
+            record[id] = entry.serialized.value
+          }
+          return Effect.succeed(record)
+        }
+      })
+    )
+})
+
+/**
+ * Reads an annotation, or its initial value when it was never recorded.
+ *
+ * **Details**
+ *
+ * A value that was received serialized is decoded with the codec it was
+ * serialized with the first time it is read, and throws when it can't be
+ * decoded, or when the annotations were not deserialized
+ * ({@link deserialize}).
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.1.8
+ */
+export const get: {
+  <V>(annotation: TestAnnotation<V>): (self: Annotations) => V
+  <V>(self: Annotations, annotation: TestAnnotation<V>): V
+} = dual(2, <V>(self: Annotations, annotation: TestAnnotation<V>): V => {
+  const entry = entriesOf(self).get(annotation.id)
+  if (entry === undefined) return annotation.initial
+  if (entry.decoded !== undefined && (entry.decoded.annotation === annotation || entry.serialized === undefined)) {
+    return entry.decoded.value as V
+  }
+  const { codecFor, value } = entry.serialized!
+  if (codecFor === undefined) {
+    throw new Error(
+      `Annotation "${annotation.id}" can't be read: deserialize the annotations first (deserialize)`
+    )
+  }
+  entry.decoded = { annotation, value: Schema.decodeUnknownSync(codecFor(annotation.schema))(value) }
+  return entry.decoded.value as V
+})
+
+/**
+ * Records `value` for an annotation, combining it with any value already
+ * recorded.
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.1.8
+ */
+export const add: {
+  <V>(annotation: TestAnnotation<V>, value: V): (self: Annotations) => Annotations
+  <V>(self: Annotations, annotation: TestAnnotation<V>, value: V): Annotations
+} = dual(3, <V>(self: Annotations, annotation: TestAnnotation<V>, value: V): Annotations => {
+  const entries = new Map(entriesOf(self))
+  entries.set(annotation.id, {
+    serialized: undefined,
+    decoded: { annotation, value: annotation.combine(get(self, annotation), value) }
+  })
+  return new AnnotationsImpl(entries)
+})
+
+/**
+ * Combines two sets of annotations: the values recorded in `that` replace
+ * the values of the same annotations in `self`.
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.1.8
+ */
+export const merge = (self: Annotations, that: Annotations): Annotations =>
+  entriesOf(that).size === 0
+    ? self
+    : new AnnotationsImpl(new Map([...entriesOf(self), ...entriesOf(that)]))
+
+/**
+ * How many times a test was run again after failing (`Test.retries`).
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.1.8
+ */
+export const retried: TestAnnotation<number> = make("effect/testing/Retried", {
+  schema: Schema.Number,
+  initial: 0,
+  combine: (a, b) => a + b
+})
+
+/**
+ * How many times a test was run again after passing (`Test.repeats`).
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.1.8
+ */
+export const repeated: TestAnnotation<number> = make("effect/testing/Repeated", {
+  schema: Schema.Number,
+  initial: 0,
+  combine: (a, b) => a + b
+})
+
+/**
+ * The tags of a test (`Test.tag`), without duplicates.
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.1.8
+ */
+export const tagged: TestAnnotation<ReadonlyArray<string>> = make("effect/testing/Tagged", {
+  schema: Schema.Array(Schema.String),
+  initial: [],
+  combine: (a, b) => b.length === 0 ? a : Array.from(new Set([...a, ...b]))
+})
