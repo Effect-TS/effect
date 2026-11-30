@@ -485,8 +485,8 @@ const ServerLayer = McpServer.layerHttp({
 ## OAuth authorization
 
 `McpServerAuth` protects an HTTP server as an OAuth resource server. An external authorization
-server, such as Auth0 or Keycloak, signs in users and issues access tokens; the MCP server only
-tells clients where that authorization server is.
+server, such as Auth0 or Keycloak, signs in users and issues access tokens; the MCP server tells
+clients where that authorization server is and rejects requests without a token.
 
 ```typescript
 import { Layer } from "effect"
@@ -515,6 +515,10 @@ const ServerLayer = McpServer.layerHttp({
 - `resource` is the identifier clients use for the server. It must use `https`, or `http` on
   localhost, and have no fragment.
 - `issuer` is listed as the only authorization server.
+- Every request to the endpoints the layer is provided to needs an `Authorization: Bearer` header,
+  including discovery. Without one the response is `401` with
+  `WWW-Authenticate: Bearer resource_metadata="..."`, which clients follow to the metadata
+  document. Tokens in the query string or the body are ignored.
 - Scopes are declared once with `McpServerAuth.scope`, and `implies` names the narrower scopes a
   broader one includes. `scopesSupported` lists the scopes a client should request for basic use.
 

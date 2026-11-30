@@ -2,16 +2,21 @@
  * Protects an HTTP MCP server with OAuth as a resource server.
  *
  * The server publishes OAuth 2.0 Protected Resource Metadata (RFC 9728) so MCP
- * clients can find the authorization server that issues its access tokens.
+ * clients can find the authorization server that issues its access tokens, and
+ * answers requests without a bearer token with a `401` challenge pointing to
+ * that document.
  *
  * @stability unstable
  * @since 4.2.0
  */
 import * as Cause from "../Cause.ts"
 import * as Effect from "../Effect.ts"
+import * as HttpApiBuilder from "../http-api/HttpApiBuilder.ts"
+import * as HttpApiSecurity from "../http-api/HttpApiSecurity.ts"
 import * as HttpRouter from "../http/HttpRouter.ts"
 import * as HttpServerResponse from "../http/HttpServerResponse.ts"
 import * as Layer from "../Layer.ts"
+import * as Redacted from "../Redacted.ts"
 
 /**
  * An OAuth scope a server declares once and refers to by value.
@@ -67,9 +72,15 @@ const checkResource = (resource: string): Effect.Effect<URL, Cause.IllegalArgume
 const isLocalhost = (hostname: string) => hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]"
 
 /**
- * Serves the Protected Resource Metadata document of an MCP server.
+ * Protects the MCP endpoints it is provided to and serves the Protected
+ * Resource Metadata document of the server.
  *
  * **Details**
+ *
+ * A request to a protected endpoint without an `Authorization: Bearer` header
+ * receives `401` with `WWW-Authenticate: Bearer resource_metadata="..."`, the
+ * URL of the metadata document, and no error code. The scheme is matched
+ * without case, and tokens sent in the query string or the body are ignored.
  *
  * The document lists `resource`, the `issuer` as its only authorization
  * server, the names of `scopesSupported`, and `header` as the only bearer
@@ -119,6 +130,19 @@ export const layer = (options: {
 }): Layer.Layer<never, Cause.IllegalArgumentError, HttpRouter.HttpRouter> =>
   Layer.unwrap(Effect.gen(function*() {
     const resource = yield* checkResource(options.resource)
+    const path = metadataPath(resource)
+    const unauthorized = HttpServerResponse.empty({
+      status: 401,
+      headers: {
+        "www-authenticate": `Bearer resource_metadata="${new URL(path + resource.search, resource.origin).href}"`
+      }
+    })
+    const authenticate = HttpRouter.middleware((effect) =>
+      Effect.flatMap(
+        HttpApiBuilder.securityDecode(HttpApiSecurity.bearer),
+        (token) => Redacted.value(token) === "" ? Effect.succeed(unauthorized) : effect
+      )
+    )
     const document = {
       resource: options.resource,
       authorization_servers: [options.issuer],
@@ -127,5 +151,5 @@ export const layer = (options: {
         : { scopes_supported: options.scopesSupported.map((scope) => scope.name) }),
       bearer_methods_supported: ["header"]
     }
-    return HttpRouter.add("GET", metadataPath(resource), HttpServerResponse.jsonUnsafe(document))
+    return Layer.merge(authenticate.layer, HttpRouter.add("GET", path, HttpServerResponse.jsonUnsafe(document)))
   }))
