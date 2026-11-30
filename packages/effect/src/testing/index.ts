@@ -18,6 +18,12 @@ export * as Test from "./Test.ts"
 export * as TestAnnotation from "./TestAnnotation.ts"
 
 /**
+ * @stability unstable
+ * @since 4.1.8
+ */
+export * as TestCli from "./TestCli.ts"
+
+/**
  * @stability stable
  * @since 2.0.0
  */

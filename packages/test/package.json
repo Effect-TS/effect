@@ -1,0 +1,60 @@
+{
+  "name": "@effect/test",
+  "version": "4.1.7",
+  "type": "module",
+  "license": "MIT",
+  "description": "The command line of the Effect test runner",
+  "homepage": "https://effect.website",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Effect-TS/effect.git",
+    "directory": "packages/test"
+  },
+  "bugs": {
+    "url": "https://github.com/Effect-TS/effect/issues"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "sideEffects": [],
+  "bin": {
+    "effect-test": "./src/bin.ts"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    "./bin": null
+  },
+  "files": [
+    "src/**/*.ts",
+    "dist/**/*.js",
+    "dist/**/*.js.map",
+    "dist/**/*.d.ts",
+    "dist/**/*.d.ts.map"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "bin": {
+      "effect-test": "./dist/bin.js"
+    },
+    "exports": {
+      "./package.json": "./package.json",
+      "./bin": null
+    }
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.json && pnpm babel",
+    "babel": "babel dist --plugins annotate-pure-calls --out-dir dist --source-maps",
+    "check": "tsc -b tsconfig.json"
+  },
+  "dependencies": {
+    "@effect/platform-node": "workspace:^"
+  },
+  "peerDependencies": {
+    "effect": "workspace:^"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "effect": "workspace:^"
+  }
+}
