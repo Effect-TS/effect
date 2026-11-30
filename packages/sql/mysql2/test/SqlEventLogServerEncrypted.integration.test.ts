@@ -15,7 +15,7 @@ EncryptedTest.suite(
   )
 )
 
-SqlEventLogServerEncryptedStorageTest.suite("mysql2", MysqlDatabase.layerClientRoot)
+SqlEventLogServerEncryptedStorageTest.suite("mysql2", MysqlDatabase.layerClient)
 
 CompactionTest.suite(
   "mysql2",

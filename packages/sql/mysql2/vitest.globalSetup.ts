@@ -3,10 +3,7 @@ import type { TestProject } from "vitest/node"
 
 declare module "vitest" {
   export interface ProvidedContext {
-    readonly mysql: {
-      readonly url: string
-      readonly rootUrl: string
-    }
+    readonly mysqlUrl: string
   }
 }
 
@@ -26,9 +23,13 @@ export default async function setup(project: TestProject) {
     timeout: 1000,
     retries: 1000
   }).start()
-  project.provide("mysql", {
-    url: container.getConnectionUri(),
-    rootUrl: container.getConnectionUri(true)
-  })
+  // The test user creates its own test_* databases and can see lock waits.
+  const user = `'${container.getUsername()}'@'%'`
+  await container.executeQuery(
+    `GRANT ALL ON \`test\\_%\`.* TO ${user}; GRANT SELECT ON performance_schema.* TO ${user}`,
+    [],
+    true
+  )
+  project.provide("mysqlUrl", container.getConnectionUri())
   return () => container.stop().then(() => undefined)
 }

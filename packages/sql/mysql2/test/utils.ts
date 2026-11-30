@@ -7,28 +7,18 @@ export class DatabaseError extends Data.TaggedError("DatabaseError")<{
   cause: unknown
 }> {}
 
-const withDatabase = (url: string, database: string) => {
-  const parsed = new URL(url)
-  parsed.pathname = `/${database}`
-  return Redacted.make(parsed.toString())
-}
-
 // A fresh database on the server started by vitest.globalSetup.ts.
 export class MysqlDatabase extends Context.Service<MysqlDatabase, {
   readonly url: Redacted.Redacted
-  readonly rootUrl: Redacted.Redacted
 }>()("test/MysqlDatabase") {
   static readonly layer = Layer.effect(this)(
     Effect.gen(function*() {
-      const server = inject("mysql")
+      const url = new URL(inject("mysqlUrl"))
+      const sql = yield* MysqlClient.make({ url: Redacted.make(url.toString()) })
       const database = `test_${crypto.randomUUID().replaceAll("-", "")}`
-      const sql = yield* MysqlClient.make({ url: Redacted.make(server.rootUrl) })
       yield* sql.unsafe(`CREATE DATABASE ${database}`)
-      yield* sql.unsafe(`GRANT ALL ON ${database}.* TO '${new URL(server.url).username}'@'%'`)
-      return {
-        url: withDatabase(server.url, database),
-        rootUrl: withDatabase(server.rootUrl, database)
-      }
+      url.pathname = `/${database}`
+      return { url: Redacted.make(url.toString()) }
     }).pipe(
       Effect.scoped,
       Effect.provide(Reactivity.layer),
@@ -50,16 +40,6 @@ export class MysqlDatabase extends Context.Service<MysqlDatabase, {
   static client = this.clientWith({})
 
   static layerClient = this.client.pipe(Layer.provide(this.layer))
-
-  // Root can inspect other connections' lock waits.
-  static layerClientRoot = Layer.unwrap(
-    Effect.gen(function*() {
-      const database = yield* MysqlDatabase
-      return MysqlClient.layer({
-        url: database.rootUrl
-      })
-    })
-  ).pipe(Layer.provide(this.layer))
 
   static clientWithTransforms = Layer.unwrap(
     Effect.gen(function*() {
