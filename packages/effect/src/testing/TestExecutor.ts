@@ -108,7 +108,7 @@ export type SuiteEnded = typeof SuiteEnded.Type
 export const SuiteFailed = Schema.TaggedStruct("SuiteFailed", {
   id: Schema.String,
   labels: Schema.Array(Schema.String),
-  cause: Test.Failure.fields.cause
+  cause: Test.FailureCause
 })
 
 /**

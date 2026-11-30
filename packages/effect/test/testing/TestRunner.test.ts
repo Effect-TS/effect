@@ -130,7 +130,8 @@ describe("TestRunner", () => {
       ])
       const ended = (events[3] as TestRunner.FileEvent).event as { readonly result: Test.Success | Test.Failure }
       assert.strictEqual(ended.result._tag, "Failed")
-      assert.include(Cause.pretty((ended.result as Test.Failure).cause), "worker exited")
+      assert.include(Cause.pretty((ended.result as Test.Failure).cause), "did not finish: its file failed")
+      assert.include(Cause.pretty((events[5] as TestRunner.FileFailed).cause), "worker exited")
     }).pipe(Effect.provide(Layer.succeed(
       TestRunner.Workers,
       TestRunner.Workers.of({

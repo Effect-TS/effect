@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Cause, Data, Effect, Layer, Schema } from "effect"
 import { Test, TestConsole, TestReporter, TestRpc, TestRunner } from "effect/testing"
+import * as Assert from "node:assert/strict"
 
 const files: Record<string, { readonly [name: string]: Test.Spec<never> }> = {
   "/repo/a.test.ts": { adds: Test.test("adds", () => {}), skipped: Test.test("skipped", () => {}).pipe(Test.ignore) },
@@ -65,4 +66,62 @@ describe("TestReporter", () => {
         "second end 1"
       ])
     }).pipe(Effect.provide(workers)))
+
+  describe("renderCause", () => {
+    class NotFound extends Data.TaggedError("NotFound")<{ readonly id: number }> {}
+    // An assertion error whose message does not show the values, as chai's
+    class ChaiError extends Error {
+      override name = "AssertionError"
+      actual = 1
+      expected = 2
+    }
+    const thrown = (f: () => void): unknown => {
+      try {
+        f()
+      } catch (error) {
+        return error
+      }
+    }
+    // A cause as it arrives from a worker, over JSON
+    const crossed = (cause: Cause.Cause<unknown>) => {
+      const codec = Schema.toCodecJson(Test.FailureCause)
+      return Schema.decodeUnknownSync(codec)(JSON.parse(JSON.stringify(Schema.encodeSync(codec)(cause))))
+    }
+    const render = (
+      cause: Cause.Cause<unknown>
+    ) => [TestReporter.renderCause(cause), TestReporter.renderCause(crossed(cause))]
+
+    it("renders an error's name, message and own properties, here and after crossing from a worker", () => {
+      for (const text of render(Cause.fail(new NotFound({ id: 1 })))) {
+        assert.match(text, /^NotFound\nid: 1\n {2}at /)
+      }
+    })
+
+    it("renders expected and received values that the message does not show", () => {
+      for (const text of render(Cause.die(new ChaiError("expected 1 to equal 2")))) {
+        assert.match(text, /^AssertionError: expected 1 to equal 2\nExpected: 2\nReceived: 1\n/)
+      }
+      const nodeAssertion = thrown(() => Assert.deepStrictEqual({ a: 1 }, { a: 2 }))
+      for (const text of render(Cause.die(nodeAssertion))) {
+        assert.include(text, "+ actual - expected")
+        assert.notInclude(text, "Received:")
+        assert.notInclude(text, "ERR_ASSERTION")
+      }
+    })
+
+    it("renders causes, without stack frames of the runtime and Effect", () => {
+      const error = new Error("outer", { cause: new TypeError("inner") })
+      for (const text of render(Cause.die(error))) {
+        assert.match(text, /^Error: outer\n {2}at .*TestReporter\.test\.ts/)
+        assert.match(text, /Caused by: TypeError: inner/)
+        assert.notMatch(text, /node:internal|\/effect\/src\//)
+      }
+    })
+
+    it("renders other values formatted", () => {
+      assert.deepStrictEqual(render(Cause.fail("not a number")), ["not a number", "not a number"])
+      assert.deepStrictEqual(render(Cause.fail({ code: 42 })), ["{\"code\":42}", "{\"code\":42}"])
+      assert.strictEqual(TestReporter.renderCause(Cause.interrupt()), "interrupted")
+    })
+  })
 })

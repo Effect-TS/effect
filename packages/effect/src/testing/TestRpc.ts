@@ -35,7 +35,7 @@ import * as Stream from "../Stream.ts"
 import type * as Worker from "../workers/Worker.ts"
 import type { WorkerError } from "../workers/WorkerError.ts"
 import type * as WorkerRunner from "../workers/WorkerRunner.ts"
-import type * as Test from "./Test.ts"
+import * as Test from "./Test.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 
 /**
@@ -47,8 +47,12 @@ import * as TestExecutor from "./TestExecutor.ts"
  */
 export class LoadError extends Schema.TaggedError<LoadError>("effect/testing/TestRpc/LoadError")("LoadError", {
   file: Schema.String,
-  cause: Schema.Defect({ includeStack: true })
-}) {}
+  cause: Test.FailureValue
+}) {
+  override get message(): string {
+    return `could not load ${this.file}`
+  }
+}
 
 /**
  * The requests a host sends to a worker: `Run` runs a file, as

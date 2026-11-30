@@ -99,6 +99,7 @@ describe("TestRpc", () => {
         const error = yield* Effect.flip(Stream.runCollect((yield* client).Run({ file: "missing.ts" })))
         assert.instanceOf(error, TestRpc.LoadError)
         assert.strictEqual(error.file, "missing.ts")
+        assert.strictEqual(error.message, "could not load missing.ts")
       }))
   })
 

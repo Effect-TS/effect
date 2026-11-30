@@ -217,8 +217,8 @@ export type FileEvent = typeof FileEvent.Type
  * **Details**
  *
  * Whatever the file reported before stays reported. Tests and suites it
- * started without ending them end first, the tests as failed with the same
- * cause, so every start has an end.
+ * started without ending them end first, the tests as failed because they did
+ * not finish, so every start has an end.
  *
  * @stability unstable
  * @category events
@@ -226,7 +226,7 @@ export type FileEvent = typeof FileEvent.Type
  */
 export const FileFailed = Schema.TaggedStruct("FileFailed", {
   file: Schema.String,
-  cause: Schema.Cause(Schema.Defect({ includeStack: true }), Schema.Defect({ includeStack: true }))
+  cause: Test.FailureCause
 })
 
 /**
@@ -444,12 +444,13 @@ const makeOpenEvents = () => {
           break
       }
     },
-    end: (cause: Cause.Cause<unknown>): Array<TestExecutor.Event> => [
+    // The tests fail as unfinished; the file reports the cause
+    end: (): Array<TestExecutor.Event> => [
       ...Array.from(tests.values(), (test): TestExecutor.Event => ({
         _tag: "TestEnded",
         id: test.id,
         labels: test.labels,
-        result: Test.failed(cause, test.annotations),
+        result: Test.failed(Cause.die(new Error("did not finish: its file failed")), test.annotations),
         duration: Duration.zero
       })),
       ...suites.reverse().map((suite): TestExecutor.Event => ({
@@ -490,7 +491,7 @@ const runJob = (pool: Pool, job: Job): Stream.Stream<Event> => {
       Stream.catchCause(events, (cause: Cause.Cause<unknown>) =>
         // an interruption has no errors, and stops the run rather than failing the file
         Cause.hasInterruptsOnly(cause) ? Stream.failCause(cause as Cause.Cause<never>) : Stream.fromIterable<Event>([
-          ...open.end(cause).map((event): Event => ({ _tag: "FileEvent", file, event })),
+          ...open.end().map((event): Event => ({ _tag: "FileEvent", file, event })),
           { _tag: "FileFailed", file, cause }
         ]))
     ),
