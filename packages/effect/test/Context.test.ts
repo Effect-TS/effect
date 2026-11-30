@@ -1,12 +1,15 @@
+import { describe, it, vi } from "@effect/vitest"
 import { assertFalse, assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Option from "effect/Option"
 import * as Redactable from "effect/Redactable"
-import { describe, it, vi } from "vitest"
+import { collectGarbage } from "./utils/gc.ts"
 
 interface ContextInternals {
   readonly _flat: unknown
+  readonly base: unknown
 }
 
 describe("Context", () => {
@@ -207,6 +210,31 @@ describe("Context", () => {
     )
     strictEqual((context as unknown as { depth: number }).depth, 0)
   })
+
+  it("merges a small context without copying the left-hand map", () => {
+    const Cached = Context.Reference<number>("ContextTest/MergeCached", { fiberCached: true, defaultValue: () => 0 })
+    const base = new Map([[A.key, 1]])
+    const left = Context.makeUnsafe<never>(base)
+
+    strictEqual((Context.merge(left, Context.make(B, 2)) as unknown as ContextInternals).base, base)
+    assertFalse(Context.hasSameCache(left, Context.merge(left, Context.make(Cached, 1))))
+  })
+
+  it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
+    "merge does not retain a replaced service",
+    () =>
+      Effect.gen(function*() {
+        const S = Context.Service<object>("ContextTest/Replaced")
+        const next = {}
+        const [ref, merged] = (() => {
+          const old = {}
+          return [new WeakRef(old), Context.merge(Context.make(S, old), Context.make(S, next))] as const
+        })()
+        yield* collectGarbage
+        strictEqual(ref.deref(), undefined)
+        strictEqual(Context.getUnsafe(merged, S), next)
+      })
+  )
 
   it("keeps maxDepth when picking zero or one key", () => {
     const source = Context.makeUnsafe(new Map([[A.key, 1]]), { maxDepth: 2 })
