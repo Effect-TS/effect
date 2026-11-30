@@ -2,7 +2,7 @@
 
 The command line of the Effect test runner, `effect-test`.
 
-It runs the test files of the projects in `test.config.ts`, found from the working directory upwards, on worker threads or child processes, and writes the results to the console. Without a configuration file, it runs every `*.test.ts` file below the working directory.
+It runs the test files of the projects in `test.config.ts`, found from the working directory upwards, on worker threads or child processes, and writes the results to the console. Without a configuration file, it runs every `*.test.ts` file below the working directory, outside `node_modules` and `.git`.
 
 ```sh
 effect-test                      # run every test file

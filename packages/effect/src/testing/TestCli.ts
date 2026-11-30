@@ -8,7 +8,8 @@
  *   (or `.mts`, `.js`, `.mjs`) found from the working directory upwards, or
  *   the file given with `--config`. Its directory is the root its projects
  *   select files below. Without one, {@link defaultConfig} runs every
- *   `*.test.ts` file below the working directory.
+ *   `*.test.ts` file below the working directory, outside `node_modules` and
+ *   `.git`.
  * - Arguments keep the files whose path, relative to the root, contains one of
  *   them. `--project` keeps the files of the projects named, and `--name`,
  *   `--tag` and `--exclude-tag` select the tests that run
@@ -32,6 +33,7 @@ import * as Effect from "../Effect.ts"
 import * as FileSystem from "../FileSystem.ts"
 import * as Option from "../Option.ts"
 import * as Path from "../Path.ts"
+import * as PathFilter from "../PathFilter.ts"
 import type { PlatformError } from "../PlatformError.ts"
 import * as Runtime from "../Runtime.ts"
 import * as TestConfig from "./TestConfig.ts"
@@ -56,15 +58,16 @@ export const configFileNames: ReadonlyArray<string> = [
 
 /**
  * The configuration used when there is no configuration file: one project
- * that runs every `*.test.ts` file below the working directory, each on a
- * worker thread of its own.
+ * that runs every `*.test.ts` file below the working directory, outside
+ * `node_modules` and `.git` (`TestConfig.ignored`), each on a worker thread of
+ * its own.
  *
  * @stability unstable
  * @category configuration
  * @since 4.1.8
  */
 export const defaultConfig: TestConfig.Config = {
-  projects: [{ name: "default", include: ["**/*.test.ts"] }]
+  projects: [{ name: "default", files: PathFilter.restrict("**/*.test.ts", TestConfig.ignored) }]
 }
 
 /**

@@ -4,10 +4,11 @@
  *
  * **Details**
  *
- * - A {@link Project} selects files below its `root` with `include` and
- *   `exclude` patterns (`PathFilter` syntax), and says what its files need:
- *   the worker they run on (`TestRunner.WorkerSpec`), the options they run
- *   with, and how long one may take.
+ * - A {@link Project} selects files below its `root` with a `PathFilter`
+ *   input (`files`), and says what its files need: the worker they run on
+ *   (`TestRunner.WorkerSpec`), the options they run with, and how long one may
+ *   take. Compose `files` with `PathFilter`, such as restricting it with
+ *   {@link ignored} to leave out `node_modules` and `.git`.
  * - {@link jobs} discovers the files of every project as `TestRunner.Job`s. A
  *   file may belong to one project only.
  * - {@link run} discovers the jobs of a configuration and runs them with
@@ -18,14 +19,16 @@
  * **Example** (A configuration with two projects)
  *
  * ```ts
+ * import { PathFilter } from "effect"
  * import { TestConfig } from "effect/testing"
  *
  * export default TestConfig.make({
  *   projects: [
- *     { name: "unit", include: ["src/**\/*.test.ts"] },
+ *     { name: "unit", files: PathFilter.restrict("**\/*.test.ts", TestConfig.ignored) },
  *     {
  *       name: "integration",
- *       include: ["test/**\/*.test.ts"],
+ *       root: "test",
+ *       files: ["**\/*.test.ts", "!fixtures/**"],
  *       worker: { kind: "process" },
  *       timeout: "1 minute"
  *     }
@@ -42,9 +45,23 @@ import * as FileSystem from "../FileSystem.ts"
 import * as Path from "../Path.ts"
 import * as PathFilter from "../PathFilter.ts"
 import type { PlatformError } from "../PlatformError.ts"
+import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 import * as TestRunner from "./TestRunner.ts"
+
+const isRule = (u: unknown): u is PathFilter.Rule =>
+  Predicate.hasProperty(u, "_tag") && (u._tag === "Include" || u._tag === "Exclude") &&
+  Predicate.hasProperty(u, "matcher")
+
+const isFilesInput = (u: unknown): u is PathFilter.Input =>
+  typeof u === "string" || PathFilter.isPathFilter(u) ||
+  (Predicate.isIterable(u) && Array.from(u).every((item) => typeof item === "string" || isRule(item)))
+
+// The files of a project, as any PathFilter input
+const Files = Schema.declare(isFilesInput, {
+  expected: "a PathFilter input: a pattern, a list of patterns and rules, or a PathFilter"
+})
 
 /**
  * A selection of test files and what they need.
@@ -54,9 +71,11 @@ import * as TestRunner from "./TestRunner.ts"
  * - `name`: names the project in what it reports. Names are unique.
  * - `root`: the directory files are selected below, relative to the root of
  *   the configuration. The root of the configuration by default.
- * - `include` and `exclude`: patterns relative to `root`, in `PathFilter`
- *   syntax, such as `"**\/*.test.ts"`. `node_modules` and `.git` directories
- *   are always excluded.
+ * - `files`: the files of the project, relative to `root`, as any
+ *   `PathFilter.Input`: a pattern such as `"**\/*.test.ts"`, a list of
+ *   patterns and rules (`"!"` excludes), or a `PathFilter`. Nothing is
+ *   excluded unless it says so; restrict it with {@link ignored} to leave out
+ *   `node_modules` and `.git`.
  * - `worker`: the worker its files run on. A worker thread of their own by
  *   default (`{ kind: "thread", isolate: true }`).
  * - `run`: the options its files run with (`TestExecutor.RunOptions`).
@@ -69,8 +88,7 @@ import * as TestRunner from "./TestRunner.ts"
 export const Project = Schema.Struct({
   name: Schema.String,
   root: Schema.optional(Schema.String),
-  include: Schema.Array(Schema.String),
-  exclude: Schema.optional(Schema.Array(Schema.String)),
+  files: Files,
   worker: Schema.optional(Schema.Struct({
     kind: Schema.optional(TestRunner.WorkerSpec.fields.kind),
     isolate: Schema.optional(Schema.Boolean)
@@ -200,8 +218,35 @@ export class ProjectOverlapError
   }
 }
 
-// Directories no project looks into
-const alwaysExcluded = ["!**/node_modules", "!**/.git"]
+/**
+ * The directories test files are rarely in: `node_modules` and `.git`, at any
+ * depth, with everything inside them.
+ *
+ * **Details**
+ *
+ * Projects select only what their `files` select. Restrict `files` with this
+ * filter to leave these directories out, which also keeps discovery from
+ * reading them.
+ *
+ * **Example** (Leaving out dependencies)
+ *
+ * ```ts
+ * import { PathFilter } from "effect"
+ * import { TestConfig } from "effect/testing"
+ *
+ * const files = PathFilter.restrict("**\/*.test.ts", TestConfig.ignored)
+ * PathFilter.excludes(files, "src/a.test.ts") // => false
+ * PathFilter.excludes(files, "node_modules/x/a.test.ts") // => true
+ * ```
+ *
+ * @stability unstable
+ * @category files
+ * @since 4.1.8
+ */
+export const ignored: PathFilter.PathFilter = PathFilter.make([
+  PathFilter.exclude("**/node_modules"),
+  PathFilter.exclude("**/.git")
+])
 
 /**
  * The worker a project's files run on, with its defaults.
@@ -235,12 +280,7 @@ export const jobs = (
     const discovered: Array<TestRunner.Job> = []
     for (const project of config.projects) {
       const root = path.resolve(options.root, project.root ?? ".")
-      const filter = PathFilter.select([
-        ...project.include,
-        ...(project.exclude ?? []).map((pattern) => `!${pattern}`),
-        ...alwaysExcluded
-      ])
-      for (const relative of yield* fs.glob(filter, { root })) {
+      for (const relative of yield* fs.glob(project.files, { root })) {
         const file = path.join(root, relative)
         const owner = owners.get(file)
         if (owner !== undefined) {

@@ -2,6 +2,6 @@
 import { TestConfig } from "effect/testing"
 
 export default TestConfig.make({
-  projects: [{ name: "unit", include: ["**/*.test.ts"], timeout: "5 seconds" }],
+  projects: [{ name: "unit", files: "**/*.test.ts", timeout: "5 seconds" }],
   maxWorkers: 2
 })

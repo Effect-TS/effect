@@ -2,5 +2,5 @@
 import { TestConfig } from "effect/testing"
 
 export default TestConfig.make({
-  projects: [{ name: "math", include: ["specs/**/*.test.ts"] }]
+  projects: [{ name: "math", files: "specs/**/*.test.ts" }]
 })

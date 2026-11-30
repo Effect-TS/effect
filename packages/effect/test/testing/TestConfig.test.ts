@@ -31,14 +31,14 @@ const decode = (input: TestConfig.Input) => TestConfig.decode(input)
 describe("TestConfig", () => {
   it.effect("decode validates a configuration, with durations written as strings", () =>
     Effect.gen(function*() {
-      const config = yield* decode({ projects: [{ name: "unit", include: ["**/*.test.ts"], timeout: "30 seconds" }] })
+      const config = yield* decode({ projects: [{ name: "unit", files: "**/*.test.ts", timeout: "30 seconds" }] })
       assert.isTrue(Duration.equals(config.projects[0].timeout!, Duration.seconds(30)))
     }))
 
   it.effect("project names are unique", () =>
     Effect.gen(function*() {
       const error = yield* Effect.flip(decode({
-        projects: [{ name: "unit", include: ["a"] }, { name: "unit", include: ["b"] }]
+        projects: [{ name: "unit", files: "a" }, { name: "unit", files: "b" }]
       }))
       assert.include(error.message, `the project name "unit" is used more than once`)
     }))
@@ -47,12 +47,11 @@ describe("TestConfig", () => {
     Effect.gen(function*() {
       const config = yield* decode({
         projects: [
-          { name: "unit", include: ["src/**/*.test.ts"] },
+          { name: "unit", files: "src/**/*.test.ts" },
           {
             name: "slow",
             root: "test",
-            include: ["*.ts"],
-            exclude: ["*.helpers.ts"],
+            files: ["*.ts", "!*.helpers.ts"],
             worker: { kind: "process" },
             timeout: "1 minute"
           }
@@ -70,10 +69,32 @@ describe("TestConfig", () => {
       assert.isTrue(Duration.equals(Duration.fromInputUnsafe(jobs[2].timeout!), Duration.minutes(1)))
     }).pipe(Effect.provide(fileSystem)))
 
+  it.effect("files is any PathFilter input, and selects only what it says", () =>
+    Effect.gen(function*() {
+      const discover = (files: PathFilter.Input) =>
+        Effect.flatMap(
+          decode({ projects: [{ name: "all", files }] }),
+          (config) => Effect.map(TestConfig.jobs(config, { root: "/repo" }), (jobs) => jobs.map((job) => job.file))
+        )
+      assert.deepStrictEqual(yield* discover("**/*.test.ts"), [
+        "/repo/src/a.test.ts",
+        "/repo/src/nested/b.test.ts",
+        "/repo/node_modules/dep/c.test.ts",
+        "/repo/test/slow.test.ts"
+      ])
+      assert.deepStrictEqual(yield* discover(PathFilter.restrict("**/*.test.ts", TestConfig.ignored)), [
+        "/repo/src/a.test.ts",
+        "/repo/src/nested/b.test.ts",
+        "/repo/test/slow.test.ts"
+      ])
+      const error = yield* Effect.flip(TestConfig.decode({ projects: [{ name: "all", files: 1 }] }))
+      assert.include(error.message, "a PathFilter input")
+    }).pipe(Effect.provide(fileSystem)))
+
   it.effect("a file selected by two projects is an error", () =>
     Effect.gen(function*() {
       const config = yield* decode({
-        projects: [{ name: "unit", include: ["src/**/*.test.ts"] }, { name: "all", include: ["**/*.test.ts"] }]
+        projects: [{ name: "unit", files: "src/**/*.test.ts" }, { name: "all", files: "**/*.test.ts" }]
       })
       const error = yield* Effect.flip(TestConfig.jobs(config, { root: "/repo" }))
       assert.instanceOf(error, TestConfig.ProjectOverlapError)
@@ -84,7 +105,7 @@ describe("TestConfig", () => {
   it.effect("run discovers the jobs of a configuration and runs them", () =>
     Effect.gen(function*() {
       const config = yield* decode({
-        projects: [{ name: "unit", include: ["src/**/*.test.ts"], worker: { kind: "inProcess", isolate: false } }],
+        projects: [{ name: "unit", files: "src/**/*.test.ts", worker: { kind: "inProcess", isolate: false } }],
         bail: 1
       })
       const summary = yield* TestConfig.run(config, { root: "/repo" })

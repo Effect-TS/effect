@@ -62,8 +62,8 @@ describe("NodeTestRunner", () => {
     Effect.gen(function*() {
       const config = yield* TestConfig.decode({
         projects: [
-          { name: "math", include: ["math.ts"], worker: { kind: "process" } },
-          { name: "globals", include: ["global-*.ts"] }
+          { name: "math", files: "math.ts", worker: { kind: "process" } },
+          { name: "globals", files: "global-*.ts" }
         ],
         maxWorkers: 2
       })
