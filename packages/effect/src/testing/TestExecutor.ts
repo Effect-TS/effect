@@ -38,6 +38,7 @@ import * as Exit from "../Exit.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Queue from "../Queue.ts"
+import * as References from "../References.ts"
 import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as Schema from "../Schema.ts"
 import * as Stream from "../Stream.ts"
@@ -782,7 +783,13 @@ const walkSpecs = (
     run
   }
   const entries = rootEntries(specs)
-  return entries === undefined ? walkSelected(specs as Test.Spec<any>, at) : walkGroup(entries, at)
+  // Specs run without the stack frames of whatever hosts the run, such as an
+  // RPC handler, which would otherwise annotate every cause they create
+  return Effect.provideService(
+    entries === undefined ? walkSelected(specs as Test.Spec<any>, at) : walkGroup(entries, at),
+    References.CurrentStackFrame,
+    undefined
+  )
 }
 
 /**

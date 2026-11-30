@@ -91,6 +91,21 @@ describe("TestRpc", () => {
         ])
       }))
 
+    it.effect("tests run without the stack frames of the RPC handler that runs them", () =>
+      Effect.gen(function*() {
+        const exit = yield* Stream.runCollect((yield* client).Run({ file: "math.ts" })).pipe(
+          Effect.map((events) =>
+            events.flatMap((event) =>
+              event._tag === "TestEnded" && event.result._tag === "Failed" ? [event.result.cause] : []
+            )
+          )
+        )
+        assert.strictEqual(exit.length, 1)
+        for (const reason of exit[0].reasons) {
+          assert.isUndefined(Context.getOrUndefined(Cause.reasonAnnotations(reason), Cause.StackTrace))
+        }
+      }))
+
     it.effect("a file the loader can't read fails with a LoadError", () =>
       Effect.gen(function*() {
         const error = yield* Effect.flip((yield* client).List({ file: "missing.ts" }))
