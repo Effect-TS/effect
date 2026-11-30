@@ -16,7 +16,10 @@ const files: Record<string, {
   readonly [name: string]: Test.Spec<never>
 }> = {
   "math.ts": {
-    addition: Test.suite("addition", [Test.test("adds", () => {}), Test.test("fails", Effect.fail(boom))]),
+    addition: Test.suite("addition", [
+      Test.test("adds", () => {}),
+      Test.test("fails", Effect.andThen(Effect.log("before failing"), Effect.fail(boom))).pipe(Test.retries(1))
+    ]),
     unit: Test.test("tagged", () => {}).pipe(Test.tag("unit"))
   }
 }
@@ -100,9 +103,12 @@ export const testRpc = Test.suite("TestRpc", [
         ) as TestExecutor.TestStarted
         assert.deepStrictEqual(TestAnnotation.get(started.annotations, TestAnnotation.tagged), ["unit"])
         const failed = events.find((event) => event._tag === "TestEnded" && event.result._tag === "Failed")
-        assert.strictEqual(
-          TestAnnotation.get((failed as TestExecutor.TestEnded).result.annotations, TestAnnotation.retried),
-          0
+        const annotations = (failed as TestExecutor.TestEnded).result.annotations
+        assert.strictEqual(TestAnnotation.get(annotations, TestAnnotation.retried), 1)
+        // both runs logged
+        assert.deepStrictEqual(
+          TestAnnotation.get(annotations, TestAnnotation.output).map((entry) => entry.message),
+          ["before failing", "before failing"]
         )
       }
     }),
@@ -127,7 +133,7 @@ export const testRpc = Test.suite("TestRpc", [
         assert.strictEqual(failedTest.file, "math.ts")
         assert.strictEqual(
           TestAnnotation.get((failedTest.event as TestExecutor.TestEnded).result.annotations, TestAnnotation.retried),
-          0
+          1
         )
         assert.strictEqual(failedFile.file, "missing.ts")
       }

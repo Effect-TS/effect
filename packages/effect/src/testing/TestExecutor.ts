@@ -40,7 +40,6 @@ import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Queue from "../Queue.ts"
 import * as References from "../References.ts"
-import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
@@ -176,7 +175,8 @@ export type TestEnded = typeof TestEnded.Type
 
 /**
  * What happens while a spec runs. It crosses process boundaries with any codec
- * derived from it, once its annotations are serialized ({@link serializeEvent}).
+ * derived from it, once its annotations are serialized
+ * (`TestAnnotation.serialize`).
  *
  * @stability unstable
  * @category events
@@ -192,57 +192,6 @@ export const Event = Schema.Union([SuiteStarted, SuiteEnded, SuiteFailed, TestSt
  * @since 4.1.8
  */
 export type Event = typeof Event.Type
-
-/**
- * Serializes the annotations of an event with `codecFor`, the codec of the
- * transport the event will cross ({@link TestAnnotation.serialize}).
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export const serializeEvent = (
-  event: Event,
-  codecFor: RpcSerialization.CodecFor
-): Effect.Effect<Event, Schema.SchemaError> => {
-  switch (event._tag) {
-    case "TestStarted":
-      return Effect.map(
-        TestAnnotation.serialize(event.annotations, codecFor),
-        (annotations) => ({ ...event, annotations })
-      )
-    case "TestEnded":
-      return Effect.map(
-        TestAnnotation.serialize(event.result.annotations, codecFor),
-        (annotations) => ({ ...event, result: { ...event.result, annotations } })
-      )
-    default:
-      return Effect.succeed(event)
-  }
-}
-
-/**
- * Records `codecFor`, the codec of the transport an event was received over,
- * as the codec its annotations were serialized with
- * ({@link TestAnnotation.deserialize}).
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export const deserializeEvent = (event: Event, codecFor: RpcSerialization.CodecFor): Event => {
-  switch (event._tag) {
-    case "TestStarted":
-      return { ...event, annotations: TestAnnotation.deserialize(event.annotations, codecFor) }
-    case "TestEnded":
-      return {
-        ...event,
-        result: { ...event.result, annotations: TestAnnotation.deserialize(event.result.annotations, codecFor) }
-      }
-    default:
-      return event
-  }
-}
 
 /**
  * The outcome of a run: how many tests passed and were ignored, how many tests

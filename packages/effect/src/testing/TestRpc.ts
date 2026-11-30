@@ -21,8 +21,9 @@
  *   load natively. A worker served with {@link layerServer} over any
  *   `RpcServer.Protocol` serves the same contract.
  * - Annotations cross as cluster request payloads do: the worker serializes
- *   them with the codec of its transport (`TestExecutor.serializeEvent`), and the host
- *   records the codec they were serialized with (`TestExecutor.deserializeEvent`).
+ *   them with the codec of its transport (`TestAnnotation.serialize`), and the
+ *   host records the codec they were serialized with
+ *   (`TestAnnotation.deserialize`).
  *
  * @stability unstable
  * @since 4.1.8
@@ -51,8 +52,47 @@ import * as Worker from "../workers/Worker.ts"
 import type { WorkerError } from "../workers/WorkerError.ts"
 import * as WorkerRunner from "../workers/WorkerRunner.ts"
 import type * as Test from "./Test.ts"
+import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 import * as TestLoader from "./TestLoader.ts"
+
+// Serializes the annotations of an event with `codecFor`, the codec of the
+// transport it will cross (`TestAnnotation.serialize`)
+const serializeEvent = (
+  event: TestExecutor.Event,
+  codecFor: RpcSerialization.CodecFor
+): Effect.Effect<TestExecutor.Event, Schema.SchemaError> => {
+  switch (event._tag) {
+    case "TestStarted":
+      return Effect.map(
+        TestAnnotation.serialize(event.annotations, codecFor),
+        (annotations) => ({ ...event, annotations })
+      )
+    case "TestEnded":
+      return Effect.map(
+        TestAnnotation.serialize(event.result.annotations, codecFor),
+        (annotations) => ({ ...event, result: { ...event.result, annotations } })
+      )
+    default:
+      return Effect.succeed(event)
+  }
+}
+
+// Records `codecFor`, the codec of the transport an event was received over, as
+// the codec its annotations were serialized with (`TestAnnotation.deserialize`)
+const deserializeEvent = (event: TestExecutor.Event, codecFor: RpcSerialization.CodecFor): TestExecutor.Event => {
+  switch (event._tag) {
+    case "TestStarted":
+      return { ...event, annotations: TestAnnotation.deserialize(event.annotations, codecFor) }
+    case "TestEnded":
+      return {
+        ...event,
+        result: { ...event.result, annotations: TestAnnotation.deserialize(event.result.annotations, codecFor) }
+      }
+    default:
+      return event
+  }
+}
 
 /**
  * The requests a worker serves, sent by its host: `Run` runs a test file, as
@@ -175,7 +215,7 @@ export const layerImport: Layer.Layer<Importer, never, Host> = Layer.effect(Impo
  * **Details**
  *
  * The handlers serialize annotations with the codec of the `RpcServer.Protocol`
- * provided to them (`TestExecutor.serializeEvent`), as a cluster runner
+ * provided to them (`TestAnnotation.serialize`), as a cluster runner
  * serializes request payloads.
  *
  * @stability unstable
@@ -199,7 +239,7 @@ export const layerHandlers: Layer.Layer<
               Context.omit(Host, Importer, RpcServer.Protocol)(context)
             )
           )
-          return Stream.mapEffect(events, (event) => Effect.orDie(TestExecutor.serializeEvent(event, codecFor)))
+          return Stream.mapEffect(events, (event) => Effect.orDie(serializeEvent(event, codecFor)))
         }))
     })
   }))
@@ -358,7 +398,7 @@ export class Client extends Context.Service<Client, {
  * **Details**
  *
  * Responses are deserialized with the codec of the protocol
- * (`TestExecutor.deserializeEvent`), as cluster keeps the codec of an incoming
+ * (`TestAnnotation.deserialize`), as cluster keeps the codec of an incoming
  * request, so the annotations a worker serialized can be read.
  *
  * @stability unstable
@@ -370,7 +410,7 @@ export const makeClient: Effect.Effect<Client["Service"], never, RpcClient.Proto
     const { codecFor } = yield* RpcClient.Protocol
     const client = yield* RpcClient.make(WorkerRpcs)
     return Client.of({
-      Run: (payload) => Stream.map(client.Run(payload), (event) => TestExecutor.deserializeEvent(event, codecFor))
+      Run: (payload) => Stream.map(client.Run(payload), (event) => deserializeEvent(event, codecFor))
     })
   }
 )

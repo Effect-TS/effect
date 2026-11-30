@@ -2,10 +2,6 @@ import { assert } from "@effect/vitest"
 
 import { Cause, Console, Context, Deferred, Effect, Fiber, Layer, References, Schema, Stream } from "effect"
 
-import { SchemaBinary } from "effect/encoding"
-
-import type { RpcSerialization } from "effect/rpc"
-
 import { Test, TestAnnotation, TestClock, TestConsole, TestExecutor, TestLogger } from "effect/testing"
 
 const boom = new Error("boom")
@@ -441,52 +437,6 @@ export const testExecutor = Test.suite("TestExecutor", [
         // outside the runner, nothing is recorded
         yield* query
       })
-    ]
-  }),
-  Test.suite("over the wire", function*() {
-    const spec = Test.suite("s", [
-      Test.test("a", () => {}).pipe(Test.tag("unit")),
-      Test.test("b", Effect.andThen(Effect.log("before failing"), Effect.fail(boom))).pipe(Test.retries(1))
-    ])
-    // What a worker and a host do with each event, given the codec of their transport
-    const roundTrip = Effect.fnUntraced(function*(codecFor: RpcSerialization.CodecFor) {
-      const codec = codecFor(TestExecutor.Event)
-      const events = yield* Stream.runCollect(TestExecutor.stream(spec))
-      return yield* Effect.forEach(
-        events,
-        (event) =>
-          TestExecutor.serializeEvent(event, codecFor).pipe(
-            Effect.flatMap(Schema.encodeEffect(codec)),
-            Effect.flatMap(Schema.decodeUnknownEffect(codec)),
-            Effect.map((received) => TestExecutor.deserializeEvent(received, codecFor))
-          )
-      )
-    })
-    const assertResults = (received: ReadonlyArray<TestExecutor.Event>) => {
-      const started = received.find((event) => event._tag === "TestStarted") as TestExecutor.TestStarted
-      assert.deepStrictEqual(TestAnnotation.get(started.annotations, TestAnnotation.tagged), ["unit"])
-      const summary = received.reduce(TestExecutor.summarize, TestExecutor.emptySummary)
-      assert.strictEqual(summary.passed, 1)
-      assert.strictEqual(summary.failed, 1)
-      const failure = (summary.failures[0] as TestExecutor.TestEnded).result as Test.Failure
-      assert.include(Cause.pretty(failure.cause), "boom")
-      assert.strictEqual(TestAnnotation.get(failure.annotations, TestAnnotation.retried), 1)
-      // both runs logged
-      assert.deepStrictEqual(
-        TestAnnotation.get(failure.annotations, TestAnnotation.output).map((entry) => entry.message),
-        [
-          "before failing",
-          "before failing"
-        ]
-      )
-    }
-    return [
-      Test.test("events survive a JSON round trip", Effect.map(roundTrip(Schema.toCodecJson), assertResults)),
-      Test.test("events survive a SchemaBinary round trip", Effect.map(roundTrip(SchemaBinary.toCodec), assertResults)),
-      Test.test(
-        "events survive a round trip with any codec",
-        Effect.map(roundTrip(Schema.toCodecStringTree as RpcSerialization.CodecFor), assertResults)
-      )
     ]
   })
 ])
