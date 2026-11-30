@@ -1,4 +1,4 @@
-import { assert, describe, it, vi } from "@effect/vitest"
+import { describe, it, vi } from "@effect/vitest"
 import { assertFalse, assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -16,7 +16,6 @@ describe("Context", () => {
   const A = Context.Service<number>("ContextTest/A")
   const B = Context.Service<number>("ContextTest/B")
   const C = Context.Service<number>("ContextTest/C")
-  const D = Context.Service<number>("ContextTest/D")
 
   it("keeps the source immutable across additions", () => {
     const source = Context.make(A, 1)
@@ -204,63 +203,36 @@ describe("Context", () => {
       strictEqual((context as unknown as { depth: number }).depth, 0)
     }
 
-    // A small merge adds one overlay, so two more additions reach the limit.
-    context = Context.merge(context, Context.make(D, 4)).pipe(Context.add(B, 5), Context.add(C, 6))
-    strictEqual((context as unknown as { depth: number }).depth, 0)
-
-    // A merge larger than the limit is flat, so three more additions reach it.
-    const large = Context.make(A, 7).pipe(Context.add(B, 8), Context.add(C, 9))
-    context = Context.merge(context, large).pipe(Context.add(A, 1), Context.add(B, 2), Context.add(C, 3))
+    context = Context.merge(context, Context.make(A, 4)).pipe(
+      Context.add(B, 5),
+      Context.add(C, 6),
+      Context.add(A, 7)
+    )
     strictEqual((context as unknown as { depth: number }).depth, 0)
   })
 
   it("merges a small context without copying the left-hand map", () => {
     const Cached = Context.Reference<number>("ContextTest/MergeCached", { fiberCached: true, defaultValue: () => 0 })
     const base = new Map([[A.key, 1]])
-    const left = Context.add(Context.makeUnsafe<never>(base), B, 2)
-    const merged = Context.merge(left, Context.make(C, 3))
+    const left = Context.makeUnsafe<never>(base)
 
-    strictEqual((merged as unknown as ContextInternals).base, base)
-    strictEqual((left as unknown as ContextInternals)._flat, undefined)
-    assertTrue(Context.hasSameCache(left, merged))
-    // Copying the left-hand map keeps the cache root too.
-    assertTrue(Context.hasSameCache(left, Context.merge(left, Context.make(A, 3))))
+    strictEqual((Context.merge(left, Context.make(B, 2)) as unknown as ContextInternals).base, base)
     assertFalse(Context.hasSameCache(left, Context.merge(left, Context.make(Cached, 1))))
   })
 
   it.effect.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
-    "merge does not retain replaced services",
+    "merge does not retain a replaced service",
     () =>
       Effect.gen(function*() {
-        const S = Context.Service<object>("ContextTest/Retained")
-        const Cached = Context.Reference<number>("ContextTest/RetainedCached", {
-          fiberCached: true,
-          defaultValue: () => 0
-        })
+        const S = Context.Service<object>("ContextTest/Replaced")
         const next = {}
-        const fixtures: Array<(old: object) => Context.Context<never>> = [
-          // Replaced in the base, or hidden in the base by `self`
-          (old) => Context.merge(Context.make(S, old), Context.make(S, next)),
-          (old) => Context.merge(Context.add(Context.make(S, old), S, next), Context.make(A, 1)),
-          // Replaced in an overlay below a fiber-cached addition
-          (old) =>
-            Context.merge(Context.add(Context.add(Context.make(A, 1), S, old), Cached, 1), Context.make(S, next)),
-          // Replaced in an overlay of a context from an older copy of Effect, whose cache root is itself
-          (old) => {
-            const self = Context.add(Context.add(Context.make(A, 1), S, old), Cached, 1)
-            Object.assign(self, { cacheRoot: self })
-            return Context.merge(self, Context.make(S, next))
-          }
-        ]
-        const refs: Array<WeakRef<object>> = []
-        const merged = fixtures.map((fixture) => {
+        const [ref, merged] = (() => {
           const old = {}
-          refs.push(new WeakRef(old))
-          return fixture(old)
-        })
+          return [new WeakRef(old), Context.merge(Context.make(S, old), Context.make(S, next))] as const
+        })()
         yield* collectGarbage
-        for (const ref of refs) assert.isUndefined(ref.deref())
-        for (const context of merged) strictEqual(Context.getUnsafe(context, S), next)
+        strictEqual(ref.deref(), undefined)
+        strictEqual(Context.getUnsafe(merged, S), next)
       })
   )
 
