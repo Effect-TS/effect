@@ -485,12 +485,13 @@ const ServerLayer = McpServer.layerHttp({
 ## OAuth authorization
 
 `McpServerAuth` protects an HTTP server as an OAuth resource server. An external authorization
-server, such as Auth0 or Keycloak, signs in users and issues access tokens; the MCP server tells
-clients where that authorization server is and rejects requests without a token.
+server, such as Auth0 or Keycloak, signs in users and issues JWT access tokens; the MCP server tells
+clients where that authorization server is and verifies the tokens it receives.
 
 ```typescript
 import { Layer } from "effect"
 import { McpProtocol, McpServer, McpServerAuth } from "effect/ai"
+import { FetchHttpClient } from "effect/http"
 
 const FilesRead = McpServerAuth.scope("files:read")
 const FilesWrite = McpServerAuth.scope("files:write", { implies: [FilesRead] })
@@ -504,8 +505,14 @@ const ServerLayer = McpServer.layerHttp({
   Layer.provide(McpServerAuth.layer({
     resource: "https://mcp.example.com/mcp",
     issuer: "https://auth.example.com/",
+    jwksUri: "https://auth.example.com/.well-known/jwks.json",
     scopesSupported: [FilesRead]
-  }))
+  })),
+  Layer.provide(
+    FetchHttpClient.layer.pipe(
+      Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" }))
+    )
+  )
 )
 ```
 
@@ -519,6 +526,13 @@ const ServerLayer = McpServer.layerHttp({
   including discovery. Without one the response is `401` with
   `WWW-Authenticate: Bearer resource_metadata="..."`, which clients follow to the metadata
   document. Tokens in the query string or the body are ignored.
+- The token must be a JWT signed by a key from `jwksUri` with one of `algorithms`, issued by
+  `issuer`, with `resource` in its `aud` and an `exp` in the future. Otherwise the response is `401` with `error="invalid_token"`. If the key set cannot
+  be loaded the response is `503`, so clients do not send the user to sign in again.
+- `access` decodes the token payload into `{ subject, scopes }`. The default,
+  `McpServerAuth.AccessTokenClaims`, reads `sub` and the space-separated `scope` of RFC 9068.
+- Set `requireAccessTokenType` to also require the `typ: at+jwt` header of RFC 9068.
+- `jwksUri` must be an `https` URL, and the layer needs an `HttpClient` to fetch the keys.
 - Scopes are declared once with `McpServerAuth.scope`, and `implies` names the narrower scopes a
   broader one includes. `scopesSupported` lists the scopes a client should request for basic use.
 
