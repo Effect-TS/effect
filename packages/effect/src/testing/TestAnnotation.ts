@@ -362,3 +362,49 @@ export const tagged: TestAnnotation<ReadonlyArray<string>> = make("effect/testin
   initial: [],
   combine: (a, b) => b.length === 0 ? a : Array.from(new Set([...a, ...b]))
 })
+
+/**
+ * A line of output captured while a test ran: a log (`Effect.log` and the
+ * like), with its level and log annotations, or a call to the `Console`, with
+ * its method as the level.
+ *
+ * @stability unstable
+ * @category output
+ * @since 4.1.8
+ */
+export const OutputEntry = Schema.Struct({
+  source: Schema.Literals(["log", "console"]),
+  level: Schema.String,
+  message: Schema.String,
+  annotations: Schema.optional(Schema.Record(Schema.String, Schema.String))
+})
+
+/**
+ * A line of output captured while a test ran.
+ *
+ * @stability unstable
+ * @category output
+ * @since 4.1.8
+ */
+export type OutputEntry = typeof OutputEntry.Type
+
+/**
+ * The output captured while a test ran, in order: every log, and every call
+ * to its `TestConsole`.
+ *
+ * **Details**
+ *
+ * The runner records it for every test, and for setup that fails, whose
+ * output goes with the tests it fails. Logs are captured even with `Test.live`,
+ * unless the test replaces the loggers itself; the live console prints
+ * instead of being captured.
+ *
+ * @stability unstable
+ * @category built-ins
+ * @since 4.1.8
+ */
+export const output: TestAnnotation<ReadonlyArray<OutputEntry>> = make("effect/testing/Output", {
+  schema: Schema.Array(OutputEntry),
+  initial: [],
+  combine: (a, b) => [...a, ...b]
+})

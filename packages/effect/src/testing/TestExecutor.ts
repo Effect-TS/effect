@@ -31,10 +31,14 @@
  */
 import * as Cause from "../Cause.ts"
 import { Clock } from "../Clock.ts"
+import * as Console from "../Console.ts"
+import * as Context from "../Context.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
+import * as Formatter from "../Formatter.ts"
 import * as Layer from "../Layer.ts"
+import * as Logger from "../Logger.ts"
 import * as Option from "../Option.ts"
 import * as Queue from "../Queue.ts"
 import * as References from "../References.ts"
@@ -493,8 +497,10 @@ interface Position {
   readonly id: string
   readonly labels: ReadonlyArray<string>
   readonly concurrency: Types.Concurrency
-  // Set beneath setup that failed: nothing beneath runs, and every test fails with this.
+  // Set beneath setup that failed: nothing beneath runs, and every test fails with this,
+  // and with the output the setup captured.
   readonly setupFailure: Cause.Cause<unknown> | undefined
+  readonly setupOutput: ReadonlyArray<TestAnnotation.OutputEntry>
   readonly run: RunState
 }
 
@@ -504,24 +510,81 @@ const hasBailed = (run: RunState) => run.bail !== undefined && run.failures >= r
 const causeOf = (cause: Cause.Cause<Test.Failure>): Cause.Cause<unknown> =>
   Option.match(Cause.findErrorOption(cause), { onNone: () => cause, onSome: (failure) => failure.cause })
 
+const withOutput = (
+  annotations: TestAnnotation.Annotations,
+  output: ReadonlyArray<TestAnnotation.OutputEntry>
+): TestAnnotation.Annotations =>
+  output.length === 0 ? annotations : TestAnnotation.add(annotations, TestAnnotation.output, output)
+
 const resultOf = (
   testCase: Test.Case<any>,
-  exit: Exit.Exit<Test.Success, Test.Failure>
+  exit: Exit.Exit<Test.Success, Test.Failure>,
+  output: ReadonlyArray<TestAnnotation.OutputEntry>
 ): Test.Success | Test.Failure => {
   const result = Exit.isSuccess(exit)
     ? exit.value
     : Option.getOrElse(Cause.findErrorOption(exit.cause), () => Test.failed(exit.cause))
   // A key recorded while the test ran wins over the same key recorded before
-  return { ...result, annotations: TestAnnotation.merge(testCase.annotations, result.annotations) }
+  return { ...result, annotations: withOutput(TestAnnotation.merge(testCase.annotations, result.annotations), output) }
+}
+
+const formatArgument = (argument: unknown): string =>
+  typeof argument === "string" ? argument : Formatter.format(argument)
+
+const formatMessage = (message: unknown): string =>
+  Array.isArray(message) ? message.map(formatArgument).join(" ") : formatArgument(message)
+
+const consoleMethods = ["log", "error", "warn", "info", "debug", "trace", "dir", "table", "assert"] as const
+
+// The output captured while a test or setup runs (`TestAnnotation.output`):
+// every log, through a logger that replaces the others, and every call to the
+// console it wraps.
+const makeCapture = () => {
+  const entries: Array<TestAnnotation.OutputEntry> = []
+  const logger = Logger.make<unknown, void>(({ cause, fiber, logLevel, message }) => {
+    const text = cause.reasons.length === 0
+      ? formatMessage(message)
+      : `${formatMessage(message)}\n${Cause.pretty(cause)}`
+    const annotations = Object.entries(fiber.getRef(References.CurrentLogAnnotations))
+    entries.push(
+      annotations.length === 0
+        ? { source: "log", level: logLevel, message: text }
+        : {
+          source: "log",
+          level: logLevel,
+          message: text,
+          annotations: Object.fromEntries(annotations.map(([key, value]) => [key, formatArgument(value)]))
+        }
+    )
+  })
+  const wrap = (console: Console.Console): Console.Console => {
+    const recording: Record<string, unknown> = { ...console }
+    for (const method of consoleMethods) {
+      recording[method] = (...args: ReadonlyArray<unknown>) => {
+        entries.push({ source: "console", level: method, message: formatMessage(args) })
+        return (console[method] as (...args: ReadonlyArray<unknown>) => void)(...args)
+      }
+    }
+    return recording as unknown as Console.Console
+  }
+  const capture = (context: Context.Context<never>, console: Console.Console) =>
+    Context.add(Context.add(context, Console.Console, wrap(console)), Logger.CurrentLoggers, new Set([logger]))
+  return { entries, capture }
 }
 
 // A test in its own `Scope`, with its own test services (`Test.testServices`),
 // outside everything the spec wraps around the test, so that aspects such as
-// `Test.live` replace them
-const runTest = <A, E, R>(test: Effect.Effect<A, E, R>) =>
+// `Test.live` replace them, and with its output captured
+const runTest = <A, E, R>(test: Effect.Effect<A, E, R>, capture: ReturnType<typeof makeCapture>) =>
   Effect.scoped(
-    Effect.flatMap(Layer.build(Layer.fresh(Test.testServices)), (context) => Effect.provide(test, context))
+    Effect.flatMap(Layer.build(Layer.fresh(Test.testServices)), (context) =>
+      Effect.provide(test, capture.capture(context as Context.Context<never>, Context.get(context, Console.Console))))
   )
+
+// Setup, with its output captured: its logs are recorded, and its console prints
+// and is recorded
+const runSetup = <A, E, R>(setup: Effect.Effect<A, E, R>, capture: ReturnType<typeof makeCapture>) =>
+  Console.consoleWith((console) => Effect.provide(setup, capture.capture(Context.empty(), console)))
 
 // Walks `spec` when it has or may produce a selected test.
 const walkSelected = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, any> =>
@@ -567,8 +630,9 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
       if (at.setupFailure !== undefined) return walk(spec.spec, at)
       return Effect.suspend(() => {
         if (hasBailed(run)) return Effect.void
-        return Effect.scoped(Effect.matchCauseEffect(spec.setup, {
-          onFailure: (cause) => walk(spec.spec, { ...at, setupFailure: causeOf(cause) }),
+        const capture = makeCapture()
+        return Effect.scoped(Effect.matchCauseEffect(runSetup(spec.setup, capture), {
+          onFailure: (cause) => walk(spec.spec, { ...at, setupFailure: causeOf(cause), setupOutput: capture.entries }),
           onSuccess: (context) => Effect.provide(walk(spec.spec, at), context)
         }))
       })
@@ -590,24 +654,25 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
       return Effect.suspend(() => {
         if (hasBailed(run)) return Effect.void
         if (at.setupFailure !== undefined) {
-          const result = Test.failed(at.setupFailure, spec.annotations)
+          const result = Test.failed(at.setupFailure, withOutput(spec.annotations, at.setupOutput))
           return run.emit({ _tag: "TestEnded", id, labels, result, duration: Duration.zero })
         }
         return Effect.uninterruptibleMask((restore) => {
+          const capture = makeCapture()
           let start = BigInt(0)
           return run.emit({ _tag: "TestStarted", id, labels, annotations: spec.annotations }).pipe(
             Effect.andThen(Effect.sync(() => {
               start = liveClock.currentTimeNanosUnsafe()
             })),
             Effect.andThen(
-              restore(runTest(spec.test)).pipe(
+              restore(runTest(spec.test, capture)).pipe(
                 // Runs however the test ends, including when the run is interrupted.
                 Effect.onExit((exit) =>
                   run.emit({
                     _tag: "TestEnded",
                     id,
                     labels,
-                    result: resultOf(spec, exit),
+                    result: resultOf(spec, exit, capture.entries),
                     duration: Duration.nanos(liveClock.currentTimeNanosUnsafe() - start)
                   })
                 ),
@@ -643,6 +708,7 @@ const walkSpecs = (
     labels: [],
     concurrency: options?.concurrency ?? 1,
     setupFailure: undefined,
+    setupOutput: [],
     run
   }
   const entries = rootEntries(specs)

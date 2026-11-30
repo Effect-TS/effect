@@ -333,10 +333,73 @@ describe("TestExecutor", () => {
       }))
   })
 
+  describe("output", () => {
+    const endedOf = (events: ReadonlyArray<TestExecutor.Event>, id: string) =>
+      events.find((event) => event._tag === "TestEnded" && event.id === id) as TestExecutor.TestEnded
+    const outputOf = (event: TestExecutor.TestEnded) =>
+      TestAnnotation.get(event.result.annotations, TestAnnotation.output).map((entry) =>
+        `${entry.source} ${entry.level} ${entry.message}`
+      )
+
+    it.effect("captures each test's logs and console calls in order, instead of printing them", () =>
+      Effect.gen(function*() {
+        const spec = Test.test("a", function*() {
+          yield* Effect.log("one")
+          yield* Console.error("two", { n: 2 })
+          yield* Effect.logWarning("three").pipe(Effect.annotateLogs("key", "value"))
+          // the test's TestConsole still has its lines
+          const lines = yield* TestConsole.errorLines
+          if (lines.length !== 2) return yield* Effect.fail(lines)
+        })
+        const events = yield* Stream.runCollect(TestExecutor.stream(spec))
+        const ended = endedOf(events, "")
+        assert.strictEqual(ended.result._tag, "Succeeded")
+        assert.deepStrictEqual(outputOf(ended), ["log Info one", "console error two {\"n\":2}", "log Warn three"])
+        assert.deepStrictEqual(TestAnnotation.get(ended.result.annotations, TestAnnotation.output)[2].annotations, {
+          key: "value"
+        })
+      }))
+
+    it.effect("attributes the output of tests that run at once to the test that wrote it", () =>
+      Effect.gen(function*() {
+        const writes = (name: string) =>
+          Test.test(name, function*() {
+            for (let i = 0; i < 3; i++) {
+              yield* Effect.log(`${name} ${i}`)
+              yield* Effect.yieldNow
+            }
+          })
+        const events = yield* Stream.runCollect(
+          TestExecutor.stream(Test.suite("s", [writes("a"), writes("b")]).pipe(Test.concurrent()))
+        )
+        assert.deepStrictEqual(outputOf(endedOf(events, "0")), ["log Info a 0", "log Info a 1", "log Info a 2"])
+        assert.deepStrictEqual(outputOf(endedOf(events, "1")), ["log Info b 0", "log Info b 1", "log Info b 2"])
+      }))
+
+    it.effect("captures logs with Test.live too", () =>
+      Effect.gen(function*() {
+        const events = yield* Stream.runCollect(
+          TestExecutor.stream(Test.test("a", Effect.log("captured")).pipe(Test.live))
+        )
+        assert.deepStrictEqual(outputOf(endedOf(events, "")), ["log Info captured"])
+      }))
+
+    it.effect("the output of failing setup goes with the tests it fails", () =>
+      Effect.gen(function*() {
+        const spec = Test.suite("s", [Test.test("a", () => {})]).pipe(
+          Test.beforeAll(Effect.andThen(Effect.log("connecting"), Effect.fail("no database")))
+        )
+        const events = yield* Stream.runCollect(TestExecutor.stream(spec))
+        const ended = endedOf(events, "0")
+        assert.strictEqual(ended.result._tag, "Failed")
+        assert.deepStrictEqual(outputOf(ended), ["log Info connecting"])
+      }))
+  })
+
   describe("over the wire", () => {
     const spec = Test.suite("s", [
       Test.test("a", () => {}).pipe(Test.tag("unit")),
-      Test.test("b", Effect.fail(boom)).pipe(Test.retries(1))
+      Test.test("b", Effect.andThen(Effect.log("before failing"), Effect.fail(boom))).pipe(Test.retries(1))
     ])
 
     // What a worker and a host do with each event, given the codec of their transport
@@ -360,6 +423,14 @@ describe("TestExecutor", () => {
       const failure = (summary.failures[0] as TestExecutor.TestEnded).result as Test.Failure
       assert.include(Cause.pretty(failure.cause), "boom")
       assert.strictEqual(TestAnnotation.get(failure.annotations, TestAnnotation.retried), 1)
+      // both runs logged
+      assert.deepStrictEqual(
+        TestAnnotation.get(failure.annotations, TestAnnotation.output).map((entry) => entry.message),
+        [
+          "before failing",
+          "before failing"
+        ]
+      )
     }
 
     it.effect("events survive a JSON round trip", () => Effect.map(roundTrip(Schema.toCodecJson), assertResults))

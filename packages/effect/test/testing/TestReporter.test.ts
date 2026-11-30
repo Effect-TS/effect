@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Data, Effect, Layer, Schema } from "effect"
+import { Cause, Console, Data, Effect, Layer, Schema } from "effect"
 import { Test, TestConsole, TestReporter, TestRpc, TestRunner } from "effect/testing"
 import * as Assert from "node:assert/strict"
 
@@ -10,17 +10,20 @@ const files: Record<string, { readonly [name: string]: Test.Spec<never> }> = {
   }
 }
 
-const workers = TestRunner.layerWorkersInProcess.pipe(
-  Layer.provide(Layer.succeed(
-    TestRpc.Loader,
-    TestRpc.Loader.of({
-      load: (file) =>
-        Object.hasOwn(files, file)
-          ? Effect.succeed(files[file])
-          : Effect.fail(new TestRpc.LoadError({ file, cause: new Error("no such file") }))
-    })
-  ))
-)
+const workersFor = (files: Record<string, { readonly [name: string]: Test.Spec<never> }>) =>
+  TestRunner.layerWorkersInProcess.pipe(
+    Layer.provide(Layer.succeed(
+      TestRpc.Loader,
+      TestRpc.Loader.of({
+        load: (file) =>
+          Object.hasOwn(files, file)
+            ? Effect.succeed(files[file])
+            : Effect.fail(new TestRpc.LoadError({ file, cause: new Error("no such file") }))
+      })
+    ))
+  )
+
+const workers = workersFor(files)
 
 const job = (file: string): TestRunner.Job => ({ file, project: "unit", worker: { kind: "inProcess", isolate: false } })
 
@@ -66,6 +69,27 @@ describe("TestReporter", () => {
         "second end 1"
       ])
     }).pipe(Effect.provide(workers)))
+
+  it.effect("console writes the output of failed tests, or of all or none of them", () =>
+    Effect.gen(function*() {
+      const logs: Record<string, { readonly [name: string]: Test.Spec<never> }> = {
+        "/repo/logs.test.ts": {
+          passes: Test.test("passes", Effect.log("all good")),
+          fails: Test.test("fails", Effect.andThen(Console.log("about to fail"), Effect.fail("nope")))
+        }
+      }
+      // a TestConsole of its own for every run (the layer would be shared under it.effect)
+      const run = Effect.fnUntraced(function*(output: "failed" | "all" | "none") {
+        const reporter = yield* TestReporter.console({ root: "/repo", output })
+        yield* TestReporter.run([job("/repo/logs.test.ts")], [reporter])
+        return (yield* TestConsole.logLines).map(String)[0]
+      }, Effect.provide(Layer.mergeAll(workersFor(logs), Layer.fresh(TestConsole.layer))))
+      const failed = yield* run("failed")
+      assert.include(failed, "✗ fails\n      nope\n      Output:\n        console.log: about to fail")
+      assert.notInclude(failed, "all good")
+      assert.include(yield* run("all"), "✓ passes\n      Output:\n        INFO: all good")
+      assert.notInclude(yield* run("none"), "Output:")
+    }))
 
   describe("renderCause", () => {
     class NotFound extends Data.TaggedError("NotFound")<{ readonly id: number }> {}

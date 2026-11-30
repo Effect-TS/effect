@@ -31,6 +31,7 @@ import * as Effect from "../Effect.ts"
 import * as Formatter from "../Formatter.ts"
 import * as Predicate from "../Predicate.ts"
 import type * as Test from "./Test.ts"
+import * as TestAnnotation from "./TestAnnotation.ts"
 import type * as TestExecutor from "./TestExecutor.ts"
 import * as TestRunner from "./TestRunner.ts"
 
@@ -154,6 +155,23 @@ const nameOf = (event: { readonly id: string; readonly labels: ReadonlyArray<str
 const plural = (count: number, word: string) => `${count} ${word}`
 
 /**
+ * Renders the output a test captured (`TestAnnotation.output`) as text: one
+ * line per log or console call, labelled with its level or console method.
+ *
+ * @stability unstable
+ * @category rendering
+ * @since 4.1.8
+ */
+export const renderOutput = (output: ReadonlyArray<TestAnnotation.OutputEntry>): string =>
+  output.map((entry) => {
+    const label = entry.source === "log" ? entry.level.toUpperCase() : `console.${entry.level}`
+    const annotations = entry.annotations === undefined
+      ? ""
+      : ` (${Object.entries(entry.annotations).map(([key, value]) => `${key}: ${value}`).join(", ")})`
+    return `${label}: ${indent(entry.message, "  ").trimStart()}${annotations}`
+  }).join("\n")
+
+/**
  * A {@link Reporter} that writes plain text to the `Console`: each file's
  * results when the file ends, with the cause of each failure, and the counts
  * of the run at the end.
@@ -162,13 +180,17 @@ const plural = (count: number, word: string) => `${count} ${word}`
  *
  * Files run at once, so a file is written as a whole when it ends rather
  * than as its events come. Files are written relative to `root` when they
- * are below it.
+ * are below it. `output` says whose captured output (`TestAnnotation.output`)
+ * is written: of failed tests (the default), of all tests, or of none.
  *
  * @stability unstable
  * @category reporters
  * @since 4.1.8
  */
-export const console = (options?: { readonly root?: string | undefined }): Effect.Effect<Reporter> =>
+export const console = (options?: {
+  readonly root?: string | undefined
+  readonly output?: "failed" | "all" | "none" | undefined
+}): Effect.Effect<Reporter> =>
   Effect.sync(() => {
     const files = new Map<string, FileReport>()
     const root = options?.root === undefined
@@ -178,18 +200,30 @@ export const console = (options?: { readonly root?: string | undefined }): Effec
       : `${options.root}/`
     const pathOf = (file: string) => root !== undefined && file.startsWith(root) ? file.slice(root.length) : file
 
+    const outputPolicy = options?.output ?? "failed"
+    const outputOf = (event: TestExecutor.TestEnded): Array<string> => {
+      const output = TestAnnotation.get(event.result.annotations, TestAnnotation.output)
+      return output.length === 0 ? [] : ["      Output:", indent(renderOutput(output), "        ")]
+    }
+
     const onTestEnded = (report: FileReport, event: TestExecutor.TestEnded) => {
       const result: Test.Success | Test.Failure = event.result
       switch (result._tag) {
         case "Succeeded":
-          report.passed++
+        case "Ignored": {
+          if (result._tag === "Succeeded") report.passed++
+          else report.ignored++
+          const output = outputPolicy === "all" ? outputOf(event) : []
+          if (output.length > 0) report.lines.push(`  ✓ ${nameOf(event)}`, ...output)
           break
-        case "Ignored":
-          report.ignored++
-          break
+        }
         case "Failed":
           report.failed++
-          report.lines.push(`  ✗ ${nameOf(event)}`, indent(renderCause(result.cause), "      "))
+          report.lines.push(
+            `  ✗ ${nameOf(event)}`,
+            indent(renderCause(result.cause), "      "),
+            ...(outputPolicy === "none" ? [] : outputOf(event))
+          )
           break
       }
     }
