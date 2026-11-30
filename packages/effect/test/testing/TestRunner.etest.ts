@@ -13,7 +13,7 @@ type Files = Record<string, {
 }>
 
 const inProcess = (files: Files) =>
-  TestRunner.layerWorkersInProcess.pipe(Layer.provide(Layer.succeed(
+  TestRunner.layerWorkersInProcess(Layer.succeed(
     TestRpc.Importer,
     TestRpc.Importer.of({
       import: ({ url: file }) =>
@@ -21,7 +21,7 @@ const inProcess = (files: Files) =>
           ? Effect.succeed(files[file])
           : Effect.fail(new TestLoader.LoadError({ specifier: file, cause: new Error("no such file") }))
     })
-  )))
+  ))
 
 // In-process workers for any spec, counting the workers that live at once
 const counting = (files: Files) => {
@@ -32,7 +32,7 @@ const counting = (files: Files) => {
       const base = yield* TestRunner.Workers
       return TestRunner.Workers.of({
         capacity: base.capacity,
-        spawn: Effect.fnUntraced(function*(spec) {
+        spawn: Effect.fnUntraced(function*(spec, loader) {
           stats.spawned.push(`${spec.kind}${spec.isolate ? " isolated" : ""}`)
           stats.live++
           stats.peak = Math.max(stats.peak, stats.live)
@@ -41,7 +41,7 @@ const counting = (files: Files) => {
               stats.live--
             })
           )
-          return yield* base.spawn({ kind: "inProcess", isolate: spec.isolate })
+          return yield* base.spawn({ kind: "inProcess", isolate: spec.isolate }, loader)
         })
       })
     })

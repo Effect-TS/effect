@@ -129,7 +129,7 @@ export const testConfig = Test.suite("TestConfig", [
     assert.strictEqual(summary.failed, 1)
   }).pipe(
     Test.provide(
-      TestRunner.layerWorkersInProcess.pipe(Layer.provide(Layer.succeed(
+      TestRunner.layerWorkersInProcess(Layer.succeed(
         TestRpc.Importer,
         TestRpc.Importer.of({
           import: ({ url: file }) =>
@@ -137,7 +137,7 @@ export const testConfig = Test.suite("TestConfig", [
               spec: Test.test(file, file.endsWith("b.test.ts") ? Effect.fail("nope") : Effect.void)
             })
         })
-      )))
+      ))
     ),
     Test.provide(fileSystem)
   ),

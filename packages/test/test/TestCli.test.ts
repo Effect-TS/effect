@@ -40,14 +40,13 @@ const workersWith = (load: (file: string) => { readonly [name: string]: Test.Spe
       const base = yield* TestRunner.Workers
       return TestRunner.Workers.of({
         capacity: 1,
-        spawn: (spec) => base.spawn({ kind: "inProcess", isolate: spec.isolate })
+        spawn: (spec, loader) => base.spawn({ kind: "inProcess", isolate: spec.isolate }, loader)
       })
     })
   ).pipe(
-    Layer.provide(TestRunner.layerWorkersInProcess),
-    Layer.provide(
+    Layer.provide(TestRunner.layerWorkersInProcess(
       Layer.succeed(TestRpc.Importer, TestRpc.Importer.of({ import: ({ url: file }) => Effect.succeed(load(file)) }))
-    )
+    ))
   )
 
 const workers = workersWith((file) => specs[file])

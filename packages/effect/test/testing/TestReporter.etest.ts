@@ -20,7 +20,7 @@ const workersFor = (
     readonly [name: string]: Test.Spec<never>
   }>
 ) =>
-  TestRunner.layerWorkersInProcess.pipe(Layer.provide(Layer.succeed(
+  TestRunner.layerWorkersInProcess(Layer.succeed(
     TestRpc.Importer,
     TestRpc.Importer.of({
       import: ({ url: file }) =>
@@ -28,7 +28,7 @@ const workersFor = (
           ? Effect.succeed(files[file])
           : Effect.fail(new TestLoader.LoadError({ specifier: file, cause: new Error("no such file") }))
     })
-  )))
+  ))
 
 const workers = workersFor(files)
 

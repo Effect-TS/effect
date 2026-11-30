@@ -38,7 +38,7 @@
  * const program = TestRunner.run([
  *   { file: "math.ts", worker: { kind: "inProcess", isolate: false } }
  * ]).pipe(
- *   Effect.provide(TestRunner.layerWorkersInProcess.pipe(Layer.provide(importer)))
+ *   Effect.provide(TestRunner.layerWorkersInProcess(importer))
  * )
  * ```
  *
@@ -130,8 +130,10 @@ export interface Job {
  *
  * **Details**
  *
- * `capacity` is how many workers the platform suggests running at once, the
- * default of `maxWorkers`.
+ * `loader` is the loader of the jobs the worker runs: it answers the modules
+ * the worker asks its host for (`TestRpc.HostRpcs`). `capacity` is how many
+ * workers the platform suggests running at once, the default of
+ * `maxWorkers`.
  *
  * @stability unstable
  * @category workers
@@ -139,38 +141,66 @@ export interface Job {
  */
 export class Workers extends Context.Service<Workers, {
   readonly capacity: number | "unbounded"
-  readonly spawn: (spec: WorkerSpec) => Effect.Effect<TestRpc.Client["Service"], WorkerError, Scope.Scope>
+  readonly spawn: (
+    spec: WorkerSpec,
+    loader: TestLoader.Instance
+  ) => Effect.Effect<TestRpc.Client["Service"], WorkerError, Scope.Scope>
 }>()("effect/testing/TestRunner/Workers") {}
 
 /**
- * Spawns `"inProcess"` workers only, which run files in the same process with
- * the `TestRpc.Importer` provided. Other kinds fail to spawn.
+ * A `TestRpc.Client` that runs files in the same process, getting them with
+ * the `TestRpc.Importer` that `importer` makes, given the loader of the
+ * worker as its `TestRpc.Host`. Each worker has an importer of its own.
  *
  * @stability unstable
  * @category workers
  * @since 4.1.8
  */
-export const layerWorkersInProcess: Layer.Layer<Workers, never, TestRpc.Importer> = Layer.effect(
-  Workers,
-  Effect.gen(function*() {
-    const context = yield* Effect.context<TestRpc.Importer>()
-    return Workers.of({
-      capacity: "unbounded",
-      spawn: (spec) =>
-        spec.kind === "inProcess"
-          ? Effect.map(Layer.build(TestRpc.layerClientInProcess), Context.get(TestRpc.Client)).pipe(
-            Effect.provide(context)
-          )
-          : Effect.fail(
-            new WorkerError({
-              reason: new WorkerSpawnError({
-                message: `Only "inProcess" workers run in the same process, not "${spec.kind}"`
+export const spawnInProcess = <E, R>(
+  importer: Layer.Layer<TestRpc.Importer, E, R | TestRpc.Host>,
+  loader: TestLoader.Instance
+): Effect.Effect<TestRpc.Client["Service"], E, Exclude<R, TestRpc.Host> | Scope.Scope> =>
+  Effect.map(
+    Layer.build(
+      TestRpc.layerClientInProcess.pipe(
+        Layer.provide(Layer.fresh(importer)),
+        Layer.provide(Layer.succeed(TestRpc.Host, loader))
+      )
+    ),
+    Context.get(TestRpc.Client)
+  )
+
+/**
+ * Spawns `"inProcess"` workers only, which run files in the same process with
+ * the `TestRpc.Importer` that `importer` makes ({@link spawnInProcess}), such
+ * as `TestRpc.layerImport`. Other kinds fail to spawn.
+ *
+ * @stability unstable
+ * @category workers
+ * @since 4.1.8
+ */
+export const layerWorkersInProcess = <R>(
+  importer: Layer.Layer<TestRpc.Importer, never, R | TestRpc.Host>
+): Layer.Layer<Workers, never, Exclude<R, TestRpc.Host>> =>
+  Layer.effect(
+    Workers,
+    Effect.gen(function*() {
+      const context = yield* Effect.context<Exclude<R, TestRpc.Host>>()
+      return Workers.of({
+        capacity: "unbounded",
+        spawn: (spec, loader) =>
+          spec.kind === "inProcess"
+            ? Effect.provideContext(spawnInProcess(importer, loader), context)
+            : Effect.fail(
+              new WorkerError({
+                reason: new WorkerSpawnError({
+                  message: `Only "inProcess" workers run in the same process, not "${spec.kind}"`
+                })
               })
-            })
-          )
+            )
+      })
     })
-  })
-)
+  )
 
 // -----------------------------------------------------------------------------
 // Events
@@ -395,21 +425,25 @@ const makePool = Effect.fnUntraced(function*(workers: Workers["Service"], maxWor
   }
   yield* Effect.addFinalizer(() => Effect.forEach(idle.splice(0), (worker) => worker.close, { discard: true }))
 
-  const spawn = (spec: WorkerSpec, key: string): Effect.Effect<Pooled, WorkerError> =>
+  const spawn = (spec: WorkerSpec, loader: TestLoader.Instance, key: string): Effect.Effect<Pooled, WorkerError> =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function*() {
         const scope = yield* Scope.make()
         const released = Effect.sync(() => {
           live--
         })
-        const client = yield* restore(Scope.provide(workers.spawn(spec), scope)).pipe(
+        const client = yield* restore(Scope.provide(workers.spawn(spec, loader), scope)).pipe(
           Effect.onError((cause) => Effect.andThen(Scope.close(scope, Exit.failCause(cause)), released))
         )
         return { key, client, close: Effect.andThen(Scope.close(scope, Exit.void), released) }
       })
     )
 
-  const acquire = (spec: WorkerSpec, loader: TestLoader.Loader): Effect.Effect<Pooled, WorkerError> =>
+  const acquire = (
+    spec: WorkerSpec,
+    loader: TestLoader.Loader,
+    instance: TestLoader.Instance
+  ): Effect.Effect<Pooled, WorkerError> =>
     Effect.suspend(() => {
       const key = keyOf(spec, loader)
       if (!spec.isolate) {
@@ -418,7 +452,7 @@ const makePool = Effect.fnUntraced(function*(workers: Workers["Service"], maxWor
       }
       const evict = maxWorkers !== "unbounded" && live >= maxWorkers ? idle.shift()?.close ?? Effect.void : Effect.void
       live++
-      return Effect.andThen(evict, spawn(spec, key))
+      return Effect.andThen(evict, spawn(spec, instance, key))
     })
 
   const release = (worker: Pooled, spec: WorkerSpec, reusable: boolean): Effect.Effect<void> =>
@@ -507,8 +541,9 @@ const runJob = (pool: Pool, loaders: Loaders, job: Job): Stream.Stream<Event> =>
   const loader = job.loader ?? TestLoader.native
   const open = makeOpenEvents()
   const events = Stream.unwrap(Effect.gen(function*() {
-    const module = yield* Effect.flatMap(loaders.get(loader), (instance) => instance.load(file))
-    const worker = yield* pool.acquire(job.worker, loader)
+    const instance = yield* loaders.get(loader)
+    const module = yield* instance.load(file)
+    const worker = yield* pool.acquire(job.worker, loader, instance)
     const run = worker.client.Run({ module, options: job.run })
     const timeout = job.timeout
     const timed = timeout === undefined ? run : Stream.timeoutOrElse(run, {

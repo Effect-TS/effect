@@ -3,7 +3,7 @@ import * as NodeTestRunner from "@effect/platform-node/NodeTestRunner"
 import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import { TestAnnotation, TestConfig, type TestExecutor, TestRunner } from "effect/testing"
+import { TestAnnotation, TestConfig, type TestExecutor, TestLoader, TestRunner } from "effect/testing"
 import { fileURLToPath } from "node:url"
 
 const fixtures = fileURLToPath(new URL("./fixtures/testing", import.meta.url))
@@ -25,6 +25,51 @@ describe("NodeTestRunner", () => {
         const crash = summary.failures.find((failure) => failure._tag === "FileFailed") as TestRunner.FileFailed
         assert.strictEqual(crash.file, fixture("crash"))
       }).pipe(Effect.provide(NodeTestRunner.layerWorkers)), { timeout: 30_000 })
+  }
+
+  for (const kind of ["thread", "process", "inProcess"] as const) {
+    it.live(
+      `a ${kind} worker evaluates code its loader answers, asking the host for what it imports`,
+      () =>
+        Effect.gen(function*() {
+          const testing = fileURLToPath(new URL("../../../effect/src/testing/index.ts", import.meta.url))
+          const asked: Array<string> = []
+          const modules: Record<string, TestLoader.Answer> = {
+            "/virtual/math.test.ts": TestLoader.Code.make({
+              url: "/virtual/math.test.ts",
+              code: [
+                `const math = await __vite_ssr_import__("./math.ts")`,
+                `const { Test } = await __vite_ssr_import__("effect/testing")`,
+                `__vite_ssr_exportName__("adds", () => Test.test("adds", () => {`,
+                `  if (math.add(1, 2) !== 3) throw new Error("1 + 2 is not 3")`,
+                `}))`
+              ].join("\n")
+            }),
+            "./math.ts": TestLoader.Code.make({
+              url: "/virtual/math.ts",
+              code: `__vite_ssr_exportName__("add", () => (a, b) => a + b)`
+            }),
+            "effect/testing": TestLoader.External.make({ url: testing })
+          }
+          const loader = TestLoader.make(Effect.succeed({
+            load: (specifier, importer) =>
+              Effect.sync(() => {
+                asked.push(importer === undefined ? specifier : `${specifier} from ${importer}`)
+                return modules[specifier]
+              })
+          }))
+          const summary = yield* TestRunner.run([
+            { file: "/virtual/math.test.ts", worker: { kind, isolate: true }, loader }
+          ])
+          assert.deepStrictEqual(summary, { passed: 1, failed: 0, ignored: 0, failures: [] })
+          assert.deepStrictEqual(asked, [
+            "/virtual/math.test.ts",
+            "./math.ts from /virtual/math.test.ts",
+            "effect/testing from /virtual/math.test.ts"
+          ])
+        }).pipe(Effect.provide(NodeTestRunner.layerWorkers)),
+      { timeout: 30_000 }
+    )
   }
 
   it.live("runs files in the same process", () =>
