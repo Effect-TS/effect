@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Queue, Redacted } from "effect"
-import { HttpClient, HttpClientResponse } from "effect/http"
+import { Cause, Effect, Exit, Layer, Queue, Redacted } from "effect"
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
 import { Redis, UpstashRedis } from "effect/persistence"
 
 const makeLayer = (respond: (body: ReadonlyArray<string>, url: string) => Response) => {
@@ -43,6 +43,35 @@ describe("UpstashRedis", () => {
       ])
     }).pipe(Effect.provide(layer))
   })
+
+  it.effect("keeps the request out of transport errors", () => {
+    const urls: Array<string> = []
+    const client = HttpClient.make((request) => {
+      urls.push(request.url)
+      return Effect.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request }) }))
+    })
+    const layer = UpstashRedis.layer({ url: "https://example.upstash.io/", token: Redacted.make("token") }).pipe(
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, client))
+    )
+    return Effect.gen(function*() {
+      const redis = yield* Redis.Redis
+      const error = yield* redis.send("SET", "key", "secret").pipe(Effect.flip)
+
+      assert.isFalse(HttpClientError.isHttpClientError(error.cause))
+      assert.strictEqual(String(error.cause), "Error: Transport error (POST https://example.upstash.io)")
+      assert.deepStrictEqual(urls, ["https://example.upstash.io"])
+    }).pipe(Effect.provide(layer))
+  })
+
+  it.effect("requires an https URL", () =>
+    Effect.gen(function*() {
+      const layer = UpstashRedis.layer({ url: "http://example.upstash.io", token: Redacted.make("token") }).pipe(
+        Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(() => Effect.never)))
+      )
+      const exit = yield* Effect.exit(Layer.build(layer).pipe(Effect.scoped))
+
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+    }))
 
   it.effect("subscribes over server-sent events", () => {
     const { layer } = makeLayer((_, url) => {

@@ -17,6 +17,7 @@ import * as Effect from "../Effect.ts"
 import * as Sse from "../encoding/Sse.ts"
 import * as Exit from "../Exit.ts"
 import * as HttpClient from "../http/HttpClient.ts"
+import * as HttpClientError from "../http/HttpClientError.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
 import * as Layer from "../Layer.ts"
 import type * as Redacted from "../Redacted.ts"
@@ -36,13 +37,22 @@ export interface UpstashRedisOptions {
   readonly token: Redacted.Redacted<string>
 }
 
+// An `HttpClientError` holds its request, whose body is the full command, so
+// only its message is kept to keep command arguments out of logs.
+const toRedisError = (cause: unknown) =>
+  new Redis.RedisError({ cause: HttpClientError.isHttpClientError(cause) ? new Error(cause.message) : cause })
+
 const make = Effect.fnUntraced(function*(options: UpstashRedisOptions) {
+  if (!options.url.startsWith("https://")) {
+    return yield* Effect.die("UpstashRedis requires an https:// REST URL")
+  }
+  const url = options.url.replace(/\/+$/, "")
   const client = yield* HttpClient.HttpClient
 
   const sendWith =
     (client: HttpClient.HttpClient) =>
     <A = unknown>(command: string, ...args: ReadonlyArray<string>): Effect.Effect<A, Redis.RedisError> =>
-      HttpClientRequest.post(options.url).pipe(
+      HttpClientRequest.post(url).pipe(
         HttpClientRequest.bearerToken(options.token),
         HttpClientRequest.bodyJsonUnsafe([command, ...args]),
         client.execute,
@@ -51,7 +61,7 @@ const make = Effect.fnUntraced(function*(options: UpstashRedisOptions) {
           const { error, result } = body as { readonly result?: A; readonly error?: string }
           return error === undefined ? Effect.succeed(result as A) : Effect.fail(new Error(error))
         }),
-        Effect.mapError((cause) => new Redis.RedisError({ cause }))
+        Effect.mapError(toRedisError)
       )
 
   return yield* Redis.make({
@@ -66,7 +76,7 @@ const make = Effect.fnUntraced(function*(options: UpstashRedisOptions) {
       close: Scope.close(scope, Exit.void)
     })),
     subscribe: (channel, onMessage) =>
-      HttpClientRequest.post(`${options.url}/subscribe/${encodeURIComponent(channel)}`).pipe(
+      HttpClientRequest.post(`${url}/subscribe/${encodeURIComponent(channel)}`).pipe(
         HttpClientRequest.bearerToken(options.token),
         HttpClientRequest.accept("text/event-stream"),
         HttpClient.filterStatusOk(client).execute,
@@ -83,16 +93,18 @@ const make = Effect.fnUntraced(function*(options: UpstashRedisOptions) {
               })
             ),
             Effect.andThen(Effect.fail(new Error("Upstash Redis subscription closed"))),
-            Effect.mapError((cause) => new Redis.RedisError({ cause }))
+            Effect.mapError(toRedisError)
           )
         ),
-        Effect.mapError((cause) => new Redis.RedisError({ cause }))
+        Effect.mapError(toRedisError)
       )
   })
 })
 
 /**
  * Provides the `Redis` service backed by the Upstash Redis REST API.
+ *
+ * Requests have no timeout of their own; configure one on the `HttpClient`.
  *
  * @stability unstable
  * @category layers
