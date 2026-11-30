@@ -1706,27 +1706,47 @@ export const acquireReleaseInterruptible: {
     addFinalizer((exit) => release(exit))
   ))
 
+const withoutInterruptedCause = (refs: FiberRefs.FiberRefs): FiberRefs.FiberRefs =>
+  refs.locals.has(core.currentInterruptedCause)
+    ? fiberRefs.delete_(refs, core.currentInterruptedCause)
+    : refs
+
+const withInterruptedCauseFrom = (
+  target: FiberRefs.FiberRefs,
+  source: FiberRefs.FiberRefs
+): FiberRefs.FiberRefs => {
+  const entry = source.locals.get(core.currentInterruptedCause)
+  if (entry === undefined) {
+    return withoutInterruptedCause(target)
+  }
+  const locals = new Map(target.locals)
+  locals.set(core.currentInterruptedCause, entry)
+  return fiberRefs.unsafeMake(locals)
+}
+
 /* @internal */
 export const addFinalizer = <X, R>(
   finalizer: (exit: Exit.Exit<unknown, unknown>) => Effect.Effect<X, never, R>
 ): Effect.Effect<void, never, R | Scope.Scope> =>
   core.withFiberRuntime(
     (runtime) => {
-      const acquireRefs = runtime.getFiberRefs()
+      const acquireRefs = withoutInterruptedCause(runtime.getFiberRefs())
       const acquireFlags = runtimeFlags_.disable(runtime.currentRuntimeFlags, runtimeFlags_.Interruption)
       return core.flatMap(scope, (scope) =>
         core.scopeAddFinalizerExit(scope, (exit) =>
           core.withFiberRuntime((runtimeFinalizer) => {
             const preRefs = runtimeFinalizer.getFiberRefs()
+            const preRefsWithoutInterrupt = withoutInterruptedCause(preRefs)
             const preFlags = runtimeFinalizer.currentRuntimeFlags
-            const interruptedCause = runtimeFinalizer.getFiberRef(core.currentInterruptedCause)
-            const patchRefs = FiberRefsPatch.diff(preRefs, acquireRefs)
+            const patchRefs = FiberRefsPatch.diff(preRefsWithoutInterrupt, acquireRefs)
             const patchFlags = runtimeFlags_.diff(preFlags, acquireFlags)
-            const inverseRefs = FiberRefsPatch.diff(acquireRefs, preRefs)
+            const inverseRefs = FiberRefsPatch.diff(acquireRefs, preRefsWithoutInterrupt)
             runtimeFinalizer.setFiberRefs(
-              FiberRefsPatch.patch(patchRefs, runtimeFinalizer.id(), acquireRefs)
+              withInterruptedCauseFrom(
+                FiberRefsPatch.patch(patchRefs, runtimeFinalizer.id(), acquireRefs),
+                preRefs
+              )
             )
-            runtimeFinalizer.setFiberRef(core.currentInterruptedCause, interruptedCause)
 
             return ensuring(
               core.withRuntimeFlags(finalizer(exit) as Effect.Effect<X>, patchFlags),
