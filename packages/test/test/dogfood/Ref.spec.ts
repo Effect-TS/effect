@@ -180,4 +180,4 @@ export const ref = Test.suite("Ref", [
       assert.strictEqual(result1, "changed")
       assert.strictEqual(result2, "closed")
     }))
-])
+]).pipe(Test.provide(Test.testServices))

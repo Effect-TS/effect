@@ -1,8 +1,8 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Context, Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Cause, Console, Context, Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { SchemaBinary } from "effect/encoding"
 import type { RpcSerialization } from "effect/rpc"
-import { Test, TestAnnotation, TestClock, TestExecutor } from "effect/testing"
+import { Test, TestAnnotation, TestClock, TestConsole, TestExecutor } from "effect/testing"
 
 const boom = new Error("boom")
 
@@ -84,14 +84,35 @@ describe("TestExecutor", () => {
         ])
       }))
 
-    it.effect("gives each test its own TestClock", () =>
+    it.effect("Test.testServices gives each test its own TestClock and TestConsole", () =>
       Effect.gen(function*() {
         const now = Effect.clockWith((clock) => Effect.succeed(clock.currentTimeMillisUnsafe()))
         const spec = Test.suite("s", [
-          Test.test("adjusts", TestClock.adjust("1 hour")),
-          Test.test("starts at zero", Effect.flatMap(now, (millis) => millis === 0 ? Effect.void : Effect.fail(millis)))
-        ])
+          Test.test("adjusts", Effect.andThen(TestClock.adjust("1 hour"), Console.log("logged"))),
+          Test.test(
+            "starts at zero",
+            Effect.flatMap(now, (millis) => millis === 0 ? Effect.void : Effect.fail(millis))
+          ),
+          Test.test(
+            "logs nothing yet",
+            Effect.flatMap(TestConsole.logLines, (lines) => lines.length === 0 ? Effect.void : Effect.fail(lines))
+          )
+        ]).pipe(Test.provide(Test.testServices))
         const { summary } = yield* runWithEvents(spec)
+        assert.strictEqual(summary.passed, 3)
+      }))
+
+    it.live("tests get no services their spec does not provide, so they run on the live clock", () =>
+      Effect.gen(function*() {
+        const sleeps = Test.test("sleeps", Effect.sleep("10 millis"))
+        const now = Test.test(
+          "is not at zero",
+          Effect.flatMap(
+            Effect.clockWith((clock) => Effect.succeed(clock.currentTimeMillisUnsafe())),
+            (millis) => millis > 0 ? Effect.void : Effect.fail(millis)
+          )
+        )
+        const summary = yield* TestExecutor.run(Test.suite("s", [sleeps, now]))
         assert.strictEqual(summary.passed, 2)
       }))
 

@@ -34,7 +34,6 @@ import { Clock } from "../Clock.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
-import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Queue from "../Queue.ts"
 import * as References from "../References.ts"
@@ -44,8 +43,6 @@ import * as Stream from "../Stream.ts"
 import type * as Types from "../Types.ts"
 import * as Test from "./Test.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
-import * as TestClock from "./TestClock.ts"
-import * as TestConsole from "./TestConsole.ts"
 
 const liveClock = Clock.defaultValue()
 
@@ -517,11 +514,9 @@ const resultOf = (
   return { ...result, annotations: TestAnnotation.merge(testCase.annotations, result.annotations) }
 }
 
-const testEnvironment = Layer.mergeAll(TestConsole.layer, TestClock.layer())
-
-// A test with its own `TestClock` and `TestConsole`, built in its own `Scope`.
-const runTest = <A, E, R>(test: Effect.Effect<A, E, R>) =>
-  Effect.scoped(Effect.flatMap(Layer.build(testEnvironment), (context) => Effect.provide(test, context)))
+// A test in its own `Scope`. It gets no services the spec does not provide,
+// such as `Test.testServices`.
+const runTest = <A, E, R>(test: Effect.Effect<A, E, R>) => Effect.scoped(test)
 
 // Walks `spec` when it has or may produce a selected test.
 const walkSelected = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, any> =>
@@ -663,8 +658,9 @@ const walkSpecs = (
  * - The children of a group run one at a time, unless {@link RunOptions} or an
  *   aspect such as {@link Test.concurrent} says otherwise; the setting nearest to a
  *   group wins.
- * - Each test runs in its own `Scope`, with its own `TestClock` and
- *   `TestConsole`.
+ * - Each test runs in its own `Scope`, with the services its spec provides
+ *   and nothing else: the live clock and console, unless it provides others,
+ *   such as {@link Test.testServices}.
  * - Setup ({@link Test.setup}, {@link Test.provideShared}, {@link Test.aroundAll}) runs once,
  *   when the run reaches it, and its `Scope` closes as soon as everything
  *   beneath has run. When it fails, nothing beneath runs and every test beneath

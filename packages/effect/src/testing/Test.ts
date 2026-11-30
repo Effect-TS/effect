@@ -56,6 +56,8 @@ import * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
 import type * as Types from "../Types.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
+import * as TestClock from "./TestClock.ts"
+import * as TestConsole from "./TestConsole.ts"
 
 const TypeId = "~effect/testing/Test/Spec"
 
@@ -957,9 +959,11 @@ export const afterAll = <R0>(effect: Effect.Effect<unknown, never, R0>): Aspect<
 // Layers
 // -----------------------------------------------------------------------------
 
+// Builds a new instance of `layer`, even when the run happens inside a memo
+// map that already built one, such as under `it.effect`
 const buildLayer = <ROut, E, RIn>(
   layer: Layer.Layer<ROut, E, RIn>
-): Effect.Effect<Context.Context<ROut>, Failure, RIn | Scope.Scope> => toFailure(Layer.build(layer))
+): Effect.Effect<Context.Context<ROut>, Failure, RIn | Scope.Scope> => toFailure(Layer.build(Layer.fresh(layer)))
 
 /**
  * Gives each test beneath its own instance of `layer`, built in the test's
@@ -996,3 +1000,38 @@ export const provideShared: {
   <ROut, E, RIn>(layer: Layer.Layer<ROut, E, RIn>): <R>(self: Spec<R>) => Spec<Exclude<R, ROut> | RIn>
   <R, ROut, E, RIn>(self: Spec<R>, layer: Layer.Layer<ROut, E, RIn>): Spec<Exclude<R, ROut> | RIn>
 } = dual(2, (self: Spec<any>, layer: Layer.Layer<any, any, any>): Spec<any> => setup(buildLayer(layer), self))
+
+/**
+ * The test services: a `TestClock` and a `TestConsole`. Provide them with
+ * {@link provide}, so that every test beneath gets its own, as `it.effect`
+ * does in `@effect/vitest`.
+ *
+ * **Details**
+ *
+ * Tests get no services their spec does not provide: without these, they run
+ * with the live clock and console. Provide `TestClock.layer()` or
+ * `TestConsole.layer` alone to replace only one of them.
+ *
+ * **Example** (Controlling time in tests)
+ *
+ * ```ts
+ * import { Effect, Fiber } from "effect"
+ * import { Test, TestClock } from "effect/testing"
+ *
+ * const spec = Test.suite("timers", [
+ *   Test.test("an hour passes at once", function*() {
+ *     const fiber = yield* Effect.forkChild(Effect.sleep("1 hour"))
+ *     yield* TestClock.adjust("1 hour")
+ *     yield* Fiber.await(fiber)
+ *   })
+ * ]).pipe(Test.provide(Test.testServices))
+ * ```
+ *
+ * @stability unstable
+ * @category layers
+ * @since 4.1.8
+ */
+export const testServices: Layer.Layer<TestClock.TestClock | TestConsole.TestConsole> = Layer.mergeAll(
+  TestClock.layer(),
+  TestConsole.layer
+)
