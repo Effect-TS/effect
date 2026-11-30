@@ -212,4 +212,4 @@ export const deferred = Test.suite("Deferred", [
         assert.isTrue(yield* Deferred.isDone(deferred))
       }))
   ])
-]).pipe(Test.provide(Test.testServices))
+])

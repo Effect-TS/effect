@@ -84,7 +84,7 @@ describe("TestExecutor", () => {
         ])
       }))
 
-    it.effect("Test.testServices gives each test its own TestClock and TestConsole", () =>
+    it.effect("gives each test its own TestClock and TestConsole", () =>
       Effect.gen(function*() {
         const now = Effect.clockWith((clock) => Effect.succeed(clock.currentTimeMillisUnsafe()))
         const spec = Test.suite("s", [
@@ -97,14 +97,13 @@ describe("TestExecutor", () => {
             "logs nothing yet",
             Effect.flatMap(TestConsole.logLines, (lines) => lines.length === 0 ? Effect.void : Effect.fail(lines))
           )
-        ]).pipe(Test.provide(Test.testServices))
+        ])
         const { summary } = yield* runWithEvents(spec)
         assert.strictEqual(summary.passed, 3)
       }))
 
-    it.live("tests get no services their spec does not provide, so they run on the live clock", () =>
+    it.effect("Test.live runs tests with the live clock instead", () =>
       Effect.gen(function*() {
-        const sleeps = Test.test("sleeps", Effect.sleep("10 millis"))
         const now = Test.test(
           "is not at zero",
           Effect.flatMap(
@@ -112,7 +111,9 @@ describe("TestExecutor", () => {
             (millis) => millis > 0 ? Effect.void : Effect.fail(millis)
           )
         )
-        const summary = yield* TestExecutor.run(Test.suite("s", [sleeps, now]))
+        const summary = yield* TestExecutor.run(
+          Test.suite("s", [Test.test("sleeps", Effect.sleep("10 millis")), now]).pipe(Test.live)
+        )
         assert.strictEqual(summary.passed, 2)
       }))
 

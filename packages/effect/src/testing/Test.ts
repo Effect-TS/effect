@@ -41,6 +41,7 @@
  */
 import * as Cause from "../Cause.ts"
 import { Clock } from "../Clock.ts"
+import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
@@ -52,6 +53,7 @@ import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Pipeable from "../Pipeable.ts"
 import * as Predicate from "../Predicate.ts"
+import * as Scheduler from "../Scheduler.ts"
 import * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
 import type * as Types from "../Types.ts"
@@ -1002,30 +1004,15 @@ export const provideShared: {
 } = dual(2, (self: Spec<any>, layer: Layer.Layer<any, any, any>): Spec<any> => setup(buildLayer(layer), self))
 
 /**
- * The test services: a `TestClock` and a `TestConsole`. Provide them with
- * {@link provide}, so that every test beneath gets its own, as `it.effect`
- * does in `@effect/vitest`.
+ * The test services every test gets by default: a `TestClock` and a
+ * `TestConsole` of its own, as `it.effect` does in `@effect/vitest`.
  *
  * **Details**
  *
- * Tests get no services their spec does not provide: without these, they run
- * with the live clock and console. Provide `TestClock.layer()` or
- * `TestConsole.layer` alone to replace only one of them.
- *
- * **Example** (Controlling time in tests)
- *
- * ```ts
- * import { Effect, Fiber } from "effect"
- * import { Test, TestClock } from "effect/testing"
- *
- * const spec = Test.suite("timers", [
- *   Test.test("an hour passes at once", function*() {
- *     const fiber = yield* Effect.forkChild(Effect.sleep("1 hour"))
- *     yield* TestClock.adjust("1 hour")
- *     yield* Fiber.await(fiber)
- *   })
- * ]).pipe(Test.provide(Test.testServices))
- * ```
+ * The runner builds them for each test, outside everything its spec wraps
+ * around it, so what a spec provides wins: {@link live} runs tests with the
+ * live clock and console, and providing `TestClock.layer(options)` with
+ * {@link provide} replaces the clock alone.
  *
  * @stability unstable
  * @category layers
@@ -1035,3 +1022,28 @@ export const testServices: Layer.Layer<TestClock.TestClock | TestConsole.TestCon
   TestClock.layer(),
   TestConsole.layer
 )
+
+const liveServices = Context.make(Clock, liveClock).pipe(
+  Context.add(Scheduler.Scheduler, Scheduler.Scheduler.defaultValue()),
+  Context.add(Console.Console, Console.Console.defaultValue())
+)
+
+/**
+ * Runs every test beneath with the live clock, scheduler and console instead
+ * of the test services it gets by default ({@link testServices}), as `it.live`
+ * does in `@effect/vitest`.
+ *
+ * **Example** (Waiting for real)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Test } from "effect/testing"
+ *
+ * const spec = Test.test("waits a moment", Effect.sleep("10 millis")).pipe(Test.live)
+ * ```
+ *
+ * @stability unstable
+ * @category aspects
+ * @since 4.1.8
+ */
+export const live: Aspect = each((test) => Effect.provide(test, liveServices))

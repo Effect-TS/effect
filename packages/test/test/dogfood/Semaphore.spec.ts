@@ -593,4 +593,4 @@ export const semaphore = Test.suite("Semaphore", [
       yield* sem.withPermits("partition-1", 2)(Effect.sync(() => messages.push("task-3")))
       assert.deepStrictEqual(messages, ["task-1", "task-2", "task-3"])
     }))
-]).pipe(Test.provide(Test.testServices))
+])
