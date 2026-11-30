@@ -482,6 +482,42 @@ const ServerLayer = McpServer.layerHttp({
   change, until the hint expires. Private scope does not separate users, so a client shared between
   users can show one user's list to another.
 
+## OAuth authorization
+
+`McpServerAuth` protects an HTTP server as an OAuth resource server. An external authorization
+server, such as Auth0 or Keycloak, signs in users and issues access tokens; the MCP server only
+tells clients where that authorization server is.
+
+```typescript
+import { Layer } from "effect"
+import { McpProtocol, McpServer, McpServerAuth } from "effect/ai"
+
+const FilesRead = McpServerAuth.scope("files:read")
+const FilesWrite = McpServerAuth.scope("files:write", { implies: [FilesRead] })
+
+const ServerLayer = McpServer.layerHttp({
+  name: "Files",
+  version: "1.0.0",
+  path: "/mcp",
+  protocols: [McpProtocol.v2026_07_28]
+}).pipe(
+  Layer.provide(McpServerAuth.layer({
+    resource: "https://mcp.example.com/mcp",
+    issuer: "https://auth.example.com/",
+    scopesSupported: [FilesRead]
+  }))
+)
+```
+
+- The layer serves the Protected Resource Metadata document (RFC 9728) at
+  `/.well-known/oauth-protected-resource/mcp`: the well-known path goes between the host and the
+  path of `resource`. The document is public.
+- `resource` is the identifier clients use for the server. It must use `https`, or `http` on
+  localhost, and have no fragment.
+- `issuer` is listed as the only authorization server.
+- Scopes are declared once with `McpServerAuth.scope`, and `implies` names the narrower scopes a
+  broader one includes. `scopesSupported` lists the scopes a client should request for basic use.
+
 ## Elicitation requests
 
 Elicitation requests are used to request additional input directly from the user. An elicitation
