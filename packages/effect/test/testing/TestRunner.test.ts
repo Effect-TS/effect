@@ -235,6 +235,14 @@ describe("TestRunner", () => {
       }).pipe(Effect.provide(inProcess(files))))
   })
 
+  it.effect("a file that exports no tests fails", () =>
+    Effect.gen(function*() {
+      const summary = yield* TestRunner.run([job("empty.ts")])
+      assert.strictEqual(summary.failed, 1)
+      const failure = summary.failures[0] as TestRunner.FileEvent
+      assert.strictEqual(failure.event._tag, "SuiteFailed")
+    }).pipe(Effect.provide(inProcess({ "empty.ts": {} }))))
+
   it.effect("after bail failures, no new file starts", () =>
     Effect.gen(function*() {
       const events = yield* Stream.runCollect(

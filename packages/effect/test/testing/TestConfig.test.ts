@@ -91,6 +91,19 @@ describe("TestConfig", () => {
       assert.include(error.message, "a PathFilter input")
     }).pipe(Effect.provide(fileSystem)))
 
+  it.effect("failOnNoTests applies to the files of every project that does not set it", () =>
+    Effect.gen(function*() {
+      const config = yield* decode({
+        projects: [
+          { name: "unit", files: "src/**/*.test.ts" },
+          { name: "slow", root: "test", files: "*.test.ts", run: { failOnNoTests: true } }
+        ],
+        failOnNoTests: false
+      })
+      const jobs = yield* TestConfig.jobs(config, { root: "/repo" })
+      assert.deepStrictEqual(jobs.map((job) => job.run?.failOnNoTests), [false, false, true])
+    }).pipe(Effect.provide(fileSystem)))
+
   it.effect("a file selected by two projects is an error", () =>
     Effect.gen(function*() {
       const config = yield* decode({

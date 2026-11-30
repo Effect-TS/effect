@@ -114,6 +114,9 @@ export type Project = typeof Project.Type
  *
  * - `projects`: the projects whose files run.
  * - `maxWorkers` and `bail`: the limits of the run (`TestRunner.RunOptions`).
+ * - `failOnNoTests`: a file that defines no tests fails
+ *   (`TestExecutor.RunOptions`). On by default; a project's `run` options can
+ *   set it for its own files.
  *
  * @stability unstable
  * @category models
@@ -129,7 +132,8 @@ export const Config = Schema.Struct({
     return undefined
   })),
   maxWorkers: Schema.optional(Schema.Union([Schema.Number, Schema.Literal("unbounded")])),
-  bail: Schema.optional(Schema.Number)
+  bail: Schema.optional(Schema.Number),
+  failOnNoTests: Schema.optional(Schema.Boolean)
 })
 
 /**
@@ -296,7 +300,9 @@ export const jobs = (
           file,
           project: project.name,
           worker: workerOf(project),
-          run: project.run,
+          run: config.failOnNoTests === undefined || project.run?.failOnNoTests !== undefined
+            ? project.run
+            : { ...project.run, failOnNoTests: config.failOnNoTests },
           timeout: project.timeout
         })
       }

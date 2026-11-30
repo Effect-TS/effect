@@ -33,6 +33,7 @@ import * as Cause from "../Cause.ts"
 import { Clock } from "../Clock.ts"
 import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
+import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
@@ -246,8 +247,8 @@ export const deserializeEvent = (event: Event, codecFor: RpcSerialization.CodecF
 }
 
 /**
- * The outcome of a run: how many tests passed, failed and were ignored, and
- * every failed test and suite.
+ * The outcome of a run: how many tests passed and were ignored, how many tests
+ * and suites failed, and every failed test and suite.
  *
  * @stability unstable
  * @category running
@@ -261,8 +262,8 @@ export const Summary = Schema.Struct({
 })
 
 /**
- * The outcome of a run: how many tests passed, failed and were ignored, and
- * every failed test and suite.
+ * The outcome of a run: how many tests passed and were ignored, how many tests
+ * and suites failed, and every failed test and suite.
  *
  * @stability unstable
  * @category running
@@ -288,7 +289,9 @@ export const emptySummary: Summary = { passed: 0, failed: 0, ignored: 0, failure
  * @since 4.1.8
  */
 export const summarize = (summary: Summary, event: Event): Summary => {
-  if (event._tag === "SuiteFailed") return { ...summary, failures: [...summary.failures, event] }
+  if (event._tag === "SuiteFailed") {
+    return { ...summary, failed: summary.failed + 1, failures: [...summary.failures, event] }
+  }
   if (event._tag !== "TestEnded") return summary
   switch (event.result._tag) {
     case "Succeeded":
@@ -465,6 +468,9 @@ const rootEntries = (specs: Specs): ReadonlyArray<readonly [string, Test.Spec<an
  * - `select`: which tests run ({@link Selection}). All of them by default.
  * - `bail`: after this many failed tests and suites, nothing new starts. What
  *   is already running finishes and is reported.
+ * - `failOnNoTests`: specs that define no tests, such as a test file that
+ *   exports none, fail with a {@link NoTestsError}. On by default. Specs whose
+ *   tests are all left out by `select` do not fail: they define tests.
  *
  * @stability unstable
  * @category running
@@ -473,7 +479,8 @@ const rootEntries = (specs: Specs): ReadonlyArray<readonly [string, Test.Spec<an
 export const RunOptions = Schema.Struct({
   concurrency: Schema.optional(Schema.Union([Schema.Number, Schema.Literal("unbounded")])),
   select: Schema.optional(Selection),
-  bail: Schema.optional(Schema.Number)
+  bail: Schema.optional(Schema.Number),
+  failOnNoTests: Schema.optional(Schema.Boolean)
 })
 
 /**
@@ -686,11 +693,52 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
   }
 }
 
+/**
+ * Specs define no tests (`RunOptions.failOnNoTests`).
+ *
+ * @stability unstable
+ * @category errors
+ * @since 4.1.8
+ */
+export class NoTestsError extends Data.TaggedError("NoTestsError")<{}> {
+  override get message(): string {
+    return "no tests are defined"
+  }
+}
+
+// Whether `spec` has a test, or a dynamic suite that may produce one
+const definesTests = (spec: Test.Spec<any>): boolean => {
+  switch (spec._tag) {
+    case "Labeled":
+    case "Exec":
+    case "Around":
+      return definesTests(spec.spec)
+    case "Multiple":
+      return spec.specs.some(definesTests)
+    case "Dynamic":
+    case "Case":
+      return true
+  }
+}
+
 const walkSpecs = (
   specs: Specs,
   options: RunOptions | undefined,
   emit: (event: Event) => Effect.Effect<void>
 ): Effect.Effect<void, never, any> => {
+  const entries = rootEntries(specs)
+  const children = entries === undefined ? [specs as Test.Spec<any>] : entries.map(([, spec]) => spec)
+  if ((options?.failOnNoTests ?? true) && !children.some(definesTests)) {
+    return Effect.forEach(
+      [
+        { _tag: "SuiteStarted", id: "", labels: [] },
+        { _tag: "SuiteFailed", id: "", labels: [], cause: Cause.fail(new NoTestsError()) },
+        { _tag: "SuiteEnded", id: "", labels: [] }
+      ] as const,
+      emit,
+      { discard: true }
+    )
+  }
   const run: RunState = {
     selection: options?.select,
     bail: options?.bail,
@@ -711,7 +759,6 @@ const walkSpecs = (
     setupOutput: [],
     run
   }
-  const entries = rootEntries(specs)
   // Specs run without the stack frames of whatever hosts the run, such as an
   // RPC handler, which would otherwise annotate every cause they create
   return Effect.provideService(

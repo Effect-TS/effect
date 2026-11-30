@@ -178,7 +178,8 @@ describe("TestExecutor", () => {
         assert.isFalse(ran)
         assert.isFalse(produced)
         assert.strictEqual(Cause.squash((endedResult(events, "1/0") as Test.Failure).cause), "setup")
-        assert.strictEqual(summary.failed, 2)
+        // two tests and the dynamic suite
+        assert.strictEqual(summary.failed, 3)
         assert.strictEqual(summary.failures.length, 3)
       }))
 
@@ -330,6 +331,32 @@ describe("TestExecutor", () => {
           Stream.runCollect
         )
         assert.deepStrictEqual(events.map((event) => event._tag), ["SuiteStarted", "TestStarted", "TestEnded"])
+      }))
+  })
+
+  describe("failOnNoTests", () => {
+    it.effect("specs that define no tests fail with NoTestsError", () =>
+      Effect.gen(function*() {
+        for (
+          const specs of [{}, Test.suite("empty", []), { helper: Test.suite("nested", [Test.suite("empty", [])]) }]
+        ) {
+          const summary = yield* TestExecutor.run(specs)
+          assert.strictEqual(summary.failed, 1)
+          const failure = summary.failures[0] as TestExecutor.SuiteFailed
+          assert.instanceOf(Cause.squash(failure.cause), TestExecutor.NoTestsError)
+        }
+      }))
+
+    it.effect("is on by default, and can be turned off", () =>
+      Effect.gen(function*() {
+        const summary = yield* TestExecutor.run({}, { failOnNoTests: false })
+        assert.deepStrictEqual([summary.passed, summary.failed], [0, 0])
+      }))
+
+    it.effect("specs whose tests are all left out by a selection do not fail", () =>
+      Effect.gen(function*() {
+        const summary = yield* TestExecutor.run(Test.test("a", () => {}), { select: { tags: ["none"] } })
+        assert.deepStrictEqual([summary.passed, summary.failed], [0, 0])
       }))
   })
 
