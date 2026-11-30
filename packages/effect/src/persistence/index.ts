@@ -55,6 +55,12 @@ export * as Redis from "./Redis.ts"
 
 /**
  * @stability unstable
+ * @since 4.1.8
+ */
+export * as UpstashRedis from "./UpstashRedis.ts"
+
+/**
+ * @stability unstable
  * @since 4.0.0
  */
 export * as UserDirectories from "./UserDirectories.ts"
