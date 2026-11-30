@@ -3,7 +3,7 @@ import { Context, Data, Effect, Layer, Redacted, String } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { inject } from "vitest"
 
-export class ContainerError extends Data.TaggedError("ContainerError")<{
+export class DatabaseError extends Data.TaggedError("DatabaseError")<{
   cause: unknown
 }> {}
 
@@ -14,10 +14,10 @@ const withDatabase = (url: string, database: string) => {
 }
 
 // A fresh database on the server started by vitest.globalSetup.ts.
-export class MysqlContainer extends Context.Service<MysqlContainer, {
+export class MysqlDatabase extends Context.Service<MysqlDatabase, {
   readonly url: Redacted.Redacted
   readonly rootUrl: Redacted.Redacted
-}>()("test/MysqlContainer") {
+}>()("test/MysqlDatabase") {
   static readonly layer = Layer.effect(this)(
     Effect.gen(function*() {
       const server = inject("mysql")
@@ -32,17 +32,17 @@ export class MysqlContainer extends Context.Service<MysqlContainer, {
     }).pipe(
       Effect.scoped,
       Effect.provide(Reactivity.layer),
-      Effect.mapError((cause) => new ContainerError({ cause }))
+      Effect.mapError((cause) => new DatabaseError({ cause }))
     )
   )
 
   static clientWith = (options: { readonly maxConnections?: number }) =>
     Layer.unwrap(
       Effect.gen(function*() {
-        const container = yield* MysqlContainer
+        const database = yield* MysqlDatabase
         return MysqlClient.layer({
           ...options,
-          url: container.url
+          url: database.url
         })
       })
     )
@@ -54,18 +54,18 @@ export class MysqlContainer extends Context.Service<MysqlContainer, {
   // Root can inspect other connections' lock waits.
   static layerClientRoot = Layer.unwrap(
     Effect.gen(function*() {
-      const container = yield* MysqlContainer
+      const database = yield* MysqlDatabase
       return MysqlClient.layer({
-        url: container.rootUrl
+        url: database.rootUrl
       })
     })
   ).pipe(Layer.provide(this.layer))
 
   static clientWithTransforms = Layer.unwrap(
     Effect.gen(function*() {
-      const container = yield* MysqlContainer
+      const database = yield* MysqlDatabase
       return MysqlClient.layer({
-        url: container.url,
+        url: database.url,
         transformQueryNames: String.camelToSnake,
         transformResultNames: String.snakeToCamel
       })

@@ -10,7 +10,7 @@ declare module "vitest" {
   }
 }
 
-// One server for every integration file. Each MysqlContainer.layer build
+// One server for every integration file. Each MysqlDatabase.layer build
 // creates its own database on it, so files can run in parallel. Commits skip
 // the disk flush, which the throwaway server does not need.
 export default async function setup(project: TestProject) {
