@@ -759,12 +759,13 @@ const walkSpecs = (
     setupOutput: [],
     run
   }
-  // Specs run without the stack frames of whatever hosts the run, such as an
-  // RPC handler, which would otherwise annotate every cause they create
-  return Effect.provideService(
-    entries === undefined ? walkSelected(specs as Test.Spec<any>, at) : walkGroup(entries, at),
-    References.CurrentStackFrame,
-    undefined
+  // Specs run without what they would inherit from whatever hosts the run, such
+  // as an RPC handler: its stack frames, which would annotate every cause they
+  // create, and its layer memo map, which would hand their `Layer.build`s the
+  // host's own instances
+  return (entries === undefined ? walkSelected(specs as Test.Spec<any>, at) : walkGroup(entries, at)).pipe(
+    Effect.provideService(References.CurrentStackFrame, undefined),
+    Effect.updateContext(Context.omit(Layer.CurrentMemoMap))
   )
 }
 

@@ -1,24 +1,27 @@
-import { assert, describe, it } from "@effect/vitest"
+import { assert } from "@effect/vitest"
+
 import { Cause, Deferred, Effect, Layer, Stream } from "effect"
+
 import { RpcClientError } from "effect/rpc"
+
 import { Test, TestRpc, TestRunner } from "effect/testing"
 
 const boom = new Error("boom")
 
-type Files = Record<string, { readonly [name: string]: Test.Spec<never> }>
+type Files = Record<string, {
+  readonly [name: string]: Test.Spec<never>
+}>
 
 const inProcess = (files: Files) =>
-  TestRunner.layerWorkersInProcess.pipe(
-    Layer.provide(Layer.succeed(
-      TestRpc.Loader,
-      TestRpc.Loader.of({
-        load: (file) =>
-          Object.hasOwn(files, file)
-            ? Effect.succeed(files[file])
-            : Effect.fail(new TestRpc.LoadError({ file, cause: new Error("no such file") }))
-      })
-    ))
-  )
+  TestRunner.layerWorkersInProcess.pipe(Layer.provide(Layer.succeed(
+    TestRpc.Loader,
+    TestRpc.Loader.of({
+      load: (file) =>
+        Object.hasOwn(files, file)
+          ? Effect.succeed(files[file])
+          : Effect.fail(new TestRpc.LoadError({ file, cause: new Error("no such file") }))
+    })
+  )))
 
 // In-process workers for any spec, counting the workers that live at once
 const counting = (files: Files) => {
@@ -47,6 +50,7 @@ const counting = (files: Files) => {
 }
 
 const shared: TestRunner.WorkerSpec = { kind: "inProcess", isolate: false }
+
 const job = (file: string, worker: TestRunner.WorkerSpec = shared): TestRunner.Job => ({ file, worker })
 
 const files: Files = {
@@ -61,8 +65,8 @@ const describeEvent = (event: TestRunner.Event) =>
     ? `${event.file}: ${event.event._tag} ${event.event.id}`
     : `${event._tag} ${event.file}`
 
-describe("TestRunner", () => {
-  it.effect("runs every job, reporting each file's events between FileStarted and FileEnded", () =>
+export const testRunner = Test.suite("TestRunner", [
+  Test.test("runs every job, reporting each file's events between FileStarted and FileEnded", () =>
     Effect.gen(function*() {
       const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts"), job("b.ts")], { maxWorkers: 1 }))
       assert.deepStrictEqual(events.map(describeEvent), [
@@ -83,15 +87,16 @@ describe("TestRunner", () => {
         "b.ts: SuiteEnded ",
         "FileEnded b.ts"
       ])
-    }).pipe(Effect.provide(inProcess(files))))
-
-  it.effect("run returns the summary, shows each event to onEvent, and reports projects", () =>
+    }).pipe(Effect.provide(inProcess(files)))),
+  Test.test("run returns the summary, shows each event to onEvent, and reports projects", () =>
     Effect.gen(function*() {
       const started: Array<string | undefined> = []
       const summary = yield* TestRunner.run([{ ...job("a.ts"), project: "unit" }, job("b.ts")], {
         onEvent: (event) =>
           Effect.sync(() => {
-            if (event._tag === "FileStarted") started.push(event.project)
+            if (event._tag === "FileStarted") {
+              started.push(event.project)
+            }
           })
       })
       assert.strictEqual(summary.passed, 2)
@@ -100,9 +105,8 @@ describe("TestRunner", () => {
       assert.strictEqual(failure.file, "b.ts")
       assert.strictEqual(failure.event.id, "math/1")
       assert.sameMembers(started, ["unit", undefined])
-    }).pipe(Effect.provide(inProcess(files))))
-
-  it.effect("a file that can't be loaded fails, and the other files still run", () =>
+    }).pipe(Effect.provide(inProcess(files)))),
+  Test.test("a file that can't be loaded fails, and the other files still run", () =>
     Effect.gen(function*() {
       const events = yield* Stream.runCollect(TestRunner.stream([job("missing.ts"), job("a.ts")], { maxWorkers: 1 }))
       assert.deepStrictEqual(events.slice(0, 3).map(describeEvent), [
@@ -114,9 +118,8 @@ describe("TestRunner", () => {
       assert.strictEqual(summary.passed, 1)
       assert.strictEqual(summary.failed, 1)
       assert.include(Cause.pretty((summary.failures[0] as TestRunner.FileFailed).cause), "no such file")
-    }).pipe(Effect.provide(inProcess(files))))
-
-  it.effect("when a worker fails, the tests and suites its file started end, then the file fails", () =>
+    }).pipe(Effect.provide(inProcess(files)))),
+  Test.test("when a worker fails, the tests and suites its file started end, then the file fails", () =>
     Effect.gen(function*() {
       const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts")]))
       assert.deepStrictEqual(events.map(describeEvent), [
@@ -128,7 +131,9 @@ describe("TestRunner", () => {
         "FileFailed a.ts",
         "FileEnded a.ts"
       ])
-      const ended = (events[3] as TestRunner.FileEvent).event as { readonly result: Test.Success | Test.Failure }
+      const ended = (events[3] as TestRunner.FileEvent).event as {
+        readonly result: Test.Success | Test.Failure
+      }
       assert.strictEqual(ended.result._tag, "Failed")
       assert.include(Cause.pretty((ended.result as Test.Failure).cause), "did not finish: its file failed")
       assert.include(Cause.pretty((events[5] as TestRunner.FileFailed).cause), "worker exited")
@@ -139,49 +144,42 @@ describe("TestRunner", () => {
         spawn: () =>
           Effect.succeed(TestRpc.Client.of({
             Run: () =>
-              Stream.make(
-                { _tag: "SuiteStarted" as const, id: "", labels: [] },
-                {
-                  _tag: "TestStarted" as const,
-                  id: "adds",
-                  labels: ["adds"],
-                  annotations: Test.succeeded().annotations
-                }
-              ).pipe(
-                Stream.concat(Stream.fail(
-                  new RpcClientError.RpcClientError({
-                    reason: new RpcClientError.RpcClientDefect({ message: "worker exited", cause: undefined })
-                  })
-                ))
-              )
+              Stream.make({ _tag: "SuiteStarted" as const, id: "", labels: [] }, {
+                _tag: "TestStarted" as const,
+                id: "adds",
+                labels: ["adds"],
+                annotations: Test.succeeded().annotations
+              }).pipe(Stream.concat(Stream.fail(
+                new RpcClientError.RpcClientError({
+                  reason: new RpcClientError.RpcClientDefect({ message: "worker exited", cause: undefined })
+                })
+              )))
           }))
       })
-    ))))
-
-  it.live("a file that takes longer than its timeout fails, and its tests end", () =>
+    )))),
+  Test.test("a file that takes longer than its timeout fails, and its tests end", () =>
     Effect.gen(function*() {
       const summary = yield* TestRunner.run([{ ...job("slow.ts"), timeout: "50 millis" }])
       assert.strictEqual(summary.failed, 2)
-      const [test, file] = summary.failures as [TestRunner.FileEvent, TestRunner.FileFailed]
+      const [test, file] = summary.failures as [
+        TestRunner.FileEvent,
+        TestRunner.FileFailed
+      ]
       assert.strictEqual(test.event._tag, "TestEnded")
       assert.include(Cause.pretty(file.cause), "slow.ts took longer than 50ms")
-    }).pipe(Effect.provide(inProcess({ "slow.ts": { hangs: Test.test("hangs", Effect.never) } }))))
-
-  it.effect("files run at once, up to the capacity of the workers by default", () =>
+    }).pipe(Effect.provide(inProcess({ "slow.ts": { hangs: Test.test("hangs", Effect.never) } })))).pipe(Test.live),
+  Test.test("files run at once, up to the capacity of the workers by default", () =>
     Effect.gen(function*() {
       const bStarted = yield* Deferred.make<void>()
-      const summary = yield* TestRunner.run([job("a.ts"), job("b.ts")]).pipe(
-        Effect.provide(inProcess({
-          // a waits for b, so it only passes when both run at once
-          "a.ts": { waits: Test.test("waits", Deferred.await(bStarted)) },
-          "b.ts": { starts: Test.test("starts", Deferred.succeed(bStarted, undefined)) }
-        }))
-      )
+      const summary = yield* TestRunner.run([job("a.ts"), job("b.ts")]).pipe(Effect.provide(inProcess({
+        // a waits for b, so it only passes when both run at once
+        "a.ts": { waits: Test.test("waits", Deferred.await(bStarted)) },
+        "b.ts": { starts: Test.test("starts", Deferred.succeed(bStarted, undefined)) }
+      })))
       assert.strictEqual(summary.passed, 2)
-    }))
-
-  describe("workers", () => {
-    it.effect("an isolated job gets a fresh worker, closed after it", () =>
+    })),
+  Test.suite("workers", [
+    Test.test("an isolated job gets a fresh worker, closed after it", () =>
       Effect.gen(function*() {
         const { layer, stats } = counting(files)
         const isolated: TestRunner.WorkerSpec = { kind: "thread", isolate: true }
@@ -191,9 +189,8 @@ describe("TestRunner", () => {
         assert.deepStrictEqual(stats.spawned, ["thread isolated", "thread isolated"])
         assert.strictEqual(stats.peak, 1)
         assert.strictEqual(stats.live, 0)
-      }))
-
-    it.effect("jobs that don't need isolation share workers with the same spec", () =>
+      })),
+    Test.test("jobs that don't need isolation share workers with the same spec", () =>
       Effect.gen(function*() {
         const { layer, stats } = counting(files)
         const thread: TestRunner.WorkerSpec = { kind: "thread", isolate: false }
@@ -202,9 +199,8 @@ describe("TestRunner", () => {
         )
         assert.deepStrictEqual(stats.spawned, ["thread"])
         assert.strictEqual(stats.live, 0)
-      }))
-
-    it.effect("at most maxWorkers live: an idle worker of another spec closes to make room", () =>
+      })),
+    Test.test("at most maxWorkers live: an idle worker of another spec closes to make room", () =>
       Effect.gen(function*() {
         const { layer, stats } = counting(files)
         yield* TestRunner.run([
@@ -215,9 +211,8 @@ describe("TestRunner", () => {
         assert.deepStrictEqual(stats.spawned, ["thread", "process", "thread"])
         assert.strictEqual(stats.peak, 1)
         assert.strictEqual(stats.live, 0)
-      }))
-
-    it.effect("a worker whose file failed is not reused", () =>
+      })),
+    Test.test("a worker whose file failed is not reused", () =>
       Effect.gen(function*() {
         const { layer, stats } = counting(files)
         const thread: TestRunner.WorkerSpec = { kind: "thread", isolate: false }
@@ -225,31 +220,26 @@ describe("TestRunner", () => {
           Effect.provide(layer)
         )
         assert.deepStrictEqual(stats.spawned, ["thread", "thread"])
-      }))
-
-    it.effect("in the same process, other kinds of workers fail to spawn, failing their file", () =>
+      })),
+    Test.test("in the same process, other kinds of workers fail to spawn, failing their file", () =>
       Effect.gen(function*() {
         const summary = yield* TestRunner.run([job("a.ts", { kind: "thread", isolate: true })])
         assert.strictEqual(summary.failed, 1)
         assert.include(Cause.pretty((summary.failures[0] as TestRunner.FileFailed).cause), "Only \"inProcess\"")
       }).pipe(Effect.provide(inProcess(files))))
-  })
-
-  it.effect("a file that exports no tests fails", () =>
+  ]),
+  Test.test("a file that exports no tests fails", () =>
     Effect.gen(function*() {
       const summary = yield* TestRunner.run([job("empty.ts")])
       assert.strictEqual(summary.failed, 1)
       const failure = summary.failures[0] as TestRunner.FileEvent
       assert.strictEqual(failure.event._tag, "SuiteFailed")
-    }).pipe(Effect.provide(inProcess({ "empty.ts": {} }))))
-
-  it.effect("after bail failures, no new file starts", () =>
+    }).pipe(Effect.provide(inProcess({ "empty.ts": {} })))),
+  Test.test("after bail failures, no new file starts", () =>
     Effect.gen(function*() {
-      const events = yield* Stream.runCollect(
-        TestRunner.stream([job("b.ts"), job("a.ts")], { maxWorkers: 1, bail: 1 })
-      )
+      const events = yield* Stream.runCollect(TestRunner.stream([job("b.ts"), job("a.ts")], { maxWorkers: 1, bail: 1 }))
       assert.deepStrictEqual(events.filter((event) => event._tag === "FileStarted").map((event) => event.file), [
         "b.ts"
       ])
     }).pipe(Effect.provide(inProcess(files))))
-})
+])

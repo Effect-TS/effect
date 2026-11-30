@@ -1,15 +1,22 @@
-import { assert, describe, it } from "@effect/vitest"
+import { assert } from "@effect/vitest"
+
 import { Cause, Context, Deferred, Effect, Exit, Layer, Ref } from "effect"
+
 import { Test, TestAnnotation, TestClock } from "effect/testing"
 
 const boom = new Error("boom")
 
-class Counter extends Context.Service<Counter, { readonly id: number }>()("Counter") {}
+class Counter extends Context.Service<Counter, {
+  readonly id: number
+}>()("Counter") {
+}
 
 // The test case of a spec built by Test.test, below its labels and any Exec
 const testCase = (spec: Test.Spec.Any): Test.Case<any> => {
   let current = spec
-  while (current._tag === "Labeled" || current._tag === "Exec") current = current.spec
+  while (current._tag === "Labeled" || current._tag === "Exec") {
+    current = current.spec
+  }
   assert.strictEqual(current._tag, "Case")
   return current as Test.Case<any>
 }
@@ -22,7 +29,9 @@ const failureOf = (exit: Exit.Exit<Test.Success, Test.Failure>): Test.Failure =>
   assert.isTrue(Exit.isFailure(exit))
   const failure = Cause.findErrorOption((exit as Exit.Failure<unknown, Test.Failure>).cause)
   assert.isTrue(failure._tag === "Some")
-  return (failure as { readonly value: Test.Failure }).value
+  return (failure as {
+    readonly value: Test.Failure
+  }).value
 }
 
 const successOf = (exit: Exit.Exit<Test.Success, Test.Failure>): Test.Success => {
@@ -33,16 +42,13 @@ const successOf = (exit: Exit.Exit<Test.Success, Test.Failure>): Test.Success =>
 // A body that fails its first `failures` runs, then passes
 const failingTimes = Effect.fnUntraced(function*(failures: number) {
   const runs = yield* Ref.make(0)
-  const body = Effect.flatMap(
-    Ref.updateAndGet(runs, (n) => n + 1),
-    (n) => n <= failures ? Effect.fail(n) : Effect.void
-  )
+  const body = Effect.flatMap(Ref.updateAndGet(runs, (n) => n + 1), (n) => n <= failures ? Effect.fail(n) : Effect.void)
   return { runs, body }
 })
 
-describe("Test", () => {
-  describe("structure", () => {
-    it("a test is a labeled test case, and a suite a labeled group", () => {
+export const test = Test.suite("Test", [
+  Test.suite("structure", [
+    Test.test("a test is a labeled test case, and a suite a labeled group", () => {
       const spec = Test.suite("math", [Test.test("adds", () => {})])
       assert.strictEqual(spec._tag, "Labeled")
       assert.strictEqual((spec as Test.Labeled).label, "math")
@@ -51,9 +57,8 @@ describe("Test", () => {
       assert.strictEqual(group.specs.length, 1)
       assert.strictEqual(group.specs[0]._tag, "Labeled")
       assert.strictEqual((group.specs[0] as Test.Labeled).spec._tag, "Case")
-    })
-
-    it("children given as a function are produced only when the suite runs", () => {
+    }),
+    Test.test("children given as a function are produced only when the suite runs", () => {
       let produced = 0
       const spec = Test.suite("dynamic", () => {
         produced++
@@ -61,9 +66,8 @@ describe("Test", () => {
       })
       assert.strictEqual((spec as Test.Labeled).spec._tag, "Dynamic")
       assert.strictEqual(produced, 0)
-    })
-
-    it("per-test aspects keep the shape of the tree", () => {
+    }),
+    Test.test("per-test aspects keep the shape of the tree", () => {
       const spec = Test.suite("s", [Test.test("a", () => {})]).pipe(
         Test.timeout("1 second"),
         Test.retries(1),
@@ -73,31 +77,32 @@ describe("Test", () => {
       )
       assert.strictEqual(spec._tag, "Labeled")
       assert.strictEqual((spec as Test.Labeled).spec._tag, "Multiple")
-    })
-
-    it("concurrency aspects add an Exec, shared setup an Around", () => {
+    }),
+    Test.test("concurrency aspects add an Exec, shared setup an Around", () => {
       const spec = Test.test("a", () => {})
       assert.deepStrictEqual(Test.concurrent(4)(spec)._tag, "Exec")
       assert.deepStrictEqual((Test.concurrent(4)(spec) as Test.Exec).concurrency, 4)
       assert.deepStrictEqual(Test.sequential(spec)._tag, "Exec")
       assert.deepStrictEqual(Test.beforeAll(Effect.void)(spec)._tag, "Around")
       assert.deepStrictEqual(Test.provideShared(spec, Layer.succeed(Counter, { id: 1 }))._tag, "Around")
-    })
-
-    it("tags are recorded on every test beneath and merge", () => {
+    }),
+    Test.test("tags are recorded on every test beneath and merge", () => {
       const spec = Test.suite("s", [Test.test("a", () => {}).pipe(Test.tag("unit"))]).pipe(Test.tag("db"))
-      assert.deepStrictEqual(
-        [...TestAnnotation.get(
+      assert.deepStrictEqual([
+        ...TestAnnotation.get(
           testCase(((spec as Test.Labeled).spec as Test.Multiple).specs[0]).annotations,
           TestAnnotation.tagged
-        )],
-        ["unit", "db"]
-      )
+        )
+      ], ["unit", "db"])
     })
-  })
-
-  describe("running a test", () => {
-    const passing: ReadonlyArray<readonly [string, Test.Body]> = [
+  ]),
+  Test.suite("running a test", function*() {
+    const passing: ReadonlyArray<
+      readonly [
+        string,
+        Test.Body
+      ]
+    > = [
       ["an Effect", Effect.succeed(1)],
       ["a generator function", function*() {
         yield* Effect.succeed(1)
@@ -106,14 +111,13 @@ describe("Test", () => {
       ["an async function", async () => 1],
       ["a function returning an Effect", () => Effect.succeed(1)]
     ]
-    for (const [label, body] of passing) {
-      it.effect(`succeeds with ${label}`, () =>
-        Effect.gen(function*() {
-          assert.strictEqual(successOf(yield* runCase(Test.test(label, body)))._tag, "Succeeded")
-        }))
-    }
-
-    const failing: ReadonlyArray<readonly [string, Test.Body, unknown]> = [
+    const failing: ReadonlyArray<
+      readonly [
+        string,
+        Test.Body,
+        unknown
+      ]
+    > = [
       ["a typed failure", Effect.fail("nope"), "nope"],
       ["a defect", Effect.die(boom), boom],
       ["a sync throw", () => {
@@ -121,55 +125,59 @@ describe("Test", () => {
       }, boom],
       ["a rejected Promise", () => Promise.reject(boom), boom]
     ]
-    for (const [label, body, expected] of failing) {
-      it.effect(`fails holding the cause for ${label}`, () =>
+    return [
+      ...Array.from(passing).flatMap((
+        [label, body]
+      ) => [Test.test(`succeeds with ${label}`, () =>
+        Effect.gen(function*() {
+          assert.strictEqual(successOf(yield* runCase(Test.test(label, body)))._tag, "Succeeded")
+        }))]
+      ),
+      ...Array.from(failing).flatMap((
+        [label, body, expected]
+      ) => [Test.test(`fails holding the cause for ${label}`, () =>
         Effect.gen(function*() {
           const failure = failureOf(yield* runCase(Test.test(label, body)))
           assert.strictEqual(failure._tag, "Failed")
           assert.strictEqual(Cause.squash(failure.cause), expected)
-        }))
-    }
-
-    it.effect("a body interrupting itself fails the test", () =>
-      Effect.gen(function*() {
-        assert.isTrue(Cause.hasInterruptsOnly(failureOf(yield* runCase(Test.test("self", Effect.interrupt))).cause))
-      }))
-
-    it.effect("fibers the body forked are interrupted when the run ends", () =>
-      Effect.gen(function*() {
-        const interrupted = yield* Ref.make(false)
-        const started = yield* Deferred.make<void>()
-        const exit = yield* runCase(Test.test("forks", function*() {
-          yield* Effect.forkChild(
-            Deferred.succeed(started, undefined).pipe(
-              Effect.andThen(Effect.never),
-              Effect.onInterrupt(() => Ref.set(interrupted, true))
+        }))]
+      ),
+      Test.test("a body interrupting itself fails the test", () =>
+        Effect.gen(function*() {
+          assert.isTrue(Cause.hasInterruptsOnly(failureOf(yield* runCase(Test.test("self", Effect.interrupt))).cause))
+        })),
+      Test.test("fibers the body forked are interrupted when the run ends", () =>
+        Effect.gen(function*() {
+          const interrupted = yield* Ref.make(false)
+          const started = yield* Deferred.make<void>()
+          const exit = yield* runCase(Test.test("forks", function*() {
+            yield* Effect.forkChild(
+              Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.onInterrupt(() => Ref.set(interrupted, true))
+              )
             )
-          )
-          yield* Deferred.await(started)
+            yield* Deferred.await(started)
+          }))
+          assert.strictEqual(successOf(exit)._tag, "Succeeded")
+          assert.isTrue(yield* Ref.get(interrupted))
         }))
-        assert.strictEqual(successOf(exit)._tag, "Succeeded")
-        assert.isTrue(yield* Ref.get(interrupted))
-      }))
-  })
-
-  // it.effect provides a TestClock that nobody advances
-  describe("timeout", () => {
-    it.effect("fails the run in real time under a TestClock with a TimeoutError", () =>
+    ]
+  }),
+  Test.suite("timeout", [
+    Test.test("fails the run in real time under a TestClock with a TimeoutError", () =>
       Effect.gen(function*() {
         const failure = failureOf(yield* runCase(Test.test("slow", Effect.never).pipe(Test.timeout(10))))
         assert.isTrue(Cause.isTimeoutError(Cause.squash(failure.cause)))
-      }))
-
-    it.effect("returns without waiting for a body that cannot be interrupted", () =>
+      })),
+    Test.test("returns without waiting for a body that cannot be interrupted", () =>
       Effect.gen(function*() {
         const failure = failureOf(
           yield* runCase(Test.test("stuck", Effect.uninterruptible(Effect.never)).pipe(Test.timeout(10)))
         )
         assert.isTrue(Cause.isTimeoutError(Cause.squash(failure.cause)))
-      }))
-
-    it.effect("the timeout nearest to the test wins", () =>
+      })),
+    Test.test("the timeout nearest to the test wins", () =>
       Effect.gen(function*() {
         const slow = (spec: Test.Spec) => testCase(((spec as Test.Labeled).spec as Test.Multiple).specs[0])
         const raised = Test.suite("s", [Test.test("t", Effect.sleep(30)).pipe(Test.timeout("1 second"))]).pipe(
@@ -183,27 +191,24 @@ describe("Test", () => {
         const exitLowered = yield* Effect.scoped(Effect.exit(slow(lowered).test))
         assert.isTrue(Exit.isFailure(exitLowered))
       }))
-  })
-
-  describe("retries and repeats", () => {
-    it.effect("retries a failing test and counts the retries", () =>
+  ]),
+  Test.suite("retries and repeats", [
+    Test.test("retries a failing test and counts the retries", () =>
       Effect.gen(function*() {
         const { body, runs } = yield* failingTimes(2)
         const success = successOf(yield* runCase(Test.test("flaky", body).pipe(Test.retries(2))))
         assert.strictEqual(TestAnnotation.get(success.annotations, TestAnnotation.retried), 2)
         assert.strictEqual(yield* Ref.get(runs), 3)
-      }))
-
-    it.effect("fails once the retries are used up", () =>
+      })),
+    Test.test("fails once the retries are used up", () =>
       Effect.gen(function*() {
         const { body, runs } = yield* failingTimes(2)
         const failure = failureOf(yield* runCase(Test.test("flaky", body).pipe(Test.retries(1))))
         assert.strictEqual(Cause.squash(failure.cause), 2)
         assert.strictEqual(TestAnnotation.get(failure.annotations, TestAnnotation.retried), 1)
         assert.strictEqual(yield* Ref.get(runs), 2)
-      }))
-
-    it.effect("repeats a passing test and counts the extra runs", () =>
+      })),
+    Test.test("repeats a passing test and counts the extra runs", () =>
       Effect.gen(function*() {
         const runs = yield* Ref.make(0)
         const success = successOf(
@@ -211,9 +216,8 @@ describe("Test", () => {
         )
         assert.strictEqual(TestAnnotation.get(success.annotations, TestAnnotation.repeated), 2)
         assert.strictEqual(yield* Ref.get(runs), 3)
-      }))
-
-    it.effect("stops repeating at the first run that fails", () =>
+      })),
+    Test.test("stops repeating at the first run that fails", () =>
       Effect.gen(function*() {
         const runs = yield* Ref.make(0)
         const body = Effect.flatMap(Ref.updateAndGet(runs, (n) => n + 1), (n) =>
@@ -221,9 +225,8 @@ describe("Test", () => {
         const failure = failureOf(yield* runCase(Test.test("unstable", body).pipe(Test.repeats(5))))
         assert.strictEqual(Cause.squash(failure.cause), "second")
         assert.strictEqual(yield* Ref.get(runs), 2)
-      }))
-
-    it.effect("the retries nearest to the test win", () =>
+      })),
+    Test.test("the retries nearest to the test win", () =>
       Effect.gen(function*() {
         const { body } = yield* failingTimes(1)
         const spec = Test.suite("s", [Test.test("t", body).pipe(Test.retries(1))]).pipe(Test.retries(0))
@@ -232,10 +235,15 @@ describe("Test", () => {
         )
         assert.isTrue(Exit.isSuccess(exit))
       }))
-  })
-
-  describe("failing", () => {
-    const cases: ReadonlyArray<readonly [string, Test.Spec, boolean]> = [
+  ]),
+  Test.suite("failing", function*() {
+    const cases: ReadonlyArray<
+      readonly [
+        string,
+        Test.Spec,
+        boolean
+      ]
+    > = [
       ["an expected failure passes", Test.test("t", Effect.fail("nope")).pipe(Test.failing()), true],
       ["an unexpected success fails", Test.test("t", Effect.void).pipe(Test.failing()), false],
       [
@@ -254,32 +262,30 @@ describe("Test", () => {
         true
       ]
     ]
-    for (const [label, spec, passes] of cases) {
-      it.effect(label, () =>
+    return [
+      ...Array.from(cases).flatMap(([label, spec, passes]) => [Test.test(label, () =>
         Effect.gen(function*() {
           assert.strictEqual(Exit.isSuccess(yield* runCase(spec)), passes)
+        }))]
+      ),
+      Test.test("an ignored test stays ignored", () =>
+        Effect.gen(function*() {
+          assert.strictEqual(
+            successOf(yield* runCase(Test.test("t", Effect.void).pipe(Test.ignore, Test.failing())))._tag,
+            "Ignored"
+          )
         }))
-    }
-
-    it.effect("an ignored test stays ignored", () =>
-      Effect.gen(function*() {
-        assert.strictEqual(
-          successOf(yield* runCase(Test.test("t", Effect.void).pipe(Test.ignore, Test.failing())))._tag,
-          "Ignored"
-        )
-      }))
-  })
-
-  describe("ignore", () => {
-    it.effect("an ignored test reports Ignored without running", () =>
+    ]
+  }),
+  Test.suite("ignore", [
+    Test.test("an ignored test reports Ignored without running", () =>
       Effect.gen(function*() {
         const ran = yield* Ref.make(false)
         const exit = yield* runCase(Test.test("t", Ref.set(ran, true)).pipe(Test.ignore))
         assert.strictEqual(successOf(exit)._tag, "Ignored")
         assert.isFalse(yield* Ref.get(ran))
-      }))
-
-    it("removes setup beneath and empties dynamic suites", () => {
+      })),
+    Test.test("removes setup beneath and empties dynamic suites", () => {
       const shared = Test.suite("s", [Test.test("t", () => {})]).pipe(Test.beforeAll(Effect.void), Test.ignore)
       assert.strictEqual(shared._tag, "Labeled")
       const dynamic = Test.suite("d", () => [Test.test("t", () => {})]).pipe(Test.ignore)
@@ -287,10 +293,9 @@ describe("Test", () => {
       assert.strictEqual(group._tag, "Multiple")
       assert.strictEqual((group as Test.Multiple).specs.length, 0)
     })
-  })
-
-  describe("aroundEach and aroundAll", () => {
-    it.effect("aroundEach runs before and after each test, even when it fails", () =>
+  ]),
+  Test.suite("aroundEach and aroundAll", [
+    Test.test("aroundEach runs before and after each test, even when it fails", () =>
       Effect.gen(function*() {
         const log = yield* Ref.make<Array<string>>([])
         const note = (entry: string) => Ref.update(log, (l) => [...l, entry])
@@ -299,17 +304,15 @@ describe("Test", () => {
         )
         assert.isTrue(Exit.isFailure(yield* runCase(spec)))
         assert.deepStrictEqual(yield* Ref.get(log), ["before", "body", "after"])
-      }))
-
-    it.effect("a failing before fails the test without running it", () =>
+      })),
+    Test.test("a failing before fails the test without running it", () =>
       Effect.gen(function*() {
         const ran = yield* Ref.make(false)
         const spec = Test.test("t", Ref.set(ran, true)).pipe(Test.aroundEach(Effect.fail("setup"), Effect.void))
         assert.strictEqual(Cause.squash(failureOf(yield* runCase(spec)).cause), "setup")
         assert.isFalse(yield* Ref.get(ran))
-      }))
-
-    it.effect("aroundAll's setup runs before in a scope and after when the scope closes", () =>
+      })),
+    Test.test("aroundAll's setup runs before in a scope and after when the scope closes", () =>
       Effect.gen(function*() {
         const log = yield* Ref.make<Array<string>>([])
         const note = (entry: string) => Ref.update(log, (l) => [...l, entry])
@@ -318,10 +321,9 @@ describe("Test", () => {
         yield* Effect.scoped(Effect.andThen((spec as Test.Around).setup, note("tests")))
         assert.deepStrictEqual(yield* Ref.get(log), ["before", "tests", "after"])
       }))
-  })
-
-  describe("layers", () => {
-    it.effect("provide builds the layer for each test", () =>
+  ]),
+  Test.suite("layers", [
+    Test.test("provide builds the layer for each test", () =>
       Effect.gen(function*() {
         const built = yield* Ref.make(0)
         const layer = Layer.effect(Counter, Effect.map(Ref.updateAndGet(built, (n) => n + 1), (id) => ({ id })))
@@ -334,17 +336,15 @@ describe("Test", () => {
           successOf(yield* runCase(child))
         }
         assert.deepStrictEqual(seen, [1, 2])
-      }))
-
-    it.effect("a layer that fails to build fails the test", () =>
+      })),
+    Test.test("a layer that fails to build fails the test", () =>
       Effect.gen(function*() {
         const spec = Test.test("t", Effect.service(Counter)).pipe(
           Test.provide(Layer.effect(Counter, Effect.fail("no counter")))
         )
         assert.strictEqual(Cause.squash(failureOf(yield* runCase(spec)).cause), "no counter")
-      }))
-
-    it.effect("provideShared builds the layer once, in the setup's scope", () =>
+      })),
+    Test.test("provideShared builds the layer once, in the setup's scope", () =>
       Effect.gen(function*() {
         const released = yield* Ref.make(false)
         const layer = Layer.effect(
@@ -358,5 +358,5 @@ describe("Test", () => {
         assert.strictEqual(id, 7)
         assert.isTrue(yield* Ref.get(released))
       }))
-  })
-})
+  ])
+])

@@ -1,34 +1,41 @@
-import { assert, describe, it } from "@effect/vitest"
+import { assert } from "@effect/vitest"
+
 import { Cause, Console, Data, Effect, Layer, Schema } from "effect"
+
 import { Test, TestConsole, TestReporter, TestRpc, TestRunner } from "effect/testing"
+
 import * as Assert from "node:assert/strict"
 
-const files: Record<string, { readonly [name: string]: Test.Spec<never> }> = {
+const files: Record<string, {
+  readonly [name: string]: Test.Spec<never>
+}> = {
   "/repo/a.test.ts": { adds: Test.test("adds", () => {}), skipped: Test.test("skipped", () => {}).pipe(Test.ignore) },
   "/repo/b.test.ts": {
     math: Test.suite("math", [Test.test("divides", Effect.fail(new Error("not a number")))])
   }
 }
 
-const workersFor = (files: Record<string, { readonly [name: string]: Test.Spec<never> }>) =>
-  TestRunner.layerWorkersInProcess.pipe(
-    Layer.provide(Layer.succeed(
-      TestRpc.Loader,
-      TestRpc.Loader.of({
-        load: (file) =>
-          Object.hasOwn(files, file)
-            ? Effect.succeed(files[file])
-            : Effect.fail(new TestRpc.LoadError({ file, cause: new Error("no such file") }))
-      })
-    ))
-  )
+const workersFor = (
+  files: Record<string, {
+    readonly [name: string]: Test.Spec<never>
+  }>
+) =>
+  TestRunner.layerWorkersInProcess.pipe(Layer.provide(Layer.succeed(
+    TestRpc.Loader,
+    TestRpc.Loader.of({
+      load: (file) =>
+        Object.hasOwn(files, file)
+          ? Effect.succeed(files[file])
+          : Effect.fail(new TestRpc.LoadError({ file, cause: new Error("no such file") }))
+    })
+  )))
 
 const workers = workersFor(files)
 
 const job = (file: string): TestRunner.Job => ({ file, project: "unit", worker: { kind: "inProcess", isolate: false } })
 
-describe("TestReporter", () => {
-  it.effect("console writes each file when it ends, with its failures, and the counts at the end", () =>
+export const testReporter = Test.suite("TestReporter", [
+  Test.test("console writes each file when it ends, with its failures, and the counts at the end", () =>
     Effect.gen(function*() {
       const reporter = yield* TestReporter.console({ root: "/repo" })
       const summary = yield* TestReporter.run(
@@ -46,15 +53,16 @@ describe("TestReporter", () => {
         /^✗ \[unit\] missing\.test\.ts \(1 failed\)\n {2}✗ the file failed to run\n.*no such file/s
       )
       assert.strictEqual(lines[3], "\nTests: 1 passed, 2 failed, 1 ignored")
-    }).pipe(Effect.provide(Layer.mergeAll(workers, TestConsole.layer))))
-
-  it.effect("run shows every event and the summary to each reporter", () =>
+    }).pipe(Effect.provide(Layer.mergeAll(workers, TestConsole.layer)))),
+  Test.test("run shows every event and the summary to each reporter", () =>
     Effect.gen(function*() {
       const seen: Array<string> = []
       const recording = (name: string): TestReporter.Reporter => ({
         onEvent: (event) =>
           Effect.sync(() => {
-            if (event._tag === "FileEnded") seen.push(`${name} ${event.file}`)
+            if (event._tag === "FileEnded") {
+              seen.push(`${name} ${event.file}`)
+            }
           }),
         onEnd: (summary) =>
           Effect.sync(() => {
@@ -68,11 +76,12 @@ describe("TestReporter", () => {
         "first end 1",
         "second end 1"
       ])
-    }).pipe(Effect.provide(workers)))
-
-  it.effect("console writes the output of failed tests, or of all or none of them", () =>
+    }).pipe(Effect.provide(workers))),
+  Test.test("console writes the output of failed tests, or of all or none of them", () =>
     Effect.gen(function*() {
-      const logs: Record<string, { readonly [name: string]: Test.Spec<never> }> = {
+      const logs: Record<string, {
+        readonly [name: string]: Test.Spec<never>
+      }> = {
         "/repo/logs.test.ts": {
           passes: Test.test("passes", Effect.log("all good")),
           fails: Test.test("fails", Effect.andThen(Console.log("about to fail"), Effect.fail("nope")))
@@ -89,10 +98,12 @@ describe("TestReporter", () => {
       assert.notInclude(failed, "all good")
       assert.include(yield* run("all"), "✓ passes\n      Output:\n        INFO: all good")
       assert.notInclude(yield* run("none"), "Output:")
-    }))
-
-  describe("renderCause", () => {
-    class NotFound extends Data.TaggedError("NotFound")<{ readonly id: number }> {}
+    })),
+  Test.suite("renderCause", function*() {
+    class NotFound extends Data.TaggedError("NotFound")<{
+      readonly id: number
+    }> {
+    }
     // An assertion error whose message does not show the values, as chai's
     class ChaiError extends Error {
       override name = "AssertionError"
@@ -114,38 +125,36 @@ describe("TestReporter", () => {
     const render = (
       cause: Cause.Cause<unknown>
     ) => [TestReporter.renderCause(cause), TestReporter.renderCause(crossed(cause))]
-
-    it("renders an error's name, message and own properties, here and after crossing from a worker", () => {
-      for (const text of render(Cause.fail(new NotFound({ id: 1 })))) {
-        assert.match(text, /^NotFound\nid: 1\n {2}at /)
-      }
-    })
-
-    it("renders expected and received values that the message does not show", () => {
-      for (const text of render(Cause.die(new ChaiError("expected 1 to equal 2")))) {
-        assert.match(text, /^AssertionError: expected 1 to equal 2\nExpected: 2\nReceived: 1\n/)
-      }
-      const nodeAssertion = thrown(() => Assert.deepStrictEqual({ a: 1 }, { a: 2 }))
-      for (const text of render(Cause.die(nodeAssertion))) {
-        assert.include(text, "+ actual - expected")
-        assert.notInclude(text, "Received:")
-        assert.notInclude(text, "ERR_ASSERTION")
-      }
-    })
-
-    it("renders causes, without stack frames of the runtime and Effect", () => {
-      const error = new Error("outer", { cause: new TypeError("inner") })
-      for (const text of render(Cause.die(error))) {
-        assert.match(text, /^Error: outer\n {2}at .*TestReporter\.test\.ts/)
-        assert.match(text, /Caused by: TypeError: inner/)
-        assert.notMatch(text, /node:internal|\/effect\/src\//)
-      }
-    })
-
-    it("renders other values formatted", () => {
-      assert.deepStrictEqual(render(Cause.fail("not a number")), ["not a number", "not a number"])
-      assert.deepStrictEqual(render(Cause.fail({ code: 42 })), ["{\"code\":42}", "{\"code\":42}"])
-      assert.strictEqual(TestReporter.renderCause(Cause.interrupt()), "interrupted")
-    })
+    return [
+      Test.test("renders an error's name, message and own properties, here and after crossing from a worker", () => {
+        for (const text of render(Cause.fail(new NotFound({ id: 1 })))) {
+          assert.match(text, /^NotFound\nid: 1\n {2}at /)
+        }
+      }),
+      Test.test("renders expected and received values that the message does not show", () => {
+        for (const text of render(Cause.die(new ChaiError("expected 1 to equal 2")))) {
+          assert.match(text, /^AssertionError: expected 1 to equal 2\nExpected: 2\nReceived: 1\n/)
+        }
+        const nodeAssertion = thrown(() => Assert.deepStrictEqual({ a: 1 }, { a: 2 }))
+        for (const text of render(Cause.die(nodeAssertion))) {
+          assert.include(text, "+ actual - expected")
+          assert.notInclude(text, "Received:")
+          assert.notInclude(text, "ERR_ASSERTION")
+        }
+      }),
+      Test.test("renders causes, without stack frames of the runtime and Effect", () => {
+        const error = new Error("outer", { cause: new TypeError("inner") })
+        for (const text of render(Cause.die(error))) {
+          assert.match(text, /^Error: outer\n {2}at .*TestReporter\.test\.ts/)
+          assert.match(text, /Caused by: TypeError: inner/)
+          assert.notMatch(text, /node:internal|\/effect\/src\//)
+        }
+      }),
+      Test.test("renders other values formatted", () => {
+        assert.deepStrictEqual(render(Cause.fail("not a number")), ["not a number", "not a number"])
+        assert.deepStrictEqual(render(Cause.fail({ code: 42 })), ["{\"code\":42}", "{\"code\":42}"])
+        assert.strictEqual(TestReporter.renderCause(Cause.interrupt()), "interrupted")
+      })
+    ]
   })
-})
+])

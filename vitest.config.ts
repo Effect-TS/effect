@@ -65,6 +65,18 @@ const effectIsolatedTests = [
   "test/schema/SchemaJITCompiler*.test.ts"
 ]
 
+// The tests of effect/testing run on effect-test itself (test/testing/test.config.ts).
+// Vitest runs them through test/testing/SelfHosted.test.ts instead.
+const effectSelfHostedTests = [
+  "test/testing/Test.test.ts",
+  "test/testing/TestAnnotation.test.ts",
+  "test/testing/TestConfig.test.ts",
+  "test/testing/TestExecutor.test.ts",
+  "test/testing/TestReporter.test.ts",
+  "test/testing/TestRpc.test.ts",
+  "test/testing/TestRunner.test.ts"
+]
+
 const shared: ViteUserConfig = {
   optimizeDeps: {
     exclude: ["bun:sqlite"]
@@ -111,6 +123,7 @@ export default defineConfig({
         [
           ...exclude,
           ...effectIsolatedTests,
+          ...effectSelfHostedTests,
           ...(isBun
             ? [
               // These tests assert Node-specific Web API or stack trace behavior.
