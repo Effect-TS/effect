@@ -85,7 +85,7 @@ export class TestRpcs extends RpcGroup.make(
 /**
  * The requests a worker sends to its host: `FetchModule` answers how the
  * worker gets a module that evaluated code imports, as the host's loader
- * answers (`TestLoader.Instance`).
+ * answers (`TestLoader.Loader`).
  *
  * @stability unstable
  * @category rpcs
@@ -115,7 +115,7 @@ export class HostRpcs extends RpcGroup.make(
  * @category services
  * @since 4.1.8
  */
-export class Host extends Context.Service<Host, TestLoader.Instance>()("effect/testing/TestRpc/Host") {}
+export class Host extends Context.Service<Host, TestLoader.Loader["Service"]>()("effect/testing/TestRpc/Host") {}
 
 /**
  * Gets the specs of a test file, on the worker, the way the host's loader
@@ -424,7 +424,7 @@ export const layerClientInProcess: Layer.Layer<Client, never, Importer> = Layer.
  * @since 4.1.8
  */
 export const layerClientWorker = (
-  loader: TestLoader.Instance
+  loader: TestLoader.Loader["Service"]
 ): Layer.Layer<Client, WorkerError, Worker.WorkerPlatform | Worker.Spawner> =>
   Layer.effect(
     Client,

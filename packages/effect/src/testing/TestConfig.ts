@@ -6,7 +6,7 @@
  *
  * - A {@link Project} selects files below its `root` with a `PathFilter`
  *   input (`files`), and says what its files need: the worker they run on
- *   (`TestRunner.WorkerSpec`), the loader of their modules
+ *   (`TestRunner.WorkerSpec`), the layer of the loader of their modules
  *   (`TestLoader.Loader`), the options they run with, and how long one may
  *   take. Compose `files` with `PathFilter`, such as restricting it with
  *   {@link ignored} to leave out `node_modules` and `.git`.
@@ -43,6 +43,7 @@
  */
 import * as Effect from "../Effect.ts"
 import * as FileSystem from "../FileSystem.ts"
+import * as Layer from "../Layer.ts"
 import * as Path from "../Path.ts"
 import * as PathFilter from "../PathFilter.ts"
 import type { PlatformError } from "../PlatformError.ts"
@@ -50,7 +51,7 @@ import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
 import * as Test from "./Test.ts"
 import * as TestExecutor from "./TestExecutor.ts"
-import * as TestLoader from "./TestLoader.ts"
+import type * as TestLoader from "./TestLoader.ts"
 import * as TestRunner from "./TestRunner.ts"
 
 const isRule = (u: unknown): u is PathFilter.Rule =>
@@ -66,7 +67,11 @@ const Files = Schema.declare(isFilesInput, {
   expected: "a PathFilter input: a pattern, a list of patterns and rules, or a PathFilter"
 })
 
-const Loader = Schema.declare(TestLoader.isLoader, { expected: "a TestLoader.Loader" })
+// The layer of a loader, built on the host when a file first needs it
+const LoaderLayer = Schema.declare(
+  (u: unknown): u is Layer.Layer<TestLoader.Loader, unknown> => Layer.isLayer(u),
+  { expected: "a Layer of TestLoader.Loader" }
+)
 
 /**
  * A selection of test files and what they need.
@@ -83,9 +88,12 @@ const Loader = Schema.declare(TestLoader.isLoader, { expected: "a TestLoader.Loa
  *   `node_modules` and `.git`.
  * - `worker`: the worker its files run on. A worker thread of their own by
  *   default (`{ kind: "thread", isolate: true }`).
- * - `loader`: answers how workers get its files and the modules they import
- *   (`TestLoader.Loader`). `TestLoader.native` by default. Projects with the
- *   same loader value share it.
+ * - `loader`: the layer of the loader that answers how workers get its files
+ *   and the modules they import (`TestLoader.Loader`). The configuration's
+ *   `loader` by default, else `TestLoader.native`. Layers are built on the
+ *   host, when a file first needs them, and shared as layers are: projects
+ *   with the same layer share one loader for the whole run (`Layer.fresh`
+ *   opts out).
  * - `run`: the options its files run with (`TestExecutor.RunOptions`).
  * - `timeout`: the longest one of its files may take, such as `"30 seconds"`.
  *
@@ -101,7 +109,7 @@ export const Project = Schema.Struct({
     kind: Schema.optional(TestRunner.WorkerSpec.fields.kind),
     isolate: Schema.optional(Schema.Boolean)
   })),
-  loader: Schema.optional(Loader),
+  loader: Schema.optional(LoaderLayer),
   run: Schema.optional(TestExecutor.RunOptions),
   timeout: Schema.optional(Schema.DurationFromString)
 })
@@ -121,6 +129,8 @@ export type Project = typeof Project.Type
  * **Details**
  *
  * - `projects`: the projects whose files run.
+ * - `loader`: the layer of the loader of projects that don't say which
+ *   (`TestLoader.Loader`). `TestLoader.native` without one.
  * - `maxWorkers` and `bail`: the limits of the run (`TestRunner.RunOptions`).
  * - `failOnNoTests`: a file that defines no tests fails
  *   (`TestExecutor.RunOptions`). On by default; a project's `run` options can
@@ -139,6 +149,7 @@ export const Config = Schema.Struct({
     }
     return undefined
   })),
+  loader: Schema.optional(LoaderLayer),
   maxWorkers: Schema.optional(Schema.Union([Schema.Number, Schema.Literal("unbounded")])),
   bail: Schema.optional(Schema.Number),
   failOnNoTests: Schema.optional(Schema.Boolean)
@@ -308,7 +319,7 @@ export const jobs = (
           file,
           project: project.name,
           worker: workerOf(project),
-          loader: project.loader,
+          loader: project.loader ?? config.loader,
           run: config.failOnNoTests === undefined || project.run?.failOnNoTests !== undefined
             ? project.run
             : { ...project.run, failOnNoTests: config.failOnNoTests },

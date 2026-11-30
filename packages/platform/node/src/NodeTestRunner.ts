@@ -44,7 +44,10 @@ const workerEntry = new URL(
   import.meta.url
 )
 
-const spawnClient = (spawn: () => WorkerThreads.Worker | ChildProcess.ChildProcess, loader: TestLoader.Instance) =>
+const spawnClient = (
+  spawn: () => WorkerThreads.Worker | ChildProcess.ChildProcess,
+  loader: TestLoader.Loader["Service"]
+) =>
   Effect.map(
     Layer.build(TestRpc.layerClientWorker(loader).pipe(Layer.provide(NodeWorker.layer(spawn)))),
     Context.get(TestRpc.Client)

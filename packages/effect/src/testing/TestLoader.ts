@@ -1,6 +1,6 @@
 /**
- * Loads the modules of test files, on the host: a {@link Loader} answers, for
- * each module a worker needs, how the worker gets it.
+ * Loads the modules of test files, on the host: the {@link Loader} service
+ * answers, for each module a worker needs, how the worker gets it.
  *
  * **Details**
  *
@@ -12,17 +12,18 @@
  * - The host answers for a test file before its worker runs it, so a file
  *   that loads natively ({@link native}, the default) costs nothing more than
  *   `import()`.
- * - Loaders run on the host only. Each project of a run may have its own, and
- *   one {@link Instance} of each serves the whole run: it is made when a file
- *   first needs it and closed with the run.
+ * - Loaders run on the host only, and come from layers: a project says which
+ *   (`TestConfig`), or a job does (`TestRunner.Job`). The layers of a run share
+ *   one memo map, so a layer used by several projects is built once, when a
+ *   file first needs it, and stays open until the run ends.
  *
  * **Example** (A loader that serves a module from memory)
  *
  * ```ts
- * import { Effect } from "effect"
+ * import { Effect, Layer } from "effect"
  * import { TestLoader } from "effect/testing"
  *
- * const inMemory = TestLoader.make(Effect.succeed({
+ * const inMemory = Layer.succeed(TestLoader.Loader, {
  *   load: (specifier) =>
  *     Effect.succeed(
  *       specifier === "virtual:answer"
@@ -32,16 +33,16 @@
  *         })
  *         : TestLoader.External.make({ url: specifier })
  *     )
- * }))
+ * })
  * ```
  *
  * @stability unstable
  * @since 4.1.8
  */
+import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
-import * as Predicate from "../Predicate.ts"
+import * as Layer from "../Layer.ts"
 import * as Schema from "../Schema.ts"
-import type * as Scope from "../Scope.ts"
 import * as Test from "./Test.ts"
 
 /**
@@ -125,7 +126,7 @@ export class LoadError extends Schema.TaggedError<LoadError>("effect/testing/Tes
 }
 
 /**
- * A loader of a run: answers how a worker gets a module.
+ * Answers how a worker gets a module, on the host.
  *
  * **Details**
  *
@@ -133,59 +134,30 @@ export class LoadError extends Schema.TaggedError<LoadError>("effect/testing/Tes
  * `importer`. `importer` is the URL of the module that imports it.
  *
  * @stability unstable
- * @category models
+ * @category services
  * @since 4.1.8
  */
-export interface Instance {
+export class Loader extends Context.Service<Loader, {
   readonly load: (specifier: string, importer?: string | undefined) => Effect.Effect<Answer, LoadError>
-}
-
-const TypeId = "~effect/testing/TestLoader" as const
+}>()("effect/testing/TestLoader/Loader") {}
 
 /**
- * Makes the {@link Instance} that serves a run, in the scope of the run.
- *
- * **Details**
- *
- * A loader is known by its value: projects with the same loader share its
- * instance, and workers that loaded modules with one loader are not used for
- * another.
- *
- * @stability unstable
- * @category models
- * @since 4.1.8
- */
-export interface Loader {
-  readonly [TypeId]: typeof TypeId
-  readonly make: Effect.Effect<Instance, LoadError, Scope.Scope>
-}
-
-/**
- * Makes a {@link Loader} from the effect that makes its {@link Instance}.
- *
- * @stability unstable
- * @category constructors
- * @since 4.1.8
- */
-export const make = (make: Effect.Effect<Instance, LoadError, Scope.Scope>): Loader => ({ [TypeId]: TypeId, make })
-
-/**
- * Returns `true` if a value is a {@link Loader}.
- *
- * @stability unstable
- * @category guards
- * @since 4.1.8
- */
-export const isLoader = (u: unknown): u is Loader => Predicate.hasProperty(u, TypeId)
-
-/**
- * The default loader: every module is {@link External}, so workers import test
- * files with their own module loader, as `import()` takes them.
+ * The default {@link Loader}: every module is {@link External}, so workers
+ * import test files with their own module loader, as `import()` takes them.
  *
  * @stability unstable
  * @category loaders
  * @since 4.1.8
  */
-export const native: Loader = make(Effect.succeed({
+export const native: Loader["Service"] = Loader.of({
   load: (specifier) => Effect.succeed(External.make({ url: specifier }))
-}))
+})
+
+/**
+ * Provides the {@link native} loader.
+ *
+ * @stability unstable
+ * @category loaders
+ * @since 4.1.8
+ */
+export const layerNative: Layer.Layer<Loader> = Layer.succeed(Loader, native)

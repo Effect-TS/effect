@@ -51,13 +51,13 @@ describe("NodeTestRunner", () => {
             }),
             "effect/testing": TestLoader.External.make({ url: testing })
           }
-          const loader = TestLoader.make(Effect.succeed({
+          const loader = Layer.succeed(TestLoader.Loader, {
             load: (specifier, importer) =>
               Effect.sync(() => {
                 asked.push(importer === undefined ? specifier : `${specifier} from ${importer}`)
                 return modules[specifier]
               })
-          }))
+          })
           const summary = yield* TestRunner.run([
             { file: "/virtual/math.test.ts", worker: { kind, isolate: true }, loader }
           ])

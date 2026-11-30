@@ -66,18 +66,22 @@ export const testConfig = Test.suite("TestConfig", [
     )
     assert.isTrue(Duration.equals(Duration.fromInputUnsafe(jobs[2].timeout!), Duration.minutes(1)))
   }).pipe(Test.provide(fileSystem)),
-  Test.test("a project's loader goes with its jobs, and must be a TestLoader.Loader", function*() {
-    const loader = TestLoader.make(Effect.succeed({
-      load: (specifier) => Effect.succeed(TestLoader.External.make({ url: specifier }))
-    }))
+  Test.test("a project's loader layer goes with its jobs, the configuration's by default", function*() {
+    const loaderOf = () =>
+      Layer.succeed(TestLoader.Loader, {
+        load: (specifier) => Effect.succeed(TestLoader.External.make({ url: specifier }))
+      })
+    const own = loaderOf()
+    const shared = loaderOf()
     const config = yield* decode({
-      projects: [{ name: "unit", files: "src/a.test.ts", loader }, { name: "slow", files: "test/*.ts" }]
+      loader: shared,
+      projects: [{ name: "unit", files: "src/a.test.ts", loader: own }, { name: "slow", files: "test/*.ts" }]
     })
     const jobs = yield* TestConfig.jobs(config, { root: "/repo" })
-    assert.strictEqual(jobs[0].loader, loader)
-    assert.isUndefined(jobs[1].loader)
+    assert.strictEqual(jobs[0].loader, own)
+    assert.strictEqual(jobs[1].loader, shared)
     const error = yield* Effect.flip(TestConfig.decode({ projects: [{ name: "unit", files: "a", loader: "vite" }] }))
-    assert.include(error.message, "a TestLoader.Loader")
+    assert.include(error.message, "a Layer of TestLoader.Loader")
   }).pipe(Test.provide(fileSystem)),
   Test.test("files is any PathFilter input, and selects only what it says", function*() {
     const discover = (files: PathFilter.Input) =>

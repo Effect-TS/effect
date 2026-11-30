@@ -1,12 +1,13 @@
 /**
- * A `TestLoader` that loads test files with Vite: they and what they import
- * go through Vite's plugins and transforms, as in a Vite app's server
+ * A `TestLoader.Loader` that loads test files with Vite: they and what they
+ * import go through Vite's plugins and transforms, as in a Vite app's server
  * rendering, and the modules Vite externalizes load natively.
  *
  * **Details**
  *
- * The loader starts a Vite dev server, without HTTP or watching, when a file
- * of the run first needs it, and closes it with the run. Each module a worker
+ * {@link layer} starts a Vite dev server, without HTTP or watching, when a
+ * file of the run first needs it, and closes it with the run. Projects with
+ * the same layer share the server. Each module a worker
  * needs is answered as Vite's module runner fetches it from its `ssr`
  * environment: `code` it evaluates, or a module to import natively.
  *
@@ -22,9 +23,12 @@
  * import { TestViteLoader } from "@effect/test"
  * import { TestConfig } from "effect/testing"
  *
+ * const vite = TestViteLoader.layer({ root: "apps/web" })
+ *
  * export default TestConfig.make({
  *   projects: [
- *     { name: "web", files: "src/**\/*.etest.ts", loader: TestViteLoader.make({ root: "apps/web" }) }
+ *     { name: "web-unit", files: "apps/web/src/**\/*.etest.ts", loader: vite },
+ *     { name: "web-e2e", files: "apps/web/e2e/**\/*.etest.ts", loader: vite, worker: { kind: "process" } }
  *   ]
  * })
  * ```
@@ -33,11 +37,12 @@
  * @since 4.1.8
  */
 import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 import * as TestLoader from "effect/testing/TestLoader"
 import type * as Vite from "vite"
 
 /**
- * Options of {@link make}.
+ * Options of {@link layer}.
  *
  * **Details**
  *
@@ -71,14 +76,15 @@ const toAnswer = (
 }
 
 /**
- * A loader that loads test files with Vite.
+ * Provides a loader that loads test files with Vite, with a Vite dev server
+ * that lives as long as the layer.
  *
  * @stability unstable
- * @category constructors
+ * @category layers
  * @since 4.1.8
  */
-export const make = (options?: Options): TestLoader.Loader =>
-  TestLoader.make(Effect.gen(function*() {
+export const layer = (options?: Options): Layer.Layer<TestLoader.Loader, TestLoader.LoadError> =>
+  Layer.effect(TestLoader.Loader)(Effect.gen(function*() {
     const vite = yield* Effect.tryPromise({
       try: () => import("vite"),
       catch: (cause) => new TestLoader.LoadError({ specifier: "vite", cause })
@@ -99,11 +105,11 @@ export const make = (options?: Options): TestLoader.Loader =>
       (server) => Effect.promise(() => server.close())
     )
     const environment = server.environments.ssr
-    return {
+    return TestLoader.Loader.of({
       load: (specifier, importer) =>
         Effect.tryPromise({
           try: () => environment.fetchModule(specifier, importer),
           catch: (cause) => new TestLoader.LoadError({ specifier, cause })
         }).pipe(Effect.flatMap((result) => toAnswer(specifier, result)))
-    }
+    })
   }))

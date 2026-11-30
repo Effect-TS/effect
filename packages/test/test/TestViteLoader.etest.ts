@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL("../fixtures/vite", import.meta.url))
 
 export const testViteLoader = Test.suite("TestViteLoader", [
   Test.test("loads test files with Vite's plugins and transforms, on workers of every kind", function*() {
-    const loader = TestViteLoader.make({ root })
+    const loader = TestViteLoader.layer({ root })
     const summary = yield* TestRunner.run(
       (["thread", "process", "inProcess"] as const).map((kind): TestRunner.Job => ({
         file: `${root}/greeting.spec.ts`,
