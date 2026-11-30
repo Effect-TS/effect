@@ -546,6 +546,18 @@ const sqliteUniqueConstraintFromCause = (cause: unknown): string => {
   return index === -1 ? UNKNOWN_CONSTRAINT : normalizeConstraintIdentifier(message.slice(index + prefix.length))
 }
 
+const expoSqliteResultCode = (cause: unknown): number | undefined => {
+  if (!Predicate.hasProperty(cause, "message") || typeof cause.message !== "string") {
+    return undefined
+  }
+  const match = /(?:^|\r?\n→ Caused by: )Error code ([0-9]{1,10}): /.exec(cause.message)
+  if (match === null) {
+    return undefined
+  }
+  const result = Number(match[1])
+  return result <= 0x7fffffff ? result : undefined
+}
+
 /**
  * Classifies a native SQLite error cause into a `SqlErrorReason` using its
  * `code` or `errno`, with optional message and operation metadata.
@@ -564,13 +576,21 @@ export const classifySqliteError = (
     operation
   }
   const code = sqliteCodeFromCause(cause)
-  const numericCode = sqliteNumericCodeFromCause(cause)
+  const numericCode = sqliteNumericCodeFromCause(cause) ??
+    (code === "ERR_INTERNAL_SQLITE_ERROR" ? expoSqliteResultCode(cause) : undefined)
 
-  if (code === SQLITE_CONSTRAINT_UNIQUE || matchesSqliteNumericCode(cause, SQLITE_CONSTRAINT_UNIQUE_CODE)) {
+  if (
+    code === SQLITE_CONSTRAINT_UNIQUE ||
+    numericCode === SQLITE_CONSTRAINT_UNIQUE_CODE ||
+    matchesSqliteNumericCode(cause, SQLITE_CONSTRAINT_UNIQUE_CODE)
+  ) {
     return new UniqueViolation({ ...props, constraint: sqliteUniqueConstraintFromCause(cause) })
   }
 
   if (typeof code === "string") {
+    if (numericCode === undefined && (code === "E_SQLITE_OPEN_DATABASE" || code === "ERR_OPEN_DATABASE")) {
+      return new ConnectionError(props)
+    }
     if (matchesSqliteCode(code, "SQLITE_AUTH")) {
       return new AuthenticationError(props)
     }
