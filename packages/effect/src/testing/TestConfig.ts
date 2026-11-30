@@ -1,0 +1,286 @@
+/**
+ * The configuration of a test run: projects, each a selection of test files
+ * with what its files need, and the limits of the run.
+ *
+ * **Details**
+ *
+ * - A {@link Project} selects files below its `root` with `include` and
+ *   `exclude` patterns (`PathFilter` syntax), and says what its files need:
+ *   the worker they run on (`TestRunner.WorkerSpec`), the options they run
+ *   with, and how long one may take.
+ * - {@link jobs} discovers the files of every project as `TestRunner.Job`s. A
+ *   file may belong to one project only.
+ * - {@link run} discovers the jobs of a configuration and runs them with
+ *   `TestRunner`.
+ * - A configuration is data, validated with the {@link Config} schema, so it
+ *   can come from a module ({@link load}), a file or a command line.
+ *
+ * **Example** (A configuration with two projects)
+ *
+ * ```ts
+ * import { TestConfig } from "effect/testing"
+ *
+ * export default TestConfig.make({
+ *   projects: [
+ *     { name: "unit", include: ["src/**\/*.test.ts"] },
+ *     {
+ *       name: "integration",
+ *       include: ["test/**\/*.test.ts"],
+ *       worker: { kind: "process" },
+ *       timeout: "1 minute"
+ *     }
+ *   ],
+ *   bail: 10
+ * })
+ * ```
+ *
+ * @stability unstable
+ * @since 4.1.8
+ */
+import * as Effect from "../Effect.ts"
+import * as FileSystem from "../FileSystem.ts"
+import * as Path from "../Path.ts"
+import * as PathFilter from "../PathFilter.ts"
+import type { PlatformError } from "../PlatformError.ts"
+import * as Schema from "../Schema.ts"
+import * as TestExecutor from "./TestExecutor.ts"
+import * as TestRunner from "./TestRunner.ts"
+
+/**
+ * A selection of test files and what they need.
+ *
+ * **Details**
+ *
+ * - `name`: names the project in what it reports. Names are unique.
+ * - `root`: the directory files are selected below, relative to the root of
+ *   the configuration. The root of the configuration by default.
+ * - `include` and `exclude`: patterns relative to `root`, in `PathFilter`
+ *   syntax, such as `"**\/*.test.ts"`. `node_modules` and `.git` directories
+ *   are always excluded.
+ * - `worker`: the worker its files run on. A worker thread of their own by
+ *   default (`{ kind: "thread", isolate: true }`).
+ * - `run`: the options its files run with (`TestExecutor.RunOptions`).
+ * - `timeout`: the longest one of its files may take, such as `"30 seconds"`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export const Project = Schema.Struct({
+  name: Schema.String,
+  root: Schema.optional(Schema.String),
+  include: Schema.Array(Schema.String),
+  exclude: Schema.optional(Schema.Array(Schema.String)),
+  worker: Schema.optional(Schema.Struct({
+    kind: Schema.optional(TestRunner.WorkerSpec.fields.kind),
+    isolate: Schema.optional(Schema.Boolean)
+  })),
+  run: Schema.optional(TestExecutor.RunOptions),
+  timeout: Schema.optional(Schema.DurationFromString)
+})
+
+/**
+ * A selection of test files and what they need.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export type Project = typeof Project.Type
+
+/**
+ * The configuration of a test run.
+ *
+ * **Details**
+ *
+ * - `projects`: the projects whose files run.
+ * - `maxWorkers` and `bail`: the limits of the run (`TestRunner.RunOptions`).
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export const Config = Schema.Struct({
+  projects: Schema.Array(Project).check(Schema.makeFilter((projects) => {
+    const names = new Set<string>()
+    for (const { name } of projects) {
+      if (names.has(name)) return `the project name "${name}" is used more than once`
+      names.add(name)
+    }
+    return undefined
+  })),
+  maxWorkers: Schema.optional(Schema.Union([Schema.Number, Schema.Literal("unbounded")])),
+  bail: Schema.optional(Schema.Number)
+})
+
+/**
+ * The configuration of a test run.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export type Config = typeof Config.Type
+
+/**
+ * A configuration as it is written, before it is validated.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export type Input = typeof Config.Encoded
+
+/**
+ * Returns a configuration as it is written, typed as one. Use it for the
+ * default export of a configuration module ({@link load}).
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.1.8
+ */
+export const make = (input: Input): Input => input
+
+/**
+ * Validates a configuration as it is written.
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.1.8
+ */
+export const decode: (input: unknown) => Effect.Effect<Config, Schema.SchemaError> = Schema.decodeUnknownEffect(
+  Config
+)
+
+/**
+ * A configuration module could not be loaded, or its default export is not a
+ * configuration.
+ *
+ * @stability unstable
+ * @category errors
+ * @since 4.1.8
+ */
+export class LoadError extends Schema.TaggedError<LoadError>("effect/testing/TestConfig/LoadError")("LoadError", {
+  file: Schema.String,
+  cause: Schema.Defect({ includeStack: true })
+}) {}
+
+/**
+ * Loads a configuration from the default export of a module, imported with
+ * `import()`, and validates it.
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.1.8
+ */
+export const load = (file: string): Effect.Effect<Config, LoadError> =>
+  Effect.tryPromise({
+    try: () => import(/* @vite-ignore */ file),
+    catch: (cause) => new LoadError({ file, cause })
+  }).pipe(
+    Effect.flatMap((module: { readonly default?: unknown }) => decode(module.default)),
+    Effect.mapError((cause) => cause instanceof LoadError ? cause : new LoadError({ file, cause }))
+  )
+
+/**
+ * A file was selected by more than one project.
+ *
+ * @stability unstable
+ * @category errors
+ * @since 4.1.8
+ */
+export class ProjectOverlapError
+  extends Schema.TaggedError<ProjectOverlapError>("effect/testing/TestConfig/ProjectOverlapError")(
+    "ProjectOverlapError",
+    { file: Schema.String, projects: Schema.Array(Schema.String) }
+  )
+{
+  override get message(): string {
+    return `${this.file} is selected by the projects ${this.projects.join(" and ")}; a file belongs to one project`
+  }
+}
+
+// Directories no project looks into
+const alwaysExcluded = ["!**/node_modules", "!**/.git"]
+
+/**
+ * The worker a project's files run on, with its defaults.
+ *
+ * @stability unstable
+ * @category jobs
+ * @since 4.1.8
+ */
+export const workerOf = (project: Project): TestRunner.WorkerSpec => ({
+  kind: project.worker?.kind ?? "thread",
+  isolate: project.worker?.isolate ?? true
+})
+
+/**
+ * Discovers the files of every project of a configuration as jobs, in project
+ * order, with each project's files sorted by path. Files are absolute paths,
+ * below `root`, the root of the configuration.
+ *
+ * @stability unstable
+ * @category jobs
+ * @since 4.1.8
+ */
+export const jobs = (
+  config: Config,
+  options: { readonly root: string }
+): Effect.Effect<Array<TestRunner.Job>, PlatformError | ProjectOverlapError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const owners = new Map<string, string>()
+    const discovered: Array<TestRunner.Job> = []
+    for (const project of config.projects) {
+      const root = path.resolve(options.root, project.root ?? ".")
+      const filter = PathFilter.select([
+        ...project.include,
+        ...(project.exclude ?? []).map((pattern) => `!${pattern}`),
+        ...alwaysExcluded
+      ])
+      for (const relative of yield* fs.glob(filter, { root })) {
+        const file = path.join(root, relative)
+        const owner = owners.get(file)
+        if (owner !== undefined) {
+          return yield* new ProjectOverlapError({ file, projects: [owner, project.name] })
+        }
+        owners.set(file, project.name)
+        discovered.push({
+          file,
+          project: project.name,
+          worker: workerOf(project),
+          run: project.run,
+          timeout: project.timeout
+        })
+      }
+    }
+    return discovered
+  })
+
+/**
+ * Discovers the jobs of a configuration ({@link jobs}) and runs them with
+ * `TestRunner.run`, within the limits of the configuration.
+ *
+ * @stability unstable
+ * @category running
+ * @since 4.1.8
+ */
+export const run = (
+  config: Config,
+  options: {
+    readonly root: string
+    readonly onEvent?: ((event: TestRunner.Event) => Effect.Effect<void>) | undefined
+  }
+): Effect.Effect<
+  TestRunner.Summary,
+  PlatformError | ProjectOverlapError,
+  FileSystem.FileSystem | Path.Path | TestRunner.Workers
+> =>
+  Effect.flatMap(jobs(config, options), (discovered) =>
+    TestRunner.run(discovered, {
+      maxWorkers: config.maxWorkers,
+      bail: config.bail,
+      onEvent: options.onEvent
+    }))

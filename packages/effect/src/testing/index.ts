@@ -25,6 +25,12 @@ export * as TestClock from "./TestClock.ts"
 
 /**
  * @stability unstable
+ * @since 4.1.8
+ */
+export * as TestConfig from "./TestConfig.ts"
+
+/**
+ * @stability unstable
  * @since 4.0.0
  */
 export * as TestConsole from "./TestConsole.ts"
@@ -34,6 +40,12 @@ export * as TestConsole from "./TestConsole.ts"
  * @since 4.1.8
  */
 export * as TestExecutor from "./TestExecutor.ts"
+
+/**
+ * @stability unstable
+ * @since 4.1.8
+ */
+export * as TestReporter from "./TestReporter.ts"
 
 /**
  * @stability unstable

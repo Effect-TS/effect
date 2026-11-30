@@ -21,7 +21,6 @@
  */
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
-import * as Exit from "../Exit.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Rpc from "../rpc/Rpc.ts"
@@ -32,8 +31,7 @@ import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as RpcServer from "../rpc/RpcServer.ts"
 import * as RpcTest from "../rpc/RpcTest.ts"
 import * as Schema from "../Schema.ts"
-import * as Scope from "../Scope.ts"
-import * as Semaphore from "../Semaphore.ts"
+import type * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import type * as Worker from "../workers/Worker.ts"
 import type { WorkerError } from "../workers/WorkerError.ts"
@@ -244,8 +242,7 @@ export const makeClient: Effect.Effect<Client["Service"], never, RpcClient.Proto
 
 /**
  * A {@link Client} over the `RpcClient.Protocol` provided to it, such as
- * `RpcClient.layerProtocolWorker`, which spreads requests over a pool of
- * workers.
+ * `RpcClient.layerProtocolWorker`.
  *
  * @stability unstable
  * @category layers
@@ -274,56 +271,13 @@ export const layerClientInProcess: Layer.Layer<Client, never, Loader> = Layer.ef
 ).pipe(Layer.provide(layerHandlers))
 
 /**
- * A {@link Client} that runs files on workers spawned with the
- * `Worker.Spawner` provided to it, each serving {@link layerWorker}.
- *
- * **Details**
- *
- * - `size`: how many workers run at once.
- * - `isolate` (the default): each file runs on a worker of its own, which is
- *   closed when the file ends, so nothing one file does to its process reaches
- *   another. With `isolate: false`, files run on a pool of `size` workers that
- *   live as long as the layer, which is faster but shares module state.
- *
- * A worker that fails to spawn fails the file it was spawned for.
+ * A {@link Client} connected to one worker, spawned with the `Worker.Spawner`
+ * provided to it, which serves {@link layerWorker}. The worker closes with the
+ * layer.
  *
  * @stability unstable
  * @category layers
  * @since 4.1.8
  */
-export const layerClientWorkers = (options: {
-  readonly size: number
-  readonly isolate?: boolean | undefined
-}): Layer.Layer<Client, WorkerError, Worker.WorkerPlatform | Worker.Spawner> => {
-  if (options.isolate === false) {
-    return layerClient.pipe(Layer.provide(RpcClient.layerProtocolWorker({ size: options.size, concurrency: 1 })))
-  }
-  const oneWorker = layerClient.pipe(Layer.provide(RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 })))
-  return Layer.effect(
-    Client,
-    Effect.gen(function*() {
-      const permits = yield* Semaphore.make(options.size)
-      const services = yield* Effect.context<Worker.WorkerPlatform | Worker.Spawner>()
-      // A client on a worker of its own, with the scope that closes the worker
-      // and releases its permit
-      const isolated = Effect.gen(function*() {
-        const scope = yield* Scope.make()
-        const client = yield* Effect.gen(function*() {
-          yield* Semaphore.takeScoped(permits, 1)
-          return Context.get(yield* Layer.build(oneWorker), Client)
-        }).pipe(
-          Scope.provide(scope),
-          Effect.onExit((exit) => Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)
-        )
-        return { client, close: Scope.close(scope, Exit.void) }
-      }).pipe(Effect.orDie, Effect.provide(services))
-      return Client.of({
-        List: (payload) =>
-          Effect.acquireUseRelease(isolated, ({ client }) => client.List(payload), ({ close }) => close),
-        // the worker closes when the file's stream ends
-        Run: (payload) =>
-          Stream.unwrap(Effect.map(isolated, ({ client, close }) => Stream.ensuring(client.Run(payload), close)))
-      })
-    })
-  )
-}
+export const layerClientWorker: Layer.Layer<Client, WorkerError, Worker.WorkerPlatform | Worker.Spawner> = layerClient
+  .pipe(Layer.provide(RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 })))

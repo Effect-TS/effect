@@ -136,8 +136,14 @@ describe("TestRpc", () => {
       Effect.gen(function*() {
         for (const serialization of [RpcSerialization.layerJson, RpcSerialization.layerSchemaBinary()]) {
           const client = yield* wireClient(serialization)
-          const summary = yield* TestRunner.run(["math.ts", "missing.ts"], { concurrency: 1 }).pipe(
-            Effect.provideService(TestRpc.Client, client)
+          const worker: TestRunner.WorkerSpec = { kind: "thread", isolate: false }
+          const summary = yield* TestRunner.run([{ file: "math.ts", worker }, { file: "missing.ts", worker }], {
+            maxWorkers: 1
+          }).pipe(
+            Effect.provideService(
+              TestRunner.Workers,
+              TestRunner.Workers.of({ capacity: 1, spawn: () => Effect.succeed(client) })
+            )
           )
           assert.strictEqual(summary.passed, 2)
           assert.strictEqual(summary.failed, 2)

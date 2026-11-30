@@ -1,0 +1,120 @@
+import { assert, describe, it } from "@effect/vitest"
+import { Duration, Effect, FileSystem, Layer, Path, PathFilter } from "effect"
+import { Test, TestConfig, TestRpc, TestRunner } from "effect/testing"
+import { fileURLToPath } from "node:url"
+
+// A file system whose glob keeps the files of a fixed tree that the filter keeps
+const files: Record<string, ReadonlyArray<string>> = {
+  "/repo": [
+    "src/a.test.ts",
+    "src/a.ts",
+    "src/nested/b.test.ts",
+    "node_modules/dep/c.test.ts",
+    "test/slow.test.ts",
+    "test/slow.helpers.ts"
+  ],
+  "/repo/test": ["slow.test.ts", "slow.helpers.ts"]
+}
+
+const fileSystem = Layer.mergeAll(
+  FileSystem.layerNoop({
+    glob: (input, options) =>
+      Effect.succeed(
+        (files[options?.root ?? ""] ?? []).filter((file) => !PathFilter.excludes(PathFilter.fromInput(input), file))
+      )
+  }),
+  Path.layer
+)
+
+const decode = (input: TestConfig.Input) => TestConfig.decode(input)
+
+describe("TestConfig", () => {
+  it.effect("decode validates a configuration, with durations written as strings", () =>
+    Effect.gen(function*() {
+      const config = yield* decode({ projects: [{ name: "unit", include: ["**/*.test.ts"], timeout: "30 seconds" }] })
+      assert.isTrue(Duration.equals(config.projects[0].timeout!, Duration.seconds(30)))
+    }))
+
+  it.effect("project names are unique", () =>
+    Effect.gen(function*() {
+      const error = yield* Effect.flip(decode({
+        projects: [{ name: "unit", include: ["a"] }, { name: "unit", include: ["b"] }]
+      }))
+      assert.include(error.message, `the project name "unit" is used more than once`)
+    }))
+
+  it.effect("jobs discovers each project's files below its root, with what they need", () =>
+    Effect.gen(function*() {
+      const config = yield* decode({
+        projects: [
+          { name: "unit", include: ["src/**/*.test.ts"] },
+          {
+            name: "slow",
+            root: "test",
+            include: ["*.ts"],
+            exclude: ["*.helpers.ts"],
+            worker: { kind: "process" },
+            timeout: "1 minute"
+          }
+        ]
+      })
+      const jobs = yield* TestConfig.jobs(config, { root: "/repo" })
+      assert.deepStrictEqual(
+        jobs.map(({ file, project, worker }) => `${project} ${file} ${worker.kind} ${worker.isolate}`),
+        [
+          "unit /repo/src/a.test.ts thread true",
+          "unit /repo/src/nested/b.test.ts thread true",
+          "slow /repo/test/slow.test.ts process true"
+        ]
+      )
+      assert.isTrue(Duration.equals(Duration.fromInputUnsafe(jobs[2].timeout!), Duration.minutes(1)))
+    }).pipe(Effect.provide(fileSystem)))
+
+  it.effect("a file selected by two projects is an error", () =>
+    Effect.gen(function*() {
+      const config = yield* decode({
+        projects: [{ name: "unit", include: ["src/**/*.test.ts"] }, { name: "all", include: ["**/*.test.ts"] }]
+      })
+      const error = yield* Effect.flip(TestConfig.jobs(config, { root: "/repo" }))
+      assert.instanceOf(error, TestConfig.ProjectOverlapError)
+      assert.deepStrictEqual(error.projects, ["unit", "all"])
+      assert.strictEqual(error.file, "/repo/src/a.test.ts")
+    }).pipe(Effect.provide(fileSystem)))
+
+  it.effect("run discovers the jobs of a configuration and runs them", () =>
+    Effect.gen(function*() {
+      const config = yield* decode({
+        projects: [{ name: "unit", include: ["src/**/*.test.ts"], worker: { kind: "inProcess", isolate: false } }],
+        bail: 1
+      })
+      const summary = yield* TestConfig.run(config, { root: "/repo" })
+      assert.strictEqual(summary.passed, 1)
+      assert.strictEqual(summary.failed, 1)
+    }).pipe(
+      Effect.provide(TestRunner.layerWorkersInProcess.pipe(
+        Layer.provide(Layer.succeed(
+          TestRpc.Loader,
+          TestRpc.Loader.of({
+            load: (file) =>
+              Effect.succeed({
+                spec: Test.test(file, file.endsWith("b.test.ts") ? Effect.fail("nope") : Effect.void)
+              })
+          })
+        ))
+      )),
+      Effect.provide(fileSystem)
+    ))
+
+  it.effect("load imports a configuration module and validates its default export", () =>
+    Effect.gen(function*() {
+      const config = yield* TestConfig.load(fileURLToPath(new URL("./fixtures/test-config.ts", import.meta.url)))
+      assert.strictEqual(config.maxWorkers, 2)
+      assert.isTrue(Duration.equals(config.projects[0].timeout!, Duration.seconds(5)))
+      const missing = yield* Effect.flip(TestConfig.load("./does-not-exist.ts"))
+      assert.instanceOf(missing, TestConfig.LoadError)
+      const invalid = yield* Effect.flip(
+        TestConfig.load(fileURLToPath(new URL("./fixtures/math-specs.ts", import.meta.url)))
+      )
+      assert.instanceOf(invalid, TestConfig.LoadError)
+    }))
+})

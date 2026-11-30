@@ -1,12 +1,13 @@
 /**
- * Runs test files on Node workers, as `TestRunner` runs them on the workers of
- * a `TestRpc.Client`.
+ * Spawns the workers `TestRunner` runs test files on, as worker threads, child
+ * processes, or in the same process.
  *
  * **Details**
  *
- * Each worker is a worker thread, or a child process, that serves
- * `TestRpc.layerWorker` and imports test files with `import()`, so a file is
- * any module Node can import, given as a path or a URL.
+ * A worker thread or child process serves `TestRpc.layerWorker` and imports
+ * test files with `import()`, so a file is any module Node can import, given
+ * as a path or a URL. Which kind a file runs on is the `WorkerSpec` of its
+ * job, usually from its project.
  *
  * **Example** (Running test files on worker threads)
  *
@@ -15,17 +16,21 @@
  * import { Effect } from "effect"
  * import { TestRunner } from "effect/testing"
  *
- * const program = TestRunner.run(["/path/to/math.test.ts"]).pipe(
- *   Effect.provide(NodeTestRunner.layer())
+ * const program = TestRunner.run([
+ *   { file: "/path/to/math.test.ts", worker: { kind: "thread", isolate: true } }
+ * ]).pipe(
+ *   Effect.provide(NodeTestRunner.layerWorkers)
  * )
  * ```
  *
  * @stability unstable
  * @since 4.1.8
  */
+import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as TestRpc from "effect/testing/TestRpc"
-import type { WorkerError } from "effect/workers/WorkerError"
+import * as TestRunner from "effect/testing/TestRunner"
 import * as ChildProcess from "node:child_process"
 import * as Os from "node:os"
 import * as WorkerThreads from "node:worker_threads"
@@ -37,32 +42,44 @@ const workerEntry = new URL(
   import.meta.url
 )
 
+const spawnClient = (spawn: () => WorkerThreads.Worker | ChildProcess.ChildProcess) =>
+  Effect.map(
+    Layer.build(TestRpc.layerClientWorker.pipe(Layer.provide(NodeWorker.layer(spawn)))),
+    Context.get(TestRpc.Client)
+  )
+
 /**
- * Provides a `TestRpc.Client` that runs test files on Node workers.
+ * Spawns the workers of `TestRunner` on Node: `"thread"` workers as worker
+ * threads, `"process"` workers as child processes, and `"inProcess"` workers in
+ * the host's own process. Every worker imports test files with `import()`.
  *
  * **Details**
  *
- * - `workers`: `"threads"` (the default) runs each worker as a worker thread,
- *   and `"processes"` as a child process.
- * - `size`: how many workers run at once, `os.availableParallelism()` by
- *   default.
- * - `isolate` (the default): each file runs on a worker of its own. With
- *   `isolate: false`, files share `size` workers that live as long as the
- *   layer (`TestRpc.layerClientWorkers`).
+ * Its `capacity`, the default `maxWorkers` of a run, is
+ * `os.availableParallelism()`.
  *
  * @stability unstable
  * @category layers
  * @since 4.1.8
  */
-export const layer = (options?: {
-  readonly workers?: "threads" | "processes" | undefined
-  readonly size?: number | undefined
-  readonly isolate?: boolean | undefined
-}): Layer.Layer<TestRpc.Client, WorkerError> =>
-  TestRpc.layerClientWorkers({ size: options?.size ?? Os.availableParallelism(), isolate: options?.isolate }).pipe(
-    Layer.provide(NodeWorker.layer(() =>
-      options?.workers === "processes"
-        ? ChildProcess.fork(workerEntry)
-        : new WorkerThreads.Worker(workerEntry)
-    ))
+export const layerWorkers: Layer.Layer<TestRunner.Workers> = Layer.effect(
+  TestRunner.Workers,
+  Effect.sync(() =>
+    TestRunner.Workers.of({
+      capacity: Os.availableParallelism(),
+      spawn: (spec) => {
+        switch (spec.kind) {
+          case "inProcess":
+            return Effect.map(
+              Layer.build(TestRpc.layerClientInProcess.pipe(Layer.provide(TestRpc.layerImport))),
+              Context.get(TestRpc.Client)
+            )
+          case "thread":
+            return spawnClient(() => new WorkerThreads.Worker(workerEntry))
+          case "process":
+            return spawnClient(() => ChildProcess.fork(workerEntry))
+        }
+      }
+    })
   )
+)

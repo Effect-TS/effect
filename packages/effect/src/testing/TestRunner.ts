@@ -1,19 +1,23 @@
 /**
- * Runs test files on the workers of a `TestRpc.Client`, and merges what they
- * report into one stream.
+ * Runs test files as jobs on workers, and merges what they report into one
+ * stream.
  *
  * **Details**
  *
- * - {@link stream} runs files and reports each one's events in a
+ * - A {@link Job} is a file to run and the {@link WorkerSpec} it needs: in the
+ *   same process, on a worker thread or in a child process, and whether it
+ *   needs a worker of its own (`isolate`). Jobs usually come from the projects
+ *   of a `TestConfig`.
+ * - {@link Workers} spawns a worker for a spec. The platform provides it, and
+ *   {@link layerWorkersInProcess} runs files in the same process.
+ * - {@link stream} schedules jobs on workers, at most `maxWorkers` at a time:
+ *   an isolated job gets a fresh worker that is closed after it, and other
+ *   jobs reuse an idle worker with the same spec. Each file's events come in a
  *   {@link FileEvent}, between a {@link FileStarted} and a {@link FileEnded}.
- *   A file that can't be loaded, or whose worker fails, reports a
+ *   A file that can't be loaded, times out, or whose worker fails reports a
  *   {@link FileFailed}.
- * - {@link run} runs files and returns a {@link Summary}.
- * - {@link list} lists the suites and tests of files without running them.
- * - Where files run is the `TestRpc.Client` provided:
- *   `TestRpc.layerClientInProcess` runs them in the same process, and
- *   `TestRpc.layerClient` over `RpcClient.layerProtocolWorker` on a pool of
- *   workers.
+ * - {@link run} returns the {@link Summary} of a run, and {@link list} lists
+ *   the suites and tests of jobs without running them.
  *
  * **Example** (Running files in the same process)
  *
@@ -30,8 +34,10 @@
  *   TestRpc.Loader.of({ load: (file) => Effect.succeed(files[file as keyof typeof files]) })
  * )
  *
- * const program = TestRunner.run(["math.ts"]).pipe(
- *   Effect.provide(TestRpc.layerClientInProcess.pipe(Layer.provide(loader)))
+ * const program = TestRunner.run([
+ *   { file: "math.ts", worker: { kind: "inProcess", isolate: false } }
+ * ]).pipe(
+ *   Effect.provide(TestRunner.layerWorkersInProcess.pipe(Layer.provide(loader)))
  * )
  * ```
  *
@@ -39,12 +45,128 @@
  * @since 4.1.8
  */
 import * as Cause from "../Cause.ts"
+import * as Context from "../Context.ts"
+import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
+import * as Exit from "../Exit.ts"
+import * as Layer from "../Layer.ts"
 import type * as RpcClientError from "../rpc/RpcClientError.ts"
 import * as Schema from "../Schema.ts"
+import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
+import { WorkerError, WorkerSpawnError } from "../workers/WorkerError.ts"
+import * as Test from "./Test.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 import * as TestRpc from "./TestRpc.ts"
+
+// -----------------------------------------------------------------------------
+// Jobs and workers
+// -----------------------------------------------------------------------------
+
+/**
+ * What a job needs from the worker it runs on.
+ *
+ * **Details**
+ *
+ * - `kind`: `"inProcess"` runs the file in the host's own process, `"thread"`
+ *   on a worker thread, and `"process"` in a child process.
+ * - `isolate`: the job gets a fresh worker, closed after it, so nothing one
+ *   file does to its process reaches another. Without it, jobs with an equal
+ *   spec share workers. In the same process nothing is isolated: files share
+ *   the host's modules.
+ *
+ * Workers with equal specs are interchangeable.
+ *
+ * @stability unstable
+ * @category jobs
+ * @since 4.1.8
+ */
+export const WorkerSpec = Schema.Struct({
+  kind: Schema.Literals(["inProcess", "thread", "process"]),
+  isolate: Schema.Boolean
+})
+
+/**
+ * What a job needs from the worker it runs on.
+ *
+ * @stability unstable
+ * @category jobs
+ * @since 4.1.8
+ */
+export type WorkerSpec = typeof WorkerSpec.Type
+
+const keyOf = (spec: WorkerSpec): string => `${spec.kind}:${spec.isolate}`
+
+/**
+ * A test file to run, with what it needs: the {@link WorkerSpec} of its
+ * worker, the options it runs with, and how long it may take.
+ *
+ * **Details**
+ *
+ * - `project`: the project the file belongs to, reported with it.
+ * - `run`: the options the file runs with (`TestExecutor.RunOptions`).
+ * - `timeout`: the longest the file may take. When it passes, the file fails
+ *   and its worker is closed.
+ *
+ * @stability unstable
+ * @category jobs
+ * @since 4.1.8
+ */
+export interface Job {
+  readonly file: string
+  readonly project?: string | undefined
+  readonly worker: WorkerSpec
+  readonly run?: TestExecutor.RunOptions | undefined
+  readonly timeout?: Duration.Input | undefined
+}
+
+/**
+ * Spawns workers. A worker is a `TestRpc.Client` connected to one worker that
+ * serves `TestRpc.layerWorker`, closed with the scope it was spawned in.
+ *
+ * **Details**
+ *
+ * `capacity` is how many workers the platform suggests running at once, the
+ * default of `maxWorkers`.
+ *
+ * @stability unstable
+ * @category workers
+ * @since 4.1.8
+ */
+export class Workers extends Context.Service<Workers, {
+  readonly capacity: number | "unbounded"
+  readonly spawn: (spec: WorkerSpec) => Effect.Effect<TestRpc.Client["Service"], WorkerError, Scope.Scope>
+}>()("effect/testing/TestRunner/Workers") {}
+
+/**
+ * Spawns `"inProcess"` workers only, which run files in the same process with
+ * the `TestRpc.Loader` provided. Other kinds fail to spawn.
+ *
+ * @stability unstable
+ * @category workers
+ * @since 4.1.8
+ */
+export const layerWorkersInProcess: Layer.Layer<Workers, never, TestRpc.Loader> = Layer.effect(
+  Workers,
+  Effect.gen(function*() {
+    const context = yield* Effect.context<TestRpc.Loader>()
+    return Workers.of({
+      capacity: "unbounded",
+      spawn: (spec) =>
+        spec.kind === "inProcess"
+          ? Effect.map(Layer.build(TestRpc.layerClientInProcess), Context.get(TestRpc.Client)).pipe(
+            Effect.provide(context)
+          )
+          : Effect.fail(
+            new WorkerError({
+              reason: new WorkerSpawnError({
+                message: `Only "inProcess" workers run in the same process, not "${spec.kind}"`
+              })
+            })
+          )
+    })
+  })
+)
 
 // -----------------------------------------------------------------------------
 // Events
@@ -57,7 +179,10 @@ import * as TestRpc from "./TestRpc.ts"
  * @category events
  * @since 4.1.8
  */
-export const FileStarted = Schema.TaggedStruct("FileStarted", { file: Schema.String })
+export const FileStarted = Schema.TaggedStruct("FileStarted", {
+  file: Schema.String,
+  project: Schema.optional(Schema.String)
+})
 
 /**
  * A file started running.
@@ -88,8 +213,14 @@ export const FileEvent = Schema.TaggedStruct("FileEvent", { file: Schema.String,
 export type FileEvent = typeof FileEvent.Type
 
 /**
- * A file could not run to its end: it could not be loaded, or its worker
- * failed. Whatever it reported before stays reported.
+ * A file could not run to its end: it could not be loaded, it timed out, or
+ * its worker failed.
+ *
+ * **Details**
+ *
+ * Whatever the file reported before stays reported. Tests and suites it
+ * started without ending them end first, the tests as failed with the same
+ * cause, so every start has an end.
  *
  * @stability unstable
  * @category events
@@ -213,7 +344,7 @@ export const summarize = (summary: Summary, event: Event): Summary => {
 }
 
 // -----------------------------------------------------------------------------
-// Running
+// Scheduling
 // -----------------------------------------------------------------------------
 
 /**
@@ -221,97 +352,245 @@ export const summarize = (summary: Summary, event: Event): Summary => {
  *
  * **Details**
  *
- * - `concurrency`: how many files run at once. All of them by default, so the
- *   `TestRpc.Client` decides: a pool of workers runs as many as it has
- *   workers, and the same process runs all of them.
- * - `run`: the options each file runs with (`TestExecutor.RunOptions`).
+ * - `maxWorkers`: how many workers live at once, which is also how many jobs
+ *   run at once. The `capacity` of the {@link Workers} by default.
+ * - `bail`: after this many failed tests, suites and files, no new file
+ *   starts. Files already running finish and are reported.
  *
  * @stability unstable
  * @category running
  * @since 4.1.8
  */
 export interface RunOptions {
-  readonly concurrency?: number | "unbounded" | undefined
-  readonly run?: TestExecutor.RunOptions | undefined
+  readonly maxWorkers?: number | "unbounded" | undefined
+  readonly bail?: number | undefined
 }
 
-const runFile = (client: TestRpc.Client["Service"], file: string, options: TestExecutor.RunOptions | undefined) =>
-  Stream.make<Array<Event>>({ _tag: "FileStarted", file }).pipe(
-    Stream.concat(
-      client.Run({ file, options }).pipe(
-        Stream.map((event): Event => ({ _tag: "FileEvent", file, event })),
-        Stream.catchCause((cause: Cause.Cause<TestRpc.LoadError | RpcClientError.RpcClientError>) =>
-          // an interruption has no errors, and stops the run rather than failing the file
-          Cause.hasInterruptsOnly(cause) ? Stream.failCause(cause as Cause.Cause<never>) : Stream.make<Array<Event>>({
-            _tag: "FileFailed",
-            file,
-            cause
-          })
+interface Pooled {
+  readonly key: string
+  readonly client: TestRpc.Client["Service"]
+  readonly close: Effect.Effect<void>
+}
+
+// The live workers of a run: isolated jobs get a fresh worker, others reuse an
+// idle one with the same spec. A job that needs a new worker when `maxWorkers`
+// are alive closes the idle worker that waited longest. Jobs run at most
+// `maxWorkers` at a time, so then there is one.
+const makePool = Effect.fnUntraced(function*(workers: Workers["Service"], maxWorkers: number | "unbounded") {
+  const idle: Array<Pooled> = []
+  let live = 0
+  yield* Effect.addFinalizer(() => Effect.forEach(idle.splice(0), (worker) => worker.close, { discard: true }))
+
+  const spawn = (spec: WorkerSpec): Effect.Effect<Pooled, WorkerError> =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function*() {
+        const scope = yield* Scope.make()
+        const released = Effect.sync(() => {
+          live--
+        })
+        const client = yield* restore(Scope.provide(workers.spawn(spec), scope)).pipe(
+          Effect.onError((cause) => Effect.andThen(Scope.close(scope, Exit.failCause(cause)), released))
         )
-      )
+        return { key: keyOf(spec), client, close: Effect.andThen(Scope.close(scope, Exit.void), released) }
+      })
+    )
+
+  const acquire = (spec: WorkerSpec): Effect.Effect<Pooled, WorkerError> =>
+    Effect.suspend(() => {
+      if (!spec.isolate) {
+        const index = idle.findIndex((worker) => worker.key === keyOf(spec))
+        if (index >= 0) return Effect.succeed(idle.splice(index, 1)[0])
+      }
+      const evict = maxWorkers !== "unbounded" && live >= maxWorkers ? idle.shift()?.close ?? Effect.void : Effect.void
+      live++
+      return Effect.andThen(evict, spawn(spec))
+    })
+
+  const release = (worker: Pooled, spec: WorkerSpec, reusable: boolean): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      if (spec.isolate || !reusable) return worker.close
+      idle.push(worker)
+      return Effect.void
+    })
+
+  return { acquire, release } as const
+})
+
+type Pool = Effect.Success<ReturnType<typeof makePool>>
+
+// The tests and suites of a file that started without ending, to end them
+// when the file fails.
+const makeOpenEvents = () => {
+  const suites: Array<TestExecutor.SuiteStarted> = []
+  const tests = new Map<string, TestExecutor.TestStarted>()
+  return {
+    record: (event: TestExecutor.Event): void => {
+      switch (event._tag) {
+        case "SuiteStarted":
+          suites.push(event)
+          break
+        case "SuiteEnded": {
+          for (let index = suites.length - 1; index >= 0; index--) {
+            if (suites[index].id === event.id) {
+              suites.splice(index, 1)
+              break
+            }
+          }
+          break
+        }
+        case "TestStarted":
+          tests.set(event.id, event)
+          break
+        case "TestEnded":
+          tests.delete(event.id)
+          break
+      }
+    },
+    end: (cause: Cause.Cause<unknown>): Array<TestExecutor.Event> => [
+      ...Array.from(tests.values(), (test): TestExecutor.Event => ({
+        _tag: "TestEnded",
+        id: test.id,
+        labels: test.labels,
+        result: Test.failed(cause, test.annotations),
+        duration: Duration.zero
+      })),
+      ...suites.reverse().map((suite): TestExecutor.Event => ({
+        _tag: "SuiteEnded",
+        id: suite.id,
+        labels: suite.labels
+      }))
+    ]
+  }
+}
+
+const runJob = (pool: Pool, job: Job): Stream.Stream<Event> => {
+  const { file } = job
+  const open = makeOpenEvents()
+  const events = Stream.unwrap(Effect.map(pool.acquire(job.worker), (worker) => {
+    const run = worker.client.Run({ file, options: job.run })
+    const timeout = job.timeout
+    const timed = timeout === undefined ? run : Stream.timeoutOrElse(run, {
+      duration: timeout,
+      orElse: () =>
+        Stream.fail(
+          new Cause.TimeoutError(`${file} took longer than ${Duration.format(Duration.fromInputUnsafe(timeout))}`)
+        )
+    })
+    return timed.pipe(
+      Stream.map((event): Event => {
+        open.record(event)
+        return { _tag: "FileEvent", file, event }
+      }),
+      // a worker whose file failed or timed out may be broken or still busy
+      Stream.onExit((exit) => pool.release(worker, job.worker, Exit.isSuccess(exit)))
+    )
+  }))
+  return Stream.make<Array<Event>>(
+    job.project === undefined ? { _tag: "FileStarted", file } : { _tag: "FileStarted", file, project: job.project }
+  ).pipe(
+    Stream.concat(
+      Stream.catchCause(events, (cause: Cause.Cause<unknown>) =>
+        // an interruption has no errors, and stops the run rather than failing the file
+        Cause.hasInterruptsOnly(cause) ? Stream.failCause(cause as Cause.Cause<never>) : Stream.fromIterable<Event>([
+          ...open.end(cause).map((event): Event => ({ _tag: "FileEvent", file, event })),
+          { _tag: "FileFailed", file, cause }
+        ]))
     ),
     Stream.concat(Stream.make<Array<Event>>({ _tag: "FileEnded", file }))
   )
+}
+
+const failuresOf = (event: Event): number => summarize(emptySummary, event).failed
 
 /**
- * Runs files on the `TestRpc.Client` provided, as a stream of their
- * {@link Event}s.
+ * Runs jobs on workers spawned by the {@link Workers} provided, as a stream of
+ * their {@link Event}s.
  *
  * **Details**
  *
- * The events of files that run at once are interleaved; the events of one
- * file keep their order. Stopping the stream stops every file still running.
+ * Jobs start in the order given, as workers are free. The events of files
+ * that run at once are interleaved; the events of one file keep their order.
+ * Stopping the stream stops every file still running and closes every
+ * worker.
  *
  * @stability unstable
  * @category running
  * @since 4.1.8
  */
-export const stream = (files: Iterable<string>, options?: RunOptions): Stream.Stream<Event, never, TestRpc.Client> =>
-  Stream.unwrap(Effect.map(
-    Effect.service(TestRpc.Client),
-    (client) =>
-      Stream.flatMap(
-        Stream.fromIterable(files),
-        (file) => runFile(client, file, options?.run),
-        { concurrency: options?.concurrency ?? "unbounded" }
-      )
-  ))
+export const stream = (jobs: Iterable<Job>, options?: RunOptions): Stream.Stream<Event, never, Workers> =>
+  Stream.unwrap(Effect.gen(function*() {
+    const workers = yield* Workers
+    const maxWorkers = options?.maxWorkers ?? workers.capacity
+    const pool = yield* makePool(workers, maxWorkers)
+    const bail = options?.bail
+    let failures = 0
+    return Stream.flatMap(
+      Stream.fromIterable(jobs),
+      (job) =>
+        Stream.unwrap(Effect.sync(() =>
+          bail !== undefined && failures >= bail
+            ? Stream.empty
+            : Stream.tap(runJob(pool, job), (event) =>
+              Effect.sync(() => {
+                failures += failuresOf(event)
+              }))
+        )),
+      { concurrency: maxWorkers }
+    )
+  }))
 
 /**
- * Runs files on the `TestRpc.Client` provided and returns their
- * {@link Summary}. `onEvent` sees each {@link Event} as it happens.
+ * Runs jobs on workers spawned by the {@link Workers} provided and returns
+ * their {@link Summary}. `onEvent` sees each {@link Event} as it happens.
  *
  * @stability unstable
  * @category running
  * @since 4.1.8
  */
 export const run = (
-  files: Iterable<string>,
+  jobs: Iterable<Job>,
   options?: RunOptions & { readonly onEvent?: ((event: Event) => Effect.Effect<void>) | undefined }
-): Effect.Effect<Summary, never, TestRpc.Client> => {
-  const events = stream(files, options)
+): Effect.Effect<Summary, never, Workers> => {
+  const events = stream(jobs, options)
   const onEvent = options?.onEvent
   return Stream.runFold(onEvent === undefined ? events : Stream.tap(events, onEvent), () => emptySummary, summarize)
 }
 
 /**
- * Lists the suites and tests of files without running them, by file.
+ * Lists the suites and tests of jobs without running them, by file, on
+ * workers spawned by the {@link Workers} provided.
  *
  * @stability unstable
  * @category listing
  * @since 4.1.8
  */
 export const list = (
-  files: Iterable<string>,
-  options?: { readonly select?: TestExecutor.Selection | undefined }
+  jobs: Iterable<Job>,
+  options?: {
+    readonly select?: TestExecutor.Selection | undefined
+    readonly maxWorkers?: number | "unbounded" | undefined
+  }
 ): Effect.Effect<
   ReadonlyArray<{ readonly file: string; readonly nodes: ReadonlyArray<TestExecutor.Node> }>,
-  TestRpc.LoadError | RpcClientError.RpcClientError,
-  TestRpc.Client
+  TestRpc.LoadError | RpcClientError.RpcClientError | WorkerError,
+  Workers
 > =>
-  Effect.flatMap(Effect.service(TestRpc.Client), (client) =>
-    Effect.forEach(
-      files,
-      (file) => Effect.map(client.List({ file, select: options?.select }), (nodes) => ({ file, nodes })),
-      { concurrency: "unbounded" }
-    ))
+  Effect.scoped(Effect.gen(function*() {
+    const workers = yield* Workers
+    const maxWorkers = options?.maxWorkers ?? workers.capacity
+    const pool = yield* makePool(workers, maxWorkers)
+    return yield* Effect.forEach(
+      jobs,
+      (job) =>
+        Effect.acquireUseRelease(
+          pool.acquire(job.worker),
+          (worker) =>
+            Effect.map(
+              worker.client.List({ file: job.file, select: options?.select }),
+              (nodes) => ({ file: job.file, nodes })
+            ),
+          (worker, exit) => pool.release(worker, job.worker, Exit.isSuccess(exit))
+        ),
+      { concurrency: maxWorkers }
+    )
+  }))
