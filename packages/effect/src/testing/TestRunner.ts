@@ -16,8 +16,7 @@
  *   {@link FileEvent}, between a {@link FileStarted} and a {@link FileEnded}.
  *   A file that can't be loaded, times out, or whose worker fails reports a
  *   {@link FileFailed}.
- * - {@link run} returns the {@link Summary} of a run, and {@link list} lists
- *   the suites and tests of jobs without running them.
+ * - {@link run} returns the {@link Summary} of a run.
  *
  * **Example** (Running files in the same process)
  *
@@ -50,7 +49,6 @@ import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Layer from "../Layer.ts"
-import type * as RpcClientError from "../rpc/RpcClientError.ts"
 import * as Schema from "../Schema.ts"
 import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
@@ -555,42 +553,3 @@ export const run = (
   const onEvent = options?.onEvent
   return Stream.runFold(onEvent === undefined ? events : Stream.tap(events, onEvent), () => emptySummary, summarize)
 }
-
-/**
- * Lists the suites and tests of jobs without running them, by file, on
- * workers spawned by the {@link Workers} provided.
- *
- * @stability unstable
- * @category listing
- * @since 4.1.8
- */
-export const list = (
-  jobs: Iterable<Job>,
-  options?: {
-    readonly select?: TestExecutor.Selection | undefined
-    readonly maxWorkers?: number | "unbounded" | undefined
-  }
-): Effect.Effect<
-  ReadonlyArray<{ readonly file: string; readonly nodes: ReadonlyArray<TestExecutor.Node> }>,
-  TestRpc.LoadError | RpcClientError.RpcClientError | WorkerError,
-  Workers
-> =>
-  Effect.scoped(Effect.gen(function*() {
-    const workers = yield* Workers
-    const maxWorkers = options?.maxWorkers ?? workers.capacity
-    const pool = yield* makePool(workers, maxWorkers)
-    return yield* Effect.forEach(
-      jobs,
-      (job) =>
-        Effect.acquireUseRelease(
-          pool.acquire(job.worker),
-          (worker) =>
-            Effect.map(
-              worker.client.List({ file: job.file, select: options?.select }),
-              (nodes) => ({ file: job.file, nodes })
-            ),
-          (worker, exit) => pool.release(worker, job.worker, Exit.isSuccess(exit))
-        ),
-      { concurrency: maxWorkers }
-    )
-  }))

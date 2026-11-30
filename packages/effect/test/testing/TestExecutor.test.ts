@@ -246,29 +246,7 @@ describe("TestExecutor", () => {
         }))
     })
 
-    describe("listing and selection", () => {
-      const describeNode = (node: TestExecutor.Node) => `${node._tag} ${node.id}`
-
-      it("list shows what a run would reach, with its ids, without running anything", () => {
-        let produced = false
-        const spec = Test.suite("s", [
-          Test.test("a", () => {}).pipe(Test.tag("db")),
-          Test.suite("inner", [Test.test("b", () => {})]).pipe(Test.beforeAll(Effect.die("must not run"))),
-          Test.suite("dynamic", () => {
-            produced = true
-            return []
-          })
-        ])
-        const nodes = TestExecutor.list(spec)
-        assert.deepStrictEqual(nodes.map(describeNode), ["Suite ", "Test 0", "Suite 1", "Test 1/0", "Dynamic 2"])
-        assert.deepStrictEqual(nodes[1].labels, ["s", "a"])
-        assert.deepStrictEqual(
-          TestAnnotation.get((nodes[1] as TestExecutor.TestNode).annotations, TestAnnotation.tagged),
-          ["db"]
-        )
-        assert.isFalse(produced)
-      })
-
+    describe("selection", () => {
       // ids: "0" db suite (with setup) > "0/0" a; "1" b; "2" dynamic > "2/0" c, "2/1" d
       const tagged = (log: Array<string>) =>
         Test.suite("s", [
@@ -300,11 +278,6 @@ describe("TestExecutor", () => {
             assert.deepStrictEqual(entries, log)
           }))
       }
-
-      it("list applies a selection the way a run does", () => {
-        const nodes = TestExecutor.list(tagged([]), { select: { tags: ["unit"] } })
-        assert.deepStrictEqual(nodes.map(describeNode), ["Suite ", "Test 1", "Dynamic 2"])
-      })
     })
   })
 

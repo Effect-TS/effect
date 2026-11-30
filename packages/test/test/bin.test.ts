@@ -26,11 +26,10 @@ describe("effect-test", () => {
     assert.notInclude(stdout, "strings.test.ts")
   }, 30_000)
 
-  it("selects tests by tag, and lists them", () => {
-    const { status, stdout } = effectTest(fixture("project"), "--tag", "slow", "--list")
+  it("selects tests by tag", () => {
+    const { status, stdout } = effectTest(fixture("project"), "--tag", "slow")
     assert.strictEqual(status, 0)
-    assert.include(stdout, "specs/math.test.ts › math › divides")
-    assert.notInclude(stdout, "adds")
+    assert.include(stdout, "✓ [math] specs/math.test.ts (1 passed)")
   }, 30_000)
 
   it("exits with 2 when the arguments are wrong", () => {

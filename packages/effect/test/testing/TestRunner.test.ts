@@ -137,7 +137,6 @@ describe("TestRunner", () => {
         capacity: 1,
         spawn: () =>
           Effect.succeed(TestRpc.Client.of({
-            List: () => Effect.succeed([]),
             Run: () =>
               Stream.make(
                 { _tag: "SuiteStarted" as const, id: "", labels: [] },
@@ -242,15 +241,6 @@ describe("TestRunner", () => {
       )
       assert.deepStrictEqual(events.filter((event) => event._tag === "FileStarted").map((event) => event.file), [
         "b.ts"
-      ])
-    }).pipe(Effect.provide(inProcess(files))))
-
-  it.effect("list lists the suites and tests of each job", () =>
-    Effect.gen(function*() {
-      const listed = yield* TestRunner.list([job("a.ts"), job("b.ts")])
-      assert.deepStrictEqual(listed.map(({ file, nodes }) => `${file}: ${nodes.map((node) => node.id).join(",")}`), [
-        "a.ts: ,adds",
-        "b.ts: ,math,math/0,math/1"
       ])
     }).pipe(Effect.provide(inProcess(files))))
 })

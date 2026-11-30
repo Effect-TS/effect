@@ -10,7 +10,6 @@ effect-test math                 # run the files whose path contains "math"
 effect-test --project unit       # run the files of the project "unit"
 effect-test --name adds          # run the tests whose name contains "adds"
 effect-test --tag slow           # run the tests tagged "slow"
-effect-test --list               # list the tests instead of running them
 ```
 
 The exit code is 0 when nothing failed, 1 when a test, suite or file failed, and 2 when the configuration or the arguments are wrong.

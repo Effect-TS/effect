@@ -8,10 +8,9 @@
  * - {@link run} walks specs and returns a {@link Summary}; {@link stream} walks
  *   them as a stream of {@link Event}s. Ids are positions in the spec, so they
  *   are the same in every run of the same specs.
- * - {@link list} lists the suites and tests of specs without running them, and
- *   a {@link Selection} picks which tests run.
- * - Events, nodes, selections and options are Schemas, so a host and a worker
- *   can exchange them (`TestRpc`).
+ * - A {@link Selection} picks which tests run.
+ * - Events, selections and options are Schemas, so a host and a worker can
+ *   exchange them (`TestRpc`).
  *
  * **Example** (Running specs)
  *
@@ -300,12 +299,12 @@ export const summarize = (summary: Summary, event: Event): Summary => {
 }
 
 // -----------------------------------------------------------------------------
-// Files, selection and listing
+// Files and selection
 // -----------------------------------------------------------------------------
 
 /**
- * What {@link run}, {@link stream} and {@link list} take: one spec, or the
- * specs of a file by name.
+ * What {@link run} and {@link stream} take: one spec, or the specs of a file
+ * by name.
  *
  * **Details**
  *
@@ -448,142 +447,6 @@ const childId = (parent: string, key: string | number) => parent === "" ? `${key
 // The children of the root group when specs are given by name.
 const rootEntries = (specs: Specs): ReadonlyArray<readonly [string, Test.Spec<any>]> | undefined =>
   Test.isSpec(specs) ? undefined : Object.entries(specs)
-
-/**
- * A suite in a {@link list}.
- *
- * @stability unstable
- * @category files
- * @since 4.1.8
- */
-export const SuiteNode = Schema.TaggedStruct("Suite", {
-  id: Schema.String,
-  labels: Schema.Array(Schema.String)
-})
-
-/**
- * A suite in a {@link list}.
- *
- * @stability unstable
- * @category files
- * @since 4.1.8
- */
-export type SuiteNode = typeof SuiteNode.Type
-
-/**
- * A dynamic suite in a {@link list}: its children are only known once it runs.
- *
- * @stability unstable
- * @category files
- * @since 4.1.8
- */
-export const DynamicNode = Schema.TaggedStruct("Dynamic", {
-  id: Schema.String,
-  labels: Schema.Array(Schema.String)
-})
-
-/**
- * A dynamic suite in a {@link list}: its children are only known once it runs.
- *
- * @stability unstable
- * @category files
- * @since 4.1.8
- */
-export type DynamicNode = typeof DynamicNode.Type
-
-/**
- * A test in a {@link list}, with the annotations known before it runs.
- *
- * @stability unstable
- * @category files
- * @since 4.1.8
- */
-export const TestNode = Schema.TaggedStruct("Test", {
-  id: Schema.String,
-  labels: Schema.Array(Schema.String),
-  annotations: TestAnnotation.Annotations
-})
-
-/**
- * A test in a {@link list}, with the annotations known before it runs.
- *
- * @stability unstable
- * @category files
- * @since 4.1.8
- */
-export type TestNode = typeof TestNode.Type
-
-/**
- * A node in a {@link list}.
- *
- * @stability unstable
- * @category files
- * @since 4.1.8
- */
-export const Node = Schema.Union([SuiteNode, DynamicNode, TestNode])
-
-/**
- * A node in a {@link list}.
- *
- * @stability unstable
- * @category files
- * @since 4.1.8
- */
-export type Node = typeof Node.Type
-
-/**
- * Lists the suites and tests of specs without running anything, in the order a
- * run with one child at a time reaches them, and with the ids a run gives
- * them.
- *
- * **Details**
- *
- * A dynamic suite is listed as one {@link DynamicNode}. With `select`, only
- * what a run with that {@link Selection} would reach is listed.
- *
- * @stability unstable
- * @category files
- * @since 4.1.8
- */
-export const list = (specs: Specs, options?: { readonly select?: Selection | undefined }): ReadonlyArray<Node> => {
-  const selection = options?.select
-  const nodes: Array<Node> = []
-  const group = (
-    entries: ReadonlyArray<readonly [string, Test.Spec<any>]>,
-    id: string,
-    labels: ReadonlyArray<string>
-  ) => {
-    const children = selection === undefined
-      ? entries
-      : entries.filter(([childKey, child]) => hasSelected(child, childId(id, childKey), labels, selection))
-    if (selection !== undefined && children.length === 0) return
-    nodes.push({ _tag: "Suite", id, labels })
-    for (const [key, child] of children) visit(child, childId(id, key), labels)
-  }
-  const visit = (spec: Test.Spec<any>, id: string, labels: ReadonlyArray<string>): void => {
-    switch (spec._tag) {
-      case "Labeled":
-        return visit(spec.spec, id, [...labels, spec.label])
-      case "Exec":
-      case "Around":
-        return visit(spec.spec, id, labels)
-      case "Multiple":
-        return group(spec.specs.map((child, index) => [String(index), child] as const), id, labels)
-      case "Dynamic":
-        nodes.push({ _tag: "Dynamic", id, labels })
-        return
-      case "Case":
-        nodes.push({ _tag: "Test", id, labels, annotations: spec.annotations })
-        return
-    }
-  }
-  const entries = rootEntries(specs)
-  if (entries !== undefined) group(entries, "", [])
-  else if (selection === undefined || hasSelected(specs as Test.Spec<any>, "", [], selection)) {
-    visit(specs as Test.Spec<any>, "", [])
-  }
-  return nodes
-}
 
 // -----------------------------------------------------------------------------
 // Running

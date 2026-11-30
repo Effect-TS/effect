@@ -62,18 +62,6 @@ describe("TestRpc", () => {
       Context.get(TestRpc.Client)
     )
 
-    it.effect("List lists the tests of a file", () =>
-      Effect.gen(function*() {
-        const nodes = yield* (yield* client).List({ file: "math.ts" })
-        assert.deepStrictEqual(nodes.map((node) => `${node._tag} ${node.id}`), [
-          "Suite ",
-          "Suite addition",
-          "Test addition/0",
-          "Test addition/1",
-          "Test unit"
-        ])
-      }))
-
     it.effect("Run streams the events of a file, honouring the run options", () =>
       Effect.gen(function*() {
         const events = yield* Stream.runCollect(
@@ -108,7 +96,7 @@ describe("TestRpc", () => {
 
     it.effect("a file the loader can't read fails with a LoadError", () =>
       Effect.gen(function*() {
-        const error = yield* Effect.flip((yield* client).List({ file: "missing.ts" }))
+        const error = yield* Effect.flip(Stream.runCollect((yield* client).Run({ file: "missing.ts" })))
         assert.instanceOf(error, TestRpc.LoadError)
         assert.strictEqual(error.file, "missing.ts")
       }))

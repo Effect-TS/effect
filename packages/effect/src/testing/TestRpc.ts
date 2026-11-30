@@ -3,9 +3,9 @@
  *
  * **Details**
  *
- * - {@link TestRpcs} is the contract: `List` lists the tests of a file without
- *   running them, and `Run` runs a file as a stream of `TestExecutor.Event`s. Requests,
- *   events and errors are Schemas, so they cross any RPC transport.
+ * - {@link TestRpcs} is the contract: `Run` runs a file as a stream of
+ *   `TestExecutor.Event`s. Requests, events and errors are Schemas, so they
+ *   cross any RPC transport.
  * - A worker serves {@link layerHandlers} with `RpcServer`, over any
  *   `RpcServer.Protocol` (worker threads, Web Workers, stdio, sockets, HTTP).
  *   {@link layerServer} does both. It reads files with a {@link Loader}.
@@ -27,7 +27,6 @@ import * as Rpc from "../rpc/Rpc.ts"
 import * as RpcClient from "../rpc/RpcClient.ts"
 import type * as RpcClientError from "../rpc/RpcClientError.ts"
 import * as RpcGroup from "../rpc/RpcGroup.ts"
-import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as RpcServer from "../rpc/RpcServer.ts"
 import * as RpcTest from "../rpc/RpcTest.ts"
 import * as Schema from "../Schema.ts"
@@ -37,7 +36,6 @@ import type * as Worker from "../workers/Worker.ts"
 import type { WorkerError } from "../workers/WorkerError.ts"
 import type * as WorkerRunner from "../workers/WorkerRunner.ts"
 import type * as Test from "./Test.ts"
-import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 
 /**
@@ -53,13 +51,10 @@ export class LoadError extends Schema.TaggedError<LoadError>("effect/testing/Tes
 }) {}
 
 /**
- * The requests a host sends to a worker.
+ * The requests a host sends to a worker: `Run` runs a file, as
+ * `TestExecutor.stream` does, and streams its events.
  *
  * **Details**
- *
- * - `List` returns the suites and tests of a file, as `TestExecutor.list` does, without
- *   running anything.
- * - `Run` runs a file, as `TestExecutor.stream` does, and streams its events.
  *
  * A file is whatever the worker's {@link Loader} takes, such as a module path.
  *
@@ -68,14 +63,6 @@ export class LoadError extends Schema.TaggedError<LoadError>("effect/testing/Tes
  * @since 4.1.8
  */
 export class TestRpcs extends RpcGroup.make(
-  Rpc.make("List", {
-    payload: {
-      file: Schema.String,
-      select: Schema.optional(TestExecutor.Selection)
-    },
-    success: Schema.Array(TestExecutor.Node),
-    error: LoadError
-  }),
   Rpc.make("Run", {
     payload: {
       file: Schema.String,
@@ -123,17 +110,6 @@ export const layerImport: Layer.Layer<Loader> = Layer.succeed(
   })
 )
 
-const serializeNode = (
-  node: TestExecutor.Node,
-  codecFor: RpcSerialization.CodecFor
-): Effect.Effect<TestExecutor.Node, Schema.SchemaError> =>
-  node._tag === "Test"
-    ? Effect.map(TestAnnotation.serialize(node.annotations, codecFor), (annotations) => ({ ...node, annotations }))
-    : Effect.succeed(node)
-
-const deserializeNode = (node: TestExecutor.Node, codecFor: RpcSerialization.CodecFor): TestExecutor.Node =>
-  node._tag === "Test" ? { ...node, annotations: TestAnnotation.deserialize(node.annotations, codecFor) } : node
-
 /**
  * The handlers of {@link TestRpcs}, which run files read by the {@link Loader}.
  *
@@ -154,13 +130,6 @@ export const layerHandlers: Layer.Layer<Rpc.ToHandler<RpcGroup.Rpcs<typeof TestR
     const protocol = yield* Effect.serviceOption(RpcServer.Protocol)
     const codecFor = Option.getOrUndefined(Option.map(protocol, (protocol) => protocol.codecFor))
     return TestRpcs.of({
-      List: ({ file, select }) =>
-        Effect.flatMap(loader.load(file), (specs) => {
-          const nodes = TestExecutor.list(specs, { select })
-          return codecFor === undefined
-            ? Effect.succeed(nodes)
-            : Effect.orDie(Effect.forEach(nodes, (node) => serializeNode(node, codecFor)))
-        }),
       Run: ({ file, options }) =>
         Stream.unwrap(Effect.map(loader.load(file), (specs) => {
           const events = TestExecutor.stream(specs, options)
@@ -197,18 +166,14 @@ export const layerWorker: Layer.Layer<never, WorkerError, WorkerRunner.WorkerRun
   .pipe(Layer.provide(RpcServer.layerProtocolWorkerRunner))
 
 /**
- * A host's client for {@link TestRpcs}: lists and runs the files of a worker,
- * or of the same process ({@link layerClientInProcess}).
+ * A host's client for {@link TestRpcs}: runs the files of a worker, or of the
+ * same process ({@link layerClientInProcess}).
  *
  * @stability unstable
  * @category services
  * @since 4.1.8
  */
 export class Client extends Context.Service<Client, {
-  readonly List: (payload: {
-    readonly file: string
-    readonly select?: TestExecutor.Selection | undefined
-  }) => Effect.Effect<ReadonlyArray<TestExecutor.Node>, LoadError | RpcClientError.RpcClientError>
   readonly Run: (payload: {
     readonly file: string
     readonly options?: TestExecutor.RunOptions | undefined
@@ -233,8 +198,6 @@ export const makeClient: Effect.Effect<Client["Service"], never, RpcClient.Proto
     const { codecFor } = yield* RpcClient.Protocol
     const client = yield* RpcClient.make(TestRpcs)
     return Client.of({
-      List: (payload) =>
-        Effect.map(client.List(payload), (nodes) => nodes.map((node) => deserializeNode(node, codecFor))),
       Run: (payload) => Stream.map(client.Run(payload), (event) => TestExecutor.deserializeEvent(event, codecFor))
     })
   }
@@ -264,7 +227,6 @@ export const layerClientInProcess: Layer.Layer<Client, never, Loader> = Layer.ef
   Effect.gen(function*() {
     const client = yield* RpcTest.makeClient(TestRpcs)
     return Client.of({
-      List: (payload) => client.List(payload),
       Run: (payload) => client.Run(payload)
     })
   })

@@ -1,6 +1,6 @@
 /**
  * The command line of the test runner: finds the configuration, discovers the
- * files of its projects, and runs or lists them.
+ * files of its projects, and runs them.
  *
  * **Details**
  *
@@ -39,7 +39,7 @@ import * as Runtime from "effect/Runtime"
 import * as TestConfig from "effect/testing/TestConfig"
 import type * as TestExecutor from "effect/testing/TestExecutor"
 import * as TestReporter from "effect/testing/TestReporter"
-import * as TestRunner from "effect/testing/TestRunner"
+import type * as TestRunner from "effect/testing/TestRunner"
 
 /**
  * The names of a configuration file, in the order they are looked for in each
@@ -141,7 +141,6 @@ export class UsageError extends Data.TaggedError("UsageError")<{
  * - `name`, `tags` and `excludeTags`: the tests that run
  *   (`TestExecutor.Selection`).
  * - `bail` and `maxWorkers`: instead of the configuration's.
- * - `list`: list the suites and tests instead of running them.
  *
  * @stability unstable
  * @category running
@@ -157,7 +156,6 @@ export interface Options {
   readonly excludeTags?: ReadonlyArray<string> | undefined
   readonly bail?: number | undefined
   readonly maxWorkers?: number | undefined
-  readonly list?: boolean | undefined
 }
 
 const nonEmpty = <A>(values: ReadonlyArray<A> | undefined): ReadonlyArray<A> | undefined =>
@@ -178,7 +176,7 @@ const usage = (message: string) => (cause: unknown) =>
   new UsageError({ message: `${message}: ${String(cause)}`, cause })
 
 /**
- * Runs or lists the test files of the configuration, as the command line
+ * Runs the test files of the configuration, as the command line
  * says ({@link Options}), and writes the results to the `Console`.
  *
  * @stability unstable
@@ -218,19 +216,11 @@ export const run = (
       return yield* new UsageError({ message: "no test files found" })
     }
 
-    const maxWorkers = options.maxWorkers ?? config.maxWorkers
-    if (options.list === true) {
-      const listed = yield* Effect.mapError(TestRunner.list(jobs, { select, maxWorkers }), usage("could not list"))
-      for (const { file, nodes } of listed) {
-        for (const node of nodes) {
-          if (node._tag === "Test") yield* Console.log(`${path.relative(root, file)} › ${node.labels.join(" › ")}`)
-        }
-      }
-      return
-    }
-
     const reporter = yield* TestReporter.console({ root })
-    const summary = yield* TestReporter.run(jobs, [reporter], { maxWorkers, bail: options.bail ?? config.bail })
+    const summary = yield* TestReporter.run(jobs, [reporter], {
+      maxWorkers: options.maxWorkers ?? config.maxWorkers,
+      bail: options.bail ?? config.bail
+    })
     if (summary.failed > 0) {
       return yield* new TestsFailed({ failed: summary.failed })
     }
@@ -261,11 +251,7 @@ export const command = Command.make("effect-test", {
     Flag.atLeast(0)
   ),
   bail: Flag.Int("bail").pipe(Flag.withDescription("Start no new file after this many failures"), Flag.optional),
-  maxWorkers: Flag.Int("max-workers").pipe(Flag.withDescription("How many workers run at once"), Flag.optional),
-  list: Flag.Boolean("list").pipe(
-    Flag.withDescription("List the tests instead of running them"),
-    Flag.withDefault(false)
-  )
+  maxWorkers: Flag.Int("max-workers").pipe(Flag.withDescription("How many workers run at once"), Flag.optional)
 }, (input) =>
   Effect.flatMap(Path.Path, (path) =>
     run({
@@ -277,8 +263,7 @@ export const command = Command.make("effect-test", {
       tags: input.tags,
       excludeTags: input.excludeTags,
       bail: Option.getOrUndefined(input.bail),
-      maxWorkers: Option.getOrUndefined(input.maxWorkers),
-      list: input.list
+      maxWorkers: Option.getOrUndefined(input.maxWorkers)
     }).pipe(
       Effect.tapError((error) =>
         error._tag === "UsageError" ? Console.error(`effect-test: ${error.message}`) : Effect.void

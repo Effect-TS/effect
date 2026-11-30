@@ -94,16 +94,6 @@ describe("TestCli", () => {
       assert.strictEqual(lines[2], "✓ [default] src/math.test.ts (1 passed)")
     }).pipe(Effect.provide(cli)))
 
-  it.effect("list lists the tests instead of running them", () =>
-    Effect.gen(function*() {
-      yield* TestCli.run({ cwd: "/repo", list: true })
-      assert.deepStrictEqual(yield* output, [
-        "src/math.test.ts › math › adds",
-        "src/math.test.ts › math › divides",
-        "src/strings.test.ts › concatenates"
-      ])
-    }).pipe(Effect.provide(cli)))
-
   it.effect("wrong arguments and configurations fail with UsageError, which exits with 2", () =>
     Effect.gen(function*() {
       const unknownProject = yield* Effect.flip(TestCli.run({ cwd: "/repo", projects: ["e2e"] }))
