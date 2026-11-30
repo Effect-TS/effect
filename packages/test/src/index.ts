@@ -12,3 +12,9 @@
  * @since 4.1.8
  */
 export * as TestCli from "./TestCli.ts"
+
+/**
+ * @stability unstable
+ * @since 4.1.8
+ */
+export * as TestViteLoader from "./TestViteLoader.ts"

@@ -60,10 +60,17 @@
     "@effect/platform-node": "workspace:^"
   },
   "peerDependencies": {
-    "effect": "workspace:^"
+    "effect": "workspace:^",
+    "vite": ">=8.1.5 <9.0.0"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
-    "effect": "workspace:^"
+    "effect": "workspace:^",
+    "vite": "^8.3.8"
   }
 }
