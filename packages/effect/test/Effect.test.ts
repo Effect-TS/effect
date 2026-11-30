@@ -1154,6 +1154,40 @@ describe("Effect", () => {
         assert.deepStrictEqual(results, [1, 2, 3])
       }))
 
+    it.effect("record reads every field when each execution starts", () =>
+      Effect.gen(function*() {
+        let reads = 0
+        const all = Effect.all({
+          a: Effect.fail("boom"),
+          get b() {
+            reads++
+            return Effect.void
+          }
+        })
+        assert.strictEqual(reads, 0)
+        yield* Effect.flip(all)
+        yield* Effect.flip(all)
+        assert.strictEqual(reads, 2)
+      }))
+
+    it.effect("record defines inherited keys as own properties", () =>
+      Effect.gen(function*() {
+        const key = Symbol("inherited")
+        // oxlint-disable-next-line no-extend-native
+        Object.defineProperty(Object.prototype, key, { set() {}, configurable: true })
+        try {
+          const out = yield* Effect.all(
+            Object.fromEntries([["__proto__", Effect.succeed(1)], [key, Effect.succeed(2)]])
+          )
+          assert.deepStrictEqual(Object.getOwnPropertyDescriptors(out), {
+            ["__proto__"]: { value: 1, writable: true, enumerable: true, configurable: true },
+            [key]: { value: 2, writable: true, enumerable: true, configurable: true }
+          })
+        } finally {
+          delete (Object.prototype as any)[key]
+        }
+      }))
+
     it.effect("record", () =>
       Effect.gen(function*() {
         const results = (yield* Effect.all({

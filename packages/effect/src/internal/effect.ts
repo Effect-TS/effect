@@ -4812,29 +4812,33 @@ export const all = <
   options?: O
 ): Effect.All.Return<Arg, O> => {
   if (isIterable(arg)) {
-    return options?.mode === "result"
-      ? (forEach as any)(arg, result, options)
-      : (forEach as any)(arg, identity, options)
+    return (forEach as any)(arg, options?.mode === "result" ? result : identity, options)
   }
   const fields = arg as Record<PropertyKey, Effect.Effect<any, any, any>>
   if (options?.discard) {
     const effects = InternalRecord.ownEnumerableKeys(fields).map((key) => fields[key])
-    return options.mode === "result"
-      ? (forEach as any)(effects, result, options)
-      : (forEach as any)(effects, identity, options)
+    return (forEach as any)(effects, options.mode === "result" ? result : identity, options)
   }
-  return suspend(() =>
-    map(
-      forEach(
-        InternalRecord.ownEnumerableKeys(fields).map((key) => [key, fields[key]] as const),
-        ([key, effect]) => map(options?.mode === "result" ? result(effect) : effect, (value) => [key, value] as const),
-        {
-          concurrency: options?.concurrency
+  const f = (effect: Effect.Effect<any, any, any>) => options?.mode === "result" ? result(effect) : effect
+  return suspend(() => {
+    const keys = InternalRecord.ownEnumerableKeys(fields)
+    return map(
+      (forEach as any)(keys.map((key) => fields[key]), f, { concurrency: options?.concurrency }),
+      (values: Array<unknown>) => {
+        const out: Record<PropertyKey, unknown> = {}
+        for (let i = 0; i < keys.length; i++) {
+          const key = keys[i]
+          // Like Object.fromEntries, bypass inherited setters such as __proto__
+          if (key in out) {
+            Object.defineProperty(out, key, { value: values[i], writable: true, enumerable: true, configurable: true })
+          } else {
+            out[key] = values[i]
+          }
         }
-      ),
-      Object.fromEntries
+        return out
+      }
     )
-  ) as any
+  }) as any
 }
 
 /** @internal */
