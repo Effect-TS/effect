@@ -15,10 +15,12 @@
 import * as Config from "../Config.ts"
 import * as Effect from "../Effect.ts"
 import * as Sse from "../encoding/Sse.ts"
+import * as Exit from "../Exit.ts"
 import * as HttpClient from "../http/HttpClient.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
 import * as Layer from "../Layer.ts"
 import type * as Redacted from "../Redacted.ts"
+import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import * as Redis from "./Redis.ts"
 
@@ -37,24 +39,32 @@ export interface UpstashRedisOptions {
 const make = Effect.fnUntraced(function*(options: UpstashRedisOptions) {
   const client = yield* HttpClient.HttpClient
 
-  const send = <A = unknown>(command: string, ...args: ReadonlyArray<string>): Effect.Effect<A, Redis.RedisError> =>
-    HttpClientRequest.post(options.url).pipe(
-      HttpClientRequest.bearerToken(options.token),
-      HttpClientRequest.bodyJsonUnsafe([command, ...args]),
-      client.execute,
-      Effect.flatMap((response) => response.json),
-      Effect.flatMap((body) => {
-        const { error, result } = body as { readonly result?: A; readonly error?: string }
-        return error === undefined ? Effect.succeed(result as A) : Effect.fail(new Error(error))
-      }),
-      Effect.mapError((cause) => new Redis.RedisError({ cause }))
-    )
+  const sendWith =
+    (client: HttpClient.HttpClient) =>
+    <A = unknown>(command: string, ...args: ReadonlyArray<string>): Effect.Effect<A, Redis.RedisError> =>
+      HttpClientRequest.post(options.url).pipe(
+        HttpClientRequest.bearerToken(options.token),
+        HttpClientRequest.bodyJsonUnsafe([command, ...args]),
+        client.execute,
+        Effect.flatMap((response) => response.json),
+        Effect.flatMap((body) => {
+          const { error, result } = body as { readonly result?: A; readonly error?: string }
+          return error === undefined ? Effect.succeed(result as A) : Effect.fail(new Error(error))
+        }),
+        Effect.mapError((cause) => new Redis.RedisError({ cause }))
+      )
 
   return yield* Redis.make({
-    send,
-    // Each command is its own HTTP request, so a reserved connection shares the
-    // client and has nothing to close.
-    connect: Effect.succeed({ send, close: Effect.void }),
+    send: sendWith(client),
+    // Each command is its own HTTP request, so a reserved connection is a scope
+    // that aborts its pending requests when closed.
+    connect: Effect.map(Scope.make(), (scope) => ({
+      send: sendWith(client.pipe(
+        HttpClient.withScope,
+        HttpClient.transformResponse(Effect.provideService(Scope.Scope, scope))
+      )),
+      close: Scope.close(scope, Exit.void)
+    })),
     subscribe: (channel, onMessage) =>
       HttpClientRequest.post(`${options.url}/subscribe/${encodeURIComponent(channel)}`).pipe(
         HttpClientRequest.bearerToken(options.token),
