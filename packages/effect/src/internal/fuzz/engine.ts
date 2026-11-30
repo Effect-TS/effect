@@ -191,6 +191,8 @@ export const generate = <A>(
     Model.toEffectGeneration(generator.generate({
       size: input.size,
       shrinks,
+      diagnostics: undefined,
+      diagnosticPath: [],
       biasFactor: input.bias,
       nullPrototype: input.nullPrototype,
       random: Tape.makeTapeRandom(input.words, input.key, used, 0),
