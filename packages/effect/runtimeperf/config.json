@@ -12,6 +12,1961 @@
   },
   "suites": [
     {
+      "name": "schema-binary",
+      "fixtures": [
+        {
+          "file": "suites/schema-binary/fixtures/specialization.ts",
+          "defaults": {
+            "tier": 1,
+            "implementation": "effect",
+            "astTags": [
+              "Objects",
+              "Number",
+              "String",
+              "Declaration"
+            ],
+            "path": "valid",
+            "family": "specialization-setup"
+          },
+          "cases": [
+            {
+              "name": "ordinary-first-after-binary",
+              "export": "ordinaryFirstAfterBinary",
+              "scenario": "ordinary-first-after-binary",
+              "operation": "decode",
+              "size": 2
+            },
+            {
+              "name": "small-codec-construction",
+              "export": "codecConstruction",
+              "scenario": "binary-small-codec-construction",
+              "operation": "construct",
+              "size": 2
+            }
+          ]
+        },
+        {
+          "file": "suites/schema-binary/fixtures/specialization-aot.ts",
+          "defaults": {
+            "tier": 1,
+            "implementation": "effect",
+            "astTags": [
+              "Objects",
+              "Number",
+              "String",
+              "Declaration"
+            ],
+            "path": "valid",
+            "family": "specialization-controls"
+          },
+          "cases": [
+            {
+              "name": "aot-parent-encode",
+              "export": "aotParent",
+              "scenario": "binary-aot-parent-encode",
+              "operation": "encode",
+              "size": 2
+            },
+            {
+              "name": "aot-parent-decode",
+              "export": "aotParentDecode",
+              "scenario": "binary-aot-parent-decode",
+              "operation": "decode",
+              "size": 2
+            }
+          ]
+        },
+        {
+          "file": "suites/schema-binary/fixtures/specialization.ts",
+          "defaults": {
+            "tier": 1,
+            "implementation": "effect",
+            "astTags": [
+              "Objects",
+              "Number",
+              "String",
+              "Declaration"
+            ],
+            "path": "valid",
+            "family": "specialization-controls"
+          },
+          "cases": [
+            {
+              "name": "ordinary-small-after-binary",
+              "export": "ordinarySmall",
+              "scenario": "ordinary-small-after-binary",
+              "operation": "decode",
+              "size": 2
+            },
+            {
+              "name": "ordinary-wide-after-binary",
+              "export": "ordinaryWide",
+              "scenario": "ordinary-wide-after-binary",
+              "operation": "decode",
+              "size": 32
+            },
+            {
+              "name": "checked-after-binary",
+              "export": "checked",
+              "scenario": "checked-after-binary",
+              "operation": "encode",
+              "size": 1
+            },
+            {
+              "name": "jit-parent-encode",
+              "export": "jitParent",
+              "scenario": "binary-jit-parent-encode",
+              "operation": "encode",
+              "size": 2
+            },
+            {
+              "name": "jit-parent-decode",
+              "export": "jitParentDecode",
+              "scenario": "binary-jit-parent-decode",
+              "operation": "decode",
+              "size": 2
+            }
+          ]
+        },
+        {
+          "file": "suites/schema-binary/fixtures/arrays.ts",
+          "defaults": {
+            "tier": 1,
+            "implementation": "effect",
+            "astTags": [
+              "Arrays",
+              "Number",
+              "Declaration"
+            ],
+            "path": "valid",
+            "family": "number-arrays"
+          },
+          "cases": [
+            {
+              "name": "f64-small-encode",
+              "export": "f64SmallEncode",
+              "scenario": "binary-f64-small-encode",
+              "operation": "encode",
+              "size": 32
+            },
+            {
+              "name": "f64-small-decode",
+              "export": "f64SmallDecode",
+              "scenario": "binary-f64-small-decode",
+              "operation": "decode",
+              "size": 32
+            },
+            {
+              "name": "f64-small-direct-encode",
+              "export": "f64SmallDirectEncode",
+              "scenario": "binary-f64-small-direct-encode",
+              "operation": "encode",
+              "size": 32
+            },
+            {
+              "name": "f64-small-direct-decode",
+              "export": "f64SmallDirectDecode",
+              "scenario": "binary-f64-small-direct-decode",
+              "operation": "decode",
+              "size": 32
+            },
+            {
+              "name": "f64-large-encode",
+              "export": "f64LargeEncode",
+              "scenario": "binary-f64-large-encode",
+              "operation": "encode",
+              "size": 1024
+            },
+            {
+              "name": "f64-large-decode",
+              "export": "f64LargeDecode",
+              "scenario": "binary-f64-large-decode",
+              "operation": "decode",
+              "size": 1024
+            },
+            {
+              "name": "f64-large-direct-encode",
+              "export": "f64LargeDirectEncode",
+              "scenario": "binary-f64-large-direct-encode",
+              "operation": "encode",
+              "size": 1024
+            },
+            {
+              "name": "f64-large-direct-decode",
+              "export": "f64LargeDirectDecode",
+              "scenario": "binary-f64-large-direct-decode",
+              "operation": "decode",
+              "size": 1024
+            },
+            {
+              "name": "f64-fingerprint-encode",
+              "export": "f64FingerprintEncode",
+              "scenario": "binary-f64-fingerprint-encode",
+              "operation": "encode",
+              "size": 1024
+            },
+            {
+              "name": "f64-fingerprint-decode",
+              "export": "f64FingerprintDecode",
+              "scenario": "binary-f64-fingerprint-decode",
+              "operation": "decode",
+              "size": 1024
+            },
+            {
+              "name": "varint-encode",
+              "export": "varintEncode",
+              "scenario": "binary-varint-encode",
+              "operation": "encode",
+              "size": 1024
+            },
+            {
+              "name": "varint-decode",
+              "export": "varintDecode",
+              "scenario": "binary-varint-decode",
+              "operation": "decode",
+              "size": 1024
+            },
+            {
+              "name": "decimal-encode",
+              "export": "decimalEncode",
+              "scenario": "binary-decimal-encode",
+              "operation": "encode",
+              "size": 1024
+            },
+            {
+              "name": "decimal-decode",
+              "export": "decimalDecode",
+              "scenario": "binary-decimal-decode",
+              "operation": "decode",
+              "size": 1024
+            },
+            {
+              "name": "optional-number-array-encode",
+              "export": "optionalEncode",
+              "scenario": "binary-optional-number-array-encode",
+              "operation": "encode",
+              "size": 1024
+            },
+            {
+              "name": "optional-number-array-decode",
+              "export": "optionalDecode",
+              "scenario": "binary-optional-number-array-decode",
+              "operation": "decode",
+              "size": 1024
+            }
+          ]
+        },
+        {
+          "file": "suites/schema-binary/fixtures/validation.ts",
+          "defaults": {
+            "tier": 1,
+            "implementation": "effect",
+            "astTags": ["Objects", "Number", "String", "Declaration"],
+            "path": "valid",
+            "family": "validation"
+          },
+          "cases": [
+            {
+              "name": "scalar-encode",
+              "export": "scalarEncode",
+              "scenario": "binary-scalar-encode",
+              "operation": "encode",
+              "size": 1,
+              "family": "validation",
+              "astTags": ["Number", "Declaration"]
+            },
+            {
+              "name": "scalar-first-encode",
+              "export": "scalarFirstEncode",
+              "scenario": "binary-scalar-first-encode",
+              "operation": "construct-encode",
+              "size": 1,
+              "family": "initialization",
+              "astTags": ["Number", "Declaration"]
+            },
+            {
+              "name": "scalar-decode",
+              "export": "scalarDecode",
+              "scenario": "binary-scalar-decode",
+              "operation": "decode",
+              "size": 1,
+              "family": "validation",
+              "astTags": ["Number", "Declaration"]
+            },
+            {
+              "name": "scalar-first-decode",
+              "export": "scalarFirstDecode",
+              "scenario": "binary-scalar-first-decode",
+              "operation": "construct-decode",
+              "size": 1,
+              "family": "initialization",
+              "astTags": ["Number", "Declaration"]
+            },
+            {
+              "name": "small-encode",
+              "export": "smallEncode",
+              "scenario": "binary-small-encode",
+              "operation": "encode",
+              "size": 2,
+              "family": "validation",
+              "astTags": ["Objects", "Number", "Declaration"]
+            },
+            {
+              "name": "small-first-encode",
+              "export": "smallFirstEncode",
+              "scenario": "binary-small-first-encode",
+              "operation": "construct-encode",
+              "size": 2,
+              "family": "initialization",
+              "astTags": ["Objects", "Number", "Declaration"]
+            },
+            {
+              "name": "small-decode",
+              "export": "smallDecode",
+              "scenario": "binary-small-decode",
+              "operation": "decode",
+              "size": 2,
+              "family": "validation",
+              "astTags": ["Objects", "Number", "Declaration"]
+            },
+            {
+              "name": "small-first-decode",
+              "export": "smallFirstDecode",
+              "scenario": "binary-small-first-decode",
+              "operation": "construct-decode",
+              "size": 2,
+              "family": "initialization",
+              "astTags": ["Objects", "Number", "Declaration"]
+            },
+            {
+              "name": "checked-encode",
+              "export": "checkedEncode",
+              "scenario": "binary-checked-encode",
+              "operation": "encode",
+              "size": 2,
+              "family": "validation",
+              "astTags": [
+                "Objects",
+                "Number",
+                "String",
+                "Declaration"
+              ]
+            },
+            {
+              "name": "checked-decode",
+              "export": "checkedDecode",
+              "scenario": "binary-checked-decode",
+              "operation": "decode",
+              "size": 2,
+              "family": "validation",
+              "astTags": [
+                "Objects",
+                "Number",
+                "String",
+                "Declaration"
+              ]
+            },
+            {
+              "name": "transformed-encode",
+              "export": "transformedEncode",
+              "scenario": "binary-transformed-encode",
+              "operation": "encode",
+              "size": 2,
+              "family": "validation",
+              "astTags": [
+                "Objects",
+                "Number",
+                "String",
+                "Declaration"
+              ]
+            },
+            {
+              "name": "transformed-decode",
+              "export": "transformedDecode",
+              "scenario": "binary-transformed-decode",
+              "operation": "decode",
+              "size": 2,
+              "family": "validation",
+              "astTags": [
+                "Objects",
+                "Number",
+                "String",
+                "Declaration"
+              ]
+            },
+            {
+              "name": "small-strict-encode",
+              "export": "smallStrictEncode",
+              "scenario": "binary-small-strict-encode",
+              "operation": "encode",
+              "size": 2,
+              "family": "excess-properties"
+            },
+            {
+              "name": "wide-encode",
+              "export": "wideEncode",
+              "scenario": "binary-wide-encode",
+              "operation": "encode",
+              "size": 32,
+              "family": "validation",
+              "astTags": ["Objects", "Number", "Declaration"]
+            },
+            {
+              "name": "wide-first-encode",
+              "export": "wideFirstEncode",
+              "scenario": "binary-wide-first-encode",
+              "operation": "construct-encode",
+              "size": 32,
+              "family": "initialization",
+              "astTags": ["Objects", "Number", "Declaration"]
+            },
+            {
+              "name": "wide-decode",
+              "export": "wideDecode",
+              "scenario": "binary-wide-decode",
+              "operation": "decode",
+              "size": 32,
+              "family": "validation",
+              "astTags": ["Objects", "Number", "Declaration"]
+            },
+            {
+              "name": "wide-first-decode",
+              "export": "wideFirstDecode",
+              "scenario": "binary-wide-first-decode",
+              "operation": "construct-decode",
+              "size": 32,
+              "family": "initialization",
+              "astTags": ["Objects", "Number", "Declaration"]
+            },
+            {
+              "name": "wide-strict-encode",
+              "export": "wideStrictEncode",
+              "scenario": "binary-wide-strict-encode",
+              "operation": "encode",
+              "size": 32,
+              "family": "excess-properties"
+            },
+            {
+              "name": "rest-encode",
+              "export": "restEncode",
+              "scenario": "binary-rest-encode",
+              "operation": "encode",
+              "size": 33,
+              "family": "validation",
+              "astTags": ["Objects", "Number", "Declaration"]
+            },
+            {
+              "name": "rest-first-encode",
+              "export": "restFirstEncode",
+              "scenario": "binary-rest-first-encode",
+              "operation": "construct-encode",
+              "size": 33,
+              "family": "initialization",
+              "astTags": ["Objects", "Number", "Declaration"]
+            },
+            {
+              "name": "rest-decode",
+              "export": "restDecode",
+              "scenario": "binary-rest-decode",
+              "operation": "decode",
+              "size": 33,
+              "family": "validation",
+              "astTags": ["Objects", "Number", "Declaration"]
+            },
+            {
+              "name": "rest-first-decode",
+              "export": "restFirstDecode",
+              "scenario": "binary-rest-first-decode",
+              "operation": "construct-decode",
+              "size": 33,
+              "family": "initialization",
+              "astTags": ["Objects", "Number", "Declaration"]
+            },
+            {
+              "name": "rest-strict-encode",
+              "export": "restStrictEncode",
+              "scenario": "binary-rest-strict-encode",
+              "operation": "encode",
+              "size": 33,
+              "family": "excess-properties"
+            },
+            {
+              "name": "recursive-encode",
+              "export": "recursiveEncode",
+              "scenario": "binary-recursive-encode",
+              "operation": "encode",
+              "size": 5,
+              "family": "validation",
+              "astTags": ["Objects", "Number", "Declaration", "Suspend", "Arrays"]
+            },
+            {
+              "name": "recursive-first-encode",
+              "export": "recursiveFirstEncode",
+              "scenario": "binary-recursive-first-encode",
+              "operation": "construct-encode",
+              "size": 5,
+              "family": "initialization",
+              "astTags": ["Objects", "Number", "Declaration", "Suspend", "Arrays"]
+            },
+            {
+              "name": "recursive-decode",
+              "export": "recursiveDecode",
+              "scenario": "binary-recursive-decode",
+              "operation": "decode",
+              "size": 5,
+              "family": "validation",
+              "astTags": ["Objects", "Number", "Declaration", "Suspend", "Arrays"]
+            },
+            {
+              "name": "recursive-first-decode",
+              "export": "recursiveFirstDecode",
+              "scenario": "binary-recursive-first-decode",
+              "operation": "construct-decode",
+              "size": 5,
+              "family": "initialization",
+              "astTags": ["Objects", "Number", "Declaration", "Suspend", "Arrays"]
+            },
+            {
+              "name": "recursive-strict-encode",
+              "export": "recursiveStrictEncode",
+              "scenario": "binary-recursive-strict-encode",
+              "operation": "encode",
+              "size": 5,
+              "family": "excess-properties"
+            }
+          ]
+        },
+        {
+          "file": "suites/schema-binary/fixtures/formats.ts",
+          "defaults": {
+            "tier": 1,
+            "implementation": "effect",
+            "astTags": ["Objects", "Number", "String", "Arrays", "Declaration"],
+            "path": "valid",
+            "family": "formats"
+          },
+          "cases": [
+            {
+              "name": "small-record-binary-encode",
+              "export": "smallRecordBinaryEncode",
+              "scenario": "binary-small-record-encode",
+              "operation": "encode",
+              "size": 6,
+              "implementation": "effect"
+            },
+            {
+              "name": "small-record-binary-decode",
+              "export": "smallRecordBinaryDecode",
+              "scenario": "binary-small-record-decode",
+              "operation": "decode",
+              "size": 6,
+              "implementation": "effect"
+            },
+            {
+              "name": "small-record-fingerprint-encode",
+              "export": "smallRecordFingerprintEncode",
+              "scenario": "binary-small-record-encode",
+              "operation": "encode",
+              "size": 6,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "small-record-fingerprint-decode",
+              "export": "smallRecordFingerprintDecode",
+              "scenario": "binary-small-record-decode",
+              "operation": "decode",
+              "size": 6,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "small-record-json-encode",
+              "export": "smallRecordJsonEncode",
+              "scenario": "binary-small-record-encode",
+              "operation": "encode",
+              "size": 6,
+              "implementation": "effect-json"
+            },
+            {
+              "name": "small-record-json-decode",
+              "export": "smallRecordJsonDecode",
+              "scenario": "binary-small-record-decode",
+              "operation": "decode",
+              "size": 6,
+              "implementation": "effect-json"
+            },
+            {
+              "name": "small-record-protobuf-encode",
+              "export": "smallRecordProtobufEncode",
+              "scenario": "binary-small-record-encode",
+              "operation": "encode",
+              "size": 6,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "small-record-protobuf-decode",
+              "export": "smallRecordProtobufDecode",
+              "scenario": "binary-small-record-decode",
+              "operation": "decode",
+              "size": 6,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "nested-payload-binary-encode",
+              "export": "nestedPayloadBinaryEncode",
+              "scenario": "binary-nested-payload-encode",
+              "operation": "encode",
+              "size": 4,
+              "implementation": "effect"
+            },
+            {
+              "name": "nested-payload-binary-decode",
+              "export": "nestedPayloadBinaryDecode",
+              "scenario": "binary-nested-payload-decode",
+              "operation": "decode",
+              "size": 4,
+              "implementation": "effect"
+            },
+            {
+              "name": "nested-payload-fingerprint-encode",
+              "export": "nestedPayloadFingerprintEncode",
+              "scenario": "binary-nested-payload-encode",
+              "operation": "encode",
+              "size": 4,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "nested-payload-fingerprint-decode",
+              "export": "nestedPayloadFingerprintDecode",
+              "scenario": "binary-nested-payload-decode",
+              "operation": "decode",
+              "size": 4,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "nested-payload-json-encode",
+              "export": "nestedPayloadJsonEncode",
+              "scenario": "binary-nested-payload-encode",
+              "operation": "encode",
+              "size": 4,
+              "implementation": "effect-json"
+            },
+            {
+              "name": "nested-payload-json-decode",
+              "export": "nestedPayloadJsonDecode",
+              "scenario": "binary-nested-payload-decode",
+              "operation": "decode",
+              "size": 4,
+              "implementation": "effect-json"
+            },
+            {
+              "name": "nested-payload-protobuf-encode",
+              "export": "nestedPayloadProtobufEncode",
+              "scenario": "binary-nested-payload-encode",
+              "operation": "encode",
+              "size": 4,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "nested-payload-protobuf-decode",
+              "export": "nestedPayloadProtobufDecode",
+              "scenario": "binary-nested-payload-decode",
+              "operation": "decode",
+              "size": 4,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "collections-binary-encode",
+              "export": "collectionsBinaryEncode",
+              "scenario": "binary-collections-encode",
+              "operation": "encode",
+              "size": 4,
+              "implementation": "effect"
+            },
+            {
+              "name": "collections-binary-decode",
+              "export": "collectionsBinaryDecode",
+              "scenario": "binary-collections-decode",
+              "operation": "decode",
+              "size": 4,
+              "implementation": "effect"
+            },
+            {
+              "name": "collections-fingerprint-encode",
+              "export": "collectionsFingerprintEncode",
+              "scenario": "binary-collections-encode",
+              "operation": "encode",
+              "size": 4,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "collections-fingerprint-decode",
+              "export": "collectionsFingerprintDecode",
+              "scenario": "binary-collections-decode",
+              "operation": "decode",
+              "size": 4,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "collections-json-encode",
+              "export": "collectionsJsonEncode",
+              "scenario": "binary-collections-encode",
+              "operation": "encode",
+              "size": 4,
+              "implementation": "effect-json"
+            },
+            {
+              "name": "collections-json-decode",
+              "export": "collectionsJsonDecode",
+              "scenario": "binary-collections-decode",
+              "operation": "decode",
+              "size": 4,
+              "implementation": "effect-json"
+            },
+            {
+              "name": "collections-protobuf-encode",
+              "export": "collectionsProtobufEncode",
+              "scenario": "binary-collections-encode",
+              "operation": "encode",
+              "size": 4,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "collections-protobuf-decode",
+              "export": "collectionsProtobufDecode",
+              "scenario": "binary-collections-decode",
+              "operation": "decode",
+              "size": 4,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "record-128-binary-encode",
+              "export": "record128BinaryEncode",
+              "scenario": "binary-record-128-encode",
+              "operation": "encode",
+              "size": 128,
+              "implementation": "effect"
+            },
+            {
+              "name": "record-128-binary-decode",
+              "export": "record128BinaryDecode",
+              "scenario": "binary-record-128-decode",
+              "operation": "decode",
+              "size": 128,
+              "implementation": "effect"
+            },
+            {
+              "name": "record-128-fingerprint-encode",
+              "export": "record128FingerprintEncode",
+              "scenario": "binary-record-128-encode",
+              "operation": "encode",
+              "size": 128,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "record-128-fingerprint-decode",
+              "export": "record128FingerprintDecode",
+              "scenario": "binary-record-128-decode",
+              "operation": "decode",
+              "size": 128,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "record-128-json-encode",
+              "export": "record128JsonEncode",
+              "scenario": "binary-record-128-encode",
+              "operation": "encode",
+              "size": 128,
+              "implementation": "effect-json"
+            },
+            {
+              "name": "record-128-json-decode",
+              "export": "record128JsonDecode",
+              "scenario": "binary-record-128-decode",
+              "operation": "decode",
+              "size": 128,
+              "implementation": "effect-json"
+            },
+            {
+              "name": "record-128-protobuf-encode",
+              "export": "record128ProtobufEncode",
+              "scenario": "binary-record-128-encode",
+              "operation": "encode",
+              "size": 128,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "record-128-protobuf-decode",
+              "export": "record128ProtobufDecode",
+              "scenario": "binary-record-128-decode",
+              "operation": "decode",
+              "size": 128,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "record-512-binary-encode",
+              "export": "record512BinaryEncode",
+              "scenario": "binary-record-512-encode",
+              "operation": "encode",
+              "size": 512,
+              "implementation": "effect"
+            },
+            {
+              "name": "record-512-binary-decode",
+              "export": "record512BinaryDecode",
+              "scenario": "binary-record-512-decode",
+              "operation": "decode",
+              "size": 512,
+              "implementation": "effect"
+            },
+            {
+              "name": "record-512-fingerprint-encode",
+              "export": "record512FingerprintEncode",
+              "scenario": "binary-record-512-encode",
+              "operation": "encode",
+              "size": 512,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "record-512-fingerprint-decode",
+              "export": "record512FingerprintDecode",
+              "scenario": "binary-record-512-decode",
+              "operation": "decode",
+              "size": 512,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "record-512-json-encode",
+              "export": "record512JsonEncode",
+              "scenario": "binary-record-512-encode",
+              "operation": "encode",
+              "size": 512,
+              "implementation": "effect-json"
+            },
+            {
+              "name": "record-512-json-decode",
+              "export": "record512JsonDecode",
+              "scenario": "binary-record-512-decode",
+              "operation": "decode",
+              "size": 512,
+              "implementation": "effect-json"
+            },
+            {
+              "name": "record-512-protobuf-encode",
+              "export": "record512ProtobufEncode",
+              "scenario": "binary-record-512-encode",
+              "operation": "encode",
+              "size": 512,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "record-512-protobuf-decode",
+              "export": "record512ProtobufDecode",
+              "scenario": "binary-record-512-decode",
+              "operation": "decode",
+              "size": 512,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "rows-200-binary-encode",
+              "export": "rows200BinaryEncode",
+              "scenario": "binary-rows-200-encode",
+              "operation": "encode",
+              "size": 200,
+              "implementation": "effect"
+            },
+            {
+              "name": "rows-200-binary-decode",
+              "export": "rows200BinaryDecode",
+              "scenario": "binary-rows-200-decode",
+              "operation": "decode",
+              "size": 200,
+              "implementation": "effect"
+            },
+            {
+              "name": "rows-200-fingerprint-encode",
+              "export": "rows200FingerprintEncode",
+              "scenario": "binary-rows-200-encode",
+              "operation": "encode",
+              "size": 200,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "rows-200-fingerprint-decode",
+              "export": "rows200FingerprintDecode",
+              "scenario": "binary-rows-200-decode",
+              "operation": "decode",
+              "size": 200,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "rows-200-json-encode",
+              "export": "rows200JsonEncode",
+              "scenario": "binary-rows-200-encode",
+              "operation": "encode",
+              "size": 200,
+              "implementation": "effect-json"
+            },
+            {
+              "name": "rows-200-json-decode",
+              "export": "rows200JsonDecode",
+              "scenario": "binary-rows-200-decode",
+              "operation": "decode",
+              "size": 200,
+              "implementation": "effect-json"
+            },
+            {
+              "name": "rows-200-protobuf-encode",
+              "export": "rows200ProtobufEncode",
+              "scenario": "binary-rows-200-encode",
+              "operation": "encode",
+              "size": 200,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "rows-200-protobuf-decode",
+              "export": "rows200ProtobufDecode",
+              "scenario": "binary-rows-200-decode",
+              "operation": "decode",
+              "size": 200,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "blob-256k-binary-encode",
+              "export": "blob256KBinaryEncode",
+              "scenario": "binary-blob-256k-encode",
+              "operation": "encode",
+              "size": 262144,
+              "implementation": "effect"
+            },
+            {
+              "name": "blob-256k-binary-decode",
+              "export": "blob256KBinaryDecode",
+              "scenario": "binary-blob-256k-decode",
+              "operation": "decode",
+              "size": 262144,
+              "implementation": "effect"
+            },
+            {
+              "name": "blob-256k-fingerprint-encode",
+              "export": "blob256KFingerprintEncode",
+              "scenario": "binary-blob-256k-encode",
+              "operation": "encode",
+              "size": 262144,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "blob-256k-fingerprint-decode",
+              "export": "blob256KFingerprintDecode",
+              "scenario": "binary-blob-256k-decode",
+              "operation": "decode",
+              "size": 262144,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "blob-256k-json-encode",
+              "export": "blob256KJsonEncode",
+              "scenario": "binary-blob-256k-encode",
+              "operation": "encode",
+              "size": 262144,
+              "implementation": "effect-json"
+            },
+            {
+              "name": "blob-256k-json-decode",
+              "export": "blob256KJsonDecode",
+              "scenario": "binary-blob-256k-decode",
+              "operation": "decode",
+              "size": 262144,
+              "implementation": "effect-json"
+            },
+            {
+              "name": "blob-256k-protobuf-encode",
+              "export": "blob256KProtobufEncode",
+              "scenario": "binary-blob-256k-encode",
+              "operation": "encode",
+              "size": 262144,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "blob-256k-protobuf-decode",
+              "export": "blob256KProtobufDecode",
+              "scenario": "binary-blob-256k-decode",
+              "operation": "decode",
+              "size": 262144,
+              "implementation": "protobufjs"
+            }
+          ]
+        },
+        {
+          "file": "suites/schema-binary/fixtures/streaming.ts",
+          "defaults": {
+            "tier": 1,
+            "implementation": "effect",
+            "astTags": ["Objects", "Number", "String", "Arrays", "Declaration"],
+            "path": "valid",
+            "family": "streaming"
+          },
+          "cases": [
+            {
+              "name": "small-record-binary-single",
+              "export": "smallRecordBinarySingle",
+              "scenario": "binary-stream-small-record-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect"
+            },
+            {
+              "name": "small-record-binary-batch",
+              "export": "smallRecordBinaryBatch",
+              "scenario": "binary-stream-small-record-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect"
+            },
+            {
+              "name": "small-record-binary-fragmented",
+              "export": "smallRecordBinaryFragmented",
+              "scenario": "binary-stream-small-record-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect"
+            },
+            {
+              "name": "small-record-fingerprint-single",
+              "export": "smallRecordFingerprintSingle",
+              "scenario": "binary-stream-small-record-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "small-record-fingerprint-batch",
+              "export": "smallRecordFingerprintBatch",
+              "scenario": "binary-stream-small-record-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "small-record-fingerprint-fragmented",
+              "export": "smallRecordFingerprintFragmented",
+              "scenario": "binary-stream-small-record-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "small-record-protobuf-batch",
+              "export": "smallRecordProtobufBatch",
+              "scenario": "binary-stream-small-record-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "small-record-ndjson-single",
+              "export": "smallRecordNdjsonSingle",
+              "scenario": "binary-stream-small-record-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "small-record-ndjson-batch",
+              "export": "smallRecordNdjsonBatch",
+              "scenario": "binary-stream-small-record-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "small-record-ndjson-fragmented",
+              "export": "smallRecordNdjsonFragmented",
+              "scenario": "binary-stream-small-record-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "nested-payload-binary-single",
+              "export": "nestedPayloadBinarySingle",
+              "scenario": "binary-stream-nested-payload-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect"
+            },
+            {
+              "name": "nested-payload-binary-batch",
+              "export": "nestedPayloadBinaryBatch",
+              "scenario": "binary-stream-nested-payload-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect"
+            },
+            {
+              "name": "nested-payload-binary-fragmented",
+              "export": "nestedPayloadBinaryFragmented",
+              "scenario": "binary-stream-nested-payload-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect"
+            },
+            {
+              "name": "nested-payload-fingerprint-single",
+              "export": "nestedPayloadFingerprintSingle",
+              "scenario": "binary-stream-nested-payload-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "nested-payload-fingerprint-batch",
+              "export": "nestedPayloadFingerprintBatch",
+              "scenario": "binary-stream-nested-payload-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "nested-payload-fingerprint-fragmented",
+              "export": "nestedPayloadFingerprintFragmented",
+              "scenario": "binary-stream-nested-payload-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "nested-payload-protobuf-batch",
+              "export": "nestedPayloadProtobufBatch",
+              "scenario": "binary-stream-nested-payload-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "nested-payload-ndjson-single",
+              "export": "nestedPayloadNdjsonSingle",
+              "scenario": "binary-stream-nested-payload-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "nested-payload-ndjson-batch",
+              "export": "nestedPayloadNdjsonBatch",
+              "scenario": "binary-stream-nested-payload-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "nested-payload-ndjson-fragmented",
+              "export": "nestedPayloadNdjsonFragmented",
+              "scenario": "binary-stream-nested-payload-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "collections-binary-single",
+              "export": "collectionsBinarySingle",
+              "scenario": "binary-stream-collections-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect"
+            },
+            {
+              "name": "collections-binary-batch",
+              "export": "collectionsBinaryBatch",
+              "scenario": "binary-stream-collections-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect"
+            },
+            {
+              "name": "collections-binary-fragmented",
+              "export": "collectionsBinaryFragmented",
+              "scenario": "binary-stream-collections-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect"
+            },
+            {
+              "name": "collections-fingerprint-single",
+              "export": "collectionsFingerprintSingle",
+              "scenario": "binary-stream-collections-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "collections-fingerprint-batch",
+              "export": "collectionsFingerprintBatch",
+              "scenario": "binary-stream-collections-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "collections-fingerprint-fragmented",
+              "export": "collectionsFingerprintFragmented",
+              "scenario": "binary-stream-collections-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "collections-protobuf-batch",
+              "export": "collectionsProtobufBatch",
+              "scenario": "binary-stream-collections-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "collections-ndjson-single",
+              "export": "collectionsNdjsonSingle",
+              "scenario": "binary-stream-collections-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "collections-ndjson-batch",
+              "export": "collectionsNdjsonBatch",
+              "scenario": "binary-stream-collections-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "collections-ndjson-fragmented",
+              "export": "collectionsNdjsonFragmented",
+              "scenario": "binary-stream-collections-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "record-128-binary-single",
+              "export": "record128BinarySingle",
+              "scenario": "binary-stream-record-128-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect"
+            },
+            {
+              "name": "record-128-binary-batch",
+              "export": "record128BinaryBatch",
+              "scenario": "binary-stream-record-128-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect"
+            },
+            {
+              "name": "record-128-binary-fragmented",
+              "export": "record128BinaryFragmented",
+              "scenario": "binary-stream-record-128-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect"
+            },
+            {
+              "name": "record-128-fingerprint-single",
+              "export": "record128FingerprintSingle",
+              "scenario": "binary-stream-record-128-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "record-128-fingerprint-batch",
+              "export": "record128FingerprintBatch",
+              "scenario": "binary-stream-record-128-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "record-128-fingerprint-fragmented",
+              "export": "record128FingerprintFragmented",
+              "scenario": "binary-stream-record-128-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "record-128-protobuf-batch",
+              "export": "record128ProtobufBatch",
+              "scenario": "binary-stream-record-128-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "record-128-ndjson-single",
+              "export": "record128NdjsonSingle",
+              "scenario": "binary-stream-record-128-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "record-128-ndjson-batch",
+              "export": "record128NdjsonBatch",
+              "scenario": "binary-stream-record-128-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "record-128-ndjson-fragmented",
+              "export": "record128NdjsonFragmented",
+              "scenario": "binary-stream-record-128-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "record-512-binary-single",
+              "export": "record512BinarySingle",
+              "scenario": "binary-stream-record-512-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect"
+            },
+            {
+              "name": "record-512-binary-batch",
+              "export": "record512BinaryBatch",
+              "scenario": "binary-stream-record-512-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect"
+            },
+            {
+              "name": "record-512-binary-fragmented",
+              "export": "record512BinaryFragmented",
+              "scenario": "binary-stream-record-512-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect"
+            },
+            {
+              "name": "record-512-fingerprint-single",
+              "export": "record512FingerprintSingle",
+              "scenario": "binary-stream-record-512-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "record-512-fingerprint-batch",
+              "export": "record512FingerprintBatch",
+              "scenario": "binary-stream-record-512-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "record-512-fingerprint-fragmented",
+              "export": "record512FingerprintFragmented",
+              "scenario": "binary-stream-record-512-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "record-512-protobuf-batch",
+              "export": "record512ProtobufBatch",
+              "scenario": "binary-stream-record-512-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "record-512-ndjson-single",
+              "export": "record512NdjsonSingle",
+              "scenario": "binary-stream-record-512-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "record-512-ndjson-batch",
+              "export": "record512NdjsonBatch",
+              "scenario": "binary-stream-record-512-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "record-512-ndjson-fragmented",
+              "export": "record512NdjsonFragmented",
+              "scenario": "binary-stream-record-512-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "rows-200-binary-single",
+              "export": "rows200BinarySingle",
+              "scenario": "binary-stream-rows-200-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect"
+            },
+            {
+              "name": "rows-200-binary-batch",
+              "export": "rows200BinaryBatch",
+              "scenario": "binary-stream-rows-200-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect"
+            },
+            {
+              "name": "rows-200-binary-fragmented",
+              "export": "rows200BinaryFragmented",
+              "scenario": "binary-stream-rows-200-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect"
+            },
+            {
+              "name": "rows-200-fingerprint-single",
+              "export": "rows200FingerprintSingle",
+              "scenario": "binary-stream-rows-200-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "rows-200-fingerprint-batch",
+              "export": "rows200FingerprintBatch",
+              "scenario": "binary-stream-rows-200-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "rows-200-fingerprint-fragmented",
+              "export": "rows200FingerprintFragmented",
+              "scenario": "binary-stream-rows-200-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "rows-200-protobuf-batch",
+              "export": "rows200ProtobufBatch",
+              "scenario": "binary-stream-rows-200-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "rows-200-ndjson-single",
+              "export": "rows200NdjsonSingle",
+              "scenario": "binary-stream-rows-200-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "rows-200-ndjson-batch",
+              "export": "rows200NdjsonBatch",
+              "scenario": "binary-stream-rows-200-batch",
+              "operation": "stream-decode",
+              "size": 32,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "rows-200-ndjson-fragmented",
+              "export": "rows200NdjsonFragmented",
+              "scenario": "binary-stream-rows-200-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "single-rows-200-binary-single",
+              "export": "singleRows200BinarySingle",
+              "scenario": "binary-stream-single-rows-200-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect"
+            },
+            {
+              "name": "single-rows-200-binary-batch",
+              "export": "singleRows200BinaryBatch",
+              "scenario": "binary-stream-single-rows-200-batch",
+              "operation": "stream-decode",
+              "size": 200,
+              "implementation": "effect"
+            },
+            {
+              "name": "single-rows-200-binary-fragmented",
+              "export": "singleRows200BinaryFragmented",
+              "scenario": "binary-stream-single-rows-200-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect"
+            },
+            {
+              "name": "single-rows-200-fingerprint-single",
+              "export": "singleRows200FingerprintSingle",
+              "scenario": "binary-stream-single-rows-200-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "single-rows-200-fingerprint-batch",
+              "export": "singleRows200FingerprintBatch",
+              "scenario": "binary-stream-single-rows-200-batch",
+              "operation": "stream-decode",
+              "size": 200,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "single-rows-200-fingerprint-fragmented",
+              "export": "singleRows200FingerprintFragmented",
+              "scenario": "binary-stream-single-rows-200-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-fingerprint"
+            },
+            {
+              "name": "single-rows-200-protobuf-batch",
+              "export": "singleRows200ProtobufBatch",
+              "scenario": "binary-stream-single-rows-200-batch",
+              "operation": "stream-decode",
+              "size": 200,
+              "implementation": "protobufjs"
+            },
+            {
+              "name": "single-rows-200-ndjson-single",
+              "export": "singleRows200NdjsonSingle",
+              "scenario": "binary-stream-single-rows-200-single",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "single-rows-200-ndjson-batch",
+              "export": "singleRows200NdjsonBatch",
+              "scenario": "binary-stream-single-rows-200-batch",
+              "operation": "stream-decode",
+              "size": 200,
+              "implementation": "effect-ndjson"
+            },
+            {
+              "name": "single-rows-200-ndjson-fragmented",
+              "export": "singleRows200NdjsonFragmented",
+              "scenario": "binary-stream-single-rows-200-fragmented",
+              "operation": "stream-decode",
+              "size": 1,
+              "implementation": "effect-ndjson"
+            }
+          ]
+        },
+        {
+          "file": "suites/schema-binary/fixtures/integers.ts",
+          "defaults": {
+            "tier": 1,
+            "implementation": "effect",
+            "astTags": ["Objects", "Number", "String", "Arrays", "Declaration"],
+            "path": "valid",
+            "family": "integers"
+          },
+          "cases": [
+            {
+              "name": "integers-small-default-frame-int-encode",
+              "export": "integersSmallDefaultFrameIntEncode",
+              "scenario": "binary-integers-small-default-frame-int-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-default-frame-int-decode",
+              "export": "integersSmallDefaultFrameIntDecode",
+              "scenario": "binary-integers-small-default-frame-int-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-default-frame-number-encode",
+              "export": "integersSmallDefaultFrameNumberEncode",
+              "scenario": "binary-integers-small-default-frame-number-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-default-frame-number-decode",
+              "export": "integersSmallDefaultFrameNumberDecode",
+              "scenario": "binary-integers-small-default-frame-number-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-default-frame-fixed-encode",
+              "export": "integersSmallDefaultFrameFixedEncode",
+              "scenario": "binary-integers-small-default-frame-fixed-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-default-frame-fixed-decode",
+              "export": "integersSmallDefaultFrameFixedDecode",
+              "scenario": "binary-integers-small-default-frame-fixed-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-default-array-int-encode",
+              "export": "integersSmallDefaultArrayIntEncode",
+              "scenario": "binary-integers-small-default-array-int-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-default-array-int-decode",
+              "export": "integersSmallDefaultArrayIntDecode",
+              "scenario": "binary-integers-small-default-array-int-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-default-array-number-encode",
+              "export": "integersSmallDefaultArrayNumberEncode",
+              "scenario": "binary-integers-small-default-array-number-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-default-array-number-decode",
+              "export": "integersSmallDefaultArrayNumberDecode",
+              "scenario": "binary-integers-small-default-array-number-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-default-array-fixed-encode",
+              "export": "integersSmallDefaultArrayFixedEncode",
+              "scenario": "binary-integers-small-default-array-fixed-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-default-array-fixed-decode",
+              "export": "integersSmallDefaultArrayFixedDecode",
+              "scenario": "binary-integers-small-default-array-fixed-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-fingerprint-frame-int-encode",
+              "export": "integersSmallFingerprintFrameIntEncode",
+              "scenario": "binary-integers-small-fingerprint-frame-int-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-fingerprint-frame-int-decode",
+              "export": "integersSmallFingerprintFrameIntDecode",
+              "scenario": "binary-integers-small-fingerprint-frame-int-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-fingerprint-frame-number-encode",
+              "export": "integersSmallFingerprintFrameNumberEncode",
+              "scenario": "binary-integers-small-fingerprint-frame-number-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-fingerprint-frame-number-decode",
+              "export": "integersSmallFingerprintFrameNumberDecode",
+              "scenario": "binary-integers-small-fingerprint-frame-number-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-fingerprint-frame-fixed-encode",
+              "export": "integersSmallFingerprintFrameFixedEncode",
+              "scenario": "binary-integers-small-fingerprint-frame-fixed-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-fingerprint-frame-fixed-decode",
+              "export": "integersSmallFingerprintFrameFixedDecode",
+              "scenario": "binary-integers-small-fingerprint-frame-fixed-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-fingerprint-array-int-encode",
+              "export": "integersSmallFingerprintArrayIntEncode",
+              "scenario": "binary-integers-small-fingerprint-array-int-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-fingerprint-array-int-decode",
+              "export": "integersSmallFingerprintArrayIntDecode",
+              "scenario": "binary-integers-small-fingerprint-array-int-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-fingerprint-array-number-encode",
+              "export": "integersSmallFingerprintArrayNumberEncode",
+              "scenario": "binary-integers-small-fingerprint-array-number-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-fingerprint-array-number-decode",
+              "export": "integersSmallFingerprintArrayNumberDecode",
+              "scenario": "binary-integers-small-fingerprint-array-number-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-fingerprint-array-fixed-encode",
+              "export": "integersSmallFingerprintArrayFixedEncode",
+              "scenario": "binary-integers-small-fingerprint-array-fixed-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-small-fingerprint-array-fixed-decode",
+              "export": "integersSmallFingerprintArrayFixedDecode",
+              "scenario": "binary-integers-small-fingerprint-array-fixed-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-default-frame-int-encode",
+              "export": "integersFullRangeDefaultFrameIntEncode",
+              "scenario": "binary-integers-full-range-default-frame-int-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-default-frame-int-decode",
+              "export": "integersFullRangeDefaultFrameIntDecode",
+              "scenario": "binary-integers-full-range-default-frame-int-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-default-frame-number-encode",
+              "export": "integersFullRangeDefaultFrameNumberEncode",
+              "scenario": "binary-integers-full-range-default-frame-number-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-default-frame-number-decode",
+              "export": "integersFullRangeDefaultFrameNumberDecode",
+              "scenario": "binary-integers-full-range-default-frame-number-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-default-frame-fixed-encode",
+              "export": "integersFullRangeDefaultFrameFixedEncode",
+              "scenario": "binary-integers-full-range-default-frame-fixed-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-default-frame-fixed-decode",
+              "export": "integersFullRangeDefaultFrameFixedDecode",
+              "scenario": "binary-integers-full-range-default-frame-fixed-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-default-array-int-encode",
+              "export": "integersFullRangeDefaultArrayIntEncode",
+              "scenario": "binary-integers-full-range-default-array-int-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-default-array-int-decode",
+              "export": "integersFullRangeDefaultArrayIntDecode",
+              "scenario": "binary-integers-full-range-default-array-int-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-default-array-number-encode",
+              "export": "integersFullRangeDefaultArrayNumberEncode",
+              "scenario": "binary-integers-full-range-default-array-number-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-default-array-number-decode",
+              "export": "integersFullRangeDefaultArrayNumberDecode",
+              "scenario": "binary-integers-full-range-default-array-number-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-default-array-fixed-encode",
+              "export": "integersFullRangeDefaultArrayFixedEncode",
+              "scenario": "binary-integers-full-range-default-array-fixed-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-default-array-fixed-decode",
+              "export": "integersFullRangeDefaultArrayFixedDecode",
+              "scenario": "binary-integers-full-range-default-array-fixed-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-fingerprint-frame-int-encode",
+              "export": "integersFullRangeFingerprintFrameIntEncode",
+              "scenario": "binary-integers-full-range-fingerprint-frame-int-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-fingerprint-frame-int-decode",
+              "export": "integersFullRangeFingerprintFrameIntDecode",
+              "scenario": "binary-integers-full-range-fingerprint-frame-int-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-fingerprint-frame-number-encode",
+              "export": "integersFullRangeFingerprintFrameNumberEncode",
+              "scenario": "binary-integers-full-range-fingerprint-frame-number-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-fingerprint-frame-number-decode",
+              "export": "integersFullRangeFingerprintFrameNumberDecode",
+              "scenario": "binary-integers-full-range-fingerprint-frame-number-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-fingerprint-frame-fixed-encode",
+              "export": "integersFullRangeFingerprintFrameFixedEncode",
+              "scenario": "binary-integers-full-range-fingerprint-frame-fixed-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-fingerprint-frame-fixed-decode",
+              "export": "integersFullRangeFingerprintFrameFixedDecode",
+              "scenario": "binary-integers-full-range-fingerprint-frame-fixed-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-fingerprint-array-int-encode",
+              "export": "integersFullRangeFingerprintArrayIntEncode",
+              "scenario": "binary-integers-full-range-fingerprint-array-int-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-fingerprint-array-int-decode",
+              "export": "integersFullRangeFingerprintArrayIntDecode",
+              "scenario": "binary-integers-full-range-fingerprint-array-int-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-fingerprint-array-number-encode",
+              "export": "integersFullRangeFingerprintArrayNumberEncode",
+              "scenario": "binary-integers-full-range-fingerprint-array-number-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-fingerprint-array-number-decode",
+              "export": "integersFullRangeFingerprintArrayNumberDecode",
+              "scenario": "binary-integers-full-range-fingerprint-array-number-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-fingerprint-array-fixed-encode",
+              "export": "integersFullRangeFingerprintArrayFixedEncode",
+              "scenario": "binary-integers-full-range-fingerprint-array-fixed-encode",
+              "operation": "encode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            },
+            {
+              "name": "integers-full-range-fingerprint-array-fixed-decode",
+              "export": "integersFullRangeFingerprintArrayFixedDecode",
+              "scenario": "binary-integers-full-range-fingerprint-array-fixed-decode",
+              "operation": "decode",
+              "size": 256,
+              "astTags": ["Objects", "Number", "BigInt", "Arrays"]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "protobuf",
       "fixtures": [
         {
@@ -928,6 +2883,16 @@
           },
           "cases": [
             {
+              "name": "object-2-valid-effect",
+              "export": "effectObject2Valid",
+              "scenario": "object-2-valid",
+              "implementation": "effect",
+              "family": "objects",
+              "astTags": ["Objects"],
+              "path": "valid",
+              "size": 2
+            },
+            {
               "name": "object-32-valid-effect",
               "export": "effectObject32Valid",
               "scenario": "object-32-valid",
@@ -938,6 +2903,32 @@
               ],
               "path": "valid",
               "size": 32
+            },
+            {
+              "name": "object-32-encode-effect",
+              "export": "effectObject32Encode",
+              "scenario": "object-32-encode",
+              "implementation": "effect",
+              "family": "objects",
+              "astTags": [
+                "Objects"
+              ],
+              "path": "valid",
+              "size": 32,
+              "operation": "encode"
+            },
+            {
+              "name": "object-32-invalid-first-effect",
+              "export": "effectObject32InvalidFirst",
+              "scenario": "object-32-invalid-first",
+              "implementation": "effect",
+              "family": "objects",
+              "astTags": [
+                "Objects"
+              ],
+              "path": "invalid",
+              "size": 32,
+              "operation": "decode"
             },
             {
               "name": "object-32-invalid-last-effect",
@@ -960,6 +2951,26 @@
               "astTags": [
                 "Arrays"
               ],
+              "path": "valid",
+              "size": 32
+            },
+            {
+              "name": "array-32-invalid-first-effect",
+              "export": "effectArray32InvalidFirst",
+              "scenario": "array-32-invalid-first",
+              "implementation": "effect",
+              "family": "arrays",
+              "astTags": ["Arrays", "String"],
+              "path": "invalid",
+              "size": 32
+            },
+            {
+              "name": "array-32-transformed-effect",
+              "export": "effectArray32Transformed",
+              "scenario": "array-32-transformed",
+              "implementation": "effect",
+              "family": "arrays",
+              "astTags": ["Arrays", "String", "Number"],
               "path": "valid",
               "size": 32
             },

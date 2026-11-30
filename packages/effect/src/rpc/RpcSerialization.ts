@@ -615,8 +615,8 @@ const makeSchemaBinary = (options?: {
     ? undefined
     : options?.maxFrameSize ?? defaultSchemaBinaryMaxFrameSize
   const codecFor: CodecFor = options?.fingerprintPayloads === true
-    ? (schema) => SchemaBinary.toCodecDirect(schema, { fingerprint: true })
-    : SchemaBinary.toCodecDirect
+    ? (schema) => SchemaBinary.toCodec(schema, { fingerprint: true })
+    : SchemaBinary.toCodec
   const envelopeOptions = { fingerprint: true } as const
   return RpcSerialization.of({
     contentType: "application/vnd.effect.rpc+schema-binary",

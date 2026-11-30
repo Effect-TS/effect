@@ -35,7 +35,7 @@ Options:
   --warmup-time <ms>
   --tier <0-3>
   --family <name>
-  --implementation <effect|effect-jit|effect-aot|fast-check-v4|valibot|zod4|zod4-jitless|zod4-validate|zod4-compiled>
+  --implementation <effect|effect-fingerprint|effect-json|effect-ndjson|protobufjs|effect-jit|effect-aot|fast-check-v4|valibot|zod4|zod4-jitless|zod4-validate|zod4-compiled>
 `
 
 const rotate = (items, offset) => items.map((_, index) => items[(index + offset) % items.length])

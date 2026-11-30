@@ -306,39 +306,6 @@ describe("SchemaAST", () => {
       assert.strictEqual(Schema.decodeUnknownExit(Schema.toType(schema))({})._tag, "Failure")
     })
 
-    it("preserves declaration parsers when projecting contextual copies", () => {
-      const ast = new SchemaAST.Declaration(
-        [],
-        () => () => Effect.succeed("decoded"),
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        () => () => Effect.succeed("encoded")
-      )
-      const contextual = SchemaAST.optionalKey(ast)
-      const decoded = SchemaAST.toType(contextual)
-      const encoded = SchemaAST.toEncoded(contextual)
-
-      assert.strictEqual(SchemaAST.isOptional(decoded), true)
-      assert.strictEqual(SchemaAST.isOptional(encoded), true)
-      assert.strictEqual(Schema.decodeUnknownSync(Schema.make<Schema.Codec<string>>(decoded))("input"), "decoded")
-      assert.strictEqual(Schema.decodeUnknownSync(Schema.make<Schema.Codec<string>>(encoded))("input"), "encoded")
-      assert.strictEqual(
-        Schema.decodeUnknownSync(Schema.make<Schema.Codec<string>>(SchemaAST.toType(SchemaAST.flip(contextual))))(
-          "input"
-        ),
-        "encoded"
-      )
-
-      const flipped = Schema.flip(Schema.make<Schema.Codec<string>>(ast))
-      const wire = Schema.toType(flipped)
-      assert.strictEqual(Schema.decodeUnknownSync(wire)("input"), "encoded")
-      assert.strictEqual(Schema.decodeUnknownSync(Schema.toEncoded(flipped))("input"), "decoded")
-      assert.strictEqual(Schema.toEncoded(wire).ast, wire.ast)
-    })
-
     it("projects the type parameter of a contextual declaration", () => {
       const declaration = Schema.declareConstructor<number, string>()(
         [Schema.NumberFromString],
@@ -362,6 +329,8 @@ describe("SchemaAST", () => {
         strictEqual(decodeEncoded("1"), "1")
         throws(() => decodeEncoded(1))
       }
+      strictEqual(decode(SchemaAST.toEncoded(SchemaAST.flip(contextual)))(1), 1)
+      strictEqual(SchemaAST.toEncoded(encoded), encoded)
     })
 
     it("removes outer encoding and promotes checks when children are unchanged", () => {

@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Schema, SchemaAST, SchemaParser } from "effect"
+import * as SchemaBinary from "effect/encoding/SchemaBinary"
 import * as CompilerRegistry from "effect/internal/schema/compilerRegistry"
 import * as SchemaAOTCompiler from "effect/schema/SchemaAOTCompiler"
 import * as SchemaTransformation from "effect/SchemaTransformation"
@@ -86,6 +87,77 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
       rmSync(directory, { recursive: true, force: true })
     }
   })
+
+  it("preserves registered binary dependencies in both directions without initializing them", async () => {
+    const codec = SchemaBinary.toCodec(Schema.Struct({ name: Schema.String, age: Schema.Number }))
+    const parent = Schema.Struct({ payload: codec })
+    const children = [codec.ast, SchemaAST.flip(codec.ast)]
+    const parents = [parent.ast, SchemaAST.flip(parent.ast)]
+    const calls = [0, 0]
+    let initialized = 0
+    const entries = children.map((ast, i) => {
+      const fallback = CompilerRegistry.resolve(ast).parser
+      return CompilerRegistry.set(ast, {
+        get decodeEffect(): SchemaParser.Parser {
+          initialized++
+          return (input, options) => {
+            calls[i]++
+            return fallback(input, options)
+          }
+        }
+      })
+    })
+    const directory = mkdtempSync(fileURLToPath(new URL("../../.schema-aot-dependency-test-", import.meta.url)))
+    try {
+      const file = join(directory, "decode.mjs")
+      writeFileSync(file, SchemaAOTCompiler.compile(parents.map((ast) => ({ ast, operations: ["decode"] }))))
+      const generated = await import(pathToFileURL(file).href)
+      generated.install(parents)
+      generated.install(parents)
+      children.forEach((ast, i) => assert.strictEqual(CompilerRegistry.resolve(ast), entries[i]))
+      assert.strictEqual(initialized, 0)
+
+      const value = { payload: { name: "Ada", age: 36 } }
+      const encoded = SchemaParser.encodeUnknownSync(parent)(value)
+      assert.deepStrictEqual(SchemaParser.decodeUnknownSync(parent)(encoded), value)
+      assert.deepStrictEqual(calls, [1, 1])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  for (const order of ["parent-first", "child-first", "dependency-only"] as const) {
+    it(`replaces dependencies only when explicitly targeted: ${order}`, async () => {
+      const child = Schema.NumberFromString.annotate({ title: order })
+      const parent = Schema.Struct({ value: child })
+      const directory = mkdtempSync(fileURLToPath(new URL("../../.schema-aot-target-test-", import.meta.url)))
+      try {
+        const originalFile = join(directory, "child.mjs")
+        writeFileSync(originalFile, SchemaAOTCompiler.compile([{ ast: child.ast, operations: ["decode"] }]))
+        const original = await import(pathToFileURL(originalFile).href)
+        original.install([child.ast])
+        const entry = CompilerRegistry.resolve(child.ast)
+        const captured = SchemaParser.decodeUnknownSync(child)
+        assert.strictEqual(captured("1"), 1)
+
+        const parentTarget = { ast: parent.ast, operations: ["decode"] as const }
+        const childTarget = { ast: child.ast, operations: order === "dependency-only" ? [] : ["decode"] as const }
+        const targets = order === "child-first" ? [childTarget, parentTarget] : [parentTarget, childTarget]
+        const file = join(directory, "parent.mjs")
+        writeFileSync(file, SchemaAOTCompiler.compile(targets))
+        const generated = await import(pathToFileURL(file).href)
+        const asts = targets.map((target) => target.ast)
+        generated.install(asts)
+        const installed = CompilerRegistry.resolve(child.ast)
+        if (order === "dependency-only") assert.strictEqual(installed, entry)
+        else assert.notStrictEqual(installed, entry)
+        assert.strictEqual(captured("2"), 2)
+        assert.deepStrictEqual(SchemaParser.decodeUnknownSync(parent)({ value: "3" }), { value: 3 })
+      } finally {
+        rmSync(directory, { recursive: true, force: true })
+      }
+    })
+  }
 
   it("honors enumerable excess checking directly in generated operations", async () => {
     const visible = Symbol("visible")
@@ -175,7 +247,7 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
       ]),
       source
     )
-    assert.strictEqual(source.match(/runtime\.setCompiler\(/g)?.length, 3)
+    assert.strictEqual(source.match(/runtime\.setCompiler(?:Dependency)?\(/g)?.length, 3)
   })
 
   it("reuses identical decoder factories", () => {
@@ -184,6 +256,46 @@ describe("SchemaAOTCompiler", { concurrent: false }, () => {
     )
     const source = SchemaAOTCompiler.compile([{ ast: schema.ast, operations: ["decode"] }])
     assert.strictEqual(source.match(/function d\d+\(ast,resolve,operation\)/g)?.length, 2)
+  })
+
+  it("compiles binary codecs and preserves their ordinary value validation", async () => {
+    const Person = Schema.Struct({ age: Schema.Number })
+    const codec = SchemaBinary.toCodec(Person)
+    const projected = Schema.toType(codec)
+    const asts = [codec.ast, Schema.flip(codec).ast, projected.ast, Schema.flip(projected).ast]
+    const targets = asts.map((ast) => ({ ast, operations: ["decode"] as const }))
+    const source = SchemaAOTCompiler.compile(targets)
+
+    const directory = mkdtempSync(fileURLToPath(new URL("../../.schema-aot-binary-test-", import.meta.url)))
+    try {
+      const file = join(directory, "decode.mjs")
+      writeFileSync(file, source!)
+      const generated = await import(pathToFileURL(file).href)
+      generated.install(asts)
+
+      const valueEntry = CompilerRegistry.resolve(Person.ast)
+      assert.isDefined(valueEntry.compiled)
+      const encode = Schema.encodeUnknownSync(codec)
+      const bytes = encode({ age: 42 })
+      const person: { age: unknown } = Schema.decodeUnknownSync(codec)(bytes)
+      assert.deepStrictEqual(person, { age: 42 })
+
+      const strict = Schema.encodeUnknownSync(codec, { onExcessProperty: "error" })
+      assert.deepStrictEqual(strict({ age: 42 }), bytes)
+      assert.throws(() => strict({ age: 42, extra: true }), Schema.SchemaError)
+
+      const is = Schema.is(codec)
+      assert.isTrue(is(person))
+      person.age = "wrong"
+      assert.isFalse(is(person))
+
+      for (const parse of [Schema.encodeUnknownSync(projected), Schema.decodeUnknownSync(projected)]) {
+        assert.deepStrictEqual(parse({ age: 42, extra: true }), { age: 42 })
+        assert.throws(() => parse({ age: "wrong" }), Schema.SchemaError)
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 
   it("preserves required, optional, and __proto__ property presence checks", () => {

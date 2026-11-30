@@ -20,6 +20,10 @@ describe("runtimeperf registry", () => {
     for (const fixture of fixtures) {
       assert.ok([
         "effect",
+        "effect-fingerprint",
+        "effect-json",
+        "effect-ndjson",
+        "protobufjs",
         "effect-aot",
         "effect-jit",
         "fast-check-v4",
@@ -59,6 +63,42 @@ describe("runtimeperf registry", () => {
     const diagnostics = fixtures.filter((fixture) => fixture.suite === "schema")
     assert.ok(diagnostics.length > 0)
     assert.equal(diagnostics.every((fixture) => fixture.implementation === "effect"), true)
+  })
+
+  it("retains the migrated SchemaBinary benchmark matrices and operation units", () => {
+    const { fixtures } = loadRegistry()
+    const binary = fixtures.filter((fixture) => fixture.suite === "schema-binary")
+    const families = Map.groupBy(binary, (fixture) => fixture.family)
+    assert.deepEqual(
+      Object.fromEntries([...families].map(([family, fixtures]) => [family, fixtures.length])),
+      { "number-arrays": 16, validation: 14, initialization: 10, "excess-properties": 4, formats: 56, streaming: 70, integers: 48 }
+    )
+    for (const fixtures of Map.groupBy(families.get("formats"), (fixture) => fixture.scenario).values()) {
+      assert.deepEqual(fixtures.map((fixture) => fixture.implementation).sort(), [
+        "effect", "effect-fingerprint", "effect-json", "protobufjs"
+      ])
+    }
+    for (const fixture of families.get("streaming")) {
+      assert.equal(fixture.size, fixture.name.endsWith("-batch")
+        ? fixture.name.startsWith("single-rows-200-") ? 200 : 32
+        : 1)
+    }
+    assert.ok(families.get("integers").every((fixture) => fixture.size === 256))
+  })
+
+  it("validates SchemaBinary streaming after rotating and wrapping its frame inputs", async () => {
+    const streaming = await import("../suites/schema-binary/fixtures/streaming.ts")
+    for (const factory of [
+      streaming.singleRows200BinarySingle,
+      streaming.singleRows200BinaryFragmented,
+      streaming.singleRows200FingerprintSingle,
+      streaming.singleRows200FingerprintFragmented,
+      streaming.singleRows200NdjsonSingle,
+      streaming.singleRows200NdjsonFragmented
+    ]) {
+      const runtimeCase = factory()
+      for (let frame = 0; frame < 201; frame++) runtimeCase.validate(runtimeCase.run())
+    }
   })
 
   it("includes the complete effect@beta Schema Benchmarks matrix", () => {

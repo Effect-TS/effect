@@ -6,6 +6,7 @@ processes. It supports:
 - focused Effect Schema diagnostics;
 - native Arbitrary comparisons against equivalent fast-check v4 arbitraries;
 - protobuf message codecs and OTLP serialization;
+- SchemaBinary codecs, integer encodings, streaming, and format comparisons;
 - the upstream Effect, Valibot and Zod benchmark matrix;
 - paired comparisons between Git revisions or the current working tree.
 
@@ -38,6 +39,7 @@ Select a suite, fixture, shared scenario, tier, family or implementation:
 
 ```sh
 pnpm runtimeperf schema
+pnpm runtimeperf schema-binary
 pnpm runtimeperf arbitrary
 pnpm runtimeperf object-32-valid
 pnpm runtimeperf schema/object-32-valid-effect
@@ -79,6 +81,11 @@ Reports are written under `tmp/runtimeperf/results/`. Temporary Git worktrees
 are created under `tmp/runtimeperf/worktrees/` and removed in `finally`.
 
 ## Registry
+
+The `schema-binary` suite includes focused validation and first-use measurements
+and the migrated SchemaBinary format, streaming, and integer benchmarks.
+See [its README](suites/schema-binary/README.md) for case groups, operation units,
+the separate size report, and revision comparison commands.
 
 `config.json` groups fixture cases by source file. Every case records:
 
