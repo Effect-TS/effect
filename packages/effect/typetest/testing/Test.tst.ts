@@ -13,13 +13,17 @@ describe("Test.test", () => {
       yield* A
       yield* Effect.addFinalizer(() => Effect.void)
     })).type.toBe<Test.Spec<A>>()
-    expect(Test.test("returns an Effect", () => B.useSync((b) => b.b))).type.toBe<Test.Spec<B>>()
+    expect(Test.test("another Effect", B.useSync((b) => b.b))).type.toBe<Test.Spec<B>>()
     expect(Test.test("sync", () => {})).type.toBe<Test.Spec<never>>()
     expect(Test.test("async", async () => {})).type.toBe<Test.Spec<never>>()
   })
 
   it("rejects a body that is neither an Effect nor a function", () => {
     expect(Test.test).type.not.toBeCallableWith("t", 1)
+  })
+
+  it("rejects a function that returns an Effect: the Effect is passed as it is", () => {
+    expect(Test.test).type.not.toBeCallableWith("t", () => Effect.void)
   })
 })
 

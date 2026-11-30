@@ -204,6 +204,10 @@ jobs:
       - name: Test
         if: ${{ !matrix.pg-lifecycle }}
         run: ${{ matrix.command }}
+      # `*.etest.ts` files run on effect-test (test.config.ts)
+      - name: Test with effect-test
+        if: matrix.runtime == 'Node'
+        run: pnpm effect-test
       - name: Test with PostgreSQL lifecycle capture
         if: matrix.pg-lifecycle
         shell: bash

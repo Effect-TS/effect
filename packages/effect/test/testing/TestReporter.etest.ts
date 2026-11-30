@@ -35,70 +35,67 @@ const workers = workersFor(files)
 const job = (file: string): TestRunner.Job => ({ file, project: "unit", worker: { kind: "inProcess", isolate: false } })
 
 export const testReporter = Test.suite("TestReporter", [
-  Test.test("console writes each file when it ends, with its failures, and the counts at the end", () =>
-    Effect.gen(function*() {
-      const reporter = yield* TestReporter.console({ root: "/repo" })
-      const summary = yield* TestReporter.run(
-        [job("/repo/a.test.ts"), job("/repo/b.test.ts"), job("/repo/missing.test.ts")],
-        [reporter],
-        { maxWorkers: 1 }
-      )
-      assert.strictEqual(summary.failed, 2)
-      const lines = (yield* TestConsole.logLines).map(String)
-      assert.strictEqual(lines.length, 4)
-      assert.strictEqual(lines[0], "✓ [unit] a.test.ts (1 passed, 1 ignored)")
-      assert.match(lines[1], /^✗ \[unit\] b\.test\.ts \(1 failed\)\n {2}✗ math › divides\n {6}Error: not a number/)
-      assert.match(
-        lines[2],
-        /^✗ \[unit\] missing\.test\.ts \(1 failed\)\n {2}✗ the file failed to run\n.*no such file/s
-      )
-      assert.strictEqual(lines[3], "\nTests: 1 passed, 2 failed, 1 ignored")
-    }).pipe(Effect.provide(Layer.mergeAll(workers, TestConsole.layer)))),
-  Test.test("run shows every event and the summary to each reporter", () =>
-    Effect.gen(function*() {
-      const seen: Array<string> = []
-      const recording = (name: string): TestReporter.Reporter => ({
-        onEvent: (event) =>
-          Effect.sync(() => {
-            if (event._tag === "FileEnded") {
-              seen.push(`${name} ${event.file}`)
-            }
-          }),
-        onEnd: (summary) =>
-          Effect.sync(() => {
-            seen.push(`${name} end ${summary.passed}`)
-          })
-      })
-      yield* TestReporter.run([job("/repo/a.test.ts")], [recording("first"), recording("second")])
-      assert.deepStrictEqual(seen, [
-        "first /repo/a.test.ts",
-        "second /repo/a.test.ts",
-        "first end 1",
-        "second end 1"
-      ])
-    }).pipe(Effect.provide(workers))),
-  Test.test("console writes the output of failed tests, or of all or none of them", () =>
-    Effect.gen(function*() {
-      const logs: Record<string, {
-        readonly [name: string]: Test.Spec<never>
-      }> = {
-        "/repo/logs.test.ts": {
-          passes: Test.test("passes", Effect.log("all good")),
-          fails: Test.test("fails", Effect.andThen(Console.log("about to fail"), Effect.fail("nope")))
-        }
+  Test.test("console writes each file when it ends, with its failures, and the counts at the end", function*() {
+    const reporter = yield* TestReporter.console({ root: "/repo" })
+    const summary = yield* TestReporter.run(
+      [job("/repo/a.test.ts"), job("/repo/b.test.ts"), job("/repo/missing.test.ts")],
+      [reporter],
+      { maxWorkers: 1 }
+    )
+    assert.strictEqual(summary.failed, 2)
+    const lines = (yield* TestConsole.logLines).map(String)
+    assert.strictEqual(lines.length, 4)
+    assert.strictEqual(lines[0], "✓ [unit] a.test.ts (1 passed, 1 ignored)")
+    assert.match(lines[1], /^✗ \[unit\] b\.test\.ts \(1 failed\)\n {2}✗ math › divides\n {6}Error: not a number/)
+    assert.match(
+      lines[2],
+      /^✗ \[unit\] missing\.test\.ts \(1 failed\)\n {2}✗ the file failed to run\n.*no such file/s
+    )
+    assert.strictEqual(lines[3], "\nTests: 1 passed, 2 failed, 1 ignored")
+  }).pipe(Test.provide(Layer.mergeAll(workers, TestConsole.layer))),
+  Test.test("run shows every event and the summary to each reporter", function*() {
+    const seen: Array<string> = []
+    const recording = (name: string): TestReporter.Reporter => ({
+      onEvent: (event) =>
+        Effect.sync(() => {
+          if (event._tag === "FileEnded") {
+            seen.push(`${name} ${event.file}`)
+          }
+        }),
+      onEnd: (summary) =>
+        Effect.sync(() => {
+          seen.push(`${name} end ${summary.passed}`)
+        })
+    })
+    yield* TestReporter.run([job("/repo/a.test.ts")], [recording("first"), recording("second")])
+    assert.deepStrictEqual(seen, [
+      "first /repo/a.test.ts",
+      "second /repo/a.test.ts",
+      "first end 1",
+      "second end 1"
+    ])
+  }).pipe(Test.provide(workers)),
+  Test.test("console writes the output of failed tests, or of all or none of them", function*() {
+    const logs: Record<string, {
+      readonly [name: string]: Test.Spec<never>
+    }> = {
+      "/repo/logs.test.ts": {
+        passes: Test.test("passes", Effect.log("all good")),
+        fails: Test.test("fails", Effect.andThen(Console.log("about to fail"), Effect.fail("nope")))
       }
-      // a TestConsole of its own for every run (the layer would be shared under it.effect)
-      const run = Effect.fnUntraced(function*(output: "failed" | "all" | "none") {
-        const reporter = yield* TestReporter.console({ root: "/repo", output })
-        yield* TestReporter.run([job("/repo/logs.test.ts")], [reporter])
-        return (yield* TestConsole.logLines).map(String)[0]
-      }, Effect.provide(Layer.mergeAll(workersFor(logs), Layer.fresh(TestConsole.layer))))
-      const failed = yield* run("failed")
-      assert.include(failed, "✗ fails\n      nope\n      Output:\n        console.log: about to fail")
-      assert.notInclude(failed, "all good")
-      assert.include(yield* run("all"), "✓ passes\n      Output:\n        INFO: all good")
-      assert.notInclude(yield* run("none"), "Output:")
-    })),
+    }
+    // a TestConsole of its own for every run (the layer would be shared under it.effect)
+    const run = Effect.fnUntraced(function*(output: "failed" | "all" | "none") {
+      const reporter = yield* TestReporter.console({ root: "/repo", output })
+      yield* TestReporter.run([job("/repo/logs.test.ts")], [reporter])
+      return (yield* TestConsole.logLines).map(String)[0]
+    }, Effect.provide(Layer.mergeAll(workersFor(logs), Layer.fresh(TestConsole.layer))))
+    const failed = yield* run("failed")
+    assert.include(failed, "✗ fails\n      nope\n      Output:\n        console.log: about to fail")
+    assert.notInclude(failed, "all good")
+    assert.include(yield* run("all"), "✓ passes\n      Output:\n        INFO: all good")
+    assert.notInclude(yield* run("none"), "Output:")
+  }),
   Test.suite("renderCause", function*() {
     class NotFound extends Data.TaggedError("NotFound")<{
       readonly id: number
@@ -145,7 +142,7 @@ export const testReporter = Test.suite("TestReporter", [
       Test.test("renders causes, without stack frames of the runtime and Effect", () => {
         const error = new Error("outer", { cause: new TypeError("inner") })
         for (const text of render(Cause.die(error))) {
-          assert.match(text, /^Error: outer\n {2}at .*TestReporter\.test\.ts/)
+          assert.match(text, /^Error: outer\n {2}at .*TestReporter\.etest\.ts/)
           assert.match(text, /Caused by: TypeError: inner/)
           assert.notMatch(text, /node:internal|\/effect\/src\//)
         }

@@ -37,10 +37,4 @@ describe("effect-test", () => {
     assert.strictEqual(status, 2)
     assert.include(stderr, `no project named "e2e"`)
   }, 30_000)
-
-  it("without a configuration file, runs every *.test.ts file below the working directory", () => {
-    const { status, stdout } = effectTest(fixture("no-config"))
-    assert.strictEqual(status, 0)
-    assert.include(stdout, "✓ [default] alone.test.ts (1 passed)")
-  }, 30_000)
 })

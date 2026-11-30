@@ -522,12 +522,14 @@ const RepeatsSetting = Context.Reference<number>("effect/testing/Test/RepeatsSet
 
 /**
  * What a test runs: an `Effect`, a generator function (as `Effect.gen` and
- * `Effect.fn` take), or a function returning `void`, a Promise, or an `Effect`.
+ * `Effect.fn` take), an `async` function, or a function returning nothing.
  *
  * **Details**
  *
  * What the body produces is discarded. A function that throws, and a Promise
- * that rejects, fail the test with a defect.
+ * that rejects, fail the test with a defect. An `Effect` is already a
+ * description of what to run, so it is passed as it is: a function returning
+ * one fails the test with a defect.
  *
  * @stability unstable
  * @category models
@@ -536,7 +538,6 @@ const RepeatsSetting = Context.Reference<number>("effect/testing/Test/RepeatsSet
 export type Body =
   | Effect.Effect<unknown, unknown, any>
   | (() =>
-    | Effect.Effect<unknown, unknown, any>
     | Generator<Effect.Effect<any, any, any>, unknown, any>
     | PromiseLike<unknown>
     | void)
@@ -551,21 +552,24 @@ export type Body =
 export type BodyServices<B> = Exclude<
   B extends Effect.Effect<any, any, infer R> ? R
     : B extends () => infer Out ? (
-        Out extends Effect.Effect<any, any, infer R> ? R
-          : Out extends Generator<infer Eff, any, any> ?
-            [Eff] extends [never] ? never : Eff extends Effect.Effect<any, any, infer R> ? R : never
+        Out extends Generator<infer Eff, any, any> ?
+          [Eff] extends [never] ? never : Eff extends Effect.Effect<any, any, infer R> ? R : never
           : never
       )
     : never,
   Scope.Scope
 >
 
+// A function that returns an `Effect` instead of being one
+const returnedEffect = () =>
+  Effect.die(new Error("A test body returned an Effect: pass the Effect itself, or use a generator function"))
+
 const fromBody = (body: Body): Effect.Effect<void, unknown, any> => {
   if (Effect.isEffect(body)) return Effect.asVoid(body)
   const f = body as () => unknown
   return Effect.suspend(() => {
     const out = f()
-    if (Effect.isEffect(out)) return Effect.asVoid(out)
+    if (Effect.isEffect(out)) return returnedEffect()
     if (Predicate.isIterator(out) && Predicate.isIterable(out)) {
       return Effect.asVoid(Effect.gen(() => out as Generator<Effect.Effect<any, any, any>>))
     }
@@ -672,8 +676,8 @@ export const test = <B extends Body>(label: string, body: B): Spec<BodyServices<
 
 /**
  * The children accepted by {@link suite}: an array of specs, or an `Effect`,
- * generator function, or function producing them (an array, a Promise, or an
- * `Effect`), which runs when the suite runs.
+ * generator function, or function producing them (an array or a Promise),
+ * which runs when the suite runs.
  *
  * @stability unstable
  * @category models
@@ -684,7 +688,6 @@ export type Children =
   | Effect.Effect<ReadonlyArray<Spec.Any>, unknown, any>
   | (() =>
     | ReadonlyArray<Spec.Any>
-    | Effect.Effect<ReadonlyArray<Spec.Any>, unknown, any>
     | Generator<Effect.Effect<any, any, any>, ReadonlyArray<Spec.Any>, any>
     | PromiseLike<ReadonlyArray<Spec.Any>>)
 
@@ -699,7 +702,6 @@ export type ChildrenServices<C> = C extends ReadonlyArray<infer S> ? Spec.Servic
   : C extends Effect.Effect<ReadonlyArray<infer S>, any, infer R> ? Exclude<R, Scope.Scope> | Spec.Services<S>
   : C extends () => infer Out ? (
       Out extends ReadonlyArray<infer S> ? Spec.Services<S>
-        : Out extends Effect.Effect<ReadonlyArray<infer S>, any, infer R> ? Exclude<R, Scope.Scope> | Spec.Services<S>
         : Out extends Generator<infer Eff, ReadonlyArray<infer S>, any> ?
             | Exclude<
               [Eff] extends [never] ? never : Eff extends Effect.Effect<any, any, infer R> ? R : never,
@@ -720,7 +722,13 @@ const fromChildren = (children: Children): Spec<any> => {
     ? children
     : Effect.suspend(() => {
       const out = (children as () => unknown)()
-      if (Effect.isEffect(out)) return out as Effect.Effect<ReadonlyArray<Spec.Any>, unknown, any>
+      if (Effect.isEffect(out)) {
+        return Effect.die(
+          new Error(
+            "A suite's children function returned an Effect: pass the Effect itself, or use a generator function"
+          )
+        )
+      }
       if (Predicate.isIterator(out) && Predicate.isIterable(out)) {
         return Effect.gen(() => out as Generator<Effect.Effect<any, any, any>, ReadonlyArray<Spec.Any>>)
       }
