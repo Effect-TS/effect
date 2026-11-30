@@ -12,10 +12,14 @@
  *   boundaries as cluster request payloads do: each value is serialized with
  *   the codec of the transport ({@link serialize}), carried as it is, and read
  *   with that codec on the other side ({@link deserialize}).
+ * - While a test runs, it and its services record values with {@link record},
+ *   into the {@link Recorder} the runner gives it, and the runner adds them to
+ *   its result.
  *
  * @stability unstable
  * @since 4.1.8
  */
+import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import { dual } from "../Function.ts"
 import * as Predicate from "../Predicate.ts"
@@ -325,6 +329,86 @@ export const merge = (self: Annotations, that: Annotations): Annotations =>
     : new AnnotationsImpl(new Map([...entriesOf(self), ...entriesOf(that)]))
 
 /**
+ * Records the annotations of one test, or of setup, while it runs: the runner
+ * makes one for each ({@link makeRecorder}) and gives it to them as the
+ * {@link CurrentRecorder}.
+ *
+ * **Details**
+ *
+ * `record` adds a value as {@link add} does. It is synchronous, so loggers
+ * and consoles can record as they are called. `annotations` are the values
+ * recorded so far.
+ *
+ * @stability unstable
+ * @category recording
+ * @since 4.1.8
+ */
+export interface Recorder {
+  readonly record: <V>(annotation: TestAnnotation<V>, value: V) => void
+  readonly annotations: () => Annotations
+}
+
+/**
+ * Makes a {@link Recorder} with nothing recorded.
+ *
+ * @stability unstable
+ * @category recording
+ * @since 4.1.8
+ */
+export const makeRecorder = (): Recorder => {
+  let annotations = empty
+  return {
+    record: (annotation, value) => {
+      annotations = add(annotations, annotation, value)
+    },
+    annotations: () => annotations
+  }
+}
+
+const discarding: Recorder = { record: () => {}, annotations: () => empty }
+
+/**
+ * The {@link Recorder} of the test or setup running. Outside the runner it
+ * keeps nothing.
+ *
+ * @stability unstable
+ * @category recording
+ * @since 4.1.8
+ */
+export const CurrentRecorder: Context.Reference<Recorder> = Context.Reference(
+  "effect/testing/TestAnnotation/CurrentRecorder",
+  { defaultValue: () => discarding }
+)
+
+/**
+ * Records a value on the test running, which the runner adds to its result.
+ *
+ * **Example** (Recording how many queries a test ran)
+ *
+ * ```ts
+ * import { Effect, Schema } from "effect"
+ * import { TestAnnotation } from "effect/testing"
+ *
+ * const queries = TestAnnotation.make("my-app/Queries", {
+ *   schema: Schema.Number,
+ *   initial: 0,
+ *   combine: (a, b) => a + b
+ * })
+ *
+ * const query = Effect.andThen(TestAnnotation.record(queries, 1), Effect.succeed([]))
+ * ```
+ *
+ * @stability unstable
+ * @category recording
+ * @since 4.1.8
+ */
+export const record = <V>(annotation: TestAnnotation<V>, value: V): Effect.Effect<void> =>
+  Effect.contextWith((context: Context.Context<never>) => {
+    Context.get(context, CurrentRecorder).record(annotation, value)
+    return Effect.void
+  })
+
+/**
  * How many times a test was run again after failing (`Test.retries`).
  *
  * @stability unstable
@@ -394,10 +478,11 @@ export type OutputEntry = typeof OutputEntry.Type
  *
  * **Details**
  *
- * The runner records it for every test, and for setup that fails, whose
- * output goes with the tests it fails. Logs are captured even with `Test.live`,
- * unless the test replaces the loggers itself; the live console prints
- * instead of being captured.
+ * The test services record it (`Test.testServices`): the `TestLogger` every
+ * log, and the `TestConsole` every call. Setup records its logs too
+ * (`Test.setupServices`), which go with the tests it fails when it fails.
+ * Logs are captured even with `Test.live`, unless the test replaces the
+ * loggers itself; the live console prints instead of being captured.
  *
  * @stability unstable
  * @category built-ins

@@ -50,6 +50,7 @@ import * as Fiber from "../Fiber.ts"
 import * as Formatter from "../Formatter.ts"
 import { dual, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
+import * as TestOutput from "../internal/testOutput.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Pipeable from "../Pipeable.ts"
@@ -62,6 +63,7 @@ import type * as Types from "../Types.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestClock from "./TestClock.ts"
 import * as TestConsole from "./TestConsole.ts"
+import * as TestLogger from "./TestLogger.ts"
 
 const TypeId = "~effect/testing/Test/Spec"
 
@@ -1099,25 +1101,48 @@ export const provideShared: {
   <R, ROut, E, RIn>(self: Spec<R>, layer: Layer.Layer<ROut, E, RIn>): Spec<Exclude<R, ROut> | RIn>
 } = dual(2, (self: Spec<any>, layer: Layer.Layer<any, any, any>): Spec<any> => setup(buildLayer(layer), self))
 
+// A TestConsole that also records every call on the test running, as
+// `TestAnnotation.output`
+const recordingTestConsole: Layer.Layer<TestConsole.TestConsole> = Layer.effect(Console.Console)(
+  Effect.gen(function*() {
+    const recorder = yield* Effect.service(TestAnnotation.CurrentRecorder)
+    return TestOutput.recordingConsole(
+      yield* TestConsole.make,
+      (entry) => recorder.record(TestAnnotation.output, [entry])
+    )
+  })
+) as any
+
 /**
- * The test services every test gets by default: a `TestClock` and a
- * `TestConsole` of its own, as `it.effect` does in `@effect/vitest`.
+ * The test services every test gets by default: a `TestClock`, a
+ * `TestConsole` and a `TestLogger` of its own, as `it.effect` does in
+ * `@effect/vitest`.
  *
  * **Details**
  *
  * The runner builds them for each test, outside everything its spec wraps
  * around it, so what a spec provides wins: {@link live} runs tests with the
  * live clock and console, and providing `TestClock.layer(options)` with
- * {@link provide} replaces the clock alone.
+ * {@link provide} replaces the clock alone. What the test logs and writes to
+ * its `TestConsole` is recorded on it as `TestAnnotation.output`.
  *
  * @stability unstable
  * @category layers
  * @since 4.1.8
  */
-export const testServices: Layer.Layer<TestClock.TestClock | TestConsole.TestConsole> = Layer.mergeAll(
-  TestClock.layer(),
-  TestConsole.layer
-)
+export const testServices: Layer.Layer<TestClock.TestClock | TestConsole.TestConsole | TestLogger.TestLogger> = Layer
+  .mergeAll(TestClock.layer(), recordingTestConsole, TestLogger.layer)
+
+/**
+ * The services setup gets (`provideShared`, `aroundAll`): a `TestLogger` of
+ * its own, so what it logs is recorded, and goes with the tests it fails when
+ * it fails.
+ *
+ * @stability unstable
+ * @category layers
+ * @since 4.1.8
+ */
+export const setupServices: Layer.Layer<TestLogger.TestLogger> = TestLogger.layer
 
 const liveServices = Context.make(Clock, liveClock).pipe(
   Context.add(Scheduler.Scheduler, Scheduler.Scheduler.defaultValue()),

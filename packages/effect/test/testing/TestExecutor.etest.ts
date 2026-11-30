@@ -6,7 +6,7 @@ import { SchemaBinary } from "effect/encoding"
 
 import type { RpcSerialization } from "effect/rpc"
 
-import { Test, TestAnnotation, TestClock, TestConsole, TestExecutor } from "effect/testing"
+import { Test, TestAnnotation, TestClock, TestConsole, TestExecutor, TestLogger } from "effect/testing"
 
 const boom = new Error("boom")
 
@@ -412,6 +412,34 @@ export const testExecutor = Test.suite("TestExecutor", [
         const ended = endedOf(events, "0")
         assert.strictEqual(ended.result._tag, "Failed")
         assert.deepStrictEqual(outputOf(ended), ["log Info connecting"])
+      }),
+      Test.test("a test reads what it logged with TestLogger.entries", function*() {
+        const spec = Test.test("a", function*() {
+          yield* Effect.logWarning("checked")
+          const entries = yield* TestLogger.entries
+          if (entries.length !== 1 || entries[0].message !== "checked" || entries[0].level !== "Warn") {
+            return yield* Effect.fail(entries)
+          }
+        })
+        const events = yield* Stream.runCollect(TestExecutor.stream(spec))
+        assert.strictEqual(endedOf(events, "").result._tag, "Succeeded")
+      }),
+      Test.test("what a test records while it runs is added to its result", function*() {
+        const queries = TestAnnotation.make("test/Queries", {
+          schema: Schema.Number,
+          initial: 0,
+          combine: (a, b) => a + b
+        })
+        const query = TestAnnotation.record(queries, 1)
+        const spec = Test.suite("s", [
+          Test.test("a", Effect.andThen(query, query)),
+          Test.test("b", Effect.andThen(query, Effect.fail(boom)))
+        ])
+        const events = yield* Stream.runCollect(TestExecutor.stream(spec))
+        assert.strictEqual(TestAnnotation.get(endedOf(events, "0").result.annotations, queries), 2)
+        assert.strictEqual(TestAnnotation.get(endedOf(events, "1").result.annotations, queries), 1)
+        // outside the runner, nothing is recorded
+        yield* query
       })
     ]
   }),

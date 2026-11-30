@@ -31,20 +31,18 @@
  */
 import * as Cause from "../Cause.ts"
 import { Clock } from "../Clock.ts"
-import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
-import * as Formatter from "../Formatter.ts"
 import * as Layer from "../Layer.ts"
-import * as Logger from "../Logger.ts"
 import * as Option from "../Option.ts"
 import * as Queue from "../Queue.ts"
 import * as References from "../References.ts"
 import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as Schema from "../Schema.ts"
+import type * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import type * as Types from "../Types.ts"
 import * as Test from "./Test.ts"
@@ -505,9 +503,9 @@ interface Position {
   readonly labels: ReadonlyArray<string>
   readonly concurrency: Types.Concurrency
   // Set beneath setup that failed: nothing beneath runs, and every test fails with this,
-  // and with the output the setup captured.
+  // and with what the setup recorded.
   readonly setupFailure: Cause.Cause<unknown> | undefined
-  readonly setupOutput: ReadonlyArray<TestAnnotation.OutputEntry>
+  readonly setupAnnotations: TestAnnotation.Annotations
   readonly run: RunState
 }
 
@@ -517,81 +515,30 @@ const hasBailed = (run: RunState) => run.bail !== undefined && run.failures >= r
 const causeOf = (cause: Cause.Cause<Test.Failure>): Cause.Cause<unknown> =>
   Option.match(Cause.findErrorOption(cause), { onNone: () => cause, onSome: (failure) => failure.cause })
 
-const withOutput = (
-  annotations: TestAnnotation.Annotations,
-  output: ReadonlyArray<TestAnnotation.OutputEntry>
-): TestAnnotation.Annotations =>
-  output.length === 0 ? annotations : TestAnnotation.add(annotations, TestAnnotation.output, output)
-
 const resultOf = (
   testCase: Test.Case<any>,
   exit: Exit.Exit<Test.Success, Test.Failure>,
-  output: ReadonlyArray<TestAnnotation.OutputEntry>
+  recorded: TestAnnotation.Annotations
 ): Test.Success | Test.Failure => {
   const result = Exit.isSuccess(exit)
     ? exit.value
     : Option.getOrElse(Cause.findErrorOption(exit.cause), () => Test.failed(exit.cause))
   // A key recorded while the test ran wins over the same key recorded before
-  return { ...result, annotations: withOutput(TestAnnotation.merge(testCase.annotations, result.annotations), output) }
-}
-
-const formatArgument = (argument: unknown): string =>
-  typeof argument === "string" ? argument : Formatter.format(argument)
-
-const formatMessage = (message: unknown): string =>
-  Array.isArray(message) ? message.map(formatArgument).join(" ") : formatArgument(message)
-
-const consoleMethods = ["log", "error", "warn", "info", "debug", "trace", "dir", "table", "assert"] as const
-
-// The output captured while a test or setup runs (`TestAnnotation.output`):
-// every log, through a logger that replaces the others, and every call to the
-// console it wraps.
-const makeCapture = () => {
-  const entries: Array<TestAnnotation.OutputEntry> = []
-  const logger = Logger.make<unknown, void>(({ cause, fiber, logLevel, message }) => {
-    const text = cause.reasons.length === 0
-      ? formatMessage(message)
-      : `${formatMessage(message)}\n${Cause.pretty(cause)}`
-    const annotations = Object.entries(fiber.getRef(References.CurrentLogAnnotations))
-    entries.push(
-      annotations.length === 0
-        ? { source: "log", level: logLevel, message: text }
-        : {
-          source: "log",
-          level: logLevel,
-          message: text,
-          annotations: Object.fromEntries(annotations.map(([key, value]) => [key, formatArgument(value)]))
-        }
-    )
-  })
-  const wrap = (console: Console.Console): Console.Console => {
-    const recording: Record<string, unknown> = { ...console }
-    for (const method of consoleMethods) {
-      recording[method] = (...args: ReadonlyArray<unknown>) => {
-        entries.push({ source: "console", level: method, message: formatMessage(args) })
-        return (console[method] as (...args: ReadonlyArray<unknown>) => void)(...args)
-      }
-    }
-    return recording as unknown as Console.Console
+  return {
+    ...result,
+    annotations: TestAnnotation.merge(TestAnnotation.merge(testCase.annotations, result.annotations), recorded)
   }
-  const capture = (context: Context.Context<never>, console: Console.Console) =>
-    Context.add(Context.add(context, Console.Console, wrap(console)), Logger.CurrentLoggers, new Set([logger]))
-  return { entries, capture }
 }
 
-// A test in its own `Scope`, with its own test services (`Test.testServices`),
-// outside everything the spec wraps around the test, so that aspects such as
-// `Test.live` replace them, and with its output captured
-const runTest = <A, E, R>(test: Effect.Effect<A, E, R>, capture: ReturnType<typeof makeCapture>) =>
-  Effect.scoped(
-    Effect.flatMap(Layer.build(Layer.fresh(Test.testServices)), (context) =>
-      Effect.provide(test, capture.capture(context as Context.Context<never>, Context.get(context, Console.Console))))
+// Runs `effect` with `services` built for it alone, recording into `recorder`
+const withServices = <A, E, R, S>(
+  effect: Effect.Effect<A, E, R>,
+  services: Layer.Layer<S>,
+  recorder: TestAnnotation.Recorder
+): Effect.Effect<A, E, Exclude<R, S> | Scope.Scope> =>
+  Effect.flatMap(Layer.build(Layer.fresh(services)), (context) => Effect.provide(effect, context)).pipe(
+    Effect.provideService(TestAnnotation.CurrentRecorder, recorder)
   )
-
-// Setup, with its output captured: its logs are recorded, and its console prints
-// and is recorded
-const runSetup = <A, E, R>(setup: Effect.Effect<A, E, R>, capture: ReturnType<typeof makeCapture>) =>
-  Console.consoleWith((console) => Effect.provide(setup, capture.capture(Context.empty(), console)))
 
 // Walks `spec` when it has or may produce a selected test.
 const walkSelected = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, any> =>
@@ -637,9 +584,10 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
       if (at.setupFailure !== undefined) return walk(spec.spec, at)
       return Effect.suspend(() => {
         if (hasBailed(run)) return Effect.void
-        const capture = makeCapture()
-        return Effect.scoped(Effect.matchCauseEffect(runSetup(spec.setup, capture), {
-          onFailure: (cause) => walk(spec.spec, { ...at, setupFailure: causeOf(cause), setupOutput: capture.entries }),
+        const recorder = TestAnnotation.makeRecorder()
+        return Effect.scoped(Effect.matchCauseEffect(withServices(spec.setup, Test.setupServices, recorder), {
+          onFailure: (cause) =>
+            walk(spec.spec, { ...at, setupFailure: causeOf(cause), setupAnnotations: recorder.annotations() }),
           onSuccess: (context) => Effect.provide(walk(spec.spec, at), context)
         }))
       })
@@ -661,25 +609,27 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
       return Effect.suspend(() => {
         if (hasBailed(run)) return Effect.void
         if (at.setupFailure !== undefined) {
-          const result = Test.failed(at.setupFailure, withOutput(spec.annotations, at.setupOutput))
+          const result = Test.failed(at.setupFailure, TestAnnotation.merge(spec.annotations, at.setupAnnotations))
           return run.emit({ _tag: "TestEnded", id, labels, result, duration: Duration.zero })
         }
         return Effect.uninterruptibleMask((restore) => {
-          const capture = makeCapture()
+          const recorder = TestAnnotation.makeRecorder()
           let start = BigInt(0)
           return run.emit({ _tag: "TestStarted", id, labels, annotations: spec.annotations }).pipe(
             Effect.andThen(Effect.sync(() => {
               start = liveClock.currentTimeNanosUnsafe()
             })),
             Effect.andThen(
-              restore(runTest(spec.test, capture)).pipe(
+              // a scope and test services of its own, outside everything the spec wraps around
+              // the test, so that aspects such as `Test.live` replace them
+              restore(Effect.scoped(withServices(spec.test, Test.testServices, recorder))).pipe(
                 // Runs however the test ends, including when the run is interrupted.
                 Effect.onExit((exit) =>
                   run.emit({
                     _tag: "TestEnded",
                     id,
                     labels,
-                    result: resultOf(spec, exit, capture.entries),
+                    result: resultOf(spec, exit, recorder.annotations()),
                     duration: Duration.nanos(liveClock.currentTimeNanosUnsafe() - start)
                   })
                 ),
@@ -756,7 +706,7 @@ const walkSpecs = (
     labels: [],
     concurrency: options?.concurrency ?? 1,
     setupFailure: undefined,
-    setupOutput: [],
+    setupAnnotations: TestAnnotation.empty,
     run
   }
   // Specs run without what they would inherit from whatever hosts the run, such
@@ -777,13 +727,16 @@ const walkSpecs = (
  * - The children of a group run one at a time, unless {@link RunOptions} or an
  *   aspect such as {@link Test.concurrent} says otherwise; the setting nearest to a
  *   group wins.
- * - Each test runs in its own `Scope`, with its own `TestClock` and
- *   `TestConsole` ({@link Test.testServices}), unless an aspect such as
- *   {@link Test.live} replaces them.
+ * - Each test runs in its own `Scope`, with its own test services
+ *   ({@link Test.testServices}: `TestClock`, `TestConsole`, `TestLogger`),
+ *   unless an aspect such as {@link Test.live} replaces them. What it records
+ *   while it runs (`TestAnnotation.record`), such as its output, is added to
+ *   its result.
  * - Setup ({@link Test.setup}, {@link Test.provideShared}, {@link Test.aroundAll}) runs once,
- *   when the run reaches it, and its `Scope` closes as soon as everything
- *   beneath has run. When it fails, nothing beneath runs and every test beneath
- *   fails with its cause.
+ *   when the run reaches it, with its own services ({@link Test.setupServices}),
+ *   and its `Scope` closes as soon as everything beneath has run. When it
+ *   fails, nothing beneath runs and every test beneath fails with its cause
+ *   and with what it recorded.
  * - A dynamic suite produces its children when the run reaches it.
  * - `onEvent` sees every {@link Event} as it happens; events from groups
  *   running at once interleave. Every {@link TestStarted} and

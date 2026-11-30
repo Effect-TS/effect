@@ -6,7 +6,8 @@
 Add a test runner to `effect/testing`, built from library modules:
 
 - `Test`: specs as a tree, built with `Test.test` and `Test.suite` and configured with aspects (`timeout`, `retries`, `repeats`, `failing`, `ignore`, `tag`, `concurrent`, `aroundEach`, `aroundAll`, `provide`, `provideShared`, …).
-- `TestAnnotation`: values recorded on a test, keyed by the annotation, serialized with the codec of the transport they cross.
+- `TestAnnotation`: values recorded on a test, keyed by the annotation, serialized with the codec of the transport they cross; a test and its services record more while it runs (`TestAnnotation.record`), such as its output.
+- `TestLogger`: a logger for tests, which keeps what a test logs and records it as the test's output (`TestLogger.entries` to check it); part of the test services every test gets, with `TestClock` and `TestConsole`.
 - `TestExecutor`: executes specs in one process, as a stream of Schema events, with selection and bail.
 - `TestLoader`: the `Loader` service, on the host, which answers how a worker gets a module: imported natively (`External`) or evaluated from code (`Code`, in the format of Vite's module runner). `TestLoader.native`, the default, imports everything natively.
 - `TestRpc`: the RPC protocol between a test host and its workers, both ways over one worker channel: the host's `Run` carries its loader's answer for the test file, and a worker evaluating `Code` asks the host for each module it imports (`FetchModule`).
