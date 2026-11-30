@@ -2,6 +2,8 @@ import * as BrowserPersistence from "@effect/platform-browser/BrowserPersistence
 import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
+import * as Option from "effect/Option"
 import * as Persistence from "effect/persistence/Persistence"
 import { TestClock } from "effect/testing"
 import { indexedDB as fakeIndexedDb } from "fake-indexeddb"
@@ -46,6 +48,69 @@ describe("BrowserPersistence", { concurrent: false }, () => {
     }).pipe(
       Effect.provide(BrowserPersistence.layerBackingIndexedDb())
     ))
+
+  it.effect("reports an open error as PersistenceError", () =>
+    Effect.gen(function*() {
+      Reflect.deleteProperty(globalThis, "indexedDB")
+      try {
+        const error = yield* Effect.flip(
+          Effect.provide(Persistence.BackingPersistence, BrowserPersistence.layerBackingIndexedDb())
+        )
+        assert.instanceOf(error, Persistence.PersistenceError)
+      } finally {
+        Reflect.set(globalThis, "indexedDB", fakeIndexedDb)
+      }
+    }))
+
+  it.effect("closes the connection on versionchange and reports later reads as PersistenceError", () =>
+    withStore("users", undefined, (store) =>
+      Effect.gen(function*() {
+        yield* store.set("key1", { name: "Alice" }, undefined)
+        yield* deleteDatabase(defaultDatabase)
+        const error = yield* Effect.flip(store.get("key1"))
+        assert.instanceOf(error, Persistence.PersistenceError)
+        assert.propertyVal(error.cause, "name", "InvalidStateError")
+      })))
+
+  it.live("interrupts acquisition while another connection blocks deletion", () =>
+    withDatabase(customDatabase, (held) =>
+      Effect.gen(function*() {
+        const request = globalThis.indexedDB.deleteDatabase(customDatabase)
+        const deleted = new Promise<void>((resolve) => {
+          request.onsuccess = () => resolve()
+        })
+        yield* Effect.promise(() =>
+          new Promise<void>((resolve) => {
+            request.onblocked = () => resolve()
+          })
+        )
+
+        const opening = yield* withStore("users", { database: customDatabase }, () => Effect.void).pipe(
+          Effect.forkChild
+        )
+        yield* Effect.yieldNow
+        const cancel = yield* Effect.forkChild(Fiber.interrupt(opening))
+        const interrupted = yield* Fiber.await(opening).pipe(Effect.timeoutOption(Duration.millis(100)))
+        held.close()
+        yield* Effect.promise(() => deleted)
+        yield* Fiber.join(cancel)
+
+        assert.isTrue(Option.isSome(interrupted), "Acquisition should interrupt before deletion completes")
+        yield* deleteDatabase(customDatabase)
+      })))
+
+  it.effect("rolls back a batch when a request throws synchronously", () =>
+    withStore("users", undefined, (store) =>
+      Effect.gen(function*() {
+        const error = yield* Effect.flip(store.setMany([
+          ["key1", { name: "Alice" }, undefined],
+          ["key2", { notCloneable: () => "Bob" }, undefined]
+        ]))
+
+        assert.instanceOf(error, Persistence.PersistenceError)
+        assert.propertyVal(error.cause, "name", "DataCloneError")
+        assert.isUndefined(yield* store.get("key1"))
+      })))
 
   it.effect("setMany + getMany preserves order, missing keys, and duplicates", () =>
     Effect.gen(function*() {
@@ -162,12 +227,12 @@ describe("BrowserPersistence", { concurrent: false }, () => {
     }))
 })
 
-const withStore = <A>(
+const withStore = <A, E>(
   storeId: string,
   options: {
     readonly database?: string | undefined
   } | undefined,
-  f: (store: Persistence.BackingPersistenceStore) => Effect.Effect<A, Persistence.PersistenceError>
+  f: (store: Persistence.BackingPersistenceStore) => Effect.Effect<A, E>
 ) =>
   Effect.gen(function*() {
     const backing = yield* Persistence.BackingPersistence
@@ -175,10 +240,10 @@ const withStore = <A>(
     return yield* f(store)
   }).pipe(Effect.provide(BrowserPersistence.layerBackingIndexedDb(options)))
 
-const withDatabase = <A>(
+const withDatabase = <A, R>(
   database: string,
-  f: (db: IDBDatabase) => Effect.Effect<A, unknown>
-): Effect.Effect<A, unknown> =>
+  f: (db: IDBDatabase) => Effect.Effect<A, unknown, R>
+): Effect.Effect<A, unknown, R> =>
   Effect.acquireUseRelease(
     idbRequest(() => globalThis.indexedDB.open(database, 1)),
     f,
@@ -207,3 +272,11 @@ const idbRequest = <A>(evaluate: () => IDBRequest<A>): Effect.Effect<A, unknown>
         request.onerror = () => resume(Effect.fail(request.error))
       })
   )
+
+const deleteDatabase = (database: string): Effect.Effect<void, Error> =>
+  Effect.callback((resume) => {
+    const request = globalThis.indexedDB.deleteDatabase(database)
+    request.onsuccess = () => resume(Effect.void)
+    request.onerror = () => resume(Effect.fail(new Error("Could not delete the database", { cause: request.error })))
+    request.onblocked = () => resume(Effect.fail(new Error("A connection blocked database deletion")))
+  })
