@@ -1,6 +1,6 @@
 import { assert } from "@effect/vitest"
 
-import { Duration, Effect, FileSystem, Layer, Path, PathFilter } from "effect"
+import { Context, Duration, Effect, FileSystem, Layer, Path, PathFilter } from "effect"
 
 import { Test, TestConfig, TestLoader, TestRpc, TestRunner } from "effect/testing"
 
@@ -50,18 +50,18 @@ export const testConfig = Test.suite("TestConfig", [
           name: "slow",
           root: "test",
           files: ["*.ts", "!*.helpers.ts"],
-          worker: { kind: "process" },
+          isolate: false,
           timeout: "1 minute"
         }
       ]
     })
     const jobs = yield* TestConfig.jobs(config, { root: "/repo" })
     assert.deepStrictEqual(
-      jobs.map(({ file, project, worker }) => `${project} ${file} ${worker.kind} ${worker.isolate}`),
+      jobs.map(({ file, isolate, project }) => `${project} ${file} ${isolate}`),
       [
-        "unit /repo/src/a.test.ts thread true",
-        "unit /repo/src/nested/b.test.ts thread true",
-        "slow /repo/test/slow.test.ts process true"
+        "unit /repo/src/a.test.ts undefined",
+        "unit /repo/src/nested/b.test.ts undefined",
+        "slow /repo/test/slow.test.ts false"
       ]
     )
     assert.isTrue(Duration.equals(Duration.fromInputUnsafe(jobs[2].timeout!), Duration.minutes(1)))
@@ -82,6 +82,22 @@ export const testConfig = Test.suite("TestConfig", [
     assert.strictEqual(jobs[1].loader, shared)
     const error = yield* Effect.flip(TestConfig.decode({ projects: [{ name: "unit", files: "a", loader: "vite" }] }))
     assert.include(error.message, "a Layer of TestLoader.Loader")
+  }).pipe(Test.provide(fileSystem)),
+  Test.test("a project's workers layer goes with its jobs, the configuration's by default", function*() {
+    const workersOf = () => Layer.succeed(TestRunner.Workers, { capacity: 1, spawn: () => Effect.never })
+    const own = workersOf()
+    const shared = workersOf()
+    const config = yield* decode({
+      workers: shared,
+      projects: [{ name: "unit", files: "src/a.test.ts", workers: own }, { name: "slow", files: "test/*.ts" }]
+    })
+    const jobs = yield* TestConfig.jobs(config, { root: "/repo" })
+    assert.strictEqual(jobs[0].workers, own)
+    assert.strictEqual(jobs[1].workers, shared)
+    const error = yield* Effect.flip(
+      TestConfig.decode({ projects: [{ name: "unit", files: "a", workers: "threads" }] })
+    )
+    assert.include(error.message, "a Layer of TestRunner.Workers")
   }).pipe(Test.provide(fileSystem)),
   Test.test("files is any PathFilter input, and selects only what it says", function*() {
     const discover = (files: PathFilter.Input) =>
@@ -125,7 +141,7 @@ export const testConfig = Test.suite("TestConfig", [
   }).pipe(Test.provide(fileSystem)),
   Test.test("run discovers the jobs of a configuration and runs them", function*() {
     const config = yield* decode({
-      projects: [{ name: "unit", files: "src/**/*.test.ts", worker: { kind: "inProcess", isolate: false } }],
+      projects: [{ name: "unit", files: "src/**/*.test.ts", isolate: false }],
       bail: 1
     })
     const summary = yield* TestConfig.run(config, { root: "/repo" })
@@ -133,15 +149,23 @@ export const testConfig = Test.suite("TestConfig", [
     assert.strictEqual(summary.failed, 1)
   }).pipe(
     Test.provide(
-      TestRunner.layerWorkersInProcess(Layer.succeed(
-        TestRpc.Importer,
-        TestRpc.Importer.of({
-          import: ({ url: file }) =>
-            Effect.succeed({
-              spec: Test.test(file, file.endsWith("b.test.ts") ? Effect.fail("nope") : Effect.void)
-            })
-        })
-      ))
+      // workers in this process: each file is one test, which fails for b.test.ts
+      Layer.succeed(TestRunner.Workers, {
+        capacity: "unbounded",
+        spawn: () =>
+          Effect.map(
+            Layer.build(TestRpc.layerClientInProcess.pipe(Layer.provide(Layer.succeed(
+              TestRpc.Importer,
+              TestRpc.Importer.of({
+                import: ({ url: file }) =>
+                  Effect.succeed({
+                    spec: Test.test(file, file.endsWith("b.test.ts") ? Effect.fail("nope") : Effect.void)
+                  })
+              })
+            )))),
+            Context.get(TestRpc.Client)
+          )
+      })
     ),
     Test.provide(fileSystem)
   ),

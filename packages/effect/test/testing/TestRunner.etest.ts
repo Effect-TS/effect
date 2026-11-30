@@ -1,6 +1,6 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Deferred, Effect, Layer, Stream } from "effect"
+import { Cause, Context, Deferred, Effect, Layer, Stream } from "effect"
 
 import { RpcClientError } from "effect/rpc"
 
@@ -12,46 +12,46 @@ type Files = Record<string, {
   readonly [name: string]: Test.Spec<never>
 }>
 
-const inProcess = (files: Files) =>
-  TestRunner.layerWorkersInProcess(Layer.succeed(
-    TestRpc.Importer,
-    TestRpc.Importer.of({
-      import: ({ url: file }) =>
-        Object.hasOwn(files, file)
-          ? Effect.succeed(files[file])
-          : Effect.fail(new TestLoader.LoadError({ specifier: file, cause: new Error("no such file") }))
-    })
-  ))
+// A worker in this process, getting files from memory
+const spawnInMemory = (files: Files) =>
+  Effect.map(
+    Layer.build(TestRpc.layerClientInProcess.pipe(Layer.provide(Layer.succeed(
+      TestRpc.Importer,
+      TestRpc.Importer.of({
+        import: ({ url: file }) =>
+          Object.hasOwn(files, file)
+            ? Effect.succeed(files[file])
+            : Effect.fail(new TestLoader.LoadError({ specifier: file, cause: new Error("no such file") }))
+      })
+    )))),
+    Context.get(TestRpc.Client)
+  )
 
-// In-process workers for any spec, counting the workers that live at once
+// Layers of workers in this process, each spawning under a label, counting the
+// workers that live at once
 const counting = (files: Files) => {
   const stats = { spawned: [] as Array<string>, live: 0, peak: 0 }
-  const layer = Layer.effect(
-    TestRunner.Workers,
-    Effect.gen(function*() {
-      const base = yield* TestRunner.Workers
-      return TestRunner.Workers.of({
-        capacity: base.capacity,
-        spawn: Effect.fnUntraced(function*(spec, loader) {
-          stats.spawned.push(`${spec.kind}${spec.isolate ? " isolated" : ""}`)
-          stats.live++
-          stats.peak = Math.max(stats.peak, stats.live)
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              stats.live--
-            })
-          )
-          return yield* base.spawn({ kind: "inProcess", isolate: spec.isolate }, loader)
-        })
+  const workers = (label: string) =>
+    Layer.succeed(TestRunner.Workers, {
+      capacity: "unbounded",
+      spawn: Effect.fnUntraced(function*() {
+        stats.spawned.push(label)
+        stats.live++
+        stats.peak = Math.max(stats.peak, stats.live)
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            stats.live--
+          })
+        )
+        return yield* spawnInMemory(files)
       })
     })
-  ).pipe(Layer.provide(inProcess(files)))
-  return { stats, layer }
+  return { stats, workers }
 }
 
-const shared: TestRunner.WorkerSpec = { kind: "inProcess", isolate: false }
+const inProcess = (files: Files) => counting(files).workers("worker")
 
-const job = (file: string, worker: TestRunner.WorkerSpec = shared): TestRunner.Job => ({ file, worker })
+const job = (file: string, isolate = false): TestRunner.Job => ({ file, isolate })
 
 const files: Files = {
   "a.ts": { adds: Test.test("adds", () => {}) },
@@ -173,49 +173,51 @@ export const testRunner = Test.suite("TestRunner", [
     assert.strictEqual(summary.passed, 2)
   }),
   Test.suite("workers", [
-    Test.test("an isolated job gets a fresh worker, closed after it", function*() {
-      const { layer, stats } = counting(files)
-      const isolated: TestRunner.WorkerSpec = { kind: "thread", isolate: true }
-      yield* TestRunner.run([job("a.ts", isolated), job("b.ts", isolated)], { maxWorkers: 1 }).pipe(
-        Effect.provide(layer)
+    Test.test("a job is isolated by default: it gets a fresh worker, closed after it", function*() {
+      const { stats, workers } = counting(files)
+      yield* TestRunner.run([{ file: "a.ts" }, { file: "b.ts" }], { maxWorkers: 1 }).pipe(
+        Effect.provide(workers("worker"))
       )
-      assert.deepStrictEqual(stats.spawned, ["thread isolated", "thread isolated"])
+      assert.deepStrictEqual(stats.spawned, ["worker", "worker"])
       assert.strictEqual(stats.peak, 1)
       assert.strictEqual(stats.live, 0)
     }),
-    Test.test("jobs that don't need isolation share workers with the same spec", function*() {
-      const { layer, stats } = counting(files)
-      const thread: TestRunner.WorkerSpec = { kind: "thread", isolate: false }
-      yield* TestRunner.run([job("a.ts", thread), job("b.ts", thread), job("a.ts", thread)], { maxWorkers: 1 }).pipe(
-        Effect.provide(layer)
+    Test.test("jobs that don't need isolation share workers", function*() {
+      const { stats, workers } = counting(files)
+      yield* TestRunner.run([job("a.ts"), job("b.ts"), job("a.ts")], { maxWorkers: 1 }).pipe(
+        Effect.provide(workers("worker"))
       )
-      assert.deepStrictEqual(stats.spawned, ["thread"])
+      assert.deepStrictEqual(stats.spawned, ["worker"])
       assert.strictEqual(stats.live, 0)
     }),
-    Test.test("at most maxWorkers live: an idle worker of another spec closes to make room", function*() {
-      const { layer, stats } = counting(files)
+    Test.test("a job runs on the workers of its own layer, others on the run's", function*() {
+      const { stats, workers } = counting(files)
+      const processes = workers("process")
       yield* TestRunner.run([
-        job("a.ts", { kind: "thread", isolate: false }),
-        job("b.ts", { kind: "process", isolate: false }),
-        job("a.ts", { kind: "thread", isolate: false })
-      ], { maxWorkers: 1 }).pipe(Effect.provide(layer))
+        job("a.ts"),
+        { ...job("b.ts"), workers: processes },
+        { ...job("b.ts"), workers: processes }
+      ], { maxWorkers: 1 }).pipe(Effect.provide(workers("thread")))
+      assert.deepStrictEqual(stats.spawned, ["thread", "process"])
+    }),
+    Test.test("at most maxWorkers live: an idle worker of other workers closes to make room", function*() {
+      const { stats, workers } = counting(files)
+      yield* TestRunner.run([
+        job("a.ts"),
+        { ...job("b.ts"), workers: workers("process") },
+        job("a.ts")
+      ], { maxWorkers: 1 }).pipe(Effect.provide(workers("thread")))
       assert.deepStrictEqual(stats.spawned, ["thread", "process", "thread"])
       assert.strictEqual(stats.peak, 1)
       assert.strictEqual(stats.live, 0)
     }),
     Test.test("a worker whose file failed is not reused", function*() {
-      const { layer, stats } = counting(files)
-      const thread: TestRunner.WorkerSpec = { kind: "thread", isolate: false }
-      yield* TestRunner.run([job("missing.ts", thread), job("a.ts", thread)], { maxWorkers: 1 }).pipe(
-        Effect.provide(layer)
+      const { stats, workers } = counting(files)
+      yield* TestRunner.run([job("missing.ts"), job("a.ts")], { maxWorkers: 1 }).pipe(
+        Effect.provide(workers("worker"))
       )
-      assert.deepStrictEqual(stats.spawned, ["thread", "thread"])
-    }),
-    Test.test("in the same process, other kinds of workers fail to spawn, failing their file", function*() {
-      const summary = yield* TestRunner.run([job("a.ts", { kind: "thread", isolate: true })])
-      assert.strictEqual(summary.failed, 1)
-      assert.include(Cause.pretty((summary.failures[0] as TestRunner.FileFailed).cause), "Only \"inProcess\"")
-    }).pipe(Test.provide(inProcess(files)))
+      assert.deepStrictEqual(stats.spawned, ["worker", "worker"])
+    })
   ]),
   Test.suite("loaders", function*() {
     const loaderOf = (load: TestLoader.Loader["Service"]["load"]) => Layer.succeed(TestLoader.Loader, { load })
@@ -271,16 +273,15 @@ export const testRunner = Test.suite("TestRunner", [
         assert.deepStrictEqual(stats, { built: 2, closed: 2 })
       }).pipe(Test.provide(inProcess(files))),
       Test.test("workers are shared only between jobs with the same loader", function*() {
-        const { layer, stats } = counting(files)
+        const { stats, workers } = counting(files)
         const other = loaderOf(external)
-        const thread: TestRunner.WorkerSpec = { kind: "thread", isolate: false }
         yield* TestRunner.run([
-          job("a.ts", thread),
-          job("a.ts", thread),
-          { ...job("b.ts", thread), loader: other },
-          { ...job("b.ts", thread), loader: other }
-        ], { maxWorkers: 1 }).pipe(Effect.provide(layer))
-        assert.deepStrictEqual(stats.spawned, ["thread", "thread"])
+          job("a.ts"),
+          job("a.ts"),
+          { ...job("b.ts"), loader: other },
+          { ...job("b.ts"), loader: other }
+        ], { maxWorkers: 1 }).pipe(Effect.provide(workers("worker")))
+        assert.deepStrictEqual(stats.spawned, ["worker", "worker"])
       }),
       Test.test("a file whose loader fails to build fails, and the other files still run", function*() {
         const broken = Layer.effect(TestLoader.Loader)(Effect.fail(new Error("the loader did not start")))

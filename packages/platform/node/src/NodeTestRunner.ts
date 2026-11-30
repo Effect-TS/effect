@@ -1,16 +1,15 @@
 /**
- * Spawns the workers `TestRunner` runs test files on, as worker threads, child
- * processes, or in the same process.
+ * Spawns the workers `TestRunner` runs test files on: worker threads
+ * ({@link layerThreads}) or child processes ({@link layerProcesses}).
  *
  * **Details**
  *
- * A worker thread or child process serves `TestRpc.layerWorker`: it imports
- * files its loader answers `External` for with `import()`, so as any module
- * Node can import, and evaluates `Code`, asking the host for what it imports.
- * Which kind a file runs on is the `WorkerSpec` of its job, usually from its
- * project.
+ * A worker serves `TestRpc.layerWorker`: it imports files its loader answers
+ * `External` for with `import()`, so as any module Node can import, and
+ * evaluates `Code`, asking the host for what it imports. A run is given the
+ * workers most files run on; a project or a job can name other ones.
  *
- * **Example** (Running test files on worker threads)
+ * **Example** (Running test files on worker threads, and some in child processes)
  *
  * ```ts
  * import { NodeTestRunner } from "@effect/platform-node"
@@ -18,9 +17,10 @@
  * import { TestRunner } from "effect/testing"
  *
  * const program = TestRunner.run([
- *   { file: "/path/to/math.test.ts", worker: { kind: "thread", isolate: true } }
+ *   { file: "/path/to/math.test.ts" },
+ *   { file: "/path/to/server.test.ts", workers: NodeTestRunner.layerProcesses }
  * ]).pipe(
- *   Effect.provide(NodeTestRunner.layerWorkers)
+ *   Effect.provide(NodeTestRunner.layerThreads)
  * )
  * ```
  *
@@ -44,19 +44,21 @@ const workerEntry = new URL(
   import.meta.url
 )
 
-const spawnClient = (
-  spawn: () => WorkerThreads.Worker | ChildProcess.ChildProcess,
-  loader: TestLoader.Loader["Service"]
-) =>
-  Effect.map(
-    Layer.build(TestRpc.layerClientWorker(loader).pipe(Layer.provide(NodeWorker.layer(spawn)))),
-    Context.get(TestRpc.Client)
+const layer = (spawn: () => WorkerThreads.Worker | ChildProcess.ChildProcess): Layer.Layer<TestRunner.Workers> =>
+  Layer.succeed(
+    TestRunner.Workers,
+    TestRunner.Workers.of({
+      capacity: Os.availableParallelism(),
+      spawn: (loader: TestLoader.Loader["Service"]) =>
+        Effect.map(
+          Layer.build(TestRpc.layerClientWorker(loader).pipe(Layer.provide(NodeWorker.layer(spawn)))),
+          Context.get(TestRpc.Client)
+        )
+    })
   )
 
 /**
- * Spawns the workers of `TestRunner` on Node: `"thread"` workers as worker
- * threads, `"process"` workers as child processes, and `"inProcess"` workers in
- * the host's own process. Every worker gets files with `TestRpc.layerImport`.
+ * Spawns the workers of `TestRunner` as worker threads.
  *
  * **Details**
  *
@@ -67,21 +69,20 @@ const spawnClient = (
  * @category layers
  * @since 4.1.8
  */
-export const layerWorkers: Layer.Layer<TestRunner.Workers> = Layer.effect(
-  TestRunner.Workers,
-  Effect.sync(() =>
-    TestRunner.Workers.of({
-      capacity: Os.availableParallelism(),
-      spawn: (spec, loader) => {
-        switch (spec.kind) {
-          case "inProcess":
-            return TestRunner.spawnInProcess(TestRpc.layerImport, loader)
-          case "thread":
-            return spawnClient(() => new WorkerThreads.Worker(workerEntry), loader)
-          case "process":
-            return spawnClient(() => ChildProcess.fork(workerEntry), loader)
-        }
-      }
-    })
-  )
-)
+export const layerThreads: Layer.Layer<TestRunner.Workers> = layer(() => new WorkerThreads.Worker(workerEntry))
+
+/**
+ * Spawns the workers of `TestRunner` as child processes, for files that need
+ * a process of their own, such as to change its working directory or
+ * environment, or to exit.
+ *
+ * **Details**
+ *
+ * Its `capacity`, the default `maxWorkers` of a run, is
+ * `os.availableParallelism()`.
+ *
+ * @stability unstable
+ * @category layers
+ * @since 4.1.8
+ */
+export const layerProcesses: Layer.Layer<TestRunner.Workers> = layer(() => ChildProcess.fork(workerEntry))

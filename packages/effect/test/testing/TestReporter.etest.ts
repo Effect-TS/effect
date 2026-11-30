@@ -1,6 +1,6 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Console, Data, Effect, Layer, Schema } from "effect"
+import { Cause, Console, Context, Data, Effect, Layer, Schema } from "effect"
 
 import { Test, TestConsole, TestLoader, TestReporter, TestRpc, TestRunner } from "effect/testing"
 
@@ -20,19 +20,27 @@ const workersFor = (
     readonly [name: string]: Test.Spec<never>
   }>
 ) =>
-  TestRunner.layerWorkersInProcess(Layer.succeed(
-    TestRpc.Importer,
-    TestRpc.Importer.of({
-      import: ({ url: file }) =>
-        Object.hasOwn(files, file)
-          ? Effect.succeed(files[file])
-          : Effect.fail(new TestLoader.LoadError({ specifier: file, cause: new Error("no such file") }))
-    })
-  ))
+  // workers in this process, getting files from memory
+  Layer.succeed(TestRunner.Workers, {
+    capacity: "unbounded",
+    spawn: () =>
+      Effect.map(
+        Layer.build(TestRpc.layerClientInProcess.pipe(Layer.provide(Layer.succeed(
+          TestRpc.Importer,
+          TestRpc.Importer.of({
+            import: ({ url: file }) =>
+              Object.hasOwn(files, file)
+                ? Effect.succeed(files[file])
+                : Effect.fail(new TestLoader.LoadError({ specifier: file, cause: new Error("no such file") }))
+          })
+        )))),
+        Context.get(TestRpc.Client)
+      )
+  })
 
 const workers = workersFor(files)
 
-const job = (file: string): TestRunner.Job => ({ file, project: "unit", worker: { kind: "inProcess", isolate: false } })
+const job = (file: string): TestRunner.Job => ({ file, project: "unit", isolate: false })
 
 export const testReporter = Test.suite("TestReporter", [
   Test.test("console writes each file when it ends, with its failures, and the counts at the end", function*() {

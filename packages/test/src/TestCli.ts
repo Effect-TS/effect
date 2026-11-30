@@ -19,7 +19,7 @@
  *   and 2 when the configuration or arguments are wrong ({@link UsageError}).
  * - {@link run} is the command as a function, and {@link command} is the
  *   command, built with `effect/cli`. Both need the `TestRunner.Workers` that
- *   spawn the workers, such as `NodeTestRunner.layerWorkers`.
+ *   spawn the workers, such as `NodeTestRunner.layerThreads`.
  *
  * @stability unstable
  * @since 4.1.8

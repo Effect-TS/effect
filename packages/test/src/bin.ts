@@ -11,6 +11,6 @@ import * as TestCli from "./TestCli.ts"
 const { version } = createRequire(import.meta.url)("../package.json") as { readonly version: string }
 
 Command.run(TestCli.command, { version }).pipe(
-  Effect.provide(Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerWorkers)),
+  Effect.provide(Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads)),
   NodeRuntime.runMain
 )

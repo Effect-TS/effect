@@ -1,6 +1,6 @@
 import { TestCli } from "@effect/test"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Exit, FileSystem, Layer, Option, Path, PathFilter, Runtime } from "effect"
+import { Context, Effect, Exit, FileSystem, Layer, Option, Path, PathFilter, Runtime } from "effect"
 import { Test, TestConsole, TestRpc, TestRunner } from "effect/testing"
 import { fileURLToPath } from "node:url"
 
@@ -32,22 +32,21 @@ const fileSystem = (tree: Record<string, ReadonlyArray<string>>) =>
 
 const repo = fileSystem({ "/repo": ["/repo/src/math.test.ts", "/repo/src/strings.test.ts", "/repo/README.md"] })
 
-// In-process workers for any kind of spec, loading files with `load`
+// Workers in this process, one at a time, loading files with `load`
 const workersWith = (load: (file: string) => { readonly [name: string]: Test.Spec<never> }) =>
-  Layer.effect(
-    TestRunner.Workers,
-    Effect.gen(function*() {
-      const base = yield* TestRunner.Workers
-      return TestRunner.Workers.of({
-        capacity: 1,
-        spawn: (spec, loader) => base.spawn({ kind: "inProcess", isolate: spec.isolate }, loader)
-      })
-    })
-  ).pipe(
-    Layer.provide(TestRunner.layerWorkersInProcess(
-      Layer.succeed(TestRpc.Importer, TestRpc.Importer.of({ import: ({ url: file }) => Effect.succeed(load(file)) }))
-    ))
-  )
+  Layer.succeed(TestRunner.Workers, {
+    capacity: 1,
+    spawn: () =>
+      Effect.map(
+        Layer.build(TestRpc.layerClientInProcess.pipe(Layer.provide(
+          Layer.succeed(
+            TestRpc.Importer,
+            TestRpc.Importer.of({ import: ({ url: file }) => Effect.succeed(load(file)) })
+          )
+        ))),
+        Context.get(TestRpc.Client)
+      )
+  })
 
 const workers = workersWith((file) => specs[file])
 

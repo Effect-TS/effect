@@ -141,8 +141,10 @@ export const testRpc = Test.suite("TestRpc", [
     Test.test("TestRunner runs files on a worker, with annotations read on the host", function*() {
       for (const serialization of [RpcSerialization.layerJson, RpcSerialization.layerSchemaBinary()]) {
         const client = yield* wireClient(serialization)
-        const worker: TestRunner.WorkerSpec = { kind: "thread", isolate: false }
-        const summary = yield* TestRunner.run([{ file: "math.ts", worker }, { file: "missing.ts", worker }], {
+        const summary = yield* TestRunner.run([{ file: "math.ts", isolate: false }, {
+          file: "missing.ts",
+          isolate: false
+        }], {
           maxWorkers: 1
         }).pipe(Effect.provideService(
           TestRunner.Workers,

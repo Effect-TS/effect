@@ -5,8 +5,9 @@
  * **Details**
  *
  * - A {@link Project} selects files below its `root` with a `PathFilter`
- *   input (`files`), and says what its files need: the worker they run on
- *   (`TestRunner.WorkerSpec`), the layer of the loader of their modules
+ *   input (`files`), and says what its files need: the layer of the workers
+ *   they run on (`TestRunner.Workers`), whether each needs a worker of its
+ *   own, the layer of the loader of their modules
  *   (`TestLoader.Loader`), the options they run with, and how long one may
  *   take. Compose `files` with `PathFilter`, such as restricting it with
  *   {@link ignored} to leave out `node_modules` and `.git`.
@@ -20,8 +21,11 @@
  * **Example** (A configuration with two projects)
  *
  * ```ts
- * import { PathFilter } from "effect"
- * import { TestConfig } from "effect/testing"
+ * import { type Layer, PathFilter } from "effect"
+ * import { TestConfig, type TestRunner } from "effect/testing"
+ *
+ * // such as NodeTestRunner.layerProcesses
+ * declare const processes: Layer.Layer<TestRunner.Workers>
  *
  * export default TestConfig.make({
  *   projects: [
@@ -30,7 +34,7 @@
  *       name: "integration",
  *       root: "test",
  *       files: ["**\/*.test.ts", "!fixtures/**"],
- *       worker: { kind: "process" },
+ *       workers: processes,
  *       timeout: "1 minute"
  *     }
  *   ],
@@ -73,6 +77,12 @@ const LoaderLayer = Schema.declare(
   { expected: "a Layer of TestLoader.Loader" }
 )
 
+// The layer of the workers files run on, built on the host when a file first needs it
+const WorkersLayer = Schema.declare(
+  (u: unknown): u is Layer.Layer<TestRunner.Workers, unknown> => Layer.isLayer(u),
+  { expected: "a Layer of TestRunner.Workers" }
+)
+
 /**
  * A selection of test files and what they need.
  *
@@ -86,8 +96,12 @@ const LoaderLayer = Schema.declare(
  *   patterns and rules (`"!"` excludes), or a `PathFilter`. Nothing is
  *   excluded unless it says so; restrict it with {@link ignored} to leave out
  *   `node_modules` and `.git`.
- * - `worker`: the worker its files run on. A worker thread of their own by
- *   default (`{ kind: "thread", isolate: true }`).
+ * - `workers`: the layer of the workers its files run on
+ *   (`TestRunner.Workers`), such as `NodeTestRunner.layerProcesses`. The
+ *   configuration's `workers` by default, else the workers the run is
+ *   given. Shared as layers are, like `loader`.
+ * - `isolate`: each file gets a worker of its own. On by default; turn it off
+ *   to let files share workers.
  * - `loader`: the layer of the loader that answers how workers get its files
  *   and the modules they import (`TestLoader.Loader`). The configuration's
  *   `loader` by default, else `TestLoader.native`. Layers are built on the
@@ -105,10 +119,8 @@ export const Project = Schema.Struct({
   name: Schema.String,
   root: Schema.optional(Schema.String),
   files: Files,
-  worker: Schema.optional(Schema.Struct({
-    kind: Schema.optional(TestRunner.WorkerSpec.fields.kind),
-    isolate: Schema.optional(Schema.Boolean)
-  })),
+  workers: Schema.optional(WorkersLayer),
+  isolate: Schema.optional(Schema.Boolean),
   loader: Schema.optional(LoaderLayer),
   run: Schema.optional(TestExecutor.RunOptions),
   timeout: Schema.optional(Schema.DurationFromString)
@@ -129,6 +141,8 @@ export type Project = typeof Project.Type
  * **Details**
  *
  * - `projects`: the projects whose files run.
+ * - `workers`: the layer of the workers of projects that don't say which
+ *   (`TestRunner.Workers`). The workers the run is given without one.
  * - `loader`: the layer of the loader of projects that don't say which
  *   (`TestLoader.Loader`). `TestLoader.native` without one.
  * - `maxWorkers` and `bail`: the limits of the run (`TestRunner.RunOptions`).
@@ -149,6 +163,7 @@ export const Config = Schema.Struct({
     }
     return undefined
   })),
+  workers: Schema.optional(WorkersLayer),
   loader: Schema.optional(LoaderLayer),
   maxWorkers: Schema.optional(Schema.Union([Schema.Number, Schema.Literal("unbounded")])),
   bail: Schema.optional(Schema.Number),
@@ -277,18 +292,6 @@ export const ignored: PathFilter.PathFilter = PathFilter.make([
 ])
 
 /**
- * The worker a project's files run on, with its defaults.
- *
- * @stability unstable
- * @category jobs
- * @since 4.1.8
- */
-export const workerOf = (project: Project): TestRunner.WorkerSpec => ({
-  kind: project.worker?.kind ?? "thread",
-  isolate: project.worker?.isolate ?? true
-})
-
-/**
  * Discovers the files of every project of a configuration as jobs, in project
  * order, with each project's files sorted by path. Files are absolute paths,
  * below `root`, the root of the configuration.
@@ -318,7 +321,8 @@ export const jobs = (
         discovered.push({
           file,
           project: project.name,
-          worker: workerOf(project),
+          workers: project.workers ?? config.workers,
+          isolate: project.isolate,
           loader: project.loader ?? config.loader,
           run: config.failOnNoTests === undefined || project.run?.failOnNoTests !== undefined
             ? project.run
