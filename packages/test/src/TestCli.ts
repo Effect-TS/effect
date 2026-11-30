@@ -24,22 +24,22 @@
  * @stability unstable
  * @since 4.1.8
  */
-import * as Argument from "../cli/Argument.ts"
-import * as Command from "../cli/Command.ts"
-import * as Flag from "../cli/Flag.ts"
-import * as Console from "../Console.ts"
-import * as Data from "../Data.ts"
-import * as Effect from "../Effect.ts"
-import * as FileSystem from "../FileSystem.ts"
-import * as Option from "../Option.ts"
-import * as Path from "../Path.ts"
-import * as PathFilter from "../PathFilter.ts"
-import type { PlatformError } from "../PlatformError.ts"
-import * as Runtime from "../Runtime.ts"
-import * as TestConfig from "./TestConfig.ts"
-import type * as TestExecutor from "./TestExecutor.ts"
-import * as TestReporter from "./TestReporter.ts"
-import * as TestRunner from "./TestRunner.ts"
+import * as Argument from "effect/cli/Argument"
+import * as Command from "effect/cli/Command"
+import * as Flag from "effect/cli/Flag"
+import * as Console from "effect/Console"
+import * as Data from "effect/Data"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Option from "effect/Option"
+import * as Path from "effect/Path"
+import * as PathFilter from "effect/PathFilter"
+import type { PlatformError } from "effect/PlatformError"
+import * as Runtime from "effect/Runtime"
+import * as TestConfig from "effect/testing/TestConfig"
+import type * as TestExecutor from "effect/testing/TestExecutor"
+import * as TestReporter from "effect/testing/TestReporter"
+import * as TestRunner from "effect/testing/TestRunner"
 
 /**
  * The names of a configuration file, in the order they are looked for in each

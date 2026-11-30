@@ -22,7 +22,11 @@
   },
   "exports": {
     "./package.json": "./package.json",
-    "./bin": null
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts",
+    "./bin": null,
+    "./index": null,
+    "./*/index": null
   },
   "files": [
     "src/**/*.ts",
@@ -39,10 +43,15 @@
     },
     "exports": {
       "./package.json": "./package.json",
-      "./bin": null
+      ".": "./dist/index.js",
+      "./*": "./dist/*.js",
+      "./bin": null,
+      "./index": null,
+      "./*/index": null
     }
   },
   "scripts": {
+    "codegen": "effect-utils codegen",
     "build": "tsc -b tsconfig.json && pnpm babel",
     "babel": "babel dist --plugins annotate-pure-calls --out-dir dist --source-maps",
     "check": "tsc -b tsconfig.json"

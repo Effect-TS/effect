@@ -15,4 +15,4 @@ effect-test --list               # list the tests instead of running them
 
 The exit code is 0 when nothing failed, 1 when a test, suite or file failed, and 2 when the configuration or the arguments are wrong.
 
-Test files and configurations are written with `effect/testing`: `Test` for tests, `TestConfig` for configurations.
+Test files and configurations are written with `effect/testing`: `Test` for tests, `TestConfig` for configurations. The command itself is the `TestCli` module of this package, to run it as part of another program.

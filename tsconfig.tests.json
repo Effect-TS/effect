@@ -124,6 +124,8 @@
       "@effect/oxc/*": ["./packages/tools/oxc/src/*.ts"],
       "@effect/tools-utils": ["./packages/tools/utils/src/index.ts"],
       "@effect/tools-utils/*": ["./packages/tools/utils/src/*.ts"],
+      "@effect/test": ["./packages/test/src/index.ts"],
+      "@effect/test/*": ["./packages/test/src/*.ts"],
       "@effect/vitest": ["./packages/vitest/src/index.ts"],
       "@effect/vitest/*": ["./packages/vitest/src/*.ts"],
       // TODO: This is a special alias used by some tests. We should try to get rid of it.

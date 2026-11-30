@@ -1,6 +1,7 @@
+import { TestCli } from "@effect/test"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Exit, FileSystem, Layer, Option, Path, PathFilter, Runtime } from "effect"
-import { Test, TestCli, TestConsole, TestRpc, TestRunner } from "effect/testing"
+import { Test, TestConsole, TestRpc, TestRunner } from "effect/testing"
 import { fileURLToPath } from "node:url"
 
 const specs: Record<string, { readonly [name: string]: Test.Spec<never> }> = {
@@ -117,12 +118,12 @@ describe("TestCli", () => {
 
   it.effect("a configuration file sets the root and the projects", () =>
     Effect.gen(function*() {
-      const config = fileURLToPath(new URL("./fixtures/test-config.ts", import.meta.url))
+      const config = fileURLToPath(new URL("../fixtures/project/test.config.ts", import.meta.url))
       const root = config.slice(0, config.lastIndexOf("/"))
       yield* TestCli.run({ cwd: "/anywhere", config }).pipe(
-        Effect.provide(fileSystem({ [root]: [`${root}/src/math.test.ts`] })),
+        Effect.provide(fileSystem({ [root]: [`${root}/specs/math.test.ts`] })),
         Effect.provide(workersWith(() => specs["/repo/src/math.test.ts"]))
       )
-      assert.deepStrictEqual(yield* output, ["✓ [unit] src/math.test.ts (2 passed)", "\nTests: 2 passed, 0 failed"])
+      assert.deepStrictEqual(yield* output, ["✓ [math] specs/math.test.ts (2 passed)", "\nTests: 2 passed, 0 failed"])
     }).pipe(Effect.provide(TestConsole.layer)))
 })

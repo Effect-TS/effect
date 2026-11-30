@@ -5,8 +5,8 @@ import * as NodeTestRunner from "@effect/platform-node/NodeTestRunner"
 import * as Command from "effect/cli/Command"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import * as TestCli from "effect/testing/TestCli"
 import { createRequire } from "node:module"
+import * as TestCli from "./TestCli.ts"
 
 const { version } = createRequire(import.meta.url)("../package.json") as { readonly version: string }
 
