@@ -1053,10 +1053,51 @@ describe("Effect", () => {
         assertExitDefect(exit!, defect)
       }))
 
+    it.effect("sequential reads arrays like the array iterator", () =>
+      Effect.gen(function*() {
+        const lengths = [1, 2, 2.5]
+        let reads = 0
+        const target = ["a"]
+        target[2] = "c"
+        const items = new Proxy(target, {
+          get: (target, key) => key === "length" ? lengths[reads++] : Reflect.get(target, key)
+        })
+        const results = yield* Effect.forEach(items, (s, i) => Effect.succeed([s, i]))
+        assert.deepStrictEqual(results, [["a", 0], [undefined, 1]])
+        assert.strictEqual(reads, 3)
+
+        const bytes = new Uint8Array([40, 41])
+        Object.defineProperty(bytes, "length", { value: 1 })
+        Object.defineProperty(bytes, Symbol.iterator, { value: Array.prototype[Symbol.iterator] })
+        assert.deepStrictEqual(yield* Effect.forEach(bytes, (n) => Effect.succeed(n)), [40, 41])
+      }))
+
+    it.effect("sequential looks up the iterator once", () =>
+      Effect.gen(function*() {
+        let lookups = 0
+        const items = [1, 2, 3]
+        const values = function*() {
+          yield 3
+          yield 2
+        }
+        Object.defineProperty(values, "call", { value: undefined })
+        Object.defineProperty(items, Symbol.iterator, {
+          get() {
+            lookups++
+            return values
+          }
+        })
+        assert.deepStrictEqual(yield* Effect.forEach(items, (n) => Effect.succeed(n)), [3, 2])
+        assert.strictEqual(lookups, 1)
+      }))
+
     it.effect("length = 0", () =>
       Effect.gen(function*() {
-        const results = yield* Effect.forEach([], (_) => Effect.succeed(_))
+        const effect = Effect.forEach([], (_) => Effect.succeed(_))
+        const results = yield* effect
         assert.deepStrictEqual(results, [])
+        assert.notStrictEqual(yield* effect, results)
+        assert.isUndefined(yield* Effect.forEach([], (_) => Effect.succeed(_), { discard: true }))
       }))
 
     it.effect("string", () =>
