@@ -3648,6 +3648,64 @@ export function fieldsAssign<const NewFields extends Struct.Fields>(fields: NewF
   return Struct_.lambda<fieldsAssign<NewFields>>((struct) => struct.mapFields(Struct_.assign(fields)))
 }
 /**
+ * Type-level representation returned by {@link extendStruct}.
+ *
+ * @stability stable
+ * @category models
+ * @since 4.2.0
+ */
+export interface extendStruct<
+  Base extends Constraint & { readonly ast: SchemaAST.Objects | SchemaAST.Union },
+  Extension extends Constraint & { readonly ast: SchemaAST.Objects }
+> extends BottomLazy<SchemaAST.Objects | SchemaAST.Union, extendStruct<Base, Extension>> {
+  readonly "Type": Simplify<Base["Type"] & Extension["Type"]>
+  readonly "Encoded": Simplify<Base["Encoded"] & Extension["Encoded"]>
+  readonly "DecodingServices": Base["DecodingServices"] | Extension["DecodingServices"]
+  readonly "EncodingServices": Base["EncodingServices"] | Extension["EncodingServices"]
+  readonly "~type.make.in": Simplify<Base["~type.make.in"] & Extension["~type.make.in"]>
+  readonly "~type.make": Simplify<Base["~type.make"] & Extension["~type.make"]>
+  readonly "Iso": Simplify<Base["Iso"] & Extension["Iso"]>
+}
+
+/**
+ * Adds the fields of a struct to a struct or every member of a union of structs.
+ * Checks from each schema still receive only their own fields.
+ *
+ * **Details**
+ *
+ * Keeps checks on both sides of the codec along with field checks and codecs.
+ * Scoped root checks are opaque to schema representation and code generation.
+ *
+ * **Gotchas**
+ *
+ * Throws for overlapping fields, index signatures, whole-object transformations,
+ * and union members that are neither structs nor unions of structs.
+ *
+ * **Example** (Adding metadata to a checked payload)
+ *
+ * ```ts import.meta.vitest
+ * import { Schema } from "effect"
+ *
+ * const Payload = Schema.Struct({ name: Schema.String }).check(Schema.isMaxProperties(1))
+ * const Metadata = Schema.Struct({ sequence: Schema.NumberFromString })
+ * const Event = Schema.extendStruct(Payload, Metadata)
+ *
+ * Schema.decodeSync(Event)({ name: "created", sequence: "42" }) // => { name: "created", sequence: 42 }
+ * ```
+ *
+ * @see {@link fieldsAssign} for replacing or adding individual fields
+ * @stability stable
+ * @category combinators
+ * @since 4.2.0
+ */
+export function extendStruct<
+  Base extends Constraint & { readonly ast: SchemaAST.Objects | SchemaAST.Union },
+  Extension extends Constraint & { readonly ast: SchemaAST.Objects }
+>(base: Base, extension: Extension): extendStruct<Base, Extension> {
+  return make(SchemaAST.extendStruct(base.ast, extension.ast))
+}
+
+/**
  * Type-level representation returned by {@link encodeKeys}.
  *
  * @stability stable

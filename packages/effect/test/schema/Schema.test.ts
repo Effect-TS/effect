@@ -5192,6 +5192,99 @@ Expected a value between -2147483648 and 2147483647`
     })
   })
 
+  describe("extendStruct", () => {
+    const metadata = Schema.Struct({ sequence: Schema.NumberFromString })
+
+    it("keeps checks and codecs on the original fields, nested fields and both sides of the struct", () => {
+      const payload = Schema.Struct({
+        item: Schema.Struct({ count: Schema.NumberFromString.check(Schema.isGreaterThan(0)) })
+          .check(Schema.makeFilter((item) => item.count !== 2))
+      }).pipe(
+        Schema.check(Schema.makeFilterGroup([
+          Schema.isMaxProperties(1),
+          Schema.makeFilter((value: { readonly item: { readonly count: number } }) => value.item.count !== 3)
+        ])),
+        Schema.flip,
+        Schema.check(Schema.makeFilter((value) => Reflect.ownKeys(value).length === 1 && value.item.count !== "4")),
+        Schema.flip
+      )
+      const extended = Schema.extendStruct(payload, metadata)
+      const decode = Schema.decodeUnknownSync(extended)
+      const encode = Schema.encodeUnknownSync(extended)
+      const decoded = { item: { count: 1 }, sequence: 42 }
+      const encoded = { item: { count: "1" }, sequence: "42" }
+
+      assert.deepStrictEqual(decode(encoded), decoded)
+      assert.deepStrictEqual(encode(decoded), encoded)
+      for (const count of [0, 2, 3, 4]) {
+        assert.throws(() => decode({ ...encoded, item: { count: String(count) } }))
+        assert.throws(() => encode({ ...decoded, item: { count } }))
+      }
+    })
+
+    it("extends every member and scopes union checks to the original fields", () => {
+      const payload = Schema.Union([
+        Schema.Struct({ a: Schema.String }).check(Schema.isMaxProperties(1)),
+        Schema.Struct({ b: Schema.String }).check(Schema.isMaxProperties(1))
+      ], { mode: "oneOf" }).check(Schema.isMaxProperties(1))
+      const extended = Schema.extendStruct(payload, metadata)
+      const ast = extended.ast
+      const decode = Schema.decodeUnknownSync(extended)
+
+      assert.isTrue(SchemaAST.isUnion(ast) && ast.options?.mode === "oneOf")
+      assert.deepStrictEqual(decode({ a: "first", sequence: "1" }), { a: "first", sequence: 1 })
+      assert.deepStrictEqual(decode({ b: "second", sequence: "2" }), { b: "second", sequence: 2 })
+      assert.throws(() => decode({ a: "first", b: "second", sequence: "1" }))
+    })
+
+    it("scopes extension checks on both sides of the codec when extending a union", () => {
+      const payload = Schema.Union([
+        Schema.Struct({ created: Schema.String }),
+        Schema.Struct({ deleted: Schema.String })
+      ])
+      const extension = metadata.pipe(
+        Schema.check(Schema.makeFilter((value) => Reflect.ownKeys(value).length === 1 && value.sequence > 0)),
+        Schema.flip,
+        Schema.check(Schema.makeFilter((value) => Reflect.ownKeys(value).length === 1 && value.sequence !== "13")),
+        Schema.flip
+      )
+      const schema = Schema.extendStruct(payload, extension)
+      const decode = Schema.decodeUnknownSync(schema)
+      const encode = Schema.encodeUnknownSync(schema)
+
+      assert.deepStrictEqual(decode({ created: "sample", sequence: "42" }), { created: "sample", sequence: 42 })
+      assert.deepStrictEqual(encode({ deleted: "sample", sequence: 42 }), { deleted: "sample", sequence: "42" })
+      for (const sequence of [0, 13]) {
+        assert.throws(() => decode({ created: "sample", sequence: String(sequence) }))
+        assert.throws(() => encode({ deleted: "sample", sequence }))
+      }
+    })
+
+    it("keeps diagnostics while making scoped constraints opaque to schema tooling", () => {
+      const payload = Schema.Struct({ a: Schema.String })
+        .check(Schema.isMaxProperties(1, { message: "One payload property" }))
+      const ast = Schema.extendStruct(payload, metadata).ast
+      const check = ast.checks?.[0]
+
+      assert.strictEqual(check?.annotations?.message, "One payload property")
+      assert.isUndefined(check?.annotations?.representation)
+      assert.isUndefined(check?.annotations?.toJsonSchema)
+    })
+
+    it("rejects unsupported shapes and overlapping fields", () => {
+      const renamed = Schema.Struct({ value: Schema.String }).pipe(Schema.encodeKeys({ value: "renamed" }))
+      const record = Schema.Record(Schema.String, Schema.String)
+      const invalidMember = Schema.Union([Schema.Struct({ a: Schema.String }), Schema.Number])
+
+      assert.throws(() => Schema.extendStruct(renamed, metadata), /whole-object transformations/)
+      assert.throws(() => Schema.extendStruct(metadata, renamed), /whole-object transformations/)
+      assert.throws(() => Schema.extendStruct(record, metadata), /index signatures/)
+      assert.throws(() => Schema.extendStruct(metadata, record), /index signatures/)
+      assert.throws(() => Schema.extendStruct(invalidMember, metadata), /requires a struct or a union/)
+      assert.throws(() => Schema.extendStruct(metadata, metadata), /duplicate field/)
+    })
+  })
+
   describe("StructWithRest", () => {
     it("should throw an error if there are duplicate property signatures", () => {
       throws(

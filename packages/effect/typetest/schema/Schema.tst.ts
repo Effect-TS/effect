@@ -2040,6 +2040,29 @@ describe("Schema", () => {
     })
   })
 
+  describe("extendStruct", () => {
+    it("keeps the decoded and encoded types of every union member", () => {
+      const payload = Schema.Union([
+        Schema.Struct({ created: Schema.String }),
+        Schema.Struct({ deleted: Schema.Number })
+      ])
+      const schema = Schema.extendStruct(payload, Schema.Struct({ sequence: Schema.NumberFromString }))
+
+      expect<typeof schema.Type>().type.toBe<
+        { readonly created: string; readonly sequence: number } | {
+          readonly deleted: number
+          readonly sequence: number
+        }
+      >()
+      expect<typeof schema.Encoded>().type.toBe<
+        { readonly created: string; readonly sequence: string } | {
+          readonly deleted: number
+          readonly sequence: string
+        }
+      >()
+    })
+  })
+
   describe("fieldsAssign", () => {
     it("Struct", () => {
       const schema = Schema.Union([

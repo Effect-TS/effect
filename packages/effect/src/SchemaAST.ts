@@ -31,6 +31,7 @@ import * as SchemaGetter from "./SchemaGetter.ts"
 import * as SchemaIssue from "./SchemaIssue.ts"
 import type * as SchemaParser from "./SchemaParser.ts"
 import * as SchemaTransformation from "./SchemaTransformation.ts"
+import * as Struct from "./Struct.ts"
 import type * as Types from "./Types.ts"
 
 /**
@@ -3309,6 +3310,104 @@ export function union<Members extends ReadonlyArray<{ readonly ast: AST }>>(
   checks: Checks | undefined
 ): Union<Members[number]["ast"]> {
   return new Union(members.map(getAST), options, undefined, checks)
+}
+
+/** @internal */
+export function extendStruct(ast: Objects | Union, extension: Objects): Objects | Union {
+  if (extension.encoding !== undefined) {
+    throw new Error("Schema.extendStruct does not support whole-object transformations")
+  }
+  if (extension.indexSignatures.length > 0) {
+    throw new Error("Schema.extendStruct does not support index signatures")
+  }
+  const fields = extension.propertySignatures
+  const keys = fields.map(({ name }) => name)
+  const omitFields = (value: Readonly<Record<PropertyKey, unknown>>) => Struct.omit(value, keys)
+  const extended = extendStructFields(ast, fields, omitFields)
+  if (!extension.checks && !extension.encodingChecks) return extended
+
+  const pickFields = (value: Readonly<Record<PropertyKey, unknown>>) => Struct.pick(value, keys)
+  return copy(extended, {
+    checks: combineChecks(
+      extended.checks,
+      extension.checks && scopeStructChecks(extension, extension.checks, pickFields)
+    ),
+    encodingChecks: combineChecks(
+      extended.encodingChecks,
+      extension.encodingChecks && scopeStructChecks(extension, extension.encodingChecks, pickFields)
+    )
+  })
+}
+
+function extendStructFields(
+  ast: AST,
+  fields: ReadonlyArray<PropertySignature>,
+  omitFields: (value: Readonly<Record<PropertyKey, unknown>>) => Readonly<Record<PropertyKey, unknown>>
+): Objects | Union {
+  if (ast.encoding !== undefined) {
+    throw new Error("Schema.extendStruct does not support whole-object transformations")
+  }
+  if (!isObjects(ast) && !isUnion(ast)) {
+    throw new Error("Schema.extendStruct requires a struct or a union of structs")
+  }
+  const checks = ast.checks && scopeStructChecks(ast, ast.checks, omitFields)
+  const encodingChecks = ast.encodingChecks && scopeStructChecks(ast, ast.encodingChecks, omitFields)
+  if (isUnion(ast)) {
+    return new Union(
+      ast.types.map((member) => extendStructFields(member, fields, omitFields)),
+      ast.options,
+      ast.annotations,
+      checks,
+      undefined,
+      ast.context,
+      encodingChecks
+    )
+  }
+  if (ast.indexSignatures.length > 0) {
+    throw new Error("Schema.extendStruct does not support index signatures")
+  }
+  const propertyKey = ({ name }: PropertySignature) => typeof name === "number" ? globalThis.String(name) : name
+  const keys = new Set(ast.propertySignatures.map(propertyKey))
+  for (const field of fields) {
+    const key = propertyKey(field)
+    if (keys.has(key)) {
+      throw new Error(`Schema.extendStruct received a duplicate field: ${formatPropertyKey(key)}`)
+    }
+    keys.add(key)
+  }
+  return new Objects(
+    [...ast.propertySignatures, ...fields],
+    [],
+    ast.annotations,
+    checks,
+    undefined,
+    ast.context,
+    encodingChecks
+  )
+}
+
+function scopeStructChecks(
+  ast: Objects | Union,
+  checks: Checks,
+  project: (value: Readonly<Record<PropertyKey, unknown>>) => Readonly<Record<PropertyKey, unknown>>
+): Checks {
+  return Arr.map(checks, (check) => {
+    const annotations = check.annotations && {
+      ...check.annotations,
+      representation: undefined,
+      toJsonSchema: undefined,
+      arbitraryConstraint: undefined,
+      toCode: undefined
+    }
+    if (check._tag === "FilterGroup") {
+      return new FilterGroup(scopeStructChecks(ast, check.checks, project), annotations)
+    }
+    return new Filter(
+      (value: Readonly<Record<PropertyKey, unknown>>, _extended, options) => check.run(project(value), ast, options),
+      annotations,
+      check.aborted
+    )
+  })
 }
 
 /** @internal */
