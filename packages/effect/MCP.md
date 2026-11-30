@@ -486,7 +486,8 @@ const ServerLayer = McpServer.layerHttp({
 
 `McpServerAuth` protects an HTTP server as an OAuth resource server. An external authorization
 server, such as Auth0 or Keycloak, signs in users and issues JWT access tokens; the MCP server tells
-clients where that authorization server is and verifies the tokens it receives.
+clients where that authorization server is, verifies the tokens it receives and gives handlers the
+caller of each request.
 
 ```typescript
 import { Layer } from "effect"
@@ -535,6 +536,48 @@ const ServerLayer = McpServer.layerHttp({
 - `jwksUri` must be an `https` URL, and the layer needs an `HttpClient` to fetch the keys.
 - Scopes are declared once with `McpServerAuth.scope`, and `implies` names the narrower scopes a
   broader one includes. `scopesSupported` lists the scopes a client should request for basic use.
+
+Tools read the caller from `McpServerAuth.CurrentAccess`. A tool lists it in `dependencies`, as
+with any request-level dependency:
+
+```typescript
+import { Effect, Layer, Schema } from "effect"
+import { McpProtocol, McpServer, McpServerAuth, Tool, Toolkit } from "effect/ai"
+import { FetchHttpClient } from "effect/http"
+
+const WhoAmI = Tool.make("WhoAmI", { success: Schema.String, dependencies: [McpServerAuth.CurrentAccess] })
+const Tools = Toolkit.make(WhoAmI)
+
+const ServerLayer = McpServer.layerHttp({
+  name: "Files",
+  version: "1.0.0",
+  path: "/mcp",
+  protocols: [McpProtocol.v2026_07_28],
+  registrations: McpServer.toolkit(Tools).pipe(
+    Layer.provide(Tools.toLayer({
+      WhoAmI: () => Effect.map(McpServerAuth.CurrentAccess, (access) => access.subject)
+    }))
+  )
+}).pipe(
+  Layer.provide(McpServerAuth.layer({
+    resource: "https://mcp.example.com/mcp",
+    issuer: "https://auth.example.com/",
+    jwksUri: "https://auth.example.com/.well-known/jwks.json"
+  })),
+  Layer.provide(
+    FetchHttpClient.layer.pipe(
+      Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" }))
+    )
+  )
+)
+```
+
+- `CurrentAccess` holds `subject`, `scopes` and `claims`, the whole verified payload. The `subject`
+  identifies the user at the authorization server; load the application user from it.
+- Provide `McpServerAuth.layer` to the server layer, as above: it satisfies the `CurrentAccess`
+  requirement that `layerHttp` turns into an `HttpRouter` requirement. Provided to the
+  registrations instead, it still compiles, but the endpoint is not protected and tools fail with
+  a missing `CurrentAccess`.
 
 ## Elicitation requests
 

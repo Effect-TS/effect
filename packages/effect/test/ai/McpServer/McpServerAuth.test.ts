@@ -2,6 +2,8 @@ import { assert, describe, it } from "@effect/vitest"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpServer from "effect/ai/McpServer"
 import * as McpServerAuth from "effect/ai/McpServerAuth"
+import * as Tool from "effect/ai/Tool"
+import * as Toolkit from "effect/ai/Toolkit"
 import { SecureRandom, Signature } from "effect/crypto"
 import * as Effect from "effect/Effect"
 import * as HttpClient from "effect/http/HttpClient"
@@ -13,6 +15,7 @@ import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import { makeHttpHarness } from "./TestUtils/McpHttpHarness.ts"
+import { readMcpHttpResponse } from "./TestUtils/McpHttpResponse.ts"
 
 const FilesRead = McpServerAuth.scope("files:read")
 const FilesWrite = McpServerAuth.scope("files:write", { implies: [FilesRead] })
@@ -24,6 +27,17 @@ const jwksUri = "https://auth.example.com/.well-known/jwks.json"
 const crypto = Signature.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto))
 
 const Payload = Schema.Record(Schema.String, Schema.Json)
+
+const WhoAmI = Tool.make("WhoAmI", { success: Schema.String, dependencies: [McpServerAuth.CurrentAccess] })
+const Tools = Toolkit.make(WhoAmI)
+
+const registrations = McpServer.toolkit(Tools).pipe(Layer.provide(Tools.toLayer({
+  WhoAmI: () =>
+    Effect.map(
+      McpServerAuth.CurrentAccess,
+      (access) => `${access.subject} ${access.scopes.join(",")} ${access.claims.tenant}`
+    )
+})))
 
 const makeServer = Effect.fnUntraced(function*(
   options: Partial<Parameters<typeof McpServerAuth.layer>[0]>
@@ -45,7 +59,8 @@ const makeServer = Effect.fnUntraced(function*(
       name: "AuthServer",
       version: "1.0.0",
       path: "/mcp",
-      protocols: [McpProtocol.v2026_07_28]
+      protocols: [McpProtocol.v2026_07_28],
+      registrations
     }).pipe(Layer.provide(
       McpServerAuth.layer({ resource, issuer, jwksUri, ...options }).pipe(Layer.provide(jwksClient))
     ))
@@ -72,19 +87,28 @@ const request = (
   init?: RequestInit
 ) => Effect.promise(() => harness.handler(new Request(url, init)))
 
-const discover = (harness: Effect.Success<ReturnType<typeof makeServer>>, headers: Record<string, string>) =>
+const post = (
+  harness: Effect.Success<ReturnType<typeof makeServer>>,
+  method: string,
+  params: Record<string, unknown>,
+  headers: Record<string, string>
+) =>
   harness.post({
     jsonrpc: "2.0",
     id: 1,
-    method: "server/discover",
+    method,
     params: {
+      ...params,
       _meta: {
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {},
         "io.modelcontextprotocol/clientInfo": { name: "test", version: "1.0.0" }
       }
     }
-  }, { "mcp-protocol-version": "2026-07-28", "mcp-method": "server/discover", ...headers })
+  }, { "mcp-protocol-version": "2026-07-28", "mcp-method": method, ...headers })
+
+const discover = (harness: Effect.Success<ReturnType<typeof makeServer>>, headers: Record<string, string>) =>
+  post(harness, "server/discover", {}, headers)
 
 const challenge = "Bearer resource_metadata=\"https://mcp.example.com/.well-known/oauth-protected-resource/mcp\""
 
@@ -242,6 +266,23 @@ describe("McpServerAuth", () => {
         const response = yield* discover(harness, { authorization: yield* harness.sign() })
 
         assert.strictEqual(response.status, 503)
+      }))
+  })
+
+  describe("current access", () => {
+    it.effect("provides the access of the token to tools", () =>
+      Effect.gen(function*() {
+        const harness = yield* makeServer({})
+        const authorization = yield* harness.sign({ sub: "user_1", scope: "files:read files:write", tenant: "acme" })
+
+        const called = yield* post(harness, "tools/call", { name: "WhoAmI", arguments: {} }, {
+          authorization,
+          "mcp-name": "WhoAmI"
+        }).pipe(Effect.flatMap(readMcpHttpResponse))
+
+        assert.deepStrictEqual((called as { result: { content: unknown } }).result.content, [
+          { type: "text", text: JSON.stringify("user_1 files:read,files:write acme") }
+        ])
       }))
   })
 })

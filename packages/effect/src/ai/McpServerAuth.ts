@@ -4,12 +4,14 @@
  * The server publishes OAuth 2.0 Protected Resource Metadata (RFC 9728) so MCP
  * clients can find the authorization server that issues its access tokens,
  * answers requests without a bearer token with a `401` challenge pointing to
- * that document, and verifies access tokens as JWTs signed by that server.
+ * that document, verifies access tokens as JWTs signed by that server, and
+ * provides what a valid token grants to tools as {@link CurrentAccess}.
  *
  * @stability unstable
  * @since 4.2.0
  */
 import * as Cause from "../Cause.ts"
+import * as Context from "../Context.ts"
 import * as SecureRandom from "../crypto/SecureRandom.ts"
 import * as Signature from "../crypto/Signature.ts"
 import * as Effect from "../Effect.ts"
@@ -51,6 +53,41 @@ export interface Access {
   readonly subject: string
   readonly scopes: ReadonlyArray<string>
 }
+
+/**
+ * The access granted by the token of the current MCP request.
+ *
+ * **Details**
+ *
+ * `subject` and `scopes` come from the `access` schema of {@link layer}, and
+ * `claims` holds the whole verified token payload. A tool reads it by listing
+ * `CurrentAccess` in its `dependencies`. The service is provided only to requests that passed
+ * authentication.
+ *
+ * **Example** (Reading the caller in a tool)
+ *
+ * ```ts
+ * import { Effect, Schema } from "effect"
+ * import { McpServerAuth, Tool, Toolkit } from "effect/ai"
+ *
+ * const WhoAmI = Tool.make("WhoAmI", { success: Schema.String, dependencies: [McpServerAuth.CurrentAccess] })
+ * const Tools = Toolkit.make(WhoAmI)
+ *
+ * const ToolsLayer = Tools.toLayer({
+ *   WhoAmI: () => Effect.map(McpServerAuth.CurrentAccess, (access) => access.subject)
+ * })
+ * ```
+ *
+ * @stability unstable
+ * @category services
+ * @since 4.2.0
+ */
+export class CurrentAccess extends Context.Service<
+  CurrentAccess,
+  Access & {
+    readonly claims: Readonly<Record<string, Schema.Json>>
+  }
+>()("effect/ai/McpServerAuth/CurrentAccess") {}
 
 /**
  * Decodes the claims of a JWT access token as defined by RFC 9068: `sub` is
@@ -131,6 +168,8 @@ const MAX_TOKEN_LENGTH = 16384
 
 const layerSignature = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
 
+const Payload = Schema.Record(Schema.String, Schema.Json)
+
 /**
  * Protects the MCP endpoints it is provided to and serves the Protected
  * Resource Metadata document of the server.
@@ -149,6 +188,11 @@ const layerSignature = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.
  * fails any check receives `401` with `error="invalid_token"`. When the key
  * set cannot be loaded the response is `503`, so clients do not ask the user
  * to sign in again.
+ *
+ * A valid token provides {@link CurrentAccess} to the protected endpoints.
+ * Provide the layer to the `McpServer.layerHttp` layer: provided to the
+ * registrations instead, it still compiles, but the endpoint is not protected
+ * and tools fail with a missing `CurrentAccess`.
  *
  * RFC 9068 requires the `typ` header to be `at+jwt`; set
  * `requireAccessTokenType` when the authorization server sends it.
@@ -207,7 +251,7 @@ export const layer = (options: {
   readonly access?: Schema.ConstraintDecoder<Access> | undefined
   readonly scopesSupported?: ReadonlyArray<Scope> | undefined
 }): Layer.Layer<
-  never,
+  HttpRouter.Request<"Requires", CurrentAccess>,
   Cause.IllegalArgumentError | JoseError.JoseError,
   HttpRouter.HttpRouter | HttpClient.HttpClient
 > =>
@@ -226,8 +270,9 @@ export const layer = (options: {
     const unavailable = HttpServerResponse.empty({ status: 503 })
     const jwks = yield* Jwks.makeRemote({ url: options.jwksUri })
     const signature = yield* Effect.provide(Signature.Signature, layerSignature)
+    const decodeAccess = Schema.decodeUnknownEffect(options.access ?? AccessTokenClaims)
     const verify = (token: Redacted.Redacted<string>) =>
-      Jwt.verifyWithKeySet(options.access ?? AccessTokenClaims, token, {
+      Jwt.verifyWithKeySet(Payload, token, {
         algorithms: options.algorithms ?? Jwk.AsymmetricAlgorithm.literals,
         issuer: options.issuer,
         audience: options.resource,
@@ -235,10 +280,17 @@ export const layer = (options: {
         // jose checks exp only when present.
         requiredClaims: ["exp"]
       }).pipe(
+        Effect.flatMap(({ claims }) =>
+          Effect.map(decodeAccess(claims), (access) => ({
+            subject: access.subject,
+            scopes: access.scopes,
+            claims
+          }))
+        ),
         Effect.provideService(Jwks.Jwks, jwks),
         Effect.provideService(Signature.Signature, signature)
       )
-    const authenticate = HttpRouter.middleware((effect) =>
+    const authenticate = HttpRouter.middleware<{ provides: CurrentAccess }>()((effect) =>
       Effect.flatMap(HttpApiBuilder.securityDecode(HttpApiSecurity.bearer), (token) => {
         const value = Redacted.value(token)
         if (value === "") return Effect.succeed(unauthorized)
@@ -249,7 +301,7 @@ export const layer = (options: {
             Effect.succeed(
               JoseError.isJoseError(error) && error.reason._tag === "KeySetUnavailable" ? unavailable : invalidToken
             ),
-          onSuccess: () => effect
+          onSuccess: (access) => Effect.provideService(effect, CurrentAccess, access)
         })
       })
     )
