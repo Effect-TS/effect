@@ -3,16 +3,16 @@
  *
  * **Details**
  *
- * - {@link TestRpcs} is what a host asks a worker: `Run` runs a test file as
- *   a stream of `TestExecutor.Event`s, the file given as the host's loader
- *   answered for it (`TestLoader.Answer`). {@link HostRpcs} is what a worker
- *   asks its host: `FetchModule` answers for a module that evaluated code
- *   imports. Requests, events and errors are Schemas, so they cross any RPC
+ * - Each group is named after the side that serves it. {@link WorkerRpcs},
+ *   served by a worker: `Run` runs a test file as a stream of
+ *   `TestExecutor.Event`s, the file given as the host's loader answered for
+ *   it (`TestLoader.Answer`). {@link HostRpcs}, served by the host:
+ *   `FetchModule` answers for a module that evaluated code imports. Requests, events and errors are Schemas, so they cross any RPC
  *   transport.
  * - A worker gets files with an {@link Importer}: {@link layerImport} imports
  *   `External` answers and evaluates `Code`, asking the {@link Host} for what
  *   it imports.
- * - {@link layerWorker} is a worker's entry point: it serves {@link TestRpcs}
+ * - {@link layerWorker} is a worker's entry point: it serves {@link WorkerRpcs}
  *   to its host and asks it {@link HostRpcs}, both over the one channel of a
  *   worker (`WorkerRunnerPlatform`). {@link layerClientWorker} is the host's
  *   side of it.
@@ -55,7 +55,7 @@ import * as TestExecutor from "./TestExecutor.ts"
 import * as TestLoader from "./TestLoader.ts"
 
 /**
- * The requests a host sends to a worker: `Run` runs a test file, as
+ * The requests a worker serves, sent by its host: `Run` runs a test file, as
  * `TestExecutor.stream` does, and streams its events.
  *
  * **Details**
@@ -67,7 +67,7 @@ import * as TestLoader from "./TestLoader.ts"
  * @category rpcs
  * @since 4.1.8
  */
-export class TestRpcs extends RpcGroup.make(
+export class WorkerRpcs extends RpcGroup.make(
   Rpc.make("Run", {
     payload: {
       module: TestLoader.Answer,
@@ -80,9 +80,9 @@ export class TestRpcs extends RpcGroup.make(
 ) {}
 
 /**
- * The requests a worker sends to its host: `FetchModule` answers how the
- * worker gets a module that evaluated code imports, as the host's loader
- * answers (`TestLoader.Loader`).
+ * The requests the host serves, sent by its workers: `FetchModule` answers
+ * how a worker gets a module that evaluated code imports, as the host's
+ * loader answers (`TestLoader.Loader`).
  *
  * @stability unstable
  * @category rpcs
@@ -170,7 +170,7 @@ export const makeImporter: Effect.Effect<Importer["Service"], never, Host> = Eff
 export const layerImport: Layer.Layer<Importer, never, Host> = Layer.effect(Importer, makeImporter)
 
 /**
- * The handlers of {@link TestRpcs}, which run files got by the {@link Importer}.
+ * The handlers of {@link WorkerRpcs}, which run files got by the {@link Importer}.
  *
  * **Details**
  *
@@ -183,14 +183,14 @@ export const layerImport: Layer.Layer<Importer, never, Host> = Layer.effect(Impo
  * @since 4.1.8
  */
 export const layerHandlers: Layer.Layer<
-  Rpc.ToHandler<RpcGroup.Rpcs<typeof TestRpcs>>,
+  Rpc.ToHandler<RpcGroup.Rpcs<typeof WorkerRpcs>>,
   never,
   Importer | RpcServer.Protocol
-> = TestRpcs
+> = WorkerRpcs
   .toLayer(Effect.gen(function*() {
     const importer = yield* Importer
     const { codecFor } = yield* RpcServer.Protocol
-    return TestRpcs.of({
+    return WorkerRpcs.of({
       Run: ({ module, options }) =>
         Stream.unwrap(Effect.map(importer.import(module), (specs) => {
           // the worker's own services are not the tests'
@@ -205,7 +205,7 @@ export const layerHandlers: Layer.Layer<
   }))
 
 /**
- * A worker: serves {@link TestRpcs} over the `RpcServer.Protocol` provided to
+ * A worker: serves {@link WorkerRpcs} over the `RpcServer.Protocol` provided to
  * it, running the files the {@link Importer} gets, with annotations serialized
  * with the codec of the protocol.
  *
@@ -213,7 +213,7 @@ export const layerHandlers: Layer.Layer<
  * @category layers
  * @since 4.1.8
  */
-export const layerServer: Layer.Layer<never, never, RpcServer.Protocol | Importer> = RpcServer.layer(TestRpcs).pipe(
+export const layerServer: Layer.Layer<never, never, RpcServer.Protocol | Importer> = RpcServer.layer(WorkerRpcs).pipe(
   Layer.provide(layerHandlers)
 )
 
@@ -294,7 +294,7 @@ const makeChannel = Effect.fnUntraced(function*(
 
 /**
  * A worker's entry point, over the `WorkerRunnerPlatform` provided to it:
- * serves {@link TestRpcs} to the host and asks the host {@link HostRpcs},
+ * serves {@link WorkerRpcs} to the host and asks the host {@link HostRpcs},
  * both over the worker's one channel, and gets files as {@link makeImporter}
  * does. The worker stops when the channel closes.
  *
@@ -339,7 +339,7 @@ export const layerWorker: Layer.Layer<never, WorkerError, WorkerRunner.WorkerRun
 )
 
 /**
- * A host's client for {@link TestRpcs}: runs the files of a worker.
+ * A host's client for {@link WorkerRpcs}: runs the files of a worker.
  *
  * @stability unstable
  * @category services
@@ -368,7 +368,7 @@ export class Client extends Context.Service<Client, {
 export const makeClient: Effect.Effect<Client["Service"], never, RpcClient.Protocol | Scope.Scope> = Effect.gen(
   function*() {
     const { codecFor } = yield* RpcClient.Protocol
-    const client = yield* RpcClient.make(TestRpcs)
+    const client = yield* RpcClient.make(WorkerRpcs)
     return Client.of({
       Run: (payload) => Stream.map(client.Run(payload), (event) => TestExecutor.deserializeEvent(event, codecFor))
     })
