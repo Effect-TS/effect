@@ -622,22 +622,29 @@ interface Found<A, E> extends SearchCase<A> {
 
 type SearchResult<A, E> = Passed | Exhausted | Found<A, E>
 
-// Only the search advances this cursor. Each generated case advances size, while discards retain it.
+// Only the search advances this cursor. Each generated case advances size, while discards retain it
+// until repeated consecutive discards indicate the current size cannot satisfy a filter.
 // This gives both search strategies the sequential seed and size schedule, independently of evaluation timing.
 const makeSearch = <A>(self: Arbitrary<A>, options: SearchOptions) => {
   const seed = hashSeed(options.seed)
   const diagnostics: Array<GenerationDiagnostic> = []
+  const stallThreshold = Math.min(8, Math.max(2, Math.floor(options.maxDiscards / 4)))
   let runs = 0
   let discards = 0
   let attemptIndex = 0
+  let consecutiveDiscards = 0
   return Effect.gen(function*(): Effect.fn.Return<SearchCase<A> | Exhausted> {
-    const size = options.runs === 1 ? options.size : Math.round(runs * options.size / (options.runs - 1))
+    const baseSize = options.runs === 1 ? options.size : Math.round(runs * options.size / (options.runs - 1))
     while (true) {
       const index = attemptIndex++
+      const stallSteps = consecutiveDiscards >= stallThreshold ? consecutiveDiscards - stallThreshold + 1 : 0
+      const size = Math.min(options.size, baseSize + stallSteps)
       const sample = yield* generateAttempt(self.gen, seed, index, size, true, diagnostics)
       if (sample._tag === "Generated") {
+        consecutiveDiscards = 0
         return { sample, attempt: index, size, runs: ++runs, discards }
       }
+      consecutiveDiscards++
       if (++discards > options.maxDiscards) {
         return { _tag: "Exhausted", runs, discards, seed: options.seed, diagnostics: diagnostics.slice() }
       }

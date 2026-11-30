@@ -4449,5 +4449,31 @@ describe("Arbitrary", () => {
 
         assert.isTrue(Exit.hasInterrupts(exit))
       }))
+
+    it.effect("advances generation size across discards so filtered strings do not stall at size 0", () =>
+      Effect.gen(function*() {
+        const NonBlank = Schema.String.check(Schema.makeFilter((s: string) => s.trim().length > 0))
+        const simple = yield* Arbitrary.checkEffect(Arbitrary.schema(NonBlank), (s) => s.trim().length > 0, { seed: 1 })
+        assert.strictEqual(simple._tag, "Passed")
+        if (simple._tag === "Passed") assert.strictEqual(simple.runs, 100)
+
+        const Pair = Schema.Struct({ a: NonBlank, b: NonBlank }).check(Schema.makeFilter((pair) => pair.a !== pair.b))
+        const composite = yield* Arbitrary.checkEffect(
+          Arbitrary.schema(Pair),
+          (pair) => pair.a !== pair.b && pair.a.trim().length > 0 && pair.b.trim().length > 0,
+          { seed: 1 }
+        )
+        assert.strictEqual(composite._tag, "Passed")
+        if (composite._tag === "Passed") assert.strictEqual(composite.runs, 100)
+
+        const falsified = yield* Arbitrary.checkEffect(Arbitrary.schema(NonBlank), (s) => s.length < 3, { seed: 1 })
+        assert.strictEqual(falsified._tag, "Falsified")
+        if (falsified._tag === "Falsified") {
+          const replayed = yield* Arbitrary.checkEffect(Arbitrary.schema(NonBlank), (s) => s.length < 3, {
+            replay: falsified.replay
+          })
+          assert.deepStrictEqual(replayed, { ...falsified, runs: 1, discards: 0 })
+        }
+      }))
   })
 })
