@@ -1740,7 +1740,7 @@ describe("Runtime", () => {
             yield* TestHost.settle
             for (const text of clicks) click(root, text)
             // A row's own delete is interrupted when the patch removes it, and the rollback draws it again.
-            yield* TestHost.settle.pipe(Effect.catchTag("ProblemsError", () => Effect.void))
+            yield* Effect.exit(TestHost.settle)
             const at = (tag: string, path: string) =>
               root.log().find((entry) => entry._tag === tag && "path" in entry && entry.path === path)
             const unmounted = at("Unmounted", "/App/List[]/Row[a]")

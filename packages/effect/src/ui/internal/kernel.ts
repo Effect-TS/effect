@@ -8,8 +8,7 @@ import {
   checkRemounts,
   checkShown,
   dev,
-  noteClearing,
-  noteClosing,
+  noteCleared,
   noteMounted
 } from "#ui/dev"
 import * as Cause from "../../Cause.ts"
@@ -1052,15 +1051,13 @@ const render = (inst: Instance): void => {
 
 /** @internal */
 export const clear = (inst: Instance): void => {
-  if (dev) noteClearing(inst.tree, 1)
   inst.rendered = patch(authorOf(inst), inst.rendered!, emptyText)
-  if (dev) noteClearing(inst.tree, -1)
+  if (dev) noteCleared(inst)
 }
 
 /** @internal */
 export const close = (inst: Instance): void => {
   if (inst.closed) return
-  if (dev) noteClosing(inst)
   inst.closed = true
   inst.tree.drew = true
   inst.lazy = undefined

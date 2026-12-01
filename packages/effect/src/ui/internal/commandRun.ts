@@ -1,3 +1,4 @@
+import { dev, noteClosing } from "#ui/dev"
 import * as Cause from "../../Cause.ts"
 import * as Context from "../../Context.ts"
 import * as Duration from "../../Duration.ts"
@@ -71,6 +72,7 @@ class Runs implements Kernel.Runs {
   }
   close(): void {
     const inst = this.inst
+    if (dev) noteClosing(inst, this.list)
     queryCore.loaded?.run.closing(inst)
     this.left = follow(inst.tree)
     const waits = heldBy(inst)

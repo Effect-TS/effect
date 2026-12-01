@@ -1,5 +1,5 @@
-import * as Context from "../../Context.ts"
 import type * as View from "../View.ts"
+import { servicesOf } from "./fork.ts"
 import type { Instance, Rec, Tree } from "./kernel.ts"
 import { checkChildPaths, checkContentPaths, checkFallbackPaths, type ChildPaths } from "./paths.ts"
 import * as queryCore from "./queryCore.ts"
@@ -160,8 +160,8 @@ interface Flush {
   /** Instances that closed holding runs, with the runs' Command names. */
   readonly lost: Array<{ readonly inst: Instance; readonly commands: ReadonlyArray<string> }>
   readonly mounted: Array<Instance>
-  /** Inside `Kernel.clear`, whose closes are intended. */
-  clearing: number
+  /** Instances `Kernel.clear` emptied, as a keyed provide does: their children's closes are intended. */
+  readonly cleared: Array<Instance>
 }
 
 const flushes = new WeakMap<Tree, Flush>()
@@ -169,22 +169,23 @@ const flushes = new WeakMap<Tree, Flush>()
 const flushOf = (tree: Tree): Flush => {
   let flush = flushes.get(tree)
   if (flush === undefined) {
-    flushes.set(tree, flush = { lost: [], mounted: [], clearing: 0 })
+    flushes.set(tree, flush = { lost: [], mounted: [], cleared: [] })
   }
   return flush
 }
 
-export const noteClearing = (tree: Tree, by: 1 | -1): void => {
-  flushOf(tree).clearing += by
+export const noteCleared = (inst: Instance): void => {
+  flushOf(inst.tree).cleared.push(inst)
 }
 
-export const noteClosing = (inst: Instance): void => {
-  const runs = inst.runs?.pending()
-  if (runs === undefined) return
+export const noteClosing = (
+  inst: Instance,
+  runs: ReadonlyArray<{ readonly status: string; readonly command: { readonly name: string } }>
+): void => {
+  if (inst.tree.closed) return
   const commands: Array<string> = []
-  for (const run of runs) if (run.status !== "stopping") commands.push(run.name)
-  const flush = flushOf(inst.tree)
-  if (commands.length > 0 && flush.clearing === 0) flush.lost.push({ inst, commands })
+  for (const run of runs) if (run.status !== "stopping") commands.push(run.command.name)
+  if (commands.length > 0) flushOf(inst.tree).lost.push({ inst, commands })
 }
 
 export const noteMounted = (inst: Instance): void => {
@@ -200,12 +201,11 @@ export const checkRemounts = (tree: Tree): void => {
   const flush = flushes.get(tree)
   if (flush === undefined) return
   flushes.delete(tree)
-  if (flush.lost.length === 0) return
   const byTop = new Map<Instance, Array<InterruptedByRemount["commands"][number]>>()
   for (const { commands, inst } of flush.lost) {
     let top = inst
-    while (top.parent !== undefined && top.parent.closed) top = top.parent
-    if (top.parent === undefined) continue
+    while (top.parent?.closed) top = top.parent
+    if (top.parent === undefined || flush.cleared.includes(top.parent)) continue
     let lost = byTop.get(top)
     if (lost === undefined) byTop.set(top, lost = [])
     for (const command of commands) lost.push({ path: inst.path, command })
@@ -222,21 +222,19 @@ export const checkRemounts = (tree: Tree): void => {
     const names = commands.map(({ command, path }) => path === top.path ? command : command + " (" + path + ")")
     // A headless child isn't kept under `s`, so only a component with a view around it can be.
     const keep = top.component.view === undefined
-      ? "To keep the work, issue the Commands from a component that stays mounted, or wrap " +
-        top.component.definition.name +
-        " in a component with a view and keep that one with h.keepAlive."
-      : "To keep the instance, write it inside h.keepAlive and call it with s, or issue the Commands from a" +
-        " component that stays mounted."
+      ? "wrap " + top.component.definition.name + " in a component with a view and keep that one with h.keepAlive"
+      : "write it inside h.keepAlive and call it with s"
     // Its own context, so a Problems sink provided above it hears of it.
     queryCore.report(
-      top.env.ctx ?? Context.empty(),
+      servicesOf(top.env),
       new InterruptedByRemount({
         path: top.path,
         remountedAt: next.path,
         commands,
         message: "[effect/ui] " + top.path + " unmounted and mounted again in the same flush, as a new instance" +
           (next.path === top.path ? "" : " at " + next.path) +
-          ". Its Model was reset, and these Commands were stopped: " + names.join(", ") + ". " + keep +
+          ". Its Model was reset, and these Commands were stopped: " + names.join(", ") + ". To keep the work, " +
+          keep + ", or issue the Commands from a component that stays mounted." +
           " If these are two different children, give each its own key."
       })
     )
