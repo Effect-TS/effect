@@ -3518,6 +3518,7 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
     }
     const content = options?.content
     const mapper = content && Object.hasOwn(content, tool.name) ? content[tool.name as Names] : undefined
+    const absentResult = isAbsentResult(tool.successSchema)
     // Decoding copies a caller-owned raw schema, so later mutation does not change the descriptor.
     const inputSchema = rawJsonSchema === undefined
       ? toolJsonSchema(tool.parametersSchema, strict)
@@ -3533,7 +3534,7 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
       title,
       description: Tool.getDescription(tool),
       inputSchema: inputSchema as McpSchema.ToolJson,
-      outputSchema: mapper ? undefined : toolJsonSchema(tool.successSchema, false),
+      outputSchema: mapper || absentResult ? undefined : toolJsonSchema(tool.successSchema, false),
       annotations: {
         ...(title !== undefined ? { title } : undefined),
         readOnlyHint,
@@ -3589,7 +3590,7 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
                   new CallToolResult({
                     isError: false,
                     // Revisions that drop string structuredContent would also unquote a matching text block.
-                    structuredContent: result.result === undefined ||
+                    structuredContent: absentResult || result.encodedResult === undefined ||
                         (typeof result.encodedResult === "string" && protocolVersion < "2026-07-28")
                       ? undefined
                       : result.encodedResult,
@@ -3599,7 +3600,7 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
               }
               // An absent result, such as `Schema.Void`, has no structured form.
               return Effect.succeed(
-                result.result === undefined
+                absentResult || result.encodedResult === undefined
                   ? new CallToolResult({ isError: false, content: [] })
                   : successResult(result.encodedResult)
               )
@@ -3672,6 +3673,24 @@ const isStringArray = (array: ReadonlyArray<unknown>): boolean => {
   }
   return true
 }
+
+const isAbsentAst = (ast: SchemaAST.AST, seen?: Set<SchemaAST.AST>): boolean => {
+  if (SchemaAST.isVoid(ast) || SchemaAST.isUndefined(ast)) return true
+  if (SchemaAST.isSuspend(ast)) {
+    const visited = seen ?? new Set<SchemaAST.AST>()
+    if (visited.has(ast)) return false
+    visited.add(ast)
+    const absent = isAbsentAst(ast.thunk(), visited)
+    visited.delete(ast)
+    return absent
+  }
+  if (SchemaAST.isUnion(ast)) {
+    return ast.types.length > 0 && ast.types.every((member) => isAbsentAst(member, seen))
+  }
+  return false
+}
+
+const isAbsentResult = (schema: Schema.Constraint): boolean => isAbsentAst(SchemaAST.toEncoded(schema.ast))
 
 // MCP requires an object root. A non-recursive root is compiled inline rather
 // than as a definition; a recursive root keeps its definition and the top-level
