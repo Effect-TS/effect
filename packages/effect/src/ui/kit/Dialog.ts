@@ -474,6 +474,7 @@ const DialogMessage = UiSchema.TaggedEnum({
   FocusedOutside: {},
   CancelledCloseWatcher: {},
   ShowedPortal: {},
+  BlurredTrigger: {},
   RenderedFirstFrame: {},
   FinishedTransition: { open: Schema.Boolean },
   ChangedNested: { count: Schema.Number }
@@ -1352,6 +1353,7 @@ export const Dialog = Html.component({
       $.props.open
         ? $.evolve({ mounted: true, reason: null, closeMethod: null })
         : $.evolve({ mounted: true }),
+    BlurredTrigger: ($) => $.props.open ? $.model : $.evolve({ openMethod: null }),
     RenderedFirstFrame: ($) => $.props.open ? $.evolve({ started: true }) : $.model,
     FinishedTransition: ($, { open }) => {
       if (open !== $.props.open) return $.model
@@ -1399,10 +1401,12 @@ export const Dialog = Html.component({
         // A click can still reach a disabled button from an element inside it.
         return disabled
           ? button
-          : button.on(
-            "click",
-            ({ pointerType }) => DialogMessage.ClickedTrigger({ triggerId, key, pointerType })
-          )
+          : button
+            .on(
+              "click",
+              ({ pointerType }) => DialogMessage.ClickedTrigger({ triggerId, key, pointerType })
+            )
+            .on("blur", DialogMessage.BlurredTrigger())
       }
     )
     const trigger = View.wrapPart(

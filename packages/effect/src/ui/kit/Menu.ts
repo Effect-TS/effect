@@ -693,6 +693,7 @@ const MenuMessage = UiSchema.TaggedEnum({
     pointerType: Schema.String
   },
   ReleasedTrigger: {},
+  BlurredTrigger: {},
   PressedContextTrigger: {
     key: Schema.String,
     triggerId: Schema.NullOr(Schema.String),
@@ -872,6 +873,14 @@ const WaitBeforeContextGrace = wait(
   "WaitBeforeContextGrace",
   MenuMessage.CompletedWaitBeforeContextGrace
 )
+
+const clearClosed = (model: MenuModel): MenuModel =>
+  UiStruct.evolve(model, {
+    openMethod: null,
+    active: null,
+    activeByKey: false,
+    pressing: false
+  })
 
 interface Reads {
   readonly props: MenuProps
@@ -2643,7 +2652,8 @@ export const Menu = Html.component({
   }),
   update: {
     PressedTrigger: ($, { key, pointerType, triggerId }) => pressTrigger($, methodOf(pointerType), key, triggerId),
-    ReleasedTrigger: ($) => $.evolve({ pressing: false }),
+    ReleasedTrigger: ($) => $.props.open ? $.evolve({ pressing: false }) : clearClosed($.model),
+    BlurredTrigger: ($) => $.props.open ? $.model : clearClosed($.model),
     PressedContextTrigger: ($, { key, pointerType, triggerId, x, y }) => {
       const point = contextPoint(x, y, pointerType)
       const { justOpened, openMethod, trigger } = $.model
@@ -3103,6 +3113,7 @@ export const Menu = Html.component({
           (pointerType) => MenuMessage.PressedTrigger({ key, triggerId, pointerType })
         )
           .on("mouseup", MenuMessage.ReleasedTrigger())
+          .on("blur", MenuMessage.BlurredTrigger())
           .on(
             "keydown",
             ({ composing, key: pressed }) => composing ? undefined : triggerKey(pressed, key, triggerId),
@@ -3157,6 +3168,7 @@ export const Menu = Html.component({
         if (disabled) return marked
         return marked
           .forward((node) => defaults(node, { tabindex: "0" }))
+          .on("blur", MenuMessage.BlurredTrigger())
           .on(
             "keydown",
             (payload) =>

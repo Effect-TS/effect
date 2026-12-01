@@ -89,4 +89,16 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     "An autofocus checkbox a pointer pick's dialog focuses ends without a focus ring",
     checkbox
   )
+
+  const consumer = await focusRings(page, url + "menu.html?decline", [
+    () => page.locator("#menu").click(),
+    () => page.keyboard.press("Tab"),
+    () => page.keyboard.press("Tab"),
+    () => page.keyboard.press("Enter")
+  ])
+  expect(
+    consumer.at(-1)?.[0] !== "#open-menu" && consumer.at(-1)?.[1] === true,
+    "A keyboard-driven consumer open after a declined pointer open keeps the focus ring on the popup",
+    consumer
+  )
 }, { root: import.meta.dirname })

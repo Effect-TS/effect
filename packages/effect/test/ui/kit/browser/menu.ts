@@ -12,7 +12,8 @@ const Message = UiSchema.TaggedEnum({
   Toggled: {
     which: Schema.Literals(["menu", "combobox", "dialog"]),
     open: Schema.Boolean
-  }
+  },
+  OpenedMenu: {}
 })
 const toggle = (which: "menu" | "combobox" | "dialog") => ({
   RequestedOpen: () => Message.Toggled({ which, open: true }),
@@ -36,7 +37,8 @@ const Page = Html.component({
 }).make({
   init: () => ({ menu: false, combobox: false, dialog: false }),
   update: {
-    Toggled: ($, { open, which }) => $.evolve({ [which]: open && !$.props.decline })
+    Toggled: ($, { open, which }) => $.evolve({ [which]: open && !$.props.decline }),
+    OpenedMenu: ($) => $.evolve({ menu: true })
   },
   view: (h, model) =>
     h.div(
@@ -110,7 +112,9 @@ const Page = Html.component({
               )
             )
           )
-      })
+      }),
+      h.button.attr("id", "open-menu").on("click", Message.OpenedMenu())
+        .children("Open menu")
     )
 })
 

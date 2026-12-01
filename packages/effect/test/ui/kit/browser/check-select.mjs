@@ -74,16 +74,15 @@ await run("select", async ({ browser, expect, failures, url }) => {
     keyboard
   )
 
-  const consumer = await focusRings(
-    page,
-    url + "select.html",
-    ["Tab", "Tab", "Tab", "Enter"].map((key) => () => page.keyboard.press(key))
-  )
+  const consumer = await focusRings(page, url + "select.html?decline", [
+    () => page.locator("#trigger").click(),
+    () => page.mouse.move(0, 0),
+    () => page.keyboard.press("Tab"),
+    () => page.keyboard.press("Enter")
+  ])
   expect(
-    ringed(consumer, false).length === 0 &&
-      consumer.length === 4 &&
-      consumer.at(-1)?.[0] !== "#open",
-    "A keyboard-driven consumer open keeps the focus ring on the popup",
+    consumer.at(-1)?.[0] !== "#open" && consumer.at(-1)?.[1] === true,
+    "A keyboard-driven consumer open after a declined pointer open keeps the focus ring on the popup",
     consumer
   )
 }, { root: import.meta.dirname })

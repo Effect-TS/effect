@@ -532,7 +532,8 @@ const SelectMessage = UiSchema.TaggedEnum({
   ChangedScrollArrows: { up: Schema.Boolean, down: Schema.Boolean },
   ScrolledByArrow: {},
   AllowedRelease: {},
-  DraggedPointer: {}
+  DraggedPointer: {},
+  BlurredTrigger: {}
 })
 
 type SelectMessage = typeof SelectMessage.Type
@@ -567,6 +568,14 @@ type SelectUpdate<V extends string> = Component.Update<
 >
 
 const Trigger = Html.ref("SelectTrigger", "button")
+
+const clearClosed = (model: SelectModel): SelectModel =>
+  UiStruct.evolve(model, {
+    openMethod: null,
+    active: null,
+    activeByKey: false,
+    pressing: false
+  })
 
 const selectedIndexOf = (props: SelectProps): number => {
   const values = valuesOf(props)
@@ -1419,7 +1428,8 @@ export const makeSelect = <V extends string>(
     }),
     update: {
       PressedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
-      ReleasedTrigger: ($) => $.evolve({ pressing: false }),
+      ReleasedTrigger: ($) => $.props.open ? $.evolve({ pressing: false }) : clearClosed($.model),
+      BlurredTrigger: ($) => $.props.open ? $.model : clearClosed($.model),
       ClickedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
       PressedTriggerKey: ($, { key }) => {
         const props = $.props
@@ -1665,6 +1675,7 @@ export const makeSelect = <V extends string>(
               ? SelectMessage.PressedTrigger({ pointerType })
               : undefined)
           .on("mouseup", SelectMessage.ReleasedTrigger())
+          .on("blur", SelectMessage.BlurredTrigger())
           .on("click", ({ pointerType }) =>
             pointerType === "" || pointerType === "touch"
               ? SelectMessage.ClickedTrigger({ pointerType })
