@@ -772,3 +772,78 @@ describe("PgPool transport capacity", () => {
       yield* pool.use((conn) => conn.query("SELECT 1", [], false)).pipe(Effect.timeout("250 millis"))
     }))
 })
+
+describe("PgPool unconfirmed cancellation", () => {
+  it.live("rejects queued and follow-up queries on a held checkout after an unconfirmed cancel", () => {
+    const cancelRequestCode = 80_877_102
+    const sockets: Array<Duplex> = []
+    return Effect.scoped(Effect.gen(function*() {
+      const queryStarted = Latch.makeUnsafe()
+      const cancelStarted = Latch.makeUnsafe()
+      let session!: Duplex
+      let cancel!: Duplex
+      let postStartupWrites = 0
+
+      const pool = yield* PgPool.make({
+        username: "test",
+        maxConnections: 1,
+        prepare: false,
+        stream: () => {
+          let startup = true
+          const socket = new Duplex({
+            read() {},
+            write(chunk: Buffer, _encoding, callback) {
+              if (startup) {
+                startup = false
+                if (chunk.length >= 8 && chunk.readInt32BE(4) === cancelRequestCode) {
+                  cancel = socket
+                  cancelStarted.openUnsafe()
+                } else {
+                  session = socket
+                  queueMicrotask(() => socket.push(ready))
+                }
+              } else {
+                postStartupWrites++
+                if (postStartupWrites === 1) queryStarted.openUnsafe()
+                else if (chunk[0] !== 0x58) queueMicrotask(() => socket.push(emptyQueryResult))
+              }
+              callback()
+            }
+          })
+          sockets.push(socket)
+          return socket
+        }
+      })
+
+      const held = yield* pool.get
+      const original = yield* Effect.forkChild(held.query("SELECT 1"))
+      yield* queryStarted.await
+      const queued = yield* Effect.forkChild(Effect.result(held.query("SELECT 2")), { startImmediately: true })
+      const interruption = yield* Effect.forkChild(Fiber.interrupt(original))
+      yield* cancelStarted.await
+
+      // The statement completes normally without 57014 and the cancel socket closes.
+      session.push(emptyQueryResult)
+      cancel.destroy()
+      yield* Fiber.join(interruption)
+
+      const queuedResult = yield* Fiber.join(queued)
+      const followUpResult = yield* Effect.result(held.query("SELECT 3"))
+
+      assert.strictEqual(postStartupWrites, 1)
+      assert.strictEqual(queuedResult._tag, "Failure")
+      if (queuedResult._tag === "Failure") {
+        assert.strictEqual(queuedResult.failure.reason._tag, "ConnectionError")
+      }
+      assert.strictEqual(followUpResult._tag, "Failure")
+      if (followUpResult._tag === "Failure") {
+        assert.strictEqual(followUpResult.failure.reason._tag, "ConnectionError")
+      }
+    })).pipe(
+      Effect.ensuring(Effect.sync(() => {
+        for (const socket of sockets) socket.destroy()
+      })),
+      Effect.timeout("5 seconds")
+    )
+  })
+})
