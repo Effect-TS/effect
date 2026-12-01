@@ -596,6 +596,42 @@ describe("HtmlHydrate", () => {
       ])
     }).pipe(Effect.scoped))
 
+  it.effect("creates an SVG child the server's HTML lacks in the SVG namespace, and leaves SVG forms' submits alone", () =>
+    Effect.gen(function*() {
+      const Icon = Html.component({
+        name: "Icon",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) =>
+          h.el(
+            "svg",
+            h.el("title", "Chart"),
+            h.form.attr("method", "dialog"),
+            h.el("FORM").attr("method", "dialog")
+          )
+      })
+      const rendered = yield* HtmlServer.renderToHtml(Icon, {})
+      const html = rendered.html.replace("<title>Chart</title>", "").replace(
+        "<FORM method=\"dialog\"></FORM>",
+        ""
+      )
+      assert.notStrictEqual(html, rendered.html)
+      const app = yield* container(html)
+      yield* HtmlHydrate.hydrateEffect(Icon, {}, app, rendered.state)
+      assert.strictEqual(
+        app.querySelector("title")!.namespaceURI,
+        "http://www.w3.org/2000/svg"
+      )
+      for (const form of app.querySelector("svg")!.children) {
+        const submit = new Event("submit", { bubbles: true, cancelable: true })
+        form.dispatchEvent(submit)
+        assert.isFalse(submit.defaultPrevented, form.nodeName)
+      }
+    }).pipe(Effect.scoped))
+
   it.effect("replaces a stale element with text inside comment markers while keeping surrounding siblings", () =>
     Effect.gen(function*() {
       const Texty = Html.component({
