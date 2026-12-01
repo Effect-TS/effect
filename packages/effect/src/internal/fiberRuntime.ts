@@ -1706,27 +1706,6 @@ export const acquireReleaseInterruptible: {
     addFinalizer((exit) => release(exit))
   ))
 
-const setFiberRefsKeepingInterrupts = <A, E>(
-  fiber: FiberRuntime<A, E>,
-  currentRefs: FiberRefs.FiberRefs,
-  nextRefs: FiberRefs.FiberRefs
-) => {
-  const entry = currentRefs.locals.get(core.currentInterruptedCause)
-  if (entry === undefined) {
-    fiber.setFiberRefs(
-      nextRefs.locals.has(core.currentInterruptedCause)
-        ? fiberRefs.delete_(nextRefs, core.currentInterruptedCause)
-        : nextRefs
-    )
-  } else if (nextRefs.locals.get(core.currentInterruptedCause) === entry) {
-    fiber.setFiberRefs(nextRefs)
-  } else {
-    const locals = new Map(nextRefs.locals)
-    locals.set(core.currentInterruptedCause, entry)
-    fiber.setFiberRefs(fiberRefs.unsafeMake(locals))
-  }
-}
-
 /* @internal */
 export const addFinalizer = <X, R>(
   finalizer: (exit: Exit.Exit<unknown, unknown>) => Effect.Effect<X, never, R>
@@ -1739,21 +1718,29 @@ export const addFinalizer = <X, R>(
         core.scopeAddFinalizerExit(scope, (exit) =>
           core.withFiberRuntime((runtimeFinalizer) => {
             const preRefs = runtimeFinalizer.getFiberRefs()
-            const inverseRefs = FiberRefsPatch.diff(acquireRefs, preRefs)
-            setFiberRefsKeepingInterrupts(runtimeFinalizer, preRefs, acquireRefs)
+            const preFlags = runtimeFinalizer.currentRuntimeFlags
+            const interruptedCause = preRefs.locals.get(core.currentInterruptedCause)
+            const locals = new Map(acquireRefs.locals)
+            if (interruptedCause === undefined) {
+              locals.delete(core.currentInterruptedCause)
+            } else {
+              locals.set(core.currentInterruptedCause, interruptedCause)
+            }
+            const refs = fiberRefs.unsafeMake(locals)
+            const patchFlags = runtimeFlags_.diff(preFlags, acquireFlags)
+            const inverseRefs = FiberRefsPatch.diff(refs, preRefs)
+            runtimeFinalizer.setFiberRefs(refs)
+
             return ensuring(
               core.withRuntimeFlags(
                 core.suspend(() =>
                   finalizer(exit) as Effect.Effect<X>
                 ),
-                runtimeFlags_.diff(runtimeFinalizer.currentRuntimeFlags, acquireFlags)
+                patchFlags
               ),
               core.sync(() => {
-                const postRefs = runtimeFinalizer.getFiberRefs()
-                setFiberRefsKeepingInterrupts(
-                  runtimeFinalizer,
-                  postRefs,
-                  FiberRefsPatch.patch(inverseRefs, runtimeFinalizer.id(), postRefs)
+                runtimeFinalizer.setFiberRefs(
+                  FiberRefsPatch.patch(inverseRefs, runtimeFinalizer.id(), runtimeFinalizer.getFiberRefs())
                 )
               })
             )
