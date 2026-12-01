@@ -154,6 +154,30 @@ export const suiteWith = (
       }).pipe(TestClock.withLive), { timeout: 30000 })
   })
 
+  testApi.layer(Layer.empty, { timeout: "90 seconds" })("PersistedQueue SQL migrations", (it) => {
+    it.effect(
+      "a store without migrations uses a schema migrated by layerStoreSqlMigrations",
+      () =>
+        Effect.gen(function*() {
+          const tableName = "effect_queue_separate_migrations"
+          const store = yield* PersistedQueue.makeStoreSqlNoMigrations({ tableName, pollInterval: "10 millis" })
+          const factory = yield* PersistedQueue.makeFactory.pipe(
+            Effect.provideService(PersistedQueue.PersistedQueueStore, store)
+          )
+          const queue = yield* factory.make({ name: tableName, schema: Schema.String })
+
+          // building the store created no tables
+          const error = yield* Effect.flip(queue.offer("before"))
+          assert.strictEqual(error._tag, "PersistedQueueError")
+
+          yield* Layer.build(PersistedQueue.layerStoreSqlMigrations({ tableName }))
+          yield* queue.offer("after")
+          assert.strictEqual(yield* queue.take(Effect.succeed), "after")
+        }).pipe(TestClock.withLive),
+      { timeout: 30000 }
+    )
+  })
+
   // Each test uses its own table and private TestClock so paused lock refreshes
   // do not interfere across concurrent runs.
   testApi.layer(Layer.empty, {
