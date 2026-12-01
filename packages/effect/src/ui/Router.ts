@@ -202,13 +202,12 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  * anything else is a full page load. An href to the current route, with the
  * same tag and printed route, isn't a navigation and bumps no sequence: a push
  * keeps the URL's undeclared params and only writes a new `#hash`, while a
- * replace rewrites the current entry to the URL it was given. `changes` emits
- * the current location again, so the root hears that a link to its own page was
- * followed. `push` and `replace` of the current route emit nothing, unless a
- * push writes a new entry for the `#hash`; `replace` still rewrites the current
- * entry to the printed route, dropping undeclared params. Back and forward to
- * another entry of the same route emit the current location again too, with
- * that entry's `index`.
+ * replace rewrites the current entry to the URL it was given (for `replace`,
+ * the printed route). `changes` emits the current location again, so the root
+ * hears that a link to its own page was followed. `push` and `replace` of the
+ * current route emit nothing, unless a push writes a new entry for the
+ * `#hash`. Back and forward to another entry of the same route emit the
+ * current location again too, with that entry's `index`.
  *
  * `settled` replays the latest `Settled`, if any, then emits new settles
  * after the host handles scroll, announcements and focus. See `Settled`
@@ -2228,12 +2227,11 @@ const build = (
         if (changed || next !== current.url) {
           // A new entry or a rewritten one, and no route change.
           if (replace) {
-            const currentState = queued !== undefined ? queued.state : history.current().state
-            const state = readState(currentState)?.index === index ? currentState : writeState({ index })
-            replaceNow(next + hash, state)
-            if (pending !== undefined && pending.index === index && next !== current.url) {
-              pending = { ...pending, location: { ...pending.location, url: next } }
-            }
+            // Keep the entry's saved state, so its snapshot still survives a reload.
+            const state = (queued ?? history.current()).state
+            replaceNow(next + hash, readState(state)?.index === index ? state : writeState({ index }))
+            // A navigation still settling on this entry settles with its new URL.
+            if (pending?.index === index) pending = { ...pending, location: { ...pending.location, url: next } }
           } else {
             flush()
             leave()
