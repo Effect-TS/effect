@@ -1,15 +1,11 @@
 /**
- * Native Effect OAuth 2.1 and OpenID Connect protocol primitives.
+ * Unstable OAuth 2.1 and OpenID Connect relying-party clients, built on
+ * `effect/http`, `effect/crypto`, and `effect/jose`.
  *
- * `ClientAuth` models extensible client authentication methods including RFC
- * 10070 JWT assertions. `Discovery` resolves and caches authorization-server
- * metadata from local configuration or remote well-known endpoints. `Grant`
- * builds redacted token grants and parses private token receipts. `OAuthError`
- * defines the single error type and closed reason union returned across the
- * package. `Pkce` generates and derives RFC 7636 `S256` verifiers and
- * challenges. `OAuth` and `Oidc` provide stateless endpoint operations,
- * `Discovery`-bound client and verifier services, authorization transactions,
- * signed ID-token verification, and UserInfo retrieval.
+ * `OAuth` provides the client service for authorization requests with PKCE,
+ * callbacks, token requests, and revocation. `Oidc` extends it with ID token
+ * verification and UserInfo. `ClientAuth` authenticates the client to the
+ * token and revocation endpoints, and every failure is an `OAuthError`.
  *
  * @stability unstable
  * @since 4.2.0
@@ -22,18 +18,6 @@
  * @since 4.2.0
  */
 export * as ClientAuth from "./ClientAuth.ts"
-
-/**
- * @stability unstable
- * @since 4.2.0
- */
-export * as Discovery from "./Discovery.ts"
-
-/**
- * @stability unstable
- * @since 4.2.0
- */
-export * as Grant from "./Grant.ts"
 
 /**
  * @stability unstable
@@ -52,9 +36,3 @@ export * as OAuthError from "./OAuthError.ts"
  * @since 4.2.0
  */
 export * as Oidc from "./Oidc.ts"
-
-/**
- * @stability unstable
- * @since 4.2.0
- */
-export * as Pkce from "./Pkce.ts"

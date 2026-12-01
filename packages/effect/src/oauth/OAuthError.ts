@@ -1,17 +1,11 @@
 /**
- * The `OAuthError` returned by the OAuth and OpenID Connect modules, and the
- * closed set of reasons it carries.
- *
- * Every failure is one `OAuthError` whose `reason` identifies what failed:
- * `InvalidArgument`, `ClientAuthFailed`, `DiscoveryFailed`, `TransportFailed`,
- * `InvalidResponse`, `CallbackRejected`, `AuthorizationDenied`,
- * `EndpointError`, or `TokenVerificationFailed`.
+ * The `OAuthError` returned by the `effect/oauth` modules, and the reasons it
+ * carries.
  *
  * **Gotchas**
  *
- * The error is not serializable, so it cannot cross an RPC or HttpApi boundary
- * without explicit mapping. Reasons never embed raw tokens, claims, or
- * unvalidated provider text.
+ * Map the error before it reaches a browser. Reasons describe what failed, but
+ * never include tokens, client credentials, or the failed HTTP request.
  *
  * @stability unstable
  * @since 4.2.0
@@ -20,64 +14,92 @@ import * as Data from "../Data.ts"
 import * as Predicate from "../Predicate.ts"
 
 const TypeId = "~effect/oauth/OAuthError" as const
-const ReasonTypeId = "~effect/oauth/OAuthError/Reason" as const
 
 /**
- * Closed set of standard OAuth 2.0 / OIDC error codes returned by protocol
- * endpoints. Unrecognized codes map to `"other"` with a bounded `rawCode`.
+ * Reason for a request that could not be sent, or a response that was not the
+ * expected success or OAuth error response.
+ *
+ * **Details**
+ *
+ * `cause` is the transport or decoding failure, without the request, which
+ * can carry credentials.
  *
  * @stability unstable
  * @category errors
  * @since 4.2.0
  */
-export type OAuthErrorCode =
-  | "invalid_request"
-  | "invalid_client"
-  | "invalid_grant"
-  | "unauthorized_client"
-  | "unsupported_grant_type"
-  | "unsupported_response_type"
-  | "unsupported_token_type"
-  | "invalid_scope"
-  | "invalid_target"
-  | "invalid_token"
-  | "insufficient_scope"
-  | "access_denied"
-  | "interaction_required"
-  | "login_required"
-  | "account_selection_required"
-  | "consent_required"
-  | "temporarily_unavailable"
-  | "server_error"
-  | "other"
+export class RequestFailed extends Data.TaggedError("RequestFailed")<{
+  readonly endpoint: "discovery" | "token" | "revocation" | "userinfo"
+  readonly description: string
+  readonly status?: number | undefined
+  readonly cause?: unknown
+}> {
+  override get message(): string {
+    return this.status === undefined
+      ? `${this.endpoint}: ${this.description}`
+      : `${this.endpoint} (${this.status}): ${this.description}`
+  }
+}
 
 /**
- * Reason for a caller-supplied argument, option, or local configuration value
- * rejected before any remote request is dispatched.
+ * Reason for an OAuth error response from the authorization callback or an
+ * endpoint, such as `access_denied` or `invalid_grant`.
  *
  * @stability unstable
  * @category errors
  * @since 4.2.0
  */
-export class InvalidArgument extends Data.TaggedError("InvalidArgument")<{
+export class ErrorResponse extends Data.TaggedError("ErrorResponse")<{
+  readonly endpoint: "authorization" | "token" | "revocation"
+  /**
+   * The `error` code as the server sent it.
+   */
+  readonly code: string
+  readonly description?: string | undefined
+  readonly status?: number | undefined
+}> {
+  override get message(): string {
+    return this.description === undefined
+      ? `${this.endpoint}: ${this.code}`
+      : `${this.endpoint}: ${this.code}: ${this.description}`
+  }
+}
+
+/**
+ * Reason for an authorization callback that does not belong to the
+ * transaction or the authorization server. No token request is sent.
+ *
+ * @stability unstable
+ * @category errors
+ * @since 4.2.0
+ */
+export class CallbackRejected extends Data.TaggedError("CallbackRejected")<{
+  readonly reason: "duplicateParameter" | "stateMismatch" | "issuerMismatch" | "missingIssuer" | "missingCode"
+}> {
+  override get message(): string {
+    return `The authorization callback was rejected: ${this.reason}`
+  }
+}
+
+/**
+ * Reason for an ID token or UserInfo response that fails verification.
+ *
+ * @stability unstable
+ * @category errors
+ * @since 4.2.0
+ */
+export class VerificationFailed extends Data.TaggedError("VerificationFailed")<{
   readonly description: string
   readonly cause?: unknown
 }> {
-  /**
-   * Marks this value as an `OAuthError` reason for runtime guards.
-   *
-   * @since 4.2.0
-   */
-  readonly [ReasonTypeId] = ReasonTypeId
-
   override get message(): string {
     return this.description
   }
 }
 
 /**
- * Reason for a failure preparing client authentication material before an
- * authenticated endpoint request is sent.
+ * Reason for a client authentication method that could not produce
+ * credentials.
  *
  * @stability unstable
  * @category errors
@@ -87,215 +109,8 @@ export class ClientAuthFailed extends Data.TaggedError("ClientAuthFailed")<{
   readonly description: string
   readonly cause?: unknown
 }> {
-  /**
-   * Marks this value as an `OAuthError` reason for runtime guards.
-   *
-   * @since 4.2.0
-   */
-  readonly [ReasonTypeId] = ReasonTypeId
-
   override get message(): string {
     return this.description
-  }
-}
-
-/**
- * Reason for an authorization-server discovery document that failed validation,
- * issuer verification, or local supplementation.
- *
- * @stability unstable
- * @category errors
- * @since 4.2.0
- */
-export class DiscoveryFailed extends Data.TaggedError("DiscoveryFailed")<{
-  readonly description: string
-  readonly cause?: unknown
-}> {
-  /**
-   * Marks this value as an `OAuthError` reason for runtime guards.
-   *
-   * @since 4.2.0
-   */
-  readonly [ReasonTypeId] = ReasonTypeId
-
-  override get message(): string {
-    return this.description
-  }
-}
-
-/**
- * Reason for an HTTP transport, timeout, redirect, size-limit, closed-scope,
- * or 5xx upstream failure. For stateful exchanges, the remote outcome is
- * indeterminate and must not be automatically retried.
- *
- * @stability unstable
- * @category errors
- * @since 4.2.0
- */
-export class TransportFailed extends Data.TaggedError("TransportFailed")<{
-  readonly endpoint: "discovery" | "jwks" | "token" | "userinfo" | "revocation"
-  readonly status?: number | undefined
-  readonly description: string
-  readonly cause?: unknown
-}> {
-  /**
-   * Marks this value as an `OAuthError` reason for runtime guards.
-   *
-   * @since 4.2.0
-   */
-  readonly [ReasonTypeId] = ReasonTypeId
-
-  override get message(): string {
-    return this.status === undefined
-      ? `${this.endpoint}: ${this.description}`
-      : `${this.endpoint} (${this.status}): ${this.description}`
-  }
-}
-
-/**
- * Reason for an upstream endpoint response whose status, content type, or
- * payload does not satisfy the protocol contract.
- *
- * @stability unstable
- * @category errors
- * @since 4.2.0
- */
-export class InvalidResponse extends Data.TaggedError("InvalidResponse")<{
-  readonly endpoint: "token" | "userinfo" | "revocation"
-  readonly status: number
-  readonly description: string
-}> {
-  /**
-   * Marks this value as an `OAuthError` reason for runtime guards.
-   *
-   * @since 4.2.0
-   */
-  readonly [ReasonTypeId] = ReasonTypeId
-
-  override get message(): string {
-    return `${this.endpoint} (${this.status}): ${this.description}`
-  }
-}
-
-/**
- * Reason for an authorization callback rejected before or during transaction
- * binding validation. Unbound callback rejections must leave pending flows
- * untouched.
- *
- * @stability unstable
- * @category errors
- * @since 4.2.0
- */
-export class CallbackRejected extends Data.TaggedError("CallbackRejected")<{
-  readonly reason:
-    | "invalidTransport"
-    | "expired"
-    | "duplicateParameter"
-    | "unexpectedParameter"
-    | "missingState"
-    | "stateMismatch"
-    | "invalidParameters"
-    | "missingIssuer"
-    | "issuerMismatch"
-}> {
-  /**
-   * Marks this value as an `OAuthError` reason for runtime guards.
-   *
-   * @since 4.2.0
-   */
-  readonly [ReasonTypeId] = ReasonTypeId
-
-  override get message(): string {
-    return `The OAuth callback was rejected: ${this.reason}`
-  }
-}
-
-/**
- * Reason for a bound authorization callback where the user or authorization
- * server returned `error=access_denied`.
- *
- * @stability unstable
- * @category errors
- * @since 4.2.0
- */
-export class AuthorizationDenied extends Data.TaggedError("AuthorizationDenied")<{}> {
-  /**
-   * Marks this value as an `OAuthError` reason for runtime guards.
-   *
-   * @since 4.2.0
-   */
-  readonly [ReasonTypeId] = ReasonTypeId
-
-  override get message(): string {
-    return "The authorization request was denied"
-  }
-}
-
-/**
- * Reason for a conformant protocol error returned by an authorization, token,
- * userinfo, or revocation endpoint.
- *
- * @stability unstable
- * @category errors
- * @since 4.2.0
- */
-export class EndpointError extends Data.TaggedError("EndpointError")<{
-  readonly endpoint: "authorization" | "token" | "userinfo" | "revocation"
-  readonly code: OAuthErrorCode
-  readonly rawCode?: string | undefined
-  readonly status?: number | undefined
-}> {
-  /**
-   * Marks this value as an `OAuthError` reason for runtime guards.
-   *
-   * @since 4.2.0
-   */
-  readonly [ReasonTypeId] = ReasonTypeId
-
-  override get message(): string {
-    return this.status === undefined
-      ? `${this.endpoint} endpoint error: ${this.code}`
-      : `${this.endpoint} endpoint error (${this.status}): ${this.code}`
-  }
-}
-
-/**
- * Reason for an ID token or UserInfo response that failed cryptographic,
- * header, claim, freshness, hash, continuity, or subject verification.
- *
- * @stability unstable
- * @category errors
- * @since 4.2.0
- */
-export class TokenVerificationFailed extends Data.TaggedError("TokenVerificationFailed")<{
-  readonly reason:
-    | "malformed"
-    | "algorithm"
-    | "keyNotFound"
-    | "key"
-    | "signature"
-    | "typ"
-    | "expired"
-    | "notYetValid"
-    | "claim"
-    | "issuer"
-    | "audience"
-    | "nonce"
-    | "maxAge"
-    | "hash"
-    | "continuity"
-    | "subjectMismatch"
-  readonly cause?: unknown
-}> {
-  /**
-   * Marks this value as an `OAuthError` reason for runtime guards.
-   *
-   * @since 4.2.0
-   */
-  readonly [ReasonTypeId] = ReasonTypeId
-
-  override get message(): string {
-    return `Token verification failed: ${this.reason}`
   }
 }
 
@@ -307,34 +122,33 @@ export class TokenVerificationFailed extends Data.TaggedError("TokenVerification
  * @since 4.2.0
  */
 export type OAuthErrorReason =
-  | InvalidArgument
-  | ClientAuthFailed
-  | DiscoveryFailed
-  | TransportFailed
-  | InvalidResponse
+  | RequestFailed
+  | ErrorResponse
   | CallbackRejected
-  | AuthorizationDenied
-  | EndpointError
-  | TokenVerificationFailed
+  | VerificationFailed
+  | ClientAuthFailed
 
 /**
- * Error returned by the OAuth and OpenID Connect protocol modules.
+ * Error returned by the `effect/oauth` modules.
  *
- * **Example** (Handling a specific `OAuthError` reason with `Effect.catchReason`)
+ * **Example** (Handling a denied authorization)
  *
  * ```ts import.meta.vitest
  * import { Effect } from "effect"
- * import { OAuth, OAuthError } from "effect/oauth"
+ * import { OAuthError } from "effect/oauth"
  *
- * const handled = await Effect.runPromise(
- *   OAuth.callbackParamsFromQuery("/oauth/callback?code=abc").pipe(
- *     Effect.catchReason("OAuthError", "CallbackRejected", (reason) => Effect.succeed(reason.reason))
- *   )
+ * const callback = Effect.fail(
+ *   new OAuthError.OAuthError({
+ *     reason: new OAuthError.ErrorResponse({ endpoint: "authorization", code: "access_denied" })
+ *   })
  * )
- * handled // => "missingState"
- * ```
  *
- * @see {@link isOAuthError} for narrowing unknown values
+ * const program = callback.pipe(
+ *   Effect.catchReason("OAuthError", "ErrorResponse", (reason) => Effect.succeed(reason.code))
+ * )
+ *
+ * await Effect.runPromise(program) // => "access_denied"
+ * ```
  *
  * @stability unstable
  * @category errors
@@ -370,12 +184,3 @@ export class OAuthError extends Data.TaggedError("OAuthError")<{
  * @since 4.2.0
  */
 export const isOAuthError = (u: unknown): u is OAuthError => Predicate.hasProperty(u, TypeId)
-
-/**
- * Checks whether a value is one of the reasons carried by `OAuthError`.
- *
- * @stability unstable
- * @category guards
- * @since 4.2.0
- */
-export const isOAuthErrorReason = (u: unknown): u is OAuthErrorReason => Predicate.hasProperty(u, ReasonTypeId)
