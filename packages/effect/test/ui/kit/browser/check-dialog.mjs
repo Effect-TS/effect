@@ -174,8 +174,10 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
   // trap-focus.
   const aboveInClosedRoot = async () => {
     await page.goto(url + "dialog.html?shadow=closed&trapFocus")
+    // The dialog focuses its input a frame after opening, which would take
+    // focus back from the layer above.
     await page.waitForFunction(() =>
-      shadow.querySelector("[data-dialog-portal] input") !== null
+      shadow.activeElement?.matches("[data-dialog-portal] input")
     )
     await page.evaluate(() => {
       const above = shadow.appendChild(document.createElement("button"))
