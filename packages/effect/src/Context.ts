@@ -1082,7 +1082,7 @@ export const getOrUndefinedUnsafe = <A, Services = never>(self: Context<Services
  *
  * If the key is a `Context.Reference` and no override is stored in the
  * context, its cached default value is returned. For absent non-reference keys,
- * this function throws a runtime error.
+ * this function throws a {@link ServiceNotFoundError}.
  *
  * **Example** (Getting services unsafely)
  *
@@ -1185,16 +1185,73 @@ export const getReferenceUnsafe = <Services, Shape>(self: Context<Services>, ref
   return value === notFound ? getDefaultValue(ref) : value as Shape
 }
 
-const serviceNotFoundError = (service: Key<any, any>) => {
+const ServiceNotFoundErrorTypeId = "~effect/Context/ServiceNotFoundError" as const
+
+/**
+ * Defect thrown when a service is missing from a `Context`.
+ *
+ * **Details**
+ *
+ * `key` holds the missing service's key. The error is otherwise a plain
+ * `Error` with the message `Service not found: <key>`.
+ *
+ * @see {@link isServiceNotFoundError} for recognizing the defect
+ *
+ * @stability stable
+ * @category errors
+ * @since 4.2.0
+ */
+export interface ServiceNotFoundError extends Error {
+  readonly [ServiceNotFoundErrorTypeId]: typeof ServiceNotFoundErrorTypeId
+  readonly key: string
+}
+
+/**
+ * Checks whether an arbitrary value is a `ServiceNotFoundError`.
+ *
+ * **When to use**
+ *
+ * Use to identify a missing-service defect in a `Cause` and read its key
+ * without parsing the error message.
+ *
+ * **Example** (Reading the missing service key)
+ *
+ * ```ts import.meta.vitest
+ * import { Context } from "effect"
+ *
+ * const Database = Context.Service<{ query: (sql: string) => string }>("Database")
+ *
+ * try {
+ *   Context.getUnsafe(Context.empty(), Database)
+ * } catch (error) {
+ *   if (Context.isServiceNotFoundError(error)) {
+ *     error.key // => "Database"
+ *   }
+ * }
+ * ```
+ *
+ * @see {@link getUnsafe} for the lookup that throws this defect
+ *
+ * @stability stable
+ * @category guards
+ * @since 4.2.0
+ */
+export const isServiceNotFoundError = (u: unknown): u is ServiceNotFoundError =>
+  hasProperty(u, ServiceNotFoundErrorTypeId)
+
+const serviceNotFoundError = (service: Key<any, any>): ServiceNotFoundError => {
   const error = new Error(
     `Service not found${service.key ? `: ${String(service.key)}` : ""}`
-  )
+  ) as Error & { key: string }
+  error.key = service.key
+  // Non-enumerable so the marker stays out of printed errors
+  Object.defineProperty(error, ServiceNotFoundErrorTypeId, { value: ServiceNotFoundErrorTypeId })
   if (error.stack) {
     const lines = error.stack.split("\n")
     lines.splice(1, 3)
     error.stack = lines.join("\n")
   }
-  return error
+  return error as ServiceNotFoundError
 }
 
 /**
