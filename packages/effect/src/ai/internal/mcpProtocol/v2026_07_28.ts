@@ -683,7 +683,7 @@ export const makeHandlers = (
         .pipe(
           Effect.catchTag(
             ["ToolExecutionError", "InvalidToolInput"],
-            (error) => Effect.succeed(McpCore.OperationOutcome.Complete(McpProtocol.toolErrorResult(error)))
+            (error) => Effect.succeed(McpCore.OperationOutcome.Complete(McpProtocol.toolInvocationErrorResult(error)))
           )
         )
       if (outcome._tag === "InputRequired") {

@@ -318,7 +318,7 @@ export const protocol = McpProtocol.make({
           Effect.flatMap((outcome) => McpProtocol.requireCompleteOperation(McpSchema.protocolVersion, outcome)),
           Effect.catchTag(
             ["InvalidToolInput", "ToolExecutionError"],
-            (error) => Effect.succeed(McpProtocol.toolErrorResult(error))
+            (error) => Effect.succeed(McpProtocol.toolInvocationErrorResult(error))
           ),
           Effect.mapError(McpProtocol.ProtocolError.fromTool)
         )

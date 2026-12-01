@@ -141,18 +141,29 @@ export const requireCompleteOperation = <A>(
     : Effect.fail(new McpCore.UnsupportedByProtocol({ protocolVersion, feature: "Client input" }))
 
 /**
+ * Builds an `isError` tool result classified under `TOOL_ERROR_META_KEY`.
+ *
+ * @internal
+ */
+export const toolErrorResult = (
+  content: PublicMcpSchema.CallToolResult["content"],
+  info: PublicMcpSchema.ToolErrorInfo
+): PublicMcpSchema.CallToolResult =>
+  new PublicMcpSchema.CallToolResult({
+    isError: true,
+    content,
+    _meta: { [PublicMcpSchema.TOOL_ERROR_META_KEY]: info }
+  })
+
+/**
  * Reports a rejected input or execution failure as a classified tool result,
  * for revisions from 2025-11-25 that return them as `isError` results.
  *
  * @internal
  */
-export const toolErrorResult = (error: McpCore.InvalidToolInput | McpCore.ToolExecutionError) =>
-  PublicMcpSchema.CallToolResult.make({
-    content: [PublicMcpSchema.TextContent.make({ type: "text", text: error.message })],
-    isError: true,
-    _meta: {
-      [PublicMcpSchema.TOOL_ERROR_META_KEY]: { kind: error._tag === "InvalidToolInput" ? "invalidInput" : "internal" }
-    }
+export const toolInvocationErrorResult = (error: McpCore.InvalidToolInput | McpCore.ToolExecutionError) =>
+  toolErrorResult([{ type: "text", text: error.message }], {
+    kind: error._tag === "InvalidToolInput" ? "invalidInput" : "internal"
   })
 
 /**
