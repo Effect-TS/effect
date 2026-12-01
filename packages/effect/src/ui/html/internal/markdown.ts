@@ -58,9 +58,12 @@ const reHtmlBlock =
   /^<(?:(?:script|pre|textarea|style)(?:\s|>|$)|!--|[?]|![A-Za-z]|!\[CDATA\[|\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$))/i
 const reThematicBreak = /^(?:\*[ \t]*){3,}$|^(?:_[ \t]*){3,}$|^(?:-[ \t]*){3,}$/
 const NAME = "[^\\s\\p{P}\\p{S}](?:[^\\s\\p{P}\\p{S}]|[-_](?=[-_]*[^\\s\\p{P}\\p{S}]))*"
+// A label's text with one level of nested brackets, and an attribute block
+// whose quoted values may hold `}`. Neither spans lines.
+const LABEL = "(?:[^[\\]\\n]|\\[[^[\\]\\n]*\\])*"
+const ATTRIBUTES = "\\{(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^}\"'\\n])*\\}"
 const reDirective = new RegExp(
-  "^(:{2,})(" + NAME +
-    ")(?:\\[((?:[^[\\]]|\\[[^[\\]]*\\])*)\\])?(\\{(?:\"[^\"]*\"|'[^']*'|[^}\"'])*\\})?[ \\t]*$",
+  "^(:{2,})(" + NAME + ")(?:\\[(" + LABEL + ")\\])?(" + ATTRIBUTES + ")?[ \\t]*$",
   "u"
 )
 const reTextDirective = new RegExp(
@@ -69,7 +72,7 @@ const reTextDirective = new RegExp(
 )
 // The whole inline directive, label and attributes, kept as literal text.
 const reTextDirectiveSource = new RegExp(
-  "^:" + NAME + "(?:\\[[^\\]\\n]*\\])?(?:\\{[^}\\n]*\\})?",
+  "^:" + NAME + "(?:\\[" + LABEL + "\\])?(?:" + ATTRIBUTES + ")?",
   "u"
 )
 const reLoneTextDirective = new RegExp("^:" + NAME + "[ \\t]*(?:\\n|$)", "u")

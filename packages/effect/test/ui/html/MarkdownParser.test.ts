@@ -690,5 +690,18 @@ describe("parseMarkdownLenient", () => {
       ]
     }])
     expect(directive.problems.map((problem) => problem.line)).toStrictEqual([1])
+
+    const emphasis = (value: string) => ({ _tag: "Emphasis", content: [{ _tag: "Text", value }] })
+    expect(
+      parseMarkdownLenient(lines(":a{title=\"} **in**\"} *out*", ":b[x [y] **in**] *out*")).document.blocks
+    ).toStrictEqual([{
+      _tag: "Paragraph",
+      content: [
+        { _tag: "Text", value: ":a{title=\"} **in**\"} " },
+        emphasis("out"),
+        { _tag: "Text", value: "\n:b[x [y] **in**] " },
+        emphasis("out")
+      ]
+    }])
   })
 })
