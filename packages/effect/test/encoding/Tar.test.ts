@@ -90,7 +90,8 @@ describe("Tar", () => {
         assert.deepStrictEqual(output.map((entry) => entry.header.path), ["a.txt", "b.txt"])
         assert.deepStrictEqual(output.map((entry) => text(entry.body)), ["a", "b"])
         assert.strictEqual((yield* encode([], { omitEndOfArchive: true })).length, 0)
-        assert.strictEqual((yield* encode([], { omitEndOfArchive: false })).length, 1024)
+        assert.deepStrictEqual(yield* encode([]), new Uint8Array(1024))
+        assert.deepStrictEqual(yield* encode([], { omitEndOfArchive: false }), new Uint8Array(1024))
       }))
   })
 
