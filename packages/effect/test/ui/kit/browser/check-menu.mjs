@@ -69,7 +69,6 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     keyboard
   )
 
-  // A text field rings however focus reached it.
   const field = await focusRings(page, url + "menu.html?field", [
     () => page.locator("#menu").click(),
     () => banana().click()

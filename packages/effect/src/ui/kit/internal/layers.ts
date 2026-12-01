@@ -66,7 +66,7 @@ export const handOff = (
   const ring = safeRing(element, visible)
   handing++
   try {
-    // `focus` on the focused element is a no-op, so drop the ring the browser's autofocus drew.
+    // Blur first: refocusing an already focused element cannot clear its autofocus ring.
     if (ring === false && element.matches(":focus") && focusVisible(element)) {
       element.blur()
     }

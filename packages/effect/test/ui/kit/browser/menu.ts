@@ -46,7 +46,6 @@ const Page = Html.component({
         props: { open: model.menu, items },
         onEmit: {
           ...toggle("menu"),
-          // A pick opens a dialog, as an item such as "Settings…" does.
           Picked: () => Message.Toggled({ which: "dialog", open: true }),
           Highlighted: ignored,
           RequestedQuery: ignored,

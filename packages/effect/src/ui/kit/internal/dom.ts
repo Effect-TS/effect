@@ -109,11 +109,9 @@ export const focusVisible = (element: Element): boolean => {
   }
 }
 
-// Whether a focus move should show a ring: the method's answer when the kit
-// knows how the user asked for it, and otherwise what Selectors 4 asks of a
-// script: no ring when the element focus leaves has none. Chromium decides
-// from the last focus the user made instead, and a press the kit cancels with
-// `keepFocus`, or a click on an element that already has focus, is none.
+// Chromium can retain keyboard focus rings after a pointer press that does not
+// move focus. Use the interaction method when known; otherwise preserve the
+// absence of a ring on the focused element and leave other cases to the browser.
 export const ringFor = (
   method: string | null,
   from: Element | null
@@ -127,7 +125,7 @@ export const ringFor = (
 
 const nonTextInput = /^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/
 
-// `false` would also hide the ring of a text field, which always shows one.
+// Let the browser show text-field focus rings even after pointer interaction.
 export const safeRing = (
   element: HTMLElement,
   visible: boolean | undefined
