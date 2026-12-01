@@ -432,3 +432,318 @@ The cluster modules let you model stateful services as entities and distribute
 them across multiple machines.
 
 - **[Defining cluster entities](./ai-docs/src/80_cluster/10_entities.ts)**: Define distributed entity RPCs and run them in a cluster.
+
+## Building user interfaces with `effect/ui`
+
+`effect/ui` is a frontend framework built on Effect. A component is Schemas
+for its props, Model, messages and events, plus pure `init`, `update` and
+`view` functions. Side effects are Commands, Subscriptions and mounts that
+the runtime runs, data comes from queries, and an app is wired together with
+Layers. Every `effect/ui` module is marked `@stability unstable`.
+
+- `effect/ui`: components, Commands, queries, routing, validation and shared state.
+- `effect/ui/html`: HTML elements, the browser host and router, server rendering.
+- `effect/ui/kit`: unstyled, accessible components such as `Dialog` and `Select`.
+- `effect/ui/testing` and `effect/ui/html/testing`: `Story`, `Scene` and `Play`.
+
+Effect UI requires `strict` and `exactOptionalPropertyTypes` in
+`tsconfig.json`. Without `exactOptionalPropertyTypes`, some component types
+are inferred too widely and mounting them fails to type-check.
+
+The examples below share one notes app in `ai-docs/src/90_ui/fixtures`, laid
+out as it would be under `src/` in a real app. Read an example, then the
+fixtures it imports.
+
+## Effect UI components: the basics
+
+The shape of a component and the conventions every component follows: naming,
+Model updates, Commands and view functions.
+
+### Writing a component
+
+A note title editor: Schemas, `init`/`update`/`view`, a `Command.Service`
+save and a `BrowserHost` mount.
+
+```ts
+import { Note } from "#domain/Note"
+import { Effect, Layer, Schema } from "effect"
+import { FetchHttpClient } from "effect/http"
+import { Command, Component, UiSchema } from "effect/ui"
+import { BrowserHost, Html } from "effect/ui/html"
+import { Notes } from "../fixtures/notes/services/Notes.ts"
+
+// Messages are facts, verb first in the past tense. Events go to the parent.
+const NoteTitleMessage = UiSchema.TaggedEnum({
+  UpdatedTitle: { title: Schema.String },
+  SubmittedTitleForm: {},
+  SucceededRenameNote: { note: Note },
+  FailedRenameNote: { reason: Schema.String }
+})
+const NoteTitleEvents = UiSchema.TaggedEnum({ Renamed: { note: Note } })
+
+// I/O goes in a `Command.Service`. `toLayer` captures `Notes`, so the
+// component requires only `RenameNote`. The body returns this component's
+// messages, typed failure included.
+class RenameNote extends Command.Service<RenameNote>()("notes/RenameNote", {
+  args: { note: Note },
+  success: NoteTitleMessage
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const notes = yield* Notes
+    return ({ note }) =>
+      notes.save(note).pipe(Effect.match({
+        onSuccess: (note) => NoteTitleMessage.SucceededRenameNote({ note }),
+        onFailure: ({ reason }) => NoteTitleMessage.FailedRenameNote({ reason })
+      }))
+  }))
+}
+
+export const NoteTitle = Html.component({
+  name: "NoteTitle",
+  props: Schema.Struct({ note: Note }),
+  model: Schema.Struct({ title: Schema.String, error: Schema.NullOr(Schema.String) }),
+  message: NoteTitleMessage,
+  events: NoteTitleEvents
+}).make({
+  init: ($) => ({ title: $.props.note.title, error: null }),
+  // One pure handler per tag. `.run` issues a Command as data, `.emit`
+  // reports to the parent.
+  update: {
+    UpdatedTitle: ($, { title }) => $.evolve({ title }),
+    SubmittedTitleForm: ($) =>
+      $.evolve({ error: null })
+        .run(RenameNote.make({ note: { ...$.props.note, title: $.model.title } })),
+    SucceededRenameNote: ($, { note }) => $.emit(NoteTitleEvents.Renamed({ note })),
+    FailedRenameNote: ($, { reason }) => $.evolve({ error: reason })
+  },
+  view: (h, model) =>
+    h.form.on("submit", NoteTitleMessage.SubmittedTitleForm()).children(
+      h.input.value(model.title)
+        .on("input", ({ value }) => NoteTitleMessage.UpdatedTitle({ title: value })),
+      h.button.disabled(h.isRunning(RenameNote)).children("Rename"),
+      model.error && h.p.attr("role", "alert").children(model.error)
+    )
+}).pipe(
+  // A component provides its own domain Layers.
+  Component.provide(RenameNote.layer.pipe(Layer.provide(Notes.layerHttp)))
+)
+
+// The browser entry provides only platform Layers.
+BrowserHost.mount(
+  NoteTitle,
+  { note: { id: "welcome", title: "Welcome", body: "" } },
+  document.getElementById("app")!
+).pipe(Layer.provide(FetchHttpClient.layer), Layer.launch, Effect.runFork)
+```
+
+### More examples
+
+- **[Mounting an app from an entry module](./ai-docs/src/90_ui/01_basics/10_entry-module.ts)**:
+  Mount a large component from an entry module that provides only platform
+  Layers.
+- **[Naming messages, events, Commands and mounts](./ai-docs/src/90_ui/01_basics/20_naming.ts)**: How to name messages, events, Commands, mounts and a component's Schemas.
+- **[Updating the Model with evolve](./ai-docs/src/90_ui/01_basics/30_updating-the-model.ts)**:
+  `$.evolve` and `UiStruct.evolve` on rows, nested structs, unions and
+  nullable fields.
+- **[Command results and lifetime](./ai-docs/src/90_ui/01_basics/40_command-results.ts)**:
+  Return your own messages from a Command, `Command.match` a shared one, and
+  pick which instance issues it.
+- **[Tracing a workflow across Commands](./ai-docs/src/90_ui/01_basics/50_tracing-a-workflow.ts)**:
+  Continue one trace across several Commands with `Command.SpanContext` and
+  `withParentSpan`.
+- **[Reusable view functions](./ai-docs/src/90_ui/01_basics/60_view-functions.ts)**: Stateless wrappers such as `Card` and `Field` as plain functions of `h`.
+
+## Composing Effect UI components
+
+A parent declares children in its view, passes them props and maps their
+events to its own messages. Each component provides its own Layers with
+`Component.provide`.
+
+- **[Children, keys and events](./ai-docs/src/90_ui/02_composition/10_children.ts)**:
+  Keyed children, mapping their events and failures, and restarting a child by
+  changing its key.
+- **[Providing Layers to components](./ai-docs/src/90_ui/02_composition/20_providing-layers.ts)**:
+  Commands provided per component, stateful services at the root, and `{
+  local: true }`.
+- **[Swappable children with Feature.Service](./ai-docs/src/90_ui/02_composition/30_feature-services.ts)**:
+  Render a swappable child with `Feature.Service`, implemented differently by
+  the app and a story.
+- **[Filling a component's slots](./ai-docs/src/90_ui/02_composition/40_slots.ts)**:
+  Pass markup and children into a component's named slots, and when to use
+  slots over headless.
+- **[Keeping children alive with h.keepAlive](./ai-docs/src/90_ui/02_composition/50_keep-alive.ts)**:
+  Keep hidden tabs' state with `h.keepAlive`, and end closed ones with a
+  predicate.
+- **[Splitting a page into its own chunk with Component.lazy](./ai-docs/src/90_ui/02_composition/60_code-splitting.ts)**:
+  Load a page from its own chunk with `Component.lazy`, with a fallback and
+  preloading.
+- **[Organizing an Effect UI app](./ai-docs/src/90_ui/02_composition/70_project-structure.ts)**:
+  Folder layout, `#domain` and `#queries` imports, and where Commands and
+  Layers live.
+
+## Headless Effect UI components
+
+A headless component owns its Model, `update`, keyboard handling and ARIA but
+no markup. It finishes with `parts` instead of `view`, and whoever places it
+draws it.
+
+- **[Drawing a headless component](./ai-docs/src/90_ui/03_headless/10_drawing-a-headless-component.ts)**:
+  Place a headless `Listbox` with a `view` closure and apply its parts to your
+  own markup.
+- **[Composing headless components](./ai-docs/src/90_ui/03_headless/20_composing-headless-components.ts)**: Build a headless tag picker on top of the headless `Listbox` with `p.child`.
+
+## Loading data in Effect UI components
+
+A component lists the queries it shows in `queries`, and the runtime fetches
+and caches them. Fetched data stays in the query results, never in the Model.
+
+- **[Declaring a component's queries](./ai-docs/src/90_ui/04_data/10_component-queries.ts)**:
+  Query entries with args, `queryMany`, debounce, disabling, `waiting` and
+  `onChange`.
+- **[Following server-pushed data with a stream query](./ai-docs/src/90_ui/04_data/20_stream-queries.ts)**:
+  A `Query.StreamService` over server-pushed changes, shared by several
+  filtered views.
+- **[Writing to rows of a stream query](./ai-docs/src/90_ui/04_data/30_stream-writes.ts)**:
+  Optimistic writes to rows of a stream query, a version overlay and queued
+  renames.
+
+## Owning and sharing state in Effect UI
+
+Each value has one owner: a caller's prop, a component's Model, a headless
+owner of shared state, or an effect Atom.
+
+- **[Who owns the state](./ai-docs/src/90_ui/05_state/10_who-owns-the-state.ts)**:
+  Choose between a controlled prop, the Model and an `initial*` seed, and
+  which channel carries what.
+- **[Resetting a draft when its value changes](./ai-docs/src/90_ui/05_state/20_resetting-a-draft.ts)**:
+  Keep a draft beside the value it follows, and react to a prop change, which
+  sends no message.
+- **[Choosing a popup or modal by who closes it](./ai-docs/src/90_ui/05_state/30_popups-and-modals.ts)**: Choose a popover or dialog mode by who decides when it closes.
+- **[Sharing state with descendants](./ai-docs/src/90_ui/05_state/40_shared-state.ts)**:
+  Share an owner's state with its descendants with `shares`, `reads` and
+  `$.send`.
+- **[Nested owners, optional reads and reports](./ai-docs/src/90_ui/05_state/50_nested-owners-and-reports.ts)**:
+  Owners that read their own kind, derived shares, optional readers and
+  `collects` reports.
+- **[Sharing effect Atoms with components](./ai-docs/src/90_ui/05_state/60_sharing-atoms.ts)**:
+  Share effect Atoms with components through `UiAtom.share` and
+  `UiAtom.family`.
+- **[What Back and forward restore](./ai-docs/src/90_ui/05_state/70_history-restore.ts)**:
+  Use `restore` to keep secrets and in-flight state out of what Back and
+  forward bring back.
+
+## Forms and files in Effect UI
+
+`Validation` derives each field's errors from the form state kept in the
+Model. `HtmlFiles` reads and saves files from Commands.
+
+- **[Validating a form](./ai-docs/src/90_ui/06_forms/10_validation.ts)**:
+  Field rules, a cross-field rule, the `onBlur` mode and a requirements
+  checklist.
+- **[Checking a field on the server](./ai-docs/src/90_ui/06_forms/20_async-check.ts)**:
+  Check a field on the server with a debounced query, and show a server
+  rejection with `reject`.
+- **[Secret fields such as passwords](./ai-docs/src/90_ui/06_forms/30_secret-fields.ts)**: Keep passwords as `Schema.Redacted` in the Model, messages and Command args.
+- **[Choosing and reading files](./ai-docs/src/90_ui/06_forms/40_choosing-files.ts)**:
+  Choose files with an input or a picker shortcut, and read them in a
+  cancellable Command.
+- **[Downloading a file the app makes](./ai-docs/src/90_ui/06_forms/50_downloading-files.ts)**:
+  Download a file the app makes with `HtmlFiles.download`, checked with
+  `TestFiles`.
+
+## Browser APIs in Effect UI
+
+Mounts, page-wide keys, canvas, SVG and web components. Each runs through the
+runtime, so `view` stays pure and tests need no DOM.
+
+- **[Attaching a third-party widget with a mount](./ai-docs/src/90_ui/07_browser/10_mounts.ts)**:
+  Hand an element to an editor library with `Mount.makeStream`, and test it in
+  a Scene.
+- **[Keyboard shortcuts on the whole page](./ai-docs/src/90_ui/07_browser/20_document-events.ts)**:
+  Page-wide keyboard shortcuts with `HtmlSubscription.keySequences`, gated on
+  the Model.
+- **[Drawing on a canvas](./ai-docs/src/90_ui/07_browser/30_canvas.ts)**:
+  Draw the Model with `Canvas.view`, handle pointer drags and animate with
+  `onAnimationFrame`.
+- **[Icons and charts with SVG](./ai-docs/src/90_ui/07_browser/40_svg.ts)**: SVG builders on `h` for an icon and a labelled progress ring.
+- **[Using web components from other libraries](./ai-docs/src/90_ui/07_browser/50_custom-elements.ts)**:
+  Use a third-party web component with typed properties and events via
+  `Html.customElement`.
+- **[Publishing a component as a web component](./ai-docs/src/90_ui/07_browser/60_publishing-web-components.ts)**: Publish a component as a web component with `BrowserHost.defineElement`.
+
+## Routing in Effect UI apps
+
+A `Route.union` parses and prints typed URLs, the root keeps the current route
+in its Model, and each page sets its part of the document head.
+
+- **[Mounting a routed app](./ai-docs/src/90_ui/08_routing/10_routing.ts)**:
+  Typed routes, per-page head, and search state in the URL with
+  `Router.patchSearch`.
+- **[Animating navigation with view transitions](./ai-docs/src/90_ui/08_routing/20_view-transitions.ts)**: Slide pages in the direction of navigation with `$.viewTransition`.
+
+## Server rendering Effect UI apps
+
+The same components render on the server and hydrate in the browser, adopting
+the server's DOM, Models and query results. For Vite setup and
+`ssr.noExternal`, see the `effect/ui/html/HtmlServerVite` module docs.
+
+- **[Rendering pages on the server](./ai-docs/src/90_ui/09_server/10_server-rendering.ts)**: Serve pages with `layerHttp` next to a JSON API on one `HttpRouter`.
+- **[Hydrating server-rendered pages](./ai-docs/src/90_ui/09_server/20_hydration.ts)**: Hydrate server-rendered pages in the browser with `HtmlHydrate.hydrate`.
+- **[Markdown pages with component islands](./ai-docs/src/90_ui/09_server/30_markdown.ts)**:
+  Render Markdown compiled by the `MarkdownVite` plugin, with components as
+  islands.
+
+## Testing Effect UI components
+
+A `Story` drives `update` with messages, a `Scene` drives the rendered view,
+and a `Play` mounts the tree on `TestHost`. Write mostly Stories and Scenes,
+and a few Plays.
+
+- **[Testing update with a Story](./ai-docs/src/90_ui/10_testing/10_story.ts)**:
+  Drive `update` with messages and resolve Commands by hand, with no runtime
+  or view.
+- **[Exploring every order of messages and results](./ai-docs/src/90_ui/10_testing/20_story-explore.ts)**:
+  Check an invariant across every order of messages and results with
+  `Story.explore`.
+- **[Testing what a user sees with an HtmlScene](./ai-docs/src/90_ui/10_testing/30_scene.ts)**: Type, click and press keys through the real view and query elements by role.
+- **[Scenes of parents: query results, children and slots](./ai-docs/src/90_ui/10_testing/40_scene-parent.ts)**: Scenes of parents: `loaded` query results, `childEmit` and slot content.
+- **[Testing a Command against a fake service](./ai-docs/src/90_ui/10_testing/50_command.ts)**: Run a `Command.Service` body through its Layer over an in-memory service.
+- **[Running a component for real with an HtmlPlay](./ai-docs/src/90_ui/10_testing/60_play.ts)**:
+  Mount on `TestHost` with real Commands over test Layers, and move time with
+  `TestClock`.
+- **[Testing a headless component and its wrapper](./ai-docs/src/90_ui/10_testing/70_headless.ts)**: Test parts with `Story.parts`, and a headless component's wrapper in a Play.
+- **[Naming component states with Case](./ai-docs/src/90_ui/10_testing/80_case.ts)**: Name component states once with `Case`, for Plays and the browser workbench.
+- **[Testing the whole app: a Play and server rendering](./ai-docs/src/90_ui/10_testing/90_app.ts)**:
+  Test the whole app with `Router.memory` and a fake HTTP client, and
+  hydration with `ssr`.
+- **[Reading a Play's message log and replaying it](./ai-docs/src/90_ui/10_testing/95_timeline.ts)**:
+  Read a Play's timeline, check every render timing, and replay with
+  `Story.fromLog`.
+
+## Using the Effect UI kit
+
+`effect/ui/kit` has unstyled, accessible components such as `Dialog`, `Select`
+and `Field`. You draw each element with your own `h` builders and style it
+with classes and data attributes. Each module's JSDoc lists its parts, data
+attributes and keys.
+
+- **[Building a dialog from kit parts](./ai-docs/src/90_ui/11_kit/10_dialog-form.ts)**:
+  A rename dialog from `Dialog`, `Form`, `Field`, `Input` and `Button`, with
+  refused close requests.
+- **[Styling the kit once in app view functions](./ai-docs/src/90_ui/11_kit/20_styled-wrappers.ts)**: Style kit components once in the app's own view functions and components.
+- **[Showing toasts from components and services](./ai-docs/src/90_ui/11_kit/30_toasts.ts)**:
+  Draw `ToastProvider` in the app shell and post toasts from components and
+  services.
+
+## Other Effect UI hosts and devtools
+
+The browser host ships in `effect`. Terminal, native and devtools support are
+separate packages, and one component's logic can run on several hosts.
+
+- `@effect/ui-opentui`: terminal apps on OpenTUI (`packages/ui/opentui/README.md`).
+- `@effect/ui-native`: React Native apps through Fabric, without React (`packages/ui/native/README.md`).
+- `@effect/ui-devtools`: an in-page inspector and MCP server for an app's message log (`packages/ui/devtools/README.md`). Unrelated to the `effect/devtools` module.
+
+- **[Sharing a component across hosts](./ai-docs/src/90_ui/12_hosts/10_sharing-logic.ts)**:
+  Write logic once with `.logic(...)` and finish it with `Html.component` and
+  `OpenTui.component`.
