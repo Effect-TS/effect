@@ -601,7 +601,10 @@ describe("BrowserRouter", { concurrent: false }, () => {
       person.removeAttribute("rel")
       const search = HtmlLocator.getByRole(app, "form", { name: "Search" })
       search.setAttribute("rel", "external")
+      const formData = vi.spyOn(globalThis, "FormData")
+      yield* Effect.addFinalizer(() => Effect.sync(() => formData.mockRestore()))
       expect(submitForm(app, "Search")).toBe(false)
+      expect(formData).not.toHaveBeenCalled()
       search.removeAttribute("rel")
       expect(clickReporting(link(app, "Elsewhere"))).toBe(false)
       yield* tick
@@ -684,6 +687,11 @@ describe("BrowserRouter", { concurrent: false }, () => {
         new Event("touchstart", { bubbles: true })
       )
       expect(intents).toEqual(["/people/1", "/slow", "/"])
+      // Non-ASCII whitespace does not separate HTML rel tokens.
+      person.setAttribute("rel", "noopener\u00a0external")
+      person.dispatchEvent(new Event("touchstart", { bubbles: true }))
+      person.removeAttribute("rel")
+      expect(intents).toEqual(["/people/1", "/slow", "/", "/people/1"])
     }).pipe(Effect.scoped))
 
   it.effect("follows a GET form the app has no submit handler for, and leaves handled and POST forms alone", () =>
@@ -911,6 +919,10 @@ describe("BrowserRouter", { concurrent: false }, () => {
       file.type = "file"
       file.name = "f"
       expect(submitForm(app, "External")).toBe(true)
+      const search = HtmlLocator.getByRole(app, "form", { name: "Search" })
+      search.setAttribute("rel", "external")
+      expect(submitForm(app, "Search")).toBe(true)
+      search.removeAttribute("rel")
       // A link a `<base target>` opens elsewhere stays with the browser.
       const base = document.head.appendChild(document.createElement("base"))
       base.target = "_blank"
@@ -929,6 +941,11 @@ describe("BrowserRouter", { concurrent: false }, () => {
         {
           _tag: "Navigate",
           href: "https://example.com/results?f=#matches",
+          replace: false
+        },
+        {
+          _tag: "Navigate",
+          href: `${window.location.origin}/search?q=ada`,
           replace: false
         }
       ])

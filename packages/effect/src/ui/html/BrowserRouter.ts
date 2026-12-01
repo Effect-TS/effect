@@ -204,7 +204,7 @@ export const layerHash = (
 ): Layer.Layer<Router.Services> => make(options, true)
 
 const claimed = new WeakSet<Document>()
-const externalRel = /(^|\s)external(\s|$)/i
+const externalRel = /(^|[\t\n\f\r ])external([\t\n\f\r ]|$)/i
 const isExternal = (rel: string | null) => rel !== null && externalRel.test(rel)
 
 const make = (
@@ -602,6 +602,8 @@ const make = (
             submit.attribute(form, "target")
         )
       ) return
+      const external = isExternal(submit.attribute(form, "rel"))
+      if (external && !router.reporting()) return
       const action = submitter?.getAttribute("formaction") ??
         submit.attribute(form, "action") ?? ""
       const url = new URL(action, document.baseURI)
@@ -612,7 +614,7 @@ const make = (
         search.append(name, typeof value === "string" ? value : value.name)
       }
       url.search = search.toString()
-      follow(event, url, isExternal(submit.attribute(form, "rel")))
+      follow(event, url, external)
     }
     const handled = new WeakSet<Event>()
     const begin = (event: Event) => {
