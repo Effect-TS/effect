@@ -3,7 +3,6 @@ import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
-import * as Option from "effect/Option"
 import * as Persistence from "effect/persistence/Persistence"
 import { TestClock } from "effect/testing"
 import { IDBVersionChangeEvent, indexedDB as fakeIndexedDb } from "fake-indexeddb"
@@ -72,12 +71,13 @@ describe("BrowserPersistence", { concurrent: false }, () => {
     withDatabase(customDatabase, (held) =>
       Effect.gen(function*() {
         let openRequest: IDBOpenDBRequest | undefined
-        Reflect.set(globalThis, "indexedDB", Object.assign(Object.create(fakeIndexedDb), {
+        const indexedDB = Object.assign(Object.create(fakeIndexedDb), {
           open: (name: string, version?: number) => {
             openRequest = fakeIndexedDb.open(name, version)
             return openRequest
           }
-        }))
+        })
+        Reflect.set(globalThis, "indexedDB", indexedDB)
 
         const deleted = yield* startBlockedDelete(customDatabase)
         const opening = yield* Effect.forkChild(
@@ -95,22 +95,43 @@ describe("BrowserPersistence", { concurrent: false }, () => {
         assert.deepStrictEqual(yield* Fiber.join(opening), { name: "Alice" })
       })))
 
-  it.live("interrupts acquisition while blocked and cleans up the late connection", () =>
-    withDatabase(customDatabase, (held) =>
-      Effect.gen(function*() {
-        const deleted = yield* startBlockedDelete(customDatabase)
+  it.effect("interrupts acquisition and closes a connection delivered after cancellation", () =>
+    Effect.gen(function*() {
+      let opened = false
+      let closed = false
+      const request = {
+        transaction: null as IDBTransaction | null,
+        result: undefined as IDBDatabase | undefined,
+        onsuccess: null as (() => void) | null
+      }
+      const db = {
+        close: () => {
+          closed = true
+        },
+        addEventListener: () => {}
+      } as unknown as IDBDatabase
+      const indexedDB = {
+        open: () => {
+          opened = true
+          return request
+        }
+      }
+      Reflect.set(globalThis, "indexedDB", indexedDB)
 
-        const opening = yield* withStore("users", { database: customDatabase }, () => Effect.void).pipe(
-          Effect.forkChild
-        )
-        yield* Effect.yieldNow
-        const interrupted = yield* Fiber.interrupt(opening).pipe(Effect.timeoutOption(Duration.millis(100)))
-        held.close()
-        yield* deleted
+      const opening = yield* withStore("users", { database: customDatabase }, () => Effect.void).pipe(
+        Effect.forkChild
+      )
+      yield* Effect.yieldNow
+      assert.isTrue(opened)
+      assert.isFunction(request.onsuccess)
 
-        assert.isTrue(Option.isSome(interrupted), "Acquisition should interrupt before deletion completes")
-        yield* deleteDatabase(customDatabase)
-      })))
+      yield* Fiber.interrupt(opening)
+      assert.isFalse(closed)
+
+      request.result = db
+      request.onsuccess?.()
+      assert.isTrue(closed)
+    }))
 
   it.effect("rolls back setMany when a request throws synchronously", () =>
     withStore("users", undefined, (store) =>

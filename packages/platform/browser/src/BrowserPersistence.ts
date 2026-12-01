@@ -98,10 +98,12 @@ const openDatabase = (database: string): Effect.Effect<IDBDatabase, Persistence.
       if (abandoned) return
       abandoned = true
       if (transaction) abortTransaction(transaction)
-      resume(Effect.fail(new Persistence.PersistenceError({
-        message: "Failed to open backing store database",
-        cause
-      })))
+      resume(Effect.fail(
+        new Persistence.PersistenceError({
+          message: "Failed to open backing store database",
+          cause
+        })
+      ))
     }
 
     let request: IDBOpenDBRequest
