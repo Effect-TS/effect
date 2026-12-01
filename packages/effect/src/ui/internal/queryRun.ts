@@ -11,6 +11,7 @@ import { follow, fork, servicesOf } from "./fork.ts"
 import * as Kernel from "./kernel.ts"
 import type * as componentQueries from "./queries.ts"
 import * as queryCore from "./queryCore.ts"
+import { record as sharedRecord } from "./shared.ts"
 import * as subscriptionCore from "./subscriptions.ts"
 
 type Cache = queryCore.Cache
@@ -309,6 +310,9 @@ export const first = (inst: Kernel.Instance): void => {
   endPass(inst)
 }
 
+const readsOf = (inst: Kernel.Instance) =>
+  inst.look === undefined ? undefined : sharedRecord(inst.component as never, inst.look)
+
 const watch = (
   inst: Kernel.Instance,
   state: State
@@ -320,7 +324,8 @@ const watch = (
     declared = bound.context(
       inst.model,
       inst.props,
-      inst.results as componentQueries.Results | undefined
+      inst.results as componentQueries.Results | undefined,
+      readsOf(inst)
     ).watches()
   } catch (error) {
     failWith(inst, error)
@@ -597,7 +602,8 @@ const writeResult = (
     message = bound.context(
       inst.model,
       inst.props,
-      inst.results as componentQueries.Results
+      inst.results as componentQueries.Results,
+      readsOf(inst)
     ).changed(
       entry.name,
       changes
@@ -628,7 +634,8 @@ const issueList = (
     args = bound.context(
       inst.model,
       inst.props,
-      inst.results as componentQueries.Results | undefined
+      inst.results as componentQueries.Results | undefined,
+      readsOf(inst)
     ).argsOf(
       field.name
     ).args

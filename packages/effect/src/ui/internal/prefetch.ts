@@ -17,7 +17,7 @@ import * as lazy from "./lazy.ts"
 import type * as componentQueries from "./queries.ts"
 import * as queryCore from "./queryCore.ts"
 import type * as services from "./services.ts"
-import { keyOf } from "./shared.ts"
+import { keyOf, record as sharedRecord } from "./shared.ts"
 
 /**
  * An instance, as a declaration, its walk and its check see it.
@@ -264,7 +264,7 @@ const walkPage = (
     const model = component.init(props).model
     const bound = queryCore.boundOf(component)
     if (bound !== undefined) {
-      const context = bound.context(model, props, undefined)
+      const context = bound.context(model, props, undefined, sharedRecord(component, shared))
       for (const field of bound.entries) {
         const current = context.argsOf(field.name)
         const entries: ReadonlyArray<componentQueries.Keyed> = current.entries ??

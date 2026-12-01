@@ -335,6 +335,8 @@ export const replayLog = <
     model: Model
     props: unknown
     results: Component.Results | undefined
+    // The owners' values the last Update read: a reader's entries log them only there.
+    shared: Component.SharedRecord | undefined
     // The provider whose Layer entries the instance's feature slots read, from its latest entry that says.
     boundary: number | undefined
     // The runs issued and not logged as ended yet, by the entry and index that issued them.
@@ -360,6 +362,7 @@ export const replayLog = <
       model: initial.model,
       props: initial.props,
       results: initial.results,
+      shared: undefined,
       boundary: entry.boundary,
       runs: new Map()
     }
@@ -380,7 +383,7 @@ export const replayLog = <
       props: reached.props,
       results: reached.results,
       queries: () =>
-        bound?.context(reached.model, reached.props, reached.results).queries ??
+        bound?.context(reached.model, reached.props, reached.results, reached.shared).queries ??
           {},
       replayed,
       divergence
@@ -438,6 +441,7 @@ export const replayLog = <
     state.props = recorded.props
     state.boundary = entry.boundary
     if (recorded.results !== undefined) state.results = recorded.results
+    if (recorded.shared !== undefined) state.shared = recorded.shared
     const next = component.update(
       state.model,
       recorded.message as Msg,

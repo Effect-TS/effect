@@ -717,7 +717,8 @@ export const record = <Props, Model, Msg, Events>(
     boundOf(fields.component)?.context(
       fields.model,
       fields.props,
-      fields.results
+      fields.results,
+      readsOf(fields.component, fields.shared)
     )
   const declared = () => {
     const keys = new Set<string>()
@@ -726,7 +727,8 @@ export const record = <Props, Model, Msg, Events>(
       const sub of fields.component.subscriptions?.(
         fields.model,
         fields.props,
-        fields.results
+        fields.results,
+        rootShared(fields.shared)
       ) ?? []
     ) {
       // The runtime fails the instance for it, so a test that reads the keys fails too.
@@ -910,6 +912,12 @@ export const stableRootShared = (
 
 const boundOf = componentQueries.boundOf
 
+/** `$.reads` of the story's component: the given values, else the defaults. */
+const readsOf = (component: Component.Any, given: Owners | undefined) =>
+  sharedReads.record(component, rootShared(given))
+
+const readsAt = (story: State<any, any, any, any>) => readsOf(story.component, sharedGiven.get(story))
+
 /** @internal */
 export const isKeyed = (
   story: State<any, any, any, any>,
@@ -933,7 +941,7 @@ const queryOf = (
 
 /** A query's args for the story's Model, props and results. */
 const argsAt = (story: State<any, any, any, any>, name: string) =>
-  boundOf(story.component)!.context(story.model, story.props, story.results)
+  boundOf(story.component)!.context(story.model, story.props, story.results, readsAt(story))
     .argsOf(name)
 
 /**
@@ -956,7 +964,7 @@ const writeResult = (
   })
   return dispatch(
     out,
-    bound.context(out.model, out.props, out.results).changed(
+    bound.context(out.model, out.props, out.results, readsAt(out)).changed(
       entry.name,
       changes
     )
@@ -1036,7 +1044,7 @@ export const givenResults = (
   // The result a query should hold for the current results, or undefined while a named query is
   // disabled or doesn't return the given args.
   const target = (entry: componentQueries.Entry): unknown => {
-    const current = bound.context(story.model, story.props, { ...results })
+    const current = bound.context(story.model, story.props, { ...results }, readsAt(story))
       .argsOf(entry.name)
     if (!Object.hasOwn(given, entry.name)) {
       // From the results held before: a key an earlier round dropped can come back once the args settle.
@@ -1633,7 +1641,7 @@ function* currentEntries(
 > {
   const bound = boundOf(story.component)
   if (bound === undefined) return
-  const context = bound.context(story.model, story.props, story.results)
+  const context = bound.context(story.model, story.props, story.results, readsAt(story))
   for (const query of bound.entries) {
     const current = context.argsOf(query.name)
     yield {
@@ -1822,7 +1830,7 @@ export const dispatch = <Props, Model, Msg, Events>(
         message,
         story.props,
         story.results,
-        sharedReads.record(story.component, rootShared(sharedGiven.get(story))),
+        readsAt(story),
         collectedGiven.get(story)
       )
     )

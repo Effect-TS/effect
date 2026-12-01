@@ -859,7 +859,12 @@ export const head: {
       "Story.head: the record didn't come from a Story or a Scene"
     )
   }
-  return state.component.head?.(state.model, state.props, state.results) ?? []
+  return state.component.head?.(
+    state.model,
+    state.props,
+    state.results,
+    engine.rootShared(engine.sharedGiven.get(state))
+  ) ?? []
 }
 
 // ---------------------------------------------------------------------------

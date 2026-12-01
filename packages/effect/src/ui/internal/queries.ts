@@ -23,7 +23,9 @@ import * as queryCore from "./queryCore.ts"
 const queryModule = (): queryCore.Loaded => queryCore.loaded!
 const QueryTypeId: Query.TypeId = "~effect/ui/Query"
 
-type QueryFn = ($: Component.Current<any, any, any>) => unknown
+type Args = Component.Current<any, any, any> & { readonly reads: Component.SharedRecord }
+
+type QueryFn = ($: Args) => unknown
 
 /**
  * One entry of `queries`.
@@ -353,10 +355,12 @@ export interface Bound {
    * list's exact `more`, which `update` can read and page state drops.
    */
   readonly logSchema: ResultsSchema
+  /** `reads` is `$.reads` in `args`: `undefined` for a component that reads no owner. */
   readonly context: (
     model: unknown,
     props: unknown,
-    results: Results | undefined
+    results: Results | undefined,
+    reads: Component.SharedRecord | undefined
   ) => Context
   /** A single or infinite query's result holding `result` at `entry`. */
   readonly snapshot: (
@@ -370,8 +374,17 @@ export interface Bound {
   readonly snapshotMany: (entry: Entry, snapshots: Iterable<unknown>) => unknown
 }
 
+const noReads: Component.SharedRecord = {}
+
+// An owner keeps its value while it is `sharedEqual`, so identity tells a change.
+const sameReads = (a: Component.SharedRecord, b: Component.SharedRecord): boolean => {
+  if (a === b) return true
+  for (const name in b) if (a[name] !== b[name]) return false
+  return true
+}
+
 interface State {
-  $: Component.Current<any, any, any>
+  $: Args
   readonly results: Results
   readonly memo: Map<string, Current>
   /** The opened keyed results, built at the first read. */
@@ -535,7 +548,12 @@ export const bind = (
         ...current.entries.map((one) => watchOf(one.args, one.argsKey, true))
       ]
     })
-  const make = (model: any, props: any, results: Results): Context => {
+  const make = (
+    model: any,
+    props: any,
+    results: Results,
+    reads: Component.SharedRecord
+  ): Context => {
     const state: State = {
       $: undefined!,
       results,
@@ -544,7 +562,7 @@ export const bind = (
       running: []
     }
     const queries = viewOf(queriesProto, state)
-    state.$ = { model, props, queries }
+    state.$ = { model, props, queries, reads }
     return {
       queries,
       patched: viewOf(patchedProto, state),
@@ -558,12 +576,13 @@ export const bind = (
       }
     }
   }
-  // One context per (model, props, results), shared by the watches and the view of that triple.
+  // One context per (model, props, results, reads), shared by the watches and the view of it.
   const contexts = new WeakMap<
     object,
     {
       readonly model: unknown
       readonly props: unknown
+      readonly reads: Component.SharedRecord
       readonly context: Context
     }
   >()
@@ -574,13 +593,14 @@ export const bind = (
     unsaved,
     schema: Schema.Struct(fields) as unknown as ResultsSchema,
     logSchema: Schema.Struct(logFields) as unknown as ResultsSchema,
-    context: (model, props, results = empty) => {
+    context: (model, props, results = empty, reads = noReads) => {
       const found = contexts.get(results)
       if (
-        found !== undefined && found.model === model && found.props === props
+        found !== undefined && found.model === model && found.props === props &&
+        sameReads(found.reads, reads)
       ) return found.context
-      const context = make(model, props, results)
-      contexts.set(results, { model, props, context })
+      const context = make(model, props, results, reads)
+      contexts.set(results, { model, props, reads, context })
       return context
     },
     snapshot: (entry, at, result, patched, more) =>
