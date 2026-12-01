@@ -1,15 +1,20 @@
 import { VirtualList, type VirtualListEvents, type VirtualListProps } from "@effect/ui-native/kit/VirtualList"
 import * as Native from "@effect/ui-native/Native"
+import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
 import * as Virtualizer from "effect/ui/Virtualizer"
 import { assert, describe, it, onTestFinished } from "vitest"
+import * as FakeDevice from "../utils/FakeDevice.ts"
 import * as FakeFabric from "../utils/FakeFabric.ts"
 
 const Message = UiSchema.TaggedEnum({ Set: { props: Schema.Unknown } })
 
-const setup = async (initial: VirtualListProps) => {
+const setup = async (
+  initial: VirtualListProps,
+  device = Native.Device.defaultValue()
+) => {
   const Screen = Native.component({
     name: "Screen",
     model: Schema.Struct({ props: Schema.Unknown }),
@@ -38,7 +43,7 @@ const setup = async (initial: VirtualListProps) => {
   })
   const events: Array<VirtualListEvents> = []
   const mounted = await FakeFabric.mount(
-    (root) => Renderer.mount(Screen, {}, root)
+    (root) => Effect.provideService(Renderer.mount(Screen, {}, root), Native.Device, device)
   )
   const settle = async () => {
     for (let i = 0; i < 4; i++) await mounted.settle()
@@ -204,6 +209,54 @@ describe("VirtualList", () => {
     await list.close()
   })
 
+  it.each([1, 2])(
+    "takes a landing on the pixel native rounds the target to as arrived, at scale %i",
+    async (scale) => {
+      const device = FakeDevice.make("android", {
+        DeviceInfo: FakeDevice.module({
+          getConstants: () => ({
+            Dimensions: { window: { width: 300, height: 400, scale, fontScale: 1 } }
+          })
+        }).module
+      }).device
+      const scrollTo = {
+        target: Virtualizer.ScrollTarget.Offset({ offset: 100.5 })
+      }
+      const list = await setup({ count: 1000, itemSize: 40, scrollTo }, device)
+      await list.layOut()
+      assert.deepStrictEqual(list.scrolls(), [100.5, 120.5])
+      await list.scrollTo(121)
+      if (scale === 2) {
+        // 121 is a pixel off the target at 2x, so the list aims again.
+        assert.deepStrictEqual(list.scrolls(), [100.5, 120.5, 120.5])
+      } else {
+        // At 1x it is the pixel nearest the target, and a wheel after it
+        // drops the request.
+        await list.scrollTo(160)
+        assert.deepStrictEqual(list.scrolls(), [100.5, 120.5])
+      }
+      await list.close()
+    }
+  )
+
+  it("ignores a late layout from before a dataset change for where native placed a row", async () => {
+    const keys = Array.from({ length: 1000 }, (_, i) => "k" + i)
+    const list = await setup({ keys, itemSize: 40 })
+    await list.layOut()
+    await list.scrollTo(2020)
+    await list.measure(47, 1900, 40)
+    assert.strictEqual(list.events[list.events.length - 1]!.first, 50)
+    // The old dataset's layout of a reused key arrives after the change.
+    list.root.send(Message.Set({ props: { keys, itemSize: 40, dataset: "b" } }))
+    list.fabric.emit(list.row(47), "topLayout", {
+      layout: { x: 0, y: 2700, width: 300, height: 40 }
+    })
+    await list.settle()
+    await list.scrollTo(2021)
+    assert.strictEqual(list.events[list.events.length - 1]!.first, 50)
+    await list.close()
+  })
+
   it("uses the last layout when a row returns to its measured size within a batch", async () => {
     const props = { count: 100, itemSize: 40 }
     const list = await setup(props)
@@ -272,6 +325,18 @@ describe("VirtualList", () => {
       await list.close()
     }
   )
+
+  it("mounts the next header before it starts pushing a header taller than the viewport off", async () => {
+    // Header 0 is 600 tall in a 400 viewport, and header 20 is 790 down.
+    const sizes = Array.from({ length: 100 }, (_, i) => i === 0 ? 600 : 10)
+    const list = await setup({ count: 100, itemSize: 10, sizes, measure: false, sticky: [0, 20] })
+    await list.layOut()
+    await list.scrollTo(20 + 150)
+    // From 190 down, header 20 pushes header 0 up.
+    await list.scrollTo(20 + 201)
+    assert.include(list.children(), " 20 ")
+    await list.close()
+  })
 
   it("corrects scroll filtering by where native placed the first row, and falls back when that row is gone", async () => {
     const list = await setup({ count: 1000, itemSize: 40 })

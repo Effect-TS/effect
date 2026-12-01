@@ -174,6 +174,8 @@ export const Props = Schema.Struct({
    * Indices of items to keep mounted, such as section headers. The last one
    * before the window's first row stays rendered at its own offset, so the
    * previous header is mounted while the window starts at the current one.
+   * The next one is also rendered once it is within the pinned item's size
+   * of the viewport, for an item taller than the viewport.
    * This does not pin the item to the viewport.
    */
   sticky: Schema.optional(Schema.Array(Schema.Number)),
@@ -821,6 +823,33 @@ const stickyOf = (
   return found
 }
 
+// The first sticky item after the window's last row, while it is close
+// enough to push the pinned one off: with the window as tall as the pinned
+// item, it would be in it. A header taller than the viewport needs the next
+// one mounted before it scrolls into the window.
+const pushingOf = (
+  props: Props,
+  layout: Layout,
+  band: Band | null,
+  row: number
+): number | null => {
+  if (band === null || row >= layout.rows) return null
+  let pinned: number | null = null
+  let next: number | null = null
+  for (const index of props.sticky ?? []) {
+    if (index < 0 || index >= layout.count) continue
+    if (layout.offsets[rowOf(layout, index)]! <= band.start) {
+      if (pinned === null || index > pinned) pinned = index
+    } else if (next === null || index < next) next = index
+  }
+  if (pinned === null || next === null || rowOf(layout, next) < row) return null
+  const at = rowOf(layout, pinned)
+  const size = layout.offsets[at + 1]! - layout.offsets[at]!
+  return layout.offsets[rowOf(layout, next)]! < layout.offsets[row]! + size - (band.end - band.start)
+    ? next
+    : null
+}
+
 // Adds a range of rows to keep rendered, merged with any it touches.
 const keep = (
   rows: Array<[number, number]>,
@@ -877,8 +906,8 @@ const windowOf = (
     const row = rowOf(layout, focused)
     keep(rows, [Math.max(0, row - 1), Math.min(layout.rows, row + 2)])
   }
-  const sticky = stickyOf(props, layout, startRow)
-  if (sticky !== null) {
+  for (const sticky of [stickyOf(props, layout, startRow), pushingOf(props, layout, band, endRow)]) {
+    if (sticky === null) continue
     const row = rowOf(layout, sticky)
     keep(rows, [row, row + 1])
   }
