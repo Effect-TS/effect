@@ -111,7 +111,9 @@ export interface TestStarted<out A = TestAnnotation.AnnotationMap> {
 }
 
 /**
- * A test ended, with its result and how long it ran in real time.
+ * A test ended, with its result, how long it ran in real time, and what was
+ * recorded on it: its own annotations, those of the run that decided its
+ * result (such as its output), and how often it was retried and repeated.
  *
  * **Details**
  *
@@ -126,8 +128,9 @@ export interface TestEnded<out A = TestAnnotation.AnnotationMap> {
   readonly _tag: "TestEnded"
   readonly id: string
   readonly labels: ReadonlyArray<string>
-  readonly result: TestResult.Success<A> | TestResult.Failure<A>
+  readonly result: TestResult.Result
   readonly duration: Duration.Duration
+  readonly annotations: A
 }
 
 /**
@@ -165,8 +168,9 @@ export const PartialEvent: Schema.Codec<PartialEvent, unknown> = Schema.Union([
   Schema.TaggedStruct("TestEnded", {
     id: Schema.String,
     labels: Schema.Array(Schema.String),
-    result: TestResult.PartialResult,
-    duration: Schema.Duration
+    result: TestResult.Result,
+    duration: Schema.Duration,
+    annotations: TestAnnotation.Encoded
   })
 ])
 
@@ -191,22 +195,10 @@ export type PartialEvent = Event<TestAnnotation.Encoded>
 export const serializeEvent = (
   event: Event,
   codecFor: RpcSerialization.CodecFor
-): Effect.Effect<PartialEvent, Schema.SchemaError> => {
-  switch (event._tag) {
-    case "TestStarted":
-      return Effect.map(TestAnnotation.serialize(event.annotations, codecFor), (annotations) => ({
-        ...event,
-        annotations
-      }))
-    case "TestEnded":
-      return Effect.map(TestAnnotation.serialize(event.result.annotations, codecFor), (annotations) => ({
-        ...event,
-        result: { ...event.result, annotations }
-      }))
-    default:
-      return Effect.succeed(event)
-  }
-}
+): Effect.Effect<PartialEvent, Schema.SchemaError> =>
+  "annotations" in event
+    ? Effect.map(TestAnnotation.serialize(event.annotations, codecFor), (annotations) => ({ ...event, annotations }))
+    : Effect.succeed(event)
 
 /**
  * The outcome of a run: how many tests passed and were ignored, how many tests

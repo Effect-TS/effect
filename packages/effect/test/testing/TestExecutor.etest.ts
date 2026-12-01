@@ -444,9 +444,7 @@ export const testExecutor = Test.suite("TestExecutor", [
     const endedOf = (events: ReadonlyArray<TestEvent.Event>, id: string) =>
       events.find((event) => event._tag === "TestEnded" && event.id === id) as TestEvent.TestEnded
     const outputOf = (event: TestEvent.TestEnded) =>
-      TestAnnotation.get(event.result.annotations, TestAnnotation.output).map((entry) =>
-        `${entry.level} ${entry.message}`
-      )
+      TestAnnotation.get(event.annotations, TestAnnotation.output).map((entry) => `${entry.level} ${entry.message}`)
     return [
       Test.test("a test run again keeps what the run that decided its result recorded", function*() {
         const queries = TestAnnotation.make("test/Queries", {
@@ -464,8 +462,8 @@ export const testExecutor = Test.suite("TestExecutor", [
         const ended = endedOf(yield* Stream.runCollect(TestExecutor.stream(spec)), "")
         assert.strictEqual(ended.result._tag, "Succeeded")
         assert.deepStrictEqual(outputOf(ended), ["Info run 3"])
-        assert.strictEqual(TestAnnotation.get(ended.result.annotations, queries), 1)
-        assert.strictEqual(TestAnnotation.get(ended.result.annotations, TestAnnotation.retried), 2)
+        assert.strictEqual(TestAnnotation.get(ended.annotations, queries), 1)
+        assert.strictEqual(TestAnnotation.get(ended.annotations, TestAnnotation.retried), 2)
       }),
       Test.test("tests sharing an environment each keep their own output", function*() {
         const spec = Test.suite("s", [
@@ -491,7 +489,7 @@ export const testExecutor = Test.suite("TestExecutor", [
         const ended = endedOf(events, "")
         assert.strictEqual(ended.result._tag, "Succeeded")
         assert.deepStrictEqual(outputOf(ended), ["Info one", "Warn three"])
-        assert.deepStrictEqual(TestAnnotation.get(ended.result.annotations, TestAnnotation.output)[1].annotations, {
+        assert.deepStrictEqual(TestAnnotation.get(ended.annotations, TestAnnotation.output)[1].annotations, {
           key: "value"
         })
       }),
@@ -565,8 +563,8 @@ export const testExecutor = Test.suite("TestExecutor", [
           Test.test("b", Effect.andThen(query, Effect.fail(boom)))
         ])
         const events = yield* Stream.runCollect(TestExecutor.stream(spec))
-        assert.strictEqual(TestAnnotation.get(endedOf(events, "0").result.annotations, queries), 2)
-        assert.strictEqual(TestAnnotation.get(endedOf(events, "1").result.annotations, queries), 1)
+        assert.strictEqual(TestAnnotation.get(endedOf(events, "0").annotations, queries), 2)
+        assert.strictEqual(TestAnnotation.get(endedOf(events, "1").annotations, queries), 1)
         // outside the runner, nothing is recorded
         yield* query
       })

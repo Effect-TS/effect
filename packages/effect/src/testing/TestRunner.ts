@@ -398,12 +398,9 @@ const makeOpenEvents = () => {
           _tag: "TestEnded",
           id: event.id,
           labels: event.labels,
-          result: {
-            _tag: "Failed",
-            cause: Cause.die(new Error("did not finish: its file failed")),
-            annotations: event.annotations
-          },
-          duration: Duration.zero
+          result: { _tag: "Failed", cause: Cause.die(new Error("did not finish: its file failed")) },
+          duration: Duration.zero,
+          annotations: event.annotations
         }
       })),
       ...suites.reverse().map(({ event, ...started }): FileEvent => ({

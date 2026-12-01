@@ -373,7 +373,7 @@ const attempt = (
 const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.gen(function*() {
     const exit = yield* attempt(body, yield* TimeoutSetting)
-    return Exit.isSuccess(exit) ? TestResult.succeeded() : yield* Effect.fail(TestResult.failed(exit.cause))
+    return Exit.isSuccess(exit) ? TestResult.succeeded : yield* Effect.fail(TestResult.failed(exit.cause))
   })
 
 /**
@@ -735,14 +735,11 @@ export const repeats = (count: number): Aspect => {
 export const failing = (predicate: (failure: TestResult.Failure) => boolean = () => true): Aspect =>
   each((test) =>
     Effect.matchEffect(test, {
-      onFailure: (failure) =>
-        predicate(failure) ? Effect.succeed(TestResult.succeeded(failure.annotations)) : Effect.fail(failure),
+      onFailure: (failure) => predicate(failure) ? Effect.succeed(TestResult.succeeded) : Effect.fail(failure),
       onSuccess: (success) =>
         success._tag === "Ignored"
           ? Effect.succeed(success)
-          : Effect.fail(
-            TestResult.failed(Cause.die(new Error("Expected the test to fail, but it passed")), success.annotations)
-          )
+          : Effect.fail(TestResult.failed(Cause.die(new Error("Expected the test to fail, but it passed"))))
     })
   )
 
@@ -757,7 +754,7 @@ export const failing = (predicate: (failure: TestResult.Failure) => boolean = ()
  */
 export const ignore: Aspect = (self) =>
   transform(self, {
-    test: (testCase) => updateCase(testCase, Effect.succeed(TestResult.ignored())),
+    test: (testCase) => updateCase(testCase, Effect.succeed(TestResult.ignored)),
     around: (_, spec) => spec,
     dynamic: () => multiple([])
   })

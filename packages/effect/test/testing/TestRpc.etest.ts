@@ -88,9 +88,7 @@ export const testRpc = Test.suite("TestRpc", [
       )
       assert.strictEqual(summary.passed, 2)
       assert.strictEqual(summary.failed, 1)
-      const failure = (summary.failures[0] as TestEvent.TestEnded<TestAnnotation.Encoded>).result as TestResult.Failure<
-        TestAnnotation.Encoded
-      >
+      const failure = (summary.failures[0] as TestEvent.TestEnded<TestAnnotation.Encoded>).result as TestResult.Failure
       assert.include(Cause.pretty(failure.cause), "boom")
     }),
     Test.test("annotations are serialized with the codec of the transport, and read with it on the host", function*() {
@@ -104,7 +102,7 @@ export const testRpc = Test.suite("TestRpc", [
         ) as TestEvent.TestStarted<TestAnnotation.Encoded>
         assert.deepStrictEqual(yield* read(started.annotations, TestAnnotation.tagged), ["unit"])
         const failed = events.find((event) => event._tag === "TestEnded" && event.result._tag === "Failed")
-        const annotations = (failed as TestEvent.TestEnded<TestAnnotation.Encoded>).result.annotations
+        const annotations = (failed as TestEvent.TestEnded<TestAnnotation.Encoded>).annotations
         assert.strictEqual(yield* read(annotations, TestAnnotation.retried), 1)
         // the output of the run that decided the result
         assert.deepStrictEqual(
@@ -134,7 +132,7 @@ export const testRpc = Test.suite("TestRpc", [
         assert.strictEqual(failedTest.file, "math.ts")
         const failedEvent = failedTest.event as TestEvent.TestEnded<TestAnnotation.Encoded>
         assert.strictEqual(
-          yield* TestAnnotation.decode(failedEvent.result.annotations, TestAnnotation.retried, failedTest.codecFor),
+          yield* TestAnnotation.decode(failedEvent.annotations, TestAnnotation.retried, failedTest.codecFor),
           1
         )
         assert.strictEqual(failedFile.file, "missing.ts")

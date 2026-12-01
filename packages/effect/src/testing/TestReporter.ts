@@ -173,7 +173,7 @@ export const console = (options?: {
     const outputOf = (
       event: TestRunner.FileEvent & { readonly event: TestEvent.TestEnded<TestAnnotation.Encoded> }
     ) =>
-      TestAnnotation.decode(event.event.result.annotations, TestAnnotation.output, event.codecFor).pipe(
+      TestAnnotation.decode(event.event.annotations, TestAnnotation.output, event.codecFor).pipe(
         Effect.map((output) => output.length === 0 ? [] : ["      Output:", indent(renderOutput(output), "        ")]),
         Effect.catch((error) => Effect.succeed(["      Output could not be read:", indent(error.message, "        ")]))
       )

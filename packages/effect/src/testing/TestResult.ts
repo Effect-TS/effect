@@ -1,20 +1,17 @@
 /**
  * How a test ends: it passed ({@link Succeeded}), was ignored
- * ({@link Ignored}), or failed with a cause ({@link Failure}), with the
- * annotations recorded on it.
+ * ({@link Ignored}), or failed with a cause ({@link Failure}).
  *
  * **Details**
  *
- * A result holds its annotations as an `AnnotationMap` where the test ran,
- * and as `TestAnnotation.Encoded` once it crossed a process boundary
- * ({@link PartialResult}), as cluster carries a request payload.
+ * Results are Schemas, so they cross process boundaries as they are. What was
+ * recorded on a test travels beside its result, on its `TestEvent.TestEnded`.
  *
  * @stability unstable
  * @since 4.1.8
  */
 import type * as Cause from "../Cause.ts"
 import * as Schema from "../Schema.ts"
-import * as TestAnnotation from "./TestAnnotation.ts"
 
 /**
  * The schema of the cause a test, suite or file fails with, as it crosses
@@ -35,20 +32,20 @@ export const FailureCause = Schema.Cause(Schema.Defect({ includeStack: true }), 
 /**
  * The test passed.
  *
- * **Details**
- *
- * `A` is how its annotations are held: an `AnnotationMap` where the test ran,
- * and `TestAnnotation.Encoded` once they crossed a process boundary
- * ({@link PartialResult}).
+ * @stability unstable
+ * @category results
+ * @since 4.1.8
+ */
+export const Succeeded = Schema.TaggedStruct("Succeeded", {})
+
+/**
+ * The test passed.
  *
  * @stability unstable
  * @category results
  * @since 4.1.8
  */
-export interface Succeeded<out A = TestAnnotation.AnnotationMap> {
-  readonly _tag: "Succeeded"
-  readonly annotations: A
-}
+export type Succeeded = typeof Succeeded.Type
 
 /**
  * The test was not run (`Test.ignore`). An ignored test is a success.
@@ -57,10 +54,16 @@ export interface Succeeded<out A = TestAnnotation.AnnotationMap> {
  * @category results
  * @since 4.1.8
  */
-export interface Ignored<out A = TestAnnotation.AnnotationMap> {
-  readonly _tag: "Ignored"
-  readonly annotations: A
-}
+export const Ignored = Schema.TaggedStruct("Ignored", {})
+
+/**
+ * The test was not run (`Test.ignore`). An ignored test is a success.
+ *
+ * @stability unstable
+ * @category results
+ * @since 4.1.8
+ */
+export type Ignored = typeof Ignored.Type
 
 /**
  * How a test succeeds.
@@ -69,7 +72,16 @@ export interface Ignored<out A = TestAnnotation.AnnotationMap> {
  * @category results
  * @since 4.1.8
  */
-export type Success<A = TestAnnotation.AnnotationMap> = Succeeded<A> | Ignored<A>
+export const Success = Schema.Union([Succeeded, Ignored])
+
+/**
+ * How a test succeeds.
+ *
+ * @stability unstable
+ * @category results
+ * @since 4.1.8
+ */
+export type Success = typeof Success.Type
 
 /**
  * How a test fails: with `cause`, whether it failed, died, threw, timed out or
@@ -79,60 +91,52 @@ export type Success<A = TestAnnotation.AnnotationMap> = Succeeded<A> | Ignored<A
  * @category results
  * @since 4.1.8
  */
-export interface Failure<out A = TestAnnotation.AnnotationMap> {
-  readonly _tag: "Failed"
-  readonly cause: Cause.Cause<unknown>
-  readonly annotations: A
-}
+export const Failure = Schema.TaggedStruct("Failed", { cause: FailureCause })
 
 /**
- * The schema of a result as it crosses a process boundary: its annotations
- * serialized (`TestAnnotation.serialize`), as cluster's `Envelope.PartialRequest`
- * carries a request payload.
+ * How a test fails.
  *
  * @stability unstable
  * @category results
  * @since 4.1.8
  */
-export const PartialResult: Schema.Codec<Success<TestAnnotation.Encoded> | Failure<TestAnnotation.Encoded>, unknown> =
-  Schema.Union([
-    Schema.TaggedStruct("Succeeded", { annotations: TestAnnotation.Encoded }),
-    Schema.TaggedStruct("Ignored", { annotations: TestAnnotation.Encoded }),
-    Schema.TaggedStruct("Failed", { cause: FailureCause, annotations: TestAnnotation.Encoded })
-  ])
+export type Failure = typeof Failure.Type
 
 /**
- * A result as it crosses a process boundary.
+ * How a test ends.
  *
  * @stability unstable
  * @category results
  * @since 4.1.8
  */
-export type PartialResult = Success<TestAnnotation.Encoded> | Failure<TestAnnotation.Encoded>
+export const Result = Schema.Union([Succeeded, Ignored, Failure])
 
 /**
- * Creates a {@link Succeeded} result.
+ * How a test ends.
  *
  * @stability unstable
  * @category results
  * @since 4.1.8
  */
-export const succeeded = (annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty): Succeeded => ({
-  _tag: "Succeeded",
-  annotations
-})
+export type Result = typeof Result.Type
 
 /**
- * Creates an {@link Ignored} result.
+ * A {@link Succeeded} result.
  *
  * @stability unstable
  * @category results
  * @since 4.1.8
  */
-export const ignored = (annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty): Ignored => ({
-  _tag: "Ignored",
-  annotations
-})
+export const succeeded: Succeeded = { _tag: "Succeeded" }
+
+/**
+ * An {@link Ignored} result.
+ *
+ * @stability unstable
+ * @category results
+ * @since 4.1.8
+ */
+export const ignored: Ignored = { _tag: "Ignored" }
 
 /**
  * Creates a {@link Failure}.
@@ -141,7 +145,4 @@ export const ignored = (annotations: TestAnnotation.AnnotationMap = TestAnnotati
  * @category results
  * @since 4.1.8
  */
-export const failed = (
-  cause: Cause.Cause<unknown>,
-  annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty
-): Failure => ({ _tag: "Failed", cause, annotations })
+export const failed = (cause: Cause.Cause<unknown>): Failure => ({ _tag: "Failed", cause })

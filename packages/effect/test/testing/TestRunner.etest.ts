@@ -125,9 +125,9 @@ export const testRunner = Test.suite("TestRunner", [
       "FileFailed a.ts",
       "FileEnded a.ts"
     ])
-    const ended = (events[3] as TestRunner.FileEvent).event as { readonly result: TestResult.PartialResult }
+    const ended = (events[3] as TestRunner.FileEvent).event as { readonly result: TestResult.Result }
     assert.strictEqual(ended.result._tag, "Failed")
-    assert.include(Cause.pretty((ended.result as TestResult.Failure<unknown>).cause), "did not finish: its file failed")
+    assert.include(Cause.pretty((ended.result as TestResult.Failure).cause), "did not finish: its file failed")
     assert.include(Cause.pretty((events[5] as TestRunner.FileFailed).cause), "worker exited")
   }).pipe(Test.provide(Layer.succeed(
     TestRunner.Workers,

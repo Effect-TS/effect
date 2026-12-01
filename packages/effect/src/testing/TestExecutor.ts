@@ -261,20 +261,32 @@ const hasBailed = (run: RunState) => run.bail !== undefined && run.failures >= r
 const causeOf = (cause: Cause.Cause<TestResult.Failure>): Cause.Cause<unknown> =>
   Option.match(Cause.findErrorOption(cause), { onNone: () => cause, onSome: (failure) => failure.cause })
 
-const resultOf = (
-  testCase: Test.Case<any>,
-  exit: Exit.Exit<TestResult.Success, TestResult.Failure>,
-  recorded: TestAnnotation.AnnotationMap
-): TestResult.Success | TestResult.Failure => {
-  const result = Exit.isSuccess(exit)
+// The result of a test, from how its last run ended
+const resultOf = (exit: Exit.Exit<TestResult.Success, TestResult.Failure>): TestResult.Result =>
+  Exit.isSuccess(exit)
     ? exit.value
     : Option.getOrElse(Cause.findErrorOption(exit.cause), () => TestResult.failed(exit.cause))
-  // A key recorded while the test ran wins over the same key recorded before
-  return {
-    ...result,
-    annotations: TestAnnotation.merge(TestAnnotation.merge(testCase.annotations, result.annotations), recorded)
-  }
+
+// How a test's runs went: the recorder of the run going on, which decides the
+// result when it is the last, and how often the test was retried and repeated
+interface Runs {
+  recorder: TestAnnotation.Recorder
+  retried: number
+  repeated: number
 }
+
+// What was recorded on a test: its own annotations, those of the run that
+// decided its result, which win over the same keys, and its runs
+const annotationsOf = (testCase: Test.Case<any>, runs: Runs): TestAnnotation.AnnotationMap =>
+  TestAnnotation.add(
+    TestAnnotation.add(
+      TestAnnotation.merge(testCase.annotations, runs.recorder.annotations()),
+      TestAnnotation.retried,
+      runs.retried
+    ),
+    TestAnnotation.repeated,
+    runs.repeated
+  )
 
 // Runs `effect` with the environment of the run built for it alone, beneath
 // what the setup above provides, recording into `recorder`
@@ -291,43 +303,32 @@ const withEnvironment = <A, E, R>(
 // Runs a test as often as its retries and repeats say. Each run starts afresh,
 // with a scope and an environment of its own, beneath what the spec provides,
 // so that `Test.provide`, `Test.provideShared` and `Test.live` replace them,
-// and records into a recorder of its own: the result keeps what the run that
-// decided it recorded.
+// and records into a recorder of its own: the test keeps what the run that
+// decided its result recorded.
 const runAttempts = (
   testCase: Test.Case<any>,
   at: Position,
-  recording: { recorder: TestAnnotation.Recorder }
+  runs: Runs
 ): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.gen(function*() {
     const retries = testCase.retries ?? 0
     const repeats = testCase.repeats ?? 1
-    let retried = 0
-    const counted = <A extends TestResult.Success | TestResult.Failure>(result: A, extraRuns: number): A => ({
-      ...result,
-      annotations: TestAnnotation.add(
-        TestAnnotation.add(result.annotations, TestAnnotation.retried, retried),
-        TestAnnotation.repeated,
-        extraRuns
-      )
-    })
-    let last: TestResult.Success | undefined
+    let last: TestResult.Success = TestResult.succeeded
     for (let run = 0; run < repeats; run++) {
+      runs.repeated = run
       for (let retry = 0;; retry++) {
-        recording.recorder = TestAnnotation.makeRecorder()
-        const exit = yield* Effect.exit(Effect.scoped(withEnvironment(testCase.test, at, recording.recorder)))
+        runs.recorder = TestAnnotation.makeRecorder()
+        const exit = yield* Effect.exit(Effect.scoped(withEnvironment(testCase.test, at, runs.recorder)))
         if (Exit.isSuccess(exit)) {
           last = exit.value
           break
         }
-        if (retry >= retries) {
-          const failure = Option.getOrElse(Cause.findErrorOption(exit.cause), () => TestResult.failed(exit.cause))
-          return yield* Effect.fail(counted(failure, run))
-        }
-        retried++
+        if (retry >= retries) return yield* Effect.failCause(exit.cause)
+        runs.retried++
       }
       if (last._tag === "Ignored") return last
     }
-    return counted(last!, repeats - 1)
+    return last
   })
 
 // Walks `spec` when it has or may produce a selected test.
@@ -400,27 +401,33 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
       return Effect.suspend(() => {
         if (hasBailed(run)) return Effect.void
         if (at.setupFailure !== undefined) {
-          const result = TestResult.failed(at.setupFailure, TestAnnotation.merge(spec.annotations, at.setupAnnotations))
-          return run.emit({ _tag: "TestEnded", id, labels, result, duration: Duration.zero })
+          return run.emit({
+            _tag: "TestEnded",
+            id,
+            labels,
+            result: TestResult.failed(at.setupFailure),
+            duration: Duration.zero,
+            annotations: TestAnnotation.merge(spec.annotations, at.setupAnnotations)
+          })
         }
         return Effect.uninterruptibleMask((restore) => {
-          // the recorder of the run going on, which decides the result when it is the last
-          const recording = { recorder: TestAnnotation.makeRecorder() }
+          const runs: Runs = { recorder: TestAnnotation.makeRecorder(), retried: 0, repeated: 0 }
           let start = BigInt(0)
           return run.emit({ _tag: "TestStarted", id, labels, annotations: spec.annotations }).pipe(
             Effect.andThen(Effect.sync(() => {
               start = liveClock.currentTimeNanosUnsafe()
             })),
             Effect.andThen(
-              restore(runAttempts(spec, at, recording)).pipe(
+              restore(runAttempts(spec, at, runs)).pipe(
                 // Runs however the test ends, including when the run is interrupted.
                 Effect.onExit((exit) =>
                   run.emit({
                     _tag: "TestEnded",
                     id,
                     labels,
-                    result: resultOf(spec, exit, recording.recorder.annotations()),
-                    duration: Duration.nanos(liveClock.currentTimeNanosUnsafe() - start)
+                    result: resultOf(exit),
+                    duration: Duration.nanos(liveClock.currentTimeNanosUnsafe() - start),
+                    annotations: annotationsOf(spec, runs)
                   })
                 ),
                 Effect.exit

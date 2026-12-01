@@ -48,12 +48,12 @@ const successOf = (exit: Exit.Exit<TestResult.Success, TestResult.Failure>): Tes
 }
 
 // Runs a spec of one test with the executor, as often as its retries and
-// repeats say, and returns its result
-const resultOf = (spec: Test.Spec<never>) =>
+// repeats say, and returns how it ended
+const endedOf = (spec: Test.Spec<never>) =>
   Effect.map(Stream.runCollect(TestExecutor.stream(spec)), (events) => {
     const ended = events.filter((event) => event._tag === "TestEnded")
     assert.strictEqual(ended.length, 1)
-    return (ended[0] as TestEvent.TestEnded).result
+    return ended[0] as TestEvent.TestEnded
   })
 
 // A body that fails its first `failures` runs, then passes
@@ -204,24 +204,26 @@ export const test = Test.suite("Test", [
   Test.suite("retries and repeats", [
     Test.test("retries a failing test and counts the retries", function*() {
       const { body, runs } = yield* failingTimes(2)
-      const result = yield* resultOf(Test.test("flaky", body).pipe(Test.retries(2)))
+      const { annotations, result } = yield* endedOf(Test.test("flaky", body).pipe(Test.retries(2)))
       assert.strictEqual(result._tag, "Succeeded")
-      assert.strictEqual(TestAnnotation.get(result.annotations, TestAnnotation.retried), 2)
+      assert.strictEqual(TestAnnotation.get(annotations, TestAnnotation.retried), 2)
       assert.strictEqual(yield* Ref.get(runs), 3)
     }),
     Test.test("fails once the retries are used up", function*() {
       const { body, runs } = yield* failingTimes(2)
-      const result = yield* resultOf(Test.test("flaky", body).pipe(Test.retries(1)))
+      const { annotations, result } = yield* endedOf(Test.test("flaky", body).pipe(Test.retries(1)))
       assert.strictEqual(result._tag, "Failed")
       assert.strictEqual(Cause.squash((result as TestResult.Failure).cause), 2)
-      assert.strictEqual(TestAnnotation.get(result.annotations, TestAnnotation.retried), 1)
+      assert.strictEqual(TestAnnotation.get(annotations, TestAnnotation.retried), 1)
       assert.strictEqual(yield* Ref.get(runs), 2)
     }),
     Test.test("repeats a passing test and counts the extra runs", function*() {
       const runs = yield* Ref.make(0)
-      const result = yield* resultOf(Test.test("stable", Ref.update(runs, (n) => n + 1)).pipe(Test.repeats(3)))
+      const { annotations, result } = yield* endedOf(
+        Test.test("stable", Ref.update(runs, (n) => n + 1)).pipe(Test.repeats(3))
+      )
       assert.strictEqual(result._tag, "Succeeded")
-      assert.strictEqual(TestAnnotation.get(result.annotations, TestAnnotation.repeated), 2)
+      assert.strictEqual(TestAnnotation.get(annotations, TestAnnotation.repeated), 2)
       assert.strictEqual(yield* Ref.get(runs), 3)
     }),
     Test.test("stops repeating at the first run that fails", function*() {
@@ -230,7 +232,7 @@ export const test = Test.suite("Test", [
         Ref.updateAndGet(runs, (n) => n + 1),
         (n) => n === 2 ? Effect.fail("second") : Effect.void
       )
-      const result = yield* resultOf(Test.test("unstable", body).pipe(Test.repeats(5)))
+      const { result } = yield* endedOf(Test.test("unstable", body).pipe(Test.repeats(5)))
       assert.strictEqual(result._tag, "Failed")
       assert.strictEqual(Cause.squash((result as TestResult.Failure).cause), "second")
       assert.strictEqual(yield* Ref.get(runs), 2)
@@ -253,7 +255,7 @@ export const test = Test.suite("Test", [
         yield* TestClock.adjust("1 hour")
         yield* body
       }).pipe(Test.retries(1))
-      assert.strictEqual((yield* resultOf(spec))._tag, "Succeeded")
+      assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
       assert.deepStrictEqual(log, ["starts at 0", "closes", "starts at 0", "closes"])
     }),
     Test.test("what provide gives a test is built again for each run, wherever retries is placed", function*() {
@@ -265,7 +267,7 @@ export const test = Test.suite("Test", [
         const spec = place === "inside"
           ? flaky.pipe(Test.retries(1), Test.provide(counted))
           : flaky.pipe(Test.provide(counted), Test.retries(1))
-        assert.strictEqual((yield* resultOf(spec))._tag, "Succeeded")
+        assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
         assert.strictEqual(built, 2, place)
       }
     }),
@@ -279,7 +281,7 @@ export const test = Test.suite("Test", [
           yield* body
         }).pipe(Test.retries(1))
       ]).pipe(Test.provideShared(TestEnvironment.layer))
-      assert.strictEqual((yield* resultOf(spec))._tag, "Succeeded")
+      assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
       assert.deepStrictEqual(times, [0, 3_600_000])
     })
   ]),
