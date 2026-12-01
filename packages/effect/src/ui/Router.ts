@@ -1129,31 +1129,29 @@ export const subscription = <U extends Routes, Msg>(
 }
 
 /**
- * Holds off settlement while a root keeps the previous page on screen, as
- * while it loads the destination's data.
+ * Defers navigation settlement while this subscription is active.
  *
  * **When to use**
  *
- * Use when a root holds the requested route apart from the one it shows,
- * and renders the destination only once its data is ready. Return it from
- * `subscriptions` while the two differ.
+ * Return it from `subscriptions` while a root loads the destination's data
+ * and keeps the current page on screen.
  *
  * **Details**
  *
- * While any instance holds it, neither the initial load nor a navigation
- * settles: no scroll, announcement or focus, no `Router.settled`, and the
- * Back and Forward restore state is kept for the page still to mount. The
- * URL, history and `changes` update as usual. Releasing it in an `update`
- * settles in the flush that `update` renders, so a commit inside
- * `viewTransition` scrolls and moves focus inside the transition.
+ * While any component holds this subscription, the Router defers initial
+ * load and navigation settlement, including scrolling, focus, announcements
+ * and `Router.settled`. It retains Back/Forward restore state until settlement.
+ * The URL, history and `changes` update as usual.
  *
- * A navigation that supersedes a held one replaces it, and the release
- * settles only the latest.
+ * Releasing the last hold allows settlement after the destination renders,
+ * once pending Layer builds and state decoding finish. Release it in the
+ * update that commits the destination to settle in that flush if those
+ * conditions are met, including inside `viewTransition`.
+ * Only the latest navigation can settle; superseded navigations never do.
  *
  * **Gotchas**
  *
- * Release it when loading fails too: a hold that is never released means the
- * navigation never settles.
+ * Release the hold on loading failure too, or navigation will never settle.
  *
  * **Example** (Showing the destination once its data is loaded)
  *
@@ -1182,7 +1180,7 @@ export const subscription = <U extends Routes, Msg>(
  *   update: ($, message) =>
  *     Message.match(message, {
  *       Requested: ({ route }) => $.evolve({ next: () => route }),
- *       // A superseded request's completion is ignored, keeping the hold for the latest.
+ *       // Ignore completions for a different requested route.
  *       Loaded: ({ route }) =>
  *         $.model.next === null || AppRoute.print($.model.next) !== AppRoute.print(route)
  *           ? $.model
@@ -1203,7 +1201,7 @@ export const subscription = <U extends Routes, Msg>(
 export const unsettled: Subscription.Subscription<never, Router> = /*#__PURE__*/ Object.assign(
   Subscription.make("effect/ui/Router/unsettled", Stream.never),
   {
-    // Attached synchronously, so releasing it in an `update` settles in that update's flush.
+    // Synchronous cleanup lets the releasing update's flush check settlement.
     [services.direct]: (context: Context.Context<never>) => {
       const engine = engines.get(Context.get(context as Context.Context<Router>, Router))
       return engine && { initial: Effect.void, close: engine.hold() }
@@ -2176,7 +2174,6 @@ const build = (
     const settledListeners = new Set<(settled: Settled) => void>()
     let lastSettled: Settled | undefined
     let loaded = false
-    /** The `Router.unsettled` holds. */
     let unsettled = 0
     const settled = feed(settledListeners, () => lastSettled)
     const settle = (done: Settled) => {
@@ -2641,7 +2638,7 @@ const build = (
       hold: () => {
         unsettled++
         return () => {
-          // A release outside the primary root's tree would otherwise wait for its next flush to settle.
+          // Another root may release the last hold while the primary root is idle.
           if (--unsettled === 0 && (pending !== undefined || !loaded)) primary()?.wake()
         }
       },
