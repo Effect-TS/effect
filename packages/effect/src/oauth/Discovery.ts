@@ -48,10 +48,16 @@ export const Metadata: Schema.StructWithRest<
     readonly jwks_uri: Schema.optionalKey<Schema.String>
     readonly userinfo_endpoint: Schema.optionalKey<Schema.String>
     readonly revocation_endpoint: Schema.optionalKey<Schema.String>
+    readonly pushed_authorization_request_endpoint: Schema.optionalKey<Schema.String>
+    readonly require_pushed_authorization_requests: Schema.optionalKey<Schema.Boolean>
     readonly code_challenge_methods_supported: Schema.optionalKey<Schema.$Array<Schema.String>>
     readonly response_types_supported: Schema.optionalKey<Schema.$Array<Schema.String>>
+    readonly response_modes_supported: Schema.optionalKey<Schema.$Array<Schema.String>>
     readonly grant_types_supported: Schema.optionalKey<Schema.$Array<Schema.String>>
     readonly id_token_signing_alg_values_supported: Schema.optionalKey<
+      Schema.$Array<Schema.String>
+    >
+    readonly authorization_signing_alg_values_supported: Schema.optionalKey<
       Schema.$Array<Schema.String>
     >
     readonly token_endpoint_auth_methods_supported: Schema.optionalKey<
@@ -71,16 +77,24 @@ export const Metadata: Schema.StructWithRest<
     jwks_uri: Schema.optionalKey(V.Endpoint),
     userinfo_endpoint: Schema.optionalKey(V.Endpoint),
     revocation_endpoint: Schema.optionalKey(V.Endpoint),
+    pushed_authorization_request_endpoint: Schema.optionalKey(V.Endpoint),
+    require_pushed_authorization_requests: Schema.optionalKey(Schema.Boolean),
     code_challenge_methods_supported: Schema.optionalKey(
       Schema.Array(V.text(64)).check(Schema.isMaxLength(64))
     ),
     response_types_supported: Schema.optionalKey(
       Schema.Array(V.text(64)).check(Schema.isMaxLength(64))
     ),
+    response_modes_supported: Schema.optionalKey(
+      Schema.Array(V.text(64)).check(Schema.isMaxLength(64))
+    ),
     grant_types_supported: Schema.optionalKey(
       Schema.Array(V.text(128)).check(Schema.isMaxLength(64))
     ),
     id_token_signing_alg_values_supported: Schema.optionalKey(
+      Schema.Array(V.text(64)).check(Schema.isMaxLength(64))
+    ),
+    authorization_signing_alg_values_supported: Schema.optionalKey(
       Schema.Array(V.text(64)).check(Schema.isMaxLength(64))
     ),
     token_endpoint_auth_methods_supported: Schema.optionalKey(
@@ -196,13 +210,15 @@ const endpointsOf = (metadata: {
   readonly jwks_uri?: string | undefined
   readonly userinfo_endpoint?: string | undefined
   readonly revocation_endpoint?: string | undefined
+  readonly pushed_authorization_request_endpoint?: string | undefined
 }): ReadonlyArray<string> =>
   [
     metadata.authorization_endpoint,
     metadata.token_endpoint,
     metadata.jwks_uri,
     metadata.userinfo_endpoint,
-    metadata.revocation_endpoint
+    metadata.revocation_endpoint,
+    metadata.pushed_authorization_request_endpoint
   ].filter((endpoint): endpoint is string => endpoint !== undefined)
 
 const discoveryFailed = (description: string, cause?: unknown): OAuthError.OAuthError =>

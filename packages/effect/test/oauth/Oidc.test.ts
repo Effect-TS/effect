@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as HttpClient from "effect/http/HttpClient"
-import { Discovery, Oidc } from "effect/oauth"
+import { ClientAuth, Discovery, OAuth, Oidc } from "effect/oauth"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
@@ -207,7 +207,7 @@ it.effect(
 
       assertReason(
         yield* downgradeVerifier.verify("eyJhbGciOiJSUzI1NiJ9.e30.AQ").pipe(Effect.flip),
-        "InvalidArgument"
+        "DiscoveryFailed"
       )
       assert.deepStrictEqual(downgradeRequests, [])
     }).pipe(Effect.provide(cryptoLayer))
@@ -649,7 +649,7 @@ it.effect("rejects missing jwks_uri, non-matching algorithms, and closed verifie
     const { jwks_uri: _jwksUri, ...withoutJwks } = metadata
     const missingJwks = yield* makeRemoteVerifier(http, {}, withoutJwks)
 
-    assertReason(yield* missingJwks.verify(token, verification).pipe(Effect.flip), "InvalidArgument")
+    assertReason(yield* missingJwks.verify(token, verification).pipe(Effect.flip), "DiscoveryFailed")
 
     const hmacOnly = yield* makeRemoteVerifier(
       http,
@@ -657,12 +657,29 @@ it.effect("rejects missing jwks_uri, non-matching algorithms, and closed verifie
       { ...metadata, id_token_signing_alg_values_supported: ["HS256"] }
     )
 
-    assert.strictEqual(
-      assertReason(
-        yield* hmacOnly.verify(token, verification).pipe(Effect.flip),
-        "TokenVerificationFailed"
-      ).reason,
-      "algorithm"
+    assertReason(yield* hmacOnly.verify(token, verification).pipe(Effect.flip), "DiscoveryFailed")
+
+    assertReason(
+      yield* Oidc.fetchUserInfo({
+        accessToken: Redacted.make("access-123")
+      }).pipe(
+        Effect.provide(Discovery.layerLocal(metadata)),
+        Effect.provideService(HttpClient.HttpClient, http),
+        Effect.flip
+      ),
+      "DiscoveryFailed"
+    )
+
+    assertReason(
+      yield* Oidc.makeVerifierRemote({
+        clientId: "client",
+        jwks: { filter: "not-a-function" as unknown as (jwk: Record<string, unknown>) => boolean }
+      }).pipe(
+        Effect.provide(Discovery.layerLocal(metadata)),
+        Effect.provideService(HttpClient.HttpClient, http),
+        Effect.flip
+      ),
+      "InvalidArgument"
     )
 
     const scope = yield* Scope.make()
@@ -781,3 +798,160 @@ it.effect("caller interruption interrupts and joins active OIDC verification", (
       "provider-subject"
     )
   }).pipe(Effect.provide(cryptoLayer)))
+
+it.effect(
+  "Oidc.verifyTransaction binds idToken, nonce, maxAge, requestedAt, accessToken, issuer, and clientId",
+  () =>
+    Effect.gen(function*() {
+      yield* TestClock.setTime(seconds * 1000)
+      const keys = yield* generate
+      const jwk = yield* Effect.promise(() => jose.exportJWK(keys.publicKey))
+
+      const http = transport(() => Response.json({ keys: [{ ...jwk, kid: "key" }] }))
+      const verifier = yield* makeRemoteVerifier(http)
+      const client = yield* OAuth.make({
+        clientId: "client",
+        clientAuth: ClientAuth.none
+      }).pipe(
+        Effect.provide(Discovery.layerLocal(metadata)),
+        Effect.provideService(HttpClient.HttpClient, http)
+      )
+
+      const { transaction } = yield* Oidc.authorize({
+        redirectUri: "https://app.example/callback",
+        scopes: ["profile"],
+        maxAge: "60 seconds"
+      }).pipe(Effect.provideService(OAuth.Client, client))
+
+      const idToken = yield* sign(keys.privateKey, {
+        ...claims,
+        nonce: Redacted.value(transaction.nonce!)
+      })
+
+      // Top-level Oidc.verifyTransaction with typed claims schema.
+      const identity = yield* Oidc.verifyTransaction(
+        { idToken, accessToken: Redacted.make("private-access") },
+        transaction,
+        { claims: Oidc.StandardClaims }
+      ).pipe(Effect.provideService(Oidc.Verifier, verifier))
+
+      assert.strictEqual(identity.subject, "provider-subject")
+      assert.strictEqual(Redacted.value(identity.claims).email, "ada@example.com")
+
+      // Missing idToken fails with InvalidResponse instead of silently succeeding.
+      const missingIdToken = assertReason(
+        yield* verifier
+          .verifyTransaction({ accessToken: Redacted.make("private-access") }, transaction)
+          .pipe(Effect.flip),
+        "InvalidResponse"
+      )
+      assert.strictEqual(missingIdToken.endpoint, "token")
+      assert.strictEqual(missingIdToken.status, 200)
+
+      // Cross-check clientId and issuer mismatches.
+      assertReason(
+        yield* verifier
+          .verifyTransaction(
+            { idToken, accessToken: Redacted.make("private-access") },
+            { ...transaction, clientId: "other-client" }
+          )
+          .pipe(Effect.flip),
+        "InvalidArgument"
+      )
+      assertReason(
+        yield* verifier
+          .verifyTransaction(
+            { idToken, accessToken: Redacted.make("private-access") },
+            { ...transaction, issuer: "https://other.example" }
+          )
+          .pipe(Effect.flip),
+        "InvalidArgument"
+      )
+
+      // Nonce mismatch is caught automatically through transaction binding.
+      assert.strictEqual(
+        assertReason(
+          yield* verifier
+            .verifyTransaction(
+              {
+                idToken: yield* sign(keys.privateKey, { ...claims, nonce: "wrong" }),
+                accessToken: Redacted.make("private-access")
+              },
+              transaction
+            )
+            .pipe(Effect.flip),
+          "TokenVerificationFailed"
+        ).reason,
+        "nonce"
+      )
+    }).pipe(Effect.provide(cryptoLayer))
+)
+
+it.effect(
+  "distinguishes keyNotFound (unknown kid or omitted kid against multi-key JWKS) from key (duplicate kid)",
+  () =>
+    Effect.gen(function*() {
+      yield* TestClock.setTime(seconds * 1000)
+      const first = yield* generate
+      const second = yield* generate
+      const jwk1 = yield* Effect.promise(() => jose.exportJWK(first.publicKey))
+      const jwk2 = yield* Effect.promise(() => jose.exportJWK(second.publicKey))
+
+      // (a) Unknown kid -> keyNotFound
+      const distinctKeyVerifier = yield* makeRemoteVerifier(
+        transport(() =>
+          Response.json({
+            keys: [
+              { ...jwk1, kid: "k1" },
+              { ...jwk2, kid: "k2" }
+            ]
+          })
+        )
+      )
+
+      assert.strictEqual(
+        assertReason(
+          yield* distinctKeyVerifier
+            .verify(yield* sign(first.privateKey, claims, { kid: "unknown-kid" }), verification)
+            .pipe(Effect.flip),
+          "TokenVerificationFailed"
+        ).reason,
+        "keyNotFound"
+      )
+
+      // (b) Omitted kid against a 2-key same-alg JWKS -> keyNotFound
+      const noKidToken = yield* Effect.promise(() =>
+        new jose.SignJWT(claims).setProtectedHeader({ alg: "RS256" }).sign(first.privateKey)
+      ).pipe(Effect.map(Redacted.make))
+
+      assert.strictEqual(
+        assertReason(
+          yield* distinctKeyVerifier.verify(noKidToken, verification).pipe(Effect.flip),
+          "TokenVerificationFailed"
+        ).reason,
+        "keyNotFound"
+      )
+
+      // (c) Duplicate kid with matching header.kid -> key
+      const duplicateKidVerifier = yield* makeRemoteVerifier(
+        transport(() =>
+          Response.json({
+            keys: [
+              { ...jwk1, kid: "dup" },
+              { ...jwk2, kid: "dup" }
+            ]
+          })
+        )
+      )
+
+      assert.strictEqual(
+        assertReason(
+          yield* duplicateKidVerifier
+            .verify(yield* sign(first.privateKey, claims, { kid: "dup" }), verification)
+            .pipe(Effect.flip),
+          "TokenVerificationFailed"
+        ).reason,
+        "key"
+      )
+    }).pipe(Effect.provide(cryptoLayer))
+)

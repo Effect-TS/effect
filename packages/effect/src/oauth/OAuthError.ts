@@ -271,6 +271,7 @@ export class TokenVerificationFailed extends Data.TaggedError("TokenVerification
   readonly reason:
     | "malformed"
     | "algorithm"
+    | "keyNotFound"
     | "key"
     | "signature"
     | "typ"

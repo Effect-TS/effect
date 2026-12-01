@@ -292,6 +292,43 @@ export class Verifier extends Context.Service<
         options?: VerifyOptions
       ): Effect.Effect<VerifiedIdToken, OAuthError.OAuthError>
     }
+    readonly verifyTransaction: {
+      <S extends Schema.Constraint>(
+        tokens: {
+          readonly idToken?: string | Redacted.Redacted<string> | undefined
+          readonly accessToken?: string | Redacted.Redacted<string> | undefined
+        },
+        transaction: {
+          readonly issuer?: string | undefined
+          readonly clientId: string
+          readonly requestedAt: DateTime.Utc
+          readonly nonce?: string | Redacted.Redacted<string> | undefined
+          readonly maxAge?: Duration.Input | undefined
+        },
+        options: {
+          readonly claims: S
+          readonly code?: string | Redacted.Redacted<string> | undefined
+          readonly requireCodeHash?: boolean | undefined
+        }
+      ): Effect.Effect<VerifiedIdToken<S["Type"]>, OAuthError.OAuthError, S["DecodingServices"]>
+      (
+        tokens: {
+          readonly idToken?: string | Redacted.Redacted<string> | undefined
+          readonly accessToken?: string | Redacted.Redacted<string> | undefined
+        },
+        transaction: {
+          readonly issuer?: string | undefined
+          readonly clientId: string
+          readonly requestedAt: DateTime.Utc
+          readonly nonce?: string | Redacted.Redacted<string> | undefined
+          readonly maxAge?: Duration.Input | undefined
+        },
+        options?: {
+          readonly code?: string | Redacted.Redacted<string> | undefined
+          readonly requireCodeHash?: boolean | undefined
+        }
+      ): Effect.Effect<VerifiedIdToken, OAuthError.OAuthError>
+    }
   }
 >()("effect/oauth/Oidc/Verifier") {}
 
@@ -689,7 +726,15 @@ const parseVerifyOptions = Effect.fnUntraced(function*(
   }
 })
 
-const mapJwsError = (error: JoseError.JoseError): OAuthError.OAuthError => {
+const discoveryFailed = (description: string): OAuthError.OAuthError =>
+  new OAuthError.OAuthError({
+    reason: new OAuthError.DiscoveryFailed({ description })
+  })
+
+const mapJwsError = (
+  error: JoseError.JoseError,
+  kid?: string | undefined
+): OAuthError.OAuthError => {
   switch (error.reason._tag) {
     case "InvalidToken":
     case "InvalidArgument":
@@ -700,7 +745,9 @@ const mapJwsError = (error: JoseError.JoseError): OAuthError.OAuthError => {
     case "KeySetUnavailable":
       return jwksTransportFailed(error.message, error)
     case "KeyNotFound":
+      return tokenFailed("keyNotFound", error)
     case "AmbiguousKey":
+      return tokenFailed(kid === undefined ? "keyNotFound" : "key", error)
     case "InvalidKey":
     case "CryptoFailed":
     case "ClaimValidationFailed":
@@ -1147,7 +1194,7 @@ const verifyWithKeySetInternal = Effect.fnUntraced(function*(
 
   const verified = yield* Jws.verifyWithKeySet(rawToken, { algorithms }).pipe(
     Effect.provideService(Jwks.Jwks, keySet),
-    Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, mapJwsError)))
+    Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, (error) => mapJwsError(error, header.kid))))
   )
 
   return yield* verifyTokenPayload(verified, verified.key, configuredIssuer, policy, input)
@@ -1236,6 +1283,60 @@ const effectiveAlgorithmsFor = (
     : configured.filter((algorithm) => advertised.includes(algorithm))
 }
 
+const makeVerifyTransaction = (
+  policy: ParsedPolicy,
+  verifyCore: (
+    idToken: string | Redacted.Redacted<string>,
+    verifyOptions?: VerifyOptions<any>,
+    expectedTransactionIssuer?: string | undefined
+  ) => Effect.Effect<VerifiedIdToken<any>, OAuthError.OAuthError>
+): Verifier["Service"]["verifyTransaction"] =>
+  Effect.fnUntraced(function*(
+    tokens: {
+      readonly idToken?: string | Redacted.Redacted<string> | undefined
+      readonly accessToken?: string | Redacted.Redacted<string> | undefined
+    },
+    transaction: {
+      readonly issuer?: string | undefined
+      readonly clientId: string
+      readonly requestedAt: DateTime.Utc
+      readonly nonce?: string | Redacted.Redacted<string> | undefined
+      readonly maxAge?: Duration.Input | undefined
+    },
+    options?: {
+      readonly claims?: Schema.Constraint | undefined
+      readonly code?: string | Redacted.Redacted<string> | undefined
+      readonly requireCodeHash?: boolean | undefined
+    }
+  ): Effect.fn.Return<VerifiedIdToken<any>, OAuthError.OAuthError> {
+    if (!policy.rpClientIds.has(transaction.clientId)) {
+      return yield* V.invalidArgument("Transaction clientId does not match OIDC verifier")
+    }
+    if (tokens.idToken === undefined) {
+      return yield* new OAuthError.OAuthError({
+        reason: new OAuthError.InvalidResponse({
+          endpoint: "token",
+          status: 200,
+          description: "OIDC token response did not include an id_token"
+        })
+      })
+    }
+
+    return yield* verifyCore(
+      tokens.idToken,
+      {
+        nonce: transaction.nonce,
+        maxAge: transaction.maxAge,
+        requestedAt: transaction.requestedAt,
+        accessToken: tokens.accessToken,
+        code: options?.code,
+        requireCodeHash: options?.requireCodeHash,
+        ...(options?.claims === undefined ? {} : { claims: options.claims })
+      },
+      transaction.issuer
+    )
+  }) as Verifier["Service"]["verifyTransaction"]
+
 /**
  * Builds a {@link Verifier} service backed by `Discovery` and a
  * caller-supplied `Jwks.Jwks` service.
@@ -1262,16 +1363,28 @@ export const makeVerifier = Effect.fnUntraced(function*(
   const signature = yield* Signature.Signature
   const digest = yield* Digest.Digest
 
-  const verifyIdToken = Effect.fnUntraced(function*(
+  const verifyCore = Effect.fnUntraced(function*(
     idToken: string | Redacted.Redacted<string>,
-    verifyOptions?: VerifyOptions<any>
+    verifyOptions?: VerifyOptions<any>,
+    expectedTransactionIssuer?: string | undefined
   ): Effect.fn.Return<VerifiedIdToken<any>, OAuthError.OAuthError> {
     // Capture caller policy, token bounds, and compact format before discovery or JWKS I/O.
     const input = yield* parseVerifyOptions(verifyOptions)
     const rawToken = yield* decodeTokenString(idToken, policy.maxTokenLength)
     const header = yield* checkCompactFormat(rawToken)
     const metadata = yield* discovery.resolve
+
+    if (expectedTransactionIssuer !== undefined && expectedTransactionIssuer !== metadata.issuer) {
+      return yield* V.invalidArgument("Transaction issuer does not match authorization server")
+    }
+
     const effective = effectiveAlgorithmsFor(algorithms, metadata)
+
+    if (effective.length === 0) {
+      return yield* discoveryFailed(
+        "No configured ID-token signing algorithms are supported by discovery metadata"
+      )
+    }
 
     return yield* verifyWithKeySetInternal(
       rawToken,
@@ -1285,9 +1398,17 @@ export const makeVerifier = Effect.fnUntraced(function*(
       Effect.provideService(Signature.Signature, signature),
       Effect.provideService(Digest.Digest, digest)
     )
-  }) as Verifier["Service"]["verify"]
+  })
 
-  return Verifier.of({ verify: verifyIdToken })
+  const verifyIdToken = ((
+    idToken: string | Redacted.Redacted<string>,
+    verifyOptions?: VerifyOptions<any>
+  ) => verifyCore(idToken, verifyOptions)) as Verifier["Service"]["verify"]
+
+  return Verifier.of({
+    verify: verifyIdToken,
+    verifyTransaction: makeVerifyTransaction(policy, verifyCore)
+  })
 })
 
 /**
@@ -1323,6 +1444,9 @@ const validateRemoteJwksOptions = Effect.fnUntraced(function*(
   }
   if (options.maxKeys !== undefined) {
     yield* V.positiveInteger("jwks.maxKeys", options.maxKeys)
+  }
+  if (options.filter !== undefined && !Predicate.isFunction(options.filter)) {
+    return yield* V.invalidArgument("jwks.filter must be a function")
   }
 
   return {
@@ -1556,7 +1680,7 @@ export const makeVerifierRemote = Effect.fnUntraced(function*(
         !V.endpointMatchesIssuer(issuer, jwksUri)
       ) {
         return Effect.fail(
-          V.invalidArgument(
+          discoveryFailed(
             "Asymmetric OIDC verification requires a valid HTTPS jwks_uri (or HTTP loopback matching an HTTP loopback issuer)"
           )
         )
@@ -1689,9 +1813,10 @@ export const makeVerifierRemote = Effect.fnUntraced(function*(
       )
     })
 
-  const verifyIdToken = Effect.fnUntraced(function*(
+  const verifyCore = Effect.fnUntraced(function*(
     idToken: string | Redacted.Redacted<string>,
-    verifyOptions?: VerifyOptions<any>
+    verifyOptions?: VerifyOptions<any>,
+    expectedTransactionIssuer?: string | undefined
   ): Effect.fn.Return<VerifiedIdToken<any>, OAuthError.OAuthError> {
     // Capture caller policy, token bounds, and compact format before discovery or JWKS I/O.
     const input = yield* parseVerifyOptions(verifyOptions)
@@ -1700,7 +1825,18 @@ export const makeVerifierRemote = Effect.fnUntraced(function*(
     const rawToken = yield* decodeTokenString(idToken, policy.maxTokenLength)
     const header = yield* checkCompactFormat(rawToken)
     const metadata = yield* discovery.resolve
+
+    if (expectedTransactionIssuer !== undefined && expectedTransactionIssuer !== metadata.issuer) {
+      return yield* V.invalidArgument("Transaction issuer does not match authorization server")
+    }
+
     const effective = effectiveAlgorithmsFor(algorithms, metadata)
+
+    if (effective.length === 0) {
+      return yield* discoveryFailed(
+        "No configured ID-token signing algorithms are supported by discovery metadata"
+      )
+    }
 
     let keySourceError: OAuthError.OAuthError | undefined
 
@@ -1747,10 +1883,100 @@ export const makeVerifierRemote = Effect.fnUntraced(function*(
           : Effect.failCause(Cause.map(cause, () => captured))
       })
     )
-  }) as Verifier["Service"]["verify"]
+  })
 
-  return Verifier.of({ verify: verifyIdToken })
+  const verifyIdToken = ((
+    idToken: string | Redacted.Redacted<string>,
+    verifyOptions?: VerifyOptions<any>
+  ) => verifyCore(idToken, verifyOptions)) as Verifier["Service"]["verify"]
+
+  return Verifier.of({
+    verify: verifyIdToken,
+    verifyTransaction: makeVerifyTransaction(policy, verifyCore)
+  })
 })
+
+/**
+ * Verifies the ID token from a redeemed token set against its originating
+ * {@link OAuth.Transaction} using the registered {@link Verifier} service.
+ *
+ * **Details**
+ *
+ * Symmetrical with {@link authorize} and `Grant.fromTransaction`: requires
+ * `tokens.idToken` to be present (failing with `InvalidResponse` if omitted),
+ * verifies `transaction.clientId` and optional `transaction.issuer` against
+ * the verifier and discovery metadata, and forwards `nonce`, `maxAge`,
+ * `requestedAt`, and `accessToken` automatically.
+ *
+ * @stability unstable
+ * @category verification
+ * @since 4.2.0
+ */
+export const verifyTransaction: {
+  <S extends Schema.Constraint>(
+    tokens: {
+      readonly idToken?: string | Redacted.Redacted<string> | undefined
+      readonly accessToken?: string | Redacted.Redacted<string> | undefined
+    },
+    transaction: {
+      readonly issuer?: string | undefined
+      readonly clientId: string
+      readonly requestedAt: DateTime.Utc
+      readonly nonce?: string | Redacted.Redacted<string> | undefined
+      readonly maxAge?: Duration.Input | undefined
+    },
+    options: {
+      readonly claims: S
+      readonly code?: string | Redacted.Redacted<string> | undefined
+      readonly requireCodeHash?: boolean | undefined
+    }
+  ): Effect.Effect<
+    VerifiedIdToken<S["Type"]>,
+    OAuthError.OAuthError,
+    Verifier | S["DecodingServices"]
+  >
+  (
+    tokens: {
+      readonly idToken?: string | Redacted.Redacted<string> | undefined
+      readonly accessToken?: string | Redacted.Redacted<string> | undefined
+    },
+    transaction: {
+      readonly issuer?: string | undefined
+      readonly clientId: string
+      readonly requestedAt: DateTime.Utc
+      readonly nonce?: string | Redacted.Redacted<string> | undefined
+      readonly maxAge?: Duration.Input | undefined
+    },
+    options?: {
+      readonly code?: string | Redacted.Redacted<string> | undefined
+      readonly requireCodeHash?: boolean | undefined
+    }
+  ): Effect.Effect<VerifiedIdToken, OAuthError.OAuthError, Verifier>
+} = Effect.fnUntraced(function*(
+  tokens: {
+    readonly idToken?: string | Redacted.Redacted<string> | undefined
+    readonly accessToken?: string | Redacted.Redacted<string> | undefined
+  },
+  transaction: {
+    readonly issuer?: string | undefined
+    readonly clientId: string
+    readonly requestedAt: DateTime.Utc
+    readonly nonce?: string | Redacted.Redacted<string> | undefined
+    readonly maxAge?: Duration.Input | undefined
+  },
+  options?: {
+    readonly claims?: Schema.Constraint | undefined
+    readonly code?: string | Redacted.Redacted<string> | undefined
+    readonly requireCodeHash?: boolean | undefined
+  }
+): Effect.fn.Return<VerifiedIdToken<any>, OAuthError.OAuthError, Verifier> {
+  const verifier = yield* Verifier
+
+  return yield* (verifier.verifyTransaction(tokens, transaction, options as any) as Effect.Effect<
+    VerifiedIdToken<any>,
+    OAuthError.OAuthError
+  >)
+}) as any
 
 /**
  * Layer that provides {@link Verifier} backed by lazy, scoped remote JWKS
@@ -1780,6 +2006,11 @@ export const layerVerifierRemote = (
  * to `true`, `requireAdvertisedPkce` defaults to `false`), and delegates to
  * `client.prepareAuthorization` so URL and transaction come from one metadata
  * snapshot.
+ *
+ * **Gotchas**
+ *
+ * `prompt: "login"` is an unverified front-channel parameter unless paired with
+ * `{ prompt: "login", maxAge: 0 }` (or PAR).
  *
  * @stability unstable
  * @category authorization
@@ -2154,13 +2385,13 @@ export const fetchUserInfo: {
     const metadata = yield* discovery.resolve
 
     if (metadata.userinfo_endpoint === undefined) {
-      return yield* V.invalidArgument("Discovery metadata does not include userinfo_endpoint")
+      return yield* discoveryFailed("Discovery metadata does not include userinfo_endpoint")
     }
     if (!V.isValidEndpoint(metadata.userinfo_endpoint)) {
-      return yield* V.invalidArgument("Discovery metadata userinfo_endpoint is invalid")
+      return yield* discoveryFailed("Discovery metadata userinfo_endpoint is invalid")
     }
     if (!V.endpointMatchesIssuer(metadata.issuer, metadata.userinfo_endpoint)) {
-      return yield* V.invalidArgument(
+      return yield* discoveryFailed(
         "Discovery metadata userinfo_endpoint scheme does not match issuer"
       )
     }

@@ -639,7 +639,10 @@ export const secretPost = (secret: string | Redacted.Redacted<string>): Method<n
  *
  * Accepts either a pre-imported `Jwk.SecretKey<Jwk.HmacAlgorithm>` or a raw
  * `string | Redacted<string>` client secret imported as UTF-8 octets with
- * `options.algorithm ?? "HS256"`.
+ * `options.algorithm ?? "HS256"`. Per RFC 7518 §3.2, `HS256`, `HS384`, and
+ * `HS512` require at least 32, 48, and 64 UTF-8 bytes respectively; prefer
+ * pre-importing with `Jwk.importSecret` for eager startup validation and to
+ * avoid re-importing the key on every request.
  *
  * @stability unstable
  * @category methods
