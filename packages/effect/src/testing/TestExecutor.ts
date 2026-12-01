@@ -355,7 +355,8 @@ const discover = (
         _tag: "Test",
         id,
         labels,
-        selected: selection === undefined || isTestSelected(selection, id, labels, spec.annotations)
+        selected: selection === undefined || isTestSelected(selection, id, labels, spec.annotations),
+        annotations: spec.annotations
       }
   }
 }

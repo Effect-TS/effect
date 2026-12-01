@@ -33,7 +33,7 @@ const LoaderTest = Layer.succeed(
 )
 
 // A tree of suites and tests, as `{suite children…}`, with what is not selected in parentheses
-const renderNode = (node: TestEvent.Node): string => {
+const renderNode = (node: TestEvent.Node<unknown>): string => {
   const text = node._tag === "Test" ? node.id : `{${[node.id, ...node.children.map(renderNode)].join(" ")}}`
   return node.selected ? text : `(${text})`
 }
@@ -111,6 +111,12 @@ export const testRpc = Test.suite("TestRpc", [
           event._tag === "TestStarted" && event.id === "unit"
         ) as TestEvent.TestStarted<TestAnnotation.Encoded>
         assert.deepStrictEqual(yield* read(started.annotations, TestAnnotation.tagged), ["unit"])
+        // and on the tree it is discovered in, before it starts
+        const root = (events[0] as TestEvent.Discovered<TestAnnotation.Encoded>).root as TestEvent.SuiteNode<
+          TestAnnotation.Encoded
+        >
+        const node = root.children.find((child) => child.id === "unit") as TestEvent.TestNode<TestAnnotation.Encoded>
+        assert.deepStrictEqual(yield* read(node.annotations, TestAnnotation.tagged), ["unit"])
         const failed = events.find((event) => event._tag === "TestEnded" && event.result._tag === "Failed")
         const annotations = (failed as TestEvent.TestEnded<TestAnnotation.Encoded>).annotations
         assert.strictEqual(yield* read(annotations, TestAnnotation.retried), 1)

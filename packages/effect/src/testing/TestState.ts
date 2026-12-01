@@ -110,7 +110,7 @@ export interface File {
   readonly project: string | undefined
   readonly status: "queued" | "running" | "passed" | "failed" | "skipped"
   readonly failure: Cause.Cause<unknown> | undefined
-  readonly root: TestEvent.Node | undefined
+  readonly root: TestEvent.Node<TestAnnotation.Encoded> | undefined
   readonly suites: ReadonlyMap<string, Suite>
   readonly tests: ReadonlyMap<string, Test>
   readonly startedAt: number | undefined
@@ -173,7 +173,7 @@ const onFileEvent = (file: File, { codecFor, event }: TestEvent.FileEvent): File
     case "Discovered": {
       const suites = new Map(file.suites)
       const tests = new Map(file.tests)
-      const add = (node: TestEvent.Node): void => {
+      const add = (node: TestEvent.Node<TestAnnotation.Encoded>): void => {
         const status = node.selected ? "pending" : "excluded"
         if (node._tag === "Test") {
           tests.set(node.id, {
@@ -181,7 +181,7 @@ const onFileEvent = (file: File, { codecFor, event }: TestEvent.FileEvent): File
             labels: node.labels,
             status,
             result: undefined,
-            annotations: {},
+            annotations: node.annotations,
             codecFor,
             startedAt: undefined,
             endedAt: undefined,

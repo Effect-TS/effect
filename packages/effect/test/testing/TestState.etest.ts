@@ -4,7 +4,7 @@ import { Cause, Duration } from "effect"
 
 import { RpcSerialization } from "effect/rpc"
 
-import { Test, type TestEvent, TestResult, TestState } from "effect/testing"
+import { Test, type TestAnnotation, type TestEvent, TestResult, TestState } from "effect/testing"
 
 const codecFor = RpcSerialization.json.codecFor
 
@@ -65,26 +65,26 @@ export const testState = Test.suite("TestState", [
     assert.strictEqual(done.tests.get("1")!.status, "ignored")
   }),
   Test.test("knows every test of a file once discovered, and skips the selected ones that never ran", function*() {
-    const root: TestEvent.Node = {
+    const root: TestEvent.Node<TestAnnotation.Encoded> = {
       _tag: "Suite",
       id: "",
       labels: [],
       selected: true,
       children: [
-        { _tag: "Test", id: "0", labels: ["a"], selected: true },
+        { _tag: "Test", id: "0", labels: ["a"], selected: true, annotations: { "effect/testing/Tagged": ["unit"] } },
         {
           _tag: "Suite",
           id: "1",
           labels: ["s"],
           selected: true,
-          children: [{ _tag: "Test", id: "1/0", labels: ["s", "b"], selected: true }]
+          children: [{ _tag: "Test", id: "1/0", labels: ["s", "b"], selected: true, annotations: {} }]
         },
         {
           _tag: "Suite",
           id: "2",
           labels: ["t"],
           selected: false,
-          children: [{ _tag: "Test", id: "2/0", labels: ["t", "c"], selected: false }]
+          children: [{ _tag: "Test", id: "2/0", labels: ["t", "c"], selected: false, annotations: {} }]
         }
       ]
     }
@@ -95,6 +95,8 @@ export const testState = Test.suite("TestState", [
     )
     const running = fold(discovered).files.get("a.ts")!
     assert.strictEqual(running.root, root)
+    // a test is known with its annotations before it starts
+    assert.deepStrictEqual(running.tests.get("0")!.annotations, { "effect/testing/Tagged": ["unit"] })
     // in the order of the file, whatever order they start in
     assert.deepStrictEqual([...running.tests.values()].map((test) => [test.id, test.status]), [
       ["0", "pending"],

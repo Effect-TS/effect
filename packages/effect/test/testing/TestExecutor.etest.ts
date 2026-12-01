@@ -85,7 +85,7 @@ const selections: ReadonlyArray<
 ]
 
 // A tree of suites and tests, as `{suite children…}`, with what is not selected in parentheses
-const renderNode = (node: TestEvent.Node): string => {
+const renderNode = (node: TestEvent.Node<unknown>): string => {
   const text = node._tag === "Test" ? node.id : `{${[node.id, ...node.children.map(renderNode)].join(" ")}}`
   return node.selected ? text : `(${text})`
 }

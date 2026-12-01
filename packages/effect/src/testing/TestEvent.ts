@@ -31,8 +31,8 @@ import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestResult from "./TestResult.ts"
 
 /**
- * A test of the tree of a run ({@link Discovered}): its `id` and `labels`, as
- * its events carry them, and whether the run selected it.
+ * A test of the tree of a run ({@link Discovered}), as it crosses a process
+ * boundary: with its annotations serialized ({@link PartialEvent}).
  *
  * @stability unstable
  * @category events
@@ -41,17 +41,43 @@ import * as TestResult from "./TestResult.ts"
 export const TestNode = Schema.TaggedStruct("Test", {
   id: Schema.String,
   labels: Schema.Array(Schema.String),
-  selected: Schema.Boolean
+  selected: Schema.Boolean,
+  annotations: TestAnnotation.Encoded
 })
 
 /**
- * A test of the tree of a run ({@link Discovered}).
+ * A test of the tree of a run ({@link Discovered}): its `id` and `labels`, as
+ * its events carry them, whether the run selected it, and its annotations
+ * known before it runs, such as its tags, as {@link TestStarted} carries them.
+ *
+ * **Details**
+ *
+ * `A` is how its annotations are held, as for {@link TestStarted}.
  *
  * @stability unstable
  * @category events
  * @since 4.1.8
  */
-export interface TestNode extends Schema.Schema.Type<typeof TestNode> {}
+export interface TestNode<out A = TestAnnotation.AnnotationMap>
+  extends Omit<Schema.Schema.Type<typeof TestNode>, "annotations">
+{
+  readonly annotations: A
+}
+
+/**
+ * A suite of the tree of a run ({@link Discovered}), as it crosses a process
+ * boundary ({@link PartialEvent}).
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export const SuiteNode = Schema.TaggedStruct("Suite", {
+  id: Schema.String,
+  labels: Schema.Array(Schema.String),
+  selected: Schema.Boolean,
+  children: Schema.Array(Schema.suspend((): Schema.Codec<Node<TestAnnotation.Encoded>> => Node))
+})
 
 /**
  * A suite of the tree of a run ({@link Discovered}): its `id` and `labels`,
@@ -62,39 +88,43 @@ export interface TestNode extends Schema.Schema.Type<typeof TestNode> {}
  * @category events
  * @since 4.1.8
  */
-export const SuiteNode = Schema.TaggedStruct("Suite", {
-  id: Schema.String,
-  labels: Schema.Array(Schema.String),
-  selected: Schema.Boolean,
-  children: Schema.Array(Schema.suspend((): Schema.Codec<Node> => Node))
+export interface SuiteNode<out A = TestAnnotation.AnnotationMap>
+  extends Omit<Schema.Schema.Type<typeof SuiteNode>, "children">
+{
+  readonly children: ReadonlyArray<Node<A>>
+}
+
+/**
+ * A suite or a test of the tree of a run ({@link Discovered}), as it crosses a
+ * process boundary ({@link PartialEvent}).
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export const Node: Schema.Codec<Node<TestAnnotation.Encoded>> = Schema.Union([SuiteNode, TestNode])
+
+/**
+ * A suite or a test of the tree of a run ({@link Discovered}).
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export type Node<A = TestAnnotation.AnnotationMap> = SuiteNode<A> | TestNode<A>
+
+/**
+ * The tree of suites and tests of the specs of a run, as it crosses a process
+ * boundary ({@link PartialEvent}).
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export const Discovered = Schema.TaggedStruct("Discovered", {
+  root: Node,
+  timestamp: Schema.Number
 })
-
-/**
- * A suite of the tree of a run ({@link Discovered}).
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export interface SuiteNode extends Schema.Schema.Type<typeof SuiteNode> {}
-
-/**
- * A suite or a test of the tree of a run ({@link Discovered}).
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export const Node: Schema.Codec<Node> = Schema.Union([SuiteNode, TestNode])
-
-/**
- * A suite or a test of the tree of a run ({@link Discovered}).
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export type Node = SuiteNode | TestNode
 
 /**
  * The tree of suites and tests of the specs of a run, and which of them the
@@ -111,25 +141,18 @@ export type Node = SuiteNode | TestNode
  * - A selected test may not start: when setup above it fails, it ends without
  *   starting, and when the run bails or is interrupted before reaching it, it
  *   neither starts nor ends.
+ * - `A` is how the annotations of its tests are held, as for
+ *   {@link TestStarted}.
  *
  * @stability unstable
  * @category events
  * @since 4.1.8
  */
-export const Discovered = Schema.TaggedStruct("Discovered", {
-  root: Node,
-  timestamp: Schema.Number
-})
-
-/**
- * The tree of suites and tests of the specs of a run, and which of them the
- * run selected, before any of them starts.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export interface Discovered extends Schema.Schema.Type<typeof Discovered> {}
+export interface Discovered<out A = TestAnnotation.AnnotationMap>
+  extends Omit<Schema.Schema.Type<typeof Discovered>, "root">
+{
+  readonly root: Node<A>
+}
 
 /**
  * A group beneath started running. `id` is the position of the group in the
@@ -284,7 +307,7 @@ export interface TestEnded<out A = TestAnnotation.AnnotationMap>
  * @since 4.1.8
  */
 export type Event<A = TestAnnotation.AnnotationMap> =
-  | Discovered
+  | Discovered<A>
   | SuiteStarted
   | SuiteEnded
   | SuiteFailed
@@ -330,10 +353,31 @@ export type PartialEvent = Event<TestAnnotation.Encoded>
 export const serializeEvent = (
   event: Event,
   codecFor: RpcSerialization.CodecFor
-): Effect.Effect<PartialEvent, Schema.SchemaError> =>
-  "annotations" in event
-    ? Effect.map(TestAnnotation.serialize(event.annotations, codecFor), (annotations) => ({ ...event, annotations }))
-    : Effect.succeed(event)
+): Effect.Effect<PartialEvent, Schema.SchemaError> => {
+  switch (event._tag) {
+    case "Discovered":
+      return Effect.map(serializeNode(event.root, codecFor), (root) => ({ ...event, root }))
+    case "TestStarted":
+    case "TestEnded":
+      return Effect.map(
+        TestAnnotation.serialize(event.annotations, codecFor),
+        (annotations) => ({ ...event, annotations })
+      )
+    default:
+      return Effect.succeed(event)
+  }
+}
+
+const serializeNode = (
+  node: Node,
+  codecFor: RpcSerialization.CodecFor
+): Effect.Effect<Node<TestAnnotation.Encoded>, Schema.SchemaError> =>
+  node._tag === "Test"
+    ? Effect.map(TestAnnotation.serialize(node.annotations, codecFor), (annotations) => ({ ...node, annotations }))
+    : Effect.map(
+      Effect.forEach(node.children, (child) => serializeNode(child, codecFor)),
+      (children) => ({ ...node, children })
+    )
 
 /**
  * The outcome of a run: how many tests passed and were ignored, how many tests
