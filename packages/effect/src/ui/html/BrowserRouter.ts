@@ -205,7 +205,7 @@ export const layerHash = (
 
 const claimed = new WeakSet<Document>()
 const externalRel = /(^|[\t\n\f\r ])external([\t\n\f\r ]|$)/i
-const isExternal = (rel: string | null) => rel !== null && externalRel.test(rel)
+const isExternal = (element: Element) => externalRel.test(submit.attribute(element, "rel") ?? "")
 
 const make = (
   options: Options,
@@ -493,7 +493,7 @@ const make = (
     /** Navigates to a link or GET form's `url` in place of the browser, when the Router takes it. */
     const follow = (event: Event, url: URL | undefined, external: boolean) => {
       if (url === undefined) return
-      const href = (external ? undefined : parsed(local(url))) ??
+      const href = (!external && parsed(local(url))) ||
         // A reporting block also hears external and unparsed links.
         (router.reporting() &&
             (url.protocol === "http:" || url.protocol === "https:")
@@ -526,7 +526,7 @@ const make = (
     }
     /** The href of a route a click on `anchor` would follow. */
     const hrefOf = (anchor: Element): string | undefined => {
-      if (isExternal(anchor.getAttribute("rel"))) return undefined
+      if (isExternal(anchor)) return undefined
       const url = urlOf(anchor)
       return url && parsed(local(url))
     }
@@ -539,7 +539,7 @@ const make = (
       if (anchor === undefined) return
       flushHistory()
       const seq = router.location().seq
-      follow(event, urlOf(anchor), isExternal(anchor.getAttribute("rel")))
+      follow(event, urlOf(anchor), isExternal(anchor))
       const next = router.location().seq
       // A click that starts no navigation must not replace a pending navigation's link.
       if (next !== seq) followed = { link: anchor, seq: next }
@@ -602,7 +602,7 @@ const make = (
             submit.attribute(form, "target")
         )
       ) return
-      const external = isExternal(submit.attribute(form, "rel"))
+      const external = isExternal(form)
       if (external && !router.reporting()) return
       const action = submitter?.getAttribute("formaction") ??
         submit.attribute(form, "action") ?? ""
