@@ -264,19 +264,13 @@ const buildWellKnownUrl = (
  * @category constructors
  * @since 4.2.0
  */
-export const makeLocal = Effect.fnUntraced(function*(
+export const makeLocal = (
   metadata: Metadata
-): Effect.fn.Return<Discovery["Service"], OAuthError.OAuthError> {
-  const validated = yield* V.decode(
-    Metadata,
-    metadata,
-    () => V.invalidArgument("Invalid OAuth discovery metadata")
+): Effect.Effect<Discovery["Service"], OAuthError.OAuthError> =>
+  Effect.map(
+    V.decode(Metadata, metadata, () => V.invalidArgument("Invalid OAuth discovery metadata")),
+    (validated) => Discovery.of({ resolve: Effect.succeed(validated) })
   )
-
-  return Discovery.of({
-    resolve: Effect.succeed(validated)
-  })
-})
 
 /**
  * Layer that provides `Discovery` for fixed metadata validated by {@link makeLocal}.
