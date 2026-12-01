@@ -186,8 +186,8 @@ export interface ClickhouseClientConfig extends Clickhouse.ClickHouseClientConfi
    */
   readonly disableInitialPing?: boolean | undefined
   /**
-   * Attributes added to every query span. They override connection defaults such as `db.namespace`,
-   * letting it name the logical database behind a proxy or pooler.
+   * Query span attributes that override connection defaults, such as `db.namespace`.
+   * Attributes set by statements, such as `db.query.text`, take precedence.
    */
   readonly spanAttributes?: Record<string, unknown> | undefined
   readonly transformResultNames?: ((str: string) => string) | undefined

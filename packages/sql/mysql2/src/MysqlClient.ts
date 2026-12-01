@@ -228,8 +228,8 @@ export interface MysqlClientConfig {
   readonly disablePreparedStatements?: boolean | undefined
 
   /**
-   * Attributes added to every query span. They override connection defaults such as `db.namespace` and
-   * `server.address`, letting `db.namespace` name the logical database behind a proxy or pooler.
+   * Query span attributes that override connection defaults, such as `db.namespace`.
+   * Attributes set by statements, such as `db.query.text`, take precedence.
    */
   readonly spanAttributes?: Record<string, unknown> | undefined
 
