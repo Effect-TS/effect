@@ -1585,6 +1585,9 @@ describe("HttpApiClient", () => {
       expect(Layer.effect(UsersClient, UsersClient.make)).type.toBe<
         Layer.Layer<UsersClient, never, HttpClient.HttpClient>
       >()
+      expect(HttpApiClient.fromGroup).type.not.toBeCallableWith(Users, {
+        transformResponse: () => Effect.fail("offline" as const)
+      })
       expect(Effect.flatMap(UsersClient, (users) => users.getUser({ params: { id: "1" } }))).type.toBe<
         Effect.Effect<
           { readonly id: string },

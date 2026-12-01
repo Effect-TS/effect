@@ -750,9 +750,10 @@ export const group = <
  * **Details**
  *
  * `HttpClient` and client middleware are resolved when the client is built, so
- * the returned methods require no services beyond those of the endpoint
- * schemas. Client middleware receives the group that was passed in. The group's
- * `topLevel` setting has no effect.
+ * the returned methods only require the services of the endpoint schemas and
+ * of a streaming request body. Client middleware receives the group that was
+ * passed in. The group's `topLevel` setting has no effect. `transformResponse`
+ * must preserve the success, error and service types of the decoded response.
  *
  * **Example** (Defining a client service)
  *
@@ -796,9 +797,7 @@ export const fromGroup = <Group extends HttpApiGroup.Constraint>(
   self: Group,
   options?: {
     readonly transformClient?: ((client: HttpClient.HttpClient) => HttpClient.HttpClient) | undefined
-    readonly transformResponse?:
-      | ((effect: Effect.Effect<unknown, unknown, unknown>) => Effect.Effect<unknown, unknown, unknown>)
-      | undefined
+    readonly transformResponse?: (<A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) | undefined
     readonly baseUrl?: URL | string | undefined
   }
 ): Effect.Effect<
