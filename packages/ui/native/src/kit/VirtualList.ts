@@ -158,7 +158,7 @@ const Model = Schema.Struct({
   cross: Schema.Number,
   // Where the leading spacer starts in the content.
   spacer: Schema.Number,
-  // The first rendered item, and where native last laid out its start.
+  // The row from `placedOf`, and where native last laid out its start.
   placed: Schema.NullOr(
     Schema.Struct({
       index: Schema.Number,
@@ -276,9 +276,18 @@ const following = (model: Model, props: VirtualListProps): boolean =>
 const anchoredOf = (props: VirtualListProps): boolean => props.measure !== false || props.keys !== undefined
 
 // Whether native landed on a scroll target: on the pixel it rounds the
-// unrounded target to, at most half a pixel away, give or take float error.
-const landed = (model: Model, offset: number, target: number): boolean =>
-  Math.abs(offset - target) * model.scale <= 0.5 + 1e-6
+// unrounded target to. Android converts the target in float32, and far down a
+// list reports the landing as a float32 point, so compare pixels.
+const landed = ({ scale }: Model, offset: number, target: number): boolean =>
+  Math.round(offset * scale) === Math.round(Math.fround(Math.fround(target) * scale))
+
+// The row whose native placement maps the core's layout to native's: a
+// waiting request's target, so a jump aims from that row's own pixel, or else
+// the window's first row.
+const placedOf = ({ request, window }: Virtualizer.Plan): number => {
+  const index = request?.index ?? window[0]
+  return index >= window[0] && index < window[1] ? index : window[0]
+}
 
 // Whether a layout report is for the items the list renders now, rather than
 // a late one from before a dataset or key change.
@@ -288,10 +297,9 @@ const currentOf = (
   { epoch, index, key }: typeof Measurement.Type
 ): boolean => epoch === plan.epoch && index < plan.count && key === Virtualizer.keyOf(props, index)
 
-// Where native has the start of the core's layout. Measured from the first
-// item of the plan's window where native placed it, since the core's
-// estimates for the items before it can change before native lays out the
-// spacer they size.
+// Where native has the start of the core's layout. Measured from where
+// native placed the row from `placedOf`, since the core's estimates for the
+// items before it can change before native lays out the spacer they size.
 const shiftOf = (
   model: Model,
   props: VirtualListProps,
@@ -592,7 +600,7 @@ export const VirtualList = Native.component({
         for (const measurement of model.pending) {
           if (!currentOf(plan, props, measurement)) continue
           const { first, index, key, at, size } = measurement
-          if (first && index === plan.window[0]) {
+          if (first && index === placedOf(plan)) {
             placed = { index, key: key ?? String(index), at }
           }
           items.set(index, { index, key, top: at, left: 0, size })
@@ -706,7 +714,7 @@ export const VirtualList = Native.component({
     const horizontal = props.horizontal === true
     const axis = horizontal ? "width" : "height"
     const anchored = anchoredOf(props)
-    const anchor = plan.window[0]
+    const anchor = placedOf(plan)
     const main = (rect: Native.Rect) => horizontal ? rect.x : rect.y
     const length = (
       rect: { readonly width: number; readonly height: number }

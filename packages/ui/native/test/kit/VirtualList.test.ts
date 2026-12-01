@@ -192,26 +192,39 @@ describe("VirtualList", () => {
     await list.scrollTo(target - 3000, 40020)
     assert.deepStrictEqual(list.scrolls(), [20 + 500 * 40, target, target])
 
-    // Far down a list, native's float layout drifts from the plan by a
-    // fraction of a pixel. Once the window's first row reports where native
-    // put it, the list aims from there.
+    // Far down a list, native's float layout drifts from the plan, also
+    // between rows. Once the target reports where native put it, the list
+    // aims there, not from the window's first row.
     const first = Number(list.children().split(" ")[2])
     await list.measure(first, 20 + first * 80.125 + 0.3, 80.125)
+    await list.measure(500, target + 0.6, 80.125)
     await list.scrollTo(target, 40020)
-    assert.deepStrictEqual(list.scrolls().at(-1), target + 0.3)
+    assert.deepStrictEqual(list.scrolls().at(-1), target + 0.6)
     const aimed = list.scrolls().length
 
     // Once there, a drag drops the request.
-    await list.scrollTo(target + 0.3, 20 + 1000 * 80)
+    await list.scrollTo(target + 0.6, 20 + 1000 * 80)
     await list.emit(list.scroll(), "topScrollBeginDrag", {})
     await list.measure(501, 20 + 501 * 80, 60)
     assert.strictEqual(list.scrolls().length, aimed)
     await list.close()
   })
 
-  it.each([1, 2])(
-    "takes a landing on the pixel native rounds the target to as arrived, at scale %i",
-    async (scale) => {
+  // Android converts a target to pixels in float32 and reports where it
+  // landed as a float32 point.
+  it.each(
+    [
+      { scale: 1, offset: 100.5, landings: [[121, true]] },
+      { scale: 2, offset: 100.5, landings: [[121, false]] },
+      {
+        scale: 2.625,
+        offset: 240059.43,
+        landings: [[Math.fround(630208 / 2.625), false], [Math.fround(630209 / 2.625), true]]
+      }
+    ] as const
+  )(
+    "takes a landing on the pixel native rounds the target to as arrived, at scale $scale",
+    async ({ landings, offset, scale }) => {
       const device = FakeDevice.make("android", {
         DeviceInfo: FakeDevice.module({
           getConstants: () => ({
@@ -220,20 +233,21 @@ describe("VirtualList", () => {
         }).module
       }).device
       const scrollTo = {
-        target: Virtualizer.ScrollTarget.Offset({ offset: 100.5 })
+        target: Virtualizer.ScrollTarget.Offset({ offset })
       }
-      const list = await setup({ count: 1000, itemSize: 40, scrollTo }, device)
+      const list = await setup({ count: 7000, itemSize: 40, scrollTo }, device)
       await list.layOut()
-      assert.deepStrictEqual(list.scrolls(), [100.5, 120.5])
-      await list.scrollTo(121)
-      if (scale === 2) {
-        // 121 is a pixel off the target at 2x, so the list aims again.
-        assert.deepStrictEqual(list.scrolls(), [100.5, 120.5, 120.5])
-      } else {
-        // At 1x it is the pixel nearest the target, and a wheel after it
-        // drops the request.
-        await list.scrollTo(160)
-        assert.deepStrictEqual(list.scrolls(), [100.5, 120.5])
+      const target = 20 + offset
+      assert.strictEqual(list.scrolls().at(-1), target)
+      for (const [landing, arrived] of landings) {
+        const sent = list.scrolls().length
+        await list.scrollTo(landing, 280020)
+        // A miss aims again. After an arrival, a wheel drops the request.
+        if (!arrived) assert.deepStrictEqual(list.scrolls().slice(sent), [target])
+        else {
+          await list.scrollTo(landing + 40, 280020)
+          assert.strictEqual(list.scrolls().length, sent)
+        }
       }
       await list.close()
     }
