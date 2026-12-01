@@ -125,15 +125,13 @@ const lateSave = Effect.gen(function*() {
     Effect.sync(() =>
       Array.from(app.querySelectorAll("button")).find((button) => button.textContent === label)!.click()
     )
-  const note = () => app.querySelector("p")?.textContent
   return {
     click,
     release,
     problems,
-    note,
     /** Waits until Save's work has loaded Query. */
     loaded: eventually(() => assert.isDefined(write)),
-    noteIs: (text: string) => eventually(() => assert.strictEqual(note(), text)),
+    noteIs: (text: string) => eventually(() => assert.strictEqual(app.querySelector("p")?.textContent, text)),
     /** Waits until the reader mounted after Save succeeded shows `text`. */
     rereadIs: (text: string) => eventually(() => assert.strictEqual(app.querySelector("section p")?.textContent, text))
   }
