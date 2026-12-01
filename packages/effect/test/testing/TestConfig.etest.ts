@@ -150,4 +150,4 @@ export const testConfig = Test.suite("TestConfig", [
     )
     assert.instanceOf(invalid, TestConfig.LoadError)
   })
-])
+]) satisfies Test.Spec<never>

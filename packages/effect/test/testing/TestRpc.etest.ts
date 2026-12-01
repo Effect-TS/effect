@@ -146,4 +146,4 @@ export const testRpc = Test.suite("TestRpc", [
       assert.include(String(error.cause), "no such file")
     })
   ])
-])
+]) satisfies Test.Spec<never>

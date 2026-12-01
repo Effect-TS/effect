@@ -298,4 +298,4 @@ export const testRunner = Test.suite("TestRunner", [
       "b.ts"
     ])
   }).pipe(Test.provide(inMemory(files)))
-])
+]) satisfies Test.Spec<never>

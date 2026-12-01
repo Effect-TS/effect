@@ -20,6 +20,10 @@
  *   {@link provideShared} builds a layer once for everything beneath it.
  * - `TestExecutor` executes specs. A test can also run on its own: its `Effect`
  *   needs only a `Scope`.
+ * - A test file's specs are its exports (`TestLoader.fromModule`). Nothing
+ *   checks that an export provides the services its tests need, so write
+ *   `satisfies Test.Spec<never>` on each: an export that still needs a service
+ *   is then a type error, not a failure when it runs.
  *
  * **Example** (Declaring specs)
  *
@@ -27,13 +31,13 @@
  * import { Effect } from "effect"
  * import { Test } from "effect/testing"
  *
- * const spec = Test.suite("math", [
+ * export const math = Test.suite("math", [
  *   Test.test("adds", () => {
  *     if (1 + 1 !== 2) throw new Error("expected 2")
  *   }),
  *   Test.test("flaky", Effect.void).pipe(Test.retries(2)),
  *   Test.test("slow", Effect.void).pipe(Test.timeout("30 seconds"))
- * ]).pipe(Test.timeout("5 seconds"), Test.concurrent(4))
+ * ]).pipe(Test.timeout("5 seconds"), Test.concurrent(4)) satisfies Test.Spec<never>
  * ```
  *
  * @stability unstable
@@ -1130,8 +1134,11 @@ const recordingTestConsole: Layer.Layer<TestConsole.TestConsole> = Layer.effect(
  * @category layers
  * @since 4.1.8
  */
-export const testServices: Layer.Layer<TestClock.TestClock | TestConsole.TestConsole | TestLogger.TestLogger> = Layer
-  .mergeAll(TestClock.layer(), recordingTestConsole, TestLogger.layer)
+export const testServices: Layer.Layer<TestClock.TestClock | TestConsole.TestConsole> = Layer.mergeAll(
+  TestClock.layer(),
+  recordingTestConsole,
+  TestLogger.layer
+)
 
 /**
  * The services setup gets (`provideShared`, `aroundAll`): a `TestLogger` of
@@ -1142,7 +1149,7 @@ export const testServices: Layer.Layer<TestClock.TestClock | TestConsole.TestCon
  * @category layers
  * @since 4.1.8
  */
-export const setupServices: Layer.Layer<TestLogger.TestLogger> = TestLogger.layer
+export const setupServices: Layer.Layer<never> = TestLogger.layer
 
 const liveServices = Context.make(Clock, liveClock).pipe(
   Context.add(Scheduler.Scheduler, Scheduler.Scheduler.defaultValue()),

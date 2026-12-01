@@ -156,4 +156,4 @@ export const testReporter = Test.suite("TestReporter", [
       })
     ]
   })
-])
+]) satisfies Test.Spec<never>

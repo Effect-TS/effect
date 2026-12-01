@@ -1,6 +1,6 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Console, Context, Deferred, Effect, Fiber, Layer, References, Schema, Stream } from "effect"
+import { Cause, Console, Context, Deferred, Effect, Fiber, Layer, Logger, References, Schema, Stream } from "effect"
 
 import { Test, TestAnnotation, TestClock, TestConsole, TestExecutor, TestLogger } from "effect/testing"
 
@@ -425,6 +425,9 @@ export const testExecutor = Test.suite("TestExecutor", [
         })
         const events = yield* Stream.runCollect(TestExecutor.stream(spec))
         assert.strictEqual(endedOf(events, "").result._tag, "Succeeded")
+        // without a test logger among its loggers, reading its entries is a defect
+        const without = yield* Stream.runCollect(TestExecutor.stream(spec, { testServices: Logger.layer([]) }))
+        assert.strictEqual(endedOf(without, "").result._tag, "Failed")
       }),
       Test.test("what a test records while it runs is added to its result", function*() {
         const queries = TestAnnotation.make("test/Queries", {
@@ -445,4 +448,4 @@ export const testExecutor = Test.suite("TestExecutor", [
       })
     ]
   })
-])
+]) satisfies Test.Spec<never>

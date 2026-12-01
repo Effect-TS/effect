@@ -149,4 +149,4 @@ export const testLoader = Test.suite("TestLoader", [
       })
     ]
   })
-])
+]) satisfies Test.Spec<never>

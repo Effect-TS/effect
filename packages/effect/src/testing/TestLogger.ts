@@ -34,16 +34,8 @@ import * as Layer from "../Layer.ts"
 import * as Logger from "../Logger.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 
-/**
- * The logs kept by the {@link layer} of the test running.
- *
- * @stability unstable
- * @category services
- * @since 4.1.8
- */
-export class TestLogger extends Context.Service<TestLogger, {
-  readonly entries: Effect.Effect<ReadonlyArray<TestAnnotation.OutputEntry>>
-}>()("effect/testing/TestLogger") {}
+// What each test logger has kept, by logger
+const kept = new WeakMap<Logger.Logger<unknown, void>, Array<TestAnnotation.OutputEntry>>()
 
 /**
  * Replaces the loggers of what it is provided to with one that keeps every
@@ -53,27 +45,35 @@ export class TestLogger extends Context.Service<TestLogger, {
  * @category layers
  * @since 4.1.8
  */
-export const layer: Layer.Layer<TestLogger> = Layer.effectContext(Effect.gen(function*() {
+export const layer: Layer.Layer<never> = Layer.effectContext(Effect.gen(function*() {
   const recorder = yield* Effect.service(TestAnnotation.CurrentRecorder)
-  const kept: Array<TestAnnotation.OutputEntry> = []
+  const entries: Array<TestAnnotation.OutputEntry> = []
   const logger = Logger.make<unknown, void>((options) => {
     const entry = TestOutput.logEntry(options)
-    kept.push(entry)
+    entries.push(entry)
     recorder.record(TestAnnotation.output, [entry])
   })
-  return Context.make(TestLogger, TestLogger.of({ entries: Effect.sync(() => kept.slice()) })).pipe(
-    Context.add(Logger.CurrentLoggers, new Set([logger]))
-  )
+  kept.set(logger, entries)
+  return Context.make(Logger.CurrentLoggers, new Set([logger]))
 }))
 
 /**
  * The logs the test running has written so far, oldest first.
  *
+ * **Details**
+ *
+ * It reads the test logger among the current loggers, as `TestClock.adjust`
+ * reads the test clock, and dies when there is none: when the test runs
+ * without the {@link layer}.
+ *
  * @stability unstable
  * @category accessors
  * @since 4.1.8
  */
-export const entries: Effect.Effect<ReadonlyArray<TestAnnotation.OutputEntry>, never, TestLogger> = Effect.flatMap(
-  Effect.service(TestLogger),
-  (logger) => logger.entries
-)
+export const entries: Effect.Effect<ReadonlyArray<TestAnnotation.OutputEntry>> = Effect.withFiber((fiber) => {
+  for (const logger of fiber.getRef(Logger.CurrentLoggers)) {
+    const entries = kept.get(logger as Logger.Logger<unknown, void>)
+    if (entries !== undefined) return Effect.succeed(entries.slice())
+  }
+  return Effect.die(new Error("TestLogger.entries: no test logger is among the current loggers"))
+})

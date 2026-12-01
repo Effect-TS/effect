@@ -12,13 +12,13 @@ class Counter extends Context.Service<Counter, {
 }
 
 // The test case of a spec built by Test.test, below its labels and any Exec
-const testCase = (spec: Test.Spec.Any): Test.Case<any> => {
+const testCase = (spec: Test.Spec.Any): Test.Case<never> => {
   let current = spec
   while (current._tag === "Labeled" || current._tag === "Exec") {
     current = current.spec
   }
   assert.strictEqual(current._tag, "Case")
-  return current as Test.Case<any>
+  return current as Test.Case<never>
 }
 
 // Runs a test case the way a runner will: with a Scope for the test
@@ -345,4 +345,4 @@ export const test = Test.suite("Test", [
       assert.isTrue(yield* Ref.get(released))
     })
   ])
-])
+]) satisfies Test.Spec<never>

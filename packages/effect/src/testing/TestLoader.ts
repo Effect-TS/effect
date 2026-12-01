@@ -177,7 +177,8 @@ export const layerNative: Layer.Layer<Loader> = Layer.succeed(Loader, native)
  *
  * The specs come in the order of the module's keys, which for a module
  * namespace is the order of the export names. Their services can't be checked
- * here: a file's specs must provide everything they need themselves.
+ * here: a file's specs must provide everything they need themselves, which
+ * `satisfies Test.Spec<never>` on each export checks.
  *
  * **Example** (Running a test file)
  *

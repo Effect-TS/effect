@@ -21,4 +21,4 @@ export const testViteLoader = Test.suite("TestViteLoader", [
     assert.strictEqual(summary.failed, 1)
     assert.strictEqual(summary.failures[0]._tag, "FileFailed")
   }).pipe(Test.provide(NodeTestRunner.layerThreads), Test.live)
-])
+]) satisfies Test.Spec<never>

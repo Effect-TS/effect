@@ -47,4 +47,4 @@ export const testAnnotation = Test.suite("TestAnnotation", function*() {
       assert.deepStrictEqual(Schema.encodeSync(json)(forwarded), { "test/LastRun": "1970-01-01T00:00:01.000Z" })
     })
   ]
-})
+}) satisfies Test.Spec<never>
