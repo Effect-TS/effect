@@ -272,6 +272,18 @@ const following = (model: Model, props: VirtualListProps): boolean =>
 // above it changes.
 const anchoredOf = (props: VirtualListProps): boolean => props.measure !== false || props.keys !== undefined
 
+// Whether native landed on a scroll target. Native rounds the unrounded
+// target to its pixels, which on a 1x screen is half a point away.
+const landed = (offset: number, target: number): boolean => Math.abs(offset - target) <= 0.5
+
+// Whether a layout report is for the items the list renders now, rather than
+// a late one from before a dataset or key change.
+const currentOf = (
+  plan: Virtualizer.Plan,
+  props: VirtualListProps,
+  { epoch, index, key }: typeof Measurement.Type
+): boolean => epoch === plan.epoch && index < plan.count && key === Virtualizer.keyOf(props, index)
+
 // Where native has the start of the core's layout. Measured from the first
 // item of the plan's window where native placed it, since the core's
 // estimates for the items before it can change before native lays out the
@@ -367,7 +379,7 @@ const aim = (
   if (to === null) return { model, command: null }
   const reached = to === -1
     ? atEndOf(model, props)
-    : Virtualizer.same(model.scrollOffset, to)
+    : landed(model.scrollOffset, to)
   if (
     model.aimed !== null && model.aimed.to === to &&
     (reached || Virtualizer.same(model.aimed.content, model.content))
@@ -491,11 +503,11 @@ export const VirtualList = Native.component({
         const aimed = model.aimed
         const end = Math.max(0, message.content - message.viewport)
         const target = aimed?.to === -1 ? end : Math.min(aimed?.to ?? -1, end)
-        const away = target >= 0 && !Virtualizer.same(message.offset, target)
+        const away = target >= 0 && !landed(message.offset, target)
         const leftTarget = away &&
           Virtualizer.same(model.content, message.content) &&
           Virtualizer.same(model.viewport, message.viewport) &&
-          Virtualizer.same(model.scrollOffset, target)
+          landed(model.scrollOffset, target)
         // Short of a waiting request's target, aim again. Android runs a
         // scroll before the mount it was aimed for, then anchors that
         // mount's shift on top of it.
@@ -544,7 +556,8 @@ export const VirtualList = Native.component({
         const { at, first, index, key, size } = message
         // Native reports a mount's layouts before the scroll it adjusts in
         // that mount, such as for a prepend, so the placed row moves now.
-        const placed = model.placed?.key === (key ?? String(index))
+        const placed = model.placed?.key === (key ?? String(index)) &&
+            currentOf(Virtualizer.plan(model, props), props, message)
           ? { ...model.placed, index, at }
           : model.placed
         if (model.pending.length === 0) {
@@ -571,11 +584,9 @@ export const VirtualList = Native.component({
         const plan = Virtualizer.plan(model, props)
         const items = new Map<number, Virtualizer.MeasuredItem>()
         let placed = model.placed
-        for (const { epoch, first, index, key, at, size } of model.pending) {
-          if (
-            epoch !== plan.epoch || index >= plan.count ||
-            key !== Virtualizer.keyOf(props, index)
-          ) continue
+        for (const measurement of model.pending) {
+          if (!currentOf(plan, props, measurement)) continue
+          const { first, index, key, at, size } = measurement
           if (first && index === plan.window[0]) {
             placed = { index, key: key ?? String(index), at }
           }

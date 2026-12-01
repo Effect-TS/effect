@@ -204,6 +204,38 @@ describe("VirtualList", () => {
     await list.close()
   })
 
+  it("takes a landing within native's pixel rounding as the target, so a wheel after it drops the request", async () => {
+    const scrollTo = {
+      target: Virtualizer.ScrollTarget.Offset({ offset: 100.5 })
+    }
+    const list = await setup({ count: 1000, itemSize: 40, scrollTo })
+    await list.layOut()
+    assert.deepStrictEqual(list.scrolls(), [100.5, 120.5])
+    // A 1x screen rounds the target half a point away.
+    await list.scrollTo(121)
+    await list.scrollTo(160)
+    assert.deepStrictEqual(list.scrolls(), [100.5, 120.5])
+    await list.close()
+  })
+
+  it("ignores a late layout from before a dataset change for where native placed a row", async () => {
+    const keys = Array.from({ length: 1000 }, (_, i) => "k" + i)
+    const list = await setup({ keys, itemSize: 40 })
+    await list.layOut()
+    await list.scrollTo(2020)
+    await list.measure(47, 1900, 40)
+    assert.strictEqual(list.events[list.events.length - 1]!.first, 50)
+    // The old dataset's layout of a reused key arrives after the change.
+    list.root.send(Message.Set({ props: { keys, itemSize: 40, dataset: "b" } }))
+    list.fabric.emit(list.row(47), "topLayout", {
+      layout: { x: 0, y: 2700, width: 300, height: 40 }
+    })
+    await list.settle()
+    await list.scrollTo(2021)
+    assert.strictEqual(list.events[list.events.length - 1]!.first, 50)
+    await list.close()
+  })
+
   it("uses the last layout when a row returns to its measured size within a batch", async () => {
     const props = { count: 100, itemSize: 40 }
     const list = await setup(props)
