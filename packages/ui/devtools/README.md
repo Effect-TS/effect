@@ -157,9 +157,9 @@ Tool names are prefixed with `effect_ui_` (`effect_ui_list_sessions`, `effect_ui
 
 Unlike the Node server, the in-page tools only see the current page load and answer from the overlay's inspector (so Clear empties the timeline). Both can run at the same time and share the same pause.
 
-## Terminal apps
+## Terminal and native apps
 
-An app with no DOM, such as an OpenTUI app, sends its log to the server with `DevToolsHeadless.layer`. It isn't in the package's index, so the app never loads the overlay:
+An app with no DOM, such as an OpenTUI or React Native app, sends its log to the server with `DevToolsHeadless.layer`. It isn't in the package's index, so the app never loads the overlay:
 
 ```ts
 import * as DevToolsHeadless from "@effect/ui-devtools/DevToolsHeadless"
@@ -169,7 +169,32 @@ OpenTuiHost.run(App, {}).pipe(Effect.provide(DevToolsHeadless.layer()))
 
 On a host without a global `WebSocket`, such as JavaScriptCore or QuickJS, use `DevToolsHeadless.layerWebSocket` and provide a `Socket.WebSocketConstructor`.
 
-Run `effect-ui-devtools` in another terminal and open the URL it prints, `http://127.0.0.1:4774` by default. The page is the overlay's panel, filling the tab: it shows the newest session the server holds and follows it live. It's read-only, with no Time travel, and the server can't pause a terminal session or dispatch to it. The page works for web sessions too, and `DevToolsVite.plugin` prints the same URL.
+Run `effect-ui-devtools` in another terminal and open the URL it prints, `http://127.0.0.1:4774` by default. The page is the overlay's panel, filling the tab: it shows the newest session the server holds and follows it live. It's read-only, with no Time travel, and the server can't pause a headless session or dispatch to it. The page works for web sessions too, and `DevToolsVite.plugin` prints the same URL.
+
+### React Native
+
+In an `@effect/ui-native` app, provide `DevToolsHeadless.layer({ host: "native" })` so the session reports its host as `"native"` and connects to the default loopback server (`http://127.0.0.1:4774`):
+
+```ts
+import * as DevToolsHeadless from "@effect/ui-devtools/DevToolsHeadless"
+import * as NativeApp from "@effect/ui-native/NativeApp"
+import { Layer } from "effect"
+import { App } from "./App.ts"
+
+NativeApp.register(
+  NativeApp.mount(App, {}).pipe(
+    Layer.provide(DevToolsHeadless.layer({ host: "native" }))
+  )
+)
+```
+
+On an Android emulator (or a USB-connected Android device), forward the server port before connecting:
+
+```sh
+adb reverse tcp:4774 tcp:4774
+```
+
+Keep `DevToolsHeadless.layer({ host: "native" })` on its default `http://127.0.0.1:4774` rather than Android's `http://10.0.2.2:4774` host alias. React Native derives the WebSocket `Origin` header from the URL, and the DevTools server rejects non-loopback origins with HTTP 403. With `adb reverse`, the emulator reaches the host server over `127.0.0.1:4774` and sends a loopback `Origin`. If `effect-ui-devtools` runs on another port (`--port <n>`), forward that port with `adb reverse tcp:<n> tcp:<n>` and pass `server: "http://127.0.0.1:<n>"`.
 
 ## The core
 
