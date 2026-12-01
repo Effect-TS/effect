@@ -140,8 +140,8 @@ export const testRpc = Test.suite("TestRpc", [
     Test.test("TestRunner runs files on a worker, with annotations read on the host", function*() {
       for (const serialization of [RpcSerialization.layerJson, RpcSerialization.layerSchemaBinary()]) {
         const client = yield* wireClient(serialization)
-        const summary = yield* TestRunner.run([{ file: "math.ts", isolate: false }, {
-          file: "missing.ts",
+        const summary = yield* TestRunner.run([{ id: "math.ts", isolate: false }, {
+          id: "missing.ts",
           isolate: false
         }], {
           maxWorkers: 1
@@ -152,10 +152,10 @@ export const testRpc = Test.suite("TestRpc", [
         assert.strictEqual(summary.passed, 2)
         assert.strictEqual(summary.failed, 2)
         const [failedTest, failedFile] = summary.failures
-        assert.strictEqual(failedTest._tag === "Test" && failedTest.file.file, "math.ts")
+        assert.strictEqual(failedTest._tag === "Test" && failedTest.file.id, "math.ts")
         const { test } = failedTest as Extract<TestState.Failure, { readonly _tag: "Test" }>
         assert.strictEqual(yield* TestAnnotation.decode(test.annotations, TestAnnotation.retried, test.codecFor), 1)
-        assert.strictEqual(failedFile._tag === "File" && failedFile.file.file, "missing.ts")
+        assert.strictEqual(failedFile._tag === "File" && failedFile.file.id, "missing.ts")
       }
     }),
     Test.test("a LoadError reaches the host", function*() {

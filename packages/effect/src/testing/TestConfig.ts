@@ -5,15 +5,17 @@
  * **Details**
  *
  * - A {@link Project} selects files below its `root` with a `PathFilter`
- *   input (`files`), and says what its files need: the layer of the workers
- *   they run on (`TestRunner.Workers`), whether each needs a worker of its
- *   own, the layer of the loader of their modules
+ *   input (`files`), or discovers what it runs some other way
+ *   (`discover`, a `TestDiscovery.Discovery`), and says what its jobs need:
+ *   the layer of the workers they run on (`TestRunner.Workers`), whether each
+ *   needs a worker of its own, the layer of the loader of their modules
  *   (`TestLoader.Loader`), the options they run with, and how long one may
  *   take. Compose `files` with `PathFilter`, such as restricting it with
  *   {@link ignored} to leave out `node_modules` and `.git`.
- * - {@link jobs} discovers the files of every project as `TestRunner.Job`s. A
- *   file may belong to one project only. Run them with `TestRunner.run`,
- *   within the limits of the configuration (`maxWorkers`, `bail`).
+ * - {@link jobs} discovers the entries of every project as
+ *   `TestRunner.Job`s. An entry may belong to one project only. Run them with
+ *   `TestRunner.run`, within the limits of the configuration (`maxWorkers`,
+ *   `bail`).
  * - A configuration is data, validated with the {@link Config} schema, so it
  *   can come from a module ({@link load}), a file or a command line.
  *
@@ -45,13 +47,13 @@
  * @since 4.1.8
  */
 import * as Effect from "../Effect.ts"
-import * as FileSystem from "../FileSystem.ts"
+import type * as FileSystem from "../FileSystem.ts"
 import * as Layer from "../Layer.ts"
 import * as Path from "../Path.ts"
 import * as PathFilter from "../PathFilter.ts"
-import type { PlatformError } from "../PlatformError.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
+import * as TestDiscovery from "./TestDiscovery.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 import type * as TestLoader from "./TestLoader.ts"
 import type * as TestRunner from "./TestRunner.ts"
@@ -68,6 +70,9 @@ const isFilesInput = (u: unknown): u is PathFilter.Input =>
 const Files = Schema.declare(isFilesInput, {
   expected: "a PathFilter input: a pattern, a list of patterns and rules, or a PathFilter"
 })
+
+// How a project discovers what it runs
+const Discover = Schema.declare(TestDiscovery.isDiscovery, { expected: "a TestDiscovery.Discovery" })
 
 // The layer of a loader, built on the host when a file first needs it
 const LoaderLayer = Schema.declare(
@@ -93,7 +98,11 @@ const WorkersLayer = Schema.declare(
  *   `PathFilter.Input`: a pattern such as `"**\/*.test.ts"`, a list of
  *   patterns and rules (`"!"` excludes), or a `PathFilter`. Nothing is
  *   excluded unless it says so; restrict it with {@link ignored} to leave out
- *   `node_modules` and `.git`.
+ *   `node_modules` and `.git`. The same as `discover:
+ *   TestDiscovery.files(files)`.
+ * - `discover`: how the project discovers what it runs, below `root`, when
+ *   it is not files (`TestDiscovery.Discovery`). A project has either
+ *   `files` or `discover`.
  * - `workers`: the layer of the workers its files run on
  *   (`TestRunner.Workers`), such as `NodeTestRunner.layerProcesses`. The
  *   configuration's `workers` by default, else the workers the run is
@@ -116,13 +125,18 @@ const WorkersLayer = Schema.declare(
 export const Project = Schema.Struct({
   name: Schema.String,
   root: Schema.optional(Schema.String),
-  files: Files,
+  files: Schema.optional(Files),
+  discover: Schema.optional(Discover),
   workers: Schema.optional(WorkersLayer),
   isolate: Schema.optional(Schema.Boolean),
   loader: Schema.optional(LoaderLayer),
   run: Schema.optional(TestExecutor.RunOptions),
   timeout: Schema.optional(Schema.DurationFromString)
-})
+}).check(Schema.makeFilter((project) =>
+  (project.files === undefined) === (project.discover === undefined)
+    ? `the project "${project.name}" needs either files or discover`
+    : undefined
+))
 
 /**
  * A selection of test files and what they need.
@@ -242,7 +256,7 @@ export const load = (file: string): Effect.Effect<Config, LoadError> =>
   )
 
 /**
- * A file was selected by more than one project.
+ * An entry was discovered by more than one project.
  *
  * @stability unstable
  * @category errors
@@ -251,11 +265,11 @@ export const load = (file: string): Effect.Effect<Config, LoadError> =>
 export class ProjectOverlapError
   extends Schema.TaggedError<ProjectOverlapError>("effect/testing/TestConfig/ProjectOverlapError")(
     "ProjectOverlapError",
-    { file: Schema.String, projects: Schema.Array(Schema.String) }
+    { id: Schema.String, projects: Schema.Array(Schema.String) }
   )
 {
   override get message(): string {
-    return `${this.file} is selected by the projects ${this.projects.join(" and ")}; a file belongs to one project`
+    return `${this.id} is discovered by the projects ${this.projects.join(" and ")}; an entry belongs to one project`
   }
 }
 
@@ -290,9 +304,9 @@ export const ignored: PathFilter.PathFilter = PathFilter.make([
 ])
 
 /**
- * Discovers the files of every project of a configuration as jobs, in project
- * order, with each project's files sorted by path. Files are absolute paths,
- * below `root`, the root of the configuration.
+ * Discovers the entries of every project of a configuration as jobs, in
+ * project order, each project's in the order its discovery lists them
+ * (`TestDiscovery`), below `root`, the root of the configuration.
  *
  * @stability unstable
  * @category jobs
@@ -301,22 +315,26 @@ export const ignored: PathFilter.PathFilter = PathFilter.make([
 export const jobs = (
   config: Config,
   options: { readonly root: string }
-): Effect.Effect<Array<TestRunner.Job>, PlatformError | ProjectOverlapError, FileSystem.FileSystem | Path.Path> =>
+): Effect.Effect<
+  Array<TestRunner.Job>,
+  TestDiscovery.DiscoveryError | ProjectOverlapError,
+  FileSystem.FileSystem | Path.Path
+> =>
   Effect.gen(function*() {
-    const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const owners = new Map<string, string>()
     const discovered: Array<TestRunner.Job> = []
     for (const project of config.projects) {
       const root = path.resolve(options.root, project.root ?? ".")
-      for (const relative of yield* fs.glob(project.files, { root })) {
-        const file = path.join(root, relative)
-        const owner = owners.get(file)
+      const discovery = project.discover ?? TestDiscovery.files(project.files!)
+      for (const { id, file } of yield* discovery.discover(root)) {
+        const owner = owners.get(id)
         if (owner !== undefined) {
-          return yield* new ProjectOverlapError({ file, projects: [owner, project.name] })
+          return yield* new ProjectOverlapError({ id, projects: [owner, project.name] })
         }
-        owners.set(file, project.name)
+        owners.set(id, project.name)
         discovered.push({
+          id,
           file,
           project: project.name,
           workers: project.workers ?? config.workers,

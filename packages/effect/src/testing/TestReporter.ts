@@ -210,7 +210,7 @@ export const console = (options?: {
         skipped > 0 ? plural(skipped, "skipped") : undefined
       ].filter((count) => count !== undefined)
       const project = file.project === undefined ? "" : `[${file.project}] `
-      const heading = `${failed > 0 ? "✗" : "✓"} ${project}${pathOf(file.file)} (${
+      const heading = `${failed > 0 ? "✗" : "✓"} ${project}${pathOf(file.file ?? file.id)} (${
         counts.length > 0 ? counts.join(", ") : "no tests"
       })`
       yield* Console.log([heading, ...lines].join("\n"))

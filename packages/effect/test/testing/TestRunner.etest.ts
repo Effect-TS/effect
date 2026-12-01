@@ -58,7 +58,7 @@ const counting = (files: Files) => {
 
 const inMemory = (files: Files) => counting(files).workers("worker")
 
-const job = (file: string, isolate = false): TestRunner.Job => ({ file, isolate })
+const job = (id: string, isolate = false): TestRunner.Job => ({ id, isolate })
 
 const files: Files = {
   "a.ts": { adds: Test.test("adds", Effect.void) },
@@ -69,12 +69,12 @@ const files: Files = {
 
 const describeEvent = (event: TestEvent.RunEvent) =>
   event._tag === "RunStarted"
-    ? `RunStarted ${event.jobs.map(({ file }) => file).join(" ")}`
+    ? `RunStarted ${event.jobs.map(({ id }) => id).join(" ")}`
     : event._tag === "RunEnded"
     ? "RunEnded"
     : event._tag === "FileEvent"
-    ? `${event.file}: ${event.event._tag}${event.event._tag === "Discovered" ? "" : ` ${event.event.id}`}`
-    : `${event._tag} ${event.file}`
+    ? `${event.id}: ${event.event._tag}${event.event._tag === "Discovered" ? "" : ` ${event.event.id}`}`
+    : `${event._tag} ${event.id}`
 
 const loaderOf = (load: TestLoader.Loader["Service"]["load"]) => Layer.succeed(TestLoader.Loader, { load })
 const external = (specifier: string) => Effect.succeed(TestLoader.External.make({ url: specifier }))
@@ -133,14 +133,14 @@ export const testRunner = Test.suite("TestRunner", [
     assert.strictEqual(summary.passed, 2)
     assert.strictEqual(summary.failed, 1)
     const failure = summary.failures[0]
-    assert.strictEqual(failure.file.file, "b.ts")
+    assert.strictEqual(failure.file.id, "b.ts")
     assert.strictEqual(failure._tag === "Test" && failure.test.id, "math/1")
     assert.sameMembers(started, ["unit", undefined])
   }).pipe(Test.provide(inMemory(files))),
   Test.test("a file run by two jobs is two files of the run, told apart by job", function*() {
     const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts"), { ...job("a.ts"), project: "other" }]))
     const state = events.reduce(TestState.update, TestState.empty)
-    assert.deepStrictEqual([...state.files.values()].map((file) => [file.job, file.file, file.project, file.status]), [
+    assert.deepStrictEqual([...state.files.values()].map((file) => [file.job, file.id, file.project, file.status]), [
       [0, "a.ts", undefined, "passed"],
       [1, "a.ts", "other", "passed"]
     ])
@@ -224,7 +224,7 @@ export const testRunner = Test.suite("TestRunner", [
   Test.suite("workers", [
     Test.test("a job is isolated by default: it gets a fresh worker, closed after it", function*() {
       const { stats, workers } = counting(files)
-      yield* TestRunner.run([{ file: "a.ts" }, { file: "b.ts" }], { maxWorkers: 1 }).pipe(
+      yield* TestRunner.run([{ id: "a.ts" }, { id: "b.ts" }], { maxWorkers: 1 }).pipe(
         Effect.provide(workers("worker"))
       )
       assert.deepStrictEqual(stats.spawned, ["worker", "worker"])
@@ -274,7 +274,7 @@ export const testRunner = Test.suite("TestRunner", [
       const summary = yield* TestRunner.run([{ ...job("a.ts"), loader: redirect }])
       assert.strictEqual(summary.passed, 1)
       assert.strictEqual(summary.failed, 1)
-      assert.deepStrictEqual([summary.failures[0]._tag, summary.failures[0].file.file], ["Test", "a.ts"])
+      assert.deepStrictEqual([summary.failures[0]._tag, summary.failures[0].file.id], ["Test", "a.ts"])
     }).pipe(Test.provide(inMemory(files))),
     Test.test("a loader layer is built once for the jobs that share it, and stays open until the run ends", function*() {
       const { layer, stats } = counted()
@@ -329,11 +329,11 @@ export const testRunner = Test.suite("TestRunner", [
   }).pipe(Test.provide(inMemory({ "empty.ts": {} }))),
   Test.test("after bail failures, no new file starts, and the files it listed but did not start are skipped", function*() {
     const events = yield* Stream.runCollect(TestRunner.stream([job("b.ts"), job("a.ts")], { maxWorkers: 1, bail: 1 }))
-    assert.deepStrictEqual(events.filter((event) => event._tag === "FileStarted").map((event) => event.file), [
+    assert.deepStrictEqual(events.filter((event) => event._tag === "FileStarted").map((event) => event.id), [
       "b.ts"
     ])
     const state = events.reduce(TestState.update, TestState.empty)
-    assert.deepStrictEqual([...state.files.values()].map((file) => [file.file, file.status]), [
+    assert.deepStrictEqual([...state.files.values()].map((file) => [file.id, file.status]), [
       ["b.ts", "failed"],
       ["a.ts", "skipped"]
     ])

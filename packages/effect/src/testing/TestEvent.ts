@@ -383,14 +383,15 @@ const serializeNode = (
 // -----------------------------------------------------------------------------
 
 /**
- * A run of files started: `jobs` are the files it will run, in order, each
- * with its project, before any of them starts.
+ * A run of files started: `jobs` are what it will run, in order, before any
+ * of them starts: the entry of each (`TestDiscovery.Entry`), with its
+ * project.
  *
  * **Details**
  *
  * - The events of a file name its job by its position in `jobs` (`job`), as
- *   a run may run the same file more than once, such as in two projects or on
- *   two kinds of workers.
+ *   a run may run the same entry more than once, such as on two kinds of
+ *   workers.
  * - A job may not start: when the run bails, the jobs it did not start yet
  *   never do.
  *
@@ -399,7 +400,11 @@ const serializeNode = (
  * @since 4.1.8
  */
 export const RunStarted = Schema.TaggedStruct("RunStarted", {
-  jobs: Schema.Array(Schema.Struct({ file: Schema.String, project: Schema.optional(Schema.String) })),
+  jobs: Schema.Array(Schema.Struct({
+    id: Schema.String,
+    file: Schema.optional(Schema.String),
+    project: Schema.optional(Schema.String)
+  })),
   timestamp: Schema.Number
 })
 
@@ -432,7 +437,8 @@ export interface RunEnded extends Schema.Schema.Type<typeof RunEnded> {}
 
 /**
  * A file started running. `job` is the position of its job in the run
- * ({@link RunStarted}).
+ * ({@link RunStarted}), and `id` and `file` its entry
+ * (`TestDiscovery.Entry`).
  *
  * @stability unstable
  * @category events
@@ -440,7 +446,8 @@ export interface RunEnded extends Schema.Schema.Type<typeof RunEnded> {}
  */
 export const FileStarted = Schema.TaggedStruct("FileStarted", {
   job: Schema.Number,
-  file: Schema.String,
+  id: Schema.String,
+  file: Schema.optional(Schema.String),
   project: Schema.optional(Schema.String),
   timestamp: Schema.Number
 })
@@ -462,9 +469,9 @@ export interface FileStarted extends Schema.Schema.Type<typeof FileStarted> {}
  *
  * **Details**
  *
- * - `job` is the position of its job in the run ({@link RunStarted}). Ids in
- *   `event` are positions in the file, so `job` and the id together name a
- *   suite or a test.
+ * - `job` is the position of its job in the run ({@link RunStarted}), and
+ *   `id` the id of its entry. Ids in `event` are positions in the file, so
+ *   `job` and an id in `event` together name a suite or a test.
  * - It is the one event of a run without a schema: `codecFor` is a function.
  *
  * @stability unstable
@@ -474,7 +481,7 @@ export interface FileStarted extends Schema.Schema.Type<typeof FileStarted> {}
 export interface FileEvent {
   readonly _tag: "FileEvent"
   readonly job: number
-  readonly file: string
+  readonly id: string
   readonly event: PartialEvent
   readonly codecFor: RpcSerialization.CodecFor
 }
@@ -495,7 +502,7 @@ export interface FileEvent {
  */
 export const FileFailed = Schema.TaggedStruct("FileFailed", {
   job: Schema.Number,
-  file: Schema.String,
+  id: Schema.String,
   cause: TestResult.FailureCause,
   timestamp: Schema.Number
 })
@@ -519,7 +526,7 @@ export interface FileFailed extends Schema.Schema.Type<typeof FileFailed> {}
  */
 export const FileEnded = Schema.TaggedStruct("FileEnded", {
   job: Schema.Number,
-  file: Schema.String,
+  id: Schema.String,
   timestamp: Schema.Number
 })
 

@@ -19,7 +19,7 @@
  *   ends. Each file's events come in a `TestEvent.FileEvent`, between a
  *   `TestEvent.FileStarted` and a `TestEvent.FileEnded`. A file that can't be loaded,
  *   times out, or whose worker fails reports a `TestEvent.FileFailed`.
- * - {@link run} returns the `TestEvent.RunSummary` of a run.
+ * - {@link run} returns the `TestState.Summary` of a run.
  *
  * **Example** (Running files on the workers provided)
  *
@@ -30,8 +30,8 @@
  * declare const workers: Layer.Layer<TestRunner.Workers>
  *
  * const program = TestRunner.run([
- *   { file: "/repo/test/math.test.ts" },
- *   { file: "/repo/test/strings.test.ts", isolate: false }
+ *   { id: "/repo/test/math.test.ts" },
+ *   { id: "/repo/test/strings.test.ts", isolate: false }
  * ]).pipe(Effect.provide(workers))
  * ```
  *
@@ -50,6 +50,7 @@ import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import type { WorkerError } from "../workers/WorkerError.ts"
 import type * as TestAnnotation from "./TestAnnotation.ts"
+import type * as TestDiscovery from "./TestDiscovery.ts"
 import type * as TestEvent from "./TestEvent.ts"
 import type * as TestExecutor from "./TestExecutor.ts"
 import * as TestLoader from "./TestLoader.ts"
@@ -87,6 +88,9 @@ export class Workers extends Context.Service<Workers, {
  *
  * **Details**
  *
+ * - `id`: what the loader loads, such as the path of a test file, and
+ *   `file`, the file it comes from, when there is one: its entry
+ *   (`TestDiscovery.Entry`).
  * - `project`: the project the file belongs to, reported with it.
  * - `workers`: the layer of the {@link Workers} it runs on. The
  *   {@link Workers} provided to the run without one.
@@ -103,8 +107,7 @@ export class Workers extends Context.Service<Workers, {
  * @category jobs
  * @since 4.1.8
  */
-export interface Job {
-  readonly file: string
+export interface Job extends TestDiscovery.Entry {
   readonly project?: string | undefined
   readonly workers?: Layer.Layer<Workers, unknown> | undefined
   readonly isolate?: boolean | undefined
@@ -292,13 +295,13 @@ const runJob = (
   // the position of the job in the run
   index: number
 ): Stream.Stream<TestEvent.RunEvent> => {
-  const { file } = job
+  const { id } = job
   const isolate = job.isolate ?? true
   const open = makeOpenEvents()
   const events = Stream.unwrap(Effect.gen(function*() {
     const workers = job.workers === undefined ? defaultWorkers : yield* layers.get(job.workers, Workers)
     const loader = job.loader === undefined ? TestLoader.native : yield* layers.get(job.loader, TestLoader.Loader)
-    const module = yield* loader.load(file)
+    const module = yield* loader.load(id)
     const worker = yield* pool.acquire(workers, loader, isolate)
     const run = worker.client.Run({ module, options: job.run })
     const timeout = job.timeout
@@ -306,7 +309,7 @@ const runJob = (
       duration: timeout,
       orElse: () =>
         Stream.fail(
-          new Cause.TimeoutError(`${file} took longer than ${Duration.format(Duration.fromInputUnsafe(timeout))}`)
+          new Cause.TimeoutError(`${id} took longer than ${Duration.format(Duration.fromInputUnsafe(timeout))}`)
         )
     })
     return timed.pipe(
@@ -314,7 +317,7 @@ const runJob = (
         const fileEvent: TestEvent.FileEvent = {
           _tag: "FileEvent",
           job: index,
-          file,
+          id,
           event,
           codecFor: worker.client.codecFor
         }
@@ -327,17 +330,17 @@ const runJob = (
   }))
   return stamped((timestamp) => [
     job.project === undefined
-      ? { _tag: "FileStarted", job: index, file, timestamp }
-      : { _tag: "FileStarted", job: index, file, project: job.project, timestamp }
+      ? { _tag: "FileStarted", job: index, id, file: job.file, timestamp }
+      : { _tag: "FileStarted", job: index, id, file: job.file, project: job.project, timestamp }
   ]).pipe(
     Stream.concat(
       Stream.catchCause(events, (cause: Cause.Cause<unknown>) =>
         // an interruption has no errors, and stops the run rather than failing the file
         Cause.hasInterruptsOnly(cause) ?
           Stream.failCause(cause as Cause.Cause<never>) :
-          stamped((timestamp) => [...open.end(timestamp), { _tag: "FileFailed", job: index, file, cause, timestamp }]))
+          stamped((timestamp) => [...open.end(timestamp), { _tag: "FileFailed", job: index, id, cause, timestamp }]))
     ),
-    Stream.concat(stamped((timestamp) => [{ _tag: "FileEnded", job: index, file, timestamp }]))
+    Stream.concat(stamped((timestamp) => [{ _tag: "FileEnded", job: index, id, timestamp }]))
   )
 }
 
@@ -380,7 +383,7 @@ export const stream = (jobs: Iterable<Job>, options?: RunOptions): Stream.Stream
     const bail = options?.bail
     let failures = 0
     const all = Array.from(jobs)
-    const listed = all.map(({ file, project }) => project === undefined ? { file } : { file, project })
+    const listed = all.map(({ file, id, project }) => ({ id, file, project }))
     return stamped((timestamp) => [{ _tag: "RunStarted", jobs: listed, timestamp }]).pipe(
       Stream.concat(Stream.flatMap(
         Stream.fromIterable(all.map((job, index) => [job, index] as const)),

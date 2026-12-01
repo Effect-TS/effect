@@ -53,7 +53,7 @@ const workersFor = (
 
 const workers = workersFor(files)
 
-const job = (file: string): TestRunner.Job => ({ file, project: "unit", isolate: false })
+const job = (id: string): TestRunner.Job => ({ id, project: "unit", isolate: false })
 
 class NotFound extends Data.TaggedError("NotFound")<{
   readonly id: number
@@ -115,7 +115,7 @@ export const testReporter = Test.suite("TestReporter", [
       onEvent: (event) =>
         Effect.sync(() => {
           if (event._tag === "FileEnded") {
-            seen.push(`${name} ${event.file}`)
+            seen.push(`${name} ${event.id}`)
           }
         }),
       onEnd: (summary) =>

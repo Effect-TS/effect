@@ -10,8 +10,8 @@ const codecFor = RpcSerialization.json.codecFor
 
 // The events of a run of "a.ts", stamped 1, 2, 3, …
 const run = (...events: ReadonlyArray<TestEvent.PartialEvent>): ReadonlyArray<TestEvent.RunEvent> => [
-  { _tag: "FileStarted", job: 0, file: "a.ts", project: "unit", timestamp: 0 },
-  ...events.map((event): TestEvent.RunEvent => ({ _tag: "FileEvent", job: 0, file: "a.ts", event, codecFor }))
+  { _tag: "FileStarted", job: 0, id: "a.ts", project: "unit", timestamp: 0 },
+  ...events.map((event): TestEvent.RunEvent => ({ _tag: "FileEvent", job: 0, id: "a.ts", event, codecFor }))
 ]
 
 const fold = (events: ReadonlyArray<TestEvent.RunEvent>) => events.reduce(TestState.update, TestState.empty)
@@ -55,15 +55,15 @@ export const testState = Test.suite("TestState", [
     assert.strictEqual(test.codecFor, codecFor)
     const done = fold([
       ...events,
-      { _tag: "FileEvent", job: 0, file: "a.ts", event: ended("1", TestResult.ignored, 5), codecFor },
+      { _tag: "FileEvent", job: 0, id: "a.ts", event: ended("1", TestResult.ignored, 5), codecFor },
       {
         _tag: "FileEvent",
         job: 0,
-        file: "a.ts",
+        id: "a.ts",
         event: { _tag: "SuiteEnded", id: "", labels: [], timestamp: 6 },
         codecFor
       },
-      { _tag: "FileEnded", job: 0, file: "a.ts", timestamp: 7 }
+      { _tag: "FileEnded", job: 0, id: "a.ts", timestamp: 7 }
     ]).files.get(0)!
     assert.strictEqual(done.status, "passed")
     assert.strictEqual(done.endedAt, 7)
@@ -116,8 +116,8 @@ export const testState = Test.suite("TestState", [
     ])
     const done = fold([
       ...discovered,
-      { _tag: "FileEvent", job: 0, file: "a.ts", event: ended("1/0", TestResult.succeeded, 4), codecFor },
-      { _tag: "FileEnded", job: 0, file: "a.ts", timestamp: 5 }
+      { _tag: "FileEvent", job: 0, id: "a.ts", event: ended("1/0", TestResult.succeeded, 4), codecFor },
+      { _tag: "FileEnded", job: 0, id: "a.ts", timestamp: 5 }
     ]).files.get(0)!
     assert.deepStrictEqual([...done.tests.values()].map((test) => test.status), ["skipped", "passed", "excluded"])
     assert.deepStrictEqual([...done.suites.values()].map((suite) => suite.status), ["running", "skipped", "excluded"])
@@ -125,22 +125,22 @@ export const testState = Test.suite("TestState", [
   }),
   Test.test("queues the files a run lists, in its order, and skips those it never started", function*() {
     const queued = [
-      { _tag: "RunStarted", jobs: [{ file: "a.ts", project: "unit" }, { file: "b.ts" }], timestamp: 1 },
-      { _tag: "FileStarted", job: 1, file: "b.ts", timestamp: 2 }
+      { _tag: "RunStarted", jobs: [{ id: "a.ts", project: "unit" }, { id: "b.ts" }], timestamp: 1 },
+      { _tag: "FileStarted", job: 1, id: "b.ts", timestamp: 2 }
     ] as const
     const running = fold(queued)
     assert.strictEqual(running.startedAt, 1)
-    assert.deepStrictEqual([...running.files.values()].map((file) => [file.file, file.status, file.startedAt]), [
+    assert.deepStrictEqual([...running.files.values()].map((file) => [file.id, file.status, file.startedAt]), [
       ["a.ts", "queued", undefined],
       ["b.ts", "running", 2]
     ])
     const done = fold([
       ...queued,
-      { _tag: "FileEnded", job: 1, file: "b.ts", timestamp: 3 },
+      { _tag: "FileEnded", job: 1, id: "b.ts", timestamp: 3 },
       { _tag: "RunEnded", timestamp: 4 }
     ])
     assert.strictEqual(done.endedAt, 4)
-    assert.deepStrictEqual([...done.files.values()].map((file) => [file.file, file.status]), [
+    assert.deepStrictEqual([...done.files.values()].map((file) => [file.id, file.status]), [
       ["a.ts", "skipped"],
       ["b.ts", "passed"]
     ])
@@ -150,10 +150,10 @@ export const testState = Test.suite("TestState", [
     const cases: ReadonlyArray<readonly [string, ReadonlyArray<TestEvent.RunEvent>]> = [
       ["a test", run(started("0", 1), ended("0", TestResult.failed(failure), 2))],
       ["a suite", run({ _tag: "SuiteFailed", id: "0", labels: ["s"], cause: failure, timestamp: 1 })],
-      ["the file", [...run(), { _tag: "FileFailed", job: 0, file: "a.ts", cause: failure, timestamp: 1 }]]
+      ["the file", [...run(), { _tag: "FileFailed", job: 0, id: "a.ts", cause: failure, timestamp: 1 }]]
     ]
     for (const [label, events] of cases) {
-      const file = fold([...events, { _tag: "FileEnded", job: 0, file: "a.ts", timestamp: 9 }]).files.get(0)!
+      const file = fold([...events, { _tag: "FileEnded", job: 0, id: "a.ts", timestamp: 9 }]).files.get(0)!
       assert.strictEqual(file.status, "failed", label)
     }
   }),
@@ -168,7 +168,7 @@ export const testState = Test.suite("TestState", [
     const after = TestState.update(before, {
       _tag: "FileEvent",
       job: 0,
-      file: "a.ts",
+      id: "a.ts",
       event: ended("0", TestResult.succeeded, 2),
       codecFor
     })

@@ -136,7 +136,8 @@ export class UsageError extends Data.TaggedError("UsageError")<{
  *
  * - `cwd`: the working directory, where the configuration file is looked for.
  * - `config`: the configuration file, instead of looking for one.
- * - `filters`: keep the files whose path, relative to the root, contains one.
+ * - `filters`: keep the jobs whose file, relative to the root, contains one,
+ *   or whose id does when it has no file (`TestDiscovery.Entry`).
  * - `projects`: keep the files of these projects.
  * - `name`, `tags` and `excludeTags`: the tests that run
  *   (`TestExecutor.Selection`).
@@ -207,7 +208,8 @@ export const run = (
     const jobs = (yield* Effect.mapError(TestConfig.jobs(config, { root }), usage("could not discover test files")))
       .filter((job) =>
         (projects === undefined || projects.includes(job.project!)) &&
-        (filters === undefined || filters.some((filter) => path.relative(root, job.file).includes(filter)))
+        (filters === undefined ||
+          filters.some((filter) => (job.file === undefined ? job.id : path.relative(root, job.file)).includes(filter)))
       )
       .map((job): TestRunner.Job =>
         select === undefined ? job : { ...job, run: { ...job.run, select: { ...job.run?.select, ...select } } }

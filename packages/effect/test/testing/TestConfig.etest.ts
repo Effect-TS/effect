@@ -2,7 +2,7 @@ import { assert } from "@effect/vitest"
 
 import { Duration, Effect, FileSystem, Layer, Path, PathFilter } from "effect"
 
-import { Test, TestConfig, TestLoader, TestRunner } from "effect/testing"
+import { Test, TestConfig, TestDiscovery, TestLoader, TestRunner } from "effect/testing"
 
 import { fileURLToPath } from "node:url"
 
@@ -103,7 +103,7 @@ export const testConfig = Test.suite("TestConfig", [
     const discover = (files: PathFilter.Input) =>
       Effect.flatMap(
         decode({ projects: [{ name: "all", files }] }),
-        (config) => Effect.map(TestConfig.jobs(config, { root: "/repo" }), (jobs) => jobs.map((job) => job.file))
+        (config) => Effect.map(TestConfig.jobs(config, { root: "/repo" }), (jobs) => jobs.map((job) => job.id))
       )
     assert.deepStrictEqual(yield* discover("**/*.test.ts"), [
       "/repo/src/a.test.ts",
@@ -119,6 +119,34 @@ export const testConfig = Test.suite("TestConfig", [
     const error = yield* Effect.flip(TestConfig.decode({ projects: [{ name: "all", files: 1 }] }))
     assert.include(error.message, "a PathFilter input")
   }).pipe(Test.provide(fileSystem)),
+  Test.test("discover lists what a project runs below its root, files or not", function*() {
+    const roots: Array<string> = []
+    const operations = TestDiscovery.make((root) =>
+      Effect.sync(() => {
+        roots.push(root)
+        return [{ id: "api:getPet", file: `${root}/petstore.yaml` }, { id: "api:addPet" }]
+      })
+    )
+    const config = yield* decode({ projects: [{ name: "api", root: "specs", discover: operations }] })
+    const jobs = yield* TestConfig.jobs(config, { root: "/repo" })
+    assert.deepStrictEqual(roots, ["/repo/specs"])
+    assert.deepStrictEqual(jobs.map(({ file, id, project }) => ({ id, file, project })), [
+      { id: "api:getPet", file: "/repo/specs/petstore.yaml", project: "api" },
+      { id: "api:addPet", file: undefined, project: "api" }
+    ])
+    const failing = yield* decode({
+      projects: [{ name: "api", discover: TestDiscovery.make(() => Effect.fail("unreachable")) }]
+    })
+    const error = yield* Effect.flip(TestConfig.jobs(failing, { root: "/repo" }))
+    assert.instanceOf(error, TestDiscovery.DiscoveryError)
+    assert.strictEqual(error.cause, "unreachable")
+  }).pipe(Test.provide(fileSystem)),
+  Test.test("a project has either files or discover", function*() {
+    for (const project of [{ name: "none" }, { name: "both", files: "*.ts", discover: TestDiscovery.files("*.ts") }]) {
+      const error = yield* Effect.flip(TestConfig.decode({ projects: [project] }))
+      assert.include(error.message, `the project "${project.name}" needs either files or discover`)
+    }
+  }),
   Test.test("failOnNoTests applies to the files of every project that does not set it", function*() {
     const config = yield* decode({
       projects: [
@@ -137,7 +165,7 @@ export const testConfig = Test.suite("TestConfig", [
     const error = yield* Effect.flip(TestConfig.jobs(config, { root: "/repo" }))
     assert.instanceOf(error, TestConfig.ProjectOverlapError)
     assert.deepStrictEqual(error.projects, ["unit", "all"])
-    assert.strictEqual(error.file, "/repo/src/a.test.ts")
+    assert.strictEqual(error.id, "/repo/src/a.test.ts")
   }).pipe(Test.provide(fileSystem)),
   Test.test("load imports a configuration module and validates its default export", function*() {
     const config = yield* TestConfig.load(fileURLToPath(new URL("./fixtures/test-config.ts", import.meta.url)))

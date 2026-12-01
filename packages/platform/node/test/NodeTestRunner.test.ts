@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url"
 
 const fixtures = fileURLToPath(new URL("./fixtures/testing", import.meta.url))
 const fixture = (name: string) => `${fixtures}/${name}.ts`
-const job = (name: string, isolate = true): TestRunner.Job => ({ file: fixture(name), isolate })
+const job = (name: string, isolate = true): TestRunner.Job => ({ id: fixture(name), isolate })
 
 const kinds = [["threads", NodeTestRunner.layerThreads], ["processes", NodeTestRunner.layerProcesses]] as const
 
@@ -21,10 +21,10 @@ describe("NodeTestRunner", () => {
         assert.strictEqual(summary.failed, 2)
         // files run at once, so their failures come in either order
         const division = summary.failures.find((failure) => failure._tag === "Test")!
-        assert.strictEqual(division.file.file, fixture("math"))
+        assert.strictEqual(division.file.id, fixture("math"))
         assert.strictEqual(division._tag === "Test" && division.test.id, "division")
         const crash = summary.failures.find((failure) => failure._tag === "File")!
-        assert.strictEqual(crash.file.file, fixture("crash"))
+        assert.strictEqual(crash.file.id, fixture("crash"))
         // what the worker wrote is not written out, but tells why it failed
         const rendered = TestReporter.renderCause(crash.file.failure!)
         assert.include(rendered, "The worker wrote to stderr, last:\ngoing down")
@@ -64,7 +64,7 @@ describe("NodeTestRunner", () => {
               })
           })
           const summary = yield* TestRunner.run([
-            { file: "/virtual/math.test.ts", loader }
+            { id: "/virtual/math.test.ts", loader }
           ])
           assert.deepStrictEqual(summary, { passed: 1, failed: 0, ignored: 0, skipped: 0, excluded: 0, failures: [] })
           assert.deepStrictEqual(asked, [
@@ -119,7 +119,7 @@ describe("NodeTestRunner", () => {
         maxWorkers: config.maxWorkers,
         onEvent: (event) =>
           Effect.sync(() => {
-            if (event._tag === "FileStarted") started.push(`${event.project} ${event.file.slice(fixtures.length + 1)}`)
+            if (event._tag === "FileStarted") started.push(`${event.project} ${event.id.slice(fixtures.length + 1)}`)
           })
       })
       assert.sameMembers(started, ["math math.ts", "globals global-a.ts", "globals global-b.ts"])

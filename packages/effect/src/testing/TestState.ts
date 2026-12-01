@@ -97,7 +97,8 @@ export interface Suite {
  *   file still queued when the run ends was `"skipped"`: the run bailed
  *   before starting it.
  * - `job` is the position of its job in the run (`TestEvent.RunStarted`): a
- *   run may run the same file more than once.
+ *   run may run the same entry more than once. `id` and `file` are its entry
+ *   (`TestDiscovery.Entry`).
  * - `failure` is the cause the file failed with (`TestEvent.FileFailed`).
  * - `root` is the tree of its suites and tests (`TestEvent.Discovered`),
  *   once its run reported it, for a view to nest them; `suites` and `tests`
@@ -109,7 +110,8 @@ export interface Suite {
  */
 export interface File {
   readonly job: number
-  readonly file: string
+  readonly id: string
+  readonly file: string | undefined
   readonly project: string | undefined
   readonly status: "queued" | "running" | "passed" | "failed" | "skipped"
   readonly failure: Cause.Cause<unknown> | undefined
@@ -154,12 +156,13 @@ const updateFile = (state: State, file: File): State => ({
 
 const makeFile = (
   job: number,
-  file: string,
+  entry: { readonly id: string; readonly file?: string | undefined },
   project: string | undefined,
   startedAt: number | undefined
 ): File => ({
   job,
-  file,
+  id: entry.id,
+  file: entry.file,
   project,
   status: startedAt === undefined ? "queued" : "running",
   failure: undefined,
@@ -171,8 +174,8 @@ const makeFile = (
 })
 
 // The file an event is about, started implicitly when its FileStarted was not seen
-const fileOf = (state: State, event: { readonly job: number; readonly file: string }, timestamp: number): File =>
-  state.files.get(event.job) ?? makeFile(event.job, event.file, undefined, timestamp)
+const fileOf = (state: State, event: { readonly job: number; readonly id: string }, timestamp: number): File =>
+  state.files.get(event.job) ?? makeFile(event.job, event, undefined, timestamp)
 
 const updateSuite = (file: File, suite: Suite): File => ({ ...file, suites: new Map(file.suites).set(suite.id, suite) })
 
@@ -293,12 +296,12 @@ export const update = (state: State, event: TestEvent.RunEvent): State => {
   switch (event._tag) {
     case "RunStarted":
       return {
-        files: new Map(event.jobs.map(({ file, project }, job) => [job, makeFile(job, file, project, undefined)])),
+        files: new Map(event.jobs.map((entry, job) => [job, makeFile(job, entry, entry.project, undefined)])),
         startedAt: event.timestamp,
         endedAt: undefined
       }
     case "FileStarted":
-      return updateFile(state, makeFile(event.job, event.file, event.project, event.timestamp))
+      return updateFile(state, makeFile(event.job, event, event.project, event.timestamp))
     case "FileEvent":
       return updateFile(state, onFileEvent(fileOf(state, event, event.event.timestamp), event))
     case "FileFailed":
