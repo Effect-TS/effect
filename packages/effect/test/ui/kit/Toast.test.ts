@@ -5,7 +5,7 @@ import { TestClock } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { TestGlobalEvents } from "effect/ui/html/testing"
-import { Dialog, ToastProvider } from "effect/ui/kit"
+import { Dialog, ToastProvider, ToastProviderProps } from "effect/ui/kit"
 import { Locator, TestHost } from "effect/ui/testing"
 import { holdExits, popovers, resizeObservers } from "./utils/document.ts"
 
@@ -60,14 +60,7 @@ const PageMessage = UiSchema.TaggedEnum({ Dismissed: { id: Schema.String } })
 
 const Page = Html.component({
   name: "Page",
-  props: Schema.Struct({
-    timeout: Schema.Number,
-    swipeDirections: Schema.optional(
-      Schema.Array(Schema.Literals(["up", "down", "left", "right"]))
-    ),
-    swipeDistance: Schema.optional(Schema.Number),
-    swipeVelocity: Schema.optional(Schema.Number)
-  }),
+  props: ToastProviderProps,
   model: Schema.String,
   message: PageMessage
 }).make({
@@ -77,13 +70,7 @@ const Page = Html.component({
   },
   view: (h, dismissed) =>
     ToastProvider(h, {
-      props: {
-        timeout: h.props.timeout,
-        limit: 2,
-        swipeDirections: h.props.swipeDirections,
-        swipeDistance: h.props.swipeDistance,
-        swipeVelocity: h.props.swipeVelocity
-      },
+      props: { limit: 2, ...h.props },
       onEmit: { Dismissed: ({ id }) => PageMessage.Dismissed({ id }) },
       view: (toastProvider) =>
         h.div(
@@ -110,29 +97,19 @@ const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(reso
 
 const mountPage = Effect.fnUntraced(function*(
   timeout: number,
-  options?: {
-    readonly shadow?: boolean
-    readonly swipeDirections?: ReadonlyArray<"up" | "down" | "left" | "right">
-    readonly swipeDistance?: number
-    readonly swipeVelocity?: number
-  }
+  { shadow, ...props }: ToastProviderProps & { readonly shadow?: boolean } = {}
 ) {
   yield* popovers
   const host = yield* Effect.acquireRelease(
     Effect.sync(() => document.body.appendChild(document.createElement("div"))),
     (element) => Effect.sync(() => element.remove())
   )
-  const container = options?.shadow
+  const container = shadow
     ? host.attachShadow({ mode: "closed" }).appendChild(
       document.createElement("div")
     )
     : host
-  yield* BrowserHost.mountEffect(Page, {
-    timeout,
-    swipeDirections: options?.swipeDirections,
-    swipeDistance: options?.swipeDistance,
-    swipeVelocity: options?.swipeVelocity
-  }, container)
+  yield* BrowserHost.mountEffect(Page, { ...props, timeout }, container)
   yield* tick
   return {
     host,
