@@ -23,7 +23,11 @@ const padding = (element: Element, side: "start" | "end") =>
 
 const rect = (top: number, height: number, width = 300) => DOMRect.fromRect({ x: 0, y: top, width, height })
 
-const layout = (page = false, listTop = 0) =>
+/**
+ * Lays out the list `listTop` into its scroller, `trailing` pixels of
+ * padding or footer after it.
+ */
+const layout = (page = false, listTop = 0, trailing = 0) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const original = Element.prototype.getBoundingClientRect
@@ -41,10 +45,15 @@ const layout = (page = false, listTop = 0) =>
         padding(list(), "start") +
         list().querySelectorAll(".item").length * itemSize +
         padding(list(), "end")
+      // The padding before the first row less the rows above it, such as
+      // the fill of `contentAlignment: "end"`.
+      const fill = () =>
+        padding(list(), "start") -
+        Number(list().querySelector(".item")?.getAttribute("data-index") ?? 0) * itemSize
       const top = () =>
         hidden ? 0 : (stored = Math.max(
           0,
-          Math.min(stored, listTop + listHeight() - height)
+          Math.min(stored, listTop + listHeight() + trailing - height)
         ))
       Element.prototype.getBoundingClientRect = function(this: Element) {
         if (hidden) return rect(0, 0, 0)
@@ -54,7 +63,7 @@ const layout = (page = false, listTop = 0) =>
         }
         if (this.classList.contains("item")) {
           return rect(
-            listTop - top() +
+            listTop - top() + fill() +
               Number(this.getAttribute("data-index")) * itemSize,
             itemSize
           )
@@ -71,7 +80,7 @@ const layout = (page = false, listTop = 0) =>
         // Browsers round scrollHeight to whole pixels.
         Object.defineProperty(element, "scrollHeight", {
           configurable: true,
-          get: () => hidden ? 0 : Math.round(listTop + listHeight())
+          get: () => hidden ? 0 : Math.round(listTop + listHeight() + trailing)
         })
         Object.defineProperty(element, "scrollTop", {
           configurable: true,
@@ -208,8 +217,9 @@ const sideways = (rtl: boolean) =>
 
 const Steps = Effect.fnUntraced(function*(
   steps: ReadonlyArray<Partial<VirtualListProps>>,
-  { inline, listTop = 0, ownViewport = false, page = false }: {
+  { inline, listTop = 0, ownViewport = false, page = false, trailing }: {
     readonly listTop?: number
+    readonly trailing?: number
     readonly ownViewport?: boolean
     readonly page?: boolean
     /** Lays the list out sideways, in this direction. */
@@ -217,7 +227,7 @@ const Steps = Effect.fnUntraced(function*(
   } = {}
 ) {
   const geometry = yield* (inline === undefined
-    ? layout(page, listTop)
+    ? layout(page, listTop, trailing)
     : sideways(inline === "rtl"))
   const events: Array<VirtualListEvents> = []
   const Message = UiSchema.TaggedEnum({ Advanced: {} })
@@ -638,6 +648,54 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* tick
       yield* next
       assert.strictEqual(scrollTop(), 4000)
+    }))
+
+  it.effect("scrolls to the end of a viewport with space after the list, and is at the end only there", () =>
+    Effect.gen(function*() {
+      const { events, next, scrollTo, scrollTop } = yield* Steps([
+        {},
+        { scrollTo: { target: VirtualListScrollTarget.End() } }
+      ], { trailing: 48 })
+      const limit = 1000 * itemSize + 48 - 100
+      const atEnd = () => events.at(-1)?.atEnd
+      // The last row flush with the bottom, its padding out of view.
+      scrollTo(limit - 48)
+      yield* tick
+      assert.strictEqual(atEnd(), false)
+
+      yield* next
+      assert.strictEqual(scrollTop(), limit)
+      assert.strictEqual(atEnd(), true)
+    }))
+
+  it.effect("follows the end of a list that starts shorter than a viewport with space after it", () =>
+    Effect.gen(function*() {
+      const props = { contentAlignment: "end", followEnd: true } as const
+      const { next, scrollTo, scrollTop } = yield* Steps([
+        { ...props, count: 3 },
+        { ...props, count: 4 },
+        { ...props, count: 9 }
+      ], { trailing: 48 })
+      // The fill keeps the list as tall as the viewport until it overflows.
+      scrollTo(48)
+      yield* tick
+      yield* next
+      yield* next
+      assert.strictEqual(scrollTop(), 9 * itemSize + 48 - 100)
+    }))
+
+  it.effect("leaves the page scrolled past the end of a list that follows its end as it grows", () =>
+    Effect.gen(function*() {
+      const props = { followEnd: true } as const
+      const { next, scrollTo, scrollTop } = yield* Steps([
+        props,
+        { ...props, count: 1001 }
+      ], { page: true, trailing: 500 })
+      const bottom = 1000 * itemSize + 500 - window.innerHeight
+      scrollTo(bottom)
+      yield* tick
+      yield* next
+      assert.strictEqual(scrollTop(), bottom)
     }))
 
   it.effect("glides to the end of a list that keeps growing with a smooth followEnd until anything else moves it", () =>
