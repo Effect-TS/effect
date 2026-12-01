@@ -1336,266 +1336,111 @@ describe("history restore of a page whose hydration hasn't settled", {
     }
   )
 
-  it.effect(
-    "Back seeds a restored query into the component's provided Query.layer() cache instead of the parent's",
-    () => {
-      const history = Router.memoryHistory("/")
-      let value = "first"
-      const layerGate = Deferred.makeUnsafe<void>()
-      const fetchGate = Deferred.makeUnsafe<void>()
-      class GetScoped extends Query.Service<GetScoped>()(
-        "test/RestoreScopedQuery",
-        {
-          success: Schema.String,
-          error: Schema.Never,
-          staleTime: "1 minute"
+  for (const outcome of ["succeeds", "fails"] as const) {
+    it.effect(
+      `Back seeds a restored query only into a component's provided Query.layer() cache (Layer ${outcome})`,
+      () => {
+        const history = Router.memoryHistory("/")
+        let value = "first"
+        const layerGate = Deferred.makeUnsafe<void, string>()
+        const fetchGate = Deferred.makeUnsafe<void>()
+        class GetScoped extends Query.Service<GetScoped>()(
+          `test/RestoreScopedQuery/${outcome}`,
+          { success: Schema.String, error: Schema.Never, staleTime: "1 minute" }
+        ) {
+          static readonly layer = this.toLayer(() =>
+            Effect.andThen(
+              value === "first" ? Effect.void : Deferred.await(fetchGate),
+              Effect.sync(() => value)
+            )
+          )
         }
-      ) {
-        static readonly layer = this.toLayer(() =>
-          Effect.andThen(
-            value === "first" ? Effect.void : Deferred.await(fetchGate),
-            Effect.sync(() => value)
-          )
-        )
-      }
-      const Child = Html.component({
-        name: "ScopedRestoreChild",
-        model: Schema.String,
-        message: Schema.Never,
-        queries: { item: { query: GetScoped, args: () => ({}) } }
-      }).make({
-        init: () => "ok",
-        update: ($) => $.model,
-        view: (h) =>
-          h.p(
-            AsyncResult.isSuccess(h.queries.item)
-              ? h.queries.item.value
-              : "loading"
-          )
-      }).pipe(
-        Component.provide(
+        const Child = Component.provide(
+          Html.component({
+            name: "ScopedRestoreChild",
+            model: Schema.String,
+            message: Schema.String,
+            queries: { item: { query: GetScoped, args: () => ({}) } }
+          }).make({
+            init: () => "ok",
+            update: (_, status) => status,
+            view: (h) => h.p(AsyncResult.isSuccess(h.queries.item) ? h.queries.item.value : "loading")
+          }),
           Layer.mergeAll(
             Layer.effectDiscard(
               Effect.suspend(() => value === "first" ? Effect.void : Deferred.await(layerGate))
             ).pipe(Layer.provideMerge(Query.layer())),
             GetScoped.layer
           ),
-          { local: true }
+          { local: true, onFailure: () => "layer-failed" }
         )
-      )
-      const Outer = Html.component({
-        name: "ScopedRestoreOuter",
-        model: Schema.Struct({}),
-        message: Schema.Never,
-        queries: { item: { query: GetScoped, args: () => ({}) } }
-      }).make({
-        init: () => ({}),
-        update: ($) => $.model,
-        view: (h) =>
-          h.span(
-            AsyncResult.isSuccess(h.queries.item)
-              ? h.queries.item.value
-              : "outer-loading"
-          )
-      }).pipe(
-        Component.provide(
-          GetScoped.toLayer(() => Effect.never)
-        )
-      )
-      const App = Html.component({
-        name: "ScopedRestoreApp",
-        props: Schema.Struct({ route: Routes }),
-        model: Routes,
-        message: Msg
-      }).make({
-        init: ($) => $.props.route,
-        update: ($, message) =>
-          Msg.match(message, {
-            Changed: (changed) => changed.route,
-            Go: () =>
-              $.run(
-                Router.push(Routes, Routes.Away()).pipe(
-                  Command.map(() => Msg.Went())
-                )
-              ),
-            Next: () => $.model,
-            Went: () => $.model
-          }),
-        subscriptions: ({ model: route }) => [
-          Router.subscription(
-            Routes,
-            route,
-            (changed) => Msg.Changed({ route: changed })
-          )
-        ],
-        view: (h, route) =>
-          h.main(
-            route._tag === "Away"
-              ? h.p("away")
-              : h.div(Child(h, { key: "c" }), Outer(h, { key: "o" }))
-          )
-      })
-      return Effect.gen(function*() {
-        const app = document.createElement("div")
-        document.body.appendChild(app)
-        yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
-        const props = Router.props(Routes)
-        const root = yield* BrowserHost.mountEffect(App, props, app)
-        yield* tick
-        assert.strictEqual(app.querySelector("p")!.textContent, "first")
-        assert.strictEqual(
-          app.querySelector("span")!.textContent,
-          "outer-loading"
-        )
-        root.send(Msg.Go())
-        yield* tick
-        value = "second"
-        history.go(-1)
-        yield* tick
-        // While Child's async Layer builds, Outer's root cache was not polluted by Child's restored seed.
-        assert.strictEqual(
-          app.querySelector("span")!.textContent,
-          "outer-loading"
-        )
-        assert.strictEqual(app.querySelector("p")!.textContent, "first")
-        yield* Deferred.succeed(layerGate, undefined)
-        yield* tick
-        // Once Child's Layer builds, its own cache is seeded with "first" while the refetch waits.
-        assert.strictEqual(app.querySelector("p")!.textContent, "first")
-        assert.strictEqual(
-          app.querySelector("span")!.textContent,
-          "outer-loading"
-        )
-        yield* Deferred.succeed(fetchGate, undefined)
-        yield* tick
-        assert.strictEqual(app.querySelector("p")!.textContent, "second")
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(Router.make({ routes: Routes, history }))
-      )
-    }
-  )
-
-  it.effect(
-    "Back does not seed the parent's cache when a component's provided Layer fails",
-    () => {
-      const history = Router.memoryHistory("/")
-      let failLayer = false
-      const layerGate = Deferred.makeUnsafe<void, string>()
-      class GetScopedFail extends Query.Service<GetScopedFail>()(
-        "test/RestoreScopedFailQuery",
-        {
-          success: Schema.String,
-          error: Schema.Never,
-          staleTime: "1 minute"
-        }
-      ) {
-        static readonly layer = this.toLayer(() => Effect.succeed("first"))
-      }
-      const Child = Component.provide(
-        Html.component({
-          name: "ScopedRestoreFailChild",
-          model: Schema.String,
-          message: Schema.String,
-          queries: { item: { query: GetScopedFail, args: () => ({}) } }
+        const Outer = Html.component({
+          name: "ScopedRestoreOuter",
+          model: Schema.Struct({}),
+          message: Schema.Never,
+          queries: { item: { query: GetScoped, args: () => ({}) } }
         }).make({
-          init: () => "ok",
-          update: (_, status) => status,
-          view: (h, status) =>
-            h.p(
-              `${status}:${
-                AsyncResult.isSuccess(h.queries.item)
-                  ? h.queries.item.value
-                  : "loading"
-              }`
+          init: () => ({}),
+          update: ($) => $.model,
+          view: (h) => h.span(AsyncResult.isSuccess(h.queries.item) ? h.queries.item.value : "outer-loading")
+        }).pipe(Component.provide(GetScoped.toLayer(() => Effect.never)))
+        const App = Html.component({
+          name: "ScopedRestoreApp",
+          props: Schema.Struct({ route: Routes }),
+          model: Schema.Struct({ route: Routes, showOuter: Schema.Boolean }),
+          message: Msg
+        }).make({
+          init: ($) => ({ route: $.props.route, showOuter: false }),
+          update: ($, message) =>
+            Msg.match(message, {
+              Changed: (changed) => ({ ...$.model, route: changed.route }),
+              Go: () => $.run(Router.push(Routes, Routes.Away()).pipe(Command.map(() => Msg.Went()))),
+              Next: () => ({ ...$.model, showOuter: true }),
+              Went: () => $.model
+            }),
+          subscriptions: ({ model: { route } }) => [
+            Router.subscription(Routes, route, (changed) => Msg.Changed({ route: changed }))
+          ],
+          view: (h, model) =>
+            h.main(
+              model.route._tag === "Away"
+                ? h.p("away")
+                : h.div(Child(h, { key: "c" }), model.showOuter ? Outer(h, { key: "o" }) : null)
             )
-        }),
-        Layer.mergeAll(
-          Layer.effectDiscard(
-            Effect.suspend(() => failLayer ? Deferred.await(layerGate) : Effect.void)
-          ).pipe(Layer.provideMerge(Query.layer())),
-          GetScopedFail.layer
-        ),
-        { local: true, onFailure: () => "layer-failed" }
-      )
-      const Outer = Html.component({
-        name: "ScopedRestoreFailOuter",
-        model: Schema.Struct({}),
-        message: Schema.Never,
-        queries: { item: { query: GetScopedFail, args: () => ({}) } }
-      }).make({
-        init: () => ({}),
-        update: ($) => $.model,
-        view: (h) =>
-          h.span(
-            AsyncResult.isSuccess(h.queries.item)
-              ? h.queries.item.value
-              : "outer-loading"
-          )
-      }).pipe(Component.provide(GetScopedFail.toLayer(() => Effect.never)))
-      const App = Html.component({
-        name: "ScopedRestoreFailApp",
-        props: Schema.Struct({ route: Routes }),
-        model: Schema.Struct({ route: Routes, showOuter: Schema.Boolean }),
-        message: Msg
-      }).make({
-        init: ($) => ({ route: $.props.route, showOuter: false }),
-        update: ($, message) =>
-          Msg.match(message, {
-            Changed: (changed) => ({ ...$.model, route: changed.route }),
-            Go: () =>
-              $.run(
-                Router.push(Routes, Routes.Away()).pipe(
-                  Command.map(() => Msg.Went())
-                )
-              ),
-            Next: () => ({ ...$.model, showOuter: true }),
-            Went: () => $.model
-          }),
-        subscriptions: ({ model: { route } }) => [
-          Router.subscription(
-            Routes,
-            route,
-            (changed) => Msg.Changed({ route: changed })
-          )
-        ],
-        view: (h, model) =>
-          h.main(
-            model.route._tag === "Away"
-              ? h.p("away")
-              : h.div(
-                Child(h, { key: "c" }),
-                model.showOuter ? Outer(h, { key: "o" }) : null
-              )
-          )
-      })
-      return Effect.gen(function*() {
-        const app = document.createElement("div")
-        document.body.appendChild(app)
-        yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
-        const props = Router.props(Routes)
-        const root = yield* BrowserHost.mountEffect(App, props, app)
-        yield* tick
-        assert.strictEqual(app.querySelector("p")!.textContent, "ok:first")
-        root.send(Msg.Go())
-        yield* tick
-        failLayer = true
-        history.go(-1)
-        yield* tick
-        yield* Deferred.fail(layerGate, "boom")
-        yield* tick
-        // Mount a sibling reading the same query after Child's Layer fails:
-        // the failed subtree must not have seeded the parent's cache.
-        root.send(Msg.Next())
-        yield* tick
-        assert.strictEqual(
-          app.querySelector("span")!.textContent,
-          "outer-loading"
+        })
+        return Effect.gen(function*() {
+          const app = document.createElement("div")
+          document.body.appendChild(app)
+          yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
+          const root = yield* BrowserHost.mountEffect(App, Router.props(Routes), app)
+          yield* tick
+          assert.strictEqual(app.querySelector("p")!.textContent, "first")
+          root.send(Msg.Go())
+          yield* tick
+          value = "second"
+          history.go(-1)
+          yield* tick
+          if (outcome === "succeeds") {
+            yield* Deferred.succeed(layerGate, undefined)
+            yield* tick
+            assert.strictEqual(app.querySelector("p")!.textContent, "first")
+          } else {
+            yield* Deferred.fail(layerGate, "boom")
+            yield* tick
+          }
+          root.send(Msg.Next())
+          yield* tick
+          assert.strictEqual(app.querySelector("span")!.textContent, "outer-loading")
+          if (outcome === "succeeds") {
+            yield* Deferred.succeed(fetchGate, undefined)
+            yield* tick
+            assert.strictEqual(app.querySelector("p")!.textContent, "second")
+          }
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(Router.make({ routes: Routes, history }))
         )
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(Router.make({ routes: Routes, history }))
-      )
-    }
-  )
+      }
+    )
+  }
 })

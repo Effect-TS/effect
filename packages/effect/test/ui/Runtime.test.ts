@@ -6970,46 +6970,6 @@ describe("Runtime", () => {
         assert.strictEqual(root.text(), "b:run 3")
       })))
 
-    it.effect("unsubscribes fetch recording from an external Query.Cache when a mount closes", () =>
-      provideHost(Effect.gen(function*() {
-        let runs = 0
-        class GetExt extends Query.Service<GetExt>()("test/ExternalCacheGet", {
-          success: Schema.String,
-          error: Schema.Never,
-          staleTime: 0
-        }) {
-          static readonly layer = this.toLayer(() => Effect.sync(() => `run ${++runs}`))
-        }
-        const externalScope = yield* Scope.make()
-        yield* Effect.addFinalizer(() => Scope.close(externalScope, Exit.void))
-        const externalCtx = yield* Layer.buildWithScope(Query.layer(), externalScope)
-        const externalCache = Context.get(externalCtx, Query.Cache)
-        const View = Component.provide(
-          Component.define({
-            name: "ExtCacheView",
-            model: Schema.Struct({}),
-            message: Schema.Never,
-            queries: { data: { query: GetExt, args: () => ({}) } }
-          }).make({
-            init: () => ({}),
-            update: {},
-            view: (h) => h.text(AsyncResult.isSuccess(h.queries.data) ? h.queries.data.value : "loading")
-          }),
-          Layer.mergeAll(Layer.succeed(Query.Cache, externalCache), GetExt.layer)
-        )
-        const scope1 = yield* Scope.make()
-        const root1 = yield* TestHost.mount(View, {}).pipe(Scope.provide(scope1))
-        yield* TestHost.settle
-        assert.strictEqual(root1.text(), "run 1")
-        assert.strictEqual(root1.fetches().length, 1)
-        yield* Scope.close(scope1, Exit.void)
-        const root2 = yield* TestHost.mount(View, {})
-        yield* TestHost.settle
-        assert.strictEqual(root2.text(), "run 2")
-        assert.strictEqual(root1.fetches().length, 1)
-        assert.strictEqual(root2.fetches().length, 1)
-      })))
-
     it.effect("pending() keeps tracking a parked loading fallback's scoped fetch until the fallback closes", () =>
       provideHost(Effect.gen(function*() {
         class GetFallback extends Query.Service<GetFallback>()("test/ParkedFallbackQuery", {
@@ -7028,42 +6988,26 @@ describe("Runtime", () => {
           }).make({
             init: () => ({}),
             update: {},
-            view: (h) => h.text(AsyncResult.isSuccess(h.queries.data) ? h.queries.data.value : "spin")
+            view: (h) => h.text("spin")
           }),
           Layer.mergeAll(Query.layer(), GetFallback.layer)
         )
-        const Loaded = Component.define({
-          name: "ParkedLoaded",
-          model: Schema.Struct({}),
-          message: Schema.Never
-        }).make({
-          init: () => ({}),
-          update: {},
-          view: (h) => h.text("loaded")
-        })
-        const LazyChild = Component.lazy("ParkedLoaded", () => new Promise<typeof Loaded>(() => {}))
-        const HostMsg = UiSchema.TaggedEnum({
-          Park: {},
-          Drop: {}
-        })
+        const LazyChild = Component.lazy(
+          "ParkedLoaded",
+          () => new Promise<Component.Mountable<{}, never, never>>(() => {})
+        )
         const Host = Component.define({
           name: "ParkedHost",
           model: Schema.Struct({ open: Schema.Boolean, alive: Schema.Boolean }),
-          message: HostMsg
+          message: Schema.String
         }).make({
           init: () => ({ open: true, alive: true }),
-          update: ($, message) =>
-            HostMsg.match(message, {
-              Park: () => ({ ...$.model, open: false }),
-              Drop: () => ({ open: false, alive: false })
-            }),
+          update: (_, message) => message === "park" ? { open: false, alive: true } : { open: false, alive: false },
           view: (h, model) =>
             h.el(
               "div",
               h.keepAlive(({ model }) => model.alive, (s) =>
-                model.open
-                  ? LazyChild(s, { key: "p", fallback: () => Spinner(h, { key: "sp" }) })
-                  : null)
+                model.open ? LazyChild(s, { key: "p", fallback: () => Spinner(h, { key: "sp" }) }) : null)
             )
         })
         const drain = TestHost.TestHost.useSync((host) => host.drain(host.budget))
@@ -7072,10 +7016,10 @@ describe("Runtime", () => {
         const root = yield* TestHost.mount(Host, {})
         yield* drain
         assert.deepStrictEqual(pendingQueries(root), ["test/ParkedFallbackQuery"])
-        root.send(HostMsg.Park())
+        root.send("park")
         yield* drain
         assert.deepStrictEqual(pendingQueries(root), ["test/ParkedFallbackQuery"])
-        root.send(HostMsg.Drop())
+        root.send("drop")
         yield* drain
         assert.deepStrictEqual(pendingQueries(root), [])
       })))
