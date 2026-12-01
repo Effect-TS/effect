@@ -630,20 +630,14 @@ const applyMiddleware = <A, E, R>(
 }
 
 /**
- * Describes a client request that `make` rejected before dispatch, passed to
- * its `onInvalidRequest` option.
+ * Describes a request rejected before dispatch, passed to `onInvalidRequest`.
  *
  * **Details**
  *
- * `message` is the text sent to the client in the defect, or logged when the
- * request is a notification. `request` is the envelope as the `Protocol`
- * delivered it, so its `id`, `headers`, `isNotification`, `traceId` and
- * `spanId` can be used for correlation. A notification keeps its wire `id`.
- *
- * **Gotchas**
- *
- * `request` has not been validated. Depending on `reason`, its `tag`,
- * `payload`, `headers` or `id` can hold any value at runtime.
+ * `message` is the defect text sent to the client or logged for a notification.
+ * `request` is the unvalidated envelope delivered by `Protocol`, passed by
+ * reference. Its fields can hold values outside their declared types. A
+ * notification keeps its wire `id`.
  *
  * @stability unstable
  * @category models
@@ -684,13 +678,12 @@ export interface InvalidRequest {
  * callbacks are interrupted when the server stops. Failures are ignored and
  * logged at `References.UnhandledLogLevel`.
  *
- * `onInvalidRequest` is called for each request rejected before dispatch,
- * because its tag is unknown or its payload, headers or id are invalid. Such
- * requests never reach `onRequest` or middleware. The callback runs on the
- * fiber that delivered the message, before the rejection is sent, so a slow
- * callback delays the messages that follow on that fiber. Failures are
- * ignored and logged at `References.UnhandledLogLevel`, and the client still
- * receives the same defect.
+ * `onInvalidRequest` observes unknown tags and invalid payloads, headers or ids
+ * that never reach `onRequest` or middleware. It runs on the delivering
+ * fiber before the rejection is sent or the notification is logged and dropped.
+ * A slow callback delays subsequent messages on that fiber. Callback failures
+ * and defects are ignored and logged at `References.UnhandledLogLevel`;
+ * rejection responses and notification handling are unchanged.
  *
  * **Gotchas**
  *
@@ -958,8 +951,7 @@ export const make: <Rpcs extends Rpc.Any>(
     })
 
   const onInvalidRequest = options?.onInvalidRequest
-  // without a `requestId` the id itself is invalid, so the defect is sent to
-  // the connection
+  // An invalid id requires a connection-level defect.
   const rejectRequest = (
     client: Client,
     request: RequestEncoded,
@@ -968,9 +960,9 @@ export const make: <Rpcs extends Rpc.Any>(
     requestId?: RequestId,
     encodeExit: Schemas["encodeExit"] = encodeUnknownRequestExit
   ): Effect.Effect<void> => {
-    // read before the hook, which receives the envelope and may edit it
+    // Preserve the reply decision if the hook mutates the envelope.
     const isNotification = request.isNotification === true
-    // a thunk, as `Protocol.send` may write as soon as it is called
+    // Defer sending until after the hook: `Protocol.send` may write eagerly.
     const reply = () =>
       isNotification
         ? dropNotification(message)

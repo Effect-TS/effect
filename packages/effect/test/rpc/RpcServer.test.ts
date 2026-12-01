@@ -237,7 +237,6 @@ describe("RpcServer", () => {
   it.effect("reports requests rejected before dispatch to onInvalidRequest without changing the replies", () =>
     Effect.gen(function*() {
       const group = RpcGroup.make(Rpc.make("echo", { payload: { value: Schema.String }, success: Schema.String }))
-      // hook calls and replies share one log, so their order is checked too
       const events: Array<unknown> = []
       const disconnects = yield* Queue.unbounded<number>()
       let writeRequest!: (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
@@ -245,7 +244,7 @@ describe("RpcServer", () => {
         writeRequest = writeRequest_
         return Effect.succeed({
           disconnects,
-          // writes when called, as a custom protocol may
+          // Send eagerly to detect replies sent before the hook.
           send: (_, response) => {
             events.push(response)
             return Effect.void
@@ -261,7 +260,7 @@ describe("RpcServer", () => {
         })
       })
       yield* RpcServer.make(group, {
-        // a callback that edits the request or fails must not change the replies or stop the server
+        // Mutations and defects must preserve replies and keep the server running.
         onInvalidRequest: (invalid) =>
           Effect.sync(() => {
             events.push({ ...invalid, request: { ...invalid.request } })
