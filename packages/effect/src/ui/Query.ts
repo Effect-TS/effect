@@ -77,7 +77,7 @@ import * as Stream from "../Stream.ts"
 import * as Tracer from "../Tracer.ts"
 import type * as Types from "../Types.ts"
 import { runCodec } from "./internal/codecRun.ts"
-import type { Given, RequireAfter, Uninferred } from "./internal/given.ts"
+import type { Given } from "./internal/given.ts"
 import * as componentQueries from "./internal/queries.ts"
 import * as queryCore from "./internal/queryCore.ts"
 import { addListener, NonJsonLeaf } from "./internal/queryCore.ts"
@@ -1058,28 +1058,34 @@ export const InfiniteService: <Self>() => <
   Item = unknown,
   CursorSchema extends Service.NoServices = never,
   Error extends Service.NoServices = Schema.Never,
-  Items = Uninferred,
-  Inferred = unknown
+  StaleTime = unknown
 >(
   name: Name,
   options:
     & NoInfer<
       & Given<"args", Args, {}>
       & Given<"error", Error, Schema.Never>
-      & RequireAfter<Inferred, Items, { readonly staleTime: Duration.Input }>
+      & { readonly staleTime: Duration.Input }
     >
     & {
       readonly args?: Args | undefined
-      readonly page: PageSchema & { readonly ast: Inferred }
-      readonly items: Items & ((page: PageSchema["Type"]) => ReadonlyArray<Item>)
-      readonly key: (item: NoInfer<Item>) => string
+      readonly page: PageSchema
+      readonly items: (page: PageSchema["Type"]) => ReadonlyArray<Item>
+      // When `staleTime` is omitted, Pass 1 fails before `Item` is inferred;
+      // avoid a spurious TS2322 on `key` that would suppress the missing-`staleTime` diagnostic.
+      readonly key: (
+        item: 0 extends (1 & StaleTime) ? NoInfer<Item>
+          : unknown extends StaleTime
+            ? (0 extends (1 & Item) ? NoInfer<Item> : unknown extends Item ? any : NoInfer<Item>)
+          : NoInfer<Item>
+      ) => string
       readonly error?: Error | undefined
       readonly cursor: CursorSchema
       readonly next: (
         lastPage: PageSchema["Type"],
         allPages: readonly [PageSchema["Type"], ...Array<PageSchema["Type"]>]
       ) => Option.Option<CursorSchema["Type"]>
-      readonly staleTime?: Duration.Input | undefined
+      readonly staleTime: Duration.Input & StaleTime
       readonly idleTimeToLive?: Duration.Input | undefined
       readonly refetchInterval?:
         | RefetchInterval<

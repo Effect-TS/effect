@@ -293,10 +293,7 @@ describe("InfiniteService", () => {
       {
         page: StringPage,
         items: (page) => page.items,
-        key: (item) => {
-          expect(item).type.toBe<string>()
-          return item
-        },
+        key: (item) => item,
         cursor: Schema.Number,
         next: (page) => Option.fromNullishOr(page.next)
       }
@@ -316,9 +313,6 @@ describe("InfiniteService", () => {
         staleTime: "1 minute"
       }
     ) {}
-
-    void MissingStaleTime
-    expect<Query.InfiniteQuery.Item<typeof WithStaleTime>>().type.toBe<string>()
 
     class ExplicitMissing extends Query.InfiniteService<ExplicitMissing>()<
       "ExplicitMissing",
@@ -343,55 +337,37 @@ describe("InfiniteService", () => {
       {},
       typeof StringPage,
       string,
-      typeof Schema.Number
-    >("ExplicitUndefined", {
-      page: StringPage,
-      items: (page) => page.items,
-      key: (item) => item,
-      cursor: Schema.Number,
-      next: (page) => Option.fromNullishOr(page.next),
-      // @ts-expect-error Type 'undefined' is not assignable to type
-      staleTime: undefined
-    }) {}
-
-    class ExplicitUnknownItem extends Query.InfiniteService<ExplicitUnknownItem>()<
-      "ExplicitUnknownItem",
-      {},
-      typeof StringPage,
-      unknown,
-      typeof Schema.Number
-    >(
-      "ExplicitUnknownItem",
-      // @ts-expect-error Property 'staleTime' is missing
-      {
-        page: StringPage,
-        items: (page) => page.items,
-        key: (item) => String(item),
-        cursor: Schema.Number,
-        next: (page) => Option.fromNullishOr(page.next)
-      }
-    ) {}
-
-    class ExplicitAllArgsMissing extends Query.InfiniteService<ExplicitAllArgsMissing>()<
-      "ExplicitAllArgsMissing",
-      {},
-      typeof StringPage,
-      string,
       typeof Schema.Number,
       Schema.Never,
-      unknown,
-      typeof StringPage.ast
+      any
     >(
-      "ExplicitAllArgsMissing",
-      // @ts-expect-error Property 'staleTime' is missing
+      "ExplicitUndefined",
+      // @ts-expect-error Type 'undefined' is not assignable to type
       {
         page: StringPage,
         items: (page) => page.items,
         key: (item) => item,
         cursor: Schema.Number,
-        next: (page) => Option.fromNullishOr(page.next)
+        next: (page) => Option.fromNullishOr(page.next),
+        staleTime: undefined
       }
     ) {}
+
+    const make = Query.InfiniteService<"Rows">()
+    const makeRows = make<"rows", {}, typeof StringPage, string, typeof Schema.Number>
+    type RowItems = Parameters<typeof makeRows>[1]["items"]
+    const rowsWith = (items: RowItems) =>
+      make(
+        "rows",
+        // @ts-expect-error Property 'staleTime' is missing
+        {
+          page: StringPage,
+          items,
+          key: (item) => String(item),
+          cursor: Schema.Number,
+          next: (page) => Option.fromNullishOr(page.next)
+        }
+      )
 
     class ExplicitValid extends Query.InfiniteService<ExplicitValid>()<
       "ExplicitValid",
@@ -402,16 +378,20 @@ describe("InfiniteService", () => {
     >("ExplicitValid", {
       page: StringPage,
       items: (page) => page.items,
-      key: (item) => item,
+      key: (item) => {
+        expect(item).type.toBe<string>()
+        return item
+      },
       cursor: Schema.Number,
       next: (page) => Option.fromNullishOr(page.next),
       staleTime: "1 minute"
     }) {}
 
+    void MissingStaleTime
     void ExplicitMissing
     void ExplicitUndefined
-    void ExplicitUnknownItem
-    void ExplicitAllArgsMissing
+    void rowsWith
+    expect<Query.InfiniteQuery.Item<typeof WithStaleTime>>().type.toBe<string>()
     expect<Query.InfiniteQuery.Item<typeof ExplicitValid>>().type.toBe<string>()
   })
 })
