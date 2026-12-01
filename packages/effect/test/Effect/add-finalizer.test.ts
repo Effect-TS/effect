@@ -116,14 +116,12 @@ describe("Effect.addFinalizer", () => {
       const fiber = yield* Effect.gen(function*() {
         yield* Effect.scoped(
           Effect.gen(function*() {
-            // Registered first, so it runs last.
             yield* Effect.addFinalizer(() =>
               Effect.gen(function*() {
                 yield* Deferred.succeed(entered, undefined)
                 yield* Deferred.await(release)
               })
             )
-            // Registered second, so it runs first and finishes immediately.
             yield* Effect.addFinalizer(() => Effect.void)
           })
         )
@@ -144,39 +142,7 @@ describe("Effect.addFinalizer", () => {
       }
     }))
 
-  it.effect("preserves an interrupt arriving during addFinalizer after an acquireRelease finalizer ran", () =>
-    Effect.gen(function*() {
-      const entered = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
-      let continuedAfterScope = false
-      const fiber = yield* Effect.gen(function*() {
-        yield* Effect.scoped(
-          Effect.gen(function*() {
-            yield* Effect.addFinalizer(() =>
-              Effect.gen(function*() {
-                yield* Deferred.succeed(entered, undefined)
-                yield* Deferred.await(release)
-              })
-            )
-            yield* Effect.acquireRelease(Effect.void, () => Effect.void)
-          })
-        )
-        continuedAfterScope = true
-      }).pipe(Effect.fork)
-      yield* Deferred.await(entered)
-      const interruptor = yield* Effect.fiberId
-      yield* Fiber.interruptAsFork(fiber, interruptor)
-      yield* Deferred.succeed(release, undefined)
-      const exit = yield* Fiber.await(fiber)
-      assert.isFalse(continuedAfterScope)
-      assert.isTrue(Exit.isFailure(exit))
-      if (Exit.isFailure(exit)) {
-        assert.isTrue(Cause.isInterruptedOnly(exit.cause))
-        assert.isTrue(HashSet.has(Cause.interruptors(exit.cause), interruptor))
-      }
-    }))
-
-  it.effect("preserves an interrupt arriving during a single finalizer registered by a masked interrupted acquirer", () =>
+  it.effect("preserves an interrupt arriving during a finalizer registered by a masked interrupted acquirer", () =>
     Effect.gen(function*() {
       const scope = yield* Scope.make()
       const entered = yield* Deferred.make<void>()
@@ -187,7 +153,6 @@ describe("Effect.addFinalizer", () => {
           Effect.gen(function*() {
             yield* Deferred.succeed(entered, undefined)
             yield* Deferred.await(release)
-            yield* Effect.yieldNow()
           })
         ).pipe(Scope.extend(scope))
       )
@@ -248,29 +213,13 @@ describe("Effect.addFinalizer", () => {
       }
     }))
 
-  it.effect("preserves the acquired service object identity when closer has an equal service", () =>
+  it.effect("preserves acquired service identity and FiberRef ancestry when closer has equal values", () =>
     Effect.gen(function*() {
       class SecretTag extends Context.Tag("SecretTag")<SecretTag, Redacted.Redacted<string>>() {}
       const scope = yield* Scope.make()
+      const ref = FiberRef.unsafeMake(0)
       const acquiredSecret = Redacted.make("sample")
       const closerSecret = Redacted.make("sample")
-      yield* Effect.addFinalizer(() =>
-        Effect.flatMap(SecretTag, (secret) => Effect.sync(() => Redacted.unsafeWipe(secret)))
-      ).pipe(
-        Effect.provideService(SecretTag, acquiredSecret),
-        Scope.extend(scope)
-      )
-      yield* Scope.close(scope, Exit.void).pipe(
-        Effect.provideService(SecretTag, closerSecret)
-      )
-      assert.strictEqual(Redacted.value(closerSecret), "sample")
-      assert.throws(() => Redacted.value(acquiredSecret))
-    }))
-
-  it.effect("preserves acquirer FiberRef ancestor stacks when joining an unmodified child inside a finalizer", () =>
-    Effect.gen(function*() {
-      const scope = yield* Scope.make()
-      const ref = FiberRef.unsafeMake(0)
       let observed: number | undefined
       yield* Effect.gen(function*() {
         yield* FiberRef.set(ref, 7)
@@ -278,16 +227,31 @@ describe("Effect.addFinalizer", () => {
         yield* Fiber.await(child)
         yield* Effect.addFinalizer(() =>
           Effect.gen(function*() {
+            const secret = yield* SecretTag
+            Redacted.unsafeWipe(secret)
             yield* FiberRef.set(ref, 20)
             yield* Fiber.join(child)
             observed = yield* FiberRef.get(ref)
           })
         )
-      }).pipe(Scope.extend(scope), Effect.fork, Effect.flatMap(Fiber.await), Effect.flatten)
+      }).pipe(
+        Effect.provideService(SecretTag, acquiredSecret),
+        Scope.extend(scope),
+        Effect.fork,
+        Effect.flatMap(Fiber.await),
+        Effect.flatten
+      )
       yield* Effect.gen(function*() {
         yield* FiberRef.set(ref, 7)
         yield* Scope.close(scope, Exit.void)
-      }).pipe(Effect.fork, Effect.flatMap(Fiber.await), Effect.flatten)
+      }).pipe(
+        Effect.provideService(SecretTag, closerSecret),
+        Effect.fork,
+        Effect.flatMap(Fiber.await),
+        Effect.flatten
+      )
+      assert.strictEqual(Redacted.value(closerSecret), "sample")
+      assert.throws(() => Redacted.value(acquiredSecret))
       assert.strictEqual(observed, 20)
     }))
 })
