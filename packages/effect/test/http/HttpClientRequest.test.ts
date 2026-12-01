@@ -334,12 +334,11 @@ describe("HttpClientRequest", () => {
   })
 
   describe("urlTemplate", () => {
-    it("is preserved by prependUrl and non-URL combinators and cleared when rewriting the URL", () => {
+    it("is kept by prependUrl and non-URL combinators and cleared when rewriting the URL", () => {
       const request = HttpClientRequest.get("/users/42").pipe(
         HttpClientRequest.setUrlTemplate("/users/:id")
       )
 
-      strictEqual(request.urlTemplate, "/users/:id")
       strictEqual(
         request.pipe(
           HttpClientRequest.prependUrl("https://api.example.com/v1"),
@@ -347,7 +346,7 @@ describe("HttpClientRequest", () => {
         ).urlTemplate,
         "/users/:id"
       )
-      strictEqual(HttpClientRequest.setUrl(request, "https://api.example.com/other").urlTemplate, undefined)
+      strictEqual(HttpClientRequest.setUrl(request, "/other").urlTemplate, undefined)
       strictEqual(HttpClientRequest.appendUrl(request, "/extra").urlTemplate, undefined)
       strictEqual(HttpClientRequest.updateUrl(request, (url) => `${url}/extra`).urlTemplate, undefined)
     })

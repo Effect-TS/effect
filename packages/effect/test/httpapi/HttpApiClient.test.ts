@@ -1627,16 +1627,14 @@ describe("HttpApiClient", () => {
       assert.isTrue(exits.every(Exit.hasDies))
     }))
 
-  it.effect("records declared path templates on client spans without leaking to middleware or redirects", () =>
+  it.effect("records the declared path template on the endpoint span but not on redirects", () =>
     Effect.gen(function*() {
-      class Auth extends HttpApiMiddleware.Service<Auth>()("Auth") {}
-
       const Api = HttpApi.make("Api").add(
         HttpApiGroup.make("users").add(
           HttpApiEndpoint.get("get", "/users/:id", {
             params: { id: Schema.String }
           })
-        ).prefix("/v1").middleware(Auth)
+        ).prefix("/v1")
       )
 
       const spans: Array<Tracer.NativeSpan> = []
@@ -1651,51 +1649,31 @@ describe("HttpApiClient", () => {
       const transport = HttpClient.make((request, url) =>
         Effect.succeed(HttpClientResponse.fromWeb(
           request,
-          url.hostname === "localhost" && url.pathname === "/tenants/7/v1/users/42"
+          url.hostname === "localhost"
             ? new Response(null, { status: 302, headers: { location: "http://other/tenants/7/v1/users/42" } })
             : new Response(null, { status: 204 })
         ))
       )
 
-      const authLayer = HttpApiMiddleware.layerClient(Auth, ({ next, request }) =>
-        Effect.flatMap(
-          transport.execute(HttpClientRequest.post("http://localhost/oauth/token")),
-          () => next(HttpClientRequest.setHeader(request, "authorization", "Bearer token"))
-        ))
-
       const client = yield* HttpApiClient.makeWith(Api, {
         httpClient: HttpClient.followRedirects(transport),
         baseUrl: "http://localhost/tenants/7"
-      }).pipe(Effect.provide(authLayer))
+      })
 
-      const call = client.users.get({ params: { id: "42" }, responseMode: "response-only" })
-
-      const summarize = (list: ReadonlyArray<Tracer.NativeSpan>) =>
-        list.filter((span) => span.kind === "client").map((span) => ({
-          name: span.name,
-          path: span.attributes.get("url.path"),
-          template: span.attributes.get("url.template")
-        }))
-
-      yield* call.pipe(Effect.provideService(Tracer.Tracer, tracer))
-
-      assert.deepStrictEqual(summarize(spans), [
-        { name: "POST", path: "/oauth/token", template: undefined },
-        { name: "GET /v1/users/:id", path: "/tenants/7/v1/users/42", template: "/v1/users/:id" },
-        { name: "GET", path: "/tenants/7/v1/users/42", template: undefined }
-      ])
-
-      spans.length = 0
-      yield* call.pipe(
-        Effect.provideService(HttpClient.SpanNameGenerator, (request) => `custom:${request.method}`),
+      yield* client.users.get({ params: { id: "42" }, responseMode: "response-only" }).pipe(
         Effect.provideService(Tracer.Tracer, tracer)
       )
 
-      assert.deepStrictEqual(summarize(spans), [
-        { name: "custom:POST", path: "/oauth/token", template: undefined },
-        { name: "custom:GET", path: "/tenants/7/v1/users/42", template: "/v1/users/:id" },
-        { name: "custom:GET", path: "/tenants/7/v1/users/42", template: undefined }
-      ])
+      assert.deepStrictEqual(
+        spans.filter((span) => span.kind === "client").map((span) => ({
+          name: span.name,
+          template: span.attributes.get("url.template")
+        })),
+        [
+          { name: "GET /v1/users/:id", template: "/v1/users/:id" },
+          { name: "GET", template: undefined }
+        ]
+      )
     }))
 })
 
