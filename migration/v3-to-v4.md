@@ -6772,7 +6772,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `CommandExecutor.ProcessTypeId` -> `none`: The ChildProcessHandle marker is internal in v4; use the ChildProcessHandle interface.
 
-- `CommandExecutor.Signal` -> `ChildProcess.Signal`: Moved to effect/process/ChildProcess. The union also includes `SIGEMT`, so every v3 signal name is still accepted.
+- `CommandExecutor.Signal` -> `ChildProcess.Signal`: Moved to effect/process/ChildProcess.
 
 - `CommandExecutor.TypeId` -> `none`: The Context.Service class replaces the public executor type-id alias.
 
@@ -6782,7 +6782,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `Cookies.CookieTypeId` -> `Cookies.isCookie`: The cookie brand is private in v4; use the public refinement instead of reading the type-id symbol.
 
-- `Cookies.Cookies` -> `Cookies.Cookies`: `cookies` is now a `ReadonlyArray<Cookie>` instead of a record keyed by name. Cookies are identified by name, domain and path, so setting a cookie with the same name but a different domain or path keeps both. Use `Cookies.get` to look one up by name, or iterate the array instead of indexing it or calling `Object.values`.
+- `Cookies.Cookies` -> `Cookies.Cookies`: `cookies` is now a `ReadonlyArray<Cookie>` instead of a record keyed by name. Cookies are identified by name, domain and path, so setting a cookie with the same name but a different domain or path keeps both. Use `Cookies.get` to look one up by name, or iterate the array.
 
 - `Cookies.CookiesError` -> `Cookies.CookiesError`: The error tag is CookiesError rather than CookieError. Update catchTag calls and \_tag comparisons; validation details are in the reason field.
 
@@ -11644,7 +11644,7 @@ FastCheck.uuid({ version: 4 })
 
 - `FiberRef.unsafeMakePatch` -> `Context.Reference`: Define a normal Context.Reference; custom Differ, fork patches, and join behavior are not supported in v4.
 
-- `FiberRef.unsafeMakeSupervisor` -> `none`: FiberRef was removed, and fibers only report to the `Supervisor.Supervisor` reference. Add a Supervisor with `Supervisor.layer` or `Effect.withSupervisor`, or provide the reference to replace it.
+- `FiberRef.unsafeMakeSupervisor` -> `none`: FiberRef was removed, and fibers only report to the `Supervisor.Supervisor` reference; see `FiberRef.currentSupervisor`.
 
 - `FiberRef.update` -> `Ref.update`: Use Ref for mutable state; for fiber-local configuration compute a value and scope it with Effect.provideService.
 
@@ -16482,7 +16482,7 @@ switch (strategy) {
 
 - `Supervisor.AbstractSupervisor` -> `Supervisor.Supervisor`: Implement the `Supervisor.Supervisor` interface with an object literal or a class; there is no abstract base class.
 
-- `Supervisor.Supervisor` -> `Supervisor.Supervisor`: Now a plain interface with four required methods, `onStart`, `onEnd`, `onBlock` and `onUnblock`, and no `value`. Use `Supervisor.combine` instead of `zip`. `onSuspend`/`onResume` became `onBlock`/`onUnblock`, which fire only when a fiber waits, never when it yields. There is no `onEffect`: use `Tracer.context` for per-operation interposition. `Supervisor.Supervisor` is also the reference that installs one.
+- `Supervisor.Supervisor` -> `Supervisor.Supervisor`: Now a plain interface with four required methods, `onStart`, `onEnd`, `onBlock` and `onUnblock`, and no `value`. Use `Supervisor.combine` instead of `zip`. `onSuspend`/`onResume` became `onBlock`/`onUnblock`, which fire only when a fiber waits, never when it yields. The hooks run synchronously and must not run Effects. There is no `onEffect`: use `Tracer.context` for per-operation interposition. `Supervisor.Supervisor` is also the reference that installs one.
 
 - `Supervisor.Supervisor.Variance` -> `none`: `Supervisor.Supervisor` has no type parameter, so there is no variance marker.
 
@@ -16492,7 +16492,7 @@ switch (strategy) {
 
 - `Supervisor.fibersIn` -> `FiberSet`: Use a scoped FiberSet and explicitly run or add fibers. To observe every descendant instead, install a `Supervisor.Supervisor` and keep a set in `onStart`/`onEnd`.
 
-- `Supervisor.fromEffect` -> `none`: A Supervisor no longer has a `value`, and a `fromEffect` Supervisor observed nothing, so drop it and use the Effect directly where you read `value`. To track fiber lifecycles, update plain state synchronously in the hooks, such as a counter incremented in `onStart`. The hooks must not run Effects.
+- `Supervisor.fromEffect` -> `none`: A Supervisor no longer has a `value`; use the Effect directly where you read `value`.
 
 - `Supervisor.none` -> `undefined`: There is no no-op Supervisor: `undefined` means none. Provide `undefined` to `Supervisor.Supervisor` to opt a region's forks out.
 

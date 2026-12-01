@@ -15,7 +15,7 @@
   note: "The ChildProcessHandle marker is internal in v4; use the ChildProcessHandle interface."
 "@effect/platform/CommandExecutor#Signal":
   replacement: "ChildProcess.Signal"
-  note: "Moved to effect/process/ChildProcess. The union also includes `SIGEMT`, so every v3 signal name is still accepted."
+  note: "Moved to effect/process/ChildProcess."
 "@effect/platform/CommandExecutor#TypeId":
   replacement: "none"
   note: "The Context.Service class replaces the public executor type-id alias."
