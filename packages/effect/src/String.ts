@@ -657,8 +657,8 @@ export const charCodeAt: {
 export const substring: {
   (start: number, end?: number): (self: string) => string
   (self: string, start: number, end?: number): string
-} = (a: string | number, b?: number, c?: number): any =>
-  typeof a === "string" ? a.substring(b!, c) : (self: string) => self.substring(a, b)
+} = (a: string | number, b?: any, c?: number): any =>
+  typeof a === "string" ? a.substring(b, c) : (self: string) => self.substring(a, b)
 
 /**
  * Returns the character at the specified relative index safely, or `None` if the index is out of bounds.
@@ -747,8 +747,10 @@ export const indexOf: {
   (self: string, searchString: string): Option.Option<number>
 } = dual(
   2,
-  (self: string, searchString: string): Option.Option<number> =>
-    Option.filter(Option.some(self.indexOf(searchString)), number.isGreaterThanOrEqualTo(0))
+  (self: string, searchString: string): Option.Option<number> => {
+    const i = self.indexOf(searchString)
+    return i < 0 ? Option.none() : Option.some(i)
+  }
 )
 
 /**
@@ -772,8 +774,10 @@ export const lastIndexOf: {
   (self: string, searchString: string): Option.Option<number>
 } = dual(
   2,
-  (self: string, searchString: string): Option.Option<number> =>
-    Option.filter(Option.some(self.lastIndexOf(searchString)), number.isGreaterThanOrEqualTo(0))
+  (self: string, searchString: string): Option.Option<number> => {
+    const i = self.lastIndexOf(searchString)
+    return i < 0 ? Option.none() : Option.some(i)
+  }
 )
 
 /**
@@ -798,7 +802,7 @@ export const lastIndexOf: {
 export const localeCompare: {
   (that: string, locales?: Array<string>, options?: Intl.CollatorOptions): (self: string) => Ordering.Ordering
   (self: string, that: string, locales?: Array<string>, options?: Intl.CollatorOptions): Ordering.Ordering
-} = (a: string, b?: string | Array<string>, c?: any, d?: Intl.CollatorOptions): any =>
+} = (a: string, b?: any, c?: any, d?: Intl.CollatorOptions): any =>
   typeof b === "string"
     ? number.sign(a.localeCompare(b, c, d))
     : (self: string) => number.sign(self.localeCompare(a, b, c))
@@ -931,8 +935,8 @@ export const toWellFormed = (self: string): string =>
 export const padEnd: {
   (maxLength: number, fillString?: string): (self: string) => string
   (self: string, maxLength: number, fillString?: string): string
-} = (a: string | number, b?: number | string, c?: string): any =>
-  typeof a === "string" ? a.padEnd(b as number, c) : (self: string) => self.padEnd(a, b as string | undefined)
+} = (a: string | number, b?: any, c?: string): any =>
+  typeof a === "string" ? a.padEnd(b, c) : (self: string) => self.padEnd(a, b)
 
 /**
  * Pads the string from the start with a given fill string to a specified length.
@@ -953,8 +957,8 @@ export const padEnd: {
 export const padStart: {
   (maxLength: number, fillString?: string): (self: string) => string
   (self: string, maxLength: number, fillString?: string): string
-} = (a: string | number, b?: number | string, c?: string): any =>
-  typeof a === "string" ? a.padStart(b as number, c) : (self: string) => self.padStart(a, b as string | undefined)
+} = (a: string | number, b?: any, c?: string): any =>
+  typeof a === "string" ? a.padStart(b, c) : (self: string) => self.padStart(a, b)
 
 /**
  * Repeats the string the specified number of times.
