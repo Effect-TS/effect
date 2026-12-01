@@ -2227,8 +2227,14 @@ const build = (
         const next = replace ? printed : current.url
         if (changed || next !== current.url) {
           // A new entry or a rewritten one, and no route change.
-          if (replace) replaceNow(next + hash, writeState({ index }))
-          else {
+          if (replace) {
+            const currentState = queued !== undefined ? queued.state : history.current().state
+            const state = readState(currentState)?.index === index ? currentState : writeState({ index })
+            replaceNow(next + hash, state)
+            if (pending !== undefined && pending.index === index && next !== current.url) {
+              pending = { ...pending, location: { ...pending.location, url: next } }
+            }
+          } else {
             flush()
             leave()
             index++
@@ -2460,7 +2466,7 @@ const build = (
           )
         }
         settle({
-          location: { ...done.location, url: current.url },
+          location: done.location,
           from: done.from,
           index: done.index,
           container: root.container,

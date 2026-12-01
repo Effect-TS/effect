@@ -990,7 +990,7 @@ describe("Router", { concurrent: false }, () => {
   })
 
   it.effect("settles a navigation once the new page's Layer is built", () => {
-    const { layer, settled } = setup()
+    const { history, layer, settled } = setup()
     return run(
       layer,
       Effect.gen(function*() {
@@ -1003,13 +1003,16 @@ describe("Router", { concurrent: false }, () => {
         assert.deepStrictEqual(settled.map((done) => done.title), [
           "Home · App"
         ])
-        // Rewriting the URL before the navigation settles updates the settled URL too.
+        // Rewriting the pending entry's URL updates its settle, but rewriting another entry does not.
         yield* router.replace(AppRoute.Slow())
+        yield* router.navigate("/slow#top")
+        yield* router.navigate("/slow?utm=2", { replace: true })
         yield* TestClock.adjust("1 second")
         yield* TestHost.settle
-        assert.deepStrictEqual(settled.map((done) => [done.title, done.location.url]), [
-          ["Home · App", "/"],
-          ["Slow · App", "/slow"]
+        assert.deepStrictEqual(history.entries(), ["/", "/slow", "/slow?utm=2"])
+        assert.deepStrictEqual(settled.map((done) => [done.title, done.index, done.location.url]), [
+          ["Home · App", 0, "/"],
+          ["Slow · App", 1, "/slow"]
         ])
       })
     )
