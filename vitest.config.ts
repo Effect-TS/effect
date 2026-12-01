@@ -232,7 +232,8 @@ export default defineConfig({
           : {}
       ),
       ...project("@effect/sql-pg", "packages/sql/pg"),
-      ...project("@effect/sql-pglite", "packages/sql/pglite"),
+      // A PGlite instance costs hundreds of MB, so these files run one at a time.
+      ...project("@effect/sql-pglite", "packages/sql/pglite", true, { test: { fileParallelism: false } }),
       ...project("@effect/sql-sqlite-bun", "packages/sql/sqlite-bun"),
       ...project(
         "@effect/sql-sqlite-do",
