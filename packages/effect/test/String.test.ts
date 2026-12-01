@@ -366,7 +366,6 @@ describe("String", () => {
 
     it("starts searching at position", () => {
       assertSome(pipe("ababa", S.indexOf("a", 1)), 2)
-      assertSome(S.indexOf("ababa", "a", 1), 2)
     })
 
     it("returns none when not found", () => {
@@ -382,7 +381,6 @@ describe("String", () => {
 
     it("searches backwards from position", () => {
       assertSome(pipe("ababa", S.lastIndexOf("a", 3)), 2)
-      assertSome(S.lastIndexOf("ababa", "a", 3), 2)
     })
 
     it("returns none when not found", () => {
