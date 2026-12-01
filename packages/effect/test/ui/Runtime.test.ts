@@ -5536,40 +5536,42 @@ describe("Runtime", () => {
         provideHost
       ))
 
-    it.effect("a beforeCommit mount starts before the host's commit, and another after it", () => {
+    it.effect("a beforeCommit mount starts and updates before the host's commit, and another after it", () => {
       const order: Array<string> = []
       const host = TestHost.makeHost()
-      const Before = Mount.make(
-        "Before",
-        { args: {}, beforeCommit: true },
-        () => Effect.sync(() => (order.push("before"), Component.noop))
-      )
-      const After = Mount.make(
-        "After",
-        { args: {} },
-        () => Effect.sync(() => (order.push("after"), Component.noop))
-      )
-      const Msg = UiSchema.TaggedEnum({ Show: {} })
-      const Shows = Component.define({
-        name: "Shows",
-        model: Schema.Boolean,
+      const track = (name: string, beforeCommit: boolean) =>
+        Mount.make(
+          name,
+          { args: { n: Schema.Number }, beforeCommit },
+          (_node, _args, changes) =>
+            Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`${name} ${n}`)))
+              .pipe(Effect.as(Component.noop))
+        )
+      const Before = track("before", true)
+      const After = track("after", false)
+      const Msg = UiSchema.TaggedEnum({ Advance: {} })
+      const Counter = Component.define({
+        name: "Counter",
+        model: Schema.Number,
         message: Msg,
         elements: Tiny
       }).make({
-        init: () => false,
-        update: () => true,
-        view: (h, shown) =>
-          shown
-            ? h.box(h.field.onMount(After()), h.field.onMount(Before()))
+        init: () => 0,
+        update: ($) => $.model + 1,
+        view: (h, n) =>
+          n > 0
+            ? h.box(h.field.onMount(After({ n })), h.field.onMount(Before({ n })))
             : h.box()
       })
       return Effect.gen(function*() {
-        const root = yield* TestHost.mount(Shows, {})
+        const root = yield* TestHost.mount(Counter, {})
         yield* TestHost.settle
         order.length = 0
-        root.send(Msg.Show())
+        root.send(Msg.Advance())
         yield* TestHost.settle
-        assert.deepStrictEqual(order, ["before", "commit", "after"])
+        root.send(Msg.Advance())
+        yield* TestHost.settle
+        assert.deepStrictEqual(order, ["before 1", "commit", "after 1", "before 2", "commit", "after 2"])
       }).pipe(
         Effect.provide(
           Renderer.layer({
@@ -5581,6 +5583,116 @@ describe("Runtime", () => {
             }
           })
         ),
+        provideHost
+      )
+    })
+
+    it.effect("a late subscriber starts with the latest published args, not an uncommitted render", () => {
+      let stream: Stream.Stream<{ readonly n: number }> | undefined
+      let sample = false
+      let duringCommit: Option.Option<{ readonly n: number }> | undefined
+      const host = TestHost.makeHost()
+      const Watch = Mount.make(
+        "Watch",
+        { args: { n: Schema.Number } },
+        (_node, _args, changes) => Effect.sync(() => (stream = changes, Component.noop))
+      )
+      const Page = Component.define({
+        name: "Page",
+        model: Schema.Number,
+        message: Schema.Number,
+        elements: Tiny
+      }).make({
+        init: () => 0,
+        update: (_, n) => n,
+        view: (h, n) => h.field.onMount(Watch({ n }))
+      })
+      return Effect.gen(function*() {
+        const root = yield* TestHost.mount(Page, {})
+        yield* TestHost.settle
+        root.send(1)
+        yield* TestHost.settle
+        sample = true
+        root.send(2)
+        yield* TestHost.settle
+        assert.deepStrictEqual(duringCommit, Option.some({ n: 1 }))
+        assert.deepStrictEqual(yield* Stream.runHead(stream!), Option.some({ n: 2 }))
+      }).pipe(
+        Effect.provide(Renderer.layer({
+          ...host,
+          runsMounts: true,
+          commit: () => {
+            host.commit?.()
+            if (sample) duringCommit = Effect.runSync(Stream.runHead(stream!))
+          }
+        })),
+        provideHost
+      )
+    })
+
+    it.effect("skips superseded and removed mount deliveries across a re-entrant host commit", () => {
+      const order: Array<string> = []
+      const host = TestHost.makeHost()
+      let redraw: (() => void) | undefined
+      const Watch = Mount.make(
+        "Watch",
+        { args: { n: Schema.Number } },
+        (_node, _args, changes) =>
+          Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`args ${n}`)))
+            .pipe(Effect.as(Component.noop))
+      )
+      const Gone = Mount.make(
+        "Gone",
+        { args: {} },
+        () => Effect.sync(() => order.push("gone")).pipe(Effect.as(Component.noop))
+      )
+      const Child = Component.define({
+        name: "Child",
+        model: Schema.Null,
+        message: Schema.Literal("Ping"),
+        elements: Tiny
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.label.on("click", "Ping").children("ping")
+      })
+      const Page = Component.define({
+        name: "Page",
+        model: Schema.Number,
+        message: Schema.Number,
+        elements: Tiny
+      }).make({
+        init: () => 0,
+        update: (_, n) => n,
+        view: (h, n) =>
+          h.box(
+            h.field.onMount(Watch({ n })),
+            Child(h, {}),
+            n === 1 ? h.field.onMount(Gone()) : null
+          )
+      })
+      return Effect.gen(function*() {
+        const root = yield* TestHost.mount(Page, {})
+        yield* TestHost.settle
+        order.length = 0
+        redraw = () => {
+          redraw = undefined
+          root.send(2)
+          click(root, "ping")
+        }
+        root.send(1)
+        yield* TestHost.settle
+        assert.deepStrictEqual(order, ["commit", "commit", "args 2"])
+      }).pipe(
+        Effect.provide(Renderer.layer({
+          ...host,
+          runsMounts: true,
+          commit: () => {
+            host.commit?.()
+            order.push("commit")
+            redraw?.()
+          }
+        })),
         provideHost
       )
     })

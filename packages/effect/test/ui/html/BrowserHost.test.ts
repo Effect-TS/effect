@@ -5103,19 +5103,19 @@ describe("BrowserHost", { concurrent: false }, () => {
       expect(interruptors).toEqual([[closer], [closer]])
     }).pipe(Effect.scoped))
 
-  it.effect("runs a mount's start, new args and release in the task that commits them", () =>
+  it.effect("runs a mount's start, new args and release in the task that commits them, with that commit's DOM", () =>
     Effect.gen(function*() {
       const log: Array<string> = []
       const Logged = Mount.make(
         "Logged",
         { args: { n: Schema.Number } },
-        (_node, _args, changes) =>
+        (node: HTMLParagraphElement, _args, changes) =>
           Effect.addFinalizer(() => Effect.sync(() => log.push("release")))
             .pipe(
               Effect.andThen(
                 Stream.runForEach(
                   changes,
-                  ({ n }) => Effect.sync(() => log.push(`args ${n}`))
+                  ({ n }) => Effect.sync(() => log.push(`args ${n}, sibling ${node.nextElementSibling?.textContent}`))
                 )
               ),
               Effect.as(Component.noop)
@@ -5131,7 +5131,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         view: (h, n) =>
           n === null
             ? h.span("none")
-            : h.p.onMount(Logged({ n })).children("held")
+            : h.div(h.p.onMount(Logged({ n })).children("held"), h.span(String(n)))
       })
       const app = yield* container
       const root = yield* BrowserHost.mountEffect(Page, {}, app)
@@ -5142,7 +5142,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           await Promise.resolve()
         }
       })
-      expect(log).toEqual(["args 1", "args 2", "release"])
+      expect(log).toEqual(["args 1, sibling 1", "args 2, sibling 2", "release"])
     }).pipe(Effect.scoped, Effect.provide(HtmlScheduler.layer({ budget: 0 }))))
 
   it.effect(
