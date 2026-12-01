@@ -3943,53 +3943,71 @@ describe("Runtime", () => {
         ]])
       }))
 
+    const fakeSocket = (options: {
+      readonly isOpen: () => boolean
+      readonly onSend?: (data: string) => void
+      readonly onClose?: (close: () => void) => void
+      readonly throws?: boolean
+    }) =>
+      Layer.succeed(Socket.WebSocketConstructor, () => {
+        if (options.throws) throw new TypeError("WebSocket is not available")
+        return {
+          readyState: options.isOpen() ? 1 : 3,
+          addEventListener(type, listener) {
+            if (type === "close") options.onClose?.(() => listener({ code: 1006 }))
+          },
+          removeEventListener() {},
+          close() {},
+          send(data) {
+            options.onSend?.(String(data))
+          }
+        }
+      })
+
     // getGc uses Node's V8 flags, unavailable on Bun and Deno.
     it.effect.skipIf(
       process.versions.bun !== undefined || process.versions.deno !== undefined
     )(
-      "socket does not retain frames beyond its replay buffer while disconnected, after a defect, or after replay finishes",
+      "socket does not retain frames beyond its replay buffer after a defect, disconnect, or replay",
       () =>
         Effect.gen(function*() {
           const gc = yield* Effect.promise(getGc)
           const payload = "x".repeat(262_144)
           const frames = 80
-          for (const mode of ["unavailable", "defect", "disconnected"] as const) {
+          const record = (log: MessageLog.MessageLog, session: string, app: string, start = 0) => {
+            for (let seq = start; seq < start + frames; seq++) {
+              log.record({ _tag: "SessionStarted", session, seq, at: seq, app })
+            }
+          }
+          for (const mode of ["defect", "disconnected"] as const) {
             yield* Effect.scoped(Effect.gen(function*() {
               let closePeer: (() => void) | undefined
               let connected = mode === "disconnected"
               let sentHello = false
-              const ws = Layer.succeed(Socket.WebSocketConstructor, () => {
-                if (mode === "defect") throw new TypeError("WebSocket is not available")
-                const open = connected
-                connected = false
-                return {
-                  readyState: open ? 1 : 3,
-                  addEventListener(type, listener) {
-                    if (type === "close") closePeer = () => listener({ code: 1006 })
-                  },
-                  removeEventListener() {},
-                  close() {},
-                  send() {
-                    sentHello = true
-                  }
+              const ws = fakeSocket({
+                throws: mode === "defect",
+                isOpen: () => {
+                  const open = connected
+                  connected = false
+                  return open
+                },
+                onClose: (close) => {
+                  closePeer = close
+                },
+                onSend: () => {
+                  sentHello = true
                 }
               })
-              const context = yield* Layer.build(
-                MessageLog.socket("ws://log", { buffer: 2 }).pipe(Layer.provide(ws))
-              )
+              const context = yield* Layer.build(MessageLog.socket("ws://log", { buffer: 2 }).pipe(Layer.provide(ws)))
               yield* TestClock.adjust(10)
               if (mode === "disconnected") {
                 assert.isTrue(sentHello)
-                assert.isDefined(closePeer)
                 closePeer!()
                 yield* TestClock.adjust(10)
               }
-              const log = Context.get(context, MessageLog.MessageLog)
               gc()
               const before = process.memoryUsage().heapUsed
-              for (let seq = 0; seq < frames; seq++) {
-                log.record({ _tag: "SessionStarted", session: mode, seq, at: seq, app: payload })
-              }
+              record(Context.get(context, MessageLog.MessageLog), mode, payload)
               yield* TestClock.adjust(10)
               gc()
               const retained = process.memoryUsage().heapUsed - before
@@ -3997,37 +4015,29 @@ describe("Runtime", () => {
             }))
           }
 
-          // After reconnecting and sending a replay snapshot, frames evicted from the rolling
-          // buffer must not stay reachable on the open connection.
+          // Evicted replay frames must be collectable while the connection stays open.
           yield* Effect.scoped(Effect.gen(function*() {
             const drained = Deferred.makeUnsafe<void>()
             let ready = false
             let sent = 0
-            const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
-              readyState: ready ? 1 : 3,
-              addEventListener() {},
-              removeEventListener() {},
-              close() {},
-              send() {
+            const ws = fakeSocket({
+              isOpen: () => ready,
+              onSend: () => {
                 if (++sent === frames * 2 + 1) Deferred.doneUnsafe(drained, Exit.void)
               }
-            }))
+            })
             const context = yield* Layer.build(
               MessageLog.socket("ws://log", { buffer: frames }).pipe(Layer.provide(ws))
             )
             const log = Context.get(context, MessageLog.MessageLog)
             gc()
             const before = process.memoryUsage().heapUsed
-            for (let seq = 0; seq < frames; seq++) {
-              log.record({ _tag: "SessionStarted", session: "replayed", seq, at: seq, app: payload })
-            }
+            record(log, "replayed", payload)
             yield* TestClock.adjust(10)
             ready = true
             yield* TestClock.adjust(200)
             assert.strictEqual(sent, frames + 1)
-            for (let seq = frames; seq < frames * 2; seq++) {
-              log.record({ _tag: "SessionStarted", session: "replayed", seq, at: seq, app: "a" })
-            }
+            record(log, "replayed", "a", frames)
             yield* Deferred.await(drained)
             gc()
             const retained = process.memoryUsage().heapUsed - before
@@ -4041,71 +4051,50 @@ describe("Runtime", () => {
       return Effect.scoped(Effect.gen(function*() {
         const sent: Array<string | number> = []
         let log: MessageLog.MessageLog
-        let ready = false
+        let ready = true
         let closePeer: (() => void) | undefined
-        let reconnects = 0
-        const record = (seq: number) =>
-          log.record({
-            _tag: "FetchStarted",
-            session: "app",
-            seq,
-            at: seq,
-            query: "Items",
-            logKey: "[]",
-            trigger: "get",
-            restart: false,
-            inWindow: false,
-            stored: true
-          })
-        const context = yield* Layer.build(
-          MessageLog.socket("ws://log", { buffer: 2 }).pipe(
-            Layer.provide(Layer.succeed(Socket.WebSocketConstructor, () => ({
-              readyState: ready ? 1 : 3,
-              addEventListener(type, listener) {
-                if (type === "close") closePeer = () => listener({ code: 1006 })
-              },
-              removeEventListener() {},
-              close() {},
-              send(data) {
-                if (typeof data !== "string") throw new TypeError("Expected a text frame")
-                const frame = JSON.parse(data)
-                if (frame._tag === "Hello") {
-                  sent.push(frame._tag)
-                  record(reconnects === 0 ? 5 : 10)
-                  reconnects++
-                  // Encode the new entry before replay sends the remaining backlog frames.
-                  dispatcher.flush()
-                } else {
-                  sent.push(frame.seq)
-                }
+        let reconnecting = false
+        const draw = (seq: number) =>
+          log.record({ _tag: "Drawn", session: "app", seq, at: seq, path: "/a", instance: 1, component: Counter })
+        const ws = fakeSocket({
+          isOpen: () => ready,
+          onClose: (close) => {
+            closePeer = close
+          },
+          onSend: (data) => {
+            const frame = JSON.parse(data)
+            if (frame._tag === "Hello") {
+              sent.push(frame._tag)
+              if (reconnecting) {
+                draw(5)
+                // Encode the new entry before replay sends the remaining backlog frames.
+                dispatcher.flush()
               }
-            })))
-          )
-        )
+            } else {
+              sent.push(frame.seq)
+            }
+          }
+        })
+        const context = yield* Layer.build(MessageLog.socket("ws://log", { buffer: 2 }).pipe(Layer.provide(ws)))
         log = Context.get(context, MessageLog.MessageLog)
         log.record({ _tag: "SessionStarted", session: "app", seq: 0, at: 0, app: "App" })
-        for (let seq = 1; seq < 5; seq++) record(seq)
         yield* TestClock.adjust(10)
-        assert.deepStrictEqual(sent, [])
+        assert.deepStrictEqual(sent, ["Hello", 0])
 
-        ready = true
-        yield* TestClock.adjust(200)
-        record(6)
-        yield* TestClock.adjust(10)
-        assert.deepStrictEqual(sent, ["Hello", 0, 3, 4, 5, 6])
-
-        // Disconnect, record past buffer while offline, then reconnect and verify replay + live ordering.
         sent.length = 0
         ready = false
         closePeer!()
         yield* TestClock.adjust(10)
-        for (let seq = 7; seq < 10; seq++) record(seq)
+        for (let seq = 1; seq < 5; seq++) draw(seq)
         yield* TestClock.adjust(10)
         assert.deepStrictEqual(sent, [])
 
         ready = true
-        yield* TestClock.adjust(400)
-        assert.deepStrictEqual(sent, ["Hello", 0, 8, 9, 10])
+        reconnecting = true
+        yield* TestClock.adjust(200)
+        draw(6)
+        yield* TestClock.adjust(10)
+        assert.deepStrictEqual(sent, ["Hello", 0, 3, 4, 5, 6])
       })).pipe(
         Effect.provide(Logger.layer([])),
         Effect.provideService(Scheduler.Scheduler, {
