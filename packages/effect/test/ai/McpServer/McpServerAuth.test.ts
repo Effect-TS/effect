@@ -116,9 +116,11 @@ describe("McpServerAuth", () => {
 
       for (const { expectedText, makeServer, tokenClaims } of cases) {
         let toolCalls = 0
-        const harness = yield* makeHttpHarness(makeServer(makeRegistrations(() => {
-          toolCalls++
-        })).pipe(Layer.provide(jwks)))
+        const harness = yield* makeHttpHarness(
+          makeServer(makeRegistrations(() => {
+            toolCalls++
+          })).pipe(Layer.provide(jwks))
+        )
 
         // Metadata document is public.
         const metadata = yield* Effect.promise(() =>
@@ -139,9 +141,7 @@ describe("McpServerAuth", () => {
         assert.strictEqual(toolCalls, 0)
 
         for (const method of ["GET", "DELETE", "OPTIONS"] as const) {
-          const response = yield* Effect.promise(() =>
-            harness.handler(new Request("http://localhost/mcp", { method }))
-          )
+          const response = yield* Effect.promise(() => harness.handler(new Request("http://localhost/mcp", { method })))
           assert.strictEqual(response.status, 401)
           assert.strictEqual(response.headers.get("www-authenticate"), challenge)
         }
