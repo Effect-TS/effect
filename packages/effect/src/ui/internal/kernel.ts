@@ -966,7 +966,7 @@ export const authorOf = (inst: Instance): Instance =>
     ? inst.parent!
     : inst
 
-// A round is one outermost render an author writes, its own or a closure's.
+// Nested renders by the same author share a round; independent closure renders start a new one.
 const write = (by: Instance): void => {
   if (by.writing++ === 0 && by.kept !== undefined) by.kept.round++
 }
