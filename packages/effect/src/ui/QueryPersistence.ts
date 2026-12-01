@@ -213,13 +213,10 @@ export const layerKvs = (options: {
           { concurrency: "unbounded", discard: true }
         )
       })
-      const wait = Effect.suspend(() =>
-        immediate.isOpen() ? Effect.void : Effect.raceFirst(Effect.sleep(1000), immediate.await)
-      )
       // Added before the fiber, so it runs after the fiber's interruption: what is left goes out once.
       yield* Effect.addFinalizer(() => flush)
       yield* latch.await.pipe(
-        Effect.andThen(wait),
+        Effect.andThen(Effect.raceFirst(Effect.sleep(1000), immediate.await)),
         Effect.andThen(Effect.uninterruptible(flush)),
         Effect.forever,
         Effect.forkScoped

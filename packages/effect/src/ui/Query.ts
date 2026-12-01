@@ -7013,10 +7013,7 @@ const buildCache = (
       const was = last
       last = value
       if (disposed || settleOnce) return
-      if (trigger === "visibility" && was && !value) {
-        persistence?.flush()
-        return
-      }
+      if (trigger === "visibility" && was && !value) persistence?.flush()
       if (was || !value || paused()) return
       edgePass(trigger)
     })
