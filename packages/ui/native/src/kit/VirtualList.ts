@@ -345,7 +345,9 @@ const aim = (
     if (target !== null) {
       to = waiting.target._tag === "End"
         ? -1
-        : Math.max(0, Math.round(originOf(model, props) + target))
+        // Unrounded, so native rounds it to its own pixels: whole points
+        // are up to half a point off on a 2.625x Android screen.
+        : Math.max(0, originOf(model, props) + target)
     }
   }
   if (to === null) return { model, command: null }

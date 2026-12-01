@@ -177,21 +177,19 @@ describe("VirtualList", () => {
     assert.deepStrictEqual(list.scrolls(), [20 + 500 * 40])
     assert.include(list.children(), " 500 ")
 
-    // Every item measured so far is 80 tall, so the rest are taken to be too.
-    await list.measure(500, 20 + 500 * 40, 80)
-    assert.deepStrictEqual(list.scrolls(), [20 + 500 * 40, 20 + 500 * 80])
+    // Every item measured so far is 80.125 tall, so the rest are taken to be
+    // too. The target keeps its fraction, which native rounds to its pixels.
+    await list.measure(500, 20 + 500 * 40, 80.125)
+    const target = 20 + 500 * 80.125
+    assert.deepStrictEqual(list.scrolls(), [20 + 500 * 40, target])
 
     // Native can land elsewhere, as Android does when it runs the scroll
     // before the mount and then anchors the mount's shift on top of it.
-    await list.scrollTo(20 + 500 * 80 - 3000, 40020)
-    assert.deepStrictEqual(list.scrolls(), [
-      20 + 500 * 40,
-      20 + 500 * 80,
-      20 + 500 * 80
-    ])
+    await list.scrollTo(target - 3000, 40020)
+    assert.deepStrictEqual(list.scrolls(), [20 + 500 * 40, target, target])
 
     // Once there, a drag drops the request.
-    await list.scrollTo(20 + 500 * 80, 20 + 1000 * 80)
+    await list.scrollTo(target, 20 + 1000 * 80)
     await list.emit(list.scroll(), "topScrollBeginDrag", {})
     await list.measure(501, 20 + 501 * 80, 60)
     assert.strictEqual(list.scrolls().length, 3)
