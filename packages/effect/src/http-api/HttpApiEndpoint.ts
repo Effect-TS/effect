@@ -1243,6 +1243,10 @@ type ParsePathParamName<Rest extends string, Acc extends string = ""> = Rest ext
 
 type SegmentPathParam<Segment extends string> = Segment extends `:${infer Rest}` ? ParsePathParamName<Rest> : never
 
+type IsWord<S extends string, HasChar extends boolean = false> = S extends "" ? HasChar
+  : S extends `${infer Char}${infer Tail}` ? Char extends PathParamWordChar ? IsWord<Tail, true> : false
+  : false
+
 type SkipParens<S extends string, Depth extends ReadonlyArray<unknown> = [unknown]> = Depth extends [] ? S
   : S extends `\\${infer _Esc}${infer Rest}` ? SkipParens<Rest, Depth>
   : S extends `${infer Char}${infer Rest}` ? Char extends "(" ? SkipParens<Rest, [...Depth, unknown]>
@@ -1250,18 +1254,40 @@ type SkipParens<S extends string, Depth extends ReadonlyArray<unknown> = [unknow
     : SkipParens<Rest, Depth>
   : ""
 
-type NextSegment<S extends string> = S extends `${infer Before}/${infer After}` ?
-  Before extends `${string}:${string}(${infer Inside}` ? NextSegment<SkipParens<`${Inside}/${After}`>>
+type ScanSegmentForSlash<Before extends string, After extends string, Declared extends string> = Before extends
+  `${string}:${infer Rest}` ? Rest extends `:${infer AfterDouble}` ? ScanSegmentForSlash<AfterDouble, After, Declared>
+  : Rest extends `${infer Name}(${infer Inside}` ?
+    IsWord<Name> extends true ? Name extends Declared ? NextSegment<SkipParens<`${Inside}/${After}`>, Declared>
+      : ScanSegmentForSlash<Rest, After, Declared>
+    : ScanSegmentForSlash<Rest, After, Declared>
+  : After
+  : After
+
+type NextSegment<S extends string, Declared extends string> = S extends `${infer Before}/${infer After}` ?
+  Before extends `${string}:${string}(${string}` ? ScanSegmentForSlash<Before, After, Declared>
   : After
   : ""
 
-type PathParamNamesWithParens<Path extends string, Acc extends string = never> = Path extends `${string}:${string}` ?
-  PathParamNamesWithParens<NextSegment<Path>, Acc | SegmentPathParam<Path>>
+type AdvanceSegment<Path extends string, Declared extends string> = Path extends `:${infer Name}(${infer AfterParen}` ?
+  IsWord<Name> extends true ? NextSegment<SkipParens<AfterParen>, Declared>
+  : NextSegment<Path, Declared>
+  : NextSegment<Path, Declared>
+
+type PathParamNamesWithParens<
+  Path extends string,
+  Declared extends string,
+  Acc extends string = never
+> = Path extends `${string}:${string}` ?
+  PathParamNamesWithParens<AdvanceSegment<Path, Declared>, Declared, Acc | SegmentPathParam<Path>>
   : Acc
 
-type PathParamNames<Path extends string, Acc extends string = never> = Path extends `${string}:${string}` ?
-  Path extends `${string}(${string}` ? PathParamNamesWithParens<Path, Acc>
-  : Path extends `${infer Segment}/${infer Rest}` ? PathParamNames<Rest, Acc | SegmentPathParam<Segment>>
+type PathParamNames<
+  Path extends string,
+  Declared extends string,
+  Acc extends string = never
+> = Path extends `${string}:${string}` ?
+  Path extends `${string}(${string}` ? PathParamNamesWithParens<Path, Declared, Acc>
+  : Path extends `${infer Segment}/${infer Rest}` ? PathParamNames<Rest, Declared, Acc | SegmentPathParam<Segment>>
   : Acc | SegmentPathParam<Path>
   : Acc
 
@@ -1289,14 +1315,19 @@ type DeclaredParamKeys<Params> = 0 extends 1 & Params ? string
   : ClosedEncodedKeys<Params>
 
 type PathParamKey<Path extends string, Params> = Path extends `${string}:${string}` ?
-  [Exclude<PathParamNames<Path>, DeclaredParamKeys<Params>>] extends [never] ? "ok" : "err"
+  [Exclude<PathParamNames<Path, DeclaredParamKeys<Params>>, DeclaredParamKeys<Params>>] extends [never] ? "ok" : "err"
   : "ok"
 
 type ValidatePathParams<Path extends string, Params> = [Params] extends [never] ? unknown
   : {
     readonly ok: unknown
-    readonly err: { readonly "~missing path params": Exclude<PathParamNames<Path>, DeclaredParamKeys<Params>> }
-  }[PathParamKey<Path, Params>]
+    readonly err: {
+      readonly "~missing path params": Exclude<
+        PathParamNames<Path, DeclaredParamKeys<Params>>,
+        DeclaredParamKeys<Params>
+      >
+    }
+  }["err" extends PathParamKey<Path, Params> ? "err" : "ok"]
 
 type ErrorSchema<S> = S extends HttpApiSchema.WithHeaders<infer Inner, Schema.Top> ? Inner : S
 

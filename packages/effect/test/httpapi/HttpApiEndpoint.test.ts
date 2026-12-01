@@ -89,6 +89,14 @@ describe("HttpApiEndpoint path parameter validation", () => {
       () => HttpApiEndpoint.get("regexSlash", "/:id([^/:x.]+)/:postId", { params: { id: Schema.String } as any }),
       /missing path parameter ":postId"/
     )
+    assert.throws(
+      () => HttpApiEndpoint.get("literalParen", "/offers:resolve(/:id/detail)", { params: {} as any }),
+      /missing path parameter ":id"/
+    )
+    assert.throws(
+      () => HttpApiEndpoint.get("escapedParen", "/items/::literal(/:id", { params: {} as any }),
+      /missing path parameter ":id"/
+    )
   })
 
   it("validates against encoded wire keys in both codec modes", () => {

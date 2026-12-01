@@ -98,6 +98,15 @@ describe("HttpApiEndpoint", () => {
       expect(HttpApiEndpoint.get).type.not.toBeCallableWith("regexSlash", "/:id([^/:x.]+)/:postId", {
         params: { id: Schema.String }
       })
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("literalParen", "/offers:resolve(/:id/detail)", {
+        params: {}
+      })
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("escapedParen", "/items/::literal(/:id", {
+        params: {}
+      })
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("unionPath", hole<"/users/:id" | "/status">(), {
+        params: {}
+      })
       expect(HttpApiEndpoint.post).type.not.toBeCallableWith("dynamicPrefix", hole<`/${string}/:entityId`>(), {
         params: { other: Schema.String }
       })
@@ -140,6 +149,7 @@ describe("HttpApiEndpoint", () => {
       HttpApiEndpoint.get("union", "/users/:a", {
         params: Schema.Union([Schema.Struct({ a: Schema.String }), Schema.Struct({ b: Schema.String })])
       })
+      HttpApiEndpoint.get("unionPathOk", hole<"/users/:id" | "/status">(), { params: { id: Schema.String } })
       HttpApiEndpoint.post("dynamicPrefix", hole<`/${string}/:entityId`>(), {
         params: { entityId: Schema.String }
       })

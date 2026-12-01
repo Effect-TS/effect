@@ -4,6 +4,7 @@ import * as SchemaAST from "../../SchemaAST.ts"
 
 const emptyParamNames: ReadonlySet<string> = new Set()
 const segmentParamRegex = /:(\w+)(?:$|[/?(.:-])/y
+const wordParamRegex = /:(\w+)/y
 
 function skipParenthesized(path: string, index: number): number {
   let depth = 1
@@ -56,17 +57,15 @@ export function assertPathParams(
           i += 2
           continue
         }
-        i++
-        while (i < path.length) {
-          const code = path.charCodeAt(i)
-          if (code === 47 || code === 45 || code === 46 || code === 58) break
-          if (code === 40) {
+        wordParamRegex.lastIndex = i
+        const match = wordParamRegex.exec(path)
+        if (match !== null && paramNames.has(match[1])) {
+          i += match[0].length
+          if (path.charCodeAt(i) === 40) {
             i = skipParenthesized(path, i)
-            break
           }
-          i++
+          continue
         }
-        continue
       }
       i++
     }
