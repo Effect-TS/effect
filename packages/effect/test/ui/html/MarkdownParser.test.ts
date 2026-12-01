@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Option, Schema } from "effect"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 
-const { parseMarkdown, parseMarkdownWithFrontmatter } = MarkdownParser
+const { parseMarkdown, parseMarkdownLenient, parseMarkdownWithFrontmatter } = MarkdownParser
 
 const lines = (...sourceLines: ReadonlyArray<string>): string => sourceLines.join("\n")
 
@@ -264,10 +264,26 @@ describe("parseMarkdown", () => {
       .toThrowError(/Invalid attributes for island "Counter" \(line 1\)/)
   })
 
-  it("rejects task list items", () => {
-    expect(() => parseMarkdown("- [ ] pending")).toThrowError(
-      /Unsupported markdown node "task list item" \(line 1\)/
-    )
+  it("parses unchecked, checked, and ordinary list items", () => {
+    const item = (checked: Option.Option<boolean>, value: string) => ({
+      _tag: "ListItem",
+      checked,
+      blocks: [{ _tag: "Paragraph", content: [{ _tag: "Text", value }] }]
+    })
+
+    expect(parseMarkdown(lines("- [ ] pending", "- [x] done", "- plain")).blocks)
+      .toStrictEqual([
+        {
+          _tag: "List",
+          isOrdered: false,
+          startNumber: Option.none(),
+          items: [
+            item(Option.some(false), "pending"),
+            item(Option.some(true), "done"),
+            item(Option.none(), "plain")
+          ]
+        }
+      ])
   })
 
   it("rejects inline directives", () => {
@@ -551,5 +567,66 @@ describe("parseMarkdownWithFrontmatter", () => {
     ).toThrowError(
       /\(line 5\)/
     )
+  })
+})
+
+describe("parseMarkdownLenient", () => {
+  it("keeps unsupported constructs as source text and reports each one by line", () => {
+    const source = lines(
+      "---",
+      "title: Notes",
+      "---",
+      "",
+      "| Step | Note |",
+      "| - | - |",
+      "| 7 | leak<br>drip |",
+      "",
+      "See [the guide][guide].",
+      "",
+      "[guide]: /guide",
+      "",
+      "[click](javascript:alert(1))",
+      "",
+      ":::Callout",
+      "Stay *calm*.",
+      ":::"
+    )
+    const options: MarkdownParser.Options = { islands: { Note: Schema.Struct({}) } }
+    const text = (value: string) => [{ _tag: "Text", value }]
+    const paragraph = (value: string) => ({ _tag: "Paragraph", content: text(value) })
+    const row = (...cells: ReadonlyArray<string>) => ({
+      _tag: "TableRow",
+      cells: cells.map((value) => ({ _tag: "TableCell", content: text(value) }))
+    })
+
+    const { document, frontmatter, problems } = parseMarkdownLenient(source, options)
+
+    expect(document.blocks).toStrictEqual([
+      { _tag: "ThematicBreak" },
+      { _tag: "Heading", level: 2, content: text("title: Notes") },
+      {
+        _tag: "Table",
+        alignments: ["None", "None"],
+        headerRow: row("Step", "Note"),
+        bodyRows: [row("7", "leak<br>drip")]
+      },
+      paragraph("See [the guide][guide]."),
+      paragraph("[guide]: /guide"),
+      paragraph("[click](javascript:alert(1))"),
+      paragraph(":::Callout"),
+      {
+        _tag: "Paragraph",
+        content: [
+          { _tag: "Text", value: "Stay " },
+          { _tag: "Emphasis", content: text("calm") },
+          { _tag: "Text", value: "." }
+        ]
+      },
+      paragraph(":::")
+    ])
+    expect(frontmatter).toStrictEqual(Option.none())
+    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 11, 13, 15])
+    expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
+    expect(() => Markdown.encodeDocument(document)).not.toThrow()
   })
 })

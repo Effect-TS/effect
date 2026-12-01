@@ -152,6 +152,17 @@ it.layer(TestHost.layer())("view", (it) => {
       )
     }))
 
+  it.effect("renders a disabled checkbox before each task list item's blocks", () =>
+    Effect.gen(function*() {
+      const html = yield* render(parseMarkdown(lines("- [ ] pending", "- [x] done")))
+
+      assert.strictEqual(
+        html,
+        "<div><ul><li><input type=\"checkbox\" disabled><p>pending</p></li>" +
+          "<li><input type=\"checkbox\" disabled checked><p>done</p></li></ul></div>"
+      )
+    }))
+
   it.effect("passes each code block its occurrence index in document order", () =>
     Effect.gen(function*() {
       const received: Array<number> = []
