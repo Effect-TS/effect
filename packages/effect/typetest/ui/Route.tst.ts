@@ -425,6 +425,7 @@ describe("Router.prefetch", () => {
 
     const Mixed = Math.random() > 0.5 ? LazyPerson : HomePage
     expect(Router.page(Mixed, { id: 1 })).type.toBe<Router.Page<GetPerson>>()
+    expect(Router.page).type.not.toBeCallableWith(Mixed)
     const LazyUnion = Component.lazy(
       "Either",
       () => Promise.resolve(Math.random() > 0.5 ? PersonPage : HomePage)
@@ -432,6 +433,7 @@ describe("Router.prefetch", () => {
     expect(Router.page(LazyUnion, { id: 1 })).type.toBe<
       Router.Page<GetPerson>
     >()
+    expect(Router.page).type.not.toBeCallableWith(LazyUnion)
 
     const Erased: Component.Lazy<
       { readonly id: number },

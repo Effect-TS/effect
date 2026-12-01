@@ -1177,6 +1177,11 @@ type PageInput<C> = true extends (
 
 type IsErased<M> = [M] extends [never] ? true : 0 extends (1 & M) ? true : false
 
+// The props every member of a union of pages takes, since the walk can't tell which one it has.
+type PageProps<C> = (C extends unknown ? (props: Component.Props<C>) => void : never) extends (props: infer P) => void ?
+  P
+  : never
+
 interface ErasedPage {
   readonly "Router.page needs the component's Model to find its queries. Pass the component, not a Mountable":
     unique symbol
@@ -1207,8 +1212,8 @@ interface ErasedPage {
  */
 export const page = <C extends Component.Mountable.Any | Component.Lazy.Any>(
   component: C & PageInput<C>,
-  ...props: {} extends Component.Props<C> ? [props?: Component.Props<C>]
-    : [props: Component.Props<C>]
+  ...props: {} extends PageProps<C> ? [props?: PageProps<C>]
+    : [props: PageProps<C>]
 ): Page<PageRequirements<C>> => ({
   [PageTypeId]: pageVariance,
   component,
@@ -1268,9 +1273,10 @@ type PageRequirement<P> = P extends Page<infer R> ? R : never
  * that page's walk and is reported as `PrefetchThrew`.
  *
  * A lazy page or child whose module hasn't loaded starts loading, and is
- * walked with the same props once it has, unless the declarer has gone. While
- * that load is in flight, the route's next run doesn't walk it again. A push
- * can settle first, so such a page is left out of the check below.
+ * walked with the same props once it has, unless the declarer has gone. A
+ * run that asks for it with equal props during the load, as a click after a
+ * hover does, doesn't walk it again. A push can settle first, so such a page
+ * is left out of the check below.
  *
  * It runs on `intent(href)`, which `BrowserRouter` calls on hover, focus
  * and touch, at most once per route every 30 seconds per declarer. A push, a

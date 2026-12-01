@@ -12,6 +12,7 @@ import type * as Component from "../Component.ts"
 import * as Feature from "../Feature.ts"
 import type * as Router from "../Router.ts"
 import * as View from "../View.ts"
+import { propsEqual } from "./equal.ts"
 import * as lazy from "./lazy.ts"
 import type * as componentQueries from "./queries.ts"
 import * as queryCore from "./queryCore.ts"
@@ -98,23 +99,25 @@ export const declare = (
 ): () => void => {
   // The printed routes the declaration ran for, and when.
   const ran = new Map<string, number>()
-  // The printed routes whose walk waits for a lazy component to load.
-  const waiting = new Set<string>()
   let released = false
   const live = () => !released && !inst.closed && inst.failure === undefined
-  // Walks a lazy component once it has loaded, in the declarer's context as it is then.
-  const later = (printed: string): Later => {
-    let pending = 0
-    return (component, walk) => {
-      if (pending++ === 0) waiting.add(printed)
-      void component.preload().then(() => {
-        const loaded = lazy.componentOf(component)
-        const envCtx = inst.env.ctx
-        if (loaded !== undefined && envCtx !== undefined && live()) walk(loaded, envCtx)
-      }).finally(() => {
-        if (--pending === 0) waiting.delete(printed)
-      })
-    }
+  // The walks waiting on a load. A run asking for one of them again, as a click after a hover does, adds none.
+  const pending: Array<Pending> = []
+  const later: Later = (component, props, page, provided) => {
+    const same = pending.some((at) =>
+      at.component === component && at.page === page && at.provided === provided && propsEqual(at.props, props)
+    )
+    if (same) return
+    const waiting: Pending = { component, props, page, provided }
+    pending.push(waiting)
+    void component.preload().then(() => {
+      pending.splice(pending.indexOf(waiting), 1)
+      // In the declarer's context as it is now.
+      const loaded = lazy.componentOf(component)
+      const envCtx = inst.env.ctx
+      if (loaded === undefined || envCtx === undefined || !live()) return
+      walk(problems, runtime, inst, envCtx, later, page ?? loaded.definition.name, loaded, props, provided)
+    })
   }
   const unregister = register({
     routes: () => declared.declaration.routes,
@@ -134,8 +137,7 @@ export const declare = (
         declared.declaration,
         route,
         intent,
-        // A route already waiting on a load, as on a click after a hover, isn't walked twice.
-        waiting.has(printed) ? undefined : later(printed)
+        later
       )
     }
   })
@@ -147,12 +149,21 @@ export const declare = (
 
 /**
  * Starts a lazy component's load and walks it once loaded, unless the declarer has gone. The walk's
- * entries aren't checked.
+ * entries aren't checked. `page` is the name of the page it is in, `undefined` for the page itself.
  */
 type Later = (
   component: Component.Lazy.Any,
-  walk: (loaded: Component.Any, envCtx: Context.Context<any>) => void
+  props: unknown,
+  page: string | undefined,
+  provided: boolean
 ) => void
+
+interface Pending {
+  readonly component: Component.Lazy.Any
+  readonly props: unknown
+  readonly page: string | undefined
+  readonly provided: boolean
+}
 
 interface WalkedPage {
   readonly name: string
@@ -174,7 +185,7 @@ const runDeclaration = (
   declaration: services.Prefetch,
   route: { readonly _tag: string },
   intent: boolean,
-  later: Later | undefined
+  later: Later
 ): services.PrefetchCheck | undefined => {
   // A declarer whose own Layer is still building, or failed, sees none of its queries yet.
   const envCtx = inst.env.ctx
@@ -237,17 +248,14 @@ const walkPage = (
   runtime: Runtime,
   inst: Instance,
   envCtx: Context.Context<any>,
-  later: Later | undefined,
+  later: Later,
   page: services.Page
 ): WalkedPage | undefined => {
   const component = lazy.componentOf(page.component)
   if (component !== undefined) {
     return walk(problems, runtime, inst, envCtx, later, component.definition.name, component, page.props, false)
   }
-  later?.(
-    page.component as Component.Lazy.Any,
-    (loaded, envCtx) => walk(problems, runtime, inst, envCtx, later, loaded.definition.name, loaded, page.props, false)
-  )
+  later(page.component as Component.Lazy.Any, page.props, undefined, false)
   return undefined
 }
 
@@ -261,7 +269,7 @@ const walk = (
   runtime: Runtime,
   inst: Instance,
   envCtx: Context.Context<any>,
-  later: Later | undefined,
+  later: Later,
   name: string,
   root: Component.Any,
   rootProps: unknown,
@@ -335,10 +343,7 @@ const walk = (
           const resolved = lazy.componentOf(node.component)
           if (resolved !== undefined) return visit(resolved, node.props, behind)
           // Walked apart, so this walk's entries stay those of the walk that ran now.
-          return later?.(
-            node.component as Component.Lazy.Any,
-            (loaded, envCtx) => walk(problems, runtime, inst, envCtx, later, name, loaded, node.props, behind)
-          )
+          return later(node.component as Component.Lazy.Any, node.props, name, behind)
       }
     }
     visitNode(

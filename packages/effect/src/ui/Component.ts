@@ -5424,6 +5424,10 @@ export declare namespace Lazy {
   export type Any = Members<any, any, any>
 }
 
+// `load` may resolve to any member of a union, so the props are those every member takes.
+type LazyProps<C> = (C extends unknown ? (props: Props<C>) => void : never) extends (props: infer P) => void ? P
+  : never
+
 /**
  * Returns `true` if `u` is a lazy component.
  *
@@ -5510,7 +5514,7 @@ export const lazy: <C extends Mountable.Any>(
   name: string,
   load: () => Promise<C>
 ) => Lazy<
-  Props<C>,
+  LazyProps<C>,
   Events<C>,
   Requirements<C>,
   Slots<C>,

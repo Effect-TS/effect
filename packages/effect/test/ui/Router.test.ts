@@ -2046,6 +2046,8 @@ describe("Router.prefetch", { concurrent: false }, () => {
       "LazyDetail",
       () => gate.then(() => page)
     )
+    // Added to the declared id, so a run can ask for other props on the same route.
+    const shift = { by: 0 }
     const LazyRoutes = Routes.subset(["Home", "Person"])
     const Msg = UiSchema.TaggedEnum({ ChangedRoute: { route: LazyRoutes } })
     const LazyApp = Component.define({
@@ -2064,7 +2066,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
         ),
         Router.prefetch(LazyRoutes, {
           Home: () => [],
-          Person: ({ params }) => [Router.page(LazyDetail, { id: params.id })]
+          Person: ({ params }) => [Router.page(LazyDetail, { id: params.id + shift.by })]
         })
       ],
       view: (h, model) =>
@@ -2085,7 +2087,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
       Router.currentRoute(LazyRoutes),
       (route) => TestHost.mount(LazyApp, { route })
     )
-    return { release, mountLazy }
+    return { release, mountLazy, shift }
   }
 
   it.effect("loads a lazy page on intent and prefetches its queries", () =>
@@ -2182,6 +2184,27 @@ describe("Router.prefetch", { concurrent: false }, () => {
         assert.deepStrictEqual(tags(yield* TestHost.problems), [])
         // One walk and one mount.
         assert.strictEqual(inits.count, 2)
+      })
+    ))
+
+  it.effect("walks a lazy page again when a click asks for other props during its load", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const { mountLazy, release, shift } = makeLazyApp()
+        const router = yield* Router.Router
+        const root = yield* mountLazy
+        yield* TestHost.settle
+        yield* router.intent("/people/1")
+        shift.by = 10
+        yield* router.navigate("/people/1")
+        release()
+        yield* TestHost.settle
+        // The mount fetches person 1 itself. Person 11 is only the click's.
+        assert.deepStrictEqual(
+          fetched(root).find(([entry]) => entry === "GetPerson{\"id\":11}"),
+          ["GetPerson{\"id\":11}", "prefetch"]
+        )
       })
     ))
 })
