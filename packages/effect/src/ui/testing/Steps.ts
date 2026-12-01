@@ -227,6 +227,7 @@ export type StreamTarget =
 type AnyComponent =
   | Component.Members<any, any, any, any, any, any, any, any>
   | Component.Members<any, any, any, never, any, any, any, any>
+  | Component.Headless.Any
 
 /**
  * The steps every kind of test shares. Each step runs as soon as it's

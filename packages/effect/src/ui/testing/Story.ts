@@ -159,6 +159,7 @@ export interface Story<
 type AnyComponent =
   | Component.Members<any, any, any, any, any, any, any, any>
   | Component.Members<any, any, any, never, any, any, any, any>
+  | Component.Headless.Any
 
 /**
  * A cursor over one story. It has the steps every kind of test shares, from
@@ -957,42 +958,31 @@ export interface Replay<
  * such as a truncated Model, can't be decoded, and the error names the entry.
  *
  * A headless component, such as an owner of shared state, replays the same
- * way. Its type doesn't carry its Model or messages, so they're `unknown`.
+ * way. A made component keeps its Model and messages; an erased
+ * `Component.Headless` annotation types them as `unknown`.
  *
  * @stability unstable
  * @category replay
  * @since 4.2.0
  */
-export const fromLog: {
-  // First, so `Parameters<typeof Story.fromLog>` reads the full component's.
-  <Props, Events, Rcv>(
-    component: Component.Headless<Props, Events, unknown, unknown, Rcv>,
-    entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
-    options?: { readonly path?: string | undefined }
-  ): Replay<unknown, unknown, Events, {}, Props>
-  <C extends AnyComponent>(
-    component: C,
-    entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
-    options?: { readonly path?: string | undefined }
-  ): Replay<
-    Component.Model<C>,
-    Component.Message<C>,
-    Component.Events<C>,
-    {
-      readonly [K in keyof Component.Queries<C>]: Component.QueryResultOf<
-        Component.Queries<C>[K]
-      >
-    },
-    Component.Props<C>
-  >
-} = (
-  component: AnyComponent | Component.Headless.Any,
+export const fromLog = <C extends AnyComponent>(
+  component: C,
   entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
   options?: { readonly path?: string | undefined }
-) =>
+): Replay<
+  Component.Model<C>,
+  Component.Message<C>,
+  Component.Events<C>,
+  {
+    readonly [K in keyof Component.Queries<C>]: Component.QueryResultOf<
+      Component.Queries<C>[K]
+    >
+  },
+  Component.Props<C>
+> =>
   replay.replayLog(
     "Story.fromLog",
-    component as Component.Component<
+    component as unknown as Component.Component<
       string,
       any,
       any,

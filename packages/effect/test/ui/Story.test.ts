@@ -104,6 +104,24 @@ describe("Story", () => {
     assert.strictEqual(steps.current.model.ticks, 1)
   })
 
+  it.effect("drives a headless owner with no parts", () =>
+    Effect.gen(function*() {
+      const Message = UiSchema.TaggedEnum({ Opened: { id: Schema.String } })
+      const Provider = Html.component({
+        name: "Provider",
+        props: Schema.Struct({}),
+        model: Schema.Struct({ open: Schema.NullOr(Schema.String) }),
+        message: Message,
+        shares: { value: ({ model }) => ({ open: model.open }), receives: ["Opened"] }
+      }).make({
+        init: () => ({ open: null }),
+        update: (_, { id }) => ({ open: id })
+      })
+      const story = yield* Story.make(Provider, {})
+      story.send(Message.Opened({ id: "a" }))
+      assert.strictEqual(story.model.open, "a")
+    }))
+
   describe("Counter", () => {
     it.effect("counts by clicking", () =>
       Effect.gen(function*() {
