@@ -99,7 +99,7 @@ export interface Record<Props, Model, Msg, Events, Ka extends boolean = false> {
     any,
     any,
     any,
-    any,
+    never,
     Ka
   >
   readonly props: Props

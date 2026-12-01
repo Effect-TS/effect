@@ -518,6 +518,7 @@ describe("an erased component", () => {
       expect(AnyProps).type.not.toBeCallableWith(h, { key: "a" })
       expect(any(h, { props: {} })).type.not.toRaiseError()
       expect(erased(h, { key: "a" })).type.not.toRaiseError()
+      expect(erased).type.not.toBeCallableWith(h, { slots: { nonexistent: "hello" } })
       return h.el("p")
     })
   })
