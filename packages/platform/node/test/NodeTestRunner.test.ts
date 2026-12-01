@@ -3,7 +3,7 @@ import * as NodeTestRunner from "@effect/platform-node/NodeTestRunner"
 import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import { TestAnnotation, TestConfig, type TestEvent, TestLoader, TestRunner } from "effect/testing"
+import { TestAnnotation, TestConfig, type TestEvent, TestLoader, TestReporter, TestRunner } from "effect/testing"
 import { fileURLToPath } from "node:url"
 
 const fixtures = fileURLToPath(new URL("./fixtures/testing", import.meta.url))
@@ -25,6 +25,10 @@ describe("NodeTestRunner", () => {
         assert.strictEqual((division.event as TestEvent.TestEnded).id, "division")
         const crash = summary.failures.find((failure) => failure._tag === "FileFailed") as TestEvent.FileFailed
         assert.strictEqual(crash.file, fixture("crash"))
+        // what the worker wrote is not written out, but tells why it failed
+        const rendered = TestReporter.renderCause(crash.cause)
+        assert.include(rendered, "The worker wrote to stderr, last:\ngoing down")
+        assert.include(rendered, "The worker wrote to stdout, last:\nabout to exit")
       }).pipe(Effect.provide(workers)), { timeout: 30_000 })
   }
 
