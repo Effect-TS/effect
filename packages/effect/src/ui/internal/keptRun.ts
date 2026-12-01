@@ -75,7 +75,6 @@ export class Table {
         }
       }
     }
-    this.round++
   }
   ask(
     alive: Alive,

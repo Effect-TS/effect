@@ -23,7 +23,8 @@ const padding = (element: Element, side: "start" | "end") =>
 
 const rect = (top: number, height: number, width = 300) => DOMRect.fromRect({ x: 0, y: top, width, height })
 
-const layout = (page = false, listTop = 0) =>
+/** Places the list at `listTop` with `trailing` pixels after it in the scroller. */
+const layout = (page = false, listTop = 0, trailing = 0) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       const original = Element.prototype.getBoundingClientRect
@@ -31,6 +32,7 @@ const layout = (page = false, listTop = 0) =>
       const height = page ? window.innerHeight : 100
       let stored = 0
       let hidden = false
+      let after = trailing
       const scroller = () =>
         page
           ? document.documentElement
@@ -41,10 +43,14 @@ const layout = (page = false, listTop = 0) =>
         padding(list(), "start") +
         list().querySelectorAll(".item").length * itemSize +
         padding(list(), "end")
+      // Exclude virtualized rows to isolate the `contentAlignment: "end"` fill.
+      const fill = () =>
+        padding(list(), "start") -
+        Number(list().querySelector(".item")?.getAttribute("data-index") ?? 0) * itemSize
       const top = () =>
         hidden ? 0 : (stored = Math.max(
           0,
-          Math.min(stored, listTop + listHeight() - height)
+          Math.min(stored, listTop + listHeight() + after - height)
         ))
       Element.prototype.getBoundingClientRect = function(this: Element) {
         if (hidden) return rect(0, 0, 0)
@@ -54,7 +60,7 @@ const layout = (page = false, listTop = 0) =>
         }
         if (this.classList.contains("item")) {
           return rect(
-            listTop - top() +
+            listTop - top() + fill() +
               Number(this.getAttribute("data-index")) * itemSize,
             itemSize
           )
@@ -71,7 +77,7 @@ const layout = (page = false, listTop = 0) =>
         // Browsers round scrollHeight to whole pixels.
         Object.defineProperty(element, "scrollHeight", {
           configurable: true,
-          get: () => hidden ? 0 : Math.round(listTop + listHeight())
+          get: () => hidden ? 0 : Math.round(listTop + listHeight() + after)
         })
         Object.defineProperty(element, "scrollTop", {
           configurable: true,
@@ -96,6 +102,7 @@ const layout = (page = false, listTop = 0) =>
         scrollTo,
         relayout,
         hide: (value: boolean) => void (hidden = value),
+        setTrailing: (value: number) => void (after = value),
         scrollTop: top,
         original,
         windowScrollTo
@@ -195,6 +202,7 @@ const sideways = (rtl: boolean) =>
         scrollTo,
         relayout,
         hide: (value: boolean) => void (hidden = value),
+        setTrailing: (_value: number) => {},
         scrollTop: start,
         original,
         windowScrollTo
@@ -208,8 +216,10 @@ const sideways = (rtl: boolean) =>
 
 const Steps = Effect.fnUntraced(function*(
   steps: ReadonlyArray<Partial<VirtualListProps>>,
-  { inline, listTop = 0, ownViewport = false, page = false }: {
+  { footer = false, inline, listTop = 0, ownViewport = false, page = false, trailing }: {
+    readonly footer?: boolean
     readonly listTop?: number
+    readonly trailing?: number
     readonly ownViewport?: boolean
     readonly page?: boolean
     /** Lays the list out sideways, in this direction. */
@@ -217,7 +227,7 @@ const Steps = Effect.fnUntraced(function*(
   } = {}
 ) {
   const geometry = yield* (inline === undefined
-    ? layout(page, listTop)
+    ? layout(page, listTop, trailing)
     : sideways(inline === "rtl"))
   const events: Array<VirtualListEvents> = []
   const Message = UiSchema.TaggedEnum({ Advanced: {} })
@@ -252,7 +262,8 @@ const Steps = Effect.fnUntraced(function*(
                       h.button.children("Item " + index)
                     )
                   )
-                )
+                ),
+                ...(footer ? [h.div.class("footer").children("Footer")] : [])
               )
         })
       )
@@ -289,6 +300,44 @@ const toKey = (key: string, id?: string): VirtualListScrollTo => ({
 })
 
 const span = (start: number, end: number) => Array.from({ length: end - start + 1 }, (_, i) => start + i)
+
+/** Tracks observed elements so tests can fire `ResizeObserver` for a single target. */
+const elementResizeObservers = Effect.acquireRelease(
+  Effect.sync(() => {
+    const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver")
+    const entries = new Map<object, readonly [Set<Element>, ResizeObserverCallback]>()
+    Object.defineProperty(window, "ResizeObserver", {
+      configurable: true,
+      value: class {
+        constructor(callback: ResizeObserverCallback) {
+          entries.set(this, [new Set(), callback])
+        }
+        observe(target: Element) {
+          entries.get(this)?.[0].add(target)
+        }
+        unobserve(target: Element) {
+          entries.get(this)?.[0].delete(target)
+        }
+        disconnect() {
+          entries.delete(this)
+        }
+      }
+    })
+    return {
+      original,
+      notify: (target: Element) => {
+        for (const [targets, callback] of entries.values()) {
+          if (targets.has(target)) callback([], undefined as never)
+        }
+      }
+    }
+  }),
+  ({ original }) =>
+    Effect.sync(() => {
+      if (original === undefined) delete (window as { ResizeObserver?: unknown }).ResizeObserver
+      else Object.defineProperty(window, "ResizeObserver", original)
+    })
+)
 
 /** Holds animation frames. `settle` runs them 16ms apart until none is requested. */
 const frames = Effect.acquireRelease(
@@ -638,6 +687,79 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* tick
       yield* next
       assert.strictEqual(scrollTop(), 4000)
+    }))
+
+  it.effect("uses the viewport scroll limit for atEnd, footer growth, followEnd and End()", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* elementResizeObservers
+      const limit = (trailing: number) => 1000 * itemSize + trailing - 100
+      const { events, next, scrollTo, scrollTop, setTrailing } = yield* Steps([
+        {},
+        { followEnd: true },
+        { scrollTo: { target: VirtualListScrollTarget.End() } }
+      ], { trailing: 48, footer: true })
+      const atEnd = () => events.at(-1)?.atEnd
+      const growFooter = (trailing: number) => {
+        setTrailing(trailing)
+        notify(document.querySelector(".footer")!)
+      }
+
+      // Last row flush with the bottom, trailing footer out of view.
+      scrollTo(limit(48) - 48)
+      yield* tick
+      assert.strictEqual(atEnd(), false)
+
+      scrollTo(limit(48))
+      yield* tick
+      assert.strictEqual(atEnd(), true)
+      growFooter(108)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(48))
+      assert.strictEqual(atEnd(), false)
+
+      yield* next
+      scrollTo(limit(108))
+      yield* tick
+      growFooter(168)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(168))
+      assert.strictEqual(atEnd(), true)
+
+      scrollTo(0)
+      yield* tick
+      yield* next
+      assert.strictEqual(scrollTop(), limit(168))
+      assert.strictEqual(atEnd(), true)
+    }))
+
+  it.effect("follows the end of a list that starts shorter than a viewport with space after it", () =>
+    Effect.gen(function*() {
+      const props = { contentAlignment: "end", followEnd: true } as const
+      const { next, scrollTo, scrollTop } = yield* Steps([
+        { ...props, count: 3 },
+        { ...props, count: 4 },
+        { ...props, count: 9 }
+      ], { trailing: 48 })
+      // The fill keeps the list as tall as the viewport until it overflows.
+      scrollTo(48)
+      yield* tick
+      yield* next
+      yield* next
+      assert.strictEqual(scrollTop(), 9 * itemSize + 48 - 100)
+    }))
+
+  it.effect("leaves the page scrolled past the end of a list that follows its end as it grows", () =>
+    Effect.gen(function*() {
+      const props = { followEnd: true } as const
+      const { next, scrollTo, scrollTop } = yield* Steps([
+        props,
+        { ...props, count: 1001 }
+      ], { page: true, trailing: 500 })
+      const bottom = 1000 * itemSize + 500 - window.innerHeight
+      scrollTo(bottom)
+      yield* tick
+      yield* next
+      assert.strictEqual(scrollTop(), bottom)
     }))
 
   it.effect("glides to the end of a list that keeps growing with a smooth followEnd until anything else moves it", () =>

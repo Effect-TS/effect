@@ -1948,6 +1948,92 @@ describe("Query", () => {
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
+  it.effect("flushes persisted entries when hidden and serializes updates and scope close", () => {
+    let value = "v1"
+    class GetNote extends Query.Service<GetNote>()("notes/Hidden", {
+      success: Schema.String,
+      staleTime: 0,
+      persist: true
+    }) {
+      static readonly layer = this.toLayer(() => Effect.sync(() => value))
+    }
+    return Effect.gen(function*() {
+      const memory = yield* KeyValueStore.KeyValueStore
+      const session = yield* persisted(GetNote.layer)
+      const saved = Effect.map(
+        GetNote.peek({}).pipe(Effect.provide(session)),
+        (result) => AsyncResult.isSuccess(result) ? result.value : undefined
+      )
+      const visibility = Query.makeSignal(true)
+      const connectivity = Query.makeSignal(true)
+      const gate = Latch.makeUnsafe(true)
+      let writes = 0
+      const store: KeyValueStore.KeyValueStore = {
+        ...memory,
+        set: Effect.fnUntraced(function*(key, text) {
+          writes++
+          yield* gate.await
+          yield* memory.set(key, text)
+        })
+      }
+      const shared = Layer.mergeAll(
+        Layer.succeed(Query.Visibility, visibility),
+        Layer.succeed(Query.Connectivity, connectivity),
+        QueryPersistence.layerKvs({ prefix: "notes", maxAge: "7 days" }).pipe(
+          Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore, store))
+        )
+      )
+      const scope = yield* Scope.make()
+      const ctx = yield* Layer.buildWithScope(
+        Layer.merge(GetNote.layer, Query.layer()).pipe(Layer.provide(shared)),
+        scope
+      )
+      const fetch = GetNote.get({}).pipe(Effect.provideContext(ctx))
+
+      yield* fetch
+      yield* flush
+      assert.isUndefined(yield* saved)
+
+      // No clock advance or scope close: hiding alone must start the write, even offline.
+      gate.closeUnsafe()
+      connectivity.set(false)
+      visibility.set(false)
+      yield* flush
+      assert.strictEqual(writes, 1)
+
+      // The newer value must wait for the blocked write, without another delay.
+      value = "v2"
+      yield* fetch
+      yield* flush
+      assert.strictEqual(writes, 1)
+
+      gate.openUnsafe()
+      yield* flush
+      assert.strictEqual(yield* saved, "v2")
+
+      visibility.set(true)
+      value = "v3"
+      yield* fetch
+      yield* flush
+      assert.strictEqual(yield* saved, "v2")
+
+      gate.closeUnsafe()
+      yield* advance("1 second")
+      assert.strictEqual(writes, 3)
+
+      value = "v4"
+      yield* fetch
+      // Scope close must wait for the blocked write before draining the newer value.
+      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+      yield* flush
+      assert.strictEqual(writes, 3)
+
+      gate.openUnsafe()
+      yield* Fiber.join(closing)
+      assert.strictEqual(yield* saved, "v4")
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
   it.effect("reactivityKeys invalidates matching entries before staleTime without affecting other keys", () => {
     const { GetUser, db, provide } = makeUsers({
       staleTime: "1 minute",

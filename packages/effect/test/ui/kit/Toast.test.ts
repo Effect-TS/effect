@@ -5,7 +5,7 @@ import { TestClock } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { TestGlobalEvents } from "effect/ui/html/testing"
-import { Dialog, ToastProvider } from "effect/ui/kit"
+import { Dialog, ToastProvider, ToastProviderProps } from "effect/ui/kit"
 import { Locator, TestHost } from "effect/ui/testing"
 import { holdExits, popovers, resizeObservers } from "./utils/document.ts"
 
@@ -60,12 +60,7 @@ const PageMessage = UiSchema.TaggedEnum({ Dismissed: { id: Schema.String } })
 
 const Page = Html.component({
   name: "Page",
-  props: Schema.Struct({
-    timeout: Schema.Number,
-    swipeDirections: Schema.optional(
-      Schema.Array(Schema.Literals(["up", "down", "left", "right"]))
-    )
-  }),
+  props: ToastProviderProps,
   model: Schema.String,
   message: PageMessage
 }).make({
@@ -75,11 +70,7 @@ const Page = Html.component({
   },
   view: (h, dismissed) =>
     ToastProvider(h, {
-      props: {
-        timeout: h.props.timeout,
-        limit: 2,
-        swipeDirections: h.props.swipeDirections
-      },
+      props: { limit: 2, ...h.props },
       onEmit: { Dismissed: ({ id }) => PageMessage.Dismissed({ id }) },
       view: (toastProvider) =>
         h.div(
@@ -106,25 +97,19 @@ const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(reso
 
 const mountPage = Effect.fnUntraced(function*(
   timeout: number,
-  options?: {
-    readonly shadow?: boolean
-    readonly swipeDirections?: ReadonlyArray<"up" | "down" | "left" | "right">
-  }
+  { shadow, ...props }: ToastProviderProps & { readonly shadow?: boolean } = {}
 ) {
   yield* popovers
   const host = yield* Effect.acquireRelease(
     Effect.sync(() => document.body.appendChild(document.createElement("div"))),
     (element) => Effect.sync(() => element.remove())
   )
-  const container = options?.shadow
+  const container = shadow
     ? host.attachShadow({ mode: "closed" }).appendChild(
       document.createElement("div")
     )
     : host
-  yield* BrowserHost.mountEffect(Page, {
-    timeout,
-    swipeDirections: options?.swipeDirections
-  }, container)
+  yield* BrowserHost.mountEffect(Page, { ...props, timeout }, container)
   yield* tick
   return {
     host,
@@ -564,6 +549,41 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(dismissed(), "t1")
       time += 300
       release(t2, 55)
+      yield* tick
+      assert.strictEqual(dismissed(), "t2")
+    }))
+
+  it.effect("swipeDistance and swipeVelocity override the dismissal thresholds", () =>
+    Effect.gen(function*() {
+      const { byId } = yield* mountPage(0, {
+        swipeDirections: ["right"],
+        swipeDistance: 45,
+        swipeVelocity: 0.11
+      })
+      const dismissed = () => document.querySelector("output")!.textContent
+      const post = byId("post")!
+      post.click()
+      yield* tick
+      const t1 = byId("t1")!
+
+      // 0.0625px/ms: below both thresholds.
+      drag(t1, 42, 42)
+      release(t1, 42)
+      yield* tick
+      assert.strictEqual(dismissed(), "")
+
+      // 0.15625px/ms: exceeds the speed threshold alone.
+      drag(t1, 20, 8)
+      release(t1, 20)
+      yield* tick
+      assert.strictEqual(dismissed(), "t1")
+
+      // 0.0625px/ms: reaches the distance threshold alone.
+      post.click()
+      yield* tick
+      const t2 = byId("t2")!
+      drag(t2, 45, 45)
+      release(t2, 45)
       yield* tick
       assert.strictEqual(dismissed(), "t2")
     }))

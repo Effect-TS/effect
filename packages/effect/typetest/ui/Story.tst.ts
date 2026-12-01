@@ -1,5 +1,5 @@
 import { Context, Effect, type Layer, Schema, type Scope, Stream } from "effect"
-import { Command, Component, type Query, UiSchema, type View } from "effect/ui"
+import { Command, Component, type MessageLog, type Query, UiSchema, type View } from "effect/ui"
 import type { HtmlPlay, HtmlScene } from "effect/ui/html/testing"
 import type { Steps, TestHost } from "effect/ui/testing"
 import { Case, Play, Scene, Story } from "effect/ui/testing"
@@ -633,5 +633,19 @@ describe("transition", () => {
         expect(transition).type.toBe<Story.Transition<Model, Message>>()
       }
     })
+  })
+})
+
+describe("Story.fromLog", () => {
+  it("replays a mounted log entry without a cast", () => {
+    const log = [] as ReadonlyArray<MessageLog.Entry>
+    for (const entry of log) {
+      if (entry._tag !== "Mounted") continue
+      const replay = Story.fromLog(entry.component, log, { path: entry.path })
+      expect(replay).type.toBe<Story.Replay<unknown, unknown, unknown>>()
+    }
+    expect<Component.Headless.Any>().type.toBeAssignableTo<
+      Parameters<typeof Story.fromLog>[0]
+    >()
   })
 })

@@ -964,25 +964,42 @@ export interface Replay<
  * the component as `Component.Headless` without its model and message type
  * arguments widens those types to `unknown`.
  *
+ * To replay a mounted instance from a log, pass `entry.component` and
+ * `{ path: entry.path }`. The log does not preserve the component's type
+ * arguments, so the replay's model, messages, events and props are `unknown`.
+ *
  * @stability unstable
  * @category replay
  * @since 4.2.0
  */
-export const fromLog = <C extends AnyComponent>(
-  component: C,
+export const fromLog: {
+  <C extends AnyComponent>(
+    component: C,
+    entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
+    options?: { readonly path?: string | undefined }
+  ): Replay<
+    Component.Model<C>,
+    Component.Message<C>,
+    Component.Events<C>,
+    {
+      readonly [K in keyof Component.Queries<C>]: Component.QueryResultOf<
+        Component.Queries<C>[K]
+      >
+    },
+    Component.Props<C>
+  >
+  // Keep the fallback last to preserve inference for concrete components and
+  // let `Parameters<typeof fromLog>` use the broader signature.
+  (
+    component: Component.Mountable.Any | Component.Headless.Any,
+    entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
+    options?: { readonly path?: string | undefined }
+  ): Replay<unknown, unknown, unknown>
+} = (
+  component: Component.Mountable.Any | Component.Headless.Any,
   entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
   options?: { readonly path?: string | undefined }
-): Replay<
-  Component.Model<C>,
-  Component.Message<C>,
-  Component.Events<C>,
-  {
-    readonly [K in keyof Component.Queries<C>]: Component.QueryResultOf<
-      Component.Queries<C>[K]
-    >
-  },
-  Component.Props<C>
-> =>
+) =>
   replay.replayLog(
     "Story.fromLog",
     component as unknown as Component.Component<

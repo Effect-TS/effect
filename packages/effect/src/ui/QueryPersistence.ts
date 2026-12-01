@@ -14,8 +14,10 @@
  *   `get` refetches immediately, and a failed refetch keeps the saved value as
  *   `previousSuccess` (including fetches that fail before hydration adoption).
  * - Fetches, Command `writes`, and infinite query `loadMore`/`reset` are saved;
- *   optimistic patches and Failures are not. Writes flush at most once per
- *   second and once on Scope close.
+ *   optimistic patches and Failures are not. Writes batch for one second while
+ *   visible. Hiding the app or saving while hidden skips that delay, including
+ *   while offline. Each batch waits for the previous write to finish, and
+ *   Scope close flushes any remaining writes.
  *
  * **Gotchas**
  *
@@ -192,10 +194,12 @@ export const layerKvs = (options: {
       /** The keys the store is behind on, each with the report of its failed write. */
       const dirty = new Map<string, () => void>()
       const latch = Latch.makeUnsafe()
+      const immediate = Latch.makeUnsafe()
       const flush = Effect.suspend(() => {
         const writes = Array.from(dirty)
         dirty.clear()
         latch.closeUnsafe()
+        immediate.closeUnsafe()
         return Effect.forEach(
           writes,
           ([key, onFailure]) => {
@@ -210,10 +214,10 @@ export const layerKvs = (options: {
           { concurrency: "unbounded", discard: true }
         )
       })
-      // Added before the fiber, so it runs after the fiber's interruption: what is left goes out once.
+      // Register first so scope close stops the writer before flushing remaining writes.
       yield* Effect.addFinalizer(() => flush)
       yield* latch.await.pipe(
-        Effect.andThen(Effect.sleep(1000)),
+        Effect.andThen(Effect.raceFirst(Effect.sleep(1000), immediate.await)),
         Effect.andThen(Effect.uninterruptible(flush)),
         Effect.forever,
         Effect.forkScoped
@@ -252,6 +256,10 @@ export const layerKvs = (options: {
           })
           dirty.set(key, () => report(failed(def.name, "write")))
           latch.openUnsafe()
+        },
+        flush: () => {
+          if (dirty.size === 0) return
+          immediate.openUnsafe()
         }
       }
       return persistence

@@ -11,21 +11,24 @@
  *
  * Links are plain anchors with a printed route. A click is intercepted only
  * when the routes parse its href and it has no modifier key, `target` or
- * `download`. Anything else is a full page load. The router intercepts a
+ * `download`. The browser handles other clicks. The router intercepts a
  * form submission only if it is not already cancelled, uses GET, targets
  * the same window and has a URL the routes parse. It leaves other
  * submissions alone; the host still cancels handled and `dialog` forms.
+ * Add `rel="external"` to an anchor or GET form for a full page load even
+ * when the routes parse its URL. These anchors also skip route intent.
  * Following a link or form to the current route sends a
  * message without scrolling to the top, announcing or moving focus. A `#hash`
  * link still scrolls to its target, even when it's the current hash, and a
  * bare `#` stays in the URL and scrolls to the top. Both work the same in a
  * root mounted inside a shadow root, open or closed.
  *
- * Once a navigation settles (the first flush after the root received it in
- * which no Layer build begun since is still pending), the router scrolls,
- * announces the page in a polite live region and moves focus. A push goes to
- * the top or to its `#hash` element, and back and forward restore the saved
- * position. Focus goes to the page's `[autofocus]` element, else to the
+ * Once a navigation settles, the router scrolls, announces the page in a
+ * polite live region and moves focus. Settlement waits for the receiving
+ * root to flush, Layer builds begun since navigation and state decoding to
+ * finish, and all `Router.unsettled` holds to release. A push goes to the top
+ * or to its `#hash` element, and back and forward restore the saved position.
+ * Focus goes to the page's `[autofocus]` element, else to the
  * `#hash` element of a push. Otherwise it is reset to the top of the document
  * when it is still on the followed link, such as one in a persistent nav, and
  * stays where the page moved it while rendering.
@@ -42,8 +45,8 @@
  * While a `Router.blocked` block is held, `BrowserRouter` requests a browser
  * warning before the page unloads unless `warnOnUnload` is `false`. See
  * `Router.blocked` for the warning's limits. While a block with a mapper is
- * held, it also stops http(s) links and GET forms the routes don't parse,
- * other sites' included, and reports them to the block.
+ * held, it also stops and reports HTTP(S) links and GET forms marked
+ * `rel="external"` or whose URLs the routes cannot parse, including other sites.
  *
  * **Example** (A two-page app)
  *
@@ -202,6 +205,8 @@ export const layerHash = (
 ): Layer.Layer<Router.Services> => make(options, true)
 
 const claimed = new WeakSet<Document>()
+const externalRel = /(^|[\t\n\f\r ])external([\t\n\f\r ]|$)/i
+const isExternal = (element: Element) => externalRel.test(submit.attribute(element, "rel") ?? "")
 
 const make = (
   options: Options,
@@ -486,11 +491,10 @@ const make = (
     }
     const parsed = (href: string | undefined) =>
       href !== undefined && Option.isSome(routes.parse(href)) ? href : undefined
-    /** Navigates to a link or GET form's `url` in place of the browser, when the Router takes it. */
-    const follow = (event: Event, url: URL | undefined) => {
+    const follow = (event: Event, url: URL | undefined, external: boolean) => {
       if (url === undefined) return
-      const href = parsed(local(url)) ??
-        // A reporting block also hears links the routes don't parse.
+      const href = (!external && parsed(local(url))) ||
+        // Report native navigation attempts as absolute URLs.
         (router.reporting() &&
             (url.protocol === "http:" || url.protocol === "https:")
           ? url.href
@@ -522,6 +526,7 @@ const make = (
     }
     /** The href of a route a click on `anchor` would follow. */
     const hrefOf = (anchor: Element): string | undefined => {
+      if (isExternal(anchor)) return undefined
       const url = urlOf(anchor)
       return url && parsed(local(url))
     }
@@ -534,7 +539,7 @@ const make = (
       if (anchor === undefined) return
       flushHistory()
       const seq = router.location().seq
-      follow(event, urlOf(anchor))
+      follow(event, urlOf(anchor), isExternal(anchor))
       const next = router.location().seq
       // A click that starts no navigation must not replace a pending navigation's link.
       if (next !== seq) followed = { link: anchor, seq: next }
@@ -597,6 +602,8 @@ const make = (
             submit.attribute(form, "target")
         )
       ) return
+      const external = isExternal(form)
+      if (external && !router.reporting()) return
       const action = submitter?.getAttribute("formaction") ??
         submit.attribute(form, "action") ?? ""
       const url = new URL(action, document.baseURI)
@@ -607,7 +614,7 @@ const make = (
         search.append(name, typeof value === "string" ? value : value.name)
       }
       url.search = search.toString()
-      follow(event, url)
+      follow(event, url, external)
     }
     const handled = new WeakSet<Event>()
     const begin = (event: Event) => {

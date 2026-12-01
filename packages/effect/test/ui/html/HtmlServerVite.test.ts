@@ -40,8 +40,11 @@ describe("HtmlServerVite.plugin", () => {
       )
       await server.listen()
       try {
-        const origin = server.resolvedUrls!.local[0]!
-        const get = (url: string) => fetch(new URL(url, origin))
+        // Close each connection so fetch does not reuse a socket closed by `server.restart()`.
+        const get = (url: string) =>
+          fetch(new URL(url, server.resolvedUrls!.local[0]!), {
+            headers: { connection: "close" }
+          })
 
         const home = await get("/")
         expect(home.status).toBe(200)
@@ -56,6 +59,7 @@ describe("HtmlServerVite.plugin", () => {
         const module = await get("/src/entry.client.ts")
         expect(module.status).toBe(200)
         expect(module.headers.get("content-type")).toContain("javascript")
+        await module.text()
 
         // Closing the old server leaves the restarted one serving pages.
         await server.restart()

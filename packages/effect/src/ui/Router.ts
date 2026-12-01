@@ -199,14 +199,19 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  * `changes` starts with the current location, then emits each route change.
  * A change to the `#hash` alone within the same route isn't a route change.
  * `navigate` takes an href: one the routes parse is pushed (or replaced), and
- * anything else is a full page load. An href to the current route, with the
- * same tag and printed route, isn't a navigation: the URL keeps its
- * undeclared params, only a new `#hash` is written and no sequence is bumped.
- * `changes` emits the current location again, so the root hears that a link
- * to its own page was followed. `push` and `replace` of the current route
- * emit nothing, unless a push writes a new entry for the `#hash`. Back and
- * forward to another entry of the same route emit the current location
- * again too, with that entry's `index`.
+ * anything else is a full page load.
+ *
+ * A target with the same tag and printed route doesn't start a navigation or
+ * advance `seq`. A push preserves undeclared search parameters and writes a
+ * new entry only when the hash changes. A replace updates the current entry
+ * and `location().url`: `replace(route)` uses the printed route, removing
+ * undeclared search parameters; `navigate(href, { replace: true })` uses the
+ * canonicalized href.
+ *
+ * Following an href to the current route emits the current location again on
+ * `changes`. Typed `push` and `replace` calls emit nothing unless a push
+ * writes a new entry for a hash change. Back and forward to another entry of
+ * the same route also emit the current location with that entry's `index`.
  *
  * `settled` replays the latest `Settled`, if any, then emits new settles
  * after the host handles scroll, announcements and focus. See `Settled`
@@ -369,12 +374,14 @@ export const push = <U extends Routes>(
  *
  * **Details**
  *
- * Typed like `push`, and like it does nothing for the current route. A
- * replace that stays on the page, with the same tag and pathname, settles
- * quietly: it isn't announced and leaves focus and scroll alone. A search
- * that a page writes as the user types is better written with `patchSearch`.
- * The component requires `Replace`. For a route whose tag is known,
- * `navigable` is shorter.
+ * Accepts the same route values as `push`. Replacing the current route
+ * removes undeclared search parameters without emitting a route change.
+ * A replace that changes the route but keeps the same tag and pathname
+ * settles without announcements or changes to focus or scroll.
+ *
+ * Use `patchSearch` to update search parameters as the user types while
+ * preserving undeclared parameters. The component requires `Replace`.
+ * For a route whose tag is known, `navigable` is shorter.
  *
  * @stability unstable
  * @category commands
@@ -1128,6 +1135,87 @@ export const subscription = <U extends Routes, Msg>(
   })
 }
 
+/**
+ * Defers navigation settlement while this subscription is active.
+ *
+ * **When to use**
+ *
+ * Use when a root loads the destination's data while keeping the current
+ * page on screen. Return it from `subscriptions` while loading.
+ *
+ * **Details**
+ *
+ * While any component holds this subscription, the Router defers initial
+ * load and navigation settlement, including scrolling, focus, announcements
+ * and `Router.settled`. It retains Back/Forward restore state until settlement.
+ * The URL, history and `changes` update as usual.
+ *
+ * Releasing the last hold allows settlement after the destination renders,
+ * once pending Layer builds and state decoding finish. Release it in the
+ * update that commits the destination to settle in that flush if those
+ * conditions are met, including inside `viewTransition`.
+ * Only the latest navigation can settle; superseded navigations never do.
+ *
+ * **Gotchas**
+ *
+ * Release the hold on loading failure too, or navigation will never settle.
+ *
+ * **Example** (Showing the destination once its data is loaded)
+ *
+ * ```ts import.meta.vitest
+ * import { Component, Route, Router, UiSchema } from "effect/ui"
+ * import { Schema } from "effect"
+ *
+ * const AppRoute = Route.union({
+ *   Home: Route.make("/"),
+ *   Person: Route.make("/people/:id", { params: { id: Schema.Number } })
+ * })
+ *
+ * const Message = UiSchema.TaggedEnum({
+ *   Requested: { route: AppRoute },
+ *   // Sent by the Command that prefetches the requested page's queries.
+ *   Loaded: { route: AppRoute }
+ * })
+ *
+ * const App = Component.define({
+ *   name: "App",
+ *   props: Schema.Struct({ route: AppRoute }),
+ *   model: Schema.Struct({ route: AppRoute, next: Schema.NullOr(AppRoute) }),
+ *   message: Message
+ * }).make({
+ *   init: ($) => ({ route: $.props.route, next: null }),
+ *   update: ($, message) =>
+ *     Message.match(message, {
+ *       Requested: ({ route }) => $.evolve({ next: () => route }),
+ *       // Ignore completions for a different requested route.
+ *       Loaded: ({ route }) =>
+ *         $.model.next === null || AppRoute.print($.model.next) !== AppRoute.print(route)
+ *           ? $.model
+ *           : $.set({ route, next: null }).viewTransition()
+ *     }),
+ *   subscriptions: ({ model }) => [
+ *     Router.subscription(AppRoute, model.next ?? model.route, (route) => Message.Requested({ route })),
+ *     model.next !== null && Router.unsettled
+ *   ],
+ *   view: (h, model) => h.el("p", model.route._tag)
+ * })
+ * ```
+ *
+ * @stability unstable
+ * @category subscriptions
+ * @since 4.2.0
+ */
+export const unsettled: Subscription.Subscription<never, Router> = /*#__PURE__*/ Object.assign(
+  Subscription.make("effect/ui/Router/unsettled", Stream.never),
+  {
+    // Synchronous cleanup lets the releasing update's flush check settlement.
+    [services.direct]: (context: Context.Context<never>) => {
+      const engine = engines.get(Context.get(context as Context.Context<Router>, Router))
+      return engine && { initial: Effect.void, close: engine.hold() }
+    }
+  }
+)
+
 // ---------------------------------------------------------------------------
 // Prefetch
 // ---------------------------------------------------------------------------
@@ -1441,12 +1529,14 @@ export interface History {
  * **Details**
  *
  * A navigation settles when the first attached root flushes after receiving
- * it, with no provided Layer build begun since still pending and no child
- * waiting for hydrated or restored state to decode.
+ * it, with no provided Layer build begun since still pending, no child
+ * waiting for hydrated or restored state to decode, and no `Router.unsettled`
+ * held.
  *
  * The initial location settles once that root flushes with no pending Layer
- * builds or state decoding. It has `location.seq: 0`, `from: ""`,
- * `quiet: true` and `scroll: false`. Use it to end a page-load span.
+ * builds, state decoding or `Router.unsettled`. It has `location.seq: 0`,
+ * `from: ""`, `quiet: true` and `scroll: false`. Use it to end a page-load
+ * span.
  * If a navigation starts first, the initial location never settles.
  *
  * Superseded navigations never settle. To avoid leaving a span open, end
@@ -1584,6 +1674,8 @@ export class PatchSearchLostBlock extends Data.TaggedClass("PatchSearchLostBlock
 
 interface Engine {
   readonly delivered: (seq: number) => void
+  /** Holds off settlement until the returned release runs. */
+  readonly hold: () => () => void
   /** Calls `f` with each location `set` moves to, synchronously. */
   readonly listen: (f: (location: Location) => void) => () => void
 }
@@ -1683,8 +1775,10 @@ const commandLayers = Layer.mergeAll(
  *
  * The Router resolves every href through `routes`: redirects and a trailing
  * slash are replaced with the canonical URL, and an href the routes don't
- * parse is a full page load. It implements blocking, history restore and the
- * settle timing; a host adds scroll, announcements and focus in `onSettled`.
+ * parse is a full page load. The Layer dies if the start URL doesn't resolve;
+ * a `"/*"` route covers URLs under the route base. The Router implements
+ * blocking, history restore and the settle timing; a host adds scroll,
+ * announcements and focus in `onSettled`.
  *
  * History restore: unless `restore` is `false`, before leaving an entry,
  * the Router saves the encoded state of every mounted instance by path: its
@@ -2089,6 +2183,7 @@ const build = (
     const settledListeners = new Set<(settled: Settled) => void>()
     let lastSettled: Settled | undefined
     let loaded = false
+    let unsettled = 0
     const settled = feed(settledListeners, () => lastSettled)
     const settle = (done: Settled) => {
       // Publish after the hook so a subscriber it starts receives this settle only once.
@@ -2212,27 +2307,32 @@ const build = (
       syncHash()
       const route = found.value.route
       const printed = canonical(routes, found.value, url)
-      // A route equal to the current one, by tag and printed route, keeps the URL with its undeclared
-      // params and isn't a navigation. Only the hash can change.
+      // URL and hash updates within the current route don't start a navigation.
       if (
         printed === current.url ||
         (route._tag === current.route._tag &&
           routes.print(route) === routes.print(current.route))
       ) {
         const changed = hash !== current.hash
-        if (changed) {
-          // A change to the hash alone: a new entry, and no route change.
-          if (replace) replaceNow(current.url + hash, writeState({ index }))
-          else {
+        const next = replace ? printed : current.url
+        const rewritten = next !== current.url
+        if (changed || rewritten) {
+          if (replace) {
+            // Keep the entry's saved state, so its snapshot still survives a reload.
+            const state = (queued ?? history.current()).state
+            replaceNow(next + hash, readState(state)?.index === index ? state : writeState({ index }))
+            // A pending navigation may belong to an earlier entry of the same route.
+            if (pending?.index === index) pending = { ...pending, location: { ...pending.location, url: next } }
+          } else {
             flush()
             leave()
             index++
-            history.push(current.url + hash, writeState({ index }))
+            history.push(next + hash, writeState({ index }))
           }
-          current = { ...current, hash, index }
+          current = { ...current, url: next, hash, index }
         }
         // A repeated hash link writes nothing, but the host can still scroll back to it.
-        if (changed || (source === "href" && hash !== "")) {
+        if (changed || (!rewritten && source === "href" && hash !== "")) {
           options.onHash?.(hash, "push", index)
         }
         // A followed href, or a new entry, delivers the location again with the same sequence: a
@@ -2409,6 +2509,7 @@ const build = (
         ),
       kernel: routeRun.make,
       afterFlush: (root, info) => {
+        if (unsettled > 0) return
         if (info.buildsPendingSince(0) === 0) {
           forgetRestoring(root)
           if (
@@ -2546,6 +2647,13 @@ const build = (
         ) {
           // Delivered inside a flush, the root renders it in that flush; otherwise in the next.
           pending.since = root.since()
+        }
+      },
+      hold: () => {
+        unsettled++
+        return () => {
+          // Another root may release the last hold while the primary root is idle.
+          if (--unsettled === 0 && (pending !== undefined || !loaded)) primary()?.wake()
         }
       },
       listen: (f) => {

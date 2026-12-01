@@ -2325,6 +2325,53 @@ describe("McpServer", () => {
         assert.isFalse("outputSchema" in annotatedVoidTool)
       }))
 
+    it.effect("omits outputSchema on 2026-07-28 for absent results while preserving null and structured schemas", () =>
+      Effect.gen(function*() {
+        const tools = Toolkit.make(
+          Tool.make("VoidTool"),
+          Tool.make("UndefinedTool", { success: Schema.Undefined }),
+          Tool.make("SuspendedVoidTool", { success: Schema.suspend(() => Schema.Void) }),
+          Tool.make("AbsentUnionTool", { success: Schema.Union([Schema.Void, Schema.Undefined]) }),
+          Tool.make("NullTool", { success: Schema.Null }),
+          Tool.make("UndefinedOrTool", { success: Schema.UndefinedOr(Schema.String) }),
+          Tool.make("ObjectTool", { success: Schema.Struct({ ok: Schema.Boolean }) })
+        )
+        const client = yield* McpTest.makeClient(
+          McpServer.toolkit(tools).pipe(Layer.provide(tools.toLayer({
+            VoidTool: () => Effect.void,
+            UndefinedTool: () => Effect.undefined,
+            SuspendedVoidTool: () => Effect.void,
+            AbsentUnionTool: () => Effect.void,
+            NullTool: () => Effect.succeed(null),
+            UndefinedOrTool: () => Effect.undefined,
+            ObjectTool: () => Effect.succeed({ ok: true })
+          }))),
+          { protocols: [McpProtocol.v2026_07_28] }
+        )
+
+        const listed = yield* client.listTools({})
+        for (const name of ["VoidTool", "UndefinedTool", "SuspendedVoidTool", "AbsentUnionTool"]) {
+          const tool = listed.tools.find((tool) => tool.name === name)
+          assertTrue(tool !== undefined)
+          assert.isFalse("outputSchema" in tool, name)
+          const result = yield* client.callTool({ name, arguments: {} })
+          assert.isNotTrue(result.isError)
+          assert.deepStrictEqual(result.content, [])
+          assert.isUndefined(result.structuredContent)
+        }
+        assert.deepStrictEqual(listed.tools.find((tool) => tool.name === "NullTool")?.outputSchema, { type: "null" })
+        assert.isNull((yield* client.callTool({ name: "NullTool", arguments: {} })).structuredContent)
+        assert.deepStrictEqual(listed.tools.find((tool) => tool.name === "UndefinedOrTool")?.outputSchema, {
+          anyOf: [{ type: "string" }, { type: "null" }]
+        })
+        assert.isNull((yield* client.callTool({ name: "UndefinedOrTool", arguments: {} })).structuredContent)
+        assert.strictEqual(listed.tools.find((tool) => tool.name === "ObjectTool")?.outputSchema?.type, "object")
+        assert.deepStrictEqual(
+          (yield* client.callTool({ name: "ObjectTool", arguments: {} })).structuredContent,
+          { ok: true }
+        )
+      }))
+
     it.effect("lists a dynamic tool as registered when its schema and metadata are mutated later", () =>
       Effect.gen(function*() {
         const parameters = { type: "object", properties: { id: { type: "string" } } }

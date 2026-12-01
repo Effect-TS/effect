@@ -2361,7 +2361,7 @@ export const socket = (url: string, options?: {
     MessageLog,
     Effect.gen(function*() {
       const size = Math.max(1, options?.buffer ?? 1_000)
-      const outbox = yield* Queue.unbounded<string>()
+      let outbox: Queue.Enqueue<string> | undefined
       const replay: Array<Sent> = []
       // Frames that left `replay` and still hold live state.
       const sessions = new Map<string, Sent>()
@@ -2445,7 +2445,7 @@ export const socket = (url: string, options?: {
                 frame
               })
               if (replay.length > size) keep(replay.shift()!)
-              Queue.offerUnsafe(outbox, frame)
+              if (outbox !== undefined) Queue.offerUnsafe(outbox, frame)
             }
           }),
         { maxEntryBytes: options?.maxEntryBytes }
@@ -2462,18 +2462,25 @@ export const socket = (url: string, options?: {
         const ws = yield* Socket.makeWebSocket(url)
         const writer = yield* ws.writer
         const reader = yield* ws.reader
-        // What's queued is already in the replay buffer, so it's sent from there.
-        const backlog = yield* Effect.map(Queue.clear(outbox), replayed)
-        yield* Effect.forEach(backlog, (frame) => writer.write(frame), {
+        const queue = yield* Queue.unbounded<string>()
+        // Attach the queue and snapshot replay without yielding. Frames encoded
+        // during replay wait in the queue until replay finishes.
+        outbox = queue
+        yield* Effect.forEach(replayed(), (frame) => writer.write(frame), {
           discard: true
         })
         return yield* Effect.raceFirst(
           Effect.forever(
-            Effect.flatMap(Queue.take(outbox), (frame) => writer.write(frame))
+            Effect.flatMap(Queue.take(queue), (frame) => writer.write(frame))
           ),
           Effect.forever(reader.pull)
         )
-      }).pipe(Effect.scoped)
+      }).pipe(
+        Effect.scoped,
+        Effect.ensuring(Effect.sync(() => {
+          outbox = undefined
+        }))
+      )
 
       let warned = false
       yield* connection.pipe(
