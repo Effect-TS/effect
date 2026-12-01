@@ -56,7 +56,15 @@ const Scene = Html.component({
     )
 })
 
-const Main = BrowserHost.mount(Scene, {}, document.getElementById("root")!)
+// Shadow-root popover toggle events cannot reach the document listener.
+const root = document.getElementById("root")!
+const Main = BrowserHost.mount(
+  Scene,
+  {},
+  location.search === "?shadow"
+    ? root.attachShadow({ mode: "open" }).appendChild(document.createElement("div"))
+    : root
+)
   .pipe(
     Layer.provide(DevTools.layer({ position: "BottomRight" }))
   )

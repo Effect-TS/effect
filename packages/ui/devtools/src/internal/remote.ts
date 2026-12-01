@@ -15,7 +15,7 @@ export interface Controller {
   readonly paint: (
     session: string,
     seq: number
-  ) => Effect.Effect<BrowserHost.Painted | undefined>
+  ) => Effect.Effect<Control.Paused | undefined>
   readonly resume: Effect.Effect<void>
   readonly notRecording: () => ReadonlyArray<Control.Rule>
   readonly setRecording: (rule: Control.Rule, recording: boolean) => void

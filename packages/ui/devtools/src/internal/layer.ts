@@ -250,10 +250,11 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
         )
       })
       const resume = lock.withPermit(unpause)
+      let raisePanel = () => {}
       const paint = (
         session: string,
         seq: number
-      ): Effect.Effect<BrowserHost.Painted | undefined> =>
+      ): Effect.Effect<Control.Paused | undefined> =>
         lock.withPermit(Effect.uninterruptible(Effect.suspend(() => {
           const root = roots.get(session)
           const state = history.at(session, seq)
@@ -263,18 +264,18 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
             : unpause).pipe(
               Effect.andThen(root.pause(state)),
               Effect.map((painted) => {
-                paused = {
-                  root,
-                  at: {
-                    session,
-                    seq,
-                    fellBack: painted.fellBack,
-                    fallbacks: painted.fallbacks,
-                    skipped: painted.skipped
-                  }
+                const at = {
+                  session,
+                  seq,
+                  fellBack: painted.fellBack,
+                  fallbacks: painted.fallbacks,
+                  skipped: painted.skipped
                 }
+                paused = { root, at }
+                // Raise after the copy's covers open; their shadow-root toggle events cannot reach document.
+                if (painted.topLayer) raisePanel()
                 changed()
-                return painted
+                return at
               })
             )
         })))
@@ -447,16 +448,19 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
 
         const root = inner.documentElement
         raise(frame)
-        // Wait until opening finishes, and ignore inspector elements to avoid a raise loop between inspectors.
-        const opened = (event: Event) => {
-          if (
-            !(event.target as Element).matches(
-              ":popover-open:not([data-effect-ui-devtools],[data-effect-ui-devtools-highlight])"
-            ) || !frame.isConnected
-          ) return
+        raisePanel = () => {
+          if (!frame.isConnected) return
           // Flush layout before raising the frame or Chromium can leave parts of the panel unclickable.
           root.getBoundingClientRect()
           raise(frame)
+        }
+        // Wait until opening finishes, and ignore inspector elements to avoid a raise loop between inspectors.
+        const opened = (event: Event) => {
+          if (
+            (event.target as Element).matches(
+              ":popover-open:not([data-effect-ui-devtools],[data-effect-ui-devtools-highlight])"
+            )
+          ) raisePanel()
         }
         document.addEventListener("toggle", opened, true)
         yield* Effect.addFinalizer(() => Effect.sync(() => document.removeEventListener("toggle", opened, true)))
