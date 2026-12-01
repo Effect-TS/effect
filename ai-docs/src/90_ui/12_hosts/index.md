@@ -1,4 +1,7 @@
-## Other Effect UI hosts and devtools
+---
+title: "Other Effect UI hosts and devtools"
+description: "The terminal, native and devtools packages, and sharing one component's logic across hosts."
+---
 
 The browser host ships in `effect`. Terminal, native and devtools support are
 separate packages, and one component's logic can run on several hosts.

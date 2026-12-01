@@ -447,7 +447,7 @@ model.advanced
 ## Messages and events
 
 - Name messages, events, Commands and mounts by
-  `ai-docs/src/90_ui/01_basics/20_naming.ts`, which `LLMS.md` links. Base UI's
+  `ai-docs/src/90_ui/01_basics/20_naming.ts`. Base UI's
   callback names are never event names: Switch has `onToggle` and a
   Checkbox emits `Toggled`, not `CheckedChange`.
 - Decide for each event whether it reports or requests, by the rule in
