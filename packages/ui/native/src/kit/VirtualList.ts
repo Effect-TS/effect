@@ -158,7 +158,7 @@ const Model = Schema.Struct({
   cross: Schema.Number,
   // Where the leading spacer starts in the content.
   spacer: Schema.Number,
-  // The first rendered item, and where native last laid out its start.
+  // The row from `placedOf`, and where native last laid out its start.
   placed: Schema.NullOr(
     Schema.Struct({
       index: Schema.Number,
@@ -202,6 +202,17 @@ const Message = UiSchema.TaggedEnum({
 })
 
 type Message = typeof Message.Type
+
+// Read once, to keep `Dimensions` and its listener out of the bundle. A copy
+// of `deviceScale` in `internal/asset.ts`: under Metro, sharing it costs
+// `Image` apps more than the copy costs lists.
+const scaled = Subscription.make(
+  "VirtualList.scale",
+  Stream.fromEffect(Native.Device.useSync((device) => {
+    const dimensions = device.module("DeviceInfo")?.getConstants().Dimensions
+    return Message.Scaled({ scale: (dimensions?.window ?? dimensions?.windowPhysicalPixels)?.scale ?? 1 })
+  }))
+)
 
 const Root = Native.ref("VirtualList")
 
@@ -276,9 +287,15 @@ const following = (model: Model, props: VirtualListProps): boolean =>
 const anchoredOf = (props: VirtualListProps): boolean => props.measure !== false || props.keys !== undefined
 
 // Whether native landed on a scroll target: on the pixel it rounds the
-// unrounded target to, at most half a pixel away, give or take float error.
-const landed = (model: Model, offset: number, target: number): boolean =>
-  Math.abs(offset - target) * model.scale <= 0.5 + 1e-6
+// unrounded target to. Android converts the target in float32, and far down a
+// list reports the landing as a float32 point, so compare pixels.
+const landed = ({ scale }: Model, offset: number, target: number): boolean =>
+  Math.round(offset * scale) === Math.round(Math.fround(Math.fround(target) * scale))
+
+// The row whose native placement maps the core's layout to native's: a
+// waiting request's target, which its plan's window holds, so a jump aims
+// from that row's own pixel, or else the window's first row.
+const placedOf = ({ request, window }: Virtualizer.Plan): number => request?.index ?? window[0]
 
 // Whether a layout report is for the items the list renders now, rather than
 // a late one from before a dataset or key change.
@@ -288,10 +305,9 @@ const currentOf = (
   { epoch, index, key }: typeof Measurement.Type
 ): boolean => epoch === plan.epoch && index < plan.count && key === Virtualizer.keyOf(props, index)
 
-// Where native has the start of the core's layout. Measured from the first
-// item of the plan's window where native placed it, since the core's
-// estimates for the items before it can change before native lays out the
-// spacer they size.
+// Where native has the start of the core's layout. Measured from where
+// native placed the row from `placedOf`, since the core's estimates for the
+// items before it can change before native lays out the spacer they size.
 const shiftOf = (
   model: Model,
   props: VirtualListProps,
@@ -592,7 +608,7 @@ export const VirtualList = Native.component({
         for (const measurement of model.pending) {
           if (!currentOf(plan, props, measurement)) continue
           const { first, index, key, at, size } = measurement
-          if (first && index === plan.window[0]) {
+          if (first && index === placedOf(plan)) {
             placed = { index, key: key ?? String(index), at }
           }
           items.set(index, { index, key, top: at, left: 0, size })
@@ -690,14 +706,7 @@ export const VirtualList = Native.component({
         "",
         () => Stream.make(Message.Fixed())
       ),
-      // Read once, to keep `Dimensions` and its listener out of the bundle.
-      // A copy of `deviceScale` in `internal/asset.ts`: under Metro, sharing
-      // it costs `Image` apps more than the copy costs lists.
-      Subscription.make("VirtualList.scale", "", () =>
-        Stream.fromEffect(Native.Device.useSync((device) => {
-          const dimensions = device.module("DeviceInfo")?.getConstants?.().Dimensions
-          return Message.Scaled({ scale: (dimensions?.window ?? dimensions?.windowPhysicalPixels)?.scale ?? 1 })
-        })))
+      scaled
     ]
   },
   parts: (p, model) => {
@@ -706,17 +715,15 @@ export const VirtualList = Native.component({
     const horizontal = props.horizontal === true
     const axis = horizontal ? "width" : "height"
     const anchored = anchoredOf(props)
-    const anchor = plan.window[0]
+    const anchor = placedOf(plan)
     const main = (rect: Native.Rect) => horizontal ? rect.x : rect.y
     const length = (
       rect: { readonly width: number; readonly height: number }
     ) => horizontal ? rect.width : rect.height
 
     // Native pins the headers where the build has the view.
-    const docks = !horizontal &&
-      (globalThis as any).__nativeComponentRegistry__hasComponent?.(
-          "EffectUIStickyHeader"
-        ) === true
+    const docks: boolean = !horizontal &&
+      (globalThis as any).__nativeComponentRegistry__hasComponent?.("EffectUIStickyHeader")
     if (!horizontal && !docks && props.sticky?.length) dev.unpinnedSticky()
 
     const onScroll = (event: Native.ScrollPayload): Message | undefined => {

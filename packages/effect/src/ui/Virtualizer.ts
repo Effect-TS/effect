@@ -821,44 +821,6 @@ const keep = (
   rows.splice(at, 0, kept)
 }
 
-// Keeps the last sticky item before the window's first row rendered, and the
-// first one after its last row while it is close enough to push the pinned
-// one off: with the window as tall as the pinned item, it would be in it. A
-// header taller than the viewport needs the next one mounted before it
-// scrolls into the window.
-const keepSticky = (
-  rows: Array<[number, number]>,
-  props: Props,
-  layout: Layout,
-  band: Band | null,
-  startRow: number,
-  endRow: number
-): void => {
-  let before = -1
-  let pinned = -1
-  let next = layout.count
-  for (const index of props.sticky ?? []) {
-    if (index < 0 || index >= layout.count) continue
-    const row = rowOf(layout, index)
-    if (row < startRow) before = Math.max(before, index)
-    if (band === null) continue
-    if (layout.offsets[row]! <= band.start) pinned = Math.max(pinned, index)
-    else next = Math.min(next, index)
-  }
-  if (before >= 0) {
-    const row = rowOf(layout, before)
-    keep(rows, [row, row + 1])
-  }
-  if (band === null || pinned < 0 || next === layout.count || endRow >= layout.rows) return
-  const at = rowOf(layout, pinned)
-  const row = rowOf(layout, next)
-  if (
-    row >= endRow &&
-    layout.offsets[row]! < layout.offsets[endRow]! + layout.offsets[at + 1]! - layout.offsets[at]! -
-        (band.end - band.start)
-  ) keep(rows, [row, row + 1])
-}
-
 interface Window {
   readonly ranges: ReadonlyArray<readonly [number, number]>
   readonly window: readonly [number, number]
@@ -901,7 +863,30 @@ const windowOf = (
     const row = rowOf(layout, focused)
     keep(rows, [Math.max(0, row - 1), Math.min(layout.rows, row + 2)])
   }
-  keepSticky(rows, props, layout, band, startRow, endRow)
+  // Keep the last sticky item before the window's first row rendered, and
+  // the first one after the viewport while it is close enough to push the
+  // pinned one off: with the window as tall as the pinned item, it would be
+  // in it. A header taller than the viewport needs the next one mounted
+  // before it scrolls into the window. Without a band, the window starts at
+  // row 0. A next item already in the window merges into it.
+  if (band !== null) {
+    const { offsets } = layout
+    let before = -1
+    let pinned = -1
+    let next = layout.rows
+    for (const index of props.sticky ?? []) {
+      if (index < 0 || index >= layout.count) continue
+      const row = rowOf(layout, index)
+      if (row < startRow) before = Math.max(before, row)
+      if (offsets[row]! <= band.start) pinned = Math.max(pinned, row)
+      else next = Math.min(next, row)
+    }
+    if (before >= 0) keep(rows, [before, before + 1])
+    if (
+      pinned >= 0 && next < layout.rows &&
+      offsets[next]! < offsets[endRow]! + offsets[pinned + 1]! - offsets[pinned]! - band.end + band.start
+    ) keep(rows, [next, next + 1])
+  }
   const last = rows[rows.length - 1]![1]
   const ranges = rows.map(([start, end]) =>
     [
