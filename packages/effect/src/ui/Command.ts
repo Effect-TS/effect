@@ -440,8 +440,8 @@ export interface Data extends Declared {
    */
   readonly parentSpan: SpanContext | undefined
   /**
-   * `true` when `Command.skipOnRestore` marked it, so `init` issuing it
-   * on Back or forward doesn't run it.
+   * `true` when `Command.skipOnRestore` marked it, so `init` doesn't run
+   * it when the instance adopts state saved in a history entry.
    */
   readonly skipOnRestore?: true | undefined
   /**

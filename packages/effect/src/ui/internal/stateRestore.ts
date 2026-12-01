@@ -428,7 +428,7 @@ export const make = (options: Options): StateRestore => {
       }
       return {
         model: exit.value.model,
-        commands: first.commands.filter((command) => (command as Command.Data).skipOnRestore !== true),
+        commands: first.commands.filter((command) => !(command as Command.Data).skipOnRestore),
         events: [],
         lists: first.lists,
         sends: first.sends
