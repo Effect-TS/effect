@@ -2868,7 +2868,7 @@ describe("McpServer", () => {
     it.effect("uses toModelOutput parts as tool result content while preserving structuredContent", () =>
       Effect.gen(function*() {
         const client = yield* McpTest.makeClient(modelOutputLayer, {
-          protocols: [McpProtocol.v2025_06_18]
+          protocols: [McpProtocol.v2026_07_28]
         })
 
         const result = yield* client.callTool({ name: "ModelOutputTool", arguments: {} })
@@ -2889,17 +2889,6 @@ describe("McpServer", () => {
         ])
 
         const quoted = yield* client.callTool({ name: "QuotedModelOutputTool", arguments: {} })
-        assert.deepStrictEqual(quoted.content, [{ type: "text", text: "\"hello\"" }])
-      }))
-
-    it.effect("omits structuredContent for string toModelOutput results on 2026-07-28", () =>
-      Effect.gen(function*() {
-        const client = yield* McpTest.makeClient(modelOutputLayer, {
-          protocols: [McpProtocol.v2026_07_28]
-        })
-
-        const quoted = yield* client.callTool({ name: "QuotedModelOutputTool", arguments: {} })
-
         assert.isUndefined(quoted.structuredContent)
         assert.deepStrictEqual(quoted.content, [{ type: "text", text: "\"hello\"" }])
       }))

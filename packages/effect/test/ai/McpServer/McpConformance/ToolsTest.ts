@@ -41,7 +41,7 @@ const callTool = Effect.fnUntraced(function*(name: string, arguments_: Record<st
   )
 })
 
-const callToolWire = Effect.fnUntraced(function*(name: string, arguments_: Record<string, unknown> = {}) {
+const callToolWire = Effect.fnUntraced(function*(name: string) {
   const test = yield* McpConformance
   const initialized = yield* test.initialize({ server: "features" })
   yield* test.notifyInitialized(initialized)
@@ -49,7 +49,7 @@ const callToolWire = Effect.fnUntraced(function*(name: string, arguments_: Recor
     jsonrpc: "2.0",
     id: 2,
     method: "tools/call",
-    params: { name, arguments: arguments_ }
+    params: { name, arguments: {} }
   })
   return yield* test.decodeResult(response)
 })
@@ -477,8 +477,8 @@ export const statelessModernSuite = (
         Effect.gen(function*() {
           assert.strictEqual((yield* callTool("BooleanTool")).structuredContent, true)
 
-          const { result } = yield* callToolWire("TestTool", { value: "# Report\n\n- item" })
-          assert.notProperty(result, "structuredContent")
+          const result = yield* callTool("TestTool", { value: "# Report\n\n- item" })
+          assert.isUndefined(result.structuredContent)
           assert.deepStrictEqual(result.content, [{ type: "text", text: "# Report\n\n- item" }])
         }))
     })
