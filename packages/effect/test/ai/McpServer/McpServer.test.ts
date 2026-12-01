@@ -2330,6 +2330,8 @@ describe("McpServer", () => {
         const tools = Toolkit.make(
           Tool.make("VoidTool"),
           Tool.make("UndefinedTool", { success: Schema.Undefined }),
+          Tool.make("SuspendedVoidTool", { success: Schema.suspend(() => Schema.Void) }),
+          Tool.make("AbsentUnionTool", { success: Schema.Union([Schema.Void, Schema.Undefined]) }),
           Tool.make("NullTool", { success: Schema.Null }),
           Tool.make("UndefinedOrTool", { success: Schema.UndefinedOr(Schema.String) }),
           Tool.make("ObjectTool", { success: Schema.Struct({ ok: Schema.Boolean }) })
@@ -2338,6 +2340,8 @@ describe("McpServer", () => {
           McpServer.toolkit(tools).pipe(Layer.provide(tools.toLayer({
             VoidTool: () => Effect.void,
             UndefinedTool: () => Effect.undefined,
+            SuspendedVoidTool: () => Effect.void,
+            AbsentUnionTool: () => Effect.void,
             NullTool: () => Effect.succeed(null),
             UndefinedOrTool: () => Effect.undefined,
             ObjectTool: () => Effect.succeed({ ok: true })
@@ -2346,7 +2350,7 @@ describe("McpServer", () => {
         )
 
         const listed = yield* client.listTools({})
-        for (const name of ["VoidTool", "UndefinedTool"]) {
+        for (const name of ["VoidTool", "UndefinedTool", "SuspendedVoidTool", "AbsentUnionTool"]) {
           const tool = listed.tools.find((tool) => tool.name === name)
           assertTrue(tool !== undefined)
           assert.isFalse("outputSchema" in tool, name)

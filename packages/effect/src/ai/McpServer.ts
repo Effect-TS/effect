@@ -3519,8 +3519,7 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
     const content = options?.content
     const mapper = content && Object.hasOwn(content, tool.name) ? content[tool.name as Names] : undefined
     // Absent results, such as `Schema.Void`, encode to JSON null but have no structured form.
-    const encodedSuccess = SchemaAST.toEncoded(tool.successSchema.ast)
-    const absentResult = SchemaAST.isVoid(encodedSuccess) || SchemaAST.isUndefined(encodedSuccess)
+    const absentResult = isAbsentAst(SchemaAST.toEncoded(tool.successSchema.ast))
     // Decoding copies a caller-owned raw schema, so later mutation does not change the descriptor.
     const inputSchema = rawJsonSchema === undefined
       ? toolJsonSchema(tool.parametersSchema, strict)
@@ -3674,6 +3673,19 @@ const isStringArray = (array: ReadonlyArray<unknown>): boolean => {
     if (typeof array[i] !== "string") return false
   }
   return true
+}
+
+const isAbsentAst = (ast: SchemaAST.AST, seen?: Set<SchemaAST.AST>): boolean => {
+  if (SchemaAST.isVoid(ast) || SchemaAST.isUndefined(ast)) return true
+  if (SchemaAST.isSuspend(ast)) {
+    const visited = seen ?? new Set<SchemaAST.AST>()
+    if (visited.has(ast)) return false
+    visited.add(ast)
+    const absent = isAbsentAst(ast.thunk(), visited)
+    visited.delete(ast)
+    return absent
+  }
+  return SchemaAST.isUnion(ast) && ast.types.length > 0 && ast.types.every((member) => isAbsentAst(member, seen))
 }
 
 // MCP requires an object root. A non-recursive root is compiled inline rather
