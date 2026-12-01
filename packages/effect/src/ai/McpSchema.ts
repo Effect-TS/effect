@@ -2042,7 +2042,10 @@ export const TOOL_ERROR_META_KEY = "website.effect/toolError" as const
  * - `invalidInput`: the arguments were rejected, by schema validation or by
  *   the handler failing with {@link InvalidParams}. Revisions before
  *   `2025-11-25` report these as JSON-RPC errors instead.
- * - `internal`: an undeclared failure or defect, with its details scrubbed.
+ * - `internal`: a server-side execution error. For a toolkit tool this is an
+ *   undeclared failure or defect, and the text is replaced with a generic
+ *   message. An {@link InternalError} raised by an `addTool` or `toolSource`
+ *   handler keeps its message, so the text is not guaranteed to be scrubbed.
  *
  * Results a handler marks with `isError` itself are not classified.
  *

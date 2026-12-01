@@ -103,6 +103,12 @@ const InternalAiErrorTool = Tool.make("InternalAiErrorTool", {
   success: Schema.String
 })
 
+// The Toolkit encodes undeclared AiError failures in "return" mode too.
+const InternalAiErrorReturnTool = Tool.make("InternalAiErrorReturnTool", {
+  success: Schema.String,
+  failureMode: "return"
+})
+
 const DefectTool = Tool.make("DefectTool", {
   success: Schema.String
 })
@@ -145,6 +151,7 @@ const TestToolkit = Toolkit.make(
   PublicFailureTool,
   StructuredFailureTool,
   InternalAiErrorTool,
+  InternalAiErrorReturnTool,
   DefectTool,
   UnserializableResultTool,
   UntypedTool,
@@ -170,6 +177,7 @@ const testToolkitHandlers = TestToolkit.of({
   PublicFailureTool: () => Effect.fail(publicFailure),
   StructuredFailureTool: () => Effect.fail({ reason: "busy", retryAfter: 5 }),
   InternalAiErrorTool: () => Effect.fail(internalAiError),
+  InternalAiErrorReturnTool: () => Effect.fail(internalAiError),
   DefectTool: () => Effect.die(privateDefect),
   UntypedTool: () => Effect.void,
   StructuredResultTool: () => Effect.succeed({ answer: "result" }),
@@ -2711,24 +2719,23 @@ describe("McpServer", () => {
         }))
     }
 
-    it.effect("returns a generic message for non-validation AiError failures", () =>
-      Effect.gen(function*() {
-        const { client, logged, reported } = yield* makeToolkitTestClient()
+    for (const name of ["InternalAiErrorTool", "InternalAiErrorReturnTool"] as const) {
+      it.effect(`returns a generic message for undeclared AiError failures from ${name}`, () =>
+        Effect.gen(function*() {
+          const { client, logged, reported } = yield* makeToolkitTestClient()
 
-        const result = yield* client.callTool({
-          name: "InternalAiErrorTool",
-          arguments: {}
-        })
+          const result = yield* client.callTool({ name, arguments: {} })
 
-        assert.strictEqual(result.isError, true)
-        const text = toolResultText(result)
-        assert.strictEqual(text, INTERNAL_TOOL_ERROR_MESSAGE)
-        assert.lengthOf(reported, 1)
-        assert.isTrue(Cause.hasFails(reported[0]))
-        assert.strictEqual(Cause.squash(reported[0]), internalAiError)
-        assert.lengthOf(logged, 1)
-        assert.strictEqual(Cause.squash(logged[0]), internalAiError)
-      }))
+          assert.strictEqual(result.isError, true)
+          assert.strictEqual(toolResultText(result), INTERNAL_TOOL_ERROR_MESSAGE)
+          assert.deepStrictEqual(toolErrorMeta(result), { kind: "internal" })
+          assert.lengthOf(reported, 1)
+          assert.isTrue(Cause.hasFails(reported[0]))
+          assert.strictEqual(Cause.squash(reported[0]), internalAiError)
+          assert.lengthOf(logged, 1)
+          assert.strictEqual(Cause.squash(logged[0]), internalAiError)
+        }))
+    }
 
     for (const reportErrors of [true, false]) {
       it.effect(`logs handler defects with reportErrors=${reportErrors} and scrubs the client message`, () =>

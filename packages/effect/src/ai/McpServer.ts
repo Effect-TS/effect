@@ -3611,15 +3611,15 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
                   : successResult(encoded)
               )
             }
-            // Declared failures return their encoded payload, or request client input;
-            // anything else is classified by origin.
-            if (result.failureOrigin !== "handler") {
+            // Declared handler failures return their encoded payload, or request client input;
+            // anything else, including an undeclared AiError the Toolkit encoded, is classified by origin.
+            if (result.failureOrigin !== "handler" || !isDeclaredFailure(result.result)) {
               return Effect.failCause(Cause.annotate(
                 Cause.fail(result.result),
                 Context.make(Toolkit.FailureOrigin, result.failureOrigin ?? "result")
               ))
             }
-            return isDeclaredFailure(result.result) && isInputRequired(result.result)
+            return isInputRequired(result.result)
               ? Effect.succeed(result.result)
               : Effect.succeed(failureResult(result.result, result.encodedResult))
           }),
