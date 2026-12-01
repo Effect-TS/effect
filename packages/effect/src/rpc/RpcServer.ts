@@ -968,9 +968,11 @@ export const make: <Rpcs extends Rpc.Any>(
     requestId?: RequestId,
     encodeExit: Schemas["encodeExit"] = encodeUnknownRequestExit
   ): Effect.Effect<void> => {
+    // read before the hook, which receives the envelope and may edit it
+    const isNotification = request.isNotification === true
     // a thunk, as `Protocol.send` may write as soon as it is called
     const reply = () =>
-      request.isNotification === true
+      isNotification
         ? dropNotification(message)
         : requestId === undefined
         ? sendDefect(client, message)

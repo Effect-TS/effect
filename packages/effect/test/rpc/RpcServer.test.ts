@@ -234,7 +234,7 @@ describe("RpcServer", () => {
       }
     }))
 
-  it.effect("reports requests rejected before dispatch to onInvalidRequest, even when it fails", () =>
+  it.effect("reports requests rejected before dispatch to onInvalidRequest, even when it fails or edits the request", () =>
     Effect.gen(function*() {
       const group = RpcGroup.make(Rpc.make("echo", { payload: { value: Schema.String }, success: Schema.String }))
       // hook calls and replies share one log, so their order is checked too
@@ -261,8 +261,12 @@ describe("RpcServer", () => {
         })
       })
       yield* RpcServer.make(group, {
-        // a failing callback must not change the replies or stop the server
-        onInvalidRequest: (request) => Effect.sync(() => events.push(request)).pipe(Effect.andThen(Effect.die("boom")))
+        // a callback that edits the request or fails must not change the replies or stop the server
+        onInvalidRequest: (invalid) =>
+          Effect.sync(() => {
+            events.push({ ...invalid, request: { ...invalid.request } })
+            Object.assign(invalid.request, { isNotification: invalid.request.isNotification !== true })
+          }).pipe(Effect.andThen(Effect.die("boom")))
       }).pipe(
         Effect.provideService(RpcServer.Protocol, protocol),
         Effect.provide(group.toLayer({ echo: ({ value }) => Effect.succeed(value) })),
@@ -279,7 +283,7 @@ describe("RpcServer", () => {
         isNotification: true as const
       }))
       for (const request of [unknownTag, invalidPayload, invalidHeaders, invalidId, ...notifications]) {
-        yield* writeRequest(1, request as any)
+        yield* writeRequest(1, { ...request } as any)
       }
       yield* writeRequest(1, { _tag: "Request", id: "4", tag: "echo", payload: { value: "a" }, headers: [] })
       while (events.length < 12) yield* Effect.yieldNow
