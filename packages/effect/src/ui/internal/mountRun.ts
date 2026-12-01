@@ -52,7 +52,11 @@ class Running {
     if (ctx === undefined) {
       // A `beforeCommit` mount needs no services, so it doesn't wait for a Layer above it.
       if (env.cause === undefined && this.mount.beforeCommit !== true) {
-        env.waiting.push(() => env.cause === undefined && this.start(from))
+        env.waiting.push(() => {
+          if (env.cause !== undefined || this.cut !== undefined || inst.closed) return
+          this.from = from
+          this.schedule()
+        })
         return
       }
       ctx = servicesOf(env)

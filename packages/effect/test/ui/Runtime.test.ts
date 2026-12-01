@@ -5697,6 +5697,59 @@ describe("Runtime", () => {
       )
     })
 
+    it.effect("defers a Layer-waiting mount's startup until the pending flush commits", () => {
+      const order: Array<string> = []
+      const host = TestHost.makeHost()
+      return Effect.gen(function*() {
+        const ready = yield* Deferred.make<void>()
+        const Watch = Mount.make(
+          "Watch",
+          { args: { n: Schema.Number } },
+          (_node, args, changes) =>
+            Effect.sync(() => order.push(`start ${args.n}`)).pipe(
+              Effect.andThen(Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`args ${n}`)))),
+              Effect.as(Component.noop)
+            )
+        )
+        const Release = Mount.make(
+          "Release",
+          { beforeCommit: true },
+          () => Deferred.succeed(ready, undefined).pipe(Effect.as(Component.noop))
+        )
+        const Page = Component.define({
+          name: "Page",
+          model: Schema.Number,
+          message: Schema.Number,
+          elements: Tiny
+        }).make({
+          init: () => 0,
+          update: (_, n) => n,
+          view: (h, n) =>
+            h.box(
+              h.field.onMount(Watch({ n })),
+              n === 1 ? h.field.onMount(Release()) : null
+            )
+        })
+        const Provided = Component.provide(Page, Layer.effectDiscard(Deferred.await(ready)))
+        const root = yield* TestHost.mount(Provided, {})
+        yield* TestHost.settle
+        order.length = 0
+        root.send(1)
+        yield* TestHost.settle
+        assert.deepStrictEqual(order, ["commit", "start 1", "args 1"])
+      }).pipe(
+        Effect.provide(Renderer.layer({
+          ...host,
+          runsMounts: true,
+          commit: () => {
+            host.commit?.()
+            order.push("commit")
+          }
+        })),
+        provideHost
+      )
+    })
+
     it.effect("a reader of a mount's args that outlives the mount ends when the element is removed", () =>
       Effect.gen(function*() {
         const seen: Array<number> = []
