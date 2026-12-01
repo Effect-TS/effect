@@ -1485,12 +1485,13 @@ export const serve = <A, E, R, HE, HR = Request.Only<"Requires", R> | Request.On
  * **Details**
  *
  * The result contains a `handler` function that converts Web `Request` values to
- * Web `Response` values and a `dispose` function for releasing the layer
- * resources. The layer is built immediately, so the cost is paid when the
- * handler is created rather than on the first request. A layer that performs
- * asynchronous work while building may still be in progress when the first
- * request arrives, in which case that request waits for the build to finish.
- * If the build fails, every request rejects with the build error.
+ * Web `Response` values, a `ready` function that resolves once the handler is
+ * installed or rejects with the build error, and a `dispose` function for
+ * releasing the layer resources. The layer is built immediately, so the cost is
+ * paid when the handler is created rather than on the first request. A layer
+ * that performs asynchronous work while building may still be in progress when
+ * the first request arrives, in which case that request waits for the build to
+ * finish. If the build fails, every request rejects with the build error.
  *
  * **Gotchas**
  *

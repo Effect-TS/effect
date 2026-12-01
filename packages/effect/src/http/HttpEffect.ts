@@ -467,17 +467,15 @@ export const toWebHandler: <E>(
   toWebHandlerWith(Context.empty())
 
 /**
- * Builds a Web `Request` handler from a layer and handler factory, returning the handler with a `dispose` function for the layer scope.
+ * Builds a Web `Request` handler from a layer and handler factory, returning the handler with `dispose` and `ready` functions for the layer lifecycle.
  *
  * **Details**
  *
  * Every call to `dispose` returns the same promise, which resolves once the
  * layer resources have been released.
  *
- * `ready` returns a promise that resolves once the layer is built and the
- * handler is in place, or rejects with the build error. A server can await it
- * before it accepts connections, so that a slow or failing layer build shows
- * at startup and not on the first request.
+ * Every call to `ready` returns the same promise, which resolves once the
+ * handler is installed or rejects with the build error.
  *
  * The layer is built immediately, so the cost is paid when the handler is
  * created rather than on the first request. A layer that performs asynchronous
@@ -550,14 +548,20 @@ export const toWebHandlerLayerWith = <
     }
     return handlerPromise.then((f) => f(request, context))
   }
-  const ready = () => handlerPromise.then(constVoid)
+  let readyPromise: Promise<void> | undefined
+  const ready = () => readyPromise ??= handlerPromise.then(constVoid)
   return { dispose, ready, handler: handler as any } as const
 }
 
 /**
- * Builds a Web `Request` handler for an HTTP server effect using a layer to provide its services, returning the handler with a `dispose` function.
+ * Builds a Web `Request` handler for an HTTP server effect using a layer to provide its services, returning the handler with `dispose` and `ready` functions.
  *
  * **Details**
+ *
+ * Every call to `dispose` returns the same promise, which resolves once the
+ * layer resources have been released. Every call to `ready` returns the same
+ * promise, which resolves once the handler is installed or rejects with the
+ * build error.
  *
  * The layer is built immediately, so the cost is paid when the handler is
  * created rather than on the first request. A layer that performs asynchronous

@@ -579,26 +579,29 @@ describe("HttpEffect", () => {
     })
 
     test("ready resolves once an asynchronous layer build finishes", async () => {
-      let release!: () => void
-      const gate = new Promise<void>((resolve) => {
-        release = resolve
-      })
+      const gate = Promise.withResolvers<void>()
       const { dispose, handler, ready } = HttpEffect.toWebHandlerLayer(
         Effect.map(TestValue, (value) => HttpServerResponse.text(String(value))),
-        Layer.effect(TestValue, Effect.as(Effect.promise(() => gate), 420))
+        Layer.effect(TestValue, Effect.as(Effect.promise(() => gate.promise), 420))
       )
-      let isReady = false
-      const waiting = ready().then(() => {
-        isReady = true
-      })
-      await new Promise((resolve) => setTimeout(resolve, 0))
-      strictEqual(isReady, false)
-      release()
-      await waiting
-      strictEqual(isReady, true)
-      const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(await response.text(), "420")
-      await dispose()
+      try {
+        const first = ready()
+        strictEqual(ready(), first)
+        let isReady = false
+        const waiting = first.then((value) => {
+          strictEqual(value, undefined)
+          isReady = true
+        })
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        strictEqual(isReady, false)
+        gate.resolve()
+        await waiting
+        strictEqual(isReady, true)
+        const response = await handler(new Request("http://localhost:3000/"))
+        strictEqual(await response.text(), "420")
+      } finally {
+        await dispose()
+      }
     })
 
     test("ready rejects with the layer build error", async () => {

@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add `ready` to the result of `HttpEffect.toWebHandlerLayer`, `HttpEffect.toWebHandlerLayerWith` and `HttpRouter.toWebHandler`. It resolves once the layer is built, or rejects with the build error, so a server can wait for the handler before it accepts connections.
+Add `ready: () => Promise<void>` to `HttpEffect.toWebHandlerLayer`, `HttpEffect.toWebHandlerLayerWith`, and `HttpRouter.toWebHandler` so callers can await layer initialization or observe build failures before accepting requests.
