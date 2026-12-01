@@ -605,12 +605,12 @@ describe("HtmlHydrate", () => {
       }).make({
         init: () => null,
         update: ($) => $.model,
-        // The form comes first: hydration rebuilds what follows a missing node.
+        // Keep the form before the missing title so hydration adopts it.
         view: (h) => h.div(h.el("math", h.form.attr("method", "dialog")), h.el("svg", h.el("title", "Chart")))
       })
       const rendered = yield* HtmlServer.renderToHtml(Icon, {})
       const app = yield* container(rendered.html.replace("<title>Chart</title>", ""))
-      // The test DOM parses <math> children as HTML, so build the MathML form a browser would.
+      // The test DOM parses <math> children as HTML; browsers use MathML.
       const form = document.createElementNS("http://www.w3.org/1998/Math/MathML", "form")
       form.setAttribute("method", "dialog")
       app.querySelector("math")!.replaceChildren(form)

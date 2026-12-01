@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Hydration no longer cancels the submit of an SVG or MathML element named `form`; only HTML forms get the renderer's submit handling, as on a fresh mount.
+Restrict hydration's submit handling to HTML forms so it no longer cancels submit events on SVG or MathML elements named `form`.
