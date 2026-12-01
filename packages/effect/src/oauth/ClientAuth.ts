@@ -14,11 +14,11 @@ import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Base64 from "../encoding/Base64.ts"
 import * as Base64Url from "../encoding/Base64Url.ts"
+import { unwrap } from "../http/internal/urlParams.ts"
 import type * as Jwk from "../jose/Jwk.ts"
 import type * as Jws from "../jose/Jws.ts"
 import * as Jwt from "../jose/Jwt.ts"
 import * as Redacted from "../Redacted.ts"
-import { reveal } from "./internal/utils.ts"
 import * as OAuthError from "./OAuthError.ts"
 
 /**
@@ -88,7 +88,7 @@ export const none: ClientAuth = (request) => Effect.succeed({ params: { client_i
 export const secretBasic = (secret: string | Redacted.Redacted<string>): ClientAuth => (request) =>
   Effect.sync(() => ({
     headers: {
-      authorization: `Basic ${Base64.encode(`${formEncode(request.clientId)}:${formEncode(reveal(secret))}`)}`
+      authorization: `Basic ${Base64.encode(`${formEncode(request.clientId)}:${formEncode(unwrap(secret))}`)}`
     }
   }))
 
