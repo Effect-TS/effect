@@ -2241,7 +2241,8 @@ export const makeStorageSql: (
  *
  * The default table name is `effect_queue`. Record history in
  * `<tableName>_migrations`, the table `layerMigrationsSql` and `makeStoreSql`
- * use, so the other entry points find the schema current.
+ * use, so the other entry points find the schema current. The loader needs
+ * `SqlClient` because some migrations only apply to PostgreSQL.
  *
  * @stability unstable
  * @category migrations
@@ -2249,15 +2250,18 @@ export const makeStorageSql: (
  */
 export const migrationsSql = (
   options?: { readonly tableName?: string | undefined } | undefined
-): Migrator.Loader => sqlMigrations(sqlTableName(options))
+): Migrator.Loader<SqlClient.SqlClient> => {
+  const tableName = sqlTableName(options)
+  return Effect.flatMap(SqlClient.SqlClient, (client) => sqlMigrations(tableName, client.withoutTransforms()))
+}
 
 const runSqlMigrations = (tableName: string): Effect.Effect<void, never, SqlClient.SqlClient> =>
   Migrator.make({})({
-    loader: sqlMigrations(tableName),
+    loader: migrationsSql({ tableName }),
     table: `${tableName}_migrations`
   }).pipe(Effect.asVoid, Effect.orDie)
 
-const sqlMigrations = (tableName: string) =>
+const sqlMigrations = (tableName: string, client: SqlClient.SqlClient) =>
   Migrator.fromRecord({
     "0001_create_table": Effect.gen(function*() {
       const sql = (yield* SqlClient.SqlClient).withoutTransforms()
@@ -2483,22 +2487,23 @@ const sqlMigrations = (tableName: string) =>
             WHERE state = 'pending'`
       })
     }),
-    // Migration 0002 widened the column but not its PostgreSQL SERIAL sequence.
-    "0003_widen_sequence": Effect.gen(function*() {
-      const sql = (yield* SqlClient.SqlClient).withoutTransforms()
-      yield* sql.onDialectOrElse({
-        pg: Effect.fnUntraced(function*() {
-          const [relation] = sql`${sql(tableName)}`.compile()
-          const [row] = yield* sql<{ readonly sequence: string | null }>`
+    // Registered only on PostgreSQL, so existing queues on other dialects have
+    // no new history row to record at startup.
+    ...client.onDialectOrElse({
+      pg: () => ({
+        // Migration 0002 widened the column but not its SERIAL sequence.
+        "0003_widen_sequence": Effect.gen(function*() {
+          const [relation] = client`${client(tableName)}`.compile()
+          const [row] = yield* client<{ readonly sequence: string | null }>`
             SELECT pg_get_serial_sequence(${relation}, 'sequence') AS sequence
           `
           if (row.sequence !== null) {
             // PostgreSQL already quotes and qualifies the sequence name.
-            yield* sql`ALTER SEQUENCE ${sql.literal(row.sequence)} AS bigint`
+            yield* client`ALTER SEQUENCE ${client.literal(row.sequence)} AS bigint`
           }
-        }),
-        orElse: () => Effect.void
-      })
+        })
+      }),
+      orElse: () => ({})
     })
   })
 
