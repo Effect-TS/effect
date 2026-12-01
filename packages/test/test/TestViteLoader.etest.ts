@@ -14,11 +14,11 @@ export const testViteLoader = Test.suite("TestViteLoader", [
       { file: `${root}/greeting.spec.ts`, loader },
       { file: `${root}/greeting.spec.ts`, loader, workers: NodeTestRunner.layerProcesses }
     ])
-    assert.deepStrictEqual(summary, { passed: 2, failed: 0, ignored: 0, failures: [] })
+    assert.deepStrictEqual(summary, { passed: 2, failed: 0, ignored: 0, skipped: 0, excluded: 0, failures: [] })
   }).pipe(Test.provide(NodeTestRunner.layerThreads), Test.live),
   Test.test("without it, the same file does not load", function*() {
     const summary = yield* TestRunner.run([{ file: `${root}/greeting.spec.ts` }])
     assert.strictEqual(summary.failed, 1)
-    assert.strictEqual(summary.failures[0]._tag, "FileFailed")
+    assert.strictEqual(summary.failures[0]._tag, "File")
   }).pipe(Test.provide(NodeTestRunner.layerThreads), Test.live)
 ]) satisfies Test.Spec<never>

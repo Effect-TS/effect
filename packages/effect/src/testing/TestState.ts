@@ -96,6 +96,8 @@ export interface Suite {
  *   or suite in it failed or the file itself did, and `"passed"` otherwise. A
  *   file still queued when the run ends was `"skipped"`: the run bailed
  *   before starting it.
+ * - `job` is the position of its job in the run (`TestEvent.RunStarted`): a
+ *   run may run the same file more than once.
  * - `failure` is the cause the file failed with (`TestEvent.FileFailed`).
  * - `root` is the tree of its suites and tests (`TestEvent.Discovered`),
  *   once its run reported it, for a view to nest them; `suites` and `tests`
@@ -106,6 +108,7 @@ export interface Suite {
  * @since 4.1.8
  */
 export interface File {
+  readonly job: number
   readonly file: string
   readonly project: string | undefined
   readonly status: "queued" | "running" | "passed" | "failed" | "skipped"
@@ -118,15 +121,16 @@ export interface File {
 }
 
 /**
- * The state of a run: its files, in the order the run lists them, or in the
- * order they started when it does not, and when the run started and ended.
+ * The state of a run: its files by job, in the order the run lists them, or
+ * in the order they started when it does not, and when the run started and
+ * ended.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
 export interface State {
-  readonly files: ReadonlyMap<string, File>
+  readonly files: ReadonlyMap<number, File>
   readonly startedAt: number | undefined
   readonly endedAt: number | undefined
 }
@@ -145,10 +149,16 @@ const statusOf = (result: TestResult.Result): Test["status"] =>
 
 const updateFile = (state: State, file: File): State => ({
   ...state,
-  files: new Map(state.files).set(file.file, file)
+  files: new Map(state.files).set(file.job, file)
 })
 
-const makeFile = (file: string, project: string | undefined, startedAt: number | undefined): File => ({
+const makeFile = (
+  job: number,
+  file: string,
+  project: string | undefined,
+  startedAt: number | undefined
+): File => ({
+  job,
   file,
   project,
   status: startedAt === undefined ? "queued" : "running",
@@ -161,8 +171,8 @@ const makeFile = (file: string, project: string | undefined, startedAt: number |
 })
 
 // The file an event is about, started implicitly when its FileStarted was not seen
-const fileOf = (state: State, file: string, timestamp: number): File =>
-  state.files.get(file) ?? makeFile(file, undefined, timestamp)
+const fileOf = (state: State, event: { readonly job: number; readonly file: string }, timestamp: number): File =>
+  state.files.get(event.job) ?? makeFile(event.job, event.file, undefined, timestamp)
 
 const updateSuite = (file: File, suite: Suite): File => ({ ...file, suites: new Map(file.suites).set(suite.id, suite) })
 
@@ -283,22 +293,22 @@ export const update = (state: State, event: TestEvent.RunEvent): State => {
   switch (event._tag) {
     case "RunStarted":
       return {
-        files: new Map(event.files.map(({ file, project }) => [file, makeFile(file, project, undefined)])),
+        files: new Map(event.jobs.map(({ file, project }, job) => [job, makeFile(job, file, project, undefined)])),
         startedAt: event.timestamp,
         endedAt: undefined
       }
     case "FileStarted":
-      return updateFile(state, makeFile(event.file, event.project, event.timestamp))
+      return updateFile(state, makeFile(event.job, event.file, event.project, event.timestamp))
     case "FileEvent":
-      return updateFile(state, onFileEvent(fileOf(state, event.file, event.event.timestamp), event))
+      return updateFile(state, onFileEvent(fileOf(state, event, event.event.timestamp), event))
     case "FileFailed":
       return updateFile(state, {
-        ...fileOf(state, event.file, event.timestamp),
+        ...fileOf(state, event, event.timestamp),
         status: "failed",
         failure: event.cause
       })
     case "FileEnded": {
-      const file = fileOf(state, event.file, event.timestamp)
+      const file = fileOf(state, event, event.timestamp)
       return updateFile(state, {
         ...file,
         status: file.status === "failed" ? "failed" : "passed",
@@ -312,11 +322,88 @@ export const update = (state: State, event: TestEvent.RunEvent): State => {
         files: new Map(
           Array.from(
             state.files,
-            ([path, file]) => [path, file.status === "queued" ? { ...file, status: "skipped" } : file]
+            ([job, file]) => [job, file.status === "queued" ? { ...file, status: "skipped" } : file]
           )
         ),
         startedAt: state.startedAt,
         endedAt: event.timestamp
       }
   }
+}
+
+/**
+ * Something that failed in a run: a test, a suite that failed as a whole, or a
+ * file that could not run to its end, with the file it is in.
+ *
+ * @stability unstable
+ * @category summary
+ * @since 4.1.8
+ */
+export type Failure =
+  | { readonly _tag: "Test"; readonly file: File; readonly test: Test }
+  | { readonly _tag: "Suite"; readonly file: File; readonly suite: Suite }
+  | { readonly _tag: "File"; readonly file: File }
+
+/**
+ * The counts of a run, and what failed.
+ *
+ * **Details**
+ *
+ * - `passed`, `ignored`, `skipped` and `excluded` count tests by status.
+ * - `failed` counts failed tests, suites that failed as a whole, and files
+ *   that could not run to their end. `failures` holds each of them, file by
+ *   file.
+ *
+ * @stability unstable
+ * @category summary
+ * @since 4.1.8
+ */
+export interface Summary {
+  readonly passed: number
+  readonly failed: number
+  readonly ignored: number
+  readonly skipped: number
+  readonly excluded: number
+  readonly failures: ReadonlyArray<Failure>
+}
+
+/**
+ * The summary of a run in the state it is in.
+ *
+ * @stability unstable
+ * @category summary
+ * @since 4.1.8
+ */
+export const summarize = (state: State): Summary => {
+  let passed = 0
+  let ignored = 0
+  let skipped = 0
+  let excluded = 0
+  const failures: Array<Failure> = []
+  for (const file of state.files.values()) {
+    for (const test of file.tests.values()) {
+      switch (test.status) {
+        case "passed":
+          passed++
+          break
+        case "ignored":
+          ignored++
+          break
+        case "skipped":
+          skipped++
+          break
+        case "excluded":
+          excluded++
+          break
+        case "failed":
+          failures.push({ _tag: "Test", file, test })
+          break
+      }
+    }
+    for (const suite of file.suites.values()) {
+      if (suite.status === "failed") failures.push({ _tag: "Suite", file, suite })
+    }
+    if (file.failure !== undefined) failures.push({ _tag: "File", file })
+  }
+  return { passed, failed: failures.length, ignored, skipped, excluded, failures }
 }

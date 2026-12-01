@@ -3,7 +3,7 @@ import * as NodeTestRunner from "@effect/platform-node/NodeTestRunner"
 import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import { TestAnnotation, TestConfig, type TestEvent, TestLoader, TestReporter, TestRunner } from "effect/testing"
+import { TestAnnotation, TestConfig, TestLoader, TestReporter, TestRunner } from "effect/testing"
 import { fileURLToPath } from "node:url"
 
 const fixtures = fileURLToPath(new URL("./fixtures/testing", import.meta.url))
@@ -20,13 +20,13 @@ describe("NodeTestRunner", () => {
         assert.strictEqual(summary.passed, 2)
         assert.strictEqual(summary.failed, 2)
         // files run at once, so their failures come in either order
-        const division = summary.failures.find((failure) => failure._tag === "FileEvent") as TestEvent.FileEvent
-        assert.strictEqual(division.file, fixture("math"))
-        assert.strictEqual((division.event as TestEvent.TestEnded).id, "division")
-        const crash = summary.failures.find((failure) => failure._tag === "FileFailed") as TestEvent.FileFailed
-        assert.strictEqual(crash.file, fixture("crash"))
+        const division = summary.failures.find((failure) => failure._tag === "Test")!
+        assert.strictEqual(division.file.file, fixture("math"))
+        assert.strictEqual(division._tag === "Test" && division.test.id, "division")
+        const crash = summary.failures.find((failure) => failure._tag === "File")!
+        assert.strictEqual(crash.file.file, fixture("crash"))
         // what the worker wrote is not written out, but tells why it failed
-        const rendered = TestReporter.renderCause(crash.cause)
+        const rendered = TestReporter.renderCause(crash.file.failure!)
         assert.include(rendered, "The worker wrote to stderr, last:\ngoing down")
         assert.include(rendered, "The worker wrote to stdout, last:\nabout to exit")
       }).pipe(Effect.provide(workers)), { timeout: 30_000 })
@@ -66,7 +66,7 @@ describe("NodeTestRunner", () => {
           const summary = yield* TestRunner.run([
             { file: "/virtual/math.test.ts", loader }
           ])
-          assert.deepStrictEqual(summary, { passed: 1, failed: 0, ignored: 0, failures: [] })
+          assert.deepStrictEqual(summary, { passed: 1, failed: 0, ignored: 0, skipped: 0, excluded: 0, failures: [] })
           assert.deepStrictEqual(asked, [
             "/virtual/math.test.ts",
             "./math.ts from /virtual/math.test.ts",

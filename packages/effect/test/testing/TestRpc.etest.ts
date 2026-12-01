@@ -6,7 +6,17 @@ import { HttpClient, HttpClientRequest, HttpClientResponse, HttpEffect } from "e
 
 import { RpcClient, RpcSerialization, RpcServer } from "effect/rpc"
 
-import { Test, TestAnnotation, TestEvent, TestLoader, type TestResult, TestRpc, TestRunner } from "effect/testing"
+import {
+  Test,
+  TestAnnotation,
+  type TestEvent,
+  TestExecutor,
+  TestLoader,
+  type TestResult,
+  TestRpc,
+  TestRunner,
+  type TestState
+} from "effect/testing"
 
 const boom = new Error("boom")
 
@@ -92,9 +102,9 @@ export const testRpc = Test.suite("TestRpc", [
     Test.test("Run streams events that decode into the same results", function*() {
       const client = yield* wireClient(RpcSerialization.layerJson)
       const events = yield* Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "math.ts" }) }))
-      const summary = events.reduce<TestEvent.Summary<TestAnnotation.Encoded>>(
-        TestEvent.summarize,
-        TestEvent.emptySummary
+      const summary = events.reduce<TestExecutor.Summary<TestAnnotation.Encoded>>(
+        TestExecutor.summarize,
+        TestExecutor.emptySummary
       )
       assert.strictEqual(summary.passed, 2)
       assert.strictEqual(summary.failed, 1)
@@ -141,17 +151,11 @@ export const testRpc = Test.suite("TestRpc", [
         ))
         assert.strictEqual(summary.passed, 2)
         assert.strictEqual(summary.failed, 2)
-        const [failedTest, failedFile] = summary.failures as [
-          TestEvent.FileEvent,
-          TestEvent.FileFailed
-        ]
-        assert.strictEqual(failedTest.file, "math.ts")
-        const failedEvent = failedTest.event as TestEvent.TestEnded<TestAnnotation.Encoded>
-        assert.strictEqual(
-          yield* TestAnnotation.decode(failedEvent.annotations, TestAnnotation.retried, failedTest.codecFor),
-          1
-        )
-        assert.strictEqual(failedFile.file, "missing.ts")
+        const [failedTest, failedFile] = summary.failures
+        assert.strictEqual(failedTest._tag === "Test" && failedTest.file.file, "math.ts")
+        const { test } = failedTest as Extract<TestState.Failure, { readonly _tag: "Test" }>
+        assert.strictEqual(yield* TestAnnotation.decode(test.annotations, TestAnnotation.retried, test.codecFor), 1)
+        assert.strictEqual(failedFile._tag === "File" && failedFile.file.file, "missing.ts")
       }
     }),
     Test.test("a LoadError reaches the host", function*() {

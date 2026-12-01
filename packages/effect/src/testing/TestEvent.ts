@@ -1,7 +1,6 @@
 /**
  * What happens while tests run, at two levels: the specs of a file
- * ({@link Event}, adding up to a {@link Summary}), and the files of a run
- * ({@link RunEvent}, adding up to a {@link RunSummary}).
+ * ({@link Event}), and the files of a run ({@link RunEvent}).
  *
  * **Details**
  *
@@ -12,7 +11,7 @@
  * - `TestExecutor` reports {@link Event}s as it runs specs, starting with
  *   the tree of their suites and tests ({@link Discovered}).
  * - `TestRunner` reports {@link RunEvent}s as it runs files on workers: the
- *   run starts with the files it will run ({@link RunStarted}), each file
+ *   run starts with the jobs it will run ({@link RunStarted}), each file
  *   starts, reports the events of its specs as they crossed from its worker
  *   ({@link FileEvent}), may fail ({@link FileFailed}), and ends, and the run
  *   ends ({@link RunEnded}).
@@ -379,77 +378,33 @@ const serializeNode = (
       (children) => ({ ...node, children })
     )
 
-/**
- * The outcome of a run: how many tests passed and were ignored, how many tests
- * and suites failed, and every failed test and suite.
- *
- * @stability unstable
- * @category running
- * @since 4.1.8
- */
-export interface Summary<out A = TestAnnotation.AnnotationMap> {
-  readonly passed: number
-  readonly failed: number
-  readonly ignored: number
-  readonly failures: ReadonlyArray<TestEnded<A> | SuiteFailed>
-}
-
-/**
- * The summary of a run in which nothing has happened yet.
- *
- * @stability unstable
- * @category running
- * @since 4.1.8
- */
-export const emptySummary: Summary<never> = { passed: 0, failed: 0, ignored: 0, failures: [] }
-
-/**
- * Adds an event to a summary. Folding the events of a run, in any order,
- * gives the summary `TestExecutor.run` returns.
- *
- * @stability unstable
- * @category running
- * @since 4.1.8
- */
-export const summarize = <A>(summary: Summary<A>, event: Event<A>): Summary<A> => {
-  if (event._tag === "SuiteFailed") {
-    return { ...summary, failed: summary.failed + 1, failures: [...summary.failures, event] }
-  }
-  if (event._tag !== "TestEnded") return summary
-  switch (event.result._tag) {
-    case "Succeeded":
-      return { ...summary, passed: summary.passed + 1 }
-    case "Ignored":
-      return { ...summary, ignored: summary.ignored + 1 }
-    case "Failed":
-      return { ...summary, failed: summary.failed + 1, failures: [...summary.failures, event] }
-  }
-}
-
 // -----------------------------------------------------------------------------
 // Files
 // -----------------------------------------------------------------------------
 
 /**
- * A run of files started: `files` are the files it will run, in order, each
+ * A run of files started: `jobs` are the files it will run, in order, each
  * with its project, before any of them starts.
  *
  * **Details**
  *
- * A file may not start: when the run bails, the files it did not start yet
- * never do.
+ * - The events of a file name its job by its position in `jobs` (`job`), as
+ *   a run may run the same file more than once, such as in two projects or on
+ *   two kinds of workers.
+ * - A job may not start: when the run bails, the jobs it did not start yet
+ *   never do.
  *
  * @stability unstable
  * @category events
  * @since 4.1.8
  */
 export const RunStarted = Schema.TaggedStruct("RunStarted", {
-  files: Schema.Array(Schema.Struct({ file: Schema.String, project: Schema.optional(Schema.String) })),
+  jobs: Schema.Array(Schema.Struct({ file: Schema.String, project: Schema.optional(Schema.String) })),
   timestamp: Schema.Number
 })
 
 /**
- * A run of files started, with the files it will run.
+ * A run of files started, with the jobs it will run.
  *
  * @stability unstable
  * @category events
@@ -476,13 +431,15 @@ export const RunEnded = Schema.TaggedStruct("RunEnded", { timestamp: Schema.Numb
 export interface RunEnded extends Schema.Schema.Type<typeof RunEnded> {}
 
 /**
- * A file started running.
+ * A file started running. `job` is the position of its job in the run
+ * ({@link RunStarted}).
  *
  * @stability unstable
  * @category events
  * @since 4.1.8
  */
 export const FileStarted = Schema.TaggedStruct("FileStarted", {
+  job: Schema.Number,
   file: Schema.String,
   project: Schema.optional(Schema.String),
   timestamp: Schema.Number
@@ -505,8 +462,9 @@ export interface FileStarted extends Schema.Schema.Type<typeof FileStarted> {}
  *
  * **Details**
  *
- * - Ids in `event` are positions in the file, so `file` and the id together
- *   name a suite or a test.
+ * - `job` is the position of its job in the run ({@link RunStarted}). Ids in
+ *   `event` are positions in the file, so `job` and the id together name a
+ *   suite or a test.
  * - It is the one event of a run without a schema: `codecFor` is a function.
  *
  * @stability unstable
@@ -515,6 +473,7 @@ export interface FileStarted extends Schema.Schema.Type<typeof FileStarted> {}
  */
 export interface FileEvent {
   readonly _tag: "FileEvent"
+  readonly job: number
   readonly file: string
   readonly event: PartialEvent
   readonly codecFor: RpcSerialization.CodecFor
@@ -535,6 +494,7 @@ export interface FileEvent {
  * @since 4.1.8
  */
 export const FileFailed = Schema.TaggedStruct("FileFailed", {
+  job: Schema.Number,
   file: Schema.String,
   cause: TestResult.FailureCause,
   timestamp: Schema.Number
@@ -557,7 +517,11 @@ export interface FileFailed extends Schema.Schema.Type<typeof FileFailed> {}
  * @category events
  * @since 4.1.8
  */
-export const FileEnded = Schema.TaggedStruct("FileEnded", { file: Schema.String, timestamp: Schema.Number })
+export const FileEnded = Schema.TaggedStruct("FileEnded", {
+  job: Schema.Number,
+  file: Schema.String,
+  timestamp: Schema.Number
+})
 
 /**
  * A file stopped running, after it ended or failed.
@@ -577,60 +541,3 @@ export interface FileEnded extends Schema.Schema.Type<typeof FileEnded> {}
  * @since 4.1.8
  */
 export type RunEvent = RunStarted | FileStarted | FileEvent | FileFailed | FileEnded | RunEnded
-
-// -----------------------------------------------------------------------------
-// Run summary
-// -----------------------------------------------------------------------------
-
-/**
- * The counts of a run of files, and what failed.
- *
- * **Details**
- *
- * `failed` counts failed tests and suites, as {@link Summary} does, and
- * files that failed ({@link FileFailed}). `failures` holds each of them.
- *
- * @stability unstable
- * @category summary
- * @since 4.1.8
- */
-export interface RunSummary {
-  readonly passed: number
-  readonly failed: number
-  readonly ignored: number
-  readonly failures: ReadonlyArray<FileEvent | FileFailed>
-}
-
-/**
- * The summary of a run of files before anything ran.
- *
- * @stability unstable
- * @category summary
- * @since 4.1.8
- */
-export const emptyRunSummary: RunSummary = { passed: 0, failed: 0, ignored: 0, failures: [] }
-
-/**
- * Adds an event of a run of files to its summary.
- *
- * @stability unstable
- * @category summary
- * @since 4.1.8
- */
-export const summarizeRun = (summary: RunSummary, event: RunEvent): RunSummary => {
-  switch (event._tag) {
-    case "FileEvent": {
-      const counted = summarize(emptySummary, event.event)
-      return {
-        passed: summary.passed + counted.passed,
-        failed: summary.failed + counted.failed,
-        ignored: summary.ignored + counted.ignored,
-        failures: counted.failures.length === 0 ? summary.failures : [...summary.failures, event]
-      }
-    }
-    case "FileFailed":
-      return { ...summary, failed: summary.failed + 1, failures: [...summary.failures, event] }
-    default:
-      return summary
-  }
-}

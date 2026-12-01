@@ -50,10 +50,11 @@ import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import type { WorkerError } from "../workers/WorkerError.ts"
 import type * as TestAnnotation from "./TestAnnotation.ts"
-import * as TestEvent from "./TestEvent.ts"
+import type * as TestEvent from "./TestEvent.ts"
 import type * as TestExecutor from "./TestExecutor.ts"
 import * as TestLoader from "./TestLoader.ts"
 import type * as TestRpc from "./TestRpc.ts"
+import * as TestState from "./TestState.ts"
 
 // -----------------------------------------------------------------------------
 // Jobs and workers
@@ -287,7 +288,9 @@ const runJob = (
   pool: Pool,
   layers: Layers,
   defaultWorkers: Workers["Service"],
-  job: Job
+  job: Job,
+  // the position of the job in the run
+  index: number
 ): Stream.Stream<TestEvent.RunEvent> => {
   const { file } = job
   const isolate = job.isolate ?? true
@@ -308,7 +311,13 @@ const runJob = (
     })
     return timed.pipe(
       Stream.map((event): TestEvent.RunEvent => {
-        const fileEvent: TestEvent.FileEvent = { _tag: "FileEvent", file, event, codecFor: worker.client.codecFor }
+        const fileEvent: TestEvent.FileEvent = {
+          _tag: "FileEvent",
+          job: index,
+          file,
+          event,
+          codecFor: worker.client.codecFor
+        }
         open.record(fileEvent)
         return fileEvent
       }),
@@ -318,22 +327,34 @@ const runJob = (
   }))
   return stamped((timestamp) => [
     job.project === undefined
-      ? { _tag: "FileStarted", file, timestamp }
-      : { _tag: "FileStarted", file, project: job.project, timestamp }
+      ? { _tag: "FileStarted", job: index, file, timestamp }
+      : { _tag: "FileStarted", job: index, file, project: job.project, timestamp }
   ]).pipe(
     Stream.concat(
       Stream.catchCause(events, (cause: Cause.Cause<unknown>) =>
         // an interruption has no errors, and stops the run rather than failing the file
         Cause.hasInterruptsOnly(cause) ?
           Stream.failCause(cause as Cause.Cause<never>) :
-          stamped((timestamp) => [...open.end(timestamp), { _tag: "FileFailed", file, cause, timestamp }]))
+          stamped((timestamp) => [...open.end(timestamp), { _tag: "FileFailed", job: index, file, cause, timestamp }]))
     ),
-    Stream.concat(stamped((timestamp) => [{ _tag: "FileEnded", file, timestamp }]))
+    Stream.concat(stamped((timestamp) => [{ _tag: "FileEnded", job: index, file, timestamp }]))
   )
 }
 
-const failuresOf = (event: TestEvent.RunEvent): number =>
-  TestEvent.summarizeRun(TestEvent.emptyRunSummary, event).failed
+// What failed with `event`: a test, a suite as a whole, or a file
+const failuresOf = (event: TestEvent.RunEvent): number => {
+  switch (event._tag) {
+    case "FileFailed":
+      return 1
+    case "FileEvent":
+      return event.event._tag === "SuiteFailed" ||
+          (event.event._tag === "TestEnded" && event.event.result._tag === "Failed")
+        ? 1
+        : 0
+    default:
+      return 0
+  }
+}
 
 /**
  * Runs jobs as a stream of their `TestEvent.RunEvent`s, on workers spawned by the
@@ -359,15 +380,15 @@ export const stream = (jobs: Iterable<Job>, options?: RunOptions): Stream.Stream
     const bail = options?.bail
     let failures = 0
     const all = Array.from(jobs)
-    const files = all.map(({ file, project }) => project === undefined ? { file } : { file, project })
-    return stamped((timestamp) => [{ _tag: "RunStarted", files, timestamp }]).pipe(
+    const listed = all.map(({ file, project }) => project === undefined ? { file } : { file, project })
+    return stamped((timestamp) => [{ _tag: "RunStarted", jobs: listed, timestamp }]).pipe(
       Stream.concat(Stream.flatMap(
-        Stream.fromIterable(all),
-        (job) =>
+        Stream.fromIterable(all.map((job, index) => [job, index] as const)),
+        ([job, index]) =>
           Stream.unwrap(Effect.sync(() =>
             bail !== undefined && failures >= bail
               ? Stream.empty
-              : Stream.tap(runJob(pool, layers, workers, job), (event) =>
+              : Stream.tap(runJob(pool, layers, workers, job, index), (event) =>
                 Effect.sync(() => {
                   failures += failuresOf(event)
                 }))
@@ -380,7 +401,9 @@ export const stream = (jobs: Iterable<Job>, options?: RunOptions): Stream.Stream
 
 /**
  * Runs jobs on workers spawned by the {@link Workers} provided and returns
- * their `TestEvent.RunSummary`. `onEvent` sees each `TestEvent.RunEvent` as it happens.
+ * their `TestState.Summary`, of the state their events built
+ * (`TestState.update`). `onEvent` sees each `TestEvent.RunEvent` as it
+ * happens.
  *
  * @stability unstable
  * @category running
@@ -389,12 +412,12 @@ export const stream = (jobs: Iterable<Job>, options?: RunOptions): Stream.Stream
 export const run = (
   jobs: Iterable<Job>,
   options?: RunOptions & { readonly onEvent?: ((event: TestEvent.RunEvent) => Effect.Effect<void>) | undefined }
-): Effect.Effect<TestEvent.RunSummary, never, Workers> => {
+): Effect.Effect<TestState.Summary, never, Workers> => {
   const events = stream(jobs, options)
   const onEvent = options?.onEvent
   return Stream.runFold(
     onEvent === undefined ? events : Stream.tap(events, onEvent),
-    () => TestEvent.emptyRunSummary,
-    TestEvent.summarizeRun
-  )
+    () => TestState.empty,
+    TestState.update
+  ).pipe(Effect.map(TestState.summarize))
 }

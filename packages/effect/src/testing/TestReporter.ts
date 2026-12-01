@@ -4,7 +4,7 @@
  * **Details**
  *
  * A {@link Reporter} sees every `TestEvent.RunEvent` ({@link Reporter.onEvent})
- * and the `TestEvent.RunSummary` at the end ({@link Reporter.onEnd}).
+ * and the `TestState.Summary` at the end ({@link Reporter.onEnd}).
  * {@link run} runs jobs with reporters. {@link console} writes plain text to
  * the `Console`.
  *
@@ -43,7 +43,7 @@ import * as TestState from "./TestState.ts"
  */
 export interface Reporter {
   readonly onEvent: (event: TestEvent.RunEvent) => Effect.Effect<void>
-  readonly onEnd: (summary: TestEvent.RunSummary) => Effect.Effect<void>
+  readonly onEnd: (summary: TestState.Summary) => Effect.Effect<void>
 }
 
 /**
@@ -58,7 +58,7 @@ export const run = (
   jobs: Iterable<TestRunner.Job>,
   reporters: ReadonlyArray<Reporter>,
   options?: TestRunner.RunOptions
-): Effect.Effect<TestEvent.RunSummary, never, TestRunner.Workers> =>
+): Effect.Effect<TestState.Summary, never, TestRunner.Workers> =>
   TestRunner.run(jobs, {
     ...options,
     onEvent: (event) => Effect.forEach(reporters, (reporter) => reporter.onEvent(event), { discard: true })
@@ -220,19 +220,19 @@ export const console = (options?: {
       Effect.suspend(() => {
         state = TestState.update(state, event)
         if (event._tag !== "FileEnded") return Effect.void
-        const file = state.files.get(event.file)!
+        const file = state.files.get(event.job)!
         // a file is written once, when it ends
         const files = new Map(state.files)
-        files.delete(event.file)
+        files.delete(event.job)
         state = { ...state, files }
         return report(file)
       })
 
-    const onEnd = (summary: TestEvent.RunSummary): Effect.Effect<void> =>
+    const onEnd = (summary: TestState.Summary): Effect.Effect<void> =>
       Console.log(
         `\nTests: ${summary.passed} passed, ${summary.failed} failed${
           summary.ignored > 0 ? `, ${summary.ignored} ignored` : ""
-        }`
+        }${summary.skipped > 0 ? `, ${summary.skipped} skipped` : ""}`
       )
 
     return { onEvent, onEnd }

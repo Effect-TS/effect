@@ -23,7 +23,7 @@ import {
   TestClock,
   TestConsole,
   TestEnvironment,
-  TestEvent,
+  type TestEvent,
   TestExecutor,
   TestLogger,
   type TestResult
@@ -434,7 +434,7 @@ export const testExecutor = Test.suite("TestExecutor", [
         "TestEnded",
         "SuiteEnded"
       ])
-      const summary = events.reduce<TestEvent.Summary>(TestEvent.summarize, TestEvent.emptySummary)
+      const summary = events.reduce<TestExecutor.Summary>(TestExecutor.summarize, TestExecutor.emptySummary)
       assert.strictEqual(summary.passed, 1)
       assert.strictEqual(summary.failed, 1)
     }),

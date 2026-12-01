@@ -4,7 +4,7 @@
  *
  * **Details**
  *
- * - {@link run} walks specs and returns a `TestEvent.Summary`; {@link stream}
+ * - {@link run} walks specs and returns a {@link Summary}; {@link stream}
  *   walks them as a stream of `TestEvent.Event`s. Ids are positions in the
  *   spec, so they are the same in every run of the same specs.
  * - A {@link Selection} picks which tests run.
@@ -46,7 +46,7 @@ import type * as Types from "../Types.ts"
 import * as Test from "./Test.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestEnvironment from "./TestEnvironment.ts"
-import * as TestEvent from "./TestEvent.ts"
+import type * as TestEvent from "./TestEvent.ts"
 import * as TestResult from "./TestResult.ts"
 
 const liveClock = Clock.Clock.defaultValue()
@@ -557,7 +557,54 @@ const walkSpecs = (
 }
 
 /**
- * Runs specs and returns their `TestEvent.Summary`.
+ * The outcome of a run of specs: how many tests passed and were ignored, how
+ * many tests and suites failed, and every failed test and suite.
+ *
+ * @stability unstable
+ * @category running
+ * @since 4.1.8
+ */
+export interface Summary<out A = TestAnnotation.AnnotationMap> {
+  readonly passed: number
+  readonly failed: number
+  readonly ignored: number
+  readonly failures: ReadonlyArray<TestEvent.TestEnded<A> | TestEvent.SuiteFailed>
+}
+
+/**
+ * The summary of a run in which nothing has happened yet.
+ *
+ * @stability unstable
+ * @category running
+ * @since 4.1.8
+ */
+export const emptySummary: Summary<never> = { passed: 0, failed: 0, ignored: 0, failures: [] }
+
+/**
+ * Adds an event to a summary. Folding the events of a run, in any order,
+ * gives the summary {@link run} returns.
+ *
+ * @stability unstable
+ * @category running
+ * @since 4.1.8
+ */
+export const summarize = <A>(summary: Summary<A>, event: TestEvent.Event<A>): Summary<A> => {
+  if (event._tag === "SuiteFailed") {
+    return { ...summary, failed: summary.failed + 1, failures: [...summary.failures, event] }
+  }
+  if (event._tag !== "TestEnded") return summary
+  switch (event.result._tag) {
+    case "Succeeded":
+      return { ...summary, passed: summary.passed + 1 }
+    case "Ignored":
+      return { ...summary, ignored: summary.ignored + 1 }
+    case "Failed":
+      return { ...summary, failed: summary.failed + 1, failures: [...summary.failures, event] }
+  }
+}
+
+/**
+ * Runs specs and returns their {@link Summary}.
  *
  * **Details**
  *
@@ -608,14 +655,14 @@ export const run = <S extends Specs>(
   options?: RunOptions & EnvironmentOptions & {
     readonly onEvent?: ((event: TestEvent.Event) => Effect.Effect<void>) | undefined
   }
-): Effect.Effect<TestEvent.Summary, never, SpecsServices<S>> =>
+): Effect.Effect<Summary, never, SpecsServices<S>> =>
   Effect.suspend(() => {
-    let summary: TestEvent.Summary = TestEvent.emptySummary
+    let summary: Summary = emptySummary
     const onEvent = options?.onEvent
     return Effect.andThen(
       walkSpecs(specs, options, (event) =>
         Effect.suspend(() => {
-          summary = TestEvent.summarize(summary, event)
+          summary = summarize(summary, event)
           return onEvent === undefined ? Effect.void : onEvent(event)
         })),
       Effect.sync(() => summary)
