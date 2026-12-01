@@ -161,8 +161,10 @@ export const PgPool = Context.Service<PgPool>("@effect/sql-pg/PgPool")
  * being handed out immediately, but its slot is held until its transport
  * closes. Closing the scope shuts the pool down and releases every session.
  *
- * With `SpanPropagationEnabled`, a statement that waited for a new session gets
- * a `db.connect` child span covering the part of the connect it waited for.
+ * When tracing is enabled, each session attempt emits a root `sql.connect`
+ * client span. With `SpanPropagationEnabled`, a statement that waited for a
+ * new session gets a `db.connect` child span covering the part of the connect
+ * it waited for, linked to that attempt span.
  *
  * @stability unstable
  * @category constructors
@@ -186,7 +188,10 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
   // The pool opens sessions on its own fiber, where a span would have no
   // statement parent. Each connect is recorded here instead and reported on the
   // session's first checkout, under the statement that waited for it.
-  const connects = new WeakMap<PgConnection.PgConnection, readonly [startTime: bigint, endTime: bigint]>()
+  const connects = new WeakMap<
+    PgConnection.PgConnection,
+    readonly [startTime: bigint, endTime: bigint, span: Tracer.AnySpan | undefined]
+  >()
 
   const reportConnect = (connection: PgConnection.PgConnection): Effect.Effect<void> =>
     Effect.withFiber((fiber) => {
@@ -201,14 +206,14 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
       ) {
         return Effect.void
       }
-      const [startTime, endTime] = opened
+      const [startTime, endTime, connectSpan] = opened
       const waitedFrom = statement.status.startTime
       if (endTime < waitedFrom) return Effect.void
       const span = fiber.getRef(Tracer.Tracer).span({
         name: "db.connect",
         parent: Option.some(statement),
         annotations: Context.empty(),
-        links: [],
+        links: connectSpan !== undefined ? [{ span: connectSpan, attributes: {} }] : [],
         startTime: startTime > waitedFrom ? startTime : waitedFrom,
         kind: "client",
         root: false,
@@ -230,16 +235,25 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
   // One permit per open transport. The pool replaces a retired session at
   // once, but the replacement only connects after the old transport closes.
   const transports = Semaphore.makeUnsafe(maxConnections)
+  // Pool acquisitions run in the context captured when the pool was built;
+  // omit any parent span so reconnects stay root spans rather than hanging off
+  // a startup span.
+  const openConnection = Effect.updateContext(
+    PgConnection.make(options),
+    (context: Context.Context<Scope.Scope>) => Context.omit(Tracer.ParentSpan)(context)
+  )
   const acquire = Effect.uninterruptibleMask((restore) => {
     // Closed once: on connect failure/interruption or when the transport closes.
     const permit = Scope.makeUnsafe()
     return Effect.onError(
       Effect.flatMap(restore(Scope.provide(transports.takeScoped(1), permit)), () => {
         const startTime = clock.currentTimeNanosUnsafe()
-        return Effect.map(restore(PgConnection.make(options)), (connection) => {
-          connects.set(connection, [startTime, clock.currentTimeNanosUnsafe()])
-          createdAt.set(connection, clock.currentTimeMillisUnsafe())
+        return Effect.map(restore(openConnection), (connection) => {
           const internals = connectionInternals(connection)
+          const connectSpan = internals.connectSpan
+          internals.connectSpan = undefined
+          connects.set(connection, [startTime, clock.currentTimeNanosUnsafe(), connectSpan])
+          createdAt.set(connection, clock.currentTimeMillisUnsafe())
           internals.onTransportClose(() => runFork(Scope.close(permit, Exit.void)))
           internals.retireHooks.add(() => {
             deadConnections.add(connection)

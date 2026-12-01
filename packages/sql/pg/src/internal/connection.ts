@@ -1,6 +1,7 @@
 import type * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type { SqlError } from "effect/sql/SqlError"
+import type * as Tracer from "effect/Tracer"
 
 /** @internal */
 export const internalsKey = "~@effect/sql-pg/PgConnection/internals" as const
@@ -21,6 +22,8 @@ export interface ConnectionInternals {
    * this is the one place that covers them all.
    */
   reserve?: Effect.Effect<void, never, Scope.Scope> | undefined
+  /** Set by `PgConnection.make` so `PgPool` can link `db.connect` to the attempt span. */
+  connectSpan?: Tracer.AnySpan | undefined
 }
 
 /** @internal */

@@ -25,6 +25,7 @@ import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import { AuthenticationError, ConnectionError, SqlError, type SqlErrorReason, UnknownError } from "effect/sql/SqlError"
 import * as Stream from "effect/Stream"
+import * as Tracer from "effect/Tracer"
 import { Buffer } from "node:buffer"
 import { randomBytes } from "node:crypto"
 import * as Net from "node:net"
@@ -371,35 +372,87 @@ export const PgConnection = Context.Service<PgConnection>("@effect/sql-pg/PgConn
  * Use `sslmode=require` or explicit `ssl: true` to require encryption.
  * Unix sockets and custom streams should set `ssl.servername` explicitly.
  *
+ * When tracing is enabled, each session attempt emits a `sql.connect` client
+ * span with `error.type` and `db.response.status_code` on non-interrupt
+ * failures.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
 export const make = (options: Config): Effect.Effect<PgConnection, SqlError, Scope.Scope> =>
   Effect.flatMap(resolveConfig(options), (config) =>
-    Effect.acquireRelease(
-      Effect.gen(function*() {
-        const password = yield* PasswordInternal.resolve(config.password)
-        const session = yield* connect(config, password)
-        return new PgConnectionImpl(options, config, session, options.types)
-      }),
-      (connection) => Effect.sync(() => connection.closeUnsafe()),
-      { interruptible: true }
-    ).pipe(
-      Effect.timeoutOrElse({
-        duration: config.connectTimeout,
-        orElse: () =>
-          Effect.fail(
-            new SqlError({
-              reason: new ConnectionError({
-                cause: new Error("Connection timed out"),
-                message: "PgConnection: Connection timed out",
-                operation: "connect"
-              })
-            })
-          )
+    Effect.withFiber((fiber) => {
+      const attempt = (
+        failure: ConnectFailure | undefined,
+        connectSpan: Tracer.ExternalSpan | undefined
+      ): Effect.Effect<PgConnection, SqlError, Scope.Scope> =>
+        Effect.acquireRelease(
+          Effect.gen(function*() {
+            const password = yield* PasswordInternal.resolve(config.password)
+            const session = yield* connect(config, password, failure)
+            const connection = new PgConnectionImpl(options, config, session, options.types)
+            if (connectSpan !== undefined) connection[internalsKey].connectSpan = connectSpan
+            return connection
+          }),
+          (connection) => Effect.sync(() => connection.closeUnsafe()),
+          { interruptible: true }
+        ).pipe(
+          Effect.timeoutOrElse({
+            duration: config.connectTimeout,
+            orElse: () => {
+              if (failure !== undefined) {
+                failure.type = "timeout"
+                failure.sqlState = undefined
+              }
+              return Effect.fail(
+                new SqlError({
+                  reason: new ConnectionError({
+                    cause: new Error("Connection timed out"),
+                    message: "PgConnection: Connection timed out",
+                    operation: "connect"
+                  })
+                })
+              )
+            }
+          })
+        )
+
+      if (!fiber.cache.tracerEnabled) return attempt(undefined, undefined)
+
+      return Effect.useSpan("sql.connect", { kind: "client" }, (span) => {
+        span.attribute("db.system.name", "postgresql")
+        span.attribute("db.namespace", config.startupParameters.database ?? config.username)
+        if (config.path === undefined && config.stream === undefined) {
+          span.attribute("server.address", config.host)
+          span.attribute("server.port", config.port)
+        }
+        const failure: ConnectFailure = {}
+        const link = Tracer.externalSpan({
+          spanId: span.spanId,
+          traceId: span.traceId,
+          sampled: span.sampled
+        })
+        return Effect.provideService(attempt(failure, link), Tracer.ParentSpan, span).pipe(
+          Effect.onExit((exit) => {
+            if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
+              span.attribute("error.type", failure.type ?? "other")
+              if (failure.sqlState !== undefined && failure.sqlState.length > 0) {
+                span.attribute("db.response.status_code", failure.sqlState)
+              }
+            }
+            return Effect.void
+          })
+        )
       })
-    ))
+    }))
+
+type ConnectFailureType = "timeout" | "refused" | "auth" | "other"
+
+interface ConnectFailure {
+  type?: ConnectFailureType | undefined
+  sqlState?: string | undefined
+}
 
 interface Session {
   readonly socket: Duplex
@@ -2364,7 +2417,11 @@ const sendCancelRequest = (config: ResolvedConfig, session: Session): Effect.Eff
     return Effect.sync(finish)
   })
 
-const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): Effect.Effect<Session, SqlError> =>
+const connect = (
+  config: ResolvedConfig,
+  resolvedPassword: string | undefined,
+  failure?: ConnectFailure | undefined
+): Effect.Effect<Session, SqlError> =>
   Effect.callback<Session, SqlError>((resume) => {
     let done = false
     let socket: Duplex
@@ -2375,20 +2432,32 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
     let processId = 0
     let secretKey = 0
 
-    const fail = (reason: SqlErrorReason): void => {
+    const fail = (reason: SqlErrorReason, type: ConnectFailureType, sqlState?: string): void => {
       if (done) return
       done = true
+      if (failure !== undefined) {
+        failure.type = type
+        failure.sqlState = sqlState
+      }
       socket?.destroy()
       resume(Effect.fail(new SqlError({ reason })))
     }
-    const failConnect = (cause: unknown, message: string): void =>
-      fail(new ConnectionError({ cause, message, operation: "connect" }))
+    const failConnect = (cause: unknown, message: string, type: ConnectFailureType): void =>
+      fail(new ConnectionError({ cause, message, operation: "connect" }), type)
     const failAuth = (cause: unknown, message: string): void =>
-      fail(new AuthenticationError({ cause, message, operation: "connect" }))
+      fail(new AuthenticationError({ cause, message, operation: "connect" }), "auth")
+    const failErrorResponse = (fields: PgProtocol.ErrorFields, message: string): void => {
+      const reason = classifyFields(fields, message, "connect")
+      fail(reason, reason._tag === "AuthenticationError" ? "auth" : "refused", fields.code)
+    }
 
-    const onError = (cause: Error) => failConnect(cause, "PgConnection: Failed to connect")
+    const onError = (cause: Error) => failConnect(cause, "PgConnection: Failed to connect", "refused")
     const onClose = () =>
-      failConnect(new Error("Connection closed unexpectedly"), "PgConnection: Connection closed during startup")
+      failConnect(
+        new Error("Connection closed unexpectedly"),
+        "PgConnection: Connection closed during startup",
+        "refused"
+      )
 
     const password = (): string | undefined => {
       if (resolvedPassword === undefined) {
@@ -2446,7 +2515,11 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
         }
         case "AuthenticationSASLContinue": {
           if (scram === undefined || scram._tag !== "ScramFirst") {
-            return failConnect(new Error("Unexpected AuthenticationSASLContinue"), "PgConnection: Protocol desync")
+            return failConnect(
+              new Error("Unexpected AuthenticationSASLContinue"),
+              "PgConnection: Protocol desync",
+              "other"
+            )
           }
           const next = PgAuth.scramContinue(scram, message.data)
           if (EffectResult.isFailure(next)) {
@@ -2458,7 +2531,11 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
         }
         case "AuthenticationSASLFinal": {
           if (scram === undefined || scram._tag !== "ScramFinal") {
-            return failConnect(new Error("Unexpected AuthenticationSASLFinal"), "PgConnection: Protocol desync")
+            return failConnect(
+              new Error("Unexpected AuthenticationSASLFinal"),
+              "PgConnection: Protocol desync",
+              "other"
+            )
           }
           const verified = PgAuth.scramFinish(scram, message.data)
           if (EffectResult.isFailure(verified)) {
@@ -2477,7 +2554,7 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
           secretKey = message.secret
           return
         case "ErrorResponse":
-          return fail(classifyFields(message.fields, "PgConnection: Failed to connect", "connect"))
+          return failErrorResponse(message.fields, "PgConnection: Failed to connect")
         case "ReadyForQuery":
           if (scram !== undefined) {
             return failAuth(
@@ -2495,7 +2572,8 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
         default:
           return failConnect(
             new Error(`Unexpected ${message._tag} message during startup`),
-            "PgConnection: Protocol desync"
+            "PgConnection: Protocol desync",
+            "other"
           )
       }
     }
@@ -2505,7 +2583,7 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
       try {
         messages = parser!.push(chunk)
       } catch (cause) {
-        return failConnect(cause, "PgConnection: Failed to parse server response")
+        return failConnect(cause, "PgConnection: Failed to parse server response", "other")
       }
       for (const message of messages) {
         if (done) return
@@ -2527,7 +2605,7 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
         try {
           messages = sslErrorParser.push(chunk)
         } catch (cause) {
-          return failConnect(cause, "PgConnection: Failed to parse SSLRequest error response")
+          return failConnect(cause, "PgConnection: Failed to parse SSLRequest error response", "other")
         }
         if (messages.length === 0) return
         socket.off("data", onSslResponse)
@@ -2535,25 +2613,27 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
         if (messages.length !== 1 || message._tag !== "ErrorResponse") {
           return failConnect(
             new Error("Expected one ErrorResponse after SSLRequest"),
-            "PgConnection: Invalid SSLRequest response"
+            "PgConnection: Invalid SSLRequest response",
+            "other"
           )
         }
-        return fail(classifyFields(message.fields, "PgConnection: Failed to negotiate TLS", "connect"))
+        return failErrorResponse(message.fields, "PgConnection: Failed to negotiate TLS")
       }
       socket.off("data", onSslResponse)
       if (chunk.length !== 1) {
         return failConnect(
           new Error(`Received ${chunk.length} bytes in response to SSLRequest`),
-          "PgConnection: Invalid SSLRequest response"
+          "PgConnection: Invalid SSLRequest response",
+          "other"
         )
       }
       const response = PgProtocol.decodeSslResponse(chunk[0])
       if (EffectResult.isFailure(response)) {
-        return failConnect(response.failure, "PgConnection: Invalid SSLRequest response")
+        return failConnect(response.failure, "PgConnection: Invalid SSLRequest response", "other")
       }
       if (response.success === "N") {
         if (config.sslOptional) return startup()
-        return failConnect(new Error("The server does not support TLS"), "PgConnection: Server refused TLS")
+        return failConnect(new Error("The server does not support TLS"), "PgConnection: Server refused TLS", "refused")
       }
       const raw = socket
       raw.off("error", onError)
@@ -2592,11 +2672,7 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
           ...(config.keepAlive !== undefined && { keepAlive: true, keepAliveInitialDelay: config.keepAlive })
         })
     } catch (cause) {
-      resume(Effect.fail(
-        new SqlError({
-          reason: new ConnectionError({ cause, message: "PgConnection: Failed to connect", operation: "connect" })
-        })
-      ))
+      failConnect(cause, "PgConnection: Failed to connect", "refused")
       return
     }
     socket.on("error", onError)
