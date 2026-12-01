@@ -17,32 +17,35 @@ const clusterTestsEnabled = process.env.EFFECT_CLUSTER_TESTS === "1"
 // process of their own and keep each run's memory within its runner.
 const uiTestsEnabled = process.env.EFFECT_UI_TESTS !== "0"
 
+// Projects that set only `test` options share the Vite server of this config,
+// so `effect` is transformed once instead of once per project.
 const project = (
   name: string,
   directory: string,
   include: boolean = true,
-  config: ViteUserConfig = {},
-  projectExclude?: ReadonlyArray<string>,
-  projectInclude?: ReadonlyArray<string>
-) => {
-  if (!include) {
-    return []
-  }
+  test: NonNullable<ViteUserConfig["test"]> = {}
+): Array<ViteUserConfig> =>
+  include
+    ? [{
+      test: {
+        name,
+        dir: path.join(import.meta.dirname, directory),
+        include: ["test/**/*.test.{ts,tsx}"],
+        ...test
+      }
+    }]
+    : []
 
-  const cfg = mergeConfig({
-    root: directory,
-    test: { name }
-  }, config)
-
-  const merged = mergeConfig(shared, cfg)
-  if (projectExclude !== undefined) {
-    merged.test!.exclude = [...projectExclude]
-  }
-  if (projectInclude !== undefined) {
-    merged.test!.include = [...projectInclude]
-  }
-  return [merged]
-}
+// A project that changes the Vite config needs a Vite server of its own.
+const viteProject = (
+  name: string,
+  directory: string,
+  include: boolean,
+  config: ViteUserConfig
+): Array<ViteUserConfig> =>
+  include
+    ? [mergeConfig({ root: directory, test: { name, include: ["test/**/*.test.{ts,tsx}"] } }, config)]
+    : []
 
 export const exclude = [
   "**/.*/**",
@@ -53,7 +56,6 @@ export const exclude = [
   "**/typetest/**",
   "**/coverage/**",
   "**/test/utils/**",
-  "**/test/cluster-integration/**",
   ...(!uiTestsEnabled ? ["**/test/ui/**"] : []),
   ...(!integrationTestsEnabled ? ["**/*.integration.test.{ts,tsx}"] : []),
   "**/*.d.ts",
@@ -72,7 +74,7 @@ const effectIsolatedTests = [
   "test/ui/kit/**/*.test.ts"
 ]
 
-const shared: ViteUserConfig = {
+export default defineConfig({
   optimizeDeps: {
     exclude: ["bun:sqlite"]
   },
@@ -91,48 +93,42 @@ const shared: ViteUserConfig = {
     sequence: {
       concurrent: true
     },
-    include: ["test/**/*.test.{ts,tsx}"],
     coverage: {
       provider: "v8",
       reporter: ["html"],
       reportsDirectory: "coverage",
       exclude
-    }
-  }
-}
-
-export default defineConfig({
-  test: {
-    passWithNoTests: true,
+    },
     // The shared cluster storage suite runs MSSQL alongside the other databases.
     ...(mssqlIntegrationTestsDisabled ? { testNamePattern: /^(?!.*SqlMessageStorage > mssql > )/ } : {}),
     projects: [
-      ...project("scripts", "scripts", true, {}, undefined, ["codemods/jsdoc.test.ts"]),
+      ...project("scripts", "scripts", true, { include: ["codemods/jsdoc.test.ts"] }),
       // Node reuses workers across effect test files, which skips re-importing
       // the effect module graph for every file.
       ...project(
         "effect",
         "packages/effect",
         true,
-        { test: { isolate: !isNode } },
-        [
-          ...exclude,
-          ...effectIsolatedTests,
-          ...(isBun
-            ? [
-              // These tests assert Node-specific Web API or stack trace behavior.
-              "test/reactivity/Atom.test.ts",
-              "test/schema/Schema.test.ts",
-              "test/schema/SchemaGetter.test.ts",
-              "test/schema/toCodec.test.ts",
-              "test/schema/toDifferJsonPatch.test.ts",
-              "test/http/HttpEffect.test.ts",
-              "test/http/HttpServerRequest.test.ts"
-            ]
-            : [])
-        ]
+        {
+          isolate: !isNode,
+          exclude: [
+            ...effectIsolatedTests,
+            ...(isBun
+              ? [
+                // These tests assert Node-specific Web API or stack trace behavior.
+                "test/reactivity/Atom.test.ts",
+                "test/schema/Schema.test.ts",
+                "test/schema/SchemaGetter.test.ts",
+                "test/schema/toCodec.test.ts",
+                "test/schema/toDifferJsonPatch.test.ts",
+                "test/http/HttpEffect.test.ts",
+                "test/http/HttpServerRequest.test.ts"
+              ]
+              : [])
+          ]
+        }
       ),
-      ...project("effect-isolated", "packages/effect", true, {}, undefined, effectIsolatedTests),
+      ...project("effect-isolated", "packages/effect", true, { include: effectIsolatedTests }),
       ...project("@effect/ai-amazon-bedrock", "packages/ai/amazon-bedrock"),
       ...project("@effect/ai-anthropic", "packages/ai/anthropic"),
       ...project("@effect/ai-cloudflare", "packages/ai/cloudflare"),
@@ -145,17 +141,15 @@ export default defineConfig({
       // dfx imports `effect`, which has to be the same instance as the tests'
       // for things like `Redacted` to work, so vite resolves it too.
       ...project("@effect/chat-discord", "packages/chat/discord", true, {
-        test: { server: { deps: { inline: ["dfx"] } } }
+        server: { deps: { inline: ["dfx"] } }
       }),
       ...project("@effect/chat-teams", "packages/chat/teams"),
       ...project("@effect/chat-telegram", "packages/chat/telegram"),
       ...project("@effect/atom-react", "packages/atom/react", true, {
-        test: {
-          environment: "jsdom",
-          setupFiles: [path.join(import.meta.dirname, "packages/atom/react/vitest.setup.ts")]
-        }
+        environment: "jsdom",
+        setupFiles: [path.join(import.meta.dirname, "packages/atom/react/vitest.setup.ts")]
       }),
-      ...project("@effect/atom-solid", "packages/atom/solid", true, {
+      ...viteProject("@effect/atom-solid", "packages/atom/solid", true, {
         resolve: {
           conditions: ["browser"]
         },
@@ -164,14 +158,12 @@ export default defineConfig({
         }
       }),
       ...project("@effect/atom-vue", "packages/atom/vue", true, {
-        test: {
-          environment: "happy-dom"
-        }
+        environment: "happy-dom"
       }),
       ...project("@effect/opentelemetry", "packages/opentelemetry"),
       // The UI host packages run on Node: NativeVitest needs Node's module hooks and OpenTUI needs its FFI.
       ...project("@effect/ui-devtools", "packages/ui/devtools", isNode && uiTestsEnabled),
-      ...project("@effect/ui-native", "packages/ui/native", isNode && uiTestsEnabled, {
+      ...viteProject("@effect/ui-native", "packages/ui/native", isNode && uiTestsEnabled, {
         plugins: [NativeVitest.plugin()],
         // A setup file loading the kit, in order, checks that the plugin's
         // hooks are installed before any setup file runs.
@@ -181,50 +173,42 @@ export default defineConfig({
         }
       }),
       ...project("@effect/ui-opentui", "packages/ui/opentui", isNode && uiTestsEnabled, {
-        test: { execArgv: ["--experimental-ffi"] }
+        execArgv: ["--experimental-ffi"]
       }),
       ...project("@effect/platform-browser", "packages/platform/browser", true, {
-        test: {
-          environment: "happy-dom",
-          // Bun interprets Node's --localstorage-file value as a module path.
-          execArgv: isBun
-            ? []
-            : [
-              "--localstorage-file",
-              path.resolve(os.tmpdir(), `vitest-${process.pid}.localstorage`)
-            ],
-          setupFiles: [path.join(import.meta.dirname, "packages/platform/browser/vitest.setup.ts")]
-        }
+        environment: "happy-dom",
+        // Bun interprets Node's --localstorage-file value as a module path.
+        execArgv: isBun
+          ? []
+          : [
+            "--localstorage-file",
+            path.resolve(os.tmpdir(), `vitest-${process.pid}.localstorage`)
+          ],
+        setupFiles: [path.join(import.meta.dirname, "packages/platform/browser/vitest.setup.ts")]
       }),
       ...project("@effect/platform-bun", "packages/platform/bun", isBun),
       ...project("@effect/platform-cloudflare", "packages/platform/cloudflare", !isDeno, {
-        test: {
-          setupFiles: [path.join(import.meta.dirname, "packages/platform/cloudflare/vitest.setup.ts")]
-        }
+        setupFiles: [path.join(import.meta.dirname, "packages/platform/cloudflare/vitest.setup.ts")]
       }),
       ...project("@effect/platform-deno", "packages/platform/deno", isDeno),
-      ...project("@effect/platform-node", "packages/platform/node", isNode),
+      ...project("@effect/platform-node", "packages/platform/node", isNode, {
+        exclude: ["**/test/cluster-integration/**"]
+      }),
       ...project(
         "cluster-integration",
         "packages/platform/node",
         isNode && clusterTestsEnabled,
         {
-          test: {
-            globalSetup: [
-              path.join(import.meta.dirname, "packages/platform/node/test/cluster-integration/globalSetup.ts")
-            ],
-            include: ["test/cluster-integration/**/*.test.ts"],
-            retry: 0,
-            sequence: {
-              concurrent: false
-            },
-            testTimeout: 60_000
-          }
-        },
-        exclude.filter((path) => path !== "**/test/cluster-integration/**"),
-        [
-          "test/cluster-integration/**/*.test.ts"
-        ]
+          globalSetup: [
+            path.join(import.meta.dirname, "packages/platform/node/test/cluster-integration/globalSetup.ts")
+          ],
+          include: ["test/cluster-integration/**/*.test.ts"],
+          retry: 0,
+          sequence: {
+            concurrent: false
+          },
+          testTimeout: 60_000
+        }
       ),
       ...project("@effect/platform-node-shared", "packages/platform/node-shared", isNode),
       ...project("@effect/vitest", "packages/vitest"),
@@ -235,15 +219,14 @@ export default defineConfig({
         "@effect/sql-mssql",
         "packages/sql/mssql",
         true,
-        {},
-        mssqlIntegrationTestsDisabled ? [...exclude, "**/*.integration.test.{ts,tsx}"] : undefined
+        mssqlIntegrationTestsDisabled ? { exclude: ["**/*.integration.test.{ts,tsx}"] } : {}
       ),
       ...project(
         "@effect/sql-mysql2",
         "packages/sql/mysql2",
         true,
         integrationTestsEnabled
-          ? { test: { globalSetup: [path.join(import.meta.dirname, "packages/sql/mysql2/vitest.globalSetup.ts")] } }
+          ? { globalSetup: [path.join(import.meta.dirname, "packages/sql/mysql2/vitest.globalSetup.ts")] }
           : {}
       ),
       ...project("@effect/sql-pg", "packages/sql/pg"),
@@ -253,9 +236,8 @@ export default defineConfig({
         "@effect/sql-sqlite-do",
         "packages/sql/sqlite-do",
         true,
-        {},
         // Miniflare needs Node/Bun; keep the in-process client tests on Deno.
-        isDeno ? [...exclude, "test/Miniflare.test.ts"] : undefined
+        isDeno ? { exclude: ["test/Miniflare.test.ts"] } : {}
       ),
       ...project("@effect/sql-sqlite-node", "packages/sql/sqlite-node", isNode || isDeno),
       ...project("@effect/sql-sqlite-react-native", "packages/sql/sqlite-react-native"),

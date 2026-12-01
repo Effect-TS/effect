@@ -166,10 +166,8 @@ jobs:
             node: ""
             deno: ""
             bun: ""
-            # The full suite exceeds Node's default ~2 GiB heap on this runner.
-            # The effect/ui suites run in jobs of their own below, as one run of
-            # everything exceeds this runner's memory.
-            command: EFFECT_UI_TESTS=0 NODE_OPTIONS=--max-old-space-size=4096 pnpm test --max-concurrency=10
+            # The effect/ui suites run in jobs of their own below under each flush policy.
+            command: EFFECT_UI_TESTS=0 pnpm test --max-concurrency=10
           # Node 25 and older handle upgrade request bodies differently.
           - runtime: Node 24 (platform-node)
             node: 24
