@@ -2038,10 +2038,11 @@ export const TOOL_ERROR_META_KEY = "website.effect/toolError" as const
  * **Details**
  *
  * - `failure`: a declared failure of a toolkit tool. `tag` is the failure's
- *   `_tag`, when it has one.
+ *   `_tag`, when it has one. This includes a declared {@link InvalidParams}
+ *   returned by a `failureMode: "return"` tool, on every revision.
  * - `invalidInput`: the arguments were rejected, by schema validation or by
- *   the handler failing with {@link InvalidParams}. Revisions before
- *   `2025-11-25` report these as JSON-RPC errors instead.
+ *   an {@link InvalidParams} that the handler raised as an error. Revisions
+ *   before `2025-11-25` report these as JSON-RPC errors instead.
  * - `internal`: a server-side execution error. For a toolkit tool this is an
  *   undeclared failure or defect, and the text is replaced with a generic
  *   message. An {@link InternalError} raised by an `addTool` or `toolSource`

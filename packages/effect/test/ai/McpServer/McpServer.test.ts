@@ -2830,6 +2830,7 @@ describe("McpServer", () => {
 
         const returned = yield* client.callTool({ name: "ReturnMode", arguments: { id: "x" } })
         assert.isTrue(returned.isError)
+        assert.deepStrictEqual(toolErrorMeta(returned), { kind: "failure", tag: "InvalidParams" })
         assert.isUndefined(returned.structuredContent)
         assert.deepStrictEqual(JSON.parse(toolResultText(returned)), {
           _tag: "InvalidParams",
