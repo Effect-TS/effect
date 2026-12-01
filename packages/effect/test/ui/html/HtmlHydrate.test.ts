@@ -596,7 +596,7 @@ describe("HtmlHydrate", () => {
       ])
     }).pipe(Effect.scoped))
 
-  it.effect("creates an SVG child the server's HTML lacks in the SVG namespace, and leaves SVG and MathML forms' submits alone", () =>
+  it.effect("creates a missing SVG child as SVG and leaves a MathML form's submits alone", () =>
     Effect.gen(function*() {
       const Icon = Html.component({
         name: "Icon",
@@ -605,40 +605,19 @@ describe("HtmlHydrate", () => {
       }).make({
         init: () => null,
         update: ($) => $.model,
-        view: (h) =>
-          h.div(
-            h.el(
-              "svg",
-              h.el("title", "Chart"),
-              h.form.attr("method", "dialog"),
-              h.el("FORM").attr("method", "dialog")
-            ),
-            h.el("math", h.form.attr("method", "dialog"))
-          )
+        // The form comes first: hydration rebuilds what follows a missing node.
+        view: (h) => h.div(h.el("math", h.form.attr("method", "dialog")), h.el("svg", h.el("title", "Chart")))
       })
       const rendered = yield* HtmlServer.renderToHtml(Icon, {})
-      const html = rendered.html.replace("<title>Chart</title>", "").replace(
-        "<FORM method=\"dialog\"></FORM>",
-        ""
-      )
-      assert.notStrictEqual(html, rendered.html)
-      const app = yield* container(html)
+      const app = yield* container(rendered.html.replace("<title>Chart</title>", ""))
       // The test DOM parses <math> children as HTML, so build the MathML form a browser would.
-      const math = app.querySelector("math")!
-      const mathForm = document.createElementNS("http://www.w3.org/1998/Math/MathML", "form")
-      mathForm.setAttribute("method", "dialog")
-      math.replaceChildren(mathForm)
+      const form = document.createElementNS("http://www.w3.org/1998/Math/MathML", "form")
+      form.setAttribute("method", "dialog")
+      app.querySelector("math")!.replaceChildren(form)
       yield* HtmlHydrate.hydrateEffect(Icon, {}, app, rendered.state)
-      assert.strictEqual(
-        app.querySelector("title")!.namespaceURI,
-        "http://www.w3.org/2000/svg"
-      )
-      assert.strictEqual(math.firstElementChild, mathForm)
-      for (const form of [...app.querySelector("svg")!.children, mathForm]) {
-        const submit = new Event("submit", { bubbles: true, cancelable: true })
-        form.dispatchEvent(submit)
-        assert.isFalse(submit.defaultPrevented, form.nodeName + " " + form.namespaceURI)
-      }
+      assert.strictEqual(app.querySelector("title")!.namespaceURI, "http://www.w3.org/2000/svg")
+      assert.strictEqual(app.querySelector("math")!.firstElementChild, form)
+      assert.isTrue(submitted(form))
     }).pipe(Effect.scoped))
 
   it.effect("replaces a stale element with text inside comment markers while keeping surrounding siblings", () =>

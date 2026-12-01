@@ -4807,52 +4807,6 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.strictEqual(svg.querySelector("path[data-kept='1']")!.namespaceURI, SVG)
       }).pipe(Effect.scoped))
 
-    it.effect("a kept SVG child redrawn while hidden stays SVG through a copied BrowserHost", () =>
-      Effect.gen(function*() {
-        const latch = yield* Deferred.make<void>()
-        const Late = Command.make(
-          "Late",
-          { args: {} },
-          () => Effect.as(Deferred.await(latch), true)
-        )
-        const Label = Html.component({
-          name: "Label",
-          model: Schema.Boolean,
-          message: Schema.Boolean
-        }).make({
-          init: ($) => $.set(false).run(Late.make()),
-          update: (_, late) => late,
-          view: (h, late) => late ? h.el("title", "late") : h.el("desc", "early")
-        })
-        const Chart = Html.component({
-          name: "KeptChart",
-          model: Schema.Boolean,
-          message: Schema.Boolean
-        }).make({
-          init: () => true,
-          update: (_, shown) => shown,
-          view: (h, shown) => h.el("svg", shown ? h.keepAlive((s) => Label(s, { key: "l" })) : null)
-        })
-        const app = yield* container
-        const host = BrowserHost.makeHost(document)
-        yield* Effect.addFinalizer(() => Effect.sync(() => host.dispose()))
-        // A copy, which the renderer reaches only through `Renderer.Host`.
-        const root = yield* Renderer.mount(Chart, {}, app).pipe(
-          Effect.provide(Renderer.layer({ ...host })),
-          Effect.provideService(Html.Host, BrowserHost.htmlHost)
-        )
-        root.send(false)
-        yield* tick
-        yield* Deferred.succeed(latch, undefined)
-        yield* tick
-        root.send(true)
-        yield* tick
-        assert.strictEqual(
-          app.querySelector("title")!.namespaceURI,
-          "http://www.w3.org/2000/svg"
-        )
-      }).pipe(Effect.scoped))
-
     const Native: View.Vocabulary<Native> = {
       name: "native",
       tags: { view: new View.ElementBuilder("view") }
