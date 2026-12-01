@@ -15,7 +15,8 @@
  *   `previousSuccess` (including fetches that fail before hydration adoption).
  * - Fetches, Command `writes`, and infinite query `loadMore`/`reset` are saved;
  *   optimistic patches and Failures are not. Writes flush at most once per
- *   second and once on Scope close.
+ *   second while visible, immediately when hidden or saved while hidden, and
+ *   once on Scope close.
  *
  * **Gotchas**
  *
@@ -192,10 +193,12 @@ export const layerKvs = (options: {
       /** The keys the store is behind on, each with the report of its failed write. */
       const dirty = new Map<string, () => void>()
       const latch = Latch.makeUnsafe()
+      const immediate = Latch.makeUnsafe()
       const flush = Effect.suspend(() => {
         const writes = Array.from(dirty)
         dirty.clear()
         latch.closeUnsafe()
+        immediate.closeUnsafe()
         return Effect.forEach(
           writes,
           ([key, onFailure]) => {
@@ -210,10 +213,13 @@ export const layerKvs = (options: {
           { concurrency: "unbounded", discard: true }
         )
       })
+      const wait = Effect.suspend(() =>
+        immediate.isOpen() ? Effect.void : Effect.raceFirst(Effect.sleep(1000), immediate.await)
+      )
       // Added before the fiber, so it runs after the fiber's interruption: what is left goes out once.
       yield* Effect.addFinalizer(() => flush)
       yield* latch.await.pipe(
-        Effect.andThen(Effect.sleep(1000)),
+        Effect.andThen(wait),
         Effect.andThen(Effect.uninterruptible(flush)),
         Effect.forever,
         Effect.forkScoped
@@ -251,6 +257,11 @@ export const layerKvs = (options: {
             savedAt: clock.currentTimeMillisUnsafe()
           })
           dirty.set(key, () => report(failed(def.name, "write")))
+          latch.openUnsafe()
+        },
+        flush: () => {
+          if (dirty.size === 0) return
+          immediate.openUnsafe()
           latch.openUnsafe()
         }
       }

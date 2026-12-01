@@ -1948,6 +1948,93 @@ describe("Query", () => {
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
+  it.effect("flushes persisted entries when hidden and serializes updates and scope close", () => {
+    let value = "v1"
+    class GetNote extends Query.Service<GetNote>()("notes/Hidden", {
+      success: Schema.String,
+      staleTime: 0,
+      persist: true
+    }) {
+      static readonly layer = this.toLayer(() => Effect.sync(() => value))
+    }
+    return Effect.gen(function*() {
+      const memory = yield* KeyValueStore.KeyValueStore
+      const session = yield* persisted(GetNote.layer)
+      const visibility = Query.makeSignal(true)
+      const connectivity = Query.makeSignal(true)
+      const releaseFirst = Latch.makeUnsafe()
+      const releaseThird = Latch.makeUnsafe()
+      const gates = new Map<number, Latch.Latch>([[1, releaseFirst], [3, releaseThird]])
+      let writes = 0
+      const store: KeyValueStore.KeyValueStore = {
+        ...memory,
+        set: Effect.fnUntraced(function*(key, text) {
+          const gate = gates.get(++writes)
+          if (gate !== undefined) yield* gate.await
+          yield* memory.set(key, text)
+        })
+      }
+      const shared = Layer.mergeAll(
+        Layer.succeed(Query.Visibility, visibility),
+        Layer.succeed(Query.Connectivity, connectivity),
+        QueryPersistence.layerKvs({ prefix: "notes", maxAge: "7 days" }).pipe(
+          Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore, store))
+        )
+      )
+      const app = Layer.merge(GetNote.layer, Query.layer()).pipe(Layer.provide(shared))
+
+      const scope = yield* Scope.make()
+      const ctx = yield* Layer.buildWithScope(app, scope)
+
+      // Foreground writes still batch while visible.
+      yield* GetNote.get({}).pipe(Effect.provideContext(ctx))
+      yield* flush
+      assert.strictEqual(writes, 0)
+
+      // Hiding starts a write immediately with the scope open and clock held still, even offline.
+      connectivity.set(false)
+      visibility.set(false)
+      yield* flush
+      assert.strictEqual(writes, 1)
+
+      // Saving a newer value while hidden waits for the in-flight write, then flushes immediately after it.
+      value = "v2"
+      yield* GetNote.get({}).pipe(Effect.provideContext(ctx))
+      yield* flush
+      assert.strictEqual(writes, 1)
+
+      releaseFirst.openUnsafe()
+      yield* flush
+      assert.strictEqual(writes, 2)
+      const afterHidden = yield* GetNote.peek({}).pipe(Effect.provide(session))
+      assert(AsyncResult.isSuccess(afterHidden))
+      assert.strictEqual(afterHidden.value, "v2")
+
+      // Returning to visible restores foreground batching, and scope close drains after an in-flight write.
+      visibility.set(true)
+      value = "v3"
+      yield* GetNote.get({}).pipe(Effect.provideContext(ctx))
+      yield* flush
+      assert.strictEqual(writes, 2)
+
+      yield* advance("1 second")
+      assert.strictEqual(writes, 3)
+
+      value = "v4"
+      yield* GetNote.get({}).pipe(Effect.provideContext(ctx))
+      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+      yield* flush
+      assert.strictEqual(writes, 3)
+
+      releaseThird.openUnsafe()
+      yield* Fiber.join(closing)
+      assert.strictEqual(writes, 4)
+      const afterClose = yield* GetNote.peek({}).pipe(Effect.provide(session))
+      assert(AsyncResult.isSuccess(afterClose))
+      assert.strictEqual(afterClose.value, "v4")
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
+  })
+
   it.effect("reactivityKeys invalidates matching entries before staleTime without affecting other keys", () => {
     const { GetUser, db, provide } = makeUsers({
       staleTime: "1 minute",

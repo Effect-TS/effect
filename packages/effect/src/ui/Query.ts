@@ -5701,7 +5701,11 @@ const buildCache = (
       )
     }
   }
-  const save = (entry: Entry, result: Settled): void => persistence?.save(entry.def, entry.argsKey, result, report)
+  const save = (entry: Entry, result: Settled): void => {
+    if (persistence === undefined) return
+    persistence.save(entry.def, entry.argsKey, result, report)
+    if (!visibility.get()) persistence.flush()
+  }
   /** A settle or a stored write: patches held after success are confirmed and go. */
   const store = (entry: Entry, result: Settled): void => {
     save(entry, result)
@@ -7008,7 +7012,12 @@ const buildCache = (
     return signal.subscribe((value) => {
       const was = last
       last = value
-      if (disposed || settleOnce || was || !value || paused()) return
+      if (disposed || settleOnce) return
+      if (trigger === "visibility" && was && !value) {
+        persistence?.flush()
+        return
+      }
+      if (was || !value || paused()) return
       edgePass(trigger)
     })
   }
