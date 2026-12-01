@@ -93,6 +93,20 @@ const Phases = Html.component({
 
 const testLayer = Layer.merge(TestHost.layer(), TestGlobalEvents.layer)
 
+const stub = (target: object, key: string, value: unknown) => {
+  const original = Object.getOwnPropertyDescriptor(target, key)
+  return Effect.acquireRelease(
+    Effect.sync(() => {
+      Object.defineProperty(target, key, { value, configurable: true })
+    }),
+    () =>
+      Effect.sync(() => {
+        if (original === undefined) delete (target as any)[key]
+        else Object.defineProperty(target, key, original)
+      })
+  )
+}
+
 describe("HtmlSubscription.onDocument and HtmlSubscription.onWindow", () => {
   it("are keyed by target, event and phase", () => {
     const handler = () => undefined
@@ -367,6 +381,63 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
         .fireCustomEvent("submit", { detail: undefined })
         .fireCustomEvent("submit", { detail: 0 }).expectIgnored()
         .expect(Locator.tag("output")).toHaveText("scene!,empty")
+    }).pipe(Effect.provide(testLayer), Effect.scoped))
+
+  it.effect("delivers window scroll and resize payloads on BrowserHost, TestGlobalEvents and HtmlScene", () =>
+    Effect.gen(function*() {
+      const ViewportMessage = UiSchema.TaggedEnum({
+        Scrolled: { top: Schema.Number, left: Schema.Number },
+        Resized: { width: Schema.Number, height: Schema.Number }
+      })
+
+      const Viewport = Html.component({
+        name: "Viewport",
+        model: Schema.Array(Schema.String),
+        message: ViewportMessage
+      }).make({
+        init: (): ReadonlyArray<string> => [],
+        update: {
+          Scrolled: ($, { left, top }) => [...$.model, `scroll ${top},${left}`],
+          Resized: ($, { height, width }) => [...$.model, `resize ${width}x${height}`]
+        },
+        view: (h, log) => h.div(h.div.attr("id", "box"), h.output(log.join(","))),
+        subscriptions: () => [
+          HtmlSubscription.onWindow(
+            "scroll",
+            ({ left, top }: Html.ScrollPayload) => ViewportMessage.Scrolled({ top, left }),
+            { preventDefault: "always" }
+          ),
+          HtmlSubscription.onWindow(
+            "resize",
+            ({ height, width }: HtmlSubscription.ResizePayload) => ViewportMessage.Resized({ width, height })
+          )
+        ]
+      })
+
+      yield* stub(window, "scrollY", 120)
+      yield* stub(window, "scrollX", 40)
+      yield* stub(window, "innerWidth", 1280)
+      yield* stub(window, "innerHeight", 720)
+      const browser = yield* BrowserHost.mountEffect(Viewport, {}, yield* container)
+      yield* tick
+      byId("box").dispatchEvent(new Event("scroll"))
+      document.dispatchEvent(new Event("scroll", { bubbles: true }))
+      window.dispatchEvent(new Event("resize"))
+      yield* tick
+      assert.deepStrictEqual(browser.model(), ["scroll 120,40", "resize 1280x720"])
+
+      const root = yield* TestHost.mount(Viewport, {})
+      yield* TestHost.settle
+      assert.isFalse(yield* TestGlobalEvents.fire("window", "scroll", { top: 400 }))
+      yield* TestGlobalEvents.fire("window", "resize", { width: 800 })
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.model(), ["scroll 400,0", "resize 800x0"])
+
+      const scene = yield* HtmlScene.make(Viewport, {})
+      scene
+        .fireWindow("scroll", { left: 25 }).expectDefaultPrevented(false)
+        .fireWindow("resize", { height: 900 })
+        .expect(Locator.tag("output")).toHaveText("scroll 0,25,resize 0x900")
     }).pipe(Effect.provide(testLayer), Effect.scoped))
 })
 
@@ -1032,19 +1103,6 @@ describe("onVisibility and onConnectivity", { concurrent: false }, () => {
 
   it.effect("on BrowserHost, emits initial hidden and offline state and hears changes", () =>
     Effect.gen(function*() {
-      const stub = (target: object, key: string, value: unknown) => {
-        const original = Object.getOwnPropertyDescriptor(target, key)
-        return Effect.acquireRelease(
-          Effect.sync(() => {
-            Object.defineProperty(target, key, { value, configurable: true })
-          }),
-          () =>
-            Effect.sync(() => {
-              if (original === undefined) delete (target as any)[key]
-              else Object.defineProperty(target, key, original)
-            })
-        )
-      }
       yield* stub(document, "visibilityState", "hidden")
       yield* stub(window.navigator, "onLine", false)
       const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 30)))
