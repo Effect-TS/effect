@@ -516,6 +516,18 @@ describe("Prompt.String", () => {
     }).pipe(Effect.provide(TestLayer)))
 })
 
+describe("Prompt.List", () => {
+  it.effect("preserves an empty string delimiter", () =>
+    Effect.gen(function*() {
+      yield* MockTerminal.inputText("hello")
+      yield* MockTerminal.inputKey("enter")
+
+      const result = yield* Prompt.run(Prompt.List({ message: "Letters", delimiter: "" }))
+
+      assert.deepStrictEqual(result, ["h", "e", "l", "l", "o"])
+    }).pipe(Effect.provide(TestLayer)))
+})
+
 describe("Prompt.Select", () => {
   it.effect("renders only the choice list when message is omitted", () =>
     Effect.gen(function*() {
