@@ -67,7 +67,7 @@ export interface DocumentEvents {
 }
 
 /**
- * The payload of a window `resize` event: the viewport's inner dimensions.
+ * The viewport's `innerWidth` and `innerHeight` when a window `resize` fires.
  *
  * @stability unstable
  * @category events
@@ -87,12 +87,10 @@ export interface ResizePayload {
  * only the window's own: the window gaining and losing focus, not an element
  * in it.
  *
- * A page `scroll` dispatches on the document and bubbles to the window, while
- * an element's `scroll` doesn't bubble, so a bubble-phase listener hears page
- * scrolling only. With `capture: true` it also hears element scrolls, still
- * carrying the page's offsets (`window.scrollY` and `window.scrollX`).
- *
- * `resize` carries the viewport's `innerWidth` and `innerHeight`.
+ * Page `scroll` events bubble from the document to the window; element scroll
+ * events don't bubble. With `capture: true`, the listener also receives element
+ * scrolls. In either phase, `top` and `left` are the page's `window.scrollY`
+ * and `window.scrollX` when the event fires.
  *
  * @stability unstable
  * @category events
@@ -580,12 +578,12 @@ export const holdModal: (element: Element) => () => void = modals.hold
  *
  * **Details**
  *
- * It works as `onDocument` does, with the key `effect/ui/html/window`.
- * Its events are the window's `focus`, `blur`, `scroll` and `resize`.
+ * Accepts the same handler forms and options as `onDocument`, with the key
+ * `effect/ui/html/window`. See `WindowEvents` for the events and payloads.
  *
- * Events report changes only, not the starting scroll offsets or viewport
- * size on mount. To read an initial value (including on hydration adoption),
- * use a `Mount` on an element.
+ * `scroll` and `resize` emit only when an event fires, not on mount. To read
+ * initial page offsets or viewport dimensions, use a `Mount` on an element;
+ * this also runs when hydration adopts the element.
  *
  * **Example** (Following the window's focus)
  *

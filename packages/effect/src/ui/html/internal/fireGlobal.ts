@@ -25,11 +25,10 @@ const pointerEvents: ReadonlySet<string> = new Set([
  * and returns whether one cancelled the default. Native window events are not
  * cancelable, so `preventDefault` is a no-op there.
  *
- * `listening` is asked for a phase's listeners as the phase starts, as a
- * browser reads them, so a bubble listener the capture phase added hears the
- * event. Each gets `given` over the event's defaults and a `timeStamp` of `0`,
- * with `defaultPrevented` true when given so or once an earlier listener
- * cancelled.
+ * Reads each phase's listeners when that phase starts, so bubble listeners
+ * added during capture receive the event. `given` overrides the event's
+ * defaults, including `timeStamp: 0`. `defaultPrevented` is true if supplied
+ * in `given` or an earlier listener cancelled the default.
  *
  * @internal
  */
