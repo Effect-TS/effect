@@ -130,8 +130,8 @@
  *
  * **Styling**
  *
- * `viewport` and `list` write `overflow-anchor: none` inline, as the list
- * keeps its own scroll anchor. `list` also writes `padding-block-start` and
+ * `viewport` and `list` disable native scroll anchoring with inline
+ * `overflow-anchor: none`. `list` also writes `padding-block-start` and
  * `padding-block-end`, and the first item of a range kept apart from the
  * others writes `margin-block-start`: the padding and margin stand in for the
  * items left out, so pad an element around the list instead. A `<tbody>` list
@@ -1249,8 +1249,7 @@ export const VirtualList = Html.component({
       atStart: model.position !== null && model.atStart,
       atEnd: model.position !== null && model.atEnd,
       scrolling: model.scrolling,
-      // The list keeps its own anchor, so the browser's could only be content
-      // around it, such as a footer, which jumps ahead of a smooth followEnd.
+      // Native anchoring on surrounding content can jump to the end before smooth followEnd runs.
       viewport: p.part(["div", "ul", "ol"], (b) =>
         b.attrs({
           [viewportAttr]: id,
