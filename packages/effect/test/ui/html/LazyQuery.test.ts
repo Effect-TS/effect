@@ -37,7 +37,6 @@ const lateSave = Effect.gen(function*() {
   // Both are set by Save's work, which is what loads Query.
   let child: ((h: any) => any) | undefined
   let write: ((saved: string) => any) | undefined
-  let succeeded = false
   class Save extends Command.Service<Save>()(
     "lazy/LateSave",
     { args: {}, success: Schema.String, writes: (saved) => [write!(saved)] }
@@ -92,27 +91,27 @@ const lateSave = Effect.gen(function*() {
   })
   const App = Html.component({
     name: "App",
-    model: Schema.Boolean,
+    model: Schema.Struct({ shown: Schema.Boolean, saved: Schema.Boolean }),
     message: Message
   })
     .make({
-      init: () => false,
+      init: () => ({ shown: false, saved: false }),
       update: ($, message) =>
         Message.match(message, {
           Save: () => $.run(Save.make({}).pipe(Command.as(Message.Saved()))),
           Replace: () => $.run(Replace.make({}).pipe(Command.as(Message.Show()))),
-          Show: () => true,
-          Saved: () => {
-            succeeded = true
-            return $.model
-          }
+          Show: () => ({ ...$.model, shown: true }),
+          Saved: () => ({ ...$.model, saved: true })
         }),
-      view: (h, shown) =>
+      view: (h, { saved, shown }) =>
         h.div.children(
           h.button.on("click", Message.Save()).children("Save"),
           h.button.on("click", Message.Replace()).children("Replace"),
           h.button.on("click", Message.Show()).children("Show"),
-          shown && child !== undefined ? child(h) : h.p.children("hidden")
+          shown && child !== undefined
+            // Saved remounts the reader, so it reads the cache after Save's writes.
+            ? saved ? h.section.children(child(h)) : child(h)
+            : h.p.children("hidden")
         )
     }).pipe(Component.provide(Save.layer), Component.provide(Replace.layer))
   const app = yield* container
@@ -134,9 +133,9 @@ const lateSave = Effect.gen(function*() {
     note,
     /** Waits until Save's work has loaded Query. */
     loaded: eventually(() => assert.isDefined(write)),
-    /** Waits until Save has succeeded. */
-    succeeded: eventually(() => assert.isTrue(succeeded)),
-    noteIs: (text: string) => eventually(() => assert.strictEqual(note(), text))
+    noteIs: (text: string) => eventually(() => assert.strictEqual(note(), text)),
+    /** Waits until the reader mounted after Save succeeded shows `text`. */
+    rereadIs: (text: string) => eventually(() => assert.strictEqual(app.querySelector("section p")?.textContent, text))
   }
 })
 
@@ -446,14 +445,13 @@ describe("Query loaded after the mount", { concurrent: false }, () => {
 
   it.effect("a Command issued after one that is still loading Query keeps its newer write", () =>
     Effect.gen(function*() {
-      const { click, loaded, note, noteIs, release, succeeded } = yield* lateSave
+      const { click, loaded, noteIs, release, rereadIs } = yield* lateSave
       yield* click("Save")
       yield* loaded
       yield* click("Replace")
       yield* noteIs("new")
       release()
-      yield* succeeded
-      assert.strictEqual(note(), "new")
+      yield* rereadIs("new")
     }))
 
   it.effect("a Command that loaded Query writes to a query first read after its work began without a problem", () =>
