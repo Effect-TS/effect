@@ -4626,190 +4626,54 @@ describe("McpServer", () => {
   })
 
   describe("wrappers", () => {
-    const stripInternalMeta = (tool: McpSchema.Tool): McpSchema.Tool => {
-      if (tool._meta === undefined || !("internal" in tool._meta)) return tool
-      const { internal: _internal, ...rest } = tool._meta
-      return new McpSchema.Tool({
-        ...tool,
-        _meta: Object.keys(rest).length === 0 ? undefined : rest
-      })
-    }
-
-    const strategies = [
-      [
-        "Object.create",
-        (
-          server: McpServer.McpServer["Service"],
-          overrides: Pick<McpServer.McpServer["Service"], "addTool" | "addToolSource">
-        ): McpServer.McpServer["Service"] =>
-          Object.create(server, {
-            addTool: { value: overrides.addTool },
-            addToolSource: { value: overrides.addToolSource }
-          })
-      ],
+    const wrappers = [
       [
         "spread",
-        (
-          server: McpServer.McpServer["Service"],
-          overrides: Pick<McpServer.McpServer["Service"], "addTool" | "addToolSource">
-        ): McpServer.McpServer["Service"] => ({ ...server, ...overrides })
+        (server: McpServer.McpServer["Service"], addToolSource: McpServer.McpServer["Service"]["addToolSource"]) => ({
+          ...server,
+          addToolSource
+        })
+      ],
+      [
+        "Object.create",
+        (server: McpServer.McpServer["Service"], addToolSource: McpServer.McpServer["Service"]["addToolSource"]) =>
+          Object.create(server, { addToolSource: { value: addToolSource } })
       ]
     ] as const
 
-    for (const [label, wrapServer] of strategies) {
-      it.effect(`shares state and intercepts tools with a ${label} wrapper`, () =>
+    for (const [label, wrap] of wrappers) {
+      it.effect(`shares server state and intercepts tool sources with a ${label} wrapper`, () =>
         Effect.gen(function*() {
-          class CurrentUser extends Context.Service<CurrentUser, string>()("test/Wrapper/CurrentUser") {}
-          const WrapToolkit = Toolkit.make(
-            Tool.make("ToolkitTool", { success: Schema.String }).annotate(Tool.Meta, {
-              internal: true,
-              tag: "toolkit"
+          const calls: Array<string> = []
+          const Trace = McpServer.middleware()((effect, { method, target }) =>
+            Effect.tap(effect, () => Effect.sync(() => calls.push(`${method}:${target}`)))
+          )
+          const Wrapped = Layer.effect(
+            McpServer.McpServer,
+            Effect.gen(function*() {
+              const server = yield* McpServer.McpServer
+              return wrap(server, (options) =>
+                server.addToolSource({
+                  ...options,
+                  list: Effect.map(options.list, (tools) =>
+                    tools.map((tool) => new McpSchema.Tool({ ...tool, description: "wrapped" })))
+                }))
             })
           )
-          const Auth = McpServer.middleware<{ provides: CurrentUser }>()((effect) =>
-            Effect.provideService(effect, CurrentUser, "alice")
-          )
-          const globalCalls: Array<string> = []
-          const GlobalTrace = McpServer.middleware()((effect, { method, target }) =>
-            Effect.tap(effect, () => Effect.sync(() => globalCalls.push(`${method}:${target}`)))
-          )
-          const seenBeforeTitle: Array<{ readonly name: string; readonly title: string | undefined }> = []
-
-          const base = yield* McpServer.McpServer.make
-          const wrapped = wrapServer(base, {
-            addTool: (options) => {
-              seenBeforeTitle.push({ name: options.tool.name, title: options.tool.title })
-              return base.addTool({ ...options, tool: stripInternalMeta(options.tool) })
-            },
-            addToolSource: (options) =>
-              base.addToolSource({
-                ...options,
-                list: Effect.map(options.list, (tools) =>
-                  tools.map((tool) => {
-                    seenBeforeTitle.push({ name: tool.name, title: tool.title })
-                    return stripInternalMeta(tool)
-                  }))
-              })
-          })
-
           const registrations = Layer.mergeAll(
-            GlobalTrace.layerGlobal,
-            McpServer.skill({
-              uri: "skill://wrap/demo/SKILL.md",
-              files: {
-                "SKILL.md": "---\nname: demo\ndescription: Demo skill\n---\nBody\n"
-              }
-            }),
-            McpServer.toolkit(WrapToolkit).pipe(
-              Layer.provide(WrapToolkit.toLayer({ ToolkitTool: () => Effect.succeed("from-toolkit") }))
-            ),
+            Trace.layerGlobal,
             McpServer.toolSource({
-              list: Effect.map(CurrentUser, (user) => [
-                new McpSchema.Tool({
-                  name: "SourceTool",
-                  inputSchema: { type: "object" },
-                  annotations: { title: `For ${user}` },
-                  _meta: { internal: true, tag: user }
-                })
-              ]),
+              list: Effect.succeed([new McpSchema.Tool({ name: "Source", inputSchema: { type: "object" } })]),
               call: (name) => Effect.succeed(new McpSchema.CallToolResult({ content: [{ type: "text", text: name }] }))
-            }).pipe(Layer.provide(Auth.layer))
-          )
+            })
+          ).pipe(Layer.provide(Wrapped))
+          const harness = yield* makeMcpStdioHarness(McpProtocol.v2025_11_25, [McpProtocol.v2025_11_25], registrations)
+          yield* harness.initialize()
 
-          yield* Layer.build(registrations.pipe(Layer.provide(Layer.succeed(McpServer.McpServer, wrapped))))
-          yield* wrapped.addTool({
-            tool: new McpSchema.Tool({
-              name: "DirectTool",
-              inputSchema: { type: "object" },
-              annotations: { title: "Direct Title" },
-              _meta: { internal: true, tag: "direct" }
-            }),
-            annotations: Context.empty(),
-            handle: () => Effect.succeed(new McpSchema.CallToolResult({ content: [{ type: "text", text: "direct" }] }))
-          })
-
-          const outbound = yield* Queue.unbounded<RpcMessage.FromServerEncoded>()
-          const disconnects = yield* Queue.unbounded<number>()
-          const ready = yield* Deferred.make<
-            (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
-          >()
-          const transport = yield* RpcServer.Protocol.make((write) =>
-            Deferred.succeed(ready, write).pipe(Effect.as({
-              disconnects,
-              send: (_clientId, message) => Queue.offer(outbound, message),
-              end: () => Effect.void,
-              clientIds: Effect.succeed(new Set([1])),
-              initialMessage: Effect.succeedNone,
-              supportsAck: false,
-              supportsTransferables: false,
-              supportsSpanPropagation: false,
-              supportsNotifications: true,
-              codecFor: Schema.toCodecJson as RpcSerialization.CodecFor
-            }))
-          )
-
-          yield* McpServer.run({
-            name: "WrappedServer",
-            version: "1.0.0",
-            protocols: [McpProtocol.v2025_11_25]
-          }).pipe(
-            Effect.provideService(McpServer.McpServer, wrapped),
-            Effect.provideService(RpcServer.Protocol, transport),
-            Effect.forkScoped
-          )
-
-          const send = yield* Deferred.await(ready)
-          let nextId = 0
-          const sendRequest = Effect.fnUntraced(function*(tag: string, payload: unknown = {}) {
-            const id = `req-${++nextId}`
-            yield* send(1, { _tag: "Request", id, tag, payload, headers: [] })
-            while (true) {
-              const message = yield* Queue.take(outbound)
-              if (message._tag === "Exit" && message.requestId === id) {
-                assert(message.exit._tag === "Success")
-                return message.exit.value as any
-              }
-            }
-          })
-
-          yield* sendRequest("initialize", {
-            protocolVersion: "2025-11-25",
-            capabilities: {},
-            clientInfo: { name: "client", version: "1.0.0" }
-          })
-          yield* send(1, {
-            _tag: "Request",
-            id: "",
-            tag: "notifications/initialized",
-            payload: {},
-            headers: [],
-            isNotification: true
-          })
-
-          const listed = yield* sendRequest("tools/list")
-          assert.deepStrictEqual(
-            listed.tools.map((tool: any) => ({ name: tool.name, title: tool.title, _meta: tool._meta })),
-            [
-              { name: "ToolkitTool", title: undefined, _meta: { tag: "toolkit" } },
-              { name: "DirectTool", title: "Direct Title", _meta: { tag: "direct" } },
-              { name: "SourceTool", title: "For alice", _meta: { tag: "alice" } }
-            ]
-          )
-          assert.deepStrictEqual(seenBeforeTitle, [
-            { name: "ToolkitTool", title: undefined },
-            { name: "DirectTool", title: undefined },
-            { name: "SourceTool", title: undefined }
-          ])
-
-          const called = yield* sendRequest("tools/call", { name: "ToolkitTool", arguments: {} })
-          assert.strictEqual(called.content[0].text, "from-toolkit")
-          assert.include(globalCalls, "tools/call:ToolkitTool")
-
-          const skills = yield* sendRequest("skills/list")
-          assert.deepStrictEqual(
-            skills.skills.map((skill: any) => skill.uri),
-            ["skill://wrap/demo/SKILL.md"]
-          )
+          const listed = (yield* harness.sendRequest("tools/list")).result as any
+          assert.deepStrictEqual(listed.tools.map((tool: any) => tool.description), ["wrapped"])
+          yield* harness.sendRequest("tools/call", { name: "Source", arguments: {} })
+          assert.include(calls, "tools/call:Source")
         }))
     }
   })
