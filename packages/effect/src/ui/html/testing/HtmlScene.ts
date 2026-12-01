@@ -305,7 +305,8 @@ export interface Steps<C extends AnyComponent, Parts = never> extends Scene.Step
   ): this
   /**
    * Fires `event` on the window, as `fireDocument` does for
-   * `HtmlSubscription.onWindow`'s listeners.
+   * `HtmlSubscription.onWindow`'s listeners. Missing `scroll` and `resize`
+   * fields default to `0`.
    */
   fireWindow<K extends keyof HtmlSubscription.WindowEvents>(
     event: K,

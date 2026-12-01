@@ -12,6 +12,8 @@ import * as defaults from "./defaults.ts"
 export type Listener = (payload: unknown, preventDefault: () => void) => void
 
 const key = defaults.keyPayload("", undefined)
+const scroll = { top: 0, left: 0 }
+const resize = { width: 0, height: 0 }
 const pointerEvents: ReadonlySet<string> = new Set([
   "click",
   "pointerup",
@@ -24,9 +26,9 @@ const pointerEvents: ReadonlySet<string> = new Set([
  *
  * `listening` is asked for a phase's listeners as the phase starts, as a
  * browser reads them, so a bubble listener the capture phase added hears the
- * event. Each gets `given` over a key's or a pointer's defaults and a
- * `timeStamp` of `0`, with `defaultPrevented` true when given so or once an
- * earlier listener cancelled.
+ * event. Each gets `given` over the event's defaults and a `timeStamp` of `0`,
+ * with `defaultPrevented` true when given so or once an earlier listener
+ * cancelled.
  *
  * @internal
  */
@@ -41,6 +43,10 @@ export const fire = (
     ? scene.mouse
     : pointerEvents.has(event)
     ? scene.pointer
+    : event === "scroll"
+    ? scroll
+    : event === "resize"
+    ? resize
     : undefined
   const prevented = (given as { readonly defaultPrevented?: unknown } | undefined)
     ?.defaultPrevented === true

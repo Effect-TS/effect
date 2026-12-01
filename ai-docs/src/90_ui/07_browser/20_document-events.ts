@@ -60,7 +60,7 @@ export const NoteList = Html.component({
   // Rows skip keys typed into a field unless `whileTyping` is set. The
   // listener reads the table from the latest `subscriptions`, so a row can
   // depend on the Model: Escape is listed only while help is open.
-  // `onWindow("blur", ...)` follows the window's focus the same way.
+  // `onWindow` follows the window's focus, scroll, and resize the same way.
   subscriptions: ({ model }) => [
     HtmlSubscription.keySequences([
       { key: "j", message: NoteListMessage.PressedNext() },

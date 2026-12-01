@@ -4,9 +4,9 @@
  * `shortcuts` for a table of keyboard shortcuts, `keySequences` for one with
  * multi-key rows such as `g` then `l`, `onCustomEvent` for a
  * `CustomEvent` dispatched on the document, `onWindow` for the window's
- * focus, `onAnimationFrame` for animation, `onMediaQuery` for CSS media
- * queries, `onVisibility` for tab visibility, and `onConnectivity` for
- * network connectivity.
+ * focus, scroll and resize, `onAnimationFrame` for animation, `onMediaQuery`
+ * for CSS media queries, `onVisibility` for tab visibility, and
+ * `onConnectivity` for network connectivity.
  *
  * **Details**
  *
@@ -67,6 +67,18 @@ export interface DocumentEvents {
 }
 
 /**
+ * The payload of a window `resize` event: the viewport's inner dimensions.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.2.0
+ */
+export interface ResizePayload {
+  readonly width: number
+  readonly height: number
+}
+
+/**
  * The events `onWindow` listens for, with their payloads.
  *
  * **Details**
@@ -75,6 +87,13 @@ export interface DocumentEvents {
  * only the window's own: the window gaining and losing focus, not an element
  * in it.
  *
+ * A page `scroll` dispatches on the document and bubbles to the window, while
+ * an element's `scroll` doesn't bubble, so a bubble-phase listener hears page
+ * scrolling only. With `capture: true` it also hears element scrolls, still
+ * carrying the page's offsets (`window.scrollY` and `window.scrollX`).
+ *
+ * `resize` carries the viewport's `innerWidth` and `innerHeight`.
+ *
  * @stability unstable
  * @category events
  * @since 4.2.0
@@ -82,6 +101,8 @@ export interface DocumentEvents {
 export interface WindowEvents {
   readonly focus: {}
   readonly blur: {}
+  readonly scroll: Html.ScrollPayload
+  readonly resize: ResizePayload
 }
 
 /**
@@ -560,8 +581,11 @@ export const holdModal: (element: Element) => () => void = modals.hold
  * **Details**
  *
  * It works as `onDocument` does, with the key `effect/ui/html/window`.
- * Its events are the window's `focus` and `blur`, such as to pause a timer
- * while the user is in another window.
+ * Its events are the window's `focus`, `blur`, `scroll` and `resize`.
+ *
+ * Events report changes only, not the starting scroll offsets or viewport
+ * size on mount. To read an initial value (including on hydration adoption),
+ * use a `Mount` on an element.
  *
  * **Example** (Following the window's focus)
  *
