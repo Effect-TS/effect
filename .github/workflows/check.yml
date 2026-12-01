@@ -39,14 +39,15 @@ jobs:
             exit 1
           fi
 
-  # Each type check takes several minutes on a slow runner, so they run in
-  # parallel instead of sharing one job's timeout.
+  # Each type check takes several minutes, so they run in parallel instead of
+  # sharing one job's timeout. The timeout allows for runners that are 2-3x
+  # slower than usual.
   types-matrix:
     name: Types (${{ matrix.name }})
     runs-on: namespace-profile-linux-small
     permissions:
       contents: read
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -60,9 +61,13 @@ jobs:
           - name: Deno
             deno: v2.9.6
             command: deno check .
-          - name: Tests
+          # One job per TypeScript version in the `test-types` target; keep them in sync.
+          - name: Tests TS 5.9
             deno: ""
-            command: pnpm test-types --target '>=5.9'
+            command: pnpm test-types --target 5.9
+          - name: Tests TS 6.0
+            deno: ""
+            command: pnpm test-types --target 6.0
           - name: Alchemy
             deno: ""
             command: pnpm exec tsc -b packages/platform/cloudflare/tsconfig.alchemy.json --builders 1 --checkers 2
