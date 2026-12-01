@@ -15,13 +15,13 @@ Classify every row as applicable or not applicable.
 
 ## Tests And Documentation
 
-| Surface              | Check                                                                                                                          |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `vitest.config.ts`   | A package with runtime tests has the intended project, environment, setup, and inclusion rules.                                |
-| `tstyche.json`       | Type-test discovery covers the package depth; current globs cover one- and two-level package layouts.                          |
-| `vitest.docs.ts`     | Doctest source discovery covers packages with runnable JSDoc examples; current globs cover one- and two-level package layouts. |
-| `jsdocs.config.json` | Public source is included in JSDoc checks and exclusions by package family remain intentional.                                 |
-| `deno.json`          | Deno checks cover the package family, or its exclusion is intentional.                                                         |
+| Surface              | Check                                                                                                                                                |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vitest.config.ts`   | A package with runtime tests has its test glob in the shared `packages` project, or a project of its own when it needs its own environment or setup. |
+| `tstyche.json`       | Type-test discovery covers the package depth; current globs cover one- and two-level package layouts.                                                |
+| `vitest.docs.ts`     | Doctest source discovery covers packages with runnable JSDoc examples; current globs cover one- and two-level package layouts.                       |
+| `jsdocs.config.json` | Public source is included in JSDoc checks and exclusions by package family remain intentional.                                                       |
+| `deno.json`          | Deno checks cover the package family, or its exclusion is intentional.                                                                               |
 
 ## Release And Discovery
 

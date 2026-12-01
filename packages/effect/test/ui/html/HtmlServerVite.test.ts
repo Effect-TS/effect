@@ -31,7 +31,7 @@ const deferred = () => {
   return { promise, resolve }
 }
 
-describe("HtmlServerVite.plugin", () => {
+describe("HtmlServerVite.plugin", { concurrent: false }, () => {
   it(
     "renders pages through the server entry in dev and leaves modules to Vite",
     async () => {

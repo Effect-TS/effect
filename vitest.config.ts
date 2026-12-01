@@ -132,23 +132,62 @@ export default defineConfig({
             : [])
         ]
       ),
+      // Vitest starts one Vite server per project, and each keeps its own
+      // transformed copy of every module its tests reach, including the effect
+      // sources. Packages that need no config of their own share this project so
+      // those copies are held once.
+      ...project(
+        "packages",
+        ".",
+        true,
+        {},
+        undefined,
+        [
+          "packages/ai/amazon-bedrock",
+          "packages/ai/anthropic",
+          "packages/ai/cloudflare",
+          "packages/ai/openai",
+          "packages/ai/typesafe",
+          "packages/ai/openai-compat",
+          "packages/ai/openrouter",
+          "packages/chat/slack",
+          "packages/chat/whatsapp",
+          "packages/chat/teams",
+          "packages/chat/telegram",
+          "packages/opentelemetry",
+          ...(isBun ? ["packages/platform/bun"] : []),
+          ...(isDeno ? ["packages/platform/deno"] : []),
+          ...(isNode ? ["packages/platform/node-shared"] : []),
+          "packages/vitest",
+          "packages/sql/clickhouse",
+          ...(!isDeno ? ["packages/sql/d1"] : []),
+          "packages/sql/libsql",
+          "packages/sql/pg",
+          "packages/sql/pglite",
+          "packages/sql/sqlite-bun",
+          ...(isNode || isDeno ? ["packages/sql/sqlite-node"] : []),
+          "packages/sql/sqlite-react-native",
+          "packages/sql/sqlite-wasm",
+          ...(isNode ? ["packages/tools/ai-codegen"] : []),
+          "packages/tools/api-diff",
+          "packages/tools/doctest",
+          "packages/tools/docgen",
+          "packages/tools/jsdocs",
+          "packages/tools/npm-promote",
+          "packages/tools/openapi-generator",
+          "packages/tools/graphql-generator",
+          ...(isNode ? ["packages/tools/utils"] : []),
+          "packages/tools/oxc"
+        ].map((directory) => `${directory}/test/**/*.test.{ts,tsx}`)
+      ),
+      // The shared "**/bundle/**" exclude would match this package from the repository root.
+      ...project("@effect/bundle", "packages/tools/bundle"),
       ...project("effect-isolated", "packages/effect", true, {}, undefined, effectIsolatedTests),
-      ...project("@effect/ai-amazon-bedrock", "packages/ai/amazon-bedrock"),
-      ...project("@effect/ai-anthropic", "packages/ai/anthropic"),
-      ...project("@effect/ai-cloudflare", "packages/ai/cloudflare"),
-      ...project("@effect/ai-openai", "packages/ai/openai"),
-      ...project("@effect/ai-typesafe", "packages/ai/typesafe"),
-      ...project("@effect/ai-openai-compat", "packages/ai/openai-compat"),
-      ...project("@effect/ai-openrouter", "packages/ai/openrouter"),
-      ...project("@effect/chat-slack", "packages/chat/slack"),
-      ...project("@effect/chat-whatsapp", "packages/chat/whatsapp"),
       // dfx imports `effect`, which has to be the same instance as the tests'
       // for things like `Redacted` to work, so vite resolves it too.
       ...project("@effect/chat-discord", "packages/chat/discord", true, {
         test: { server: { deps: { inline: ["dfx"] } } }
       }),
-      ...project("@effect/chat-teams", "packages/chat/teams"),
-      ...project("@effect/chat-telegram", "packages/chat/telegram"),
       ...project("@effect/atom-react", "packages/atom/react", true, {
         test: {
           environment: "jsdom",
@@ -168,7 +207,6 @@ export default defineConfig({
           environment: "happy-dom"
         }
       }),
-      ...project("@effect/opentelemetry", "packages/opentelemetry"),
       // The UI host packages run on Node: NativeVitest needs Node's module hooks and OpenTUI needs its FFI.
       ...project("@effect/ui-devtools", "packages/ui/devtools", isNode && uiTestsEnabled),
       ...project("@effect/ui-native", "packages/ui/native", isNode && uiTestsEnabled, {
@@ -196,13 +234,11 @@ export default defineConfig({
           setupFiles: [path.join(import.meta.dirname, "packages/platform/browser/vitest.setup.ts")]
         }
       }),
-      ...project("@effect/platform-bun", "packages/platform/bun", isBun),
       ...project("@effect/platform-cloudflare", "packages/platform/cloudflare", !isDeno, {
         test: {
           setupFiles: [path.join(import.meta.dirname, "packages/platform/cloudflare/vitest.setup.ts")]
         }
       }),
-      ...project("@effect/platform-deno", "packages/platform/deno", isDeno),
       ...project("@effect/platform-node", "packages/platform/node", isNode),
       ...project(
         "cluster-integration",
@@ -226,11 +262,6 @@ export default defineConfig({
           "test/cluster-integration/**/*.test.ts"
         ]
       ),
-      ...project("@effect/platform-node-shared", "packages/platform/node-shared", isNode),
-      ...project("@effect/vitest", "packages/vitest"),
-      ...project("@effect/sql-clickhouse", "packages/sql/clickhouse"),
-      ...project("@effect/sql-d1", "packages/sql/d1", !isDeno),
-      ...project("@effect/sql-libsql", "packages/sql/libsql"),
       ...project(
         "@effect/sql-mssql",
         "packages/sql/mssql",
@@ -246,9 +277,6 @@ export default defineConfig({
           ? { test: { globalSetup: [path.join(import.meta.dirname, "packages/sql/mysql2/vitest.globalSetup.ts")] } }
           : {}
       ),
-      ...project("@effect/sql-pg", "packages/sql/pg"),
-      ...project("@effect/sql-pglite", "packages/sql/pglite"),
-      ...project("@effect/sql-sqlite-bun", "packages/sql/sqlite-bun"),
       ...project(
         "@effect/sql-sqlite-do",
         "packages/sql/sqlite-do",
@@ -256,21 +284,7 @@ export default defineConfig({
         {},
         // Miniflare needs Node/Bun; keep the in-process client tests on Deno.
         isDeno ? [...exclude, "test/Miniflare.test.ts"] : undefined
-      ),
-      ...project("@effect/sql-sqlite-node", "packages/sql/sqlite-node", isNode || isDeno),
-      ...project("@effect/sql-sqlite-react-native", "packages/sql/sqlite-react-native"),
-      ...project("@effect/sql-sqlite-wasm", "packages/sql/sqlite-wasm"),
-      ...project("@effect/ai-codegen", "packages/tools/ai-codegen", isNode),
-      ...project("@effect/api-diff", "packages/tools/api-diff"),
-      ...project("@effect/bundle", "packages/tools/bundle"),
-      ...project("@effect/doctest", "packages/tools/doctest"),
-      ...project("@effect/docgen", "packages/tools/docgen"),
-      ...project("@effect/jsdocs", "packages/tools/jsdocs"),
-      ...project("@effect/npm-promote", "packages/tools/npm-promote"),
-      ...project("@effect/openapi-generator", "packages/tools/openapi-generator"),
-      ...project("@effect/graphql-generator", "packages/tools/graphql-generator"),
-      ...project("@effect/utils", "packages/tools/utils", isNode),
-      ...project("@effect/oxc", "packages/tools/oxc")
+      )
     ]
   }
 })
