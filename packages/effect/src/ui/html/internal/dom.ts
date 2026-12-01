@@ -14,11 +14,18 @@ import * as url from "./url.ts"
 /** @internal */
 export const SVG = "http://www.w3.org/2000/svg"
 
+const svgFragments = new WeakSet<globalThis.Node>()
+
 /** @internal */
-export const inSvg = (parent: globalThis.Node | undefined): boolean =>
-  parent != null &&
-  (parent as globalThis.Element).namespaceURI === SVG &&
-  (parent as globalThis.Element).localName !== "foreignObject"
+export const inSvg = (parent: globalThis.Node | undefined): boolean => {
+  if (parent == null) return false
+  const namespace = (parent as globalThis.Element).namespaceURI
+  if (namespace === SVG) {
+    const name = (parent as globalThis.Element).localName
+    return name !== "foreignObject" && name !== "desc" && name !== "title"
+  }
+  return namespace === undefined && svgFragments.has(parent)
+}
 
 /** @internal */
 export const attributeOf = (
@@ -987,7 +994,11 @@ export const makeHost = (
     },
     parentOf: (node) => node.parentNode!,
     nextOf: (node) => node.nextSibling,
-    createContainer: () => document.createDocumentFragment(),
+    createContainer: (parent) => {
+      const fragment = document.createDocumentFragment()
+      if (inSvg(parent)) svgFragments.add(fragment)
+      return fragment
+    },
     controlled,
     runsMounts: true,
     commit() {

@@ -179,7 +179,7 @@ const bridge = (
   remove: (_parent, node) => host.remove(node),
   createContainer: host.createContainer === undefined
     ? undefined
-    : () => host.createContainer!(),
+    : (parent) => host.createContainer!(parent),
   parentOf: (node) => host.parentOf(node),
   nextOf: (node) => host.nextOf(node) ?? null,
   commit: host.commit === undefined ? undefined : () => host.commit!(),

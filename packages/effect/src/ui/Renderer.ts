@@ -281,7 +281,7 @@ export interface Host<Node> {
   readonly commit?: (() => void) | undefined
   readonly head?: ((head: any) => void) | undefined
   readonly hydration?: Hydration<Node> | undefined
-  readonly createContainer?: (() => Node) | undefined
+  readonly createContainer?: ((parent?: Node | undefined) => Node) | undefined
   readonly removeChildren?:
     | ((parent: Node, nodes: ReadonlyArray<Node>) => void)
     | undefined
