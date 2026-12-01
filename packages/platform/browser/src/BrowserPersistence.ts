@@ -73,6 +73,8 @@ const storeIdIndexName = "storeId"
 /**
  * Creates a `Persistence` layer backed by IndexedDB, optionally using the provided database name.
  *
+ * **Details**
+ *
  * Building the layer can fail with `PersistenceError` if IndexedDB cannot be opened.
  * The database name defaults to `"effect_persistence"`.
  *
