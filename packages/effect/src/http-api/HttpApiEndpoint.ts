@@ -92,6 +92,7 @@ import type * as HttpApiError from "./HttpApiError.ts"
 import type * as HttpApiGroup from "./HttpApiGroup.ts"
 import type * as HttpApiMiddleware from "./HttpApiMiddleware.ts"
 import * as HttpApiSchema from "./HttpApiSchema.ts"
+import * as HttpApiPath from "./internal/path.ts"
 import { toCodecHttpProperties } from "./internal/toCodecHttpProperties.ts"
 
 const TypeId = "~effect/http-api/HttpApiEndpoint"
@@ -989,9 +990,11 @@ const Proto = {
     return pipeArguments(this, arguments)
   },
   prefix(this: Top, prefix: HttpRouter.PathInput) {
+    const path = HttpRouter.prefixPath(this.path, prefix)
+    HttpApiPath.assertPathParams(this.identifier, this.method, path, this.params)
     return makeProto({
       ...optionsFromEndpoint(this),
-      path: HttpRouter.prefixPath(this.path, prefix)
+      path
     })
   },
   middleware(this: Top, middleware: HttpApiMiddleware.AnyService) {
@@ -1164,6 +1167,117 @@ export type SuccessConstraint = Schema.Top | ReadonlyArray<Schema.Top>
  */
 export type ErrorConstraint = Schema.Top | ReadonlyArray<Schema.Top>
 
+type PathParamWordChar =
+  | "a"
+  | "b"
+  | "c"
+  | "d"
+  | "e"
+  | "f"
+  | "g"
+  | "h"
+  | "i"
+  | "j"
+  | "k"
+  | "l"
+  | "m"
+  | "n"
+  | "o"
+  | "p"
+  | "q"
+  | "r"
+  | "s"
+  | "t"
+  | "u"
+  | "v"
+  | "w"
+  | "x"
+  | "y"
+  | "z"
+  | "A"
+  | "B"
+  | "C"
+  | "D"
+  | "E"
+  | "F"
+  | "G"
+  | "H"
+  | "I"
+  | "J"
+  | "K"
+  | "L"
+  | "M"
+  | "N"
+  | "O"
+  | "P"
+  | "Q"
+  | "R"
+  | "S"
+  | "T"
+  | "U"
+  | "V"
+  | "W"
+  | "X"
+  | "Y"
+  | "Z"
+  | "0"
+  | "1"
+  | "2"
+  | "3"
+  | "4"
+  | "5"
+  | "6"
+  | "7"
+  | "8"
+  | "9"
+  | "_"
+
+type PathParamTerminator = "?" | "(" | "." | ":" | "-"
+
+type ParsePathParamName<Rest extends string, Acc extends string = ""> = Rest extends "" ? Acc extends "" ? never : Acc
+  : Rest extends `${infer Char}${infer Tail}` ?
+    Char extends PathParamWordChar ? ParsePathParamName<Tail, `${Acc}${Char}`>
+    : Char extends PathParamTerminator ? Acc extends "" ? never : Acc
+    : never
+  : never
+
+type SegmentPathParam<Segment extends string> = Segment extends `:${infer Rest}` ? ParsePathParamName<Rest> : never
+
+type PathParamNames<Path extends string, Acc extends string = never> = Path extends `${string}:${string}` ?
+  Path extends `${infer Segment}/${infer Rest}` ? PathParamNames<Rest, Acc | SegmentPathParam<Segment>>
+  : Acc | SegmentPathParam<Path>
+  : Acc
+
+type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never
+
+type KeyToString<K> = K extends string | number ? `${K}` : never
+
+type ClosedEncodedKeys<T> = 0 extends 1 & T ? string
+  : [unknown] extends [T] ? string
+  : true extends IsUnion<T> ? string
+  : [T] extends [ReadonlyArray<any> | ((...args: ReadonlyArray<any>) => any)] ? string
+  : [T] extends [object] ? string extends keyof T ? string
+    : symbol extends keyof T ? string
+    : KeyToString<keyof T>
+  : string
+
+type DeclaredParamKeys<Params> = 0 extends 1 & Params ? string
+  : [Params] extends [never] ? string
+  : true extends IsUnion<Params> ? string
+  : [Params] extends [Schema.toCodecStringTree<infer Inner>] ? DeclaredParamKeys<Inner>
+  : [Params] extends [Schema.Struct<infer Fields>] ? string extends keyof Fields ? string
+    : KeyToString<keyof Fields>
+  : [Params] extends [Schema.Constraint] ? ClosedEncodedKeys<Params["Encoded"]>
+  : ClosedEncodedKeys<Params>
+
+type ValidatePathParams<Path extends string, Params> = [Params] extends [never] ? unknown
+  : [PathParamNames<Path>] extends [infer Required extends string] ? [Required] extends [never] ? unknown
+    : [Exclude<Required, DeclaredParamKeys<Params>>] extends [infer Missing extends string] ?
+      [Missing] extends [never] ? unknown
+      : { readonly "~missing path params": Missing }
+    : unknown
+  : unknown
+
 type ErrorSchema<S> = S extends HttpApiSchema.WithHeaders<infer Inner, Schema.Top> ? Inner : S
 
 type ErrorNoStream<S extends ErrorConstraint> = [
@@ -1208,7 +1322,7 @@ export const make = <Method extends HttpMethod>(method: Method): {
     path: Path,
     options?: {
       readonly disableCodecs?: false | undefined
-      readonly params?: Params | undefined
+      readonly params?: (Params & ValidatePathParams<Types.NoInfer<Path>, Types.NoInfer<Params>>) | undefined
       readonly query?: Query | undefined
       readonly headers?: Headers | undefined
       readonly payload?: Payload | undefined
@@ -1241,7 +1355,7 @@ export const make = <Method extends HttpMethod>(method: Method): {
     path: Path,
     options?: {
       readonly disableCodecs: true
-      readonly params?: Params | undefined
+      readonly params?: (Params & ValidatePathParams<Types.NoInfer<Path>, Types.NoInfer<Params>>) | undefined
       readonly query?: Query | undefined
       readonly headers?: Headers | undefined
       readonly payload?: Payload | undefined
@@ -1296,12 +1410,14 @@ export const make = <Method extends HttpMethod>(method: Method): {
 > => {
   const disableCodecs = options?.disableCodecs ?? false
   const transformProperties = disableCodecs ? identity : toCodecHttpProperties
+  const params = ensureStruct(options?.params, transformProperties)
+  HttpApiPath.assertPathParams(identifier, method, path, params)
   const payload = getPayload(options?.payload, method, disableCodecs)
   return makeProto({
     identifier,
     path,
     method,
-    params: ensureStruct(options?.params, transformProperties),
+    params,
     query: ensureStruct(options?.query, transformProperties),
     headers: ensureStruct(options?.headers, transformProperties),
     payload,

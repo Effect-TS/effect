@@ -1,4 +1,5 @@
 import { type Effect, hole, Schema, type Stream, Struct } from "effect"
+import type { HttpRouter } from "effect/http"
 import { HttpApiEndpoint, HttpApiError, HttpApiMiddleware, HttpApiSchema } from "effect/http-api"
 import type { HttpServerResponse } from "effect/http/HttpServerResponse"
 import type * as Socket from "effect/socket/Socket"
@@ -69,6 +70,97 @@ describe("HttpApiEndpoint", () => {
           Schema.Struct<{ readonly a: Schema.Finite; readonly b: Schema.Finite }>
         >
       >()
+    })
+
+    it("rejects undeclared segment-leading path parameters in both codec modes", () => {
+      HttpApiEndpoint.get("getPost", "/users/:userId/posts/:postId", {
+        // @ts-expect-error "~missing path params": "postId"
+        params: { userId: Schema.String }
+      })
+      HttpApiEndpoint.get("empty", "/users/:id", {
+        // @ts-expect-error "~missing path params": "id"
+        params: {}
+      })
+      HttpApiEndpoint.get("disabled", "/users/:userId/posts/:postId", {
+        disableCodecs: true,
+        // @ts-expect-error "~missing path params": "postId"
+        params: { userId: Schema.String }
+      })
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("struct", "/users/:userId/posts/:postId", {
+        params: Schema.Struct({ userId: Schema.Number })
+      })
+      expect(HttpApiEndpoint.post).type.not.toBeCallableWith("action", "/operations/:id:wait", {
+        params: {}
+      })
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("regex", "/users/:id(\\d+)", {
+        params: {}
+      })
+      expect(HttpApiEndpoint.post).type.not.toBeCallableWith("dynamicPrefix", hole<`/${string}/:entityId`>(), {
+        params: { other: Schema.String }
+      })
+    })
+
+    it("validates against encoded wire keys in both codec modes", () => {
+      const EncodedParams = Schema.Struct({ userId: Schema.String }).pipe(
+        Schema.encodeKeys({ userId: "user_id" })
+      )
+
+      const ok = HttpApiEndpoint.get("ok", "/users/:user_id", { params: EncodedParams })
+      expect(ok.path).type.toBe<"/users/:user_id">()
+
+      const okDisabled = HttpApiEndpoint.get("okDisabled", "/users/:user_id", {
+        disableCodecs: true,
+        params: EncodedParams
+      })
+      expect(okDisabled.path).type.toBe<"/users/:user_id">()
+
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("bad", "/users/:userId", {
+        params: EncodedParams
+      })
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("badDisabled", "/users/:userId", {
+        disableCodecs: true,
+        params: EncodedParams
+      })
+    })
+
+    it("allows omitted params, literal suffixes, mid-segment placeholders, open schemas, and dynamic paths", () => {
+      expect(HttpApiEndpoint.get("raw", "/users/:id").path).type.toBe<"/users/:id">()
+      expect(HttpApiEndpoint.get("undef", "/users/:id", { params: undefined }).path).type.toBe<"/users/:id">()
+      expect(HttpApiEndpoint.post("resolve", "/offers:resolve", { params: {} }).path).type.toBe<"/offers:resolve">()
+      expect(HttpApiEndpoint.post("wait", "/operations/:id:wait", { params: { id: Schema.String } }).path).type.toBe<
+        "/operations/:id:wait"
+      >()
+      expect(HttpApiEndpoint.get("ext", "/file.:ext", { params: {} }).path).type.toBe<"/file.:ext">()
+      expect(HttpApiEndpoint.get("compound", "/:a-:b", { params: { a: Schema.String } }).path).type.toBe<"/:a-:b">()
+      expect(HttpApiEndpoint.get("escaped", "/users/::literal", { params: {} }).path).type.toBe<"/users/::literal">()
+      expect(HttpApiEndpoint.get("nonWord", "/x/:a$b", { params: {} }).path).type.toBe<"/x/:a$b">()
+      expect(HttpApiEndpoint.get("numeric", "/upload/:0?", { params: { 0: Schema.String } }).path).type.toBe<
+        "/upload/:0?"
+      >()
+      expect(
+        HttpApiEndpoint.get("record", "/users/:anything", {
+          params: Schema.Record(Schema.String, Schema.String)
+        }).path
+      ).type.toBe<"/users/:anything">()
+      expect(
+        HttpApiEndpoint.get("union", "/users/:a", {
+          params: Schema.Union([Schema.Struct({ a: Schema.String }), Schema.Struct({ b: Schema.String })])
+        }).path
+      ).type.toBe<"/users/:a">()
+      expect(
+        HttpApiEndpoint.post("dynamicPrefix", hole<`/${string}/:entityId`>(), {
+          params: { entityId: Schema.String }
+        }).path
+      ).type.toBe<`/${string}/:entityId`>()
+      expect(
+        HttpApiEndpoint.get("dynamicTail", hole<`/users/:id${string}`>(), {
+          params: { other: Schema.String }
+        }).path
+      ).type.toBe<`/users/:id${string}`>()
+
+      const genericEndpoint = <const Path extends HttpRouter.PathInput>(path: Path) =>
+        HttpApiEndpoint.post("generic", path, { success: Schema.String })
+      expect(genericEndpoint("/chat").path).type.toBe<"/chat">()
     })
   })
 

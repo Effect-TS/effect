@@ -3,6 +3,38 @@ import type * as Schema from "../../Schema.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
 
 const emptyParamNames: ReadonlySet<string> = new Set()
+const segmentParamRegex = /^:(\w+)(?:$|[?(.:-])/
+
+/**
+ * @internal
+ */
+export function assertPathParams(
+  identifier: string,
+  method: string,
+  path: string,
+  schema: Schema.Constraint | undefined
+): void {
+  if (schema === undefined || !path.includes(":")) return
+  const paramNames = getParamNames(schema)
+  if (paramNames === undefined) return
+
+  let missing: Array<string> | undefined
+  for (const segment of path.split("/")) {
+    const match = segmentParamRegex.exec(segment)
+    if (match === null) continue
+    const name = match[1]
+    if (!paramNames.has(name) && !(missing !== undefined && missing.includes(name))) {
+      ;(missing ??= []).push(name)
+    }
+  }
+  if (missing !== undefined) {
+    const label = missing.length === 1 ? "parameter" : "parameters"
+    const names = missing.map((name) => `":${name}"`).join(", ")
+    throw new Error(
+      `HttpApiEndpoint "${identifier}" (${method} ${path}): missing path ${label} ${names} in params schema`
+    )
+  }
+}
 
 /**
  * @internal
