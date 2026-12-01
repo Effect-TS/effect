@@ -7,8 +7,9 @@
  * builds redacted token grants and parses private token receipts. `OAuthError`
  * defines the single error type and closed reason union returned across the
  * package. `Pkce` generates and derives RFC 7636 `S256` verifiers and
- * challenges. `OAuth` and `Oidc` implement scoped client flows, authorization
- * transactions, signed ID-token verification, and UserInfo retrieval.
+ * challenges. `OAuth` and `Oidc` provide stateless endpoint operations,
+ * `Discovery`-bound client and verifier services, authorization transactions,
+ * signed ID-token verification, and UserInfo retrieval.
  *
  * @stability unstable
  * @since 4.2.0

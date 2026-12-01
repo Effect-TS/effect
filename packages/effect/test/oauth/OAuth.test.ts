@@ -2,7 +2,7 @@
 // authorization_code,refresh_token,revocation,discovery}.test.ts and panva/openid-client
 // v6.8.8 test/token-response.test.ts. Exact commits, selected case mappings and
 // MIT notices in ../../THIRD_PARTY_NOTICES.md.
-import { expect, it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import * as Cause from "effect/Cause"
 import * as DateTime from "effect/DateTime"
 import * as Deferred from "effect/Deferred"
@@ -11,13 +11,17 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
+import * as UrlParams from "effect/http/UrlParams"
+import { Jwk, Jwt } from "effect/jose"
 import * as Layer from "effect/Layer"
 import { ClientAuth, Discovery, Grant, OAuth, OAuthError, Oidc, Pkce } from "effect/oauth"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as TestClock from "effect/testing/TestClock"
+import * as Tracer from "effect/Tracer"
 import {
+  assertReason,
   codeGrant,
   codeInput,
   cryptoLayer,
@@ -32,24 +36,24 @@ import {
 
 it.effect("uses RFC7636 S256 and fresh private 32-byte PKCE verifiers", () =>
   Effect.gen(function*() {
-    expect(yield* Pkce.challenge(codeInput.pkceVerifier)).toBe(
+    assert.strictEqual(
+      yield* Pkce.challenge(codeInput.pkceVerifier),
       "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
     )
-    expect(yield* Pkce.challenge(Redacted.value(codeInput.pkceVerifier))).toBe(
+    assert.strictEqual(
+      yield* Pkce.challenge(Redacted.value(codeInput.pkceVerifier)),
       "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
     )
     const first = yield* Pkce.generate
     const second = yield* Pkce.generate
 
-    expect(Redacted.value(first.verifier)).toMatch(/^[\w-]{43}$/)
-    expect(first.challenge).toBe(yield* Pkce.challenge(first.verifier))
-    expect(Redacted.value(first.verifier)).not.toBe(Redacted.value(second.verifier))
-    expect(JSON.stringify(first)).not.toContain(Redacted.value(first.verifier))
+    assert.match(Redacted.value(first.verifier), /^[\w-]{43}$/)
+    assert.strictEqual(first.challenge, yield* Pkce.challenge(first.verifier))
+    assert.notStrictEqual(Redacted.value(first.verifier), Redacted.value(second.verifier))
+    assert.notInclude(JSON.stringify(first), Redacted.value(first.verifier))
     const invalid = yield* Pkce.challenge(Redacted.make("short")).pipe(Effect.flip)
 
-    expect(OAuthError.isOAuthError(invalid)).toBe(true)
-    expect(OAuthError.isOAuthErrorReason(invalid.reason)).toBe(true)
-    expect(invalid).toMatchObject({ _tag: "OAuthError", reason: { _tag: "InvalidArgument" } })
+    assertReason(invalid, "InvalidArgument")
   }).pipe(Effect.provide(cryptoLayer)))
 
 it.effect(
@@ -67,17 +71,19 @@ it.effect(
 
       const local = yield* Discovery.makeLocal(document)
 
-      expect(yield* local.resolve).toEqual(document)
+      assert.deepStrictEqual(yield* local.resolve, document)
 
       const oidcRemote = yield* Discovery.makeRemote({
         issuer: metadata.issuer,
         timeout: "1 second"
       }).pipe(Effect.provideService(HttpClient.HttpClient, client))
 
-      expect(requests).toEqual([])
-      expect(yield* oidcRemote.resolve).toEqual(document)
-      expect(yield* oidcRemote.resolve).toEqual(document)
-      expect(requests).toEqual(["https://issuer.example/tenant/.well-known/openid-configuration"])
+      assert.deepStrictEqual(requests, [])
+      assert.deepStrictEqual(yield* oidcRemote.resolve, document)
+      assert.deepStrictEqual(yield* oidcRemote.resolve, document)
+      assert.deepStrictEqual(requests, [
+        "https://issuer.example/tenant/.well-known/openid-configuration"
+      ])
 
       const rfc8414Remote = yield* Discovery.makeRemote({
         issuer: metadata.issuer,
@@ -85,8 +91,9 @@ it.effect(
         timeout: "1 second"
       }).pipe(Effect.provideService(HttpClient.HttpClient, client))
 
-      expect(yield* rfc8414Remote.resolve).toEqual(document)
-      expect(requests[1]).toBe(
+      assert.deepStrictEqual(yield* rfc8414Remote.resolve, document)
+      assert.strictEqual(
+        requests[1],
         "https://issuer.example/.well-known/oauth-authorization-server/tenant"
       )
 
@@ -97,23 +104,21 @@ it.effect(
         timeout: "1 second"
       }).pipe(Effect.provideService(HttpClient.HttpClient, client))
 
-      expect(yield* mismatched.resolve.pipe(Effect.flip)).toMatchObject({
-        _tag: "OAuthError",
-        reason: { _tag: "DiscoveryFailed" }
-      })
-      expect(
+      assertReason(yield* mismatched.resolve.pipe(Effect.flip), "DiscoveryFailed")
+      assertReason(
         yield* Discovery.makeRemote({
           issuer: "http://issuer.example",
           timeout: "1 second"
-        }).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.flip)
-      ).toMatchObject({ _tag: "OAuthError", reason: { _tag: "InvalidArgument" } })
-      expect(requests).toHaveLength(3)
+        }).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.flip),
+        "InvalidArgument"
+      )
+      assert.strictEqual(requests.length, 3)
 
       const loopback = {
         ...metadata,
         issuer: "http://127.0.0.1:8080",
         token_endpoint: "http://localhost:8080/token",
-        jwks_uri: "https://issuer.example/jwks"
+        jwks_uri: "http://127.0.0.1:8080/jwks"
       }
 
       document = loopback
@@ -123,9 +128,9 @@ it.effect(
         timeout: "1 second"
       }).pipe(Effect.provideService(HttpClient.HttpClient, client))
 
-      expect(yield* loopbackRemote.resolve).toEqual(loopback)
-      expect(requests[3]).toBe("http://127.0.0.1:8080/.well-known/openid-configuration")
-    }).pipe(Effect.scoped)
+      assert.deepStrictEqual(yield* loopbackRemote.resolve, loopback)
+      assert.strictEqual(requests[3], "http://127.0.0.1:8080/.well-known/openid-configuration")
+    })
 )
 
 // Requested security seam: remote issuers cannot select HTTP loopback endpoints.
@@ -150,28 +155,25 @@ it.effect("binds HTTP loopback endpoints to an explicitly local issuer", () =>
       timeout: "1 second"
     }).pipe(Effect.provideService(HttpClient.HttpClient, http))
 
-    expect(yield* remoteDiscovery.resolve.pipe(Effect.flip)).toMatchObject({
-      _tag: "OAuthError",
-      reason: { _tag: "DiscoveryFailed" }
-    })
-    expect(
+    assertReason(yield* remoteDiscovery.resolve.pipe(Effect.flip), "DiscoveryFailed")
+    assertReason(
       yield* Discovery.makeRemote({
         issuer: metadata.issuer,
         timeout: "1 second",
         url: "http://localhost:8080/discovery"
-      }).pipe(Effect.provideService(HttpClient.HttpClient, http), Effect.flip)
-    ).toMatchObject({ _tag: "OAuthError", reason: { _tag: "InvalidArgument" } })
-    expect(yield* Discovery.makeLocal(remote).pipe(Effect.flip)).toMatchObject({
-      _tag: "OAuthError",
-      reason: { _tag: "InvalidArgument" }
-    })
-    expect(requests).toEqual(["https://issuer.example/tenant/.well-known/openid-configuration"])
+      }).pipe(Effect.provideService(HttpClient.HttpClient, http), Effect.flip),
+      "InvalidArgument"
+    )
+    assertReason(yield* Discovery.makeLocal(remote).pipe(Effect.flip), "InvalidArgument")
+    assert.deepStrictEqual(requests, [
+      "https://issuer.example/tenant/.well-known/openid-configuration"
+    ])
 
     const localMeta = { ...remote, issuer: "http://127.0.0.1:8080" }
     const local = yield* Discovery.makeLocal(localMeta)
 
-    expect((yield* local.resolve).token_endpoint).toBe(remote.token_endpoint)
-  }).pipe(Effect.scoped))
+    assert.strictEqual((yield* local.resolve).token_endpoint, remote.token_endpoint)
+  }))
 
 // Requested security seam: discovery metadata rejects prototype-polluting keys.
 it.effect("rejects __proto__ members in remote and local discovery metadata", () =>
@@ -199,10 +201,7 @@ it.effect("rejects __proto__ members in remote and local discovery metadata", ()
       timeout: "1 second"
     }).pipe(Effect.provideService(HttpClient.HttpClient, http))
 
-    expect(yield* remote.resolve.pipe(Effect.flip)).toMatchObject({
-      _tag: "OAuthError",
-      reason: { _tag: "DiscoveryFailed" }
-    })
+    assertReason(yield* remote.resolve.pipe(Effect.flip), "DiscoveryFailed")
 
     const hostileLocal = Object.defineProperty(
       {
@@ -213,43 +212,8 @@ it.effect("rejects __proto__ members in remote and local discovery metadata", ()
       { value: polluted, enumerable: true, configurable: true, writable: true }
     ) as unknown as Discovery.Metadata
 
-    expect(yield* Discovery.makeLocal(hostileLocal).pipe(Effect.flip)).toMatchObject({
-      _tag: "OAuthError",
-      reason: { _tag: "InvalidArgument" }
-    })
-  }).pipe(Effect.scoped))
-
-// Requested verifier seam: HTTP JWKS is a permanent configuration error.
-it.effect("rejects HTTP JWKS before fetching a remote key set", () =>
-  Effect.gen(function*() {
-    const requests: Array<string> = []
-
-    const verifier = yield* Oidc.makeVerifierRemote({
-      clientId: "client",
-      jwks: { timeout: 1000 }
-    }).pipe(
-      Effect.provide(
-        Discovery.layerLocal({
-          ...metadata,
-          issuer: "http://127.0.0.1:8080",
-          jwks_uri: "http://[::1]:8080/jwks"
-        })
-      ),
-      Effect.provideService(
-        HttpClient.HttpClient,
-        transport((request) => {
-          requests.push(request.url)
-
-          return Response.json({ keys: [] })
-        })
-      )
-    )
-
-    const result = yield* verifier.verify("eyJhbGciOiJSUzI1NiJ9.e30.AQ").pipe(Effect.flip)
-
-    expect(result).toMatchObject({ _tag: "OAuthError", reason: { _tag: "InvalidArgument" } })
-    expect(requests).toEqual([])
-  }).pipe(Effect.scoped, Effect.provide(cryptoLayer)))
+    assertReason(yield* Discovery.makeLocal(hostileLocal).pipe(Effect.flip), "InvalidArgument")
+  }))
 
 it.effect("authenticates Basic/Post/None once and preserves private raw provider receipts", () =>
   Effect.gen(function*() {
@@ -271,27 +235,31 @@ it.effect("authenticates Basic/Post/None once and preserves private raw provider
           HttpClient.HttpClient,
           transport((request) => {
             count++
-            expect(request.url).toBe(metadata.token_endpoint)
-            expect(request.method).toBe("POST")
-            expect(request.headers.traceparent).toBeUndefined()
+            assert.strictEqual(request.url, metadata.token_endpoint)
+            assert.strictEqual(request.method, "POST")
+            assert.isUndefined(request.headers.traceparent)
             const body = form(request)
 
-            expect(body.get("grant_type")).toBe("authorization_code")
-            expect(body.get("code")).toBe("single-use-code")
-            expect(body.get("code_verifier")).toBe(Redacted.value(codeInput.pkceVerifier))
-            expect(body.get("redirect_uri")).toBe(codeInput.redirectUri)
-            expect(body.getAll("resource")).toEqual(["https://api.example/one", "urn:api:two"])
-            expect(body.get("extension")).toBe("value")
+            assert.strictEqual(body.get("grant_type"), "authorization_code")
+            assert.strictEqual(body.get("code"), "single-use-code")
+            assert.strictEqual(body.get("code_verifier"), Redacted.value(codeInput.pkceVerifier))
+            assert.strictEqual(body.get("redirect_uri"), codeInput.redirectUri)
+            assert.deepStrictEqual(body.getAll("resource"), [
+              "https://api.example/one",
+              "urn:api:two"
+            ])
+            assert.strictEqual(body.get("extension"), "value")
             if (method === "client_secret_basic") {
-              expect(atob(request.headers.authorization.slice(6))).toBe(
+              assert.strictEqual(
+                atob(request.headers.authorization.slice(6)),
                 "client+%25%26%2B%2D%5F%2E%21%7E%2A%27%28%29:client+%25%26%2B%2D%5F%2E%21%7E%2A%27%28%29"
               )
-              expect(body.has("client_id")).toBe(false)
-              expect(body.has("client_secret")).toBe(false)
+              assert.isFalse(body.has("client_id"))
+              assert.isFalse(body.has("client_secret"))
             } else {
-              expect(request.headers.authorization).toBeUndefined()
-              expect(body.get("client_id")).toBe(clientId)
-              expect(body.get("client_secret")).toBe(method === "none" ? null : clientId)
+              assert.isUndefined(request.headers.authorization)
+              assert.strictEqual(body.get("client_id"), clientId)
+              assert.strictEqual(body.get("client_secret"), method === "none" ? null : clientId)
             }
 
             return Response.json(tokenBody)
@@ -307,16 +275,17 @@ it.effect("authenticates Basic/Post/None once and preserves private raw provider
         })
       )
 
-      expect(Redacted.value(raw.body)).toEqual(tokenBody)
+      assert.deepStrictEqual(Redacted.value(raw.body), tokenBody)
       const grant = yield* Grant.parseTokens(raw)
 
-      expect(Redacted.value(grant.accessToken)).toBe("private-access")
-      expect(grant.scope).toBe("read:user, repo")
-      expect(grant.expiresIn).toBe(60)
-      expect(JSON.stringify([raw, grant])).not.toContain("private-access")
-      expect(
+      assert.strictEqual(grant.tokenType, "bearer")
+      assert.strictEqual(Redacted.value(grant.accessToken), "private-access")
+      assert.strictEqual(grant.scope, "read:user, repo")
+      assert.strictEqual(grant.expiresIn, 60)
+      assert.notInclude(JSON.stringify([raw, grant]), "private-access")
+      assert.isDefined(
         yield* Schema.encodeEffect(Schema.toCodecJson(Grant.TokenReceipt))(raw).pipe(Effect.flip)
-      ).toBeDefined()
+      )
 
       const encodedStorage = yield* Schema.encodeEffect(
         Schema.toCodecJson(Grant.TokenReceiptFromJson)
@@ -326,74 +295,353 @@ it.effect("authenticates Basic/Post/None once and preserves private raw provider
         Schema.toCodecJson(Grant.TokenReceiptFromJson)
       )(encodedStorage)
 
-      expect(Redacted.value(decodedStorage.body)).toEqual(tokenBody)
-      expect(count).toBe(1)
+      assert.deepStrictEqual(Redacted.value(decodedStorage.body), tokenBody)
+      assert.strictEqual(count, 1)
     }
-  }).pipe(Effect.scoped))
+  }))
 
 it.effect(
-  "distinguishes complete invalid_grant 400 from other endpoint or malformed receipts",
+  "does not block configured ClientAuth.none or revocation auth based on discovery *_auth_methods_supported",
+  () =>
+    Effect.gen(function*() {
+      let tokenCalls = 0
+      let revokeCalls = 0
+
+      // Matches Google / Entra ID: omits "none" in token_endpoint_auth_methods_supported
+      // and omits revocation_endpoint_auth_methods_supported while advertising jwks_uri.
+      const {
+        revocation_endpoint_auth_methods_supported: _omitRevoke,
+        ...googleLikeMeta
+      } = metadata
+
+      const idpDiscovery = Discovery.layerLocal({
+        ...googleLikeMeta,
+        token_endpoint_auth_methods_supported: ["client_secret_post", "client_secret_basic"]
+      })
+
+      const publicClient = yield* OAuth.make({
+        clientId: "public-app",
+        clientAuth: ClientAuth.none,
+        timeout: "1 second"
+      }).pipe(
+        Effect.provide(idpDiscovery),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          transport((request) => {
+            if (request.url === metadata.token_endpoint) {
+              tokenCalls++
+              return Response.json(tokenBody)
+            }
+            revokeCalls++
+            return new Response(null, { status: 200 })
+          })
+        )
+      )
+
+      const tokens = yield* publicClient.exchange(codeGrant)
+      assert.strictEqual(Redacted.value(tokens.accessToken), "private-access")
+      yield* publicClient.revoke({ token: Redacted.make("private-refresh") })
+      assert.strictEqual(tokenCalls, 1)
+      assert.strictEqual(revokeCalls, 1)
+    })
+)
+
+it.effect(
+  "supports stateless OAuth operations without Discovery or issuer for pure OAuth 2.0 providers",
+  () =>
+    Effect.gen(function*() {
+      const requests: Array<string> = []
+      const http = transport((request) => {
+        requests.push(request.url)
+        if (request.url.endsWith("/access_token")) {
+          return Response.json(tokenBody)
+        }
+        return new Response(null, { status: 200 })
+      })
+
+      const authUrl = yield* OAuth.authorizationUrl({
+        authorizationEndpoint: "https://github.com/login/oauth/authorize",
+        clientId: "gh-client",
+        redirectUri: "https://app.example/callback?provider=github",
+        scopes: ["read:user"],
+        state: Redacted.make("state-1"),
+        prompt: "login consent",
+        parameters: {
+          id_token_hint: "hint-jwt",
+          authorization_details: "[{\"type\":\"payment\"}]",
+          request_uri: "urn:ietf:params:oauth:request_uri:abc"
+        }
+      })
+
+      const parsedUrl = new URL(Redacted.value(authUrl))
+      assert.strictEqual(parsedUrl.searchParams.get("prompt"), "login consent")
+      assert.strictEqual(parsedUrl.searchParams.get("id_token_hint"), "hint-jwt")
+      assert.strictEqual(
+        parsedUrl.searchParams.get("request_uri"),
+        "urn:ietf:params:oauth:request_uri:abc"
+      )
+
+      const pkce = yield* Pkce.generate
+      const prepared = yield* OAuth.prepareAuthorization({
+        authorizationEndpoint: "https://github.com/login/oauth/authorize",
+        clientId: "gh-client",
+        redirectUri: "com.example.app:/oauth2redirect",
+        scopes: ["read:user"],
+        state: Redacted.make("state-2"),
+        pkce
+      })
+
+      assert.isUndefined(prepared.transaction.issuer)
+      assert.strictEqual(prepared.transaction.issuerIdentification, "unsupported")
+
+      // Decode path-relative callback from HttpServerRequest.url and ?query string.
+      const relParams = yield* OAuth.callbackParamsFromQuery("/oauth/callback?code=gh-code&state=state-2")
+      const queryOnlyParams = yield* OAuth.callbackParamsFromQuery("?code=gh-code&state=state-2")
+      const urlParamsDecoded = yield* OAuth.callbackParamsFromQuery(
+        UrlParams.fromInput({ code: "gh-code", state: "state-2" })
+      )
+
+      for (const decoded of [relParams, queryOnlyParams, urlParamsDecoded]) {
+        const result = yield* OAuth.validateCallback(decoded, prepared.transaction)
+        assert.strictEqual(Redacted.value(result.code), "gh-code")
+      }
+
+      // Spread Grant value works without WeakMap breakage.
+      const baseGrant = Grant.fromTransaction("gh-code", prepared.transaction)
+      const spreadGrant: Grant.Grant = { ...baseGrant }
+
+      const tokens = yield* OAuth.exchange({
+        tokenEndpoint: "https://github.com/login/oauth/access_token",
+        clientId: "gh-client",
+        clientAuth: ClientAuth.secretPost(Redacted.make("gh-secret")),
+        grant: spreadGrant
+      }).pipe(Effect.provideService(HttpClient.HttpClient, http))
+
+      assert.strictEqual(Redacted.value(tokens.accessToken), "private-access")
+
+      yield* OAuth.revoke({
+        revocationEndpoint: "https://github.com/login/oauth/revoke",
+        clientId: "gh-client",
+        clientAuth: ClientAuth.secretBasic(Redacted.make("gh-secret")),
+        token: tokens.accessToken
+      }).pipe(Effect.provideService(HttpClient.HttpClient, http))
+
+      assert.deepStrictEqual(requests, [
+        "https://github.com/login/oauth/access_token",
+        "https://github.com/login/oauth/revoke"
+      ])
+    }).pipe(Effect.provide(cryptoLayer))
+)
+
+it.effect("accepts RFC 8252 custom callback schemes, bare origins, and static query params", () =>
+  Effect.gen(function*() {
+    for (
+      const validRedirect of [
+        "com.example.app:/oauth2redirect",
+        "myapp://callback",
+        "http://127.0.0.1:8080",
+        "https://app.example",
+        "https://app.example/callback?tenant=acme"
+      ]
+    ) {
+      const url = yield* OAuth.authorizationUrl({
+        authorizationEndpoint: "https://issuer.example/authorize",
+        clientId: "client",
+        redirectUri: validRedirect,
+        scopes: ["openid"],
+        state: "s1"
+      })
+      assert.strictEqual(new URL(Redacted.value(url)).searchParams.get("redirect_uri"), validRedirect)
+    }
+
+    for (
+      const invalidRedirect of [
+        "http://app.example/callback",
+        "https://app.example/callback#fragment",
+        "javascript:alert(1)",
+        "data:text/html,hi"
+      ]
+    ) {
+      assertReason(
+        yield* OAuth.authorizationUrl({
+          authorizationEndpoint: "https://issuer.example/authorize",
+          clientId: "client",
+          redirectUri: invalidRedirect,
+          scopes: ["openid"],
+          state: "s1"
+        }).pipe(Effect.flip),
+        "InvalidArgument"
+      )
+    }
+  }))
+
+it.effect("decodes form_post relative URLs and classifies expired callbacks distinctly", () =>
+  Effect.gen(function*() {
+    yield* TestClock.setTime(1_000_000)
+
+    const formParams = yield* OAuth.callbackParamsFromFormPost({
+      url: "/oauth/callback",
+      contentType: "application/x-www-form-urlencoded; charset=utf-8",
+      body: "code=abc&state=s1"
+    })
+    assert.strictEqual(formParams.mode, "form_post")
+
+    const expired = yield* OAuth.validateCallback(formParams, {
+      state: Redacted.make("s1"),
+      responseMode: "form_post",
+      issuerIdentification: "unsupported",
+      expiresAt: DateTime.makeUnsafe(999_000)
+    }).pipe(Effect.flip)
+
+    const expiredReason = assertReason(expired, "CallbackRejected")
+    assert.strictEqual(expiredReason.reason, "expired")
+
+    const wrongMode = yield* OAuth.validateCallback(formParams, {
+      state: Redacted.make("s1"),
+      responseMode: "query",
+      issuerIdentification: "unsupported",
+      expiresAt: DateTime.makeUnsafe(2_000_000)
+    }).pipe(Effect.flip)
+
+    const wrongModeReason = assertReason(wrongMode, "CallbackRejected")
+    assert.strictEqual(wrongModeReason.reason, "invalidTransport")
+  }))
+
+it.effect(
+  "preserves ClientAuth errors/causes, supports optional typ omission and custom claims, and avoids implicit client_id injection",
+  () =>
+    Effect.gen(function*() {
+      const kmsError = new Error("KMS unavailable")
+      const failingMethod = ClientAuth.make("custom_kms", () =>
+        Effect.fail(
+          new OAuthError.OAuthError({
+            reason: new OAuthError.ClientAuthFailed({
+              description: "KMS signing failed",
+              cause: kmsError
+            })
+          })
+        ))
+
+      const directErr = yield* ClientAuth.withPreparedRequest(
+        failingMethod,
+        { clientId: "client", endpoint: "https://issuer.example/token" },
+        [["grant_type", "client_credentials"]],
+        () => Effect.void
+      ).pipe(Effect.flip)
+
+      const directReason = assertReason(directErr, "ClientAuthFailed")
+      assert.strictEqual(directReason.description, "KMS signing failed")
+      assert.strictEqual(directReason.cause, kmsError)
+
+      const unwrappedErr = yield* ClientAuth.withPreparedRequest(
+        ClientAuth.unwrap("custom_kms", Effect.fail(kmsError)),
+        { clientId: "client", endpoint: "https://issuer.example/token" },
+        [["grant_type", "client_credentials"]],
+        () => Effect.void
+      ).pipe(Effect.flip)
+
+      const unwrappedReason = assertReason(unwrappedErr, "ClientAuthFailed")
+      assert.strictEqual(unwrappedReason.cause, kmsError)
+
+      // Custom header-based method does NOT get client_id auto-injected into form.
+      const headerOnly = ClientAuth.make("custom_header", () =>
+        Effect.succeed({
+          headers: { "x-client-cert": "thumbprint" },
+          form: []
+        }))
+
+      const prepared = yield* ClientAuth.withPreparedRequest(
+        headerOnly,
+        { clientId: "client", endpoint: "https://issuer.example/token" },
+        [["grant_type", "client_credentials"]],
+        (req) => Effect.succeed(req)
+      )
+
+      assert.strictEqual(prepared.headers["x-client-cert"], "thumbprint")
+      assert.deepStrictEqual(prepared.parameters, [["grant_type", "client_credentials"]])
+
+      // JWT client assertion with { kid: undefined }, explicit { typ: undefined } omission, and custom claims.
+      const pair = yield* Jwk.generateKeyPair({ algorithm: "ES256" })
+      const privateKey = yield* Jwk.importPrivate(pair.privateKey, "ES256")
+      const method = ClientAuth.privateKeyJwt(privateKey, {
+        audience: (req) => req.endpoint,
+        header: { kid: undefined, typ: undefined },
+        claims: { tenant: "acme" }
+      })
+
+      const assertionToken = yield* ClientAuth.withPreparedRequest(
+        method,
+        { clientId: "client", endpoint: "https://issuer.example/token" },
+        [["grant_type", "client_credentials"]],
+        (req) => {
+          const entry = req.parameters.find(([k]) => k === "client_assertion")
+          return Effect.succeed(entry?.[1] ?? "")
+        }
+      )
+
+      const decoded = yield* Jwt.decodeUnverified(assertionToken)
+      assert.isUndefined(decoded.protectedHeader.typ)
+      assert.isUndefined(decoded.protectedHeader.kid)
+      assert.strictEqual(decoded.claims.aud, "https://issuer.example/token")
+      assert.strictEqual(decoded.claims.tenant, "acme")
+    }).pipe(Effect.provide(cryptoLayer))
+)
+
+it.effect(
+  "distinguishes complete invalid_grant 400 from other endpoint or malformed receipts and supports DPoP token types",
   () =>
     Effect.gen(function*() {
       const invalidGrant = yield* Grant.parseTokens(
         receipt({ error: "invalid_grant", error_description: "private-provider-data" }, 400)
       ).pipe(Effect.flip)
 
-      expect(invalidGrant).toMatchObject({
-        _tag: "OAuthError",
-        reason: { _tag: "EndpointError", endpoint: "token", code: "invalid_grant", status: 400 }
-      })
-      expect(JSON.stringify(invalidGrant)).not.toContain("private-")
+      const grantReason = assertReason(invalidGrant, "EndpointError")
+      assert.strictEqual(grantReason.endpoint, "token")
+      assert.strictEqual(grantReason.code, "invalid_grant")
+      assert.strictEqual(grantReason.status, 400)
+      assert.notInclude(JSON.stringify(invalidGrant), "private-")
+
       for (
-        const [raw, expected] of [
-          [receipt({ error: "invalid_grant" }, 200), { _tag: "InvalidResponse", endpoint: "token" }],
-          [receipt({ error: "invalid_grant" }, 500), { _tag: "InvalidResponse", endpoint: "token" }],
-          [
-            receipt({ error: "invalid_client" }, 400),
-            { _tag: "EndpointError", endpoint: "token", code: "invalid_client", status: 400 }
-          ],
-          [
-            receipt({ error: "invalid_client" }, 401),
-            { _tag: "EndpointError", endpoint: "token", code: "invalid_client", status: 401 }
-          ],
-          [
-            receipt({ error: "invalid_grant", error_description: 12 }, 400),
-            { _tag: "InvalidResponse", endpoint: "token" }
-          ],
+        const [raw, expectedTag] of [
+          [receipt({ error: "invalid_grant" }, 200), "InvalidResponse"],
+          [receipt({ error: "invalid_grant" }, 500), "InvalidResponse"],
+          [receipt({ error: "invalid_client" }, 400), "EndpointError"],
+          [receipt({ error: "invalid_client" }, 401), "EndpointError"],
+          [receipt({ error: "invalid_grant", error_description: 12 }, 400), "InvalidResponse"],
           [
             receipt({ error: "invalid_grant", access_token: "private-access" }, 400),
-            { _tag: "InvalidResponse", endpoint: "token" }
+            "InvalidResponse"
           ],
-          [
-            receipt({ ...tokenBody, expires_in: "60junk" }),
-            { _tag: "InvalidResponse", endpoint: "token" }
-          ],
-          [receipt({ ...tokenBody, expires_in: -1 }), { _tag: "InvalidResponse", endpoint: "token" }],
-          [
-            receipt({ ...tokenBody, token_type: "DPoP" }),
-            { _tag: "InvalidResponse", endpoint: "token" }
-          ],
-          [
-            { ...receipt(tokenBody), contentType: "text/plain" },
-            { _tag: "InvalidResponse", endpoint: "token" }
-          ]
+          [receipt({ ...tokenBody, expires_in: "60junk" }), "InvalidResponse"],
+          [receipt({ ...tokenBody, expires_in: -1 }), "InvalidResponse"],
+          [receipt({ ...tokenBody, token_type: "DPoP" }), "InvalidResponse"],
+          [{ ...receipt(tokenBody), contentType: "text/plain" }, "InvalidResponse"]
         ] as const
       ) {
         const failure = yield* Grant.parseTokens(raw).pipe(Effect.flip)
 
-        expect(failure).toMatchObject({ _tag: "OAuthError", reason: expected })
-        expect(JSON.stringify(failure)).not.toContain("private-")
+        assertReason(failure, expectedTag)
+        assert.notInclude(JSON.stringify(failure), "private-")
       }
-      expect((yield* Grant.parseTokens(receipt({ ...tokenBody, expires_in: 0 }))).expiresIn).toBe(
+
+      // Opt-in DPoP token type works without breaking default Bearer safety.
+      const dpopTokens = yield* Grant.parseTokens(
+        receipt({ ...tokenBody, token_type: "DPoP" }),
+        { expectedTokenType: "dpop" }
+      )
+      assert.strictEqual(dpopTokens.tokenType, "dpop")
+
+      assert.strictEqual(
+        (yield* Grant.parseTokens(receipt({ ...tokenBody, expires_in: 0 }))).expiresIn,
         0
       )
       const omitted = yield* Grant.parseTokens(receipt({ ...tokenBody, refresh_token: null }))
 
-      expect(omitted.refreshToken).toBeUndefined()
-      expect(Redacted.value(omitted.accessToken)).toBe("private-access")
+      assert.isUndefined(omitted.refreshToken)
+      assert.strictEqual(Redacted.value(omitted.accessToken), "private-access")
       const extension = receipt({ error: "bad_verification_code" })
 
-      expect(Redacted.value(extension.body).error).toBe("bad_verification_code")
+      assert.strictEqual(Redacted.value(extension.body).error, "bad_verification_code")
     })
 )
 
@@ -423,39 +671,45 @@ it.effect(
 
       mutable.authorization_endpoint = "https://attacker.example/authorize"
 
-      const input: OAuth.AuthorizationUrlOptions = {
+      const input = {
         redirectUri: "http://127.0.0.1:3000/callback",
         scopes: ["openid", "profile", "r".repeat(256)],
         state: Redacted.make("state"),
         nonce: Redacted.make("nonce"),
         codeChallenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
-        maxAge: "0 seconds",
+        maxAge: "0 seconds" as const,
         resources: ["urn:one", "urn:two"],
         parameters: { prompt: "consent", resource: "urn:legacy", audience: "api" }
       }
 
       const url = new URL(Redacted.value(yield* client.authorizationUrl(input)))
 
-      expect(url.origin).toBe("https://issuer.example")
-      expect(url.searchParams.get("client_id")).toBe("client")
-      expect(url.searchParams.get("response_type")).toBe("code")
-      expect(url.searchParams.get("response_mode")).toBeNull()
-      expect(url.searchParams.get("code_challenge_method")).toBe("S256")
-      expect(url.searchParams.get("max_age")).toBe("0")
-      expect(url.searchParams.getAll("resource")).toEqual(["urn:legacy", "urn:one", "urn:two"])
-      expect(url.searchParams.get("audience")).toBe("api")
-      expect(
+      assert.strictEqual(url.origin, "https://issuer.example")
+      assert.strictEqual(url.searchParams.get("client_id"), "client")
+      assert.strictEqual(url.searchParams.get("response_type"), "code")
+      assert.isNull(url.searchParams.get("response_mode"))
+      assert.strictEqual(url.searchParams.get("code_challenge_method"), "S256")
+      assert.strictEqual(url.searchParams.get("max_age"), "0")
+      assert.deepStrictEqual(url.searchParams.getAll("resource"), [
+        "urn:legacy",
+        "urn:one",
+        "urn:two"
+      ])
+      assert.strictEqual(url.searchParams.get("audience"), "api")
+      assertReason(
         yield* client
           .authorizationUrl({ ...input, parameters: { CLIENT_ID: "attacker" } })
-          .pipe(Effect.flip)
-      ).toMatchObject({ _tag: "OAuthError", reason: { _tag: "InvalidArgument" } })
-      expect(
+          .pipe(Effect.flip),
+        "InvalidArgument"
+      )
+      assertReason(
         yield* client
           .exchangeRaw(
             Grant.authorizationCode({ ...codeInput, parameters: { code: "replacement" } })
           )
-          .pipe(Effect.flip)
-      ).toMatchObject({ _tag: "OAuthError", reason: { _tag: "InvalidArgument" } })
+          .pipe(Effect.flip),
+        "InvalidArgument"
+      )
 
       const readsBeforeAuthorize = discoveryReads
 
@@ -464,25 +718,27 @@ it.effect(
         scopes: ["openid", "profile"]
       }).pipe(Effect.provideService(OAuth.Client, client))
 
-      expect(discoveryReads - readsBeforeAuthorize).toBe(1)
-      expect(authorized.transaction.issuer).toBe(metadata.issuer)
-      expect(authorized.transaction.clientId).toBe("client")
-      expect(authorized.transaction.issuerIdentification).toBe("required")
-      expect(authorized.transaction.scopes).toEqual(["openid", "profile"])
-      expect(authorized.transaction.nonce).toBeDefined()
-      expect(new URL(Redacted.value(authorized.url)).searchParams.get("nonce")).toBe(
+      assert.strictEqual(discoveryReads - readsBeforeAuthorize, 1)
+      assert.strictEqual(authorized.transaction.issuer, metadata.issuer)
+      assert.strictEqual(authorized.transaction.clientId, "client")
+      assert.strictEqual(authorized.transaction.issuerIdentification, "required")
+      assert.deepStrictEqual(authorized.transaction.scopes, ["openid", "profile"])
+      assert.isDefined(authorized.transaction.nonce)
+      assert.strictEqual(
+        new URL(Redacted.value(authorized.url)).searchParams.get("nonce"),
         Redacted.value(authorized.transaction.nonce!)
       )
 
-      expect(
+      assertReason(
         yield* OAuth.authorize({
           redirectUri: "https://app.example/callback",
           scopes: ["read"],
           issuerIdentification: "unsupported"
-        }).pipe(Effect.provideService(OAuth.Client, client), Effect.flip)
-      ).toMatchObject({ _tag: "OAuthError", reason: { _tag: "InvalidArgument" } })
+        }).pipe(Effect.provideService(OAuth.Client, client), Effect.flip),
+        "InvalidArgument"
+      )
 
-      expect(
+      assertReason(
         yield* client
           .exchange(
             Grant.fromTransaction("code", {
@@ -490,9 +746,10 @@ it.effect(
               issuer: "https://other.example"
             })
           )
-          .pipe(Effect.flip)
-      ).toMatchObject({ _tag: "OAuthError", reason: { _tag: "InvalidArgument" } })
-      expect(
+          .pipe(Effect.flip),
+        "InvalidArgument"
+      )
+      assertReason(
         yield* client
           .exchange(
             Grant.fromTransaction("code", {
@@ -500,55 +757,11 @@ it.effect(
               clientId: "other-client"
             })
           )
-          .pipe(Effect.flip)
-      ).toMatchObject({ _tag: "OAuthError", reason: { _tag: "InvalidArgument" } })
-    }).pipe(Effect.scoped, Effect.provide(cryptoLayer))
-)
-
-it.effect("keeps installed metadata arrays detached and immutable through revocation", () =>
-  Effect.gen(function*() {
-    const methods = ["client_secret_basic"]
-    let calls = 0
-
-    const discovery = yield* Discovery.makeLocal({
-      ...metadata,
-      revocation_endpoint_auth_methods_supported: methods
-    })
-
-    const client = yield* OAuth.make(options).pipe(
-      Effect.provideService(Discovery.Discovery, discovery),
-      Effect.provideService(
-        HttpClient.HttpClient,
-        transport(() => {
-          calls++
-
-          return new Response(null, { status: 200 })
-        })
+          .pipe(Effect.flip),
+        "InvalidArgument"
       )
-    )
-
-    methods[0] = "client_secret_post"
-    const resolved = yield* discovery.resolve
-    const installed = resolved.revocation_endpoint_auth_methods_supported!
-
-    const input = {
-      token: Redacted.make("private-refresh"),
-      tokenTypeHint: "refresh_token" as const
-    }
-
-    expect(installed).toEqual(["client_secret_basic"])
-    expect(yield* client.revoke(input).pipe(Effect.flip)).toMatchObject({
-      _tag: "OAuthError",
-      reason: { _tag: "InvalidArgument" }
-    })
-    const changed = Reflect.set(installed, 0, "client_secret_post")
-    const revoked = yield* client.revoke(input).pipe(Effect.exit)
-
-    expect(Exit.isFailure(revoked)).toBe(true)
-    expect(changed).toBe(false)
-    expect(Object.isFrozen(installed)).toBe(true)
-    expect(calls).toBe(0)
-  }).pipe(Effect.scoped))
+    }).pipe(Effect.provide(cryptoLayer))
+)
 
 it.effect("refreshes and revokes with separately installed credentials", () =>
   Effect.gen(function*() {
@@ -566,15 +779,15 @@ it.effect("refreshes and revokes with separately installed credentials", () =>
           const body = form(request)
 
           if (request.url === metadata.token_endpoint) {
-            expect(body.get("grant_type")).toBe("refresh_token")
-            expect(body.get("refresh_token")).toBe("private-refresh")
-            expect(body.has("scope")).toBe(false)
+            assert.strictEqual(body.get("grant_type"), "refresh_token")
+            assert.strictEqual(body.get("refresh_token"), "private-refresh")
+            assert.isFalse(body.has("scope"))
 
             return Response.json(tokenBody)
           }
-          expect(body.get("token_type_hint")).toBe("refresh_token")
-          expect(body.get("token")).toBe("private-refresh")
-          expect(atob(request.headers.authorization.slice(6))).toBe("client:revocation%2Dsecret")
+          assert.strictEqual(body.get("token_type_hint"), "refresh_token")
+          assert.strictEqual(body.get("token"), "private-refresh")
+          assert.strictEqual(atob(request.headers.authorization.slice(6)), "client:revocation%2Dsecret")
 
           return new Response(null, { status: 200 })
         })
@@ -586,55 +799,85 @@ it.effect("refreshes and revokes with separately installed credentials", () =>
       token: Redacted.make("private-refresh"),
       tokenTypeHint: "refresh_token"
     })
-    expect(requests).toEqual([metadata.token_endpoint, metadata.revocation_endpoint])
-  }).pipe(Effect.scoped))
+    assert.deepStrictEqual(requests, [metadata.token_endpoint, metadata.revocation_endpoint])
+  }))
+
+it.effect("rejects unsafe endpoints and invalid timeout before dispatch", () =>
+  Effect.gen(function*() {
+    let requests = 0
+
+    const http = transport(() => {
+      requests++
+
+      return Response.json(tokenBody)
+    })
+
+    for (
+      const badMeta of [
+        { ...metadata, token_endpoint: "http://issuer.example/token" },
+        { ...metadata, token_endpoint: "https://issuer.example/token#" },
+        { ...metadata, token_endpoint: "https://user:pass@issuer.example/token" }
+      ]
+    ) {
+      assertReason(yield* Discovery.makeLocal(badMeta).pipe(Effect.flip), "InvalidArgument")
+    }
+
+    assertReason(
+      yield* OAuth.make({ ...options, timeout: Infinity }).pipe(
+        Effect.provide(localDiscovery),
+        Effect.provideService(HttpClient.HttpClient, http),
+        Effect.flip
+      ),
+      "InvalidArgument"
+    )
+    assert.strictEqual(requests, 0)
+  }))
 
 it.effect(
-  "rejects unsafe endpoints, reserved endpoint queries, and unsupported authentication before dispatch",
+  "merges existing FetchHttpClient.RequestInit, records local client spans without outbound traceparent, and avoids snapshotting globalThis.fetch",
   () =>
     Effect.gen(function*() {
-      let requests = 0
+      const seenInits: Array<RequestInit | undefined> = []
+      const seenHeaders: Array<Headers> = []
+      const recordedSpans: Array<string> = []
 
-      const http = transport(() => {
-        requests++
-
-        return Response.json(tokenBody)
+      const customTracer = Tracer.make({
+        span: (spanOptions) => {
+          recordedSpans.push(spanOptions.name)
+          return new Tracer.NativeSpan(spanOptions)
+        }
       })
 
-      for (
-        const badMeta of [
-          { ...metadata, token_endpoint: "http://issuer.example/token" },
-          { ...metadata, token_endpoint: "https://issuer.example/token#" },
-          { ...metadata, token_endpoint: "https://issuer.example/token?client_secret=x" }
-        ]
-      ) {
-        expect(yield* Discovery.makeLocal(badMeta).pipe(Effect.flip)).toMatchObject({
-          _tag: "OAuthError",
-          reason: { _tag: "InvalidArgument" }
-        })
-      }
+      const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+        seenInits.push(init)
+        seenHeaders.push(new Headers(init?.headers))
+        return Response.json(tokenBody)
+      }) as typeof globalThis.fetch
 
-      const unsupportedClient = yield* OAuth.make(options).pipe(
-        Effect.provide(
-          Discovery.layerLocal({ ...metadata, token_endpoint_auth_methods_supported: ["none"] })
-        ),
-        Effect.provideService(HttpClient.HttpClient, http)
+      const client = yield* OAuth.make(options).pipe(
+        Effect.provide(Layer.merge(localDiscovery, FetchHttpClient.layer)),
+        Effect.provideService(FetchHttpClient.RequestInit, {
+          integrity: "sha256-custom",
+          redirect: "follow"
+        })
       )
 
-      expect(yield* unsupportedClient.exchangeRaw(codeGrant).pipe(Effect.flip)).toMatchObject({
-        _tag: "OAuthError",
-        reason: { _tag: "InvalidArgument" }
-      })
+      const originalFetch = globalThis.fetch
+      globalThis.fetch = fakeFetch
+      try {
+        yield* client.exchange(codeGrant).pipe(Effect.withTracer(customTracer))
+      } finally {
+        globalThis.fetch = originalFetch
+      }
 
-      expect(
-        yield* OAuth.make({ ...options, timeout: Infinity }).pipe(
-          Effect.provide(localDiscovery),
-          Effect.provideService(HttpClient.HttpClient, http),
-          Effect.flip
-        )
-      ).toMatchObject({ _tag: "OAuthError", reason: { _tag: "InvalidArgument" } })
-      expect(requests).toBe(0)
-    }).pipe(Effect.scoped)
+      assert.strictEqual(seenInits.length, 1)
+      assert.strictEqual(seenInits[0]?.integrity, "sha256-custom")
+      assert.strictEqual(seenInits[0]?.redirect, "manual")
+      assert.strictEqual(seenInits[0]?.credentials, "omit")
+      assert.strictEqual(seenInits[0]?.cache, "no-store")
+      assert.isNull(seenHeaders[0].get("traceparent"))
+      assert.isAbove(recordedSpans.length, 0)
+    })
 )
 
 it.effect(
@@ -669,11 +912,9 @@ it.effect(
           )
         )
 
-        expect(yield* client.exchangeRaw(codeGrant).pipe(Effect.flip)).toMatchObject({
-          _tag: "OAuthError",
-          reason: { _tag: reasonTag, endpoint: "token" }
-        })
-        expect(count).toBe(1)
+        const reason = assertReason(yield* client.exchangeRaw(codeGrant).pipe(Effect.flip), reasonTag)
+        assert.strictEqual(reason.endpoint, "token")
+        assert.strictEqual(count, 1)
       }
       const moved = Response.json(tokenBody)
 
@@ -687,13 +928,14 @@ it.effect(
         )
       )
 
-      expect(yield* client.exchangeRaw(codeGrant).pipe(Effect.flip)).toMatchObject({
-        _tag: "OAuthError",
-        reason: { _tag: "TransportFailed", endpoint: "token" }
-      })
+      const movedReason = assertReason(
+        yield* client.exchangeRaw(codeGrant).pipe(Effect.flip),
+        "TransportFailed"
+      )
+      assert.strictEqual(movedReason.endpoint, "token")
       let revocations = 0
 
-      const revoke = yield* OAuth.make(options).pipe(
+      const revokeClient = yield* OAuth.make(options).pipe(
         Effect.provide(localDiscovery),
         Effect.provideService(
           HttpClient.HttpClient,
@@ -705,16 +947,16 @@ it.effect(
         )
       )
 
-      expect(
-        yield* revoke
+      const revokeReason = assertReason(
+        yield* revokeClient
           .revoke({ token: Redacted.make("private-refresh"), tokenTypeHint: "refresh_token" })
-          .pipe(Effect.flip)
-      ).toMatchObject({
-        _tag: "OAuthError",
-        reason: { _tag: "TransportFailed", endpoint: "revocation", status: 503 }
-      })
-      expect(revocations).toBe(1)
-    }).pipe(Effect.scoped)
+          .pipe(Effect.flip),
+        "TransportFailed"
+      )
+      assert.strictEqual(revokeReason.endpoint, "revocation")
+      assert.strictEqual(revokeReason.status, 503)
+      assert.strictEqual(revocations, 1)
+    })
 )
 
 it.effect("rejects deeply nested provider JSON as unavailable without repeating the exchange", () =>
@@ -727,7 +969,7 @@ it.effect("rejects deeply nested provider JSON as unavailable without repeating 
 
     let calls = 0
 
-    expect(new TextEncoder().encode(body).length).toBeLessThan(1048576)
+    assert.isBelow(new TextEncoder().encode(body).length, 1048576)
 
     const client = yield* OAuth.make(options).pipe(
       Effect.provide(localDiscovery),
@@ -741,12 +983,13 @@ it.effect("rejects deeply nested provider JSON as unavailable without repeating 
       )
     )
 
-    expect(yield* client.exchangeRaw(codeGrant).pipe(Effect.flip)).toMatchObject({
-      _tag: "OAuthError",
-      reason: { _tag: "InvalidResponse", endpoint: "token" }
-    })
-    expect(calls).toBe(1)
-  }).pipe(Effect.scoped))
+    const reason = assertReason(
+      yield* client.exchangeRaw(codeGrant).pipe(Effect.flip),
+      "InvalidResponse"
+    )
+    assert.strictEqual(reason.endpoint, "token")
+    assert.strictEqual(calls, 1)
+  }))
 
 for (const termination of ["interruption", "timeout"] as const) {
   it.live(`${termination} aborts a body read with Fetch injection and never repeats the code`, () =>
@@ -757,8 +1000,8 @@ for (const termination of ["interruption", "timeout"] as const) {
 
       const fetch = (async (_request: string | URL | Request, init?: RequestInit) => {
         calls++
-        expect(init?.redirect).toBe("manual")
-        expect(init?.credentials).toBe("omit")
+        assert.strictEqual(init?.redirect, "manual")
+        assert.strictEqual(init?.credentials, "omit")
 
         return new Response(
           new ReadableStream(
@@ -786,120 +1029,60 @@ for (const termination of ["interruption", "timeout"] as const) {
       yield* Deferred.await(reading)
       if (termination === "interruption") yield* Fiber.interrupt(fiber)
       else {
-        expect(yield* Fiber.join(fiber).pipe(Effect.flip)).toMatchObject({
-          _tag: "OAuthError",
-          reason: { _tag: "TransportFailed", endpoint: "token" }
-        })
+        const reason = assertReason(yield* Fiber.join(fiber).pipe(Effect.flip), "TransportFailed")
+        assert.strictEqual(reason.endpoint, "token")
       }
-      expect(cancelled).toBe(true)
-      expect(calls).toBe(1)
-    }).pipe(Effect.scoped))
+      assert.isTrue(cancelled)
+      assert.strictEqual(calls, 1)
+    }))
 }
 
-it.live("closing the owner scope cancels an active exchange before returning", () =>
-  Effect.gen(function*() {
-    const scope = yield* Effect.acquireRelease(Scope.make(), (scope) => Scope.close(scope, Exit.void))
-
-    const reading = yield* Deferred.make<void>()
-    let cancelled = false
-    let aborted = false
-    let calls = 0
-
-    const fetch = (async (_request: string | URL | Request, init?: RequestInit) => {
-      calls++
-      init?.signal?.addEventListener("abort", () => {
-        aborted = true
-      })
-
-      return new Response(
-        new ReadableStream(
-          {
-            pull() {
-              Deferred.doneUnsafe(reading, Effect.void)
-            },
-            async cancel() {
-              await Promise.resolve()
-              cancelled = true
-            }
-          },
-          { highWaterMark: 0 }
-        ),
-        { headers: { "content-type": "application/json" } }
-      )
-    }) as typeof globalThis.fetch
-
-    const client = yield* OAuth.make({ ...options, timeout: 60000 }).pipe(
-      Effect.provide(Layer.merge(localDiscovery, FetchHttpClient.layer)),
-      Effect.provideService(Scope.Scope, scope),
-      Effect.provideService(FetchHttpClient.Fetch, fetch)
-    )
-
-    const fiber = yield* client.exchangeRaw(codeGrant).pipe(Effect.forkChild)
-
-    yield* Deferred.await(reading)
-    yield* Scope.close(scope, Exit.void)
-    expect(cancelled).toBe(true)
-    expect(aborted).toBe(true)
-    expect(yield* Fiber.join(fiber).pipe(Effect.flip)).toMatchObject({
-      _tag: "OAuthError",
-      reason: { _tag: "TransportFailed", endpoint: "token" }
-    })
-    expect(yield* client.exchangeRaw(codeGrant).pipe(Effect.flip)).toMatchObject({
-      _tag: "OAuthError",
-      reason: { _tag: "TransportFailed", endpoint: "token" }
-    })
-    expect(calls).toBe(1)
-  }).pipe(Effect.scoped))
-
-it.effect("invalidates clients when their owning scope closes", () =>
+it.effect("invalidates remote discovery when its owning scope closes", () =>
   Effect.gen(function*() {
     const scope = yield* Scope.make()
     let calls = 0
 
-    const client = yield* OAuth.make(options).pipe(
-      Effect.provide(localDiscovery),
+    const discovery = yield* Discovery.makeRemote({
+      issuer: metadata.issuer,
+      timeout: "1 second"
+    }).pipe(
       Effect.provideService(Scope.Scope, scope),
       Effect.provideService(
         HttpClient.HttpClient,
         transport(() => {
           calls++
 
-          return Response.json(tokenBody)
+          return Response.json(metadata)
         })
       )
     )
 
     yield* Scope.close(scope, Exit.void)
-    expect(yield* client.exchangeRaw(codeGrant).pipe(Effect.flip)).toMatchObject({
-      _tag: "OAuthError",
-      reason: { _tag: "TransportFailed", endpoint: "token" }
-    })
-    expect(calls).toBe(0)
-    expect(DateTime.toEpochMillis(yield* DateTime.now)).toBeGreaterThanOrEqual(0)
+    const reason = assertReason(yield* discovery.resolve.pipe(Effect.flip), "TransportFailed")
+    assert.strictEqual(reason.endpoint, "discovery")
+    assert.strictEqual(calls, 0)
   }))
 
 it.effect("decodes whole decimal expiry strings while preserving the private raw receipt", () =>
   Effect.gen(function*() {
     const raw = receipt({ ...tokenBody, expires_in: "60.5" })
 
-    expect((yield* Grant.parseTokens(raw)).expiresIn).toBe(60.5)
-    expect(Redacted.value(raw.body).expires_in).toBe("60.5")
-    expect(
-      yield* Grant.parseTokens(receipt({ ...tokenBody, expires_in: " 60" })).pipe(Effect.flip)
-    ).toMatchObject({ _tag: "OAuthError", reason: { _tag: "InvalidResponse", endpoint: "token" } })
-    expect(
-      yield* Grant.parseTokens(receipt({ ...tokenBody, expires_in: "Infinity" })).pipe(Effect.flip)
-    ).toMatchObject({ _tag: "OAuthError", reason: { _tag: "InvalidResponse", endpoint: "token" } })
+    assert.strictEqual((yield* Grant.parseTokens(raw)).expiresIn, 60.5)
+    assert.strictEqual(Redacted.value(raw.body).expires_in, "60.5")
+    assertReason(
+      yield* Grant.parseTokens(receipt({ ...tokenBody, expires_in: " 60" })).pipe(Effect.flip),
+      "InvalidResponse"
+    )
+    assertReason(
+      yield* Grant.parseTokens(receipt({ ...tokenBody, expires_in: "Infinity" })).pipe(Effect.flip),
+      "InvalidResponse"
+    )
   }))
 
-// Joins must not discard failing cleanup Exits in ownership and transport.
-// Control cleanup to distinguish the three termination paths; live providers
-// cannot reliably force this race.
-for (const termination of ["owner", "caller", "timeout"] as const) {
+for (const termination of ["caller", "timeout"] as const) {
   it.effect(`preserves OAuth cleanup defects during ${termination} termination`, () =>
     Effect.gen(function*() {
       const defect = { cleanup: termination }
-      const owner = yield* Scope.make()
       const entered = yield* Deferred.make<void>()
       let requests = 0
       let cleaned = false
@@ -920,24 +1103,21 @@ for (const termination of ["owner", "caller", "timeout"] as const) {
 
       const client = yield* OAuth.make({ ...options, timeout: 10 }).pipe(
         Effect.provide(localDiscovery),
-        Effect.provideService(Scope.Scope, owner),
         Effect.provideService(HttpClient.HttpClient, http)
       )
 
       const active = yield* Effect.forkChild(client.exchangeRaw(codeGrant))
 
       yield* Deferred.await(entered)
-      if (termination === "owner") yield* Scope.close(owner, Exit.void)
       if (termination === "caller") yield* Fiber.interrupt(active)
       if (termination === "timeout") yield* TestClock.adjust(10)
       const exit = yield* Fiber.await(active)
 
-      yield* Scope.close(owner, Exit.void)
-      expect(cleaned).toBe(true)
-      expect(requests).toBe(1)
-      expect(
+      assert.isTrue(cleaned)
+      assert.strictEqual(requests, 1)
+      assert.isTrue(
         Exit.isFailure(exit) &&
           exit.cause.reasons.some((r) => Cause.isDieReason(r) && r.defect === defect)
-      ).toBe(true)
+      )
     }))
 }

@@ -13,10 +13,11 @@
  *
  * {@link secretJwt} and {@link privateKeyJwt} follow RFC 10070 §4 by default:
  * `aud` is the single issuer string `request.issuer` (never an array), `typ`
- * defaults to `"client-authentication+jwt"`, `jti` carries 128 random bits,
- * and `lifetime` defaults to `"60 seconds"` (capped at `"1 hour"`, rounded up
- * to whole seconds). Legacy servers that require the token-endpoint URL as
- * `aud` must configure `audience: (req) => req.endpoint` explicitly.
+ * defaults to `"client-authentication+jwt"` (pass `header: { typ: undefined }`
+ * to omit it for legacy RFC 7523 servers), `jti` carries 128 random bits, and
+ * `lifetime` defaults to `"60 seconds"` (capped at `"1 hour"`, rounded up to
+ * whole seconds). Legacy servers that require the token-endpoint URL as `aud`
+ * must configure `audience: (req) => req.endpoint` explicitly.
  *
  * @stability unstable
  * @since 4.2.0
@@ -62,11 +63,15 @@ const forbiddenAuthHeaders: ReadonlySet<string> = new Set([
   "baggage"
 ])
 
+const coreAssertionClaims: ReadonlySet<string> = new Set(["iss", "sub", "aud", "jti", "iat", "exp"])
 const headerNamePattern = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/
+// oxlint-disable-next-line no-control-regex -- Reject control characters in auth form field names.
+const controlChars = /[\r\n\u0000-\u001f\u007f]/u
 
 /**
  * Context passed to a client authentication method when preparing a token or
- * revocation request.
+ * revocation request. `issuer` is optional for pure OAuth 2.0 endpoints without
+ * an authorization-server issuer identifier.
  *
  * @stability unstable
  * @category models
@@ -75,7 +80,7 @@ const headerNamePattern = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/
 export interface Request {
   readonly clientId: string
   readonly endpoint: string
-  readonly issuer: string
+  readonly issuer?: string | undefined
 }
 
 /**
@@ -137,34 +142,37 @@ export interface JwtAssertionOptions<
   readonly audience?: string | ((request: Request) => string) | undefined
   /** Assertion lifetime (positive, finite, `<= 1 hour`). Defaults to `"60 seconds"`. */
   readonly lifetime?: Duration.Input | undefined
-  /** Protected header parameters; `typ` defaults to `"client-authentication+jwt"`. */
+  /**
+   * Protected header parameters. `typ` defaults to `"client-authentication+jwt"`;
+   * pass `{ typ: undefined }` to omit `typ` for legacy RFC 7523 servers.
+   */
   readonly header?: (Jws.Header & H) | undefined
+  /**
+   * Additional custom claims merged into the client assertion payload. Cannot
+   * override `iss`, `sub`, `aud`, `jti`, `iat`, or `exp`.
+   */
+  readonly claims?: Readonly<Record<string, Schema.Json>> | undefined
 }
 
-const AssertionClaims = Schema.Struct({
-  iss: Schema.NonEmptyString,
-  sub: Schema.NonEmptyString,
-  aud: Schema.NonEmptyString,
-  jti: Schema.NonEmptyString,
-  iat: Schema.Finite,
-  exp: Schema.Finite
-})
+const AssertionClaims = Schema.StructWithRest(
+  Schema.Struct({
+    iss: Schema.NonEmptyString,
+    sub: Schema.NonEmptyString,
+    aud: Schema.NonEmptyString,
+    jti: Schema.NonEmptyString,
+    iat: Schema.Finite,
+    exp: Schema.Finite
+  }),
+  [Schema.Record(Schema.String, Schema.Json)]
+)
 
-const clientAuthFailed = (description: string): OAuthError.OAuthError =>
+const clientAuthFailed = (description: string, cause?: unknown): OAuthError.OAuthError =>
   new OAuthError.OAuthError({
-    reason: new OAuthError.ClientAuthFailed({ description })
+    reason: new OAuthError.ClientAuthFailed({
+      description,
+      ...(cause === undefined ? {} : { cause })
+    })
   })
-
-const sanitizeMethodError = (error: unknown): OAuthError.OAuthError => {
-  if (OAuthError.isOAuthError(error) && error.reason._tag === "InvalidArgument") {
-    return V.invalidArgument("Invalid client authentication arguments")
-  }
-
-  return clientAuthFailed("Client authentication failed")
-}
-
-const isHmacAlgorithm = (value: unknown): value is Jwk.HmacAlgorithm =>
-  value === "HS256" || value === "HS384" || value === "HS512"
 
 // RFC 6749 Appendix B: encode client credentials before joining with the colon.
 // Adapted from oauth4webapi 3.8.8 src/index.ts::formUrlEncode (MIT, Filip Skokan).
@@ -178,16 +186,13 @@ const basicComponent = (value: string): string =>
 const validateRequest = Effect.fnUntraced(function*(
   request: Request
 ): Effect.fn.Return<Request, OAuthError.OAuthError> {
-  if (!Predicate.isObject(request)) {
-    return yield* V.invalidArgument("Invalid client authentication request")
-  }
-
   const clientId = yield* V.configuration(V.text(1024), request.clientId, "Invalid OAuth clientId")
-
-  const issuer = yield* V.configuration(V.Issuer, request.issuer, "Invalid OAuth issuer")
   const endpoint = yield* V.configuration(V.Endpoint, request.endpoint, "Invalid OAuth endpoint")
+  const issuer = request.issuer === undefined
+    ? undefined
+    : yield* V.configuration(V.Issuer, request.issuer, "Invalid OAuth issuer")
 
-  return { clientId, issuer, endpoint }
+  return issuer === undefined ? { clientId, endpoint } : { clientId, endpoint, issuer }
 })
 
 const revealClientSecret = (
@@ -196,8 +201,7 @@ const revealClientSecret = (
 ): Effect.Effect<string, OAuthError.OAuthError> =>
   V.revealString(
     secret,
-    () => clientAuthFailed("Client secret is unavailable"),
-    () => V.invalidArgument("Client secret must be a non-empty string")
+    () => clientAuthFailed("Client secret is unavailable")
   ).pipe(
     Effect.filterOrFail(
       (value) => value.length > 0 && value.length <= maxLength,
@@ -209,16 +213,24 @@ const resolveAudience = Effect.fnUntraced(function*(
   audience: string | ((request: Request) => string) | undefined,
   request: Request
 ): Effect.fn.Return<string, OAuthError.OAuthError> {
-  if (audience === undefined) return request.issuer
+  if (audience === undefined) {
+    if (request.issuer === undefined) {
+      return yield* V.invalidArgument(
+        "JWT assertion requires an explicit audience when request.issuer is omitted"
+      )
+    }
+
+    return request.issuer
+  }
 
   const value = Predicate.isFunction(audience)
     ? yield* Effect.try({
       try: () => audience(request),
-      catch: () => clientAuthFailed("Could not resolve JWT assertion audience")
+      catch: (cause) => clientAuthFailed("Could not resolve JWT assertion audience", cause)
     })
     : audience
 
-  if (typeof value !== "string" || value.length === 0 || value.length > 2048) {
+  if (value.length === 0 || value.length > 2048) {
     return yield* V.invalidArgument("JWT assertion audience must be a single non-empty string")
   }
 
@@ -226,53 +238,53 @@ const resolveAudience = Effect.fnUntraced(function*(
 })
 
 const resolveAssertionHeader = Effect.fnUntraced(function*(
-  header: unknown
-): Effect.fn.Return<Jws.Header & Record<string, Schema.Json>, OAuthError.OAuthError> {
+  header: (Jws.Header & Record<string, Schema.Json | undefined>) | undefined
+): Effect.fn.Return<Jws.Header & Record<string, Schema.Json | undefined>, OAuthError.OAuthError> {
   if (header === undefined) {
     return { typ: defaultAssertionTyp }
   }
 
-  const snapshot = yield* V.snapshotPlainJson(header, () => V.invalidArgument("Invalid JWT assertion header"))
-
   if (
-    Object.hasOwn(snapshot, "alg") ||
-    Object.hasOwn(snapshot, "crit") ||
-    Object.hasOwn(snapshot, "b64")
+    header.alg !== undefined ||
+    Object.hasOwn(header, "crit") ||
+    Object.hasOwn(header, "b64")
   ) {
     return yield* V.invalidArgument("JWT assertion header cannot override alg, crit, or b64")
   }
 
+  const resolved: Record<string, Schema.Json | undefined> = {}
+
+  for (const [key, value] of Object.entries(header)) {
+    if (value === undefined) continue
+    resolved[key] = value
+  }
+
   if (
-    Object.hasOwn(snapshot, "typ") &&
-    (typeof snapshot.typ !== "string" || snapshot.typ.length === 0 || snapshot.typ.length > 256)
+    resolved.typ !== undefined &&
+    (typeof resolved.typ !== "string" || resolved.typ.length === 0 || resolved.typ.length > 256)
   ) {
     return yield* V.invalidArgument("JWT assertion header typ must be a non-empty string")
   }
 
   if (
-    Object.hasOwn(snapshot, "kid") &&
-    (typeof snapshot.kid !== "string" || snapshot.kid.length === 0 || snapshot.kid.length > 256)
+    resolved.kid !== undefined &&
+    (typeof resolved.kid !== "string" || resolved.kid.length === 0 || resolved.kid.length > 256)
   ) {
     return yield* V.invalidArgument("JWT assertion header kid must be a non-empty string")
   }
 
   if (
-    Object.hasOwn(snapshot, "cty") &&
-    (typeof snapshot.cty !== "string" || snapshot.cty.length === 0 || snapshot.cty.length > 256)
+    resolved.cty !== undefined &&
+    (typeof resolved.cty !== "string" || resolved.cty.length === 0 || resolved.cty.length > 256)
   ) {
     return yield* V.invalidArgument("JWT assertion header cty must be a non-empty string")
   }
 
-  if (!Object.hasOwn(snapshot, "typ")) {
-    Object.defineProperty(snapshot, "typ", {
-      value: defaultAssertionTyp,
-      enumerable: true,
-      configurable: true,
-      writable: true
-    })
+  if (!Object.hasOwn(header, "typ")) {
+    resolved.typ = defaultAssertionTyp
   }
 
-  return snapshot as Jws.Header & Record<string, Schema.Json>
+  return resolved as Jws.Header & Record<string, Schema.Json | undefined>
 })
 
 const signClientAssertion = Effect.fnUntraced(function*<K extends Jwk.SigningKey>(
@@ -284,21 +296,9 @@ const signClientAssertion = Effect.fnUntraced(function*<K extends Jwk.SigningKey
   OAuthError.OAuthError,
   Jws.KeyRequirements<K> | SecureRandom.SecureRandom
 > {
-  if (options !== undefined && !Predicate.isObject(options)) {
-    return yield* V.invalidArgument("Invalid JWT assertion options")
-  }
-
   const validated = yield* validateRequest(request)
-
-  const audience = yield* resolveAudience(
-    options?.audience as string | ((request: Request) => string) | undefined,
-    validated
-  )
-
-  const lifetimeMs = yield* V.positiveFiniteMillis(
-    "lifetime",
-    (options?.lifetime as Duration.Input | undefined) ?? "60 seconds"
-  )
+  const audience = yield* resolveAudience(options?.audience, validated)
+  const lifetimeMs = yield* V.positiveFiniteMillis("lifetime", options?.lifetime ?? "60 seconds")
 
   if (lifetimeMs > maxAssertionLifetimeMs) {
     return yield* V.invalidArgument("JWT assertion lifetime must not exceed 1 hour")
@@ -306,15 +306,16 @@ const signClientAssertion = Effect.fnUntraced(function*<K extends Jwk.SigningKey
 
   const header = yield* resolveAssertionHeader(options?.header)
 
-  const random = yield* SecureRandom.SecureRandom
-  const jtiBytes = yield* random.randomBytes(16)
-
-  if (jtiBytes.length !== 16) {
-    return yield* Effect.die(
-      new RangeError("SecureRandom.randomBytes(16) returned an unexpected byte length")
-    )
+  if (options?.claims !== undefined) {
+    for (const claimKey of Object.keys(options.claims)) {
+      if (coreAssertionClaims.has(claimKey)) {
+        return yield* V.invalidArgument(`JWT assertion claims cannot override ${claimKey}`)
+      }
+    }
   }
 
+  const random = yield* SecureRandom.SecureRandom
+  const jtiBytes = yield* random.randomBytes(16)
   const jti = Base64Url.encode(jtiBytes)
 
   jtiBytes.fill(0)
@@ -329,6 +330,7 @@ const signClientAssertion = Effect.fnUntraced(function*<K extends Jwk.SigningKey
   const assertion = yield* Jwt.sign(
     AssertionClaims,
     {
+      ...options?.claims,
       iss: validated.clientId,
       sub: validated.clientId,
       aud: audience,
@@ -341,7 +343,7 @@ const signClientAssertion = Effect.fnUntraced(function*<K extends Jwk.SigningKey
   ).pipe(
     Effect.catchCause((cause) =>
       Effect.failCause(
-        Cause.map(cause, () => clientAuthFailed("Could not sign JWT client assertion"))
+        Cause.map(cause, (error) => clientAuthFailed("Could not sign JWT client assertion", error))
       )
     )
   )
@@ -359,32 +361,15 @@ const signClientAssertion = Effect.fnUntraced(function*<K extends Jwk.SigningKey
 })
 
 const prepareApplied = Effect.fnUntraced(function*(
-  clientId: string,
   applied: Applied,
   baseParameters: ReadonlyArray<readonly [string, string]>,
   forbidGrantType: boolean,
   authPosition: "append" | "prepend"
 ): Effect.fn.Return<PreparedRequest, OAuthError.OAuthError> {
-  if (!Predicate.isObject(applied)) {
-    return yield* clientAuthFailed("Client authentication method returned an invalid result")
-  }
-
-  const headersDesc = Object.getOwnPropertyDescriptor(applied, "headers")
-  const formDesc = Object.getOwnPropertyDescriptor(applied, "form")
-
-  const rawHeaders = headersDesc !== undefined && "value" in headersDesc ? headersDesc.value : undefined
-
-  const rawForm = formDesc !== undefined && "value" in formDesc ? formDesc.value : undefined
-
-  if (!Predicate.isObject(rawHeaders) || !Array.isArray(rawForm)) {
-    return yield* clientAuthFailed("Client authentication method returned an invalid result")
-  }
-
   const headers: Record<string, string> = {}
   const seenHeaders = new Set<string>()
-  let hasBasicAuthorization = false
 
-  for (const name of Object.keys(rawHeaders)) {
+  for (const [name, rawValue] of Object.entries(applied.headers)) {
     const lower = name.toLowerCase()
 
     if (
@@ -395,16 +380,9 @@ const prepareApplied = Effect.fnUntraced(function*(
       return yield* clientAuthFailed("Client authentication method emitted a disallowed header")
     }
 
-    const descriptor = Object.getOwnPropertyDescriptor(rawHeaders, name)
-
-    if (descriptor === undefined || !("value" in descriptor)) {
-      return yield* clientAuthFailed("Client authentication method header is unreadable")
-    }
-
     const headerValue = yield* V.revealString(
-      descriptor.value as string | Redacted.Redacted<string>,
-      () => clientAuthFailed("Client authentication header credential is unavailable"),
-      () => clientAuthFailed("Client authentication header value must be a string")
+      rawValue,
+      () => clientAuthFailed("Client authentication header credential is unavailable")
     )
 
     if (/[\r\n]/u.test(headerValue)) {
@@ -414,16 +392,7 @@ const prepareApplied = Effect.fnUntraced(function*(
     }
 
     seenHeaders.add(lower)
-    if (lower === "authorization" && /^\s*Basic\s+/i.test(headerValue)) {
-      hasBasicAuthorization = true
-    }
-
-    Object.defineProperty(headers, name, {
-      value: headerValue,
-      enumerable: true,
-      configurable: true,
-      writable: true
-    })
+    headers[name] = headerValue
   }
 
   const reservedBaseKeys = new Set<string>()
@@ -433,23 +402,9 @@ const prepareApplied = Effect.fnUntraced(function*(
   }
 
   const authParameters: Array<readonly [string, string]> = []
-  let hasClientIdInForm = false
 
-  for (const entry of rawForm) {
-    if (!Array.isArray(entry) || entry.length !== 2) {
-      return yield* clientAuthFailed("Client authentication method emitted an invalid form field")
-    }
-
-    const key: unknown = entry[0]
-    const value: unknown = entry[1]
-
-    if (
-      typeof key !== "string" ||
-      key.length === 0 ||
-      key.length > 256 ||
-      // oxlint-disable-next-line no-control-regex -- Reject control characters in auth form field names.
-      /[\r\n\u0000-\u001f\u007f]/u.test(key)
-    ) {
+  for (const [key, value] of applied.form) {
+    if (key.length === 0 || key.length > 256 || controlChars.test(key)) {
       return yield* clientAuthFailed("Client authentication method emitted an invalid form field")
     }
 
@@ -464,17 +419,11 @@ const prepareApplied = Effect.fnUntraced(function*(
     }
 
     const revealed = yield* V.revealString(
-      value as string | Redacted.Redacted<string>,
-      () => clientAuthFailed("Client authentication form credential is unavailable"),
-      () => clientAuthFailed("Client authentication form value must be a string")
+      value,
+      () => clientAuthFailed("Client authentication form credential is unavailable")
     )
 
-    if (lower === "client_id") hasClientIdInForm = true
     authParameters.push([key, revealed])
-  }
-
-  if (!hasBasicAuthorization && !hasClientIdInForm) {
-    authParameters.push(["client_id", clientId])
   }
 
   const parameters: ReadonlyArray<readonly [string, string]> = authPosition === "prepend"
@@ -496,11 +445,28 @@ const prepareApplied = Effect.fnUntraced(function*(
  * finalizer. Caller-owned `Redacted` handles returned by custom {@link make}
  * methods are left untouched.
  *
+ * **Example** (Preparing an authenticated token request)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Redacted } from "effect"
+ * import { ClientAuth } from "effect/oauth"
+ *
+ * const authHeader = await Effect.runPromise(
+ *   ClientAuth.withPreparedRequest(
+ *     ClientAuth.secretBasic(Redacted.make("client-secret")),
+ *     { clientId: "client-id", endpoint: "https://issuer.example/token" },
+ *     [["grant_type", "client_credentials"]],
+ *     (prepared) => Effect.succeed(prepared.headers.authorization)
+ *   )
+ * )
+ * authHeader.startsWith("Basic ") // => true
+ * ```
+ *
  * @stability unstable
  * @category combinators
  * @since 4.2.0
  */
-export const withPreparedRequest: <A, E, R, R2>(
+export const withPreparedRequest = <A, E, R, R2>(
   method: Method<R>,
   request: Request,
   baseParameters: ReadonlyArray<readonly [string, string]>,
@@ -509,53 +475,17 @@ export const withPreparedRequest: <A, E, R, R2>(
     readonly forbidGrantType?: boolean | undefined
     readonly authPosition?: "append" | "prepend" | undefined
   }
-) => Effect.Effect<A, OAuthError.OAuthError | E, R | R2> = (
-  method,
-  request,
-  baseParameters,
-  encode,
-  options
-) => {
-  if (!InternalClientAuth.isMethod(method)) {
-    return Effect.fail(V.invalidArgument("Invalid clientAuth method"))
-  }
-
-  if (options !== undefined && !Predicate.isObject(options)) {
-    return Effect.fail(V.invalidArgument("Invalid withPreparedRequest options"))
-  }
-
-  if (options?.forbidGrantType !== undefined && typeof options.forbidGrantType !== "boolean") {
-    return Effect.fail(V.invalidArgument("forbidGrantType must be a boolean"))
-  }
-
-  const rawAuthPosition: unknown = options?.authPosition
-
-  if (
-    rawAuthPosition !== undefined &&
-    rawAuthPosition !== "append" &&
-    rawAuthPosition !== "prepend"
-  ) {
-    return Effect.fail(V.invalidArgument("authPosition must be \"append\" or \"prepend\""))
-  }
-
+): Effect.Effect<A, OAuthError.OAuthError | E, R | R2> => {
   const forbidGrantType = options?.forbidGrantType ?? true
-  const authPosition: "append" | "prepend" = rawAuthPosition ?? "append"
+  const authPosition = options?.authPosition ?? "append"
 
   return Effect.uninterruptibleMask((restore) =>
     Effect.flatMap(
-      restore(method.apply(request)).pipe(
-        Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, sanitizeMethodError)))
-      ),
+      restore(method.apply(request)),
       (applied) =>
         restore(
           Effect.flatMap(
-            prepareApplied(
-              request.clientId,
-              applied,
-              baseParameters,
-              forbidGrantType,
-              authPosition
-            ),
+            prepareApplied(applied, baseParameters, forbidGrantType, authPosition),
             encode
           )
         ).pipe(Effect.ensuring(Effect.sync(() => InternalClientAuth.wipeApplied(applied))))
@@ -571,15 +501,14 @@ export const withPreparedRequest: <A, E, R, R2>(
  * @category constructors
  * @since 4.2.0
  */
-export const make: <R = never>(
+export const make = <R = never>(
   name: string,
   apply: (request: Request) => Effect.Effect<Applied, OAuthError.OAuthError, R>
-) => Method<R> = (name, apply) =>
-  Object.freeze({
-    [TypeId]: TypeId,
-    name,
-    apply
-  })
+): Method<R> => ({
+  [TypeId]: TypeId,
+  name,
+  apply
+})
 
 /**
  * Defers resolution of a {@link Method} behind a fixed synchronous method
@@ -587,56 +516,49 @@ export const make: <R = never>(
  *
  * **Details**
  *
- * The bound `name` is known before any credentials are minted so metadata
- * validation, public-client PKCE enforcement, and `client_credentials` guards
- * evaluate without running `effect`. On each `apply`, the resolved method's
- * `name` must match `name`; mismatches and typed failures from resolution or
- * application surface as a fresh sanitized `ClientAuthFailed` while preserving
- * interruption and defects.
+ * The bound `name` is known before any credentials are minted so public-client
+ * PKCE enforcement and `client_credentials` guards evaluate without running
+ * `effect`. On each `apply`, the resolved method's `name` must match `name`;
+ * `OAuthError` failures from resolution or application are preserved, and other
+ * typed resolution failures are wrapped in `ClientAuthFailed` with `cause`.
  *
  * @stability unstable
  * @category combinators
  * @since 4.2.0
  */
-export const unwrap: <R1, E, R2>(
+export const unwrap = <R1 = never, E = never, R2 = never>(
   name: string,
   effect: Effect.Effect<Method<R1>, E, R2>
-) => Method<R1 | R2> = (name, effect) =>
-  make(name, (request) => {
-    if (typeof name !== "string" || name.length === 0 || name.length > 64) {
-      return Effect.fail(V.invalidArgument("Invalid client authentication method name"))
-    }
+): Method<R1 | R2> =>
+  make(
+    name,
+    Effect.fnUntraced(function*(
+      request: Request
+    ): Effect.fn.Return<Applied, OAuthError.OAuthError, R1 | R2> {
+      if (name.length === 0 || name.length > 64) {
+        return yield* V.invalidArgument("Invalid client authentication method name")
+      }
 
-    return Effect.flatMap(
-      effect.pipe(
+      const resolved = yield* effect.pipe(
         Effect.catchCause((cause) =>
           Effect.failCause(
-            Cause.map(cause, () => clientAuthFailed("Could not resolve client authentication method"))
+            Cause.map(cause, (error) =>
+              OAuthError.isOAuthError(error)
+                ? error
+                : clientAuthFailed("Could not resolve client authentication method", error))
           )
         )
-      ),
-      (resolved) => {
-        if (!InternalClientAuth.isMethod(resolved)) {
-          return Effect.fail(clientAuthFailed("Resolved client authentication method is invalid"))
-        }
-        if (resolved.name !== name) {
-          return Effect.fail(
-            clientAuthFailed("Resolved client authentication method does not match expected name")
-          )
-        }
+      )
 
-        return resolved
-          .apply(request)
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.failCause(
-                Cause.map(cause, () => clientAuthFailed("Resolved client authentication method failed"))
-              )
-            )
-          )
+      if (resolved.name !== name) {
+        return yield* clientAuthFailed(
+          "Resolved client authentication method does not match expected name"
+        )
       }
-    )
-  })
+
+      return yield* resolved.apply(request)
+    })
+  )
 
 /**
  * Public-client authentication (`name: "none"`), sending `client_id` in the
@@ -661,9 +583,7 @@ export const none: Method<never> = make("none", (request) =>
  * @category methods
  * @since 4.2.0
  */
-export const secretBasic: (secret: string | Redacted.Redacted<string>) => Method<never> = (
-  secret
-) =>
+export const secretBasic = (secret: string | Redacted.Redacted<string>): Method<never> =>
   make(
     "client_secret_basic",
     Effect.fnUntraced(function*(
@@ -674,7 +594,7 @@ export const secretBasic: (secret: string | Redacted.Redacted<string>) => Method
 
       const credential = yield* Effect.try({
         try: () => Base64.encode(`${basicComponent(validated.clientId)}:${basicComponent(revealed)}`),
-        catch: () => clientAuthFailed("Could not encode HTTP Basic client credentials")
+        catch: (cause) => clientAuthFailed("Could not encode HTTP Basic client credentials", cause)
       })
 
       return {
@@ -692,7 +612,7 @@ export const secretBasic: (secret: string | Redacted.Redacted<string>) => Method
  * @category methods
  * @since 4.2.0
  */
-export const secretPost: (secret: string | Redacted.Redacted<string>) => Method<never> = (secret) =>
+export const secretPost = (secret: string | Redacted.Redacted<string>): Method<never> =>
   make(
     "client_secret_post",
     Effect.fnUntraced(function*(
@@ -725,46 +645,28 @@ export const secretPost: (secret: string | Redacted.Redacted<string>) => Method<
  * @category methods
  * @since 4.2.0
  */
-export const secretJwt: <
+export const secretJwt = <
   H extends object & { readonly [P in keyof H]: Schema.Json | undefined } = Jws.Header
 >(
   secret: string | Redacted.Redacted<string> | Jwk.SecretKey<Jwk.HmacAlgorithm>,
   options?: JwtAssertionOptions<H> & { readonly algorithm?: Jwk.HmacAlgorithm | undefined }
-) => Method<Mac.Mac | SecureRandom.SecureRandom> = (secret, options) =>
+): Method<Mac.Mac | SecureRandom.SecureRandom> =>
   make(
     "client_secret_jwt",
     Effect.fnUntraced(function*(
       request: Request
     ): Effect.fn.Return<Applied, OAuthError.OAuthError, Mac.Mac | SecureRandom.SecureRandom> {
-      if (options !== undefined && !Predicate.isObject(options)) {
-        return yield* V.invalidArgument("Invalid JWT assertion options")
-      }
-
       if (typeof secret !== "string" && !Redacted.isRedacted(secret)) {
-        if (
-          !Predicate.isObject(secret) ||
-          secret._tag !== "SecretKey" ||
-          !isHmacAlgorithm(secret.algorithm)
-        ) {
-          return yield* V.invalidArgument("secretJwt requires an HMAC Jwk.SecretKey")
-        }
         if (options?.algorithm !== undefined && options.algorithm !== secret.algorithm) {
           return yield* V.invalidArgument(
             "secretJwt options.algorithm does not match the provided secret key"
           )
         }
 
-        const hmacKey: Jwk.SecretKey<Jwk.HmacAlgorithm> = secret
-
-        return yield* signClientAssertion(hmacKey, request, options)
+        return yield* signClientAssertion(secret, request, options)
       }
 
       const algorithm = options?.algorithm ?? "HS256"
-
-      if (!isHmacAlgorithm(algorithm)) {
-        return yield* V.invalidArgument("secretJwt algorithm must be HS256, HS384, or HS512")
-      }
-
       const revealed = yield* revealClientSecret(secret, 8192)
       const bytes = utf8Encoder.encode(revealed)
 
@@ -783,7 +685,7 @@ export const secretJwt: <
         ),
         Effect.catchCause((cause) =>
           Effect.failCause(
-            Cause.map(cause, () => clientAuthFailed("Could not import client secret for JWT assertion"))
+            Cause.map(cause, (error) => clientAuthFailed("Could not import client secret for JWT assertion", error))
           )
         )
       )
@@ -800,12 +702,12 @@ export const secretJwt: <
  * @category methods
  * @since 4.2.0
  */
-export const privateKeyJwt: <
+export const privateKeyJwt = <
   H extends object & { readonly [P in keyof H]: Schema.Json | undefined } = Jws.Header
 >(
   key: Jwk.PrivateKey,
   options?: JwtAssertionOptions<H>
-) => Method<Signature.Signature | SecureRandom.SecureRandom> = (key, options) =>
+): Method<Signature.Signature | SecureRandom.SecureRandom> =>
   make(
     "private_key_jwt",
     Effect.fnUntraced(function*(
@@ -815,15 +717,6 @@ export const privateKeyJwt: <
       OAuthError.OAuthError,
       Signature.Signature | SecureRandom.SecureRandom
     > {
-      const rawKey: unknown = key
-
-      if (
-        !Predicate.isObject(rawKey) ||
-        (rawKey as { readonly _tag?: unknown })._tag !== "PrivateKey"
-      ) {
-        return yield* V.invalidArgument("privateKeyJwt requires a Jwk.PrivateKey")
-      }
-
       return yield* signClientAssertion(key, request, options)
     })
   )

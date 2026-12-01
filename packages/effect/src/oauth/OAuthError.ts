@@ -189,6 +189,7 @@ export class InvalidResponse extends Data.TaggedError("InvalidResponse")<{
 export class CallbackRejected extends Data.TaggedError("CallbackRejected")<{
   readonly reason:
     | "invalidTransport"
+    | "expired"
     | "duplicateParameter"
     | "unexpectedParameter"
     | "missingState"
@@ -317,6 +318,20 @@ export type OAuthErrorReason =
 
 /**
  * Error returned by the OAuth and OpenID Connect protocol modules.
+ *
+ * **Example** (Handling a specific `OAuthError` reason with `Effect.catchReason`)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { OAuth, OAuthError } from "effect/oauth"
+ *
+ * const handled = await Effect.runPromise(
+ *   OAuth.callbackParamsFromQuery("/oauth/callback?code=abc").pipe(
+ *     Effect.catchReason("OAuthError", "CallbackRejected", (reason) => Effect.succeed(reason.reason))
+ *   )
+ * )
+ * handled // => "missingState"
+ * ```
  *
  * @see {@link isOAuthError} for narrowing unknown values
  *

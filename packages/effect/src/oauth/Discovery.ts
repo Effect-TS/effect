@@ -20,7 +20,6 @@ import * as Exit from "../Exit.ts"
 import type * as HttpClient from "../http/HttpClient.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
 import * as Layer from "../Layer.ts"
-import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
 import * as Transport from "./internal/transport.ts"
@@ -67,11 +66,11 @@ export const Metadata: Schema.StructWithRest<
 > = Schema.StructWithRest(
   Schema.Struct({
     issuer: V.Issuer,
-    authorization_endpoint: Schema.optionalKey(V.ProtocolEndpoint),
-    token_endpoint: V.ProtocolEndpoint,
+    authorization_endpoint: Schema.optionalKey(V.Endpoint),
+    token_endpoint: V.Endpoint,
     jwks_uri: Schema.optionalKey(V.Endpoint),
     userinfo_endpoint: Schema.optionalKey(V.Endpoint),
-    revocation_endpoint: Schema.optionalKey(V.ProtocolEndpoint),
+    revocation_endpoint: Schema.optionalKey(V.Endpoint),
     code_challenge_methods_supported: Schema.optionalKey(
       Schema.Array(V.text(64)).check(Schema.isMaxLength(64))
     ),
@@ -96,7 +95,7 @@ export const Metadata: Schema.StructWithRest<
 ).check(
   Schema.makeFilter(
     (metadata) =>
-      V.hasSafeJsonGraph(metadata) &&
+      V.isBoundedJsonObject(metadata, true) &&
       endpointsOf(metadata).every((endpoint) => V.endpointMatchesIssuer(metadata.issuer, endpoint))
   )
 )
@@ -176,10 +175,10 @@ export interface RemoteOptions {
     ) => Effect.Effect<string, OAuthError.OAuthError>)
     | undefined
   /**
-   * Optional post-normalization metadata supplement hook. Receives a copy whose
-   * `issuer` is already normalized to the accepted issuer; the returned
-   * document is unconditionally re-validated to preserve that issuer and
-   * endpoint scheme constraints.
+   * Optional post-normalization metadata supplement hook. Receives metadata
+   * whose `issuer` is already normalized to the accepted issuer; the returned
+   * document is re-validated to preserve that issuer and endpoint scheme
+   * constraints.
    */
   readonly supplement?:
     | ((metadata: Metadata) => Effect.Effect<Metadata, OAuthError.OAuthError>)
@@ -244,25 +243,40 @@ const buildWellKnownUrl = (
 /**
  * Builds a `Discovery` service for fixed, pre-validated metadata.
  *
+ * **Example** (Serving static discovery metadata)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { Discovery } from "effect/oauth"
+ *
+ * const tokenEndpoint = await Effect.runPromise(Effect.gen(function*() {
+ *   const discovery = yield* Discovery.makeLocal({
+ *     issuer: "https://issuer.example",
+ *     token_endpoint: "https://issuer.example/token"
+ *   })
+ *   const metadata = yield* discovery.resolve
+ *   return metadata.token_endpoint
+ * }))
+ * tokenEndpoint // => "https://issuer.example/token"
+ * ```
+ *
  * @stability unstable
  * @category constructors
  * @since 4.2.0
  */
-export const makeLocal: (
+export const makeLocal = Effect.fnUntraced(function*(
   metadata: Metadata
-) => Effect.Effect<Discovery["Service"], OAuthError.OAuthError> = (metadata) =>
-  V.snapshotPlainJson(metadata, () => V.invalidArgument("Invalid OAuth discovery metadata")).pipe(
-    Effect.flatMap((snapshot) =>
-      V.decode(Metadata, snapshot, () => V.invalidArgument("Invalid OAuth discovery metadata"))
-    ),
-    Effect.map((validated) => {
-      const frozen = V.freeze(validated)
-
-      return Discovery.of({
-        resolve: Effect.succeed(frozen)
-      })
-    })
+): Effect.fn.Return<Discovery["Service"], OAuthError.OAuthError> {
+  const validated = yield* V.decode(
+    Metadata,
+    metadata,
+    () => V.invalidArgument("Invalid OAuth discovery metadata")
   )
+
+  return Discovery.of({
+    resolve: Effect.succeed(validated)
+  })
+})
 
 /**
  * Layer that provides `Discovery` for fixed metadata validated by {@link makeLocal}.
@@ -271,9 +285,8 @@ export const makeLocal: (
  * @category layers
  * @since 4.2.0
  */
-export const layerLocal: (metadata: Metadata) => Layer.Layer<Discovery, OAuthError.OAuthError> = (
-  metadata
-) => Layer.effect(Discovery, makeLocal(metadata))
+export const layerLocal = (metadata: Metadata): Layer.Layer<Discovery, OAuthError.OAuthError> =>
+  Layer.effect(Discovery, makeLocal(metadata))
 
 /**
  * Builds a lazy, scoped `Discovery` service backed by a remote well-known
@@ -298,23 +311,13 @@ export const layerLocal: (metadata: Metadata) => Layer.Layer<Discovery, OAuthErr
  * @category constructors
  * @since 4.2.0
  */
-export const makeRemote: (
-  options: RemoteOptions
-) => Effect.Effect<
-  Discovery["Service"],
-  OAuthError.OAuthError,
-  HttpClient.HttpClient | Scope.Scope
-> = Effect.fnUntraced(function*(
+export const makeRemote = Effect.fnUntraced(function*(
   options: RemoteOptions
 ): Effect.fn.Return<
   Discovery["Service"],
   OAuthError.OAuthError,
   HttpClient.HttpClient | Scope.Scope
 > {
-  if (!Predicate.isObject(options)) {
-    return yield* V.invalidArgument("Invalid discovery options")
-  }
-
   const configuredIssuer = yield* V.configuration(
     V.Issuer,
     options.issuer,
@@ -322,12 +325,6 @@ export const makeRemote: (
   )
 
   const wellKnown = options.wellKnown ?? "openid-configuration"
-
-  if (wellKnown !== "openid-configuration" && wellKnown !== "oauth-authorization-server") {
-    return yield* V.invalidArgument(
-      "wellKnown must be \"openid-configuration\" or \"oauth-authorization-server\""
-    )
-  }
 
   let requestUrl: string
 
@@ -355,14 +352,6 @@ export const makeRemote: (
     "maxResponseBytes",
     options.maxResponseBytes ?? 131072
   )
-
-  if (options.issuerMatcher !== undefined && !Predicate.isFunction(options.issuerMatcher)) {
-    return yield* V.invalidArgument("issuerMatcher must be a function")
-  }
-
-  if (options.supplement !== undefined && !Predicate.isFunction(options.supplement)) {
-    return yield* V.invalidArgument("supplement must be a function")
-  }
 
   const issuerMatcher = options.issuerMatcher
   const supplement = options.supplement
@@ -405,7 +394,11 @@ export const makeRemote: (
       () => transportFailed("Discovery response body is unavailable", { status: response.status })
     )
 
-    const rawMetadata = yield* V.decode(Metadata, body, () => discoveryFailed("Invalid OAuth discovery metadata"))
+    const rawMetadata = yield* V.decode(
+      Metadata,
+      body,
+      () => discoveryFailed("Invalid OAuth discovery metadata")
+    )
 
     const acceptedIssuer = issuerMatcher === undefined
       ? rawMetadata.issuer === configuredIssuer
@@ -413,36 +406,39 @@ export const makeRemote: (
         : yield* discoveryFailed("Discovered issuer does not match configured issuer")
       : yield* issuerMatcher(configuredIssuer, rawMetadata.issuer)
 
-    const validatedIssuer = yield* V.decode(
-      V.Issuer,
-      acceptedIssuer,
-      () => discoveryFailed("Accepted discovery issuer is invalid")
-    )
+    let normalized: Metadata
 
-    if (!V.endpointMatchesIssuer(configuredIssuer, validatedIssuer)) {
-      return yield* discoveryFailed(
-        "Accepted discovery issuer scheme does not match configured issuer"
+    if (acceptedIssuer === rawMetadata.issuer) {
+      normalized = rawMetadata
+    } else {
+      const validatedIssuer = yield* V.decode(
+        V.Issuer,
+        acceptedIssuer,
+        () => discoveryFailed("Accepted discovery issuer is invalid")
       )
-    }
 
-    const normalized = yield* V.decode(
-      Metadata,
-      { ...rawMetadata, issuer: validatedIssuer },
-      () => discoveryFailed("Normalized OAuth discovery metadata is invalid")
-    )
+      if (!V.endpointMatchesIssuer(configuredIssuer, validatedIssuer)) {
+        return yield* discoveryFailed(
+          "Accepted discovery issuer scheme does not match configured issuer"
+        )
+      }
+
+      normalized = { ...rawMetadata, issuer: validatedIssuer }
+    }
 
     const validated = supplement === undefined
       ? normalized
       : yield* supplement(normalized).pipe(
         Effect.flatMap((supplemented) =>
-          V.snapshotPlainJson(supplemented, () => discoveryFailed("Supplemented OAuth discovery metadata is invalid"))
-        ),
-        Effect.flatMap((snapshot) =>
-          V.decode(Metadata, snapshot, () => discoveryFailed("Supplemented OAuth discovery metadata is invalid"))
+          V.decode(
+            Metadata,
+            supplemented,
+            () => discoveryFailed("Supplemented OAuth discovery metadata is invalid")
+          )
         )
       )
 
-    if (validated.issuer !== validatedIssuer) {
+    if (validated.issuer !== normalized.issuer) {
       return yield* discoveryFailed(
         "Supplemented discovery metadata must preserve the accepted issuer"
       )
@@ -459,7 +455,7 @@ export const makeRemote: (
     const now = yield* Clock.currentTimeMillis
 
     return {
-      metadata: V.freeze(validated),
+      metadata: validated,
       expiresAt: now + timeToLive
     }
   })
@@ -517,7 +513,6 @@ export const makeRemote: (
  * @category layers
  * @since 4.2.0
  */
-export const layerRemote: (
+export const layerRemote = (
   options: RemoteOptions
-) => Layer.Layer<Discovery, OAuthError.OAuthError, HttpClient.HttpClient> = (options) =>
-  Layer.effect(Discovery, makeRemote(options))
+): Layer.Layer<Discovery, OAuthError.OAuthError, HttpClient.HttpClient> => Layer.effect(Discovery, makeRemote(options))
