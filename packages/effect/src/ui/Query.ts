@@ -1057,15 +1057,23 @@ export const InfiniteService: <Self>() => <
   PageSchema extends Service.NoServices = never,
   Item = unknown,
   CursorSchema extends Service.NoServices = never,
-  Error extends Service.NoServices = Schema.Never
+  Error extends Service.NoServices = Schema.Never,
+  Items = unknown
 >(
   name: Name,
   options:
-    & NoInfer<Given<"args", Args, {}> & Given<"error", Error, Schema.Never>>
+    & NoInfer<
+      & Given<"args", Args, {}>
+      & Given<"error", Error, Schema.Never>
+      // Defer requiring `staleTime` until `items` is checked so omitting it doesn't abort `Item` inference.
+      & (0 extends (1 & Items) ? { readonly staleTime: Duration.Input }
+        : unknown extends Items ? {}
+        : { readonly staleTime: Duration.Input })
+    >
     & {
       readonly args?: Args | undefined
       readonly page: PageSchema
-      readonly items: (page: PageSchema["Type"]) => ReadonlyArray<Item>
+      readonly items: Items & ((page: PageSchema["Type"]) => ReadonlyArray<Item>)
       readonly key: (item: NoInfer<Item>) => string
       readonly error?: Error | undefined
       readonly cursor: CursorSchema
@@ -1073,7 +1081,7 @@ export const InfiniteService: <Self>() => <
         lastPage: PageSchema["Type"],
         allPages: readonly [PageSchema["Type"], ...Array<PageSchema["Type"]>]
       ) => Option.Option<CursorSchema["Type"]>
-      readonly staleTime: Duration.Input
+      readonly staleTime?: Duration.Input | undefined
       readonly idleTimeToLive?: Duration.Input | undefined
       readonly refetchInterval?:
         | RefetchInterval<

@@ -280,4 +280,44 @@ describe("InfiniteService", () => {
     expect(ListUsers.success).type.toBe<Schema.$Array<typeof Page>>()
     expect(ListUsers.error).type.toBe<typeof NotFound>()
   })
+
+  it("reports missing staleTime instead of widening key's item to unknown", () => {
+    const StringPage = Schema.Struct({
+      items: Schema.Array(Schema.String),
+      next: Schema.NullOr(Schema.Number)
+    })
+
+    class MissingStaleTime extends Query.InfiniteService<MissingStaleTime>()(
+      "MissingStaleTime",
+      // @ts-expect-error Property 'staleTime' is missing
+      {
+        page: StringPage,
+        items: (page) => page.items,
+        key: (item) => {
+          expect(item).type.toBe<string>()
+          return item
+        },
+        cursor: Schema.Number,
+        next: (page) => Option.fromNullishOr(page.next)
+      }
+    ) {}
+
+    class WithStaleTime extends Query.InfiniteService<WithStaleTime>()(
+      "WithStaleTime",
+      {
+        page: StringPage,
+        items: (page) => page.items,
+        key: (item) => {
+          expect(item).type.toBe<string>()
+          return item
+        },
+        cursor: Schema.Number,
+        next: (page) => Option.fromNullishOr(page.next),
+        staleTime: "1 minute"
+      }
+    ) {}
+
+    void MissingStaleTime
+    expect<Query.InfiniteQuery.Item<typeof WithStaleTime>>().type.toBe<string>()
+  })
 })
