@@ -385,90 +385,69 @@ export const PgConnection = Context.Service<PgConnection>("@effect/sql-pg/PgConn
 export const make = (options: Config): Effect.Effect<PgConnection, SqlError, Scope.Scope> =>
   Effect.flatMap(resolveConfig(options), (config) =>
     Effect.withFiber((fiber) => {
-      const attempt = (
-        failure: ConnectFailure | undefined,
-        connectSpan: Tracer.ExternalSpan | undefined
-      ): Effect.Effect<PgConnection, SqlError, Scope.Scope> =>
-        Effect.acquireRelease(
-          Effect.gen(function*() {
-            const password = yield* PasswordInternal.resolve(config.password)
-            const session = yield* connect(config, password, failure)
-            const connection = new PgConnectionImpl(options, config, session, options.types)
-            if (connectSpan !== undefined) connection[internalsKey].connectSpan = connectSpan
-            return connection
-          }),
-          (connection) => Effect.sync(() => connection.closeUnsafe()),
-          { interruptible: true }
-        ).pipe(
-          Effect.timeoutOrElse({
-            duration: config.connectTimeout,
-            orElse: () => {
-              if (failure !== undefined) {
-                failure.type = "timeout"
-                failure.sqlState = undefined
-              }
-              return Effect.fail(
-                new SqlError({
-                  reason: new ConnectionError({
-                    cause: new Error("Connection timed out"),
-                    message: "PgConnection: Connection timed out",
-                    operation: "connect"
-                  })
+      const failure: ConnectFailure = {}
+      const attempt = Effect.acquireRelease(
+        Effect.gen(function*() {
+          const password = yield* PasswordInternal.resolve(config.password)
+          const session = yield* connect(config, password, failure)
+          return new PgConnectionImpl(options, config, session, options.types)
+        }),
+        (connection) => Effect.sync(() => connection.closeUnsafe()),
+        { interruptible: true }
+      ).pipe(
+        Effect.timeoutOrElse({
+          duration: config.connectTimeout,
+          orElse: () => {
+            failure.type = "timeout"
+            failure.sqlState = undefined
+            return Effect.fail(
+              new SqlError({
+                reason: new ConnectionError({
+                  cause: new Error("Connection timed out"),
+                  message: "PgConnection: Connection timed out",
+                  operation: "connect"
                 })
-              )
-            }
-          })
-        )
+              })
+            )
+          }
+        })
+      )
+      if (!fiber.cache.tracerEnabled) return attempt
 
-      if (!fiber.cache.tracerEnabled) return attempt(undefined, undefined)
-
-      const root = fiber.getRef(rootConnectSpan)
       const clock = fiber.getRef(Clock.Clock)
       const timingEnabled = fiber.getRef(TracerTimingEnabled)
-
       return Effect.uninterruptibleMask((restore) =>
-        Effect.flatMap(Effect.makeSpan("sql.connect", { kind: "client", root }), (span) => {
-          span.attribute("db.system.name", "postgresql")
-          span.attribute("db.namespace", config.startupParameters.database ?? config.username)
-          if (config.path === undefined && config.stream === undefined) {
-            span.attribute("server.address", config.host)
-            span.attribute("server.port", config.port)
-          }
-          const failure: ConnectFailure = {}
-          const link = Tracer.externalSpan({
-            spanId: span.spanId,
-            traceId: span.traceId,
-            sampled: span.sampled
-          })
-          return restore(
-            Effect.updateContext(attempt(failure, link), (context: Context.Context<Scope.Scope>) =>
-              context.pipe(
-                Context.add(Tracer.ParentSpan, span),
-                Context.add(rootConnectSpan, false)
-              ))
-          ).pipe(
-            Effect.onExit((exit) => {
+        Effect.flatMap(
+          Effect.makeSpan("sql.connect", { kind: "client", root: fiber.getRef(rootConnectSpan) }),
+          (span) => {
+            span.attribute("db.system.name", "postgresql")
+            span.attribute("db.namespace", config.startupParameters.database ?? config.username)
+            if (config.path === undefined && config.stream === undefined) {
+              span.attribute("server.address", config.host)
+              span.attribute("server.port", config.port)
+            }
+            return Effect.onExit(restore(Effect.withParentSpan(attempt, span)), (exit) => {
+              // The span gets a sanitized failure so exporters never see error text.
               let spanExit: Exit.Exit<unknown, unknown> = Exit.void
-              if (Exit.isFailure(exit)) {
-                if (Cause.hasInterruptsOnly(exit.cause)) {
-                  spanExit = exit
-                } else {
-                  const type = failure.type ?? "other"
-                  const sqlState = failure.sqlState !== undefined && sqlStatePattern.test(failure.sqlState)
-                    ? failure.sqlState
-                    : undefined
-                  span.attribute("error.type", type)
-                  if (sqlState !== undefined) {
-                    span.attribute("db.response.status_code", sqlState)
-                  }
-                  spanExit = sanitizedConnectFailure(type, sqlState)
-                }
+              if (Exit.isSuccess(exit)) {
+                exit.value[internalsKey].connectSpan = Tracer.externalSpan({
+                  spanId: span.spanId,
+                  traceId: span.traceId,
+                  sampled: span.sampled
+                })
+              } else if (Cause.hasInterruptsOnly(exit.cause)) {
+                spanExit = exit
+              } else {
+                const { type = "other", sqlState } = failure
+                span.attribute("error.type", type)
+                if (sqlState !== undefined) span.attribute("db.response.status_code", sqlState)
+                spanExit = Exit.fail(new Error(`PgConnection: connect failed (${type})`))
               }
               span.end(timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0, spanExit)
               return Effect.void
             })
-          )
-        })
+          }
+        )
       )
     }))
 
@@ -481,15 +460,6 @@ interface ConnectFailure {
 
 const sqlStatePattern = /^[0-9A-Z]{5}$/
 const bigint0 = BigInt(0)
-
-const sanitizedConnectFailure = (type: ConnectFailureType, sqlState?: string): Exit.Exit<never, Error> =>
-  Exit.fail(
-    new Error(
-      sqlState !== undefined
-        ? `PgConnection: connect failed (${type}, SQLSTATE ${sqlState})`
-        : `PgConnection: connect failed (${type})`
-    )
-  )
 
 interface Session {
   readonly socket: Duplex
@@ -2457,7 +2427,7 @@ const sendCancelRequest = (config: ResolvedConfig, session: Session): Effect.Eff
 const connect = (
   config: ResolvedConfig,
   resolvedPassword: string | undefined,
-  failure?: ConnectFailure | undefined
+  failure: ConnectFailure
 ): Effect.Effect<Session, SqlError> =>
   Effect.callback<Session, SqlError>((resume) => {
     let done = false
@@ -2472,20 +2442,24 @@ const connect = (
     const fail = (reason: SqlErrorReason, type: ConnectFailureType, sqlState?: string): void => {
       if (done) return
       done = true
-      if (failure !== undefined) {
-        failure.type = type
-        failure.sqlState = sqlState
-      }
+      failure.type = type
+      failure.sqlState = sqlState
       socket?.destroy()
       resume(Effect.fail(new SqlError({ reason })))
     }
-    const failConnect = (cause: unknown, message: string, type: ConnectFailureType): void =>
+    const failConnect = (cause: unknown, message: string, type: ConnectFailureType = "other"): void =>
       fail(new ConnectionError({ cause, message, operation: "connect" }), type)
     const failAuth = (cause: unknown, message: string): void =>
       fail(new AuthenticationError({ cause, message, operation: "connect" }), "auth")
     const failErrorResponse = (fields: PgProtocol.ErrorFields, message: string): void => {
       const reason = classifyFields(fields, message, "connect")
-      fail(reason, reason._tag === "AuthenticationError" ? "auth" : "refused", fields.code)
+      const code = fields.code
+      // Exported as a span attribute, so only well-formed SQLSTATEs pass.
+      fail(
+        reason,
+        reason._tag === "AuthenticationError" ? "auth" : "refused",
+        code !== undefined && sqlStatePattern.test(code) ? code : undefined
+      )
     }
 
     const onError = (cause: Error) => failConnect(cause, "PgConnection: Failed to connect", "refused")
@@ -2552,11 +2526,7 @@ const connect = (
         }
         case "AuthenticationSASLContinue": {
           if (scram === undefined || scram._tag !== "ScramFirst") {
-            return failConnect(
-              new Error("Unexpected AuthenticationSASLContinue"),
-              "PgConnection: Protocol desync",
-              "other"
-            )
+            return failConnect(new Error("Unexpected AuthenticationSASLContinue"), "PgConnection: Protocol desync")
           }
           const next = PgAuth.scramContinue(scram, message.data)
           if (EffectResult.isFailure(next)) {
@@ -2568,11 +2538,7 @@ const connect = (
         }
         case "AuthenticationSASLFinal": {
           if (scram === undefined || scram._tag !== "ScramFinal") {
-            return failConnect(
-              new Error("Unexpected AuthenticationSASLFinal"),
-              "PgConnection: Protocol desync",
-              "other"
-            )
+            return failConnect(new Error("Unexpected AuthenticationSASLFinal"), "PgConnection: Protocol desync")
           }
           const verified = PgAuth.scramFinish(scram, message.data)
           if (EffectResult.isFailure(verified)) {
@@ -2609,8 +2575,7 @@ const connect = (
         default:
           return failConnect(
             new Error(`Unexpected ${message._tag} message during startup`),
-            "PgConnection: Protocol desync",
-            "other"
+            "PgConnection: Protocol desync"
           )
       }
     }
@@ -2620,7 +2585,7 @@ const connect = (
       try {
         messages = parser!.push(chunk)
       } catch (cause) {
-        return failConnect(cause, "PgConnection: Failed to parse server response", "other")
+        return failConnect(cause, "PgConnection: Failed to parse server response")
       }
       for (const message of messages) {
         if (done) return
@@ -2642,7 +2607,7 @@ const connect = (
         try {
           messages = sslErrorParser.push(chunk)
         } catch (cause) {
-          return failConnect(cause, "PgConnection: Failed to parse SSLRequest error response", "other")
+          return failConnect(cause, "PgConnection: Failed to parse SSLRequest error response")
         }
         if (messages.length === 0) return
         socket.off("data", onSslResponse)
@@ -2650,8 +2615,7 @@ const connect = (
         if (messages.length !== 1 || message._tag !== "ErrorResponse") {
           return failConnect(
             new Error("Expected one ErrorResponse after SSLRequest"),
-            "PgConnection: Invalid SSLRequest response",
-            "other"
+            "PgConnection: Invalid SSLRequest response"
           )
         }
         return failErrorResponse(message.fields, "PgConnection: Failed to negotiate TLS")
@@ -2660,13 +2624,12 @@ const connect = (
       if (chunk.length !== 1) {
         return failConnect(
           new Error(`Received ${chunk.length} bytes in response to SSLRequest`),
-          "PgConnection: Invalid SSLRequest response",
-          "other"
+          "PgConnection: Invalid SSLRequest response"
         )
       }
       const response = PgProtocol.decodeSslResponse(chunk[0])
       if (EffectResult.isFailure(response)) {
-        return failConnect(response.failure, "PgConnection: Invalid SSLRequest response", "other")
+        return failConnect(response.failure, "PgConnection: Invalid SSLRequest response")
       }
       if (response.success === "N") {
         if (config.sslOptional) return startup()
