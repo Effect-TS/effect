@@ -54,12 +54,8 @@
 import { Clock } from "../Clock.ts"
 import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
-import * as Effect from "../Effect.ts"
-import * as Fiber from "../Fiber.ts"
-import * as TestOutput from "../internal/testOutput.ts"
 import * as Layer from "../Layer.ts"
 import * as Scheduler from "../Scheduler.ts"
-import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestClock from "./TestClock.ts"
 import * as TestConsole from "./TestConsole.ts"
 import * as TestLogger from "./TestLogger.ts"
@@ -73,16 +69,6 @@ import * as TestLogger from "./TestLogger.ts"
  */
 export type TestEnvironment = TestClock.TestClock | TestConsole.TestConsole
 
-// A TestConsole that also records every call on the test or setup making it,
-// as `TestAnnotation.output`, also when tests share the console
-const recordingTestConsole: Layer.Layer<TestConsole.TestConsole> = Layer.effect(Console.Console)(
-  Effect.map(TestConsole.make, (console) =>
-    TestOutput.recordingConsole(console, (entry) => {
-      const fiber = Fiber.getCurrent()
-      if (fiber !== undefined) fiber.getRef(TestAnnotation.CurrentRecorder).record(TestAnnotation.output, [entry])
-    }))
-) as any
-
 /**
  * A test environment: a `TestClock`, a `TestConsole` and a `TestLogger`, as
  * `it.effect` gives in `@effect/vitest`.
@@ -90,9 +76,10 @@ const recordingTestConsole: Layer.Layer<TestConsole.TestConsole> = Layer.effect(
  * **Details**
  *
  * Every test and every setup gets one of its own by default. What a test or
- * setup logs and writes to its `TestConsole` is recorded on it as
- * `TestAnnotation.output`, also when tests share an environment; the output
- * of setup goes with the tests it fails when it fails.
+ * setup logs is recorded on it as `TestAnnotation.output`, also when tests
+ * share an environment; the logs of setup go with the tests it fails when it
+ * fails. What it writes to its `TestConsole` stays there, for the test to
+ * check (`TestConsole.logLines`), and is not recorded.
  *
  * @stability unstable
  * @category layers
@@ -100,7 +87,7 @@ const recordingTestConsole: Layer.Layer<TestConsole.TestConsole> = Layer.effect(
  */
 export const layer: Layer.Layer<TestEnvironment> = Layer.mergeAll(
   TestClock.layer(),
-  recordingTestConsole,
+  TestConsole.layer,
   TestLogger.layer
 )
 

@@ -1,6 +1,6 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Console, Data, Effect, Layer, Schema, Stream } from "effect"
+import { Cause, Data, Effect, Layer, Schema, Stream } from "effect"
 
 import { Test, TestConsole, TestExecutor, TestLoader, TestReporter, TestRpc, TestRunner } from "effect/testing"
 
@@ -86,7 +86,7 @@ export const testReporter = Test.suite("TestReporter", [
     }> = {
       "/repo/logs.test.ts": {
         passes: Test.test("passes", Effect.log("all good")),
-        fails: Test.test("fails", Effect.andThen(Console.log("about to fail"), Effect.fail("nope")))
+        fails: Test.test("fails", Effect.andThen(Effect.log("about to fail"), Effect.fail("nope")))
       }
     }
     // a TestConsole of its own for every run (the layer would be shared under it.effect)
@@ -96,7 +96,7 @@ export const testReporter = Test.suite("TestReporter", [
       return (yield* TestConsole.logLines).map(String)[0]
     }, Effect.provide(Layer.mergeAll(workersFor(logs), Layer.fresh(TestConsole.layer))))
     const failed = yield* run("failed")
-    assert.include(failed, "✗ fails\n      nope\n      Output:\n        console.log: about to fail")
+    assert.include(failed, "✗ fails\n      nope\n      Output:\n        INFO: about to fail")
     assert.notInclude(failed, "all good")
     assert.include(yield* run("all"), "✓ passes\n      Output:\n        INFO: all good")
     assert.notInclude(yield* run("none"), "Output:")

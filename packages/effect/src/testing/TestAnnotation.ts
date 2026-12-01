@@ -441,23 +441,21 @@ export const tagged: TestAnnotation<ReadonlyArray<string>> = make("effect/testin
 })
 
 /**
- * A line of output captured while a test ran: a log (`Effect.log` and the
- * like), with its level and log annotations, or a call to the `Console`, with
- * its method as the level.
+ * A log captured while a test ran (`Effect.log` and the like), with its level
+ * and log annotations.
  *
  * @stability unstable
  * @category output
  * @since 4.1.8
  */
 export const OutputEntry = Schema.Struct({
-  source: Schema.Literals(["log", "console"]),
   level: Schema.String,
   message: Schema.String,
   annotations: Schema.optional(Schema.Record(Schema.String, Schema.String))
 })
 
 /**
- * A line of output captured while a test ran.
+ * A log captured while a test ran.
  *
  * @stability unstable
  * @category output
@@ -466,16 +464,15 @@ export const OutputEntry = Schema.Struct({
 export type OutputEntry = typeof OutputEntry.Type
 
 /**
- * The output captured while a test ran, in order: every log, and every call
- * to its `TestConsole`.
+ * The output captured while a test ran: every log, in order.
  *
  * **Details**
  *
- * The test environment records it (`TestEnvironment.layer`): the `TestLogger` every
- * log, and the `TestConsole` every call. Setup records its output too, which
- * goes with the tests it fails when it fails.
- * Logs are captured even with `Test.live`, unless the test replaces the
- * loggers itself; the live console prints instead of being captured.
+ * The `TestLogger` of the test environment records it
+ * (`TestEnvironment.layer`). Setup records its logs too, which go with the
+ * tests it fails when it fails. Logs are captured even with `Test.live`,
+ * unless the test replaces the loggers itself. What a test writes to the
+ * `Console` is not output: its `TestConsole` keeps it, for the test to check.
  *
  * @stability unstable
  * @category built-ins

@@ -432,7 +432,7 @@ export const testExecutor = Test.suite("TestExecutor", [
       events.find((event) => event._tag === "TestEnded" && event.id === id) as TestExecutor.TestEnded
     const outputOf = (event: TestExecutor.TestEnded) =>
       TestAnnotation.get(event.result.annotations, TestAnnotation.output).map((entry) =>
-        `${entry.source} ${entry.level} ${entry.message}`
+        `${entry.level} ${entry.message}`
       )
     return [
       Test.test("a test run again keeps what the run that decided its result recorded", function*() {
@@ -450,20 +450,20 @@ export const testExecutor = Test.suite("TestExecutor", [
         }).pipe(Test.retries(2))
         const ended = endedOf(yield* Stream.runCollect(TestExecutor.stream(spec)), "")
         assert.strictEqual(ended.result._tag, "Succeeded")
-        assert.deepStrictEqual(outputOf(ended), ["log Info run 3"])
+        assert.deepStrictEqual(outputOf(ended), ["Info run 3"])
         assert.strictEqual(TestAnnotation.get(ended.result.annotations, queries), 1)
         assert.strictEqual(TestAnnotation.get(ended.result.annotations, TestAnnotation.retried), 2)
       }),
       Test.test("tests sharing an environment each keep their own output", function*() {
         const spec = Test.suite("s", [
-          Test.test("a", Effect.andThen(Effect.log("from a"), Console.log("a printed"))),
+          Test.test("a", Effect.log("from a")),
           Test.test("b", Effect.log("from b"))
         ]).pipe(Test.sequential, Test.provideShared(TestEnvironment.layer))
         const events = yield* Stream.runCollect(TestExecutor.stream(spec))
-        assert.deepStrictEqual(outputOf(endedOf(events, "0")), ["log Info from a", "console log a printed"])
-        assert.deepStrictEqual(outputOf(endedOf(events, "1")), ["log Info from b"])
+        assert.deepStrictEqual(outputOf(endedOf(events, "0")), ["Info from a"])
+        assert.deepStrictEqual(outputOf(endedOf(events, "1")), ["Info from b"])
       }),
-      Test.test("captures each test's logs and console calls in order, instead of printing them", function*() {
+      Test.test("captures each test's logs in order, and leaves its console calls to its TestConsole", function*() {
         const spec = Test.test("a", function*() {
           yield* Effect.log("one")
           yield* Console.error("two", { n: 2 })
@@ -477,8 +477,8 @@ export const testExecutor = Test.suite("TestExecutor", [
         const events = yield* Stream.runCollect(TestExecutor.stream(spec))
         const ended = endedOf(events, "")
         assert.strictEqual(ended.result._tag, "Succeeded")
-        assert.deepStrictEqual(outputOf(ended), ["log Info one", "console error two {\"n\":2}", "log Warn three"])
-        assert.deepStrictEqual(TestAnnotation.get(ended.result.annotations, TestAnnotation.output)[2].annotations, {
+        assert.deepStrictEqual(outputOf(ended), ["Info one", "Warn three"])
+        assert.deepStrictEqual(TestAnnotation.get(ended.result.annotations, TestAnnotation.output)[1].annotations, {
           key: "value"
         })
       }),
@@ -493,14 +493,14 @@ export const testExecutor = Test.suite("TestExecutor", [
         const events = yield* Stream.runCollect(
           TestExecutor.stream(Test.suite("s", [writes("a"), writes("b")]).pipe(Test.concurrent()))
         )
-        assert.deepStrictEqual(outputOf(endedOf(events, "0")), ["log Info a 0", "log Info a 1", "log Info a 2"])
-        assert.deepStrictEqual(outputOf(endedOf(events, "1")), ["log Info b 0", "log Info b 1", "log Info b 2"])
+        assert.deepStrictEqual(outputOf(endedOf(events, "0")), ["Info a 0", "Info a 1", "Info a 2"])
+        assert.deepStrictEqual(outputOf(endedOf(events, "1")), ["Info b 0", "Info b 1", "Info b 2"])
       }),
       Test.test("captures logs with Test.live too", function*() {
         const events = yield* Stream.runCollect(
           TestExecutor.stream(Test.test("a", Effect.log("captured")).pipe(Test.live))
         )
-        assert.deepStrictEqual(outputOf(endedOf(events, "")), ["log Info captured"])
+        assert.deepStrictEqual(outputOf(endedOf(events, "")), ["Info captured"])
       }),
       Test.test("the output of failing setup goes with the tests it fails", function*() {
         const spec = Test.suite("s", [Test.test("a", Effect.void)]).pipe(
@@ -509,12 +509,12 @@ export const testExecutor = Test.suite("TestExecutor", [
         const events = yield* Stream.runCollect(TestExecutor.stream(spec))
         const ended = endedOf(events, "0")
         assert.strictEqual(ended.result._tag, "Failed")
-        assert.deepStrictEqual(outputOf(ended), ["log Info connecting"])
+        assert.deepStrictEqual(outputOf(ended), ["Info connecting"])
       }),
       Test.test("a run can give its tests and setup another environment than the default", function*() {
         const logs = Test.test("a", Effect.log("logged"))
         const defaults = yield* Stream.runCollect(TestExecutor.stream(logs))
-        assert.deepStrictEqual(outputOf(endedOf(defaults, "")), ["log Info logged"])
+        assert.deepStrictEqual(outputOf(endedOf(defaults, "")), ["Info logged"])
         // with no loggers, nothing is captured
         const silent = Logger.layer([])
         const without = yield* Stream.runCollect(TestExecutor.stream(logs, { environment: silent }))

@@ -125,7 +125,7 @@ const plural = (count: number, word: string) => `${count} ${word}`
 
 /**
  * Renders the output a test captured (`TestAnnotation.output`) as text: one
- * line per log or console call, labelled with its level or console method.
+ * line per log, labelled with its level.
  *
  * @stability unstable
  * @category rendering
@@ -133,7 +133,7 @@ const plural = (count: number, word: string) => `${count} ${word}`
  */
 export const renderOutput = (output: ReadonlyArray<TestAnnotation.OutputEntry>): string =>
   output.map((entry) => {
-    const label = entry.source === "log" ? entry.level.toUpperCase() : `console.${entry.level}`
+    const label = entry.level.toUpperCase()
     const annotations = entry.annotations === undefined
       ? ""
       : ` (${Object.entries(entry.annotations).map(([key, value]) => `${key}: ${value}`).join(", ")})`
