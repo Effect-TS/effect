@@ -40,9 +40,10 @@ describe("HtmlServerVite.plugin", () => {
       )
       await server.listen()
       try {
+        const origin = server.resolvedUrls!.local[0]!
         // Close each connection so fetch does not reuse a socket closed by `server.restart()`.
         const get = (url: string) =>
-          fetch(new URL(url, server.resolvedUrls!.local[0]!), {
+          fetch(new URL(url, origin), {
             headers: { connection: "close" }
           })
 
