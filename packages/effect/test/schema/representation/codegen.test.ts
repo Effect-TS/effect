@@ -1283,6 +1283,7 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
         Schema.suspend(() => Schema.String),
         Schema.ErrorInstance({ includeStack: true }),
         Schema.ErrorInstance({ excludeCause: true }),
+        Schema.ErrorInstance({ includeProperties: true }),
         Schema.Redacted(Schema.String, { label: "password", disallowJsonEncode: true })
       ]
       const source = generate(schemas[0], ...schemas.slice(1)).print()

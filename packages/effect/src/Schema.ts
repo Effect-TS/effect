@@ -9248,30 +9248,48 @@ export interface ErrorOptions {
    * @default false
    */
   readonly excludeCause?: boolean | undefined
+  /**
+   * Includes other own enumerable properties, such as `_tag` and the fields of
+   * a tagged error, in encoded `Error` values when set to `true`.
+   *
+   * **Details**
+   *
+   * Every own enumerable property except `name`, `message`, `stack` and
+   * `cause` is encoded. Values that are `undefined` are skipped, `Error`
+   * values are encoded like a defect, and values that cannot be represented as
+   * JSON fall back to Effect's formatted string representation. Decoding
+   * defines the properties on the decoded `Error` as plain JSON values.
+   *
+   * **Gotchas**
+   *
+   * The decoded value is a plain `Error`, not an instance of the original
+   * class. Properties can carry data that should not leave the process, so
+   * they are only encoded when this option is enabled.
+   *
+   * @default false
+   * @since 4.1.8
+   */
+  readonly includeProperties?: boolean | undefined
 }
 
-type NormalizedErrorOptions =
-  | { readonly includeStack: true }
-  | { readonly excludeCause: true }
-  | { readonly includeStack: true; readonly excludeCause: true }
+type NormalizedErrorOptions = {
+  readonly includeStack?: true
+  readonly excludeCause?: true
+  readonly includeProperties?: true
+}
 
-type ErrorOptionsKey = 0 | 1 | 2 | 3
+const getErrorOptionsKey = (options?: ErrorOptions): number =>
+  (options?.includeStack === true ? 1 : 0) |
+  (options?.excludeCause === true ? 2 : 0) |
+  (options?.includeProperties === true ? 4 : 0)
 
-const getErrorOptionsKey = (options?: ErrorOptions): ErrorOptionsKey =>
-  ((options?.includeStack === true ? 1 : 0) |
-    (options?.excludeCause === true ? 2 : 0)) as ErrorOptionsKey
-
-const getErrorOptions = (key: ErrorOptionsKey): NormalizedErrorOptions | undefined => {
-  switch (key) {
-    case 0:
-      return undefined
-    case 1:
-      return { includeStack: true }
-    case 2:
-      return { excludeCause: true }
-    case 3:
-      return { includeStack: true, excludeCause: true }
-  }
+const getErrorOptions = (key: number): NormalizedErrorOptions | undefined => {
+  if (key === 0) return undefined
+  const options: { includeStack?: true; excludeCause?: true; includeProperties?: true } = {}
+  if (key & 1) options.includeStack = true
+  if (key & 2) options.excludeCause = true
+  if (key & 4) options.includeProperties = true
+  return options
 }
 
 const errorSchemaCache: Array<ErrorInstance | undefined> = []
@@ -9284,8 +9302,28 @@ const errorSchemaCache: Array<ErrorInstance | undefined> = []
  *
  * Encodes an `Error` as an object with `message`, optional `name`, and optional
  * `cause` properties, and decodes that object back into an `Error`. Stack
- * traces are omitted by default for security. Pass `{ includeStack: true }` to
- * include stack traces, or `{ excludeCause: true }` to omit causes.
+ * traces and other own properties are omitted by default for security. Pass
+ * `{ includeStack: true }` to include stack traces, `{ includeProperties: true }`
+ * to include other own enumerable properties such as the fields of a tagged
+ * error, or `{ excludeCause: true }` to omit causes.
+ *
+ * **Example** (Carrying the fields of a tagged error)
+ *
+ * ```ts
+ * import { Data, Schema } from "effect"
+ *
+ * class NotFound extends Data.TaggedError("NotFound")<{ readonly id: number }> {}
+ *
+ * const codec = Schema.toCodecJson(Schema.ErrorInstance({ includeProperties: true }))
+ *
+ * const encoded = Schema.encodeSync(codec)(new NotFound({ id: 1 }))
+ * console.log(encoded)
+ * // { message: "", name: "NotFound", id: 1, _tag: "NotFound" }
+ *
+ * const decoded = Schema.decodeSync(codec)(encoded)
+ * console.log(decoded instanceof NotFound, (decoded as any)._tag, (decoded as any).id)
+ * // false NotFound 1
+ * ```
  *
  * @stability stable
  * @category schemas
@@ -9304,7 +9342,11 @@ export function ErrorInstance(options?: ErrorOptions): ErrorInstance {
       payload: normalizedOptions ?? null
     },
     expected: "Error",
-    toCodecJson: () => link<globalThis.Error>()(JsonError, SchemaTransformation.errorFromJsonError(normalizedOptions))
+    toCodecJson: () =>
+      link<globalThis.Error>()(
+        normalizedOptions?.includeProperties ? JsonErrorWithProperties : JsonError,
+        SchemaTransformation.errorFromJsonError(normalizedOptions)
+      )
   })
   errorSchemaCache[key] = schema
   return schema
@@ -9343,6 +9385,11 @@ const defectSchemaCache: Array<Defect | undefined> = []
  * defects, or `{ excludeCause: true }` to omit causes. Other values are
  * serialized through Effect's JSON formatter and then parsed back into JSON
  * when possible.
+ *
+ * Pass `{ includeProperties: true }` to also encode the other own enumerable
+ * properties of an `Error`, such as `_tag` and the fields of a tagged error.
+ * Decoding then defines those properties on the decoded `Error`, which is
+ * still a plain `Error` because the original class is not known.
  *
  * **Gotchas**
  *
@@ -18662,6 +18709,8 @@ const JsonError = Struct({
   stack: optionalKey(String),
   cause: optionalKey(Json)
 })
+
+const JsonErrorWithProperties = StructWithRest(JsonError, [Record(String, Json)])
 /**
  * Schema that accepts any mutable JSON-compatible value. See {@link Json} for
  * the immutable variant.
