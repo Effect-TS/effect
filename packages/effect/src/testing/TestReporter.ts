@@ -3,8 +3,8 @@
  *
  * **Details**
  *
- * A {@link Reporter} sees every `TestRunner.Event` ({@link Reporter.onEvent})
- * and the `TestRunner.Summary` at the end ({@link Reporter.onEnd}).
+ * A {@link Reporter} sees every `TestEvent.RunEvent` ({@link Reporter.onEvent})
+ * and the `TestEvent.RunSummary` at the end ({@link Reporter.onEnd}).
  * {@link run} runs jobs with reporters. {@link console} writes plain text to
  * the `Console`.
  *
@@ -41,8 +41,8 @@ import * as TestRunner from "./TestRunner.ts"
  * @since 4.1.8
  */
 export interface Reporter {
-  readonly onEvent: (event: TestRunner.Event) => Effect.Effect<void>
-  readonly onEnd: (summary: TestRunner.Summary) => Effect.Effect<void>
+  readonly onEvent: (event: TestEvent.RunEvent) => Effect.Effect<void>
+  readonly onEnd: (summary: TestEvent.RunSummary) => Effect.Effect<void>
 }
 
 /**
@@ -57,7 +57,7 @@ export const run = (
   jobs: Iterable<TestRunner.Job>,
   reporters: ReadonlyArray<Reporter>,
   options?: TestRunner.RunOptions
-): Effect.Effect<TestRunner.Summary, never, TestRunner.Workers> =>
+): Effect.Effect<TestEvent.RunSummary, never, TestRunner.Workers> =>
   TestRunner.run(jobs, {
     ...options,
     onEvent: (event) => Effect.forEach(reporters, (reporter) => reporter.onEvent(event), { discard: true })
@@ -171,7 +171,7 @@ export const console = (options?: {
     const outputPolicy = options?.output ?? "failed"
     // The output of a test, read with the codec it crossed with
     const outputOf = (
-      event: TestRunner.FileEvent & { readonly event: TestEvent.TestEnded<TestAnnotation.Encoded> }
+      event: TestEvent.FileEvent & { readonly event: TestEvent.TestEnded<TestAnnotation.Encoded> }
     ) =>
       TestAnnotation.decode(event.event.annotations, TestAnnotation.output, event.codecFor).pipe(
         Effect.map((output) => output.length === 0 ? [] : ["      Output:", indent(renderOutput(output), "        ")]),
@@ -180,7 +180,7 @@ export const console = (options?: {
 
     const onTestEnded = (
       report: FileReport,
-      fileEvent: TestRunner.FileEvent & { readonly event: TestEvent.TestEnded<TestAnnotation.Encoded> }
+      fileEvent: TestEvent.FileEvent & { readonly event: TestEvent.TestEnded<TestAnnotation.Encoded> }
     ): Effect.Effect<void> => {
       const event = fileEvent.event
       const result = event.result
@@ -204,7 +204,7 @@ export const console = (options?: {
       }
     }
 
-    const onEvent = (event: TestRunner.Event): Effect.Effect<void> => {
+    const onEvent = (event: TestEvent.RunEvent): Effect.Effect<void> => {
       switch (event._tag) {
         case "FileStarted":
           files.set(event.file, { project: event.project, passed: 0, failed: 0, ignored: 0, lines: [] })
@@ -245,7 +245,7 @@ export const console = (options?: {
       }
     }
 
-    const onEnd = (summary: TestRunner.Summary): Effect.Effect<void> =>
+    const onEnd = (summary: TestEvent.RunSummary): Effect.Effect<void> =>
       Console.log(
         `\nTests: ${summary.passed} passed, ${summary.failed} failed${
           summary.ignored > 0 ? `, ${summary.ignored} ignored` : ""

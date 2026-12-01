@@ -1,10 +1,14 @@
 /**
- * What happens while specs run: suites and tests starting and ending, with
- * their results, and the {@link Summary} they add up to.
+ * What happens while tests run, at two levels: the specs of a file
+ * ({@link Event}, adding up to a {@link Summary}), and the files of a run
+ * ({@link RunEvent}, adding up to a {@link RunSummary}).
  *
  * **Details**
  *
  * - `TestExecutor` reports {@link Event}s as it runs specs.
+ * - `TestRunner` reports {@link RunEvent}s as it runs files on workers: each
+ *   file starts, reports the events of its specs as they crossed from its
+ *   worker ({@link FileEvent}), may fail ({@link FileFailed}), and ends.
  * - An event holds its annotations as an `AnnotationMap` where it happened,
  *   and crosses a process boundary as a {@link PartialEvent}, its annotations
  *   serialized with the codec of the transport ({@link serializeEvent}), as
@@ -13,6 +17,7 @@
  * @stability unstable
  * @since 4.1.8
  */
+import type * as Cause from "../Cause.ts"
 import type * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
@@ -244,5 +249,144 @@ export const summarize = <A>(summary: Summary<A>, event: Event<A>): Summary<A> =
       return { ...summary, ignored: summary.ignored + 1 }
     case "Failed":
       return { ...summary, failed: summary.failed + 1, failures: [...summary.failures, event] }
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Files
+// -----------------------------------------------------------------------------
+
+/**
+ * A file started running.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface FileStarted {
+  readonly _tag: "FileStarted"
+  readonly file: string
+  readonly project?: string | undefined
+}
+
+/**
+ * What a file reported while it ran, as it crossed from the worker running it:
+ * `event` with its annotations serialized, and `codecFor`, the codec of the
+ * transport it crossed, which reads them (`TestAnnotation.decode`), as cluster
+ * keeps the codec of an incoming request (`IncomingRequest.codecFor`).
+ *
+ * **Details**
+ *
+ * Ids in `event` are positions in the file, so `file` and the id together
+ * name a suite or a test.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface FileEvent {
+  readonly _tag: "FileEvent"
+  readonly file: string
+  readonly event: PartialEvent
+  readonly codecFor: RpcSerialization.CodecFor
+}
+
+/**
+ * A file could not run to its end: it could not be loaded, it timed out, or
+ * its worker failed.
+ *
+ * **Details**
+ *
+ * Whatever the file reported before stays reported. Tests and suites it
+ * started without ending them end first, the tests as failed because they did
+ * not finish, so every start has an end.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface FileFailed {
+  readonly _tag: "FileFailed"
+  readonly file: string
+  readonly cause: Cause.Cause<unknown>
+}
+
+/**
+ * A file stopped running, after it ended or failed. Every {@link FileStarted}
+ * has one.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface FileEnded {
+  readonly _tag: "FileEnded"
+  readonly file: string
+}
+
+/**
+ * What happens while files run: each file starts, reports the events of its
+ * specs, may fail, and ends.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export type RunEvent = FileStarted | FileEvent | FileFailed | FileEnded
+
+// -----------------------------------------------------------------------------
+// Run summary
+// -----------------------------------------------------------------------------
+
+/**
+ * The counts of a run of files, and what failed.
+ *
+ * **Details**
+ *
+ * `failed` counts failed tests and suites, as {@link Summary} does, and
+ * files that failed ({@link FileFailed}). `failures` holds each of them.
+ *
+ * @stability unstable
+ * @category summary
+ * @since 4.1.8
+ */
+export interface RunSummary {
+  readonly passed: number
+  readonly failed: number
+  readonly ignored: number
+  readonly failures: ReadonlyArray<FileEvent | FileFailed>
+}
+
+/**
+ * The summary of a run of files before anything ran.
+ *
+ * @stability unstable
+ * @category summary
+ * @since 4.1.8
+ */
+export const emptyRunSummary: RunSummary = { passed: 0, failed: 0, ignored: 0, failures: [] }
+
+/**
+ * Adds an event of a run of files to its summary.
+ *
+ * @stability unstable
+ * @category summary
+ * @since 4.1.8
+ */
+export const summarizeRun = (summary: RunSummary, event: RunEvent): RunSummary => {
+  switch (event._tag) {
+    case "FileEvent": {
+      const counted = summarize(emptySummary, event.event)
+      return {
+        passed: summary.passed + counted.passed,
+        failed: summary.failed + counted.failed,
+        ignored: summary.ignored + counted.ignored,
+        failures: counted.failures.length === 0 ? summary.failures : [...summary.failures, event]
+      }
+    }
+    case "FileFailed":
+      return { ...summary, failed: summary.failed + 1, failures: [...summary.failures, event] }
+    default:
+      return summary
   }
 }

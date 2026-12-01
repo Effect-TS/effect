@@ -20,10 +20,10 @@ describe("NodeTestRunner", () => {
         assert.strictEqual(summary.passed, 2)
         assert.strictEqual(summary.failed, 2)
         // files run at once, so their failures come in either order
-        const division = summary.failures.find((failure) => failure._tag === "FileEvent") as TestRunner.FileEvent
+        const division = summary.failures.find((failure) => failure._tag === "FileEvent") as TestEvent.FileEvent
         assert.strictEqual(division.file, fixture("math"))
         assert.strictEqual((division.event as TestEvent.TestEnded).id, "division")
-        const crash = summary.failures.find((failure) => failure._tag === "FileFailed") as TestRunner.FileFailed
+        const crash = summary.failures.find((failure) => failure._tag === "FileFailed") as TestEvent.FileFailed
         assert.strictEqual(crash.file, fixture("crash"))
       }).pipe(Effect.provide(workers)), { timeout: 30_000 })
   }

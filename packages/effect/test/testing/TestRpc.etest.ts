@@ -126,8 +126,8 @@ export const testRpc = Test.suite("TestRpc", [
         assert.strictEqual(summary.passed, 2)
         assert.strictEqual(summary.failed, 2)
         const [failedTest, failedFile] = summary.failures as [
-          TestRunner.FileEvent,
-          TestRunner.FileFailed
+          TestEvent.FileEvent,
+          TestEvent.FileFailed
         ]
         assert.strictEqual(failedTest.file, "math.ts")
         const failedEvent = failedTest.event as TestEvent.TestEnded<TestAnnotation.Encoded>

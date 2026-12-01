@@ -58,7 +58,7 @@ const files: Files = {
   }
 }
 
-const describeEvent = (event: TestRunner.Event) =>
+const describeEvent = (event: TestEvent.RunEvent) =>
   event._tag === "FileEvent"
     ? `${event.file}: ${event.event._tag} ${event.event.id}`
     : `${event._tag} ${event.file}`
@@ -97,7 +97,7 @@ export const testRunner = Test.suite("TestRunner", [
     })
     assert.strictEqual(summary.passed, 2)
     assert.strictEqual(summary.failed, 1)
-    const failure = summary.failures[0] as TestRunner.FileEvent
+    const failure = summary.failures[0] as TestEvent.FileEvent
     assert.strictEqual(failure.file, "b.ts")
     assert.strictEqual(failure.event.id, "math/1")
     assert.sameMembers(started, ["unit", undefined])
@@ -109,10 +109,10 @@ export const testRunner = Test.suite("TestRunner", [
       "FileFailed missing.ts",
       "FileEnded missing.ts"
     ])
-    const summary = events.reduce(TestRunner.summarize, TestRunner.emptySummary)
+    const summary = events.reduce(TestEvent.summarizeRun, TestEvent.emptyRunSummary)
     assert.strictEqual(summary.passed, 1)
     assert.strictEqual(summary.failed, 1)
-    assert.include(Cause.pretty((summary.failures[0] as TestRunner.FileFailed).cause), "no such file")
+    assert.include(Cause.pretty((summary.failures[0] as TestEvent.FileFailed).cause), "no such file")
   }).pipe(Test.provide(inMemory(files))),
   Test.test("when a worker fails, the tests and suites its file started end, then the file fails", function*() {
     const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts")]))
@@ -125,10 +125,10 @@ export const testRunner = Test.suite("TestRunner", [
       "FileFailed a.ts",
       "FileEnded a.ts"
     ])
-    const ended = (events[3] as TestRunner.FileEvent).event as { readonly result: TestResult.Result }
+    const ended = (events[3] as TestEvent.FileEvent).event as { readonly result: TestResult.Result }
     assert.strictEqual(ended.result._tag, "Failed")
     assert.include(Cause.pretty((ended.result as TestResult.Failure).cause), "did not finish: its file failed")
-    assert.include(Cause.pretty((events[5] as TestRunner.FileFailed).cause), "worker exited")
+    assert.include(Cause.pretty((events[5] as TestEvent.FileFailed).cause), "worker exited")
   }).pipe(Test.provide(Layer.succeed(
     TestRunner.Workers,
     TestRunner.Workers.of({
@@ -154,8 +154,8 @@ export const testRunner = Test.suite("TestRunner", [
     const summary = yield* TestRunner.run([{ ...job("slow.ts"), timeout: "50 millis" }])
     assert.strictEqual(summary.failed, 2)
     const [test, file] = summary.failures as [
-      TestRunner.FileEvent,
-      TestRunner.FileFailed
+      TestEvent.FileEvent,
+      TestEvent.FileFailed
     ]
     assert.strictEqual(test.event._tag, "TestEnded")
     assert.include(Cause.pretty(file.cause), "slow.ts took longer than 50ms")
@@ -241,7 +241,7 @@ export const testRunner = Test.suite("TestRunner", [
         const summary = yield* TestRunner.run([{ ...job("a.ts"), loader: redirect }])
         assert.strictEqual(summary.passed, 1)
         assert.strictEqual(summary.failed, 1)
-        assert.strictEqual((summary.failures[0] as TestRunner.FileEvent).file, "a.ts")
+        assert.strictEqual((summary.failures[0] as TestEvent.FileEvent).file, "a.ts")
       }).pipe(Test.provide(inMemory(files))),
       Test.test("a loader layer is built once for the jobs that share it, and stays open until the run ends", function*() {
         const { layer, stats } = counted()
@@ -285,14 +285,14 @@ export const testRunner = Test.suite("TestRunner", [
         const summary = yield* TestRunner.run([{ ...job("a.ts"), loader: broken }, job("a.ts")], { maxWorkers: 1 })
         assert.strictEqual(summary.passed, 1)
         assert.strictEqual(summary.failed, 1)
-        assert.include(Cause.pretty((summary.failures[0] as TestRunner.FileFailed).cause), "the loader did not start")
+        assert.include(Cause.pretty((summary.failures[0] as TestEvent.FileFailed).cause), "the loader did not start")
       }).pipe(Test.provide(inMemory(files)))
     ]
   }),
   Test.test("a file that exports no tests fails", function*() {
     const summary = yield* TestRunner.run([job("empty.ts")])
     assert.strictEqual(summary.failed, 1)
-    const failure = summary.failures[0] as TestRunner.FileEvent
+    const failure = summary.failures[0] as TestEvent.FileEvent
     assert.strictEqual(failure.event._tag, "SuiteFailed")
   }).pipe(Test.provide(inMemory({ "empty.ts": {} }))),
   Test.test("after bail failures, no new file starts", function*() {

@@ -16,10 +16,10 @@
  *   jobs reuse an idle worker with the same {@link Workers} and loader. The
  *   layers of a run share one memo map: a layer is built when a file first
  *   needs it, once however many jobs use it, and stays open until the run
- *   ends. Each file's events come in a {@link FileEvent}, between a
- *   {@link FileStarted} and a {@link FileEnded}. A file that can't be loaded,
- *   times out, or whose worker fails reports a {@link FileFailed}.
- * - {@link run} returns the {@link Summary} of a run.
+ *   ends. Each file's events come in a `TestEvent.FileEvent`, between a
+ *   `TestEvent.FileStarted` and a `TestEvent.FileEnded`. A file that can't be loaded,
+ *   times out, or whose worker fails reports a `TestEvent.FileFailed`.
+ * - {@link run} returns the `TestEvent.RunSummary` of a run.
  *
  * **Example** (Running files on the workers provided)
  *
@@ -45,7 +45,6 @@ import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
 import * as Layer from "../Layer.ts"
-import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import type { WorkerError } from "../workers/WorkerError.ts"
@@ -110,144 +109,6 @@ export interface Job {
   readonly loader?: Layer.Layer<TestLoader.Loader, unknown> | undefined
   readonly run?: TestExecutor.RunOptions | undefined
   readonly timeout?: Duration.Input | undefined
-}
-
-// -----------------------------------------------------------------------------
-// Events
-// -----------------------------------------------------------------------------
-
-/**
- * A file started running.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export interface FileStarted {
-  readonly _tag: "FileStarted"
-  readonly file: string
-  readonly project?: string | undefined
-}
-
-/**
- * What a file reported while it ran, as it crossed from the worker running it:
- * `event` with its annotations serialized, and `codecFor`, the codec of the
- * transport it crossed, which reads them (`TestAnnotation.decode`), as cluster
- * keeps the codec of an incoming request (`IncomingRequest.codecFor`).
- *
- * **Details**
- *
- * Ids in `event` are positions in the file, so `file` and the id together
- * name a suite or a test.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export interface FileEvent {
-  readonly _tag: "FileEvent"
-  readonly file: string
-  readonly event: TestEvent.PartialEvent
-  readonly codecFor: RpcSerialization.CodecFor
-}
-
-/**
- * A file could not run to its end: it could not be loaded, it timed out, or
- * its worker failed.
- *
- * **Details**
- *
- * Whatever the file reported before stays reported. Tests and suites it
- * started without ending them end first, the tests as failed because they did
- * not finish, so every start has an end.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export interface FileFailed {
-  readonly _tag: "FileFailed"
-  readonly file: string
-  readonly cause: Cause.Cause<unknown>
-}
-
-/**
- * A file stopped running, after it ended or failed. Every {@link FileStarted}
- * has one.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export interface FileEnded {
-  readonly _tag: "FileEnded"
-  readonly file: string
-}
-
-/**
- * What happens while files run.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export type Event = FileStarted | FileEvent | FileFailed | FileEnded
-
-// -----------------------------------------------------------------------------
-// Summary
-// -----------------------------------------------------------------------------
-
-/**
- * The counts of a run of files, and what failed.
- *
- * **Details**
- *
- * `failed` counts failed tests and suites, as `TestEvent.Summary` does, and
- * files that failed ({@link FileFailed}). `failures` holds each of them.
- *
- * @stability unstable
- * @category summary
- * @since 4.1.8
- */
-export interface Summary {
-  readonly passed: number
-  readonly failed: number
-  readonly ignored: number
-  readonly failures: ReadonlyArray<FileEvent | FileFailed>
-}
-
-/**
- * The summary of a run before anything ran.
- *
- * @stability unstable
- * @category summary
- * @since 4.1.8
- */
-export const emptySummary: Summary = { passed: 0, failed: 0, ignored: 0, failures: [] }
-
-/**
- * Adds an event to a summary.
- *
- * @stability unstable
- * @category summary
- * @since 4.1.8
- */
-export const summarize = (summary: Summary, event: Event): Summary => {
-  switch (event._tag) {
-    case "FileEvent": {
-      const counted = TestEvent.summarize(TestEvent.emptySummary, event.event)
-      return {
-        passed: summary.passed + counted.passed,
-        failed: summary.failed + counted.failed,
-        ignored: summary.ignored + counted.ignored,
-        failures: counted.failures.length === 0 ? summary.failures : [...summary.failures, event]
-      }
-    }
-    case "FileFailed":
-      return { ...summary, failed: summary.failed + 1, failures: [...summary.failures, event] }
-    default:
-      return summary
-  }
 }
 
 // -----------------------------------------------------------------------------
@@ -364,10 +225,13 @@ type Layers = Effect.Success<ReturnType<typeof makeLayers>>
 // The tests and suites of a file that started without ending, to end them
 // when the file fails.
 const makeOpenEvents = () => {
-  const suites: Array<FileEvent & { readonly event: TestEvent.SuiteStarted }> = []
-  const tests = new Map<string, FileEvent & { readonly event: TestEvent.TestStarted<TestAnnotation.Encoded> }>()
+  const suites: Array<TestEvent.FileEvent & { readonly event: TestEvent.SuiteStarted }> = []
+  const tests = new Map<
+    string,
+    TestEvent.FileEvent & { readonly event: TestEvent.TestStarted<TestAnnotation.Encoded> }
+  >()
   return {
-    record: (fileEvent: FileEvent): void => {
+    record: (fileEvent: TestEvent.FileEvent): void => {
       const event = fileEvent.event
       switch (event._tag) {
         case "SuiteStarted":
@@ -391,8 +255,8 @@ const makeOpenEvents = () => {
       }
     },
     // The tests fail as unfinished; the file reports the cause
-    end: (): Array<FileEvent> => [
-      ...Array.from(tests.values(), ({ event, ...started }): FileEvent => ({
+    end: (): Array<TestEvent.FileEvent> => [
+      ...Array.from(tests.values(), ({ event, ...started }): TestEvent.FileEvent => ({
         ...started,
         event: {
           _tag: "TestEnded",
@@ -403,7 +267,7 @@ const makeOpenEvents = () => {
           annotations: event.annotations
         }
       })),
-      ...suites.reverse().map(({ event, ...started }): FileEvent => ({
+      ...suites.reverse().map(({ event, ...started }): TestEvent.FileEvent => ({
         ...started,
         event: { _tag: "SuiteEnded", id: event.id, labels: event.labels }
       }))
@@ -416,7 +280,7 @@ const runJob = (
   layers: Layers,
   defaultWorkers: Workers["Service"],
   job: Job
-): Stream.Stream<Event> => {
+): Stream.Stream<TestEvent.RunEvent> => {
   const { file } = job
   const isolate = job.isolate ?? true
   const open = makeOpenEvents()
@@ -435,8 +299,8 @@ const runJob = (
         )
     })
     return timed.pipe(
-      Stream.map((event): Event => {
-        const fileEvent: FileEvent = { _tag: "FileEvent", file, event, codecFor: worker.client.codecFor }
+      Stream.map((event): TestEvent.RunEvent => {
+        const fileEvent: TestEvent.FileEvent = { _tag: "FileEvent", file, event, codecFor: worker.client.codecFor }
         open.record(fileEvent)
         return fileEvent
       }),
@@ -444,25 +308,28 @@ const runJob = (
       Stream.onExit((exit) => pool.release(worker, isolate, Exit.isSuccess(exit)))
     )
   }))
-  return Stream.make<Array<Event>>(
+  return Stream.make<Array<TestEvent.RunEvent>>(
     job.project === undefined ? { _tag: "FileStarted", file } : { _tag: "FileStarted", file, project: job.project }
   ).pipe(
     Stream.concat(
       Stream.catchCause(events, (cause: Cause.Cause<unknown>) =>
         // an interruption has no errors, and stops the run rather than failing the file
-        Cause.hasInterruptsOnly(cause) ? Stream.failCause(cause as Cause.Cause<never>) : Stream.fromIterable<Event>([
-          ...open.end(),
-          { _tag: "FileFailed", file, cause }
-        ]))
+        Cause.hasInterruptsOnly(cause) ?
+          Stream.failCause(cause as Cause.Cause<never>) :
+          Stream.fromIterable<TestEvent.RunEvent>([
+            ...open.end(),
+            { _tag: "FileFailed", file, cause }
+          ]))
     ),
-    Stream.concat(Stream.make<Array<Event>>({ _tag: "FileEnded", file }))
+    Stream.concat(Stream.make<Array<TestEvent.RunEvent>>({ _tag: "FileEnded", file }))
   )
 }
 
-const failuresOf = (event: Event): number => summarize(emptySummary, event).failed
+const failuresOf = (event: TestEvent.RunEvent): number =>
+  TestEvent.summarizeRun(TestEvent.emptyRunSummary, event).failed
 
 /**
- * Runs jobs as a stream of their {@link Event}s, on workers spawned by the
+ * Runs jobs as a stream of their `TestEvent.RunEvent`s, on workers spawned by the
  * {@link Workers} provided, or by a job's own.
  *
  * **Details**
@@ -476,7 +343,7 @@ const failuresOf = (event: Event): number => summarize(emptySummary, event).fail
  * @category running
  * @since 4.1.8
  */
-export const stream = (jobs: Iterable<Job>, options?: RunOptions): Stream.Stream<Event, never, Workers> =>
+export const stream = (jobs: Iterable<Job>, options?: RunOptions): Stream.Stream<TestEvent.RunEvent, never, Workers> =>
   Stream.unwrap(Effect.gen(function*() {
     const workers = yield* Workers
     const maxWorkers = options?.maxWorkers ?? workers.capacity
@@ -501,7 +368,7 @@ export const stream = (jobs: Iterable<Job>, options?: RunOptions): Stream.Stream
 
 /**
  * Runs jobs on workers spawned by the {@link Workers} provided and returns
- * their {@link Summary}. `onEvent` sees each {@link Event} as it happens.
+ * their `TestEvent.RunSummary`. `onEvent` sees each `TestEvent.RunEvent` as it happens.
  *
  * @stability unstable
  * @category running
@@ -509,9 +376,13 @@ export const stream = (jobs: Iterable<Job>, options?: RunOptions): Stream.Stream
  */
 export const run = (
   jobs: Iterable<Job>,
-  options?: RunOptions & { readonly onEvent?: ((event: Event) => Effect.Effect<void>) | undefined }
-): Effect.Effect<Summary, never, Workers> => {
+  options?: RunOptions & { readonly onEvent?: ((event: TestEvent.RunEvent) => Effect.Effect<void>) | undefined }
+): Effect.Effect<TestEvent.RunSummary, never, Workers> => {
   const events = stream(jobs, options)
   const onEvent = options?.onEvent
-  return Stream.runFold(onEvent === undefined ? events : Stream.tap(events, onEvent), () => emptySummary, summarize)
+  return Stream.runFold(
+    onEvent === undefined ? events : Stream.tap(events, onEvent),
+    () => TestEvent.emptyRunSummary,
+    TestEvent.summarizeRun
+  )
 }
