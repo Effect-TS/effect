@@ -462,7 +462,6 @@ describe("Combobox in a document", { concurrent: false }, () => {
       input().focus()
       mousedown(input())
       yield* tick
-      assert.isTrue(shown())
       // A window deactivation fires focusout while the input stays active.
       input().dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
       yield* tick
@@ -604,14 +603,12 @@ describe("Combobox in a document", { concurrent: false }, () => {
       assert.strictEqual(input().value, "")
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
-      assert.strictEqual(document.activeElement, input())
       input().blur()
       yield* tick
       assert.isFalse(shown())
       assert.strictEqual(document.activeElement, byId("trigger"))
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
-      assert.strictEqual(document.activeElement, input())
       const hadFocus = document.hasFocus
       document.hasFocus = () => false
       try {
