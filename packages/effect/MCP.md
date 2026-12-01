@@ -485,70 +485,28 @@ const ServerLayer = McpServer.layerHttp({
 ## OAuth authorization
 
 `McpServerAuth` protects an HTTP server as an OAuth resource server. An external authorization
-server, such as Auth0 or Keycloak, signs in users and issues JWT access tokens; the MCP server tells
-clients where that authorization server is, verifies the tokens it receives and gives handlers the
-caller of each request.
+server, such as Auth0, Entra ID, or Keycloak, signs in users and issues JWT access tokens; the MCP
+server publishes RFC 9728 Protected Resource Metadata, verifies bearer tokens against `Jwks`, and
+exposes the caller to handlers through `McpServerAuth.CurrentAccess`.
 
-```typescript
-import { Layer } from "effect"
-import { McpProtocol, McpServer, McpServerAuth } from "effect/ai"
-import { FetchHttpClient } from "effect/http"
-
-const FilesRead = McpServerAuth.scope("files:read")
-const FilesWrite = McpServerAuth.scope("files:write", { implies: [FilesRead] })
-
-const ServerLayer = McpServer.layerHttp({
-  name: "Files",
-  version: "1.0.0",
-  path: "/mcp",
-  protocols: [McpProtocol.v2026_07_28]
-}).pipe(
-  Layer.provide(McpServerAuth.layer({
-    resource: "https://mcp.example.com/mcp",
-    issuer: "https://auth.example.com/",
-    jwksUri: "https://auth.example.com/.well-known/jwks.json",
-    scopesSupported: [FilesRead]
-  })),
-  Layer.provide(
-    FetchHttpClient.layer.pipe(
-      Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" }))
-    )
-  )
-)
-```
-
-- The layer serves the Protected Resource Metadata document (RFC 9728) at
-  `/.well-known/oauth-protected-resource/mcp`: the well-known path goes between the host and the
-  path of `resource`. The document is public.
-- `resource` is the identifier clients use for the server. It must use `https`, or `http` on
-  localhost, and have no fragment.
-- `issuer` is listed as the only authorization server.
-- Every request to the endpoints the layer is provided to needs an `Authorization: Bearer` header,
-  including discovery. Without one the response is `401` with
-  `WWW-Authenticate: Bearer resource_metadata="..."`, which clients follow to the metadata
-  document. Tokens in the query string or the body are ignored.
-- The token must be a JWT signed by a key from `jwksUri` with one of `algorithms`, issued by
-  `issuer`, with `resource` in its `aud` and an `exp` in the future. Otherwise the response is `401` with `error="invalid_token"`. If the key set cannot
-  be loaded the response is `503`, so clients do not send the user to sign in again.
-- `access` decodes the token payload into `{ subject, scopes }`. The default,
-  `McpServerAuth.AccessTokenClaims`, reads `sub` and the space-separated `scope` of RFC 9068.
-- Set `requireAccessTokenType` to also require the `typ: at+jwt` header of RFC 9068.
-- `jwksUri` must be an `https` URL, and the layer needs an `HttpClient` to fetch the keys.
-- Scopes are declared once with `McpServerAuth.scope`, and `implies` names the narrower scopes a
-  broader one includes. `scopesSupported` lists the scopes a client should request for basic use.
-
-Tools read the caller from `McpServerAuth.CurrentAccess`. A tool lists it in `dependencies`, as
-with any request-level dependency:
+Use `McpServerAuth.layerHttp` (or `McpServerAuth.layerHttpRequestScoped` on serverless hosts) in
+place of `McpServer.layerHttp`. The constructor installs bearer authentication on the MCP route
+and publishes the metadata route outside that middleware so clients can discover the issuer before
+obtaining a token.
 
 ```typescript
 import { Effect, Layer, Schema } from "effect"
 import { McpProtocol, McpServer, McpServerAuth, Tool, Toolkit } from "effect/ai"
 import { FetchHttpClient } from "effect/http"
+import { Jwks } from "effect/jose"
 
-const WhoAmI = Tool.make("WhoAmI", { success: Schema.String, dependencies: [McpServerAuth.CurrentAccess] })
+const WhoAmI = Tool.make("WhoAmI", {
+  success: Schema.String,
+  dependencies: [McpServerAuth.CurrentAccess]
+})
 const Tools = Toolkit.make(WhoAmI)
 
-const ServerLayer = McpServer.layerHttp({
+const ServerLayer = McpServerAuth.layerHttp({
   name: "Files",
   version: "1.0.0",
   path: "/mcp",
@@ -557,13 +515,14 @@ const ServerLayer = McpServer.layerHttp({
     Layer.provide(Tools.toLayer({
       WhoAmI: () => Effect.map(McpServerAuth.CurrentAccess, (access) => access.subject)
     }))
-  )
-}).pipe(
-  Layer.provide(McpServerAuth.layer({
+  ),
+  auth: {
     resource: "https://mcp.example.com/mcp",
     issuer: "https://auth.example.com/",
-    jwksUri: "https://auth.example.com/.well-known/jwks.json"
-  })),
+    scopesSupported: ["files:read"]
+  }
+}).pipe(
+  Layer.provide(Jwks.layerRemote({ url: "https://auth.example.com/.well-known/jwks.json" })),
   Layer.provide(
     FetchHttpClient.layer.pipe(
       Layer.provide(Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" }))
@@ -572,12 +531,25 @@ const ServerLayer = McpServer.layerHttp({
 )
 ```
 
-- `CurrentAccess` holds `subject`, `scopes` and `claims`, the whole verified payload. The `subject`
-  identifies the user at the authorization server; load the application user from it.
-- Provide `McpServerAuth.layer` to the server layer, as above: it satisfies the `CurrentAccess`
-  requirement that `layerHttp` turns into an `HttpRouter` requirement. Provided to the
-  registrations instead, it still compiles, but the endpoint is not protected and tools fail with
-  a missing `CurrentAccess`.
+- The server serves the Protected Resource Metadata document (RFC 9728) at
+  `/.well-known/oauth-protected-resource/mcp`: the well-known path goes between the host and the
+  path of `resource`. The document is public.
+- `resource` is the canonical identifier clients use for the server. It must use `https` (or `http`
+  on loopback hosts) with no credentials or fragment.
+- `issuer` is listed in `authorization_servers` and checked against the token's `iss` claim.
+- `audience` defaults to `resource`. Set it explicitly when the authorization server issues tokens
+  with a separate API or client ID as `aud`.
+- Every request to the MCP route requires an `Authorization: Bearer` header. Requests without one
+  receive `401` with `WWW-Authenticate: Bearer resource_metadata="..."`. Tokens in the query
+  string or body are ignored.
+- Tokens must be asymmetrically signed JWTs verified against the `Jwks` service with valid `iss`,
+  `aud`, `exp`, and `sub` claims. Set `requireAccessTokenType: true` to also require `typ: at+jwt`
+  (RFC 9068). Invalid tokens receive `401` with `error="invalid_token"`; when `Jwks` fails with
+  `KeySetUnavailable`, the server logs the error and responds `503`.
+- `McpServerAuth.CurrentAccess` exposes `subject`, `scopes` (read from `scope`, falling back to
+  `scp` as a space-separated string or string array), and `claims` (the full verified payload).
+  Tools list `CurrentAccess` in `dependencies`, and the protected constructor discharges that
+  requirement.
 
 ## Elicitation requests
 
