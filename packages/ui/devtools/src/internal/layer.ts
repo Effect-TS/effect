@@ -663,7 +663,7 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
         logs.push(Context.get(sent, MessageLog.MessageLog))
         yield* Remote.connect(Control.socketUrl(server, "/control"), {
           ...controller,
-          changes: Stream.fromPubSub(states)
+          changes: states
         })
       }
       if (modelContext !== undefined && wireHistory !== undefined) {

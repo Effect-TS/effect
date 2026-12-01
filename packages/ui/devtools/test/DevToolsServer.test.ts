@@ -9,7 +9,7 @@ import * as Remote from "@effect/ui-devtools/internal/remote"
 import * as Server from "@effect/ui-devtools/internal/server"
 import { DevToolsServer, DevToolsVite } from "@effect/ui-devtools/node"
 import { assert, describe, it } from "@effect/vitest"
-import { Context, Effect, Exit, Layer, Schedule, Schema, SchemaGetter, Scope, Stream } from "effect"
+import { Context, Effect, Exit, Layer, Option, PubSub, Schedule, Schema, SchemaGetter, Scope } from "effect"
 import { McpClient, McpProtocol } from "effect/ai"
 import { HttpRouter } from "effect/http"
 import { AsyncResult } from "effect/reactivity"
@@ -234,7 +234,7 @@ const fakePage = Effect.fnUntraced(function*(
     notRecording: () => [],
     setRecording: () => {},
     picks: () => [],
-    changes: Stream.never
+    changes: yield* PubSub.sliding<void>(1)
   }).pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal))
   yield* wait(100)
   return log
@@ -1653,4 +1653,44 @@ describe("DevToolsServer", { concurrent: false }, () => {
       }).pipe(Effect.scoped),
     30_000
   )
+
+  it.live("reports a root registered during the initial control snapshot", () =>
+    Effect.gen(function*() {
+      const roots = new Map<string, BrowserHost.Controllable>()
+      const changes = yield* PubSub.sliding<void>(1)
+      const snapshots: Array<ReadonlyArray<string>> = []
+      const socket: Socket.WebSocketLike = {
+        readyState: 1,
+        addEventListener() {},
+        removeEventListener() {},
+        close() {},
+        send(data) {
+          const message = Option.getOrThrow(Control.decodeToServer(data))
+          if (message._tag !== "State") return
+          snapshots.push(message.sessions)
+          if (snapshots.length === 1) {
+            roots.set("s", {} as BrowserHost.Controllable)
+            PubSub.publishUnsafe(changes, undefined)
+          }
+        }
+      }
+      yield* Remote.connect("ws://127.0.0.1:4774/control", {
+        roots,
+        size: 100,
+        paused: () => undefined,
+        paint: () => Effect.succeed(undefined),
+        resume: Effect.void,
+        notRecording: () => [],
+        setRecording: () => {},
+        picks: () => [],
+        changes
+      }).pipe(
+        Effect.andThen(until(() => snapshots.length === 2)),
+        Effect.provideService(Socket.WebSocketConstructor, () => socket),
+        Effect.scoped
+      )
+      assert.deepStrictEqual(snapshots, [[], ["s"]])
+      PubSub.publishUnsafe(changes, undefined)
+      assert.strictEqual(PubSub.sizeUnsafe(changes), 0)
+    }))
 })
