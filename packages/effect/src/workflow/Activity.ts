@@ -240,47 +240,48 @@ const retryDurable = (
   name: string
 ): Effect.Effect<any, any, any> =>
   Effect.flatMap(internal.InstanceTag, (instance) =>
-    // Options are stepped without `times`: it is checked before recording a
-    // timestamp, so the final failure does not persist one.
-    Effect.flatMap(Schedule.toStep(buildFromOptions({ ...options, times: undefined })), (step) => {
-      let meta = Schedule.CurrentMetadata.defaultValue()
-      const loop = (attempt: number): Effect.Effect<any, any, any> =>
-        effect.pipe(
-          Effect.provideService(CurrentAttempt, attempt),
-          Effect.provideService(Schedule.CurrentMetadata, meta),
-          Effect.provideService(RetryingExecution, instance.executionId),
-          Effect.catchCauseFilter(findRecoverableError, (error, cause) => {
-            if (options.times !== undefined && attempt > options.times) return Effect.failCause(cause)
-            const key = `Activity.retry/${name}/${attempt}`
-            return Effect.flatMap(
-              make({ name: key, success: Schema.Number, execute: Clock.currentTimeMillis }),
-              (now) =>
-                step(now, error).pipe(
-                  Effect.provideService(Random, seededRandom(`${instance.executionId}/${key}`)),
-                  Pull.matchEffect({
-                    onSuccess: ([output, duration]) => {
-                      const start = meta.attempt === 0 ? now : meta.start
-                      meta = {
-                        input: error,
-                        output,
-                        duration,
-                        attempt,
-                        start,
-                        now,
-                        elapsed: now - start,
-                        elapsedSincePrevious: meta.attempt === 0 ? 0 : now - meta.now
-                      }
-                      return Effect.andThen(DurableClock.sleep({ name: key, duration }), loop(attempt + 1))
-                    },
-                    onFailure: Effect.failCause,
-                    onDone: () => Effect.failCause(cause)
-                  })
-                )
-            )
-          })
-        )
-      return loop(1)
-    }))
+    Schedule.toStep(buildFromOptions(options)).pipe(
+      // Building the schedule can also draw randomness, so seed it per retry.
+      Effect.provideService(Random, seededRandom(`${instance.executionId}/Activity.retry/${name}`)),
+      Effect.flatMap((step) => {
+        let meta = Schedule.CurrentMetadata.defaultValue()
+        const loop = (attempt: number): Effect.Effect<any, any, any> =>
+          effect.pipe(
+            Effect.provideService(CurrentAttempt, attempt),
+            Effect.provideService(Schedule.CurrentMetadata, meta),
+            Effect.provideService(RetryingExecution, instance.executionId),
+            Effect.catchCauseFilter(findRecoverableError, (error, cause) => {
+              const key = `Activity.retry/${name}/${attempt}`
+              return Effect.flatMap(
+                make({ name: key, success: Schema.Number, execute: Clock.currentTimeMillis }),
+                (now) =>
+                  step(now, error).pipe(
+                    Effect.provideService(Random, seededRandom(`${instance.executionId}/${key}`)),
+                    Pull.matchEffect({
+                      onSuccess: ([output, duration]) => {
+                        const start = meta.attempt === 0 ? now : meta.start
+                        meta = {
+                          input: error,
+                          output,
+                          duration,
+                          attempt,
+                          start,
+                          now,
+                          elapsed: now - start,
+                          elapsedSincePrevious: meta.attempt === 0 ? 0 : now - meta.now
+                        }
+                        return Effect.andThen(DurableClock.sleep({ name: key, duration }), loop(attempt + 1))
+                      },
+                      onFailure: Effect.failCause,
+                      onDone: () => Effect.failCause(cause)
+                    })
+                  )
+              )
+            })
+          )
+        return loop(1)
+      })
+    ))
 
 // Mulberry32 seeded with an FNV-1a hash of `seed`.
 const seededRandom = (seed: string): RandomService.Random => {

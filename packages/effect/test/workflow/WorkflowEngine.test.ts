@@ -9,6 +9,7 @@ import {
   Latch,
   Layer,
   Option,
+  Random,
   Ref,
   Schedule,
   Schema,
@@ -1856,6 +1857,64 @@ describe("WorkflowEngine", () => {
         assert(result._tag === "Complete" && Exit.isFailure(result.exit))
         assert.deepStrictEqual(Cause.findErrorOption(result.exit.cause), Option.some("temporarily unavailable"))
         assert.deepStrictEqual(attempts, [1, 2, 3, 4])
+      }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("layerMemory durable retry surfaces schedule failures when times is exhausted", () =>
+    Effect.gen(function*() {
+      const workflow = Workflow.make("WorkflowEngine/DurableRetryScheduleFailure", {
+        payload: { id: Schema.String },
+        success: Schema.String,
+        idempotencyKey: ({ id }) => id
+      })
+      const layer = workflow.toLayer(() =>
+        Activity.make({
+          name: "CallExternalApi",
+          error: Schema.String,
+          execute: Effect.fail("temporarily unavailable")
+        }).pipe(
+          Activity.retry({ times: 0, schedule: Schedule.cron("invalid") }),
+          Effect.match({
+            onSuccess: () => "ok",
+            onFailure: (error) => typeof error === "string" ? error : error._tag
+          })
+        )
+      ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
+
+      const result = yield* workflow.execute({ id: "a" }).pipe(Effect.provide(layer))
+      assert.strictEqual(result, "CronParseError")
+    }))
+
+  it.effect("layerMemory durable retry replays randomness drawn while building the schedule", () =>
+    Effect.gen(function*() {
+      const draws: Array<number> = []
+      const workflow = Workflow.make("WorkflowEngine/DurableRetrySeededInit", {
+        payload: { id: Schema.String },
+        error: Schema.String,
+        idempotencyKey: ({ id }) => id
+      })
+      const schedule = Schedule.fromStep(Effect.map(Random.next, (draw) => {
+        draws.push(draw)
+        return (_now: number, _input: string) =>
+          Effect.succeed([draw, Duration.minutes(10)] as [number, Duration.Duration])
+      }))
+      const layer = workflow.toLayer(() =>
+        Activity.make({
+          name: "CallExternalApi",
+          error: Schema.String,
+          execute: Effect.gen(function*() {
+            if ((yield* Activity.CurrentAttempt) === 1) return yield* Effect.fail("temporarily unavailable")
+          })
+        }).pipe(Activity.retry({ schedule }))
+      ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
+
+      yield* Effect.gen(function*() {
+        const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
+        yield* pollUntil(workflow, executionId, "Suspended")
+        yield* TestClock.adjust("10 minutes")
+        yield* pollUntil(workflow, executionId, "Complete")
+        assert.strictEqual(draws.length, 2)
+        assert.strictEqual(draws[0], draws[1])
       }).pipe(Effect.provide(layer))
     }))
 })
