@@ -1144,7 +1144,7 @@ const PageTypeId = "~effect/ui/Router/Page" as const
  */
 export interface Page<out R = never> {
   readonly [PageTypeId]: { readonly _R: Types.Covariant<R> }
-  readonly component: Component.Mountable.Members<any, any, any>
+  readonly component: Component.Mountable.Any
   readonly props: unknown
 }
 
@@ -1191,7 +1191,7 @@ interface ErasedPage {
  * @category subscriptions
  * @since 4.2.0
  */
-export const page = <C extends Component.Mountable.Members<any, any, any>>(
+export const page = <C extends Component.Mountable.Any>(
   component: C & PageInput<C>,
   ...props: {} extends Component.Props<C> ? [props?: Component.Props<C>]
     : [props: Component.Props<C>]

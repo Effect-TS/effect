@@ -17,8 +17,8 @@ events to its own messages. Each component provides its own Layers with
   Pass markup and children into a component's named slots, and when to use
   slots over headless.
 - **[Keeping children alive with h.keepAlive](./50_keep-alive.ts)**:
-  Keep hidden tabs' state with `h.keepAlive`, and end closed ones with a
-  predicate.
+  Preserve each tab's draft while hidden, and unmount its editor when the
+  tab closes.
 - **[Splitting a page into its own chunk with Component.lazy](./60_code-splitting.ts)**:
   Load a page from its own chunk with `Component.lazy`, with a fallback and
   preloading.

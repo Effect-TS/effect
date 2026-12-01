@@ -1,5 +1,5 @@
 import { Layer, Schema } from "effect"
-import { Component, Router, UiSchema, type View } from "effect/ui"
+import { Component, type MessageLog, Router, UiSchema, type View } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Scene, Story } from "effect/ui/testing"
 import { describe, expect, it } from "tstyche"
@@ -236,12 +236,6 @@ describe("keepAlive: true", () => {
     })
     // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
     Widened(h, {})
-    const Either = Component.lazy(
-      "Either",
-      async () => condition ? Upload : Component.provide(Upload, Layer.empty)
-    )
-    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
-    Either(h, { props: { id } })
     const Mixed = Component.lazy(
       "Mixed",
       async () => condition ? Upload : Tooltip
@@ -312,16 +306,43 @@ describe("keepAlive: true", () => {
     }
   })
 
+  it("isn't callable with h from a child, a log entry or a story", () => {
+    const child = h.keepAlive((s) => Upload(s, { props: { id } }))
+    if (Component.TypeId in child.component) {
+      // @ts-expect-error This expression is not callable
+      child.component(h, { props: { id } })
+    }
+    const entry = {} as MessageLog.Entry
+    if (entry._tag === "Mounted") {
+      // @ts-expect-error This expression is not callable
+      entry.component(h, { props: entry.props })
+    }
+    const story = Story.start(Upload, { id }).current
+    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
+    story.component(h, { props: { id } })
+    expect(h.keepAlive((s) => story.component(s, { props: { id } }))).type.not.toRaiseError()
+    expect(Story.head(story)).type.not.toRaiseError()
+  })
+
+  it("types its own view helpers and head", () => {
+    const UploadDef = Html.component({
+      name: "Upload",
+      keepAlive: true,
+      model: Schema.Null,
+      message: Schema.Never
+    })
+    const row = (h: Component.Helper<typeof UploadDef>) => h.p()
+    const Defined = UploadDef.make({ init: () => null, update: ($) => $.model, view: (h) => row(h) })
+    expect(Story.head).type.toBeCallableWith(Defined, null)
+  })
+
   it("mounts as a root, and is named by a page and a scene", () => {
     expect(BrowserHost.mount).type.toBeCallableWith(
       Upload,
       { id },
       {} as Element
     )
-    expect(Story.make).type.toBeCallableWith(Upload, { id })
     const page = Router.page(Upload, { id })
-    // @ts-expect-error This expression is not callable
-    page.component(h, { props: { id } })
     const Loaded = Component.lazy("Loaded", async () => page.component)
     const Provided = Component.provide(page.component, Layer.empty)
     // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive

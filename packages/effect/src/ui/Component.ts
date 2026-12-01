@@ -1371,6 +1371,15 @@ export type Results = { readonly [name: string]: unknown }
  */
 export declare namespace Mountable {
   /**
+   * Any component, including one defined with `keepAlive: true`, which
+   * `Component.Any` excludes. It has no call signature.
+   *
+   * @category models
+   * @since 4.2.0
+   */
+  export type Any = Members<any, any, any>
+
+  /**
    * What every component has: `Mountable` without its call signature.
    *
    * @category models
@@ -2168,14 +2177,22 @@ type SlotRequirements<SC> = SC extends unknown ? View.Requirements<SC[keyof SC]>
  */
 export type Any = Mountable<any, any, any>
 
-// Whether a call of `C` must take `s`: true when some member of a union may be flagged, or when the type has
-// no call signature to say, as `Mountable.Members` hasn't.
-type KeepAliveOf<C> = C extends { readonly "~Ka"?: false } ? "~Ka" extends keyof C ? false : true
-  : true
+/**
+ * Extracts the component's `keepAlive` flag. Returns `boolean` for a union
+ * of flagged and unflagged components, or when the flag is unknown, as with
+ * `Mountable.Members`. Child calls require the `s` from `h.keepAlive` unless
+ * the flag is `false`.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type KeepAliveOf<C> = C extends { readonly "~Ka"?: false } ? false
+  : C extends { readonly "~Ka"?: true } ? true
+  : boolean
 
-// What a call takes when `keepAlive` may be true: `s`'s brand, which `h` lacks. Without an explicit `Ends`,
-// `h` infers `never` and meets a type nothing fits, so the error names the fix. `Ka` is the check type so the
-// `out` annotations on it hold.
+// Plain `h` infers `Ends = never`, selecting the call-site hint. Checking `Ka`
+// non-distributively requires `s` even when the flag is a union.
 type KeepAliveOnly<Ka extends boolean, Ends extends boolean> = [Ka] extends [false] ? unknown
   : [Ends] extends [never] ?
     "This component is defined with keepAlive: true, so write it inside h.keepAlive and call it with s: h.keepAlive((s) => Child(s, { ... }))"
@@ -2640,21 +2657,19 @@ const makeComponent = (
 export const isHeadless = (u: unknown): u is Headless.Any => Predicate.hasProperty(u, HeadlessTypeId)
 
 // Only a headless component can own shared state: it wraps its readers with its `view` closure.
-type OwnersAreHeadless<SV, Ka extends boolean = false> = [SV] extends [never]
-  ? true extends Ka ? { readonly parts?: NotHeadless } : unknown
-  : {
-    readonly "Only a headless component can share state: finish it without view": never
+type OwnersAreHeadless<SV> = [SV] extends [never] ? unknown : {
+  readonly "Only a headless component can share state: finish it without view": never
+}
+
+// Headless children aren't kept under `s`. Reject the flag through `parts`
+// so the overload error explains the restriction.
+type NotHeadless<Ka extends boolean> = true extends Ka ? {
+    readonly parts?:
+      "A headless component can't be kept alive: drop keepAlive, or set it on a component that wraps this one"
   }
-
-// A headless child isn't kept under `s`: its view is the consumer's and runs with the consumer's render. With
-// `keepAlive: true`, `make` takes no `parts`, and the last overload, whose error is the one shown, says why.
-type NotHeadless =
-  "A headless component can't be kept alive: drop keepAlive, or set it on a component that wraps this one"
-
-type OnlyOwnersOmitParts<Sl, SV, Ka extends boolean> = [Sl] extends [never]
-  ? [SV] extends [never] ? { readonly parts: never }
-  : true extends Ka ? { readonly parts: NotHeadless }
   : unknown
+
+type OnlyOwnersOmitParts<Sl, SV> = [Sl] extends [never] ? [SV] extends [never] ? { readonly parts: never } : unknown
   : { readonly parts: never }
 
 // The owners `reads` lists: none when it's left out, and `SR` is still exactly its constraint. A map with
@@ -3041,7 +3056,7 @@ export interface Definition<
         /**
          * A headless component has no view to place slots in, so a definition with slots can't take `parts`.
          */
-        readonly parts: [Sl | (true extends Ka ? NotHeadless : never)] extends [never] ? (
+        readonly parts: [Sl] extends [never] ? (
             p:
               & PartsHelper<Msg, Props, V>
               & QueryHelpers<L>
@@ -3061,6 +3076,7 @@ export interface Definition<
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
+      & NotHeadless<Ka>
       & SelfShares<SR, SV>
   ): Headless<
     Props,
@@ -3119,7 +3135,8 @@ export interface Definition<
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
-      & OnlyOwnersOmitParts<Sl, SV, Ka>
+      & OnlyOwnersOmitParts<Sl, SV>
+      & Required<NotHeadless<Ka>>
       & SelfShares<SR, SV>
   ): Headless<
     Props,
@@ -3175,7 +3192,8 @@ export interface Definition<
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
-      & OwnersAreHeadless<SV, Ka>
+      & OwnersAreHeadless<SV>
+      & NotHeadless<Ka>
       & SelfShares<SR, SV>
   ): Component<
     Name,
@@ -3449,7 +3467,9 @@ export type Helper<D> = D extends Definition<
   infer Sl,
   infer SR,
   infer _SV,
-  infer _Rp
+  infer _Rp,
+  infer _K,
+  infer _Ka
 > ? ViewHelper<M, P, Msg, V, L, Sl, SR>
   : never
 
@@ -3574,8 +3594,8 @@ export interface DefineOptions<
 > {
   readonly name: Name
   /**
-   * Makes calling the component with `h` a type error: every call must take
-   * the `s` of `h.keepAlive`, so the child is kept. Has no runtime effect.
+   * When `true`, requires child calls to use the `s` from `h.keepAlive`.
+   * Root mounting is still allowed. This option has no runtime effect.
    */
   readonly keepAlive?: Ka | undefined
   readonly props?: Schema.Codec<Props, any> | undefined
@@ -3751,7 +3771,7 @@ type Defined<
   SV,
   Rp,
   SK,
-  Ka extends boolean = false
+  Ka extends boolean
 > = Definition<
   Name,
   Props,
@@ -3887,7 +3907,7 @@ export interface Define<V extends View.Elements> {
     SV,
     Rp,
     SK,
-    NoInfer<Ka>
+    Ka
   >
 }
 
@@ -4234,7 +4254,7 @@ export const define = <
   SV,
   Rp,
   SK,
-  NoInfer<Ka>
+  Ka
 > => {
   const shares = options.shares
   const definition: Defined<
@@ -5169,18 +5189,18 @@ export const provide: {
   <const L extends Layer.Any | ReadonlyArray<Layer.Any>>(
     layer: L & CurriedCantFail<L>,
     options?: LocalOption
-  ): <C extends Mountable.Members<any, any, any>>(
+  ): <C extends Mountable.Any>(
     component: C
   ) => Provided<C, ProvideInput.Success<L>, ProvideInput.Services<L>>
   <
-    C extends Mountable.Members<any, any, any>,
+    C extends Mountable.Any,
     L extends Layer.Layer<never, never, any>
   >(
     component: C,
     layer: (props: Props<C>) => L
   ): Provided<C, CommonSuccess<L>, AnyServices<L>>
   <
-    C extends Mountable.Members<any, any, any>,
+    C extends Mountable.Any,
     L extends Layer.Layer<never, any, any>,
     M = never
   >(
@@ -5191,7 +5211,7 @@ export const provide: {
   // One overload whether or not the Layer can fail: a failed candidate would fix `onFailure`'s
   // parameter type before the next one is tried.
   <
-    C extends Mountable.Members<any, any, any>,
+    C extends Mountable.Any,
     K,
     L extends Layer.Layer<never, any, any>,
     M = never
@@ -5201,7 +5221,7 @@ export const provide: {
     ...options: KeyedRest<AnyError<L>, ProvideMessage<C, M>>
   ): Provided<C, CommonSuccess<L>, AnyServices<L>>
   <
-    C extends Mountable.Members<any, any, any>,
+    C extends Mountable.Any,
     const L extends Layer.Any | ReadonlyArray<Layer.Any>,
     M = never,
     F = unknown
@@ -5212,7 +5232,7 @@ export const provide: {
   ): Provided<C, ProvideInput.Success<L>, ProvideInput.Services<L>>
   // Fallback diagnostic: name the Layer error when required options are missing.
   <
-    C extends Mountable.Members<any, any, any>,
+    C extends Mountable.Any,
     const L extends Layer.Any | ReadonlyArray<Layer.Any>
   >(
     component: C,
@@ -5458,10 +5478,10 @@ export const isLazy: (u: unknown) => u is Lazy.Any = internalLazy.isLazy
  * @category constructors
  * @since 4.2.0
  */
-export const lazy: <C extends Mountable.Members<any, any, any>>(
+export const lazy: <C extends Mountable.Any>(
   name: string,
   load: () => Promise<C>
 ) => Lazy<Props<C>, Events<C>, Requirements<C>, Slots<C>, KeepAliveOf<C>> = (
   name,
   load
-) => internalLazy.make(name, load as any, keeper) as any
+) => internalLazy.make(name, load, keeper) as any

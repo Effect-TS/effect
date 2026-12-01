@@ -36,6 +36,7 @@ import {
   slotSegment
 } from "./paths.ts"
 import * as componentQueries from "./queries.ts"
+import type { ChildTarget } from "./scene.ts"
 import * as schedule from "./schedule.ts"
 import * as sharedReads from "./shared.ts"
 import type { SlotResult } from "./slotStatus.ts"
@@ -2596,7 +2597,7 @@ export const withSlots = (
  */
 export const children = <Msg>(
   view: View.Node<Msg, any>,
-  component?: Component.Mountable.Members<any, any, any> | {
+  component?: Component.Mountable.Any | {
     readonly key: string
   }
 ): ReadonlyArray<View.Child<Msg, any>> =>
@@ -2643,11 +2644,7 @@ const isChildOf = (child: View.Child<any, any>, component: object): boolean => {
  */
 export const findChild = (
   view: View.Node<any, any>,
-  component:
-    | Component.Mountable.Members<any, any, any>
-    | Component.Headless.Any
-    | Component.Lazy.Any
-    | Feature.Any,
+  component: ChildTarget,
   key: string | undefined,
   step: string
 ): Occurrence => {

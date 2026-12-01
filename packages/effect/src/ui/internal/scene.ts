@@ -168,8 +168,8 @@ export const makeExpectation = <A>(
 }
 
 /** A child a scene step names. */
-type ChildTarget =
-  | Component.Mountable.Members<any, any, any>
+export type ChildTarget =
+  | Component.Mountable.Any
   | Component.Headless.Any
   | Component.Lazy.Any
   | Feature.Any
