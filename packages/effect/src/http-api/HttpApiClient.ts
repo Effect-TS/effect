@@ -596,6 +596,7 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
           if (upgrade !== undefined) {
             httpRequest = HttpClientRequest.upgrade(httpRequest, upgrade.protocol)
           }
+          httpRequest = HttpClientRequest.setUrlTemplate(httpRequest, endpoint.path)
 
           const execute = executeMiddleware(
             group,

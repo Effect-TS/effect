@@ -66,6 +66,11 @@ export interface HttpClientRequest extends Inspectable.Inspectable, Pipeable {
   readonly hash: Option.Option<string>
   readonly headers: Headers.Headers
   readonly body: HttpBody.HttpBody
+  /**
+   * The route template of the request path, such as `/users/:id`, recorded
+   * as `url.template` on client spans.
+   */
+  readonly urlTemplate: string | undefined
 }
 
 /**
@@ -135,7 +140,8 @@ export function makeWith(
   urlParams: UrlParams.Input,
   hash: Option.Option<string>,
   headers: Headers.Headers,
-  body: HttpBody.HttpBody
+  body: HttpBody.HttpBody,
+  urlTemplate?: string | undefined
 ): HttpClientRequest {
   const self = Object.create(Proto)
   self.method = method
@@ -144,6 +150,7 @@ export function makeWith(
   self.hash = hash
   self.headers = headers
   self.body = body
+  self.urlTemplate = urlTemplate
   return self
 }
 
@@ -325,7 +332,7 @@ export const setMethod: {
 } = dual(
   2,
   (self: HttpClientRequest, method: HttpMethod): HttpClientRequest =>
-    makeWith(method, self.url, self.urlParams, self.hash, self.headers, self.body)
+    makeWith(method, self.url, self.urlParams, self.hash, self.headers, self.body, self.urlTemplate)
 )
 
 /**
@@ -345,7 +352,8 @@ export const setHeader: {
     self.urlParams,
     self.hash,
     Headers.set(self.headers, key, value),
-    self.body
+    self.body,
+    self.urlTemplate
   ))
 
 /**
@@ -388,7 +396,8 @@ export const setHeaders: {
     self.urlParams,
     self.hash,
     Headers.setAll(self.headers, input),
-    self.body
+    self.body,
+    self.urlTemplate
   ))
 
 /**
@@ -408,7 +417,8 @@ export const updateHeaders: {
     self.urlParams,
     self.hash,
     f(self.headers),
-    self.body
+    self.body,
+    self.urlTemplate
   ))
 
 /**
@@ -544,7 +554,8 @@ export const upgrade: {
     self.urlParams,
     self.hash,
     Headers.set(Headers.set(self.headers, "connection", "Upgrade"), "upgrade", protocol),
-    self.body
+    self.body,
+    self.urlTemplate
   ))
 
 /**
@@ -584,6 +595,26 @@ export const setUrl: {
 })
 
 /**
+ * Sets the route template of the request path, such as `/users/:id`, recorded as `url.template` and used in the default client span name.
+ *
+ * **Gotchas**
+ *
+ * `setUrl`, `appendUrl`, and `updateUrl` clear the template, and redirects do not keep it. `prependUrl` keeps it, so base URLs stay out of the template.
+ *
+ * @stability unstable
+ * @category combinators
+ * @since 4.0.0
+ */
+export const setUrlTemplate: {
+  (urlTemplate: string): (self: HttpClientRequest) => HttpClientRequest
+  (self: HttpClientRequest, urlTemplate: string): HttpClientRequest
+} = dual(
+  2,
+  (self: HttpClientRequest, urlTemplate: string): HttpClientRequest =>
+    makeWith(self.method, self.url, self.urlParams, self.hash, self.headers, self.body, urlTemplate)
+)
+
+/**
  * Prepends a URL segment to the request URL, inserting or trimming one slash as needed.
  *
  * @stability unstable
@@ -601,7 +632,8 @@ export const prependUrl: {
     self.urlParams,
     self.hash,
     self.headers,
-    self.body
+    self.body,
+    self.urlTemplate
   )
 })
 
@@ -680,7 +712,8 @@ export const setUrlParam: {
     UrlParams.set(self.urlParams, key, value),
     self.hash,
     self.headers,
-    self.body
+    self.body,
+    self.urlTemplate
   ))
 
 /**
@@ -700,7 +733,8 @@ export const setUrlParams: {
     UrlParams.setAll(self.urlParams, input),
     self.hash,
     self.headers,
-    self.body
+    self.body,
+    self.urlTemplate
   ))
 
 /**
@@ -724,7 +758,8 @@ export const appendUrlParam: {
     UrlParams.append(self.urlParams, key, value),
     self.hash,
     self.headers,
-    self.body
+    self.body,
+    self.urlTemplate
   ))
 
 /**
@@ -744,7 +779,8 @@ export const appendUrlParams: {
     UrlParams.appendAll(self.urlParams, input),
     self.hash,
     self.headers,
-    self.body
+    self.body,
+    self.urlTemplate
   ))
 
 /**
@@ -764,7 +800,8 @@ export const setHash: {
     self.urlParams,
     Option.some(hash),
     self.headers,
-    self.body
+    self.body,
+    self.urlTemplate
   ))
 
 /**
@@ -781,7 +818,8 @@ export const removeHash = (self: HttpClientRequest): HttpClientRequest =>
     self.urlParams,
     Option.none(),
     self.headers,
-    self.body
+    self.body,
+    self.urlTemplate
   )
 
 /**
@@ -801,7 +839,8 @@ export const setBody: {
     self.urlParams,
     self.hash,
     bodyInternal.updateHeaders(self.headers, body),
-    body
+    body,
+    self.urlTemplate
   )
 })
 
@@ -889,7 +928,8 @@ export const compressBody: {
           self.urlParams,
           self.hash,
           Headers.set(bodyInternal.updateContentLength(self.headers, body), "content-encoding", algorithm),
-          body
+          body,
+          self.urlTemplate
         )
     )
   }

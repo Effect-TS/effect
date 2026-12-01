@@ -764,6 +764,9 @@ export const make = (
           { kind: "client" },
           (span) => {
             span.attribute("http.request.method", request.method)
+            if (request.urlTemplate !== undefined) {
+              span.attribute("url.template", request.urlTemplate)
+            }
             const redactedHeaderNames = fiber.getRef(Headers.CurrentRedactedNames)
             tracing.addUrlAttributes(
               span,
@@ -2289,7 +2292,9 @@ export const TracerPropagationEnabled = Context.Reference<boolean>("effect/http/
  *
  * **Details**
  *
- * Defaults to the request method unchanged.
+ * Defaults to the request method, followed by the request's `urlTemplate` when
+ * it has one, such as `GET /users/:id`. Provide `(request) => request.method`
+ * to use the bare method.
  *
  * @stability unstable
  * @category services
@@ -2298,7 +2303,8 @@ export const TracerPropagationEnabled = Context.Reference<boolean>("effect/http/
 export const SpanNameGenerator = Context.Reference<
   (request: HttpClientRequest.HttpClientRequest) => string
 >("effect/http/HttpClient/SpanNameGenerator", {
-  defaultValue: () => (request) => request.method
+  defaultValue: () => (request) =>
+    request.urlTemplate === undefined ? request.method : `${request.method} ${request.urlTemplate}`
 })
 
 /**
