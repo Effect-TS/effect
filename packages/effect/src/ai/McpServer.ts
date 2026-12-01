@@ -3385,19 +3385,19 @@ type ToolkitOptions<Tools extends Record<string, Tool.Any>, Names extends keyof 
  * client for input with an `input_required` result. Protocols without client
  * input reject it, as they do for `addTool`.
  *
- * A tool whose success schema encodes to a JSON string, such as
+ * A tool whose success JSON Schema has a top-level `type: "string"`, such as
  * `Schema.String`, is a text tool: it advertises no `outputSchema` and its
  * successful calls return the string as a single text block without
- * `structuredContent`. Wrap the string in a `Schema.Struct` to keep a typed
- * result.
+ * `structuredContent`. Schemas with another root, such as an `anyOf` union,
+ * keep both. Wrap the string in a `Schema.Struct` to keep a typed result.
  *
  * A tool's `toModelOutput` supplies the `content` of successful calls while
  * `structuredContent` keeps the encoded result of non-text tools; parts an
  * older protocol revision cannot carry are sent as text. A `content` mapper
  * takes precedence over `toModelOutput`, converting the decoded success value
- * to native MCP blocks. Mapped tools omit `outputSchema` and successful calls omit
- * `structuredContent`. Failures bypass both. Use only block types supported by
- * the negotiated protocol revision in a `content` mapper.
+ * to native MCP blocks. Mapped tools omit `outputSchema` and successful calls
+ * omit `structuredContent`. Failures bypass both. Use only block types
+ * supported by the negotiated protocol revision in a `content` mapper.
  *
  * **Example** (Registering an image tool)
  *
@@ -3726,19 +3726,19 @@ const toolJsonSchema = (schema: Schema.Constraint, strict: boolean): JsonSchema.
  * client for input with an `input_required` result. Protocols without client
  * input reject it, as they do for `addTool`.
  *
- * A tool whose success schema encodes to a JSON string, such as
+ * A tool whose success JSON Schema has a top-level `type: "string"`, such as
  * `Schema.String`, is a text tool: it advertises no `outputSchema` and its
  * successful calls return the string as a single text block without
- * `structuredContent`. Wrap the string in a `Schema.Struct` to keep a typed
- * result.
+ * `structuredContent`. Schemas with another root, such as an `anyOf` union,
+ * keep both. Wrap the string in a `Schema.Struct` to keep a typed result.
  *
  * A tool's `toModelOutput` supplies the `content` of successful calls while
  * `structuredContent` keeps the encoded result of non-text tools; parts an
  * older protocol revision cannot carry are sent as text. A `content` mapper
  * takes precedence over `toModelOutput`, converting the decoded success value
- * to native MCP blocks. Mapped tools omit `outputSchema` and successful calls omit
- * `structuredContent`. Failures bypass both. Use only block types supported by
- * the negotiated protocol revision in a `content` mapper.
+ * to native MCP blocks. Mapped tools omit `outputSchema` and successful calls
+ * omit `structuredContent`. Failures bypass both. Use only block types
+ * supported by the negotiated protocol revision in a `content` mapper.
  *
  * **Example** (Providing an image tool as a layer)
  *
