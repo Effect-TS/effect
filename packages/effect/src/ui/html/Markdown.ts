@@ -264,8 +264,9 @@ export interface CodeBlock {
 }
 
 /**
- * One item of a list. `checked` is `Some` for a task list item (`- [ ]`
- * or `- [x]`) and `None` for an ordinary one.
+ * One item of a list. `checked` is `Some(false)` for `- [ ]`,
+ * `Some(true)` for `- [x]`, and `None` for an ordinary item. The default
+ * view renders task items with disabled checkboxes.
  *
  * @stability unstable
  * @category models

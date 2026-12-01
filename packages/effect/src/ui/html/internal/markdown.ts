@@ -70,7 +70,6 @@ const reTextDirective = new RegExp(
   "^:" + NAME + "(?:\\[[^\\]\\n]*\\]|\\{[^}\\n]*\\})",
   "u"
 )
-// The whole inline directive, label and attributes, kept as literal text.
 const reTextDirectiveSource = new RegExp(
   "^:" + NAME + "(?:\\[" + LABEL + "\\])?(?:" + ATTRIBUTES + ")?",
   "u"
@@ -209,7 +208,7 @@ interface BlockNode {
   alignments: Array<Markdown.Alignment>
   /** The leading reference and footnote definitions, kept as literal text. */
   definitions: string
-  /** A directive's opening and closing lines, kept to recover it as text when it has a problem. */
+  /** Opening directive line, retained for recovery. */
   source: string
   closing: string | undefined
   problem: string | undefined
@@ -282,8 +281,7 @@ const textOf = (node: RawInline): string => {
 
 const plainText = (nodes: ReadonlyArray<RawInline>): string => nodes.map(textOf).join("")
 
-// Merges adjacent text. With `keepLiteral`, literal and other text stay apart;
-// without it, the `literal` mark is dropped.
+// Keep recovered text separate until email autolinking has finished.
 const tidy = (nodes: ReadonlyArray<RawInline>, keepLiteral = false): Array<RawInline> => {
   const out: Array<RawInline> = []
   for (const node of nodes) {

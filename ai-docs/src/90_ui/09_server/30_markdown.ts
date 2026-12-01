@@ -69,7 +69,7 @@ export const GuidePage = GuidePageNoDeps.pipe(
 // on the server or in the browser. It throws a `ParseError`, so wrap it in
 // `Effect.try` where users write the source.
 //
-// For text your app didn't write, such as a model's streamed answer, use
-// `MarkdownParser.parseMarkdownLenient(answer, { islands: {} })`. It never
-// throws on the source: unsupported syntax stays as literal text and comes back
-// in `problems`, with its line.
+// To render supported Markdown even when the source contains unsupported syntax,
+// use `MarkdownParser.parseMarkdownLenient(answer, { islands: {} })`. It returns
+// `document`, `frontmatter` and line diagnostics in `problems`, recovering unsupported
+// syntax as text. Invalid option schemas still throw.

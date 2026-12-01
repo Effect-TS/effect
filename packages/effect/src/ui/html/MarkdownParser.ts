@@ -3,15 +3,14 @@
  *
  * The parser follows CommonMark and adds GFM tables, strikethrough,
  * autolinks and task lists, and `::Name` and `:::Name` island directives.
- * Anything outside the `Markdown` vocabulary fails with the construct and
- * its line: raw HTML, reference links and images, footnotes, inline
+ * Strict parsing reports the construct and line for unsupported syntax:
+ * raw HTML, reference links and images, footnotes, inline
  * directives, leaf directive labels, and URLs that fail
  * `Markdown.isAllowedUrl`. A bare `:name` in prose, such as `10:30`, is
  * text.
  *
- * For text your app didn't write, such as a model's streamed answer,
- * `parseMarkdownLenient` keeps each unsupported construct as its source text
- * and returns the problems instead of throwing.
+ * `parseMarkdownLenient` recovers unsupported syntax as text and returns
+ * diagnostics alongside the document.
  *
  * It is a pure function of a string, so it runs in a build, a script, a
  * server or a browser. The Vite plugin in `effect/ui/html/MarkdownVite`
@@ -68,12 +67,13 @@ export type FrontmatterDefinition = Markdown.IslandDefinition
  * **Details**
  *
  * With `islands`, a directive whose name isn't listed, an attribute its
- * schema doesn't declare, or a value its schema rejects fails the parse.
+ * schema doesn't declare, or a value its schema rejects is a problem.
  * Without it, any island parses.
  *
  * With `frontmatter`, a leading `---` block of flat `key: value` lines is
  * checked against the schema and left out of the document. Without it, a
- * frontmatter block fails the parse.
+ * frontmatter block is a problem. Strict parsing throws on the first problem;
+ * lenient parsing returns diagnostics and recovers the document.
  *
  * @stability unstable
  * @category models
@@ -98,8 +98,8 @@ export interface Parsed {
 }
 
 /**
- * The result of `parseMarkdownLenient`: the document, its frontmatter
- * fields, and every problem in it, sorted by line.
+ * A recovered document, any valid frontmatter fields, and diagnostics in
+ * source order.
  *
  * @stability unstable
  * @category models
@@ -260,29 +260,29 @@ const parseFrontmatter = (
 }
 
 /**
- * Parses Markdown source without throwing on its content: each unsupported
- * construct stays in the document as its source text, and `problems` lists
- * what strict parsing rejects.
+ * Parses Markdown source into a document, frontmatter fields and line
+ * diagnostics. Unsupported syntax is recovered as text instead of throwing
+ * a `ParseError`; invalid option schemas still throw.
  *
  * **When to use**
  *
- * Use when your app didn't write the Markdown, such as a model's answer that
- * is re-parsed as it streams, and one unsupported construct shouldn't hide the
- * rest of the document.
+ * Use when unsupported syntax should not prevent rendering the rest of the
+ * document, such as a model's answer parsed repeatedly as it streams.
  *
  * **Details**
  *
- * The smallest unsupported construct becomes text and the node around it
- * stays, so `<br>` in a table cell leaves the table in place:
+ * Recovery preserves surrounding structure. For example, `<br>` becomes
+ * text inside its table cell. Recovery depends on the construct:
  *
- * - Raw HTML, inline directives, reference links and images, footnote
- *   references and reference definitions are text.
- * - A link, image or autolink whose URL fails `Markdown.isAllowedUrl` is its
- *   source as text. Markdown inside it still parses.
- * - An island that fails `options` is its opening line as a paragraph, then
- *   its blocks, then its closing `:::` line.
- * - A frontmatter block without a `frontmatter` schema is read as Markdown.
- *   One that fails the schema is left out.
+ * - Raw HTML, inline directives and reference definitions become literal text.
+ * - Reference links, reference images, footnote references and links or images
+ *   with disallowed URLs retain their source delimiters as text. Markdown
+ *   inside their labels still parses. Disallowed autolinks become literal text.
+ * - An invalid island becomes a paragraph containing its opening line, followed
+ *   by its parsed blocks and, if present, a paragraph containing its closing line.
+ * - Without a `frontmatter` schema, a frontmatter block is parsed as Markdown
+ *   and reported as a problem. With a schema, the block is removed from the
+ *   document; invalid fields produce a diagnostic and `frontmatter` is `None`.
  *
  * The document always decodes with the `Markdown.Document` schema, and raw
  * HTML is always a `Text` node, which `Markdown.view` renders escaped.
@@ -290,10 +290,9 @@ const parseFrontmatter = (
  *
  * **Gotchas**
  *
- * - Pass `islands: {}` when the source may hold directives. Without
- *   `islands`, any `::Name` parses as an island, which renders nothing
- *   unless a view is registered for it.
- * - Options that aren't schema structs still throw.
+ * Pass `islands: {}` to recover unregistered directives as text. Without
+ * `islands`, any valid `::Name` directive parses as an island, which renders
+ * nothing unless a view is registered for it.
  *
  * **Example** (Parsing a streamed answer)
  *
@@ -384,7 +383,7 @@ export const parseMarkdownWithFrontmatter = (
  * document.blocks.map((block) => block._tag) // => ["Heading", "Paragraph"]
  * ```
  *
- * @see {@link parseMarkdownLenient} for Markdown your app didn't write.
+ * @see {@link parseMarkdownLenient} to recover unsupported syntax and collect diagnostics.
  * @stability unstable
  * @category parsing
  * @since 4.2.0
