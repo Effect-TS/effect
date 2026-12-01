@@ -1088,8 +1088,7 @@ export const urlBuilder = <Api extends HttpApi.Constraint>(api: Api, options?: {
  * - `HttpClient.withCookiesRef` replaces the `cookie` header when its jar has
  *   matching cookies, discarding a cookie credential.
  * - Only header names in `Headers.CurrentRedactedNames` are redacted in
- *   inspection and tracing. Add custom API-key header names to it. The
- *   defaults are `authorization`, `cookie` and `x-api-key`.
+ *   inspection and tracing. Add custom API-key header names to it.
  *
  * **Example** (Skipping the credential when signed out)
  *
