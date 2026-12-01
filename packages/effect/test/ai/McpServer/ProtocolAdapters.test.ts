@@ -1120,7 +1120,7 @@ describe("McpServer protocol adapters", () => {
       )
 
       assert.isNull(modernResponse.headers.get("Mcp-Session-Id"))
-      assert.strictEqual(resultOf(modern).structuredContent, JSON.stringify({ sampling: {} }))
+      assert.strictEqual(textResult(modern), JSON.stringify({ sampling: {} }))
       assert.strictEqual(
         textResult(yield* legacy.request("tools/call", { name: "capability" })),
         JSON.stringify({ roots: {} })
@@ -1238,7 +1238,7 @@ describe("McpServer protocol adapters", () => {
 
         const resumed = yield* call(name, { inputResponses: { roots: { roots: [] } } })
         assert.strictEqual(resumed.resultType, "complete", name)
-        assert.strictEqual(resumed.structuredContent, "resumed", name)
+        assert.deepStrictEqual(resumed.content, [{ type: "text", text: "resumed" }], name)
       }
     }))
 
@@ -1816,7 +1816,7 @@ describe("McpServer protocol adapters", () => {
       const preview = listResult.find((tool) => tool.name === "preview")
       assert.isDefined(preview)
       assert.notProperty(preview, "outputSchema")
-      assert.deepStrictEqual(listResult.find((tool) => tool.name === "shared")?.outputSchema, { type: "string" })
+      assert.notProperty(listResult.find((tool) => tool.name === "shared"), "outputSchema")
       assert.deepStrictEqual(listResult.find((tool) => tool.name === "json-array")?.outputSchema, {
         type: "array",
         prefixItems: [{ type: "string" }, { type: "null" }],
@@ -1868,8 +1868,8 @@ describe("McpServer protocol adapters", () => {
           Effect.flatMap(decodeJsonRpcResponse)
         )
       )
-      assert.strictEqual(callResult.structuredContent, "shared-result")
-      assert.deepStrictEqual(callResult.content, [{ type: "text", text: JSON.stringify("shared-result") }])
+      assert.notProperty(callResult, "structuredContent")
+      assert.deepStrictEqual(callResult.content, [{ type: "text", text: "shared-result" }])
 
       const arrayCallResponse = yield* fixture.post(
         modernRequest(44, "tools/call", { name: "json-array", arguments: {} }),

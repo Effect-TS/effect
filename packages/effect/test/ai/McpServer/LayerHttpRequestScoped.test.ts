@@ -128,7 +128,7 @@ describe("McpServer.layerHttpRequestScoped", () => {
       const before = rounds
       const response = yield* call(1)
       assert.strictEqual(rounds, before)
-      assert.nestedPropertyVal(yield* readMcpHttpResponse(response), "result.content[0].text", JSON.stringify("hi"))
+      assert.nestedPropertyVal(yield* readMcpHttpResponse(response), "result.content[0].text", "hi")
     }))
 
   it.live("should expose tools registered after the first POST in later lists and discovery", () =>
