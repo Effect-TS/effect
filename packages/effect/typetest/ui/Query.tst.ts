@@ -372,6 +372,27 @@ describe("InfiniteService", () => {
       }
     ) {}
 
+    class ExplicitAllArgsMissing extends Query.InfiniteService<ExplicitAllArgsMissing>()<
+      "ExplicitAllArgsMissing",
+      {},
+      typeof StringPage,
+      string,
+      typeof Schema.Number,
+      Schema.Never,
+      unknown,
+      typeof StringPage.ast
+    >(
+      "ExplicitAllArgsMissing",
+      // @ts-expect-error Property 'staleTime' is missing
+      {
+        page: StringPage,
+        items: (page) => page.items,
+        key: (item) => item,
+        cursor: Schema.Number,
+        next: (page) => Option.fromNullishOr(page.next)
+      }
+    ) {}
+
     class ExplicitValid extends Query.InfiniteService<ExplicitValid>()<
       "ExplicitValid",
       {},
@@ -390,6 +411,7 @@ describe("InfiniteService", () => {
     void ExplicitMissing
     void ExplicitUndefined
     void ExplicitUnknownItem
+    void ExplicitAllArgsMissing
     expect<Query.InfiniteQuery.Item<typeof ExplicitValid>>().type.toBe<string>()
   })
 })

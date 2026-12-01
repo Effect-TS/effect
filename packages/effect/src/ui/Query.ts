@@ -77,7 +77,7 @@ import * as Stream from "../Stream.ts"
 import * as Tracer from "../Tracer.ts"
 import type * as Types from "../Types.ts"
 import { runCodec } from "./internal/codecRun.ts"
-import type { Given } from "./internal/given.ts"
+import type { Given, RequireAfter, Uninferred } from "./internal/given.ts"
 import * as componentQueries from "./internal/queries.ts"
 import * as queryCore from "./internal/queryCore.ts"
 import { addListener, NonJsonLeaf } from "./internal/queryCore.ts"
@@ -1058,7 +1058,7 @@ export const InfiniteService: <Self>() => <
   Item = unknown,
   CursorSchema extends Service.NoServices = never,
   Error extends Service.NoServices = Schema.Never,
-  Items = unknown,
+  Items = Uninferred,
   Inferred = unknown
 >(
   name: Name,
@@ -1066,15 +1066,7 @@ export const InfiniteService: <Self>() => <
     & NoInfer<
       & Given<"args", Args, {}>
       & Given<"error", Error, Schema.Never>
-      // Defer requiring `staleTime` only during Pass 1 of inference (`Inferred`
-      // inferred from `page.ast`, `Items` not yet inferred from `items`), so
-      // explicit type-argument calls always require `staleTime` while omitting
-      // it in inferred calls doesn't abort `Item` inference.
-      & ((0 extends (1 & Inferred) ? false : unknown extends Inferred ? true : false) extends true
-        ? { readonly staleTime: Duration.Input }
-        : 0 extends (1 & Items) ? { readonly staleTime: Duration.Input }
-        : unknown extends Items ? {}
-        : { readonly staleTime: Duration.Input })
+      & RequireAfter<Inferred, Items, { readonly staleTime: Duration.Input }>
     >
     & {
       readonly args?: Args | undefined
