@@ -7,6 +7,7 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as FiberRef from "effect/FiberRef"
 import * as HashSet from "effect/HashSet"
+import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
 import * as Scope from "effect/Scope"
 
@@ -221,19 +222,24 @@ describe("Effect.addFinalizer", () => {
       const acquiredSecret = Redacted.make("sample")
       const closerSecret = Redacted.make("sample")
       let observed: number | undefined
+      let callbackSecret: Redacted.Redacted<string> | undefined
       yield* Effect.gen(function*() {
         yield* FiberRef.set(ref, 7)
         const child = yield* Effect.fork(Effect.void)
         yield* Fiber.await(child)
-        yield* Effect.addFinalizer(() =>
-          Effect.gen(function*() {
+        yield* Effect.addFinalizer(() => {
+          callbackSecret = Context.unsafeGet(
+            Option.getOrThrow(Fiber.getCurrentFiber()).getFiberRef(FiberRef.currentContext),
+            SecretTag
+          )
+          return Effect.gen(function*() {
             const secret = yield* SecretTag
             Redacted.unsafeWipe(secret)
             yield* FiberRef.set(ref, 20)
             yield* Fiber.join(child)
             observed = yield* FiberRef.get(ref)
           })
-        )
+        })
       }).pipe(
         Effect.provideService(SecretTag, acquiredSecret),
         Scope.extend(scope),
@@ -250,6 +256,7 @@ describe("Effect.addFinalizer", () => {
         Effect.flatMap(Fiber.await),
         Effect.flatten
       )
+      assert.strictEqual(callbackSecret, acquiredSecret)
       assert.strictEqual(Redacted.value(closerSecret), "sample")
       assert.throws(() => Redacted.value(acquiredSecret))
       assert.strictEqual(observed, 20)

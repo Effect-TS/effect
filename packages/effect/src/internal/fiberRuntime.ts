@@ -1726,7 +1726,12 @@ export const addFinalizer = <X, R>(
             const preRefsWithoutInterrupt = withoutInterruptedCause(preRefs)
             const preFlags = runtimeFinalizer.currentRuntimeFlags
             const patchFlags = runtimeFlags_.diff(preFlags, acquireFlags)
-            const effect = core.withRuntimeFlags(finalizer(exit) as Effect.Effect<X>, patchFlags)
+            const effect = core.withRuntimeFlags(
+              core.suspend(() =>
+                finalizer(exit) as Effect.Effect<X>
+              ),
+              patchFlags
+            )
             if (preRefsWithoutInterrupt === acquireRefs) {
               return effect
             }
