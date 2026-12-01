@@ -13,7 +13,7 @@ export const LazyTypeId: Component.LazyTypeId = "~effect/ui/Component/Lazy"
 
 /** @internal */
 export const childName = (
-  component: Component.Any | Component.Lazy.Any | Feature.Any
+  component: Component.Mountable.Any | Component.Lazy.Any | Feature.Any
 ): string => {
   const definition = (component as Component.Any).definition
   if (definition !== undefined) return definition.name
@@ -42,7 +42,7 @@ export const segment = (view: View.Child<any, any>): string => segmentOf(view.co
  * @internal
  */
 export const segmentOf = (
-  component: Component.Any | Component.Lazy.Any | Feature.Any,
+  component: Component.Mountable.Any | Component.Lazy.Any | Feature.Any,
   key: string
 ): string => escapeName(childName(component)) + "[" + escapeKey(key) + "]"
 
@@ -52,7 +52,7 @@ export const segmentOf = (
  * @internal
  */
 export const rootPath = (
-  component: Component.Any,
+  component: Component.Mountable.Any,
   key?: string | undefined
 ): string => "/" + (key === undefined ? childName(component) : segmentOf(component, key))
 

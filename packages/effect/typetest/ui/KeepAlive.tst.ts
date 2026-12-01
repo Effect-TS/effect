@@ -1,5 +1,5 @@
 import { Layer, Schema } from "effect"
-import { Component, Router, UiSchema, type View } from "effect/ui"
+import { Component, type MessageLog, Router, UiSchema, type View } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Scene, Story } from "effect/ui/testing"
 import { describe, expect, it } from "tstyche"
@@ -310,6 +310,33 @@ describe("keepAlive: true", () => {
       expect(h.keepAlive((s) => u(s, { props: { id } }))).type.not
         .toRaiseError()
     }
+  })
+
+  it("isn't callable with h from a child, a log entry or a story", () => {
+    const child = h.keepAlive((s) => Upload(s, { props: { id } }))
+    if (Component.TypeId in child.component) {
+      // @ts-expect-error This expression is not callable
+      child.component(h, { props: { id } })
+    }
+    const entry = {} as MessageLog.Entry
+    if (entry._tag === "Mounted") {
+      // @ts-expect-error This expression is not callable
+      entry.component(h, { props: entry.props })
+    }
+    // @ts-expect-error This expression is not callable
+    Story.start(Upload, { id }).current.component(h, { props: { id } })
+  })
+
+  it("types its own view helpers and head", () => {
+    const UploadDef = Html.component({
+      name: "Upload",
+      keepAlive: true,
+      model: Schema.Null,
+      message: Schema.Never
+    })
+    const row = (h: Component.Helper<typeof UploadDef>) => h.p()
+    const Defined = UploadDef.make({ init: () => null, update: ($) => $.model, view: (h) => row(h) })
+    expect(Story.head).type.toBeCallableWith(Defined, null)
   })
 
   it("mounts as a root, and is named by a page and a scene", () => {

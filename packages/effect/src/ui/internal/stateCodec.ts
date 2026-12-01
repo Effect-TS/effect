@@ -72,7 +72,7 @@ const redactedState: StateCodec = {
   decode: () => failRedacted
 }
 /** @internal */
-export const stateCodecOf = (component: Component.Any): StateCodec => {
+export const stateCodecOf = (component: Component.Mountable.Any): StateCodec => {
   let found = stateCodecs.get(component)
   if (found === undefined) {
     const schema = (component as Component.Component<any, any, any, any, any, any, any>)

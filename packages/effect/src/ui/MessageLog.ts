@@ -257,7 +257,7 @@ export interface Base {
 export interface InstanceBase extends Base {
   readonly path: string
   readonly instance: number
-  readonly component: Component.Any
+  readonly component: Component.Mountable.Any
   /**
    * Marks an entry DevTools stopped recording. It gets no row or slot;
    * DevTools keeps only what the next shown entry's diff and Time travel need.
@@ -1438,7 +1438,7 @@ export const makeEncoder = (options?: {
   const warned = new Set<string>()
   const encoders = new WeakMap<Schema.Top, (value: unknown) => unknown>()
   const through = (
-    component: Component.Any,
+    component: Component.Mountable.Any,
     field: "props" | "model" | "message" | "events",
     value: unknown
   ) =>
@@ -1487,7 +1487,7 @@ export const makeEncoder = (options?: {
     )
   }
   const encodeQueries = (
-    component: Component.Any,
+    component: Component.Mountable.Any,
     results: Component.Results | undefined
   ): { readonly queries?: Schema.Json } => {
     if (results === undefined) return {}
@@ -1506,7 +1506,7 @@ export const makeEncoder = (options?: {
     }
   }
   const encodeShared = (
-    component: Component.Any,
+    component: Component.Mountable.Any,
     shared: Component.SharedRecord | undefined
   ): { readonly shared?: Schema.Json } => {
     if (shared === undefined) return {}
@@ -1526,7 +1526,7 @@ export const makeEncoder = (options?: {
     return { shared: cap(out) }
   }
   const encodeCollected = (
-    component: Component.Any,
+    component: Component.Mountable.Any,
     collected: ReadonlyArray<unknown> | undefined
   ): { readonly collected?: Schema.Json } =>
     collected === undefined ? {} : {
@@ -1540,7 +1540,7 @@ export const makeEncoder = (options?: {
     }
   // A message can carry a query's whole result, so messages are capped like Models and query results.
   const capped = (
-    component: Component.Any,
+    component: Component.Mountable.Any,
     field: "model" | "message",
     value: unknown
   ): Schema.Json => cap(through(component, field, value) as Schema.Json)
@@ -1550,11 +1550,11 @@ export const makeEncoder = (options?: {
     return bytes > maxEntryBytes ? { "~truncated": bytes } : encoded
   }
   const props = (
-    entry: { readonly component: Component.Any; readonly props: unknown }
+    entry: { readonly component: Component.Mountable.Any; readonly props: unknown }
   ) => through(entry.component, "props", entry.props) as Schema.Json
   const events = (
     entry: {
-      readonly component: Component.Any
+      readonly component: Component.Mountable.Any
       readonly events: ReadonlyArray<unknown>
     }
   ) => entry.events.map((emitted) => through(entry.component, "events", emitted) as Schema.Json)

@@ -3264,7 +3264,7 @@ export interface Hosted<
   SR,
   HModel,
   HMsg,
-  Ka extends boolean
+  Ka extends boolean = false
 > {
   make<
     UI extends HModel | InitStep<HModel, Msg, Events, any> = HModel,
@@ -3460,7 +3460,9 @@ export type Helper<D> = D extends Definition<
   infer Sl,
   infer SR,
   infer _SV,
-  infer _Rp
+  infer _Rp,
+  infer _K,
+  infer _Ka
 > ? ViewHelper<M, P, Msg, V, L, Sl, SR>
   : never
 

@@ -90,7 +90,7 @@ export interface AwaitedQuery {
  * @since 4.2.0
  */
 export interface Record<Props, Model, Msg, Events> {
-  readonly component: Component.Component<
+  readonly component: Component.Members<
     any,
     Props,
     Model,

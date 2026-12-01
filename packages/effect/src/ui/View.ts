@@ -367,7 +367,7 @@ export interface Child<out Msg, out R = never> {
    * A component value, a lazy component whose module loads when it mounts, or a feature service
    * resolved from the instance's context when it mounts.
    */
-  readonly component: Component.Any | Component.Lazy.Any | Feature.Any
+  readonly component: Component.Mountable.Any | Component.Lazy.Any | Feature.Any
   /** The child's key. */
   readonly key: string
   readonly props: unknown
