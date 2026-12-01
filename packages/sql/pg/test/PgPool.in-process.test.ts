@@ -306,6 +306,19 @@ describe("PgPool connection spans", () => {
       make: PgClient.make,
       config: { url: Redacted.make("postgres:///?user=app_user") },
       expected: ["app_user", "app_user", "localhost", 5432]
+    },
+    {
+      name: "spanAttributes override connection defaults while preserving statement attributes",
+      make: PgClient.make,
+      config: {
+        url: Redacted.make("postgres://app@pooler.internal:6432/postgres"),
+        spanAttributes: {
+          "db.namespace": "orders",
+          "server.address": "orders-db",
+          "db.query.text": "override"
+        }
+      },
+      expected: ["orders", "orders", "orders-db", 6432]
     }
   ])("query span metadata: $name", ({ config, expected, make }) => {
     const { spans, tracer } = recording()
@@ -324,6 +337,7 @@ describe("PgPool connection spans", () => {
         span.attributes.get("server.address"),
         span.attributes.get("server.port")
       ], expected)
+      assert.strictEqual(span.attributes.get("db.query.text"), "SELECT 1")
     }).pipe(Effect.withTracer(tracer), Effect.provide(Reactivity.layer))
   })
 
