@@ -10,7 +10,7 @@
  *   clock the tests run with. A {@link FileEvent} keeps the timestamp of the
  *   event it carries.
  * - `TestExecutor` reports {@link Event}s as it runs specs, starting with
- *   every suite and test they have ({@link Discovered}).
+ *   the tree of their suites and tests ({@link Discovered}).
  * - `TestRunner` reports {@link RunEvent}s as it runs files on workers: each
  *   file starts, reports the events of its specs as they crossed from its
  *   worker ({@link FileEvent}), may fail ({@link FileFailed}), and ends.
@@ -31,14 +31,77 @@ import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestResult from "./TestResult.ts"
 
 /**
- * Every suite and test of the specs of a run, in the order they appear, and
- * whether the run selected them (`TestExecutor.Selection`), before any of them
- * starts.
+ * A test of the tree of a run ({@link Discovered}): its `id` and `labels`, as
+ * its events carry them, and whether the run selected it.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface TestNode {
+  readonly _tag: "Test"
+  readonly id: string
+  readonly labels: ReadonlyArray<string>
+  readonly selected: boolean
+}
+
+/**
+ * A suite of the tree of a run ({@link Discovered}): its `id` and `labels`,
+ * as its events carry them, whether the run selected it, and its children in
+ * order.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface SuiteNode {
+  readonly _tag: "Suite"
+  readonly id: string
+  readonly labels: ReadonlyArray<string>
+  readonly selected: boolean
+  readonly children: ReadonlyArray<Node>
+}
+
+/**
+ * A suite or a test of the tree of a run ({@link Discovered}).
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export type Node = SuiteNode | TestNode
+
+/**
+ * The schema of a {@link Node}.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export const Node: Schema.Codec<Node> = Schema.Union([
+  Schema.TaggedStruct("Suite", {
+    id: Schema.String,
+    labels: Schema.Array(Schema.String),
+    selected: Schema.Boolean,
+    children: Schema.Array(Schema.suspend((): Schema.Codec<Node> => Node))
+  }),
+  Schema.TaggedStruct("Test", {
+    id: Schema.String,
+    labels: Schema.Array(Schema.String),
+    selected: Schema.Boolean
+  })
+])
+
+/**
+ * The tree of suites and tests of the specs of a run, and which of them the
+ * run selected (`TestExecutor.Selection`), before any of them starts.
  *
  * **Details**
  *
  * - It is the first event of a run, so a view can show every test from the
- *   start. Ids are positions in the whole spec, as in the events that follow.
+ *   start. `root` is the group of a file's specs, or the spec a run was given.
+ * - Each node has the `id` and `labels` its events carry: ids are positions
+ *   in the whole spec.
  * - A test is `selected` when the selection picks it, and a suite when it
  *   picks a test beneath. Nothing that is not selected starts.
  * - A selected test may not start: when setup above it fails, it ends without
@@ -50,22 +113,13 @@ import * as TestResult from "./TestResult.ts"
  * @since 4.1.8
  */
 export const Discovered = Schema.TaggedStruct("Discovered", {
-  suites: Schema.Array(Schema.Struct({
-    id: Schema.String,
-    labels: Schema.Array(Schema.String),
-    selected: Schema.Boolean
-  })),
-  tests: Schema.Array(Schema.Struct({
-    id: Schema.String,
-    labels: Schema.Array(Schema.String),
-    selected: Schema.Boolean
-  })),
+  root: Node,
   timestamp: Schema.Number
 })
 
 /**
- * Every suite and test of the specs of a run, and whether the run selected
- * them, before any of them starts.
+ * The tree of suites and tests of the specs of a run, and which of them the
+ * run selected, before any of them starts.
  *
  * @stability unstable
  * @category events

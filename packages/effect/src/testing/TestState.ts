@@ -94,7 +94,9 @@ export interface Suite {
  * - `status` is `"running"` until it ends, then `"failed"` when a test or
  *   suite in it failed or the file itself did, and `"passed"` otherwise.
  * - `failure` is the cause the file failed with (`TestEvent.FileFailed`).
- * - `suites` and `tests` are by id, in the order they appear in the file.
+ * - `root` is the tree of its suites and tests (`TestEvent.Discovered`),
+ *   once its run reported it, for a view to nest them; `suites` and `tests`
+ *   hold how each of them is going, by id, in the order of the tree.
  *
  * @stability unstable
  * @category models
@@ -105,6 +107,7 @@ export interface File {
   readonly project: string | undefined
   readonly status: "running" | "passed" | "failed"
   readonly failure: Cause.Cause<unknown> | undefined
+  readonly root: TestEvent.Node | undefined
   readonly suites: ReadonlyMap<string, Suite>
   readonly tests: ReadonlyMap<string, Test>
   readonly startedAt: number
@@ -143,6 +146,7 @@ const fileOf = (state: State, file: string, timestamp: number): File =>
     project: undefined,
     status: "running",
     failure: undefined,
+    root: undefined,
     suites: new Map(),
     tests: new Map(),
     startedAt: timestamp,
@@ -155,35 +159,38 @@ const updateTest = (file: File, test: Test): File => ({ ...file, tests: new Map(
 
 const onFileEvent = (file: File, { codecFor, event }: TestEvent.FileEvent): File => {
   switch (event._tag) {
-    case "Discovered":
-      return {
-        ...file,
-        suites: new Map([
-          ...file.suites,
-          ...event.suites.map(({ id, labels, selected }): [string, Suite] => [id, {
-            id,
-            labels,
-            status: selected ? "pending" : "excluded",
-            failure: undefined,
-            startedAt: undefined,
-            endedAt: undefined
-          }])
-        ]),
-        tests: new Map([
-          ...file.tests,
-          ...event.tests.map(({ id, labels, selected }): [string, Test] => [id, {
-            id,
-            labels,
-            status: selected ? "pending" : "excluded",
+    case "Discovered": {
+      const suites = new Map(file.suites)
+      const tests = new Map(file.tests)
+      const add = (node: TestEvent.Node): void => {
+        const status = node.selected ? "pending" : "excluded"
+        if (node._tag === "Test") {
+          tests.set(node.id, {
+            id: node.id,
+            labels: node.labels,
+            status,
             result: undefined,
             annotations: {},
             codecFor,
             startedAt: undefined,
             endedAt: undefined,
             duration: undefined
-          }])
-        ])
+          })
+          return
+        }
+        suites.set(node.id, {
+          id: node.id,
+          labels: node.labels,
+          status,
+          failure: undefined,
+          startedAt: undefined,
+          endedAt: undefined
+        })
+        node.children.forEach(add)
       }
+      add(event.root)
+      return { ...file, root: event.root, suites, tests }
+    }
     case "SuiteStarted":
       return updateSuite(file, {
         id: event.id,

@@ -32,9 +32,14 @@ const LoaderTest = Layer.succeed(
   })
 )
 
+// A tree of suites and tests, as `{suite children…}`, with what is not selected in parentheses
+const renderNode = (node: TestEvent.Node): string => {
+  const text = node._tag === "Test" ? node.id : `{${[node.id, ...node.children.map(renderNode)].join(" ")}}`
+  return node.selected ? text : `(${text})`
+}
 const describeEvent = (event: TestEvent.PartialEvent) =>
   event._tag === "Discovered"
-    ? `Discovered ${event.tests.map(({ id, selected }) => selected ? id : `(${id})`).join(" ")}`
+    ? `Discovered ${renderNode(event.root)}`
     : event._tag === "TestEnded"
     ? `${event._tag} ${event.id} ${event.result._tag}`
     : `${event._tag} ${event.id}`
@@ -73,7 +78,7 @@ export const testRpc = Test.suite("TestRpc", [
         options: { select: { ids: ["addition"] } }
       }))
       assert.deepStrictEqual(events.map(describeEvent), [
-        "Discovered addition/0 addition/1 (unit)",
+        "Discovered { {addition addition/0 addition/1} (unit)}",
         "SuiteStarted ",
         "SuiteStarted addition",
         "TestStarted addition/0",

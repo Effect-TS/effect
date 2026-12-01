@@ -333,35 +333,30 @@ const runAttempts = (
     return last
   })
 
-// Every suite and test of `spec` at `id`, in order, and whether the run
-// reaches it, as `walk` and `walkGroup` do: a test when the selection picks it,
-// a group when it picks a test beneath. Returns whether it reaches `spec`.
+// The tree of suites and tests of `spec` at `id`, and whether the run reaches
+// each, as `walk` and `walkGroup` do: a test when the selection picks it, a
+// group when it picks a test beneath
 const discover = (
   spec: Test.Spec<any>,
   id: string,
   labels: ReadonlyArray<string>,
-  selection: Selection | undefined,
-  found: Found
-): boolean => {
+  selection: Selection | undefined
+): TestEvent.Node => {
   switch (spec._tag) {
     case "Labeled":
-      return discover(spec.spec, id, [...labels, spec.label], selection, found)
+      return discover(spec.spec, id, [...labels, spec.label], selection)
     case "Exec":
     case "Around":
-      return discover(spec.spec, id, labels, selection, found)
+      return discover(spec.spec, id, labels, selection)
     case "Multiple":
-      return discoverGroup(
-        spec.specs.map((child, index) => [String(index), child] as const),
+      return discoverGroup(spec.specs.map((child, index) => [String(index), child] as const), id, labels, selection)
+    case "Case":
+      return {
+        _tag: "Test",
         id,
         labels,
-        selection,
-        found
-      )
-    case "Case": {
-      const selected = selection === undefined || isTestSelected(selection, id, labels, spec.annotations)
-      found.tests.push({ id, labels, selected })
-      return selected
-    }
+        selected: selection === undefined || isTestSelected(selection, id, labels, spec.annotations)
+      }
   }
 }
 
@@ -369,22 +364,16 @@ const discoverGroup = (
   entries: ReadonlyArray<readonly [string, Test.Spec<any>]>,
   id: string,
   labels: ReadonlyArray<string>,
-  selection: Selection | undefined,
-  found: Found
-): boolean => {
-  // the group comes before what is beneath it
-  const index = found.suites.push({ id, labels, selected: false }) - 1
-  let reached = selection === undefined
-  for (const [key, child] of entries) {
-    if (discover(child, childId(id, key), labels, selection, found)) reached = true
+  selection: Selection | undefined
+): TestEvent.SuiteNode => {
+  const children = entries.map(([key, child]) => discover(child, childId(id, key), labels, selection))
+  return {
+    _tag: "Suite",
+    id,
+    labels,
+    selected: selection === undefined || children.some((child) => child.selected),
+    children
   }
-  found.suites[index] = { id, labels, selected: reached }
-  return reached
-}
-
-interface Found {
-  readonly suites: Array<TestEvent.Discovered["suites"][number]>
-  readonly tests: Array<TestEvent.Discovered["tests"][number]>
 }
 
 // Walks `spec` when it has a selected test.
@@ -521,7 +510,7 @@ const walkSpecs = (
   if ((options?.failOnNoTests ?? true) && !children.some(definesTests)) {
     return Effect.forEach(
       [
-        { _tag: "Discovered", suites: [{ id: "", labels: [], selected: true }], tests: [] },
+        { _tag: "Discovered", root: { _tag: "Suite", id: "", labels: [], selected: true, children: [] } },
         { _tag: "SuiteStarted", id: "", labels: [] },
         { _tag: "SuiteFailed", id: "", labels: [], cause: Cause.fail(new NoTestsError()) },
         { _tag: "SuiteEnded", id: "", labels: [] }
@@ -556,10 +545,10 @@ const walkSpecs = (
   // hosts the run, such as an RPC handler: its stack frames would annotate every
   // cause they create, and its memo map would hand their `Layer.build`s the
   // host's own instances
-  const found: Found = { suites: [], tests: [] }
-  if (entries === undefined) discover(specs as Test.Spec<any>, "", [], run.selection, found)
-  else discoverGroup(entries, "", [], run.selection, found)
-  return run.emit({ _tag: "Discovered", ...found }).pipe(
+  const root = entries === undefined
+    ? discover(specs as Test.Spec<any>, "", [], run.selection)
+    : discoverGroup(entries, "", [], run.selection)
+  return run.emit({ _tag: "Discovered", root }).pipe(
     Effect.andThen(entries === undefined ? walkSelected(specs as Test.Spec<any>, at) : walkGroup(entries, at)),
     Effect.provideService(References.CurrentStackFrame, undefined),
     Effect.provideServiceEffect(Layer.CurrentMemoMap, Layer.makeMemoMap)
@@ -585,11 +574,11 @@ const walkSpecs = (
  *   and its `Scope` closes as soon as everything beneath has run. When it
  *   fails, nothing beneath runs and every test beneath fails with its cause
  *   and with what it recorded.
- * - `onEvent` sees every `TestEvent.Event` as it happens, starting with
- *   every suite and test of the specs, and which of them the run selected
- *   (`TestEvent.Discovered`); events from groups running at once interleave. Every `TestEvent.TestStarted` and
- *   `TestEvent.SuiteStarted` is followed by its end, even when the run is
- *   interrupted.
+ * - `onEvent` sees every `TestEvent.Event` as it happens, starting with the
+ *   tree of suites and tests of the specs, and which of them the run selected
+ *   (`TestEvent.Discovered`); events from groups running at once interleave.
+ *   Every `TestEvent.TestStarted` and `TestEvent.SuiteStarted` is followed by
+ *   its end, even when the run is interrupted.
  *
  * **Example** (Running a suite)
  *

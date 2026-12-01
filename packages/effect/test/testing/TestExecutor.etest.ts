@@ -84,11 +84,16 @@ const selections: ReadonlyArray<
   ["name", { name: "s db" }, ["TestEnded 0/0 Succeeded"], ["db setup"]]
 ]
 
+// A tree of suites and tests, as `{suite children…}`, with what is not selected in parentheses
+const renderNode = (node: TestEvent.Node): string => {
+  const text = node._tag === "Test" ? node.id : `{${[node.id, ...node.children.map(renderNode)].join(" ")}}`
+  return node.selected ? text : `(${text})`
+}
+const nodesOf = (node: TestEvent.Node): ReadonlyArray<TestEvent.Node> =>
+  node._tag === "Test" ? [node] : [node, ...node.children.flatMap(nodesOf)]
 const describeEvent = (event: TestEvent.Event) =>
   event._tag === "Discovered"
-    ? `Discovered ${event.suites.map(({ id, selected }) => selected ? `[${id}]` : `([${id}])`).join(" ")} ${
-      event.tests.map(({ id, selected }) => selected ? id : `(${id})`).join(" ")
-    }`
+    ? `Discovered ${renderNode(event.root)}`
     : event._tag === "TestEnded"
     ? `${event._tag} ${event.id} ${event.result._tag}`
     : `${event._tag} ${event.id}`
@@ -124,7 +129,7 @@ export const testExecutor = Test.suite("TestExecutor", [
       ])
       const { events, summary, trace } = yield* runWithEvents(spec)
       assert.deepStrictEqual(trace, [
-        "Discovered [] [1] 0 1/0 2",
+        "Discovered { 0 {1 1/0} 2}",
         "SuiteStarted ",
         "TestStarted 0",
         "TestEnded 0 Succeeded",
@@ -291,7 +296,7 @@ export const testExecutor = Test.suite("TestExecutor", [
       })
       // aroundAll wraps the whole suite, group events included; the plan comes before anything runs
       assert.deepStrictEqual(log, [
-        "Discovered [] 0 1",
+        "Discovered { 0 1}",
         "before",
         "SuiteStarted ",
         "TestEnded 0 Succeeded",
@@ -321,7 +326,7 @@ export const testExecutor = Test.suite("TestExecutor", [
       ]).pipe(Test.beforeAll(Effect.fail("setup")))
       const { events, summary, trace } = yield* runWithEvents(spec)
       assert.deepStrictEqual(trace, [
-        "Discovered [] [1] 0 1/0",
+        "Discovered { 0 {1 1/0}}",
         "SuiteStarted ",
         "TestEnded 0 Failed",
         "SuiteStarted 1",
@@ -346,7 +351,7 @@ export const testExecutor = Test.suite("TestExecutor", [
       yield* Deferred.await(started)
       yield* Fiber.interrupt(fiber)
       assert.deepStrictEqual(events.map(describeEvent), [
-        "Discovered [] 0",
+        "Discovered { 0}",
         "SuiteStarted ",
         "TestStarted 0",
         "TestEnded 0 Failed",
@@ -363,7 +368,7 @@ export const testExecutor = Test.suite("TestExecutor", [
       const { summary, trace } = yield* runWithEvents(spec, { bail: 1 })
       // b and c were planned, but never start
       assert.deepStrictEqual(trace, [
-        "Discovered [] 0 1 2",
+        "Discovered { 0 1 2}",
         "SuiteStarted ",
         "TestStarted 0",
         "TestEnded 0 Failed",
@@ -378,7 +383,7 @@ export const testExecutor = Test.suite("TestExecutor", [
           division: Test.test("divides", Effect.void)
         })
         assert.deepStrictEqual(trace, [
-          "Discovered [] [addition] addition/0 division",
+          "Discovered { {addition addition/0} division}",
           "SuiteStarted ",
           "SuiteStarted addition",
           "TestStarted addition/0",
@@ -399,15 +404,17 @@ export const testExecutor = Test.suite("TestExecutor", [
           assert.deepStrictEqual(trace.filter((entry) => entry.startsWith("TestEnded")), ended)
           assert.deepStrictEqual(entries, log)
           // every test and suite is discovered, and what is selected is exactly what runs
-          const discovered = events[0] as TestEvent.Discovered
-          assert.deepStrictEqual(discovered.tests.map(({ id }) => id), ["0/0", "1", "2/0", "2/1"])
-          assert.deepStrictEqual(discovered.suites.map(({ id }) => id), ["", "0", "2"])
+          const nodes = nodesOf((events[0] as TestEvent.Discovered).root)
+          const tests = nodes.filter((node) => node._tag === "Test")
+          const suites = nodes.filter((node) => node._tag === "Suite")
+          assert.deepStrictEqual(tests.map(({ id }) => id), ["0/0", "1", "2/0", "2/1"])
+          assert.deepStrictEqual(suites.map(({ id }) => id), ["", "0", "2"])
           assert.deepStrictEqual(
-            discovered.tests.flatMap(({ id, selected }) => selected ? [id] : []),
+            tests.flatMap(({ id, selected }) => selected ? [id] : []),
             events.flatMap((event) => event._tag === "TestEnded" ? [event.id] : [])
           )
           assert.deepStrictEqual(
-            discovered.suites.flatMap(({ id, selected }) => selected ? [id] : []),
+            suites.flatMap(({ id, selected }) => selected ? [id] : []),
             events.flatMap((event) => event._tag === "SuiteStarted" ? [event.id] : [])
           )
         })

@@ -65,25 +65,36 @@ export const testState = Test.suite("TestState", [
     assert.strictEqual(done.tests.get("1")!.status, "ignored")
   }),
   Test.test("knows every test of a file once discovered, and skips the selected ones that never ran", function*() {
-    const discovered = run(
-      {
-        _tag: "Discovered",
-        suites: [{ id: "", labels: [], selected: true }, { id: "1", labels: ["s"], selected: true }, {
+    const root: TestEvent.Node = {
+      _tag: "Suite",
+      id: "",
+      labels: [],
+      selected: true,
+      children: [
+        { _tag: "Test", id: "0", labels: ["a"], selected: true },
+        {
+          _tag: "Suite",
+          id: "1",
+          labels: ["s"],
+          selected: true,
+          children: [{ _tag: "Test", id: "1/0", labels: ["s", "b"], selected: true }]
+        },
+        {
+          _tag: "Suite",
           id: "2",
           labels: ["t"],
-          selected: false
-        }],
-        tests: [
-          { id: "0", labels: ["a"], selected: true },
-          { id: "1/0", labels: ["s", "b"], selected: true },
-          { id: "2/0", labels: ["t", "c"], selected: false }
-        ],
-        timestamp: 1
-      },
+          selected: false,
+          children: [{ _tag: "Test", id: "2/0", labels: ["t", "c"], selected: false }]
+        }
+      ]
+    }
+    const discovered = run(
+      { _tag: "Discovered", root, timestamp: 1 },
       { _tag: "SuiteStarted", id: "", labels: [], timestamp: 2 },
       started("1/0", 3)
     )
     const running = fold(discovered).files.get("a.ts")!
+    assert.strictEqual(running.root, root)
     // in the order of the file, whatever order they start in
     assert.deepStrictEqual([...running.tests.values()].map((test) => [test.id, test.status]), [
       ["0", "pending"],
