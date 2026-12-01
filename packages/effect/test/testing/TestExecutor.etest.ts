@@ -85,7 +85,13 @@ const selections: ReadonlyArray<
 ]
 
 const describeEvent = (event: TestEvent.Event) =>
-  event._tag === "TestEnded" ? `${event._tag} ${event.id} ${event.result._tag}` : `${event._tag} ${event.id}`
+  event._tag === "Discovered"
+    ? `Discovered ${event.suites.map(({ id, selected }) => selected ? `[${id}]` : `([${id}])`).join(" ")} ${
+      event.tests.map(({ id, selected }) => selected ? id : `(${id})`).join(" ")
+    }`
+    : event._tag === "TestEnded"
+    ? `${event._tag} ${event.id} ${event.result._tag}`
+    : `${event._tag} ${event.id}`
 const runWithEvents = Effect.fnUntraced(function*(
   spec: Test.Spec<never> | {
     readonly [name: string]: Test.Spec<never>
@@ -118,6 +124,7 @@ export const testExecutor = Test.suite("TestExecutor", [
       ])
       const { events, summary, trace } = yield* runWithEvents(spec)
       assert.deepStrictEqual(trace, [
+        "Discovered [] [1] 0 1/0 2",
         "SuiteStarted ",
         "TestStarted 0",
         "TestEnded 0 Succeeded",
@@ -129,7 +136,15 @@ export const testExecutor = Test.suite("TestExecutor", [
         "TestEnded 2 Ignored",
         "SuiteEnded "
       ])
-      assert.deepStrictEqual(events.find((event) => event.id === "1/0")?.labels, ["s", "inner", "b"])
+      assert.deepStrictEqual(
+        events.find((event): event is TestEvent.TestStarted => event._tag === "TestStarted" && event.id === "1/0")
+          ?.labels,
+        [
+          "s",
+          "inner",
+          "b"
+        ]
+      )
       assert.strictEqual(summary.passed, 1)
       assert.strictEqual(summary.failed, 1)
       assert.strictEqual(summary.ignored, 1)
@@ -150,7 +165,7 @@ export const testExecutor = Test.suite("TestExecutor", [
         Test.sequential
       )
       const { trace } = yield* runWithEvents(spec, { concurrency: "unbounded" })
-      assert.deepStrictEqual(trace.slice(1, 5), [
+      assert.deepStrictEqual(trace.slice(2, 6), [
         "TestStarted 0",
         "TestEnded 0 Succeeded",
         "TestStarted 1",
@@ -274,8 +289,9 @@ export const testExecutor = Test.suite("TestExecutor", [
       yield* TestExecutor.run(spec, {
         onEvent: (event) => event._tag === "TestStarted" ? Effect.void : note(describeEvent(event))
       })
-      // aroundAll wraps the whole suite, group events included
+      // aroundAll wraps the whole suite, group events included; the plan comes before anything runs
       assert.deepStrictEqual(log, [
+        "Discovered [] 0 1",
         "before",
         "SuiteStarted ",
         "TestEnded 0 Succeeded",
@@ -305,6 +321,7 @@ export const testExecutor = Test.suite("TestExecutor", [
       ]).pipe(Test.beforeAll(Effect.fail("setup")))
       const { events, summary, trace } = yield* runWithEvents(spec)
       assert.deepStrictEqual(trace, [
+        "Discovered [] [1] 0 1/0",
         "SuiteStarted ",
         "TestEnded 0 Failed",
         "SuiteStarted 1",
@@ -329,6 +346,7 @@ export const testExecutor = Test.suite("TestExecutor", [
       yield* Deferred.await(started)
       yield* Fiber.interrupt(fiber)
       assert.deepStrictEqual(events.map(describeEvent), [
+        "Discovered [] 0",
         "SuiteStarted ",
         "TestStarted 0",
         "TestEnded 0 Failed",
@@ -343,7 +361,14 @@ export const testExecutor = Test.suite("TestExecutor", [
         Test.test("c", Effect.void)
       ])
       const { summary, trace } = yield* runWithEvents(spec, { bail: 1 })
-      assert.deepStrictEqual(trace, ["SuiteStarted ", "TestStarted 0", "TestEnded 0 Failed", "SuiteEnded "])
+      // b and c were planned, but never start
+      assert.deepStrictEqual(trace, [
+        "Discovered [] 0 1 2",
+        "SuiteStarted ",
+        "TestStarted 0",
+        "TestEnded 0 Failed",
+        "SuiteEnded "
+      ])
       assert.strictEqual(summary.failed, 1)
     }),
     Test.suite("files", [
@@ -353,6 +378,7 @@ export const testExecutor = Test.suite("TestExecutor", [
           division: Test.test("divides", Effect.void)
         })
         assert.deepStrictEqual(trace, [
+          "Discovered [] [addition] addition/0 division",
           "SuiteStarted ",
           "SuiteStarted addition",
           "TestStarted addition/0",
@@ -369,9 +395,21 @@ export const testExecutor = Test.suite("TestExecutor", [
       selections.map(([label, select, ended, log]) =>
         Test.test(`selects by ${label}, keeping ids, and skips setup with nothing selected beneath`, function*() {
           const entries: Array<string> = []
-          const { trace } = yield* runWithEvents(tagged(entries), { select })
+          const { events, trace } = yield* runWithEvents(tagged(entries), { select })
           assert.deepStrictEqual(trace.filter((entry) => entry.startsWith("TestEnded")), ended)
           assert.deepStrictEqual(entries, log)
+          // every test and suite is discovered, and what is selected is exactly what runs
+          const discovered = events[0] as TestEvent.Discovered
+          assert.deepStrictEqual(discovered.tests.map(({ id }) => id), ["0/0", "1", "2/0", "2/1"])
+          assert.deepStrictEqual(discovered.suites.map(({ id }) => id), ["", "0", "2"])
+          assert.deepStrictEqual(
+            discovered.tests.flatMap(({ id, selected }) => selected ? [id] : []),
+            events.flatMap((event) => event._tag === "TestEnded" ? [event.id] : [])
+          )
+          assert.deepStrictEqual(
+            discovered.suites.flatMap(({ id, selected }) => selected ? [id] : []),
+            events.flatMap((event) => event._tag === "SuiteStarted" ? [event.id] : [])
+          )
         })
       )
     )
@@ -381,6 +419,7 @@ export const testExecutor = Test.suite("TestExecutor", [
       const spec = Test.suite("s", [Test.test("a", Effect.void), Test.test("b", Effect.fail("nope"))])
       const events = yield* Stream.runCollect(TestExecutor.stream(spec))
       assert.deepStrictEqual(events.map((event) => event._tag), [
+        "Discovered",
         "SuiteStarted",
         "TestStarted",
         "TestEnded",
@@ -399,7 +438,12 @@ export const testExecutor = Test.suite("TestExecutor", [
         Stream.takeUntil((event) => event._tag === "TestEnded" && event.result._tag === "Failed"),
         Stream.runCollect
       )
-      assert.deepStrictEqual(events.map((event) => event._tag), ["SuiteStarted", "TestStarted", "TestEnded"])
+      assert.deepStrictEqual(events.map((event) => event._tag), [
+        "Discovered",
+        "SuiteStarted",
+        "TestStarted",
+        "TestEnded"
+      ])
     })
   ]),
   Test.suite("failOnNoTests", [

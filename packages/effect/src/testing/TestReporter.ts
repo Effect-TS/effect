@@ -175,7 +175,9 @@ export const console = (options?: {
       let passed = 0
       let failed = 0
       let ignored = 0
+      let skipped = 0
       for (const test of file.tests.values()) {
+        if (test.status === "skipped") skipped++
         switch (test.result?._tag) {
           case "Succeeded":
           case "Ignored": {
@@ -204,7 +206,8 @@ export const console = (options?: {
       const counts = [
         passed > 0 ? plural(passed, "passed") : undefined,
         failed > 0 ? plural(failed, "failed") : undefined,
-        ignored > 0 ? plural(ignored, "ignored") : undefined
+        ignored > 0 ? plural(ignored, "ignored") : undefined,
+        skipped > 0 ? plural(skipped, "skipped") : undefined
       ].filter((count) => count !== undefined)
       const project = file.project === undefined ? "" : `[${file.project}] `
       const heading = `${failed > 0 ? "✗" : "✓"} ${project}${pathOf(file.file)} (${

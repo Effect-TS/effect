@@ -94,6 +94,21 @@ export const testReporter = Test.suite("TestReporter", [
     )
     assert.strictEqual(lines[3], "\nTests: 1 passed, 2 failed, 1 ignored")
   }).pipe(Test.provide(Layer.mergeAll(workers, TestConsole.layer))),
+  Test.test("console counts the selected tests a file never reached as skipped", function*() {
+    const reporter = yield* TestReporter.console({ root: "/repo" })
+    yield* TestReporter.run([{ ...job("/repo/c.test.ts"), run: { bail: 1 } }], [reporter])
+    const lines = (yield* TestConsole.logLines).map(String)
+    assert.match(lines[0], /^✗ \[unit\] c\.test\.ts \(1 failed, 2 skipped\)\n/)
+  }).pipe(Test.provide(Layer.mergeAll(
+    workersFor({
+      "/repo/c.test.ts": {
+        bails: Test.test("bails", Effect.fail("nope")),
+        never: Test.test("never", Effect.void),
+        nor: Test.test("nor", Effect.void)
+      }
+    }),
+    TestConsole.layer
+  ))),
   Test.test("run shows every event and the summary to each reporter", function*() {
     const seen: Array<string> = []
     const recording = (name: string): TestReporter.Reporter => ({

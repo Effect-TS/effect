@@ -33,7 +33,11 @@ const LoaderTest = Layer.succeed(
 )
 
 const describeEvent = (event: TestEvent.PartialEvent) =>
-  event._tag === "TestEnded" ? `${event._tag} ${event.id} ${event.result._tag}` : `${event._tag} ${event.id}`
+  event._tag === "Discovered"
+    ? `Discovered ${event.tests.map(({ id, selected }) => selected ? id : `(${id})`).join(" ")}`
+    : event._tag === "TestEnded"
+    ? `${event._tag} ${event.id} ${event.result._tag}`
+    : `${event._tag} ${event.id}`
 
 // A client that talks to a worker (TestRpc.layerServer) over HTTP, served
 // in memory, with the given serialization on the wire
@@ -69,6 +73,7 @@ export const testRpc = Test.suite("TestRpc", [
         options: { select: { ids: ["addition"] } }
       }))
       assert.deepStrictEqual(events.map(describeEvent), [
+        "Discovered addition/0 addition/1 (unit)",
         "SuiteStarted ",
         "SuiteStarted addition",
         "TestStarted addition/0",

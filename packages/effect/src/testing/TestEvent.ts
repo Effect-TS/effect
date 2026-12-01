@@ -9,7 +9,8 @@
  *   the epoch, on the live clock of the process that reported it, whatever
  *   clock the tests run with. A {@link FileEvent} keeps the timestamp of the
  *   event it carries.
- * - `TestExecutor` reports {@link Event}s as it runs specs.
+ * - `TestExecutor` reports {@link Event}s as it runs specs, starting with
+ *   every suite and test they have ({@link Discovered}).
  * - `TestRunner` reports {@link RunEvent}s as it runs files on workers: each
  *   file starts, reports the events of its specs as they crossed from its
  *   worker ({@link FileEvent}), may fail ({@link FileFailed}), and ends.
@@ -28,6 +29,49 @@ import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as Schema from "../Schema.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestResult from "./TestResult.ts"
+
+/**
+ * Every suite and test of the specs of a run, in the order they appear, and
+ * whether the run selected them (`TestExecutor.Selection`), before any of them
+ * starts.
+ *
+ * **Details**
+ *
+ * - It is the first event of a run, so a view can show every test from the
+ *   start. Ids are positions in the whole spec, as in the events that follow.
+ * - A test is `selected` when the selection picks it, and a suite when it
+ *   picks a test beneath. Nothing that is not selected starts.
+ * - A selected test may not start: when setup above it fails, it ends without
+ *   starting, and when the run bails or is interrupted before reaching it, it
+ *   neither starts nor ends.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export const Discovered = Schema.TaggedStruct("Discovered", {
+  suites: Schema.Array(Schema.Struct({
+    id: Schema.String,
+    labels: Schema.Array(Schema.String),
+    selected: Schema.Boolean
+  })),
+  tests: Schema.Array(Schema.Struct({
+    id: Schema.String,
+    labels: Schema.Array(Schema.String),
+    selected: Schema.Boolean
+  })),
+  timestamp: Schema.Number
+})
+
+/**
+ * Every suite and test of the specs of a run, and whether the run selected
+ * them, before any of them starts.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export type Discovered = typeof Discovered.Type
 
 /**
  * A group beneath started running. `id` is the position of the group in the
@@ -155,6 +199,7 @@ export interface TestEnded<out A = TestAnnotation.AnnotationMap> {
  * @since 4.1.8
  */
 export type Event<A = TestAnnotation.AnnotationMap> =
+  | Discovered
   | SuiteStarted
   | SuiteEnded
   | SuiteFailed
@@ -171,6 +216,7 @@ export type Event<A = TestAnnotation.AnnotationMap> =
  * @since 4.1.8
  */
 export const PartialEvent: Schema.Codec<PartialEvent, unknown> = Schema.Union([
+  Discovered,
   SuiteStarted,
   SuiteEnded,
   SuiteFailed,

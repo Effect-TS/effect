@@ -64,6 +64,46 @@ export const testState = Test.suite("TestState", [
     assert.strictEqual(done.suites.get("")!.status, "ended")
     assert.strictEqual(done.tests.get("1")!.status, "ignored")
   }),
+  Test.test("knows every test of a file once discovered, and skips the selected ones that never ran", function*() {
+    const discovered = run(
+      {
+        _tag: "Discovered",
+        suites: [{ id: "", labels: [], selected: true }, { id: "1", labels: ["s"], selected: true }, {
+          id: "2",
+          labels: ["t"],
+          selected: false
+        }],
+        tests: [
+          { id: "0", labels: ["a"], selected: true },
+          { id: "1/0", labels: ["s", "b"], selected: true },
+          { id: "2/0", labels: ["t", "c"], selected: false }
+        ],
+        timestamp: 1
+      },
+      { _tag: "SuiteStarted", id: "", labels: [], timestamp: 2 },
+      started("1/0", 3)
+    )
+    const running = fold(discovered).files.get("a.ts")!
+    // in the order of the file, whatever order they start in
+    assert.deepStrictEqual([...running.tests.values()].map((test) => [test.id, test.status]), [
+      ["0", "pending"],
+      ["1/0", "running"],
+      ["2/0", "excluded"]
+    ])
+    assert.deepStrictEqual([...running.suites.values()].map((suite) => [suite.id, suite.status]), [
+      ["", "running"],
+      ["1", "pending"],
+      ["2", "excluded"]
+    ])
+    const done = fold([
+      ...discovered,
+      { _tag: "FileEvent", file: "a.ts", event: ended("1/0", TestResult.succeeded, 4), codecFor },
+      { _tag: "FileEnded", file: "a.ts", timestamp: 5 }
+    ]).files.get("a.ts")!
+    assert.deepStrictEqual([...done.tests.values()].map((test) => test.status), ["skipped", "passed", "excluded"])
+    assert.deepStrictEqual([...done.suites.values()].map((suite) => suite.status), ["running", "skipped", "excluded"])
+    assert.strictEqual(done.status, "passed")
+  }),
   Test.test("fails a file when a test, a suite or the file itself fails", function*() {
     const failure = Cause.fail("nope")
     const cases: ReadonlyArray<readonly [string, ReadonlyArray<TestEvent.RunEvent>]> = [

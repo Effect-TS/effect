@@ -40,7 +40,11 @@ import type * as TestResult from "./TestResult.ts"
  *
  * **Details**
  *
- * - `status` is `"running"` until it ends, then how it ended.
+ * - `status` is `"pending"` from when it is discovered (`TestEvent.Discovered`)
+ *   until it starts, `"running"` until it ends, then how it ended. A test the
+ *   run did not select is `"excluded"`, and a selected test still pending
+ *   when its file ends was `"skipped"`: the run bailed or stopped before
+ *   reaching it.
  * - `annotations` are those of its latest event, read with `codecFor`, the
  *   codec they crossed with (`TestAnnotation.decode`).
  * - `startedAt` is undefined for a test that ended without running, because
@@ -53,7 +57,7 @@ import type * as TestResult from "./TestResult.ts"
 export interface Test {
   readonly id: string
   readonly labels: ReadonlyArray<string>
-  readonly status: "running" | "passed" | "failed" | "ignored"
+  readonly status: "pending" | "excluded" | "running" | "passed" | "failed" | "ignored" | "skipped"
   readonly result: TestResult.Result | undefined
   readonly annotations: TestAnnotation.Encoded
   readonly codecFor: RpcSerialization.CodecFor
@@ -63,8 +67,11 @@ export interface Test {
 }
 
 /**
- * A suite of a file: `"running"` until it ends, or `"failed"` when it failed
- * as a whole (`TestEvent.SuiteFailed`), with `failure` as the cause.
+ * A suite of a file: `"pending"` from when it is discovered until it starts,
+ * `"running"` until it ends, or `"failed"` when it failed as a whole
+ * (`TestEvent.SuiteFailed`), with `failure` as the cause. A suite the run
+ * did not select is `"excluded"`, and one still pending when its file ends
+ * was `"skipped"`.
  *
  * @stability unstable
  * @category models
@@ -73,7 +80,7 @@ export interface Test {
 export interface Suite {
   readonly id: string
   readonly labels: ReadonlyArray<string>
-  readonly status: "running" | "ended" | "failed"
+  readonly status: "pending" | "excluded" | "running" | "ended" | "failed" | "skipped"
   readonly failure: Cause.Cause<unknown> | undefined
   readonly startedAt: number | undefined
   readonly endedAt: number | undefined
@@ -87,7 +94,7 @@ export interface Suite {
  * - `status` is `"running"` until it ends, then `"failed"` when a test or
  *   suite in it failed or the file itself did, and `"passed"` otherwise.
  * - `failure` is the cause the file failed with (`TestEvent.FileFailed`).
- * - `suites` and `tests` are by id, in the order they started.
+ * - `suites` and `tests` are by id, in the order they appear in the file.
  *
  * @stability unstable
  * @category models
@@ -148,6 +155,35 @@ const updateTest = (file: File, test: Test): File => ({ ...file, tests: new Map(
 
 const onFileEvent = (file: File, { codecFor, event }: TestEvent.FileEvent): File => {
   switch (event._tag) {
+    case "Discovered":
+      return {
+        ...file,
+        suites: new Map([
+          ...file.suites,
+          ...event.suites.map(({ id, labels, selected }): [string, Suite] => [id, {
+            id,
+            labels,
+            status: selected ? "pending" : "excluded",
+            failure: undefined,
+            startedAt: undefined,
+            endedAt: undefined
+          }])
+        ]),
+        tests: new Map([
+          ...file.tests,
+          ...event.tests.map(({ id, labels, selected }): [string, Test] => [id, {
+            id,
+            labels,
+            status: selected ? "pending" : "excluded",
+            result: undefined,
+            annotations: {},
+            codecFor,
+            startedAt: undefined,
+            endedAt: undefined,
+            duration: undefined
+          }])
+        ])
+      }
     case "SuiteStarted":
       return updateSuite(file, {
         id: event.id,
@@ -212,6 +248,12 @@ const onFileEvent = (file: File, { codecFor, event }: TestEvent.FileEvent): File
   }
 }
 
+// What was still pending when its file ended was skipped
+const skipPending = <A extends { readonly status: string }>(entries: ReadonlyMap<string, A>): ReadonlyMap<string, A> =>
+  new Map(
+    Array.from(entries, ([id, entry]) => [id, entry.status === "pending" ? { ...entry, status: "skipped" } : entry])
+  )
+
 /**
  * Adds an event of a run to its state.
  *
@@ -239,6 +281,8 @@ export const update = (state: State, event: TestEvent.RunEvent): State => {
       return updateFile(state, {
         ...file,
         status: file.status === "failed" ? "failed" : "passed",
+        suites: skipPending(file.suites),
+        tests: skipPending(file.tests),
         endedAt: event.timestamp
       })
     }

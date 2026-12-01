@@ -60,7 +60,7 @@ const files: Files = {
 
 const describeEvent = (event: TestEvent.RunEvent) =>
   event._tag === "FileEvent"
-    ? `${event.file}: ${event.event._tag} ${event.event.id}`
+    ? `${event.file}: ${event.event._tag}${event.event._tag === "Discovered" ? "" : ` ${event.event.id}`}`
     : `${event._tag} ${event.file}`
 
 const loaderOf = (load: TestLoader.Loader["Service"]["load"]) => Layer.succeed(TestLoader.Loader, { load })
@@ -86,12 +86,14 @@ export const testRunner = Test.suite("TestRunner", [
     const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts"), job("b.ts")], { maxWorkers: 1 }))
     assert.deepStrictEqual(events.map(describeEvent), [
       "FileStarted a.ts",
+      "a.ts: Discovered",
       "a.ts: SuiteStarted ",
       "a.ts: TestStarted adds",
       "a.ts: TestEnded adds",
       "a.ts: SuiteEnded ",
       "FileEnded a.ts",
       "FileStarted b.ts",
+      "b.ts: Discovered",
       "b.ts: SuiteStarted ",
       "b.ts: SuiteStarted math",
       "b.ts: TestStarted math/0",
@@ -117,7 +119,7 @@ export const testRunner = Test.suite("TestRunner", [
     assert.strictEqual(summary.failed, 1)
     const failure = summary.failures[0] as TestEvent.FileEvent
     assert.strictEqual(failure.file, "b.ts")
-    assert.strictEqual(failure.event.id, "math/1")
+    assert.strictEqual(failure.event._tag === "TestEnded" && failure.event.id, "math/1")
     assert.sameMembers(started, ["unit", undefined])
   }).pipe(Test.provide(inMemory(files))),
   Test.test("a file that can't be loaded fails, and the other files still run", function*() {
