@@ -13,4 +13,4 @@
 "@effect/sql-sqlite-wasm": patch
 ---
 
-Let SQL client `spanAttributes` override connection defaults such as `db.namespace` and `server.address`, so query spans can identify the logical database behind a pooler or proxy. Attributes set by statements, such as `db.query.text`, still take precedence.
+Let SQL client `spanAttributes` override connection defaults such as `db.namespace` and `server.address` on query spans.
