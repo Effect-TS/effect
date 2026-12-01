@@ -16492,7 +16492,7 @@ switch (strategy) {
 
 - `Supervisor.fibersIn` -> `FiberSet`: Use a scoped FiberSet and explicitly run or add fibers. To observe every descendant instead, install a `Supervisor.Supervisor` and keep a set in `onStart`/`onEnd`.
 
-- `Supervisor.fromEffect` -> `none`: A Supervisor no longer carries a `value`, so there is nothing to build from an Effect. Keep any state you need yourself, for example in a `Ref` updated from `onStart`/`onEnd`.
+- `Supervisor.fromEffect` -> `none`: A Supervisor no longer has a `value`, and a `fromEffect` Supervisor observed nothing, so drop it and use the Effect directly where you read `value`. To track fiber lifecycles, update plain state synchronously in the hooks, such as a counter incremented in `onStart`. The hooks must not run Effects.
 
 - `Supervisor.none` -> `undefined`: There is no no-op Supervisor: `undefined` means none. Provide `undefined` to `Supervisor.Supervisor` to opt a region's forks out.
 
