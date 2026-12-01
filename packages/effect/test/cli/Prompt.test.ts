@@ -650,6 +650,18 @@ describe("Prompt.Select", () => {
       assert.isTrue(frames.some((frame) => frame.includes("❯   Alpha") && frame.includes("vvv Beta")))
       assert.isTrue(frames.some((frame) => frame.includes("    Beta") && frame.includes("❯   Gamma")))
     }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("fails with QuitError when scripted input runs out", () =>
+    Effect.gen(function*() {
+      yield* MockTerminal.inputKey("x")
+
+      const error = yield* Effect.flip(Prompt.run(Prompt.Select({
+        message: "Pick",
+        choices: [{ title: "Alpha", value: "alpha" }]
+      })))
+
+      assert.isTrue(Terminal.isQuitError(error))
+    }).pipe(Effect.provide(TestLayer)))
 })
 
 describe("Prompt.Password", () => {
