@@ -1477,6 +1477,31 @@ describe("Runtime", () => {
         yield* TestHost.settle
         assert.strictEqual(root.text(), "uploading")
       })))
+
+    it.effect("isn't reported when a keyed provide remounts what its caller put in its slot", () =>
+      provideHost(Effect.gen(function*() {
+        const Room = Component.provide(
+          Html.component({
+            name: "Room",
+            props: Schema.Struct({ room: Schema.String }),
+            model: Schema.Null,
+            message: Schema.Never,
+            slots: ["body"]
+          }).make({ init: () => null, update: ($) => $.model, view: (h) => h.div(h.slots.body) }),
+          { key: (props) => props.room, layer: () => Layer.empty }
+        )
+        // The upload's author is App, not the Room the key change clears.
+        const App = Html.component(app).make({
+          init: () => "a",
+          update: (_, room) => room,
+          view: (h, room) => Room(h, { props: { room }, slots: { body: [Upload(h, {})] } })
+        })
+        const root = yield* TestHost.mount(App, {})
+        yield* TestHost.settle
+        root.send("b")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "uploading")
+      })))
   })
 
   describe("run owners", () => {
@@ -1739,8 +1764,12 @@ describe("Runtime", () => {
             const root = yield* TestHost.mount(App, {})
             yield* TestHost.settle
             for (const text of clicks) click(root, text)
-            // A row's own delete is interrupted when the patch removes it, and the rollback draws it again.
-            yield* Effect.exit(TestHost.settle)
+            if (by === "/App/List[]/Row[a]") {
+              // The row's own delete is interrupted when the patch removes it, and the rollback draws it again.
+              yield* TestHost.settle.pipe(Effect.catchTag("ProblemsError", () => Effect.void))
+            } else {
+              yield* TestHost.settle
+            }
             const at = (tag: string, path: string) =>
               root.log().find((entry) => entry._tag === tag && "path" in entry && entry.path === path)
             const unmounted = at("Unmounted", "/App/List[]/Row[a]")

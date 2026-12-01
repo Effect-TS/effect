@@ -8,6 +8,7 @@ import {
   checkRemounts,
   checkShown,
   dev,
+  lostIn,
   noteCleared,
   noteMounted
 } from "#ui/dev"
@@ -1051,8 +1052,9 @@ const render = (inst: Instance): void => {
 
 /** @internal */
 export const clear = (inst: Instance): void => {
+  const lost = dev ? lostIn(inst.tree) : 0
   inst.rendered = patch(authorOf(inst), inst.rendered!, emptyText)
-  if (dev) noteCleared(inst)
+  if (dev) noteCleared(inst.tree, lost)
 }
 
 /** @internal */

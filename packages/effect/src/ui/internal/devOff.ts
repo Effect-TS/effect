@@ -18,6 +18,8 @@ export const checkFallback: typeof On.checkFallback = () => {}
 
 export const checkDeclarer: typeof On.checkDeclarer = () => {}
 
+export const lostIn: typeof On.lostIn = () => 0
+
 export const noteCleared: typeof On.noteCleared = () => {}
 
 export const noteClosing: typeof On.noteClosing = () => {}

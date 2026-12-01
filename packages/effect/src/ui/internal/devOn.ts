@@ -160,8 +160,6 @@ interface Flush {
   /** Instances that closed holding runs, with the runs' Command names. */
   readonly lost: Array<{ readonly inst: Instance; readonly commands: ReadonlyArray<string> }>
   readonly mounted: Array<Instance>
-  /** Instances `Kernel.clear` emptied, as a keyed provide does: their children's closes are intended. */
-  readonly cleared: Array<Instance>
 }
 
 const flushes = new WeakMap<Tree, Flush>()
@@ -169,13 +167,18 @@ const flushes = new WeakMap<Tree, Flush>()
 const flushOf = (tree: Tree): Flush => {
   let flush = flushes.get(tree)
   if (flush === undefined) {
-    flushes.set(tree, flush = { lost: [], mounted: [], cleared: [] })
+    flushes.set(tree, flush = { lost: [], mounted: [] })
   }
   return flush
 }
 
-export const noteCleared = (inst: Instance): void => {
-  flushOf(inst.tree).cleared.push(inst)
+/** How many closes have been noted in the tree's flush, for `noteCleared`. */
+export const lostIn = (tree: Tree): number => flushes.get(tree)?.lost.length ?? 0
+
+/** Forgets the closes `Kernel.clear` made, as a keyed provide does: they are intended. */
+export const noteCleared = (tree: Tree, from: number): void => {
+  const flush = flushes.get(tree)
+  if (flush !== undefined) flush.lost.length = from
 }
 
 export const noteClosing = (
@@ -205,7 +208,7 @@ export const checkRemounts = (tree: Tree): void => {
   for (const { commands, inst } of flush.lost) {
     let top = inst
     while (top.parent?.closed) top = top.parent
-    if (top.parent === undefined || flush.cleared.includes(top.parent)) continue
+    if (top.parent === undefined) continue
     let lost = byTop.get(top)
     if (lost === undefined) byTop.set(top, lost = [])
     for (const command of commands) lost.push({ path: inst.path, command })
