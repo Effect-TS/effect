@@ -6,7 +6,8 @@
  * the server: request parts are encoded from endpoint schemas, client
  * middleware is applied, the HTTP request is executed, and declared success or
  * error responses are decoded. This module also includes helpers for building a
- * client for only one group, one endpoint, or only the encoded URL.
+ * client for only one group, a standalone group, one endpoint, or only the
+ * encoded URL.
  *
  * @stability unstable
  * @since 4.0.0
@@ -741,6 +742,74 @@ export const group = <
     }
   }).pipe(Effect.map(() => client)) as any
 }
+
+/**
+ * Builds a typed client for an `HttpApiGroup` without an `HttpApi`.
+ *
+ * **Details**
+ *
+ * Building the client requires `HttpClient` and any required client
+ * middleware. Its methods only require the services of the endpoint schemas and
+ * of streaming request bodies. Middleware receives the group as passed in, and
+ * `topLevel` is ignored. `transformResponse` must preserve the response's
+ * success, error and service types.
+ *
+ * **Example** (Defining a client service)
+ *
+ * ```ts
+ * import { Context, Effect, Layer, Schema } from "effect"
+ * import { HttpApiClient, HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
+ *
+ * const Todo = Schema.Struct({ id: Schema.Int, title: Schema.String })
+ *
+ * const Todos = HttpApiGroup.make("todos").add(
+ *   HttpApiEndpoint.get("findById", "/todos/:id", {
+ *     params: { id: Schema.Int },
+ *     success: Todo
+ *   }),
+ *   HttpApiEndpoint.get("list", "/todos", {
+ *     success: Schema.Array(Todo)
+ *   })
+ * )
+ *
+ * class TodoClient extends Context.Service<TodoClient>()("app/TodoClient", {
+ *   make: HttpApiClient.fromGroup(Todos, { baseUrl: "https://api.example.com" })
+ * }) {
+ *   // Requires HttpClient to build
+ *   static readonly layer = Layer.effect(TodoClient, TodoClient.make)
+ * }
+ *
+ * // Calling a method requires only TodoClient
+ * const program = Effect.gen(function*() {
+ *   const todos = yield* TodoClient
+ *   return yield* todos.findById({ params: { id: 123 } })
+ * })
+ * ```
+ *
+ * @see {@link group} for a client from a group declared in an `HttpApi`
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.1.8
+ */
+export const fromGroup = <Group extends HttpApiGroup.Constraint>(
+  self: Group,
+  options?: {
+    readonly transformClient?: ((client: HttpClient.HttpClient) => HttpClient.HttpClient) | undefined
+    readonly transformResponse?: (<A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) | undefined
+    readonly baseUrl?: URL | string | undefined
+  }
+): Effect.Effect<
+  Client.Group<Group, never, never>,
+  never,
+  HttpClient.HttpClient | HttpApiGroup.MiddlewareClient<Group>
+> =>
+  Effect.flatMap(HttpClient.HttpClient, (httpClient) =>
+    group(HttpApi.make(self.identifier).add(self), {
+      ...options,
+      group: self.identifier as HttpApiGroup.Identifier<Group>,
+      httpClient: options?.transformClient ? options.transformClient(httpClient) : httpClient
+    })) as any
 
 type EndpointReturn<
   Groups extends HttpApiGroup.Constraint,
