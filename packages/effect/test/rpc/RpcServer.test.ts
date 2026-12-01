@@ -234,11 +234,11 @@ describe("RpcServer", () => {
       }
     }))
 
-  it.effect("reports requests rejected before dispatch to onInvalidRequest", () =>
+  it.effect("reports requests rejected before dispatch to onInvalidRequest, even when it fails", () =>
     Effect.gen(function*() {
       const group = RpcGroup.make(Rpc.make("echo", { payload: { value: Schema.String }, success: Schema.String }))
-      const invalid: Array<RpcServer.InvalidRequest> = []
-      const sent: Array<RpcMessage.FromServerEncoded> = []
+      const invalid: Array<unknown> = []
+      const sent: Array<unknown> = []
       const disconnects = yield* Queue.unbounded<number>()
       let writeRequest!: (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
       const protocol = yield* RpcServer.Protocol.make((writeRequest_) => {
@@ -257,7 +257,8 @@ describe("RpcServer", () => {
         })
       })
       yield* RpcServer.make(group, {
-        onInvalidRequest: (request) => Effect.sync(() => invalid.push(request))
+        // a failing callback must not change the replies or stop the server
+        onInvalidRequest: (request) => Effect.sync(() => invalid.push(request)).pipe(Effect.andThen(Effect.die("boom")))
       }).pipe(
         Effect.provideService(RpcServer.Protocol, protocol),
         Effect.provide(group.toLayer({ echo: ({ value }) => Effect.succeed(value) })),
@@ -271,7 +272,7 @@ describe("RpcServer", () => {
       const notifications = [unknownTag, invalidPayload, invalidHeaders].map((request) => ({
         ...request,
         id: "",
-        isNotification: true
+        isNotification: true as const
       }))
       for (const request of [unknownTag, invalidPayload, invalidHeaders, invalidId, ...notifications]) {
         yield* writeRequest(1, request as any)

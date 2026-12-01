@@ -630,6 +630,33 @@ const applyMiddleware = <A, E, R>(
 }
 
 /**
+ * Describes a client request that `make` rejected before dispatch, passed to
+ * its `onInvalidRequest` option.
+ *
+ * **Details**
+ *
+ * `message` is the text sent to the client in the defect, or logged when the
+ * request is a notification. `request` is the envelope as the `Protocol`
+ * delivered it, so its `id`, `headers`, `isNotification`, `traceId` and
+ * `spanId` can be used for correlation. A notification keeps its wire `id`.
+ *
+ * **Gotchas**
+ *
+ * `request` has not been validated. Depending on `reason`, its `tag`,
+ * `payload`, `headers` or `id` can hold any value at runtime.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export interface InvalidRequest {
+  readonly reason: "UnknownTag" | "InvalidPayload" | "InvalidHeaders" | "InvalidId"
+  readonly message: string
+  readonly clientId: number
+  readonly request: RequestEncoded
+}
+
+/**
  * Runs an RPC server for a group using the current server `Protocol`, decoding
  * requests, invoking handlers, encoding responses, and managing in-flight
  * request lifetime.
@@ -657,6 +684,14 @@ const applyMiddleware = <A, E, R>(
  * callbacks are interrupted when the server stops. Failures are ignored and
  * logged at `References.UnhandledLogLevel`.
  *
+ * `onInvalidRequest` is called for each request rejected before dispatch,
+ * because its tag is unknown or its payload, headers or id are invalid. Such
+ * requests never reach `onRequest` or middleware. The callback runs on the
+ * connection's fiber before the rejection is sent, so a slow callback delays
+ * only that client's messages. Failures are ignored and logged at
+ * `References.UnhandledLogLevel`, and the client still receives the same
+ * defect.
+ *
  * **Gotchas**
  *
  * When a handler succeeds with a `Deferred`, the effect wrapped by
@@ -680,6 +715,7 @@ export const make: <Rpcs extends Rpc.Any>(
         | (<X, E, R>(effect: Effect.Effect<X, E, R>, request: Request<Rpcs>) => Effect.Effect<X, E, R>)
         | undefined
       readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
+      readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
     }
     | undefined
 ) => Effect.Effect<
@@ -701,6 +737,7 @@ export const make: <Rpcs extends Rpc.Any>(
       | (<X, E, R>(effect: Effect.Effect<X, E, R>, request: Request<Rpcs>) => Effect.Effect<X, E, R>)
       | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
+    readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
   }
 ) {
   const {
@@ -920,6 +957,42 @@ export const make: <Rpcs extends Rpc.Any>(
       method: "dropNotification"
     })
 
+  const onInvalidRequest = options?.onInvalidRequest
+  const reportInvalidRequest = (
+    client: Client,
+    request: RequestEncoded,
+    reason: InvalidRequest["reason"],
+    message: string,
+    reply: Effect.Effect<void>
+  ): Effect.Effect<void> =>
+    onInvalidRequest
+      ? Effect.andThen(
+        Effect.ignoreCause(
+          Effect.suspend(() => onInvalidRequest({ reason, message, clientId: client.id, request })),
+          { log: "Unhandled", message: "RpcServer onInvalidRequest hook failed" }
+        ),
+        reply
+      )
+      : reply
+
+  const rejectRequest = (
+    client: Client,
+    requestId: RequestId,
+    encodeExit: Schemas["encodeExit"],
+    request: RequestEncoded,
+    reason: InvalidRequest["reason"],
+    message: string
+  ) =>
+    reportInvalidRequest(
+      client,
+      request,
+      reason,
+      message,
+      request.isNotification === true
+        ? dropNotification(message)
+        : sendRequestDefect(client, requestId, encodeExit, message)
+    )
+
   const writeDecodedRequest = (
     client: Client,
     requestId: RequestId,
@@ -933,10 +1006,7 @@ export const make: <Rpcs extends Rpc.Any>(
     try {
       headers = Headers.fromInput(request.headers)
     } catch {
-      const reason = "Invalid request headers"
-      return request.isNotification === true
-        ? dropNotification(reason)
-        : sendRequestDefect(client, requestId, schemas.encodeExit, reason)
+      return rejectRequest(client, requestId, schemas.encodeExit, request, "InvalidHeaders", "Invalid request headers")
     }
     // nothing is encoded for a notification, and only a reply would remove its schemas
     if (request.isNotification !== true) {
@@ -988,16 +1058,15 @@ export const make: <Rpcs extends Rpc.Any>(
               break
             }
             default: {
-              return sendDefect(client, `Invalid request id: ${request.id}`)
+              const message = `Invalid request id: ${request.id}`
+              return reportInvalidRequest(client, request, "InvalidId", message, sendDefect(client, message))
             }
           }
         }
         const rpc = group.requests.get(tag)
         if (!rpc) {
-          const reason = `Unknown request tag: ${tag}`
-          return isNotification
-            ? dropNotification(reason)
-            : sendRequestDefect(client, requestId, encodeUnknownRequestExit, reason)
+          const message = `Unknown request tag: ${tag}`
+          return rejectRequest(client, requestId, encodeUnknownRequestExit, request, "UnknownTag", message)
         }
         const schemas = getSchemas(rpc as any)
         const replySchemas = !isNotification && request.discard === true
@@ -1013,12 +1082,15 @@ export const make: <Rpcs extends Rpc.Any>(
         return Effect.matchEffect(
           Effect.provideContext(decoded, schemas.context),
           {
-            onFailure: (error) => {
-              const reason = SchemaIssue.defaultFormatter(error.issue)
-              return isNotification
-                ? dropNotification(reason)
-                : sendRequestDefect(client, requestId, replySchemas.encodeExit, reason)
-            },
+            onFailure: (error) =>
+              rejectRequest(
+                client,
+                requestId,
+                replySchemas.encodeExit,
+                request,
+                "InvalidPayload",
+                SchemaIssue.defaultFormatter(error.issue)
+              ),
             onSuccess: (payload) => writeDecodedRequest(client, requestId, replySchemas, request, payload)
           }
         )
@@ -1068,6 +1140,7 @@ export const layer = <Rpcs extends Rpc.Any>(
     readonly concurrency?: number | "unbounded" | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
+    readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
   }
 ): Layer.Layer<
   never,
@@ -1100,6 +1173,7 @@ export const layerHttp = <Rpcs extends Rpc.Any>(options: {
   readonly concurrency?: number | "unbounded" | undefined
   readonly disableFatalDefects?: boolean | undefined
   readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
+  readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
   readonly streamBufferSize?: number | "unbounded" | undefined
 }): Layer.Layer<
   never,
@@ -1515,6 +1589,7 @@ export const toHttpEffect: <Rpcs extends Rpc.Any>(
     readonly spanAttributes?: Record<string, unknown> | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
+    readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
     readonly streamBufferSize?: number | "unbounded" | undefined
   } | undefined
 ) => Effect.Effect<
@@ -1533,6 +1608,7 @@ export const toHttpEffect: <Rpcs extends Rpc.Any>(
     readonly spanAttributes?: Record<string, unknown> | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
+    readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
     readonly streamBufferSize?: number | "unbounded" | undefined
   }
 ) {
@@ -1561,6 +1637,7 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
     readonly spanAttributes?: Record<string, unknown> | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
+    readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
   } | undefined
 ) => Effect.Effect<
   Effect.Effect<HttpServerResponse.HttpServerResponse, never, Scope.Scope | HttpServerRequest.HttpServerRequest>,
@@ -1578,6 +1655,7 @@ export const toHttpEffectWebsocket: <Rpcs extends Rpc.Any>(
     readonly spanAttributes?: Record<string, unknown> | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly onDisconnect?: ((clientId: number) => Effect.Effect<void>) | undefined
+    readonly onInvalidRequest?: ((invalid: InvalidRequest) => Effect.Effect<void>) | undefined
   }
 ) {
   const { httpEffect, protocol } = yield* makeProtocolWithHttpEffectWebsocket
