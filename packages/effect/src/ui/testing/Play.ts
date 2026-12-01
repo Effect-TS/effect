@@ -449,7 +449,8 @@ export interface CustomOptions<
   readonly bubbles?: ((event: string) => boolean) | undefined
   /**
    * Returns a reason to reject an interaction, such as `"is inert"`, or
-   * `undefined` to allow it. Applies to step lookups, including `mounted`.
+   * `undefined` to allow it. Applies to step lookups, including `mounted`
+   * and `expectMount`.
    */
   readonly refuse?:
     | ((element: TestHost.TestElement, step: string) => string | undefined)

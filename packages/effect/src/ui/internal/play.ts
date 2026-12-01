@@ -64,15 +64,15 @@ export class PlayCursor {
     return { children: this.root.container.children }
   }
 
-  private locate(locator: Locator.Locator, name: string): TestHost.TestElement {
-    return engine.findOne({ all: this.root.all, root: this.listed() }, locator, name) as TestHost.TestElement
-  }
-
   findOne(
     locator: Locator.Locator,
     step: string
   ): TestHost.TestElement {
-    const node = this.locate(locator, this.name(step))
+    const node = engine.findOne(
+      { all: this.root.all, root: this.listed() },
+      locator,
+      this.name(step)
+    ) as TestHost.TestElement
     const reason = this.options.refuse?.(node, step)
     if (reason !== undefined) {
       throw new Error(`${this.name(step)}: ${locator.description} ${reason}`)
@@ -172,21 +172,16 @@ export class PlayCursor {
     })
   }
 
-  /**
-   * The one live mount in the tree matching `target`, and on the one element
-   * `locator` matches when given. Unlike `findOne`, nothing is refused: mounts
-   * run on any element.
-   */
+  /** The one live mount in the tree matching `target`, and on the one element `locator` matches when given. */
   findMount(
     target: Mount.Definition.Any | Mount.Any,
     locator: Locator.Locator | undefined,
     step: string
   ): TestHost.TestMount {
-    const name = this.name(step)
-    const element = locator && this.locate(locator, name)
+    const element = locator && this.findOne(locator, step)
     const live = this.mounts().filter((mount) => ancestors(mount.node).includes(this.root.container))
     return scene.pickMount(
-      name,
+      this.name(step),
       "live",
       target,
       live,

@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest"
 import { Cause, Context, Effect, Exit, Layer, PubSub, Queue, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { Command, Component, Subscription, UiSchema } from "effect/ui"
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui"
 import { Case, Locator, Play, TestHost } from "effect/ui/testing"
 import { SearchBox } from "./fixtures/components.ts"
 
@@ -416,6 +416,36 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
         failureOf(yield* Effect.exit(pad.click("saves: 1"))),
         /Pad\.click: text "saves: 1" is a paragraph/
       )
+    }))
+
+  it.effect("custom refuse rejects locator-scoped mounted and expectMount without completing", () =>
+    Effect.gen(function*() {
+      const Probe = Mount.make("Probe", { args: {} }, () => Effect.succeed("done"))
+      const Mounted = Component.define({
+        name: "Mounted",
+        model: Schema.String,
+        message: Schema.String
+      }).make({
+        init: () => "idle",
+        update: (_, message) => message,
+        view: (h, status) => h.el("p").onMount(Probe()).children(status)
+      })
+      const pad = yield* Play.custom({
+        module: "Pad",
+        caller: Play.custom,
+        start: { component: Mounted, props: {} },
+        refuse: (element) => element.tag === "p" ? "is a paragraph" : undefined,
+        steps: () => ({})
+      })
+      assert.match(
+        failureOf(yield* Effect.exit(pad.expectMount(Locator.tag("p"), Probe()))),
+        /Pad\.expectMount: <p> is a paragraph/
+      )
+      assert.match(
+        failureOf(yield* Effect.exit(pad.mounted(Locator.tag("p"), Probe, "done"))),
+        /Pad\.mounted: <p> is a paragraph/
+      )
+      assert.strictEqual(pad.root.model(), "idle")
     }))
 
   it.effect("custom calls around once per run", () =>

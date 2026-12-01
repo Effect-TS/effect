@@ -321,7 +321,8 @@ describe("HtmlPlay", () => {
               h.input.attr("aria-label", "Name").on(
                 "input",
                 ({ value }) => `name:${value}`
-              )
+              ),
+              h.img.onMount(Focus().pipe(Mount.map((tag) => `mount:${tag}`)))
             ),
             h.output(entries.join("|"))
           )
@@ -347,7 +348,9 @@ describe("HtmlPlay", () => {
         )
       }
       yield* p.fire(deleteButton, "click")
-      yield* p.expect(log).toHaveText("delete")
+      yield* p.expectMount(Locator.tag("img"), Focus())
+      yield* p.mounted(Locator.tag("img"), Focus, "IMG")
+      yield* p.expect(log).toHaveText("delete|mount:IMG")
     }).pipe(play))
 
   it.effect("type, keydown and a click's defaults send what BrowserHost sends", () =>
