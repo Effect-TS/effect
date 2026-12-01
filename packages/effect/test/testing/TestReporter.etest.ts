@@ -4,7 +4,17 @@ import { Cause, Data, Effect, Layer, Schema, Stream } from "effect"
 
 import { RpcSerialization } from "effect/rpc"
 
-import { Test, TestConsole, TestExecutor, TestLoader, TestReporter, TestRpc, TestRunner } from "effect/testing"
+import {
+  Test,
+  TestConsole,
+  TestEvent,
+  TestExecutor,
+  TestLoader,
+  TestReporter,
+  TestResult,
+  TestRpc,
+  TestRunner
+} from "effect/testing"
 
 import * as Assert from "node:assert/strict"
 
@@ -35,7 +45,7 @@ const workersFor = (
           Object.hasOwn(files, module.url)
             ? Stream.mapEffect(
               TestExecutor.stream(files[module.url], options),
-              (event) => Effect.orDie(TestExecutor.serializeEvent(event, RpcSerialization.json.codecFor))
+              (event) => Effect.orDie(TestEvent.serializeEvent(event, RpcSerialization.json.codecFor))
             )
             : Stream.fail(new TestLoader.LoadError({ specifier: module.url, cause: new Error("no such file") }))
       }))
@@ -121,7 +131,7 @@ export const testReporter = Test.suite("TestReporter", [
     }
     // A cause as it arrives from a worker, over JSON
     const crossed = (cause: Cause.Cause<unknown>) => {
-      const codec = Schema.toCodecJson(Test.FailureCause)
+      const codec = Schema.toCodecJson(TestResult.FailureCause)
       return Schema.decodeUnknownSync(codec)(JSON.parse(JSON.stringify(Schema.encodeSync(codec)(cause))))
     }
     const render = (

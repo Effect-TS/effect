@@ -2,7 +2,15 @@ import { assert } from "@effect/vitest"
 
 import { Cause, Clock, Context, Deferred, Effect, Exit, Layer, Ref, Stream } from "effect"
 
-import { Test, TestAnnotation, TestClock, TestEnvironment, TestExecutor } from "effect/testing"
+import {
+  Test,
+  TestAnnotation,
+  TestClock,
+  TestEnvironment,
+  type TestEvent,
+  TestExecutor,
+  type TestResult
+} from "effect/testing"
 
 const boom = new Error("boom")
 
@@ -23,20 +31,20 @@ const testCase = (spec: Test.Spec.Any): Test.Case<never> => {
 
 // Runs a test case the way a runner will: with a Scope for the test
 const runCase = (spec: Test.Spec.Any) =>
-  Effect.scoped(Effect.exit(testCase(spec).test)) as Effect.Effect<Exit.Exit<Test.Success, Test.Failure>>
+  Effect.scoped(Effect.exit(testCase(spec).test)) as Effect.Effect<Exit.Exit<TestResult.Success, TestResult.Failure>>
 
-const failureOf = (exit: Exit.Exit<Test.Success, Test.Failure>): Test.Failure => {
+const failureOf = (exit: Exit.Exit<TestResult.Success, TestResult.Failure>): TestResult.Failure => {
   assert.isTrue(Exit.isFailure(exit))
-  const failure = Cause.findErrorOption((exit as Exit.Failure<unknown, Test.Failure>).cause)
+  const failure = Cause.findErrorOption((exit as Exit.Failure<unknown, TestResult.Failure>).cause)
   assert.isTrue(failure._tag === "Some")
   return (failure as {
-    readonly value: Test.Failure
+    readonly value: TestResult.Failure
   }).value
 }
 
-const successOf = (exit: Exit.Exit<Test.Success, Test.Failure>): Test.Success => {
+const successOf = (exit: Exit.Exit<TestResult.Success, TestResult.Failure>): TestResult.Success => {
   assert.isTrue(Exit.isSuccess(exit), Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "")
-  return (exit as Exit.Success<Test.Success>).value
+  return (exit as Exit.Success<TestResult.Success>).value
 }
 
 // Runs a spec of one test with the executor, as often as its retries and
@@ -45,7 +53,7 @@ const resultOf = (spec: Test.Spec<never>) =>
   Effect.map(Stream.runCollect(TestExecutor.stream(spec)), (events) => {
     const ended = events.filter((event) => event._tag === "TestEnded")
     assert.strictEqual(ended.length, 1)
-    return (ended[0] as TestExecutor.TestEnded).result
+    return (ended[0] as TestEvent.TestEnded).result
   })
 
 // A body that fails its first `failures` runs, then passes
@@ -205,7 +213,7 @@ export const test = Test.suite("Test", [
       const { body, runs } = yield* failingTimes(2)
       const result = yield* resultOf(Test.test("flaky", body).pipe(Test.retries(1)))
       assert.strictEqual(result._tag, "Failed")
-      assert.strictEqual(Cause.squash((result as Test.Failure).cause), 2)
+      assert.strictEqual(Cause.squash((result as TestResult.Failure).cause), 2)
       assert.strictEqual(TestAnnotation.get(result.annotations, TestAnnotation.retried), 1)
       assert.strictEqual(yield* Ref.get(runs), 2)
     }),
@@ -224,7 +232,7 @@ export const test = Test.suite("Test", [
       )
       const result = yield* resultOf(Test.test("unstable", body).pipe(Test.repeats(5)))
       assert.strictEqual(result._tag, "Failed")
-      assert.strictEqual(Cause.squash((result as Test.Failure).cause), "second")
+      assert.strictEqual(Cause.squash((result as TestResult.Failure).cause), "second")
       assert.strictEqual(yield* Ref.get(runs), 2)
     }),
     Test.test("the settings nearest to the test win", function*() {

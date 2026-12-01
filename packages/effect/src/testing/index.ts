@@ -45,6 +45,12 @@ export * as TestEnvironment from "./TestEnvironment.ts"
  * @stability unstable
  * @since 4.1.8
  */
+export * as TestEvent from "./TestEvent.ts"
+
+/**
+ * @stability unstable
+ * @since 4.1.8
+ */
 export * as TestExecutor from "./TestExecutor.ts"
 
 /**
@@ -64,6 +70,12 @@ export * as TestLogger from "./TestLogger.ts"
  * @since 4.1.8
  */
 export * as TestReporter from "./TestReporter.ts"
+
+/**
+ * @stability unstable
+ * @since 4.1.8
+ */
+export * as TestResult from "./TestResult.ts"
 
 /**
  * @stability unstable

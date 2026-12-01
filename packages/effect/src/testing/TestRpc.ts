@@ -5,7 +5,7 @@
  *
  * - Each group is named after the side that serves it. {@link WorkerRpcs},
  *   served by a worker: `Run` runs a test file as a stream of
- *   `TestExecutor.PartialEvent`s, the file given as the host's loader answered for
+ *   `TestEvent.PartialEvent`s, the file given as the host's loader answered for
  *   it (`TestLoader.Answer`). {@link HostRpcs}, served by the host:
  *   `FetchModule` answers for a module that evaluated code imports. Requests, events and errors are Schemas, so they cross any RPC
  *   transport.
@@ -20,7 +20,7 @@
  *   load natively. A worker served with {@link layerServer} over any
  *   `RpcServer.Protocol` serves the same contract.
  * - Annotations cross as cluster request payloads do: the worker serializes
- *   them with the codec of its transport (`TestExecutor.serializeEvent`), and
+ *   them with the codec of its transport (`TestEvent.serializeEvent`), and
  *   the host reads them with that codec, the {@link Client}'s `codecFor`
  *   (`TestAnnotation.decode`).
  *
@@ -48,6 +48,7 @@ import * as Stream from "../Stream.ts"
 import * as Worker from "../workers/Worker.ts"
 import type { WorkerError } from "../workers/WorkerError.ts"
 import * as WorkerRunner from "../workers/WorkerRunner.ts"
+import * as TestEvent from "./TestEvent.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 import * as TestLoader from "./TestLoader.ts"
 
@@ -70,7 +71,7 @@ export class WorkerRpcs extends RpcGroup.make(
       module: TestLoader.Answer,
       options: Schema.optional(TestExecutor.RunOptions)
     },
-    success: TestExecutor.PartialEvent,
+    success: TestEvent.PartialEvent,
     error: TestLoader.LoadError,
     stream: true
   })
@@ -122,7 +123,7 @@ export const layerHandlers: Layer.Layer<
         Stream.unwrap(Effect.map(importer.import(module), (specs) => {
           return Stream.mapEffect(
             TestExecutor.stream(specs, options),
-            (event) => Effect.orDie(TestExecutor.serializeEvent(event, codecFor))
+            (event) => Effect.orDie(TestEvent.serializeEvent(event, codecFor))
           )
         }))
     })
@@ -273,7 +274,7 @@ export const layerWorker: Layer.Layer<never, WorkerError, WorkerRunner.WorkerRun
  * **Details**
  *
  * `Run` streams the events of a file as they crossed from the worker
- * (`TestExecutor.PartialEvent`), and `codecFor` is the codec of the transport
+ * (`TestEvent.PartialEvent`), and `codecFor` is the codec of the transport
  * they crossed, which reads their annotations (`TestAnnotation.decode`), as
  * cluster keeps the codec of an incoming request (`IncomingRequest.codecFor`).
  *
@@ -286,7 +287,7 @@ export class Client extends Context.Service<Client, {
   readonly Run: (payload: {
     readonly module: TestLoader.Answer
     readonly options?: TestExecutor.RunOptions | undefined
-  }) => Stream.Stream<TestExecutor.PartialEvent, TestLoader.LoadError | RpcClientError.RpcClientError>
+  }) => Stream.Stream<TestEvent.PartialEvent, TestLoader.LoadError | RpcClientError.RpcClientError>
 }>()("effect/testing/TestRpc/Client") {}
 
 /**

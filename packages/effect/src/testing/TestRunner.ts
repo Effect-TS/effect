@@ -50,7 +50,8 @@ import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import type { WorkerError } from "../workers/WorkerError.ts"
 import type * as TestAnnotation from "./TestAnnotation.ts"
-import * as TestExecutor from "./TestExecutor.ts"
+import * as TestEvent from "./TestEvent.ts"
+import type * as TestExecutor from "./TestExecutor.ts"
 import * as TestLoader from "./TestLoader.ts"
 import type * as TestRpc from "./TestRpc.ts"
 
@@ -146,7 +147,7 @@ export interface FileStarted {
 export interface FileEvent {
   readonly _tag: "FileEvent"
   readonly file: string
-  readonly event: TestExecutor.PartialEvent
+  readonly event: TestEvent.PartialEvent
   readonly codecFor: RpcSerialization.CodecFor
 }
 
@@ -201,7 +202,7 @@ export type Event = FileStarted | FileEvent | FileFailed | FileEnded
  *
  * **Details**
  *
- * `failed` counts failed tests and suites, as `TestExecutor.Summary` does, and
+ * `failed` counts failed tests and suites, as `TestEvent.Summary` does, and
  * files that failed ({@link FileFailed}). `failures` holds each of them.
  *
  * @stability unstable
@@ -234,7 +235,7 @@ export const emptySummary: Summary = { passed: 0, failed: 0, ignored: 0, failure
 export const summarize = (summary: Summary, event: Event): Summary => {
   switch (event._tag) {
     case "FileEvent": {
-      const counted = TestExecutor.summarize(TestExecutor.emptySummary, event.event)
+      const counted = TestEvent.summarize(TestEvent.emptySummary, event.event)
       return {
         passed: summary.passed + counted.passed,
         failed: summary.failed + counted.failed,
@@ -363,8 +364,8 @@ type Layers = Effect.Success<ReturnType<typeof makeLayers>>
 // The tests and suites of a file that started without ending, to end them
 // when the file fails.
 const makeOpenEvents = () => {
-  const suites: Array<FileEvent & { readonly event: TestExecutor.SuiteStarted }> = []
-  const tests = new Map<string, FileEvent & { readonly event: TestExecutor.TestStarted<TestAnnotation.Encoded> }>()
+  const suites: Array<FileEvent & { readonly event: TestEvent.SuiteStarted }> = []
+  const tests = new Map<string, FileEvent & { readonly event: TestEvent.TestStarted<TestAnnotation.Encoded> }>()
   return {
     record: (fileEvent: FileEvent): void => {
       const event = fileEvent.event

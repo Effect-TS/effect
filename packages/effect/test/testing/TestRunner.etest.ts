@@ -4,7 +4,7 @@ import { Cause, Deferred, Effect, Layer, Stream } from "effect"
 
 import { RpcClientError, RpcSerialization } from "effect/rpc"
 
-import { Test, TestExecutor, TestLoader, TestRpc, TestRunner } from "effect/testing"
+import { Test, TestEvent, TestExecutor, TestLoader, type TestResult, TestRpc, TestRunner } from "effect/testing"
 
 const boom = new Error("boom")
 
@@ -20,7 +20,7 @@ const workerOf = (files: Files) =>
       Object.hasOwn(files, module.url)
         ? Stream.mapEffect(
           TestExecutor.stream(files[module.url], options),
-          (event) => Effect.orDie(TestExecutor.serializeEvent(event, RpcSerialization.json.codecFor))
+          (event) => Effect.orDie(TestEvent.serializeEvent(event, RpcSerialization.json.codecFor))
         )
         : Stream.fail(new TestLoader.LoadError({ specifier: module.url, cause: new Error("no such file") }))
   })
@@ -125,9 +125,9 @@ export const testRunner = Test.suite("TestRunner", [
       "FileFailed a.ts",
       "FileEnded a.ts"
     ])
-    const ended = (events[3] as TestRunner.FileEvent).event as { readonly result: Test.PartialResult }
+    const ended = (events[3] as TestRunner.FileEvent).event as { readonly result: TestResult.PartialResult }
     assert.strictEqual(ended.result._tag, "Failed")
-    assert.include(Cause.pretty((ended.result as Test.Failure<unknown>).cause), "did not finish: its file failed")
+    assert.include(Cause.pretty((ended.result as TestResult.Failure<unknown>).cause), "did not finish: its file failed")
     assert.include(Cause.pretty((events[5] as TestRunner.FileFailed).cause), "worker exited")
   }).pipe(Test.provide(Layer.succeed(
     TestRunner.Workers,

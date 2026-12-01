@@ -30,7 +30,7 @@ import * as Console from "../Console.ts"
 import * as Effect from "../Effect.ts"
 import * as Formatter from "../Formatter.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
-import type * as TestExecutor from "./TestExecutor.ts"
+import type * as TestEvent from "./TestEvent.ts"
 import * as TestRunner from "./TestRunner.ts"
 
 /**
@@ -171,7 +171,7 @@ export const console = (options?: {
     const outputPolicy = options?.output ?? "failed"
     // The output of a test, read with the codec it crossed with
     const outputOf = (
-      event: TestRunner.FileEvent & { readonly event: TestExecutor.TestEnded<TestAnnotation.Encoded> }
+      event: TestRunner.FileEvent & { readonly event: TestEvent.TestEnded<TestAnnotation.Encoded> }
     ) =>
       TestAnnotation.decode(event.event.result.annotations, TestAnnotation.output, event.codecFor).pipe(
         Effect.map((output) => output.length === 0 ? [] : ["      Output:", indent(renderOutput(output), "        ")]),
@@ -180,7 +180,7 @@ export const console = (options?: {
 
     const onTestEnded = (
       report: FileReport,
-      fileEvent: TestRunner.FileEvent & { readonly event: TestExecutor.TestEnded<TestAnnotation.Encoded> }
+      fileEvent: TestRunner.FileEvent & { readonly event: TestEvent.TestEnded<TestAnnotation.Encoded> }
     ): Effect.Effect<void> => {
       const event = fileEvent.event
       const result = event.result

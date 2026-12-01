@@ -17,7 +17,17 @@ import {
   Stream
 } from "effect"
 
-import { Test, TestAnnotation, TestClock, TestConsole, TestEnvironment, TestExecutor, TestLogger } from "effect/testing"
+import {
+  Test,
+  TestAnnotation,
+  TestClock,
+  TestConsole,
+  TestEnvironment,
+  TestEvent,
+  TestExecutor,
+  TestLogger,
+  type TestResult
+} from "effect/testing"
 
 // A shared service that refreshes itself in the background, on the clock it is built with
 class Refreshed extends Context.Service<Refreshed, {
@@ -47,7 +57,7 @@ class Counter extends Context.Service<Counter, {
 
 export const testExecutor = Test.suite("TestExecutor", [
   Test.suite("run", function*() {
-    const describeEvent = (event: TestExecutor.Event) =>
+    const describeEvent = (event: TestEvent.Event) =>
       event._tag === "TestEnded" ? `${event._tag} ${event.id} ${event.result._tag}` : `${event._tag} ${event.id}`
     const runWithEvents = Effect.fnUntraced(function*(
       spec: Test.Spec<never> | {
@@ -55,17 +65,20 @@ export const testExecutor = Test.suite("TestExecutor", [
       },
       options?: TestExecutor.RunOptions
     ) {
-      const events: Array<TestExecutor.Event> = []
+      const events: Array<TestEvent.Event> = []
       const summary = yield* TestExecutor.run(spec, {
         ...options,
         onEvent: (event) => Effect.sync(() => events.push(event))
       })
       return { summary, events, trace: events.map(describeEvent) }
     })
-    const endedResult = (events: ReadonlyArray<TestExecutor.Event>, id: string): Test.Success | Test.Failure => {
+    const endedResult = (
+      events: ReadonlyArray<TestEvent.Event>,
+      id: string
+    ): TestResult.Success | TestResult.Failure => {
       const ended = events.find((event) => event._tag === "TestEnded" && event.id === id)
       assert.isDefined(ended)
-      return (ended as TestExecutor.TestEnded).result
+      return (ended as TestEvent.TestEnded).result
     }
     return [
       Test.test("walks a spec in order, one child at a time by default, and sums up the results", function*() {
@@ -149,7 +162,7 @@ export const testExecutor = Test.suite("TestExecutor", [
         )
         const result = endedResult(events, "")
         assert.strictEqual(result._tag, "Failed")
-        for (const reason of (result as Test.Failure).cause.reasons) {
+        for (const reason of (result as TestResult.Failure).cause.reasons) {
           assert.isUndefined(Context.getOrUndefined(Cause.reasonAnnotations(reason), Cause.StackTrace))
         }
       }),
@@ -269,7 +282,7 @@ export const testExecutor = Test.suite("TestExecutor", [
         ])
         assert.isFalse(ran)
         assert.isFalse(produced)
-        assert.strictEqual(Cause.squash((endedResult(events, "1/0") as Test.Failure).cause), "setup")
+        assert.strictEqual(Cause.squash((endedResult(events, "1/0") as TestResult.Failure).cause), "setup")
         // two tests and the dynamic suite
         assert.strictEqual(summary.failed, 3)
         assert.strictEqual(summary.failures.length, 3)
@@ -291,14 +304,14 @@ export const testExecutor = Test.suite("TestExecutor", [
           "SuiteFailed 1",
           "SuiteEnded "
         ])
-        const suiteFailed = events.find((event) => event._tag === "SuiteFailed") as TestExecutor.SuiteFailed
+        const suiteFailed = events.find((event) => event._tag === "SuiteFailed") as TestEvent.SuiteFailed
         assert.strictEqual(Cause.squash(suiteFailed.cause), "nope")
         assert.strictEqual(summary.passed, 2)
         assert.strictEqual(summary.failures.length, 1)
       }),
       Test.test("interrupting a run still ends the running test and its group", function*() {
         const started = yield* Deferred.make<void>()
-        const events: Array<TestExecutor.Event> = []
+        const events: Array<TestEvent.Event> = []
         const spec = Test.suite("s", [
           Test.test("hangs", Effect.andThen(Deferred.succeed(started, undefined), Effect.never))
         ])
@@ -313,7 +326,7 @@ export const testExecutor = Test.suite("TestExecutor", [
           "TestEnded 0 Failed",
           "SuiteEnded "
         ])
-        assert.isTrue(Cause.hasInterrupts((endedResult(events, "0") as Test.Failure).cause))
+        assert.isTrue(Cause.hasInterrupts((endedResult(events, "0") as TestResult.Failure).cause))
       }),
       Test.test("bail: after that many failures nothing new starts", function*() {
         const spec = Test.suite("s", [
@@ -393,7 +406,7 @@ export const testExecutor = Test.suite("TestExecutor", [
         "TestEnded",
         "SuiteEnded"
       ])
-      const summary = events.reduce<TestExecutor.Summary>(TestExecutor.summarize, TestExecutor.emptySummary)
+      const summary = events.reduce<TestEvent.Summary>(TestEvent.summarize, TestEvent.emptySummary)
       assert.strictEqual(summary.passed, 1)
       assert.strictEqual(summary.failed, 1)
     }),
@@ -414,7 +427,7 @@ export const testExecutor = Test.suite("TestExecutor", [
       ) {
         const summary = yield* TestExecutor.run(specs)
         assert.strictEqual(summary.failed, 1)
-        const failure = summary.failures[0] as TestExecutor.SuiteFailed
+        const failure = summary.failures[0] as TestEvent.SuiteFailed
         assert.instanceOf(Cause.squash(failure.cause), TestExecutor.NoTestsError)
       }
     }),
@@ -428,9 +441,9 @@ export const testExecutor = Test.suite("TestExecutor", [
     })
   ]),
   Test.suite("output", function*() {
-    const endedOf = (events: ReadonlyArray<TestExecutor.Event>, id: string) =>
-      events.find((event) => event._tag === "TestEnded" && event.id === id) as TestExecutor.TestEnded
-    const outputOf = (event: TestExecutor.TestEnded) =>
+    const endedOf = (events: ReadonlyArray<TestEvent.Event>, id: string) =>
+      events.find((event) => event._tag === "TestEnded" && event.id === id) as TestEvent.TestEnded
+    const outputOf = (event: TestEvent.TestEnded) =>
       TestAnnotation.get(event.result.annotations, TestAnnotation.output).map((entry) =>
         `${entry.level} ${entry.message}`
       )

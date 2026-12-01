@@ -1,16 +1,16 @@
 /**
- * Executes specs in one process: what an execution reports, which tests it
- * selects, and the execution itself. A test runner runs this on its workers
- * (`TestRpc`).
+ * Executes specs in one process: which tests it selects, and the execution
+ * itself. A test runner runs this on its workers (`TestRpc`).
  *
  * **Details**
  *
- * - {@link run} walks specs and returns a {@link Summary}; {@link stream} walks
- *   them as a stream of {@link Event}s. Ids are positions in the spec, so they
- *   are the same in every run of the same specs.
+ * - {@link run} walks specs and returns a `TestEvent.Summary`; {@link stream}
+ *   walks them as a stream of `TestEvent.Event`s. Ids are positions in the
+ *   spec, so they are the same in every run of the same specs.
  * - A {@link Selection} picks which tests run.
- * - Events, selections and options are Schemas, so a host and a worker can
- *   exchange them (`TestRpc`).
+ * - Selections and options are Schemas, and events cross as
+ *   `TestEvent.PartialEvent`s, so a host and a worker can exchange them
+ *   (`TestRpc`).
  *
  * **Example** (Running specs)
  *
@@ -40,254 +40,16 @@ import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Queue from "../Queue.ts"
 import * as References from "../References.ts"
-import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as Schema from "../Schema.ts"
 import * as Stream from "../Stream.ts"
 import type * as Types from "../Types.ts"
 import * as Test from "./Test.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestEnvironment from "./TestEnvironment.ts"
+import * as TestEvent from "./TestEvent.ts"
+import * as TestResult from "./TestResult.ts"
 
 const liveClock = Clock.Clock.defaultValue()
-
-// -----------------------------------------------------------------------------
-// Events
-// -----------------------------------------------------------------------------
-
-/**
- * A group beneath started running. `id` is the position of the group in the
- * spec, as the indices of the children leading to it, so it is the same in
- * every run of the same spec.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export const SuiteStarted = Schema.TaggedStruct("SuiteStarted", {
-  id: Schema.String,
-  labels: Schema.Array(Schema.String)
-})
-
-/**
- * A group beneath started running. `id` is the position of the group in the
- * spec, as the indices of the children leading to it, so it is the same in
- * every run of the same spec.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export type SuiteStarted = typeof SuiteStarted.Type
-
-/**
- * A group finished running, however it ended.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export const SuiteEnded = Schema.TaggedStruct("SuiteEnded", {
-  id: Schema.String,
-  labels: Schema.Array(Schema.String)
-})
-
-/**
- * A group finished running, however it ended.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export type SuiteEnded = typeof SuiteEnded.Type
-
-/**
- * A dynamic suite could not produce its tests, because producing them failed
- * or because setup above it failed.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export const SuiteFailed = Schema.TaggedStruct("SuiteFailed", {
-  id: Schema.String,
-  labels: Schema.Array(Schema.String),
-  cause: Test.FailureCause
-})
-
-/**
- * A dynamic suite could not produce its tests, because producing them failed
- * or because setup above it failed.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export type SuiteFailed = typeof SuiteFailed.Type
-
-/**
- * A test started running.
- *
- * **Details**
- *
- * `A` is how its annotations are held: an `AnnotationMap` where the test runs,
- * and `TestAnnotation.Encoded` once they crossed a process boundary
- * ({@link PartialEvent}).
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export interface TestStarted<out A = TestAnnotation.AnnotationMap> {
-  readonly _tag: "TestStarted"
-  readonly id: string
-  readonly labels: ReadonlyArray<string>
-  readonly annotations: A
-}
-
-/**
- * A test ended, with its result and how long it ran in real time.
- *
- * **Details**
- *
- * A test whose setup failed ends with that failure without running, so no
- * {@link TestStarted} comes before it.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export interface TestEnded<out A = TestAnnotation.AnnotationMap> {
-  readonly _tag: "TestEnded"
-  readonly id: string
-  readonly labels: ReadonlyArray<string>
-  readonly result: Test.Success<A> | Test.Failure<A>
-  readonly duration: Duration.Duration
-}
-
-/**
- * What happens while a spec runs.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export type Event<A = TestAnnotation.AnnotationMap> =
-  | SuiteStarted
-  | SuiteEnded
-  | SuiteFailed
-  | TestStarted<A>
-  | TestEnded<A>
-
-/**
- * The schema of an event as it crosses a process boundary: its annotations
- * serialized ({@link serializeEvent}), as cluster's `Envelope.PartialRequest`
- * carries a request payload.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export const PartialEvent: Schema.Codec<PartialEvent, unknown> = Schema.Union([
-  SuiteStarted,
-  SuiteEnded,
-  SuiteFailed,
-  Schema.TaggedStruct("TestStarted", {
-    id: Schema.String,
-    labels: Schema.Array(Schema.String),
-    annotations: TestAnnotation.Encoded
-  }),
-  Schema.TaggedStruct("TestEnded", {
-    id: Schema.String,
-    labels: Schema.Array(Schema.String),
-    result: Test.PartialResult,
-    duration: Schema.Duration
-  })
-])
-
-/**
- * An event as it crosses a process boundary.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export type PartialEvent = Event<TestAnnotation.Encoded>
-
-/**
- * Serializes the annotations of an event with `codecFor`, the codec of the
- * transport it will cross (`TestAnnotation.serialize`), as cluster serializes
- * a request (`Message.serialize`).
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export const serializeEvent = (
-  event: Event,
-  codecFor: RpcSerialization.CodecFor
-): Effect.Effect<PartialEvent, Schema.SchemaError> => {
-  switch (event._tag) {
-    case "TestStarted":
-      return Effect.map(TestAnnotation.serialize(event.annotations, codecFor), (annotations) => ({
-        ...event,
-        annotations
-      }))
-    case "TestEnded":
-      return Effect.map(TestAnnotation.serialize(event.result.annotations, codecFor), (annotations) => ({
-        ...event,
-        result: { ...event.result, annotations }
-      }))
-    default:
-      return Effect.succeed(event)
-  }
-}
-
-/**
- * The outcome of a run: how many tests passed and were ignored, how many tests
- * and suites failed, and every failed test and suite.
- *
- * @stability unstable
- * @category running
- * @since 4.1.8
- */
-export interface Summary<out A = TestAnnotation.AnnotationMap> {
-  readonly passed: number
-  readonly failed: number
-  readonly ignored: number
-  readonly failures: ReadonlyArray<TestEnded<A> | SuiteFailed>
-}
-
-/**
- * The summary of a run in which nothing has happened yet.
- *
- * @stability unstable
- * @category running
- * @since 4.1.8
- */
-export const emptySummary: Summary<never> = { passed: 0, failed: 0, ignored: 0, failures: [] }
-
-/**
- * Adds an event to a summary. Folding the events of a run, in any order,
- * gives the summary {@link run} returns.
- *
- * @stability unstable
- * @category running
- * @since 4.1.8
- */
-export const summarize = <A>(summary: Summary<A>, event: Event<A>): Summary<A> => {
-  if (event._tag === "SuiteFailed") {
-    return { ...summary, failed: summary.failed + 1, failures: [...summary.failures, event] }
-  }
-  if (event._tag !== "TestEnded") return summary
-  switch (event.result._tag) {
-    case "Succeeded":
-      return { ...summary, passed: summary.passed + 1 }
-    case "Ignored":
-      return { ...summary, ignored: summary.ignored + 1 }
-    case "Failed":
-      return { ...summary, failed: summary.failed + 1, failures: [...summary.failures, event] }
-  }
-}
 
 // -----------------------------------------------------------------------------
 // Files and selection
@@ -477,7 +239,7 @@ interface RunState {
   readonly selection: Selection | undefined
   readonly bail: number | undefined
   failures: number
-  readonly emit: (event: Event) => Effect.Effect<void>
+  readonly emit: (event: TestEvent.Event) => Effect.Effect<void>
 }
 
 interface Position {
@@ -496,17 +258,17 @@ interface Position {
 const hasBailed = (run: RunState) => run.bail !== undefined && run.failures >= run.bail
 
 // The cause inside a `Failure`, or the whole cause when it died or was interrupted.
-const causeOf = (cause: Cause.Cause<Test.Failure>): Cause.Cause<unknown> =>
+const causeOf = (cause: Cause.Cause<TestResult.Failure>): Cause.Cause<unknown> =>
   Option.match(Cause.findErrorOption(cause), { onNone: () => cause, onSome: (failure) => failure.cause })
 
 const resultOf = (
   testCase: Test.Case<any>,
-  exit: Exit.Exit<Test.Success, Test.Failure>,
+  exit: Exit.Exit<TestResult.Success, TestResult.Failure>,
   recorded: TestAnnotation.AnnotationMap
-): Test.Success | Test.Failure => {
+): TestResult.Success | TestResult.Failure => {
   const result = Exit.isSuccess(exit)
     ? exit.value
-    : Option.getOrElse(Cause.findErrorOption(exit.cause), () => Test.failed(exit.cause))
+    : Option.getOrElse(Cause.findErrorOption(exit.cause), () => TestResult.failed(exit.cause))
   // A key recorded while the test ran wins over the same key recorded before
   return {
     ...result,
@@ -535,12 +297,12 @@ const runAttempts = (
   testCase: Test.Case<any>,
   at: Position,
   recording: { recorder: TestAnnotation.Recorder }
-): Effect.Effect<Test.Success, Test.Failure, any> =>
+): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.gen(function*() {
     const retries = testCase.retries ?? 0
     const repeats = testCase.repeats ?? 1
     let retried = 0
-    const counted = <A extends Test.Success | Test.Failure>(result: A, extraRuns: number): A => ({
+    const counted = <A extends TestResult.Success | TestResult.Failure>(result: A, extraRuns: number): A => ({
       ...result,
       annotations: TestAnnotation.add(
         TestAnnotation.add(result.annotations, TestAnnotation.retried, retried),
@@ -548,7 +310,7 @@ const runAttempts = (
         extraRuns
       )
     })
-    let last: Test.Success | undefined
+    let last: TestResult.Success | undefined
     for (let run = 0; run < repeats; run++) {
       for (let retry = 0;; retry++) {
         recording.recorder = TestAnnotation.makeRecorder()
@@ -558,7 +320,7 @@ const runAttempts = (
           break
         }
         if (retry >= retries) {
-          const failure = Option.getOrElse(Cause.findErrorOption(exit.cause), () => Test.failed(exit.cause))
+          const failure = Option.getOrElse(Cause.findErrorOption(exit.cause), () => TestResult.failed(exit.cause))
           return yield* Effect.fail(counted(failure, run))
         }
         retried++
@@ -638,7 +400,7 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
       return Effect.suspend(() => {
         if (hasBailed(run)) return Effect.void
         if (at.setupFailure !== undefined) {
-          const result = Test.failed(at.setupFailure, TestAnnotation.merge(spec.annotations, at.setupAnnotations))
+          const result = TestResult.failed(at.setupFailure, TestAnnotation.merge(spec.annotations, at.setupAnnotations))
           return run.emit({ _tag: "TestEnded", id, labels, result, duration: Duration.zero })
         }
         return Effect.uninterruptibleMask((restore) => {
@@ -702,7 +464,7 @@ const definesTests = (spec: Test.Spec<any>): boolean => {
 const walkSpecs = (
   specs: Specs,
   options: (RunOptions & EnvironmentOptions) | undefined,
-  emit: (event: Event) => Effect.Effect<void>
+  emit: (event: TestEvent.Event) => Effect.Effect<void>
 ): Effect.Effect<void, never, any> => {
   const entries = rootEntries(specs)
   const children = entries === undefined ? [specs as Test.Spec<any>] : entries.map(([, spec]) => spec)
@@ -750,7 +512,7 @@ const walkSpecs = (
 }
 
 /**
- * Runs specs and returns their {@link Summary}.
+ * Runs specs and returns their `TestEvent.Summary`.
  *
  * **Details**
  *
@@ -769,9 +531,9 @@ const walkSpecs = (
  *   fails, nothing beneath runs and every test beneath fails with its cause
  *   and with what it recorded.
  * - A dynamic suite produces its children when the run reaches it.
- * - `onEvent` sees every {@link Event} as it happens; events from groups
- *   running at once interleave. Every {@link TestStarted} and
- *   {@link SuiteStarted} is followed by its end, even when the run is
+ * - `onEvent` sees every `TestEvent.Event` as it happens; events from groups
+ *   running at once interleave. Every `TestEvent.TestStarted` and
+ *   `TestEvent.SuiteStarted` is followed by its end, even when the run is
  *   interrupted.
  *
  * **Example** (Running a suite)
@@ -799,16 +561,16 @@ const walkSpecs = (
 export const run = <S extends Specs>(
   specs: S,
   options?: RunOptions & EnvironmentOptions & {
-    readonly onEvent?: ((event: Event) => Effect.Effect<void>) | undefined
+    readonly onEvent?: ((event: TestEvent.Event) => Effect.Effect<void>) | undefined
   }
-): Effect.Effect<Summary, never, SpecsServices<S>> =>
+): Effect.Effect<TestEvent.Summary, never, SpecsServices<S>> =>
   Effect.suspend(() => {
-    let summary: Summary = emptySummary
+    let summary: TestEvent.Summary = TestEvent.emptySummary
     const onEvent = options?.onEvent
     return Effect.andThen(
       walkSpecs(specs, options, (event) =>
         Effect.suspend(() => {
-          summary = summarize(summary, event)
+          summary = TestEvent.summarize(summary, event)
           return onEvent === undefined ? Effect.void : onEvent(event)
         })),
       Effect.sync(() => summary)
@@ -816,7 +578,7 @@ export const run = <S extends Specs>(
   })
 
 /**
- * Runs specs as a stream of their {@link Event}s.
+ * Runs specs as a stream of their `TestEvent.Event`s.
  *
  * **Details**
  *
@@ -834,8 +596,8 @@ export const stream = <S extends Specs>(
   options?: RunOptions & EnvironmentOptions & {
     readonly bufferSize?: number | undefined
   }
-): Stream.Stream<Event, never, SpecsServices<S>> =>
-  Stream.callback<Event, never, SpecsServices<S>>(
+): Stream.Stream<TestEvent.Event, never, SpecsServices<S>> =>
+  Stream.callback<TestEvent.Event, never, SpecsServices<S>>(
     (queue) =>
       Effect.andThen(
         walkSpecs(specs, options, (event) => Effect.asVoid(Queue.offer(queue, event))),

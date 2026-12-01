@@ -3,7 +3,7 @@ import * as NodeTestRunner from "@effect/platform-node/NodeTestRunner"
 import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import { TestAnnotation, TestConfig, type TestExecutor, TestLoader, TestRunner } from "effect/testing"
+import { TestAnnotation, TestConfig, type TestEvent, TestLoader, TestRunner } from "effect/testing"
 import { fileURLToPath } from "node:url"
 
 const fixtures = fileURLToPath(new URL("./fixtures/testing", import.meta.url))
@@ -22,7 +22,7 @@ describe("NodeTestRunner", () => {
         // files run at once, so their failures come in either order
         const division = summary.failures.find((failure) => failure._tag === "FileEvent") as TestRunner.FileEvent
         assert.strictEqual(division.file, fixture("math"))
-        assert.strictEqual((division.event as TestExecutor.TestEnded).id, "division")
+        assert.strictEqual((division.event as TestEvent.TestEnded).id, "division")
         const crash = summary.failures.find((failure) => failure._tag === "FileFailed") as TestRunner.FileFailed
         assert.strictEqual(crash.file, fixture("crash"))
       }).pipe(Effect.provide(workers)), { timeout: 30_000 })

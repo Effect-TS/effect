@@ -6,7 +6,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse, HttpEffect } from "e
 
 import { RpcClient, RpcSerialization, RpcServer } from "effect/rpc"
 
-import { Test, TestAnnotation, TestExecutor, TestLoader, TestRpc, TestRunner } from "effect/testing"
+import { Test, TestAnnotation, TestEvent, TestLoader, type TestResult, TestRpc, TestRunner } from "effect/testing"
 
 const boom = new Error("boom")
 
@@ -32,7 +32,7 @@ const LoaderTest = Layer.succeed(
   })
 )
 
-const describeEvent = (event: TestExecutor.PartialEvent) =>
+const describeEvent = (event: TestEvent.PartialEvent) =>
   event._tag === "TestEnded" ? `${event._tag} ${event.id} ${event.result._tag}` : `${event._tag} ${event.id}`
 
 // A client that talks to a worker (TestRpc.layerServer) over HTTP, served
@@ -82,13 +82,13 @@ export const testRpc = Test.suite("TestRpc", [
     Test.test("Run streams events that decode into the same results", function*() {
       const client = yield* wireClient(RpcSerialization.layerJson)
       const events = yield* Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "math.ts" }) }))
-      const summary = events.reduce<TestExecutor.Summary<TestAnnotation.Encoded>>(
-        TestExecutor.summarize,
-        TestExecutor.emptySummary
+      const summary = events.reduce<TestEvent.Summary<TestAnnotation.Encoded>>(
+        TestEvent.summarize,
+        TestEvent.emptySummary
       )
       assert.strictEqual(summary.passed, 2)
       assert.strictEqual(summary.failed, 1)
-      const failure = (summary.failures[0] as TestExecutor.TestEnded<TestAnnotation.Encoded>).result as Test.Failure<
+      const failure = (summary.failures[0] as TestEvent.TestEnded<TestAnnotation.Encoded>).result as TestResult.Failure<
         TestAnnotation.Encoded
       >
       assert.include(Cause.pretty(failure.cause), "boom")
@@ -101,10 +101,10 @@ export const testRpc = Test.suite("TestRpc", [
           TestAnnotation.decode(annotations, annotation, client.codecFor)
         const started = events.find((event) =>
           event._tag === "TestStarted" && event.id === "unit"
-        ) as TestExecutor.TestStarted<TestAnnotation.Encoded>
+        ) as TestEvent.TestStarted<TestAnnotation.Encoded>
         assert.deepStrictEqual(yield* read(started.annotations, TestAnnotation.tagged), ["unit"])
         const failed = events.find((event) => event._tag === "TestEnded" && event.result._tag === "Failed")
-        const annotations = (failed as TestExecutor.TestEnded<TestAnnotation.Encoded>).result.annotations
+        const annotations = (failed as TestEvent.TestEnded<TestAnnotation.Encoded>).result.annotations
         assert.strictEqual(yield* read(annotations, TestAnnotation.retried), 1)
         // the output of the run that decided the result
         assert.deepStrictEqual(
@@ -132,7 +132,7 @@ export const testRpc = Test.suite("TestRpc", [
           TestRunner.FileFailed
         ]
         assert.strictEqual(failedTest.file, "math.ts")
-        const failedEvent = failedTest.event as TestExecutor.TestEnded<TestAnnotation.Encoded>
+        const failedEvent = failedTest.event as TestEvent.TestEnded<TestAnnotation.Encoded>
         assert.strictEqual(
           yield* TestAnnotation.decode(failedEvent.result.annotations, TestAnnotation.retried, failedTest.codecFor),
           1

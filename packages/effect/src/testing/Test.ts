@@ -8,8 +8,8 @@
  *   at once, {@link Around} wraps a subtree in setup that runs once in a
  *   `Scope`, {@link Dynamic} produces a subtree only when it runs, and
  *   {@link Case} is a test.
- * - A test is an `Effect` that succeeds with a {@link Success} or fails with
- *   a {@link Failure}. {@link test} builds one from a body, and
+ * - A test is an `Effect` that succeeds with a `TestResult.Success` or fails with
+ *   a `TestResult.Failure`. {@link test} builds one from a body, and
  *   {@link suite} groups specs under a label.
  * - Options are {@link Aspect}s: `Spec -> Spec` functions applied with `pipe`.
  *   Most rewrite every test beneath them, so the order they are applied in is
@@ -56,147 +56,13 @@ import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Pipeable from "../Pipeable.ts"
 import * as Predicate from "../Predicate.ts"
-import * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
 import type * as Types from "../Types.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestEnvironment from "./TestEnvironment.ts"
+import * as TestResult from "./TestResult.ts"
 
 const TypeId = "~effect/testing/Test/Spec"
-
-// -----------------------------------------------------------------------------
-// Results
-// -----------------------------------------------------------------------------
-
-/**
- * The schema of the cause a test, suite or file fails with, as it crosses
- * process boundaries.
- *
- * **Details**
- *
- * Errors and defects alike are `Schema.Defect`s, with their stack: an `Error`
- * keeps its name, message, stack and `cause`, and any other value crosses as
- * JSON, or as formatted text when it is not JSON.
- *
- * @stability unstable
- * @category results
- * @since 4.1.8
- */
-export const FailureCause = Schema.Cause(Schema.Defect({ includeStack: true }), Schema.Defect({ includeStack: true }))
-
-/**
- * The test passed.
- *
- * **Details**
- *
- * `A` is how its annotations are held: an `AnnotationMap` where the test ran,
- * and `TestAnnotation.Encoded` once they crossed a process boundary
- * ({@link PartialResult}).
- *
- * @stability unstable
- * @category results
- * @since 4.1.8
- */
-export interface Succeeded<out A = TestAnnotation.AnnotationMap> {
-  readonly _tag: "Succeeded"
-  readonly annotations: A
-}
-
-/**
- * The test was not run ({@link ignore}). An ignored test is a success.
- *
- * @stability unstable
- * @category results
- * @since 4.1.8
- */
-export interface Ignored<out A = TestAnnotation.AnnotationMap> {
-  readonly _tag: "Ignored"
-  readonly annotations: A
-}
-
-/**
- * How a test succeeds.
- *
- * @stability unstable
- * @category results
- * @since 4.1.8
- */
-export type Success<A = TestAnnotation.AnnotationMap> = Succeeded<A> | Ignored<A>
-
-/**
- * How a test fails: with `cause`, whether it failed, died, threw, timed out or
- * was interrupted.
- *
- * @stability unstable
- * @category results
- * @since 4.1.8
- */
-export interface Failure<out A = TestAnnotation.AnnotationMap> {
-  readonly _tag: "Failed"
-  readonly cause: Cause.Cause<unknown>
-  readonly annotations: A
-}
-
-/**
- * The schema of a result as it crosses a process boundary: its annotations
- * serialized (`TestAnnotation.serialize`), as cluster's `Envelope.PartialRequest`
- * carries a request payload.
- *
- * @stability unstable
- * @category results
- * @since 4.1.8
- */
-export const PartialResult: Schema.Codec<Success<TestAnnotation.Encoded> | Failure<TestAnnotation.Encoded>, unknown> =
-  Schema.Union([
-    Schema.TaggedStruct("Succeeded", { annotations: TestAnnotation.Encoded }),
-    Schema.TaggedStruct("Ignored", { annotations: TestAnnotation.Encoded }),
-    Schema.TaggedStruct("Failed", { cause: FailureCause, annotations: TestAnnotation.Encoded })
-  ])
-
-/**
- * A result as it crosses a process boundary.
- *
- * @stability unstable
- * @category results
- * @since 4.1.8
- */
-export type PartialResult = Success<TestAnnotation.Encoded> | Failure<TestAnnotation.Encoded>
-
-/**
- * Creates a {@link Succeeded} result.
- *
- * @stability unstable
- * @category results
- * @since 4.1.8
- */
-export const succeeded = (annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty): Succeeded => ({
-  _tag: "Succeeded",
-  annotations
-})
-
-/**
- * Creates an {@link Ignored} result.
- *
- * @stability unstable
- * @category results
- * @since 4.1.8
- */
-export const ignored = (annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty): Ignored => ({
-  _tag: "Ignored",
-  annotations
-})
-
-/**
- * Creates a {@link Failure}.
- *
- * @stability unstable
- * @category results
- * @since 4.1.8
- */
-export const failed = (
-  cause: Cause.Cause<unknown>,
-  annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty
-): Failure => ({ _tag: "Failed", cause, annotations })
 
 // -----------------------------------------------------------------------------
 // Spec
@@ -265,7 +131,7 @@ export interface Exec<out R = never> extends Spec.Proto<R> {
  */
 export interface Around<out R = never> extends Spec.Proto<R> {
   readonly _tag: "Around"
-  readonly setup: Effect.Effect<Context.Context<never>, Failure, R | Scope.Scope>
+  readonly setup: Effect.Effect<Context.Context<never>, TestResult.Failure, R | Scope.Scope>
   readonly spec: Spec<any>
 }
 
@@ -279,12 +145,12 @@ export interface Around<out R = never> extends Spec.Proto<R> {
  */
 export interface Dynamic<out R = never> extends Spec.Proto<R> {
   readonly _tag: "Dynamic"
-  readonly spec: Effect.Effect<Spec<R>, Failure, R | Scope.Scope>
+  readonly spec: Effect.Effect<Spec<R>, TestResult.Failure, R | Scope.Scope>
 }
 
 /**
- * A test: an `Effect` that runs it once and succeeds with a {@link Success} or
- * fails with a {@link Failure}, the annotations known before it runs, and how
+ * A test: an `Effect` that runs it once and succeeds with a `TestResult.Success` or
+ * fails with a `TestResult.Failure`, the annotations known before it runs, and how
  * often the runner runs it.
  *
  * **Details**
@@ -299,7 +165,7 @@ export interface Dynamic<out R = never> extends Spec.Proto<R> {
  */
 export interface Case<out R = never> extends Spec.Proto<R> {
   readonly _tag: "Case"
-  readonly test: Effect.Effect<Success, Failure, R | Scope.Scope>
+  readonly test: Effect.Effect<TestResult.Success, TestResult.Failure, R | Scope.Scope>
   readonly annotations: TestAnnotation.AnnotationMap
   readonly retries: number | undefined
   readonly repeats: number | undefined
@@ -422,7 +288,7 @@ export const exec = <R>(concurrency: Types.Concurrency, spec: Spec<R>): Spec<R> 
  * @since 4.1.8
  */
 export const setup = <ROut, R2, R>(
-  effect: Effect.Effect<Context.Context<ROut>, Failure, R2>,
+  effect: Effect.Effect<Context.Context<ROut>, TestResult.Failure, R2>,
   spec: Spec<R>
 ): Spec<Exclude<R2, Scope.Scope> | Exclude<R, ROut>> =>
   make<Around<any>>({ _tag: "Around", setup: effect as Around<any>["setup"], spec })
@@ -436,14 +302,14 @@ export const setup = <ROut, R2, R>(
  * @since 4.1.8
  */
 export const dynamic = <S extends Spec<any>, R2>(
-  spec: Effect.Effect<S, Failure, R2>
+  spec: Effect.Effect<S, TestResult.Failure, R2>
 ): Spec<Exclude<R2, Scope.Scope> | Spec.Services<S>> =>
   make<Dynamic<any>>({ _tag: "Dynamic", spec: spec as Dynamic<any>["spec"] })
 
 // A test case from an `Effect` that already reports a `Success` or a
 // `Failure`.
 const makeCase = <R>(
-  test: Effect.Effect<Success, Failure, R>,
+  test: Effect.Effect<TestResult.Success, TestResult.Failure, R>,
   annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty,
   runs: { readonly retries: number | undefined; readonly repeats: number | undefined } = {
     retries: undefined,
@@ -455,7 +321,7 @@ const makeCase = <R>(
 // The same test case with another `test` and `annotations`
 const updateCase = <R>(
   testCase: Case<any>,
-  test: Effect.Effect<Success, Failure, R>,
+  test: Effect.Effect<TestResult.Success, TestResult.Failure, R>,
   annotations: TestAnnotation.AnnotationMap = testCase.annotations
 ): Spec<Exclude<R, Scope.Scope>> => makeCase(test, annotations, testCase)
 
@@ -504,10 +370,10 @@ const attempt = (
   )
 
 // One run of the body, within its timeout
-const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<Success, Failure, any> =>
+const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.gen(function*() {
     const exit = yield* attempt(body, yield* TimeoutSetting)
-    return Exit.isSuccess(exit) ? succeeded() : yield* Effect.fail(failed(exit.cause))
+    return Exit.isSuccess(exit) ? TestResult.succeeded() : yield* Effect.fail(TestResult.failed(exit.cause))
   })
 
 /**
@@ -526,7 +392,7 @@ const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<Success
  * - The body is an `Effect`, or a generator function as `Effect.gen` takes.
  *   What it produces is discarded.
  * - A body that fails, dies or interrupts itself fails the test with a
- *   {@link Failure}.
+ *   `TestResult.Failure`.
  * - The test needs a `Scope`, which whoever runs it provides.
  *
  * **Example** (Tests with each kind of body)
@@ -600,8 +466,8 @@ export const fn = <Out extends void | PromiseLike<unknown>>(label: string, f: ()
     })
   )
 
-const toFailure = <A, R>(effect: Effect.Effect<A, unknown, R>): Effect.Effect<A, Failure, R> =>
-  Effect.catchCause(effect, (cause) => Effect.fail(failed(cause)))
+const toFailure = <A, R>(effect: Effect.Effect<A, unknown, R>): Effect.Effect<A, TestResult.Failure, R> =>
+  Effect.catchCause(effect, (cause) => Effect.fail(TestResult.failed(cause)))
 
 /**
  * Groups specs under a label: an array of them, or an `Effect` or a generator
@@ -678,15 +544,21 @@ const isSpecs = (u: unknown): u is ReadonlyArray<Spec.Any> => Array.isArray(u)
  */
 export const map: {
   <R2>(
-    f: <R>(test: Effect.Effect<Success, Failure, R>) => Effect.Effect<Success, Failure, R | R2>
+    f: <R>(
+      test: Effect.Effect<TestResult.Success, TestResult.Failure, R>
+    ) => Effect.Effect<TestResult.Success, TestResult.Failure, R | R2>
   ): <R>(self: Spec<R>) => Spec<R | R2>
   <R, R2>(
     self: Spec<R>,
-    f: <R>(test: Effect.Effect<Success, Failure, R>) => Effect.Effect<Success, Failure, R | R2>
+    f: <R>(
+      test: Effect.Effect<TestResult.Success, TestResult.Failure, R>
+    ) => Effect.Effect<TestResult.Success, TestResult.Failure, R | R2>
   ): Spec<R | R2>
 } = dual(2, (
   self: Spec<any>,
-  f: (test: Effect.Effect<Success, Failure, any>) => Effect.Effect<Success, Failure, any>
+  f: (
+    test: Effect.Effect<TestResult.Success, TestResult.Failure, any>
+  ) => Effect.Effect<TestResult.Success, TestResult.Failure, any>
 ): Spec<any> => transform(self, { test: (testCase) => updateCase(testCase, f(testCase.test)) }))
 
 // Rebuilds a spec bottom-up, letting `cases` replace the cases it handles.
@@ -695,7 +567,7 @@ const transform = (
   cases: {
     readonly test: (self: Case<any>) => Spec<any>
     readonly around?: (self: Around<any>, spec: Spec<any>) => Spec<any>
-    readonly dynamic?: (self: Dynamic<any>, spec: Effect.Effect<Spec<any>, Failure, any>) => Spec<any>
+    readonly dynamic?: (self: Dynamic<any>, spec: Effect.Effect<Spec<any>, TestResult.Failure, any>) => Spec<any>
   }
 ): Spec<any> => {
   switch (self._tag) {
@@ -762,7 +634,9 @@ export interface Aspect<out RReq = never> {
  * @since 4.1.8
  */
 export const each = <RReq = never>(
-  f: <R>(test: Effect.Effect<Success, Failure, R>) => Effect.Effect<Success, Failure, R | RReq>
+  f: <R>(
+    test: Effect.Effect<TestResult.Success, TestResult.Failure, R>
+  ) => Effect.Effect<TestResult.Success, TestResult.Failure, R | RReq>
 ): Aspect<RReq> =>
 (self) => map(self, f)
 
@@ -858,23 +732,23 @@ export const repeats = (count: number): Aspect => {
  * @category aspects
  * @since 4.1.8
  */
-export const failing = (predicate: (failure: Failure) => boolean = () => true): Aspect =>
+export const failing = (predicate: (failure: TestResult.Failure) => boolean = () => true): Aspect =>
   each((test) =>
     Effect.matchEffect(test, {
       onFailure: (failure) =>
-        predicate(failure) ? Effect.succeed(succeeded(failure.annotations)) : Effect.fail(failure),
+        predicate(failure) ? Effect.succeed(TestResult.succeeded(failure.annotations)) : Effect.fail(failure),
       onSuccess: (success) =>
         success._tag === "Ignored"
           ? Effect.succeed(success)
           : Effect.fail(
-            failed(Cause.die(new Error("Expected the test to fail, but it passed")), success.annotations)
+            TestResult.failed(Cause.die(new Error("Expected the test to fail, but it passed")), success.annotations)
           )
     })
   )
 
 /**
  * Ignores every test beneath: none of them runs, and each reports
- * {@link Ignored}. Setup beneath (`provideShared`, `aroundAll`) does not run,
+ * `TestResult.Ignored`. Setup beneath (`provideShared`, `aroundAll`) does not run,
  * and a dynamic suite beneath produces no tests.
  *
  * @stability unstable
@@ -883,7 +757,7 @@ export const failing = (predicate: (failure: Failure) => boolean = () => true): 
  */
 export const ignore: Aspect = (self) =>
   transform(self, {
-    test: (testCase) => updateCase(testCase, Effect.succeed(ignored())),
+    test: (testCase) => updateCase(testCase, Effect.succeed(TestResult.ignored())),
     around: (_, spec) => spec,
     dynamic: () => multiple([])
   })
@@ -989,7 +863,8 @@ export const afterAll = <R0>(effect: Effect.Effect<unknown, never, R0>): Aspect<
 // map that already built one, such as under `it.effect`
 const buildLayer = <ROut, E, RIn>(
   layer: Layer.Layer<ROut, E, RIn>
-): Effect.Effect<Context.Context<ROut>, Failure, RIn | Scope.Scope> => toFailure(Layer.build(Layer.fresh(layer)))
+): Effect.Effect<Context.Context<ROut>, TestResult.Failure, RIn | Scope.Scope> =>
+  toFailure(Layer.build(Layer.fresh(layer)))
 
 /**
  * Gives each test beneath its own instance of `layer`, built in the test's
@@ -1004,7 +879,7 @@ export const provide: {
   <ROut, E, RIn>(layer: Layer.Layer<ROut, E, RIn>): <R>(self: Spec<R>) => Spec<Exclude<R, ROut> | RIn>
   <R, ROut, E, RIn>(self: Spec<R>, layer: Layer.Layer<ROut, E, RIn>): Spec<Exclude<R, ROut> | RIn>
 } = dual(2, (self: Spec<any>, layer: Layer.Layer<any, any, any>): Spec<any> => {
-  const withLayer = <A>(effect: Effect.Effect<A, Failure, any>) =>
+  const withLayer = <A>(effect: Effect.Effect<A, TestResult.Failure, any>) =>
     Effect.flatMap(buildLayer(layer), (context) => Effect.provide(effect, context))
   return transform(self, {
     test: (testCase) => updateCase(testCase, withLayer(testCase.test)),
