@@ -756,6 +756,22 @@ describe("HttpMiddleware", () => {
         }).pipe(Effect.provide(RateLimiter.layerStoreMemory))
     )
 
+    it.effect("keeps the lowest remaining quota when stacked", () =>
+      Effect.gen(function*() {
+        const limiter = yield* RateLimiter.make
+        const app = Effect.succeed(HttpServerResponse.text("ok")).pipe(
+          HttpMiddleware.rateLimit({ limiter, limit: 20, window: "1 minute", key: () => "login" }),
+          HttpMiddleware.rateLimit({ limiter, limit: 2, window: "1 minute", key: () => "global" })
+        )
+
+        const response = yield* serve(app, "203.0.113.9")
+
+        assert.deepStrictEqual(
+          [response.headers["ratelimit-limit"], response.headers["ratelimit-remaining"]],
+          ["2", "1"]
+        )
+      }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
+
     it.effect("propagates store failures", () =>
       Effect.gen(function*() {
         const storeError = new RateLimiter.RateLimiterError({

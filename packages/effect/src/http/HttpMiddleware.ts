@@ -15,6 +15,7 @@ import * as ByteSize from "../ByteSize.ts"
 import * as Cause from "../Cause.ts"
 import { Clock } from "../Clock.ts"
 import * as Context from "../Context.ts"
+import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import type * as Fiber from "../Fiber.ts"
@@ -25,6 +26,7 @@ import * as Layer from "../Layer.ts"
 import * as IpNetwork from "../net/IpNetwork.ts"
 import * as NetAddress from "../net/NetAddress.ts"
 import * as Option from "../Option.ts"
+import type * as RateLimiter from "../persistence/RateLimiter.ts"
 import type { Predicate } from "../Predicate.ts"
 import type { ReadonlyRecord } from "../Record.ts"
 import * as Result from "../Result.ts"
@@ -669,6 +671,143 @@ export const cors = (options?: {
       appendPreResponseHandlerUnsafe(fiber.context, preResponseHandler)
       return httpApp
     })
+}
+
+/**
+ * Middleware that consumes rate limiter tokens before running the HTTP app
+ * and rejects requests over the limit.
+ *
+ * **Details**
+ *
+ * Each request consumes `tokens` (default `1`) from `key` using `algorithm`
+ * (default `"fixed-window"`). Responses carry `RateLimit-Limit`,
+ * `RateLimit-Remaining` and `RateLimit-Reset` headers, in seconds rounded
+ * up, including responses rendered from errors. When the limit is exceeded
+ * the app is skipped, the response from `exceededResponse` (default: an empty
+ * 429) is used, and `Retry-After` and `RateLimit-Reset` are set to the wait
+ * until the request would be allowed.
+ *
+ * `exceededResponse` can also fail, for example with a declared 429 error
+ * inside an `HttpApiMiddleware`; the headers are added to the encoded error
+ * response. When several `rateLimit` middlewares apply, the response keeps the
+ * headers with the lowest `RateLimit-Remaining`.
+ *
+ * **Gotchas**
+ *
+ * `key` is the full store key. Prefix it per rule (for example `login:`),
+ * because rules sharing a key share one counter. Store failures and `key`
+ * failures are not mapped to a response and stay in the error channel.
+ *
+ * **Example** (Limiting login attempts per client address)
+ *
+ * ```ts
+ * import { Effect, Option } from "effect"
+ * import { HttpMiddleware, HttpRouter, HttpServerResponse } from "effect/http"
+ * import { RateLimiter } from "effect/persistence"
+ *
+ * const LoginLimit = HttpRouter.middleware(Effect.gen(function*() {
+ *   const limiter = yield* RateLimiter.RateLimiter
+ *   return HttpMiddleware.rateLimit({
+ *     limiter,
+ *     limit: 20,
+ *     window: "1 minute",
+ *     key: (request) => `login:${Option.getOrElse(request.peerAddress, () => "unknown")}`,
+ *     exceededResponse: () => HttpServerResponse.text("slow down", { status: 429 })
+ *   })
+ * }))
+ * ```
+ *
+ * @stability unstable
+ * @category middleware
+ * @since 4.1.8
+ */
+export const rateLimit = <E2 = never, R2 = never, E3 = never, R3 = never>(options: {
+  readonly limiter: RateLimiter.RateLimiter
+  readonly limit: number
+  readonly window: Duration.Input
+  readonly key: (request: HttpServerRequest) => string | Effect.Effect<string, E2, R2>
+  readonly algorithm?: "fixed-window" | "token-bucket" | undefined
+  readonly tokens?: number | undefined
+  readonly exceededResponse?:
+    | ((
+      exceeded: RateLimiter.RateLimitExceeded,
+      request: HttpServerRequest
+    ) => HttpServerResponse | Effect.Effect<HttpServerResponse, E3, R3>)
+    | undefined
+}): <E, R>(
+  httpApp: Effect.Effect<HttpServerResponse, E, R>
+) => Effect.Effect<
+  HttpServerResponse,
+  E | E2 | E3 | RateLimiter.RateLimiterError,
+  R | R2 | R3 | HttpServerRequest
+> => {
+  const exceededResponse = options.exceededResponse ?? (() => Response.empty({ status: 429 }))
+  const consumeOptions = {
+    algorithm: options.algorithm,
+    window: options.window,
+    limit: options.limit,
+    tokens: options.tokens,
+    onExceeded: "fail" as const
+  }
+  return <E, R>(
+    httpApp: Effect.Effect<HttpServerResponse, E, R>
+  ): Effect.Effect<
+    HttpServerResponse,
+    E | E2 | E3 | RateLimiter.RateLimiterError,
+    R | R2 | R3 | HttpServerRequest
+  > =>
+    Effect.withFiber((fiber) => {
+      const request = Context.getUnsafe(fiber.context, HttpServerRequest)
+      const consume = (key: string) =>
+        Effect.matchEffect(options.limiter.consume({ ...consumeOptions, key }), {
+          onFailure: (error): Effect.Effect<HttpServerResponse, E3 | RateLimiter.RateLimiterError, R3> => {
+            if (error.reason._tag !== "RateLimitExceeded") return Effect.fail(error)
+            const retryAfter = durationSeconds(error.reason.retryAfter)
+            appendPreResponseHandlerUnsafe(
+              fiber.context,
+              rateLimitHeaders(error.reason.limit, 0, retryAfter, retryAfter)
+            )
+            const response = exceededResponse(error.reason, request)
+            return Effect.isEffect(response) ? response : Effect.succeed(response)
+          },
+          onSuccess: (result) => {
+            appendPreResponseHandlerUnsafe(
+              fiber.context,
+              rateLimitHeaders(
+                result.limit,
+                Math.max(0, Math.floor(result.remaining)),
+                durationSeconds(result.resetAfter),
+                undefined
+              )
+            )
+            return httpApp
+          }
+        })
+      const key = options.key(request)
+      return typeof key === "string" ? consume(key) : Effect.flatMap(key, consume)
+    })
+}
+
+const durationSeconds = (duration: Duration.Duration): string =>
+  Math.ceil(Duration.toMillis(duration) / 1000).toString()
+
+const rateLimitHeaders = (
+  limit: number,
+  remaining: number,
+  reset: string,
+  retryAfter: string | undefined
+) =>
+(_request: HttpServerRequest, response: HttpServerResponse) => {
+  // When rate limits are stacked, keep the headers of the most restrictive one.
+  const current = response.headers["ratelimit-remaining"]
+  if (current !== undefined && Number(current) < remaining) return Effect.succeed(response)
+  const headers: Record<string, string> = {
+    "ratelimit-limit": limit.toString(),
+    "ratelimit-remaining": remaining.toString(),
+    "ratelimit-reset": reset
+  }
+  if (retryAfter !== undefined) headers["retry-after"] = retryAfter
+  return Effect.succeed(Response.setHeaders(response, headers))
 }
 
 /**
