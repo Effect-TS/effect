@@ -942,9 +942,12 @@ describe("Channel", () => {
               }))
           )
         )
+        const forkUpstream = Channel.fromTransform((upstream) =>
+          Effect.succeed(Effect.flatMap(Effect.forkChild(upstream), Fiber.join))
+        )
         const channel = Channel.fromEffect(readServices).pipe(
           Channel.pipeTo(Channel.updateContext(downstream, (_: Context.Context<never>) => Context.make(B, "b"))),
-          Channel.pipeTo(Channel.updateContext(Channel.identity(), (ctx: Context.Context<never>) => ctx))
+          Channel.pipeTo(Channel.updateContext(forkUpstream, (ctx: Context.Context<never>) => ctx))
         )
         const [emitted, after] = yield* Effect.scoped(
           Effect.gen(function*() {
