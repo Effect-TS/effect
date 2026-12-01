@@ -223,6 +223,9 @@ importers:
       '@effect/sql-sqlite-wasm':
         specifier: workspace:*
         version: link:../packages/sql/sqlite-wasm
+      '@effect/ui-opentui':
+        specifier: workspace:*
+        version: link:../packages/ui/opentui
       '@effect/vitest':
         specifier: workspace:*
         version: link:../packages/vitest
