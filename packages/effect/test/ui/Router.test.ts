@@ -1902,6 +1902,79 @@ describe("Router.prefetch", { concurrent: false }, () => {
         assert.strictEqual(error._tag, "RootCrashed")
       })
     ))
+
+  it.effect("prefetches into the declarer's provided Query.layer() cache", () => {
+    const ScopedRoutes = Route.union({
+      Home: Route.make("/"),
+      Detail: Route.make("/detail")
+    })
+    return Effect.gen(function*() {
+      let runs = 0
+      class GetDetail extends Query.Service<GetDetail>()(
+        "test/PrefetchScopedDetail",
+        {
+          success: Schema.String,
+          error: Schema.Never,
+          staleTime: "1 minute"
+        }
+      ) {
+        static readonly layer = this.toLayer(() => Effect.sync(() => `detail ${++runs}`))
+      }
+      const Detail = Component.define({
+        name: "Detail",
+        model: Schema.Struct({}),
+        message: Schema.Never,
+        queries: { detail: { query: GetDetail, args: () => ({}) } }
+      }).make({
+        init: () => ({}),
+        update: ($) => $.model,
+        view: (h) =>
+          h.el(
+            "p",
+            AsyncResult.isSuccess(h.queries.detail)
+              ? h.queries.detail.value
+              : "loading"
+          )
+      })
+      const Msg = UiSchema.TaggedEnum({ Changed: { route: ScopedRoutes } })
+      const Shell = Component.define({
+        name: "ScopedShell",
+        props: Schema.Struct({ route: ScopedRoutes }),
+        model: ScopedRoutes,
+        message: Msg
+      }).make({
+        init: ($) => $.props.route,
+        update: (_, message) => message.route,
+        subscriptions: ({ model: route }) => [
+          Router.subscription(
+            ScopedRoutes,
+            route,
+            (changed) => Msg.Changed({ route: changed })
+          ),
+          Router.prefetch(ScopedRoutes, {
+            Home: () => [],
+            Detail: () => [Router.page(Detail, {})]
+          })
+        ],
+        view: (h, route) => route._tag === "Detail" ? Detail(h, { key: "d" }) : h.el("p", "home")
+      }).pipe(Component.provide([Query.layer(), GetDetail.layer]))
+      const router = yield* Router.Router
+      const route = yield* Router.currentRoute(ScopedRoutes)
+      const root = yield* TestHost.mount(Shell, { route })
+      yield* TestHost.settle
+      yield* router.intent("/detail")
+      yield* TestHost.settle
+      assert.strictEqual(runs, 1)
+      assert.isUndefined(root.entry(GetDetail, {}))
+      yield* router.push(ScopedRoutes.Detail())
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "detail 1")
+      assert.strictEqual(runs, 1)
+    }).pipe(
+      Effect.provide(Router.memory({ routes: ScopedRoutes, url: "/" })),
+      Effect.provide(TestHost.layer())
+    )
+  })
 })
 
 describe("Router throttle", { concurrent: false }, () => {

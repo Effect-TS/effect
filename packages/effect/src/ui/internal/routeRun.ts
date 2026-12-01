@@ -125,7 +125,7 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
     walk ??= {
       now: () => Context.get(ctx, Clock.Clock).currentTimeMillisUnsafe(),
       report: (problem) => queryCore.report(ctx, problem),
-      cache: () => queryCore.loaded!.run.cacheOf(instance!),
+      cache: (envCtx) => queryCore.loaded!.run.cacheIn(instance!.tree, envCtx),
       entryKey,
       root: () => viewOf(instance!),
       since: () => ({ born: made, build: instance?.tree.builds ?? 0 }),

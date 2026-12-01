@@ -100,7 +100,7 @@ export const restoreQueries = (
   const bound = queryCore.boundOf(inst.component as unknown as Component.Any)
   if (bound === undefined || results === undefined) return results
   const loaded = queryCore.loaded!
-  const cache = loaded.run.cacheOf(inst)
+  const seeds: Array<unknown> = []
   const out: Record<string, unknown> = {}
   for (const entry of bound.entries) {
     const snapshot = results[entry.name]
@@ -109,7 +109,7 @@ export const restoreQueries = (
       const kept: Array<unknown> = []
       for (const one of map?.entries.values() ?? []) {
         if (loaded.snapshotData(one)!.patched) continue
-        cache.seed(one as never)
+        seeds.push(one)
         kept.push(one)
       }
       out[entry.name] = map !== undefined && kept.length === map.entries.size
@@ -119,10 +119,11 @@ export const restoreQueries = (
     }
     const data = loaded.snapshotData(snapshot)
     if (data !== undefined && !data.patched) {
-      cache.seed(snapshot as never)
+      seeds.push(snapshot)
       out[entry.name] = snapshot
     } else out[entry.name] = bound.empty[entry.name]
   }
+  loaded.run.seed(inst, seeds)
   return out
 }
 

@@ -21,6 +21,7 @@ interface Watch {
   marker: componentQueries.Marker
   readonly logKey: string
   handle: Handle | undefined
+  cache: Cache | undefined
   released: boolean
   debounce: Fiber.Fiber<unknown, unknown> | undefined
 }
@@ -43,70 +44,122 @@ interface State {
   readonly watches: Map<string, Watch>
   readonly keyed: Map<string, Keyed>
   readonly loads: Set<() => void>
+  seeds: Array<unknown> | undefined
   queued: boolean
   synced: boolean
   mounting: boolean
 }
 
-interface Root {
-  readonly cache: Cache
-  hold: (() => void) | undefined
+interface RunCommand {
+  readonly _tag: string
+  readonly name: string
+  readonly invalidates: ReadonlyArray<unknown>
+  readonly optimistic: ReadonlyArray<unknown>
+  readonly afterRefetch?: unknown
 }
 
 const loaded = (): queryCore.Loaded => queryCore.loaded!
 
-const roots = new WeakMap<Kernel.Tree, Root>()
+/** The caches held for a tree's pass, with their releases. */
+const holds = new WeakMap<Kernel.Tree, Map<Cache, () => void>>()
 const states = new WeakMap<Kernel.Instance, State>()
+const runCaches = new WeakMap<Query.RunHandle, Cache>()
 
-const cacheIn = (ctx: Context.Context<any>): Cache => {
-  const cell = Context.getOrUndefined(ctx, queryCore.CacheKey)
-  if (cell !== undefined) return loaded().internals(cell as never)
-  return loaded().buildCache(ctx, {
-    visibility: Context.get(ctx, queryCore.Visibility),
-    connectivity: Context.get(ctx, queryCore.Connectivity),
-    report: Context.get(ctx, queryCore.Problems)
-  }).cache
-}
-
-const rootOf = (inst: Kernel.Instance): Root => {
-  const tree = inst.tree
-  let root = roots.get(tree)
-  if (root === undefined) {
-    const made: Root = root = {
-      cache: cacheIn(servicesOf(inst.env)),
-      hold: undefined
-    }
-    roots.set(tree, made)
-    tree.cached?.()
-    const work = tree.work
-    tree.work = (idle) => work?.(idle) === true || (idle && release(made))
-  }
-  return root
+/** @internal */
+// oxlint-disable-next-line effect/no-unused-internal
+export const cacheIn = (
+  tree: Kernel.Tree,
+  ctx: Context.Context<any>
+): Cache => {
+  tree.cached?.()
+  // A server render has the request's cache alone: it is what the render waits for and dehydrates.
+  const cache = loaded().internals(
+    Context.get(
+      tree.host.server === undefined ? ctx : tree.context!,
+      queryCore.CacheKey
+    ) as never
+  )
+  tree.onCache?.(cache)
+  return cache
 }
 
 /** @internal */
 // oxlint-disable-next-line effect/no-unused-internal
-export const cacheOf = (inst: Kernel.Instance): Cache => rootOf(inst).cache
+export const cacheOf = (inst: Kernel.Instance): Cache => cacheIn(inst.tree, servicesOf(inst.env))
 
-/** Opens the pass's hold, which endPass releases. */
-const holdOf = (inst: Kernel.Instance): Root => {
-  const root = rootOf(inst)
-  root.hold ??= root.cache.hold()
-  return root
+const beginRunOn = (cache: Cache, command: RunCommand): Query.RunHandle => {
+  const handle = cache.beginRun({
+    command: command.name,
+    invalidates: command.invalidates as ReadonlyArray<Query.Target>,
+    optimistic: command.optimistic as ReadonlyArray<Query.Patch>,
+    afterRefetch: command._tag === "Effect" &&
+      command.afterRefetch !== undefined
+  })
+  runCaches.set(handle, cache)
+  return handle
 }
 
-const release = (root: Root): boolean => {
-  const held = root.hold
-  if (held === undefined) return false
-  root.hold = undefined
-  held()
+/** @internal */
+// oxlint-disable-next-line effect/no-unused-internal
+export const beginRun = (
+  inst: Kernel.Instance,
+  command: RunCommand
+): Query.RunHandle => beginRunOn(cacheOf(inst), command)
+
+/** @internal */
+// oxlint-disable-next-line effect/no-unused-internal
+export const rebindRun = (
+  inst: Kernel.Instance,
+  handle: Query.RunHandle,
+  command: RunCommand,
+  onFail: () => void
+): Query.RunHandle | undefined => {
+  const cache = cacheOf(inst)
+  if (runCaches.get(handle) === cache) return handle
+  handle.finish({ _tag: "Stopped" })
+  try {
+    return beginRunOn(cache, command)
+  } catch (error) {
+    onFail()
+    const where = inst.rendered === undefined && inst.failure === undefined
+      ? "init"
+      : "update"
+    Kernel.fail(
+      inst,
+      where,
+      Cause.die(error),
+      undefined,
+      undefined,
+      command.name
+    )
+    return undefined
+  }
+}
+
+/** Opens the cache's hold for the pass, which endPass releases. */
+const hold = (tree: Kernel.Tree, cache: Cache): void => {
+  let held = holds.get(tree)
+  if (held === undefined) {
+    const made = held = new Map()
+    holds.set(tree, made)
+    const work = tree.work
+    tree.work = (idle) => work?.(idle) === true || (idle && release(made))
+  }
+  if (!held.has(cache)) held.set(cache, cache.hold())
+}
+
+const release = (held: Map<Cache, () => void>): boolean => {
+  if (held.size === 0) return false
+  const releases = [...held.values()]
+  held.clear()
+  for (const release of releases) release()
   return true
 }
 
 const endPass = (inst: Kernel.Instance): void => {
   if (inst.tree.flushing) return
-  const root = roots.get(inst.tree)
-  if (root !== undefined) release(root)
+  const held = holds.get(inst.tree)
+  if (held !== undefined) release(held)
 }
 
 const stateOf = (inst: Kernel.Instance): State => {
@@ -116,6 +169,7 @@ const stateOf = (inst: Kernel.Instance): State => {
       watches: new Map(),
       keyed: new Map(),
       loads: new Set(),
+      seeds: undefined,
       queued: false,
       synced: false,
       mounting: false
@@ -146,7 +200,7 @@ const releaseWatch = (running: Watch, inst?: Kernel.Instance): void => {
   running.released = true
   running.debounce?.interruptUnsafe()
   if (running.handle === undefined) return
-  if (inst !== undefined) holdOf(inst)
+  if (inst !== undefined) hold(inst.tree, running.cache!)
   running.handle.unregister(inst !== undefined)
 }
 
@@ -167,6 +221,7 @@ const swap = (inst: Kernel.Instance, state: State): void => {
   for (const running of state.watches.values()) releaseWatch(running, inst)
   state.watches.clear()
   state.keyed.clear()
+  state.seeds = undefined
   state.synced = false
   for (const cancel of state.loads) cancel()
   state.loads.clear()
@@ -232,9 +287,29 @@ const follows = (
 
 /** @internal */
 // oxlint-disable-next-line effect/no-unused-internal
+export const seed = (
+  inst: Kernel.Instance,
+  snapshots: ReadonlyArray<unknown>
+): void => {
+  if (snapshots.length === 0) return
+  const state = stateOf(inst)
+  if (state.seeds === undefined) state.seeds = [...snapshots]
+  else state.seeds.push(...snapshots)
+}
+
+/** @internal */
+// oxlint-disable-next-line effect/no-unused-internal
 export const first = (inst: Kernel.Instance): void => {
   if (inst.tree.host.inert) return
   const state = stateOf(inst)
+  const seeds = state.seeds
+  if (seeds !== undefined) {
+    state.seeds = undefined
+    against(inst, (ctx) => {
+      const cache = cacheIn(inst.tree, ctx)
+      for (const snapshot of seeds) cache.seed(snapshot as never)
+    })
+  }
   state.mounting = true
   for (const fold of watch(inst, state)) fold()
   if (state.keyed.size > 0) drainKeyed(inst, state)
@@ -307,6 +382,7 @@ const watch = (
       marker,
       logKey,
       handle: undefined,
+      cache: undefined,
       released: false,
       debounce: undefined
     }
@@ -363,7 +439,9 @@ const watch = (
           logKey
         )
       }
-      const handle = holdOf(inst).cache.watch(
+      const cache = running.cache = cacheIn(inst.tree, ctx)
+      hold(inst.tree, cache)
+      const handle = cache.watch(
         def,
         marker.args,
         fetcher as never,
@@ -421,7 +499,7 @@ const wouldFetch = (
   def: ReturnType<queryCore.Loaded["defOf"]>,
   args: unknown
 ): boolean => {
-  const info = rootOf(inst).cache.inspect(def, args)
+  const info = cacheOf(inst).inspect(def, args)
   return info === undefined ||
     (info.watchers === 0 && info.fetch === "none" && info.stale)
 }
@@ -573,10 +651,10 @@ const issueList = (
     )
   }
   const def = loaded().defOf(field.query)
-  const cache = rootOf(inst).cache
-  if (list.op === "reset") return cache.reset(def, args)
   against(inst, (ctx) => {
     if (inst.closed) return
+    const cache = cacheIn(inst.tree, ctx)
+    if (list.op === "reset") return cache.reset(def, args)
     const fetcher = Context.getOrUndefined(ctx, field.query as never)
     if (fetcher === undefined) return
     let done = false

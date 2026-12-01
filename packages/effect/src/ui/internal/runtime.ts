@@ -661,15 +661,27 @@ const start = (
   )
   const fallback = options?.fallback
   let frozen = false
+  let kernelRoot: Kernel.Root | undefined
+  const onCache = recording === messageLog.silent
+    ? undefined
+    : (() => {
+      const seen = new WeakSet<queryCore.Cache>()
+      return (cache: queryCore.Cache) => {
+        if (seen.has(cache)) return
+        seen.add(cache)
+        cache.onFetch((event) => {
+          if (!frozen && kernelRoot?.instance.tree.closed !== true) {
+            recording.tree({ _tag: "FetchStarted", ...event })
+          }
+        })
+      }
+    })()
   const queries = makeCell(ctx, options, server, (cache) => {
-    cache.onFetch((event) => {
-      if (!frozen) recording.tree({ _tag: "FetchStarted", ...event })
-    })
+    onCache?.(cache)
     if (idle !== undefined) cache.onFetchEnd(idle.check)
     hydrating?.onCache(cache)
   })
   if (hydrating?.hasQuery) queries.cache()
-  let kernelRoot: Kernel.Root | undefined
   kernelRoot = recording.session(() =>
     Kernel.mount(
       component as unknown as Kernel.Runnable,
@@ -720,6 +732,7 @@ const start = (
         log: record,
         slow: Context.get(ctx, services.SlowPhases)?.(ctx),
         onEmit: options?.onEmit,
+        onCache,
         schedule: (task) => {
           const run = recording.follow()
           executor.schedule(() => {

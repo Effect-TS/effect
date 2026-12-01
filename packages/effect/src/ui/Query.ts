@@ -2030,7 +2030,8 @@ export class Cache extends Context.Service<Cache, {
 }>()("effect/ui/Query/Cache") {}
 
 /**
- * Layer that provides a cache for plain Effect code.
+ * Layer that provides a query cache, for plain Effect code or for a component
+ * subtree through `Component.provide`.
  *
  * **Details**
  *
@@ -2039,6 +2040,12 @@ export class Cache extends Context.Service<Cache, {
  * `Connectivity`, `Problems`, `Clock`, and optional `Reactivity.Reactivity`
  * from where the Layer is built, and is disposed with the Layer's Scope:
  * fetches in flight are interrupted, and the close waits for their cleanup.
+ *
+ * Provided through `Component.provide`, it becomes the cache of that component
+ * and everything below it for the lifetime of that Layer build (per key for a
+ * keyed provide, per instance for `{ local: true }` or a function of props,
+ * shared per Env for a Layer value). During server rendering, every component
+ * uses the request's cache.
  *
  * **Gotchas**
  *

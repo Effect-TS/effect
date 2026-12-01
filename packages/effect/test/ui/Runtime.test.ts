@@ -6786,6 +6786,185 @@ describe("Runtime", () => {
         assert.strictEqual(root.text(), "b:ab")
       })))
 
+    it.effect("a keyed provide with Query.layer() scopes the cache to its subtree and starts fresh on a key change", () =>
+      provideHost(Effect.gen(function*() {
+        let signedIn = "a"
+        let runs = 0
+        class GetInbox extends Query.Service<GetInbox>()("test/ScopedInbox", {
+          success: Schema.String,
+          error: Schema.Never,
+          staleTime: "1 minute"
+        }) {
+          static readonly layer = this.toLayer(() => Effect.sync(() => `inbox of ${signedIn} (run ${++runs})`))
+        }
+        const Inbox = Component.define({
+          name: "Inbox",
+          model: Schema.Struct({}),
+          message: Schema.Never,
+          queries: { inbox: { query: GetInbox, args: () => ({}) } }
+        }).make({
+          init: () => ({}),
+          update: {},
+          view: (h) =>
+            h.text(
+              AsyncResult.isSuccess(h.queries.inbox)
+                ? h.queries.inbox.value
+                : "loading"
+            )
+        })
+        const ScopeView = Component.define({
+          name: "Scope",
+          props: Schema.Struct({ person: Schema.String }),
+          model: Schema.Struct({}),
+          message: Schema.Never
+        }).make({
+          init: () => ({}),
+          update: {},
+          view: (h) => Inbox(h, { key: "inbox" })
+        })
+        const Scope = Component.provide(ScopeView, {
+          key: (props) => props.person,
+          layer: () => Layer.mergeAll(Query.layer(), GetInbox.layer)
+        })
+        const App = Component.provide(
+          Component.define({
+            name: "App",
+            model: Schema.String,
+            message: Schema.String
+          }).make({
+            init: () => "a",
+            update: (_, person) => person,
+            view: (h, person) =>
+              h.el(
+                "div",
+                Scope(h, { key: "scope", props: { person } }),
+                "|",
+                Inbox(h, { key: "outer" })
+              )
+          }),
+          GetInbox.layer
+        )
+        const root = yield* TestHost.mount(App, {})
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "inbox of a (run 1)|inbox of a (run 2)")
+        assert.strictEqual(root.fetches().length, 2)
+        signedIn = "b"
+        root.send("b")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "inbox of b (run 3)|inbox of a (run 2)")
+        assert.strictEqual(root.fetches().length, 3)
+      })))
+
+    it.effect("a keyed provide with Query.layer() interrupts in-flight fetches on a key change", () =>
+      provideHost(Effect.gen(function*() {
+        let signedIn = "a"
+        let interrupted = 0
+        class GetInbox extends Query.Service<GetInbox>()(
+          "test/ScopedInboxSlow",
+          {
+            success: Schema.String,
+            error: Schema.Never,
+            staleTime: "1 minute"
+          }
+        ) {
+          static readonly layer = this.toLayer(() =>
+            signedIn === "a"
+              ? Effect.never.pipe(
+                Effect.onInterrupt(() =>
+                  Effect.sync(() => {
+                    interrupted++
+                  })
+                )
+              )
+              : Effect.succeed(`inbox of ${signedIn}`)
+          )
+        }
+        const View = Component.define({
+          name: "ScopedSlow",
+          model: Schema.String,
+          message: Schema.String,
+          queries: { inbox: { query: GetInbox, args: () => ({}) } }
+        }).make({
+          init: () => "a",
+          update: (_, person) => person,
+          view: (h) =>
+            h.text(
+              AsyncResult.isSuccess(h.queries.inbox)
+                ? h.queries.inbox.value
+                : "loading"
+            )
+        })
+        const Scoped = Component.provide(View, {
+          key: (_, person) => person,
+          layer: () => Layer.mergeAll(Query.layer(), GetInbox.layer)
+        })
+        const root = yield* TestHost.mount(Scoped, {})
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "loading")
+        signedIn = "b"
+        root.send("b")
+        yield* TestHost.settle
+        assert.strictEqual(interrupted, 1)
+        assert.strictEqual(root.text(), "inbox of b")
+      })))
+
+    it.effect("a Command issued in the flush that changes a keyed provide's key invalidates its new cache", () =>
+      provideHost(Effect.gen(function*() {
+        let runs = 0
+        class Get extends Query.Service<Get>()("test/KeyedCacheCmdGet", {
+          success: Schema.String,
+          error: Schema.Never,
+          staleTime: "1 minute"
+        }) {
+          static readonly layer = this.toLayer(() => Effect.sync(() => `run ${++runs}`))
+        }
+        class Slow extends Command.Service<Slow>()("test/KeyedCacheCmdSlow", {
+          args: {},
+          success: Schema.Void,
+          invalidates: () => [Get]
+        }) {
+          static readonly layer = this.toLayer(() => Effect.sleep("1 second"))
+        }
+        const CmdMsg = UiSchema.TaggedEnum({
+          Move: { room: Schema.String },
+          Done: {}
+        })
+        const View = Component.define({
+          name: "KeyedCacheCmd",
+          model: Schema.String,
+          message: CmdMsg,
+          queries: { get: { query: Get, args: () => ({}) } }
+        }).make({
+          init: () => "a",
+          update: ($, message) =>
+            CmdMsg.match(message, {
+              Move: ({ room }) => $.set(room).run(Slow.make().pipe(Command.as(CmdMsg.Done()))),
+              Done: () => $.model
+            }),
+          view: (h, room) =>
+            h.text(
+              `${room}:${
+                AsyncResult.isSuccess(h.queries.get)
+                  ? h.queries.get.value
+                  : "loading"
+              }`
+            )
+        })
+        const Room = Component.provide(View, {
+          key: (_, room) => room,
+          layer: () => Layer.mergeAll(Query.layer(), Get.layer, Slow.layer)
+        })
+        const root = yield* TestHost.mount(Room, {})
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "a:run 1")
+        root.send(CmdMsg.Move({ room: "b" }))
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "b:run 2")
+        yield* TestClock.adjust("2 seconds")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "b:run 3")
+      })))
+
     /** A Layer that logs its release. */
     const releasing = (name: string, events: Array<string>) =>
       Layer.effectDiscard(

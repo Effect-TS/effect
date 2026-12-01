@@ -4780,10 +4780,10 @@ export type Provided<C, ROut, RIn> = C extends Component<
   >
 
 /**
- * Services the runtime owns or reads once at mount: the framework services,
- * among them the query cache, and the cache's three references. A `provide`
- * Layer can't supply them, so it never removes them from a component's
- * requirements.
+ * Services the runtime owns or reads once at mount: the framework services and
+ * the query cache's three references. A `provide` Layer can't remove them from
+ * a component's requirements, though providing `Query.layer()` supplies a
+ * subtree-scoped query cache.
  *
  * @stability unstable
  * @category utility types
@@ -5056,10 +5056,13 @@ type ErasedHandler<C, M, F, E> = Erased<C> extends true ? unknown extends F ? Er
  * against the new services. The previous selection is released once the new
  * one has built, and a selection still building is interrupted.
  *
- * A key change doesn't clear the query cache. A cache entry is a query and its
- * args, whichever selection fetched it, so a query whose args are unchanged gets
- * the entry fetched under the old selection until its `staleTime` passes. A
- * query whose data depends on the selection takes the selection in its args.
+ * By default a key change doesn't clear the query cache: a cache entry is a
+ * query and its args, whichever selection fetched it, so a query whose data
+ * depends on the selection either takes the selection in its args or runs under
+ * a keyed provide that supplies `Query.layer()`. Providing `Query.layer()`
+ * scopes a dedicated cache to that component and everything below it, so a key
+ * change disposes the old cache, interrupts its in-flight fetches, and starts
+ * fresh.
  *
  * A failed build goes to `onFailure` or fails the instance, as at mount, with
  * no fallback to the previous selection. The Commands waiting for that build

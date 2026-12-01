@@ -255,6 +255,7 @@ export interface Tree {
   builds?: number | undefined
   failedBuild?: number | undefined
   cached?: (() => void) | undefined
+  readonly onCache?: ((cache: any) => void) | undefined
   watched?:
     | ((inst: Instance, query: string, argsKey: string) => void)
     | undefined
@@ -1899,6 +1900,7 @@ export interface Options {
   readonly fallback?: Tree["fallback"]
   readonly init?: Tree["init"] | undefined
   readonly onEmit?: Tree["onEmit"]
+  readonly onCache?: Tree["onCache"]
   readonly schedule?: Tree["schedule"] | undefined
   readonly follow?: Tree["follow"] | undefined
   readonly apart?: Tree["apart"] | undefined
