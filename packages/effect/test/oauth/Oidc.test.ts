@@ -52,7 +52,7 @@ const verification: Oidc.VerifyOptions = {
 const generate = Effect.promise(() => jose.generateKeyPair("RS256", { extractable: true }))
 
 const sign = (
-  key: CryptoKey,
+  key: jose.CryptoKey,
   data: jose.JWTPayload,
   header: Partial<jose.JWTHeaderParameters> = {}
 ) =>
