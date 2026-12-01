@@ -1167,167 +1167,86 @@ export type SuccessConstraint = Schema.Top | ReadonlyArray<Schema.Top>
  */
 export type ErrorConstraint = Schema.Top | ReadonlyArray<Schema.Top>
 
-type PathParamWordChar =
-  | "a"
-  | "b"
-  | "c"
-  | "d"
-  | "e"
-  | "f"
-  | "g"
-  | "h"
-  | "i"
-  | "j"
-  | "k"
-  | "l"
-  | "m"
-  | "n"
-  | "o"
-  | "p"
-  | "q"
-  | "r"
-  | "s"
-  | "t"
-  | "u"
-  | "v"
-  | "w"
-  | "x"
-  | "y"
-  | "z"
-  | "A"
-  | "B"
-  | "C"
-  | "D"
-  | "E"
-  | "F"
-  | "G"
-  | "H"
-  | "I"
-  | "J"
-  | "K"
-  | "L"
-  | "M"
-  | "N"
-  | "O"
-  | "P"
-  | "Q"
-  | "R"
-  | "S"
-  | "T"
-  | "U"
-  | "V"
-  | "W"
-  | "X"
-  | "Y"
-  | "Z"
-  | "0"
-  | "1"
-  | "2"
-  | "3"
-  | "4"
-  | "5"
-  | "6"
-  | "7"
-  | "8"
-  | "9"
-  | "_"
-
-type PathParamTerminator = "/" | "?" | "(" | "." | ":" | "-"
-
-type ParsePathParamName<Rest extends string, Acc extends string = ""> = Rest extends "" ? Acc extends "" ? never : Acc
-  : Rest extends `${infer Char}${infer Tail}` ?
-    Char extends PathParamWordChar ? ParsePathParamName<Tail, `${Acc}${Char}`>
-    : Char extends PathParamTerminator ? Acc extends "" ? never : Acc
-    : never
-  : never
-
-type SegmentPathParam<Segment extends string> = Segment extends `:${infer Rest}` ? ParsePathParamName<Rest> : never
-
-type IsWord<S extends string, HasChar extends boolean = false> = S extends "" ? HasChar
-  : S extends `${infer Char}${infer Tail}` ? Char extends PathParamWordChar ? IsWord<Tail, true> : false
-  : false
-
-type SkipParens<S extends string, Depth extends ReadonlyArray<unknown> = [unknown]> = Depth extends [] ? S
-  : S extends `\\${infer _Esc}${infer Rest}` ? SkipParens<Rest, Depth>
-  : S extends `${infer Char}${infer Rest}` ? Char extends "(" ? SkipParens<Rest, [...Depth, unknown]>
-    : Char extends ")" ? Depth extends [unknown, ...infer NextDepth] ? SkipParens<Rest, NextDepth> : Rest
-    : SkipParens<Rest, Depth>
-  : ""
-
-type ScanSegmentForSlash<Before extends string, After extends string, Declared extends string> = Before extends
-  `${string}:${infer Rest}` ? Rest extends `:${infer AfterDouble}` ? ScanSegmentForSlash<AfterDouble, After, Declared>
-  : Rest extends `${infer Name}(${infer Inside}` ?
-    IsWord<Name> extends true ? Name extends Declared ? NextSegment<SkipParens<`${Inside}/${After}`>, Declared>
-      : ScanSegmentForSlash<Rest, After, Declared>
-    : ScanSegmentForSlash<Rest, After, Declared>
-  : After
-  : After
-
-type NextSegment<S extends string, Declared extends string> = S extends `${infer Before}/${infer After}` ?
-  Before extends `${string}:${string}(${string}` ? ScanSegmentForSlash<Before, After, Declared>
-  : After
-  : ""
-
-type AdvanceSegment<Path extends string, Declared extends string> = Path extends `:${infer Name}(${infer AfterParen}` ?
-  IsWord<Name> extends true ? NextSegment<SkipParens<AfterParen>, Declared>
-  : NextSegment<Path, Declared>
-  : NextSegment<Path, Declared>
-
-type PathParamNamesWithParens<
-  Path extends string,
-  Declared extends string,
-  Acc extends string = never
-> = Path extends `${string}:${string}` ?
-  PathParamNamesWithParens<AdvanceSegment<Path, Declared>, Declared, Acc | SegmentPathParam<Path>>
+type Chars<S extends string, Acc extends string = never> = S extends `${infer C}${infer Rest}` ? Chars<Rest, Acc | C>
   : Acc
 
+type WordChar = Chars<"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_">
+
+type SplitParamName<S extends string, Name extends string = ""> = S extends `${infer C}${infer Rest}` ?
+  C extends WordChar ? SplitParamName<Rest, `${Name}${C}`> : [Name, S]
+  : [Name, S]
+
+type SkipParens<S extends string, Depth extends ReadonlyArray<unknown> = [unknown]> = Depth extends [] ? S
+  : S extends `\\${infer _}${infer Rest}` ? SkipParens<Rest, Depth>
+  : S extends `(${infer Rest}` ? SkipParens<Rest, [...Depth, unknown]>
+  : S extends `)${infer Rest}` ? SkipParens<Rest, Depth extends [unknown, ...infer Outer] ? Outer : []>
+  : S extends `${infer _}${infer Rest}` ? SkipParens<Rest, Depth>
+  : ""
+
+type IsRouterParam<
+  Before extends string,
+  Leading extends boolean,
+  Name extends string,
+  After extends string,
+  Declared
+> = Name extends "" ? false
+  : Name extends Declared ? true
+  : (Before extends "" ? Leading : Before extends `${string}/` ? true : false) extends false ? false
+  : After extends "" | `${"/" | "?" | "(" | "." | ":" | "-"}${string}` ? true
+  : false
+
+// Mirrors `assertPathParams`: collects `:name` params the router would see.
 type PathParamNames<
   Path extends string,
   Declared extends string,
+  Leading extends boolean = true,
   Acc extends string = never
-> = Path extends `${string}:${string}` ?
-  Path extends `${string}(${string}` ? PathParamNamesWithParens<Path, Declared, Acc>
-  : Path extends `${infer Segment}/${infer Rest}` ? PathParamNames<Rest, Declared, Acc | SegmentPathParam<Segment>>
-  : Acc | SegmentPathParam<Path>
+> = Path extends `${infer Before}:${infer Rest}` ?
+  Rest extends `:${infer Tail}` ? PathParamNames<Tail, Declared, false, Acc>
+  : SplitParamName<Rest> extends [infer Name extends string, infer After extends string] ?
+    IsRouterParam<Before, Leading, Name, After, Declared> extends true ? PathParamNames<
+        After extends `(${infer Regex}` ? SkipParens<Regex> : After,
+        Declared,
+        false,
+        Acc | Name
+      >
+    : PathParamNames<Rest, Declared, false, Acc>
   : Acc
-
-type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never
+  : Acc
 
 type KeyToString<K> = K extends string | number ? `${K}` : never
 
+type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never
+
 type HasIndexSignature<K extends PropertyKey> = K extends unknown ? ({} extends Record<K, never> ? true : false) : never
 
-type ClosedEncodedKeys<T> = 0 extends 1 & T ? string
+type ClosedKeys<T> = 0 extends 1 & T ? string
   : [unknown] extends [T] ? string
   : true extends IsUnion<T> ? string
   : [T] extends [ReadonlyArray<any> | ((...args: ReadonlyArray<any>) => any)] ? string
-  : [T] extends [object] ? true extends HasIndexSignature<keyof T> ? string
-    : KeyToString<keyof T>
+  : [T] extends [object] ? true extends HasIndexSignature<keyof T> ? string : KeyToString<keyof T>
   : string
 
-type DeclaredParamKeys<Params> = 0 extends 1 & Params ? string
-  : [Params] extends [never] ? string
-  : true extends IsUnion<Params> ? string
+type DeclaredParamKeys<Params> = true extends IsUnion<Params> ? string
   : [Params] extends [Schema.toCodecStringTree<infer Inner>] ? DeclaredParamKeys<Inner>
-  : [Params] extends [Schema.Struct<infer Fields>] ? true extends HasIndexSignature<keyof Fields> ? string
-    : KeyToString<keyof Fields>
-  : [Params] extends [Schema.Constraint] ? ClosedEncodedKeys<Params["Encoded"]>
-  : ClosedEncodedKeys<Params>
+  : ClosedKeys<[Params] extends [Schema.Constraint] ? Params["Encoded"] : Params>
 
-type PathParamKey<Path extends string, Params> = Path extends `${string}:${string}` ?
-  [Exclude<PathParamNames<Path, DeclaredParamKeys<Params>>, DeclaredParamKeys<Params>>] extends [never] ? "ok" : "err"
-  : "ok"
+type MissingPathParams<Path extends string, Params, Declared extends string = DeclaredParamKeys<Params>> = Exclude<
+  PathParamNames<Path, Declared>,
+  Declared
+>
+
+// Distributes over `Path` so a generic `Path` resolves to its constraint's
+// `"ok"`, while any member of a literal union can select `"err"`.
+type PathParamsStatus<Path extends string, Params> = Path extends unknown ?
+  [MissingPathParams<Path, Params>] extends [never] ? "ok" : "err"
+  : never
 
 type ValidatePathParams<Path extends string, Params> = [Params] extends [never] ? unknown
   : {
     readonly ok: unknown
-    readonly err: {
-      readonly "~missing path params": Exclude<
-        PathParamNames<Path, DeclaredParamKeys<Params>>,
-        DeclaredParamKeys<Params>
-      >
-    }
-  }["err" extends PathParamKey<Path, Params> ? "err" : "ok"]
+    readonly err: { readonly "~missing path params": MissingPathParams<Path, Params> }
+  }["err" extends PathParamsStatus<Path, Params> ? "err" : "ok"]
 
 type ErrorSchema<S> = S extends HttpApiSchema.WithHeaders<infer Inner, Schema.Top> ? Inner : S
 

@@ -3,25 +3,10 @@ import type * as Schema from "../../Schema.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
 
 const emptyParamNames: ReadonlySet<string> = new Set()
-const segmentParamRegex = /:(\w+)(?:$|[/?(.:-])/y
-const wordParamRegex = /:(\w+)/y
-
-function skipParenthesized(path: string, index: number): number {
-  let depth = 1
-  while (++index < path.length) {
-    const code = path.charCodeAt(index)
-    if (code === 92) {
-      index++
-    } else if (code === 40) {
-      depth++
-    } else if (code === 41 && --depth === 0) {
-      return index + 1
-    }
-  }
-  return path.length
-}
-
 /**
+ * Throws when a closed `params` schema omits a segment-leading `:name`, which
+ * `toRouterPath` would otherwise turn into literal text.
+ *
  * @internal
  */
 export function assertPathParams(
@@ -34,46 +19,22 @@ export function assertPathParams(
   const paramNames = getParamNames(schema)
   if (paramNames === undefined) return
 
-  let missing: Array<string> | undefined
-  let i = 0
-  while (i < path.length) {
-    if (path.charCodeAt(i) === 58) {
-      segmentParamRegex.lastIndex = i
-      const match = segmentParamRegex.exec(path)
-      if (match !== null) {
-        const name = match[1]
-        if (!paramNames.has(name) && !(missing !== undefined && missing.includes(name))) {
-          ;(missing ??= []).push(name)
-        }
-        i += name.length + 1
-        if (path.charCodeAt(i) === 40) {
-          i = skipParenthesized(path, i)
-        }
-      }
+  const missing = new Set<string>()
+  const params = /::|:(\w+)/g
+  for (let param = params.exec(path); param !== null; param = params.exec(path)) {
+    const name = param[1]
+    if (name === undefined) continue
+    const next = path[params.lastIndex]
+    if (!paramNames.has(name)) {
+      const leading = param.index === 0 || path[param.index - 1] === "/"
+      if (!leading || (next !== undefined && !"/?(.:-".includes(next))) continue
+      missing.add(name)
     }
-    while (i < path.length && path.charCodeAt(i) !== 47) {
-      if (path.charCodeAt(i) === 58) {
-        if (path.charCodeAt(i + 1) === 58) {
-          i += 2
-          continue
-        }
-        wordParamRegex.lastIndex = i
-        const match = wordParamRegex.exec(path)
-        if (match !== null && paramNames.has(match[1])) {
-          i += match[0].length
-          if (path.charCodeAt(i) === 40) {
-            i = skipParenthesized(path, i)
-          }
-          continue
-        }
-      }
-      i++
-    }
-    if (path.charCodeAt(i) === 47) i++
+    if (next === "(") params.lastIndex = getClosingParenthensePosition(path, params.lastIndex) + 1
   }
-  if (missing !== undefined) {
-    const label = missing.length === 1 ? "parameter" : "parameters"
-    const names = missing.map((name) => `":${name}"`).join(", ")
+  if (missing.size > 0) {
+    const label = missing.size === 1 ? "parameter" : "parameters"
+    const names = Array.from(missing, (name) => `":${name}"`).join(", ")
     throw new Error(
       `HttpApiEndpoint "${identifier}" (${method} ${path}): missing path ${label} ${names} in params schema`
     )
