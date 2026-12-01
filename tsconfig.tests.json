@@ -44,6 +44,7 @@
       "effect": ["./packages/effect/src/index.ts"],
       "effect/graphql": ["./packages/effect/src/graphql/index.ts"],
       "effect/jose": ["./packages/effect/src/jose/index.ts"],
+      "effect/oauth": ["./packages/effect/src/oauth/index.ts"],
       "effect/schema": ["./packages/effect/src/schema/index.ts"],
       "effect/ui": ["./packages/effect/src/ui/index.ts"],
       "effect/ui/html": ["./packages/effect/src/ui/html/index.ts"],
