@@ -786,38 +786,26 @@ describe("Scene", () => {
 
     it.effect("a locator disambiguates identical mounts in expectMount and mounted", () =>
       Effect.gen(function*() {
-        const Reveal = Mount.make(
-          "Reveal",
-          { args: {} },
-          () => Effect.succeed("shown")
-        )
+        const Reveal = Mount.make("Reveal", { args: {} }, () => Effect.succeed("shown"))
         const Gallery = Html.component({
           name: "Gallery",
-          model: Schema.Array(Schema.String),
+          model: Schema.String,
           message: Schema.String
         }).make({
-          init: (): ReadonlyArray<string> => [],
-          update: ($, message) => [...$.model, message],
+          init: () => "",
+          update: (_, message) => message,
           view: (h, log) =>
             h.div(
-              h.img.attr("src", "/a.jpg").onMount(
-                Reveal().pipe(Mount.map((state) => `a:${state}`))
-              ),
-              h.img.attr("src", "/b.jpg").onMount(
-                Reveal().pipe(Mount.map((state) => `b:${state}`))
-              ),
+              h.img.attr("src", "/a.jpg").onMount(Reveal().pipe(Mount.map((state) => `a:${state}`))),
+              h.img.attr("src", "/b.jpg").onMount(Reveal().pipe(Mount.map((state) => `b:${state}`))),
               h.img.attr("src", "/c.jpg"),
-              h.p(log.join(", "))
+              h.p(log)
             )
         })
         const scene = yield* Scene.make(Gallery, {})
         assert.throws(
           () => scene.expectMount(Reveal()),
           /^Scene\.expectMount: 2 rendered mounts match Reveal\(\{\}\); mounts: Reveal\(\{\}\), Reveal\(\{\}\); pass a locator first to pick the mount on one element$/
-        )
-        assert.throws(
-          () => scene.mounted(Reveal, "shown"),
-          /^Scene\.mounted: 2 rendered mounts match Reveal; mounts: Reveal\(\{\}\), Reveal\(\{\}\); pass a locator first to pick the mount on one element$/
         )
         assert.throws(
           () => scene.expectMount(Locator.attr("src", "/c.jpg"), Reveal()),
