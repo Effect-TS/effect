@@ -162,13 +162,10 @@ export const make: <
  *
  * Without `schedule`, retries run immediately through `Effect.retry`.
  *
- * With `schedule`, each delay goes through `DurableClock.sleep`, so long
- * delays suspend the workflow and resume it later. `name` identifies the retry
- * in the workflow and defaults to the activity's name; effects that are not
- * bare activities, such as `withCompensation` results, must pass `name`.
- * Each failed attempt records the current time in an activity, and replay
- * steps the schedule again with the recorded times and a seeded `Random`, so
- * time- and jitter-based schedules make the same decisions.
+ * With `schedule`, delays use `DurableClock.sleep`, so long waits suspend the
+ * workflow. `name` must identify the retry uniquely within the workflow and
+ * defaults to a bare activity's name. Wrapped or plain effects must supply it.
+ * Replay steps the schedule with recorded attempt times and seeded randomness.
  *
  * Under `Workflow.SuspendOnFailure`, failed attempts reach the retry policy
  * instead of suspending immediately. If the policy is exhausted and the error
@@ -176,13 +173,13 @@ export const make: <
  *
  * **Gotchas**
  *
- * - With `schedule`, effects inside the policy (effectful `while` / `until`,
- *   `modifyDelay`, taps) run again on every replay. Keep them deterministic
- *   and read time from the schedule metadata rather than `Clock`.
- * - Random draws made inside a memoized activity are skipped on replay, which
- *   shifts later draws in the same schedule step.
- * - Changing the policy of a running workflow is not replay safe. Replay can
- *   stop early or wait again for delays that already completed.
+ * - Effects in a schedule (including `while`, `until`, `modifyDelay` and taps)
+ *   rerun on replay. Keep them deterministic; read time from schedule metadata,
+ *   not `Clock`.
+ * - Replay skips random draws inside memoized activities, shifting later draws
+ *   in the same schedule step.
+ * - Changing a running workflow's policy can stop replay early or repeat
+ *   completed waits.
  *
  * @stability unstable
  * @category error handling
@@ -245,8 +242,7 @@ const retryDurable = Effect.fnUntraced(function*(
   name: string
 ) {
   const instance = yield* internal.InstanceTag
-  // Setup and each step get their own seed, so a draw skipped on replay (for
-  // example inside a memoized activity) cannot shift draws in later steps.
+  // Separate seeds prevent skipped draws on replay from shifting later steps.
   const step = yield* Effect.provideService(
     Schedule.toStep(buildFromOptions(options)),
     Random,

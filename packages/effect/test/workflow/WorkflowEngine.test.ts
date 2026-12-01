@@ -1763,8 +1763,7 @@ describe("WorkflowEngine", () => {
             return yield* Effect.fail("temporarily unavailable")
           })
         }).pipe(
-          // Replay must reuse the recorded attempt times for `upTo` to stop
-          // after the third attempt.
+          // Recorded times keep `upTo` from restarting on replay.
           Activity.retry({
             schedule: Schedule.exponential("10 minutes").pipe(Schedule.upTo({ duration: "25 minutes" }))
           })
@@ -1794,8 +1793,7 @@ describe("WorkflowEngine", () => {
         error: Schema.String,
         idempotencyKey: ({ id }) => id
       })
-      // Setup draws once directly and once inside a memoized activity, which
-      // only draws on the first run.
+      // Replay skips the activity's draw, but must preserve the step's draw.
       const schedule = Schedule.fromStep(Effect.gen(function*() {
         setupDraws.push(yield* Random.next)
         yield* Activity.make({ name: "SetupDraw", success: Schema.Number, execute: Random.next })

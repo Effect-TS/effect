@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Allow `Activity.retry` to take a `schedule`, whose delays use `DurableClock` so long backoffs suspend the workflow and replay deterministically.
+Add `schedule` support to `Activity.retry`, using `DurableClock` to suspend workflows during long retry delays.

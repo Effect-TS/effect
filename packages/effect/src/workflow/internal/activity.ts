@@ -87,8 +87,7 @@ const retryOnInterrupt = (
   Effect.flatMap(InstanceTag, (instance) =>
     effect.pipe(
       Effect.sandbox,
-      // A suspension interrupts the activity body on purpose and must surface
-      // as a suspended result instead of being retried.
+      // Suspension interrupts the activity; propagate it without retrying.
       Effect.retry({ schedule: policy, while: () => !instance.suspended }),
       Effect.catch((cause) =>
         Cause.hasInterrupts(cause) && !instance.suspended
