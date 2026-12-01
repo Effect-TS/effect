@@ -100,8 +100,11 @@
  * request waits for its target, such as the items of a list that is still
  * empty or the item with its key, even when the prop is dropped meanwhile,
  * until it's applied, a newer request replaces it, or the user scrolls.
- * `followEnd` keeps the end in
- * view while the user is there. With `behavior: "smooth"` it glides after
+ * `followEnd` keeps the end in view while the user is there. With a `viewport`
+ * part, the end is the viewport's scroll limit, including trailing padding or
+ * content after the list; with `scrollContainer` or the page, it's the list's
+ * own end, and `followEnd` doesn't pull the scroller back from past it. With
+ * `behavior: "smooth"` it glides after
  * the end, such as a streamed reply, and a wheel, a touch, a new `scrollTo`
  * or any other scroll stops it. A `scrollTo` targeting the end with
  * `behavior: "smooth"` glides the same way, even without `followEnd`.
@@ -352,8 +355,9 @@ export type VirtualListProps = typeof VirtualListProps.Type
  *
  * `Scrolled` reports `first` and `last`, the first and last visible items,
  * `atStart` and `atEnd`, whether the list is scrolled to its start and to
- * its end, and `scrolling`, whether it's scrolling. The end counts within
- * the `followEnd` threshold, and 1px otherwise. It also reports `offset`,
+ * its end, and `scrolling`, whether it's scrolling. The end is the `viewport`
+ * part's scroll limit, or the list's own end with `scrollContainer` or the
+ * page, within the `followEnd` threshold, and 1px otherwise. It also reports `offset`,
  * how far the top of the viewport is past the top of the first item, in the
  * units of an `Offset` scroll target, `height`, the viewport's height, and
  * `length`, the list's height from the top of its first item.
@@ -559,8 +563,10 @@ const TrackVirtualList = Mount.makeStream(
           look()
           return user
         }
+        const isOwnViewport = (element: HTMLElement | null): element is HTMLElement =>
+          element?.getAttribute(viewportAttr) === args.id
         const toEnd = () => {
-          if (list === viewport) return scrollRoom(list) - scrollTop()
+          if (isOwnViewport(viewport)) return scrollRoom(viewport) - scrollTop()
           const { height, top } = box()
           return endOf(list.getBoundingClientRect()) - top - height
         }
@@ -630,8 +636,7 @@ const TrackVirtualList = Mount.makeStream(
           const start = glide === 0 ? offset : length - height
           const atStart = start <= Virtualizer.edgeThreshold
           atEnd = glide !== 0 ||
-            length - offset - height <=
-              (args.threshold ?? Virtualizer.edgeThreshold)
+            toEnd() <= (args.threshold ?? Virtualizer.edgeThreshold)
           const overflowing = viewport !== null &&
             (viewport.scrollHeight > viewport.clientHeight ||
               viewport.scrollWidth > viewport.clientWidth)
@@ -964,7 +969,7 @@ const TrackVirtualList = Mount.makeStream(
             // Preserve scrolls whose events have not fired yet.
             if (moved()) onScroll()
             if (pinned !== null) go(pinned, follow)
-            else if (args.threshold !== null && atEnd) follow()
+            else if (args.threshold !== null && atEnd && toEnd() > -0.5) follow()
             else {
               halt()
               keepAnchor()
@@ -1038,9 +1043,7 @@ const TrackVirtualList = Mount.makeStream(
             const candidates = item === undefined
               ? []
               : [item, ...item.querySelectorAll<HTMLElement>(focusableSelector)]
-            if (viewport?.getAttribute(viewportAttr) === args.id) {
-              candidates.push(viewport)
-            }
+            if (isOwnViewport(viewport)) candidates.push(viewport)
             if (!candidates.some(take)) focusList()
           }
           onFocus()
