@@ -633,8 +633,7 @@ const overlayLookup = (self: ContextImpl<any>, key: string): unknown => {
  * overlays before the context is rebased into a flat map (default `8`).
  * Re-adding an overlaid service replaces it and does not count toward the
  * limit. Lower values make lookups cheaper, higher values make additions to a
- * large base cheaper.
- * Invalid values fall back to the default.
+ * large base cheaper. Invalid values fall back to the default.
  *
  * Contexts derived with `add`, `pick`, `omit`, and `merge` keep the setting
  * (`merge` from its first non-empty argument). `make`, `empty`, and `mergeAll`
