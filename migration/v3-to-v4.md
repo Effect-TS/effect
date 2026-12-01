@@ -4,7 +4,7 @@
 
 Base: `cab7f2e3493e4a3dceda27cb1b6d28c4599cb939` (`cab7f2e3493e4a3dceda27cb1b6d28c4599cb939`)
 
-Head: `db1629c6266951eec5cc477519b474fe828f85b6` (`db1629c6266951eec5cc477519b474fe828f85b6`)
+Head: `3260f0d3535bf9c711e131a8d25c626f6de44580` (`3260f0d3535bf9c711e131a8d25c626f6de44580`)
 
 This file is generated from the API diff and `migration/annotations/*.yaml`.
 
@@ -6362,7 +6362,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 ### `@effect/opentelemetry/NodeSdk`
 
-- `NodeSdk.Configuration` -> `NodeSdk.Configuration`: The configuration interface remains; v4 adds metricTemporality and loggerMergeWithExisting options.
+- `NodeSdk.Configuration` -> `NodeSdk.Configuration`: Requires OpenTelemetry JS SDK 3.x. `tracerConfig` takes `TracerProviderOptions` from `@opentelemetry/sdk-trace`, which replaces `sdk-trace-base`, `sdk-trace-node` and `sdk-trace-web`. `loggerProviderConfig` takes `LoggerProviderOptions` from `@opentelemetry/sdk-logs`. V4 also adds `metricTemporality` and `loggerMergeWithExisting` options. Set samplers and span limits in `tracerConfig`; they are no longer read from `OTEL_*` environment variables.
 
 ### `@effect/opentelemetry/Otlp`
 
@@ -6414,7 +6414,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 ### `@effect/opentelemetry/WebSdk`
 
-- `WebSdk.Configuration` -> `WebSdk.Configuration`: The configuration interface remains; v4 adds metricTemporality and loggerMergeWithExisting options.
+- `WebSdk.Configuration` -> `WebSdk.Configuration`: Requires OpenTelemetry JS SDK 3.x. `tracerConfig` takes `TracerProviderOptions` from `@opentelemetry/sdk-trace`, which replaces `sdk-trace-base`, `sdk-trace-node` and `sdk-trace-web`. `loggerProviderConfig` takes `LoggerProviderOptions` from `@opentelemetry/sdk-logs`. V4 also adds `metricTemporality` and `loggerMergeWithExisting` options.
 
 ### `@effect/platform-browser/BrowserHttpClient`
 
@@ -6772,6 +6772,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `CommandExecutor.ProcessTypeId` -> `none`: The ChildProcessHandle marker is internal in v4; use the ChildProcessHandle interface.
 
+- `CommandExecutor.Signal` -> `ChildProcess.Signal`: Import `ChildProcess.Signal` from `effect/process/ChildProcess`. The union adds `SIGEMT`; include it in exhaustive switches and lookup tables.
+
 - `CommandExecutor.TypeId` -> `none`: The Context.Service class replaces the public executor type-id alias.
 
 - `CommandExecutor.makeExecutor` -> `ChildProcessSpawner.make`: Use the renamed constructor; it derives output helpers from a spawn implementation.
@@ -6779,6 +6781,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 ### `@effect/platform/Cookies`
 
 - `Cookies.CookieTypeId` -> `Cookies.isCookie`: The cookie brand is private in v4; use the public refinement instead of reading the type-id symbol.
+
+- `Cookies.Cookies` -> `Cookies.Cookies`: `cookies` is now a `ReadonlyArray<Cookie>` instead of a record keyed by name. Cookies are identified by name, domain and path, so setting a cookie with the same name but a different domain or path keeps both. Use `Cookies.get` to look one up by name, or iterate the array.
 
 - `Cookies.CookiesError` -> `Cookies.CookiesError`: The error tag is CookiesError rather than CookieError. Update catchTag calls and \_tag comparisons; validation details are in the reason field.
 
@@ -11640,7 +11644,7 @@ FastCheck.uuid({ version: 4 })
 
 - `FiberRef.unsafeMakePatch` -> `Context.Reference`: Define a normal Context.Reference; custom Differ, fork patches, and join behavior are not supported in v4.
 
-- `FiberRef.unsafeMakeSupervisor` -> `none`: Supervisor and FiberRef were removed; track managed fibers explicitly with FiberSet or FiberMap.
+- `FiberRef.unsafeMakeSupervisor` -> `none`: FiberRef was removed, and fibers only report to the `Supervisor.Supervisor` reference; see `FiberRef.currentSupervisor`.
 
 - `FiberRef.update` -> `Ref.update`: Use Ref for mutable state; for fiber-local configuration compute a value and scope it with Effect.provideService.
 
@@ -16478,17 +16482,17 @@ switch (strategy) {
 
 - `Supervisor.AbstractSupervisor` -> `Supervisor.Supervisor`: Implement the `Supervisor.Supervisor` interface with an object literal or a class; there is no abstract base class.
 
-- `Supervisor.Supervisor` -> `Supervisor.Supervisor`: Now a plain interface with four required methods, `onStart`, `onEnd`, `onBlock` and `onUnblock`, and no `value` or `zip`. `onSuspend`/`onResume` became `onBlock`/`onUnblock`, which fire only when a fiber waits, never when it yields. There is no `onEffect`: use `Tracer.context` for per-operation interposition. `Supervisor.Supervisor` is also the reference that installs one.
+- `Supervisor.Supervisor` -> `Supervisor.Supervisor`: Now a plain interface with four required methods, `onStart`, `onEnd`, `onBlock` and `onUnblock`, and no `value`. Use `Supervisor.combine` instead of `zip`. `onSuspend`/`onResume` became `onBlock`/`onUnblock`, which fire only when a fiber waits, never when it yields. The hooks run synchronously and must not run Effects. There is no `onEffect`: use `Tracer.context` for per-operation interposition. `Supervisor.Supervisor` is also the reference that installs one.
 
-- `Supervisor.Supervisor.Variance` -> `none`: The Supervisor abstraction and its variance marker were removed.
+- `Supervisor.Supervisor.Variance` -> `none`: `Supervisor.Supervisor` has no type parameter, so there is no variance marker.
 
-- `Supervisor.SupervisorTypeId` -> `none`: The Supervisor abstraction and its type identifier were removed.
+- `Supervisor.SupervisorTypeId` -> `none`: There is no type identifier: any object with the four hooks is a `Supervisor.Supervisor`.
 
 - `Supervisor.addSupervisor` -> `Supervisor.layer`: `Supervisor.layer` adds a Supervisor to the one in place, as `addSupervisor` did. Under a built `ManagedRuntime` it observes the root fibers; under `Layer.launch` or a platform `runMain` only forks, so use `Effect.withSupervisor` around `main`.
 
 - `Supervisor.fibersIn` -> `FiberSet`: Use a scoped FiberSet and explicitly run or add fibers. To observe every descendant instead, install a `Supervisor.Supervisor` and keep a set in `onStart`/`onEnd`.
 
-- `Supervisor.fromEffect` -> `none`: The Supervisor abstraction and its effect-valued observation hook were removed.
+- `Supervisor.fromEffect` -> `none`: A Supervisor no longer has a `value`; use the Effect directly where you read `value`.
 
 - `Supervisor.none` -> `undefined`: There is no no-op Supervisor: `undefined` means none. Provide `undefined` to `Supervisor.Supervisor` to opt a region's forks out.
 
