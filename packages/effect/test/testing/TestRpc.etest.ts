@@ -1,6 +1,6 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Context, Effect, Layer, Option, Stream } from "effect"
+import { Cause, Effect, Layer, Stream } from "effect"
 
 import { HttpClient, HttpClientRequest, HttpClientResponse, HttpEffect } from "effect/http"
 
@@ -19,21 +19,8 @@ const files: Record<string, {
       Test.test("fails", Effect.andThen(Effect.log("before failing"), Effect.fail(boom))).pipe(Test.retries(1))
     ]),
     unit: Test.test("tagged", () => {}).pipe(Test.tag("unit"))
-  },
-  "services.ts": {
-    services: Test.test("sees none of the worker's services", function*() {
-      const seen = [
-        yield* Effect.serviceOption(WorkerOnly),
-        yield* Effect.serviceOption(TestLoader.Importer),
-        yield* Effect.serviceOption(RpcServer.Protocol)
-      ]
-      assert.isTrue(seen.every(Option.isNone))
-    })
   }
 }
-
-// A service of the worker's own, which its tests should not see
-class WorkerOnly extends Context.Service<WorkerOnly, {}>()("WorkerOnly") {}
 
 const LoaderTest = Layer.succeed(
   TestLoader.Importer,
@@ -54,7 +41,7 @@ const wireClient = Effect.fnUntraced(function*(serialization: Layer.Layer<RpcSer
   const { httpEffect, protocol } = yield* Effect.provide(RpcServer.makeProtocolWithHttpEffect(), serialization)
   yield* Layer.build(
     TestRpc.layerServer.pipe(Layer.provide(Layer.succeed(RpcServer.Protocol, protocol)), Layer.provide(LoaderTest))
-  ).pipe(Effect.provideService(WorkerOnly, {}))
+  )
   const handler = HttpEffect.toWebHandler(httpEffect)
   const httpClient = HttpClient.make((request) =>
     Effect.gen(function*() {
@@ -148,13 +135,6 @@ export const testRpc = Test.suite("TestRpc", [
         )
         assert.strictEqual(failedFile.file, "missing.ts")
       }
-    }),
-    Test.test("a file's tests get none of the worker's services", function*() {
-      const client = yield* wireClient(RpcSerialization.layerJson)
-      const events = yield* Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "services.ts" }) }))
-      assert.deepStrictEqual(events.filter((event) => event._tag === "TestEnded").map(describeEvent), [
-        "TestEnded services Succeeded"
-      ])
     }),
     Test.test("a LoadError reaches the host", function*() {
       const client = yield* wireClient(RpcSerialization.layerJson)

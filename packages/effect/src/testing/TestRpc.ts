@@ -140,11 +140,9 @@ export class HostRpcs extends RpcGroup.make(
  *
  * **Details**
  *
- * - The handlers serialize annotations with the codec of the
- *   `RpcServer.Protocol` provided to them (`TestAnnotation.serialize`), as a
- *   cluster runner serializes request payloads.
- * - A file's specs run with none of the services of the worker: they provide
- *   what they need themselves.
+ * The handlers serialize annotations with the codec of the `RpcServer.Protocol`
+ * provided to them (`TestAnnotation.serialize`), as a cluster runner
+ * serializes request payloads.
  *
  * @stability unstable
  * @category layers
@@ -161,15 +159,10 @@ export const layerHandlers: Layer.Layer<
     return WorkerRpcs.of({
       Run: ({ module, options }) =>
         Stream.unwrap(Effect.map(importer.import(module), (specs) => {
-          const events = Stream.callback<TestExecutor.Event>((queue) =>
-            TestExecutor.run(specs, { ...options, onEvent: (event) => Effect.asVoid(Queue.offer(queue, event)) }).pipe(
-              // tests get nothing of the worker's: the specs of a file provide what they need.
-              // (`Stream.updateContext` merges into the context, so it can't take services away)
-              Effect.updateContext((_: Context.Context<never>) => Context.empty()),
-              Effect.andThen(Queue.end(queue))
-            )
+          return Stream.mapEffect(
+            TestExecutor.stream(specs, options),
+            (event) => Effect.orDie(serializeEvent(event, codecFor))
           )
-          return Stream.mapEffect(events, (event) => Effect.orDie(serializeEvent(event, codecFor)))
         }))
     })
   }))

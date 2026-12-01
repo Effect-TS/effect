@@ -31,7 +31,6 @@
  */
 import * as Cause from "../Cause.ts"
 import { Clock } from "../Clock.ts"
-import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
@@ -652,13 +651,13 @@ const walkSpecs = (
     setupAnnotations: TestAnnotation.empty,
     run
   }
-  // Specs run without what they would inherit from whatever hosts the run, such
-  // as an RPC handler: its stack frames, which would annotate every cause they
-  // create, and its layer memo map, which would hand their `Layer.build`s the
+  // Specs get their own stack frames and layer memo map, not those of whatever
+  // hosts the run, such as an RPC handler: its stack frames would annotate every
+  // cause they create, and its memo map would hand their `Layer.build`s the
   // host's own instances
   return (entries === undefined ? walkSelected(specs as Test.Spec<any>, at) : walkGroup(entries, at)).pipe(
     Effect.provideService(References.CurrentStackFrame, undefined),
-    Effect.updateContext(Context.omit(Layer.CurrentMemoMap))
+    Effect.provideServiceEffect(Layer.CurrentMemoMap, Layer.makeMemoMap)
   )
 }
 
