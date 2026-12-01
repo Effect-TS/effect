@@ -2204,7 +2204,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
               clientStates.set(clientId, {
                 protocol: selectedProtocol,
                 profile: prepared.profile ?? clientState?.profile,
-                sessionHeaders: isHttp && headers[MCP_SESSION_ID_HEADER] !== undefined
+                sessionHeaders: isHttp && session !== undefined && headers[MCP_SESSION_ID_HEADER] !== undefined
                   ? Headers.fromInput({ [MCP_SESSION_ID_HEADER]: headers[MCP_SESSION_ID_HEADER] })
                   : clientState?.sessionHeaders
               })
@@ -2216,9 +2216,10 @@ const runWithRuntime = Effect.fnUntraced(function*(
                 )
               }
               if (httpRequest !== undefined && session !== undefined) {
+                const owner = Context.getOrUndefined(fiber.context, McpRuntime.SessionOwner)
                 appendPreResponseHandlerUnsafe(fiber.context, (_, res) =>
                   Effect.succeed(
-                    runtime.resolveRequest(clientId, headers) === undefined
+                    runtime.resolveRequest(clientId, headers, owner) === undefined
                       ? HttpServerResponse.empty({ status: 404 })
                       : HttpServerResponse.setHeader(
                         res,
@@ -3124,13 +3125,14 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
             ? toServerSentEvents(response, admission.isSubscription)
             : response
         }
+        const admittedHttpEffect = Effect.provideService(httpEffect, McpRuntime.AdmittedHttpRequest, admission)
         if (admission.acknowledge) {
           return yield* Effect.catchCause(
-            Effect.map(httpEffect, toResponse),
+            Effect.map(admittedHttpEffect, toResponse),
             () => Effect.succeed(HttpServerResponse.empty({ status: 202 }))
           )
         }
-        return yield* Effect.flatMap(httpEffect, (response) => {
+        return yield* Effect.flatMap(admittedHttpEffect, (response) => {
           if (response.body._tag !== "Uint8Array" || response.body.body.length > 0) {
             return Effect.succeed(toResponse(response))
           }

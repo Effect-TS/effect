@@ -6,6 +6,7 @@ import * as Cause from "../../Cause.ts"
 import * as Context from "../../Context.ts"
 import * as SecureRandom from "../../crypto/SecureRandom.ts"
 import * as Effect from "../../Effect.ts"
+import * as Fiber from "../../Fiber.ts"
 import type * as Headers from "../../http/Headers.ts"
 import { appendPreResponseHandlerUnsafe } from "../../http/HttpEffect.ts"
 import * as HttpServerRequest from "../../http/HttpServerRequest.ts"
@@ -118,6 +119,7 @@ export type HttpAdmission =
     readonly _tag: "Accepted"
     readonly acknowledge: boolean
     readonly isSubscription: boolean
+    readonly stateless: boolean
   }
   | {
     readonly _tag: "Rejected"
@@ -178,7 +180,11 @@ export interface ServerRuntimeShape {
     headers: Headers.Headers,
     request: RpcMessage.RequestEncoded
   ) => Effect.Effect<PreparedRequest, unknown>
-  readonly resolveRequest: (clientId: number, headers: Headers.Headers) => RequestBinding | undefined
+  readonly resolveRequest: (
+    clientId: number,
+    headers: Headers.Headers,
+    owner?: string | undefined
+  ) => RequestBinding | undefined
   readonly admitHttp: (
     headers: Headers.Headers,
     input: Result.Result<unknown, unknown>,
@@ -220,6 +226,22 @@ export class ServerRuntime extends Context.Service<ServerRuntime, ServerRuntimeS
 export class SessionOwner extends Context.Service<SessionOwner, string>()(
   "effect/ai/McpRuntime/SessionOwner"
 ) {}
+
+/**
+ * @internal
+ */
+export class AdmittedHttpRequest extends Context.Service<
+  AdmittedHttpRequest,
+  Extract<HttpAdmission, { readonly _tag: "Accepted" }>
+>()("effect/ai/McpRuntime/AdmittedHttpRequest") {}
+
+const currentHttpContext = () => {
+  const context = Fiber.getCurrent()?.context
+  return {
+    admitted: context === undefined ? undefined : Context.getOrUndefined(context, AdmittedHttpRequest),
+    owner: context === undefined ? undefined : Context.getOrUndefined(context, SessionOwner)
+  }
+}
 
 /**
  * @internal
@@ -373,11 +395,14 @@ export const make = Effect.fnUntraced(function*(
       const metadata = asRecord(request.payload)?._meta
       const claim = protocolVersionClaim(metadata)
       const requestedVersion = typeof claim.value === "string" ? claim.value : undefined
-      const binding = claim.present ? undefined : stateful?.resolve(clientId, headers)
+      const { admitted, owner } = currentHttpContext()
+      const isStateless = admitted !== undefined ? admitted.stateless : claim.present
+      const binding = isStateless ? undefined : stateful?.resolve(clientId, headers, owner)
       let protocol: PublicMcpProtocol.AnyProtocolAdapter
-      if (claim.present) {
-        protocol = registry.protocols.find((protocol) => protocol.protocolVersion === requestedVersion) ??
-          statelessProtocol ?? registry.protocols[0]
+      if (isStateless) {
+        protocol = (claim.present
+          ? registry.protocols.find((protocol) => protocol.protocolVersion === requestedVersion)
+          : undefined) ?? statelessProtocol ?? registry.protocols[0]
       } else if (binding !== undefined) {
         protocol = binding.protocol
       } else if (request.tag === "initialize") {
@@ -424,7 +449,10 @@ export const make = Effect.fnUntraced(function*(
       })
       return { protocol, profile, requestContext }
     }),
-    resolveRequest: (clientId, headers) => stateful?.resolve(clientId, headers),
+    resolveRequest: (clientId, headers, explicitOwner) => {
+      const { admitted, owner } = currentHttpContext()
+      return admitted?.stateless === true ? undefined : stateful?.resolve(clientId, headers, explicitOwner ?? owner)
+    },
     admitHttp: (headers, parsed, owner) => {
       const reject = (status: number, error?: unknown, id: string | number | null = null): HttpAdmission => ({
         _tag: "Rejected",
@@ -470,7 +498,8 @@ export const make = Effect.fnUntraced(function*(
           acknowledge: !input.some((message) =>
             Predicate.hasProperty(message, "method") && Predicate.hasProperty(message, "id")
           ),
-          isSubscription: false
+          isSubscription: false,
+          stateless: false
         }
       }
       const hasId = Predicate.hasProperty(input, "id")
@@ -521,10 +550,16 @@ export const make = Effect.fnUntraced(function*(
       return {
         _tag: "Accepted",
         acknowledge: !isRequest || !hasId,
-        isSubscription: Predicate.hasProperty(input, "method") && input.method === "subscriptions/listen"
+        isSubscription: Predicate.hasProperty(input, "method") && input.method === "subscriptions/listen",
+        stateless: admission.protocol?.runtime._tag === "Stateless"
       }
     },
-    effectLogLevel: (clientId, headers, fallback) => stateful?.effectLogLevel(clientId, headers, fallback) ?? fallback,
+    effectLogLevel: (clientId, headers, fallback) => {
+      const { admitted, owner } = currentHttpContext()
+      return admitted?.stateless === true
+        ? fallback
+        : stateful?.effectLogLevel(clientId, headers, fallback, owner) ?? fallback
+    },
     disconnect: (clientId) => stateful?.disconnect(clientId),
     terminateHttpSession: (headers) =>
       Effect.withFiber((fiber) => {
@@ -554,8 +589,12 @@ export const make = Effect.fnUntraced(function*(
           })
       ),
     deliveryClientIds: () => stateful?.initializedClientIds() ?? [],
-    canDeliver: (clientId, headers, notification, fallback, listChangeRevision) =>
-      stateful?.canDeliver(clientId, headers, notification, fallback, listChangeRevision) ?? true,
+    canDeliver: (clientId, headers, notification, fallback, listChangeRevision) => {
+      const { admitted, owner } = currentHttpContext()
+      return admitted?.stateless === true
+        ? true
+        : stateful?.canDeliver(clientId, headers, notification, fallback, listChangeRevision, owner) ?? true
+    },
     installHandlers: Effect.fnUntraced(function*(options) {
       const contextMap = new Map<string, unknown>()
       const installationContext: McpProtocol.HandlerInstallationContext = {
@@ -642,9 +681,34 @@ export const make = Effect.fnUntraced(function*(
               })
             })
           }),
-          setLogLevel: stateful.setLogLevel,
-          subscribe: stateful.subscribe,
-          unsubscribe: stateful.unsubscribe,
+          setLogLevel: (level, clientId, headers) =>
+            Effect.withFiber((fiber) =>
+              Context.getOrUndefined(fiber.context, AdmittedHttpRequest)?.stateless === true
+                ? Effect.void
+                : stateful.setLogLevel(level, clientId, headers, Context.getOrUndefined(fiber.context, SessionOwner))
+            ),
+          subscribe: (uri, clientId, headers) =>
+            Effect.withFiber((fiber) =>
+              Context.getOrUndefined(fiber.context, AdmittedHttpRequest)?.stateless === true
+                ? Effect.fail(
+                  new McpProtocol.ProtocolError({
+                    code: PublicMcpSchema.METHOD_NOT_FOUND_ERROR_CODE,
+                    message: "Resource subscriptions are not supported"
+                  })
+                )
+                : stateful.subscribe(uri, clientId, headers, Context.getOrUndefined(fiber.context, SessionOwner))
+            ),
+          unsubscribe: (uri, clientId, headers) =>
+            Effect.withFiber((fiber) =>
+              Context.getOrUndefined(fiber.context, AdmittedHttpRequest)?.stateless === true
+                ? Effect.fail(
+                  new McpProtocol.ProtocolError({
+                    code: PublicMcpSchema.METHOD_NOT_FOUND_ERROR_CODE,
+                    message: "Resource subscriptions are not supported"
+                  })
+                )
+                : stateful.unsubscribe(uri, clientId, headers, Context.getOrUndefined(fiber.context, SessionOwner))
+            ),
           clientNotification: Effect.fnUntraced(function*(notification, clientId) {
             if (notification._tag === "Initialized") {
               stateful.markInitialized(clientId)

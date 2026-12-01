@@ -51,35 +51,40 @@ export interface Registration extends Binding {
 export interface StatefulRuntime {
   readonly registerHttp: (sessionId: string, registration: Registration) => Binding
   readonly registerConnection: (clientId: number, registration: Registration) => Binding
-  readonly resolve: (clientId: number, headers: Headers.Headers) => Binding | undefined
+  readonly resolve: (clientId: number, headers: Headers.Headers, owner?: string | undefined) => Binding | undefined
   readonly resolveSessionId: (sessionId: string, owner?: string | undefined) => Binding | undefined
   readonly terminateSession: (sessionId: string) => boolean
   readonly setLogLevel: (
     level: PublicMcpSchema.LoggingLevel,
     clientId: number,
-    headers: Headers.Headers
+    headers: Headers.Headers,
+    owner?: string | undefined
   ) => Effect.Effect<void>
   readonly subscribe: (
     uri: string,
     clientId: number,
-    headers: Headers.Headers
+    headers: Headers.Headers,
+    owner?: string | undefined
   ) => Effect.Effect<void, McpProtocol.ProtocolError>
   readonly unsubscribe: (
     uri: string,
     clientId: number,
-    headers: Headers.Headers
+    headers: Headers.Headers,
+    owner?: string | undefined
   ) => Effect.Effect<void, McpProtocol.ProtocolError>
   readonly canDeliver: (
     clientId: number,
     headers: Headers.Headers,
     notification: McpCore.ServerNotification,
     fallbackLogLevel: LogLevel.LogLevel,
-    listChangeRevision: number | undefined
+    listChangeRevision: number | undefined,
+    owner?: string | undefined
   ) => boolean
   readonly effectLogLevel: (
     clientId: number,
     headers: Headers.Headers,
-    fallback: LogLevel.LogLevel
+    fallback: LogLevel.LogLevel,
+    owner?: string | undefined
   ) => LogLevel.LogLevel
   readonly markInitialized: (clientId: number) => void
   readonly initializedClientIds: () => Iterable<number>
@@ -104,17 +109,27 @@ export const make = (): StatefulRuntime => {
   const byClientId = new Map<number, Session>()
   const initializedClientIds = new Set<number>()
 
-  const resolveSession = (clientId: number, headers: Headers.Headers): Session | undefined => {
+  const resolveSessionId = (sessionId: string, owner?: string | undefined): Session | undefined => {
+    const session = bySessionId.get(sessionId)
+    return session !== undefined && session.owner === owner ? session : undefined
+  }
+
+  const resolveSession = (
+    clientId: number,
+    headers: Headers.Headers,
+    owner?: string | undefined
+  ): Session | undefined => {
     const sessionId = headers[MCP_SESSION_ID_HEADER]
-    return sessionId === undefined ? byClientId.get(clientId) : bySessionId.get(sessionId)
+    return sessionId === undefined ? byClientId.get(clientId) : resolveSessionId(sessionId, owner)
   }
 
   const effectLogLevel = (
     clientId: number,
     headers: Headers.Headers,
-    fallback: LogLevel.LogLevel
+    fallback: LogLevel.LogLevel,
+    owner?: string | undefined
   ): LogLevel.LogLevel => {
-    const session = resolveSession(clientId, headers)
+    const session = resolveSession(clientId, headers, owner)
     return session?.logLevel._tag === "Mcp"
       ? McpProtocol.mcpLogLevels[session.logLevel.level].effect
       : session?.logLevel.level ?? fallback
@@ -132,20 +147,17 @@ export const make = (): StatefulRuntime => {
       return session
     },
     resolve: resolveSession,
-    resolveSessionId: (sessionId, owner) => {
-      const session = bySessionId.get(sessionId)
-      return session !== undefined && session.owner === owner ? session : undefined
-    },
+    resolveSessionId,
     terminateSession: (sessionId) => bySessionId.delete(sessionId),
-    setLogLevel: (level, clientId, headers) =>
+    setLogLevel: (level, clientId, headers, owner) =>
       Effect.sync(() => {
-        const session = resolveSession(clientId, headers)
+        const session = resolveSession(clientId, headers, owner)
         if (session !== undefined) {
           session.logLevel = { _tag: "Mcp", level }
         }
       }),
-    subscribe: (uri, clientId, headers) => {
-      const subscriptions = resolveSession(clientId, headers)?.resourceSubscriptions
+    subscribe: (uri, clientId, headers, owner) => {
+      const subscriptions = resolveSession(clientId, headers, owner)?.resourceSubscriptions
       if (subscriptions === undefined) {
         return Effect.fail(
           new McpProtocol.ProtocolError({
@@ -156,8 +168,8 @@ export const make = (): StatefulRuntime => {
       }
       return Effect.sync(() => subscriptions.add(uri)).pipe(Effect.asVoid)
     },
-    unsubscribe: (uri, clientId, headers) => {
-      const subscriptions = resolveSession(clientId, headers)?.resourceSubscriptions
+    unsubscribe: (uri, clientId, headers, owner) => {
+      const subscriptions = resolveSession(clientId, headers, owner)?.resourceSubscriptions
       if (subscriptions === undefined) {
         return Effect.fail(
           new McpProtocol.ProtocolError({
@@ -169,8 +181,8 @@ export const make = (): StatefulRuntime => {
       return Effect.sync(() => subscriptions.delete(uri)).pipe(Effect.asVoid)
     },
     effectLogLevel,
-    canDeliver: (clientId, headers, notification, fallbackLogLevel, listChangeRevision) => {
-      const session = resolveSession(clientId, headers)
+    canDeliver: (clientId, headers, notification, fallbackLogLevel, listChangeRevision, owner) => {
+      const session = resolveSession(clientId, headers, owner)
       if (listChangeRevision !== undefined) {
         // A client without a session on this channel has not initialized.
         return session !== undefined && listChangeRevision > session.listChangeRevision

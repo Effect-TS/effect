@@ -4,7 +4,9 @@ import * as McpServer from "effect/ai/McpServer"
 import * as McpServerAuth from "effect/ai/McpServerAuth"
 import * as Tool from "effect/ai/Tool"
 import * as Toolkit from "effect/ai/Toolkit"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
 import * as HttpRouter from "effect/http/HttpRouter"
 import { JoseError, Jwk, Jwks, Jwt } from "effect/jose"
 import * as Layer from "effect/Layer"
@@ -228,24 +230,42 @@ describe("McpServerAuth", () => {
       }
     }))
 
-  it.effect("binds stateful sessions to the verified subject", () =>
+  it.effect("binds stateful sessions to the verified subject and isolates stateless requests", () =>
     Effect.gen(function*() {
       const { now, pair, sign } = yield* makeSigner("key-1")
       const jwks = Jwks.layerLocal({ keys: [pair.publicKey] })
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
       let toolCalls = 0
-      const registrations = McpServer.toolkit(Tools).pipe(Layer.provide(Tools.toLayer({
+      let interrupted = false
+      const Hold = Tool.make("Hold", { success: Schema.String, dependencies: [McpServerAuth.CurrentAccess] })
+      const SessionTools = Toolkit.make(WhoAmI, Hold)
+      const registrations = McpServer.toolkit(SessionTools).pipe(Layer.provide(SessionTools.toLayer({
         WhoAmI: () =>
           Effect.map(McpServerAuth.CurrentAccess, (access) => {
             toolCalls++
             return `${access.subject} ${access.scopes.join(",")}`
-          })
+          }),
+        Hold: Effect.fnUntraced(
+          function*() {
+            const access = yield* McpServerAuth.CurrentAccess
+            yield* Deferred.succeed(started, undefined)
+            yield* Deferred.await(release)
+            return access.subject
+          },
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              interrupted = true
+            })
+          )
+        )
       })))
       const harness = yield* makeHttpHarness(
         McpServerAuth.layerHttp({
           name: "AuthServer",
           version: "1.0.0",
           path: "/mcp",
-          protocols: [McpProtocol.v2025_11_25],
+          protocols: [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25],
           allowSessionTermination: true,
           registrations,
           auth: { resource, issuer }
@@ -277,9 +297,9 @@ describe("McpServerAuth", () => {
       })
       yield* harness.post({ jsonrpc: "2.0", method: "notifications/initialized" }, sessionHeaders(aliceToken))
 
-      const callTool = (authorization: string) =>
+      const callTool = (authorization: string, name = "WhoAmI", id = 2) =>
         harness.post(
-          { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "WhoAmI", arguments: {} } },
+          { jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } },
           sessionHeaders(authorization)
         )
 
@@ -295,9 +315,29 @@ describe("McpServerAuth", () => {
       assert.strictEqual(toolCalls, 1)
       assert.strictEqual((yield* harness.delete(sessionHeaders(bobToken))).status, 404)
 
+      // A stateless cancellation carrying Alice's session ID must not acquire Alice's stateful binding.
+      const inFlight = yield* Effect.forkChild(callTool(aliceRenewed, "Hold", 3))
+      yield* Deferred.await(started)
+      for (const authorization of [bobToken, aliceRenewed]) {
+        const statelessCancel = yield* harness.post(
+          { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 3 } },
+          {
+            authorization,
+            "mcp-protocol-version": "2026-07-28",
+            "mcp-method": "notifications/cancelled",
+            "mcp-session-id": sessionId
+          }
+        )
+        assert.strictEqual(statelessCancel.status, 202)
+      }
+      yield* Deferred.succeed(release, undefined)
+      const completed = yield* Fiber.join(inFlight).pipe(Effect.flatMap(readMcpHttpResponse))
+      assert.isFalse(interrupted)
+      assert.deepStrictEqual((completed as { result: { content: unknown } }).result.content, [
+        { type: "text", text: "alice" }
+      ])
+
       // Alice's session remains active and can be terminated by Alice.
-      assert.strictEqual((yield* callTool(aliceRenewed)).status, 200)
-      assert.strictEqual(toolCalls, 2)
       assert.strictEqual((yield* harness.delete(sessionHeaders(aliceRenewed))).status, 204)
     }))
 })
