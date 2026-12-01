@@ -59,6 +59,8 @@
   },
   "files": [
     "src/**/*.ts",
+    "android/build.gradle",
+    "android/src/**/*.java",
     "ios/*.mm",
     "macos/*.mm",
     "EffectUINative.podspec",

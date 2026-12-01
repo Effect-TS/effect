@@ -56,6 +56,8 @@ An app's `resolver.resolveRequest` also runs for non-external imports in the pre
 
 In development Metro serves the sources. Editing a module that exports only components swaps them in place and keeps their state; editing any other module reloads the app.
 
+The package has one native view, `EffectUIStickyHeader`, which `VirtualList` uses to pin `sticky` headers. Autolinking adds it as a pod on iOS and macOS and as a Gradle module on Android, so it is in any build made after `pod install` or `expo prebuild`. Expo Go doesn't have it, and lists there show headers that scroll with their rows.
+
 ## Device APIs
 
 The kit's device APIs use native modules and device events directly rather than React Native's JavaScript wrappers. `NativeApp.register` provides their `Native.Device` service. Tests can provide `TestDevice` (see Testing); without a device, defaults include a 0×0 window at scale 1, the `"active"` app state, and a hidden keyboard.
