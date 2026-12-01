@@ -3,7 +3,22 @@ import type * as Schema from "../../Schema.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
 
 const emptyParamNames: ReadonlySet<string> = new Set()
-const segmentParamRegex = /^:(\w+)(?:$|[?(.:-])/
+const segmentParamRegex = /:(\w+)(?:$|[/?(.:-])/y
+
+function skipParenthesized(path: string, index: number): number {
+  let depth = 1
+  while (++index < path.length) {
+    const code = path.charCodeAt(index)
+    if (code === 92) {
+      index++
+    } else if (code === 40) {
+      depth++
+    } else if (code === 41 && --depth === 0) {
+      return index + 1
+    }
+  }
+  return path.length
+}
 
 /**
  * @internal
@@ -19,13 +34,43 @@ export function assertPathParams(
   if (paramNames === undefined) return
 
   let missing: Array<string> | undefined
-  for (const segment of path.split("/")) {
-    const match = segmentParamRegex.exec(segment)
-    if (match === null) continue
-    const name = match[1]
-    if (!paramNames.has(name) && !(missing !== undefined && missing.includes(name))) {
-      ;(missing ??= []).push(name)
+  let i = 0
+  while (i < path.length) {
+    if (path.charCodeAt(i) === 58) {
+      segmentParamRegex.lastIndex = i
+      const match = segmentParamRegex.exec(path)
+      if (match !== null) {
+        const name = match[1]
+        if (!paramNames.has(name) && !(missing !== undefined && missing.includes(name))) {
+          ;(missing ??= []).push(name)
+        }
+        i += name.length + 1
+        if (path.charCodeAt(i) === 40) {
+          i = skipParenthesized(path, i)
+        }
+      }
     }
+    while (i < path.length && path.charCodeAt(i) !== 47) {
+      if (path.charCodeAt(i) === 58) {
+        if (path.charCodeAt(i + 1) === 58) {
+          i += 2
+          continue
+        }
+        i++
+        while (i < path.length) {
+          const code = path.charCodeAt(i)
+          if (code === 47 || code === 45 || code === 46 || code === 58) break
+          if (code === 40) {
+            i = skipParenthesized(path, i)
+            break
+          }
+          i++
+        }
+        continue
+      }
+      i++
+    }
+    if (path.charCodeAt(i) === 47) i++
   }
   if (missing !== undefined) {
     const label = missing.length === 1 ? "parameter" : "parameters"

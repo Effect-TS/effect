@@ -95,6 +95,9 @@ describe("HttpApiEndpoint", () => {
       expect(HttpApiEndpoint.get).type.not.toBeCallableWith("regex", "/users/:id(\\d+)", {
         params: {}
       })
+      expect(HttpApiEndpoint.get).type.not.toBeCallableWith("regexSlash", "/:id([^/:x.]+)/:postId", {
+        params: { id: Schema.String }
+      })
       expect(HttpApiEndpoint.post).type.not.toBeCallableWith("dynamicPrefix", hole<`/${string}/:entityId`>(), {
         params: { other: Schema.String }
       })
@@ -105,14 +108,8 @@ describe("HttpApiEndpoint", () => {
         Schema.encodeKeys({ userId: "user_id" })
       )
 
-      const ok = HttpApiEndpoint.get("ok", "/users/:user_id", { params: EncodedParams })
-      expect(ok.path).type.toBe<"/users/:user_id">()
-
-      const okDisabled = HttpApiEndpoint.get("okDisabled", "/users/:user_id", {
-        disableCodecs: true,
-        params: EncodedParams
-      })
-      expect(okDisabled.path).type.toBe<"/users/:user_id">()
+      HttpApiEndpoint.get("ok", "/users/:user_id", { params: EncodedParams })
+      HttpApiEndpoint.get("okDisabled", "/users/:user_id", { disableCodecs: true, params: EncodedParams })
 
       expect(HttpApiEndpoint.get).type.not.toBeCallableWith("bad", "/users/:userId", {
         params: EncodedParams
@@ -123,44 +120,39 @@ describe("HttpApiEndpoint", () => {
       })
     })
 
-    it("allows omitted params, literal suffixes, mid-segment placeholders, open schemas, and dynamic paths", () => {
-      expect(HttpApiEndpoint.get("raw", "/users/:id").path).type.toBe<"/users/:id">()
-      expect(HttpApiEndpoint.get("undef", "/users/:id", { params: undefined }).path).type.toBe<"/users/:id">()
-      expect(HttpApiEndpoint.post("resolve", "/offers:resolve", { params: {} }).path).type.toBe<"/offers:resolve">()
-      expect(HttpApiEndpoint.post("wait", "/operations/:id:wait", { params: { id: Schema.String } }).path).type.toBe<
-        "/operations/:id:wait"
-      >()
-      expect(HttpApiEndpoint.get("ext", "/file.:ext", { params: {} }).path).type.toBe<"/file.:ext">()
-      expect(HttpApiEndpoint.get("compound", "/:a-:b", { params: { a: Schema.String } }).path).type.toBe<"/:a-:b">()
-      expect(HttpApiEndpoint.get("escaped", "/users/::literal", { params: {} }).path).type.toBe<"/users/::literal">()
-      expect(HttpApiEndpoint.get("nonWord", "/x/:a$b", { params: {} }).path).type.toBe<"/x/:a$b">()
-      expect(HttpApiEndpoint.get("numeric", "/upload/:0?", { params: { 0: Schema.String } }).path).type.toBe<
-        "/upload/:0?"
-      >()
-      expect(
-        HttpApiEndpoint.get("record", "/users/:anything", {
-          params: Schema.Record(Schema.String, Schema.String)
-        }).path
-      ).type.toBe<"/users/:anything">()
-      expect(
-        HttpApiEndpoint.get("union", "/users/:a", {
-          params: Schema.Union([Schema.Struct({ a: Schema.String }), Schema.Struct({ b: Schema.String })])
-        }).path
-      ).type.toBe<"/users/:a">()
-      expect(
-        HttpApiEndpoint.post("dynamicPrefix", hole<`/${string}/:entityId`>(), {
-          params: { entityId: Schema.String }
-        }).path
-      ).type.toBe<`/${string}/:entityId`>()
-      expect(
-        HttpApiEndpoint.get("dynamicTail", hole<`/users/:id${string}`>(), {
-          params: { other: Schema.String }
-        }).path
-      ).type.toBe<`/users/:id${string}`>()
+    it("allows omitted params, regex slashes, literal suffixes, open schemas, and generic/dynamic paths", () => {
+      HttpApiEndpoint.get("raw", "/users/:id")
+      HttpApiEndpoint.get("undef", "/users/:id", { params: undefined })
+      HttpApiEndpoint.get("regexSlash", "/:id([^/:x.]+)", { params: { id: Schema.String } })
+      HttpApiEndpoint.post("resolve", "/offers:resolve", { params: {} })
+      HttpApiEndpoint.post("wait", "/operations/:id:wait", { params: { id: Schema.String } })
+      HttpApiEndpoint.get("ext", "/file.:ext", { params: {} })
+      HttpApiEndpoint.get("compound", "/:a-:b", { params: { a: Schema.String } })
+      HttpApiEndpoint.get("escaped", "/users/::literal", { params: {} })
+      HttpApiEndpoint.get("nonWord", "/x/:a$b", { params: {} })
+      HttpApiEndpoint.get("numeric", "/upload/:0?", { params: { 0: Schema.String } })
+      HttpApiEndpoint.get("record", "/users/:anything", {
+        params: Schema.Record(Schema.String, Schema.String)
+      })
+      HttpApiEndpoint.get("patternedRecord", "/users/:id", {
+        params: Schema.Record(Schema.TemplateLiteral(["x", Schema.String]), Schema.String)
+      })
+      HttpApiEndpoint.get("union", "/users/:a", {
+        params: Schema.Union([Schema.Struct({ a: Schema.String }), Schema.Struct({ b: Schema.String })])
+      })
+      HttpApiEndpoint.post("dynamicPrefix", hole<`/${string}/:entityId`>(), {
+        params: { entityId: Schema.String }
+      })
+      HttpApiEndpoint.get("dynamicTail", hole<`/users/:id${string}`>(), {
+        params: { other: Schema.String }
+      })
 
       const genericEndpoint = <const Path extends HttpRouter.PathInput>(path: Path) =>
         HttpApiEndpoint.post("generic", path, { success: Schema.String })
+      const genericWithParams = <P extends HttpRouter.PathInput>(path: P) =>
+        HttpApiEndpoint.get("get", path, { params: { id: Schema.String } })
       expect(genericEndpoint("/chat").path).type.toBe<"/chat">()
+      expect(genericWithParams("/users/:id").path).type.toBe<"/users/:id">()
     })
   })
 

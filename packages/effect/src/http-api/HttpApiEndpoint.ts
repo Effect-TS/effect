@@ -1232,7 +1232,7 @@ type PathParamWordChar =
   | "9"
   | "_"
 
-type PathParamTerminator = "?" | "(" | "." | ":" | "-"
+type PathParamTerminator = "/" | "?" | "(" | "." | ":" | "-"
 
 type ParsePathParamName<Rest extends string, Acc extends string = ""> = Rest extends "" ? Acc extends "" ? never : Acc
   : Rest extends `${infer Char}${infer Tail}` ?
@@ -1243,8 +1243,25 @@ type ParsePathParamName<Rest extends string, Acc extends string = ""> = Rest ext
 
 type SegmentPathParam<Segment extends string> = Segment extends `:${infer Rest}` ? ParsePathParamName<Rest> : never
 
+type SkipParens<S extends string, Depth extends ReadonlyArray<unknown> = [unknown]> = Depth extends [] ? S
+  : S extends `\\${infer _Esc}${infer Rest}` ? SkipParens<Rest, Depth>
+  : S extends `${infer Char}${infer Rest}` ? Char extends "(" ? SkipParens<Rest, [...Depth, unknown]>
+    : Char extends ")" ? Depth extends [unknown, ...infer NextDepth] ? SkipParens<Rest, NextDepth> : Rest
+    : SkipParens<Rest, Depth>
+  : ""
+
+type NextSegment<S extends string> = S extends `${infer Before}/${infer After}` ?
+  Before extends `${string}:${string}(${infer Inside}` ? NextSegment<SkipParens<`${Inside}/${After}`>>
+  : After
+  : ""
+
+type PathParamNamesWithParens<Path extends string, Acc extends string = never> = Path extends `${string}:${string}` ?
+  PathParamNamesWithParens<NextSegment<Path>, Acc | SegmentPathParam<Path>>
+  : Acc
+
 type PathParamNames<Path extends string, Acc extends string = never> = Path extends `${string}:${string}` ?
-  Path extends `${infer Segment}/${infer Rest}` ? PathParamNames<Rest, Acc | SegmentPathParam<Segment>>
+  Path extends `${string}(${string}` ? PathParamNamesWithParens<Path, Acc>
+  : Path extends `${infer Segment}/${infer Rest}` ? PathParamNames<Rest, Acc | SegmentPathParam<Segment>>
   : Acc | SegmentPathParam<Path>
   : Acc
 
@@ -1252,12 +1269,13 @@ type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : 
 
 type KeyToString<K> = K extends string | number ? `${K}` : never
 
+type HasIndexSignature<K extends PropertyKey> = K extends unknown ? ({} extends Record<K, never> ? true : false) : never
+
 type ClosedEncodedKeys<T> = 0 extends 1 & T ? string
   : [unknown] extends [T] ? string
   : true extends IsUnion<T> ? string
   : [T] extends [ReadonlyArray<any> | ((...args: ReadonlyArray<any>) => any)] ? string
-  : [T] extends [object] ? string extends keyof T ? string
-    : symbol extends keyof T ? string
+  : [T] extends [object] ? true extends HasIndexSignature<keyof T> ? string
     : KeyToString<keyof T>
   : string
 
@@ -1265,18 +1283,20 @@ type DeclaredParamKeys<Params> = 0 extends 1 & Params ? string
   : [Params] extends [never] ? string
   : true extends IsUnion<Params> ? string
   : [Params] extends [Schema.toCodecStringTree<infer Inner>] ? DeclaredParamKeys<Inner>
-  : [Params] extends [Schema.Struct<infer Fields>] ? string extends keyof Fields ? string
+  : [Params] extends [Schema.Struct<infer Fields>] ? true extends HasIndexSignature<keyof Fields> ? string
     : KeyToString<keyof Fields>
   : [Params] extends [Schema.Constraint] ? ClosedEncodedKeys<Params["Encoded"]>
   : ClosedEncodedKeys<Params>
 
+type PathParamKey<Path extends string, Params> = Path extends `${string}:${string}` ?
+  [Exclude<PathParamNames<Path>, DeclaredParamKeys<Params>>] extends [never] ? "ok" : "err"
+  : "ok"
+
 type ValidatePathParams<Path extends string, Params> = [Params] extends [never] ? unknown
-  : [PathParamNames<Path>] extends [infer Required extends string] ? [Required] extends [never] ? unknown
-    : [Exclude<Required, DeclaredParamKeys<Params>>] extends [infer Missing extends string] ?
-      [Missing] extends [never] ? unknown
-      : { readonly "~missing path params": Missing }
-    : unknown
-  : unknown
+  : {
+    readonly ok: unknown
+    readonly err: { readonly "~missing path params": Exclude<PathParamNames<Path>, DeclaredParamKeys<Params>> }
+  }[PathParamKey<Path, Params>]
 
 type ErrorSchema<S> = S extends HttpApiSchema.WithHeaders<infer Inner, Schema.Top> ? Inner : S
 
