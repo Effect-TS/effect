@@ -7981,13 +7981,14 @@ export const updateContext: {
   f: (context: Context.Context<R2>) => Context.Context<Env>
 ): Channel<OutElem, InElem, OutErr, InErr, OutDone, InDone, R2> =>
   fromTransform((upstream, scope) =>
-    Effect.contextWith((context: Context.Context<R2>) =>
-      Effect.map(
-        // the upstream is not part of the channel: it is pulled in the context around it
-        Effect.updateContext(toTransform(self)(Effect.updateContext(upstream, () => context), scope), f),
-        Effect.updateContext(f)
+    Effect.contextWith((context: Context.Context<R2>) => {
+      const updated = f(context)
+      const update = (current: Context.Context<R2>) => current === context ? updated : f(current)
+      return Effect.map(
+        Effect.updateContext(toTransform(self)(Effect.updateContext(upstream, constant(context)), scope), update),
+        Effect.updateContext(update)
       )
-    )
+    })
   ))
 
 /**
