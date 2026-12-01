@@ -2,4 +2,4 @@
 "@effect/ai-anthropic": patch
 ---
 
-Add `stopDetails` to Anthropic finish part metadata, so refusals expose their `category` and `explanation`.
+Expose Anthropic refusal `stop_details` as `metadata.anthropic.stopDetails` on finish parts (defaulting to `null`).

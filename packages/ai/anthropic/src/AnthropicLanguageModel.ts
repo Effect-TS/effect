@@ -2153,6 +2153,10 @@ const makeStreamResponse = Effect.fnUntraced(
               stopSequence = event.message.stop_sequence
             }
 
+            if (Predicate.isNotNullish(event.message.stop_details)) {
+              stopDetails = event.message.stop_details
+            }
+
             if (Predicate.isNotNull(event.message.stop_reason)) {
               finishReason = InternalUtilities.resolveFinishReason(event.message.stop_reason)
             }

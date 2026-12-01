@@ -1059,9 +1059,10 @@ describe("AnthropicLanguageModel", () => {
         )
       }))
 
-    it.effect("exposes refusal stop details on the finish part", () =>
+    it.effect("exposes refusal stop details on the finish part and defaults to null", () =>
       Effect.gen(function*() {
         const stopDetails = { type: "refusal", category: "cyber", explanation: "Declined." } as const
+        let call = 0
         const layer = AnthropicClient.layer({ apiKey: Redacted.make("sk-test-key") }).pipe(
           Layer.provide(Layer.succeed(
             HttpClient.HttpClient,
@@ -1082,7 +1083,9 @@ describe("AnthropicLanguageModel", () => {
                 },
                 {
                   type: "message_delta",
-                  delta: { stop_reason: "refusal", stop_sequence: null, stop_details: stopDetails },
+                  delta: call++ === 0
+                    ? { stop_reason: "refusal", stop_sequence: null, stop_details: stopDetails }
+                    : { stop_reason: "end_turn", stop_sequence: null },
                   usage: { output_tokens: 1 }
                 },
                 { type: "message_stop" }
@@ -1091,17 +1094,21 @@ describe("AnthropicLanguageModel", () => {
           ))
         )
 
-        const parts = yield* LanguageModel.streamText({ prompt: "Hello" }).pipe(
+        const run = LanguageModel.streamText({ prompt: "Hello" }).pipe(
           Stream.runCollect,
           Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
           Effect.provide(layer)
         )
-        const finish = globalThis.Array.from(parts).find((part) => part.type === "finish")
-        assert.strictEqual(finish?.type === "finish" ? finish.reason : undefined, "content-filter")
-        assert.deepStrictEqual(
-          finish?.type === "finish" ? finish.metadata.anthropic?.stopDetails : undefined,
-          stopDetails
-        )
+
+        const refused = (yield* run).find((part) => part.type === "finish")
+        assertDefined(refused)
+        assert.strictEqual(refused.reason, "content-filter")
+        assert.deepStrictEqual(refused.metadata.anthropic?.stopDetails, stopDetails)
+
+        const completed = (yield* run).find((part) => part.type === "finish")
+        assertDefined(completed)
+        assert.strictEqual(completed.reason, "stop")
+        assert.isNull(completed.metadata.anthropic?.stopDetails)
       }))
   })
 
@@ -1422,9 +1429,10 @@ describe("AnthropicLanguageModel", () => {
         assert.strictEqual(response.finishReason, "length")
       }))
 
-    it.effect("exposes refusal stop details on the finish part", () =>
+    it.effect("exposes refusal stop details on the finish part and defaults to null", () =>
       Effect.gen(function*() {
         const stopDetails = { type: "refusal", category: "cyber", explanation: "Declined." } as const
+        let call = 0
         const layer = AnthropicClient.layer({ apiKey: Redacted.make("sk-test-key") }).pipe(
           Layer.provide(Layer.succeed(
             HttpClient.HttpClient,
@@ -1435,25 +1443,31 @@ describe("AnthropicLanguageModel", () => {
                 role: "assistant",
                 model: "claude-sonnet-4-20250514",
                 content: [],
-                stop_reason: "refusal",
-                stop_sequence: null,
-                stop_details: stopDetails,
+                ...(call++ === 0
+                  ? { stop_reason: "refusal", stop_sequence: null, stop_details: stopDetails }
+                  : { stop_reason: "end_turn", stop_sequence: null }),
                 usage: { input_tokens: 3, output_tokens: 1 }
               }))
             )
           ))
         )
 
-        const response = yield* LanguageModel.generateText({ prompt: "Hello" }).pipe(
+        const run = LanguageModel.generateText({ prompt: "Hello" }).pipe(
           Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
           Effect.provide(layer)
         )
-        const finish = response.content.find((part) => part.type === "finish")
-        assert.strictEqual(response.finishReason, "content-filter")
-        assert.deepStrictEqual(
-          finish?.type === "finish" ? finish.metadata.anthropic?.stopDetails : undefined,
-          stopDetails
-        )
+
+        const refused = yield* run
+        const refusedFinish = refused.content.find((part) => part.type === "finish")
+        assertDefined(refusedFinish)
+        assert.strictEqual(refused.finishReason, "content-filter")
+        assert.deepStrictEqual(refusedFinish.metadata.anthropic?.stopDetails, stopDetails)
+
+        const completed = yield* run
+        const completedFinish = completed.content.find((part) => part.type === "finish")
+        assertDefined(completedFinish)
+        assert.strictEqual(completed.finishReason, "stop")
+        assert.isNull(completedFinish.metadata.anthropic?.stopDetails)
       }))
 
     it.effect("reports total input tokens and cache usage on the span", () =>
