@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Allow `Ini.parse` to read sections whose names match earlier scalar keys.
+Fix `Ini.parse` to replace earlier non-section values when a matching section header follows.

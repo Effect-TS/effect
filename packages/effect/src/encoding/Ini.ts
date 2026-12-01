@@ -28,6 +28,9 @@
 
 const hasOwn = Object.prototype.hasOwnProperty
 
+const isSection = (value: unknown): value is Record<string, any> =>
+  typeof value === "object" && value !== null && Object.getPrototypeOf(value) === null
+
 const splitSections = (value: string): Array<string> => {
   const sections: Array<string> = []
   let start = 0
@@ -113,10 +116,10 @@ export const parse = (input: string): Record<string, unknown> => {
       if (section === "__proto__") {
         current = Object.create(null)
       } else {
-        const existing = output[section]
-        current = typeof existing === "object" && existing !== null
-          ? existing
-          : (output[section] = Object.create(null))
+        if (!isSection(output[section])) {
+          output[section] = Object.create(null)
+        }
+        current = output[section]
       }
       continue
     }
@@ -154,7 +157,7 @@ export const parse = (input: string): Record<string, unknown> => {
 
   const remove: Array<string> = []
   for (const section of Object.keys(output)) {
-    if (typeof output[section] !== "object" || output[section] === null || Array.isArray(output[section])) {
+    if (!isSection(output[section])) {
       continue
     }
 
@@ -166,7 +169,7 @@ export const parse = (input: string): Record<string, unknown> => {
       if (part === "__proto__") {
         continue
       }
-      if (!hasOwn.call(current, part) || typeof current[part] !== "object" || current[part] === null) {
+      if (!isSection(current[part])) {
         current[part] = Object.create(null)
       }
       current = current[part]
