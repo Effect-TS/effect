@@ -437,7 +437,7 @@ export class OtelSpan implements Tracer.Span {
     this.parent = fromActive ? getOtelParent(traceApi, active, options.annotations) : options.parent
     const parentContext = Option.isNone(this.parent) ?
       Otel.trace.deleteSpan(active) :
-      // Keep the active span object: some SDKs, such as Sentry, record children on it.
+      // Preserve the active span object: Sentry records children on it.
       fromActive && !overridesTraceContext(options.annotations) ?
       active :
       populateContext(active, this.parent.value, options.annotations)
