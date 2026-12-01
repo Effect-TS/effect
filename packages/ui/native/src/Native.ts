@@ -899,8 +899,6 @@ export type ClickPayload = PointerPayload | { readonly pointerId?: undefined }
  * @since 4.2.0
  */
 export interface ScrollPayload {
-  /** @internal The platform delivering the scroll event. */
-  readonly platform?: string | undefined
   readonly x: number
   readonly y: number
   readonly contentWidth: number
