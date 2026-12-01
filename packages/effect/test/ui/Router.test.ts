@@ -299,17 +299,10 @@ describe("Router", { concurrent: false }, () => {
       assert.deepStrictEqual(messages, [])
       assert.deepStrictEqual(history.entries(), ["/search?q=x&utm=1"])
 
-      // A same-route replace rewrites the current entry without starting a navigation.
-      assert.strictEqual(yield* router.navigate("/search?q=x&utm=2", { replace: true }), "navigated")
-      yield* Effect.yieldNow
-      assert.deepStrictEqual(messages, [x])
-      assert.deepStrictEqual(history.entries(), ["/search?q=x&utm=2"])
-      assert.strictEqual(router.location().url, "/search?q=x&utm=2")
-      assert.strictEqual(router.location().seq, 0)
-
+      // A typed same-route replace rewrites the current entry without starting a navigation.
       assert.strictEqual(yield* router.replace(x), "navigated")
       yield* Effect.yieldNow
-      assert.deepStrictEqual(messages, [x])
+      assert.deepStrictEqual(messages, [])
       assert.deepStrictEqual(history.entries(), ["/search?q=x"])
       assert.strictEqual(router.location().url, "/search?q=x")
       assert.strictEqual(router.location().seq, 0)
@@ -319,18 +312,19 @@ describe("Router", { concurrent: false }, () => {
       yield* router.navigate("/search?q=x#top")
       yield* router.navigate("/search?q=x#top")
       yield* Effect.yieldNow
-      assert.deepStrictEqual(messages, [x, x, x])
+      assert.deepStrictEqual(messages, [x, x])
       assert.deepStrictEqual(hashes, ["#top", "#top"])
       assert.deepStrictEqual(history.entries(), [
         "/search?q=x",
         "/search?q=x#top"
       ])
 
-      // A query-only rewrite keeps the fragment without triggering onHash; a hash change still does.
-      yield* router.navigate("/search?q=x&utm=2#top", { replace: true })
+      // A query-only href replace rewrites the entry and publishes once without calling onHash; a hash change still does.
+      assert.strictEqual(yield* router.navigate("/search?q=x&utm=2#top", { replace: true }), "navigated")
       yield* Effect.yieldNow
-      assert.deepStrictEqual(messages, [x, x, x, x])
+      assert.deepStrictEqual(messages, [x, x, x])
       assert.strictEqual(router.location().url, "/search?q=x&utm=2")
+      assert.strictEqual(router.location().seq, 0)
       assert.deepStrictEqual(hashes, ["#top", "#top"])
       assert.deepStrictEqual(history.entries(), [
         "/search?q=x",
