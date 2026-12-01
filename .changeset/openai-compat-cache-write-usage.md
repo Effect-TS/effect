@@ -2,4 +2,4 @@
 "@effect/ai-openai-compat": patch
 ---
 
-Preserve prompt cache write token usage from `prompt_tokens_details` and subtract cache writes from uncached input tokens in `OpenAiLanguageModel`.
+Report prompt cache writes as `inputTokens.cacheWrite` and exclude them from `inputTokens.uncached` in `OpenAiLanguageModel`. When the provider omits cache writes, token usage is unchanged.
