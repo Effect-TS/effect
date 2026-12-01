@@ -6772,7 +6772,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `CommandExecutor.ProcessTypeId` -> `none`: The ChildProcessHandle marker is internal in v4; use the ChildProcessHandle interface.
 
-- `CommandExecutor.Signal` -> `ChildProcess.Signal`: Moved to effect/process/ChildProcess.
+- `CommandExecutor.Signal` -> `ChildProcess.Signal`: Moved to effect/process/ChildProcess. It adds `SIGEMT`, so include it in exhaustive switches and lookup tables.
 
 - `CommandExecutor.TypeId` -> `none`: The Context.Service class replaces the public executor type-id alias.
 
