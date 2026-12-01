@@ -1483,7 +1483,7 @@ const watch = (
 
     const focusActive = (
       scroll: boolean,
-      visible: boolean | undefined = current.scroll
+      visible: boolean | undefined
     ) => {
       if (!current.open) return
       const item = current.active === null
@@ -1969,7 +1969,7 @@ const watch = (
         (next.active !== previous.active ||
           (next.scroll && next.trigger !== previous.trigger))
       ) {
-        focusActive(next.scroll)
+        focusActive(next.scroll, next.scroll)
       }
       const switched = next.open && next.trigger !== viewportKey &&
         viewportKey !== null && next.trigger !== null

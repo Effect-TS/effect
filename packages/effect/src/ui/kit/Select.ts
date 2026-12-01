@@ -1051,7 +1051,7 @@ const watch = (
 
     const focusActive = (
       scroll: boolean,
-      visible: boolean | undefined = current.scroll
+      visible: boolean | undefined
     ) => {
       if (!current.open) return
       const item = current.active === null
@@ -1260,9 +1260,7 @@ const watch = (
         dragged = false
         opening()
       } else if (next.open && next.active !== previous.active) {
-        focusActive(
-          next.scroll
-        )
+        focusActive(next.scroll, next.scroll)
       }
       transition.follow(previous, next)
     }

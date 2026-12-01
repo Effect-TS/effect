@@ -79,4 +79,14 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     "A text field a pointer pick's dialog focuses draws a focus ring",
     field
   )
+
+  const checkbox = await focusRings(page, url + "menu.html?check", [
+    () => page.locator("#menu").click(),
+    () => banana().click()
+  ])
+  expect(
+    checkbox.at(-1)?.[0] === "#first" && checkbox.at(-1)?.[1] === false,
+    "An autofocus checkbox a pointer pick's dialog focuses ends without a focus ring",
+    checkbox
+  )
 }, { root: import.meta.dirname })

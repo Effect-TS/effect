@@ -42,6 +42,8 @@ const Page = Html.component({
         h.div(
           h.input.attr("id", "field"),
           select.trigger(h.button).children(select.value(h.span)),
+          h.button.attr("id", "open").on("click", Message.RequestedOpen())
+            .children("Open"),
           select.positioner(h.div).children(
             select.popup(h.div.class("popup")).children(
               ...items.map(({ label, value }) =>

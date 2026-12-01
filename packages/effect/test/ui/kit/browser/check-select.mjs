@@ -73,4 +73,17 @@ await run("select", async ({ browser, expect, failures, url }) => {
     "A keyboard open, move and pick draw a focus ring, through to the trigger",
     keyboard
   )
+
+  const consumer = await focusRings(
+    page,
+    url + "select.html",
+    ["Tab", "Tab", "Tab", "Enter"].map((key) => () => page.keyboard.press(key))
+  )
+  expect(
+    ringed(consumer, false).length === 0 &&
+      consumer.length === 4 &&
+      consumer.at(-1)?.[0] !== "#open",
+    "A keyboard-driven consumer open keeps the focus ring on the popup",
+    consumer
+  )
 }, { root: import.meta.dirname })

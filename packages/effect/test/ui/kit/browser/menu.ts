@@ -22,6 +22,7 @@ const ignored = () => undefined
 
 const search = new URLSearchParams(location.search)
 const field = search.has("field")
+const check = search.has("check")
 
 const Page = Html.component({
   name: "Page",
@@ -70,6 +71,10 @@ const Page = Html.component({
               dialog.popup(h.div).children(
                 field
                   ? h.input.attr("id", "first")
+                  : check
+                  ? dialog.initialFocus(
+                    h.input.attr("type", "checkbox").attr("id", "first")
+                  )
                   : h.button.attr("id", "first").children("First"),
                 dialog.close(h.button.attr("id", "close")).children("Close")
               )
