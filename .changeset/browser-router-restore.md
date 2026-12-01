@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Expose `restore` on `BrowserRouter.layer`, `BrowserRouter.layerHash`, and `Router.memory` in `effect/ui` to opt out of history state snapshots and restoration router-wide.
+Pass `restore: false` to `BrowserRouter.layer`, `BrowserRouter.layerHash`, or `Router.memory` to disable saving and restoring component state and query results for the whole router.
