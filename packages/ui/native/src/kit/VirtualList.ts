@@ -34,9 +34,9 @@
  * the scroll has laid out, or the items around a `scrollTo` target.
  * `scrollTo` jumps to its target after layout and as measured sizes move
  * the target, until the user drags. While items are measured or `keys` are
- * passed, the scroll keeps the first visible item in place as preceding
- * items change. `followEnd` jumps to the end when content grows while the
- * user is there. Both ignore `behavior`.
+ * passed, `maintainVisibleContentPosition` keeps the first visible item in
+ * place as preceding items change. `followEnd` jumps to the end when content
+ * grows while the user is there. Both ignore `behavior`.
  *
  * `scrolling` turns `true` when a drag begins and `false` when the
  * momentum after it ends, or 100ms after a drag that has none.
@@ -282,7 +282,7 @@ const shiftOf = (
   const { placed } = model
   const fallback = originOf(model, props)
   // Native lays fixed rows out as planned, also before `Fixed` arrives.
-  if (placed === null || props.measure === false || props.sticky?.length) {
+  if (placed === null || props.measure === false) {
     return fallback
   }
   const plan = given ?? Virtualizer.plan(model, props)
@@ -378,26 +378,6 @@ const aim = (
   }
 }
 
-// Native anchoring could follow a pinned header as it moves, so sticky lists
-// keep the visible row in place themselves.
-const anchorTarget = (model: Model, props: VirtualListProps) => {
-  const { position } = model
-  if (
-    !props.sticky?.length || position === null || model.viewport === 0 ||
-    following(model, props) || Virtualizer.waitingOf(model, props) !== null
-  ) return null
-  const target = position.key !== null && props.keys?.[position.index] !== position.key
-    ? Virtualizer.ScrollTarget.Key({ key: position.key })
-    : Virtualizer.ScrollTarget.Index({ index: position.index })
-  const top = Virtualizer.targetOf(model, props, { target })
-  if (top === null) return null
-  const to = Math.max(
-    0,
-    Math.round(originOf(model, props) + top + position.offset)
-  )
-  return Math.abs(model.scrollOffset - to) > 1 ? to : null
-}
-
 type Update = Component.Update<
   Model,
   Message,
@@ -447,7 +427,7 @@ type ItemOf<B extends View.PartTarget<"view">> = ReturnType<B["attr"]>
  *
  * `list` sets the scroll's `layout`, `scroll`, `contentSizeChange` and drag
  * and momentum handlers, `horizontal`, and `maintainVisibleContentPosition`
- * for non-sticky lists while items are measured or `keys` are passed.
+ * while items are measured or `keys` are passed.
  * `item` sets a `layout` handler, or with `measure: false` the item's size.
  *
  * @stability experimental
@@ -626,14 +606,8 @@ export const VirtualList = Native.component({
             Virtualizer.Message.RequestedScroll({ scrollTo: message.scrollTo })
           )
         )
-      case "Resolved": {
-        const offset = anchorTarget(model, props)
-        return offset === null ?
-          finish($, props, { model, events: [] }) :
-          $.run(
-            ScrollList.make({ offset, horizontal: props.horizontal === true })
-          )
-      }
+      case "Resolved":
+        return finish($, props, { model, events: [] })
       case "Fixed":
         return $.set({ ...model, placed: null })
       case "DragBegan": {
@@ -673,7 +647,7 @@ export const VirtualList = Native.component({
       ? null
       : Virtualizer.waitingOf(model, props)
     const target = held === null
-      ? anchorTarget(model, props)
+      ? null
       : Virtualizer.targetOf(model, withDefaults(props), held)
     return [
       fresh !== null &&
@@ -775,7 +749,7 @@ export const VirtualList = Native.component({
         return b.forward((node) => node.style({ [axis]: size }))
       }
       const key = Virtualizer.keyOf(props, index)
-      const first = !props.sticky?.length && index === anchor
+      const first = index === anchor
       return b.on("layout", ({ layout }) =>
         Message.LaidOutItem({
           epoch: plan.epoch,
@@ -843,7 +817,7 @@ export const VirtualList = Native.component({
           .on("momentumScrollEnd", Message.MomentumEnded())
           .forward((node) => {
             let scroll = horizontal ? node.horizontal() : node
-            if (anchored && !props.sticky?.length) {
+            if (anchored) {
               scroll = scroll.prop("maintainVisibleContentPosition", {
                 minIndexForVisible: 0
               })
