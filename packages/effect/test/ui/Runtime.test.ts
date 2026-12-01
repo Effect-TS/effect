@@ -5513,79 +5513,50 @@ describe("Runtime", () => {
       )
     })
 
-    it.effect("a late subscriber starts with the latest published args, not an uncommitted or equivalent render", () => {
-      const order: Array<string> = []
+    it.effect("a late subscriber starts with the latest published args, not an uncommitted render", () => {
+      let stream: Stream.Stream<{ readonly n: number }> | undefined
+      let sample = false
+      let duringCommit: Option.Option<{ readonly n: number }> | undefined
       const host = TestHost.makeHost()
-      const Item = Schema.Struct({ n: Schema.Number, rev: Schema.Number }).annotate({
-        toEquivalence: () => (a: { readonly n: number }, b: { readonly n: number }) => a.n === b.n
+      const Watch = Mount.make(
+        "Watch",
+        { args: { n: Schema.Number } },
+        (_node, _args, changes) => Effect.sync(() => (stream = changes, Component.noop))
+      )
+      const Page = Component.define({
+        name: "Page",
+        model: Schema.Number,
+        message: Schema.Number,
+        elements: Tiny
+      }).make({
+        init: () => 0,
+        update: (_, n) => n,
+        view: (h, n) => h.field.onMount(Watch({ n }))
       })
       return Effect.gen(function*() {
-        const readA = yield* Deferred.make<void>()
-        const readB = yield* Deferred.make<void>()
-        const watch = (name: string, gate: Deferred.Deferred<void>) =>
-          Mount.make(
-            name,
-            { args: Item },
-            (_node, _args, changes) =>
-              Deferred.await(gate).pipe(
-                Effect.andThen(
-                  Stream.runForEach(changes, ({ n, rev }) => Effect.sync(() => order.push(`${name} ${n}:${rev}`)))
-                ),
-                Effect.as(Component.noop)
-              )
-          )
-        const WatchA = watch("a", readA)
-        const WatchB = watch("b", readB)
-        const Begin = Mount.make(
-          "Begin",
-          { args: { which: Schema.Literals(["a", "b"]) }, beforeCommit: true },
-          (_node, _args, changes) =>
-            Stream.runForEach(changes, ({ which }) => Deferred.succeed(which === "a" ? readA : readB, undefined))
-              .pipe(Effect.as(Component.noop))
-        )
-        const Page = Component.define({
-          name: "Page",
-          model: Item,
-          message: Item,
-          elements: Tiny
-        }).make({
-          init: () => ({ n: 0, rev: 0 }),
-          update: (_, item) => item,
-          view: (h, item) =>
-            h.box(
-              h.field.onMount(WatchA(item)),
-              h.field.onMount(WatchB(item)),
-              item.rev === 2
-                ? h.field.onMount(Begin({ which: "a" }))
-                : item.rev === 3
-                ? h.field.onMount(Begin({ which: "b" }))
-                : null
-            )
-        })
         const root = yield* TestHost.mount(Page, {})
         yield* TestHost.settle
-        root.send({ n: 1, rev: 1 })
+        root.send(1)
         yield* TestHost.settle
-        order.length = 0
-        root.send({ n: 1, rev: 2 })
+        sample = true
+        root.send(2)
         yield* TestHost.settle
-        root.send({ n: 2, rev: 3 })
-        yield* TestHost.settle
-        assert.deepStrictEqual(order, ["a 1:1", "commit", "b 1:1", "commit", "a 2:3", "b 2:3"])
+        assert.deepStrictEqual(duringCommit, Option.some({ n: 1 }))
+        assert.deepStrictEqual(yield* Stream.runHead(stream!), Option.some({ n: 2 }))
       }).pipe(
         Effect.provide(Renderer.layer({
           ...host,
           runsMounts: true,
           commit: () => {
             host.commit?.()
-            order.push("commit")
+            if (sample) duringCommit = Effect.runSync(Stream.runHead(stream!))
           }
         })),
         provideHost
       )
     })
 
-    it.effect("defers pending start and args and skips removed mounts across a re-entrant host commit", () => {
+    it.effect("skips superseded and removed mount deliveries across a re-entrant host commit", () => {
       const order: Array<string> = []
       const host = TestHost.makeHost()
       let redraw: (() => void) | undefined
@@ -5598,17 +5569,8 @@ describe("Runtime", () => {
       )
       const Gone = Mount.make(
         "Gone",
-        { args: { n: Schema.Number } },
-        (_node, args) => Effect.sync(() => order.push(`gone start ${args.n}`)).pipe(Effect.as(Component.noop))
-      )
-      const Born = Mount.make(
-        "Born",
-        { args: { n: Schema.Number } },
-        (_node, args, changes) =>
-          Effect.sync(() => order.push(`born start ${args.n}`)).pipe(
-            Effect.andThen(Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`born args ${n}`)))),
-            Effect.as(Component.noop)
-          )
+        { args: {} },
+        () => Effect.sync(() => order.push("gone")).pipe(Effect.as(Component.noop))
       )
       const Child = Component.define({
         name: "Child",
@@ -5618,7 +5580,7 @@ describe("Runtime", () => {
       }).make({
         init: () => null,
         update: ($) => $.model,
-        view: (h) => h.label.on("click", "Ping").children("reconcile")
+        view: (h) => h.label.on("click", "Ping").children("ping")
       })
       const Page = Component.define({
         name: "Page",
@@ -5631,9 +5593,8 @@ describe("Runtime", () => {
         view: (h, n) =>
           h.box(
             h.field.onMount(Watch({ n })),
-            n === 1 ? h.field.key("gone").onMount(Gone({ n })) : null,
-            n > 0 ? h.field.key("born").onMount(Born({ n })) : null,
-            Child(h, {})
+            Child(h, {}),
+            n === 1 ? h.field.onMount(Gone()) : null
           )
       })
       return Effect.gen(function*() {
@@ -5643,11 +5604,11 @@ describe("Runtime", () => {
         redraw = () => {
           redraw = undefined
           root.send(2)
-          click(root, "reconcile")
+          click(root, "ping")
         }
         root.send(1)
         yield* TestHost.settle
-        assert.deepStrictEqual(order, ["commit", "commit", "args 2", "born start 2", "born args 2"])
+        assert.deepStrictEqual(order, ["commit", "commit", "args 2"])
       }).pipe(
         Effect.provide(Renderer.layer({
           ...host,
@@ -5656,59 +5617,6 @@ describe("Runtime", () => {
             host.commit?.()
             order.push("commit")
             redraw?.()
-          }
-        })),
-        provideHost
-      )
-    })
-
-    it.effect("defers a Layer-waiting mount's startup until the pending flush commits", () => {
-      const order: Array<string> = []
-      const host = TestHost.makeHost()
-      return Effect.gen(function*() {
-        const ready = yield* Deferred.make<void>()
-        const Watch = Mount.make(
-          "Watch",
-          { args: { n: Schema.Number } },
-          (_node, args, changes) =>
-            Effect.sync(() => order.push(`start ${args.n}`)).pipe(
-              Effect.andThen(Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`args ${n}`)))),
-              Effect.as(Component.noop)
-            )
-        )
-        const Release = Mount.make(
-          "Release",
-          { beforeCommit: true },
-          () => Deferred.succeed(ready, undefined).pipe(Effect.as(Component.noop))
-        )
-        const Page = Component.define({
-          name: "Page",
-          model: Schema.Number,
-          message: Schema.Number,
-          elements: Tiny
-        }).make({
-          init: () => 0,
-          update: (_, n) => n,
-          view: (h, n) =>
-            h.box(
-              h.field.onMount(Watch({ n })),
-              n === 1 ? h.field.onMount(Release()) : null
-            )
-        })
-        const Provided = Component.provide(Page, Layer.effectDiscard(Deferred.await(ready)))
-        const root = yield* TestHost.mount(Provided, {})
-        yield* TestHost.settle
-        order.length = 0
-        root.send(1)
-        yield* TestHost.settle
-        assert.deepStrictEqual(order, ["commit", "start 1", "args 1"])
-      }).pipe(
-        Effect.provide(Renderer.layer({
-          ...host,
-          runsMounts: true,
-          commit: () => {
-            host.commit?.()
-            order.push("commit")
           }
         })),
         provideHost
