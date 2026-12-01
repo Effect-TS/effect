@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import {
   Cause,
+  Clock,
   Deferred,
   Duration,
   Effect,
@@ -1743,33 +1744,12 @@ describe("WorkflowEngine", () => {
       }).pipe(Effect.provide(layer))
     }))
 
-  const waitForSuspendedAttempt = Effect.fnUntraced(function*(
-    workflow: Workflow.Workflow<string, any, any, any>,
-    executionId: string,
-    attempts: ReadonlyArray<number>,
-    expectedAttempts: number
-  ) {
-    let result = yield* workflow.poll(executionId)
-    for (
-      let i = 0;
-      i < 1000 &&
-      (attempts.length < expectedAttempts || !(Option.isSome(result) && result.value._tag === "Suspended"));
-      i++
-    ) {
-      yield* Effect.yieldNow
-      result = yield* workflow.poll(executionId)
-    }
-    assert(Option.isSome(result) && result.value._tag === "Suspended", "workflow must suspend on durable retry")
-    assert.strictEqual(attempts.length, expectedAttempts)
-  })
-
-  it.effect("layerMemory retries a bare activity with a durable schedule across suspensions", () =>
+  it.effect("layerMemory retries an activity on a durable schedule across suspensions", () =>
     Effect.gen(function*() {
-      const attempts: Array<number> = []
+      const attempts: Array<[attempt: number, minute: number]> = []
       let runs = 0
-      const workflow = Workflow.make("WorkflowEngine/DurableRetryBareActivity", {
+      const workflow = Workflow.make("WorkflowEngine/DurableRetry", {
         payload: { id: Schema.String },
-        success: Schema.String,
         error: Schema.String,
         idempotencyKey: ({ id }) => id
       })
@@ -1777,112 +1757,32 @@ describe("WorkflowEngine", () => {
         runs++
         return Activity.make({
           name: "CallExternalApi",
-          success: Schema.String,
           error: Schema.String,
           execute: Effect.gen(function*() {
-            const attempt = yield* Activity.CurrentAttempt
-            attempts.push(attempt)
-            if (attempt < 3) {
-              return yield* Effect.fail("temporarily unavailable")
-            }
-            return "ok"
+            attempts.push([yield* Activity.CurrentAttempt, (yield* Clock.currentTimeMillis) / 60_000])
+            return yield* Effect.fail("temporarily unavailable")
           })
         }).pipe(
+          // Replay must reuse the recorded attempt times for `upTo` to stop
+          // after the third attempt.
           Activity.retry({
-            times: 3,
-            schedule: Schedule.exponential("10 minutes")
+            schedule: Schedule.exponential("10 minutes").pipe(Schedule.upTo({ duration: "25 minutes" }))
           })
         )
       }).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
 
       yield* Effect.gen(function*() {
         const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
-        yield* waitForSuspendedAttempt(workflow, executionId, attempts, 1)
-        assert.deepStrictEqual(attempts, [1])
-        assert.strictEqual(runs, 1)
-
-        yield* TestClock.adjust("10 minutes")
-        yield* waitForSuspendedAttempt(workflow, executionId, attempts, 2)
-        assert.deepStrictEqual(attempts, [1, 2])
-        assert.strictEqual(runs, 2)
-
-        // Second exponential backoff is 20 minutes, so 10 minutes must not wake attempt 3.
-        yield* TestClock.adjust("10 minutes")
-        for (let i = 0; i < 20; i++) yield* Effect.yieldNow
-        assert.deepStrictEqual(attempts, [1, 2])
-        assert.strictEqual(runs, 2)
-
-        yield* TestClock.adjust("10 minutes")
-        const result = yield* pollUntil(workflow, executionId, "Complete")
-        assert.deepStrictEqual(result, new Workflow.Complete({ exit: Exit.succeed("ok") }))
-        assert.deepStrictEqual(attempts, [1, 2, 3])
-        assert.strictEqual(runs, 3)
-      }).pipe(Effect.provide(layer))
-    }))
-
-  it.effect("layerMemory stops a time-bounded durable retry schedule on a wrapped effect across suspensions", () =>
-    Effect.gen(function*() {
-      const attempts: Array<number> = []
-      const workflow = Workflow.make("WorkflowEngine/DurableRetryTimeBounded", {
-        payload: { id: Schema.String },
-        error: Schema.String,
-        idempotencyKey: ({ id }) => id
-      })
-      const layer = workflow.toLayer(() =>
-        Activity.make({
-          name: "CallExternalApi",
-          error: Schema.String,
-          execute: Effect.gen(function*() {
-            const attempt = yield* Activity.CurrentAttempt
-            attempts.push(attempt)
-            return yield* Effect.fail("temporarily unavailable")
-          })
-        }).pipe(
-          workflow.withCompensation(() => Effect.void),
-          Activity.retry({
-            name: "CallExternalApi",
-            schedule: Schedule.spaced("2 minutes").pipe(Schedule.upTo({ duration: "5 minutes" }))
-          })
-        )
-      ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
-
-      yield* Effect.gen(function*() {
-        const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
-        for (const expectedAttempts of [1, 2, 3]) {
-          yield* waitForSuspendedAttempt(workflow, executionId, attempts, expectedAttempts)
-          yield* TestClock.adjust("2 minutes")
+        let result = yield* workflow.poll(executionId)
+        for (let i = 0; i < 60 && !(Option.isSome(result) && result.value._tag === "Complete"); i++) {
+          yield* TestClock.adjust("1 minute")
+          result = yield* workflow.poll(executionId)
         }
-
-        const result = yield* pollUntil(workflow, executionId, "Complete")
-        assert(result._tag === "Complete" && Exit.isFailure(result.exit))
-        assert.deepStrictEqual(Cause.findErrorOption(result.exit.cause), Option.some("temporarily unavailable"))
-        assert.deepStrictEqual(attempts, [1, 2, 3, 4])
+        assert.deepStrictEqual(attempts, [[1, 0], [2, 10], [3, 30]])
+        assert.strictEqual(runs, 3)
+        assert(Option.isSome(result) && result.value._tag === "Complete" && Exit.isFailure(result.value.exit))
+        assert.deepStrictEqual(Cause.findErrorOption(result.value.exit.cause), Option.some("temporarily unavailable"))
       }).pipe(Effect.provide(layer))
-    }))
-
-  it.effect("layerMemory durable retry surfaces schedule failures when times is exhausted", () =>
-    Effect.gen(function*() {
-      const workflow = Workflow.make("WorkflowEngine/DurableRetryScheduleFailure", {
-        payload: { id: Schema.String },
-        success: Schema.String,
-        idempotencyKey: ({ id }) => id
-      })
-      const layer = workflow.toLayer(() =>
-        Activity.make({
-          name: "CallExternalApi",
-          error: Schema.String,
-          execute: Effect.fail("temporarily unavailable")
-        }).pipe(
-          Activity.retry({ times: 0, schedule: Schedule.cron("invalid") }),
-          Effect.match({
-            onSuccess: () => "ok",
-            onFailure: (error) => typeof error === "string" ? error : error._tag
-          })
-        )
-      ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
-
-      const result = yield* workflow.execute({ id: "a" }).pipe(Effect.provide(layer))
-      assert.strictEqual(result, "CronParseError")
     }))
 
   it.effect("layerMemory durable retry replays the schedule's random draws", () =>

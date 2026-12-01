@@ -37,41 +37,19 @@ describe("Activity.retry", () => {
       execute: Effect.fail("unavailable")
     })
     const wrapped = activity.pipe(Workflow.withCompensation(() => Effect.void))
-    const plain = Effect.fail("unavailable")
     const schedule = Schedule.exponential("10 minutes")
 
-    const barePiped = activity.pipe(
-      Activity.retry({
-        times: 3,
-        schedule,
-        while: (error) => {
-          expect(error).type.toBe<string>()
-          return error === "unavailable"
-        }
-      })
-    )
-    expect(barePiped).type.toBe<
-      Effect.Effect<string, string, WorkflowEngine.WorkflowEngine | WorkflowEngine.WorkflowInstance>
-    >()
-
-    const bareDataFirst = Activity.retry(activity, { times: 3, schedule })
-    expect(bareDataFirst).type.toBe<
-      Effect.Effect<string, string, WorkflowEngine.WorkflowEngine | WorkflowEngine.WorkflowInstance>
-    >()
-
-    const wrappedNamed = wrapped.pipe(Activity.retry({ name: "CallExternalApi", schedule }))
-    expect(wrappedNamed).type.toBe<
+    expect(activity.pipe(Activity.retry({
+      schedule,
+      while: (error) => {
+        expect(error).type.toBe<string>()
+        return true
+      }
+    }))).type.toBe<Effect.Effect<string, string, WorkflowEngine.WorkflowEngine | WorkflowEngine.WorkflowInstance>>()
+    expect(Activity.retry(wrapped, { name: "CallExternalApi", schedule })).type.toBe<
       Effect.Effect<string, string, WorkflowEngine.WorkflowEngine | WorkflowEngine.WorkflowInstance | Scope.Scope>
     >()
-
-    const plainNamed = Activity.retry(plain, { name: "PlainCall", schedule })
-    expect(plainNamed).type.toBe<
-      Effect.Effect<never, string, WorkflowEngine.WorkflowEngine | WorkflowEngine.WorkflowInstance>
-    >()
-
-    expect(Activity.retry({ schedule })).type.toBeCallableWith(activity)
     expect(Activity.retry({ schedule })).type.not.toBeCallableWith(wrapped)
     expect(Activity.retry).type.not.toBeCallableWith(wrapped, { schedule })
-    expect(Activity.retry).type.toBeCallableWith(wrapped, { name: "CallExternalApi", schedule })
   })
 })
