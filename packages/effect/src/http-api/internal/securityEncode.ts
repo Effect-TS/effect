@@ -1,12 +1,13 @@
 import * as HttpClientRequest from "../../http/HttpClientRequest.ts"
 import * as Redacted from "../../Redacted.ts"
+import type { UnionToIntersection } from "../../Types.ts"
 import type * as HttpApiSecurity from "../HttpApiSecurity.ts"
 
 /** @internal */
 export const securityEncode = <S extends HttpApiSecurity.HttpApiSecurity>(
   self: HttpClientRequest.HttpClientRequest,
   security: S,
-  credential: HttpApiSecurity.HttpApiSecurity.Type<S>
+  credential: UnionToIntersection<HttpApiSecurity.HttpApiSecurity.Type<S>>
 ): HttpClientRequest.HttpClientRequest => {
   switch (security._tag) {
     case "Basic": {

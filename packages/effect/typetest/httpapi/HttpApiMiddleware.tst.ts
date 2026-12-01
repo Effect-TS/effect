@@ -1,5 +1,13 @@
 import { Context, type Effect, hole, type Layer, type Redacted, Schema } from "effect"
-import { HttpApiEndpoint, HttpApiError, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity } from "effect/http-api"
+import type { HttpClientRequest } from "effect/http"
+import {
+  HttpApiClient,
+  HttpApiEndpoint,
+  HttpApiError,
+  HttpApiMiddleware,
+  HttpApiSchema,
+  HttpApiSecurity
+} from "effect/http-api"
 import { describe, expect, it } from "tstyche"
 
 describe("HttpApiMiddleware", () => {
@@ -145,6 +153,14 @@ describe("HttpApiMiddleware", () => {
       )
       // middleware without security schemes
       expect(HttpApiMiddleware.layerClientSecurity).type.not.toBeCallableWith(Logger, "apiKey", token)
+      // a scheme chosen at runtime needs a credential that fits every candidate
+      const key = hole<"apiKey" | "basic">()
+      expect(HttpApiMiddleware.layerClientSecurity).type.not.toBeCallableWith(Auth, key, token)
+      expect(HttpApiClient.securityEncode).type.not.toBeCallableWith(
+        hole<HttpClientRequest.HttpClientRequest>(),
+        Auth.security[key],
+        hole<Redacted.Redacted>()
+      )
     })
   })
 })

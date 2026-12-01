@@ -39,7 +39,7 @@ import * as SchemaIssue from "../SchemaIssue.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
 import type * as Socket from "../socket/Socket.ts"
 import * as Stream from "../Stream.ts"
-import type { Simplify } from "../Types.ts"
+import type { Simplify, UnionToIntersection } from "../Types.ts"
 import * as UndefinedOr from "../UndefinedOr.ts"
 import * as HttpApi from "./HttpApi.ts"
 import * as HttpApiEndpoint from "./HttpApiEndpoint.ts"
@@ -1079,6 +1079,7 @@ export const urlBuilder = <Api extends HttpApi.Constraint>(api: Api, options?: {
  * - `HttpApiSecurity.apiKey` sets the declared header, query parameter, or
  *   cookie. A cookie value is URI-encoded and replaces a cookie with the same
  *   name, keeping the others.
+ * - When `security` is a union of schemes, `credential` must fit all of them.
  *
  * **Gotchas**
  *
@@ -1086,6 +1087,9 @@ export const urlBuilder = <Api extends HttpApi.Constraint>(api: Api, options?: {
  *   schemes only reach the server from non-browser clients.
  * - `HttpClient.withCookiesRef` replaces the `cookie` header when its jar has
  *   matching cookies, discarding a cookie credential.
+ * - Only header names in `Headers.CurrentRedactedNames` are redacted in
+ *   inspection and tracing. Add custom API-key header names to it. The
+ *   defaults are `authorization`, `cookie` and `x-api-key`.
  *
  * **Example** (Skipping the credential when signed out)
  *
@@ -1117,12 +1121,12 @@ export const urlBuilder = <Api extends HttpApi.Constraint>(api: Api, options?: {
 export const securityEncode: {
   <S extends HttpApiSecurity.HttpApiSecurity>(
     security: S,
-    credential: HttpApiSecurity.HttpApiSecurity.Type<S>
+    credential: UnionToIntersection<HttpApiSecurity.HttpApiSecurity.Type<S>>
   ): (self: HttpClientRequest.HttpClientRequest) => HttpClientRequest.HttpClientRequest
   <S extends HttpApiSecurity.HttpApiSecurity>(
     self: HttpClientRequest.HttpClientRequest,
     security: S,
-    credential: HttpApiSecurity.HttpApiSecurity.Type<S>
+    credential: UnionToIntersection<HttpApiSecurity.HttpApiSecurity.Type<S>>
   ): HttpClientRequest.HttpClientRequest
 } = dual(3, internalSecurity.securityEncode)
 

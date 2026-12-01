@@ -30,7 +30,7 @@ import { hasProperty } from "../Predicate.ts"
 import type * as Schema from "../Schema.ts"
 import * as SchemaIssue from "../SchemaIssue.ts"
 import { Scope } from "../Scope.ts"
-import type { unhandled } from "../Types.ts"
+import type { unhandled, UnionToIntersection } from "../Types.ts"
 import type * as HttpApiEndpoint from "./HttpApiEndpoint.ts"
 import { BadRequestProblem, HttpApiSchemaError, InternalServerErrorProblem } from "./HttpApiError.ts"
 import type * as HttpApiGroup from "./HttpApiGroup.ts"
@@ -660,9 +660,9 @@ export const layerClient = <Id extends AnyId, S, R, EX = never, RX = never>(
  * **Details**
  *
  * `key` selects one declared scheme, and `credential` must produce that
- * scheme's credential type. It runs once per request and may only fail with the
- * middleware's `clientError`, and its requirements become requirements of the
- * layer. The credential is set with `HttpApiClient.securityEncode`.
+ * scheme's credential type, or one that fits every scheme when `key` is a
+ * union. It runs once per request and may only fail with the middleware's
+ * `clientError`, and its requirements become requirements of the layer. The credential is set with `HttpApiClient.securityEncode`.
  *
  * **Example** (Sending an API key from the declaration)
  *
@@ -695,7 +695,7 @@ export const layerClientSecurity = <
   tag: Context.Key<Id, any> & { readonly security: Security },
   key: Key,
   credential: Effect.Effect<
-    HttpApiSecurity.HttpApiSecurity.Type<Security[Key]>,
+    UnionToIntersection<HttpApiSecurity.HttpApiSecurity.Type<Security[Key]>>,
     Id[typeof TypeId]["clientError"],
     R
   >
