@@ -401,7 +401,9 @@ const trackMounts = (
 }
 
 /**
- * Splits an optional leading `Locator` from mount step arguments.
+ * Splits an optional leading `Locator` from mount step arguments. A missing
+ * result is `noop`: a mount that ends with `Component.noop` takes none, but
+ * `undefined` given is a result.
  *
  * @internal
  */
@@ -410,20 +412,19 @@ export const splitMountArgs = (
 ): {
   readonly locator: Locator.Locator | undefined
   readonly target: Mount.Definition.Any | Mount.Any
-  readonly result: ReadonlyArray<unknown>
+  readonly result: unknown
 } => {
-  const targeted = Mount.isDefinition(args[0]) || Mount.isMount(args[0])
-  const [target, ...result] = targeted ? args : args.slice(1)
+  const at = Mount.isDefinition(args[0]) || Mount.isMount(args[0]) ? 0 : 1
   return {
-    locator: targeted ? undefined : args[0] as Locator.Locator,
-    target: target as Mount.Definition.Any | Mount.Any,
-    result
+    locator: at === 0 ? undefined : args[0] as Locator.Locator,
+    target: args[at] as Mount.Definition.Any | Mount.Any,
+    result: args.length > at + 1 ? args[at + 1] : noop
   }
 }
 
 /**
- * The one of `candidates` matching `target`. Throws when none or several do,
- * listing `all` with `describe`.
+ * The one of `all` matching `target`, and on the element `on` locates when
+ * given. Throws when none or several do, listing `all` with `describe`.
  *
  * @internal
  */
@@ -432,23 +433,23 @@ export const pickMount = <A extends { readonly mount: Mount.Any }>(
   kind: string,
   target: Mount.Definition.Any | Mount.Any,
   all: ReadonlyArray<A>,
-  candidates: ReadonlyArray<A> = all,
-  describe: (live: A) => string = (live) => engine.describeMount(live.mount as View.Mount<any>),
-  where?: string | undefined
+  on?: { readonly where: string; readonly has: (live: A) => boolean } | undefined,
+  describe: (live: A) => string = (live) => engine.describeMount(live.mount as View.Mount<any>)
 ): A => {
   const byName = Mount.isDefinition(target)
-  const found = candidates.filter((live) =>
-    byName
+  const found = all.filter((live) =>
+    (on === undefined || on.has(live)) &&
+    (byName
       ? live.mount.name === target.name
-      : Mount.sameArgs(live.mount, target)
+      : Mount.sameArgs(live.mount, target))
   )
   if (found.length === 1) return found[0]!
   const wanted = byName
     ? target.name
     : engine.describeMount(target as View.Mount<any>)
   const list = all.length === 0 ? "nothing" : all.map(describe).join(", ")
-  const scope = where === undefined ? "" : ` on ${where}`
-  const hint = where === undefined && found.length > 1
+  const scope = on === undefined ? "" : ` on ${on.where}`
+  const hint = on === undefined && found.length > 1
     ? "; pass a locator first to pick the mount on one element"
     : ""
   throw new Error(
@@ -676,31 +677,27 @@ export class SceneCursor extends Cursor {
     // Another `shared` step may give a value the view still misses.
     return engine.renderSharing(state) ? trackMounts(state, step) : state
   }
+  /** Locates without `findOne`: a host's refusals are for user actions, and mounts run on any element. */
   private findMount(
     state: engine.State<any, any, any, any>,
+    step: string,
     locator: Locator.Locator | undefined,
-    target: Mount.Definition.Any | Mount.Any,
-    step: string
+    target: Mount.Definition.Any | Mount.Any
   ): engine.LiveMount {
-    const element = locator && this.findOne(state, locator, step)
-    const mounts = state.ack.mounts
+    const element = locator && engine.findOne(state, locator, step)
     return pickMount(
-      this.name(step),
+      step,
       "rendered",
       target,
-      mounts,
-      element === undefined
-        ? mounts
-        : mounts.filter((live) => live.element === element),
-      undefined,
-      locator?.description
+      state.ack.mounts,
+      locator && { where: locator.description, has: (live) => live.element === element }
     )
   }
   mounted(...args: ReadonlyArray<unknown>): this {
     const step = this.name("mounted")
     const { locator, result, target } = splitMountArgs(args)
     return this.act("mounted", "acting", (state) => {
-      const live = this.findMount(state, locator, target, "mounted")
+      const live = this.findMount(state, step, locator, target)
       if (live.ended && !live.mount.stream) {
         throw new Error(
           `${step}: the mount ${
@@ -708,11 +705,8 @@ export class SceneCursor extends Cursor {
           } already ended: one that isn't from Mount.makeStream ends once`
         )
       }
-      // `findMount` matched `target`, so `result` is the Source of this mount. A mount that ends with
-      // `Component.noop` takes no result, but `undefined` given is a result.
-      const message = (live.mount.resolve as (result: unknown) => unknown)(
-        result.length === 0 ? noop : result[0]
-      )
+      // `findMount` matched `target`, so `result` is the Source of this mount.
+      const message = (live.mount.resolve as (result: unknown) => unknown)(result)
       return engine.dispatch(
         withMount(state, live, { ...live, acknowledged: true, ended: true }),
         message
@@ -721,7 +715,7 @@ export class SceneCursor extends Cursor {
   }
   expectMount(...args: ReadonlyArray<unknown>): this {
     const { locator, target } = splitMountArgs(args)
-    const live = this.findMount(this.state, locator, target, "expectMount")
+    const live = this.findMount(this.state, this.name("expectMount"), locator, target)
     return this.replace(
       withMount(this.state, live, { ...live, acknowledged: true })
     )

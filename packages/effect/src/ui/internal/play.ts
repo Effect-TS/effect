@@ -7,7 +7,6 @@ import * as Locator from "../testing/Locator.ts"
 import type * as Play from "../testing/Play.ts"
 import * as TestHost from "../testing/TestHost.ts"
 import * as caseRun from "./caseRun.ts"
-import { noop } from "./noop.ts"
 import * as scene from "./scene.ts"
 import { atSite, callSite } from "./steps.ts"
 import * as engine from "./story.ts"
@@ -65,15 +64,15 @@ export class PlayCursor {
     return { children: this.root.container.children }
   }
 
+  private locate(locator: Locator.Locator, name: string): TestHost.TestElement {
+    return engine.findOne({ all: this.root.all, root: this.listed() }, locator, name) as TestHost.TestElement
+  }
+
   findOne(
     locator: Locator.Locator,
     step: string
   ): TestHost.TestElement {
-    const node = engine.findOne(
-      { all: this.root.all, root: this.listed() },
-      locator,
-      this.name(step)
-    ) as TestHost.TestElement
+    const node = this.locate(locator, this.name(step))
     const reason = this.options.refuse?.(node, step)
     if (reason !== undefined) {
       throw new Error(`${this.name(step)}: ${locator.description} ${reason}`)
@@ -173,27 +172,29 @@ export class PlayCursor {
     })
   }
 
-  /** The one live mount in the tree matching `target`, and on `element` when given. */
+  /**
+   * The one live mount in the tree matching `target`, and on the one element
+   * `locator` matches when given. Unlike `findOne`, nothing is refused: mounts
+   * run on any element.
+   */
   findMount(
     target: Mount.Definition.Any | Mount.Any,
-    element: TestHost.TestElement | undefined,
-    step: string,
-    where?: string | undefined
+    locator: Locator.Locator | undefined,
+    step: string
   ): TestHost.TestMount {
+    const name = this.name(step)
+    const element = locator && this.locate(locator, name)
     const live = this.mounts().filter((mount) => ancestors(mount.node).includes(this.root.container))
     return scene.pickMount(
-      this.name(step),
+      name,
       "live",
       target,
       live,
-      element === undefined
-        ? live
-        : live.filter((mount) => mount.node === element),
+      locator && { where: locator.description, has: (mount) => mount.node === element },
       (mount) =>
         `${engine.describeMount(mount.mount as never)} at ${mount.path} on <${
           (mount.node as TestHost.TestElement).tag
-        }>`,
-      where
+        }>`
     )
   }
 
@@ -279,11 +280,7 @@ class PlaySteps {
       yield* Effect.sync(() =>
         atSite(site, () => {
           this.#cursor.checkReady(this.#cursor.name("mounted"))
-          const element = locator && this.#cursor.findOne(locator, "mounted")
-          this.#cursor.findMount(target, element, "mounted", locator?.description)
-            .answer(
-              result.length === 0 ? noop : result[0]
-            )
+          this.#cursor.findMount(target, locator, "mounted").answer(result)
         })
       )
       yield* this.#cursor.settle
@@ -299,13 +296,7 @@ class PlaySteps {
       this.#cursor.settle,
       Effect.sync(() =>
         atSite(site, () => {
-          const element = locator && this.#cursor.findOne(locator, "expectMount")
-          this.#cursor.findMount(
-            target,
-            element,
-            "expectMount",
-            locator?.description
-          )
+          this.#cursor.findMount(target, locator, "expectMount")
         })
       )
     )

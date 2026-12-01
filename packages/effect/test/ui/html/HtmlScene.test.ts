@@ -159,20 +159,13 @@ describe("HtmlScene", () => {
       }).make({
         init: () => "",
         update: (_, message) => message,
-        view: (h, log) =>
-          h.div(
-            h.section.attr("inert", "").children(
-              h.img.attr("src", "/a.jpg").onMount(Reveal().pipe(Mount.map((v) => `a:${v}`))),
-              h.img.attr("src", "/b.jpg").onMount(Reveal().pipe(Mount.map((v) => `b:${v}`)))
-            ),
-            h.output(log)
-          )
+        view: (h, log) => h.div(h.img.attr("inert", "").onMount(Reveal()), h.output(log))
       })
       const scene = yield* HtmlScene.make(ModalPage, {})
       scene
-        .expectMount(Locator.attr("src", "/a.jpg"), Reveal())
-        .mounted(Locator.attr("src", "/b.jpg"), Reveal, "ok")
-        .expect(Locator.tag("output")).toHaveText("b:ok")
+        .expectMount(Locator.tag("img"), Reveal())
+        .mounted(Locator.tag("img"), Reveal, "ok")
+        .expect(Locator.tag("output")).toHaveText("ok")
     }))
 
   it.effect("type, keydown, label and placeholder send what the browser host sends", () =>

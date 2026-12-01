@@ -401,14 +401,8 @@ export const isClickDisabled = (
   // A disabled fieldset disables the controls in it, not itself as a target.
   path.some((at, index) => at.tag !== "fieldset" && isDisabled(at, path.slice(index)))
 
-/** Host-delivered events and element mounts can reach inert targets. */
-const delivered: ReadonlySet<string> = new Set([
-  "fire",
-  "fireElement",
-  "blur",
-  "mounted",
-  "expectMount"
-])
+/** Host-delivered events can reach inert targets. */
+const delivered: ReadonlySet<string> = new Set(["fire", "fireElement", "blur"])
 
 /**
  * Why a simulated user action can't reach its target: `"is inert"`, or
