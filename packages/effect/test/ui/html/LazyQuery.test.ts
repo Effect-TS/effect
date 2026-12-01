@@ -4,8 +4,9 @@ import { Effect, Schema, SchemaGetter } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { describe, vi } from "vitest"
 
-/** Lets the render flush and the fetch settle. */
-const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 30)))
+/** Retries `assertion` until it passes, as renders and fetches settle in their own time. */
+const eventually = (assertion: () => void) =>
+  Effect.promise(() => vi.waitFor(assertion, { timeout: 2000, interval: 5 }))
 
 const container = Effect.acquireRelease(
   Effect.sync(() => document.body.appendChild(document.createElement("div"))),
@@ -36,6 +37,7 @@ const lateSave = Effect.gen(function*() {
   // Both are set by Save's work, which is what loads Query.
   let child: ((h: any) => any) | undefined
   let write: ((saved: string) => any) | undefined
+  let succeeded = false
   class Save extends Command.Service<Save>()(
     "lazy/LateSave",
     { args: {}, success: Schema.String, writes: (saved) => [write!(saved)] }
@@ -100,7 +102,10 @@ const lateSave = Effect.gen(function*() {
           Save: () => $.run(Save.make({}).pipe(Command.as(Message.Saved()))),
           Replace: () => $.run(Replace.make({}).pipe(Command.as(Message.Show()))),
           Show: () => true,
-          Saved: () => $.model
+          Saved: () => {
+            succeeded = true
+            return $.model
+          }
         }),
       view: (h, shown) =>
         h.div.children(
@@ -121,11 +126,17 @@ const lateSave = Effect.gen(function*() {
     Effect.sync(() =>
       Array.from(app.querySelectorAll("button")).find((button) => button.textContent === label)!.click()
     )
+  const note = () => app.querySelector("p")?.textContent
   return {
     click,
     release,
     problems,
-    note: () => app.querySelector("p")?.textContent
+    note,
+    /** Waits until Save's work has loaded Query. */
+    loaded: eventually(() => assert.isDefined(write)),
+    /** Waits until Save has succeeded. */
+    succeeded: eventually(() => assert.isTrue(succeeded)),
+    noteIs: (text: string) => eventually(() => assert.strictEqual(note(), text))
   }
 })
 
@@ -178,7 +189,7 @@ const savedWith = Effect.fnUntraced(
     const app = yield* container
     yield* BrowserHost.mountEffect(App, {}, app)
     app.querySelector("button")!.click()
-    yield* tick
+    yield* eventually(() => assert.notStrictEqual(app.textContent, "idle in app"))
     return app.textContent
   }
 )
@@ -248,8 +259,7 @@ describe("Query loaded after the mount", { concurrent: false }, () => {
       child = (h) => Note(h, {})
 
       app.querySelector("button")!.click()
-      yield* tick
-      assert.strictEqual(app.querySelector("p")?.textContent, "Note 1")
+      yield* eventually(() => assert.strictEqual(app.querySelector("p")?.textContent, "Note 1"))
     }))
 
   it.effect("an unread async ~query decode is interrupted when Query loads after adoption", () =>
@@ -334,9 +344,10 @@ describe("Query loaded after the mount", { concurrent: false }, () => {
       child = (h) => Note(h, {})
 
       app.querySelector("button")!.click()
-      yield* tick
-      assert.strictEqual(app.querySelector("p")?.textContent, "Note 1")
-      assert.isTrue(orphanCancelled)
+      yield* eventually(() => {
+        assert.strictEqual(app.querySelector("p")?.textContent, "Note 1")
+        assert.isTrue(orphanCancelled)
+      })
     }).pipe(Effect.scoped))
 
   it.effect("a Command that imports Query while it runs still writes its result to the cache", () =>
@@ -429,36 +440,32 @@ describe("Query loaded after the mount", { concurrent: false }, () => {
       yield* BrowserHost.mountEffect(App, {}, app)
 
       app.querySelector("button")!.click()
-      yield* tick
-      assert.strictEqual(app.querySelector("p")?.textContent, "saved")
+      yield* eventually(() => assert.strictEqual(app.querySelector("p")?.textContent, "saved"))
       assert.deepStrictEqual(calls, { writes: 1, fetches: 0 })
     }))
 
   it.effect("a Command issued after one that is still loading Query keeps its newer write", () =>
     Effect.gen(function*() {
-      const { click, note, release } = yield* lateSave
+      const { click, loaded, note, noteIs, release, succeeded } = yield* lateSave
       yield* click("Save")
-      yield* tick
+      yield* loaded
       yield* click("Replace")
-      yield* tick
+      yield* noteIs("new")
       release()
-      yield* tick
+      yield* succeeded
       assert.strictEqual(note(), "new")
     }))
 
   it.effect("a Command that loaded Query writes to a query first read after its work began without a problem", () =>
     Effect.gen(function*() {
-      const { click, note, problems, release } = yield* lateSave
+      const { click, loaded, noteIs, problems, release } = yield* lateSave
       yield* click("Save")
-      yield* tick
+      yield* loaded
       yield* click("Show")
-      yield* tick
+      yield* noteIs("loading")
       release()
-      yield* tick
-      assert.deepStrictEqual({ note: note(), problems }, {
-        note: "old",
-        problems: []
-      })
+      yield* noteIs("old")
+      assert.deepStrictEqual(problems, [])
     }))
 
   it.effect("a Command's writes run when nothing has loaded Query", () =>
