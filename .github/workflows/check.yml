@@ -201,8 +201,8 @@ jobs:
             bun: ""
             flush: "1"
             command: pnpm test-ui
-          # One Deno run of everything exceeds the runner's memory, so the effect/ui
-          # tests get their own job. The host packages are Node-only.
+          # One Deno or Bun run of everything exceeds the runner's memory, so the
+          # effect/ui tests get their own job. The host packages are Node-only.
           - runtime: Deno
             deno: v2.9.6
             bun: ""
@@ -212,7 +212,6 @@ jobs:
             deno: v2.9.6
             bun: ""
             command: deno task test --project effect --project effect-isolated test/ui/ --max-concurrency=10
-          # As with Deno, one Bun run of everything exceeds the runner's memory.
           - runtime: Bun
             deno: ""
             bun: 1.4.5
