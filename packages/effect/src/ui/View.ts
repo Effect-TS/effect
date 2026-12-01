@@ -307,8 +307,9 @@ export type MountHint =
  * child written inside `h.keepAlive` with the `s` it passes is kept instead,
  * so the user finds it as they left it: a hidden tab with a half-filled form,
  * a wizard step, a row a filter hides. Keeping is decided where the child is
- * written, `h.keepAlive((s) => Profile(s, { key: "profile" }))`, so the same
- * component can be kept in one view and unmount in another. A kept child
+ * written: `h.keepAlive((s) => Profile(s, { key: "profile" }))`. A component
+ * can require callers to use `s` by setting `keepAlive: true` in its definition.
+ * Without that option, callers can choose `h` or `s`. A kept child
  * belongs to the component whose view called `h.keepAlive`, its author. Its
  * path is `Name[key]` under the author wherever the view puts it, so moving
  * it to another element or into another child's slot keeps the instance.

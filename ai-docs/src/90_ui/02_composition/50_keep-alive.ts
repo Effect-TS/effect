@@ -1,8 +1,8 @@
 /**
  * @title Keeping children alive with h.keepAlive
  *
- * Keep hidden tabs' state with `h.keepAlive`, and end closed ones with a
- * predicate.
+ * Preserve each tab's draft while hidden, and unmount its editor when the
+ * tab closes.
  */
 import { Note } from "#domain/Note"
 import { Schema } from "effect"
@@ -10,19 +10,17 @@ import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { NoteEditor } from "../fixtures/notes/components/NoteEditor.ts"
 
-// A child the view stops writing unmounts and loses its Model. Write it with
-// the `s` of `h.keepAlive` instead of `h` and it is kept while hidden: its
-// Model, its Commands in flight and its Subscriptions carry on (gate a
-// Subscription on the Model if it should pause). Keeping is chosen at the
-// call, so `NoteEditor` itself doesn't change.
+// When a view stops declaring a child, the child unmounts: it loses its Model
+// and its running Commands are interrupted. Call the child with the `s` from
+// `h.keepAlive` to preserve its Model and keep its Commands and Subscriptions
+// running while hidden. Gate a Subscription on the Model if it should pause.
 //
-// A component whose state must not be lost to an unmount, such as a dialog
-// with an upload in flight, can require its callers to keep it: define it
-// with `keepAlive: true`, and calling it with `h` is a type error that says
-// to write it inside `h.keepAlive`. The option only checks call sites: the
-// child is kept because it's called with `s`. It still mounts as the root,
-// `Component.lazy` and `Component.provide` keep the check, and a headless
-// component can't set it.
+// To require this at child call sites, set `keepAlive: true` in
+// `Component.define` (or a host helper such as `Html.component`). Calling that
+// component with plain `h` becomes a type error. The option checks call sites;
+// calling with `s` provides the runtime retention. Root mounting is still
+// allowed, and `Component.lazy` and `Component.provide` preserve the check.
+// Headless components cannot set the option.
 
 const scratchpad: Note = { id: "scratchpad", title: "Scratchpad", body: "" }
 
@@ -36,9 +34,8 @@ export const NoteTabs = Html.component({
   name: "NoteTabs",
   props: Schema.Struct({ notes: Schema.Array(Note) }),
   model: Schema.Struct({
-    // Open tabs as a record: the predicate below looks a key up on every
-    // render for every kept child, so keep that lookup O(1). Scanning an
-    // array there makes each render quadratic.
+    // A record lets the keep-alive predicate check each key without scanning
+    // the open tabs.
     open: Schema.Record(Schema.String, Note),
     active: Schema.NullOr(Schema.String)
   }),
@@ -51,9 +48,7 @@ export const NoteTabs = Html.component({
   update: {
     ClickedTab: ($, { id }) => $.evolve({ active: id }),
     ClickedScratchpad: ($) => $.evolve({ active: null }),
-    // Removing the key makes the predicate false, which ends that editor.
-    // There is no call that ends a kept child. To start one over, change its
-    // key and let the predicate reject the old one.
+    // Removing the key makes the keep-alive predicate unmount that editor.
     ClickedClose: ($, { id }) =>
       $.evolve({
         open: ({ [id]: _closed, ...rest }) => rest,
@@ -71,11 +66,10 @@ export const NoteTabs = Html.component({
         ),
         h.button.on("click", NoteTabsMessage.ClickedScratchpad()).children("Scratchpad")
       ),
-      // With a predicate, keys may come from data. The runtime asks it about
-      // each live child on every render, whether or not this render wrote the
-      // child, so it reads `model` from its argument. The view's `model` is
-      // stale on renders that don't write the child, and a predicate that
-      // reads none of `model`, `props` or `queries` fails the component.
+      // A predicate allows keys from data and runs for every kept child on
+      // each render. Read its current model, props or queries rather than
+      // capturing the view's model, which can be stale while a child is hidden.
+      // A predicate that reads none of these fails the component.
       h.keepAlive(
         ({ key, model }) => key in model.open,
         (s) => {
@@ -83,10 +77,9 @@ export const NoteTabs = Html.component({
           return note && NoteEditor(s, { key: note.id, props: { note } })
         }
       ),
-      // Without a predicate a kept child lives as long as this component,
-      // and its key must be a literal (or left out). Children with different
-      // lifetimes go in different blocks. The scratchpad keeps its draft while a
-      // note tab is active.
+      // Without a predicate, the scratchpad lives as long as NoteTabs and
+      // keeps its draft while another tab is active. Its key must be a literal
+      // or omitted.
       h.keepAlive((s) =>
         model.active === null &&
         NoteEditor(s, { key: "scratchpad", props: { note: scratchpad } })
@@ -95,14 +88,13 @@ export const NoteTabs = Html.component({
 })
 
 // Pitfalls:
-// - Every component called with `s` is kept. Pass `h` for anything in the
-//   block that should unmount as usual. A headless component or a feature's
-//   `render` takes `s` but isn't kept.
+// - Call ordinary children with `h` if they should unmount when hidden.
+//   Headless components and feature `render` functions accept `s` but aren't kept.
 // - A kept child keeps the props and `onEmit` of the last render that placed
 //   it. When it needs fresh props while hidden, render it inside a `hidden`
 //   element instead.
 // - A view helper typed `View.Helper` drops the mark `s` carries, so a child
 //   it renders with that `s` is kept, but its key isn't checked.
-// - A view helper that calls a `keepAlive: true` component takes
-//   `View.KeepAlive<Msg>`, not `View.Helper`. Such a component isn't a
-//   `Component.Any`, which is callable with `h`.
+// - Type a helper that calls a `keepAlive: true` component with
+//   `View.KeepAlive<Msg>`. Use `Component.Mountable.Any` to inspect components
+//   regardless of the flag; it exposes their members without a call signature.

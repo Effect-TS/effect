@@ -2178,24 +2178,21 @@ type SlotRequirements<SC> = SC extends unknown ? View.Requirements<SC[keyof SC]>
 export type Any = Mountable<any, any, any>
 
 /**
- * Whether `C` is defined with `keepAlive: true`: `boolean` for a union
- * of both, or for a type without a call signature to say, as
- * `Mountable.Members` hasn't. Unless it's `false`, a call of `C` must
- * take the `s` of `h.keepAlive`.
+ * Extracts the component's `keepAlive` flag. Returns `boolean` for a union
+ * of flagged and unflagged components, or when the flag is unknown, as with
+ * `Mountable.Members`. Child calls require the `s` from `h.keepAlive` unless
+ * the flag is `false`.
  *
  * @stability unstable
  * @category utility types
  * @since 4.2.0
  */
-// A type without `"~Ka"` matches neither branch: an object type of optional properties only takes a type
-// that shares one.
 export type KeepAliveOf<C> = C extends { readonly "~Ka"?: false } ? false
   : C extends { readonly "~Ka"?: true } ? true
   : boolean
 
-// What a call takes when `keepAlive` may be true: `s`'s brand, which `h` lacks. Without an explicit `Ends`,
-// `h` infers `never` and meets a type nothing fits, so the error names the fix. `Ka` is the check type so the
-// `out` annotations on it hold.
+// Plain `h` infers `Ends = never`, selecting the call-site hint. Checking `Ka`
+// non-distributively requires `s` even when the flag is a union.
 type KeepAliveOnly<Ka extends boolean, Ends extends boolean> = [Ka] extends [false] ? unknown
   : [Ends] extends [never] ?
     "This component is defined with keepAlive: true, so write it inside h.keepAlive and call it with s: h.keepAlive((s) => Child(s, { ... }))"
@@ -2664,9 +2661,8 @@ type OwnersAreHeadless<SV> = [SV] extends [never] ? unknown : {
   readonly "Only a headless component can share state: finish it without view": never
 }
 
-// A headless child isn't kept under `s`: its view is the consumer's and runs with the consumer's render. With
-// `keepAlive: true`, the headless overloads take a `parts` nothing fits, and the view overload, whose error is
-// the one shown, says why.
+// Headless children aren't kept under `s`. Reject the flag through `parts`
+// so the overload error explains the restriction.
 type NotHeadless<Ka extends boolean> = true extends Ka ? {
     readonly parts?:
       "A headless component can't be kept alive: drop keepAlive, or set it on a component that wraps this one"
@@ -3598,8 +3594,8 @@ export interface DefineOptions<
 > {
   readonly name: Name
   /**
-   * Makes calling the component with `h` a type error: every call must take
-   * the `s` of `h.keepAlive`, so the child is kept. Has no runtime effect.
+   * When `true`, requires child calls to use the `s` from `h.keepAlive`.
+   * Root mounting is still allowed. This option has no runtime effect.
    */
   readonly keepAlive?: Ka | undefined
   readonly props?: Schema.Codec<Props, any> | undefined
