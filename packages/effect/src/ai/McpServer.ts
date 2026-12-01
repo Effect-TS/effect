@@ -3341,11 +3341,13 @@ const getJsonRpcProtocolVersion = (message: unknown): string | undefined => {
 
 const INTERNAL_TOOL_ERROR_MESSAGE = "Tool execution failed due to an internal server error."
 
-const toolErrorResult = (message: string): CallToolResult =>
-  new CallToolResult({
-    isError: true,
-    content: [{ type: "text", text: message }]
-  })
+const failureResult = (failure: unknown, content: CallToolResult["content"]): CallToolResult =>
+  McpProtocolInternal.toolErrorResult(
+    content,
+    Predicate.hasProperty(failure, "_tag") && Predicate.isString(failure._tag) && failure._tag !== ""
+      ? { kind: "failure", tag: failure._tag }
+      : { kind: "failure" }
+  )
 
 const toolResultContent = (encoded: unknown): CallToolResult["content"] =>
   encoded === undefined ? [] : [{ type: "text", text: JSON.stringify(encoded) }]
@@ -3489,7 +3491,11 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
       ? Effect.failCause(failure.failure)
       : Effect.logError(cause).pipe(
         Effect.andThen(ErrorReporter.report(cause)),
-        Effect.as(toolErrorResult(INTERNAL_TOOL_ERROR_MESSAGE))
+        Effect.as(
+          McpProtocolInternal.toolErrorResult([{ type: "text", text: INTERNAL_TOOL_ERROR_MESSAGE }], {
+            kind: "internal"
+          })
+        )
       )
   }
   const registrations: Array<Parameters<typeof registry.addTool>[0]> = []
@@ -3523,12 +3529,10 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
             description: cause.message
           })
         }))
-    const failureResult = (encoded: unknown) =>
-      new CallToolResult({ isError: true, content: toolResultContent(encoded) })
     const declaredFailureResult = (error: unknown) =>
       error instanceof Error && error.message !== ""
-        ? Effect.succeed(toolErrorResult(error.message))
-        : Effect.map(encodeFailure(error), failureResult)
+        ? Effect.succeed(failureResult(error, [{ type: "text", text: error.message }]))
+        : Effect.map(encodeFailure(error), (encoded) => failureResult(error, toolResultContent(encoded)))
     const successResult = (structuredContent: unknown) =>
       new CallToolResult({
         isError: false,
@@ -3653,17 +3657,16 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
                   : successResult(encoded)
               )
             }
-            // Declared failures return their encoded payload, or request client input;
-            // anything else is classified by origin.
-            if (result.failureOrigin !== "handler") {
+            // The Toolkit also encodes undeclared AiError failures; route them through handleCause for scrubbing.
+            if (result.failureOrigin !== "handler" || !isDeclaredFailure(result.result)) {
               return Effect.failCause(Cause.annotate(
                 Cause.fail(result.result),
                 Context.make(Toolkit.FailureOrigin, result.failureOrigin ?? "result")
               ))
             }
-            return isDeclaredFailure(result.result) && isInputRequired(result.result)
+            return isInputRequired(result.result)
               ? Effect.succeed(result.result)
-              : Effect.succeed(failureResult(result.encodedResult))
+              : Effect.succeed(failureResult(result.result, toolResultContent(result.encodedResult)))
           }),
           Effect.catchCause(handleCause)
         ) as Effect.Effect<CallToolResult | McpSchema.InputRequired, InvalidParams, never>

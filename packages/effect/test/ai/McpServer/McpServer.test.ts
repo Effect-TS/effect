@@ -103,6 +103,11 @@ const InternalAiErrorTool = Tool.make("InternalAiErrorTool", {
   success: Schema.String
 })
 
+const InternalAiErrorReturnTool = Tool.make("InternalAiErrorReturnTool", {
+  success: Schema.String,
+  failureMode: "return"
+})
+
 const DefectTool = Tool.make("DefectTool", {
   success: Schema.String
 })
@@ -145,6 +150,7 @@ const TestToolkit = Toolkit.make(
   PublicFailureTool,
   StructuredFailureTool,
   InternalAiErrorTool,
+  InternalAiErrorReturnTool,
   DefectTool,
   UnserializableResultTool,
   UntypedTool,
@@ -170,6 +176,7 @@ const testToolkitHandlers = TestToolkit.of({
   PublicFailureTool: () => Effect.fail(publicFailure),
   StructuredFailureTool: () => Effect.fail({ reason: "busy", retryAfter: 5 }),
   InternalAiErrorTool: () => Effect.fail(internalAiError),
+  InternalAiErrorReturnTool: () => Effect.fail(internalAiError),
   DefectTool: () => Effect.die(privateDefect),
   UntypedTool: () => Effect.void,
   StructuredResultTool: () => Effect.succeed({ answer: "result" }),
@@ -268,6 +275,8 @@ const makeToolkitTestClient = Effect.fnUntraced(function*(
   )
   return { client, reported, logged }
 })
+
+const toolErrorMeta = (result: McpSchema.CallToolResult): unknown => result._meta?.["website.effect/toolError"]
 
 const toolResultText = (result: McpSchema.CallToolResult): string => {
   const content = result.content[0]
@@ -2631,6 +2640,7 @@ describe("McpServer", () => {
 
           assert.isTrue(result.isError)
           assert.strictEqual(toolResultText(result), JSON.stringify({ missingCents: "250", retryAfter: "5" }))
+          assert.deepStrictEqual(toolErrorMeta(result), { kind: "failure" })
         }))
     }
 
@@ -2693,6 +2703,7 @@ describe("McpServer", () => {
                 ? failure.message
                 : JSON.stringify(yield* Schema.encodeEffect(AiError.AiError)(failure))
             )
+            assert.deepStrictEqual(toolErrorMeta(result), { kind: "failure", tag: "AiError" })
             assert.deepStrictEqual(reported, [])
             assert.deepStrictEqual(logged, [])
           } else {
@@ -2706,24 +2717,23 @@ describe("McpServer", () => {
         }))
     }
 
-    it.effect("returns a generic message for non-validation AiError failures", () =>
-      Effect.gen(function*() {
-        const { client, logged, reported } = yield* makeToolkitTestClient()
+    for (const name of ["InternalAiErrorTool", "InternalAiErrorReturnTool"] as const) {
+      it.effect(`returns a generic message for undeclared AiError failures from ${name}`, () =>
+        Effect.gen(function*() {
+          const { client, logged, reported } = yield* makeToolkitTestClient()
 
-        const result = yield* client.callTool({
-          name: "InternalAiErrorTool",
-          arguments: {}
-        })
+          const result = yield* client.callTool({ name, arguments: {} })
 
-        assert.strictEqual(result.isError, true)
-        const text = toolResultText(result)
-        assert.strictEqual(text, INTERNAL_TOOL_ERROR_MESSAGE)
-        assert.lengthOf(reported, 1)
-        assert.isTrue(Cause.hasFails(reported[0]))
-        assert.strictEqual(Cause.squash(reported[0]), internalAiError)
-        assert.lengthOf(logged, 1)
-        assert.strictEqual(Cause.squash(logged[0]), internalAiError)
-      }))
+          assert.strictEqual(result.isError, true)
+          assert.strictEqual(toolResultText(result), INTERNAL_TOOL_ERROR_MESSAGE)
+          assert.deepStrictEqual(toolErrorMeta(result), { kind: "internal" })
+          assert.lengthOf(reported, 1)
+          assert.isTrue(Cause.hasFails(reported[0]))
+          assert.strictEqual(Cause.squash(reported[0]), internalAiError)
+          assert.lengthOf(logged, 1)
+          assert.strictEqual(Cause.squash(logged[0]), internalAiError)
+        }))
+    }
 
     for (const reportErrors of [true, false]) {
       it.effect(`logs handler defects with reportErrors=${reportErrors} and scrubs the client message`, () =>
@@ -2818,6 +2828,7 @@ describe("McpServer", () => {
 
         const returned = yield* client.callTool({ name: "ReturnMode", arguments: { id: "x" } })
         assert.isTrue(returned.isError)
+        assert.deepStrictEqual(toolErrorMeta(returned), { kind: "failure", tag: "InvalidParams" })
         assert.isUndefined(returned.structuredContent)
         assert.deepStrictEqual(JSON.parse(toolResultText(returned)), {
           _tag: "InvalidParams",
@@ -4632,11 +4643,19 @@ describe("McpServer", () => {
         )
         assert.deepStrictEqual(
           (yield* harness.sendRequest("tools/call", { name: "Invalid", arguments: {} })).result,
-          { content: [{ type: "text", text: "Missing id" }], isError: true }
+          {
+            content: [{ type: "text", text: "Missing id" }],
+            isError: true,
+            _meta: { "website.effect/toolError": { kind: "invalidInput" } }
+          }
         )
         assert.deepStrictEqual(
           (yield* harness.sendRequest("tools/call", { name: "Broken", arguments: {} })).result,
-          { content: [{ type: "text", text: "Upstream failed" }], isError: true }
+          {
+            content: [{ type: "text", text: "Upstream failed" }],
+            isError: true,
+            _meta: { "website.effect/toolError": { kind: "internal" } }
+          }
         )
 
         state.failList = true

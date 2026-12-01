@@ -246,6 +246,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const result = yield* callTool("ErrorTool")
             assert.strictEqual(result.isError, true)
             assert.deepStrictEqual(result.content, [{ type: "text", text: "expected failure" }])
+            assert.isUndefined(result._meta?.["website.effect/toolError"])
           }))
         it.effect("MUST keep tool execution errors distinct from protocol errors", () =>
           Effect.gen(function*() {
@@ -404,6 +405,10 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               )
               assert.isTrue(result.isError)
               assert.isUndefined(result.structuredContent)
+              assert.deepStrictEqual(result._meta?.["website.effect/toolError"], { kind: "invalidInput" })
+              if (protocol.protocolVersion === "2026-07-28") {
+                assert.isDefined(result._meta?.["io.modelcontextprotocol/serverInfo"])
+              }
               assert.lengthOf(result.content, 1)
               const content = result.content[0]
               assertTrue(content.type === "text")

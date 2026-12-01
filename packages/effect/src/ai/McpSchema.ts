@@ -2022,6 +2022,54 @@ export class CallToolResult extends Schema.Class<CallToolResult>("@effect/ai/Mcp
 }) {}
 
 /**
+ * Key for {@link ToolErrorInfo} in a tool result's `_meta`.
+ *
+ * @stability unstable
+ * @category constants
+ * @since 4.2.0
+ */
+export const TOOL_ERROR_META_KEY = "website.effect/toolError" as const
+
+/**
+ * Decodes the error classification `McpServer` adds to tool results in
+ * `_meta[TOOL_ERROR_META_KEY]`.
+ *
+ * **Details**
+ *
+ * - `failure`: a declared toolkit failure in either failure mode. `tag` is
+ *   the failure's `_tag` when it is a nonempty string. A declared
+ *   {@link InvalidParams} in `failureMode: "return"` has this classification
+ *   on every protocol revision.
+ * - `invalidInput`: argument decoding failed, or a handler's
+ *   {@link InvalidParams} propagated to the protocol adapter. Revisions before
+ *   `2025-11-25` report these as JSON-RPC errors with code `-32602` instead.
+ * - `internal`: a server-side execution error. For a toolkit tool this is an
+ *   undeclared failure or defect, and the text is replaced with a generic
+ *   message. An {@link InternalError} raised by an `addTool` or `toolSource`
+ *   handler keeps its message, so the text is not guaranteed to be scrubbed.
+ *
+ * Results a handler marks with `isError` itself are not classified. Error
+ * metadata does not populate `structuredContent`.
+ *
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.0
+ */
+export const ToolErrorInfo = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("failure"), tag: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ kind: Schema.Literals(["invalidInput", "internal"]) })
+])
+
+/**
+ * The classification of an `isError` tool result.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export type ToolErrorInfo = typeof ToolErrorInfo.Type
+
+/**
  * Represents a client request to invoke a tool provided by the server.
  *
  * **When to use**
