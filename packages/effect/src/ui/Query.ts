@@ -6930,7 +6930,17 @@ const buildCache = (
       // A watched stream query opens its stream, which the window held back.
       if (entry.def.live !== undefined) {
         const build = survivingBuild(entry)
-        if (build !== undefined) ensureFetch(entry, "watch", build)
+        if (build !== undefined) {
+          // Logged as the watcher whose build opens it.
+          let path: string | undefined
+          for (const watcher of entry.watchers) {
+            if (watcher.build === build) {
+              path = watcher.path
+              break
+            }
+          }
+          ensureFetch(entry, "watch", build, undefined, path)
+        }
       }
       if (
         entry.def.list !== undefined && entry.fetch === undefined &&

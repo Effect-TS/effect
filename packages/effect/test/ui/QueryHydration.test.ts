@@ -569,6 +569,17 @@ describe("Query hydration", () => {
       yield* Effect.gen(function*() {
         const query = yield* cache
         query.hydrate(shipped)
+        const watchers: Array<string | undefined> = []
+        query.onFetch((event) => watchers.push(event.watcher))
+        // A component's watch, first: the stream it opens is logged as its.
+        const note = query.watch(
+          Query.defOf(GetNote),
+          { id: "1" },
+          (yield* GetNote) as never,
+          () => {},
+          undefined,
+          { watcher: "/Note" }
+        )
         const seen: Array<string> = []
         const watcher = yield* GetNote.changes({ id: "1" }).pipe(
           runForEach((result) =>
@@ -589,11 +600,13 @@ describe("Query hydration", () => {
         yield* flush
         assert.strictEqual(streams.length, 2)
         assert.deepStrictEqual(seen, ["Server", "Server waiting"])
+        assert.deepStrictEqual(watchers, ["/Note"])
 
         streams[1].emit("Live")
         yield* flush
         assert.deepStrictEqual(seen, ["Server", "Server waiting", "Live"])
         yield* Fiber.interrupt(watcher)
+        note.unregister()
       }).pipe(
         Effect.scoped,
         Effect.provide(Layer.merge(GetNote.layer, TestQuery.layer()))
