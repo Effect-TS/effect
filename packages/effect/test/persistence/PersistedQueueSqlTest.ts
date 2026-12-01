@@ -154,19 +154,15 @@ export const suiteWith = (
       }).pipe(TestClock.withLive), { timeout: 30000 })
   })
 
-  // Each test uses its own table and private TestClock so paused lock refreshes
-  // do not interfere across concurrent runs.
+  // Each test uses its own table and a private TestClock, which stays paused
+  // so the store only refreshes locks when a test advances it. Locks are
+  // expired by backdating them, so no outcome depends on how long a step takes.
   testApi.layer(Layer.empty, {
     concurrent: options?.concurrentClaims ?? true,
     timeout: "90 seconds"
   })("PersistedQueue SQL claims", (it) => {
     const makeOwnershipQueue = Effect.fnUntraced(function*(tableName: string) {
-      const store = yield* PersistedQueue.makeStoreSql({
-        tableName,
-        pollInterval: "100 millis",
-        lockRefreshInterval: "100 millis",
-        lockExpiration: "1 second"
-      })
+      const store = yield* PersistedQueue.makeStoreSql({ tableName, lockRefreshInterval: "100 millis" })
       const factory = yield* PersistedQueue.makeFactory.pipe(
         Effect.provideService(PersistedQueue.PersistedQueueStore, store)
       )
@@ -178,9 +174,13 @@ export const suiteWith = (
         `a stale ${settlement} preserves a newer claim from ${sameStore ? "the same" : "another"} store`,
         () =>
           Effect.gen(function*() {
+            const sql = (yield* SqlClient.SqlClient).withoutTransforms()
             const tableName = `effect_queue_stale_${settlement}_${sameStore ? "same" : "other"}`
+            const table = sql(tableName)
             const stale = yield* makeOwnershipQueue(tableName)
             const queue = sameStore ? stale : yield* makeOwnershipQueue(tableName)
+            const expireLock = sql`UPDATE ${table} SET acquired_at = '2000-01-01 00:00:00'`
+            const refreshedLocks = sql`SELECT id FROM ${table} WHERE acquired_at > '2000-01-02 00:00:00'`
             yield* stale.offer("job", { id: "job-1" })
 
             const aTaken = Latch.makeUnsafe()
@@ -192,10 +192,7 @@ export const suiteWith = (
               )
             ).pipe(Effect.forkScoped)
             yield* aTaken.await.pipe(Effect.timeout("5 seconds"), TestClock.withLive)
-
-            // Refreshes stay paused on TestClock while the live database clock
-            // expires the lock, including dialects with whole-second timestamps.
-            yield* Effect.sleep("2500 millis").pipe(TestClock.withLive)
+            yield* expireLock
 
             const bTaken = Latch.makeUnsafe()
             const replacement = yield* queue.take((value, { attempts }) =>
@@ -208,27 +205,26 @@ export const suiteWith = (
             ).pipe(Effect.forkScoped)
             yield* bTaken.await.pipe(Effect.timeout("5 seconds"), TestClock.withLive)
 
-            // Resume refreshes for the replacement before the stale settlement.
-            yield* Effect.sleep("100 millis").pipe(
-              TestClock.withLive,
-              Effect.andThen(TestClock.adjust("100 millis")),
-              Effect.forever,
-              Effect.forkScoped
-            )
             yield* aRelease.open
             yield* Fiber.await(aFiber)
 
-            const duplicate = yield* queue.take((value, metadata) => Effect.succeed({ value, ...metadata })).pipe(
-              Effect.forkScoped
-            )
-            // Longer than lockExpiration, including dialects with whole-second
-            // timestamps: stale settlement must neither release the replacement
-            // nor unregister its lock refresh.
-            yield* Effect.sleep("2500 millis").pipe(TestClock.withLive)
-            assert.isUndefined(duplicate.pollUnsafe())
+            // The stale settlement must not unregister the replacement's lock
+            // refresh: only a refresh moves the backdated lock forward again.
+            yield* expireLock
+            let rounds = 0
+            while ((yield* refreshedLocks).length === 0) {
+              assert.isBelow(rounds++, 100, "the replacement's lock was not refreshed")
+              yield* TestClock.adjust("100 millis")
+              yield* Effect.sleep("50 millis").pipe(TestClock.withLive)
+            }
 
+            // Nor release it: the replacement still owns the claim, so its
+            // interruption hands the element back without spending an attempt.
             yield* Fiber.interrupt(replacement)
-            const redelivered = yield* Fiber.join(duplicate).pipe(Effect.timeout("5 seconds"), TestClock.withLive)
+            const redelivered = yield* queue.take((value, metadata) => Effect.succeed({ value, ...metadata })).pipe(
+              Effect.timeout("5 seconds"),
+              TestClock.withLive
+            )
             assert.deepStrictEqual(redelivered, { value: "job", id: "job-1", attempts: 2 })
           }).pipe(Effect.provide(TestClock.layer())),
         { timeout: 30000 }
