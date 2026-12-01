@@ -17,8 +17,8 @@ const clusterTestsEnabled = process.env.EFFECT_CLUSTER_TESTS === "1"
 // process of their own and keep each run's memory within its runner.
 const uiTestsEnabled = process.env.EFFECT_UI_TESTS !== "0"
 
-// Projects use `test.dir` instead of Vite `root`, so those that don't change
-// Vite options share the root Vite server and transform each module once.
+// Use `test.dir` to share the root Vite server and transform cache.
+// Projects that override Vite options get their own server.
 const project = (
   name: string,
   directory: string,
@@ -35,7 +35,7 @@ const project = (
       dir: path.join(import.meta.dirname, directory)
     }
   }, config)
-  // Set as defaults rather than merged, since mergeConfig concatenates arrays.
+  // Apply defaults here because mergeConfig concatenates arrays.
   merged.test!.include ??= ["test/**/*.test.{ts,tsx}"]
   merged.test!.exclude ??= [...exclude]
   return [merged]
@@ -163,8 +163,7 @@ export default defineConfig({
         // NativeVitest and the relative setup file resolve from the Vite root.
         root: "packages/ui/native",
         plugins: [NativeVitest.plugin()],
-        // A setup file loading the kit, in order, checks that the plugin's
-        // hooks are installed before any setup file runs.
+        // Load the kit during setup to check that the plugin's hooks are already installed.
         test: {
           setupFiles: ["test/utils/setup.ts"],
           sequence: { setupFiles: "list" }
