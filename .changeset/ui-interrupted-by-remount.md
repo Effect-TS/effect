@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-In development, `effect/ui` reports `Command.InterruptedByRemount` when a child holding running Commands unmounts and is mounted again in the same flush, and `TestHost.settle` fails on it.
+In development, `effect/ui` warns with `Command.InterruptedByRemount` when a view remounts the same component and key in one flush, losing Command runs or undelivered results. `TestHost.settle` and Play tests fail on this problem unless it is consumed with `expectProblem`.

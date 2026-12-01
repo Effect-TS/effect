@@ -157,7 +157,6 @@ export const checkDeclarer = (inst: Instance, view: View.Outlet): void => {
 }
 
 interface Flush {
-  /** Instances that closed holding runs, with the runs' Command names. */
   readonly lost: Array<{ readonly inst: Instance; readonly commands: ReadonlyArray<string> }>
   readonly mounted: Array<Instance>
 }
@@ -172,10 +171,9 @@ const flushOf = (tree: Tree): Flush => {
   return flush
 }
 
-/** How many closes have been noted in the tree's flush, for `noteCleared`. */
 export const lostIn = (tree: Tree): number => flushes.get(tree)?.lost.length ?? 0
 
-/** Forgets the closes `Kernel.clear` made, as a keyed provide does: they are intended. */
+/** Excludes intentional remounts caused by a keyed provide's `Kernel.clear`. */
 export const noteCleared = (tree: Tree, from: number): void => {
   const flush = flushes.get(tree)
   if (flush !== undefined) flush.lost.length = from
@@ -196,9 +194,8 @@ export const noteMounted = (inst: Instance): void => {
 }
 
 /**
- * Reports each instance that closed in this flush holding runs, when its author
- * mounted the same component and key again in it: the identity `h.keepAlive`
- * keeps. Runs closed with a descendant are reported at the topmost closed one.
+ * Matches `h.keepAlive` identity: author, component, and key.
+ * Groups lost descendant runs under the topmost closed instance.
  */
 export const checkRemounts = (tree: Tree): void => {
   const flush = flushes.get(tree)
@@ -223,11 +220,9 @@ export const checkRemounts = (tree: Tree): void => {
     })
     if (next === undefined) continue
     const names = commands.map(({ command, path }) => path === top.path ? command : command + " (" + path + ")")
-    // A headless child isn't kept under `s`, so only a component with a view around it can be.
     const keep = top.component.view === undefined
       ? "wrap " + top.component.definition.name + " in a component with a view and keep that one with h.keepAlive"
       : "write it inside h.keepAlive and call it with s"
-    // Its own context, so a Problems sink provided above it hears of it.
     queryCore.report(
       servicesOf(top.env),
       new InterruptedByRemount({

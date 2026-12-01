@@ -408,7 +408,6 @@ describe("Runtime", () => {
         ])
         root.send(true)
         yield* Effect.exit(TestHost.settle)
-        // The old row's run was stopped as the new row mounted.
         yield* TestHost.expectProblem("InterruptedByRemount")
         assert.strictEqual(root.text(), "a:0")
         const rows = root.log().filter((
@@ -1396,7 +1395,6 @@ describe("Runtime", () => {
     it.effect("is reported to the sink above it when the view that wrote the child mounts it again in the same flush", () =>
       provideHost(Effect.gen(function*() {
         const problems: Array<unknown> = []
-        // Page "b" moves the dialog into the frame's slot.
         const App = Component.provide(
           Html.component(app).make({
             init: () => "a",

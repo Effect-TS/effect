@@ -61,12 +61,12 @@ export const NoteListNoDeps = Html.component({
     // in `Effect.uninterruptible` only lets a started run finish, and its
     // result then reaches no `update`.
     //
-    // In development, when the view that wrote a child mounts it again in the
-    // same flush, as when the child moves to another element or slot, and the
-    // old instance's runs were stopped, `Command.InterruptedByRemount` is
-    // reported, and `TestHost.settle` fails on it. Write the child inside
-    // `h.keepAlive` and call it with `s` to keep the instance. A child that
-    // is gone for a render and then comes back isn't reported.
+    // In development, moving a child to another element or slot can report
+    // `Command.InterruptedByRemount`: the same view remounted the same component
+    // and key in one flush, losing Command runs or undelivered results.
+    // `TestHost.settle` and Play tests fail unless you consume the problem with
+    // `expectProblem`. Use `h.keepAlive` and call the child with `s` to keep it.
+    // Remounting in a later flush can still lose work but produces no warning.
     ClickedDuplicate: ($, { note }) =>
       $.run(
         DuplicateNote.make({ note }).pipe(

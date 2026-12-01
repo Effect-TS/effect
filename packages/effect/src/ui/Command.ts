@@ -2015,21 +2015,20 @@ function cleanupFailed(
 
 export {
   /**
-   * In development, an instance unmounted while it held runs, and the same view
-   * mounted the same component and key again in the same flush. The new
-   * instance starts from `init`, and the old one's runs were stopped, so their
+   * Reports Command runs lost when the same view remounts the same component
+   * and key in one flush. The new instance starts from `init`; the lost runs'
    * results reach no `update`.
    *
    * **Details**
    *
-   * A run counts if it was running, queued, or finished with its result not yet
-   * delivered. Runs of the instance's descendants are reported with it. A child
-   * that moves between elements, or into another component's slot, is mounted
-   * again this way. Wrapping it in `h.keepAlive` and calling it with `s` keeps
-   * the instance. When the child removes itself, as a row whose own Command
-   * deletes it, issue the Command from a component that stays mounted instead.
-   * A headless child isn't kept under `s`, so keep a component with a view
-   * around it.
+   * Includes running, queued, and finished runs with undelivered results,
+   * including descendants' runs. Reported through `Query.Problems` in development
+   * (`console.warn` by default). `TestHost.settle` and Play tests fail unless the
+   * problem is consumed with `expectProblem`.
+   *
+   * Use `h.keepAlive` and call the child with `s`, or issue Commands from a
+   * component that stays mounted. For a headless child, keep a component with
+   * a view around it instead.
    *
    * Nothing is reported for a keep-alive child, for children a keyed
    * `Component.provide` remounts, or for a mount in a later flush. Production
