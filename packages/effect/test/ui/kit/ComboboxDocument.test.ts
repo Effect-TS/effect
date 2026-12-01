@@ -82,7 +82,8 @@ const Config = Schema.Struct({
   rtlPopup: Schema.Boolean,
   grid: Schema.Boolean,
   inline: Schema.Boolean,
-  modal: Schema.Boolean
+  modal: Schema.Boolean,
+  keepOpen: Schema.Boolean
 })
 type Config = typeof Config.Type
 
@@ -114,7 +115,7 @@ const Page = Html.component({
     }),
     RequestedClose: ($, { reason }) => ({
       ...$.model,
-      open: false,
+      open: $.props.keepOpen ? $.model.open : false,
       log: [...$.model.log, "RequestedClose " + reason]
     }),
     Picked: ($, { value }) => ({
@@ -281,6 +282,7 @@ const mountPage = Effect.fnUntraced(function*(
     grid: false,
     inline: false,
     modal: false,
+    keepOpen: false,
     ...config
   }
   const root = yield* BrowserHost.mountEffect(Page, props, app)
@@ -437,7 +439,7 @@ describe("Combobox in a document", { concurrent: false }, () => {
 
   it.effect("a non-modal popup leaves the page exposed, a press outside closes it and puts the selected label back, and focus leaving closes it", () =>
     Effect.gen(function*() {
-      const { log, root } = yield* mountPage()
+      const { log, props, root } = yield* mountPage()
       root.send(Message.Picked({ value: ["banana"] }))
       root.send(
         Message.RequestedInputValue({ inputValue: "Banana", reason: "test" })
@@ -457,11 +459,34 @@ describe("Combobox in a document", { concurrent: false }, () => {
       byId("after").focus()
       yield* tick
       assert.isFalse(shown())
+      input().focus()
+      mousedown(input())
+      yield* tick
+      assert.isTrue(shown())
+      // A window deactivation fires focusout while the input stays active.
+      input().dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
+      yield* tick
+      assert.isTrue(shown())
+      input().blur()
+      yield* tick
+      assert.isFalse(shown())
+      // Keeping the popup open when focus moves elsewhere still asks once.
+      root.setProps({ ...props, keepOpen: true })
+      input().focus()
+      mousedown(input())
+      yield* tick
+      byId("after").focus()
+      yield* tick
+      assert.isTrue(shown())
       assert.deepStrictEqual(
         log().filter((line) => !line.startsWith("RequestedInputValue") && !line.startsWith("Picked")),
         [
           "RequestedOpen input-change",
           "RequestedClose outside-press",
+          "RequestedOpen input-press",
+          "RequestedClose focus-out",
+          "RequestedOpen input-press",
+          "RequestedClose focus-out",
           "RequestedOpen input-press",
           "RequestedClose focus-out"
         ]
@@ -577,12 +602,36 @@ describe("Combobox in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, byId("trigger"))
       assert.strictEqual(byId("trigger").textContent, "Banana")
       assert.strictEqual(input().value, "")
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      assert.strictEqual(document.activeElement, input())
+      input().blur()
+      yield* tick
+      assert.isFalse(shown())
+      assert.strictEqual(document.activeElement, byId("trigger"))
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      assert.strictEqual(document.activeElement, input())
+      const hadFocus = document.hasFocus
+      document.hasFocus = () => false
+      try {
+        input().blur()
+        yield* tick
+      } finally {
+        document.hasFocus = hadFocus
+      }
+      assert.isFalse(shown())
+      assert.strictEqual(document.activeElement, document.body)
       assert.deepStrictEqual(log(), [
         "RequestedOpen list-navigation",
         "RequestedInputValue \"ban\" input-change",
         "Picked banana",
         "RequestedClose item-press",
-        "RequestedInputValue \"\" input-clear"
+        "RequestedInputValue \"\" input-clear",
+        "RequestedOpen list-navigation",
+        "RequestedClose focus-out",
+        "RequestedOpen list-navigation",
+        "RequestedClose focus-out"
       ])
     }).pipe(Effect.scoped))
 

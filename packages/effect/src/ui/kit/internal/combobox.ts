@@ -991,7 +991,7 @@ const watch = (
         node.contains(focused)
       if (
         current.inputInPopup && current.finalFocus &&
-        (lost || !current.focusLeft)
+        (!current.focusLeft || (lost && document.hasFocus()))
       ) {
         focusFinal(
           document,
@@ -1076,7 +1076,8 @@ const watch = (
           open: () => current.open,
           inside,
           pressed: (pointerType) => send(Message.PressedOutside({ pointerType })),
-          focused: () => send(Message.FocusedOutside())
+          focused: () => send(Message.FocusedOutside()),
+          left: () => send(Message.FocusedOutside())
         })
         document.addEventListener("mouseup", onMouseUp, {
           capture: true,

@@ -9,7 +9,8 @@ export interface Outside {
   readonly pressed: (pointerType: string) => void
   readonly focused?: (() => void) | undefined
   // Focus moved from inside to anywhere else, including <body> and out of
-  // the document, which fire no focusin.
+  // the document, which fire no focusin. Skipped when `focused` already
+  // reported the move.
   readonly left?: (() => void) | undefined
 }
 
@@ -39,23 +40,26 @@ export const listenOutside = (
       outside.pressed("touch")
     }
   }
+  let settle: ReturnType<typeof setTimeout> | undefined
   const focused = outside.focused
-  const onFocusIn = (event: FocusEvent) => {
-    const target = event.target as Node | null
-    if (outside.open() && target !== null && !outside.inside(target)) {
-      focused?.()
-    }
-  }
   const captured = { capture: true, signal }
   listenTrees(node, "pointerdown", onPointerDown, captured)
   listenTrees(node, "click", onClick, captured)
-  if (focused !== undefined) listenTrees(node, "focusin", onFocusIn, captured)
+  if (focused !== undefined) {
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target as Node | null
+      if (outside.open() && target !== null && !outside.inside(target)) {
+        clearTimeout(settle)
+        focused()
+      }
+    }
+    listenTrees(node, "focusin", onFocusIn, captured)
+  }
   const left = outside.left
   if (left === undefined) return
-  let settle: ReturnType<typeof setTimeout> | undefined
   const isInside = (target: Node | null) => target !== null && outside.inside(target)
   const onFocusOut = (event: FocusEvent) => {
-    if (!isInside(event.target as Node | null)) return
+    if (!outside.open() || !isInside(event.target as Node | null)) return
     clearTimeout(settle)
     settle = setTimeout(() => {
       if (outside.open() && !isInside(focusedOf(node))) left()
