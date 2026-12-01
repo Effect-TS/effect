@@ -68,7 +68,7 @@ const reTextDirective = new RegExp(
   "u"
 )
 const reLoneTextDirective = new RegExp("^:" + NAME + "[ \\t]*(?:\\n|$)", "u")
-const reFootnoteDefinition = /\[\^([^\]\s]+)\]:[ \t]*(?:\n[ \t]*)?/y
+const reFootnoteDefinition = /\[\^([^\]\s]+)\]:[^\n]*(?:\n|$)/y
 const reDefinition =
   /\[((?:[^\\[\]]|\\[\s\S]){1,999})\]:[ \t]*\n?[ \t]*(?:<((?:[^<>\n\\]|\\.)*)>|([^\s<][^\s]*))(?:(?:[ \t]+|[ \t]*\n[ \t]*)("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\))[ \t]*(?:\n|$)|[ \t]*(?:\n|$))/y
 const reDelimiterRow = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
@@ -491,8 +491,9 @@ export const parse = (
       if (footnote !== null) {
         footnotes.add(normalizeLabel(footnote[1]))
         report("footnoteDefinition", line)
+        line++
         block.literal += footnote[0].length
-        return
+        continue
       }
       reDefinition.lastIndex = block.literal
       const definition = reDefinition.exec(block.text)

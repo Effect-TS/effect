@@ -667,5 +667,13 @@ describe("parseMarkdownLenient", () => {
       }
     ])
     expect(problems.map((problem) => problem.line)).toStrictEqual([1, 2, 4, 8, 8])
+
+    const footnotes = parseMarkdownLenient(lines("[^a]: first", "[^b]: second", "Title", "---", "", "see [^b]"))
+    expect(footnotes.document.blocks).toStrictEqual([
+      { _tag: "Paragraph", content: [{ _tag: "Text", value: "[^a]: first\n[^b]: second" }] },
+      { _tag: "Heading", level: 2, content: [{ _tag: "Text", value: "Title" }] },
+      { _tag: "Paragraph", content: [{ _tag: "Text", value: "see [^b]" }] }
+    ])
+    expect(footnotes.problems.map((problem) => problem.line)).toStrictEqual([1, 2, 6])
   })
 })
