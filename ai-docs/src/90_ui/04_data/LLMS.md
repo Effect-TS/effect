@@ -13,5 +13,5 @@ and caches them. Fetched data stays in the query results, never in the Model.
   Optimistic writes to rows of a stream query, a version overlay and queued
   renames.
 - **[Showing a preview from a list while a detail query loads](./40_preview-from-list.ts)**:
-  Pass a summary card from a list click to a detail page through a single
-  `UiAtom.share` slot without seeding the detail query's cache.
+  Show a clicked note's title while its detail query loads. A shared
+  `UiAtom` holds the preview outside the detail query's cache.

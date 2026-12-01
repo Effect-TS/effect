@@ -1,8 +1,8 @@
 /**
  * @title Showing a preview from a list while a detail query loads
  *
- * Pass a summary card from a list click to a detail page through a single
- * `UiAtom.share` slot without seeding the detail query's cache.
+ * Show a clicked note's title while its detail query loads. A shared
+ * `UiAtom` holds the preview outside the detail query's cache.
  */
 import { Note } from "#domain/Note"
 import { GetNote } from "#queries/GetNote"
@@ -14,14 +14,13 @@ import { Html } from "effect/ui/html"
 import { Notes } from "../fixtures/notes/services/Notes.ts"
 import { AppRoute } from "../fixtures/routes.ts"
 
-// A summary card carries only the fields a list already has, never pretending
-// to be a full `Note`. Keep this shared slot in its own module so list and
-// detail pages can both import it without coupling to each other's queries.
+// Keep the card schema and preview slot in a shared module so neither page
+// needs to import the other's queries.
 export const NoteCard = Schema.Struct(Struct.pick(Note.fields, ["id", "title"]))
 export type NoteCard = typeof NoteCard.Type
 
-// One bounded slot holds the card of the link last clicked. `Atom.keepAlive`
-// keeps the value between the list unmounting and the detail page mounting.
+// A single slot bounds storage to one card. `keepAlive` retains it between
+// the list unmounting and the detail page mounting.
 export const NotePreview = UiAtom.share(
   Atom.make<Option.Option<NoteCard>>(Option.none()).pipe(Atom.keepAlive),
   {
@@ -34,8 +33,6 @@ export const NotesListMessage = UiSchema.TaggedEnum({
   ClickedNote: { card: NoteCard }
 })
 
-// Any list — including parameterized lists and search results — can write the
-// card it already holds when its link is clicked.
 export const NotesListNoDeps = Html.component({
   name: "NotesList",
   model: Schema.Null,
@@ -43,8 +40,8 @@ export const NotesListNoDeps = Html.component({
   queries: { notes: { query: ListNotes, args: () => ({}) } }
 }).make({
   init: () => null,
-  // The link's click handler runs before the Router follows the link, so the
-  // detail page reads the card on its first render, with no skeleton flash.
+  // This update runs before the Router follows the link in the same tab,
+  // making the card available on the detail page's first render.
   update: ($, { card }) => $.run(NotePreview.set(Option.some(card))),
   view: (h) =>
     AsyncResult.match(h.queries.notes, {
@@ -63,9 +60,6 @@ export const NotesListNoDeps = Html.component({
     })
 })
 
-// The detail page never imports `ListNotes` or searches the query cache. The
-// card never enters `GetNote`'s cache either, so freshness, persistence and
-// `GetNote`'s full `Note` type stay untouched.
 export const NoteDetailNoDeps = Html.component({
   name: "NoteDetail",
   props: Schema.Struct({ id: Schema.String }),
@@ -75,21 +69,19 @@ export const NoteDetailNoDeps = Html.component({
     note: {
       query: GetNote,
       args: ({ props }) => ({ id: props.id }),
-      // If `NoteDetail` stays mounted when `props.id` changes, drop the prior
-      // note so `onInitial` shows the next card or skeleton instead of stale data.
+      // On an ID change, show the next preview or loading message rather than
+      // the previous note while the new query loads.
       dropPrevious: true
     }
   },
-  // Requires `AtomRegistry`: provide one shared registry at the app root so
-  // list and detail pages read and write the same slot.
+  // Provide a shared `AtomRegistry` at the app root so both pages use the same slot.
   reads: { preview: NotePreview }
 }).make({
   init: () => null,
   update: () => null,
   view: (h) => {
-    // Only use the slot when it matches the current note. On a direct visit,
-    // or when another note's card is in the slot, there is no heading until
-    // the note loads.
+    // A direct visit or a different card in the slot shows only the loading
+    // message until the query settles. A matching preview also stays on failure.
     const heading = Option.match(
       Option.filter(h.reads.preview, (card) => card.id === h.props.id),
       { onNone: () => null, onSome: (card) => h.h1(card.title) }
