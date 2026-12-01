@@ -60,9 +60,10 @@
  * - `title`, `description`, `action`, `close`: `data-type`
  *
  * The stack is expanded while the pointer is on the viewport or keyboard
- * focus is in it. With two or more toasts, a tap on one also expands it,
- * until a touch outside the viewport or one toast is left. A tap on a
- * button, link, form control or `data-swipe-ignore` element doesn't.
+ * focus is in it. With two or more toasts within `limit`, a tap on one
+ * also expands it, until a touch outside the viewport or one toast is left.
+ * A tap on a button, link, form control or `data-swipe-ignore` element
+ * doesn't.
  * `data-behind` marks the content of every toast but the front one.
  * `data-limited` marks a toast past the provider's `limit`, which is also
  * `inert`.
@@ -215,10 +216,10 @@ import * as UiSchema from "../UiSchema.ts"
 import * as UiStruct from "../UiStruct.ts"
 import * as View from "../View.ts"
 import { attrSelector, flag, visuallyHidden, withStyle } from "./internal/attributes.ts"
-import { activeOf, focusVisible } from "./internal/dom.ts"
+import { activeOf, focusVisible, listenTrees } from "./internal/dom.ts"
 import { isHover, onHover } from "./internal/interaction.ts"
 import { sleep } from "./internal/sleep.ts"
-import { isHorizontal, noSwipe, swipe, SwipeDirection } from "./internal/swipe.ts"
+import { axisLockSlop, isHorizontal, noSwipe, swipe, SwipeDirection } from "./internal/swipe.ts"
 import { keepOnTop, layered } from "./internal/topLayer.ts"
 import { frameOf, whenFinished } from "./internal/transition.ts"
 
@@ -571,8 +572,9 @@ const TrackViewport = Mount.makeStream(
       Effect.gen(function*() {
         const document = node.ownerDocument
         let { empty, hovering, tapped, topLayer } = args
+        // A touch press that hasn't moved far enough to start a swipe.
         // WebKit gives a tap's click no pointerType, so the press says.
-        let touched = false
+        let press: PointerEvent | undefined
         let unkeep = () => {}
         let focused = false
         const toastRoot = attrSelector(rootAttr, args.id)
@@ -680,9 +682,11 @@ const TrackViewport = Mount.makeStream(
             Queue.offerUnsafe(queue, "LeftViewport")
           }
         }
+        // Seen from the viewport's own tree, where a closed shadow root
+        // doesn't hide it.
         const onPointerDown = (event: PointerEvent) => {
-          touched = event.pointerType === "touch"
-          if (touched && tapped && !event.composedPath().includes(node)) {
+          press = event.pointerType === "touch" ? event : undefined
+          if (press && tapped && !event.composedPath().includes(node)) {
             tapped = false
             Queue.offerUnsafe(queue, "TouchedOutside")
           }
@@ -690,9 +694,18 @@ const TrackViewport = Mount.makeStream(
         // Controls only do their own job, so dismissing several toasts in a
         // row doesn't move the next one under the finger.
         const onClick = (event: MouseEvent) => {
-          if (touched && !tapped && (event.target as Element).closest(noSwipe) === null) {
+          if (press && !tapped && (event.target as Element).closest(noSwipe) === null) {
             Queue.offerUnsafe(queue, "TappedViewport")
           }
+        }
+        const onPointerMove = (event: PointerEvent) => {
+          if (
+            press &&
+            Math.max(
+                Math.abs(event.clientX - press.clientX),
+                Math.abs(event.clientY - press.clientY)
+              ) >= axisLockSlop
+          ) press = undefined
         }
         const handOff = (records: ReadonlyArray<MutationRecord>) => {
           const focus = active()
@@ -719,10 +732,11 @@ const TrackViewport = Mount.makeStream(
               capture: true,
               signal
             })
-            document.addEventListener("pointerdown", onPointerDown, {
+            listenTrees(node, "pointerdown", onPointerDown, {
               capture: true,
               signal
             })
+            node.addEventListener("pointermove", onPointerMove, { signal })
             node.addEventListener("click", onClick, { signal })
             node.addEventListener("focusin", onFocusIn, { signal })
             node.addEventListener("focusout", onFocusOut, { signal })
@@ -817,7 +831,9 @@ type ProviderUpdate = Component.Update<
 
 const without = (ids: ReadonlyArray<string>, id: string) => ids.filter((other) => other !== id)
 
-const countShowing = (toasts: ReadonlyArray<Entry>) => toasts.filter((toast) => toast.transition !== "ending").length
+// More than one toast shows under the limit, so a tap has a stack to open.
+const stacked = ($: ProviderUpdate, toasts: ReadonlyArray<Entry>) =>
+  Math.min(toasts.filter((toast) => toast.transition !== "ending").length, $.props.limit ?? 3) > 1
 
 // The toast `id` while it shows. A closing one only waits for its exit.
 const shown = (model: ToastProviderModel, id: string) =>
@@ -858,13 +874,13 @@ const close = ($: ProviderUpdate, id: string, user: boolean) => {
     $.model,
     UiStruct.evolve(entry, { transition: "ending", height: 0 })
   )
-  const showing = countShowing(toasts)
+  const showing = toasts.some((toast) => toast.transition !== "ending")
   const step = settle(
     $,
     UiStruct.evolve($.model, {
       toasts,
-      hovering: showing > 0 && $.model.hovering,
-      tapped: showing > 1 && $.model.tapped,
+      hovering: showing && $.model.hovering,
+      tapped: $.model.tapped && stacked($, toasts),
       swiping: without($.model.swiping, id)
     })
   ).run(stop(id))
@@ -984,8 +1000,7 @@ export const ToastProvider = Html.component({
     LeftViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: false })),
     FocusedViewport: ($) => settle($, UiStruct.evolve($.model, { focused: true })),
     BlurredViewport: ($) => settle($, UiStruct.evolve($.model, { focused: false })),
-    TappedViewport: ($) =>
-      countShowing($.model.toasts) < 2 ? $.model : settle($, UiStruct.evolve($.model, { tapped: true })),
+    TappedViewport: ($) => stacked($, $.model.toasts) ? settle($, UiStruct.evolve($.model, { tapped: true })) : $.model,
     TouchedOutside: ($) => settle($, UiStruct.evolve($.model, { tapped: false })),
     FocusedWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: true })),
     BlurredWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: false })),

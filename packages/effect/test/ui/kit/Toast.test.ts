@@ -158,6 +158,14 @@ const drag = (target: Element, to: number, steps: number) => {
 
 const release = (target: Element, x: number) => pointer(target, "pointerup", x, 0)
 
+// WebKit gives a tap's click no pointerType, so only the pointerdown says it
+// was a finger.
+const tap = (target: HTMLElement) => {
+  pointer(target, "pointerdown", 0)
+  pointer(target, "pointerup", 0, 0)
+  target.click()
+}
+
 describe("ToastProvider", { concurrent: false }, () => {
   it.effect("a loading toast stays until completed, and hovering restarts the full dismissal timeout", () =>
     Effect.gen(function*() {
@@ -490,13 +498,6 @@ describe("ToastProvider", { concurrent: false }, () => {
       const { byId, region } = yield* mountPage(200, { limit: 3 })
       const expanded = () => region.hasAttribute("data-expanded")
       const wait = (millis: number) => TestClock.adjust(`${millis} millis`).pipe(Effect.andThen(tick))
-      // WebKit gives a tap's click no pointerType, so only the pointerdown
-      // says it was a finger.
-      const tap = (target: HTMLElement) => {
-        pointer(target, "pointerdown", 0)
-        pointer(target, "pointerup", 0, 0)
-        target.click()
-      }
       const post = byId("post")!
       post.click()
       byId("complete")!.click()
@@ -539,6 +540,64 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isFalse(expanded())
       yield* wait(200)
       assert.isNull(byId("t4"))
+    }))
+
+  it.effect("a tap past a swipe, or with one toast under the limit, doesn't expand, and a closed shadow root keeps a tap inside", () =>
+    Effect.gen(function*() {
+      const limited = yield* mountPage(200, { limit: 1 })
+      limited.byId("post")!.click()
+      limited.byId("complete")!.click()
+      limited.byId("post")!.click()
+      yield* tick
+      tap(limited.byId("t2")!)
+      yield* tick
+      assert.isFalse(limited.region.hasAttribute("data-expanded"))
+      yield* TestClock.adjust("200 millis")
+      yield* tick
+      assert.isNull(limited.byId("t2"))
+      limited.host.remove()
+
+      const { byId, host, region } = yield* mountPage(200, {
+        shadow: true,
+        swipeDirections: ["right"]
+      })
+      const expanded = () => region.hasAttribute("data-expanded")
+      byId("post")!.click()
+      byId("complete")!.click()
+      byId("post")!.click()
+      yield* tick
+      // A 7px swipe starts, snaps back and still ends in a click.
+      const t2 = byId("t2")!
+      drag(t2, 7, 1)
+      release(t2, 7)
+      t2.click()
+      yield* tick
+      assert.isFalse(expanded())
+
+      tap(t2)
+      yield* tick
+      assert.isTrue(expanded())
+      // Outside a closed shadow root, a browser shows the host as the target
+      // and leaves the shadow tree out of the path. happy-dom doesn't.
+      const t1 = byId("t1")!
+      const down = new PointerEvent("pointerdown", {
+        pointerType: "touch",
+        bubbles: true,
+        composed: true
+      })
+      const inside = () => (down.currentTarget as Node | null)?.getRootNode?.() instanceof ShadowRoot
+      Object.defineProperties(down, {
+        target: { get: () => inside() ? t1 : host },
+        composedPath: {
+          value: () => {
+            const path = Event.prototype.composedPath.call(down)
+            return inside() ? path : path.slice(path.indexOf(host))
+          }
+        }
+      })
+      t1.dispatchEvent(down)
+      yield* tick
+      assert.isTrue(expanded())
     }))
 
   it.effect("a drag writes its movement and pauses the timers, and a release at 40px or 0.5px/ms in an allowed direction dismisses", () =>
