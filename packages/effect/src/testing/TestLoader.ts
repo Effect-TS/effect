@@ -69,7 +69,7 @@ export const External = Schema.TaggedStruct("External", { url: Schema.String })
  * @category answers
  * @since 4.1.8
  */
-export type External = typeof External.Type
+export interface External extends Schema.Schema.Type<typeof External> {}
 
 /**
  * The worker evaluates `code` as the module at `url`, and asks the host for
@@ -96,7 +96,7 @@ export const Code = Schema.TaggedStruct("Code", { url: Schema.String, code: Sche
  * @category answers
  * @since 4.1.8
  */
-export type Code = typeof Code.Type
+export interface Code extends Schema.Schema.Type<typeof Code> {}
 
 /**
  * How a worker gets a module: {@link External} or {@link Code}.

@@ -114,7 +114,7 @@ export const Selection = Schema.Struct({
  * @category files
  * @since 4.1.8
  */
-export type Selection = typeof Selection.Type
+export interface Selection extends Schema.Schema.Type<typeof Selection> {}
 
 const isNonEmpty = (array: ReadonlyArray<string> | undefined): array is ReadonlyArray<string> =>
   array !== undefined && array.length > 0
@@ -199,7 +199,7 @@ export const RunOptions = Schema.Struct({
  * @category running
  * @since 4.1.8
  */
-export type RunOptions = typeof RunOptions.Type
+export interface RunOptions extends Schema.Schema.Type<typeof RunOptions> {}
 
 /**
  * The environment each test and each setup of a run gets, built for it alone:

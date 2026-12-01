@@ -190,7 +190,7 @@ export const Encoded = Schema.Record(Schema.String, OpaqueHole)
  * @category serialization
  * @since 4.1.8
  */
-export type Encoded = typeof Encoded.Type
+export interface Encoded extends Schema.Schema.Type<typeof Encoded> {}
 
 /**
  * Encodes every value of a map with `codecFor`, the codec of the transport it
@@ -378,7 +378,7 @@ export const OutputEntry = Schema.Struct({
  * @category output
  * @since 4.1.8
  */
-export type OutputEntry = typeof OutputEntry.Type
+export interface OutputEntry extends Schema.Schema.Type<typeof OutputEntry> {}
 
 /**
  * The output captured while a test ran: every log, in order.

@@ -24,8 +24,6 @@
  * @stability unstable
  * @since 4.1.8
  */
-import type * as Cause from "../Cause.ts"
-import type * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as Schema from "../Schema.ts"
@@ -40,12 +38,20 @@ import * as TestResult from "./TestResult.ts"
  * @category events
  * @since 4.1.8
  */
-export interface TestNode {
-  readonly _tag: "Test"
-  readonly id: string
-  readonly labels: ReadonlyArray<string>
-  readonly selected: boolean
-}
+export const TestNode = Schema.TaggedStruct("Test", {
+  id: Schema.String,
+  labels: Schema.Array(Schema.String),
+  selected: Schema.Boolean
+})
+
+/**
+ * A test of the tree of a run ({@link Discovered}).
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface TestNode extends Schema.Schema.Type<typeof TestNode> {}
 
 /**
  * A suite of the tree of a run ({@link Discovered}): its `id` and `labels`,
@@ -56,13 +62,30 @@ export interface TestNode {
  * @category events
  * @since 4.1.8
  */
-export interface SuiteNode {
-  readonly _tag: "Suite"
-  readonly id: string
-  readonly labels: ReadonlyArray<string>
-  readonly selected: boolean
-  readonly children: ReadonlyArray<Node>
-}
+export const SuiteNode = Schema.TaggedStruct("Suite", {
+  id: Schema.String,
+  labels: Schema.Array(Schema.String),
+  selected: Schema.Boolean,
+  children: Schema.Array(Schema.suspend((): Schema.Codec<Node> => Node))
+})
+
+/**
+ * A suite of the tree of a run ({@link Discovered}).
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface SuiteNode extends Schema.Schema.Type<typeof SuiteNode> {}
+
+/**
+ * A suite or a test of the tree of a run ({@link Discovered}).
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export const Node: Schema.Codec<Node> = Schema.Union([SuiteNode, TestNode])
 
 /**
  * A suite or a test of the tree of a run ({@link Discovered}).
@@ -72,27 +95,6 @@ export interface SuiteNode {
  * @since 4.1.8
  */
 export type Node = SuiteNode | TestNode
-
-/**
- * The schema of a {@link Node}.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export const Node: Schema.Codec<Node> = Schema.Union([
-  Schema.TaggedStruct("Suite", {
-    id: Schema.String,
-    labels: Schema.Array(Schema.String),
-    selected: Schema.Boolean,
-    children: Schema.Array(Schema.suspend((): Schema.Codec<Node> => Node))
-  }),
-  Schema.TaggedStruct("Test", {
-    id: Schema.String,
-    labels: Schema.Array(Schema.String),
-    selected: Schema.Boolean
-  })
-])
 
 /**
  * The tree of suites and tests of the specs of a run, and which of them the
@@ -127,7 +129,7 @@ export const Discovered = Schema.TaggedStruct("Discovered", {
  * @category events
  * @since 4.1.8
  */
-export type Discovered = typeof Discovered.Type
+export interface Discovered extends Schema.Schema.Type<typeof Discovered> {}
 
 /**
  * A group beneath started running. `id` is the position of the group in the
@@ -153,7 +155,7 @@ export const SuiteStarted = Schema.TaggedStruct("SuiteStarted", {
  * @category events
  * @since 4.1.8
  */
-export type SuiteStarted = typeof SuiteStarted.Type
+export interface SuiteStarted extends Schema.Schema.Type<typeof SuiteStarted> {}
 
 /**
  * A group finished running, however it ended.
@@ -175,7 +177,7 @@ export const SuiteEnded = Schema.TaggedStruct("SuiteEnded", {
  * @category events
  * @since 4.1.8
  */
-export type SuiteEnded = typeof SuiteEnded.Type
+export interface SuiteEnded extends Schema.Schema.Type<typeof SuiteEnded> {}
 
 /**
  * A suite failed as a whole, without running its tests: the specs of a run
@@ -200,7 +202,22 @@ export const SuiteFailed = Schema.TaggedStruct("SuiteFailed", {
  * @category events
  * @since 4.1.8
  */
-export type SuiteFailed = typeof SuiteFailed.Type
+export interface SuiteFailed extends Schema.Schema.Type<typeof SuiteFailed> {}
+
+/**
+ * A test started running, as it crosses a process boundary: with its
+ * annotations serialized ({@link PartialEvent}).
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export const TestStarted = Schema.TaggedStruct("TestStarted", {
+  id: Schema.String,
+  labels: Schema.Array(Schema.String),
+  annotations: TestAnnotation.Encoded,
+  timestamp: Schema.Number
+})
 
 /**
  * A test started running.
@@ -215,13 +232,28 @@ export type SuiteFailed = typeof SuiteFailed.Type
  * @category events
  * @since 4.1.8
  */
-export interface TestStarted<out A = TestAnnotation.AnnotationMap> {
-  readonly _tag: "TestStarted"
-  readonly id: string
-  readonly labels: ReadonlyArray<string>
+export interface TestStarted<out A = TestAnnotation.AnnotationMap>
+  extends Omit<Schema.Schema.Type<typeof TestStarted>, "annotations">
+{
   readonly annotations: A
-  readonly timestamp: number
 }
+
+/**
+ * A test ended, as it crosses a process boundary: with its annotations
+ * serialized ({@link PartialEvent}).
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export const TestEnded = Schema.TaggedStruct("TestEnded", {
+  id: Schema.String,
+  labels: Schema.Array(Schema.String),
+  result: TestResult.Result,
+  duration: Schema.Duration,
+  annotations: TestAnnotation.Encoded,
+  timestamp: Schema.Number
+})
 
 /**
  * A test ended, with its result, how long it ran in real time, and what was
@@ -230,21 +262,18 @@ export interface TestStarted<out A = TestAnnotation.AnnotationMap> {
  *
  * **Details**
  *
- * A test whose setup failed ends with that failure without running, so no
- * {@link TestStarted} comes before it.
+ * - `A` is how its annotations are held, as for {@link TestStarted}.
+ * - A test whose setup failed ends with that failure without running, so no
+ *   {@link TestStarted} comes before it.
  *
  * @stability unstable
  * @category events
  * @since 4.1.8
  */
-export interface TestEnded<out A = TestAnnotation.AnnotationMap> {
-  readonly _tag: "TestEnded"
-  readonly id: string
-  readonly labels: ReadonlyArray<string>
-  readonly result: TestResult.Result
-  readonly duration: Duration.Duration
+export interface TestEnded<out A = TestAnnotation.AnnotationMap>
+  extends Omit<Schema.Schema.Type<typeof TestEnded>, "annotations">
+{
   readonly annotations: A
-  readonly timestamp: number
 }
 
 /**
@@ -276,20 +305,8 @@ export const PartialEvent: Schema.Codec<PartialEvent, unknown> = Schema.Union([
   SuiteStarted,
   SuiteEnded,
   SuiteFailed,
-  Schema.TaggedStruct("TestStarted", {
-    id: Schema.String,
-    labels: Schema.Array(Schema.String),
-    annotations: TestAnnotation.Encoded,
-    timestamp: Schema.Number
-  }),
-  Schema.TaggedStruct("TestEnded", {
-    id: Schema.String,
-    labels: Schema.Array(Schema.String),
-    result: TestResult.Result,
-    duration: Schema.Duration,
-    annotations: TestAnnotation.Encoded,
-    timestamp: Schema.Number
-  })
+  TestStarted,
+  TestEnded
 ])
 
 /**
@@ -382,14 +399,19 @@ export const summarize = <A>(summary: Summary<A>, event: Event<A>): Summary<A> =
  * @category events
  * @since 4.1.8
  */
-export interface RunStarted {
-  readonly _tag: "RunStarted"
-  readonly files: ReadonlyArray<{
-    readonly file: string
-    readonly project?: string | undefined
-  }>
-  readonly timestamp: number
-}
+export const RunStarted = Schema.TaggedStruct("RunStarted", {
+  files: Schema.Array(Schema.Struct({ file: Schema.String, project: Schema.optional(Schema.String) })),
+  timestamp: Schema.Number
+})
+
+/**
+ * A run of files started, with the files it will run.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface RunStarted extends Schema.Schema.Type<typeof RunStarted> {}
 
 /**
  * A run of files ended: every file it started has ended.
@@ -398,10 +420,16 @@ export interface RunStarted {
  * @category events
  * @since 4.1.8
  */
-export interface RunEnded {
-  readonly _tag: "RunEnded"
-  readonly timestamp: number
-}
+export const RunEnded = Schema.TaggedStruct("RunEnded", { timestamp: Schema.Number })
+
+/**
+ * A run of files ended.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface RunEnded extends Schema.Schema.Type<typeof RunEnded> {}
 
 /**
  * A file started running.
@@ -410,12 +438,20 @@ export interface RunEnded {
  * @category events
  * @since 4.1.8
  */
-export interface FileStarted {
-  readonly _tag: "FileStarted"
-  readonly file: string
-  readonly project?: string | undefined
-  readonly timestamp: number
-}
+export const FileStarted = Schema.TaggedStruct("FileStarted", {
+  file: Schema.String,
+  project: Schema.optional(Schema.String),
+  timestamp: Schema.Number
+})
+
+/**
+ * A file started running.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface FileStarted extends Schema.Schema.Type<typeof FileStarted> {}
 
 /**
  * What a file reported while it ran, as it crossed from the worker running it:
@@ -425,8 +461,9 @@ export interface FileStarted {
  *
  * **Details**
  *
- * Ids in `event` are positions in the file, so `file` and the id together
- * name a suite or a test.
+ * - Ids in `event` are positions in the file, so `file` and the id together
+ *   name a suite or a test.
+ * - It is the one event of a run without a schema: `codecFor` is a function.
  *
  * @stability unstable
  * @category events
@@ -453,12 +490,20 @@ export interface FileEvent {
  * @category events
  * @since 4.1.8
  */
-export interface FileFailed {
-  readonly _tag: "FileFailed"
-  readonly file: string
-  readonly cause: Cause.Cause<unknown>
-  readonly timestamp: number
-}
+export const FileFailed = Schema.TaggedStruct("FileFailed", {
+  file: Schema.String,
+  cause: TestResult.FailureCause,
+  timestamp: Schema.Number
+})
+
+/**
+ * A file could not run to its end.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface FileFailed extends Schema.Schema.Type<typeof FileFailed> {}
 
 /**
  * A file stopped running, after it ended or failed. Every {@link FileStarted}
@@ -468,11 +513,16 @@ export interface FileFailed {
  * @category events
  * @since 4.1.8
  */
-export interface FileEnded {
-  readonly _tag: "FileEnded"
-  readonly file: string
-  readonly timestamp: number
-}
+export const FileEnded = Schema.TaggedStruct("FileEnded", { file: Schema.String, timestamp: Schema.Number })
+
+/**
+ * A file stopped running, after it ended or failed.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface FileEnded extends Schema.Schema.Type<typeof FileEnded> {}
 
 /**
  * What happens while files run: the run starts, each file starts, reports

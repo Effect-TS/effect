@@ -131,7 +131,7 @@ export const Project = Schema.Struct({
  * @category models
  * @since 4.1.8
  */
-export type Project = typeof Project.Type
+export interface Project extends Schema.Schema.Type<typeof Project> {}
 
 /**
  * The configuration of a test run.
@@ -175,7 +175,7 @@ export const Config = Schema.Struct({
  * @category models
  * @since 4.1.8
  */
-export type Config = typeof Config.Type
+export interface Config extends Schema.Schema.Type<typeof Config> {}
 
 /**
  * A configuration as it is written, before it is validated.
