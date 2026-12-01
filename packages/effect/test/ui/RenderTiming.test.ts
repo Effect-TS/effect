@@ -285,6 +285,132 @@ describe("causedBy", () => {
       assert.strictEqual(interrupted.length, 1)
       assert.strictEqual(interrupted[0]!.causedBy, updates[2]!.seq)
     })))
+
+  it.effect("FetchStarted.causedBy follows the render that watched it under batched flushes", () =>
+    Effect.gen(function*() {
+      const outerGate = yield* Deferred.make<string>()
+      const dualAGate = yield* Deferred.make<string>()
+      const dualBGate = yield* Deferred.make<string>()
+      class GetOuter extends Query.Service<GetOuter>()("batched/GetOuter", {
+        args: {},
+        success: Schema.String,
+        error: Schema.Never,
+        staleTime: "1 minute"
+      }) {}
+      class GetInner extends Query.Service<GetInner>()("batched/GetInner", {
+        args: {},
+        success: Schema.String,
+        error: Schema.Never,
+        staleTime: "1 minute"
+      }) {}
+      class GetDualA extends Query.Service<GetDualA>()("batched/GetDualA", {
+        args: {},
+        success: Schema.String,
+        error: Schema.Never,
+        staleTime: "1 minute"
+      }) {}
+      class GetDualB extends Query.Service<GetDualB>()("batched/GetDualB", {
+        args: {},
+        success: Schema.String,
+        error: Schema.Never,
+        staleTime: "1 minute"
+      }) {}
+      class GetAfterDual extends Query.Service<GetAfterDual>()("batched/GetAfterDual", {
+        args: {},
+        success: Schema.String,
+        error: Schema.Never,
+        staleTime: "1 minute"
+      }) {}
+      const Inner = Component.define({
+        name: "Inner",
+        model: Schema.Struct({}),
+        message: Schema.Never,
+        queries: { inner: { query: GetInner, args: () => ({}) } }
+      }).make({
+        init: () => ({}),
+        update: ($) => $.model,
+        view: (h) => h.el("p").children(h.queries.inner._tag)
+      })
+      const AfterDual = Component.define({
+        name: "AfterDual",
+        model: Schema.Struct({}),
+        message: Schema.Never,
+        queries: { after: { query: GetAfterDual, args: () => ({}) } }
+      }).make({
+        init: () => ({}),
+        update: ($) => $.model,
+        view: (h) => h.el("p").children(h.queries.after._tag)
+      })
+      const Outer = Component.define({
+        name: "Outer",
+        model: Schema.Struct({}),
+        message: Schema.Never,
+        queries: { outer: { query: GetOuter, args: () => ({}) } }
+      }).make({
+        init: () => ({}),
+        update: ($) => $.model,
+        view: (h) =>
+          h.queries.outer._tag === "Success"
+            ? Inner(h, {})
+            : h.el("p").children("waiting")
+      })
+      const Dual = Component.define({
+        name: "Dual",
+        model: Schema.Struct({}),
+        message: Schema.Never,
+        queries: {
+          a: { query: GetDualA, args: () => ({}) },
+          b: { query: GetDualB, args: () => ({}) }
+        }
+      }).make({
+        init: () => ({}),
+        update: ($) => $.model,
+        view: (h) =>
+          h.queries.a._tag === "Success" && h.queries.b._tag === "Success"
+            ? AfterDual(h, {})
+            : h.el("p").children("waiting")
+      })
+      const App = Component.define({
+        name: "App",
+        model: Schema.Number,
+        message: Schema.Null
+      }).make({
+        init: () => 0,
+        update: ($) => $.model + 1,
+        view: (h, count) => h.el("div").children(String(count), Outer(h, {}), Dual(h, {}))
+      })
+      const layers = Layer.mergeAll(
+        GetOuter.toLayer(() => Deferred.await(outerGate)),
+        GetInner.toLayer(() => Effect.succeed("inner")),
+        GetDualA.toLayer(() => Deferred.await(dualAGate)),
+        GetDualB.toLayer(() => Deferred.await(dualBGate)),
+        GetAfterDual.toLayer(() => Effect.succeed("after"))
+      ).pipe(Layer.provideMerge(TestHost.layer({ flush: "last" })))
+      yield* Effect.gen(function*() {
+        const root = yield* TestHost.mount(App, {})
+        yield* TestHost.settle
+        // Queue an Update before GetOuter resolves so both share one flush.
+        root.send(null)
+        yield* Deferred.succeed(outerGate, "ok")
+        yield* TestHost.settle
+        // Resolve both Dual queries in one tick so Dual's render has no single query cause.
+        yield* Deferred.succeed(dualAGate, "a")
+        yield* Deferred.succeed(dualBGate, "b")
+        yield* TestHost.settle
+
+        const log = root.log()
+        const outerChanged = seqOf(log, "QueryChanged", "/App/Outer[]")
+        const innerFetch = root.fetches().find((f) => f.query === "batched/GetInner")!
+        assert.strictEqual(innerFetch.causedBy, outerChanged.seq)
+        assert.strictEqual(innerFetch.watcher, "/App/Outer[]/Inner[]")
+
+        const afterDualMounted = seqOf(log, "Mounted", "/App/Dual[]/AfterDual[]")
+        const afterDualFetch = root.fetches().find((f) => f.query === "batched/GetAfterDual")!
+        assert.strictEqual(afterDualMounted.causedBy, undefined)
+        assert.strictEqual(afterDualFetch.causedBy, undefined)
+        assert.strictEqual(afterDualFetch.watcher, "/App/Dual[]/AfterDual[]")
+      }).pipe(Effect.provide(layers))
+    }))
 })
 
 describe("TestHost.formatTimeline", () => {

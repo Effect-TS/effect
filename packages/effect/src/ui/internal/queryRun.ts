@@ -124,6 +124,8 @@ export const rebindRun = (
   return beginRunOn(cache, command)
 }
 
+const patchedOnly = { patched: true } as const
+
 /** Defers fetch decisions until the render pass has updated all watchers. */
 const hold = (tree: Kernel.Tree, cache: Cache): void => {
   let held = holds.get(tree)
@@ -133,7 +135,7 @@ const hold = (tree: Kernel.Tree, cache: Cache): void => {
     const work = tree.work
     tree.work = (idle) => work?.(idle) === true || (idle && release(made))
   }
-  if (!held.has(cache)) held.set(cache, cache.hold())
+  if (!held.has(cache)) held.set(cache, cache.hold(tree.under))
 }
 
 const release = (held: Map<Cache, () => void>): boolean => {
@@ -441,7 +443,9 @@ const watch = (
             follow(inst.tree)(() => failWith(inst, cause, logKey))
           }
         },
-        { patched: true }
+        inst.tree.origin === undefined
+          ? patchedOnly
+          : { patched: true, watcher: inst.path, cause: inst.tree.origin() }
       )
       running.handle = handle
       const fold = () => {
@@ -649,10 +653,16 @@ const issueList = (
     if (fetcher === undefined) return
     let done = false
     let cancel: (() => void) | undefined
-    cancel = cache.loadMore(def, args, fetcher as never, () => {
-      done = true
-      if (cancel !== undefined) state.loads.delete(cancel)
-    })
+    cancel = cache.loadMore(
+      def,
+      args,
+      fetcher as never,
+      () => {
+        done = true
+        if (cancel !== undefined) state.loads.delete(cancel)
+      },
+      inst.tree.origin === undefined ? undefined : inst.path
+    )
     if (!done) state.loads.add(cancel)
   })
 }

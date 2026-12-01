@@ -73,4 +73,27 @@ describe("App timeline", () => {
       assert.isUndefined(replay.divergence)
       assert.strictEqual(replay.model.saved, "Oat milk")
     }))
+
+  // Each `FetchStarted` records `empty` (true when the cache entry held no
+  // `Success` when the fetch began), `watcher` (the component path whose watch
+  // or `$.loadMore` started it) and `causedBy` (the fact whose render declared
+  // its args).
+  //
+  // On an initial load or SSR render, every parallel Wave-1 read has
+  // `causedBy === log[0].seq` (`SessionStarted`). Any cold watch fetch with a
+  // different `causedBy` started in a later round trip — behind another query
+  // or async step. Assert that list equals the page's expected dependent reads
+  // (usually `[]`). After a navigation with `Router.prefetch`, slicing the log
+  // from before the push and checking `trigger === "watch" && empty` finds
+  // every cold read prefetch missed.
+  it.effect("starts no cold watch fetch behind another query on initial load", () =>
+    Effect.gen(function*() {
+      const { log } = yield* session("queued")
+      const start = log[0]!.seq
+      const late = log.filter((entry) =>
+        entry._tag === "FetchStarted" && entry.trigger === "watch" &&
+        entry.empty && entry.causedBy !== start
+      )
+      assert.deepStrictEqual(late, [])
+    }))
 })

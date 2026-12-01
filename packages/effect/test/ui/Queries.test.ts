@@ -810,6 +810,91 @@ describe("a query without onChange", { concurrent: false }, () => {
     const story = Story.start(app.Note, { id: "1" }).loaded("note", "Note 1").current
     assert.deepStrictEqual(Story.head(story), [Head.title("Note 1")])
   })
+
+  it.effect("FetchStarted records empty, watcher, and late reads behind a parent query", () => {
+    class GetOuter extends Query.Service<GetOuter>()("waterfall/GetOuter", {
+      args: { id: Schema.String },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: "1 minute"
+    }) {
+      static readonly layer = this.toLayer(() => Effect.succeed("outer"))
+    }
+    class GetInner extends Query.Service<GetInner>()("waterfall/GetInner", {
+      args: { id: Schema.String },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: "1 minute"
+    }) {
+      static readonly layer = this.toLayer(() => Effect.succeed("inner"))
+    }
+    const Inner = Html.component({
+      name: "Inner",
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: { inner: { query: GetInner, args: () => ({ id: "a" }) } }
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) => h.p(h.queries.inner._tag)
+    })
+    const OuterMessage = UiSchema.TaggedEnum({ Toggle: {} })
+    const Outer = Html.component({
+      name: "Outer",
+      model: Schema.Boolean,
+      message: OuterMessage,
+      queries: { outer: { query: GetOuter, args: () => ({ id: "a" }) } }
+    }).make({
+      init: () => true,
+      update: ($) => !$.model,
+      view: (h, shown) =>
+        shown && h.queries.outer._tag === "Success"
+          ? Inner(h, {})
+          : h.p("reading")
+    })
+    return run(
+      Layer.mergeAll(GetOuter.layer, GetInner.layer),
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(Outer, {})
+        yield* TestHost.settle
+        const log = root.log()
+        const session = log[0]!
+        const outerChanged = queryChanges(log, "/Outer")[0]!
+        const [outerFetch, innerFetch] = root.fetches()
+        assert.deepStrictEqual(
+          [outerFetch!.query, outerFetch!.empty, outerFetch!.watcher, outerFetch!.causedBy],
+          ["waterfall/GetOuter", true, "/Outer", session.seq]
+        )
+        assert.deepStrictEqual(
+          [innerFetch!.query, innerFetch!.empty, innerFetch!.watcher, innerFetch!.causedBy],
+          ["waterfall/GetInner", true, "/Outer/Inner[]", outerChanged.seq]
+        )
+        // Wave-1 check: every cold watch fetch not caused by SessionStarted is a late read.
+        const late = root.fetches().filter((fetch) =>
+          fetch.trigger === "watch" && fetch.empty && fetch.causedBy !== session.seq
+        )
+        assert.deepStrictEqual(
+          late.map((fetch) => [fetch.query, fetch.watcher]),
+          [["waterfall/GetInner", "/Outer/Inner[]"]]
+        )
+        assert.include(
+          TestHost.formatTimeline(log),
+          `FetchStarted waterfall/GetInner {"id":"a"} (watch, empty, /Outer/Inner[])`
+        )
+        // Unmount Inner, let its entry go stale, then mount it again: the refetch isn't empty.
+        root.send(OuterMessage.Toggle())
+        yield* TestHost.settle
+        yield* TestClock.adjust("2 minutes")
+        root.send(OuterMessage.Toggle())
+        yield* TestHost.settle
+        const staleFetch = root.fetches()[2]!
+        assert.deepStrictEqual(
+          [staleFetch.query, staleFetch.empty, staleFetch.watcher],
+          ["waterfall/GetInner", false, "/Outer/Inner[]"]
+        )
+      })
+    )
+  })
 })
 
 describe("a query that follows another entry", { concurrent: false }, () => {

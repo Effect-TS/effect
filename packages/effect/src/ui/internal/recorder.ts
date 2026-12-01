@@ -12,6 +12,8 @@ export interface Recording {
   readonly session: <A>(f: () => A) => A
   readonly follow: NonNullable<Kernel.Tree["follow"]>
   readonly apart: NonNullable<Kernel.Tree["apart"]>
+  readonly origin: () => number | undefined
+  readonly under: <A>(cause: number | undefined, f: () => A) => A
   readonly tree: (
     draft: { readonly _tag: string; readonly [field: string]: unknown }
   ) => void
@@ -232,6 +234,8 @@ export const make = (
         starting = wasStarting
       }
     },
+    origin: () => origin,
+    under: (cause, f) => under(cause, f),
     tree: (draft) => {
       if (!log.enabled) return
       const cause = origin

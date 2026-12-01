@@ -3842,7 +3842,7 @@ describe("Runtime", () => {
         root.send(Message.Stop())
         yield* TestHost.settle
 
-        assert.strictEqual(MessageLog.wireVersion, 1)
+        assert.strictEqual(MessageLog.wireVersion, 2)
         const encoder = MessageLog.makeEncoder()
         const wire = root.log().map((entry) =>
           Schema.decodeUnknownSync(MessageLog.Wire)(
@@ -4820,10 +4820,12 @@ describe("Runtime", () => {
         session: "s",
         query: "users/GetUser",
         logKey: `{"id":"1"}`,
-        trigger: "visibility",
+        trigger: "watch",
         restart: false,
         inWindow: false,
-        stored: true
+        stored: true,
+        empty: true,
+        watcher: "/App/User[1]"
       }
       const wire = MessageLog.makeEncoder().encode(entry)
       assert.deepStrictEqual(wire, entry)

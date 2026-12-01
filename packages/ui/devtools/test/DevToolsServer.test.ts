@@ -657,7 +657,8 @@ describe("DevToolsServer", { concurrent: false }, () => {
               trigger: "get",
               restart: false,
               inWindow: true,
-              stored: false
+              stored: false,
+              empty: true
             },
             {
               _tag: "Unmounted",

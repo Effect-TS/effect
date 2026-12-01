@@ -541,7 +541,7 @@ const start = (
   let flushes = 0
   let inFlush = true
   const since = () => inFlush ? flushes : flushes + 1
-  const recording = messageLog.recorder === undefined
+  const recording = !logService.enabled || messageLog.recorder === undefined
     ? messageLog.silent
     : messageLog.recorder(logService, clock, session, component.definition.name)
   let initCommands: ReadonlyArray<unknown> | undefined
@@ -746,8 +746,10 @@ const start = (
             }
           })
         },
-        follow: recording.follow,
-        apart: recording.apart,
+        follow: logService.enabled ? recording.follow : undefined,
+        apart: logService.enabled ? recording.apart : undefined,
+        origin: logService.enabled ? recording.origin : undefined,
+        under: logService.enabled ? recording.under : undefined,
         unwired: true,
         report: reportTo(ctx, server?.failures),
         fallback: fallback === undefined ?
