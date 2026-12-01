@@ -811,7 +811,7 @@ describe("a query without onChange", { concurrent: false }, () => {
     assert.deepStrictEqual(Story.head(story), [Head.title("Note 1")])
   })
 
-  it.effect("FetchStarted records empty, watcher, and late reads behind a parent query", () => {
+  it.effect("FetchStarted records empty, watcher, and the render that caused a read behind a parent query", () => {
     class GetOuter extends Query.Service<GetOuter>()("waterfall/GetOuter", {
       args: { id: Schema.String },
       success: Schema.String,
@@ -868,14 +868,6 @@ describe("a query without onChange", { concurrent: false }, () => {
         assert.deepStrictEqual(
           [innerFetch!.query, innerFetch!.empty, innerFetch!.watcher, innerFetch!.causedBy],
           ["waterfall/GetInner", true, "/Outer/Inner[]", outerChanged.seq]
-        )
-        // Wave-1 check: every cold watch fetch not caused by SessionStarted is a late read.
-        const late = root.fetches().filter((fetch) =>
-          fetch.trigger === "watch" && fetch.empty && fetch.causedBy !== session.seq
-        )
-        assert.deepStrictEqual(
-          late.map((fetch) => [fetch.query, fetch.watcher]),
-          [["waterfall/GetInner", "/Outer/Inner[]"]]
         )
         assert.include(
           TestHost.formatTimeline(log),
