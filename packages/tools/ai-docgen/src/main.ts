@@ -88,7 +88,8 @@ const readIndex = Effect.fn("readIndex")(function*(directory: string) {
 
   const content = yield* fs.readFileString(pathService.join(directory, "index.md")).pipe(
     Effect.map(normalizeNewlines),
-    Effect.orElseSucceed(() => "")
+    // Only a missing index is an empty one. Any other failure stops the run.
+    Effect.catchIf((error) => error.reason._tag === "NotFound", () => Effect.succeed(""))
   )
   const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(content)
   if (match === null) {
