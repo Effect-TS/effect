@@ -309,39 +309,37 @@ const span = (start: number, end: number) => Array.from({ length: end - start + 
 const elementResizeObservers = Effect.acquireRelease(
   Effect.sync(() => {
     const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver")
-    const entries = new Map<
-      object,
-      { readonly targets: Set<Element>; readonly callback: ResizeObserverCallback }
-    >()
+    const entries = new Map<object, readonly [Set<Element>, ResizeObserverCallback]>()
     Object.defineProperty(window, "ResizeObserver", {
       configurable: true,
       value: class {
         constructor(callback: ResizeObserverCallback) {
-          entries.set(this, { targets: new Set(), callback })
+          entries.set(this, [new Set(), callback])
         }
         observe(target: Element) {
-          entries.get(this)?.targets.add(target)
+          entries.get(this)?.[0].add(target)
         }
         unobserve(target: Element) {
-          entries.get(this)?.targets.delete(target)
+          entries.get(this)?.[0].delete(target)
         }
         disconnect() {
           entries.delete(this)
         }
       }
     })
-    const notify = (target: Element) => {
-      for (const { callback, targets } of entries.values()) {
-        if (targets.has(target)) callback([], undefined as never)
+    return {
+      original,
+      notify: (target: Element) => {
+        for (const [targets, callback] of entries.values()) {
+          if (targets.has(target)) callback([], undefined as never)
+        }
       }
     }
-    return { original, notify }
   }),
   ({ original }) =>
     Effect.sync(() => {
-      if (original === undefined) {
-        delete (window as { ResizeObserver?: unknown }).ResizeObserver
-      } else Object.defineProperty(window, "ResizeObserver", original)
+      if (original === undefined) delete (window as { ResizeObserver?: unknown }).ResizeObserver
+      else Object.defineProperty(window, "ResizeObserver", original)
     })
 )
 
@@ -695,58 +693,50 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), 4000)
     }))
 
-  it.effect("scrolls to the end of a viewport with space after the list, and is at the end only there", () =>
-    Effect.gen(function*() {
-      const { events, next, scrollTo, scrollTop } = yield* Steps([
-        {},
-        { scrollTo: { target: VirtualListScrollTarget.End() } }
-      ], { trailing: 48 })
-      const limit = 1000 * itemSize + 48 - 100
-      const atEnd = () => events.at(-1)?.atEnd
-      // The last row flush with the bottom, its padding out of view.
-      scrollTo(limit - 48)
-      yield* tick
-      assert.strictEqual(atEnd(), false)
-
-      yield* next
-      assert.strictEqual(scrollTop(), limit)
-      assert.strictEqual(atEnd(), true)
-    }))
-
-  it.effect("clears atEnd and follows the new limit when a footer inside the viewport grows", () =>
+  it.effect("uses the viewport scroll limit for atEnd, footer growth, followEnd and End()", () =>
     Effect.gen(function*() {
       const { notify } = yield* elementResizeObservers
       const limit = (trailing: number) => 1000 * itemSize + trailing - 100
-      yield* Effect.scoped(
-        Effect.gen(function*() {
-          const { events, scrollTo, scrollTop, setTrailing } = yield* Steps([{}], {
-            trailing: 48,
-            footer: true
-          })
-          scrollTo(limit(48))
-          yield* tick
-          assert.strictEqual(events.at(-1)?.atEnd, true)
-
-          setTrailing(108)
-          notify(document.querySelector(".footer")!)
-          yield* tick
-          assert.strictEqual(scrollTop(), limit(48))
-          assert.strictEqual(events.at(-1)?.atEnd, false)
-        })
-      )
-
-      const { events, scrollTo, scrollTop, setTrailing } = yield* Steps([
-        { followEnd: true }
+      const { events, next, scrollTo, scrollTop, setTrailing } = yield* Steps([
+        {},
+        { followEnd: true },
+        { scrollTo: { target: VirtualListScrollTarget.End() } }
       ], { trailing: 48, footer: true })
+      const atEnd = () => events.at(-1)?.atEnd
+      const growFooter = (trailing: number) => {
+        setTrailing(trailing)
+        notify(document.querySelector(".footer")!)
+      }
+
+      // Last row flush with the bottom, trailing footer out of view.
+      scrollTo(limit(48) - 48)
+      yield* tick
+      assert.strictEqual(atEnd(), false)
+
+      // Growing the footer while unpinned and not following clears atEnd.
       scrollTo(limit(48))
       yield* tick
-      assert.strictEqual(events.at(-1)?.atEnd, true)
-
-      setTrailing(108)
-      notify(document.querySelector(".footer")!)
+      assert.strictEqual(atEnd(), true)
+      growFooter(108)
       yield* tick
-      assert.strictEqual(scrollTop(), limit(108))
-      assert.strictEqual(events.at(-1)?.atEnd, true)
+      assert.strictEqual(scrollTop(), limit(48))
+      assert.strictEqual(atEnd(), false)
+
+      // With followEnd at the limit, growing the footer advances to the new limit.
+      yield* next
+      scrollTo(limit(108))
+      yield* tick
+      growFooter(168)
+      yield* tick
+      assert.strictEqual(scrollTop(), limit(168))
+      assert.strictEqual(atEnd(), true)
+
+      // End() reaches the viewport's scroll limit.
+      scrollTo(0)
+      yield* tick
+      yield* next
+      assert.strictEqual(scrollTop(), limit(168))
+      assert.strictEqual(atEnd(), true)
     }))
 
   it.effect("follows the end of a list that starts shorter than a viewport with space after it", () =>
