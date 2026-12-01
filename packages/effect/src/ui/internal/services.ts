@@ -55,6 +55,8 @@ export interface RootHandle {
    */
   readonly navigated: () => void
   readonly restored: () => void
+  /** Schedules a flush, so a settle the root can make is checked. */
+  readonly wake: () => void
   /** Suppresses view transitions for updates delivered while on. */
   readonly still: (on: boolean) => void
   /** The runtime's problems sink. */

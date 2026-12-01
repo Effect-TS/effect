@@ -1153,8 +1153,7 @@ export const subscription = <U extends Routes, Msg>(
  * **Gotchas**
  *
  * Release it when loading fails too: a hold that is never released means the
- * navigation never settles. Hold it in the root that receives the route;
- * settlement waits for that root's next flush.
+ * navigation never settles.
  *
  * **Example** (Showing the destination once its data is loaded)
  *
@@ -1170,7 +1169,7 @@ export const subscription = <U extends Routes, Msg>(
  * const Message = UiSchema.TaggedEnum({
  *   Requested: { route: AppRoute },
  *   // Sent by the Command that prefetches the requested page's queries.
- *   Loaded: {}
+ *   Loaded: { route: AppRoute }
  * })
  *
  * const App = Component.define({
@@ -1183,10 +1182,11 @@ export const subscription = <U extends Routes, Msg>(
  *   update: ($, message) =>
  *     Message.match(message, {
  *       Requested: ({ route }) => $.evolve({ next: () => route }),
- *       Loaded: () =>
- *         $.model.next === null
+ *       // A superseded request's completion is ignored, keeping the hold for the latest.
+ *       Loaded: ({ route }) =>
+ *         $.model.next === null || AppRoute.print($.model.next) !== AppRoute.print(route)
  *           ? $.model
- *           : $.set({ route: $.model.next, next: null }).viewTransition()
+ *           : $.set({ route, next: null }).viewTransition()
  *     }),
  *   subscriptions: ({ model }) => [
  *     Router.subscription(AppRoute, model.next ?? model.route, (route) => Message.Requested({ route })),
@@ -2641,7 +2641,8 @@ const build = (
       hold: () => {
         unsettled++
         return () => {
-          unsettled--
+          // A release outside the primary root's tree would otherwise wait for its next flush to settle.
+          if (--unsettled === 0 && (pending !== undefined || !loaded)) primary()?.wake()
         }
       },
       listen: (f) => {

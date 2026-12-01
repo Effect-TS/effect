@@ -1071,6 +1071,51 @@ describe("Router", { concurrent: false }, () => {
     )
   })
 
+  it.effect("settles when Router.unsettled is released in a root other than the primary", () => {
+    const routes = Route.union({ Home: Route.make("/"), First: Route.make("/first") })
+    const settled: Array<string> = []
+    const Root = Component.define({
+      name: "Root",
+      props: Schema.Struct({ route: routes }),
+      model: routes,
+      message: routes
+    }).make({
+      init: ($) => $.props.route,
+      update: (_, route) => route,
+      subscriptions: ({ model }) => [Router.subscription(routes, model, (route) => route)],
+      view: (h, model) => h.el("p", model._tag)
+    })
+    const Loader = Component.define({ name: "Loader", model: Schema.Boolean, message: Schema.Boolean }).make({
+      init: () => false,
+      update: (_, holding) => holding,
+      subscriptions: ({ model }) => [model && Router.unsettled],
+      view: (h) => h.el("span")
+    })
+    return run(
+      Router.make({
+        routes,
+        history: Router.memoryHistory("/"),
+        onSettled: (done) => settled.push(done.location.url)
+      }),
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(Root, Router.props(routes))
+        const loader = yield* TestHost.mount(Loader, {})
+        yield* TestHost.settle
+        assert.deepStrictEqual(settled, ["/"])
+
+        loader.send(true)
+        yield* (yield* Router.Router).navigate("/first")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "First")
+        assert.deepStrictEqual(settled, ["/"])
+
+        loader.send(false)
+        yield* TestHost.settle
+        assert.deepStrictEqual(settled, ["/", "/first"])
+      })
+    )
+  })
+
   it.effect("settles the initial location quietly once its Layer is built, and router.settled replays the latest settle", () => {
     const { history, layer, settled } = setup("/slow")
     return run(
