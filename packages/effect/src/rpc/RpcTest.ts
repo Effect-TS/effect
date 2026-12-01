@@ -31,6 +31,7 @@ export const makeClient: <Rpcs extends Rpc.Any, const Flatten extends boolean = 
     readonly flatten?: Flatten | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly spanPrefix?: string | undefined
+    readonly spanAttributes?: Record<string, unknown> | undefined
   }
 ) => Effect.Effect<
   Flatten extends true ? RpcClient.RpcClient.Flat<Rpcs> : RpcClient.RpcClient<Rpcs>,
@@ -42,6 +43,7 @@ export const makeClient: <Rpcs extends Rpc.Any, const Flatten extends boolean = 
     readonly flatten?: Flatten | undefined
     readonly disableFatalDefects?: boolean | undefined
     readonly spanPrefix?: string | undefined
+    readonly spanAttributes?: Record<string, unknown> | undefined
   }
 ) {
   // oxlint-disable-next-line prefer-const
@@ -49,6 +51,7 @@ export const makeClient: <Rpcs extends Rpc.Any, const Flatten extends boolean = 
   const server = yield* RpcServer.makeNoSerialization(group, {
     disableFatalDefects: options?.disableFatalDefects,
     spanPrefix: options?.spanPrefix,
+    spanAttributes: options?.spanAttributes,
     onFromServer(response) {
       return client.write(response)
     }
@@ -57,6 +60,7 @@ export const makeClient: <Rpcs extends Rpc.Any, const Flatten extends boolean = 
     supportsAck: true,
     flatten: options?.flatten,
     spanPrefix: options?.spanPrefix,
+    spanAttributes: options?.spanAttributes,
     onFromClient({ message }) {
       return server.write(0, message)
     }
