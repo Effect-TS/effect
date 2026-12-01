@@ -19,11 +19,13 @@ import * as Effect from "../Effect.ts"
 import * as HttpRouter from "../http/HttpRouter.ts"
 import * as HttpServerRequest from "../http/HttpServerRequest.ts"
 import * as HttpServerResponse from "../http/HttpServerResponse.ts"
+import * as authorization from "../http/internal/authorization.ts"
 import * as JoseError from "../jose/JoseError.ts"
 import * as Jwk from "../jose/Jwk.ts"
 import * as Jwks from "../jose/Jwks.ts"
 import * as Jwt from "../jose/Jwt.ts"
 import * as Layer from "../Layer.ts"
+import * as Predicate from "../Predicate.ts"
 import * as Redacted from "../Redacted.ts"
 import * as Schema from "../Schema.ts"
 import type * as McpProtocol from "./McpProtocol.ts"
@@ -131,80 +133,36 @@ const hasControlChars = (value: string): boolean => {
 const isLocalhost = (hostname: string): boolean =>
   hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]"
 
-const checkResource = (resource: string): Effect.Effect<URL, Cause.IllegalArgumentError> =>
-  Effect.suspend(() => {
-    const url = URL.canParse(resource) ? new URL(resource) : undefined
-    // URL drops an empty fragment and strips ASCII control chars, so check the raw string too.
-    if (
-      url === undefined ||
-      resource.includes("#") ||
-      hasControlChars(resource) ||
-      url.username !== "" ||
-      url.password !== ""
-    ) {
-      return Effect.fail(new Cause.IllegalArgumentError(`Invalid MCP resource identifier "${resource}"`))
-    }
-    // RFC 9728 requires https; plain http is accepted on loopback hosts for local development.
-    if (url.protocol === "https:" || (url.protocol === "http:" && isLocalhost(url.hostname))) {
-      return Effect.succeed(url)
-    }
-    return Effect.fail(new Cause.IllegalArgumentError(`MCP resource identifier "${resource}" must use https`))
-  })
-
-const checkIssuer = (issuer: string): Effect.Effect<URL, Cause.IllegalArgumentError> =>
-  Effect.suspend(() => {
-    const url = URL.canParse(issuer) ? new URL(issuer) : undefined
-    if (
-      url === undefined ||
-      issuer.includes("#") ||
-      issuer.includes("?") ||
-      hasControlChars(issuer) ||
-      url.username !== "" ||
-      url.password !== ""
-    ) {
-      return Effect.fail(new Cause.IllegalArgumentError(`Invalid MCP issuer identifier "${issuer}"`))
-    }
-    if (url.protocol === "https:" || (url.protocol === "http:" && isLocalhost(url.hostname))) {
-      return Effect.succeed(url)
-    }
-    return Effect.fail(new Cause.IllegalArgumentError(`MCP issuer identifier "${issuer}" must use https`))
-  })
+// URL drops an empty fragment and strips ASCII control chars, so check the raw string too.
+const checkUrl = (kind: "resource" | "issuer", value: string): Effect.Effect<URL, Cause.IllegalArgumentError> => {
+  const url = URL.canParse(value) ? new URL(value) : undefined
+  if (
+    url === undefined ||
+    value.includes("#") ||
+    (kind === "issuer" && value.includes("?")) ||
+    hasControlChars(value) ||
+    url.username !== "" ||
+    url.password !== ""
+  ) {
+    return Effect.fail(new Cause.IllegalArgumentError(`Invalid MCP ${kind} identifier "${value}"`))
+  }
+  // RFC 9728 requires https; plain http is accepted on loopback hosts for local development.
+  return url.protocol === "https:" || (url.protocol === "http:" && isLocalhost(url.hostname))
+    ? Effect.succeed(url)
+    : Effect.fail(new Cause.IllegalArgumentError(`MCP ${kind} identifier "${value}" must use https`))
+}
 
 const quoteHeaderParam = (value: string): string => value.replace(/\\/g, "\\\\").replace(/"/g, "\\\"")
 
-// RFC 9110 section 11.1 / RFC 6750 section 2.1: case-insensitive "Bearer" followed by 1*SP and token.
-const extractBearerToken = (authorization: string | undefined): string | undefined => {
-  if (
-    authorization === undefined ||
-    authorization.length <= 7 ||
-    authorization.charCodeAt(6) !== 32 ||
-    authorization.slice(0, 6).toLowerCase() !== "bearer"
-  ) {
-    return undefined
-  }
-  let start = 7
-  while (authorization.charCodeAt(start) === 32) {
-    start++
-  }
-  return start === authorization.length ? undefined : authorization.slice(start)
-}
+const splitScopes = (value: Schema.Json): ReadonlyArray<string> | undefined =>
+  typeof value === "string" ? value.split(" ").filter((name) => name !== "") : undefined
 
-const extractScopes = (claims: Readonly<Record<string, Schema.Json>>): ReadonlyArray<string> | undefined => {
-  if (Object.hasOwn(claims, "scope")) {
-    const scope = claims.scope
-    return typeof scope === "string" ? scope.split(" ").filter((name) => name !== "") : undefined
-  }
-  if (Object.hasOwn(claims, "scp")) {
-    const scp = claims.scp
-    if (typeof scp === "string") {
-      return scp.split(" ").filter((name) => name !== "")
-    }
-    if (Array.isArray(scp) && scp.every((name): name is string => typeof name === "string")) {
-      return scp.filter((name) => name !== "")
-    }
-    return undefined
-  }
-  return []
+const extractScopes = (claims: Access["claims"]): ReadonlyArray<string> | undefined => {
+  if (Object.hasOwn(claims, "scope")) return splitScopes(claims.scope)
+  if (!Object.hasOwn(claims, "scp")) return []
+  const scp = claims.scp
+  if (!Array.isArray(scp)) return splitScopes(scp)
+  return scp.every(Predicate.isString) ? scp.filter((name) => name !== "") : undefined
 }
 
 // jose does not bound token size.
@@ -212,30 +170,30 @@ const MAX_TOKEN_LENGTH = 16384
 
 const layerSignature = Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
 
-const Payload = Schema.Record(Schema.String, Schema.Json)
-
 type ProtectedServerLayer<L extends Layer.Any> = Layer.Layer<
   Layer.Success<L>,
   Layer.Error<L>,
   Exclude<Layer.Services<L>, HttpRouter.Request<"Requires", CurrentAccess>> | Jwks.Jwks
 >
 
-const protect = <A, E, R>(
-  serverLayer: Layer.Layer<A, E, R>,
-  auth: AuthOptions
-): Layer.Layer<
-  A,
-  E | Cause.IllegalArgumentError,
-  Exclude<R, HttpRouter.Request<"Requires", CurrentAccess>> | HttpRouter.HttpRouter | Jwks.Jwks
-> =>
+// The constructors derive their precise types from the wrapped `McpServer` constructor.
+const protect = (serverLayer: Layer.Layer<any, any, any>, auth: AuthOptions): Layer.Layer<any, any, any> =>
   Layer.unwrap(Effect.gen(function*() {
-    const resource = yield* checkResource(auth.resource)
-    yield* checkIssuer(auth.issuer)
+    const resource = yield* checkUrl("resource", auth.resource)
+    yield* checkUrl("issuer", auth.issuer)
     if (auth.audience !== undefined && auth.audience.trim() === "") {
       return yield* new Cause.IllegalArgumentError("MCP auth audience must not be empty")
     }
-    const jwks = yield* Jwks.Jwks
-    const signature = yield* Effect.provide(Signature.Signature, layerSignature)
+    const services = Context.make(Jwks.Jwks, yield* Jwks.Jwks).pipe(
+      Context.add(Signature.Signature, yield* Effect.provide(Signature.Signature, layerSignature))
+    )
+    const verifyOptions: Jwt.VerifyWithKeySetOptions = {
+      algorithms: Jwk.AsymmetricAlgorithm.literals,
+      issuer: auth.issuer,
+      audience: auth.audience ?? auth.resource,
+      typ: auth.requireAccessTokenType === true ? "at+jwt" : undefined,
+      requiredClaims: ["exp", "sub"]
+    }
     const path = metadataPath(resource)
     const metadataUrl = new URL(path + resource.search, resource.origin).href
     const resourceMetadata = `resource_metadata="${quoteHeaderParam(metadataUrl)}"`
@@ -248,25 +206,14 @@ const protect = <A, E, R>(
       headers: { "www-authenticate": `Bearer error="invalid_token", ${resourceMetadata}` }
     })
     const unavailable = HttpServerResponse.empty({ status: 503 })
-    const audience = auth.audience ?? auth.resource
-    const typ = auth.requireAccessTokenType === true ? "at+jwt" : undefined
-    const verify = (token: Redacted.Redacted<string>) =>
-      Jwt.verifyWithKeySet(Payload, token, {
-        algorithms: Jwk.AsymmetricAlgorithm.literals,
-        issuer: auth.issuer,
-        audience,
-        typ,
-        requiredClaims: ["exp", "sub"]
-      }).pipe(
-        Effect.provideService(Jwks.Jwks, jwks),
-        Effect.provideService(Signature.Signature, signature)
-      )
     const authenticate = HttpRouter.middleware<{ provides: CurrentAccess }>()((effect) =>
       Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
-        const raw = extractBearerToken(request.headers.authorization)
+        const raw = authorization.getCredential(request.headers.authorization, "Bearer")
         if (raw === undefined) return Effect.succeed(unauthorized)
         if (raw.length > MAX_TOKEN_LENGTH) return Effect.succeed(invalidToken)
-        return Effect.matchEffect(verify(Redacted.make(raw)), {
+        // The payload is already a parsed JSON object, so skip re-validating it with a schema.
+        const verified = Jwt.verifyWithKeySet(Schema.Unknown, Redacted.make(raw), verifyOptions)
+        return Effect.matchEffect(Effect.provideContext(verified, services), {
           onFailure: (error) => {
             // An unreachable key set is not the client's fault; a 401 would send the user to sign in again.
             if (JoseError.isJoseError(error) && error.reason._tag === "KeySetUnavailable") {
@@ -277,8 +224,9 @@ const protect = <A, E, R>(
             }
             return Effect.succeed(invalidToken)
           },
-          onSuccess: ({ claims, registeredClaims }) => {
-            const subject = registeredClaims.sub
+          onSuccess: (verified) => {
+            const claims = verified.claims as Access["claims"]
+            const subject = verified.registeredClaims.sub
             const scopes = extractScopes(claims)
             if (subject === undefined || subject === "" || scopes === undefined) {
               return Effect.succeed(invalidToken)
@@ -300,7 +248,7 @@ const protect = <A, E, R>(
       serverLayer.pipe(Layer.provide(authenticate.layer)),
       HttpRouter.add("GET", path, HttpServerResponse.jsonUnsafe(document))
     )
-  })) as any
+  }))
 
 /**
  * Registers an OAuth-protected Streamable HTTP MCP server at `options.path`
@@ -366,7 +314,7 @@ export const layerHttp = <
   }
 ): ProtectedServerLayer<ReturnType<typeof McpServer.layerHttp<Protocols, RA, RE, RR>>> => {
   const { auth, ...serverOptions } = options
-  return protect(McpServer.layerHttp(serverOptions), auth) as any
+  return protect(McpServer.layerHttp(serverOptions), auth)
 }
 
 /**
@@ -399,5 +347,5 @@ export const layerHttpRequestScoped = <
   }
 ): ProtectedServerLayer<ReturnType<typeof McpServer.layerHttpRequestScoped<Protocols, RA, RE, RR>>> => {
   const { auth, ...serverOptions } = options
-  return protect(McpServer.layerHttpRequestScoped(serverOptions), auth) as any
+  return protect(McpServer.layerHttpRequestScoped(serverOptions), auth)
 }

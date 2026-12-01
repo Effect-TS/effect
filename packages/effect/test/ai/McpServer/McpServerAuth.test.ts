@@ -4,13 +4,13 @@ import * as McpServer from "effect/ai/McpServer"
 import * as McpServerAuth from "effect/ai/McpServerAuth"
 import * as Tool from "effect/ai/Tool"
 import * as Toolkit from "effect/ai/Toolkit"
-import { SecureRandom, Signature } from "effect/crypto"
 import * as Effect from "effect/Effect"
 import * as HttpRouter from "effect/http/HttpRouter"
 import { JoseError, Jwk, Jwks, Jwt } from "effect/jose"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
+import { layer as crypto } from "../../jose/utils.ts"
 import { makeHttpHarness } from "./TestUtils/McpHttpHarness.ts"
 import { readMcpHttpResponse } from "./TestUtils/McpHttpResponse.ts"
 
@@ -20,8 +20,12 @@ const challenge = "Bearer resource_metadata=\"https://mcp.example.com/.well-know
 const invalidTokenChallenge =
   "Bearer error=\"invalid_token\", resource_metadata=\"https://mcp.example.com/.well-known/oauth-protected-resource/mcp\""
 
-const crypto = Signature.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto))
-const Payload = Schema.Record(Schema.String, Schema.Json)
+const serverOptions = {
+  name: "AuthServer",
+  version: "1.0.0",
+  path: "/mcp",
+  protocols: [McpProtocol.v2026_07_28]
+} as const
 
 const WhoAmI = Tool.make("WhoAmI", { success: Schema.String, dependencies: [McpServerAuth.CurrentAccess] })
 const Tools = Toolkit.make(WhoAmI)
@@ -37,7 +41,7 @@ const makeSigner = Effect.fnUntraced(function*(kid: string) {
     ) {
       if (value !== undefined) payload[key] = value
     }
-    return Jwt.sign(Payload, payload, signingKey, header).pipe(
+    return Jwt.sign(Schema.JsonObject, payload, signingKey, header).pipe(
       Effect.map((token) => `Bearer ${Redacted.value(token)}`),
       Effect.provide(crypto)
     )
@@ -89,10 +93,7 @@ describe("McpServerAuth", () => {
         {
           makeServer: (registrations) =>
             McpServerAuth.layerHttp({
-              name: "AuthServer",
-              version: "1.0.0",
-              path: "/mcp",
-              protocols: [McpProtocol.v2026_07_28],
+              ...serverOptions,
               registrations,
               auth: { resource, issuer, scopesSupported: ["files:read"] }
             }),
@@ -102,10 +103,7 @@ describe("McpServerAuth", () => {
         {
           makeServer: (registrations) =>
             McpServerAuth.layerHttpRequestScoped({
-              name: "AuthServer",
-              version: "1.0.0",
-              path: "/mcp",
-              protocols: [McpProtocol.v2026_07_28],
+              ...serverOptions,
               registrations,
               auth: { resource, issuer, audience: "api://mcp-client", scopesSupported: ["files:read"] }
             }),
@@ -187,10 +185,7 @@ describe("McpServerAuth", () => {
 
       const harness = yield* makeHttpHarness(
         McpServerAuth.layerHttp({
-          name: "AuthServer",
-          version: "1.0.0",
-          path: "/mcp",
-          protocols: [McpProtocol.v2026_07_28],
+          ...serverOptions,
           registrations,
           auth: { resource, issuer, requireAccessTokenType: true }
         }).pipe(Layer.provide(jwks))
@@ -224,10 +219,7 @@ describe("McpServerAuth", () => {
       // Invalid resource configuration fails layer construction.
       const invalidResource = yield* Effect.flip(
         McpServerAuth.layerHttp({
-          name: "AuthServer",
-          version: "1.0.0",
-          path: "/mcp",
-          protocols: [McpProtocol.v2026_07_28],
+          ...serverOptions,
           auth: { resource: "http://mcp.example.com/mcp", issuer }
         }).pipe(Layer.provide([HttpRouter.layer, jwks]), Layer.build)
       )

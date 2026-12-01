@@ -31,6 +31,7 @@ import { HttpServerRequest } from "../http/HttpServerRequest.ts"
 import * as Respondable from "../http/HttpServerRespondable.ts"
 import * as Response from "../http/HttpServerResponse.ts"
 import type { HttpServerResponse } from "../http/HttpServerResponse.ts"
+import * as authorization from "../http/internal/authorization.ts"
 import * as MediaType from "../http/internal/mediaType.ts"
 import * as RedactedPath from "../http/internal/redactedPath.ts"
 import { addRedactedNamesUnsafe } from "../http/internal/requestState.ts"
@@ -579,7 +580,7 @@ export const securityDecode = <Security extends HttpApiSecurity.HttpApiSecurity>
         HttpServerRequest,
         (request) =>
           Redacted.make(
-            getAuthorizationCredential(request.headers.authorization, self.scheme) ?? ""
+            authorization.getCredential(request.headers.authorization, self.scheme) ?? ""
           ) as any
       )
     }
@@ -608,7 +609,7 @@ export const securityDecode = <Security extends HttpApiSecurity.HttpApiSecurity>
         password: Redacted.make("")
       } as any
       return Effect.map(HttpServerRequest, (request) => {
-        const encoded = getAuthorizationCredential(request.headers.authorization, basicScheme)
+        const encoded = authorization.getCredential(request.headers.authorization, basicScheme)
         if (encoded === undefined) return empty
         const decoded = Result.getOrUndefined(Base64.decodeString(encoded))
         if (decoded === undefined) return empty
@@ -653,28 +654,6 @@ export const securitySetCookie = (
 // -----------------------------------------------------------------------------
 
 const basicScheme = "Basic"
-
-function getAuthorizationCredential(
-  authorization: string | undefined,
-  scheme: string
-): string | undefined {
-  const schemeLength = scheme.length
-  // RFC 9110, Section 11.1: schemes are case-insensitive and credentials follow 1*SP.
-  // https://www.rfc-editor.org/rfc/rfc9110.html#section-11.1
-  if (
-    authorization === undefined ||
-    authorization.length <= schemeLength ||
-    authorization.charCodeAt(schemeLength) !== 32 ||
-    authorization.slice(0, schemeLength).toLowerCase() !== scheme.toLowerCase()
-  ) {
-    return undefined
-  }
-  let credentialStart = schemeLength + 1
-  while (authorization.charCodeAt(credentialStart) === 32) {
-    credentialStart++
-  }
-  return credentialStart === authorization.length ? undefined : authorization.slice(credentialStart)
-}
 
 const registerHandler = (
   self: Handlers<any, any, any>,
