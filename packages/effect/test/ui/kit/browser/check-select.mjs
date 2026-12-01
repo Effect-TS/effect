@@ -1,4 +1,5 @@
 import { run } from "../../../../../ui/devtools/test/browser/run.mts"
+import { focusRings, ringed } from "./focus-rings.mts"
 
 await run("select", async ({ browser, expect, failures, url }) => {
   const page = await browser.newPage({ viewport: { width: 800, height: 600 } })
@@ -42,5 +43,34 @@ await run("select", async ({ browser, expect, failures, url }) => {
     focused === "trigger",
     "A declined mouse open focuses the trigger",
     focused
+  )
+
+  const banana = () => page.getByRole("option", { name: "Banana" })
+  const pointer = await focusRings(page, url + "select.html", [
+    () => page.locator("#trigger").click(),
+    () => banana().hover(),
+    () => banana().click()
+  ])
+  expect(
+    ringed(pointer, true).length === 0 &&
+      pointer.at(-1)?.[0] === "#trigger" &&
+      ringed(pointer, false).includes("Banana"),
+    "A pointer open, hover and pick draw no focus ring, through to the trigger",
+    pointer
+  )
+
+  const keyboard = await focusRings(
+    page,
+    url + "select.html",
+    ["Tab", "Tab", "Enter", "ArrowDown", "Enter"].map((key) => () =>
+      page.keyboard.press(key)
+    )
+  )
+  expect(
+    ringed(keyboard, false).length === 0 &&
+      keyboard.at(-1)?.[0] === "#trigger" &&
+      ringed(keyboard, true).includes("Banana"),
+    "A keyboard open, move and pick draw a focus ring, through to the trigger",
+    keyboard
   )
 }, { root: import.meta.dirname })
