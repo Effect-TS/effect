@@ -2,8 +2,10 @@ import * as BrowserPersistence from "@effect/platform-browser/BrowserPersistence
 import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Persistence from "effect/persistence/Persistence"
+import * as Scheduler from "effect/Scheduler"
 import { TestClock } from "effect/testing"
 import { IDBVersionChangeEvent, indexedDB as fakeIndexedDb } from "fake-indexeddb"
 
@@ -95,40 +97,74 @@ describe("BrowserPersistence", { concurrent: false }, () => {
         assert.deepStrictEqual(yield* Fiber.join(opening), { name: "Alice" })
       })))
 
-  it.effect("interrupts acquisition and closes a connection delivered after cancellation", () =>
+  it.effect("interrupts acquisition and closes connections delivered after or during cancellation", () =>
     Effect.gen(function*() {
-      let opened = false
-      let closed = false
-      const request = {
-        result: undefined as IDBDatabase | undefined,
-        onsuccess: null as (() => void) | null
-      }
-      const db = {
-        close: () => {
-          closed = true
-        }
-      } as IDBDatabase
-      const indexedDB = {
-        open: () => {
-          opened = true
-          return request
+      const baseScheduler = yield* Scheduler.Scheduler
+      let yieldNext = false
+      const scheduler: Scheduler.Scheduler = {
+        executionMode: baseScheduler.executionMode,
+        makeDispatcher: () => baseScheduler.makeDispatcher(),
+        shouldYield: (fiber) => {
+          if (yieldNext) {
+            yieldNext = false
+            return true
+          }
+          return baseScheduler.shouldYield(fiber)
         }
       }
-      Reflect.set(globalThis, "indexedDB", indexedDB)
 
-      const opening = yield* withStore("users", { database: customDatabase }, () => Effect.void).pipe(
-        Effect.forkChild
-      )
-      yield* Effect.yieldNow
-      assert.isTrue(opened)
-      assert.isFunction(request.onsuccess)
+      const startPendingOpen = Effect.gen(function*() {
+        let closed = false
+        let used = false
+        const request = {
+          result: undefined as IDBDatabase | undefined,
+          onsuccess: null as (() => void) | null
+        }
+        const db = {
+          close: () => {
+            closed = true
+          }
+        } as IDBDatabase
+        const indexedDB = {
+          open: () => request
+        }
+        Reflect.set(globalThis, "indexedDB", indexedDB)
 
-      yield* Fiber.interrupt(opening)
-      assert.isFalse(closed)
+        const run = withStore("users", { database: customDatabase }, () =>
+          Effect.sync(() => {
+            used = true
+          }))
+        const opening = yield* run.pipe(
+          Effect.provideService(Scheduler.Scheduler, scheduler),
+          Effect.forkChild
+        )
+        yield* Effect.yieldNow
+        assert.isFunction(request.onsuccess)
+        return {
+          opening,
+          deliver: () => {
+            request.result = db
+            request.onsuccess?.()
+          },
+          isClosed: () => closed,
+          wasUsed: () => used
+        }
+      })
 
-      request.result = db
-      request.onsuccess?.()
-      assert.isTrue(closed)
+      const afterCancel = yield* startPendingOpen
+      yield* Fiber.interrupt(afterCancel.opening)
+      assert.isFalse(afterCancel.isClosed())
+      afterCancel.deliver()
+      assert.isTrue(afterCancel.isClosed())
+
+      const duringHandoff = yield* startPendingOpen
+      yieldNext = true
+      duringHandoff.deliver()
+      assert.isFalse(yieldNext)
+      yield* Fiber.interrupt(duringHandoff.opening)
+      assert.isTrue(Exit.isFailure(yield* Fiber.await(duringHandoff.opening)))
+      assert.isFalse(duringHandoff.wasUsed())
+      assert.isTrue(duringHandoff.isClosed())
     }))
 
   it.effect("rolls back setMany when a request throws synchronously", () =>

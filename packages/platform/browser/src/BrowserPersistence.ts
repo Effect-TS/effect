@@ -102,14 +102,15 @@ const openDatabase = (database: string): Effect.Effect<IDBDatabase, Persistence.
     }
 
     let interrupted = false
+    let db: IDBDatabase | undefined
     request.onerror = () => fail(request.error)
     request.onupgradeneeded = () => {
-      const db = request.result
+      const upgradeDb = request.result
       const transaction = request.transaction!
       try {
-        const entries = db.objectStoreNames.contains(entriesStoreName)
+        const entries = upgradeDb.objectStoreNames.contains(entriesStoreName)
           ? transaction.objectStore(entriesStoreName)
-          : db.createObjectStore(entriesStoreName, { keyPath: ["storeId", "id"] })
+          : upgradeDb.createObjectStore(entriesStoreName, { keyPath: ["storeId", "id"] })
         if (!entries.indexNames.contains(storeIdIndexName)) {
           entries.createIndex(storeIdIndexName, storeIdIndexName, { unique: false })
         }
@@ -119,14 +120,17 @@ const openDatabase = (database: string): Effect.Effect<IDBDatabase, Persistence.
       }
     }
     request.onsuccess = () => {
-      const db = request.result
-      if (interrupted) return db.close()
-      db.onversionchange = () => db.close()
-      resume(Effect.succeed(db))
+      const opened = request.result
+      if (interrupted) return opened.close()
+      db = opened
+      opened.onversionchange = () => opened.close()
+      resume(Effect.succeed(opened))
     }
 
     return Effect.sync(() => {
       interrupted = true
+      // Close if `onsuccess` delivered a connection before the fiber resumed and registered its scope finalizer.
+      db?.close()
     })
   })
 
