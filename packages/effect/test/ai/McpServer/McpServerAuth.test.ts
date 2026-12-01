@@ -14,7 +14,7 @@ import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
 import { layer as crypto } from "../../jose/utils.ts"
 import { makeHttpHarness } from "./TestUtils/McpHttpHarness.ts"
-import { readMcpHttpResponse } from "./TestUtils/McpHttpResponse.ts"
+import { makeMcpSseReader, readMcpHttpResponse } from "./TestUtils/McpHttpResponse.ts"
 
 const resource = "https://mcp.example.com/mcp"
 const issuer = "https://auth.example.com/"
@@ -236,30 +236,41 @@ describe("McpServerAuth", () => {
       const jwks = Jwks.layerLocal({ keys: [pair.publicKey] })
       const started = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
+      const serverReady = yield* Deferred.make<McpServer.McpServer["Service"]>()
       let toolCalls = 0
       let interrupted = false
       const Hold = Tool.make("Hold", { success: Schema.String, dependencies: [McpServerAuth.CurrentAccess] })
       const SessionTools = Toolkit.make(WhoAmI, Hold)
-      const registrations = McpServer.toolkit(SessionTools).pipe(Layer.provide(SessionTools.toLayer({
-        WhoAmI: () =>
-          Effect.map(McpServerAuth.CurrentAccess, (access) => {
-            toolCalls++
-            return `${access.subject} ${access.scopes.join(",")}`
-          }),
-        Hold: Effect.fnUntraced(
-          function*() {
-            const access = yield* McpServerAuth.CurrentAccess
-            yield* Deferred.succeed(started, undefined)
-            yield* Deferred.await(release)
-            return access.subject
-          },
-          Effect.onInterrupt(() =>
-            Effect.sync(() => {
-              interrupted = true
-            })
-          )
+      const registrations = McpServer.toolkit(SessionTools).pipe(
+        Layer.provide(
+          SessionTools.toLayer(Effect.gen(function*() {
+            const server = yield* McpServer.McpServer
+            yield* Deferred.succeed(serverReady, server)
+            return {
+              WhoAmI: () =>
+                Effect.map(McpServerAuth.CurrentAccess, (access) => {
+                  toolCalls++
+                  return `${access.subject} ${access.scopes.join(",")}`
+                }),
+              Hold: Effect.fnUntraced(
+                function*() {
+                  const access = yield* McpServerAuth.CurrentAccess
+                  yield* server.notifications["notifications/message"]({ level: "debug", data: access.subject })
+                  yield* server.notifications["notifications/message"]({ level: "error", data: access.subject })
+                  yield* Deferred.succeed(started, undefined)
+                  yield* Deferred.await(release)
+                  return access.subject
+                },
+                Effect.onInterrupt(() =>
+                  Effect.sync(() => {
+                    interrupted = true
+                  })
+                )
+              )
+            }
+          }))
         )
-      })))
+      )
       const harness = yield* makeHttpHarness(
         McpServerAuth.layerHttp({
           name: "AuthServer",
@@ -315,7 +326,13 @@ describe("McpServerAuth", () => {
       assert.strictEqual(toolCalls, 1)
       assert.strictEqual((yield* harness.delete(sessionHeaders(bobToken))).status, 404)
 
-      // A stateless cancellation carrying Alice's session ID must not acquire Alice's stateful binding.
+      // A stateless cancellation carrying Alice's session ID must not acquire Alice's stateful binding,
+      // and queued notifications honor Alice's protected session log level and broadcast subscriptions.
+      const setLevel = yield* harness.post(
+        { jsonrpc: "2.0", id: 21, method: "logging/setLevel", params: { level: "debug" } },
+        sessionHeaders(aliceRenewed)
+      )
+      assert.strictEqual(setLevel.status, 200)
       const inFlight = yield* Effect.forkChild(callTool(aliceRenewed, "Hold", 3))
       yield* Deferred.await(started)
       for (const authorization of [bobToken, aliceRenewed]) {
@@ -330,12 +347,65 @@ describe("McpServerAuth", () => {
         )
         assert.strictEqual(statelessCancel.status, 202)
       }
+      // A server-scoped broadcast reaches Alice's active protected session while Hold is still open.
+      const reader = makeMcpSseReader(yield* Fiber.join(inFlight))
+      yield* Effect.addFinalizer(() => reader.cancel)
+      const server = yield* Deferred.await(serverReady)
+      yield* server.notifications["notifications/tools/list_changed"]({})
+      const received = [yield* reader.take(), yield* reader.take(), yield* reader.take()]
       yield* Deferred.succeed(release, undefined)
-      const completed = yield* Fiber.join(inFlight).pipe(Effect.flatMap(readMcpHttpResponse))
+      const finalMessage = yield* reader.take()
       assert.isFalse(interrupted)
-      assert.deepStrictEqual((completed as { result: { content: unknown } }).result.content, [
+      assert.deepStrictEqual(
+        received.filter((message) => message.method === "notifications/message").map((message) => message.params),
+        [
+          { level: "debug", data: "alice" },
+          { level: "error", data: "alice" }
+        ]
+      )
+      assert.isTrue(received.some((message) => message.method === "notifications/tools/list_changed"))
+      assert.deepStrictEqual((finalMessage as { result: { content: unknown } }).result.content, [
         { type: "text", text: "alice" }
       ])
+
+      // A second protected session with a stricter log level filters out debug logs.
+      const bobInit = yield* harness.post({
+        jsonrpc: "2.0",
+        id: 10,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "bob", version: "1.0.0" }
+        }
+      }, { authorization: bobToken })
+      const bobSessionId = bobInit.headers.get("mcp-session-id")
+      assert.isNotNull(bobSessionId)
+      const bobHeaders = {
+        authorization: bobToken,
+        "mcp-session-id": bobSessionId,
+        "mcp-protocol-version": "2025-11-25"
+      }
+      assert.strictEqual(
+        (yield* harness.post(
+          { jsonrpc: "2.0", id: 11, method: "logging/setLevel", params: { level: "error" } },
+          bobHeaders
+        )).status,
+        200
+      )
+      const bobReader = makeMcpSseReader(
+        yield* harness.post(
+          { jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "Hold", arguments: {} } },
+          bobHeaders
+        )
+      )
+      yield* Effect.addFinalizer(() => bobReader.cancel)
+      const bobMessages = yield* bobReader.drain()
+      assert.deepStrictEqual(
+        bobMessages.filter((message) => message.method === "notifications/message").map((message) => message.params),
+        [{ level: "error", data: "bob" }]
+      )
+      assert.isFalse(bobMessages.some((message) => message.method === "notifications/tools/list_changed"))
 
       // Alice's session remains active and can be terminated by Alice.
       assert.strictEqual((yield* harness.delete(sessionHeaders(aliceRenewed))).status, 204)

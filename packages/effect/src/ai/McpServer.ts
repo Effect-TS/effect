@@ -110,6 +110,8 @@ interface QueuedServerNotification {
   readonly delivered: Deferred.Deferred<void>
   readonly requestContext?: McpRequestContext["Service"] | undefined
   readonly requestHeaders?: Headers.Headers | undefined
+  readonly requestSessionOwner?: string | undefined
+  readonly requestStateless?: boolean | undefined
   readonly requestLiveness?: { active: boolean } | undefined
 }
 
@@ -1201,7 +1203,9 @@ export class McpServer extends Context.Service<McpServer, {
               delivered,
               requestLiveness: Context.get(fiber.context, RequestLiveness),
               requestContext: Context.getOrUndefined(fiber.context, McpRequestContext),
-              requestHeaders: Context.getOrUndefined(fiber.context, HttpServerRequest.HttpServerRequest)?.headers
+              requestHeaders: Context.getOrUndefined(fiber.context, HttpServerRequest.HttpServerRequest)?.headers,
+              requestSessionOwner: Context.getOrUndefined(fiber.context, McpRuntime.SessionOwner),
+              requestStateless: Context.getOrUndefined(fiber.context, McpRuntime.AdmittedHttpRequest)?.stateless
             }
             // write resumes the caller synchronously, so defer it until delivery completes.
             const acknowledge = Effect.suspend(() =>
@@ -1871,6 +1875,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
     protocol: McpProtocol.AnyProtocolAdapter
     profile: McpCore.NegotiatedProtocolProfile<string> | undefined
     sessionHeaders: Headers.Headers | undefined
+    sessionOwner: string | undefined
   }>()
   const activeRequests = new Map<number, Map<string, ActiveRequest>>()
   // Stdio has a single client whose session ends with stdin, so one latch is
@@ -2206,7 +2211,10 @@ const runWithRuntime = Effect.fnUntraced(function*(
                 profile: prepared.profile ?? clientState?.profile,
                 sessionHeaders: isHttp && session !== undefined && headers[MCP_SESSION_ID_HEADER] !== undefined
                   ? Headers.fromInput({ [MCP_SESSION_ID_HEADER]: headers[MCP_SESSION_ID_HEADER] })
-                  : clientState?.sessionHeaders
+                  : clientState?.sessionHeaders,
+                sessionOwner: session === undefined
+                  ? clientState?.sessionOwner
+                  : Context.getOrUndefined(fiber.context, McpRuntime.SessionOwner)
               })
               if (request.tag === MCP_INVALID_BATCH_METHOD) {
                 return yield* sendRequestError(
@@ -2493,17 +2501,27 @@ const runWithRuntime = Effect.fnUntraced(function*(
             ) {
               return
             }
-          } else if (
-            !runtime.canDeliver(
-              clientId,
-              (requestContext?.clientId === clientId ? requestHeaders : undefined) ??
-                clientStates.get(clientId)?.sessionHeaders ?? Headers.empty,
-              notification,
-              defaultLogLevel,
-              listChangeRevision
-            )
-          ) {
-            return
+          } else {
+            const clientState = clientStates.get(clientId)
+            const useOriginRequest = requestContext?.clientId === clientId && requestHeaders !== undefined
+            const deliveryHeaders = useOriginRequest
+              ? (queued.requestStateless === true ? Headers.empty : requestHeaders)
+              : (clientState?.sessionHeaders ?? Headers.empty)
+            const deliveryOwner = useOriginRequest
+              ? (queued.requestStateless === true ? undefined : queued.requestSessionOwner)
+              : clientState?.sessionOwner
+            if (
+              !runtime.canDeliver(
+                clientId,
+                deliveryHeaders,
+                notification,
+                defaultLogLevel,
+                listChangeRevision,
+                deliveryOwner
+              )
+            ) {
+              return
+            }
           }
           const rpc = selectedProtocol.serverNotificationRpcs.requests.get(projected.tag)
           if (!rpc) {

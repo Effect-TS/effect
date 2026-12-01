@@ -206,7 +206,8 @@ export interface ServerRuntimeShape {
     headers: Headers.Headers,
     notification: McpCore.ServerNotification,
     fallbackLogLevel: LogLevel.LogLevel,
-    listChangeRevision: number | undefined
+    listChangeRevision: number | undefined,
+    owner?: string | undefined
   ) => boolean
   readonly installHandlers: (
     options: HandlerInstallationOptions
@@ -589,11 +590,18 @@ export const make = Effect.fnUntraced(function*(
           })
       ),
     deliveryClientIds: () => stateful?.initializedClientIds() ?? [],
-    canDeliver: (clientId, headers, notification, fallback, listChangeRevision) => {
+    canDeliver: (clientId, headers, notification, fallback, listChangeRevision, explicitOwner) => {
       const { admitted, owner } = currentHttpContext()
       return admitted?.stateless === true
         ? true
-        : stateful?.canDeliver(clientId, headers, notification, fallback, listChangeRevision, owner) ?? true
+        : stateful?.canDeliver(
+          clientId,
+          headers,
+          notification,
+          fallback,
+          listChangeRevision,
+          explicitOwner ?? owner
+        ) ?? true
     },
     installHandlers: Effect.fnUntraced(function*(options) {
       const contextMap = new Map<string, unknown>()
