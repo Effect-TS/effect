@@ -5339,11 +5339,14 @@ export type LazyTypeId = typeof LazyTypeId
 /**
  * A component whose module is loaded with a dynamic `import()`, as returned
  * by `lazy`. A parent declares it as it would the component: its props,
- * events, slots and requirements are the loaded component's. `L` is the
- * loaded component's queries, which `Router.page` reads, and `unknown` when
- * they are erased. The first child
+ * events, slots and requirements are the loaded component's. The first child
  * rendered starts loading the module. Its `fallback` is passed `Initial`
  * while the module loads, and `Failure` if the load or the child fails.
+ *
+ * **Details**
+ *
+ * `L` preserves the loaded component's queries for `Router.page`. It is
+ * `unknown` when the component's type erases them.
  *
  * @stability unstable
  * @category models
@@ -5424,7 +5427,7 @@ export declare namespace Lazy {
   export type Any = Members<any, any, any>
 }
 
-// `unknown` for a member whose Model is erased, as a `Mountable`'s or an `any` one is: its queries are unknown.
+// An erased Model hides queries; treating it as query-free would let callers omit required services.
 type LazyQueries<C> = C extends unknown ? [Model<C>] extends [never] ? unknown
   : 0 extends (1 & Model<C>) ? unknown
   : C extends { readonly "~L"?: infer L } ? L
@@ -5458,8 +5461,8 @@ export const isLazy: (u: unknown) => u is Lazy.Any = internalLazy.isLazy
  *
  * `load` returns the component, usually from `import()`. The props,
  * events, slots, requirements and queries are read from its type, which
- * TypeScript erases, so the module is imported only when `load` runs. Nothing else in
- * the app may import the module statically, or the bundler keeps it in the
+ * TypeScript erases, so the module is imported only when `load` runs. Nothing
+ * else in the app may import the module statically, or the bundler keeps it in the
  * importing chunk.
  *
  * `name` stands in for the component's name in its children's paths, since

@@ -2021,7 +2021,6 @@ describe("Router.prefetch", { concurrent: false }, () => {
     return { gate, release }
   }
 
-  // A lazy page that counts its `init` runs and shows a lazy card for person `id + 100`.
   const makeLazyApp = () => {
     const page = gated()
     const card = gated()

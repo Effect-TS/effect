@@ -101,7 +101,6 @@ export const declare = (
   const ran = new Map<string, number>()
   let released = false
   const live = () => !released && !inst.closed && inst.failure === undefined
-  // The walks waiting on a load. A run asking for one of them again, as a click after a hover does, adds none.
   const pending: Array<Target> = []
   const later = (target: Target): void => {
     const same = pending.some((at) =>
@@ -113,7 +112,7 @@ export const declare = (
     const component = target.component as Component.Lazy.Any
     void component.preload().then(() => {
       pending.splice(pending.indexOf(target), 1)
-      // In the declarer's context as it is now. A failed load walks nothing.
+      // The declarer's context may have changed while the module loaded.
       const envCtx = inst.env.ctx
       if (lazy.componentOf(component) === undefined || envCtx === undefined || !live()) return
       walkPage(problems, runtime, inst, envCtx, later, target)
@@ -148,8 +147,8 @@ export const declare = (
 }
 
 /**
- * What a walk starts from: a page, or a lazy child met in one. `page` is the name of the page a child
- * is in, and `provided` whether a `Component.provide` sits above it in the page.
+ * A page or lazy child. `page` and `provided` preserve the child's enclosing page name
+ * and whether it is below a `Component.provide`.
  */
 interface Target {
   readonly component: unknown
@@ -158,7 +157,6 @@ interface Target {
   readonly provided?: boolean | undefined
 }
 
-/** Starts a lazy target's load and walks it once loaded, unless the declarer has gone. Its entries aren't checked. */
 type Later = (target: Target) => void
 
 interface WalkedPage {
@@ -238,8 +236,8 @@ const prefetchThrew = (
 /**
  * Walks one page with no instance: `init` with its props, its Commands discarded, then what its
  * queries would watch first, then its initial view, recursing into component children. A throw stops
- * the page's walk. The declarer is unaffected. A lazy component that hasn't loaded is walked once it
- * has: a page then returns `undefined`.
+ * the page's walk without affecting the declarer. Returns `undefined` when the walk is deferred
+ * until a lazy component loads.
  */
 const walkPage = (
   problems: Problems,
@@ -322,7 +320,7 @@ const walkPage = (
           if (node.view !== undefined) return
           const resolved = lazy.componentOf(node.component)
           if (resolved !== undefined) return visit(resolved, node.props, behind)
-          // Walked apart, so this walk's entries stay those of the walk that ran now.
+          // Keep deferred entries out of the navigation check; the child may not mount before it runs.
           return later({ component: node.component, props: node.props, page: name, provided: behind })
       }
     }
