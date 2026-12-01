@@ -453,6 +453,17 @@ describe("Router.prefetch", () => {
         )
     )
     expect(Router.page).type.not.toBeCallableWith(ErasedLoad, { id: 1 })
+    const Annotated: Component.Component<
+      "PersonPage",
+      { readonly id: number },
+      any,
+      never,
+      never,
+      GetPerson
+    > = PersonPage
+    expect(Router.page).type.not.toBeCallableWith(Annotated, { id: 1 })
+    const AnnotatedLoad = Component.lazy("PersonPage", () => Promise.resolve(Annotated))
+    expect(Router.page).type.not.toBeCallableWith(AnnotatedLoad, { id: 1 })
 
     const LazyDeclarer = Component.define({
       name: "LazyDeclarer",

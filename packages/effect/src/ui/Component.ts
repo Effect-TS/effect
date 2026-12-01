@@ -5424,6 +5424,13 @@ export declare namespace Lazy {
   export type Any = Members<any, any, any>
 }
 
+// `unknown` for a member whose Model is erased, as a `Mountable`'s or an `any` one is: its queries are unknown.
+type LazyQueries<C> = C extends unknown ? [Model<C>] extends [never] ? unknown
+  : 0 extends (1 & Model<C>) ? unknown
+  : C extends { readonly "~L"?: infer L } ? L
+  : unknown
+  : never
+
 // `load` may resolve to any member of a union, so the props are those every member takes.
 type LazyProps<C> = (C extends unknown ? (props: Props<C>) => void : never) extends (props: infer P) => void ? P
   : never
@@ -5519,7 +5526,7 @@ export const lazy: <C extends Mountable.Any>(
   Requirements<C>,
   Slots<C>,
   KeepAliveOf<C>,
-  C extends { readonly "~L"?: infer L } ? L : unknown
+  LazyQueries<C>
 > = (
   name,
   load
