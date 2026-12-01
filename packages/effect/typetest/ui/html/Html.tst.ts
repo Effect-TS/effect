@@ -102,6 +102,33 @@ describe("Html", () => {
     >()
   })
 
+  it("an optional children option with a default keeps requirements when left out", () => {
+    const Card = <M, C extends View.Children<M> = []>(h: Html.H<M>, options: {
+      readonly title: string
+      readonly action?: C
+    }) => h.section.children(options.title, h.div.children(options.action ?? []))
+    const Plain = Html.component({
+      name: "Plain",
+      model: Schema.Number,
+      message: Schema.Literal("Save")
+    }).make({
+      init: () => 0,
+      update: ($) => $.model,
+      view: (h) => Card(h, { title: "Plain" })
+    })
+    const WithAction = Html.component({
+      name: "WithAction",
+      model: Schema.Number,
+      message: Schema.Literal("Save")
+    }).make({
+      init: () => 0,
+      update: ($) => $.model,
+      view: (h) => Card(h, { title: "Clock", action: [{} as View.Node<"Save", Clock>] })
+    })
+    expect<Component.Requirements<typeof Plain>>().type.toBe<never>()
+    expect<Component.Requirements<typeof WithAction>>().type.toBe<Clock>()
+  })
+
   it("the module is a vocabulary", () => {
     expect(Html).type.toBeAssignableTo<View.Vocabulary<Html.Elements>>()
     Component.define({

@@ -25,6 +25,9 @@ const Card = <M>(h: Html.H<M>) => h.section.class("card")
 // adds that service to the caller's requirements. Annotating the option as
 // `View.Children<M>` erases them, and `View.Input<M>` rejects such children.
 // Pass the array as it is; don't spread it.
+// An optional children option needs a default, `C extends View.Children<M> = []`:
+// a call that leaves it out infers the constraint, and the caller's
+// requirement becomes `any`.
 const Field = <M, C extends View.Children<M>>(h: Html.H<M>, options: {
   readonly label: string
   readonly children: C

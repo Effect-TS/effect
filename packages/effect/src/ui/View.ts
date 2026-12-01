@@ -584,7 +584,10 @@ export type Input<Msg, R = never> =
  * wrapper's children option to preserve each child's requirements, and pass
  * that option directly to `.children(options.children)` without spreading it.
  * The default requirement is `any` for generic constraints, not annotations:
- * annotating a value as `Children<Msg>` erases its requirements.
+ * annotating a value as `Children<Msg>` erases its requirements. Give an
+ * optional children option a default, `C extends View.Children<Msg> = []`:
+ * a call that leaves it out infers the constraint, whose requirement is
+ * `any`.
  *
  * @stability unstable
  * @category utility types
