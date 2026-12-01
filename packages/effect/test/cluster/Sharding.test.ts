@@ -1691,14 +1691,12 @@ describe.concurrent("Sharding", () => {
         Effect.forkChild({ startImmediately: true })
       )
 
-      // the startup storage read sees the message before the entity registers,
-      // and the entity registers while the claim reset is still pending
+      // Register the entity while the startup claim reset is pending.
       yield* TestClock.adjust(999)
       assert.isTrue(yield* Deferred.isDone(resetStarted))
       yield* TestClock.adjust(1)
 
-      // the reset must complete before the read woken by registration, without
-      // waiting for the poll interval or new client traffic
+      // Registration must trigger a read after the reset, without waiting for a poll or client traffic.
       yield* Deferred.succeed(releaseReset, void 0)
       yield* Queue.offer(state.messages, void 0)
       yield* TestClock.adjust(100)
@@ -2849,7 +2847,7 @@ describe.concurrent("Sharding defect recovery", () => {
         )
         yield* Effect.gen(function*() {
           yield* Layer.buildWithScope(ClosingTargetLayer(state), targetScope)
-          // The target entity is resident while the caller waits on its queued request.
+          // Keep the target resident while the caller waits.
           yield* advanceUntil((yield* ClosingTarget.client)("1").Warm())
           yield* (yield* ClosingTargetCaller.client)("1").Call({ id: "call" }, { discard: true })
           yield* queued.await
@@ -2977,8 +2975,6 @@ describe.concurrent("Sharding active teardowns", () => {
       assert.strictEqual(journalInterrupts(driver), 0)
     }).pipe(Effect.provide(ActiveTeardownSharding({ entityMaxIdleTime: 1 }))))
 
-  // TestClock-driven reassignment can exhaust the wall-clock timeout when
-  // this test competes with the rest of this file in CI.
   it.effect("swallows persisted interrupts when the caller's shard is released", () =>
     Effect.gen(function*() {
       const storageState = makeFailoverStorageState()
@@ -3210,7 +3206,7 @@ const sendAsReaperWakes = Effect.fnUntraced(function*(budget: number) {
 })
 
 describe.concurrent("Sharding residency cap", () => {
-  // Repeated TestClock adjustments need wall-clock headroom under concurrent Deno CI load.
+  // Allow extra wall-clock time for repeated clock advances under CPU contention.
   it.effect("bounds resident entities to maxResidentEntities", () =>
     Effect.gen(function*() {
       yield* TestClock.adjust(1)
@@ -4617,7 +4613,7 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
         shardsPerGroup: 1,
         shardLockExpiration: 300,
         shardLockRefreshInterval: 1000,
-        // Keep 30 seconds of polling cheap
+        // Reduce timer wakes during the 30-second warning window.
         entityMessagePollInterval: 100,
         refreshAssignmentsInterval: 100
       }).pipe(Effect.provide(Logger.layer([logger])), Effect.provideService(Metric.MetricRegistry, registry))
