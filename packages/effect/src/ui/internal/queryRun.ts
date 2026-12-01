@@ -106,34 +106,23 @@ export const beginRun = (
   command: RunCommand
 ): Query.RunHandle => beginRunOn(cacheOf(inst), command)
 
-/** @internal */
+/**
+ * Begins `handle`'s run again when `ctx` resolves to another cache than the one
+ * it began on. Throws as `beginRun` does.
+ *
+ * @internal
+ */
 // oxlint-disable-next-line effect/no-unused-internal
 export const rebindRun = (
-  inst: Kernel.Instance,
+  tree: Kernel.Tree,
+  ctx: Context.Context<any>,
   handle: Query.RunHandle,
-  command: RunCommand,
-  onFail: () => void
-): Query.RunHandle | undefined => {
-  const cache = cacheOf(inst)
+  command: RunCommand
+): Query.RunHandle => {
+  const cache = cacheIn(tree, ctx)
   if (runCaches.get(handle) === cache) return handle
   handle.finish({ _tag: "Stopped" })
-  try {
-    return beginRunOn(cache, command)
-  } catch (error) {
-    onFail()
-    const where = inst.rendered === undefined && inst.failure === undefined
-      ? "init"
-      : "update"
-    Kernel.fail(
-      inst,
-      where,
-      Cause.die(error),
-      undefined,
-      undefined,
-      command.name
-    )
-    return undefined
-  }
+  return beginRunOn(cache, command)
 }
 
 /** Opens the cache's hold for the pass, which endPass releases. */
@@ -289,11 +278,11 @@ const follows = (
 // oxlint-disable-next-line effect/no-unused-internal
 export const seed = (
   inst: Kernel.Instance,
-  snapshots: ReadonlyArray<unknown>
+  snapshots: Array<unknown>
 ): void => {
   if (snapshots.length === 0) return
   const state = stateOf(inst)
-  if (state.seeds === undefined) state.seeds = [...snapshots]
+  if (state.seeds === undefined) state.seeds = snapshots
   else state.seeds.push(...snapshots)
 }
 

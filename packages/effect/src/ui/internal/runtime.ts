@@ -661,35 +661,22 @@ const start = (
   )
   const fallback = options?.fallback
   let frozen = false
-  let closeFetches: (() => void) | undefined
-  const onCache = recording === messageLog.silent
+  // Every cache the tree has resolved, with its unsubscribe from fetch recording, until it disposes or the mount closes.
+  let recorded = recording === messageLog.silent
     ? undefined
-    : (() => {
-      const seen = new WeakSet<queryCore.Cache>()
-      const offs = new Set<() => void>()
-      let closed = false
-      const listener = (event: any) => {
-        if (!frozen && !closed) {
-          recording.tree({ _tag: "FetchStarted", ...event })
-        }
-      }
-      closeFetches = () => {
-        closed = true
-        for (const off of offs) off()
-        offs.clear()
-      }
-      return (cache: queryCore.Cache) => {
-        if (closed || seen.has(cache)) return
-        seen.add(cache)
-        let off: (() => void) | undefined
-        let active = true
-        off = cache.onFetch(listener, () => {
-          active = false
-          if (off !== undefined) offs.delete(off)
-        })
-        if (active) offs.add(off)
-      }
-    })()
+    : new Map<queryCore.Cache, () => void>()
+  const recordFetch = (event: any) => {
+    if (!frozen) recording.tree({ _tag: "FetchStarted", ...event })
+  }
+  const onCache = recorded && ((cache: queryCore.Cache) => {
+    if (recorded === undefined || recorded.has(cache)) return
+    let live = true
+    const off = cache.onFetch(recordFetch, () => {
+      live = false
+      recorded?.delete(cache)
+    })
+    if (live) recorded.set(cache, off)
+  })
   const queries = makeCell(ctx, options, server, (cache) => {
     onCache?.(cache)
     if (idle !== undefined) cache.onFetchEnd(idle.check)
@@ -866,7 +853,8 @@ const start = (
         failed = Effect.die(error)
       }
       mounted.close()
-      closeFetches?.()
+      for (const off of recorded?.values() ?? []) off()
+      recorded = undefined
       return Effect.andThen(awaitOwned, Effect.andThen(queries.dispose, failed))
     })
   }
@@ -911,35 +899,21 @@ const findInRec = (
 export const pending = (root: Root): ReadonlyArray<Pending> => pendingOf(root.instance as unknown as Kernel.Instance)
 
 /** @internal */
-export const pendingFetches = (
-  root: Root
-): ReadonlyArray<ReturnType<queryCore.Cache["pending"]>[number]> => {
-  const loaded = queryCore.loaded
-  if (loaded === undefined) return []
+export const pendingFetches = (root: Root): ReturnType<queryCore.Cache["pending"]> => {
   const caches = new Set<queryCore.Cache>([root.cache])
-  const visited = new Set<Kernel.Instance>()
   const visit = (inst: Kernel.Instance): void => {
-    if (inst.closed || visited.has(inst)) return
-    visited.add(inst)
-    if (inst.env.ctx !== undefined) {
-      const cell = Context.getOrUndefined(inst.env.ctx, queryCore.CacheKey)
-      if (cell !== undefined) caches.add(loaded.internals(cell as never))
-    }
+    if (inst.closed) return
+    const cell = inst.env.ctx && Context.getOrUndefined(inst.env.ctx, queryCore.CacheKey)
+    if (cell !== undefined) caches.add(queryCore.loaded!.internals(cell as never))
     if (inst.rendered !== undefined) visitRec(inst.rendered)
     for (const entry of inst.kept?.children() ?? []) visit(entry.inst)
   }
   const visitRec = (rec: Kernel.Rec): void => {
-    const kids = rec.kids
-    if (kids !== undefined) {
-      for (const kid of kids) visitRec(kid)
-    } else if (rec.v._tag === "Child" && !rec.inst.closed) {
-      visit(rec.inst)
-    }
+    if (rec.kids !== undefined) { for (const kid of rec.kids) visitRec(kid) }
+    else if (rec.v._tag === "Child") visit(rec.inst)
   }
   visit(root.instance as unknown as Kernel.Instance)
-  const out: Array<ReturnType<queryCore.Cache["pending"]>[number]> = []
-  for (const cache of caches) out.push(...cache.pending())
-  return out
+  return Array.from(caches, (cache) => cache.pending()).flat()
 }
 
 /** @internal */

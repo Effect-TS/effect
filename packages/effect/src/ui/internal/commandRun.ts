@@ -190,16 +190,13 @@ class Runs implements Kernel.Runs {
     }
     const command = run.command
     if (run.handle !== undefined) {
-      run.handle = queryCore.loaded!.run.rebindRun(
-        inst,
-        run.handle,
-        command,
-        () => {
-          run.handle = undefined
-          this.remove(run)
-        }
-      )
-      if (run.handle === undefined) return
+      try {
+        run.handle = queryCore.loaded!.run.rebindRun(inst.tree, ctx, run.handle, command)
+      } catch (error) {
+        run.handle = undefined
+        this.remove(run)
+        return failBegin(inst, command, error)
+      }
     }
     const tree = inst.tree
     const scope = Scope.makeUnsafe("sequential")
@@ -280,10 +277,7 @@ class Runs implements Kernel.Runs {
                 early.get(tree)?.delete(run)
                 return Effect.die(error)
               }
-              if (sets.length > 0) {
-                queryCore.loaded!.run.cacheOf(inst)
-                beginEarly(tree)
-              }
+              if (sets.length > 0) beginEarly(tree)
             }
             const handle = run.handle
             const made = sets
@@ -541,6 +535,16 @@ const entriesOf = (runs: Runs) => runs.list.map(entryOf)
 
 const early = new WeakMap<Kernel.Tree, Map<Run, Kernel.Instance>>()
 
+const failBegin = (inst: Kernel.Instance, command: Issued, error: unknown): void =>
+  Kernel.fail(
+    inst,
+    inst.rendered === undefined && inst.failure === undefined ? "init" : "update",
+    Cause.die(error),
+    undefined,
+    undefined,
+    command.name
+  )
+
 const beginEarly = (tree: Kernel.Tree): void => {
   const runs = early.get(tree)
   if (runs === undefined) return
@@ -571,20 +575,10 @@ export const issue = (
   let handle: Query.RunHandle | undefined
   if (command.service !== undefined && queryCore.loaded !== undefined) {
     try {
-      beginEarly(inst.tree)
+      // Resolving the cache begins the tree's early runs first.
       handle = queryCore.loaded.run.beginRun(inst, command)
     } catch (error) {
-      const where = inst.rendered === undefined && inst.failure === undefined
-        ? "init"
-        : "update"
-      return Kernel.fail(
-        inst,
-        where,
-        Cause.die(error),
-        undefined,
-        undefined,
-        command.name
-      )
+      return failBegin(inst, command, error)
     }
   }
   for (const entry of decision.interrupt) runs.stop(entry.value, "switch")

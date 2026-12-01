@@ -7124,9 +7124,8 @@ const buildCache = (
     disposed = true
     fetchListeners.clear()
     fetchEndListeners.clear()
-    const onDisposes = Array.from(disposeListeners)
+    for (const onDispose of disposeListeners) onDispose()
     disposeListeners.clear()
-    for (const onDispose of onDisposes) onDispose()
     offVisibility()
     offConnectivity()
     for (const build of attached) build.listeners.delete(buildClosed)
