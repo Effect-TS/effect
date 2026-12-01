@@ -1,6 +1,6 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Clock, Context, Deferred, Effect, Exit, Layer, Ref, Schema, Stream } from "effect"
+import { Cause, Clock, Context, Deferred, Effect, Exit, Layer, Ref, Stream } from "effect"
 
 import { Test, TestAnnotation, TestClock, TestEnvironment, TestExecutor } from "effect/testing"
 
@@ -393,17 +393,6 @@ export const test = Test.suite("Test", [
       )
       assert.strictEqual(id, 7)
       assert.isTrue(yield* Ref.get(released))
-    })
-  ]),
-  Test.suite("results", [
-    Test.test("errorProperties formats an error's own properties, as they were after it crossed", () => {
-      const error = Object.assign(new Error("not found", { cause: boom }), { id: 1, path: ["a"] })
-      const properties = Test.errorProperties(error)
-      assert.deepStrictEqual(Object.keys(properties), ["id", "path"])
-      assert.strictEqual(properties.id, "1")
-      const codec = Schema.toCodecJson(Test.FailureValue)
-      const crossed = Schema.decodeUnknownSync(codec)(JSON.parse(JSON.stringify(Schema.encodeSync(codec)(error))))
-      assert.deepStrictEqual(Test.errorProperties(crossed as Error), properties)
     })
   ])
 ]) satisfies Test.Spec<never>

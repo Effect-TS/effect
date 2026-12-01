@@ -52,7 +52,6 @@ import * as PathFilter from "../PathFilter.ts"
 import type { PlatformError } from "../PlatformError.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
-import * as Test from "./Test.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 import type * as TestLoader from "./TestLoader.ts"
 import type * as TestRunner from "./TestRunner.ts"
@@ -218,7 +217,7 @@ export const decode: (input: unknown) => Effect.Effect<Config, Schema.SchemaErro
  */
 export class LoadError extends Schema.TaggedError<LoadError>("effect/testing/TestConfig/LoadError")("LoadError", {
   file: Schema.String,
-  cause: Test.FailureValue
+  cause: Schema.Defect({ includeStack: true })
 }) {
   override get message(): string {
     return `could not load the configuration ${this.file}`

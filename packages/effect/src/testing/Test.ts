@@ -50,7 +50,6 @@ import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
-import * as Formatter from "../Formatter.ts"
 import { dual, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
 import * as Layer from "../Layer.ts"
@@ -58,7 +57,6 @@ import * as Option from "../Option.ts"
 import * as Pipeable from "../Pipeable.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
-import * as SchemaTransformation from "../SchemaTransformation.ts"
 import type * as Scope from "../Scope.ts"
 import type * as Types from "../Types.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
@@ -70,113 +68,21 @@ const TypeId = "~effect/testing/Test/Spec"
 // Results
 // -----------------------------------------------------------------------------
 
-// An `Error` as it crosses the wire: its own properties besides name, message,
-// stack and cause are formatted where the error is, as the values are only
-// readable there. Formatted properties are marked, so they cross again as they are.
-const formattedProperties = Symbol.for("effect/testing/Test/formattedProperties")
-
-const errorKeys = new Set(["name", "message", "stack", "cause"])
-
-const toJson = (value: unknown): Schema.Json => {
-  try {
-    const json = JSON.stringify(value)
-    return json === undefined ? Formatter.format(value) : JSON.parse(json)
-  } catch {
-    return Formatter.format(value)
-  }
-}
-
-const encodeFailureValue = (value: unknown, depth: number): Schema.Json => {
-  if (!(value instanceof Error)) return { _tag: "Value", value: toJson(value) }
-  const properties = errorProperties(value)
-  return {
-    _tag: "Error",
-    name: value.name,
-    message: value.message,
-    ...(typeof value.stack === "string" ? { stack: value.stack } : {}),
-    ...(Object.keys(properties).length > 0 ? { properties } : {}),
-    ...(value.cause !== undefined && depth < 10 ? { cause: encodeFailureValue(value.cause, depth + 1) } : {})
-  }
-}
-
-const decodeFailureValue = (json: Schema.Json): unknown => {
-  if (!Predicate.isObject(json) || Array.isArray(json)) return json
-  const encoded = json as Record<string, Schema.Json>
-  if (encoded._tag === "Value") return encoded.value
-  if (encoded._tag !== "Error") return json
-  const error = new Error(
-    String(encoded.message),
-    encoded.cause === undefined ? undefined : { cause: decodeFailureValue(encoded.cause) }
-  )
-  error.name = String(encoded.name)
-  error.stack = typeof encoded.stack === "string" ? encoded.stack : `${error.name}: ${error.message}`
-  if (Predicate.isObject(encoded.properties)) Object.assign(error, encoded.properties)
-  Object.defineProperty(error, formattedProperties, { value: true })
-  return error
-}
-
 /**
- * The own properties of an error other than its name, message, stack and
- * `cause`, such as the fields of a tagged error or the `actual` and `expected`
- * of an assertion error, as text, in the order of its keys.
+ * The schema of the cause a test, suite or file fails with, as it crosses
+ * process boundaries.
  *
  * **Details**
  *
- * They are formatted where the error is. An error that crossed from a worker
- * ({@link FailureValue}) carries them as they were formatted there.
+ * Errors and defects alike are `Schema.Defect`s, with their stack: an `Error`
+ * keeps its name, message, stack and `cause`, and any other value crosses as
+ * JSON, or as formatted text when it is not JSON.
  *
  * @stability unstable
  * @category results
  * @since 4.1.8
  */
-export const errorProperties = (error: Error): Record<string, string> => {
-  const formatted = Predicate.hasProperty(error, formattedProperties)
-  const properties: Record<string, string> = {}
-  for (const key of Object.keys(error)) {
-    if (errorKeys.has(key)) continue
-    const property = (error as unknown as Record<string, unknown>)[key]
-    properties[key] = formatted ? String(property) : Formatter.format(property, { space: 2 })
-  }
-  return properties
-}
-
-/**
- * The schema of a value a test, suite or file fails with, which can be
- * anything, as it crosses process boundaries.
- *
- * **Details**
- *
- * An `Error` keeps its name, message, stack and `cause`, and its other own
- * properties, such as the fields of a tagged error or the `actual` and
- * `expected` of an assertion error, formatted as text where the error is
- * thrown. Any other value crosses as JSON, or as formatted text when it is not
- * JSON. Reporters render both best-effort (`TestReporter.renderCause`).
- *
- * @stability unstable
- * @category results
- * @since 4.1.8
- */
-export const FailureValue: Schema.declare<unknown> = Schema.declare((_: unknown): _ is unknown => true, {
-  expected: "a failure",
-  toCodecJson: () =>
-    Schema.link<unknown>()(
-      Schema.Json,
-      SchemaTransformation.transform({
-        decode: decodeFailureValue,
-        encode: (value) => encodeFailureValue(value, 0)
-      })
-    )
-})
-
-/**
- * The schema of the cause a test, suite or file fails with: errors and
- * defects alike are {@link FailureValue}s.
- *
- * @stability unstable
- * @category results
- * @since 4.1.8
- */
-export const FailureCause = Schema.Cause(FailureValue, FailureValue)
+export const FailureCause = Schema.Cause(Schema.Defect({ includeStack: true }), Schema.Defect({ includeStack: true }))
 
 /**
  * The test passed.

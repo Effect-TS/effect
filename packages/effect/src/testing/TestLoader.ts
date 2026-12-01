@@ -125,7 +125,7 @@ export type Answer = typeof Answer.Type
  */
 export class LoadError extends Schema.TaggedError<LoadError>("effect/testing/TestLoader/LoadError")("LoadError", {
   specifier: Schema.String,
-  cause: Test.FailureValue
+  cause: Schema.Defect({ includeStack: true })
 }) {
   override get message(): string {
     return `could not load ${this.specifier}`

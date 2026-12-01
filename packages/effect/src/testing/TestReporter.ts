@@ -29,7 +29,7 @@ import type * as Cause from "../Cause.ts"
 import * as Console from "../Console.ts"
 import * as Effect from "../Effect.ts"
 import * as Formatter from "../Formatter.ts"
-import * as Test from "./Test.ts"
+import type * as Test from "./Test.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import type * as TestExecutor from "./TestExecutor.ts"
 import * as TestRunner from "./TestRunner.ts"
@@ -74,9 +74,6 @@ interface FileReport {
   readonly lines: Array<string>
 }
 
-// Properties of assertion errors that their message or the expected/received lines already show
-const assertionKeys = new Set(["actual", "expected", "operator", "generatedMessage", "showDiff", "diff"])
-
 // Stack frames of the runtime and of Effect itself
 const internalFrame = /\bnode:[a-z]|\/effect\/(src|dist)\/|\/node_modules\/effect\//
 
@@ -84,21 +81,7 @@ const renderValue = (value: unknown, depth: number): Array<string> => {
   if (!(value instanceof Error)) {
     return [typeof value === "string" ? value : Formatter.format(value, { space: 2 })]
   }
-  const properties = Test.errorProperties(value)
-  // A tagged error is named by its tag (a schema error's name is its identifier)
-  const name = properties._tag === undefined ? value.name : properties._tag.replace(/^"|"$/g, "")
-  const lines = [value.message === "" ? name : `${name}: ${value.message}`]
-  for (const [key, text] of Object.entries(properties)) {
-    if (assertionKeys.has(key) || key === "_tag") continue
-    if (key === "code" && text.includes("ERR_ASSERTION")) continue
-    lines.push(`${key}: ${text}`)
-  }
-  if (
-    properties.actual !== undefined && properties.expected !== undefined &&
-    !value.message.includes("actual - expected")
-  ) {
-    lines.push(`Expected: ${properties.expected}`, `Received: ${properties.actual}`)
-  }
+  const lines = [value.message === "" ? value.name : `${value.name}: ${value.message}`]
   for (const line of (value.stack ?? "").split("\n")) {
     const frame = line.trim()
     if (frame.startsWith("at ") && !internalFrame.test(frame)) lines.push(`  ${frame}`)
@@ -116,13 +99,8 @@ const renderValue = (value: unknown, depth: number): Array<string> => {
  *
  * **Details**
  *
- * An `Error` renders as its name (its `_tag` when it has one) and message,
- * its other properties (such as
- * the fields of a tagged error), the `actual` and `expected` values of an
- * assertion error whose message does not show them, the stack frames outside
- * the runtime and Effect, and its `cause`. Any other value renders formatted.
- * Properties are rendered as `Test.errorProperties` formats them, so an error
- * that crossed from a worker shows them as they were where it was thrown.
+ * An `Error` renders as its name and message, the stack frames outside the
+ * runtime and Effect, and its `cause`. Any other value renders formatted.
  *
  * @stability unstable
  * @category rendering

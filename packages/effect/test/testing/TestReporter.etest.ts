@@ -103,12 +103,6 @@ export const testReporter = Test.suite("TestReporter", [
       readonly id: number
     }> {
     }
-    // An assertion error whose message does not show the values, as chai's
-    class ChaiError extends Error {
-      override name = "AssertionError"
-      actual = 1
-      expected = 2
-    }
     const thrown = (f: () => void): unknown => {
       try {
         f()
@@ -125,20 +119,14 @@ export const testReporter = Test.suite("TestReporter", [
       cause: Cause.Cause<unknown>
     ) => [TestReporter.renderCause(cause), TestReporter.renderCause(crossed(cause))]
     return [
-      Test.test("renders an error's name, message and own properties, here and after crossing from a worker", () => {
+      Test.test("renders an error's name and message, here and after crossing from a worker", () => {
         for (const text of render(Cause.fail(new NotFound({ id: 1 })))) {
-          assert.match(text, /^NotFound\nid: 1\n {2}at /)
-        }
-      }),
-      Test.test("renders expected and received values that the message does not show", () => {
-        for (const text of render(Cause.die(new ChaiError("expected 1 to equal 2")))) {
-          assert.match(text, /^AssertionError: expected 1 to equal 2\nExpected: 2\nReceived: 1\n/)
+          assert.match(text, /^NotFound\n {2}at /)
         }
         const nodeAssertion = thrown(() => Assert.deepStrictEqual({ a: 1 }, { a: 2 }))
         for (const text of render(Cause.die(nodeAssertion))) {
+          assert.match(text, /^AssertionError: /)
           assert.include(text, "+ actual - expected")
-          assert.notInclude(text, "Received:")
-          assert.notInclude(text, "ERR_ASSERTION")
         }
       }),
       Test.test("renders causes, without stack frames of the runtime and Effect", () => {
