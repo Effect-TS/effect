@@ -91,24 +91,22 @@ See [third-party notices](THIRD_PARTY_NOTICES.md) for test attribution.
 
 ## OAuth and OpenID Connect
 
-`effect/oauth` provides unstable relying-party APIs for OAuth 2.1 and OpenID Connect, built on `effect/http`, `effect/crypto`, and `effect/jose`. `Discovery` resolves authorization-server metadata, `ClientAuth` authenticates the client with a secret or a JWT assertion, and `Grant` builds authorization-code, refresh-token, and client-credentials grants. `OAuth` provides stateless endpoint operations and a `Discovery`-bound client with authorization transactions, callback validation, token exchange, and revocation. `Oidc` verifies ID tokens and fetches UserInfo, `Pkce` implements `S256`, and every failure is an `OAuthError` with a closed `reason` union.
+`effect/oauth` provides unstable OAuth 2.1 and OpenID Connect clients, built on `effect/http`, `effect/crypto`, and `effect/jose`. `OAuth.Client` builds authorization requests with PKCE, checks callbacks, and sends token and revocation requests. `Oidc.Client` adds ID token verification and UserInfo, and only apps that use it load `effect/jose`. `ClientAuth` authenticates the client, and every failure is an `OAuthError`.
 
-Applications own callback routes, transaction and token storage, and sessions. Token requests are sent once: an uncertain outcome is reported and never retried. HTTP callback handlers can wrap token exchange and session persistence in `Effect.uninterruptible` (still bounded by the client's `timeout`) so a browser disconnect mid-callback does not lose tokens from a spent single-use code. Endpoints must use HTTPS unless the configured issuer is an HTTP loopback URL.
+Applications own callback routes, transaction and token storage, and sessions. Server metadata is discovered from the `issuer` on first use, or passed as `server`. For several providers, build one client per provider with `OAuth.make` or `Oidc.make`.
 
 ```ts
-import { Effect, Layer, Redacted } from "effect"
+import { Layer, Redacted } from "effect"
 import { Digest, SecureRandom, Signature } from "effect/crypto"
 import { FetchHttpClient } from "effect/http"
-import { ClientAuth, Discovery, Grant, OAuth, Oidc } from "effect/oauth"
+import { ClientAuth, type OAuth, Oidc } from "effect/oauth"
 
-const clientId = "client-id"
-
-const OAuthLive = Layer.mergeAll(
-  OAuth.layer({ clientId, clientAuth: ClientAuth.secretBasic(Redacted.make("client-secret")) }),
-  Oidc.layerVerifierRemote({ clientId })
-).pipe(
-  Layer.provide(Discovery.layerRemote({ issuer: "https://issuer.example" })),
-  Layer.provideMerge(
+const OidcLive = Oidc.layer({
+  issuer: "https://issuer.example",
+  clientId: "client-id",
+  clientAuth: ClientAuth.secretBasic(Redacted.make("client-secret"))
+}).pipe(
+  Layer.provide(
     Layer.mergeAll(FetchHttpClient.layer, Digest.layerWebCrypto, Signature.layerWebCrypto).pipe(
       Layer.provideMerge(SecureRandom.layerWebCrypto)
     )
@@ -116,16 +114,11 @@ const OAuthLive = Layer.mergeAll(
 )
 
 // Redirect the user to `url` and keep `transaction` until the callback arrives.
-const start = Oidc.authorize({ redirectUri: "https://app.example/callback", scopes: ["profile"] })
+const start = Oidc.Client.use((client) =>
+  client.authorize({ redirectUri: "https://app.example/callback", scopes: ["profile"] })
+)
 
-const finish = Effect.fnUntraced(function*(callbackUrl: string, transaction: OAuth.Transaction) {
-  const client = yield* OAuth.Client
-  const callback = yield* OAuth.callbackParamsFromQuery(callbackUrl)
-  const { code } = yield* OAuth.validateCallback(callback, transaction)
-  const tokens = yield* client.exchange(Grant.fromTransaction(code, transaction))
-  const identity = yield* Oidc.verifyTransaction(tokens, transaction)
-  return { tokens, identity }
-})
+// Checks the callback, redeems the code, and verifies the ID token.
+const finish = (callbackUrl: string, transaction: OAuth.Transaction) =>
+  Oidc.Client.use((client) => client.callback(transaction, callbackUrl))
 ```
-
-See [third-party notices](THIRD_PARTY_NOTICES.md) for test and source attribution.

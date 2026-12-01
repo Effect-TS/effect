@@ -1,0 +1,51 @@
+import * as Effect from "../../Effect.ts"
+import type * as HttpClientError from "../../http/HttpClientError.ts"
+import * as Redacted from "../../Redacted.ts"
+import * as OAuthError from "../OAuthError.ts"
+
+/** @internal */
+export const fail = (reason: OAuthError.OAuthErrorReason): Effect.Effect<never, OAuthError.OAuthError> =>
+  Effect.fail(new OAuthError.OAuthError({ reason }))
+
+/** @internal */
+export const requestFailed = (
+  endpoint: OAuthError.RequestFailed["endpoint"],
+  description: string,
+  status?: number,
+  cause?: unknown
+) => fail(new OAuthError.RequestFailed({ endpoint, description, status, cause }))
+
+/** @internal */
+export const verificationFailed = (description: string, cause?: unknown) =>
+  fail(new OAuthError.VerificationFailed({ description, cause }))
+
+/**
+ * Keeps the message and the reason's cause, but not the `HttpClientError`,
+ * whose request can carry credentials.
+ *
+ * @internal
+ */
+export const httpFailure =
+  (endpoint: OAuthError.RequestFailed["endpoint"]) => (error: HttpClientError.HttpClientError) =>
+    new OAuthError.OAuthError({
+      reason: new OAuthError.RequestFailed({
+        endpoint,
+        description: error.message,
+        cause: "cause" in error.reason ? error.reason.cause : undefined
+      })
+    })
+
+/** @internal */
+export const isRecord = (u: unknown): u is Readonly<Record<string, unknown>> =>
+  typeof u === "object" && u !== null && !Array.isArray(u)
+
+/** @internal */
+export const optionalString = (u: unknown): u is string | undefined => u === undefined || typeof u === "string"
+
+/** @internal */
+export const reveal = (value: string | Redacted.Redacted<string>): string =>
+  Redacted.isRedacted(value) ? Redacted.value(value) : value
+
+/** @internal */
+export const readJson = (response: { readonly json: Effect.Effect<unknown, unknown> }): Effect.Effect<unknown> =>
+  Effect.orElseSucceed(response.json, () => undefined)
