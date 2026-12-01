@@ -4835,7 +4835,7 @@ describe("Runtime", () => {
         ),
         wire
       )
-      // A v1 FetchStarted frame without `empty` or `watcher` still decodes for DevTools.
+      // DevTools must still accept v1 fetch frames.
       const v1 = {
         _tag: "FetchStarted",
         seq: 3,

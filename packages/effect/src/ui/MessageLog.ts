@@ -876,10 +876,9 @@ export interface SessionStarted extends Base {
  * trigger. `inWindow` marks a fetch of a hydrated entry while the
  * fetch-free window is open. `stored: false` marks a fetcher call whose
  * result goes to `get` callers only. `empty` is true when the entry held no
- * `Success` (neither a `Success` nor a `Failure` with a previous `Success`)
- * when the fetch started. `watcher` is the path of the instance whose watch
- * or `$.loadMore` started the fetch. A caller that joins a fetch in flight
- * logs nothing.
+ * current or previous `Success` when the fetch started. `watcher` is the path
+ * of the instance whose watch or `$.loadMore` started the fetch. A caller that
+ * joins a fetch in flight logs nothing.
  *
  * An infinite query logs each page it requests as its own entry: `page` is the
  * page's index, from 0, and `cursor` the cursor encoded by the list's
@@ -899,7 +898,6 @@ export interface FetchStarted extends Base {
   readonly inWindow: boolean
   readonly stored: boolean
   readonly empty: boolean
-  /** The path of the instance whose watch or `$.loadMore` started the fetch. */
   readonly watcher?: string
   readonly page?: number
   readonly cursor?: Schema.Json

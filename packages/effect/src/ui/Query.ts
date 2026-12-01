@@ -4696,7 +4696,7 @@ const listStart = (
   env.startFetch(entry, trigger, build, false, append, parent, watcher)
 }
 
-/** The first trigger held back by a live patch, and its watcher: a later trigger doesn't lend it its own. */
+/** Keep the first trigger's watcher, even when absent; later requests only join. */
 const holdBack = (entry: Entry, trigger: Trigger, watcher: string | undefined): void => {
   if (entry.deferred !== undefined) return
   entry.deferred = trigger
@@ -4877,7 +4877,7 @@ const listOps: ListOps = {
       env.afterQuiet(entry)
       return constVoid
     } else {
-      // The first load more to raise the target owns the fetch; a later one joins it.
+      // Joining a pending page must preserve the first caller's watcher.
       const first = (entry.target ?? 0) <= held
       entry.target = Math.max(entry.target ?? held, held + 1)
       if (env.hasLive(entry)) holdBack(entry, "loadMore", watcher)
@@ -6160,7 +6160,6 @@ const buildCache = (
           let seen = false
           let hasCause = false
           let cause: number | undefined
-          // Attribution is gathered only when something records.
           const onCause = holdCause
           for (const watcher of entry.watchers) {
             if (watcher.generation < since) fresh = false
@@ -6168,7 +6167,7 @@ const buildCache = (
               if (watcher.windowed) windowed = true
               if (onCause !== undefined) {
                 watcherPath ??= watcher.path
-                // The fresh watchers' shared cause, or none when they disagree.
+                // Distinct causes cannot be attributed to a single render.
                 if (!hasCause) {
                   hasCause = true
                   cause = watcher.cause
@@ -6391,7 +6390,6 @@ const buildCache = (
       entry.deferredParent = parent
       return
     }
-    // A refetch held back by a patch keeps the trigger it was held with, and its watcher.
     const deferred = entry.deferred
     const trigger = deferred ?? cause
     const deferredWatcher = deferred === undefined ? undefined : entry.deferredWatcher
@@ -6466,7 +6464,7 @@ const buildCache = (
               deferred ?? "invalidation",
               build,
               deferredParent,
-              // Without a held trigger, the watcher is a hydration window's load more, not this refetch's.
+              // Without a deferred trigger, this watcher belongs to a window-held loadMore.
               deferred === undefined ? undefined : deferredWatcher
             )
           }
@@ -6931,7 +6929,6 @@ const buildCache = (
       if (entry.def.live !== undefined) {
         const build = survivingBuild(entry)
         if (build !== undefined) {
-          // Logged as the watcher whose build opens it.
           let path: string | undefined
           for (const watcher of entry.watchers) {
             if (watcher.build === build) {

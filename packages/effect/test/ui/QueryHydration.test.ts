@@ -571,7 +571,6 @@ describe("Query hydration", () => {
         query.hydrate(shipped)
         const watchers: Array<string | undefined> = []
         query.onFetch((event) => watchers.push(event.watcher))
-        // A component's watch, first: the stream it opens is logged as its.
         const note = query.watch(
           Query.defOf(GetNote),
           { id: "1" },

@@ -153,7 +153,6 @@ describe("Infinite queries", () => {
   it.effect("a load more under a live patch doesn't claim the invalidation refetch it held back", () => {
     const app = makeApp()
     const room = { room: "r" }
-    // A patch live for 20 ms.
     class Edit extends Command.Service<Edit>()("chat/Edit", {
       args: {},
       success: Schema.Void,
@@ -191,7 +190,7 @@ describe("Infinite queries", () => {
         yield* page
         root.send(ChatMessage.Edit())
         yield* TestHost.settle
-        // The invalidation is held back by the patch, then the load more is held behind it.
+        // The later loadMore must not claim the pending invalidation.
         root.send(ChatMessage.Touch())
         yield* TestHost.settle
         root.send(ChatMessage.More())

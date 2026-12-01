@@ -443,7 +443,7 @@ describe("Query lists", () => {
       cache.hydrate({
         "chat/ListMessages": [[`{"room":"r"}`, 0, [{ messages: [{ id: "m0", text: "a0" }], next: 1 }], 0]]
       })
-      // The public load more asks first, and the component's joins it.
+      // Simulate a public loadMore followed by a component joining it.
       cache.loadMore(def, room, fetcher, () => {})
       cache.loadMore(def, room, fetcher, () => {}, "/Chat")
       cache.closeWindow()

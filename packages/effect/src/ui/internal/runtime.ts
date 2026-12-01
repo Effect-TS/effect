@@ -544,7 +544,6 @@ const start = (
   const recording = !logService.enabled || messageLog.recorder === undefined
     ? messageLog.silent
     : messageLog.recorder(logService, clock, session, component.definition.name)
-  // The recording's tree hooks, only when something records.
   const traced = recording === messageLog.silent ? undefined : recording
   let initCommands: ReadonlyArray<unknown> | undefined
   const hydrate = options?.hydrate

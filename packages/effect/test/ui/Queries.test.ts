@@ -873,7 +873,7 @@ describe("a query without onChange", { concurrent: false }, () => {
           TestHost.formatTimeline(log),
           `FetchStarted waterfall/GetInner {"id":"a"} (watch, empty, /Outer/Inner[])`
         )
-        // Unmount Inner, let its entry go stale, then mount it again: the refetch isn't empty.
+        // A stale cached success still makes the refetch nonempty.
         root.send(OuterMessage.Toggle())
         yield* TestHost.settle
         yield* TestClock.adjust("2 minutes")
