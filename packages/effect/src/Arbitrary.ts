@@ -194,7 +194,8 @@ export interface SampleError {
  * **Details**
  *
  * The token records whether the property returned `false` or failed its Effect, but does not record a typed error value
- * or input fingerprint.
+ * or input fingerprint. A token for an explicit example records its index. Supply the same examples in the same
+ * order when replaying it.
  *
  * **Gotchas**
  *
@@ -216,6 +217,10 @@ export type Replay = string
  * Each unconstrained string, collection, or object property observes the current size independently. Recursive
  * branches instead consume one shared recursion allowance. Explicit Schema bounds and required members still apply.
  *
+ * `examples` supplies explicit inputs to evaluate sequentially in the given order before generation. They count
+ * toward `runs`, so if the run limit is reached, the check succeeds without generating any inputs. A failing
+ * example is reported as supplied and can be replayed with the same examples.
+ *
  * `concurrency` is a positive safe integer, defaulting to `1`. It bounds the number of pending generated cases,
  * including evaluations that have completed ahead of an earlier case. Results are processed in generation order.
  * For deterministic generators and independent, repeatable properties, changing concurrency preserves the result,
@@ -230,14 +235,15 @@ export type Replay = string
  *
  * **Gotchas**
  *
- * When `replay` is present, its recorded seed, attempt, size, and shrink path control the run. The `runs`, `size`,
- * `maxDiscards`, `maxShrinks`, `seed`, and `concurrency` options are ignored. Replay stays sequential.
+ * When `replay` is present, it selects the example or generated attempt to check. The `runs`, `size`, `maxDiscards`,
+ * `maxShrinks`, `seed`, and `concurrency` options are ignored. Only example replays use `examples`.
  *
  * @stability unstable
  * @category models
  * @since 4.0.0
  */
-export interface CheckOptions {
+export interface CheckOptions<A = never> {
+  readonly examples?: ReadonlyArray<A> | undefined
   readonly runs?: number | undefined
   readonly concurrency?: number | undefined
   readonly size?: number | undefined
@@ -248,14 +254,14 @@ export interface CheckOptions {
 }
 
 /**
- * Independent defaults for property checking and sampling, excluding replay tokens.
+ * Independent defaults for property checking and sampling. Examples and replay tokens are supplied per check.
  *
  * @stability unstable
  * @category models
  * @since 4.0.0
  */
 export interface GlobalOptions {
-  readonly check?: Omit<CheckOptions, "replay"> | undefined
+  readonly check?: Omit<CheckOptions, "examples" | "replay"> | undefined
   readonly sample?: SampleOptions | undefined
 }
 
@@ -324,12 +330,12 @@ export interface Passed {
 }
 
 /**
- * Reports a generated failure and its shrunk input.
+ * Reports the first falsifying input and the result of shrinking it.
  *
  * **Details**
  *
- * `initialInput` is the generated value that first falsified the property. `shrunkInput` is the best failing value found
- * by the bounded shrink search and may be equal to `initialInput`.
+ * `initialInput` is the first value that falsified the property. For generated inputs, `shrunkInput` is the best
+ * failing value found by the bounded shrink search. For an explicit example, it equals `initialInput`.
  *
  * `runs` counts main property evaluations through the falsifying evaluation. It excludes evaluations performed while
  * shrinking. A replay reports one run.
@@ -376,9 +382,10 @@ export interface Exhausted {
  *
  * **Details**
  *
- * - `PropertyPassed` means that the regenerated root passed.
- * - `ShrinkPassed` means that the root switched failure class, or that a recorded shrink either passed or switched
- *   failure class.
+ * - `ExampleUnavailable` means that the examples no longer contain the recorded index.
+ * - `PropertyPassed` means that the example or regenerated root passed.
+ * - `ShrinkPassed` means that the original input switched failure class, or that a recorded shrink either passed
+ *   or switched failure class.
  *
  * @stability unstable
  * @category models
@@ -386,7 +393,12 @@ export interface Exhausted {
  */
 export interface ReplayMismatch {
   readonly _tag: "ReplayMismatch"
-  readonly reason: "AttemptDiscarded" | "PropertyPassed" | "ShrinkPathUnavailable" | "ShrinkPassed"
+  readonly reason:
+    | "AttemptDiscarded"
+    | "ExampleUnavailable"
+    | "PropertyPassed"
+    | "ShrinkPathUnavailable"
+    | "ShrinkPassed"
 }
 
 /**
@@ -721,7 +733,7 @@ export function sampleEffect<A>(
  *
  * **Gotchas**
  *
- * Properties must treat generated values as immutable. The runner does not clone values before evaluation, so
+ * Properties must treat inputs as immutable. The runner does not clone values before evaluation, so
  * mutation can change reported shrunk inputs or interfere with shrinking and replay.
  *
  * A property must also produce the same outcome for the same input and initial environment. The runner may evaluate
@@ -736,7 +748,7 @@ export function sampleEffect<A>(
 export function checkEffect<A, E = never, R = never>(
   self: Arbitrary<A>,
   property: (value: A) => boolean | Effect.Effect<boolean, E, R>,
-  options?: CheckOptions
+  options?: CheckOptions<NoInfer<A>>
 ): Effect.Effect<CheckResult<A, E>, never, R> {
   return Internal.checkEffect(self, property, options)
 }

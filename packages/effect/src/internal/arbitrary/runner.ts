@@ -4,6 +4,7 @@ import type {
   CheckOptions,
   CheckResult,
   Exhausted,
+  Falsified,
   GenerationDiagnostic,
   GlobalOptions,
   Passed,
@@ -51,6 +52,11 @@ interface ReplayData {
   readonly failureTag: FailureTag
 }
 
+interface ExampleReplayData {
+  readonly example: number
+  readonly failureTag: FailureTag
+}
+
 const ArbitraryProto = {
   [TypeId]: TypeId,
   pipe() {
@@ -75,8 +81,11 @@ function makeReplay(data: ReplayData): Replay {
   ])
 }
 
-function replayData(replay: Replay): ReplayData {
-  const encoded = JSON.parse(replay) as [0 | 1, string, number, number, ReadonlyArray<number>, FailureTag]
+function replayData(replay: Replay): ReplayData | ExampleReplayData {
+  const encoded = JSON.parse(replay) as
+    | [0 | 1, string, number, number, ReadonlyArray<number>, FailureTag]
+    | [2, number, FailureTag]
+  if (encoded[0] === 2) return { example: encoded[1], failureTag: encoded[2] }
   return {
     seed: encoded[0] === 0 ? globalThis.Number(encoded[1]) : encoded[1],
     attempt: encoded[2],
@@ -707,15 +716,45 @@ const searchConcurrent = Effect.fnUntraced(function*<A, E, R>(
   )
 })
 
+const exampleFailure = <A, E>(
+  input: A,
+  failure: PropertyFailure<E>,
+  runs: number,
+  replay: Replay
+): Falsified<A, E> => ({
+  _tag: "Falsified",
+  initialInput: input,
+  shrunkInput: input,
+  failure,
+  runs,
+  discards: 0,
+  shrinks: 0,
+  replay
+})
+
 /** @internal */
 export const checkEffect = Effect.fnUntraced(function*<A, E, R>(
   self: Arbitrary<A>,
   property: (value: A) => boolean | Effect.Effect<boolean, E, R>,
-  options?: CheckOptions
+  options?: CheckOptions<A>
 ): Effect.fn.Return<CheckResult<A, E>, never, R> {
   const replay = options?.replay
   if (replay !== undefined) {
     const data = replayData(replay)
+    if ("example" in data) {
+      const examples = options?.examples
+      if (
+        examples === undefined || !Number.isSafeInteger(data.example) || data.example < 0 ||
+        data.example >= examples.length
+      ) {
+        return { _tag: "ReplayMismatch", reason: "ExampleUnavailable" }
+      }
+      const input = examples[data.example]!
+      const outcome = yield* evaluateProperty(property, input)
+      if (outcome._tag === "Passed") return { _tag: "ReplayMismatch", reason: "PropertyPassed" }
+      if (outcome._tag !== data.failureTag) return { _tag: "ReplayMismatch", reason: "ShrinkPassed" }
+      return exampleFailure(input, outcome, 1, replay)
+    }
     const attempt = yield* generateAttempt(self.gen, hashSeed(data.seed), data.attempt, data.size, true)
     if (attempt._tag === "Discarded") return { _tag: "ReplayMismatch", reason: "AttemptDiscarded" }
     const outcome = yield* evaluateProperty(property, attempt.value)
@@ -746,20 +785,35 @@ export const checkEffect = Effect.fnUntraced(function*<A, E, R>(
   )
   const maxShrinks = natural(options?.maxShrinks ?? defaults?.maxShrinks, 100, "maxShrinks")
   const seedOption = options?.seed ?? defaults?.seed
+
+  const examples = options?.examples
+  const exampleRuns = Math.min(runsTarget, examples?.length ?? 0)
+  if (examples !== undefined) {
+    for (let index = 0; index < exampleRuns; index++) {
+      const input = examples[index]!
+      const outcome = yield* evaluateProperty(property, input)
+      if (outcome._tag !== "Passed") {
+        return exampleFailure(input, outcome, index + 1, JSON.stringify([2, index, outcome._tag]))
+      }
+    }
+    if (exampleRuns === runsTarget) return { _tag: "Passed", runs: runsTarget, discards: 0 }
+  }
+
+  const generatedRuns = runsTarget - exampleRuns
   const maxOpsBeforeYield = yield* Scheduler.MaxOpsBeforeYield
   const seed = yield* resolveMasterSeed(seedOption)
-  const next = makeSearch(self, { runs: runsTarget, size, maxDiscards, seed, maxOpsBeforeYield })
+  const next = makeSearch(self, { runs: generatedRuns, size, maxDiscards, seed, maxOpsBeforeYield })
   const result = yield* concurrency === 1
-    ? searchSequential(next, property, runsTarget)
-    : searchConcurrent(next, property, runsTarget, concurrency)
-  if (result._tag !== "Found") return result
+    ? searchSequential(next, property, generatedRuns)
+    : searchConcurrent(next, property, generatedRuns, concurrency)
+  if (result._tag !== "Found") return exampleRuns === 0 ? result : { ...result, runs: result.runs + exampleRuns }
   const minimized = yield* shrink(result.sample, result.failure, property, maxShrinks)
   return {
     _tag: "Falsified",
     initialInput: result.sample.value,
     shrunkInput: minimized.current.value,
     failure: minimized.failure,
-    runs: result.runs,
+    runs: result.runs + exampleRuns,
     discards: result.discards,
     shrinks: minimized.shrinks,
     replay: makeReplay({

@@ -90,7 +90,7 @@ describe("property testing", () => {
         expect(count).type.toBe<number>()
         return Effect.void
       },
-      { arbitrary: { runs: 10, seed: "arbitrary" } }
+      { arbitrary: { examples: [["example", 42]], runs: 10, seed: "arbitrary" } }
     )
   })
 
@@ -102,8 +102,19 @@ describe("property testing", () => {
         expect(text).type.toBe<string>()
         expect(count).type.toBe<number>()
       },
-      { arbitrary: { runs: 10 } }
+      { arbitrary: { examples: [{ text: "example", count: 42 }], runs: 10 } }
     )
+  })
+
+  test("rejects examples that do not match the property input", () => {
+    it.prop("tuple", [Schema.Int], () => true, {
+      // @ts-expect-error Type 'string' is not assignable to type 'number'.
+      arbitrary: { examples: [["wrong"]] }
+    })
+    it.effect.prop("record", { count: Schema.Int }, () => Effect.void, {
+      // @ts-expect-error Property 'count' is missing in type '{}'
+      arbitrary: { examples: [{}] }
+    })
   })
 
   test("infers mixed Schema and Arbitrary values", () => {

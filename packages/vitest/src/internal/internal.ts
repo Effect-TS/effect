@@ -78,21 +78,21 @@ const testOptions = (timeout?: number | V.TestOptions) => typeof timeout === "nu
 const hookTimeout = (timeout?: Duration.Input) =>
   timeout === undefined ? undefined : Duration.toMillis(Duration.fromInputUnsafe(timeout))
 
-type PropertyTimeout =
+type PropertyTimeout<A> =
   | number
   | V.TestOptions & {
-    readonly arbitrary?: Arbitrary.CheckOptions | undefined
+    readonly arbitrary?: Arbitrary.CheckOptions<A> | undefined
   }
 
 type ArbitraryInput = Schema.Schema<any> | Arbitrary.Arbitrary<unknown>
 
 type Arbitraries = Array<ArbitraryInput> | { [K in string]: ArbitraryInput }
 
-const propertyTestOptions = (
-  timeout: PropertyTimeout | undefined
-): Exclude<PropertyTimeout, number> | undefined => typeof timeout === "number" ? undefined : timeout
+const propertyTestOptions = <A>(
+  timeout: PropertyTimeout<A> | undefined
+): Exclude<PropertyTimeout<A>, number> | undefined => typeof timeout === "number" ? undefined : timeout
 
-const checkOptions = (timeout: PropertyTimeout | undefined): Arbitrary.CheckOptions | undefined =>
+const checkOptions = <A>(timeout: PropertyTimeout<A> | undefined): Arbitrary.CheckOptions<A> | undefined =>
   propertyTestOptions(timeout)?.arbitrary
 
 const compileArbitraryInput = (input: ArbitraryInput): Arbitrary.Arbitrary<any> =>
@@ -122,7 +122,7 @@ const runCheck = <A, E>(
   ctx: V.TestContext,
   arbitrary: Arbitrary.Arbitrary<A>,
   property: (value: A) => boolean | Effect.Effect<boolean, E>,
-  options: Arbitrary.CheckOptions | undefined
+  options: Arbitrary.CheckOptions<A> | undefined
 ): Promise<void> =>
   runTest(ctx)(
     Effect.flatMapEager(
@@ -241,7 +241,7 @@ const registerProp = <ExtraContext, A>(
   name: string,
   arbitraries: Arbitraries,
   property: (values: A, ctx: V.TestContext) => boolean | Effect.Effect<boolean, unknown>,
-  timeout: PropertyTimeout | undefined
+  timeout: PropertyTimeout<A> | undefined
 ) => {
   const arbitrary = makeArbitrary(arbitraries)
   // Property callbacks receive only the base context; the empty source requests no fixtures.
