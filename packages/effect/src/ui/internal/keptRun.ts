@@ -375,7 +375,7 @@ const heldBy = (
 
 /** @internal */
 export const keeper: Kernel.Keeper = {
-  mount(author, rec, at) {
+  mount(author, rec, at, parent) {
     const view = rec.v as View.Child<any, any>
     const tree = author.tree
     const table = (author.kept ??= new Table(author)) as Table
@@ -419,7 +419,7 @@ export const keeper: Kernel.Keeper = {
       entry = undefined
     }
     if (entry === undefined) {
-      Kernel.mountChild(author, rec, true)
+      Kernel.mountChild(author, rec, true, parent)
       if (rec.inst !== author) {
         table.kids.set(named, {
           inst: rec.inst,
@@ -456,7 +456,7 @@ export const keeper: Kernel.Keeper = {
     entry.rec = rec
     if (child.closed) {
       off.delete(child)
-      rec.kids = [Kernel.stand(child, child.failure!)]
+      rec.kids = [Kernel.stand(child, child.failure!, parent)]
       return
     }
     if (off.has(child)) {

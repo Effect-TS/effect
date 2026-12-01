@@ -130,8 +130,8 @@ const bridge = (
   step: Recorder.Recording["step"],
   ownsHead: boolean
 ): Kernel.Host => ({
-  createElement: (tag, props) => {
-    const node = host.createElement(tag, props)
+  createElement: (tag, props, parent) => {
+    const node = host.createElement(tag, props, parent)
     if (tag.length === 4 && node?.nodeName === "FORM") {
       host.setEvents(node, View.noFields, () => false, View.noFields)
     }

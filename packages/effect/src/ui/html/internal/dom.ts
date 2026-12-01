@@ -3,7 +3,7 @@ import * as transitionRun from "../../internal/transitionRun.ts"
 import type * as View from "../../View.ts"
 import type * as Html from "../Html.ts"
 import * as documentHead from "./documentHead.ts"
-import { attributeName, isCustomTag, svgTagSet } from "./elements.ts"
+import { attributeName, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
 import { type FieldState, fieldStateOf, noteKey, offsetIn, payloadOf } from "./payload.ts"
@@ -13,6 +13,12 @@ import * as url from "./url.ts"
 
 /** @internal */
 export const SVG = "http://www.w3.org/2000/svg"
+
+/** @internal */
+export const inSvg = (parent: globalThis.Node | undefined): boolean =>
+  parent != null &&
+  (parent as globalThis.Element).namespaceURI === SVG &&
+  (parent as globalThis.Element).localName !== "foreignObject"
 
 /** @internal */
 export const attributeOf = (
@@ -800,8 +806,8 @@ export const makeHost = (
   }
 
   return {
-    createElement(tag) {
-      if (svgTagSet.has(tag)) return document.createElementNS(SVG, tag)
+    createElement(tag, _props, parent) {
+      if (tag === "svg" || inSvg(parent)) return document.createElementNS(SVG, tag)
       const element = document.createElement(tag)
       if (tag.length === 4 && tag.toLowerCase() === "form") form(element)
       return element

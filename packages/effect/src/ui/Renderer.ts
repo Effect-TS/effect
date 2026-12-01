@@ -154,7 +154,8 @@ export interface HostMount<Node> {
  * copying it.
  *
  * `createElement` gets the element's props, for options fixed at
- * construction. It must not change or keep the record. `setProp` still sets
+ * construction, and its parent node when known. It must not change or keep the
+ * record. `setProp` still sets
  * each prop after the children are placed, and a changed prop never rebuilds
  * the node: give the element a new `key` to remount it.
  *
@@ -226,7 +227,11 @@ export interface HostMount<Node> {
  * @since 4.2.0
  */
 export interface Host<Node> {
-  createElement(tag: string, props: Readonly<Record<string, unknown>>): Node
+  createElement(
+    tag: string,
+    props: Readonly<Record<string, unknown>>,
+    parent?: Node | undefined
+  ): Node
   createText(text: string): Node
   setText(node: Node, text: string): void
   /**

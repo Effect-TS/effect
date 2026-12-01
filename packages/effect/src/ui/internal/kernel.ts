@@ -38,7 +38,8 @@ export interface Host<N = any> {
     | undefined
   readonly createElement: (
     tag: string,
-    props: Readonly<Record<string, unknown>>
+    props: Readonly<Record<string, unknown>>,
+    parent?: N | undefined
   ) => N
   readonly createText: (text: string) => N
   readonly setText: (node: N, text: string) => void
@@ -142,7 +143,12 @@ export interface Runnable {
 
 /** @internal */
 export interface Keeper {
-  readonly mount: (author: Instance, rec: Rec, slot: string | undefined) => void
+  readonly mount: (
+    author: Instance,
+    rec: Rec,
+    slot: string | undefined,
+    parent?: unknown
+  ) => void
   readonly patch: (
     inst: Instance,
     old: Rec,
@@ -509,17 +515,22 @@ const rootFallback = (
 }
 
 /** @internal */
-export const stand = (inst: Instance, cause: Cause.Cause<unknown>): Rec => {
+export const stand = (
+  inst: Instance,
+  cause: Cause.Cause<unknown>,
+  parentNode?: unknown
+): Rec => {
   const parent = inst.parent
   const outer = slot
   const from = born.length
   slot = inst.under
   try {
     return parent === undefined
-      ? create(inst, rootFallback(inst, cause))
+      ? create(inst, rootFallback(inst, cause), parentNode)
       : create(
         parent,
-        fallbackOf(parent, inst.at!.v as View.Child<any, any>, cause)
+        fallbackOf(parent, inst.at!.v as View.Child<any, any>, cause),
+        parentNode
       )
   } catch (error) {
     orphans(from)
@@ -570,7 +581,7 @@ export const fail = (
     const host = tree.host
     const first = nodeOf(old)
     const parentNode = host.parentOf(first)
-    const fallback = stand(inst, cause)
+    const fallback = stand(inst, cause, parentNode)
     if (parentNode != null) {
       place(host, parentNode, fallback, first)
       unplace(host, parentNode, old)
@@ -972,7 +983,7 @@ const write = (by: Instance): void => {
   if (by.writing++ === 0 && by.kept !== undefined) by.kept.round++
 }
 
-const start = (inst: Instance): Rec | undefined => {
+const start = (inst: Instance, parent?: unknown): Rec | undefined => {
   let first: Next
   const component = inst.component
   const outer = slot
@@ -1008,7 +1019,7 @@ const start = (inst: Instance): Rec | undefined => {
     let rendered: Rec
     write(by)
     try {
-      rendered = create(by, tree)
+      rendered = create(by, tree, parent)
       if (dev && shown !== fallbacks) checkShown(inst.path, [rendered])
     } catch (error) {
       fail(inst, "view", Cause.die(error), undefined, from)
@@ -1182,13 +1193,14 @@ const keeperOf = (view: View.Child<any, any>): Keeper | undefined =>
 export const mountChild = (
   owner: Instance,
   rec: Rec,
-  fresh?: boolean
+  fresh?: boolean,
+  parent?: unknown
 ): void => {
   const view = rec.v as View.Child<any, any>
   let component = view.component as any
   if (!fresh) {
     const keeper = keeperOf(view)
-    if (keeper !== undefined) return keeper.mount(owner, rec, slot)
+    if (keeper !== undefined) return keeper.mount(owner, rec, slot, parent)
   }
   let env = owner.env
   if (owner === fallen) {
@@ -1206,7 +1218,7 @@ export const mountChild = (
       owner,
       view,
       component["~cause"](),
-      (fallback) => create(owner, fallback)
+      (fallback) => create(owner, fallback, parent)
     )
   } else if (loaded !== null && FeatureId in (component = loaded)) {
     const ctx = env.ctx
@@ -1214,7 +1226,7 @@ export const mountChild = (
       if (dev) checkFallback(owner.path, view)
       held = inFallback(
         owner,
-        () => create(owner, fallbackOf(owner, view, env.cause))
+        () => create(owner, fallbackOf(owner, view, env.cause), parent)
       )
       if (env.cause === undefined) {
         env.waiting.push(() => settle(owner, rec, at))
@@ -1243,8 +1255,9 @@ export const mountChild = (
   born.push(owner, rec)
   if (dev && held === undefined) noteMounted(child)
   if (held !== undefined) rec.kids = [held]
-  else if (start(child) === undefined) rec.kids = [stand(child, child.failure!)]
-  else if (owner.closed) close(child)
+  else if (start(child, parent) === undefined) {
+    rec.kids = [stand(child, child.failure!, parent)]
+  } else if (owner.closed) close(child)
 }
 
 /** @internal */
@@ -1279,7 +1292,7 @@ export const settle = (
     rec.kids = undefined
     owner.live--
     try {
-      mountChild(owner, rec)
+      mountChild(owner, rec, undefined, parentNode)
     } catch (error) {
       rec.kids = [old]
       owner.live++
@@ -1385,14 +1398,18 @@ const setProps = (
 }
 
 /** @internal */
-export const create = (inst: Instance, view: View.Node<any, any>): Rec => {
+export const create = (
+  inst: Instance,
+  view: View.Node<any, any>,
+  parent?: unknown
+): Rec => {
   const host = inst.tree.host
   switch (view._tag) {
     case "Text":
       return new Rec(view, host.createText(view.text), undefined, inst)
     case "Element": {
       if (view.owned?.length) view = owned(inst, view, view.owned)
-      const node = host.createElement(view.tag, view.props)
+      const node = host.createElement(view.tag, view.props, parent)
       if (view.attrs !== View.noFields) setAttrs(host, node, view.attrs)
       const views = view.children
       let kids: Array<Rec> | undefined
@@ -1400,7 +1417,7 @@ export const create = (inst: Instance, view: View.Node<any, any>): Rec => {
       if (views.length > 0) {
         kids = new Array(views.length)
         for (let index = 0; index < views.length; index++) {
-          place(host, node, kids[index] = create(inst, views[index]!), null)
+          place(host, node, kids[index] = create(inst, views[index]!, node), null)
         }
       }
       if (view.props !== View.noFields) setProps(host, node, view.props)
@@ -1417,15 +1434,19 @@ export const create = (inst: Instance, view: View.Node<any, any>): Rec => {
     }
     case "Child": {
       const rec = new Rec(view, undefined, undefined, inst)
-      mountChild(inst, rec)
+      mountChild(inst, rec, undefined, parent)
       return rec
     }
     case "Outlet":
-      return createOutlet(inst, view)
+      return createOutlet(inst, view, parent)
   }
 }
 
-const createOutlet = (inst: Instance, view: View.Outlet): Rec => {
+const createOutlet = (
+  inst: Instance,
+  view: View.Outlet,
+  parent?: unknown
+): Rec => {
   if (dev) checkDeclarer(inst, view)
   const declarer = inst.parent!
   const content = slotOf(inst, view.name)
@@ -1440,7 +1461,7 @@ const createOutlet = (inst: Instance, view: View.Outlet): Rec => {
     const views = contentOf(view, content)
     const kids: Array<Rec> = rec.kids = new Array(views.length)
     for (let index = 0; index < views.length; index++) {
-      kids[index] = create(declarer, views[index]!)
+      kids[index] = create(declarer, views[index]!, parent)
     }
     if (dev && shown !== fallbacks) checkShown(slot, kids, true)
   } catch (error) {
@@ -1576,7 +1597,7 @@ export const replace = (
   const host = inst.tree.host
   const at = nodeOf(old)
   const parent = host.parentOf(at)
-  const next = create(inst, view)
+  const next = create(inst, view, parent)
   place(host, parent, next, at)
   remove(inst, parent, old)
   return next
@@ -1690,7 +1711,7 @@ const patchElement = (
     if (views.length > 0) {
       const kids: Array<Rec> = new Array(views.length)
       for (let index = 0; index < views.length; index++) {
-        place(host, node, kids[index] = create(inst, views[index]!), null)
+        place(host, node, kids[index] = create(inst, views[index]!, node), null)
       }
       rec.kids = kids
     }
@@ -1823,7 +1844,7 @@ const patchList = (
   for (let index = start; index <= end; index++) {
     const source = sources === undefined ? 0 : sources[index - start]!
     out[index] = source === 0
-      ? create(inst, views[index]!)
+      ? create(inst, views[index]!, parent)
       : patch(inst, olds[source - 1]!, views[index]!)
   }
   if (gone !== undefined) {
@@ -1952,8 +1973,8 @@ export const mount = (
     env
   )
   instance.named = options.path
-  if (start(instance) === undefined) {
-    instance.rendered = stand(instance, instance.failure!)
+  if (start(instance, container) === undefined) {
+    instance.rendered = stand(instance, instance.failure!, container)
   }
   place(host, container, instance.rendered!, null)
   flush(tree, from)
