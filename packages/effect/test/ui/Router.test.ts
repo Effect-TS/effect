@@ -283,6 +283,7 @@ describe("Router", { concurrent: false }, () => {
       })
     })
     const history = Router.memoryHistory("/search?q=x&utm=1")
+    const hashes: Array<string> = []
     const x = routes.Search({ search: { q: "x" } })
     return Effect.gen(function*() {
       const router = yield* Router.Router
@@ -319,11 +320,31 @@ describe("Router", { concurrent: false }, () => {
       yield* router.navigate("/search?q=x#top")
       yield* Effect.yieldNow
       assert.deepStrictEqual(messages, [x, x, x])
+      assert.deepStrictEqual(hashes, ["#top", "#top"])
       assert.deepStrictEqual(history.entries(), [
         "/search?q=x",
         "/search?q=x#top"
       ])
-    }).pipe(Effect.provide(Router.memory({ routes, history })))
+
+      // A query-only rewrite keeps the fragment without triggering onHash; a hash change still does.
+      yield* router.navigate("/search?q=x&utm=2#top", { replace: true })
+      yield* Effect.yieldNow
+      assert.deepStrictEqual(messages, [x, x, x, x])
+      assert.strictEqual(router.location().url, "/search?q=x&utm=2")
+      assert.deepStrictEqual(hashes, ["#top", "#top"])
+      assert.deepStrictEqual(history.entries(), [
+        "/search?q=x",
+        "/search?q=x&utm=2#top"
+      ])
+
+      yield* router.navigate("/search?q=x#bio", { replace: true })
+      yield* Effect.yieldNow
+      assert.deepStrictEqual(hashes, ["#top", "#top", "#bio"])
+      assert.deepStrictEqual(history.entries(), [
+        "/search?q=x",
+        "/search?q=x#bio"
+      ])
+    }).pipe(Effect.provide(Router.make({ routes, history, onHash: (hash) => hashes.push(hash) })))
   })
 
   it.effect("reads the current route from memory and static Routers", () =>

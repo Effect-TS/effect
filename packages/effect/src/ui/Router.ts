@@ -2224,7 +2224,8 @@ const build = (
       ) {
         const changed = hash !== current.hash
         const next = replace ? printed : current.url
-        if (changed || next !== current.url) {
+        const rewritten = next !== current.url
+        if (changed || rewritten) {
           // A new entry or a rewritten one, and no route change.
           if (replace) {
             // Keep the entry's saved state, so its snapshot still survives a reload.
@@ -2241,7 +2242,7 @@ const build = (
           current = { ...current, url: next, hash, index }
         }
         // A repeated hash link writes nothing, but the host can still scroll back to it.
-        if (changed || (source === "href" && hash !== "")) {
+        if (changed || (!rewritten && source === "href" && hash !== "")) {
           options.onHash?.(hash, "push", index)
         }
         // A followed href, or a new entry, delivers the location again with the same sequence: a
