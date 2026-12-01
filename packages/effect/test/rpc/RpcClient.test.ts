@@ -1727,6 +1727,23 @@ describe("RpcClient", () => {
           assert.strictEqual(span.attributes.get("rpc.method"), "custom_method")
         }
       }))
+
+    it.effect("forwards spanPrefix through RpcTest.makeClient", () =>
+      withCapturedSpans((spans) =>
+        Effect.gen(function*() {
+          const client = yield* RpcTest.makeClient(TestGroup, { spanPrefix: "MyRpc" }).pipe(
+            Effect.provide(TestGroup.toLayer({
+              Ping: () => Effect.succeed("pong"),
+              Events: () => Stream.empty
+            }))
+          )
+          assert.strictEqual(yield* client.Ping(), "pong")
+          assert.deepStrictEqual(spans.map((span) => span.kind).sort(), ["client", "server"])
+          for (const span of spans) {
+            assert.strictEqual(span.name, "MyRpc.Ping")
+          }
+        })
+      ))
   })
 
   it.effect("handlers fail with middleware errors over the wire", () =>
