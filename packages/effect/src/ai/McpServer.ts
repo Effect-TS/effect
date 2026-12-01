@@ -113,14 +113,19 @@ interface QueuedServerNotification {
   readonly requestLiveness?: { active: boolean } | undefined
 }
 
-const internalState = new WeakMap<object, {
+// Server plumbing lives on the service under an enumerable symbol, so
+// wrappers made with `Object.create` or object spread share it.
+const stateKey = Symbol()
+interface ServerState {
   readonly core: McpCore.McpCore
   // Registers a skill's own file, skipping the check that reserves it for the skill.
   readonly addSkillFile: McpServer["Service"]["addResource"]
   readonly notifications: Queue.Dequeue<QueuedServerNotification>
   readonly notificationDelivery: { consumers: number; listChangeRevision: number; requestEndpoints: number }
   readonly globalMiddleware: Array<middleware.Fn<any, any, any>>
-}>()
+}
+type WithState = McpServer["Service"] & { [stateKey]: ServerState }
+const serverState = (server: McpServer["Service"]): ServerState => (server as WithState)[stateKey]
 
 // Request-scoped HTTP servers deliver a request's own notifications through
 // that request's server instead of the shared notification queue.
@@ -743,7 +748,7 @@ class MiddlewareImpl {
         yield* Effect.context<never>(),
         contextKey as any
       )!
-      const { globalMiddleware } = internalState.get(yield* McpServer)!
+      const { globalMiddleware } = serverState(yield* McpServer)
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           globalMiddleware.push(...stack)
@@ -1046,6 +1051,12 @@ const toolOutcome = (
  * Handlers use this service to register capabilities and resolve incoming MCP
  * requests.
  *
+ * To intercept registrations, provide a wrapper made with object spread or
+ * `Object.create` that overrides members such as `addTool` or
+ * `addToolSource`. Registration helpers, including `registerToolkit`, call
+ * these members, and middleware, skills, and transports given the wrapper share
+ * the wrapped server's state.
+ *
  * @stability unstable
  * @category services
  * @since 4.0.0
@@ -1072,6 +1083,11 @@ export class McpServer extends Context.Service<McpServer, {
       McpRequestContext
     >
   }) => Effect.Effect<void>
+  readonly addToolSource: (
+    options: ToolSourceOptions<McpRequestContext, McpRequestContext> & {
+      readonly services?: Context.Context<never> | undefined
+    }
+  ) => Effect.Effect<void>
   readonly callTool: (
     requests: typeof CallTool.payloadSchema.Type
   ) => Effect.Effect<CallToolResult, McpErrorBase | InternalError | InvalidParams, McpServerClient>
@@ -1327,6 +1343,32 @@ export class McpServer extends Context.Service<McpServer, {
         })
         yield* notifications.client["notifications/tools/list_changed"]({})
       }),
+      addToolSource: Effect.fnUntraced(function*(options) {
+        const { invoke, invokeList, visible } = makeInvoke(options.services, globalMiddleware)
+        yield* internalCore.tools.registerSource({
+          owns: options.owns ?? (() => true),
+          list: (invocation) =>
+            invokeList(options.list, invocation).pipe(
+              Effect.flatMap(Effect.filter((tool) => visible("tools/list", tool.name)(invocation))),
+              Effect.map(Arr.map(withAnnotationTitle))
+            ),
+          handle: (call, invocation) =>
+            toolOutcome(
+              invoke(
+                Effect.catchTag(
+                  Effect.suspend(() => options.call(call.name, call.arguments ?? {})),
+                  "NoSuchElementError",
+                  () => failHidden
+                ),
+                invocation,
+                { method: "tools/call", target: call.name, payload: call }
+              ),
+              call.name,
+              invocation
+            )
+        })
+        yield* notifications.client["notifications/tools/list_changed"]({})
+      }),
       callTool: Effect.fnUntraced(function*(request) {
         const client = yield* McpServerClient
         const result = yield* internalCore.tools.call(
@@ -1510,13 +1552,13 @@ export class McpServer extends Context.Service<McpServer, {
         }
       })
     })
-    internalState.set(service, {
+    ;(service as WithState)[stateKey] = {
       core: internalCore,
       addSkillFile: (options) => addResource(options, false),
       notifications: notificationsQueue,
       notificationDelivery,
       globalMiddleware
-    })
+    }
     return service
   })
 
@@ -1965,7 +2007,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
   let writeFromClient!: (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
   // Set when stdio stops, before RpcServer interrupts handlers; their interrupts are then treated as cancellations.
   let stdioStopped = false
-  const { core, notificationDelivery, notifications } = internalState.get(server)!
+  const { core, notificationDelivery, notifications } = serverState(server)
   const handlers = requestScoped?.handlers ?? (yield* runtime.installHandlers({
     core,
     subscribeServerNotifications: PubSub.subscribe(serverNotifications),
@@ -2990,7 +3032,7 @@ export const layerHttpRequestScoped = <
     }
     const serverOptions = { ...options, cacheHints: yield* normalizeCacheHints(options.cacheHints) }
     const server = yield* McpServer
-    const { core, notificationDelivery } = internalState.get(server)!
+    const { core, notificationDelivery } = serverState(server)
     // Subscriptions are disabled, so handlers hold no per-request state and
     // read registrations from the shared core on every call. Request services
     // still take precedence over the layer context captured here.
@@ -3797,32 +3839,9 @@ export const registerToolSource = <RList = never, RCall = never>(
   options: ToolSourceOptions<RList, RCall>
 ): Effect.Effect<void, never, ToolSourceRequirements<RList | RCall>> =>
   Effect.gen(function*() {
+    const services = yield* Effect.context<never>()
     const registry = yield* McpServer
-    const { core, globalMiddleware } = internalState.get(registry)!
-    const { invoke, invokeList, visible } = makeInvoke(yield* Effect.context<never>(), globalMiddleware)
-    yield* core.tools.registerSource({
-      owns: options.owns ?? (() => true),
-      list: (invocation) =>
-        invokeList(options.list, invocation).pipe(
-          Effect.flatMap(Effect.filter((tool) => visible("tools/list", tool.name)(invocation))),
-          Effect.map(Arr.map(withAnnotationTitle))
-        ),
-      handle: (call, invocation) =>
-        toolOutcome(
-          invoke(
-            Effect.catchTag(
-              Effect.suspend(() => options.call(call.name, call.arguments ?? {})),
-              "NoSuchElementError",
-              () => failHidden
-            ),
-            invocation,
-            { method: "tools/call", target: call.name, payload: call }
-          ),
-          call.name,
-          invocation
-        )
-    })
-    yield* registry.notifications["notifications/tools/list_changed"]({})
+    yield* registry.addToolSource({ ...options as ToolSourceOptions<any, any>, services })
   })
 
 /**
@@ -4281,7 +4300,7 @@ const registerSkillFiles: (options: SkillOptions) => Effect.Effect<void, Cause.I
     )
 
     const registry = yield* McpServer
-    const { addSkillFile, core, globalMiddleware } = internalState.get(registry)!
+    const { addSkillFile, core, globalMiddleware } = serverState(registry)
     const services = yield* Effect.context<never>()
     const annotations = options.annotations ?? Context.empty()
     const { invoke, visible } = makeInvoke(services, globalMiddleware)

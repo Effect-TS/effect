@@ -4735,7 +4735,7 @@ describe("McpServer", () => {
             while (true) {
               const message = yield* Queue.take(outbound)
               if (message._tag === "Exit" && message.requestId === id) {
-                assert.strictEqual(message.exit._tag, "Success")
+                assert(message.exit._tag === "Success")
                 return message.exit.value as any
               }
             }
