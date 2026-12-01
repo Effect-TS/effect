@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as FiberRef from "effect/FiberRef"
+import * as FiberRefs from "effect/FiberRefs"
 import * as HashSet from "effect/HashSet"
 import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
@@ -36,9 +37,9 @@ describe("Effect.addFinalizer", () => {
       )
       assert.isTrue(Exit.isInterrupted(acquired))
       assert.strictEqual(finalized, 0)
-      assert.isTrue(Cause.isEmpty(yield* FiberRef.get(FiberRef.interruptedCause)))
+      assert.isTrue(Option.isNone(FiberRefs.get(yield* Effect.getFiberRefs, FiberRef.interruptedCause)))
       const closed = yield* Effect.exit(Scope.close(scope, Exit.void))
-      assert.isTrue(Cause.isEmpty(yield* FiberRef.get(FiberRef.interruptedCause)))
+      assert.isTrue(Option.isNone(FiberRefs.get(yield* Effect.getFiberRefs, FiberRef.interruptedCause)))
       assert.deepStrictEqual(closed, Exit.void)
       assert.strictEqual(finalized, 1)
     }))
@@ -102,9 +103,9 @@ describe("Effect.addFinalizer", () => {
       yield* Deferred.succeed(resume, undefined)
       assert.isTrue(Exit.isInterrupted(yield* Fiber.await(acquirer)))
       assert.isUndefined(released)
-      assert.isTrue(Cause.isEmpty(yield* FiberRef.get(FiberRef.interruptedCause)))
+      assert.isTrue(Option.isNone(FiberRefs.get(yield* Effect.getFiberRefs, FiberRef.interruptedCause)))
       const closed = yield* Effect.exit(Scope.close(scope, Exit.void))
-      assert.isTrue(Cause.isEmpty(yield* FiberRef.get(FiberRef.interruptedCause)))
+      assert.isTrue(Option.isNone(FiberRefs.get(yield* Effect.getFiberRefs, FiberRef.interruptedCause)))
       assert.deepStrictEqual(closed, Exit.void)
       assert.strictEqual(released, "resource")
     }))
