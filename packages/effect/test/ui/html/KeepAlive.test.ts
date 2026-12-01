@@ -1847,18 +1847,17 @@ describe("keep-alive children of a headless child", () => {
           update: ($) => $.model + 1,
           parts: (_, model) => ({ n: model })
         })
-        const BarMessage = UiSchema.TaggedEnum({ ClickedBump: {} })
         const Bar = Html.component({
           name: "Bar",
           model: Schema.Null,
-          message: BarMessage
+          message: Schema.Null
         }).make({
           init: () => {
             barInits++
             return null
           },
           update: ($) => $.send(Provider, ProviderMessage.Bumped()),
-          view: (h) => h.button.on("click", BarMessage.ClickedBump()).children("bump")
+          view: (h) => h.button.on("click", null).children("bump")
         })
         const App = Html.component({
           name: "App",
