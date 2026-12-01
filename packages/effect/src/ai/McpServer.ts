@@ -3841,7 +3841,13 @@ export const registerToolSource = <RList = never, RCall = never>(
   Effect.gen(function*() {
     const services = yield* Effect.context<never>()
     const registry = yield* McpServer
-    yield* registry.addToolSource({ ...options as ToolSourceOptions<any, any>, services })
+    // Forward members explicitly; spreading would drop prototype methods.
+    yield* registry.addToolSource({
+      list: options.list as ToolSourceOptions<any>["list"],
+      call: (name, payload) => options.call(name, payload) as ReturnType<ToolSourceOptions<any, any>["call"]>,
+      owns: options.owns && ((name) => options.owns!(name)),
+      services
+    })
   })
 
 /**

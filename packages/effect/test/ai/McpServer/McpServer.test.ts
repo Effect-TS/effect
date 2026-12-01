@@ -4592,6 +4592,37 @@ describe("McpServer", () => {
           { code: -32603, message: "Upstream unavailable" }
         )
       }))
+
+    it.effect("keeps prototype methods of class-backed options", () =>
+      Effect.gen(function*() {
+        class Source implements McpServer.ToolSourceOptions {
+          readonly prefix = "class"
+          readonly list = Effect.succeed([descriptor("Mine")])
+          owns(name: string) {
+            return name === "Mine"
+          }
+          call(name: string) {
+            return Effect.succeed(textResult(`${this.prefix}:${name}`))
+          }
+        }
+        const registrations = Layer.mergeAll(
+          McpServer.toolSource(new Source()),
+          McpServer.toolSource({
+            list: Effect.succeed([]),
+            call: (name) => Effect.succeed(textResult(`second:${name}`))
+          })
+        )
+        const harness = yield* makeMcpStdioHarness(McpProtocol.v2025_11_25, [McpProtocol.v2025_11_25], registrations)
+        yield* harness.initialize()
+        assert.strictEqual(
+          callText(yield* harness.sendRequest("tools/call", { name: "Mine", arguments: {} })),
+          "class:Mine"
+        )
+        assert.strictEqual(
+          callText(yield* harness.sendRequest("tools/call", { name: "Other", arguments: {} })),
+          "second:Other"
+        )
+      }))
   })
 
   describe("wrappers", () => {
