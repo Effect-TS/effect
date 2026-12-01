@@ -268,7 +268,7 @@ describe("Context", () => {
   it("reuses the overlay slot when an overlaid key is added again", () => {
     const D = Context.Service<number>("ContextTest/D")
     const E = Context.Service<number>("ContextTest/E")
-    const parent = Context.makeUnsafe<never>(new Map([[A.key, 0]])).pipe(
+    const parent = Context.makeUnsafe<never>(new Map([[A.key, 0]]), { maxDepth: 4 }).pipe(
       Context.add(B, 1),
       Context.add(C, 2),
       Context.add(D, 3),
