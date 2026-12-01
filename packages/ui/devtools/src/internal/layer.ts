@@ -455,7 +455,7 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
           raise(frame)
         }
         // Wait until opening finishes, and ignore inspector elements to avoid a raise loop between inspectors.
-        // A popover opened with a source in an open shadow root reaches document retargeted to its host.
+        // A toggle from a popover in an open shadow root, opened by a light-DOM source, reaches document retargeted to the host.
         const opened = (event: Event) => {
           if (
             (event.composedPath()[0] as Element).matches(
