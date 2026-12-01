@@ -1072,12 +1072,13 @@ const watch = (
 
     return Effect.acquireRelease(
       Effect.sync(() => {
+        const focusedOutside = () => send(Message.FocusedOutside())
         listenOutside(node, signal, {
           open: () => current.open,
           inside,
           pressed: (pointerType) => send(Message.PressedOutside({ pointerType })),
-          focused: () => send(Message.FocusedOutside()),
-          left: () => send(Message.FocusedOutside())
+          focused: focusedOutside,
+          left: focusedOutside
         })
         document.addEventListener("mouseup", onMouseUp, {
           capture: true,
