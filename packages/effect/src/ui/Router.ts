@@ -199,15 +199,19 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  * `changes` starts with the current location, then emits each route change.
  * A change to the `#hash` alone within the same route isn't a route change.
  * `navigate` takes an href: one the routes parse is pushed (or replaced), and
- * anything else is a full page load. An href to the current route, with the
- * same tag and printed route, isn't a navigation and bumps no sequence: a push
- * keeps the URL's undeclared params and only writes a new `#hash`, while a
- * replace rewrites the current entry to the URL it was given (for `replace`,
- * the printed route). `changes` emits the current location again, so the root
- * hears that a link to its own page was followed. `push` and `replace` of the
- * current route emit nothing, unless a push writes a new entry for the
- * `#hash`. Back and forward to another entry of the same route emit the
- * current location again too, with that entry's `index`.
+ * anything else is a full page load.
+ *
+ * A target with the same tag and printed route doesn't start a navigation or
+ * advance `seq`. A push preserves undeclared search parameters and writes a
+ * new entry only when the hash changes. A replace updates the current entry
+ * and `location().url`: `replace(route)` uses the printed route, removing
+ * undeclared search parameters; `navigate(href, { replace: true })` uses the
+ * canonicalized href.
+ *
+ * Following an href to the current route emits the current location again on
+ * `changes`. Typed `push` and `replace` calls emit nothing unless a push
+ * writes a new entry for a hash change. Back and forward to another entry of
+ * the same route also emit the current location with that entry's `index`.
  *
  * `settled` replays the latest `Settled`, if any, then emits new settles
  * after the host handles scroll, announcements and focus. See `Settled`
@@ -370,13 +374,14 @@ export const push = <U extends Routes>(
  *
  * **Details**
  *
- * Typed like `push`. For the current route it emits no route change, but still
- * rewrites the current entry to the printed route (dropping undeclared search
- * params). A replace that stays on the page, with the same tag and pathname,
- * settles quietly: it isn't announced and leaves focus and scroll alone. A
- * search that a page writes as the user types is better written with
- * `patchSearch`. The component requires `Replace`. For a route whose tag is
- * known, `navigable` is shorter.
+ * Accepts the same route values as `push`. Replacing the current route
+ * removes undeclared search parameters without emitting a route change.
+ * A replace that changes the route but keeps the same tag and pathname
+ * settles without announcements or changes to focus or scroll.
+ *
+ * Use `patchSearch` to update search parameters as the user types while
+ * preserving undeclared parameters. The component requires `Replace`.
+ * For a route whose tag is known, `navigable` is shorter.
  *
  * @stability unstable
  * @category commands
@@ -2214,9 +2219,7 @@ const build = (
       syncHash()
       const route = found.value.route
       const printed = canonical(routes, found.value, url)
-      // A route equal to the current one, by tag and printed route, isn't a navigation.
-      // A replace rewrites the entry to the URL it was given; a push keeps the current URL
-      // with its undeclared params and only writes a new hash.
+      // URL and hash updates within the current route don't start a navigation.
       if (
         printed === current.url ||
         (route._tag === current.route._tag &&
@@ -2226,12 +2229,11 @@ const build = (
         const next = replace ? printed : current.url
         const rewritten = next !== current.url
         if (changed || rewritten) {
-          // A new entry or a rewritten one, and no route change.
           if (replace) {
             // Keep the entry's saved state, so its snapshot still survives a reload.
             const state = (queued ?? history.current()).state
             replaceNow(next + hash, readState(state)?.index === index ? state : writeState({ index }))
-            // A navigation still settling on this entry settles with its new URL.
+            // A pending navigation may belong to an earlier entry of the same route.
             if (pending?.index === index) pending = { ...pending, location: { ...pending.location, url: next } }
           } else {
             flush()

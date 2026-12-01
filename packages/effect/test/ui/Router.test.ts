@@ -299,7 +299,6 @@ describe("Router", { concurrent: false }, () => {
       assert.deepStrictEqual(messages, [])
       assert.deepStrictEqual(history.entries(), ["/search?q=x&utm=1"])
 
-      // A typed same-route replace rewrites the current entry without starting a navigation.
       assert.strictEqual(yield* router.replace(x), "navigated")
       yield* Effect.yieldNow
       assert.deepStrictEqual(messages, [])
@@ -319,7 +318,7 @@ describe("Router", { concurrent: false }, () => {
         "/search?q=x#top"
       ])
 
-      // A query-only href replace rewrites the entry and publishes once without calling onHash; a hash change still does.
+      // Updating only the query must not scroll back to the unchanged fragment.
       assert.strictEqual(yield* router.navigate("/search?q=x&utm=2#top", { replace: true }), "navigated")
       yield* Effect.yieldNow
       assert.deepStrictEqual(messages, [x, x, x])
@@ -1018,7 +1017,7 @@ describe("Router", { concurrent: false }, () => {
         assert.deepStrictEqual(settled.map((done) => done.title), [
           "Home · App"
         ])
-        // Rewriting the pending entry's URL updates its settle, but rewriting another entry does not.
+        // Settlement belongs to the pending entry, even after a hash push creates another entry.
         yield* router.replace(AppRoute.Slow())
         yield* router.navigate("/slow#top")
         yield* router.navigate("/slow?utm=2", { replace: true })

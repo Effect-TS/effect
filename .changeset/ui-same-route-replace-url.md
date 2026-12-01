@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Allow same-route `Router.replace` and `router.navigate(href, { replace: true })` in `effect/ui` to rewrite the current history entry and router location URL (dropping undeclared query parameters) without starting a navigation. Pending navigations now settle with the rewritten entry URL.
+Allow `router.replace(route)` and `router.navigate(href, { replace: true })` in `effect/ui` to remove undeclared search parameters omitted from the target URL, even when the route is unchanged. This updates the current history entry and router location without starting a navigation; a pending navigation for that entry settles with the updated URL.
