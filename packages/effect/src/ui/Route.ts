@@ -850,11 +850,12 @@ const build = (
       ? path.replace(/\/+$/, "") || "/"
       : path
     const input: Array<string> = []
+    let malformed = false
     if (trimmed !== "/") {
       for (const part of trimmed.slice(1).split("/")) {
         const decoded = decodeComponent(part)
-        if (decoded === undefined) return Option.none()
-        input.push(decoded)
+        if (decoded === undefined) malformed = true
+        input.push(decoded ?? part)
       }
     }
     const search = parseSearch(searchString)
@@ -871,7 +872,7 @@ const build = (
         notFound: true,
         invalid: []
       })
-    if (search === undefined) return fallback()
+    if (malformed || search === undefined) return fallback()
     for (const entry of entries) {
       const raw = matchShape(entry.segments, input)
       if (raw === undefined) continue
@@ -953,8 +954,10 @@ const build = (
  * Declare a catch-all `"/*"` route, conventionally `NotFound`, whose tag is
  * `catchAll`: it ranks last, and a required search field that fails to
  * decode resolves to it, so `parse` returns a route for every URL under the
- * base and the Model never holds an `Option`. Without one, `parse` returns
- * `Option.none()` for such URLs and `catchAll` is `undefined`.
+ * base and the Model never holds an `Option`. A malformed percent-escape in
+ * the path or search resolves to it too, with the malformed segment kept as
+ * written in `params["*"]`. Without one, `parse` returns `Option.none()` for
+ * such URLs and `catchAll` is `undefined`.
  *
  * **Gotchas**
  *
