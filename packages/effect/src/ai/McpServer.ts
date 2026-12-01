@@ -3109,7 +3109,10 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
         const parsed = yield* Effect.result(
           Effect.flatMap(request.text, Schema.decodeEffect(Schema.UnknownFromJsonString))
         )
-        const admission = runtime.admitHttp(request.headers, parsed)
+        const owner = yield* Effect.withFiberSucceed((fiber) =>
+          Context.getOrUndefined(fiber.context, McpRuntime.SessionOwner)
+        )
+        const admission = runtime.admitHttp(request.headers, parsed, owner)
         if (admission._tag === "Rejected") {
           return admission.response
         }

@@ -28,6 +28,7 @@ import * as Layer from "../Layer.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Redacted from "../Redacted.ts"
 import * as Schema from "../Schema.ts"
+import * as McpRuntime from "./internal/mcpRuntime.ts"
 import type * as McpProtocol from "./McpProtocol.ts"
 import * as McpServer from "./McpServer.ts"
 
@@ -92,8 +93,8 @@ export class CurrentAccess extends Context.Service<CurrentAccess, Access>()(
 export interface AuthOptions {
   /**
    * The canonical identifier clients use for this MCP server (RFC 9728).
-   * Must be an `https` URL without credentials or a fragment; `http` is also
-   * accepted on loopback hosts (`localhost`, `127.0.0.1`, `[::1]`).
+   * Must be an `https` URL without credentials, query, or fragment; `http` is
+   * also accepted on loopback hosts (`localhost`, `127.0.0.1`, `[::1]`).
    */
   readonly resource: string
   /**
@@ -139,7 +140,7 @@ const checkUrl = (kind: "resource" | "issuer", value: string): Effect.Effect<URL
   if (
     url === undefined ||
     value.includes("#") ||
-    (kind === "issuer" && value.includes("?")) ||
+    value.includes("?") ||
     hasControlChars(value) ||
     url.username !== "" ||
     url.password !== ""
@@ -195,7 +196,7 @@ const protect = (serverLayer: Layer.Layer<any, any, any>, auth: AuthOptions): La
       requiredClaims: ["exp", "sub"]
     }
     const path = metadataPath(resource)
-    const metadataUrl = new URL(path + resource.search, resource.origin).href
+    const metadataUrl = new URL(path, resource.origin).href
     const resourceMetadata = `resource_metadata="${quoteHeaderParam(metadataUrl)}"`
     const unauthorized = HttpServerResponse.empty({
       status: 401,
@@ -231,7 +232,12 @@ const protect = (serverLayer: Layer.Layer<any, any, any>, auth: AuthOptions): La
             if (subject === undefined || subject === "" || scopes === undefined) {
               return Effect.succeed(invalidToken)
             }
-            return Effect.provideService(effect, CurrentAccess, { subject, scopes, claims })
+            return Effect.provideContext(
+              effect,
+              Context.make(CurrentAccess, { subject, scopes, claims }).pipe(
+                Context.add(McpRuntime.SessionOwner, `${auth.issuer}\0${subject}`)
+              )
+            )
           }
         })
       })
@@ -266,8 +272,11 @@ const protect = (serverLayer: Layer.Layer<any, any, any>, auth: AuthOptions): La
  * `issuer`, `audience` (defaulting to `resource`), `exp`, and `sub`. Invalid
  * tokens receive `401` with `error="invalid_token"`; when the `Jwks` service
  * fails with `KeySetUnavailable`, the server logs the error and responds
- * `503`. Valid tokens provide {@link CurrentAccess} to handlers and satisfy
- * any `CurrentAccess` dependency declared on `registrations`.
+ * `503`. Valid tokens provide {@link CurrentAccess} to handlers, satisfy any
+ * `CurrentAccess` dependency declared on `registrations`, and bind stateful
+ * HTTP sessions to the verified subject so another subject cannot reuse or
+ * terminate a session while token renewal for the same subject continues to
+ * work.
  *
  * **Example** (Protecting an HTTP MCP server)
  *

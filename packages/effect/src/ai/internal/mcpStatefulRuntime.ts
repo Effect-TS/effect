@@ -25,6 +25,7 @@ export interface Binding {
 }
 
 interface Session extends Binding {
+  readonly owner: string | undefined
   readonly resourceSubscriptions: Set<string> | undefined
   readonly listChangeRevision: number
   logLevel: SessionLogLevel
@@ -34,6 +35,7 @@ interface Session extends Binding {
  * @internal
  */
 export interface Registration extends Binding {
+  readonly owner?: string | undefined
   readonly supportsResourceSubscriptions: boolean
   readonly logLevel: LogLevel.LogLevel
   /**
@@ -50,7 +52,7 @@ export interface StatefulRuntime {
   readonly registerHttp: (sessionId: string, registration: Registration) => Binding
   readonly registerConnection: (clientId: number, registration: Registration) => Binding
   readonly resolve: (clientId: number, headers: Headers.Headers) => Binding | undefined
-  readonly resolveSessionId: (sessionId: string) => Binding | undefined
+  readonly resolveSessionId: (sessionId: string, owner?: string | undefined) => Binding | undefined
   readonly terminateSession: (sessionId: string) => boolean
   readonly setLogLevel: (
     level: PublicMcpSchema.LoggingLevel,
@@ -85,6 +87,7 @@ export interface StatefulRuntime {
 }
 
 const makeSession = (registration: Registration): Session => ({
+  owner: registration.owner,
   initializePayload: registration.initializePayload,
   negotiatedProfile: registration.negotiatedProfile,
   protocol: registration.protocol,
@@ -129,7 +132,10 @@ export const make = (): StatefulRuntime => {
       return session
     },
     resolve: resolveSession,
-    resolveSessionId: (sessionId) => bySessionId.get(sessionId),
+    resolveSessionId: (sessionId, owner) => {
+      const session = bySessionId.get(sessionId)
+      return session !== undefined && session.owner === owner ? session : undefined
+    },
     terminateSession: (sessionId) => bySessionId.delete(sessionId),
     setLogLevel: (level, clientId, headers) =>
       Effect.sync(() => {

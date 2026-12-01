@@ -157,7 +157,7 @@ describe("McpServerAuth", () => {
   it.effect("returns 401 invalid_token for bad credentials and 503 when signing keys are unavailable", () =>
     Effect.gen(function*() {
       const { now, pair, sign } = yield* makeSigner("key-1")
-      const other = yield* makeSigner("key-2")
+      const other = yield* makeSigner("key-1")
       const localJwks = yield* Jwks.makeLocal({ keys: [pair.publicKey] })
       let available = true
       const jwks = Layer.succeed(
@@ -216,13 +216,88 @@ describe("McpServerAuth", () => {
       assert.strictEqual(unavailable.status, 503)
       assert.strictEqual(toolCalls, 0)
 
-      // Invalid resource configuration fails layer construction.
-      const invalidResource = yield* Effect.flip(
+      // Invalid resource configurations fail layer construction.
+      for (const badResource of ["http://mcp.example.com/mcp", "https://mcp.example.com/mcp?tenant=a"]) {
+        const invalidResource = yield* Effect.flip(
+          McpServerAuth.layerHttp({
+            ...serverOptions,
+            auth: { resource: badResource, issuer }
+          }).pipe(Layer.provide([HttpRouter.layer, jwks]), Layer.build)
+        )
+        assert.strictEqual(invalidResource._tag, "IllegalArgumentError")
+      }
+    }))
+
+  it.effect("binds stateful sessions to the verified subject", () =>
+    Effect.gen(function*() {
+      const { now, pair, sign } = yield* makeSigner("key-1")
+      const jwks = Jwks.layerLocal({ keys: [pair.publicKey] })
+      let toolCalls = 0
+      const registrations = McpServer.toolkit(Tools).pipe(Layer.provide(Tools.toLayer({
+        WhoAmI: () =>
+          Effect.map(McpServerAuth.CurrentAccess, (access) => {
+            toolCalls++
+            return `${access.subject} ${access.scopes.join(",")}`
+          })
+      })))
+      const harness = yield* makeHttpHarness(
         McpServerAuth.layerHttp({
-          ...serverOptions,
-          auth: { resource: "http://mcp.example.com/mcp", issuer }
-        }).pipe(Layer.provide([HttpRouter.layer, jwks]), Layer.build)
+          name: "AuthServer",
+          version: "1.0.0",
+          path: "/mcp",
+          protocols: [McpProtocol.v2025_11_25],
+          allowSessionTermination: true,
+          registrations,
+          auth: { resource, issuer }
+        }).pipe(Layer.provide(jwks))
       )
-      assert.strictEqual(invalidResource._tag, "IllegalArgumentError")
+
+      const aliceToken = yield* sign({ sub: "alice", scope: "files:read" })
+      const aliceRenewed = yield* sign({ sub: "alice", scope: "files:write", exp: now + 7200 })
+      const bobToken = yield* sign({ sub: "bob", scope: "files:read" })
+
+      const initialized = yield* harness.post({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "test", version: "1.0.0" }
+        }
+      }, { authorization: aliceToken })
+      assert.strictEqual(initialized.status, 200)
+      const sessionId = initialized.headers.get("mcp-session-id")
+      assert.isNotNull(sessionId)
+
+      const sessionHeaders = (authorization: string) => ({
+        authorization,
+        "mcp-session-id": sessionId,
+        "mcp-protocol-version": "2025-11-25"
+      })
+      yield* harness.post({ jsonrpc: "2.0", method: "notifications/initialized" }, sessionHeaders(aliceToken))
+
+      const callTool = (authorization: string) =>
+        harness.post(
+          { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "WhoAmI", arguments: {} } },
+          sessionHeaders(authorization)
+        )
+
+      // Token renewal for the same subject succeeds on the existing session.
+      const renewed = yield* callTool(aliceRenewed).pipe(Effect.flatMap(readMcpHttpResponse))
+      assert.strictEqual(toolCalls, 1)
+      assert.deepStrictEqual((renewed as { result: { content: unknown } }).result.content, [
+        { type: "text", text: "alice files:write" }
+      ])
+
+      // A different authenticated subject cannot act on or terminate Alice's session.
+      assert.strictEqual((yield* callTool(bobToken)).status, 404)
+      assert.strictEqual(toolCalls, 1)
+      assert.strictEqual((yield* harness.delete(sessionHeaders(bobToken))).status, 404)
+
+      // Alice's session remains active and can be terminated by Alice.
+      assert.strictEqual((yield* callTool(aliceRenewed)).status, 200)
+      assert.strictEqual(toolCalls, 2)
+      assert.strictEqual((yield* harness.delete(sessionHeaders(aliceRenewed))).status, 204)
     }))
 })

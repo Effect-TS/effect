@@ -535,7 +535,7 @@ const ServerLayer = McpServerAuth.layerHttp({
   `/.well-known/oauth-protected-resource/mcp`: the well-known path goes between the host and the
   path of `resource`. The document is public.
 - `resource` is the canonical identifier clients use for the server. It must use `https` (or `http`
-  on loopback hosts) with no credentials or fragment.
+  on loopback hosts) with no credentials, query, or fragment.
 - `issuer` is listed in `authorization_servers` and checked against the token's `iss` claim.
 - `audience` defaults to `resource`. Set it explicitly when the authorization server issues tokens
   with a separate API or client ID as `aud`.
@@ -546,6 +546,9 @@ const ServerLayer = McpServerAuth.layerHttp({
   `aud`, `exp`, and `sub` claims. Set `requireAccessTokenType: true` to also require `typ: at+jwt`
   (RFC 9068). Invalid tokens receive `401` with `error="invalid_token"`; when `Jwks` fails with
   `KeySetUnavailable`, the server logs the error and responds `503`.
+- Stateful HTTP sessions (pre-`v2026_07_28` protocols) are bound to the verified subject (`sub`),
+  so token renewal for the same subject succeeds while requests or `DELETE` terminations from a
+  different subject are rejected.
 - `McpServerAuth.CurrentAccess` exposes `subject`, `scopes` (read from `scope`, falling back to
   `scp` as a space-separated string or string array), and `claims` (the full verified payload).
   Tools list `CurrentAccess` in `dependencies`, and the protected constructor discharges that

@@ -179,7 +179,11 @@ export interface ServerRuntimeShape {
     request: RpcMessage.RequestEncoded
   ) => Effect.Effect<PreparedRequest, unknown>
   readonly resolveRequest: (clientId: number, headers: Headers.Headers) => RequestBinding | undefined
-  readonly admitHttp: (headers: Headers.Headers, input: Result.Result<unknown, unknown>) => HttpAdmission
+  readonly admitHttp: (
+    headers: Headers.Headers,
+    input: Result.Result<unknown, unknown>,
+    owner?: string | undefined
+  ) => HttpAdmission
   readonly effectLogLevel: (
     clientId: number,
     headers: Headers.Headers,
@@ -208,6 +212,13 @@ export interface ServerRuntimeShape {
  */
 export class ServerRuntime extends Context.Service<ServerRuntime, ServerRuntimeShape>()(
   "effect/ai/McpRuntime/ServerRuntime"
+) {}
+
+/**
+ * @internal
+ */
+export class SessionOwner extends Context.Service<SessionOwner, string>()(
+  "effect/ai/McpRuntime/SessionOwner"
 ) {}
 
 /**
@@ -250,10 +261,14 @@ export const make = Effect.fnUntraced(function*(
     message: `Unsupported protocol version '${requested}'; supported versions: ${protocolVersions.join(", ")}`,
     data: { supported: protocolVersions, requested }
   })
-  const selectHttpSession = (headers: Headers.Headers, isInitialize: boolean): HttpProtocolSelection => {
+  const selectHttpSession = (
+    headers: Headers.Headers,
+    isInitialize: boolean,
+    owner: string | undefined
+  ): HttpProtocolSelection => {
     const protocolVersion = headers[MCP_PROTOCOL_VERSION_HEADER]
     const sessionId = headers[MCP_SESSION_ID_HEADER]
-    const binding = sessionId === undefined ? undefined : stateful?.resolveSessionId(sessionId)
+    const binding = sessionId === undefined ? undefined : stateful?.resolveSessionId(sessionId, owner)
     if (sessionId !== undefined && binding === undefined) {
       return {
         _tag: "Rejected",
@@ -282,7 +297,11 @@ export const make = Effect.fnUntraced(function*(
   }
   const isStatelessVersion = (headers: Headers.Headers) =>
     statelessProtocol !== undefined && headers[MCP_PROTOCOL_VERSION_HEADER] === statelessProtocol.protocolVersion
-  const selectHttpProtocol = (headers: Headers.Headers, input: unknown): HttpProtocolSelection => {
+  const selectHttpProtocol = (
+    headers: Headers.Headers,
+    input: unknown,
+    owner: string | undefined
+  ): HttpProtocolSelection => {
     const protocolVersion = headers[MCP_PROTOCOL_VERSION_HEADER]
     const inputRecord = asRecord(input)
     const metadata = asRecord(asRecord(inputRecord?.params)?._meta)
@@ -341,7 +360,7 @@ export const make = Effect.fnUntraced(function*(
       }
       return { _tag: "Accepted", binding: undefined, protocol: statelessProtocol }
     }
-    return selectHttpSession(headers, isInitialize)
+    return selectHttpSession(headers, isInitialize, owner)
   }
   return ServerRuntime.of({
     protocols: registry.protocols,
@@ -406,7 +425,7 @@ export const make = Effect.fnUntraced(function*(
       return { protocol, profile, requestContext }
     }),
     resolveRequest: (clientId, headers) => stateful?.resolve(clientId, headers),
-    admitHttp: (headers, parsed) => {
+    admitHttp: (headers, parsed, owner) => {
       const reject = (status: number, error?: unknown, id: string | number | null = null): HttpAdmission => ({
         _tag: "Rejected",
         response: error === undefined
@@ -419,7 +438,7 @@ export const make = Effect.fnUntraced(function*(
           return reject(400, unsupportedProtocolVersion(version))
         }
         // Session and protocol-header errors take precedence over parse errors.
-        const selection = isStatelessVersion(headers) ? undefined : selectHttpSession(headers, false)
+        const selection = isStatelessVersion(headers) ? undefined : selectHttpSession(headers, false, owner)
         return selection?._tag === "Rejected"
           ? reject(selection.status, selection.error)
           : reject(200, new PublicMcpSchema.ParseError({ message: "Parse error" }))
@@ -429,7 +448,7 @@ export const make = Effect.fnUntraced(function*(
         if (input.length === 0) {
           return reject(400, new PublicMcpSchema.InvalidRequest({ message: "Invalid Request" }))
         }
-        const admission = selectHttpSession(headers, false)
+        const admission = selectHttpSession(headers, false, owner)
         if (admission._tag === "Rejected") {
           return reject(admission.status, admission.error)
         }
@@ -465,7 +484,7 @@ export const make = Effect.fnUntraced(function*(
       const hasResult = Predicate.hasProperty(input, "result")
       const hasError = Predicate.hasProperty(input, "error")
       const isResponse = isJsonRpc && hasValidResponseId && hasResult !== hasError
-      const admission = selectHttpProtocol(headers, input)
+      const admission = selectHttpProtocol(headers, input, owner)
       if (admission._tag === "Rejected") {
         return reject(admission.status, admission.error, id)
       }
@@ -508,12 +527,12 @@ export const make = Effect.fnUntraced(function*(
     effectLogLevel: (clientId, headers, fallback) => stateful?.effectLogLevel(clientId, headers, fallback) ?? fallback,
     disconnect: (clientId) => stateful?.disconnect(clientId),
     terminateHttpSession: (headers) =>
-      Effect.suspend(() => {
+      Effect.withFiber((fiber) => {
         const sessionId = headers[MCP_SESSION_ID_HEADER]
         if (sessionId === undefined) {
           return Effect.succeed(HttpServerResponse.empty({ status: 400 }))
         }
-        const selection = selectHttpSession(headers, false)
+        const selection = selectHttpSession(headers, false, Context.getOrUndefined(fiber.context, SessionOwner))
         if (selection._tag === "Rejected") {
           return Effect.succeed(jsonRpcError(selection.status, selection.error))
         }
@@ -587,6 +606,7 @@ export const make = Effect.fnUntraced(function*(
                 _meta: profile.requestMetadata
               })
               const registration: McpStatefulRuntime.Registration = {
+                owner: Context.getOrUndefined(fiber.context, SessionOwner),
                 initializePayload,
                 negotiatedProfile: profile,
                 protocol: protocol as PublicMcpProtocol.ProtocolAdapter,
