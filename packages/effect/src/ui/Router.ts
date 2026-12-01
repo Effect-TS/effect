@@ -1166,16 +1166,11 @@ export interface Page<out R = never> {
 export type PageRequirements<C> = C extends unknown ? Component.QueryServices<Component.Queries<C>>
   : never
 
-// A `Mountable` has its Model erased, and with it the queries `Router.page` adds to the declarer, as does
-// a lazy component whose queries are `unknown`. Checked per member, so a union with one erased member is
-// rejected too.
-type PageInput<C> = true extends (
-  C extends Component.Lazy.Members<infer _P, infer _E, infer _R, infer _Sl, infer L> ? unknown extends L ? true : false
-    : IsErased<Component.Model<C>>
-) ? ErasedPage
+// A `Mountable` has no queries, and a lazy component that loads one has `unknown` where a component
+// keeps them. Checked per member, so a union with one erased member is rejected too.
+type PageInput<C> = true extends (C extends { readonly "~L"?: infer L } ? unknown extends L ? true : false : true)
+  ? ErasedPage
   : unknown
-
-type IsErased<M> = [M] extends [never] ? true : 0 extends (1 & M) ? true : false
 
 // The props every member of a union of pages takes, since the walk can't tell which one it has.
 type PageProps<C> = (C extends unknown ? (props: Component.Props<C>) => void : never) extends (props: infer P) => void ?

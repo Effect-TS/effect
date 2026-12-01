@@ -2010,6 +2010,9 @@ describe("Router.prefetch", { concurrent: false }, () => {
     )
   })
 
+  // Lets a lazy component's `load` resolve.
+  const macrotask = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+
   // A page that counts its `init` runs and shows a lazy card for person `id + 100`.
   const makeCardPage = () => {
     let releaseCard!: () => void
@@ -2042,10 +2045,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
-    const LazyDetail = Component.lazy(
-      "LazyDetail",
-      () => gate.then(() => page)
-    )
+    const LazyDetail = Component.lazy("LazyDetail", () => gate.then(() => page))
     // Added to the declared id, so a run can ask for other props on the same route.
     const shift = { by: 0 }
     const LazyRoutes = Routes.subset(["Home", "Person"])
@@ -2101,7 +2101,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
         yield* router.intent("/people/1")
         assert.deepStrictEqual(fetched(root), [])
         release()
-        yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+        yield* macrotask
         yield* TestHost.settle
         assert.deepStrictEqual(fetched(root), [
           ["GetPerson{\"id\":1}", "prefetch"]
@@ -2124,7 +2124,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
         yield* TestHost.settle
         yield* router.navigate("/people/2")
         yield* TestHost.TestHost.useSync((host) => host.drain(host.budget))
-        yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+        yield* macrotask
         assert.strictEqual(root.text(), "loading")
         assert.deepStrictEqual(tags(yield* TestHost.problems), [])
         release()
@@ -2154,10 +2154,10 @@ describe("Router.prefetch", { concurrent: false }, () => {
         yield* TestHost.settle
         yield* router.intent("/people/1")
         release()
-        yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+        yield* macrotask
         assert.deepStrictEqual(fetched(root), [["GetPerson{\"id\":1}", "prefetch"]])
         releaseCard()
-        yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+        yield* macrotask
         assert.deepStrictEqual(fetched(root), [
           ["GetPerson{\"id\":1}", "prefetch"],
           ["GetPerson{\"id\":101}", "prefetch"]
