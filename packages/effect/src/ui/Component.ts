@@ -2283,19 +2283,7 @@ export type Model<C> = C extends Members<
   infer _V,
   infer _L
 > ? M
-  : C extends Headless<
-    infer _P,
-    infer _E,
-    infer _Parts,
-    infer _R,
-    infer _Rcv,
-    never,
-    never,
-    never,
-    never,
-    infer M,
-    infer _Msg
-  > ? M
+  : C extends Headless.Any ? C["model"]["Type"]
   : never
 
 /**
@@ -2315,19 +2303,7 @@ export type Message<C> = C extends Members<
   infer _V,
   infer _L
 > ? Msg
-  : C extends Headless<
-    infer _P,
-    infer _E,
-    infer _Parts,
-    infer _R,
-    infer _Rcv,
-    never,
-    never,
-    never,
-    never,
-    infer _M,
-    infer Msg
-  > ? Msg
+  : C extends Headless.Any ? C["message"]["Type"]
   : never
 
 /**

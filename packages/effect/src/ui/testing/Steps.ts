@@ -245,18 +245,13 @@ type AnyComponent =
  * @since 4.2.0
  */
 export type RecordComponent<C extends AnyComponent> = C extends Component.Headless.Any ? C
-  : Component.Component<
-    any,
+  : Record<
     Component.Props<C>,
     Component.Model<C>,
     Component.Message<C>,
     Component.Events<C>,
-    any,
-    any,
-    any,
-    never,
     Component.KeepAliveOf<C>
-  >
+  >["component"]
 
 /**
  * The steps every kind of test shares. Each step runs as soon as it's

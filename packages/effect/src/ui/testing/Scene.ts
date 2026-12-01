@@ -120,18 +120,7 @@ export interface Scene<
   Msg,
   Events,
   Ka extends boolean = false,
-  C = Component.Component<
-    any,
-    Props,
-    Model,
-    Msg,
-    Events,
-    any,
-    any,
-    any,
-    never,
-    Ka
-  >
+  C = Shared.Record<Props, Model, Msg, Events, Ka>["component"]
 > extends Shared.Record<Props, Model, Msg, Events, Ka, C> {
   /**
    * Whether the interaction that made this record cancelled its event's

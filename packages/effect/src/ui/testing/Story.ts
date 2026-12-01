@@ -143,18 +143,7 @@ export interface Story<
   Events,
   Queries = { readonly [name: string]: unknown },
   Ka extends boolean = false,
-  C = Component.Component<
-    any,
-    Props,
-    Model,
-    Msg,
-    Events,
-    any,
-    any,
-    any,
-    never,
-    Ka
-  >
+  C = Shared.Record<Props, Model, Msg, Events, Ka>["component"]
 > extends Shared.Record<Props, Model, Msg, Events, Ka, C> {
   readonly model: Model
   /**
@@ -853,8 +842,8 @@ export const head: {
     model: Model,
     ...props: {} extends Props ? [props?: Props] : [props: Props]
   ): ReadonlyArray<View.HeadEntry<V>>
-  <Props, Model, Msg, Events, Ka extends boolean, C>(
-    record: Shared.Record<Props, Model, Msg, Events, Ka, C>
+  <Props, Model, Msg, Events, Ka extends boolean>(
+    record: Shared.Record<Props, Model, Msg, Events, Ka, unknown>
   ): ReadonlyArray<unknown>
 } = (
   self: AnyComponent | Shared.Record<any, any, any, any, boolean, any>,
