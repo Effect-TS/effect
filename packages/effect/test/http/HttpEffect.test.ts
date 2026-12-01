@@ -100,6 +100,28 @@ describe("HttpEffect", () => {
     }
   )
 
+  it.effect("sends a 500 when a hook throws on a response from short-circuiting middleware", () => {
+    const request = HttpServerRequest.fromWeb(new Request("http://localhost:3000/"))
+    const sent: Array<number> = []
+    return Effect.gen(function*() {
+      yield* HttpEffect.toHandled(
+        Effect.succeed(HttpServerResponse.empty()),
+        (_request, response) =>
+          Effect.sync(() => {
+            sent.push(response.status)
+          }),
+        () =>
+          HttpEffect.appendPreResponseHandler(() => {
+            throw new Error("hook threw")
+          }).pipe(Effect.as(HttpServerResponse.empty({ status: 429 })))
+      )
+      deepStrictEqual(sent, [500])
+    }).pipe(
+      Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+      Effect.provideService(References.TracerEnabled, false)
+    )
+  })
+
   it.effect.each(["plain", "failure", "stream"] as const)(
     "a disabled, untransferred request scope stays open until the host closes it: %s",
     (responseKind) =>

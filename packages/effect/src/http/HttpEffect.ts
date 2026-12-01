@@ -143,7 +143,7 @@ export const toHandled = <E, R, EH, RH>(
     const handler = frame.preResponseHandler
     if (handler === undefined) return handleResponse(frame.request, response)
     frame.preResponseHandler = undefined
-    return Effect.matchCauseEffect(handler(frame.request, response), {
+    return Effect.matchCauseEffect(Effect.suspend(() => handler(frame.request, response)), {
       onFailure(cause) {
         reportServerCauseUnsafe(Fiber.getCurrent()!, cause)
         return sendCause(frame, cause)
