@@ -172,7 +172,9 @@ const Model = Schema.Struct({
     Schema.Struct({ to: Schema.Number, content: Schema.Number })
   ),
   pending: Schema.Array(Measurement),
-  momentum: Schema.Boolean
+  momentum: Schema.Boolean,
+  // The device's pixels per point, the grid native lands a scroll on.
+  scale: Schema.Number
 })
 
 type Model = typeof Model.Type
@@ -195,7 +197,8 @@ const Message = UiSchema.TaggedEnum({
   DragEnded: {},
   MomentumBegan: {},
   MomentumEnded: {},
-  Settled: {}
+  Settled: {},
+  Scaled: { scale: Schema.Number }
 })
 
 type Message = typeof Message.Type
@@ -272,9 +275,10 @@ const following = (model: Model, props: VirtualListProps): boolean =>
 // above it changes.
 const anchoredOf = (props: VirtualListProps): boolean => props.measure !== false || props.keys !== undefined
 
-// Whether native landed on a scroll target. Native rounds the unrounded
-// target to its pixels, which on a 1x screen is half a point away.
-const landed = (offset: number, target: number): boolean => Math.abs(offset - target) <= 0.5
+// Whether native landed on a scroll target: on the pixel it rounds the
+// unrounded target to, at most half a pixel away, give or take float error.
+const landed = (model: Model, offset: number, target: number): boolean =>
+  Math.abs(offset - target) * model.scale <= 0.5 + 1e-6
 
 // Whether a layout report is for the items the list renders now, rather than
 // a late one from before a dataset or key change.
@@ -379,7 +383,7 @@ const aim = (
   if (to === null) return { model, command: null }
   const reached = to === -1
     ? atEndOf(model, props)
-    : landed(model.scrollOffset, to)
+    : landed(model, model.scrollOffset, to)
   if (
     model.aimed !== null && model.aimed.to === to &&
     (reached || Virtualizer.same(model.aimed.content, model.content))
@@ -470,7 +474,8 @@ export const VirtualList = Native.component({
     placed: null,
     aimed: null,
     pending: [],
-    momentum: false
+    momentum: false,
+    scale: 1
   }),
   update: ($, message) => {
     const { model } = $
@@ -503,11 +508,11 @@ export const VirtualList = Native.component({
         const aimed = model.aimed
         const end = Math.max(0, message.content - message.viewport)
         const target = aimed?.to === -1 ? end : Math.min(aimed?.to ?? -1, end)
-        const away = target >= 0 && !landed(message.offset, target)
+        const away = target >= 0 && !landed(model, message.offset, target)
         const leftTarget = away &&
           Virtualizer.same(model.content, message.content) &&
           Virtualizer.same(model.viewport, message.viewport) &&
-          landed(model.scrollOffset, target)
+          landed(model, model.scrollOffset, target)
         // Short of a waiting request's target, aim again. Android runs a
         // scroll before the mount it was aimed for, then anchors that
         // mount's shift on top of it.
@@ -650,6 +655,8 @@ export const VirtualList = Native.component({
         return model.momentum
           ? $
           : finish($, props, scrolling(model, props, false))
+      case "Scaled":
+        return $.set({ ...model, scale: message.scale })
     }
   },
   subscriptions: ({ model, props }) => {
@@ -682,7 +689,13 @@ export const VirtualList = Native.component({
         "VirtualList.fixed",
         "",
         () => Stream.make(Message.Fixed())
-      )
+      ),
+      // Read once, to keep `Dimensions` and its listener out of the bundle.
+      Subscription.make("VirtualList.scale", "", () =>
+        Stream.fromEffect(Native.Device.useSync((device) => {
+          const dimensions = device.module("DeviceInfo")?.getConstants?.().Dimensions
+          return Message.Scaled({ scale: (dimensions?.window ?? dimensions?.windowPhysicalPixels)?.scale ?? 1 })
+        })))
     ]
   },
   parts: (p, model) => {

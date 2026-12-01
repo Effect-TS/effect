@@ -1,15 +1,20 @@
 import { VirtualList, type VirtualListEvents, type VirtualListProps } from "@effect/ui-native/kit/VirtualList"
 import * as Native from "@effect/ui-native/Native"
+import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
 import * as Virtualizer from "effect/ui/Virtualizer"
 import { assert, describe, it, onTestFinished } from "vitest"
+import * as FakeDevice from "../utils/FakeDevice.ts"
 import * as FakeFabric from "../utils/FakeFabric.ts"
 
 const Message = UiSchema.TaggedEnum({ Set: { props: Schema.Unknown } })
 
-const setup = async (initial: VirtualListProps) => {
+const setup = async (
+  initial: VirtualListProps,
+  device = Native.Device.defaultValue()
+) => {
   const Screen = Native.component({
     name: "Screen",
     model: Schema.Struct({ props: Schema.Unknown }),
@@ -38,7 +43,7 @@ const setup = async (initial: VirtualListProps) => {
   })
   const events: Array<VirtualListEvents> = []
   const mounted = await FakeFabric.mount(
-    (root) => Renderer.mount(Screen, {}, root)
+    (root) => Effect.provideService(Renderer.mount(Screen, {}, root), Native.Device, device)
   )
   const settle = async () => {
     for (let i = 0; i < 4; i++) await mounted.settle()
@@ -204,19 +209,35 @@ describe("VirtualList", () => {
     await list.close()
   })
 
-  it("takes a landing within native's pixel rounding as the target, so a wheel after it drops the request", async () => {
-    const scrollTo = {
-      target: Virtualizer.ScrollTarget.Offset({ offset: 100.5 })
+  it.each([1, 2])(
+    "takes a landing on the pixel native rounds the target to as arrived, at scale %i",
+    async (scale) => {
+      const device = FakeDevice.make("android", {
+        DeviceInfo: FakeDevice.module({
+          getConstants: () => ({
+            Dimensions: { window: { width: 300, height: 400, scale, fontScale: 1 } }
+          })
+        }).module
+      }).device
+      const scrollTo = {
+        target: Virtualizer.ScrollTarget.Offset({ offset: 100.5 })
+      }
+      const list = await setup({ count: 1000, itemSize: 40, scrollTo }, device)
+      await list.layOut()
+      assert.deepStrictEqual(list.scrolls(), [100.5, 120.5])
+      await list.scrollTo(121)
+      if (scale === 2) {
+        // 121 is a pixel off the target at 2x, so the list aims again.
+        assert.deepStrictEqual(list.scrolls(), [100.5, 120.5, 120.5])
+      } else {
+        // At 1x it is the pixel nearest the target, and a wheel after it
+        // drops the request.
+        await list.scrollTo(160)
+        assert.deepStrictEqual(list.scrolls(), [100.5, 120.5])
+      }
+      await list.close()
     }
-    const list = await setup({ count: 1000, itemSize: 40, scrollTo })
-    await list.layOut()
-    assert.deepStrictEqual(list.scrolls(), [100.5, 120.5])
-    // A 1x screen rounds the target half a point away.
-    await list.scrollTo(121)
-    await list.scrollTo(160)
-    assert.deepStrictEqual(list.scrolls(), [100.5, 120.5])
-    await list.close()
-  })
+  )
 
   it("ignores a late layout from before a dataset change for where native placed a row", async () => {
     const keys = Array.from({ length: 1000 }, (_, i) => "k" + i)
