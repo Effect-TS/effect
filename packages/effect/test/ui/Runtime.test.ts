@@ -1461,24 +1461,7 @@ describe("Runtime", () => {
         assert.strictEqual(root.text(), "uploading")
       })))
 
-    it.effect("isn't reported when a keyed provide remounts its children", () =>
-      provideHost(Effect.gen(function*() {
-        const Room = Component.provide(
-          Html.component(app).make({
-            init: () => "a",
-            update: (_, room) => room,
-            view: (h) => h.div(Upload(h, {}))
-          }),
-          { key: (_, room) => room, layer: () => Layer.empty }
-        )
-        const root = yield* TestHost.mount(Room, {})
-        yield* TestHost.settle
-        root.send("b")
-        yield* TestHost.settle
-        assert.strictEqual(root.text(), "uploading")
-      })))
-
-    it.effect("isn't reported when a keyed provide remounts what its caller put in its slot", () =>
+    it.effect("isn't reported when a keyed provide remounts its children, or what its caller put in its slot", () =>
       provideHost(Effect.gen(function*() {
         const Room = Component.provide(
           Html.component({
@@ -1487,10 +1470,10 @@ describe("Runtime", () => {
             model: Schema.Null,
             message: Schema.Never,
             slots: ["body"]
-          }).make({ init: () => null, update: ($) => $.model, view: (h) => h.div(h.slots.body) }),
+          }).make({ init: () => null, update: ($) => $.model, view: (h) => h.div(Upload(h, {}), h.slots.body) }),
           { key: (props) => props.room, layer: () => Layer.empty }
         )
-        // The upload's author is App, not the Room the key change clears.
+        // The slot's upload is written by App, not the Room the key change clears.
         const App = Html.component(app).make({
           init: () => "a",
           update: (_, room) => room,
@@ -1500,7 +1483,7 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send("b")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "uploading")
+        assert.strictEqual(root.text(), "uploadinguploading")
       })))
   })
 
