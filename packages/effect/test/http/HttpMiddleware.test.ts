@@ -686,7 +686,8 @@ describe("HttpMiddleware", () => {
   describe("rateLimit", () => {
     const serve = Effect.fnUntraced(function*(
       app: Effect.Effect<HttpServerResponse.HttpServerResponse, unknown, HttpServerRequest.HttpServerRequest>,
-      peer: string
+      peer: string,
+      middleware?: HttpMiddleware.HttpMiddleware
     ) {
       let response: HttpServerResponse.HttpServerResponse | undefined
       const request = HttpServerRequest.fromWeb(new Request("http://app.test/login", { method: "POST" }))
@@ -694,7 +695,7 @@ describe("HttpMiddleware", () => {
       yield* HttpEffect.toHandled(app, (_request, sent) =>
         Effect.sync(() => {
           response = sent
-        })).pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request))
+        }), middleware).pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request))
       return response!
     })
 
@@ -755,6 +756,27 @@ describe("HttpMiddleware", () => {
           assert.strictEqual(otherPeer.status, 200)
         }).pipe(Effect.provide(RateLimiter.layerStoreMemory))
     )
+
+    it.effect("adds headers to a rejection when passed as server middleware", () =>
+      Effect.gen(function*() {
+        const limiter = yield* RateLimiter.make
+        const middleware = HttpMiddleware.rateLimit({ limiter, limit: 1, window: "1 minute", key: () => "login" })
+        const app = Effect.succeed(HttpServerResponse.text("ok"))
+
+        yield* serve(app, "203.0.113.9", middleware)
+        const rejected = yield* serve(app, "203.0.113.9", middleware)
+
+        assert.deepStrictEqual(
+          [
+            rejected.status,
+            rejected.headers["ratelimit-limit"],
+            rejected.headers["ratelimit-remaining"],
+            rejected.headers["ratelimit-reset"],
+            rejected.headers["retry-after"]
+          ],
+          [429, "1", "0", "60", "60"]
+        )
+      }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("keeps the lowest remaining quota when stacked", () =>
       Effect.gen(function*() {

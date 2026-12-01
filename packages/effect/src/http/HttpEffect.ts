@@ -39,7 +39,8 @@ import * as requestState from "./internal/requestState.ts"
  * with the body's exit once both the request and the body have finished.
  * If the send handler returns an `HttpServerResponse`, such as the `101`
  * response of an upgraded request, middleware observes it in place of the
- * handler's response.
+ * handler's response. Pre-response handlers also run on a response that
+ * middleware returns without running `self`.
  *
  * **Gotchas**
  *
@@ -123,23 +124,36 @@ export const toHandled = <E, R, EH, RH>(
     return middleware === undefined ?
       responded :
       Effect.matchCauseEffect(tracer(middleware(responded)), {
-        onFailure(cause): Effect.Effect<void, EH, RH> {
+        onFailure(cause): Effect.Effect<unknown, EH, RH> {
           reportServerCauseUnsafe(Fiber.getCurrent()!, cause)
-          if (handledSymbol in request) return Effect.void
-          return Effect.matchCauseEffectEager(causeResponse(cause), {
-            onFailure(_) {
-              return handleResponse(request, Response.empty({ status: 500 }))
-            },
-            onSuccess([response]) {
-              return handleResponse(request, response)
-            }
-          })
+          return handledSymbol in request ? Effect.void : sendCause(frame, cause)
         },
-        onSuccess(response): Effect.Effect<void, EH, RH> {
-          return handledSymbol in request ? Effect.void : handleResponse(request, response)
+        onSuccess(response): Effect.Effect<unknown, EH, RH> {
+          return handledSymbol in request ? Effect.void : sendUnhandled(frame, response)
         }
       })
   }
+
+  // Sends a response the app did not send, such as one returned by middleware
+  // that skipped the app. Pre-response handlers run at most once here.
+  const sendUnhandled = (frame: RequestFrame, response: HttpServerResponse): Effect.Effect<unknown, EH, RH> => {
+    const handler = frame.preResponseHandler
+    if (handler === undefined) return handleResponse(frame.request, response)
+    frame.preResponseHandler = undefined
+    return Effect.matchCauseEffect(handler(frame.request, response), {
+      onFailure(cause) {
+        reportServerCauseUnsafe(Fiber.getCurrent()!, cause)
+        return sendCause(frame, cause)
+      },
+      onSuccess: (response) => handleResponse(frame.request, response)
+    })
+  }
+
+  const sendCause = (frame: RequestFrame, cause: Cause.Cause<unknown>): Effect.Effect<unknown, EH, RH> =>
+    Effect.matchCauseEffectEager(causeResponse(cause), {
+      onFailure: () => handleResponse(frame.request, Response.empty({ status: 500 })),
+      onSuccess: ([response]) => sendUnhandled(frame, response)
+    })
 
   // Apply tracing lazily so disabled requests can use the single-frame path.
   const traced = (frame: RequestFrame) =>
