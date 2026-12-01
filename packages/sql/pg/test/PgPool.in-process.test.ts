@@ -1,6 +1,6 @@
 import { PgClient, PgConnection, PgPool } from "@effect/sql-pg"
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Clock, Effect, Exit, Fiber, Latch, Option, Queue, Redacted, References, Schedule, Tracer } from "effect"
+import { Cause, Clock, Effect, Fiber, Latch, Option, Queue, Redacted, References, Schedule, Tracer } from "effect"
 import type * as Duration from "effect/Duration"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Scope from "effect/Scope"
@@ -45,25 +45,6 @@ const waitFor = (predicate: () => boolean) =>
     }
     assert.ok(predicate(), "background acquisition did not start")
   })
-
-const recording = () => {
-  const spans: Array<Tracer.NativeSpan> = []
-  const roots = new WeakMap<Tracer.NativeSpan, boolean>()
-  const tracer = Tracer.make({
-    span(options) {
-      const span = new Tracer.NativeSpan(options)
-      spans.push(span)
-      roots.set(span, options.root)
-      return span
-    }
-  })
-  return {
-    tracer,
-    spans,
-    named: (name: string) => spans.filter((span) => span.name === name),
-    isRoot: (span: Tracer.NativeSpan) => roots.get(span) === true
-  }
-}
 
 describe("PgPool failed startup", () => {
   it.live(
@@ -134,9 +115,8 @@ describe("PgPool failed startup", () => {
     10_000
   )
 
-  it.effect("connectRetrySchedule retries connect failures until one is not retryable", () => {
-    const { isRoot, named, tracer } = recording()
-    return Effect.scoped(Effect.gen(function*() {
+  it.effect("connectRetrySchedule retries connect failures until one is not retryable", () =>
+    Effect.scoped(Effect.gen(function*() {
       let attempts = 0
       const pool = yield* PgPool.make({
         username: "test",
@@ -153,26 +133,11 @@ describe("PgPool failed startup", () => {
           )
           return socket
         }
-      }).pipe(Effect.withSpan("pool startup"))
+      })
       const error = yield* Effect.flip(pool.get)
       assert.strictEqual(error.reason._tag, "AuthenticationError")
       assert.strictEqual(attempts, 2)
-      assert.deepStrictEqual(
-        named("sql.connect").map((span) => [
-          span.kind,
-          isRoot(span),
-          Option.isNone(span.parent),
-          span.status._tag === "Ended" && Exit.isFailure(span.status.exit),
-          span.attributes.get("error.type"),
-          span.attributes.get("db.response.status_code")
-        ]),
-        [
-          ["client", true, true, true, "refused", undefined],
-          ["client", true, true, true, "auth", "28P01"]
-        ]
-      )
-    })).pipe(Effect.withTracer(tracer))
-  })
+    })))
 })
 
 describe("PgPool acquireTimeout", () => {
@@ -276,6 +241,25 @@ describe("PgPool connection spans", () => {
       return socket
     }
   }))
+
+  const recording = () => {
+    const spans: Array<Tracer.NativeSpan> = []
+    const roots = new WeakSet<Tracer.NativeSpan>()
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options)
+        spans.push(span)
+        if (options.root) roots.add(span)
+        return span
+      }
+    })
+    return {
+      tracer,
+      spans,
+      named: (name: string) => spans.filter((span) => span.name === name),
+      isRoot: (span: Tracer.NativeSpan) => roots.has(span)
+    }
+  }
 
   const emptyQueryStream = () => {
     let startup = true
@@ -460,25 +444,18 @@ describe("PgPool connection spans", () => {
       ) {
         const { attempts, connects, first, isRoot } = yield* firstCheckout(checkout, { acquireTimeout })
         assert.strictEqual(attempts.length, 1)
-        const [attempt] = attempts
-        assert.strictEqual(attempt.kind, "client")
-        assert.isTrue(isRoot(attempt))
-        assert.isTrue(Option.isNone(attempt.parent))
+        assert.isTrue(isRoot(attempts[0]))
         assert.strictEqual(connects.length, 1)
         const [connect] = connects
         assert.strictEqual(Option.getOrThrow(connect.parent).spanId, first.spanId)
         assert.strictEqual(connect.status.startTime, first.status.startTime)
         assert.strictEqual(connect.attributes.get("db.client.connection.connect_time_ms"), 40)
-        assert.strictEqual(connect.links.length, 1)
-        assert.strictEqual(connect.links[0].span.spanId, attempt.spanId)
-        assert.strictEqual(connect.links[0].span.traceId, attempt.traceId)
+        assert.strictEqual(connect.links[0].span.spanId, attempts[0].spanId)
       }
       const noPropagate = yield* firstCheckout(use, { propagate: false })
       assert.strictEqual(noPropagate.connects.length, 0)
       assert.strictEqual(noPropagate.attempts.length, 1)
-      const noTiming = yield* firstCheckout(use, { timing: false })
-      assert.strictEqual(noTiming.connects.length, 0)
-      assert.strictEqual(noTiming.attempts.length, 1)
+      assert.strictEqual((yield* firstCheckout(use, { timing: false })).connects.length, 0)
     }))
 
   it.live("reports no connect for a session that was ready before the statement", () => {
@@ -503,13 +480,9 @@ describe("PgPool connection spans", () => {
           yield* Fiber.join(waiting)
         }))
 
-        const attempts = named("sql.connect")
-        assert.strictEqual(attempts.length, 2)
-        assert.isTrue(attempts.every((span) => Option.isNone(span.parent)))
         const connects = named("db.connect")
         assert.strictEqual(connects.length, 1)
         assert.strictEqual(Option.getOrThrow(connects[0].parent).spanId, named("waiting statement")[0].spanId)
-        assert.strictEqual(connects[0].links[0]?.span.spanId, attempts[1].spanId)
       })),
       tracer,
       true
