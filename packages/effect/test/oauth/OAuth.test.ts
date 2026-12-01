@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Digest, SecureRandom } from "effect/crypto"
 import * as Effect from "effect/Effect"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
+import * as HttpClient from "effect/http/HttpClient"
 import * as Layer from "effect/Layer"
 import { ClientAuth, OAuth } from "effect/oauth"
 import * as Redacted from "effect/Redacted"
@@ -23,6 +24,8 @@ const makeClient = (
 }
 
 const transaction: OAuth.Transaction = {
+  issuer,
+  clientId: "client",
   state: "state",
   codeVerifier: "verifier",
   redirectUri: "https://app.example/callback",
@@ -53,6 +56,26 @@ describe("discover", () => {
         )
       )
       assert.include(mismatch.message, "another issuer")
+    }))
+
+  it.effect("requires HTTPS endpoints, or HTTP on a loopback host", () =>
+    Effect.gen(function*() {
+      const insecure = { ...server, token_endpoint: "http://issuer.example/token" }
+      const discovered = yield* failureReason(
+        OAuth.discover(issuer).pipe(Effect.provide(stubHttp(() => Response.json(insecure)).layer))
+      )
+      assert.deepInclude(discovered, { _tag: "RequestFailed", description: "The token_endpoint is not an HTTPS URL" })
+      const { client } = yield* makeClient(() => new Response(), { server: { ...server, authorization_endpoint: "x" } })
+      assert.strictEqual(
+        (yield* failureReason(client.authorize({ redirectUri: "https://app.example" })))._tag,
+        "RequestFailed"
+      )
+
+      const local = "http://localhost:8080"
+      const metadata = yield* OAuth.discover(local).pipe(
+        Effect.provide(stubHttp(() => Response.json({ issuer: local, token_endpoint: `${local}/token` })).layer)
+      )
+      assert.strictEqual(metadata.issuer, local)
     }))
 
   it.effect("runs on first use and retries after a failure", () =>
@@ -107,6 +130,8 @@ it.effect("authorize builds a PKCE S256 request (RFC 7636 appendix B)", () =>
       ["resource", "https://b.example"]
     ])
     assert.deepStrictEqual(transaction, {
+      issuer,
+      clientId: "client",
       state: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
       codeVerifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
       redirectUri: "https://app.example/callback",
@@ -144,11 +169,11 @@ describe("callback", () => {
       const { client, requests } = yield* makeClient(() => Response.json(tokenBody), {
         server: { ...server, authorization_response_iss_parameter_supported: true }
       })
-      const reject = (params: Record<string, string> | Array<[string, string]>) =>
-        failureReason(client.callback(transaction, params))
+      const reject = (params: OAuth.CallbackInput) => failureReason(client.callback(transaction, params))
       const iss = issuer
       for (
         const [params, expected] of [
+          ["http://[", "invalidUrl"],
           [{ code: "code", state: "other", iss }, "stateMismatch"],
           [[["code", "a"], ["code", "b"], ["state", "state"], ["iss", iss]], "duplicateParameter"],
           [{ code: "code", state: "state", iss: "https://other.example" }, "issuerMismatch"],
@@ -156,9 +181,18 @@ describe("callback", () => {
           [{ state: "state", iss }, "missingCode"]
         ] as const
       ) {
-        const reason = yield* reject(params as any)
+        const reason = yield* reject(params as OAuth.CallbackInput)
         assert.strictEqual(reason._tag, "CallbackRejected")
         assert.strictEqual(reason._tag === "CallbackRejected" && reason.reason, expected)
+      }
+      // A transaction from another client.
+      for (
+        const other of [{ ...transaction, clientId: "other" }, { ...transaction, issuer: "https://other.example" }]
+      ) {
+        assert.deepInclude(yield* failureReason(client.callback(other, { code: "code", state: "state", iss })), {
+          _tag: "CallbackRejected",
+          reason: "transactionMismatch"
+        })
       }
       const denied = yield* reject({ error: "access_denied", error_description: "No", state: "state", iss })
       assert.deepInclude(denied, { _tag: "ErrorResponse", endpoint: "authorization", code: "access_denied" })
@@ -202,6 +236,16 @@ it.effect("token requests do not follow redirects and keep the request out of er
     assert.strictEqual(reason._tag, "RequestFailed")
     assert.instanceOf(reason._tag === "RequestFailed" && reason.cause, TypeError)
   }).pipe(Effect.provide(Layer.merge(cryptoLayer, FetchHttpClient.layer))))
+
+it.effect("token requests are not redirected by followRedirects", () =>
+  Effect.gen(function*() {
+    const { client, requests } = yield* makeClient(
+      () => new Response(null, { status: 307, headers: { location: "https://attacker.example/token" } }),
+      { transformClient: HttpClient.followRedirects() }
+    )
+    assert.deepInclude(yield* failureReason(client.clientCredentials()), { _tag: "RequestFailed", status: 307 })
+    assert.strictEqual(requests.length, 1)
+  }))
 
 it.effect("refresh, client credentials, and extension grants send their parameters", () =>
   Effect.gen(function*() {

@@ -2120,6 +2120,24 @@ export const withScope = <E, R>(
   transformResponse(self, Effect.provideServiceEffect(RequestScope, Effect.scope))
 
 /**
+ * Context reference that controls whether {@link followRedirects} follows
+ * redirects. The default is on.
+ *
+ * **When to use**
+ *
+ * Use to stop a request that must not be re-sent to another URL, such as one
+ * that carries credentials in its body, from following redirects when the
+ * client may have been built with `followRedirects`.
+ *
+ * @stability unstable
+ * @category redirects
+ * @since 4.2.0
+ */
+export const FollowRedirectsEnabled = Context.Reference<boolean>("effect/http/HttpClient/FollowRedirectsEnabled", {
+  defaultValue: constTrue
+})
+
+/**
  * Enables following HTTP redirects up to a specified number of times.
  *
  * **Details**
@@ -2127,6 +2145,7 @@ export const withScope = <E, R>(
  * Follows `3xx` responses that include a `Location` header, up to
  * `maxRedirects` (default `10`) times. When the limit is reached or the
  * `Location` header is not a valid URL, the last redirect response is returned.
+ * Setting {@link FollowRedirectsEnabled} to `false` turns it off for a request.
  *
  * **Gotchas**
  *
@@ -2225,7 +2244,9 @@ export const followRedirects: {
             }
           )
         })
-      return loop(request, 0)
+      return Effect.withFiber((fiber) =>
+        fiber.getRef(FollowRedirectsEnabled) ? loop(request, 0) : self.postprocess(request)
+      )
     },
     self.preprocess
   ))

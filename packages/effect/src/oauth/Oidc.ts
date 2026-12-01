@@ -180,8 +180,8 @@ export class Client extends Context.Service<
       }
     ) => Effect.Effect<OAuth.Tokens & { readonly claims?: IdTokenClaims | undefined }, OAuthError.OAuthError>
     /**
-     * Verifies an ID token: its signature, issuer, audience, `azp`, expiry,
-     * and `typ`, and when given, its `nonce`, `auth_time` against
+     * Verifies an ID token: its signature, issuer, audiences, `azp`, expiry,
+     * `iat`, and `typ`, and when given, its `nonce`, `auth_time` against
      * `maxAge` measured from `requestedAt` (milliseconds, defaulting to now),
      * and `at_hash` against `accessToken`.
      */
@@ -286,14 +286,23 @@ export const make = Effect.fnUntraced(function*<R = never>(
     if (protectedHeader.typ !== undefined && !/^(application\/)?jwt$/i.test(protectedHeader.typ)) {
       return yield* verificationFailed("The token is not an ID token")
     }
-    if (claims.azp !== undefined && !audiences.includes(claims.azp)) {
+    const aud = typeof claims.aud === "string" ? [claims.aud] : claims.aud
+    if (aud.some((audience) => !audiences.includes(audience))) {
+      return yield* verificationFailed("The ID token has an untrusted audience")
+    }
+    if (claims.azp === undefined ? aud.length > 1 : !audiences.includes(claims.azp)) {
       return yield* verificationFailed("The ID token was issued to another client")
+    }
+    // `Jwt.verifyWithKeySet` checks `iat` only with `maxTokenAge`.
+    const now = yield* Clock.currentTimeMillis
+    if (claims.iat * 1000 > now + clockTolerance || (claims.auth_time ?? 0) * 1000 > now + clockTolerance) {
+      return yield* verificationFailed("The ID token is issued in the future")
     }
     if (verifyOptions?.nonce !== undefined && claims.nonce !== verifyOptions.nonce) {
       return yield* verificationFailed("The ID token nonce does not match")
     }
     if (verifyOptions?.maxAge !== undefined) {
-      const requestedAt = verifyOptions.requestedAt ?? (yield* Clock.currentTimeMillis)
+      const requestedAt = verifyOptions.requestedAt ?? now
       if (
         claims.auth_time === undefined ||
         claims.auth_time * 1000 < requestedAt - Duration.toMillis(verifyOptions.maxAge) - clockTolerance

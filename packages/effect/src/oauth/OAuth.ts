@@ -78,8 +78,10 @@ export interface AuthorizationServer {
  *
  * **Details**
  *
- * `requestedAt` is the time of the request in milliseconds. `nonce` and
- * `maxAge` (in seconds) are set by OpenID Connect clients.
+ * `issuer` and `clientId` identify the client that created the transaction;
+ * `callback` rejects a transaction from another client. `requestedAt` is the
+ * time of the request in milliseconds. `nonce` and `maxAge` (in seconds) are
+ * set by OpenID Connect clients.
  *
  * **Gotchas**
  *
@@ -92,6 +94,8 @@ export interface AuthorizationServer {
  * @since 4.2.0
  */
 export const Transaction = Schema.Struct({
+  issuer: Schema.String,
+  clientId: Schema.String,
   state: Schema.String,
   codeVerifier: Schema.String,
   redirectUri: Schema.String,
@@ -218,6 +222,9 @@ export class Client extends Context.Service<Client, {
  * issuer comparison applied to the discovery document, the callback `iss`
  * parameter, and ID tokens, for multi-tenant providers whose issuer varies.
  *
+ * The issuer and every endpoint must be HTTPS URLs, or HTTP URLs on a
+ * loopback host for local development.
+ *
  * @stability unstable
  * @category models
  * @since 4.2.0
@@ -278,12 +285,8 @@ const discoverWith = Effect.fnUntraced(function*(
   issuer: string,
   isIssuer: ((issuer: string) => boolean) | undefined
 ): Effect.fn.Return<AuthorizationServer, OAuthError.OAuthError> {
-  let url: URL
-  try {
-    url = new URL(issuer)
-  } catch (cause) {
-    return yield* requestFailed("discovery", "The issuer is not a URL", undefined, cause)
-  }
+  const url = parseEndpoint(issuer)
+  if (url === undefined) return yield* requestFailed("discovery", "The issuer is not an HTTPS URL")
   const path = url.pathname === "/" ? "" : url.pathname.replace(/\/$/, "")
   let status = 0
   for (
@@ -296,14 +299,12 @@ const discoverWith = Effect.fnUntraced(function*(
     status = response.status
     if (status !== 200) continue
     const body = yield* readJson(response)
-    if (
-      !isRecord(body) || typeof body.issuer !== "string" || typeof body.token_endpoint !== "string" ||
-      !optionalString(body.authorization_endpoint) || !optionalString(body.revocation_endpoint) ||
-      !optionalString(body.userinfo_endpoint) || !optionalString(body.jwks_uri)
-    ) {
+    if (!isRecord(body) || !optionalString(body.jwks_uri)) {
       return yield* requestFailed("discovery", "The discovery document is invalid", status)
     }
-    if (isIssuer === undefined ? body.issuer !== issuer : !isIssuer(body.issuer)) {
+    const invalid = invalidEndpoint(body)
+    if (invalid !== undefined) return yield* requestFailed("discovery", invalid, status)
+    if (isIssuer === undefined ? body.issuer !== issuer : !isIssuer(body.issuer as string)) {
       return yield* requestFailed("discovery", "The discovery document is for another issuer", status)
     }
     return body as AuthorizationServer
@@ -311,19 +312,49 @@ const discoverWith = Effect.fnUntraced(function*(
   return yield* requestFailed("discovery", "The discovery document was not found", status)
 })
 
-// `fetch` must not follow a redirect that re-sends client credentials.
+const isLoopback = (hostname: string) => hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]"
+
+const parseEndpoint = (value: unknown): URL | undefined => {
+  if (typeof value !== "string") return undefined
+  try {
+    const url = new URL(value)
+    return url.protocol === "https:" || (url.protocol === "http:" && isLoopback(url.hostname)) ? url : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const endpoints = ["issuer", "authorization_endpoint", "token_endpoint", "revocation_endpoint", "userinfo_endpoint"]
+
+const invalidEndpoint = (server: Readonly<Record<string, unknown>>): string | undefined => {
+  for (const key of endpoints) {
+    const optional = key !== "issuer" && key !== "token_endpoint"
+    if (!(optional && server[key] === undefined) && parseEndpoint(server[key]) === undefined) {
+      return `The ${key} is not an HTTPS URL`
+    }
+  }
+}
+
+// Neither `fetch` nor `HttpClient.followRedirects` may follow a redirect that
+// re-sends client credentials.
 const noRedirect = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.updateContext(effect, (context: Context.Context<R>) =>
     Context.add(context, FetchHttpClient.RequestInit, {
       ...Context.getOrUndefined(context, FetchHttpClient.RequestInit),
       redirect: "manual"
-    }))
+    }).pipe(Context.add(HttpClient.FollowRedirectsEnabled, false)))
 
 const randomString = (random: SecureRandom.SecureRandom["Service"]) =>
   Effect.map(random.randomBytes(32), Base64Url.encode)
 
-const callbackParams = (input: CallbackInput): ReadonlyArray<readonly [string, string]> => {
-  if (typeof input === "string") input = new URL(input, "http://localhost")
+const callbackParams = (input: CallbackInput): ReadonlyArray<readonly [string, string]> | undefined => {
+  if (typeof input === "string") {
+    try {
+      input = new URL(input, "http://localhost")
+    } catch {
+      return undefined
+    }
+  }
   if (input instanceof URL) return [...input.searchParams]
   return UrlParams.fromInput(input).params.map(([key, value]) => [key, reveal(value)] as const)
 }
@@ -356,8 +387,9 @@ export const make = Effect.fnUntraced(function*<R = never>(
   const clientId = options.clientId
   const isIssuer = options.isIssuer
 
+  const invalid = options.server === undefined ? undefined : invalidEndpoint(options.server)
   const server: Effect.Effect<AuthorizationServer, OAuthError.OAuthError> = options.server !== undefined
-    ? Effect.succeed(options.server)
+    ? invalid === undefined ? Effect.succeed(options.server) : requestFailed("discovery", invalid)
     : yield* Effect.cachedWithTTL(
       discoverWith(httpClient, options.issuer, isIssuer),
       (exit) => Exit.isSuccess(exit) ? Duration.infinity : Duration.zero
@@ -451,6 +483,8 @@ export const make = Effect.fnUntraced(function*<R = never>(
       return {
         url,
         transaction: {
+          issuer: metadata.issuer,
+          clientId,
           state,
           codeVerifier,
           redirectUri: authorizeOptions.redirectUri,
@@ -460,6 +494,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
     }),
     callback: Effect.fnUntraced(function*(transaction, input) {
       const params = callbackParams(input)
+      if (params === undefined) return yield* fail(new OAuthError.CallbackRejected({ reason: "invalidUrl" }))
       const values = new Map<string, string>()
       for (const [key, value] of params) {
         if (values.has(key)) return yield* fail(new OAuthError.CallbackRejected({ reason: "duplicateParameter" }))
@@ -469,6 +504,11 @@ export const make = Effect.fnUntraced(function*<R = never>(
         return yield* fail(new OAuthError.CallbackRejected({ reason: "stateMismatch" }))
       }
       const metadata = yield* server
+      // A transaction from another client would send its code and verifier to
+      // the wrong token endpoint.
+      if (transaction.issuer !== metadata.issuer || transaction.clientId !== clientId) {
+        return yield* fail(new OAuthError.CallbackRejected({ reason: "transactionMismatch" }))
+      }
       const iss = values.get("iss")
       if (iss === undefined) {
         if (metadata.authorization_response_iss_parameter_supported === true) {
