@@ -67,6 +67,16 @@
  * when no paths are listed. Entries targeting other runtimes, such as
  * Cloudflare Workers, must also be importable in Node at build time.
  *
+ * During server rendering, Vite either bundles a package or leaves it to
+ * Node, and the two load separate copies of `effect`. A component library
+ * that imports `effect/ui` must load `effect` the same way as the app.
+ * Otherwise the app can't render the library's views: the page renders
+ * without them and the server logs a view error. By default Vite leaves
+ * both `effect` and installed libraries to Node, so they share one copy.
+ * Vite bundles `effect` when it's listed in `ssr.noExternal`, or linked
+ * from outside `node_modules` as in a workspace. Then list each component
+ * library in `ssr.noExternal` too.
+ *
  * **Example** (Configuring the plugin)
  *
  * ```ts
@@ -80,6 +90,19 @@
  * // import { document } from "virtual:effect/ui/document"
  * // export default layerHttp(App, { routes: AppRoute, document, base: import.meta.env.BASE_URL })
  * // export const prerender = [AppRoute.Home.href()]
+ * ```
+ *
+ * **Example** (Bundling a component library with `effect`)
+ *
+ * ```ts
+ * import { plugin } from "effect/ui/html/HtmlServerVite"
+ *
+ * // vite.config.ts: `export default config`. `acme-ui` exports views
+ * // built with `effect/ui`, so it's bundled along with `effect`.
+ * const config = {
+ *   plugins: [plugin({ entry: "/src/entry.server.ts" })],
+ *   ssr: { noExternal: ["effect", "acme-ui"] }
+ * }
  * ```
  *
  * **Example** (Shell from another renderer)

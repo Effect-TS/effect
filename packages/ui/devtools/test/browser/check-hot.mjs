@@ -224,14 +224,9 @@ write("kid.ts", counterSource("Kid", "K"))
 write("hidden.ts", hiddenSource("H"))
 
 const snakeDir = path.join(root, "snake")
-fs.cpSync(path.join(repo, "examples/snake/src"), path.join(snakeDir, "src"), {
-  recursive: true,
-  filter: (from) => !from.endsWith(".test.ts")
+fs.cpSync(path.join(import.meta.dirname, "hot"), path.join(snakeDir, "src"), {
+  recursive: true
 })
-write(
-  "snake/package.json",
-  JSON.stringify({ imports: { "#domain/*": "./src/domain/*.ts" } })
-)
 write("snake.html", html("snake/src/main.ts"))
 const snakeGame = fs.readFileSync(
   path.join(snakeDir, "src/SnakeGame.ts"),

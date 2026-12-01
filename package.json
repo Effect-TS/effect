@@ -8,6 +8,7 @@
     "codegen": "pnpm --recursive --parallel --filter \"./packages/**/*\" run codegen",
     "protobuf-codegen": "node packages/effect/scripts/protobuf/generate.mjs",
     "codemod": "node scripts/codemod.mjs",
+    "check-browser": "node scripts/check-browser.mjs",
     "build": "tsc -b tsconfig.packages.json && pnpm --recursive --parallel --filter \"./packages/**/*\" run build && node scripts/copy-ai-docs.mjs",
     "bundle-analyze": "bash scripts/bundle-analyze.sh",
     "bundle-compare": "bash scripts/bundle-compare.sh",

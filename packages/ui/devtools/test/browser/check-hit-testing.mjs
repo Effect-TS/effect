@@ -19,9 +19,11 @@ await run("hit testing", async ({ browser, failures, url }) => {
     })
     await launcher.waitFor()
     if (open) await launcher.click()
+    // Closed, the shape is the launcher pill: the open button and the
+    // corner picker after it.
     const shape = open
       ? frame.getByRole("dialog", { name: "Effect UI inspector" })
-      : launcher
+      : frame.locator(".launch")
     await shape.waitFor()
     await page.waitForTimeout(100)
     const box = await shape.boundingBox()

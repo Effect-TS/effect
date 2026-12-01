@@ -386,7 +386,9 @@ await run("panel", async ({ browser, expect, failures, url }) => {
     await launcher.waitFor()
     await page.waitForTimeout(100)
 
-    const initial = await launcher.boundingBox()
+    // The launcher pill: the open button and the corner picker after it.
+    const pill = frame.locator(".launch")
+    const initial = await pill.boundingBox()
     expect(
       initial.x + initial.width > 1400 && initial.y + initial.height > 860,
       "the launcher starts in the bottom-right corner",
@@ -459,7 +461,7 @@ await run("panel", async ({ browser, expect, failures, url }) => {
     await launcher.focus()
     await page.keyboard.press("ArrowDown")
     await page.waitForTimeout(100)
-    const arrowMoved = await launcher.boundingBox()
+    const arrowMoved = await pill.boundingBox()
     expect(
       arrowMoved.x + arrowMoved.width > 1400 &&
         arrowMoved.y + arrowMoved.height > 860 && !(await panel.isVisible()),
