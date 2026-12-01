@@ -141,7 +141,6 @@ const clearKids = (author: Inst, rec: Rec, unplace: boolean): void => {
 }
 
 const drop = (author: Inst, entry: Entry): void => {
-  entry.parent = undefined
   const at = entry.loading
   if (at === undefined) {
     const parked = entry.rec === undefined && off.has(entry.inst)
@@ -229,7 +228,11 @@ const toggle = (rec: Rec, on: boolean): void => {
 
 const keeping = new WeakMap<Kernel.Tree, Array<Entry>>()
 
-const parkLoading = (tree: Kernel.Tree, entry: Entry): void => {
+const parkLoading = (
+  tree: Kernel.Tree,
+  entry: Entry,
+  parent: unknown
+): void => {
   const author = entry.inst
   const at = entry.loading!
   const named = segment(at.v as View.Child<any, any>)
@@ -247,8 +250,6 @@ const parkLoading = (tree: Kernel.Tree, entry: Entry): void => {
       )
     )
   }
-  const parent = entry.parent
-  entry.parent = undefined
   const fallback = at.kids![0]!
   Kernel.place(tree.host, make(parent), fallback, null)
   entry.parked = true
@@ -257,8 +258,10 @@ const parkLoading = (tree: Kernel.Tree, entry: Entry): void => {
 
 const park = (tree: Kernel.Tree, entries: Array<Entry>): void => {
   for (const entry of entries.splice(0)) {
+    const parent = entry.parent
+    entry.parent = undefined
     if (entry.loading !== undefined) {
-      parkLoading(tree, entry)
+      parkLoading(tree, entry, parent)
       continue
     }
     const child = entry.inst
@@ -271,8 +274,6 @@ const park = (tree: Kernel.Tree, entries: Array<Entry>): void => {
       )
       continue
     }
-    const parent = entry.parent
-    entry.parent = undefined
     Kernel.place(tree.host, make(parent), child.rendered!, null)
     off.add(child)
     toggle(child.rendered!, false)
@@ -281,7 +282,8 @@ const park = (tree: Kernel.Tree, entries: Array<Entry>): void => {
   }
 }
 
-const keep = (tree: Kernel.Tree, entry: Entry): void => {
+const keep = (tree: Kernel.Tree, entry: Entry, rec: Rec): void => {
+  entry.parent = tree.host.parentOf(Kernel.nodeOf(rec))
   let entries = keeping.get(tree)
   if (entries === undefined) {
     const list: Array<Entry> = entries = []
@@ -453,7 +455,6 @@ export const keeper: Kernel.Keeper = {
     }
     entry.alive = alive
     entry.round = round
-    entry.parent = undefined
     if (entry.loading !== undefined) return draw(author, entry, rec, at, view)
     const child = entry.inst
     const last = child.at!
@@ -536,17 +537,14 @@ export const keeper: Kernel.Keeper = {
         owner.closed
       ) return !held(owner, rec)
       entry.rec = undefined
-      entry.parent = owner.tree.host.parentOf(Kernel.nodeOf(rec))
       lazy.unwatch(rec)
-      keep(owner.tree, entry)
+      keep(owner.tree, entry, rec)
       return true
     }
     if (entry === undefined || entry.rec !== rec || owner.closed) return false
     entry.rec = undefined
-    if (!entry.inst.closed) {
-      entry.parent = owner.tree.host.parentOf(Kernel.nodeOf(rec))
-      keep(owner.tree, entry)
-    } else {
+    if (!entry.inst.closed) keep(owner.tree, entry, rec)
+    else {
       const kids = rec.kids!
       for (let index = kids.length - 1; index >= 0; index--) {
         Kernel.release(owner, kids[index]!)

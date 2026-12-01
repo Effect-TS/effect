@@ -154,10 +154,10 @@ export interface HostMount<Node> {
  * copying it.
  *
  * `createElement` gets the element's props, for options fixed at
- * construction, and its parent node when known. It must not change or keep the
- * record. `setProp` still sets
- * each prop after the children are placed, and a changed prop never rebuilds
- * the node: give the element a new `key` to remount it.
+ * construction, and its parent node when known, such as for a namespace. It
+ * must not change or keep the record. `setProp` still sets each prop after
+ * the children are placed, and a changed prop never rebuilds the node: give
+ * the element a new `key` to remount it.
  *
  * `elements` lists the vocabularies the host shows, by name, or is `"any"`.
  * `controlled` lists the properties re-applied after every patch, since the
@@ -184,8 +184,9 @@ export interface HostMount<Node> {
  * hydrating mount adopts them. A host without it builds every node fresh.
  *
  * `createContainer` makes a node that holds the nodes of a kept child out of
- * the document, such as a `DocumentFragment`. It is never inserted. A host
- * without it fails the author of a child it keeps.
+ * the document, such as a `DocumentFragment`. It gets the child's last parent
+ * when known, and is never inserted. A host without it fails the author of a
+ * child it keeps.
  *
  * `events`, if given, has the host read an element's events from the
  * renderer when an event fires, so the host stores nothing per element and
