@@ -548,7 +548,10 @@ const between = (
           }
         }
       }
-      if ((node as Element).localName === "form") {
+      if (
+        (node as Element).localName === "form" &&
+        (node as Element).namespaceURI === "http://www.w3.org/1999/xhtml"
+      ) {
         const env = inst.env
         if (
           inst.tree.served?.(inst) !== undefined && env.ctx === undefined &&

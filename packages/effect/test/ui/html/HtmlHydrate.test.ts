@@ -596,6 +596,30 @@ describe("HtmlHydrate", () => {
       ])
     }).pipe(Effect.scoped))
 
+  it.effect("creates a missing SVG child as SVG and leaves a MathML form's submits alone", () =>
+    Effect.gen(function*() {
+      const Icon = Html.component({
+        name: "Icon",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        // Keep the form before the missing title so hydration adopts it.
+        view: (h) => h.div(h.el("math", h.form.attr("method", "dialog")), h.el("svg", h.el("title", "Chart")))
+      })
+      const rendered = yield* HtmlServer.renderToHtml(Icon, {})
+      const app = yield* container(rendered.html.replace("<title>Chart</title>", ""))
+      // The test DOM parses <math> children as HTML; browsers use MathML.
+      const form = document.createElementNS("http://www.w3.org/1998/Math/MathML", "form")
+      form.setAttribute("method", "dialog")
+      app.querySelector("math")!.replaceChildren(form)
+      yield* HtmlHydrate.hydrateEffect(Icon, {}, app, rendered.state)
+      assert.strictEqual(app.querySelector("title")!.namespaceURI, "http://www.w3.org/2000/svg")
+      assert.strictEqual(app.querySelector("math")!.firstElementChild, form)
+      assert.isTrue(submitted(form))
+    }).pipe(Effect.scoped))
+
   it.effect("replaces a stale element with text inside comment markers while keeping surrounding siblings", () =>
     Effect.gen(function*() {
       const Texty = Html.component({
