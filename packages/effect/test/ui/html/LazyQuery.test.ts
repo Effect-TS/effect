@@ -4,7 +4,6 @@ import { Effect, Schema, SchemaGetter } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { describe, vi } from "vitest"
 
-/** Retries `assertion` until it passes, as renders and fetches settle in their own time. */
 const eventually = (assertion: () => void) =>
   Effect.promise(() => vi.waitFor(assertion, { timeout: 2000, interval: 5 }))
 
@@ -132,7 +131,7 @@ const lateSave = Effect.gen(function*() {
     /** Waits until Save's work has loaded Query. */
     loaded: eventually(() => assert.isDefined(write)),
     noteIs: (text: string) => eventually(() => assert.strictEqual(app.querySelector("p")?.textContent, text)),
-    /** Waits until the reader mounted after Save succeeded shows `text`. */
+    /** Checks the cache through the reader remounted after Save succeeds. */
     rereadIs: (text: string) => eventually(() => assert.strictEqual(app.querySelector("section p")?.textContent, text))
   }
 })
