@@ -228,11 +228,18 @@ describe("Story", () => {
     })
     const story = Story.start(Provider, {})
     expect(story.model).type.toBe<{ readonly open: string | null }>()
+    expect(story.current.component).type.toBe<typeof Provider>()
+    expect(story.current.component).type.not.toHaveProperty("view")
+    expect(counter.current.component).type.toHaveProperty("view")
     expect(Story.make(Provider, {})).type.toBe<
       Effect.Effect<Story.Steps<typeof Provider>, never, Scope.Scope>
     >()
     expect(story.send).type.toBeCallableWith(Message.Opened({ id: "a" }))
     expect(story.send).type.not.toBeCallableWith({ _tag: "Other" })
+    const shared = <S extends Story.Steps.Any>(s: S): S => s
+    expect(shared(story)).type.toBe<Story.Steps<typeof Provider>>()
+    expect(Story.head(story.current)).type.toBe<ReadonlyArray<unknown>>()
+    expect(Story.fromLog(Provider, []).model).type.toBe<{ readonly open: string | null }>()
     expect(Story.explore(Provider, {}, {
       messages: [Message.Opened({ id: "a" })],
       depth: 1,

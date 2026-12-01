@@ -89,8 +89,13 @@ export interface AwaitedQuery {
  * @category models
  * @since 4.2.0
  */
-export interface Record<Props, Model, Msg, Events, Ka extends boolean = false> {
-  readonly component: Component.Component<
+export interface Record<
+  Props,
+  Model,
+  Msg,
+  Events,
+  Ka extends boolean = false,
+  C = Component.Component<
     any,
     Props,
     Model,
@@ -102,6 +107,8 @@ export interface Record<Props, Model, Msg, Events, Ka extends boolean = false> {
     never,
     Ka
   >
+> {
+  readonly component: C
   readonly props: Props
   /** Commands issued but not yet resolved, oldest first. */
   readonly pending: ReadonlyArray<Pending<Msg>>
@@ -230,6 +237,28 @@ type AnyComponent =
   | Component.Headless.Any
 
 /**
+ * The component type exposed on a test record: the headless component itself
+ * when `C` is headless, or the normalized `Component.Component` otherwise.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type RecordComponent<C extends AnyComponent> = C extends Component.Headless.Any ? C
+  : Component.Component<
+    any,
+    Component.Props<C>,
+    Component.Model<C>,
+    Component.Message<C>,
+    Component.Events<C>,
+    any,
+    any,
+    any,
+    never,
+    Component.KeepAliveOf<C>
+  >
+
+/**
  * The steps every kind of test shares. Each step runs as soon as it's
  * called, replaces `current` and returns the cursor, so steps chain. A step
  * that fails throws.
@@ -296,7 +325,8 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
     Component.Model<C>,
     Component.Message<C>,
     Component.Events<C>,
-    Component.KeepAliveOf<C>
+    Component.KeepAliveOf<C>,
+    RecordComponent<C>
   >
   /** Commands issued but not yet resolved, oldest first, after the last step. */
   readonly pending: this["current"]["pending"]
