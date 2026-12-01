@@ -3,6 +3,7 @@ import { Digest, SecureRandom } from "effect/crypto"
 import * as Effect from "effect/Effect"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
+import * as Jwk from "effect/jose/Jwk"
 import * as Layer from "effect/Layer"
 import { ClientAuth, OAuth } from "effect/oauth"
 import * as Redacted from "effect/Redacted"
@@ -137,6 +138,22 @@ it.effect("authorize builds a PKCE S256 request (RFC 7636 appendix B)", () =>
       redirectUri: "https://app.example/callback",
       requestedAt: 1_000
     })
+  }))
+
+it.effect("authorize rejects reserved parameters and servers that require PAR", () =>
+  Effect.gen(function*() {
+    const { client } = yield* makeClient(() => new Response())
+    for (const key of ["state", "code_verifier"]) {
+      const reason = yield* failureReason(
+        client.authorize({ redirectUri: "https://app.example", parameters: { [key]: "x" } })
+      )
+      assert.deepInclude(reason, { _tag: "RequestFailed", endpoint: "authorization" })
+    }
+    const par = yield* makeClient(() => new Response(), {
+      server: { ...server, require_pushed_authorization_requests: true }
+    })
+    const reason = yield* failureReason(par.client.authorize({ redirectUri: "https://app.example" }))
+    assert.include(reason.message, "pushed authorization requests")
   }))
 
 describe("callback", () => {
@@ -281,6 +298,20 @@ it.effect("refresh, client credentials, and extension grants send their paramete
       }
     ])
   }))
+
+it.live("client assertions use the caller's clock, not the one the client was built with", () =>
+  Effect.gen(function*() {
+    const pair = yield* Jwk.generateKeyPair({ algorithm: "ES256" })
+    const key = yield* Jwk.importPrivate(pair.privateKey, "ES256")
+    const http = stubHttp(() => Response.json(tokenBody))
+    const client = yield* OAuth.make({ server, clientId: "client", clientAuth: ClientAuth.jwt(key) }).pipe(
+      Effect.provide(Layer.mergeAll(cryptoLayer, http.layer, TestClock.layer()))
+    )
+    yield* client.clientCredentials()
+    const assertion = form(http.requests[0]).client_assertion
+    const { iat } = JSON.parse(Buffer.from(assertion.split(".")[1], "base64url").toString())
+    assert.isAbove(iat, 1_000_000_000)
+  }).pipe(Effect.provide(cryptoLayer)))
 
 it.effect("revoke posts the token and reports failures", () =>
   Effect.gen(function*() {

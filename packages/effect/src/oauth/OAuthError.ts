@@ -29,7 +29,7 @@ const TypeId = "~effect/oauth/OAuthError" as const
  * @since 4.2.0
  */
 export class RequestFailed extends Data.TaggedError("RequestFailed")<{
-  readonly endpoint: "discovery" | "token" | "revocation" | "userinfo"
+  readonly endpoint: "discovery" | "authorization" | "token" | "revocation" | "userinfo"
   readonly description: string
   readonly status?: number | undefined
   readonly cause?: unknown

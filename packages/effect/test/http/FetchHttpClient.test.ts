@@ -57,6 +57,19 @@ describe("FetchHttpClient", { concurrent: false }, () => {
       )
     ))
 
+  it.effect("fails without sending through a fetch polyfill when redirects must not be followed", () => {
+    let calls = 0
+    const polyfill = Object.assign(makeFetch(async () => (calls++, new Response())), { polyfill: true })
+    return Effect.gen(function*() {
+      const error = yield* HttpClient.get("https://example.test").pipe(
+        Effect.provideService(HttpClient.FollowRedirectsEnabled, false),
+        Effect.flip
+      )
+      assert.strictEqual(error.reason._tag, "TransportError")
+      assert.strictEqual(calls, 0)
+    }).pipe(Effect.provide(FetchHttpClient.layer), Effect.provideService(FetchHttpClient.Fetch, polyfill))
+  })
+
   it.effect("exposes the original Web response body", () => {
     const source = new Response(new Uint8Array([1, 2, 3]))
     return Effect.gen(function*() {

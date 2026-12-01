@@ -122,3 +122,5 @@ const start = Oidc.Client.use((client) =>
 const finish = (callbackUrl: string, transaction: OAuth.Transaction) =>
   Oidc.Client.use((client) => client.callback(transaction, callbackUrl))
 ```
+
+Token, refresh, and revocation requests never follow redirects, so they need an `HttpClient` that can turn redirects off. This includes public clients using `ClientAuth.none`, because the code exchange sends the PKCE verifier. Fetch, undici, and `node:http` can. `BrowserHttpClient.layerXMLHttpRequest`, `NativeHttpClient.layer`, and React Native's built-in fetch cannot, so these requests fail before sending. On React Native, use `FetchHttpClient.layer` with `expo/fetch`, which Expo SDK 56 and later install as the global fetch. Building the authorization URL works with any client.

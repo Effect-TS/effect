@@ -2133,8 +2133,9 @@ export const withScope = <E, R>(
  * When it is `false`, {@link followRedirects} returns the redirect response,
  * fetch-based clients send the request with `redirect: "manual"` whatever
  * their `RequestInit`, and the undici client turns off redirect interceptors.
- * Clients that cannot turn redirects off, such as `XMLHttpRequest`, fail
- * with a `TransportError` before sending the request.
+ * Clients that cannot turn redirects off, such as `XMLHttpRequest` and fetch
+ * polyfills built on it, including React Native's built-in fetch, fail with a
+ * `TransportError` before sending the request.
  *
  * @stability unstable
  * @category redirects

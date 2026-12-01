@@ -118,6 +118,18 @@ const fetch: HttpClient.HttpClient = HttpClient.make((request, url, signal, fibe
     )
   }
   const fetch = Context.getOrUndefined(fiber.context, Fetch)
+  // The `whatwg-fetch` polyfill, React Native's built-in fetch, is built on
+  // XMLHttpRequest and ignores `redirect: "manual"`.
+  if (!fiber.getRef(HttpClient.FollowRedirectsEnabled) && (fetch ?? globalThis.fetch as any).polyfill === true) {
+    return Effect.fail(
+      new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({
+          request,
+          description: "This fetch polyfill cannot send a request without following redirects"
+        })
+      })
+    )
+  }
   const options: globalThis.RequestInit = Context.getOrUndefined(fiber.context, RequestInit) ?? {}
   let headers = options.headers
     ? Headers.merge(Headers.fromInput(options.headers as Headers.Input), request.headers)

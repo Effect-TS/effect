@@ -64,6 +64,7 @@ import {
   matchesIssuer,
   readJson,
   requestFailed,
+  reservedParameter,
   utf8,
   verificationFailed
 } from "./internal/utils.ts"
@@ -216,7 +217,9 @@ export class Client extends Context.Service<
 
 /**
  * Options for {@link make} and {@link layer}: the `OAuth` options, plus
- * `audiences`, other client IDs accepted as an ID token's `aud` and `azp`,
+ * `audiences`, other client IDs that `verifyIdToken` accepts as an ID
+ * token's `aud` and `azp` (ID tokens from `callback` and `refresh` must be
+ * issued to `clientId`),
  * `clockTolerance` for ID token times (30 seconds by default), and `jwks`, a
  * key set to use instead of the server's `jwks_uri`.
  *
@@ -278,7 +281,13 @@ export const make = Effect.fnUntraced(function*<R = never>(
           ))
     )
 
-  const verifyIdToken: Client["Service"]["verifyIdToken"] = Effect.fnUntraced(function*(idToken, verifyOptions) {
+  // With `clientId`, the token must be issued to that client rather than to
+  // any trusted audience.
+  const verify = Effect.fnUntraced(function*(
+    idToken: string | Redacted.Redacted<string>,
+    verifyOptions: Parameters<Client["Service"]["verifyIdToken"]>[1],
+    clientId?: string
+  ) {
     const server = yield* oauth.server
     const jwks = yield* keySet
     const { claims, protectedHeader } = yield* Jwt.verifyWithKeySet(IdTokenClaimsSchema, idToken, {
@@ -300,7 +309,12 @@ export const make = Effect.fnUntraced(function*<R = never>(
     if (aud.some((audience) => !audiences.includes(audience))) {
       return yield* verificationFailed("The ID token has an untrusted audience")
     }
-    if (claims.azp === undefined ? aud.length > 1 : !audiences.includes(claims.azp)) {
+    if (
+      (clientId !== undefined && !aud.includes(clientId)) ||
+      (claims.azp === undefined
+        ? aud.length > 1
+        : !(clientId === undefined ? audiences : [clientId]).includes(claims.azp))
+    ) {
       return yield* verificationFailed("The ID token was issued to another client")
     }
     // `Jwt.verifyWithKeySet` checks `iat` only with `maxTokenAge`.
@@ -331,10 +345,16 @@ export const make = Effect.fnUntraced(function*<R = never>(
     }
     return claims
   })
+  const verifyIdToken: Client["Service"]["verifyIdToken"] = (idToken, verifyOptions) => verify(idToken, verifyOptions)
 
   return Client.of({
     ...oauth,
     authorize: Effect.fnUntraced(function*(authorizeOptions) {
+      const parameters = UrlParams.fromInput(authorizeOptions.parameters ?? []).params
+      const reserved = reservedParameter(parameters, ["nonce", "max_age"])
+      if (reserved !== undefined) {
+        return yield* requestFailed("authorization", `The ${reserved} parameter is reserved`)
+      }
       const nonce = Base64Url.encode(yield* random.randomBytes(32))
       const maxAge = authorizeOptions.maxAge === undefined
         ? undefined
@@ -345,7 +365,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
         parameters: [
           ["nonce", nonce],
           ...(maxAge === undefined ? [] : [["max_age", String(maxAge)] as const]),
-          ...UrlParams.fromInput(authorizeOptions.parameters ?? []).params
+          ...parameters
         ]
       })
       return { url, transaction: maxAge === undefined ? { ...transaction, nonce } : { ...transaction, nonce, maxAge } }
@@ -353,19 +373,19 @@ export const make = Effect.fnUntraced(function*<R = never>(
     callback: Effect.fnUntraced(function*(transaction, params) {
       const tokens = yield* oauth.callback(transaction, params)
       if (tokens.idToken === undefined) return yield* verificationFailed("The token response has no ID token")
-      const claims = yield* verifyIdToken(tokens.idToken, {
+      const claims = yield* verify(tokens.idToken, {
         nonce: transaction.nonce,
         maxAge: transaction.maxAge === undefined ? undefined : Duration.seconds(transaction.maxAge),
         requestedAt: transaction.requestedAt,
         accessToken: tokens.accessToken
-      })
+      }, transaction.clientId)
       return { ...tokens, claims }
     }),
     refresh: (refreshToken, refreshOptions) =>
       Effect.flatMap(oauth.refresh(refreshToken, refreshOptions), (tokens) =>
         tokens.idToken === undefined
           ? Effect.succeed(tokens)
-          : Effect.map(verifyIdToken(tokens.idToken, { accessToken: tokens.accessToken }), (claims) => ({
+          : Effect.map(verify(tokens.idToken, { accessToken: tokens.accessToken }, options.clientId), (claims) => ({
             ...tokens,
             claims
           }))),
