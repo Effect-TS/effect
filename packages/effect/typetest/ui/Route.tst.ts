@@ -402,4 +402,73 @@ describe("Router.prefetch", () => {
       Home: () => []
     })
   })
+
+  it("accepts a lazy page, preserves its props and queries, and rejects an erased lazy", () => {
+    const LazyPerson = Component.lazy(
+      "PersonPage",
+      () => Promise.resolve(PersonPage)
+    )
+    const LazyProvided = Component.lazy(
+      "PersonPage",
+      () => Promise.resolve(PersonPage.pipe(Component.provide(GetPerson.layer)))
+    )
+    const LazyHome = Component.lazy("HomePage", () => Promise.resolve(HomePage))
+    expect(Router.page(LazyPerson, { id: 1 })).type.toBe<
+      Router.Page<GetPerson>
+    >()
+    expect(Router.page(LazyProvided, { id: 1 })).type.toBe<
+      Router.Page<GetPerson>
+    >()
+    expect(Router.page(LazyHome)).type.toBe<Router.Page<never>>()
+    expect(Router.page).type.not.toBeCallableWith(LazyPerson)
+    expect(Router.page).type.not.toBeCallableWith(LazyPerson, { id: "1" })
+
+    const Mixed = Math.random() > 0.5 ? LazyPerson : HomePage
+    expect(Router.page(Mixed, { id: 1 })).type.toBe<Router.Page<GetPerson>>()
+    const LazyUnion = Component.lazy(
+      "Either",
+      () => Promise.resolve(Math.random() > 0.5 ? PersonPage : HomePage)
+    )
+    expect(Router.page(LazyUnion, { id: 1 })).type.toBe<
+      Router.Page<GetPerson>
+    >()
+
+    const Erased: Component.Lazy<
+      { readonly id: number },
+      never,
+      GetPerson
+    > = LazyPerson
+    expect(Router.page).type.not.toBeCallableWith(Erased, { id: 1 })
+    const ErasedLoad = Component.lazy(
+      "PersonPage",
+      () =>
+        Promise.resolve(
+          PersonPage as Component.Mountable<
+            { readonly id: number },
+            never,
+            GetPerson
+          >
+        )
+    )
+    expect(Router.page).type.not.toBeCallableWith(ErasedLoad, { id: 1 })
+
+    const LazyDeclarer = Component.define({
+      name: "LazyDeclarer",
+      model: Schema.Struct({}),
+      message: Schema.Never
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      subscriptions: () => [
+        Router.prefetch(AppRoute.subset(["Home", "Person"]), {
+          Home: () => [Router.page(LazyHome)],
+          Person: ({ params }) => [Router.page(LazyProvided, { id: params.id })]
+        })
+      ],
+      view: (h) => h.text("app")
+    })
+    expect<Component.Requirements<typeof LazyDeclarer>>().type.toBe<
+      Router.Router | GetPerson
+    >()
+  })
 })

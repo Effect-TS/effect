@@ -2009,6 +2009,110 @@ describe("Router.prefetch", { concurrent: false }, () => {
       Effect.provide(TestHost.layer())
     )
   })
+
+  const makeLazyApp = () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const LazyDetail = Component.lazy(
+      "LazyDetail",
+      () => gate.then(() => Prefetching.Detail)
+    )
+    const LazyRoutes = Routes.subset(["Home", "Person"])
+    const Msg = UiSchema.TaggedEnum({ ChangedRoute: { route: LazyRoutes } })
+    const LazyApp = Component.define({
+      name: "LazyApp",
+      props: Schema.Struct({ route: LazyRoutes }),
+      model: Schema.Struct({ route: LazyRoutes }),
+      message: Msg
+    }).make({
+      init: ($) => ({ route: $.props.route }),
+      update: (_, message) => ({ route: message.route }),
+      subscriptions: ({ model }) => [
+        Router.subscription(
+          LazyRoutes,
+          model.route,
+          (route) => Msg.ChangedRoute({ route })
+        ),
+        Router.prefetch(LazyRoutes, {
+          Home: () => [],
+          Person: ({ params }) => [Router.page(LazyDetail, { id: params.id })]
+        })
+      ],
+      view: (h, model) =>
+        h.el(
+          "div",
+          LazyRoutes.match(model.route, {
+            Home: () => h.el("h1", "Home"),
+            Person: (route) =>
+              LazyDetail(h, {
+                key: LazyRoutes.print(route),
+                props: { id: route.params.id },
+                fallback: () => h.text("loading")
+              })
+          })
+        )
+    })
+    const mountLazy = Effect.flatMap(
+      Router.currentRoute(LazyRoutes),
+      (route) => TestHost.mount(LazyApp, { route })
+    )
+    return { release, mountLazy }
+  }
+
+  it.effect("loads a lazy page on intent and prefetches its queries", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const { mountLazy, release } = makeLazyApp()
+        const router = yield* Router.Router
+        const root = yield* mountLazy
+        yield* TestHost.settle
+        yield* router.intent("/people/1")
+        assert.deepStrictEqual(fetched(root), [])
+        release()
+        yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+        yield* TestHost.settle
+        assert.deepStrictEqual(fetched(root), [
+          ["GetPerson{\"id\":1}", "prefetch"]
+        ])
+        yield* router.navigate("/people/1")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Detail")
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+        assert.strictEqual(fetched(root).length, 1)
+      })
+    ))
+
+  it.effect("settles a navigation while a lazy page is still loading without reporting problems", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const { mountLazy, release } = makeLazyApp()
+        const router = yield* Router.Router
+        const root = yield* mountLazy
+        yield* TestHost.settle
+        yield* router.navigate("/people/2")
+        yield* TestHost.TestHost.useSync((host) => host.drain(host.budget))
+        yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+        assert.strictEqual(root.text(), "loading")
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+        release()
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Detail")
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+        assert.strictEqual(fetched(root).length, 1)
+        // Once loaded, subsequent navigations prefetch and check like an eager page.
+        yield* router.navigate("/people/3")
+        yield* TestHost.settle
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+        assert.deepStrictEqual(fetched(root).at(-1), [
+          "GetPerson{\"id\":3}",
+          "prefetch"
+        ])
+      })
+    ))
 })
 
 describe("Router throttle", { concurrent: false }, () => {
