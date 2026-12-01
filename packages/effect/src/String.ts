@@ -1034,11 +1034,7 @@ export const replaceAll: {
 export const search: {
   (regExp: RegExp | string): (self: string) => Option.Option<number>
   (self: string, regExp: RegExp | string): Option.Option<number>
-} = dual(
-  2,
-  (self: string, regExp: RegExp | string): Option.Option<number> =>
-    Option.filter(Option.some(self.search(regExp)), number.isGreaterThanOrEqualTo(0))
-)
+} = dual(2, (self: string, regExp: RegExp | string): Option.Option<number> => toIndex(self.search(regExp)))
 
 /**
  * Converts the string to lowercase according to the specified locale.
