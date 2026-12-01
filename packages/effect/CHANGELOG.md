@@ -1,5 +1,11 @@
 # effect
 
+## 3.22.6
+
+### Patch Changes
+
+- [#11168](https://github.com/Effect-TS/effect/pull/11168) [`3367aa9`](https://github.com/Effect-TS/effect/commit/3367aa98609a8cb768dd03b034128d424e3a6471) Thanks @alboumKW! - Fix `Effect.addFinalizer` losing interrupts that arrive while a finalizer runs, leaking the acquirer's FiberRefs when a finalizer throws synchronously, and applying the acquirer's supervisor twice.
+
 ## 3.22.5
 
 ### Patch Changes
