@@ -41,7 +41,7 @@ const setup = Effect.gen(function*() {
           : new Response(null, { status: 401 })
     }
   })
-  const client = yield* Oidc.make({ server, clientId: "client" }).pipe(
+  const client = yield* Oidc.make({ server, clientId: "client", audiences: ["client2"] }).pipe(
     Effect.provide(Layer.merge(cryptoLayer, http.layer))
   )
   return {
@@ -101,6 +101,10 @@ it.effect("verifyIdToken rejects tokens that fail a protocol check", () =>
       [{ ...valid, iss: "https://other.example" }],
       [{ ...valid, exp: now - 31 }],
       [{ ...valid, azp: "other" }],
+      [{ ...valid, aud: ["client", "untrusted"], azp: "client" }],
+      [{ ...valid, aud: ["client", "client2"] }],
+      [{ ...valid, iat: now + 31 }],
+      [{ ...valid, auth_time: now + 31 }],
       [{ ...valid, auth_time: now - 120 }],
       [{ nonce: "n" }],
       [{ ...valid, at_hash: "wrong" }],
@@ -112,6 +116,7 @@ it.effect("verifyIdToken rejects tokens that fail a protocol check", () =>
     }
     // Within the default 30 second clock tolerance.
     yield* client.verifyIdToken(yield* sign({ ...valid, exp: now - 29 }), options)
+    yield* client.verifyIdToken(yield* sign({ ...valid, aud: ["client", "client2"], azp: "client" }), options)
   }))
 
 it.effect("userInfo sends the access token and checks the subject", () =>

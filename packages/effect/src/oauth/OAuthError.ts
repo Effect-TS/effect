@@ -74,7 +74,14 @@ export class ErrorResponse extends Data.TaggedError("ErrorResponse")<{
  * @since 4.2.0
  */
 export class CallbackRejected extends Data.TaggedError("CallbackRejected")<{
-  readonly reason: "duplicateParameter" | "stateMismatch" | "issuerMismatch" | "missingIssuer" | "missingCode"
+  readonly reason:
+    | "invalidUrl"
+    | "duplicateParameter"
+    | "stateMismatch"
+    | "transactionMismatch"
+    | "issuerMismatch"
+    | "missingIssuer"
+    | "missingCode"
 }> {
   override get message(): string {
     return `The authorization callback was rejected: ${this.reason}`
