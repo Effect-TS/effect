@@ -263,8 +263,8 @@ export interface MssqlClientConfig {
   readonly parameterTypes?: Record<Statement.PrimitiveKind, DataType> | undefined
 
   /**
-   * Attributes added to every query span. They override the attributes the client sets itself,
-   * so `db.namespace` can name the logical database when a proxy or pooler sits in between.
+   * Attributes added to every query span. They override connection defaults such as `db.namespace` and
+   * `server.address`, letting `db.namespace` name the logical database behind a proxy or pooler.
    */
   readonly spanAttributes?: Record<string, unknown> | undefined
 
