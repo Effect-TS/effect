@@ -5,10 +5,9 @@
  *
  * **Details**
  *
- * - Every test and every setup (`Test.provideShared`, `Test.aroundAll`) and
- *   dynamic suite gets an environment of its own, built from {@link layer}
- *   for it alone: a shared service gets a clock of its own, apart from its
- *   tests' clocks.
+ * - Every test and every setup (`Test.provideShared`, `Test.aroundAll`) gets
+ *   an environment of its own, built from {@link layer} for it alone: a
+ *   shared service gets a clock of its own, apart from its tests' clocks.
  * - What a spec provides wins over it. Sharing an environment, or running
  *   live, is said by providing these layers: provide {@link live} to run with
  *   the live clock (`Test.live` is the shortcut), and provide {@link layer}

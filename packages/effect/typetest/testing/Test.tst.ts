@@ -40,21 +40,18 @@ describe("Test.fn", () => {
 })
 
 describe("Test.suite", () => {
-  it("needs the services of all its children, static or produced", () => {
+  it("needs the services of all its children", () => {
     expect(Test.suite("s", [Test.test("a", Effect.service(A)), Test.test("b", Effect.service(B))])).type.toBe<
       Test.Spec<A | B>
     >()
-    expect(Test.suite("d", function*() {
-      yield* C
-      return [Test.test("a", Effect.service(A))]
-    })).type.toBe<Test.Spec<A | C>>()
-    expect(Test.suite("e", Effect.map(C, () => [Test.test("b", Effect.service(B))]))).type.toBe<Test.Spec<B | C>>()
-    expect(Test.suite("f", Effect.fail("nope"))).type.toBe<Test.Spec<never>>()
   })
 
-  it("rejects children that are neither specs, an Effect nor a generator function", () => {
-    expect(Test.suite).type.not.toBeCallableWith("s", () => [])
-    expect(Test.suite).type.not.toBeCallableWith("s", async () => [])
+  it("takes only a list of specs", () => {
+    expect(Test.suite).type.not.toBeCallableWith("s", function*() {
+      return [Test.test("a", Effect.void)]
+    })
+    expect(Test.suite).type.not.toBeCallableWith("s", Effect.succeed([Test.test("a", Effect.void)]))
+    expect(Test.suite).type.not.toBeCallableWith("s", () => [Test.test("a", Effect.void)])
   })
 })
 

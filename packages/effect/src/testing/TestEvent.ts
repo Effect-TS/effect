@@ -78,8 +78,8 @@ export const SuiteEnded = Schema.TaggedStruct("SuiteEnded", {
 export type SuiteEnded = typeof SuiteEnded.Type
 
 /**
- * A dynamic suite could not produce its tests, because producing them failed
- * or because setup above it failed.
+ * A suite failed as a whole, without running its tests: the specs of a run
+ * define no tests (`TestExecutor.NoTestsError`).
  *
  * @stability unstable
  * @category events
@@ -93,8 +93,8 @@ export const SuiteFailed = Schema.TaggedStruct("SuiteFailed", {
 })
 
 /**
- * A dynamic suite could not produce its tests, because producing them failed
- * or because setup above it failed.
+ * A suite failed as a whole, without running its tests: the specs of a run
+ * define no tests (`TestExecutor.NoTestsError`).
  *
  * @stability unstable
  * @category events

@@ -63,6 +63,24 @@ const describeEvent = (event: TestEvent.RunEvent) =>
     ? `${event.file}: ${event.event._tag} ${event.event.id}`
     : `${event._tag} ${event.file}`
 
+const loaderOf = (load: TestLoader.Loader["Service"]["load"]) => Layer.succeed(TestLoader.Loader, { load })
+const external = (specifier: string) => Effect.succeed(TestLoader.External.make({ url: specifier }))
+
+// A loader layer that counts how often it was built and closed
+const counted = () => {
+  const stats = { built: 0, closed: 0 }
+  const layer = Layer.effect(TestLoader.Loader)(Effect.gen(function*() {
+    stats.built++
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        stats.closed++
+      })
+    )
+    return TestLoader.Loader.of({ load: external })
+  }))
+  return { stats, layer }
+}
+
 export const testRunner = Test.suite("TestRunner", [
   Test.test("runs every job, reporting each file's events between FileStarted and FileEnded", function*() {
     const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts"), job("b.ts")], { maxWorkers: 1 }))
@@ -224,79 +242,59 @@ export const testRunner = Test.suite("TestRunner", [
       assert.deepStrictEqual(stats.spawned, ["worker", "worker"])
     })
   ]),
-  Test.suite("loaders", function*() {
-    const loaderOf = (load: TestLoader.Loader["Service"]["load"]) => Layer.succeed(TestLoader.Loader, { load })
-    const external = (specifier: string) => Effect.succeed(TestLoader.External.make({ url: specifier }))
-
-    // A loader layer that counts how often it was built and closed
-    const counted = () => {
-      const stats = { built: 0, closed: 0 }
-      const layer = Layer.effect(TestLoader.Loader)(Effect.gen(function*() {
-        stats.built++
-        yield* Effect.addFinalizer(() =>
+  Test.suite("loaders", [
+    Test.test("a job's loader answers how its worker gets the file", function*() {
+      const redirect = loaderOf((specifier) => external(specifier === "a.ts" ? "b.ts" : specifier))
+      const summary = yield* TestRunner.run([{ ...job("a.ts"), loader: redirect }])
+      assert.strictEqual(summary.passed, 1)
+      assert.strictEqual(summary.failed, 1)
+      assert.strictEqual((summary.failures[0] as TestEvent.FileEvent).file, "a.ts")
+    }).pipe(Test.provide(inMemory(files))),
+    Test.test("a loader layer is built once for the jobs that share it, and stays open until the run ends", function*() {
+      const { layer, stats } = counted()
+      const seen: Array<typeof stats> = []
+      const summary = yield* TestRunner.run([
+        { ...job("a.ts"), loader: layer },
+        { ...job("b.ts"), loader: layer },
+        job("a.ts")
+      ], {
+        maxWorkers: 1,
+        onEvent: (event) =>
           Effect.sync(() => {
-            stats.closed++
+            if (event._tag === "FileEnded") seen.push({ ...stats })
           })
-        )
-        return TestLoader.Loader.of({ load: external })
-      }))
-      return { stats, layer }
-    }
-
-    return [
-      Test.test("a job's loader answers how its worker gets the file", function*() {
-        const redirect = loaderOf((specifier) => external(specifier === "a.ts" ? "b.ts" : specifier))
-        const summary = yield* TestRunner.run([{ ...job("a.ts"), loader: redirect }])
-        assert.strictEqual(summary.passed, 1)
-        assert.strictEqual(summary.failed, 1)
-        assert.strictEqual((summary.failures[0] as TestEvent.FileEvent).file, "a.ts")
-      }).pipe(Test.provide(inMemory(files))),
-      Test.test("a loader layer is built once for the jobs that share it, and stays open until the run ends", function*() {
-        const { layer, stats } = counted()
-        const seen: Array<typeof stats> = []
-        const summary = yield* TestRunner.run([
-          { ...job("a.ts"), loader: layer },
-          { ...job("b.ts"), loader: layer },
-          job("a.ts")
-        ], {
-          maxWorkers: 1,
-          onEvent: (event) =>
-            Effect.sync(() => {
-              if (event._tag === "FileEnded") seen.push({ ...stats })
-            })
-        })
-        assert.strictEqual(summary.passed, 3)
-        assert.deepStrictEqual(seen, [{ built: 1, closed: 0 }, { built: 1, closed: 0 }, { built: 1, closed: 0 }])
-        assert.deepStrictEqual(stats, { built: 1, closed: 1 })
-      }).pipe(Test.provide(inMemory(files))),
-      Test.test("Layer.fresh gives a job a loader of its own", function*() {
-        const { layer, stats } = counted()
-        yield* TestRunner.run([
-          { ...job("a.ts"), loader: layer },
-          { ...job("b.ts"), loader: Layer.fresh(layer) }
-        ], { maxWorkers: 1 })
-        assert.deepStrictEqual(stats, { built: 2, closed: 2 })
-      }).pipe(Test.provide(inMemory(files))),
-      Test.test("workers are shared only between jobs with the same loader", function*() {
-        const { stats, workers } = counting(files)
-        const other = loaderOf(external)
-        yield* TestRunner.run([
-          job("a.ts"),
-          job("a.ts"),
-          { ...job("b.ts"), loader: other },
-          { ...job("b.ts"), loader: other }
-        ], { maxWorkers: 1 }).pipe(Effect.provide(workers("worker")))
-        assert.deepStrictEqual(stats.spawned, ["worker", "worker"])
-      }),
-      Test.test("a file whose loader fails to build fails, and the other files still run", function*() {
-        const broken = Layer.effect(TestLoader.Loader)(Effect.fail(new Error("the loader did not start")))
-        const summary = yield* TestRunner.run([{ ...job("a.ts"), loader: broken }, job("a.ts")], { maxWorkers: 1 })
-        assert.strictEqual(summary.passed, 1)
-        assert.strictEqual(summary.failed, 1)
-        assert.include(Cause.pretty((summary.failures[0] as TestEvent.FileFailed).cause), "the loader did not start")
-      }).pipe(Test.provide(inMemory(files)))
-    ]
-  }),
+      })
+      assert.strictEqual(summary.passed, 3)
+      assert.deepStrictEqual(seen, [{ built: 1, closed: 0 }, { built: 1, closed: 0 }, { built: 1, closed: 0 }])
+      assert.deepStrictEqual(stats, { built: 1, closed: 1 })
+    }).pipe(Test.provide(inMemory(files))),
+    Test.test("Layer.fresh gives a job a loader of its own", function*() {
+      const { layer, stats } = counted()
+      yield* TestRunner.run([
+        { ...job("a.ts"), loader: layer },
+        { ...job("b.ts"), loader: Layer.fresh(layer) }
+      ], { maxWorkers: 1 })
+      assert.deepStrictEqual(stats, { built: 2, closed: 2 })
+    }).pipe(Test.provide(inMemory(files))),
+    Test.test("workers are shared only between jobs with the same loader", function*() {
+      const { stats, workers } = counting(files)
+      const other = loaderOf(external)
+      yield* TestRunner.run([
+        job("a.ts"),
+        job("a.ts"),
+        { ...job("b.ts"), loader: other },
+        { ...job("b.ts"), loader: other }
+      ], { maxWorkers: 1 }).pipe(Effect.provide(workers("worker")))
+      assert.deepStrictEqual(stats.spawned, ["worker", "worker"])
+    }),
+    Test.test("a file whose loader fails to build fails, and the other files still run", function*() {
+      const broken = Layer.effect(TestLoader.Loader)(Effect.fail(new Error("the loader did not start")))
+      const summary = yield* TestRunner.run([{ ...job("a.ts"), loader: broken }, job("a.ts")], { maxWorkers: 1 })
+      assert.strictEqual(summary.passed, 1)
+      assert.strictEqual(summary.failed, 1)
+      assert.include(Cause.pretty((summary.failures[0] as TestEvent.FileFailed).cause), "the loader did not start")
+    }).pipe(Test.provide(inMemory(files)))
+  ]),
   Test.test("a file that exports no tests fails", function*() {
     const summary = yield* TestRunner.run([job("empty.ts")])
     assert.strictEqual(summary.failed, 1)

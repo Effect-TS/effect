@@ -63,6 +63,64 @@ const failingTimes = Effect.fnUntraced(function*(failures: number) {
   return { runs, body }
 })
 
+const cases: ReadonlyArray<
+  readonly [
+    string,
+    Test.Spec,
+    boolean
+  ]
+> = [
+  ["an expected failure passes", Test.test("t", Effect.fail("nope")).pipe(Test.failing()), true],
+  ["an unexpected success fails", Test.test("t", Effect.void).pipe(Test.failing()), false],
+  [
+    "a failure the predicate accepts passes",
+    Test.test("t", Effect.fail("nope")).pipe(Test.failing((f) => Cause.squash(f.cause) === "nope")),
+    true
+  ],
+  [
+    "a failure the predicate rejects fails",
+    Test.test("t", Effect.fail("other")).pipe(Test.failing((f) => Cause.squash(f.cause) === "nope")),
+    false
+  ],
+  [
+    "a timeout inside it is the expected failure",
+    Test.test("t", Effect.never).pipe(Test.timeout(10), Test.failing()),
+    true
+  ]
+]
+
+const passing: ReadonlyArray<readonly [string, Test.Spec<never>]> = [
+  ["an Effect", Test.test("t", Effect.succeed(1))],
+  [
+    "a generator function",
+    Test.test("t", function*() {
+      yield* Effect.succeed(1)
+    })
+  ],
+  ["a plain function given to Test.fn", Test.fn("t", () => {})],
+  ["an async function given to Test.fn", Test.fn("t", async () => 1)]
+]
+const failing: ReadonlyArray<readonly [string, Test.Spec<never>, unknown]> = [
+  ["a typed failure", Test.test("t", Effect.fail("nope")), "nope"],
+  ["a defect", Test.test("t", Effect.die(boom)), boom],
+  [
+    "a generator function that throws",
+    Test.test("t", function*() {
+      yield* Effect.void
+      throw boom
+    }),
+    boom
+  ],
+  [
+    "a plain function that throws, given to Test.fn",
+    Test.fn("t", () => {
+      throw boom
+    }),
+    boom
+  ],
+  ["a rejected Promise, given to Test.fn", Test.fn("t", () => Promise.reject(boom)), boom]
+]
+
 export const test = Test.suite("Test", [
   Test.suite("structure", [
     Test.test("a test is a labeled test case, and a suite a labeled group", function*() {
@@ -74,15 +132,6 @@ export const test = Test.suite("Test", [
       assert.strictEqual(group.specs.length, 1)
       assert.strictEqual(group.specs[0]._tag, "Labeled")
       assert.strictEqual((group.specs[0] as Test.Labeled).spec._tag, "Case")
-    }),
-    Test.test("children given as a generator function are produced only when the suite runs", function*() {
-      let produced = 0
-      const spec = Test.suite("dynamic", function*() {
-        produced++
-        return [Test.test("a", Effect.void)]
-      })
-      assert.strictEqual((spec as Test.Labeled).spec._tag, "Dynamic")
-      assert.strictEqual(produced, 0)
     }),
     Test.test("per-test aspects keep the shape of the tree", function*() {
       const spec = Test.suite("s", [Test.test("a", Effect.void)]).pipe(
@@ -113,69 +162,36 @@ export const test = Test.suite("Test", [
       ], ["unit", "db"])
     })
   ]),
-  Test.suite("running a test", function*() {
-    const passing: ReadonlyArray<readonly [string, Test.Spec<never>]> = [
-      ["an Effect", Test.test("t", Effect.succeed(1))],
-      [
-        "a generator function",
-        Test.test("t", function*() {
-          yield* Effect.succeed(1)
-        })
-      ],
-      ["a plain function given to Test.fn", Test.fn("t", () => {})],
-      ["an async function given to Test.fn", Test.fn("t", async () => 1)]
-    ]
-    const failing: ReadonlyArray<readonly [string, Test.Spec<never>, unknown]> = [
-      ["a typed failure", Test.test("t", Effect.fail("nope")), "nope"],
-      ["a defect", Test.test("t", Effect.die(boom)), boom],
-      [
-        "a generator function that throws",
-        Test.test("t", function*() {
-          yield* Effect.void
-          throw boom
-        }),
-        boom
-      ],
-      [
-        "a plain function that throws, given to Test.fn",
-        Test.fn("t", () => {
-          throw boom
-        }),
-        boom
-      ],
-      ["a rejected Promise, given to Test.fn", Test.fn("t", () => Promise.reject(boom)), boom]
-    ]
-    return [
-      ...Array.from(passing).flatMap(([label, spec]) => [Test.test(`succeeds with ${label}`, function*() {
-        assert.strictEqual(successOf(yield* runCase(spec))._tag, "Succeeded")
-      })]),
-      ...Array.from(failing).flatMap(([label, spec, expected]) => [
-        Test.test(`fails holding the cause for ${label}`, function*() {
-          const failure = failureOf(yield* runCase(spec))
-          assert.strictEqual(failure._tag, "Failed")
-          assert.strictEqual(Cause.squash(failure.cause), expected)
-        })
-      ]),
-      Test.test("a body interrupting itself fails the test", function*() {
-        assert.isTrue(Cause.hasInterruptsOnly(failureOf(yield* runCase(Test.test("self", Effect.interrupt))).cause))
-      }),
-      Test.test("fibers the body forked are interrupted when the run ends", function*() {
-        const interrupted = yield* Ref.make(false)
-        const started = yield* Deferred.make<void>()
-        const exit = yield* runCase(Test.test("forks", function*() {
-          yield* Effect.forkChild(
-            Deferred.succeed(started, undefined).pipe(
-              Effect.andThen(Effect.never),
-              Effect.onInterrupt(() => Ref.set(interrupted, true))
-            )
-          )
-          yield* Deferred.await(started)
-        }))
-        assert.strictEqual(successOf(exit)._tag, "Succeeded")
-        assert.isTrue(yield* Ref.get(interrupted))
+  Test.suite("running a test", [
+    ...Array.from(passing).flatMap(([label, spec]) => [Test.test(`succeeds with ${label}`, function*() {
+      assert.strictEqual(successOf(yield* runCase(spec))._tag, "Succeeded")
+    })]),
+    ...Array.from(failing).flatMap(([label, spec, expected]) => [
+      Test.test(`fails holding the cause for ${label}`, function*() {
+        const failure = failureOf(yield* runCase(spec))
+        assert.strictEqual(failure._tag, "Failed")
+        assert.strictEqual(Cause.squash(failure.cause), expected)
       })
-    ]
-  }),
+    ]),
+    Test.test("a body interrupting itself fails the test", function*() {
+      assert.isTrue(Cause.hasInterruptsOnly(failureOf(yield* runCase(Test.test("self", Effect.interrupt))).cause))
+    }),
+    Test.test("fibers the body forked are interrupted when the run ends", function*() {
+      const interrupted = yield* Ref.make(false)
+      const started = yield* Deferred.make<void>()
+      const exit = yield* runCase(Test.test("forks", function*() {
+        yield* Effect.forkChild(
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Ref.set(interrupted, true))
+          )
+        )
+        yield* Deferred.await(started)
+      }))
+      assert.strictEqual(successOf(exit)._tag, "Succeeded")
+      assert.isTrue(yield* Ref.get(interrupted))
+    })
+  ]),
   Test.suite("timeout", [
     Test.test("fails the run in real time under a TestClock with a TimeoutError", function*() {
       const failure = failureOf(yield* runCase(Test.test("slow", Effect.never).pipe(Test.timeout(10))))
@@ -285,44 +301,17 @@ export const test = Test.suite("Test", [
       assert.deepStrictEqual(times, [0, 3_600_000])
     })
   ]),
-  Test.suite("failing", function*() {
-    const cases: ReadonlyArray<
-      readonly [
-        string,
-        Test.Spec,
-        boolean
-      ]
-    > = [
-      ["an expected failure passes", Test.test("t", Effect.fail("nope")).pipe(Test.failing()), true],
-      ["an unexpected success fails", Test.test("t", Effect.void).pipe(Test.failing()), false],
-      [
-        "a failure the predicate accepts passes",
-        Test.test("t", Effect.fail("nope")).pipe(Test.failing((f) => Cause.squash(f.cause) === "nope")),
-        true
-      ],
-      [
-        "a failure the predicate rejects fails",
-        Test.test("t", Effect.fail("other")).pipe(Test.failing((f) => Cause.squash(f.cause) === "nope")),
-        false
-      ],
-      [
-        "a timeout inside it is the expected failure",
-        Test.test("t", Effect.never).pipe(Test.timeout(10), Test.failing()),
-        true
-      ]
-    ]
-    return [
-      ...Array.from(cases).flatMap(([label, spec, passes]) => [Test.test(label, function*() {
-        assert.strictEqual(Exit.isSuccess(yield* runCase(spec)), passes)
-      })]),
-      Test.test("an ignored test stays ignored", function*() {
-        assert.strictEqual(
-          successOf(yield* runCase(Test.test("t", Effect.void).pipe(Test.ignore, Test.failing())))._tag,
-          "Ignored"
-        )
-      })
-    ]
-  }),
+  Test.suite("failing", [
+    ...Array.from(cases).flatMap(([label, spec, passes]) => [Test.test(label, function*() {
+      assert.strictEqual(Exit.isSuccess(yield* runCase(spec)), passes)
+    })]),
+    Test.test("an ignored test stays ignored", function*() {
+      assert.strictEqual(
+        successOf(yield* runCase(Test.test("t", Effect.void).pipe(Test.ignore, Test.failing())))._tag,
+        "Ignored"
+      )
+    })
+  ]),
   Test.suite("ignore", [
     Test.test("an ignored test reports Ignored without running", function*() {
       const ran = yield* Ref.make(false)
@@ -330,13 +319,9 @@ export const test = Test.suite("Test", [
       assert.strictEqual(successOf(exit)._tag, "Ignored")
       assert.isFalse(yield* Ref.get(ran))
     }),
-    Test.test("removes setup beneath and empties dynamic suites", function*() {
+    Test.test("removes setup beneath", function*() {
       const shared = Test.suite("s", [Test.test("t", Effect.void)]).pipe(Test.beforeAll(Effect.void), Test.ignore)
       assert.strictEqual(shared._tag, "Labeled")
-      const dynamic = Test.suite("d", Effect.sync(() => [Test.test("t", Effect.void)])).pipe(Test.ignore)
-      const group = (dynamic as Test.Labeled).spec
-      assert.strictEqual(group._tag, "Multiple")
-      assert.strictEqual((group as Test.Multiple).specs.length, 0)
     })
   ]),
   Test.suite("aroundEach and aroundAll", [

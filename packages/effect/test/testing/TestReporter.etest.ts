@@ -55,6 +55,26 @@ const workers = workersFor(files)
 
 const job = (file: string): TestRunner.Job => ({ file, project: "unit", isolate: false })
 
+class NotFound extends Data.TaggedError("NotFound")<{
+  readonly id: number
+}> {
+}
+const thrown = (f: () => void): unknown => {
+  try {
+    f()
+  } catch (error) {
+    return error
+  }
+}
+// A cause as it arrives from a worker, over JSON
+const crossed = (cause: Cause.Cause<unknown>) => {
+  const codec = Schema.toCodecJson(TestResult.FailureCause)
+  return Schema.decodeUnknownSync(codec)(JSON.parse(JSON.stringify(Schema.encodeSync(codec)(cause))))
+}
+const render = (
+  cause: Cause.Cause<unknown>
+) => [TestReporter.renderCause(cause), TestReporter.renderCause(crossed(cause))]
+
 export const testReporter = Test.suite("TestReporter", [
   Test.test("console writes each file when it ends, with its failures, and the counts at the end", function*() {
     const reporter = yield* TestReporter.console({ root: "/repo" })
@@ -117,50 +137,29 @@ export const testReporter = Test.suite("TestReporter", [
     assert.include(yield* run("all"), "✓ passes\n      Output:\n        INFO: all good")
     assert.notInclude(yield* run("none"), "Output:")
   }),
-  Test.suite("renderCause", function*() {
-    class NotFound extends Data.TaggedError("NotFound")<{
-      readonly id: number
-    }> {
-    }
-    const thrown = (f: () => void): unknown => {
-      try {
-        f()
-      } catch (error) {
-        return error
+  Test.suite("renderCause", [
+    Test.test("renders an error's name and message, here and after crossing from a worker", function*() {
+      for (const text of render(Cause.fail(new NotFound({ id: 1 })))) {
+        assert.match(text, /^NotFound\n {2}at /)
       }
-    }
-    // A cause as it arrives from a worker, over JSON
-    const crossed = (cause: Cause.Cause<unknown>) => {
-      const codec = Schema.toCodecJson(TestResult.FailureCause)
-      return Schema.decodeUnknownSync(codec)(JSON.parse(JSON.stringify(Schema.encodeSync(codec)(cause))))
-    }
-    const render = (
-      cause: Cause.Cause<unknown>
-    ) => [TestReporter.renderCause(cause), TestReporter.renderCause(crossed(cause))]
-    return [
-      Test.test("renders an error's name and message, here and after crossing from a worker", function*() {
-        for (const text of render(Cause.fail(new NotFound({ id: 1 })))) {
-          assert.match(text, /^NotFound\n {2}at /)
-        }
-        const nodeAssertion = thrown(() => Assert.deepStrictEqual({ a: 1 }, { a: 2 }))
-        for (const text of render(Cause.die(nodeAssertion))) {
-          assert.match(text, /^AssertionError: /)
-          assert.include(text, "+ actual - expected")
-        }
-      }),
-      Test.test("renders causes, without stack frames of the runtime and Effect", function*() {
-        const error = new Error("outer", { cause: new TypeError("inner") })
-        for (const text of render(Cause.die(error))) {
-          assert.match(text, /^Error: outer\n {2}at .*TestReporter\.etest\.ts/)
-          assert.match(text, /Caused by: TypeError: inner/)
-          assert.notMatch(text, /node:internal|\/effect\/src\//)
-        }
-      }),
-      Test.test("renders other values formatted", function*() {
-        assert.deepStrictEqual(render(Cause.fail("not a number")), ["not a number", "not a number"])
-        assert.deepStrictEqual(render(Cause.fail({ code: 42 })), ["{\"code\":42}", "{\"code\":42}"])
-        assert.strictEqual(TestReporter.renderCause(Cause.interrupt()), "interrupted")
-      })
-    ]
-  })
+      const nodeAssertion = thrown(() => Assert.deepStrictEqual({ a: 1 }, { a: 2 }))
+      for (const text of render(Cause.die(nodeAssertion))) {
+        assert.match(text, /^AssertionError: /)
+        assert.include(text, "+ actual - expected")
+      }
+    }),
+    Test.test("renders causes, without stack frames of the runtime and Effect", function*() {
+      const error = new Error("outer", { cause: new TypeError("inner") })
+      for (const text of render(Cause.die(error))) {
+        assert.match(text, /^Error: outer\n {2}at .*TestReporter\.etest\.ts/)
+        assert.match(text, /Caused by: TypeError: inner/)
+        assert.notMatch(text, /node:internal|\/effect\/src\//)
+      }
+    }),
+    Test.test("renders other values formatted", function*() {
+      assert.deepStrictEqual(render(Cause.fail("not a number")), ["not a number", "not a number"])
+      assert.deepStrictEqual(render(Cause.fail({ code: 42 })), ["{\"code\":42}", "{\"code\":42}"])
+      assert.strictEqual(TestReporter.renderCause(Cause.interrupt()), "interrupted")
+    })
+  ])
 ]) satisfies Test.Spec<never>

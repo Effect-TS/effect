@@ -63,9 +63,8 @@ export interface Test {
 }
 
 /**
- * A suite of a file: `"running"` until it ends, or `"failed"` when it could
- * not produce its tests (`TestEvent.SuiteFailed`), with `failure` as the
- * cause.
+ * A suite of a file: `"running"` until it ends, or `"failed"` when it failed
+ * as a whole (`TestEvent.SuiteFailed`), with `failure` as the cause.
  *
  * @stability unstable
  * @category models

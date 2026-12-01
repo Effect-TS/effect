@@ -94,9 +94,7 @@ export type SpecsServices<S> = S extends Test.Spec.Any ? Test.Spec.Services<S>
  *
  * Tests that are not selected are left out, with no events, and setup with
  * nothing selected beneath does not run. Ids are positions in the whole spec,
- * so a test keeps its id however it is selected. The children of a dynamic
- * suite are only known once it runs, so the suite runs whenever its tests could
- * be selected.
+ * so a test keeps its id however it is selected.
  *
  * @stability unstable
  * @category files
@@ -138,7 +136,7 @@ const isTestSelected = (
   return selection.name === undefined || labels.join(" ").includes(selection.name)
 }
 
-// Whether `spec`, at `id`, has or may produce a selected test.
+// Whether `spec`, at `id`, has a selected test.
 const hasSelected = (
   spec: Test.Spec<any>,
   id: string,
@@ -153,9 +151,6 @@ const hasSelected = (
       return hasSelected(spec.spec, id, labels, selection)
     case "Multiple":
       return spec.specs.some((child, index) => hasSelected(child, childId(id, index), labels, selection))
-    case "Dynamic":
-      return !isNonEmpty(selection.ids) ||
-        selection.ids.some((selected) => isWithin(id, selected) || isWithin(selected, id))
     case "Case":
       return isTestSelected(selection, id, labels, spec.annotations)
   }
@@ -338,7 +333,7 @@ const runAttempts = (
     return last
   })
 
-// Walks `spec` when it has or may produce a selected test.
+// Walks `spec` when it has a selected test.
 const walkSelected = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, any> =>
   at.run.selection === undefined || hasSelected(spec, at.id, at.labels, at.run.selection)
     ? walk(spec, at)
@@ -389,18 +384,6 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
           onSuccess: (context) => walk(spec.spec, { ...at, provided: Context.merge(at.provided, context) })
         }))
       })
-    case "Dynamic": {
-      const suiteFailed = (cause: Cause.Cause<unknown>) => run.emit({ _tag: "SuiteFailed", id, labels, cause })
-      return Effect.suspend(() => {
-        if (hasBailed(run)) return Effect.void
-        if (at.setupFailure !== undefined) return suiteFailed(at.setupFailure)
-        const recorder = TestAnnotation.makeRecorder()
-        return Effect.scoped(Effect.matchCauseEffect(withEnvironment(spec.spec, at, recorder), {
-          onFailure: (cause) => suiteFailed(causeOf(cause)),
-          onSuccess: (child) => walkSelected(child, at)
-        }))
-      })
-    }
     case "Case":
       if (run.selection !== undefined && !isTestSelected(run.selection, id, labels, spec.annotations)) {
         return Effect.void
@@ -460,7 +443,7 @@ export class NoTestsError extends Data.TaggedError("NoTestsError")<{}> {
   }
 }
 
-// Whether `spec` has a test, or a dynamic suite that may produce one
+// Whether `spec` has a test
 const definesTests = (spec: Test.Spec<any>): boolean => {
   switch (spec._tag) {
     case "Labeled":
@@ -469,7 +452,6 @@ const definesTests = (spec: Test.Spec<any>): boolean => {
       return definesTests(spec.spec)
     case "Multiple":
       return spec.specs.some(definesTests)
-    case "Dynamic":
     case "Case":
       return true
   }
@@ -544,7 +526,6 @@ const walkSpecs = (
  *   and its `Scope` closes as soon as everything beneath has run. When it
  *   fails, nothing beneath runs and every test beneath fails with its cause
  *   and with what it recorded.
- * - A dynamic suite produces its children when the run reaches it.
  * - `onEvent` sees every `TestEvent.Event` as it happens; events from groups
  *   running at once interleave. Every `TestEvent.TestStarted` and
  *   `TestEvent.SuiteStarted` is followed by its end, even when the run is
