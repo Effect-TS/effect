@@ -4031,7 +4031,7 @@ interface Entry {
   deferred: Trigger | undefined
   /** The parent span of the latest invalidation (or dropped fetch) deferred under a live patch. */
   deferredParent: queryCore.SpanContext | undefined
-  /** The watcher path of the first watch or `loadMore` deferred under a live patch or hydration window. */
+  /** The watcher path that came with `deferred`, or of a `loadMore` held by a hydration window. */
   deferredWatcher: string | undefined
   /** The caller-only fetch `get` callers join, while a patch is live. */
   shared: Shared | undefined
@@ -4872,8 +4872,10 @@ const listOps: ListOps = {
     } else {
       entry.target = Math.max(entry.target ?? held, held + 1)
       if (env.hasLive(entry)) {
-        entry.deferred ??= "loadMore"
-        entry.deferredWatcher ??= watcher
+        if (entry.deferred === undefined) {
+          entry.deferred = "loadMore"
+          entry.deferredWatcher = watcher
+        }
       } else if (env.inWindow(entry)) {
         entry.deferredWatcher ??= watcher
       } else if (env.fetches) {
@@ -5718,6 +5720,12 @@ const buildCache = (
     draining.set(drainKey(entry), fetch.fiber)
     fetch.fiber.interruptUnsafe()
   }
+  /** The first trigger held back by a live patch, and its watcher: a later trigger doesn't lend it its own. */
+  const holdBack = (entry: Entry, trigger: Trigger, watcher: string | undefined): void => {
+    if (entry.deferred !== undefined) return
+    entry.deferred = trigger
+    entry.deferredWatcher = watcher
+  }
   /**
    * One fetch per entry: a caller that finds one in flight joins it. Under a
    * live patch nothing fetches, and the first trigger is kept for the check
@@ -5733,9 +5741,8 @@ const buildCache = (
     if (entry.fetch !== undefined || disposed || !fetches) return
     if (settleOnce && entry.result !== undefined) return
     if (hasLive(entry)) {
-      entry.deferred ??= trigger
+      holdBack(entry, trigger, watcher)
       if (parent !== undefined) entry.deferredParent = parent
-      entry.deferredWatcher ??= watcher
       return
     }
     startFetch(entry, trigger, build, false, false, parent, watcher)
@@ -6396,13 +6403,14 @@ const buildCache = (
     if (entry.result !== undefined) entry.invalidated = true
     // Under a live patch the refetch waits for the last live owner.
     if (hasLive(entry)) {
-      entry.deferred ??= cause
+      holdBack(entry, cause, undefined)
       entry.deferredParent = parent
       return
     }
-    // A refetch held back by a patch keeps the trigger it was held with.
-    const trigger = entry.deferred ?? cause
-    const deferredWatcher = entry.deferredWatcher
+    // A refetch held back by a patch keeps the trigger it was held with, and its watcher.
+    const deferred = entry.deferred
+    const trigger = deferred ?? cause
+    const deferredWatcher = deferred === undefined ? undefined : entry.deferredWatcher
     entry.deferred = undefined
     entry.deferredParent = undefined
     entry.deferredWatcher = undefined
@@ -6474,7 +6482,8 @@ const buildCache = (
               deferred ?? "invalidation",
               build,
               deferredParent,
-              deferredWatcher
+              // Without a held trigger, the watcher is a hydration window's load more, not this refetch's.
+              deferred === undefined ? undefined : deferredWatcher
             )
           }
         } else if (
@@ -6571,7 +6580,7 @@ const buildCache = (
         // Under another run's live patch it isn't stored, and the entry goes stale.
         entry.touched = ++seq
         if (entry.result !== undefined) entry.invalidated = true
-        entry.deferred ??= "invalidation"
+        holdBack(entry, "invalidation", undefined)
         entry.deferredParent = run.span
         continue
       }
@@ -6698,9 +6707,8 @@ const buildCache = (
       const fetch = entry.fetch
       if (fetch !== undefined) {
         dropFetch(entry, fetch)
-        entry.deferred ??= fetch.trigger
+        holdBack(entry, fetch.trigger, fetch.watcher)
         entry.deferredParent ??= fetch.parent
-        entry.deferredWatcher ??= fetch.watcher
         // A patch restarts a list's walk from the first page, once nothing holds it. A dropped append is a held
         // load more, not a restart.
         if (entry.def.list !== undefined && !fetch.append) {
