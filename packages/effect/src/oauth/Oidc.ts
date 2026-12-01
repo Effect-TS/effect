@@ -219,6 +219,8 @@ export class Client extends Context.Service<
 /**
  * Extends `OAuth.Options` with ID token verification settings.
  *
+ * **Details**
+ *
  * `audiences` adds client IDs accepted by `verifyIdToken` in `aud` and
  * `azp`. Tokens from `callback` and `refresh` must still be issued to
  * `clientId`. `clockTolerance` allows 30 seconds by default; `jwks` supplies

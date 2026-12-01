@@ -2216,7 +2216,8 @@ const crossOriginHeaders = ["authorization", "proxy-authorization", "cookie", "b
  *
  * **When to use**
  *
- * Set to `false` to prevent redirecting a request that carries credentials.
+ * Use to prevent redirecting a request that carries credentials by setting it
+ * to `false`.
  *
  * **Details**
  *
