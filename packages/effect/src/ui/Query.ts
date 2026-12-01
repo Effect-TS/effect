@@ -1438,7 +1438,7 @@ export const StreamService: <Self>() => <
 ): any =>
   queryClass(makeDef(
     name,
-    // Overridden, not left out: an options variable can still hold them.
+    // Override fetch-only options that may still be present in an options variable.
     { ...options, staleTime: 0, refetchInterval: undefined },
     undefined,
     liveOps
@@ -4950,7 +4950,7 @@ const liveOps: LiveOps = {
           const value = chunk[env.settleOnce ? 0 : chunk.length - 1]
           const result = AsyncResult.success(value, { timestamp: env.now() })
           if (entry.live === fetch) {
-            // An invalidation stays owed.
+            // Save the live value without clearing a pending invalidation.
             env.save(entry, result)
             entry.result = result
             confirmHeld(entry)

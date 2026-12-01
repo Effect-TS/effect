@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-`Query.StreamService` now accepts `persist: true`, saving the latest raw stream value via `QueryPersistence` and restoring it as a stale `Success` while reconnecting.
+`Query.StreamService` now accepts `persist: true` with `QueryPersistence` to show the latest saved stream value as a stale `Success` while reconnecting, until the first live value replaces it. Optimistic patches are not persisted.
