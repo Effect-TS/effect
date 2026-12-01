@@ -4,13 +4,12 @@ import { Argument, CliError, Command, Flag, Param, Primitive, Prompt, TerminalCa
 import * as Lexer from "effect/cli/internal/lexer"
 import * as Parser from "effect/cli/internal/parser"
 import { ChildProcessSpawner } from "effect/process"
-import { TestConsole } from "effect/testing"
-import * as MockTerminal from "./services/MockTerminal.ts"
+import { TestConsole, TestTerminal } from "effect/testing"
 
 const ConsoleLayer = TestConsole.layer
 const FileSystemLayer = FileSystem.layerNoop({})
 const PathLayer = Path.layer
-const TerminalLayer = MockTerminal.layer
+const TerminalLayer = TestTerminal.layer()
 const StdioLayer = Stdio.layerTest({})
 const TerminalCapabilitiesLayer = Layer.succeed(TerminalCapabilities.TerminalCapabilities, {
   canColor: false,
@@ -203,8 +202,8 @@ describe("Param", () => {
         const prompt = Prompt.String({ message: "Name" })
         const flag = Flag.String("name").pipe(Flag.withFallbackPrompt(prompt))
 
-        yield* MockTerminal.inputText("Chandra")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("Chandra")
+        yield* TestTerminal.inputKey("enter")
 
         const [remaining, value] = yield* flag.parse({
           flags: {},
@@ -233,8 +232,8 @@ describe("Param", () => {
         const prompt = Prompt.String({ message: "File" })
         const argument = Argument.String("file").pipe(Argument.withFallbackPrompt(prompt))
 
-        yield* MockTerminal.inputText("notes.txt")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("notes.txt")
+        yield* TestTerminal.inputKey("enter")
 
         const [remaining, value] = yield* argument.parse({
           flags: {},
@@ -262,8 +261,8 @@ describe("Param", () => {
         assert.strictEqual(provided, "Ava")
         assert.strictEqual(yield* Ref.get(calls), 0)
 
-        yield* MockTerminal.inputText("Mia")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("Mia")
+        yield* TestTerminal.inputKey("enter")
 
         const [remaining, prompted] = yield* flag.parse({
           flags: {},
@@ -293,8 +292,8 @@ describe("Param", () => {
         assert.deepStrictEqual(providedRemaining, ["tail"])
         assert.strictEqual(yield* Ref.get(calls), 0)
 
-        yield* MockTerminal.inputText("draft.md")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("draft.md")
+        yield* TestTerminal.inputKey("enter")
 
         const [promptedRemaining, prompted] = yield* argument.parse({
           flags: {},
@@ -376,7 +375,7 @@ describe("Param", () => {
         const prompt = Prompt.Confirm({ message: "Verbose" })
         const flag = Flag.Boolean("verbose").pipe(Flag.withFallbackPrompt(prompt))
 
-        yield* MockTerminal.inputKey("y")
+        yield* TestTerminal.inputKey("y")
 
         const [, value] = yield* flag.parse({
           flags: {},
@@ -404,7 +403,7 @@ describe("Param", () => {
         const prompt = Prompt.String({ message: "Name" })
         const flag = Flag.String("name").pipe(Flag.withFallbackPrompt(prompt))
 
-        yield* MockTerminal.inputKey("c", { ctrl: true })
+        yield* TestTerminal.inputKey("c", { ctrl: true })
 
         const error = yield* Effect.flip(
           flag.parse({
@@ -421,7 +420,7 @@ describe("Param", () => {
         const prompt = Prompt.String({ message: "File" })
         const argument = Argument.String("file").pipe(Argument.withFallbackPrompt(prompt))
 
-        yield* MockTerminal.inputKey("c", { ctrl: true })
+        yield* TestTerminal.inputKey("c", { ctrl: true })
 
         const error = yield* Effect.flip(
           argument.parse({
@@ -444,7 +443,7 @@ describe("Param", () => {
         const argument = Argument.String("file").pipe(Argument.withFallbackPrompt(prompt))
 
         // Ends terminal input so a prompt that runs anyway quits instead of waiting
-        yield* MockTerminal.inputKey("c", { ctrl: true })
+        yield* TestTerminal.inputKey("c", { ctrl: true })
 
         const flagError = yield* Effect.flip(flag.parse({ flags: {}, arguments: [] }))
         const argumentError = yield* Effect.flip(argument.parse({ flags: {}, arguments: [] }))
@@ -452,7 +451,7 @@ describe("Param", () => {
         assert.instanceOf(flagError, CliError.MissingOption)
         assert.instanceOf(argumentError, CliError.MissingArgument)
         assert.strictEqual(yield* Ref.get(calls), 0)
-        assert.deepStrictEqual(yield* MockTerminal.displayLines, [])
+        assert.deepStrictEqual(yield* TestTerminal.output, [])
       }).pipe(
         Effect.provideService(TerminalCapabilities.TerminalCapabilities, {
           canColor: false,

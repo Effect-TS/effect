@@ -13,17 +13,16 @@ import {
 } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
 import { ChildProcessSpawner } from "effect/process"
-import { TestConsole } from "effect/testing"
+import { TestConsole, TestTerminal } from "effect/testing"
 import { withIgnoredProperties } from "../utils/structFields.ts"
 import * as Cli from "./fixtures/ComprehensiveCli.ts"
-import * as MockTerminal from "./services/MockTerminal.ts"
 import * as TestActions from "./services/TestActions.ts"
 
 const ActionsLayer = TestActions.layer
 const ConsoleLayer = TestConsole.layer
 const FileSystemLayer = FileSystem.layerNoop({})
 const PathLayer = Path.layer
-const TerminalLayer = MockTerminal.layer
+const TerminalLayer = TestTerminal.layer()
 const CliOutputLayer = CliOutput.layer(
   CliOutput.defaultFormatter({
     colors: false
@@ -63,9 +62,9 @@ describe("Command", () => {
       const command = Command.make("greet", { name: Flag.String("name") }, () => Effect.void)
 
       const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(Effect.forkChild)
-      yield* MockTerminal.inputText("Alice")
-      yield* MockTerminal.inputKey("enter")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("Alice")
+      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
       yield* Fiber.join(fiber)
 
       const logs = (yield* TestConsole.logLines).join("\n")
@@ -156,10 +155,10 @@ describe("Command", () => {
             })))
 
         const fiber = yield* Command.runWith(command, { version: "1.0.0" })([]).pipe(Effect.forkChild)
-        yield* MockTerminal.inputText("Alice")
-        yield* MockTerminal.inputKey("enter")
-        yield* MockTerminal.inputText("2")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("Alice")
+        yield* TestTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("2")
+        yield* TestTerminal.inputKey("enter")
         yield* Fiber.join(fiber)
 
         assert.deepStrictEqual(captured, [["greet", "--name", "Alice", "--", "2"]])
@@ -173,13 +172,13 @@ describe("Command", () => {
         }, ({ name }) => Effect.sync(() => captured.push(name)))
 
         const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(Effect.forkChild)
-        yield* MockTerminal.inputText("Alice Smith")
-        yield* MockTerminal.inputKey("enter")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("Alice Smith")
+        yield* TestTerminal.inputKey("enter")
+        yield* TestTerminal.inputKey("enter")
         yield* Fiber.join(fiber)
 
         assert.deepStrictEqual(captured, ["Alice Smith"])
-        const output = [...yield* TestConsole.logLines, ...yield* MockTerminal.displayLines].join("\n")
+        const output = [...yield* TestConsole.logLines, ...yield* TestTerminal.output].join("\n")
         assert.include(output, "Command wizard")
         assert.include(output, "Build a command interactively. Press Ctrl+C to cancel.")
         assert.include(output, "Current command")
@@ -213,13 +212,13 @@ describe("Command", () => {
         }, ({ offset }) => Effect.sync(() => captured.push(offset)))
 
         const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(Effect.forkChild)
-        yield* MockTerminal.inputText("-2")
-        yield* MockTerminal.inputKey("enter")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("-2")
+        yield* TestTerminal.inputKey("enter")
+        yield* TestTerminal.inputKey("enter")
         yield* Fiber.join(fiber)
 
         assert.deepStrictEqual(captured, [-2])
-        const output = [...yield* TestConsole.logLines, ...yield* MockTerminal.displayLines].join("\n")
+        const output = [...yield* TestConsole.logLines, ...yield* TestTerminal.output].join("\n")
         assert.include(output, "$ demo --offset=-2")
       }).pipe(Effect.provide(TestLayer)))
 
@@ -242,8 +241,8 @@ describe("Command", () => {
           }, ({ value }) => Effect.sync(() => captured.push(value)))
 
           const fiber = yield* Command.wizard(command).pipe(Effect.forkChild)
-          yield* MockTerminal.inputText(value)
-          yield* MockTerminal.inputKey("enter")
+          yield* TestTerminal.inputText(value)
+          yield* TestTerminal.inputKey("enter")
           const args = yield* Fiber.join(fiber)
 
           assert.deepStrictEqual(args, ["demo", ...expectedArgs])
@@ -261,12 +260,12 @@ describe("Command", () => {
         }, ({ value }) => Effect.sync(() => captured.push(value)))
 
         const fiber = yield* Command.wizard(command).pipe(Effect.forkChild)
-        yield* MockTerminal.inputKey("backspace")
-        yield* MockTerminal.inputText("4")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputKey("backspace")
+        yield* TestTerminal.inputText("4")
+        yield* TestTerminal.inputKey("enter")
         for (const value of values) {
-          yield* MockTerminal.inputText(value)
-          yield* MockTerminal.inputKey("enter")
+          yield* TestTerminal.inputText(value)
+          yield* TestTerminal.inputKey("enter")
         }
         const args = yield* Fiber.join(fiber)
 
@@ -288,14 +287,14 @@ describe("Command", () => {
           }))
 
         const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(Effect.forkChild)
-        yield* MockTerminal.inputText(secret)
-        yield* MockTerminal.inputKey("enter")
-        yield* MockTerminal.inputText("alice")
-        yield* MockTerminal.inputKey("enter")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText(secret)
+        yield* TestTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("alice")
+        yield* TestTerminal.inputKey("enter")
+        yield* TestTerminal.inputKey("enter")
         yield* Fiber.join(fiber)
 
-        const output = [...yield* TestConsole.logLines, ...yield* MockTerminal.displayLines].join("\n")
+        const output = [...yield* TestConsole.logLines, ...yield* TestTerminal.output].join("\n")
         const currentCommand = output.slice(output.indexOf("Current command"), output.indexOf("Command ready"))
         const commandReady = output.slice(output.indexOf("Command ready"))
 
@@ -316,10 +315,10 @@ describe("Command", () => {
           }))
 
         const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(Effect.forkChild)
-        yield* MockTerminal.inputKey("c", { ctrl: true })
+        yield* TestTerminal.inputKey("c", { ctrl: true })
         yield* Fiber.join(fiber)
 
-        const output = [...yield* TestConsole.logLines, ...yield* MockTerminal.displayLines].join("\n")
+        const output = [...yield* TestConsole.logLines, ...yield* TestTerminal.output].join("\n")
         assert.isFalse(invoked)
         assert.include(output, "Wizard cancelled.")
       }).pipe(Effect.provide(TestLayer)))
@@ -332,11 +331,11 @@ describe("Command", () => {
         }, ({ dryRun }) => Effect.sync(() => captured.push(dryRun)))
 
         const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(Effect.forkChild)
-        yield* MockTerminal.inputKey("y")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputKey("y")
+        yield* TestTerminal.inputKey("enter")
         yield* Fiber.join(fiber)
 
-        const output = [...yield* TestConsole.logLines, ...yield* MockTerminal.displayLines].join("\n")
+        const output = [...yield* TestConsole.logLines, ...yield* TestTerminal.output].join("\n")
         assert.deepStrictEqual(captured, [true])
         assert.include(output, "Dry run (--dry-run)")
         assert.include(output, "deploy --dry-run true")
@@ -354,9 +353,9 @@ describe("Command", () => {
         const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["child", "--wizard"]).pipe(
           Effect.forkChild
         )
-        yield* MockTerminal.inputText("selected")
-        yield* MockTerminal.inputKey("enter")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("selected")
+        yield* TestTerminal.inputKey("enter")
+        yield* TestTerminal.inputKey("enter")
         yield* Fiber.join(fiber)
 
         assert.deepStrictEqual(captured, ["selected"])
@@ -376,11 +375,11 @@ describe("Command", () => {
           "typed",
           "--wizard"
         ]).pipe(Effect.forkChild)
-        yield* MockTerminal.inputText("prompted")
-        yield* MockTerminal.inputKey("enter")
-        yield* MockTerminal.inputText("prompted")
-        yield* MockTerminal.inputKey("enter")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("prompted")
+        yield* TestTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("prompted")
+        yield* TestTerminal.inputKey("enter")
+        yield* TestTerminal.inputKey("enter")
         yield* Fiber.join(fiber)
 
         assert.deepStrictEqual(captured, [["prompted", "prompted"]])
@@ -408,9 +407,9 @@ describe("Command", () => {
           "typed",
           "--wizard"
         ]).pipe(Effect.forkChild)
-        yield* MockTerminal.inputText("false")
-        yield* MockTerminal.inputKey("enter")
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("false")
+        yield* TestTerminal.inputKey("enter")
+        yield* TestTerminal.inputKey("enter")
         yield* Fiber.join(fiber)
 
         assert.deepStrictEqual(captured, [[true, true, "false"]])
@@ -546,8 +545,8 @@ describe("Command", () => {
               })))
 
           const fiber = yield* Command.runWith(command, { version: "1.0.0" })([]).pipe(Effect.forkChild)
-          yield* MockTerminal.inputKey("down")
-          yield* MockTerminal.inputKey("enter")
+          yield* TestTerminal.inputKey("down")
+          yield* TestTerminal.inputKey("enter")
           yield* Fiber.join(fiber)
 
           assert.deepStrictEqual(captured, [["app", "--watch=until-done"]])
@@ -1136,7 +1135,7 @@ describe("Command", () => {
           Effect.flip,
           Effect.forkChild
         )
-        yield* MockTerminal.inputKey("enter")
+        yield* TestTerminal.inputKey("enter")
         const error = yield* Fiber.join(fiber)
 
         assert.strictEqual(error, failure)
