@@ -1232,7 +1232,7 @@ const PageTypeId = "~effect/ui/Router/Page" as const
  */
 export interface Page<out R = never> {
   readonly [PageTypeId]: { readonly _R: Types.Covariant<R> }
-  readonly component: Component.Mountable.Any
+  readonly component: Component.Mountable.Any | Component.Lazy.Any
   readonly props: unknown
 }
 
@@ -1247,12 +1247,19 @@ export interface Page<out R = never> {
 export type PageRequirements<C> = C extends unknown ? Component.QueryServices<Component.Queries<C>>
   : never
 
-// A `Mountable` has its Model erased, and with it the queries `Router.page` adds to the declarer. Checked
-// per member, so a union with one erased member is rejected too.
-type PageInput<C> = true extends (C extends unknown ? IsErased<Component.Model<C>> : never) ? ErasedPage
+// Reject erased query types so the declarer cannot omit required services, even for one member of a union.
+type PageInput<C> = true extends (
+  C extends Component.Lazy.Members<infer _P, infer _E, infer _R, infer _Sl, infer L> ? unknown extends L ? true : false
+    : IsErased<Component.Model<C>>
+) ? ErasedPage
   : unknown
 
 type IsErased<M> = [M] extends [never] ? true : 0 extends (1 & M) ? true : false
+
+// The props every member of a union of pages takes, since the walk can't tell which one it has.
+type PageProps<C> = (C extends unknown ? (props: Component.Props<C>) => void : never) extends (props: infer P) => void ?
+  P
+  : never
 
 interface ErasedPage {
   readonly "Router.page needs the component's Model to find its queries. Pass the component, not a Mountable":
@@ -1260,29 +1267,33 @@ interface ErasedPage {
 }
 
 /**
- * Names a page for a `Router.prefetch` handler: a component and its props.
+ * Returns a page declaration for a `Router.prefetch` handler from an eager
+ * or lazy component and its props.
  *
  * **Details**
  *
- * The props argument is left out when the component takes none, as with
- * a component call's `props`. The page's own queries join the declaring component's
- * requirements, so a query the page provides itself is a compile error at
- * `mount`: provide it at the declarer, or return `[]` for that route.
+ * Omit props when the component takes none. The page's queries become
+ * requirements of the declaring component: provide their Layers at that
+ * component or above it, even if the page provides them itself. Otherwise,
+ * `mount` fails to typecheck. This also applies to lazy pages. To keep query
+ * Layers in the page's chunk, preload it with `preload()` and return `[]`
+ * from the prefetch handler.
  *
  * **Gotchas**
  *
  * Accepts a component built with `Component.define`, with or without
- * `Component.provide`. Rejects features and `Component.Mountable` values,
- * whose erased Model hides their queries.
+ * `Component.provide`, and a `Component.lazy` of one. Rejects features and
+ * components whose types erase their queries, including `Component.Mountable`
+ * values and lazy components that load them.
  *
  * @stability unstable
  * @category subscriptions
  * @since 4.2.0
  */
-export const page = <C extends Component.Mountable.Any>(
+export const page = <C extends Component.Mountable.Any | Component.Lazy.Any>(
   component: C & PageInput<C>,
-  ...props: {} extends Component.Props<C> ? [props?: Component.Props<C>]
-    : [props: Component.Props<C>]
+  ...props: {} extends PageProps<C> ? [props?: PageProps<C>]
+    : [props: PageProps<C>]
 ): Page<PageRequirements<C>> => ({
   [PageTypeId]: pageVariance,
   component,
@@ -1340,6 +1351,12 @@ type PageRequirement<P> = P extends Page<infer R> ? R : never
  * unless a `Component.provide` sits between the page and the component that
  * needs it. A throw from `init`, a query or `view` during the walk stops
  * that page's walk and is reported as `PrefetchThrew`.
+ *
+ * For an unloaded lazy page or child, the runtime loads its module, then
+ * walks it with the declared props. It skips the walk if the declaration
+ * was released or the declarer closed or failed. Repeated requests for the
+ * same target and props share a pending walk. Deferred walks are excluded
+ * from the checks below because navigation can settle before the module loads.
  *
  * It runs on `intent(href)`, which `BrowserRouter` calls on hover, focus
  * and touch, at most once per route every 30 seconds per declarer. A push, a

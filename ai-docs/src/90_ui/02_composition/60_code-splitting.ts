@@ -25,7 +25,12 @@ const SearchPage = Component.lazy(
   () => import("../fixtures/pages/search/SearchPage.ts").then((module) => module.SearchPage)
 )
 
-// Starting the load early is a Command like any other side effect.
+// To prefetch queries too, add a handler to `Router.prefetch`:
+// `Search: (route) => [Router.page(SearchPage, { route })]`. Link intent loads
+// the module, then prefetches its queries. Provide their Layers at the
+// declaring component or above it; providing them only inside the lazy page
+// is insufficient. This example keeps the Layers in the page's chunk and
+// uses a Command to preload only the module.
 const PreloadSearch = Command.make(
   "PreloadSearch",
   {},

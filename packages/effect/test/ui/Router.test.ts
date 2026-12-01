@@ -2107,6 +2107,169 @@ describe("Router.prefetch", { concurrent: false }, () => {
       Effect.provide(TestHost.layer())
     )
   })
+
+  // Lets a lazy component's `load` resolve.
+  const macrotask = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+
+  const gated = () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return { gate, release }
+  }
+
+  const makeLazyApp = () => {
+    const page = gated()
+    const card = gated()
+    const LazyCard = Component.lazy("LazyCard", () => card.gate.then(() => Prefetching.Card))
+    const inits = { count: 0 }
+    const CardPage = Component.define({
+      name: "CardPage",
+      props: Schema.Struct({ id: Schema.Number }),
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: { person: { query: GetPerson, args: ({ props }) => ({ id: props.id }) } }
+    }).make({
+      init: () => {
+        inits.count++
+        return {}
+      },
+      update: ($) => $.model,
+      view: (h) => LazyCard(h, { key: "card", props: { id: h.props.id + 100 }, fallback: () => h.text("card") })
+    })
+    const LazyPage = Component.lazy("LazyPage", () => page.gate.then(() => CardPage))
+    // Added to the declared id, so a run can ask for other props on the same route.
+    const shift = { by: 0 }
+    const LazyRoutes = Routes.subset(["Home", "Person"])
+    const Msg = UiSchema.TaggedEnum({ ChangedRoute: { route: LazyRoutes } })
+    const LazyApp = Component.define({
+      name: "LazyApp",
+      props: Schema.Struct({ route: LazyRoutes }),
+      model: Schema.Struct({ route: LazyRoutes }),
+      message: Msg
+    }).make({
+      init: ($) => ({ route: $.props.route }),
+      update: (_, message) => ({ route: message.route }),
+      subscriptions: ({ model }) => [
+        Router.subscription(
+          LazyRoutes,
+          model.route,
+          (route) => Msg.ChangedRoute({ route })
+        ),
+        Router.prefetch(LazyRoutes, {
+          Home: () => [],
+          Person: ({ params }) => [Router.page(LazyPage, { id: params.id + shift.by })]
+        })
+      ],
+      view: (h, model) =>
+        h.el(
+          "div",
+          LazyRoutes.match(model.route, {
+            Home: () => h.el("h1", "Home"),
+            Person: (route) =>
+              LazyPage(h, {
+                key: LazyRoutes.print(route),
+                props: { id: route.params.id },
+                fallback: () => h.text("loading")
+              })
+          })
+        )
+    })
+    const mountLazy = Effect.flatMap(
+      Router.currentRoute(LazyRoutes),
+      (route) => TestHost.mount(LazyApp, { route })
+    )
+    return { mountLazy, releasePage: page.release, releaseCard: card.release, inits, shift }
+  }
+
+  it.effect("loads a lazy page and its lazy child on intent and prefetches their queries", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const { mountLazy, releaseCard, releasePage } = makeLazyApp()
+        const router = yield* Router.Router
+        const root = yield* mountLazy
+        yield* TestHost.settle
+        yield* router.intent("/people/1")
+        assert.deepStrictEqual(fetched(root), [])
+        releasePage()
+        yield* macrotask
+        assert.deepStrictEqual(fetched(root), [["GetPerson{\"id\":1}", "prefetch"]])
+        releaseCard()
+        yield* macrotask
+        assert.deepStrictEqual(fetched(root), [
+          ["GetPerson{\"id\":1}", "prefetch"],
+          ["GetPerson{\"id\":101}", "prefetch"]
+        ])
+        yield* router.navigate("/people/1")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Card")
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+        assert.strictEqual(fetched(root).length, 2)
+      })
+    ))
+
+  it.effect("settles a navigation while a lazy page is still loading without reporting problems", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const { mountLazy, releaseCard, releasePage } = makeLazyApp()
+        const router = yield* Router.Router
+        const root = yield* mountLazy
+        yield* TestHost.settle
+        yield* router.navigate("/people/2")
+        yield* TestHost.TestHost.useSync((host) => host.drain(host.budget))
+        yield* macrotask
+        assert.strictEqual(root.text(), "loading")
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+        releasePage()
+        releaseCard()
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Card")
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+      })
+    ))
+
+  it.effect("walks a lazy page once when a click follows a hover during its load", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const { inits, mountLazy, releaseCard, releasePage } = makeLazyApp()
+        const router = yield* Router.Router
+        yield* mountLazy
+        yield* TestHost.settle
+        yield* router.intent("/people/1")
+        yield* router.navigate("/people/1")
+        releasePage()
+        releaseCard()
+        yield* TestHost.settle
+        // One walk and one mount.
+        assert.strictEqual(inits.count, 2)
+      })
+    ))
+
+  it.effect("walks a lazy page again when a click asks for other props during its load", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const { mountLazy, releaseCard, releasePage, shift } = makeLazyApp()
+        const router = yield* Router.Router
+        const root = yield* mountLazy
+        yield* TestHost.settle
+        yield* router.intent("/people/1")
+        shift.by = 10
+        yield* router.navigate("/people/1")
+        releasePage()
+        releaseCard()
+        yield* TestHost.settle
+        // The mount fetches person 1 itself. Person 11 is only the click's.
+        assert.deepStrictEqual(
+          fetched(root).find(([entry]) => entry === "GetPerson{\"id\":11}"),
+          ["GetPerson{\"id\":11}", "prefetch"]
+        )
+      })
+    ))
 })
 
 describe("Router throttle", { concurrent: false }, () => {
