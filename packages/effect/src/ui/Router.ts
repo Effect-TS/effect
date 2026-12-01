@@ -1690,8 +1690,10 @@ const commandLayers = Layer.mergeAll(
  *
  * The Router resolves every href through `routes`: redirects and a trailing
  * slash are replaced with the canonical URL, and an href the routes don't
- * parse is a full page load. It implements blocking, history restore and the
- * settle timing; a host adds scroll, announcements and focus in `onSettled`.
+ * parse is a full page load. The Layer dies if the start URL doesn't resolve;
+ * a `"/*"` route covers URLs under the route base. The Router implements
+ * blocking, history restore and the settle timing; a host adds scroll,
+ * announcements and focus in `onSettled`.
  *
  * History restore: unless `restore` is `false`, before leaving an entry,
  * the Router saves the encoded state of every mounted instance by path: its
