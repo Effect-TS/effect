@@ -163,11 +163,9 @@ export interface EntryOptions {
 /**
  * Options for {@link encode}.
  *
- * **Details**
- *
- * - `endOfArchive`: whether to write the two 512-byte zero blocks that mark the
- *   end of a tar archive. Defaults to `true`. Set to `false` for fragments
- *   that will be concatenated before a final archive segment.
+ * Set `endOfArchive` to `false` for intermediate fragments of a concatenated
+ * archive. Use the default, `true`, for the final fragment to append the two
+ * 512-byte zero blocks that mark the archive's end.
  *
  * @stability unstable
  * @category models
@@ -419,7 +417,9 @@ export const decode = <IE = never, Done = unknown>(): Channel.Channel<
  * header is added only for what USTAR cannot hold: a long or non-ASCII path,
  * link target, user or group name, a size of 8 GiB or more, a uid or gid above
  * `2097151`, an mtime outside the USTAR range, or custom `pax` records. The
- * archive ends with two zero blocks unless `options.endOfArchive` is `false`.
+ * archive ends with two zero blocks by default. Use `endOfArchive: false` for
+ * intermediate fragments when concatenating archives, and `encode()` for the
+ * final fragment.
  *
  * Headers, padding and body chunks below 16 KiB are gathered into output chunks
  * of up to 64 KiB, and larger body chunks pass through without copying, so
