@@ -759,6 +759,9 @@ describe("HtmlPlay", () => {
       const exit = yield* Effect.exit(p.mounted(Focus, "BUTTON"))
       const failure = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : ""
       assert.match(failure, /Counter\[a\].*Counter\[b\]/)
+      const expectExit = yield* Effect.exit(p.expectMount(Focus()))
+      assert.isTrue(Exit.isFailure(expectExit))
+      yield* p.expectMount(HtmlLocator.role("button", { name: "a" }), Focus())
       yield* p.mounted(
         HtmlLocator.role("button", { name: "b" }),
         Focus,

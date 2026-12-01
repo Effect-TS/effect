@@ -173,6 +173,11 @@ export interface Play<Model, Msg, Events, Props = never> {
    * equal to its args.
    */
   expectMount(mount: Mount.Any): Effect.Effect<void, StepError>
+  /** As `expectMount(mount)`, matching only the mount on the one element `locator` matches. */
+  expectMount(
+    locator: Locator.Locator,
+    mount: Mount.Any
+  ): Effect.Effect<void, StepError>
   /** Asserts on the elements `locator` matches, once the tree has settled. */
   expect(locator: Locator.Locator): Expect
   /**
