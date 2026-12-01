@@ -2463,8 +2463,8 @@ export const socket = (url: string, options?: {
         const writer = yield* ws.writer
         const reader = yield* ws.reader
         const queue = yield* Queue.unbounded<string>()
-        // Attach the live queue in the same step as the replay snapshot, so
-        // frames recorded during replay follow it.
+        // Attach the queue and snapshot replay without yielding. Frames encoded
+        // during replay wait in the queue until replay finishes.
         outbox = queue
         yield* Effect.forEach(replayed(), (frame) => writer.write(frame), {
           discard: true

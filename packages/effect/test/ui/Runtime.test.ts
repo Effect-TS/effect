@@ -4015,7 +4015,6 @@ describe("Runtime", () => {
             }))
           }
 
-          // Evicted replay frames must be collectable while the connection stays open.
           yield* Effect.scoped(Effect.gen(function*() {
             const drained = Deferred.makeUnsafe<void>()
             let ready = false
@@ -4067,7 +4066,7 @@ describe("Runtime", () => {
               sent.push(frame._tag)
               if (reconnecting) {
                 draw(5)
-                // Encode the new entry before replay sends the remaining backlog frames.
+                // Force encoding during replay to test ordering against queued frames.
                 dispatcher.flush()
               }
             } else {
