@@ -1,9 +1,10 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Stream } from "effect"
 import type { Duration } from "effect"
+import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
-import { Query } from "effect/ui"
+import { Query, QueryPersistence } from "effect/ui"
 import { TestQuery } from "effect/ui/testing"
 
 const Note = Schema.Struct({ id: Schema.String, title: Schema.String })
@@ -39,6 +40,34 @@ interface NoteStream {
   closed: boolean
 }
 
+const openNoteStream =
+  (streams: Array<NoteStream>) => ({ id }: { readonly id: string }) =>
+    Stream.callback<Note, string>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const handle: NoteStream = {
+            id,
+            emit: (title) => {
+              Queue.offerUnsafe(queue, { id, title })
+            },
+            fail: (error) => {
+              Queue.failCauseUnsafe(queue, Cause.fail(error))
+            },
+            end: () => {
+              Queue.endUnsafe(queue)
+            },
+            closed: false
+          }
+          streams.push(handle)
+          return handle
+        }),
+        (handle) =>
+          Effect.sync(() => {
+            handle.closed = true
+          })
+      )
+    )
+
 const makeNotes = (options: {
   readonly idleTimeToLive?: Duration.Input
   readonly refetchInterval?: Duration.Input
@@ -57,33 +86,7 @@ const makeNotes = (options: {
       ...options
     }
   ) {
-    static readonly layer = this.toLayer(({ id }) =>
-      Stream.callback<Note, string>((queue) =>
-        Effect.acquireRelease(
-          Effect.sync(() => {
-            const handle: NoteStream = {
-              id,
-              emit: (title) => {
-                Queue.offerUnsafe(queue, { id, title })
-              },
-              fail: (error) => {
-                Queue.failCauseUnsafe(queue, Cause.fail(error))
-              },
-              end: () => {
-                Queue.endUnsafe(queue)
-              },
-              closed: false
-            }
-            streams.push(handle)
-            return handle
-          }),
-          (handle) =>
-            Effect.sync(() => {
-              handle.closed = true
-            })
-        )
-      )
-    )
+    static readonly layer = this.toLayer(openNoteStream(streams))
   }
   return {
     streams,
@@ -107,8 +110,14 @@ const watch = Effect.fnUntraced(
 )
 
 // Watches note "1" with its patched view, as a component does, and issues runs that append to its title.
-const watchPatched = Effect.fnUntraced(function*(
-  GetNote: ReturnType<typeof makeNotes>["GetNote"]
+const watchPatched = Effect.fnUntraced(function*<Self, Name extends string>(
+  GetNote: Query.StreamService<
+    Self,
+    Name,
+    Schema.Struct<{ readonly id: typeof Schema.String }>,
+    typeof Note,
+    typeof Schema.String
+  >
 ) {
   const cache = Query.internals(yield* Query.Cache)
   const fetcher = (yield* GetNote) as unknown as (
@@ -372,5 +381,49 @@ describe("Stream queries", () => {
       assert.strictEqual(streams.length, 3)
       assert.isTrue((yield* TestQuery.entry(GetNote, { id: "2" }))?.stale)
     }).pipe(provide, Effect.provide(Reactivity.layer))
+  })
+
+  it.effect("persists the latest raw stream value across sessions without active patches, shows it stale while reconnecting, and replaces it on the first live emission", () => {
+    const streams: Array<NoteStream> = []
+    class GetNote extends Query.StreamService<GetNote>()("notes/Persisted", {
+      args: { id: Schema.String },
+      success: Note,
+      error: Schema.String,
+      persist: true
+    }) {
+      static readonly layer = this.toLayer(openNoteStream(streams))
+    }
+    return Effect.gen(function*() {
+      const store = yield* KeyValueStore.KeyValueStore
+      const session = Layer.merge(GetNote.layer, TestQuery.layer()).pipe(
+        Layer.provide(
+          QueryPersistence.layerKvs({ prefix: "notes", maxAge: "7 days" })
+        ),
+        Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore, store))
+      )
+
+      yield* Effect.gen(function*() {
+        const { edit, seen } = yield* watchPatched(GetNote)
+        streams[0].emit("v1")
+        yield* flush
+
+        edit("!")
+        streams[0].emit("v2")
+        yield* flush
+        assert.deepStrictEqual(seen, ["v1", "v1! patched", "v2! patched"])
+      }).pipe(Effect.scoped, Effect.provide(session))
+
+      yield* Effect.gen(function*() {
+        const watched = yield* watch(GetNote.changes({ id: "1" }))
+        assert.strictEqual(streams.length, 2)
+        assert.deepStrictEqual(watched.seen, ["v2 waiting"])
+        assert.isTrue((yield* TestQuery.entry(GetNote, { id: "1" }))?.stale)
+
+        streams[1].emit("v3")
+        yield* flush
+        assert.deepStrictEqual(watched.seen, ["v2 waiting", "v3"])
+        assert.isFalse((yield* TestQuery.entry(GetNote, { id: "1" }))?.stale)
+      }).pipe(Effect.scoped, Effect.provide(session))
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 })
