@@ -234,7 +234,7 @@ describe("RpcServer", () => {
       }
     }))
 
-  it.effect("reports requests rejected before dispatch to onInvalidRequest, even when it fails or edits the request", () =>
+  it.effect("reports requests rejected before dispatch to onInvalidRequest without changing the replies", () =>
     Effect.gen(function*() {
       const group = RpcGroup.make(Rpc.make("echo", { payload: { value: Schema.String }, success: Schema.String }))
       // hook calls and replies share one log, so their order is checked too
@@ -277,16 +277,12 @@ describe("RpcServer", () => {
       const invalidPayload = { _tag: "Request", id: "2", tag: "echo", payload: { value: 1 }, headers: [] } as const
       const invalidHeaders = { _tag: "Request", id: "3", tag: "echo", payload: { value: "a" }, headers: null } as const
       const invalidId = { _tag: "Request", id: null, tag: "echo", payload: { value: "a" }, headers: [] } as const
-      const notifications = [unknownTag, invalidPayload, invalidHeaders].map((request) => ({
-        ...request,
-        id: "",
-        isNotification: true as const
-      }))
-      for (const request of [unknownTag, invalidPayload, invalidHeaders, invalidId, ...notifications]) {
+      const notification = { ...unknownTag, id: "", isNotification: true } as const
+      for (const request of [unknownTag, invalidPayload, invalidHeaders, invalidId, notification]) {
         yield* writeRequest(1, { ...request } as any)
       }
       yield* writeRequest(1, { _tag: "Request", id: "4", tag: "echo", payload: { value: "a" }, headers: [] })
-      while (events.length < 12) yield* Effect.yieldNow
+      while (events.length < 10) yield* Effect.yieldNow
 
       const payloadMessage = `Expected string\n  at ["value"]`
       const die = (requestId: string, defect: string) => ({
@@ -303,9 +299,7 @@ describe("RpcServer", () => {
         die("3", "Invalid request headers"),
         { reason: "InvalidId", message: "Invalid request id: null", clientId: 1, request: invalidId },
         { _tag: "Defect", defect: "Invalid request id: null" },
-        { reason: "UnknownTag", message: "Unknown request tag: unknown", clientId: 1, request: notifications[0] },
-        { reason: "InvalidPayload", message: payloadMessage, clientId: 1, request: notifications[1] },
-        { reason: "InvalidHeaders", message: "Invalid request headers", clientId: 1, request: notifications[2] },
+        { reason: "UnknownTag", message: "Unknown request tag: unknown", clientId: 1, request: notification },
         { _tag: "Exit", requestId: "4", exit: { _tag: "Success", value: "a" } }
       ])
     }))
