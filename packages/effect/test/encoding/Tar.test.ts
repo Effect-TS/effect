@@ -84,18 +84,11 @@ describe("Tar", () => {
 
     it.effect("omits the end-of-archive marker when endOfArchive is false", () =>
       Effect.gen(function*() {
-        const first = Stream.make(Tar.file("a.txt", "a")).pipe(
-          Stream.pipeThroughChannel(Tar.encode({ endOfArchive: false }))
-        )
-        const last = Stream.make(Tar.file("b.txt", "b")).pipe(Stream.pipeThroughChannel(Tar.encode()))
-        const output = yield* Stream.concat(first, last).pipe(
-          Stream.pipeThroughChannel(Tar.decode()),
-          Stream.mapEffect((entry) =>
-            Effect.map(Stream.mkUint8Array(entry.body), (body) => [entry.header.path, text(body)] as const)
-          ),
-          Stream.runCollect
-        )
-        assert.deepStrictEqual(output, [["a.txt", "a"], ["b.txt", "b"]])
+        const first = yield* encode([Tar.file("a.txt", "a")], { endOfArchive: false })
+        const last = yield* encode([Tar.file("b.txt", "b")])
+        const output = yield* decode(Buffer.concat([first, last]))
+        assert.deepStrictEqual(output.map((entry) => entry.header.path), ["a.txt", "b.txt"])
+        assert.deepStrictEqual(output.map((entry) => text(entry.body)), ["a", "b"])
         assert.strictEqual((yield* encode([], { endOfArchive: false })).length, 0)
       }))
   })
