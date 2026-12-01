@@ -1,11 +1,10 @@
 /**
- * Protects an HTTP MCP server with OAuth as a resource server.
+ * Protects HTTP MCP routes with OAuth JWT access tokens.
  *
- * The server publishes OAuth 2.0 Protected Resource Metadata (RFC 9728) so MCP
- * clients can find the authorization server that issues its access tokens,
- * answers requests without a bearer token with a `401` challenge pointing to
- * that document, verifies access tokens as JWTs signed by keys from `Jwks`,
- * and provides what a valid token grants to tools as {@link CurrentAccess}.
+ * Publishes Protected Resource Metadata (RFC 9728) for issuer discovery,
+ * challenges unauthenticated requests with `401`, and verifies tokens against
+ * `Jwks`. Handlers read the verified subject, scopes, and claims through
+ * {@link CurrentAccess}.
  *
  * @stability unstable
  * @since 4.2.0
@@ -33,8 +32,8 @@ import type * as McpProtocol from "./McpProtocol.ts"
 import * as McpServer from "./McpServer.ts"
 
 /**
- * The verified access granted by an OAuth access token: its subject,
- * normalized scopes, and full verified JWT payload.
+ * The subject, normalized scopes, and full payload of a verified OAuth JWT
+ * access token.
  *
  * @stability unstable
  * @category models
@@ -47,7 +46,7 @@ export interface Access {
 }
 
 /**
- * The access granted by the token of the current MCP request.
+ * The verified token data for the current MCP request.
  *
  * **Details**
  *
@@ -109,7 +108,8 @@ export interface AuthOptions {
    */
   readonly audience?: string | undefined
   /**
-   * OAuth scopes advertised in the Protected Resource Metadata document.
+   * OAuth scopes advertised in Protected Resource Metadata. Advertising a
+   * scope does not enforce it on tools.
    */
   readonly scopesSupported?: ReadonlyArray<string> | undefined
   /**
@@ -119,7 +119,7 @@ export interface AuthOptions {
   readonly requireAccessTokenType?: boolean | undefined
 }
 
-// RFC 9728 section 3: insert /.well-known/oauth-protected-resource between origin and path.
+// RFC 9728 section 3 defines this discovery path.
 const metadataPath = (resource: URL): `/${string}` =>
   `/.well-known/oauth-protected-resource${resource.pathname === "/" ? "" : resource.pathname}`
 
@@ -134,7 +134,7 @@ const hasControlChars = (value: string): boolean => {
 const isLocalhost = (hostname: string): boolean =>
   hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]"
 
-// URL drops an empty fragment and strips ASCII control chars, so check the raw string too.
+// URL parsing strips ASCII control characters, so validate the raw string too.
 const checkUrl = (kind: "resource" | "issuer", value: string): Effect.Effect<URL, Cause.IllegalArgumentError> => {
   const url = URL.canParse(value) ? new URL(value) : undefined
   if (
@@ -147,7 +147,6 @@ const checkUrl = (kind: "resource" | "issuer", value: string): Effect.Effect<URL
   ) {
     return Effect.fail(new Cause.IllegalArgumentError(`Invalid MCP ${kind} identifier "${value}"`))
   }
-  // RFC 9728 requires https; plain http is accepted on loopback hosts for local development.
   return url.protocol === "https:" || (url.protocol === "http:" && isLocalhost(url.hostname))
     ? Effect.succeed(url)
     : Effect.fail(new Cause.IllegalArgumentError(`MCP ${kind} identifier "${value}" must use https`))
@@ -177,7 +176,6 @@ type ProtectedServerLayer<L extends Layer.Any> = Layer.Layer<
   Exclude<Layer.Services<L>, HttpRouter.Request<"Requires", CurrentAccess>> | Jwks.Jwks
 >
 
-// The constructors derive their precise types from the wrapped `McpServer` constructor.
 const protect = (serverLayer: Layer.Layer<any, any, any>, auth: AuthOptions): Layer.Layer<any, any, any> =>
   Layer.unwrap(Effect.gen(function*() {
     const resource = yield* checkUrl("resource", auth.resource)
@@ -216,7 +214,7 @@ const protect = (serverLayer: Layer.Layer<any, any, any>, auth: AuthOptions): La
         const verified = Jwt.verifyWithKeySet(Schema.Unknown, Redacted.make(raw), verifyOptions)
         return Effect.matchEffect(Effect.provideContext(verified, services), {
           onFailure: (error) => {
-            // An unreachable key set is not the client's fault; a 401 would send the user to sign in again.
+            // A key-set outage should not prompt the client to authenticate again.
             if (JoseError.isJoseError(error) && error.reason._tag === "KeySetUnavailable") {
               return Effect.as(
                 Effect.logError("Failed to load JWKS for MCP server authentication", error),
@@ -262,9 +260,8 @@ const protect = (serverLayer: Layer.Layer<any, any, any>, auth: AuthOptions): La
  *
  * **Details**
  *
- * Wraps `McpServer.layerHttp` with bearer-token authentication on the MCP
- * route while keeping the metadata route unauthenticated so clients can
- * discover the authorization server before obtaining a token.
+ * Adds bearer authentication to `McpServer.layerHttp`. Clients can read the
+ * metadata without a token to discover the authorization server.
  *
  * Requests to the MCP route without an `Authorization: Bearer` header receive
  * `401` with `WWW-Authenticate: Bearer resource_metadata="..."`. Tokens are
@@ -272,11 +269,12 @@ const protect = (serverLayer: Layer.Layer<any, any, any>, auth: AuthOptions): La
  * `issuer`, `audience` (defaulting to `resource`), `exp`, and `sub`. Invalid
  * tokens receive `401` with `error="invalid_token"`; when the `Jwks` service
  * fails with `KeySetUnavailable`, the server logs the error and responds
- * `503`. Valid tokens provide {@link CurrentAccess} to handlers, satisfy any
- * `CurrentAccess` dependency declared on `registrations`, and bind stateful
- * HTTP sessions to the verified subject so another subject cannot reuse or
- * terminate a session while token renewal for the same subject continues to
- * work.
+ * `503`.
+ *
+ * Authentication provides {@link CurrentAccess} to handlers and satisfies
+ * that dependency in `registrations`. Stateful HTTP sessions are bound to
+ * the verified issuer and subject. A renewed token for the same subject can
+ * reuse the session; another subject cannot reuse or terminate it.
  *
  * **Example** (Protecting an HTTP MCP server)
  *
