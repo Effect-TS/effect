@@ -527,18 +527,19 @@ export const toWebHandlerLayerWith = <
   let handlerCache:
     | ((request: Request, context?: Context.Context<ReqR> | undefined) => Promise<globalThis.Response>)
     | undefined
-  const handlerPromise = Effect.runPromise(Effect.gen(function*() {
+  const readyPromise = Effect.runPromise(Effect.gen(function*() {
     const context = yield* (options.memoMap
       ? Layer.buildWithMemoMap(layer, options.memoMap, scope)
       : Layer.buildWithScope(layer, scope))
-    return handlerCache = toWebHandlerWith<Provided, R>(context)(
+    handlerCache = toWebHandlerWith<Provided, R>(context)(
       yield* options.toHandler(context),
       options.middleware
     ) as any
   }))
   // A failed build must not become an unhandled rejection at startup. Every
   // request still rejects with the build error below.
-  handlerPromise.catch(constVoid)
+  readyPromise.catch(constVoid)
+  const ready = () => readyPromise
   function handler(
     request: Request,
     context?: Context.Context<ReqR> | undefined
@@ -546,10 +547,8 @@ export const toWebHandlerLayerWith = <
     if (handlerCache) {
       return handlerCache(request, context)
     }
-    return handlerPromise.then((f) => f(request, context))
+    return readyPromise.then(() => handlerCache!(request, context))
   }
-  let readyPromise: Promise<void> | undefined
-  const ready = () => readyPromise ??= handlerPromise.then(constVoid)
   return { dispose, ready, handler: handler as any } as const
 }
 
