@@ -15,6 +15,8 @@
  * form submission only if it is not already cancelled, uses GET, targets
  * the same window and has a URL the routes parse. It leaves other
  * submissions alone; the host still cancels handled and `dialog` forms.
+ * Add `rel="external"` to an anchor or GET form to leave it to the browser
+ * for a full page load even when the routes parse its URL.
  * Following a link or form to the current route sends a
  * message without scrolling to the top, announcing or moving focus. A `#hash`
  * link still scrolls to its target, even when it's the current hash, and a
@@ -42,8 +44,8 @@
  * While a `Router.blocked` block is held, `BrowserRouter` requests a browser
  * warning before the page unloads unless `warnOnUnload` is `false`. See
  * `Router.blocked` for the warning's limits. While a block with a mapper is
- * held, it also stops http(s) links and GET forms the routes don't parse,
- * other sites' included, and reports them to the block.
+ * held, it also stops `rel="external"` and unparsed http(s) links and GET
+ * forms, other sites' included, and reports them to the block.
  *
  * **Example** (A two-page app)
  *
@@ -202,6 +204,8 @@ export const layerHash = (
 ): Layer.Layer<Router.Services> => make(options, true)
 
 const claimed = new WeakSet<Document>()
+const externalRel = /(^|\s)external(\s|$)/i
+const isExternal = (rel: string | null) => rel !== null && externalRel.test(rel)
 
 const make = (
   options: Options,
@@ -487,10 +491,10 @@ const make = (
     const parsed = (href: string | undefined) =>
       href !== undefined && Option.isSome(routes.parse(href)) ? href : undefined
     /** Navigates to a link or GET form's `url` in place of the browser, when the Router takes it. */
-    const follow = (event: Event, url: URL | undefined) => {
+    const follow = (event: Event, url: URL | undefined, external: boolean) => {
       if (url === undefined) return
-      const href = parsed(local(url)) ??
-        // A reporting block also hears links the routes don't parse.
+      const href = (external ? undefined : parsed(local(url))) ??
+        // A reporting block also hears external and unparsed links.
         (router.reporting() &&
             (url.protocol === "http:" || url.protocol === "https:")
           ? url.href
@@ -522,6 +526,7 @@ const make = (
     }
     /** The href of a route a click on `anchor` would follow. */
     const hrefOf = (anchor: Element): string | undefined => {
+      if (isExternal(anchor.getAttribute("rel"))) return undefined
       const url = urlOf(anchor)
       return url && parsed(local(url))
     }
@@ -534,7 +539,7 @@ const make = (
       if (anchor === undefined) return
       flushHistory()
       const seq = router.location().seq
-      follow(event, urlOf(anchor))
+      follow(event, urlOf(anchor), isExternal(anchor.getAttribute("rel")))
       const next = router.location().seq
       // A click that starts no navigation must not replace a pending navigation's link.
       if (next !== seq) followed = { link: anchor, seq: next }
@@ -607,7 +612,7 @@ const make = (
         search.append(name, typeof value === "string" ? value : value.name)
       }
       url.search = search.toString()
-      follow(event, url)
+      follow(event, url, isExternal(submit.attribute(form, "rel")))
     }
     const handled = new WeakSet<Event>()
     const begin = (event: Event) => {

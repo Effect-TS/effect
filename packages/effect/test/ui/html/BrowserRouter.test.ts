@@ -584,7 +584,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(region()?.textContent).toBe("Slow · App")
     }).pipe(Effect.scoped))
 
-  it.effect("leaves modified clicks, targets, downloads and other origins to the browser", () =>
+  it.effect("leaves modified clicks, targets, downloads, rel=external and other origins to the browser", () =>
     Effect.gen(function*() {
       const { app } = yield* start("/")
       const person = link(app, "Person 1")
@@ -596,6 +596,13 @@ describe("BrowserRouter", { concurrent: false }, () => {
       person.setAttribute("download", "")
       expect(clickReporting(person)).toBe(false)
       person.removeAttribute("download")
+      person.setAttribute("rel", "noopener EXTERNAL")
+      expect(clickReporting(person)).toBe(false)
+      person.removeAttribute("rel")
+      const search = HtmlLocator.getByRole(app, "form", { name: "Search" })
+      search.setAttribute("rel", "external")
+      expect(submitForm(app, "Search")).toBe(false)
+      search.removeAttribute("rel")
       expect(clickReporting(link(app, "Elsewhere"))).toBe(false)
       yield* tick
       expect(window.location.pathname).toBe("/")
@@ -670,6 +677,9 @@ describe("BrowserRouter", { concurrent: false }, () => {
       person.setAttribute("download", "")
       person.dispatchEvent(new Event("touchstart", { bubbles: true }))
       person.removeAttribute("download")
+      person.setAttribute("rel", "external")
+      person.dispatchEvent(new Event("touchstart", { bubbles: true }))
+      person.removeAttribute("rel")
       link(app, "Elsewhere").dispatchEvent(
         new Event("touchstart", { bubbles: true })
       )
@@ -884,7 +894,11 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const { app, root } = yield* start("/")
       HtmlLocator.click(HtmlLocator.getByRole(app, "button", { name: "Guard" }))
       yield* tick
-      expect(clickReporting(link(app, "Person 1"))).toBe(true)
+      const person = link(app, "Person 1")
+      expect(clickReporting(person)).toBe(true)
+      person.setAttribute("rel", "external")
+      expect(clickReporting(person)).toBe(true)
+      person.removeAttribute("rel")
       expect(clickReporting(link(app, "Elsewhere"))).toBe(true)
       yield* tick
       expect(window.location.pathname).toBe("/")
@@ -906,6 +920,11 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.location.pathname).toBe("/")
       expect(root.model()?.attempts).toEqual([
         { _tag: "Navigate", href: "/people/1", replace: false },
+        {
+          _tag: "Navigate",
+          href: `${window.location.origin}/people/1`,
+          replace: false
+        },
         { _tag: "Navigate", href: "https://example.com/", replace: false },
         {
           _tag: "Navigate",
