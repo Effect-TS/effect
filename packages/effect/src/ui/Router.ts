@@ -2744,12 +2744,14 @@ export const memory = (options: {
   readonly routes: Route.AnyUnion
   readonly url?: string | undefined
   readonly history?: History | undefined
+  readonly restore?: boolean | undefined
 }): Layer.Layer<Services> =>
   Layer.unwrap(
     Effect.sync(() =>
       make({
         routes: options.routes,
-        history: options.history ?? memoryHistory(options.url ?? "/")
+        history: options.history ?? memoryHistory(options.url ?? "/"),
+        restore: options.restore
       })
     )
   )

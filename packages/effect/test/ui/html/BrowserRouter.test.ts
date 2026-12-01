@@ -1216,4 +1216,42 @@ describe("BrowserRouter", { concurrent: false }, () => {
       // Closing the Scope restores the union's previous base.
       expect(AppRoute.base()).toBe("")
     }))
+
+  it.effect("restore: false writes only the entry index and ignores saved snapshots", () =>
+    Effect.gen(function*() {
+      const Draft = Html.component({
+        name: "Draft",
+        model: Schema.String,
+        message: Schema.String
+      }).make({
+        init: () => "",
+        update: (_, text) => text,
+        view: (h, text) => h.input.value(text).on("input", ({ value }) => value)
+      })
+      const mount = Effect.gen(function*() {
+        const app = yield* container
+        const context = yield* Layer.build(BrowserRouter.layer({ routes: AppRoute, restore: false }))
+        const root = yield* BrowserHost.mountEffect(Draft, {}, app).pipe(Effect.provideContext(context))
+        yield* tick
+        return { app, root, router: Context.get(context, Router.Router) }
+      })
+
+      window.history.replaceState(null, "", "/")
+      yield* Effect.gen(function*() {
+        const { app, router } = yield* mount
+        HtmlLocator.type(HtmlLocator.getByRole(app, "textbox") as HTMLInputElement, "unsent")
+        yield* tick
+        yield* router.push(AppRoute.Person({ params: { id: 1 } }))
+        yield* tick
+        window.history.back()
+        yield* tick
+        expect(window.history.state).toEqual({ "effect/ui": { index: 0 } })
+      }).pipe(Effect.scoped)
+
+      window.history.replaceState({ "effect/ui": { index: 0, snapshot: { "/Draft": "unsent" } } }, "", "/")
+      yield* Effect.gen(function*() {
+        const { root } = yield* mount
+        expect(root.model()).toBe("")
+      }).pipe(Effect.scoped)
+    }))
 })
