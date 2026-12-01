@@ -37,14 +37,18 @@ export const testAnnotation = Test.suite("TestAnnotation", function*() {
       )
       assert.deepStrictEqual(Schema.encodeSync(json)(forwarded), { ...wire, "effect/testing/Retried": 1 })
     }),
-    Test.test("are serialized again with another codec when they were read, and fail otherwise", function*() {
+    Test.test("can't be serialized with another codec than the one they arrived with", function*() {
       const bytes = Schema.encodeSync(binary)(yield* TestAnnotation.serialize(recorded, SchemaBinary.toCodec))
       const received = TestAnnotation.deserialize(Schema.decodeUnknownSync(binary)(bytes), SchemaBinary.toCodec)
-      const unread = yield* Effect.flip(TestAnnotation.serialize(received, Schema.toCodecJson))
-      assert.include(unread.message, "serialized with another codec")
       assert.deepStrictEqual(TestAnnotation.get(received, lastRun), new Date(1000))
-      const forwarded = yield* TestAnnotation.serialize(received, Schema.toCodecJson)
-      assert.deepStrictEqual(Schema.encodeSync(json)(forwarded), { "test/LastRun": "1970-01-01T00:00:01.000Z" })
+      const error = yield* Effect.flip(TestAnnotation.serialize(received, Schema.toCodecJson))
+      assert.include(error.message, "serialized with another codec")
+    }),
+    Test.test("are read from a serialized map, which reading leaves as it is", function*() {
+      const serialized = yield* TestAnnotation.serialize(recorded, Schema.toCodecJson)
+      assert.deepStrictEqual(TestAnnotation.get(serialized, lastRun), new Date(1000))
+      assert.deepStrictEqual(TestAnnotation.get(serialized, lastRun), new Date(1000))
+      assert.deepStrictEqual(Schema.encodeSync(json)(serialized), { "test/LastRun": "1970-01-01T00:00:01.000Z" })
     })
   ]
 }) satisfies Test.Spec<never>
