@@ -1346,8 +1346,12 @@ export interface Mountable<
   in out Props,
   out Events,
   out R = never,
-  in Sl extends string = never
-> extends Mountable.Members<Props, Events, R, Sl>, Mountable.Call<Props, Events, R, Sl> {}
+  in Sl extends string = never,
+  out Ka extends boolean = false
+> extends
+  Mountable.Members<Props, Events, R, Sl>,
+  Mountable.Call<Props, Events, R, Sl, AsyncResult.Failure<never, unknown>, Ka>
+{}
 
 /**
  * An instance's query results, by query name. Opaque: only the runtime and
@@ -1474,7 +1478,8 @@ export declare namespace Mountable {
     out Events,
     out R = never,
     in Sl extends string = never,
-    out Result = AsyncResult.Failure<never, unknown>
+    out Result = AsyncResult.Failure<never, unknown>,
+    out Ka extends boolean = false
   > {
     /**
      * Declares a child of this component in a parent's view, from the parent's
@@ -1502,7 +1507,10 @@ export declare namespace Mountable {
       Ends extends boolean = never,
       const K extends string = string
     >(
-      h: View.HelperBase<Msg, unknown> & { readonly "~keepAlive"?: Ends },
+      h:
+        & View.HelperBase<Msg, unknown>
+        & { readonly "~keepAlive"?: Ends }
+        & KeepAliveOnly<Ka, Ends>,
       options:
         & View.Child.KeepAliveOptions<Props, Events, NoInfer<Msg>, K, Ends>
         & {
@@ -1520,6 +1528,8 @@ export declare namespace Mountable {
         // are required.
         & (0 extends 1 & Props ? { readonly props: Props } : {})
     ): View.Child<Msg, R | NoInfer<RF> | SlotRequirements<SC>>
+    /** Whether the component was defined with `keepAlive: true`, so `lazy` and `provide` can carry it. */
+    readonly "~Ka"?: Ka
   }
 
   /**
@@ -1558,8 +1568,12 @@ export interface Component<
   out R = never,
   out V extends View.Elements = never,
   out L = {},
-  in Sl extends string = never
-> extends Members<Name, Props, Model, Msg, Events, R, V, L, Sl>, Mountable.Call<Props, Events, R, Sl> {}
+  in Sl extends string = never,
+  out Ka extends boolean = false
+> extends
+  Members<Name, Props, Model, Msg, Events, R, V, L, Sl>,
+  Mountable.Call<Props, Events, R, Sl, AsyncResult.Failure<never, unknown>, Ka>
+{}
 
 /**
  * What a component has: a `Component` without its call signature.
@@ -2154,6 +2168,19 @@ type SlotRequirements<SC> = SC extends unknown ? View.Requirements<SC[keyof SC]>
  */
 export type Any = Mountable<any, any, any>
 
+// Whether a call of `C` must take `s`: true when some member of a union may be flagged, or when the type has
+// no call signature to say, as `Mountable.Members` hasn't.
+type KeepAliveOf<C> = C extends { readonly "~Ka"?: false } ? "~Ka" extends keyof C ? false : true
+  : true
+
+// What a call takes when `keepAlive` may be true: `s`'s brand, which `h` lacks. Without an explicit `Ends`,
+// `h` infers `never` and meets a type nothing fits, so the error names the fix. `Ka` is the check type so the
+// `out` annotations on it hold.
+type KeepAliveOnly<Ka extends boolean, Ends extends boolean> = [Ka] extends [false] ? unknown
+  : [Ends] extends [never] ?
+    "This component is defined with keepAlive: true, so write it inside h.keepAlive and call it with s: h.keepAlive((s) => Child(s, { ... }))"
+  : { readonly "~keepAlive": Ends }
+
 /**
  * The props of a component.
  *
@@ -2498,7 +2525,9 @@ export type OnChange<S, M, Msg> = M extends Query.Query.Any ? (
  * @category guards
  * @since 4.2.0
  */
-export const isComponent = (u: unknown): u is Any => Predicate.hasProperty(u, TypeId)
+export const isComponent = (
+  u: unknown
+): u is Mountable<any, any, any, never, boolean> => Predicate.hasProperty(u, TypeId)
 
 // A component is a function, so the prototypes keep `call`, `apply` and `bind`.
 const Proto = Object.assign(Object.create(Function.prototype), {
@@ -2611,11 +2640,21 @@ const makeComponent = (
 export const isHeadless = (u: unknown): u is Headless.Any => Predicate.hasProperty(u, HeadlessTypeId)
 
 // Only a headless component can own shared state: it wraps its readers with its `view` closure.
-type OwnersAreHeadless<SV> = [SV] extends [never] ? unknown : {
-  readonly "Only a headless component can share state: finish it without view": never
-}
+type OwnersAreHeadless<SV, Ka extends boolean = false> = [SV] extends [never]
+  ? true extends Ka ? { readonly parts?: NotHeadless } : unknown
+  : {
+    readonly "Only a headless component can share state: finish it without view": never
+  }
 
-type OnlyOwnersOmitParts<Sl, SV> = [Sl] extends [never] ? [SV] extends [never] ? { readonly parts: never } : unknown
+// A headless child isn't kept under `s`: its view is the consumer's and runs with the consumer's render. With
+// `keepAlive: true`, `make` takes no `parts`, and the last overload, whose error is the one shown, says why.
+type NotHeadless =
+  "A headless component can't be kept alive: drop keepAlive, or set it on a component that wraps this one"
+
+type OnlyOwnersOmitParts<Sl, SV, Ka extends boolean> = [Sl] extends [never]
+  ? [SV] extends [never] ? { readonly parts: never }
+  : true extends Ka ? { readonly parts: NotHeadless }
+  : unknown
   : { readonly parts: never }
 
 // The owners `reads` lists: none when it's left out, and `SR` is still exactly its constraint. A map with
@@ -2805,7 +2844,8 @@ export interface Definition<
   SR = {},
   SV = never,
   Rp = never,
-  K = never
+  K = never,
+  Ka extends boolean = false
 > {
   readonly name: Name
   readonly props: Schema.Codec<Props, any>
@@ -2970,7 +3010,8 @@ export interface Definition<
     >,
     L,
     Sl,
-    SR
+    SR,
+    Ka
   >
   /**
    * Finishes a headless component: `parts` in place of `view`. Whoever
@@ -3000,7 +3041,7 @@ export interface Definition<
         /**
          * A headless component has no view to place slots in, so a definition with slots can't take `parts`.
          */
-        readonly parts: [Sl] extends [never] ? (
+        readonly parts: [Sl | (true extends Ka ? NotHeadless : never)] extends [never] ? (
             p:
               & PartsHelper<Msg, Props, V>
               & QueryHelpers<L>
@@ -3078,7 +3119,7 @@ export interface Definition<
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
-      & OnlyOwnersOmitParts<Sl, SV>
+      & OnlyOwnersOmitParts<Sl, SV, Ka>
       & SelfShares<SR, SV>
   ): Headless<
     Props,
@@ -3134,7 +3175,7 @@ export interface Definition<
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
-      & OwnersAreHeadless<SV>
+      & OwnersAreHeadless<SV, Ka>
       & SelfShares<SR, SV>
   ): Component<
     Name,
@@ -3152,7 +3193,8 @@ export interface Definition<
     >,
     V,
     L,
-    Sl
+    Sl,
+    Ka
   >
 }
 
@@ -3174,8 +3216,9 @@ export interface Logic<
   out R = never,
   out L = {},
   in Sl extends string = never,
-  out SR = {}
-> extends Component<Name, Props, Model, Msg, Events, R, never, L, Sl> {
+  out SR = {},
+  out Ka extends boolean = false
+> extends Component<Name, Props, Model, Msg, Events, R, never, L, Sl, Ka> {
   readonly "~logic": unknown
   readonly "~SR"?: SR
 }
@@ -3209,7 +3252,8 @@ export interface Hosted<
   Sl extends string,
   SR,
   HModel,
-  HMsg
+  HMsg,
+  Ka extends boolean = false
 > {
   make<
     UI extends HModel | InitStep<HModel, Msg, Events, any> = HModel,
@@ -3276,7 +3320,8 @@ export interface Hosted<
     >,
     V,
     L,
-    Sl
+    Sl,
+    Ka
   >
 }
 
@@ -3524,9 +3569,15 @@ export interface DefineOptions<
   Rp,
   SA = SelfAbove<SV>,
   SK = never,
-  Rc = Rp
+  Rc = Rp,
+  Ka extends boolean = false
 > {
   readonly name: Name
+  /**
+   * Makes calling the component with `h` a type error: every call must take
+   * the `s` of `h.keepAlive`, so the child is kept. Has no runtime effect.
+   */
+  readonly keepAlive?: Ka | undefined
   readonly props?: Schema.Codec<Props, any> | undefined
   readonly model: Schema.Codec<Model, any>
   readonly message: Schema.Codec<Msg, any>
@@ -3699,7 +3750,8 @@ type Defined<
   SR,
   SV,
   Rp,
-  SK
+  SK,
+  Ka extends boolean = false
 > = Definition<
   Name,
   Props,
@@ -3716,7 +3768,8 @@ type Defined<
   >,
   SV,
   Rp,
-  SK
+  SK,
+  Ka
 >
 
 /**
@@ -3744,9 +3797,10 @@ export interface Define<V extends View.Elements> {
     Sl extends string,
     SR,
     HMsg = never,
-    HModel = {}
+    HModel = {},
+    Ka extends boolean = false
   >(
-    logic: Logic<Name, Props, Model, Msg, Events, R, L, Sl, SR>,
+    logic: Logic<Name, Props, Model, Msg, Events, R, L, Sl, SR, Ka>,
     extra?: {
       readonly message?: Schema.Codec<HMsg, any> | undefined
       // A Struct, not a Class: the hosted Model is one plain Struct of the logic's fields and these.
@@ -3774,7 +3828,8 @@ export interface Define<V extends View.Elements> {
     Sl,
     SR,
     HModel,
-    HMsg
+    HMsg,
+    Ka
   >
   <
     const Name extends string,
@@ -3794,7 +3849,8 @@ export interface Define<V extends View.Elements> {
     Rp = never,
     SA = SelfAbove<SV>,
     SK = never,
-    Rc = Rp
+    Rc = Rp,
+    Ka extends boolean = false
   >(
     options: DefineOptions<
       Name,
@@ -3814,9 +3870,25 @@ export interface Define<V extends View.Elements> {
       Rp,
       SA,
       SK,
-      Rc
+      Rc,
+      Ka
     >
-  ): Defined<Name, Props, Model, Msg, Events, V, L, Tags, Sl, SR, SV, Rp, SK>
+  ): Defined<
+    Name,
+    Props,
+    Model,
+    Msg,
+    Events,
+    V,
+    L,
+    Tags,
+    Sl,
+    SR,
+    SV,
+    Rp,
+    SK,
+    NoInfer<Ka>
+  >
 }
 
 /**
@@ -4120,7 +4192,8 @@ export const define = <
   SK = never,
   // `Rp` as `value` sees it in `collected`. Typing it by `Rp` directly would fix `Rp` before `value` is
   // inferred, and leave a self read's `onChange` with `SV` as `never`.
-  Rc = Rp
+  Rc = Rp,
+  Ka extends boolean = false
 >(
   options:
     & DefineOptions<
@@ -4141,12 +4214,28 @@ export const define = <
       Rp,
       SA,
       SK,
-      Rc
+      Rc,
+      Ka
     >
     & {
       readonly elements?: View.Vocabulary<V> | undefined
     }
-): Defined<Name, Props, Model, Msg, Events, V, L, Tags, Sl, SR, SV, Rp, SK> => {
+): Defined<
+  Name,
+  Props,
+  Model,
+  Msg,
+  Events,
+  V,
+  L,
+  Tags,
+  Sl,
+  SR,
+  SV,
+  Rp,
+  SK,
+  NoInfer<Ka>
+> => {
   const shares = options.shares
   const definition: Defined<
     Name,
@@ -4161,7 +4250,8 @@ export const define = <
     SR,
     SV,
     Rp,
-    SK
+    SK,
+    Ka
   > = {
     name: options.name,
     props: options.props ?? (Schema.Struct({}) as any),
@@ -4647,7 +4737,8 @@ export type Provided<C, ROut, RIn> = C extends Component<
   infer _R,
   infer V,
   infer L,
-  infer Sl
+  infer Sl,
+  infer Ka
 > ? Component<
     N,
     P,
@@ -4657,13 +4748,15 @@ export type Provided<C, ROut, RIn> = C extends Component<
     Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn,
     V,
     L,
-    Sl
+    Sl,
+    Ka
   >
   : Mountable<
     Props<C>,
     Events<C>,
     Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn,
-    Slots<C>
+    Slots<C>,
+    KeepAliveOf<C>
   >
 
 /**
@@ -5076,27 +5169,39 @@ export const provide: {
   <const L extends Layer.Any | ReadonlyArray<Layer.Any>>(
     layer: L & CurriedCantFail<L>,
     options?: LocalOption
-  ): <C extends Any>(
+  ): <C extends Mountable.Members<any, any, any>>(
     component: C
   ) => Provided<C, ProvideInput.Success<L>, ProvideInput.Services<L>>
-  <C extends Any, L extends Layer.Layer<never, never, any>>(
+  <
+    C extends Mountable.Members<any, any, any>,
+    L extends Layer.Layer<never, never, any>
+  >(
     component: C,
     layer: (props: Props<C>) => L
   ): Provided<C, CommonSuccess<L>, AnyServices<L>>
-  <C extends Any, L extends Layer.Layer<never, any, any>, M = never>(
+  <
+    C extends Mountable.Members<any, any, any>,
+    L extends Layer.Layer<never, any, any>,
+    M = never
+  >(
     component: C & ErasedMessage<C, M>,
     layer: (props: Props<C>) => L,
     options: ProvideOptions<AnyError<L>, ProvideMessage<C, M>>
   ): Provided<C, CommonSuccess<L>, AnyServices<L>>
   // One overload whether or not the Layer can fail: a failed candidate would fix `onFailure`'s
   // parameter type before the next one is tried.
-  <C extends Any, K, L extends Layer.Layer<never, any, any>, M = never>(
+  <
+    C extends Mountable.Members<any, any, any>,
+    K,
+    L extends Layer.Layer<never, any, any>,
+    M = never
+  >(
     component: C & ErasedMessage<C, M>,
     keyed: ProvideKeyed<Props<C>, Model<C>, K, L>,
     ...options: KeyedRest<AnyError<L>, ProvideMessage<C, M>>
   ): Provided<C, CommonSuccess<L>, AnyServices<L>>
   <
-    C extends Any,
+    C extends Mountable.Members<any, any, any>,
     const L extends Layer.Any | ReadonlyArray<Layer.Any>,
     M = never,
     F = unknown
@@ -5106,7 +5211,10 @@ export const provide: {
     ...options: ProvideRest<L, ProvideMessage<C, M>, F>
   ): Provided<C, ProvideInput.Success<L>, ProvideInput.Services<L>>
   // Fallback diagnostic: name the Layer error when required options are missing.
-  <C extends Any, const L extends Layer.Any | ReadonlyArray<Layer.Any>>(
+  <
+    C extends Mountable.Members<any, any, any>,
+    const L extends Layer.Any | ReadonlyArray<Layer.Any>
+  >(
     component: C,
     layer: L & RequiresOnFailure<L>
   ): Provided<C, ProvideInput.Success<L>, ProvideInput.Services<L>>
@@ -5200,8 +5308,9 @@ export interface Lazy<
   in out Props,
   out Events,
   out R = never,
-  in Sl extends string = never
-> extends Lazy.Members<Props, Events, R, Sl>, Mountable.Call<Props, Events, R, Sl, Lazy.Result> {}
+  in Sl extends string = never,
+  out Ka extends boolean = false
+> extends Lazy.Members<Props, Events, R, Sl>, Mountable.Call<Props, Events, R, Sl, Lazy.Result, Ka> {}
 
 /**
  * Helper types for `Lazy`.
@@ -5349,7 +5458,10 @@ export const isLazy: (u: unknown) => u is Lazy.Any = internalLazy.isLazy
  * @category constructors
  * @since 4.2.0
  */
-export const lazy: <C extends Any>(
+export const lazy: <C extends Mountable.Members<any, any, any>>(
   name: string,
   load: () => Promise<C>
-) => Lazy<Props<C>, Events<C>, Requirements<C>, Slots<C>> = (name, load) => internalLazy.make(name, load, keeper) as any
+) => Lazy<Props<C>, Events<C>, Requirements<C>, Slots<C>, KeepAliveOf<C>> = (
+  name,
+  load
+) => internalLazy.make(name, load as any, keeper) as any

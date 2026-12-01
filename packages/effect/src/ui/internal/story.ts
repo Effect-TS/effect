@@ -2596,7 +2596,9 @@ export const withSlots = (
  */
 export const children = <Msg>(
   view: View.Node<Msg, any>,
-  component?: Component.Any | { readonly key: string }
+  component?: Component.Mountable.Members<any, any, any> | {
+    readonly key: string
+  }
 ): ReadonlyArray<View.Child<Msg, any>> =>
   [...(expandedChildren.get(view) ?? []), ...shownNodes(view)].filter((
     node
@@ -2642,7 +2644,7 @@ const isChildOf = (child: View.Child<any, any>, component: object): boolean => {
 export const findChild = (
   view: View.Node<any, any>,
   component:
-    | Component.Any
+    | Component.Mountable.Members<any, any, any>
     | Component.Headless.Any
     | Component.Lazy.Any
     | Feature.Any,

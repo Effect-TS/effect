@@ -213,7 +213,7 @@ const interruptedIn = (
 
 type Exports = Readonly<Record<string, unknown>>
 
-type Fields = Component.Any & {
+type Fields = Component.Mountable.Members<any, any, any> & {
   readonly parts?: unknown
   readonly "~load"?: unknown
 }
