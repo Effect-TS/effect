@@ -250,7 +250,6 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
         )
       })
       const resume = lock.withPermit(unpause)
-      // A paint's covers, and its popovers when the app is in a shadow root, open out of the panel's `toggle` listener's reach.
       let raisePanel = () => {}
       const paint = (
         session: string,
@@ -273,6 +272,7 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
                   skipped: painted.skipped
                 }
                 paused = { root, at }
+                // Raise after the copy's covers open; their shadow-root toggle events cannot reach document.
                 if (painted.topLayer) raisePanel()
                 changed()
                 return at

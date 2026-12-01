@@ -65,8 +65,7 @@ const scene = (page) =>
     }
   })
 
-// The host paints the copy, then raises or shrinks its frame, a task or a rendering frame after the DOM
-// changes. Sample until `ok` holds, or return the last scene for the failure.
+// Frame resizing and top-layer updates can lag behind the DOM. Keep the last scene for failure output.
 const settle = async (page, ok) => {
   const until = Date.now() + 2_000
   let now = await scene(page)
@@ -77,7 +76,6 @@ const settle = async (page, ok) => {
   return now
 }
 
-// Logs a few entries, then opens the panel at the last ClickedCount.
 const visit = async (page, url) => {
   await page.goto(url)
   await page.waitForSelector("body[data-ready]", { state: "attached" })
@@ -100,7 +98,6 @@ const visit = async (page, url) => {
 
 const dialogUnderPanel = (scene) => scene.copy?.dialog.popover === true && scene.panelOnTop
 
-// Pauses at the entry that opened the dialog, so the copy shows it and the menu.
 const pause = async (page, frame) => {
   await frame.getByRole("button", { name: "Time travel", exact: true }).click({
     timeout: 5_000

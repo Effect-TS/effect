@@ -1188,7 +1188,6 @@ const painting = <
 const interactive = /^on|^(tabindex|contenteditable|accesskey|draggable|autofocus)$/
 
 // An inert element cannot supply the cursor. Keep only the content inert so the copy can be hit-tested.
-// Returns whether the copy shows anything in the top layer.
 const freeze = (copy: HTMLElement): boolean => {
   const document = copy.ownerDocument
   const open = Array.from(copy.querySelectorAll<HTMLElement>("[popover]")).filter((popover) =>

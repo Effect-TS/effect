@@ -56,7 +56,7 @@ const Scene = Html.component({
     )
 })
 
-// `?shadow` mounts the app in a shadow root, where its popovers' `toggle` doesn't reach the document.
+// Shadow-root popover toggle events cannot reach the document listener.
 const root = document.getElementById("root")!
 const Main = BrowserHost.mount(
   Scene,
