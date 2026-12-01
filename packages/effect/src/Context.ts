@@ -1188,12 +1188,9 @@ export const getReferenceUnsafe = <Services, Shape>(self: Context<Services>, ref
 const ServiceNotFoundErrorTypeId = "~effect/Context/ServiceNotFoundError" as const
 
 /**
- * Defect thrown when a service is missing from a `Context`.
+ * Error thrown when a required service is missing from a `Context`.
  *
- * **Details**
- *
- * `key` holds the missing service's key. The error is otherwise a plain
- * `Error`.
+ * `key` identifies the missing service. In an Effect, this error is a defect.
  *
  * @see {@link isServiceNotFoundError} for recognizing the defect
  *
@@ -1207,11 +1204,9 @@ export interface ServiceNotFoundError extends Error {
 }
 
 /**
- * Checks whether an arbitrary value is a `ServiceNotFoundError`.
+ * Checks whether a value is a {@link ServiceNotFoundError}.
  *
- * **When to use**
- *
- * Use to identify a missing-service defect in a `Cause` and read its key
+ * Use to identify a missing-service defect and read its `key`
  * without parsing the error message.
  *
  * **Example** (Reading the missing service key)
