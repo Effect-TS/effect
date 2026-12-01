@@ -23,10 +23,7 @@ const padding = (element: Element, side: "start" | "end") =>
 
 const rect = (top: number, height: number, width = 300) => DOMRect.fromRect({ x: 0, y: top, width, height })
 
-/**
- * Lays out the list `listTop` into its scroller, `trailing` pixels of
- * padding or footer after it.
- */
+/** Places the list at `listTop` with `trailing` pixels after it in the scroller. */
 const layout = (page = false, listTop = 0, trailing = 0) =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -46,8 +43,7 @@ const layout = (page = false, listTop = 0, trailing = 0) =>
         padding(list(), "start") +
         list().querySelectorAll(".item").length * itemSize +
         padding(list(), "end")
-      // The padding before the first row less the rows above it, such as
-      // the fill of `contentAlignment: "end"`.
+      // Exclude virtualized rows to isolate the `contentAlignment: "end"` fill.
       const fill = () =>
         padding(list(), "start") -
         Number(list().querySelector(".item")?.getAttribute("data-index") ?? 0) * itemSize
@@ -713,7 +709,6 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* tick
       assert.strictEqual(atEnd(), false)
 
-      // Growing the footer while unpinned and not following clears atEnd.
       scrollTo(limit(48))
       yield* tick
       assert.strictEqual(atEnd(), true)
@@ -722,7 +717,6 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), limit(48))
       assert.strictEqual(atEnd(), false)
 
-      // With followEnd at the limit, growing the footer advances to the new limit.
       yield* next
       scrollTo(limit(108))
       yield* tick
@@ -731,7 +725,6 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), limit(168))
       assert.strictEqual(atEnd(), true)
 
-      // End() reaches the viewport's scroll limit.
       scrollTo(0)
       yield* tick
       yield* next

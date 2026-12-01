@@ -100,11 +100,14 @@
  * request waits for its target, such as the items of a list that is still
  * empty or the item with its key, even when the prop is dropped meanwhile,
  * until it's applied, a newer request replaces it, or the user scrolls.
- * `followEnd` keeps the end in view while the user is there. With a `viewport`
- * part, the end is the viewport's scroll limit, including trailing padding or
- * content after the list; with `scrollContainer` or the page, it's the list's
- * own end, and `followEnd` doesn't pull the scroller back from past it. With
- * `behavior: "smooth"` it glides after the end, such as a streamed reply, and
+ *
+ * `End()`, `atEnd` and `followEnd` use the `viewport` part's scroll limit,
+ * including padding and content after the list. With `scrollContainer` or
+ * page scrolling, they use the list's end instead.
+ *
+ * `followEnd` keeps the end in view while the user is there, without pulling
+ * an external scroller back if the user has scrolled past the list. With
+ * `behavior: "smooth"` it glides as the end grows, such as a streamed reply, and
  * a wheel, a touch, a new `scrollTo` or any other scroll stops it. A
  * `scrollTo` targeting the end with `behavior: "smooth"` glides the same
  * way, even without `followEnd`.
@@ -153,10 +156,11 @@
  * - A `<tbody>` list is a single lane and can't use `layout: "absolute"`, and
  *   `layout: "absolute"` is a single lane whatever the CSS. Neither can be
  *   horizontal.
- * - Content before the list, and after it inside `viewport`, is watched for
- *   size and for the `class`, `style`, `hidden` and `open` attributes, and
- *   the elements around it for children. A change elsewhere that moves the
- *   list, such as a stylesheet loading, shows at the next scroll or resize.
+ * - The mount watches content before the list for size changes and changes
+ *   to `class`, `style`, `hidden` and `open`, and ancestors for child changes.
+ *   Inside the list's `viewport` part, it also watches content after the list.
+ *   Other layout changes, such as a stylesheet loading, take effect at the
+ *   next scroll or resize.
  * - On the server, and on a host that doesn't run mounts, the first
  *   `initialCount` items are rendered, or those around a `scrollTo` target.
  *
@@ -354,14 +358,15 @@ export type VirtualListProps = typeof VirtualListProps.Type
  * **Details**
  *
  * `Scrolled` reports `first` and `last`, the first and last visible items,
- * `atStart` and `atEnd`, whether the list is scrolled to its start and to
- * its end, and `scrolling`, whether it's scrolling. The end is the `viewport`
- * part's scroll limit, or the list's own end with `scrollContainer` or the
- * page, and counts within the `followEnd` threshold, and 1px otherwise. It
- * also reports `offset`, how far the top of the viewport is past the top of
- * the first item, in the units of an `Offset` scroll target, `height`, the
- * viewport's height, and `length`, the list's height from the top of its
- * first item.
+ * `atStart` and `atEnd`, whether the start and end boundaries are reached,
+ * and `scrolling`, whether it's scrolling. The end boundary is the
+ * `viewport` part's scroll limit, or the list's end with `scrollContainer`
+ * or page scrolling. `atEnd` uses the `followEnd` threshold as its tolerance,
+ * or 1px by default. It stays true past the end or during an end-following glide.
+ *
+ * `offset` measures how far the viewport's top is past the first item's top,
+ * in the units of an `Offset` scroll target. `height` is the viewport's
+ * height, and `length` is the list's height from its first item's top.
  *
  * It's emitted when `first`, `last`, `atStart`, `atEnd` or `scrolling`
  * changes, and with `trackScroll` also when `offset`, `height` or `length`
@@ -426,7 +431,6 @@ const TrackVirtualList = Mount.makeStream(
         const window = document.defaultView!
 
         let viewport: HTMLElement | null = null
-        // The list's own `viewport` part, when that's the viewport.
         let ownViewport: HTMLElement | null = null
         let listening: AbortController | undefined
         let disposed = false

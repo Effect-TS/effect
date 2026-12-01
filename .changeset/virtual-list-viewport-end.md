@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Make `VirtualList` in `effect/ui/kit` use the `viewport` part's scroll limit as the end boundary for `End()`, `atEnd`, and `followEnd`, revealing trailing padding and content after the list. Keep `scrollContainer` and page scrolling relative to the list's end without pulling the scroller back when scrolled past it.
+Make `VirtualList` use its `viewport` part's scroll limit for `End()`, `atEnd` and `followEnd`, including padding and content after the list. With `scrollContainer` or page scrolling, keep the list's end as the boundary and prevent `followEnd` from pulling users back after they scroll past it.
