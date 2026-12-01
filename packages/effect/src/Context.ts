@@ -1240,10 +1240,10 @@ export const isServiceNotFoundError = (u: unknown): u is ServiceNotFoundError =>
   hasProperty(u, ServiceNotFoundErrorTypeId)
 
 const serviceNotFoundError = (service: Key<any, any>): ServiceNotFoundError => {
-  const error = new Error(
-    `Service not found${service.key ? `: ${String(service.key)}` : ""}`
-  ) as Error & { key: string }
-  error.key = service.key
+  const error = Object.assign(
+    new Error(`Service not found${service.key ? `: ${service.key}` : ""}`),
+    { key: service.key }
+  )
   // Non-enumerable so the marker stays out of printed errors
   Object.defineProperty(error, ServiceNotFoundErrorTypeId, { value: ServiceNotFoundErrorTypeId })
   if (error.stack) {
