@@ -10829,6 +10829,11 @@ export const provideServiceEffect: {
  * Transforms the stream's required services by mapping the current context
  * to a new one.
  *
+ * **Details**
+ *
+ * The stream sees only the returned context, so a service left out of it is
+ * removed; add to the context the function receives to keep the rest.
+ *
  * **Example** (Updating the stream context)
  *
  * ```ts import.meta.vitest

@@ -7955,8 +7955,11 @@ export const provide: {
  *
  * **Details**
  *
- * The function receives the surrounding context and returns the context to
- * provide to the channel. The returned channel requires the services needed to
+ * The function receives the surrounding context and returns the context the
+ * channel runs with, when it starts and each time it is pulled. The channel
+ * sees only the returned context, so a service left out of it is removed; add
+ * to the context it receives to keep the rest. Its upstream is pulled with the
+ * surrounding context. The returned channel requires the services needed to
  * build that context.
  *
  * @stability stable
@@ -7978,10 +7981,13 @@ export const updateContext: {
   f: (context: Context.Context<R2>) => Context.Context<Env>
 ): Channel<OutElem, InElem, OutErr, InErr, OutDone, InDone, R2> =>
   fromTransform((upstream, scope) =>
-    Effect.contextWith((context) => {
-      const toProvide = f(context)
-      return toTransform(provideContext(self, toProvide))(upstream, scope)
-    })
+    Effect.contextWith((context: Context.Context<R2>) =>
+      Effect.map(
+        // the upstream is not part of the channel: it is pulled in the context around it
+        Effect.updateContext(toTransform(self)(Effect.updateContext(upstream, () => context), scope), f),
+        Effect.updateContext(f)
+      )
+    )
   ))
 
 /**

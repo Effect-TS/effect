@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { assertExitFailure, assertFailure, assertTrue } from "@effect/vitest/utils"
-import { Cause, Data, Deferred, pipe, Ref } from "effect"
+import { Cause, Context, Data, Deferred, Option, pipe, Ref } from "effect"
 import * as Arr from "effect/Array"
 import * as Channel from "effect/Channel"
 import * as Chunk from "effect/Chunk"
@@ -921,6 +921,52 @@ describe("Channel", () => {
           Cause.makeDieReason(defect)
         ).pipe(Channel.mapError(() => "mapped"), Channel.runDrain, Effect.exit)
         assert.deepStrictEqual(reasonsOf(exit), [["Fail", "mapped"], ["Interrupt", 1], ["Die", defect]])
+      }))
+  })
+
+  describe("context", () => {
+    class A extends Context.Service<A, string>()("A") {}
+    class B extends Context.Service<B, string>()("B") {}
+
+    it.effect("updateContext provides the context it returns, not more", () =>
+      Effect.gen(function*() {
+        const services = Effect.all([Effect.serviceOption(A), Effect.serviceOption(B)])
+        const result = yield* Channel.contextWith((context: Context.Context<never>) =>
+          Channel.fromEffect(Effect.map(services, (pulled) => [
+            [Context.getOption(context, A), Context.getOption(context, B)],
+            pulled
+          ]))
+        ).pipe(
+          Channel.updateContext((_: Context.Context<never>) => Context.make(B, "b")),
+          Channel.runCollect,
+          Effect.provideService(A, "a")
+        )
+        // A is seen neither when the channel starts nor when it is pulled
+        assert.deepStrictEqual(result, [[
+          [Option.none(), Option.some("b")],
+          [Option.none(), Option.some("b")]
+        ]])
+      }))
+
+    it.effect("updateContext leaves the context of the upstream as it is", () =>
+      Effect.gen(function*() {
+        const result = yield* Channel.fromEffect(Effect.serviceOption(A)).pipe(
+          Channel.pipeTo(Channel.updateContext(Channel.identity(), (_: Context.Context<never>) => Context.empty())),
+          Channel.runCollect,
+          Effect.provideService(A, "a")
+        )
+        assert.deepStrictEqual(result, [Option.some("a")])
+      }))
+
+    it.effect("updateContext leaves the context of the caller as it is", () =>
+      Effect.gen(function*() {
+        const result = yield* Channel.fromEffect(Effect.serviceOption(A)).pipe(
+          Channel.updateContext((_: Context.Context<never>) => Context.empty()),
+          Channel.runCollect,
+          Effect.andThen(Effect.serviceOption(A)),
+          Effect.provideService(A, "a")
+        )
+        assert.deepStrictEqual(result, Option.some("a"))
       }))
   })
 
