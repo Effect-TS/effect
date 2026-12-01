@@ -2462,21 +2462,12 @@ export const socket = (url: string, options?: {
         const ws = yield* Socket.makeWebSocket(url)
         const writer = yield* ws.writer
         const reader = yield* ws.reader
-        const queue = yield* Effect.acquireRelease(
-          Queue.unbounded<string>(),
-          (queue) =>
-            Effect.sync(() => {
-              if (outbox === queue) outbox = undefined
-              Queue.shutdownUnsafe(queue)
-            })
-        )
-        yield* Effect.suspend(() => {
-          // Snapshot replay and attach the live queue in the same synchronous step.
-          const backlog = replayed()
-          outbox = queue
-          return Effect.forEach(backlog, (frame) => writer.write(frame), {
-            discard: true
-          })
+        const queue = yield* Queue.unbounded<string>()
+        // Attach the live queue in the same step as the replay snapshot, so
+        // frames recorded during replay follow it.
+        outbox = queue
+        yield* Effect.forEach(replayed(), (frame) => writer.write(frame), {
+          discard: true
         })
         return yield* Effect.raceFirst(
           Effect.forever(
@@ -2484,7 +2475,12 @@ export const socket = (url: string, options?: {
           ),
           Effect.forever(reader.pull)
         )
-      }).pipe(Effect.scoped)
+      }).pipe(
+        Effect.scoped,
+        Effect.ensuring(Effect.sync(() => {
+          outbox = undefined
+        }))
+      )
 
       let warned = false
       yield* connection.pipe(
