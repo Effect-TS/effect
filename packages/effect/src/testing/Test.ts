@@ -45,7 +45,6 @@
  */
 import * as Cause from "../Cause.ts"
 import { Clock } from "../Clock.ts"
-import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
@@ -54,20 +53,16 @@ import * as Fiber from "../Fiber.ts"
 import * as Formatter from "../Formatter.ts"
 import { dual, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
-import * as TestOutput from "../internal/testOutput.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Pipeable from "../Pipeable.ts"
 import * as Predicate from "../Predicate.ts"
-import * as Scheduler from "../Scheduler.ts"
 import * as Schema from "../Schema.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
 import type * as Scope from "../Scope.ts"
 import type * as Types from "../Types.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
-import * as TestClock from "./TestClock.ts"
-import * as TestConsole from "./TestConsole.ts"
-import * as TestLogger from "./TestLogger.ts"
+import * as TestEnvironment from "./TestEnvironment.ts"
 
 const TypeId = "~effect/testing/Test/Spec"
 
@@ -1124,75 +1119,10 @@ export const provideShared: {
   <R, ROut, E, RIn>(self: Spec<R>, layer: Layer.Layer<ROut, E, RIn>): Spec<Exclude<R, ROut> | RIn>
 } = dual(2, (self: Spec<any>, layer: Layer.Layer<any, any, any>): Spec<any> => setup(buildLayer(layer), self))
 
-// A TestConsole that also records every call on the test running, as
-// `TestAnnotation.output`
-const recordingTestConsole: Layer.Layer<TestConsole.TestConsole> = Layer.effect(Console.Console)(
-  Effect.gen(function*() {
-    const recorder = yield* Effect.service(TestAnnotation.CurrentRecorder)
-    return TestOutput.recordingConsole(
-      yield* TestConsole.make,
-      (entry) => recorder.record(TestAnnotation.output, [entry])
-    )
-  })
-) as any
-
-/**
- * The test services every test and every setup gets by default: a
- * `TestClock`, a `TestConsole` and a `TestLogger` of its own, as `it.effect`
- * does in `@effect/vitest`, and as ZIO's test environment is.
- *
- * **Details**
- *
- * - The runner builds them for each test, and for each setup
- *   ({@link provideShared}, {@link aroundAll}) and dynamic suite, so a shared
- *   service gets a clock of its own, apart from its tests' clocks.
- * - What a spec provides wins over them: {@link live} runs what is beneath
- *   with the live clock and console, providing `TestClock.layer(options)`
- *   with {@link provide} replaces the clock of each test, and providing it
- *   with {@link provideShared} gives the tests of a suite one clock to share,
- *   with whatever is provided with it.
- * - What a test or setup logs and writes to its `TestConsole` is recorded on
- *   it as `TestAnnotation.output`. The output of setup goes with the tests it
- *   fails when it fails.
- *
- * **Example** (A suite whose tests share a clock with a service)
- *
- * ```ts
- * import { Effect, Layer } from "effect"
- * import { Test, TestClock } from "effect/testing"
- *
- * // a service that expires its entries in the background
- * declare const Cache: { readonly layer: Layer.Layer<never> }
- *
- * export const cache = Test.suite("cache", [
- *   Test.test("expires entries", function*() {
- *     yield* TestClock.adjust("1 hour")
- *   })
- * ]).pipe(
- *   Test.provideShared(Cache.layer.pipe(Layer.provideMerge(TestClock.layer()))),
- *   Test.sequential
- * ) satisfies Test.Spec<never>
- * ```
- *
- * @stability unstable
- * @category layers
- * @since 4.1.8
- */
-export const testServices: Layer.Layer<TestClock.TestClock | TestConsole.TestConsole> = Layer.mergeAll(
-  TestClock.layer(),
-  recordingTestConsole,
-  TestLogger.layer
-)
-
-const liveServices = Context.make(Clock, liveClock).pipe(
-  Context.add(Scheduler.Scheduler, Scheduler.Scheduler.defaultValue()),
-  Context.add(Console.Console, Console.Console.defaultValue())
-)
-
 /**
  * Runs every test, setup and dynamic suite beneath with the live clock,
- * scheduler and console instead of the test services it gets by default
- * ({@link testServices}), as `it.live` does in `@effect/vitest`.
+ * scheduler and console instead of those of its test environment, as
+ * `it.live` does in `@effect/vitest`: `provide(TestEnvironment.live)`.
  *
  * **Example** (Waiting for real)
  *
@@ -1207,9 +1137,4 @@ const liveServices = Context.make(Clock, liveClock).pipe(
  * @category aspects
  * @since 4.1.8
  */
-export const live: Aspect = (self) =>
-  transform(self, {
-    test: (testCase) => makeCase(Effect.provide(testCase.test, liveServices), testCase.annotations),
-    around: (self, spec) => setup(Effect.provide(self.setup, liveServices), spec),
-    dynamic: (_, spec) => dynamic(Effect.provide(spec, liveServices))
-  })
+export const live: Aspect = (self) => provide(self, TestEnvironment.live)

@@ -9,7 +9,7 @@
  * {@link entries}, and each is also recorded on the test as
  * `TestAnnotation.output` ({@link TestAnnotation.record}), so the runner
  * reports them with its result. Every test and every setup gets one of its
- * own (`Test.testServices`).
+ * own (`TestEnvironment.layer`).
  *
  * **Example** (Checking what a test logged)
  *

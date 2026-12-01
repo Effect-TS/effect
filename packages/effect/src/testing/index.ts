@@ -39,6 +39,12 @@ export * as TestConsole from "./TestConsole.ts"
  * @stability unstable
  * @since 4.1.8
  */
+export * as TestEnvironment from "./TestEnvironment.ts"
+
+/**
+ * @stability unstable
+ * @since 4.1.8
+ */
 export * as TestExecutor from "./TestExecutor.ts"
 
 /**

@@ -478,7 +478,7 @@ export type OutputEntry = typeof OutputEntry.Type
  *
  * **Details**
  *
- * The test services record it (`Test.testServices`): the `TestLogger` every
+ * The test environment records it (`TestEnvironment.layer`): the `TestLogger` every
  * log, and the `TestConsole` every call. Setup records its output too, which
  * goes with the tests it fails when it fails.
  * Logs are captured even with `Test.live`, unless the test replaces the
