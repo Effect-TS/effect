@@ -1,4 +1,5 @@
 import * as Cause from "../../Cause.ts"
+import * as Context from "../../Context.ts"
 import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
 import * as FetchHttpClient from "../../http/FetchHttpClient.ts"
@@ -8,15 +9,26 @@ import * as Predicate from "../../Predicate.ts"
 import * as Redacted from "../../Redacted.ts"
 import * as Schema from "../../Schema.ts"
 import * as Stream from "../../Stream.ts"
-import * as Tracer from "../../Tracer.ts"
 import * as OAuthError from "../OAuthError.ts"
 import * as V from "./validation.ts"
+
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true })
 
 /** @internal */
 export interface Options {
   readonly timeoutMs: number
   readonly maxResponseBytes: number
 }
+
+const mergeRequestInit = (
+  existing: globalThis.RequestInit | undefined
+): globalThis.RequestInit => ({
+  ...existing,
+  // Workers supports manual redirects; the status check below rejects them.
+  redirect: "manual",
+  credentials: "omit",
+  cache: "no-store"
+})
 
 const sanitizeTransportCause = (error: unknown): unknown => {
   if (
@@ -50,6 +62,18 @@ const transportFailed = (
       ...(options?.cause === undefined ? {} : { cause: options.cause })
     })
   })
+
+const concatChunks = (chunks: ReadonlyArray<Uint8Array>, totalBytes: number): Uint8Array => {
+  if (chunks.length === 0) return new Uint8Array(0)
+  if (chunks.length === 1) return chunks[0]
+  const out = new Uint8Array(totalBytes)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return out
+}
 
 /**
  * Caller supplies a nonretrying, nonredirecting HttpClient. Each body and socket
@@ -90,22 +114,22 @@ export const request = Effect.fnUntraced(
         status: response.status
       })
     }
-    const buffer = new Uint8Array(options.maxResponseBytes)
 
-    const length = yield* Stream.runFoldEffect(
+    const chunks: Array<Uint8Array> = []
+    const totalBytes = yield* Stream.runFoldEffect(
       response.stream,
       () => 0,
       (length, chunk) => {
-        if (chunk.byteLength > buffer.length - length) {
+        const nextLength = length + chunk.byteLength
+        if (nextLength > options.maxResponseBytes) {
           return Effect.fail(
             transportFailed(endpoint, "Response body exceeds maximum allowed size", {
               status: response.status
             })
           )
         }
-        buffer.set(chunk, length)
-
-        return Effect.succeed(length + chunk.byteLength)
+        if (chunk.byteLength > 0) chunks.push(chunk)
+        return Effect.succeed(nextLength)
       }
     ).pipe(
       Effect.catchCauseIf(
@@ -125,53 +149,52 @@ export const request = Effect.fnUntraced(
       status: response.status,
       contentType: response.headers["content-type"] ?? null,
       wwwAuthenticate: response.headers["www-authenticate"] ?? null,
-      bytes: Redacted.make(buffer.subarray(0, length))
+      bytes: Redacted.make(concatChunks(chunks, totalBytes))
     }
   },
   (effect, _client, _request, options, endpoint) =>
     Effect.suspend(() => {
       let failure: Cause.Cause<OAuthError.OAuthError> | undefined
 
-      return effect.pipe(
-        Effect.scoped,
-        Effect.provideService(FetchHttpClient.RequestInit, {
-          // Workers supports manual redirects; the status check above rejects them.
-          redirect: "manual",
-          credentials: "omit",
-          cache: "no-store"
-        }),
-        Effect.provideService(Tracer.DisablePropagation, true),
-        Effect.catchCause((cause) =>
-          Effect.failCause(
-            Cause.map(cause, (error) =>
-              OAuthError.isOAuthError(error)
-                ? error
-                : transportFailed(endpoint, "HTTP transport request failed", {
-                  cause: sanitizeTransportCause(error)
-                }))
-          )
-        ),
-        // timeoutOrElse joins its loser but discards that Exit. Retain cleanup
-        // failures before the race, including when the caller cancels the race.
-        Effect.onExit((exit) =>
-          Effect.sync(() => {
-            if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) failure = exit.cause
-          })
-        ),
-        Effect.timeoutOrElse({
-          duration: options.timeoutMs,
-          orElse: () => {
-            const timeout = transportFailed(endpoint, "HTTP request timed out")
-
-            return Effect.failCause(
-              failure === undefined
-                ? Cause.fail(timeout)
-                : Cause.combine(Cause.fail(timeout), failure)
+      return Effect.flatMap(Effect.context<never>(), (context) =>
+        effect.pipe(
+          Effect.scoped,
+          Effect.provideService(
+            FetchHttpClient.RequestInit,
+            mergeRequestInit(Context.getOrUndefined(context, FetchHttpClient.RequestInit))
+          ),
+          Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+          Effect.catchCause((cause) =>
+            Effect.failCause(
+              Cause.map(cause, (error) =>
+                OAuthError.isOAuthError(error)
+                  ? error
+                  : transportFailed(endpoint, "HTTP transport request failed", {
+                    cause: sanitizeTransportCause(error)
+                  }))
             )
-          }
-        }),
-        Effect.onInterrupt(() => (failure === undefined ? Effect.void : Effect.failCause(failure)))
-      )
+          ),
+          // timeoutOrElse joins its loser but discards that Exit. Retain cleanup
+          // failures before the race, including when the caller cancels the race.
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) failure = exit.cause
+            })
+          ),
+          Effect.timeoutOrElse({
+            duration: options.timeoutMs,
+            orElse: () => {
+              const timeout = transportFailed(endpoint, "HTTP request timed out")
+
+              return Effect.failCause(
+                failure === undefined
+                  ? Cause.fail(timeout)
+                  : Cause.combine(Cause.fail(timeout), failure)
+              )
+            }
+          }),
+          Effect.onInterrupt(() => (failure === undefined ? Effect.void : Effect.failCause(failure)))
+        ))
     })
 )
 
@@ -205,7 +228,7 @@ export const json = Effect.fnUntraced(function*(
   )
 
   const text = yield* Effect.try({
-    try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    try: () => utf8Decoder.decode(bytes),
     catch: () => jsonError(endpoint, response.status, "Response body is not valid UTF-8")
   })
 
@@ -218,24 +241,48 @@ export const json = Effect.fnUntraced(function*(
   return {
     status: response.status,
     contentType: response.contentType,
-    body: Redacted.make(V.freeze(body))
+    body: Redacted.make(body)
   }
 })
 
 const Json = Schema.fromJsonString(V.JsonObject)
 
 /**
- * Capture Fetch's optional reference at the installed-client boundary too.
+ * Capture the installed `HttpClient` and any explicitly provided `Fetch` or
+ * `RequestInit` without snapshotting `globalThis.fetch` when `Fetch` was not
+ * provided in context.
  *
  * @internal
  */
 export const capture = Effect.gen(function*() {
   const client = yield* HttpClient.HttpClient
-  const fetch = yield* FetchHttpClient.Fetch
+  const context = yield* Effect.context<never>()
+  const capturedFetch = Context.getOrUndefined(context, FetchHttpClient.Fetch)
+  const capturedInit = Context.getOrUndefined(context, FetchHttpClient.RequestInit)
 
   return HttpClient.transformResponse(client, (effect) =>
-    effect.pipe(
-      Effect.provideService(FetchHttpClient.Fetch, fetch),
-      Effect.provideService(Tracer.DisablePropagation, true)
-    ))
+    Effect.flatMap(Effect.context<never>(), (callContext) => {
+      const callInit = Context.getOrUndefined(callContext, FetchHttpClient.RequestInit)
+      const mergedInit = mergeRequestInit(
+        capturedInit === undefined
+          ? callInit
+          : callInit === undefined
+          ? capturedInit
+          : { ...capturedInit, ...callInit }
+      )
+
+      let next = effect.pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, mergedInit),
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false)
+      )
+
+      if (
+        capturedFetch !== undefined &&
+        Context.getOrUndefined(callContext, FetchHttpClient.Fetch) === undefined
+      ) {
+        next = Effect.provideService(next, FetchHttpClient.Fetch, capturedFetch)
+      }
+
+      return next
+    }))
 })

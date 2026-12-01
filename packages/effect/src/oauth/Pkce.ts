@@ -14,8 +14,10 @@ import * as Effect from "../Effect.ts"
 import * as Base64Url from "../encoding/Base64Url.ts"
 import * as Redacted from "../Redacted.ts"
 import * as Schema from "../Schema.ts"
-import * as OAuthError from "./OAuthError.ts"
+import * as V from "./internal/validation.ts"
+import type * as OAuthError from "./OAuthError.ts"
 
+const utf8Encoder = new TextEncoder()
 const VerifierString = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._~-]{43,128}$/))
 const isVerifierString = Schema.is(VerifierString)
 
@@ -74,6 +76,23 @@ export interface Pair {
 /**
  * Generates a 256-bit PKCE verifier and its `S256` challenge.
  *
+ * **Example** (Generating a PKCE verifier and matching challenge)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Layer } from "effect"
+ * import { Digest, SecureRandom } from "effect/crypto"
+ * import { Pkce } from "effect/oauth"
+ *
+ * const layer = Layer.mergeAll(Digest.layerWebCrypto, SecureRandom.layerWebCrypto)
+ *
+ * const matches = await Effect.runPromise(Effect.gen(function*() {
+ *   const pair = yield* Pkce.generate
+ *   const derived = yield* Pkce.challenge(pair.verifier)
+ *   return derived === pair.challenge
+ * }).pipe(Effect.provide(layer)))
+ * matches // => true
+ * ```
+ *
  * @stability unstable
  * @category pkce
  * @since 4.2.0
@@ -82,19 +101,8 @@ export const generate: Effect.Effect<Pair, never, Digest.Digest | SecureRandom.S
   const random = yield* SecureRandom.SecureRandom
   const digest = yield* Digest.Digest
   const bytes = yield* random.randomBytes(32)
-
-  if (bytes.length !== 32) {
-    return yield* Effect.die(
-      new RangeError("SecureRandom.randomBytes(32) returned an unexpected byte length")
-    )
-  }
-
   const raw = Base64Url.encode(bytes)
-  const hashed = yield* digest.digest(Digest.sha256, new TextEncoder().encode(raw))
-
-  if (hashed.length !== 32) {
-    return yield* Effect.die(new RangeError("Digest.sha256 returned an unexpected byte length"))
-  }
+  const hashed = yield* digest.digest(Digest.sha256, utf8Encoder.encode(raw))
 
   return {
     verifier: Redacted.make(raw),
@@ -110,43 +118,39 @@ export const generate: Effect.Effect<Pair, never, Digest.Digest | SecureRandom.S
  * Fails with `OAuthError` (`InvalidArgument`) when the verifier is wiped or
  * does not match the RFC 7636 verifier grammar.
  *
+ * **Example** (Deriving an RFC 7636 S256 challenge)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { Digest } from "effect/crypto"
+ * import { Pkce } from "effect/oauth"
+ *
+ * const derived = await Effect.runPromise(
+ *   Pkce.challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk").pipe(
+ *     Effect.provide(Digest.layerWebCrypto)
+ *   )
+ * )
+ * derived // => "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+ * ```
+ *
  * @stability unstable
  * @category pkce
  * @since 4.2.0
  */
-export const challenge: (
+export const challenge = Effect.fnUntraced(function*(
   verifier: string | Redacted.Redacted<string>
-) => Effect.Effect<string, OAuthError.OAuthError, Digest.Digest> = (verifier) =>
-  Effect.suspend(() => {
-    let raw: string
+): Effect.fn.Return<string, OAuthError.OAuthError, Digest.Digest> {
+  const raw = yield* V.revealString(
+    verifier,
+    () => V.invalidArgument("PKCE verifier is unavailable")
+  )
 
-    try {
-      raw = Redacted.isRedacted(verifier) ? Redacted.value(verifier) : verifier
-    } catch (cause) {
-      return Effect.fail(
-        new OAuthError.OAuthError({
-          reason: new OAuthError.InvalidArgument({
-            description: "PKCE verifier is unavailable",
-            cause
-          })
-        })
-      )
-    }
+  if (!isVerifierString(raw)) {
+    return yield* V.invalidArgument("PKCE verifier must be 43 to 128 unreserved RFC 7636 characters")
+  }
 
-    if (!isVerifierString(raw)) {
-      return Effect.fail(
-        new OAuthError.OAuthError({
-          reason: new OAuthError.InvalidArgument({
-            description: "PKCE verifier must be 43 to 128 unreserved RFC 7636 characters"
-          })
-        })
-      )
-    }
+  const digest = yield* Digest.Digest
+  const bytes = yield* digest.digest(Digest.sha256, utf8Encoder.encode(raw))
 
-    return Digest.Digest.use((digest) =>
-      Effect.flatMap(digest.digest(Digest.sha256, new TextEncoder().encode(raw)), (bytes) =>
-        bytes.length === 32
-          ? Effect.succeed(Base64Url.encode(bytes))
-          : Effect.die(new RangeError("Digest.sha256 returned an unexpected byte length")))
-    )
-  })
+  return Base64Url.encode(bytes)
+})

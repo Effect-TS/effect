@@ -3,7 +3,7 @@
 // profile additionally verifies RS256 before definite claim classification.
 // MIT, Copyright Filip Skokan. Exact commits and selected case mappings in
 // ../../THIRD_PARTY_NOTICES.md. Refresh continuity is an Effect-specific case.
-import { expect, it } from "@effect/vitest"
+import { assert, it } from "@effect/vitest"
 import * as Cause from "effect/Cause"
 import * as Signature from "effect/crypto/Signature"
 import * as DateTime from "effect/DateTime"
@@ -14,12 +14,13 @@ import * as Fiber from "effect/Fiber"
 import * as HttpClient from "effect/http/HttpClient"
 import { Discovery, Oidc } from "effect/oauth"
 import * as Redacted from "effect/Redacted"
+import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as Struct from "effect/Struct"
 import * as TestClock from "effect/testing/TestClock"
 import * as jose from "jose"
 import { createHash } from "node:crypto"
-import { cryptoLayer, metadata, transport } from "./utils.ts"
+import { assertReason, cryptoLayer, metadata, transport } from "./utils.ts"
 
 const seconds = 2_000_000_000
 
@@ -74,7 +75,7 @@ const makeRemoteVerifier = (
   )
 
 it.effect(
-  "verifies signed OIDC claims/hashes, retains profile extensions and clamps authentication time to verification clock",
+  "verifies signed OIDC claims/hashes, decodes StandardClaims, and preserves unmutated authenticatedAt",
   () =>
     Effect.gen(function*() {
       yield* TestClock.setTime(seconds * 1000)
@@ -85,7 +86,7 @@ it.effect(
       const verifier = yield* makeRemoteVerifier(
         transport((request) => {
           calls++
-          expect(request.url).toBe(metadata.jwks_uri)
+          assert.strictEqual(request.url, metadata.jwks_uri)
 
           return Response.json({ keys: [{ ...jwk, kid: "key" }] })
         })
@@ -93,29 +94,39 @@ it.effect(
 
       const result = yield* verifier.verify(yield* sign(keys.privateKey, claims), verification)
 
-      expect(result.subject).toBe("provider-subject")
-      expect(result.issuer).toBe(metadata.issuer)
-      expect(result.audience).toEqual(["client"])
-      expect(result.protectedHeader.alg).toBe("RS256")
-      expect(result.authTime).toBe(seconds - 10)
-      expect(Redacted.value(result.claims).hd).toBe("example.com")
-      expect(DateTime.toEpochMillis(result.authenticatedAt!)).toBe((seconds - 10) * 1000)
+      assert.strictEqual(result.subject, "provider-subject")
+      assert.strictEqual(result.issuer, metadata.issuer)
+      assert.deepStrictEqual(result.audience, ["client"])
+      assert.strictEqual(result.protectedHeader.alg, "RS256")
+      assert.strictEqual(Redacted.value(result.claims).hd, "example.com")
+      assert.strictEqual(DateTime.toEpochMillis(result.authenticatedAt!), (seconds - 10) * 1000)
 
-      // Fresh login occurring after requestedAt is not back-dated, while tolerable
-      // future auth_time skew clamps to verification nowMillis.
-      const fresh = yield* verifier.verify(
-        yield* sign(keys.privateKey, { ...claims, auth_time: seconds }),
-        verification
-      )
+      // Typed claims decoding via Oidc.StandardClaims.
+      const typed = yield* verifier.verify(yield* sign(keys.privateKey, claims), {
+        ...verification,
+        claims: Oidc.StandardClaims
+      })
+      assert.strictEqual(Redacted.value(typed.claims).email, "ada@example.com")
+      assert.strictEqual(Redacted.value(typed.claims).email_verified, true)
 
-      expect(DateTime.toEpochMillis(fresh.authenticatedAt!)).toBe(seconds * 1000)
-
+      // Positive IdP clock skew within tolerance preserves exact auth_time so refresh continuity succeeds.
       const skewed = yield* verifier.verify(
         yield* sign(keys.privateKey, { ...claims, auth_time: seconds + 5 }),
         verification
       )
 
-      expect(DateTime.toEpochMillis(skewed.authenticatedAt!)).toBe(seconds * 1000)
+      assert.strictEqual(DateTime.toEpochMillis(skewed.authenticatedAt!), (seconds + 5) * 1000)
+
+      const refreshedFromSkewed = yield* verifier.verify(
+        yield* sign(keys.privateKey, {
+          ...claims,
+          nonce: undefined,
+          c_hash: undefined,
+          auth_time: seconds + 5
+        }),
+        { previous: skewed }
+      )
+      assert.strictEqual(refreshedFromSkewed.subject, "provider-subject")
 
       yield* verifier.verify(
         yield* sign(keys.privateKey, { ...claims, aud: ["client"] }),
@@ -123,16 +134,122 @@ it.effect(
       )
       const longSubject = "s".repeat(1024)
 
-      expect(
+      assert.strictEqual(
         (yield* verifier.verify(
           yield* sign(keys.privateKey, { ...claims, sub: longSubject }),
           verification
-        )).subject
-      ).toBe(longSubject)
-      expect(calls).toBe(1)
-      expect(JSON.stringify(result)).not.toContain("ada@example.com")
-    }).pipe(Effect.scoped, Effect.provide(cryptoLayer))
+        )).subject,
+        longSubject
+      )
+      assert.strictEqual(calls, 1)
+      assert.notInclude(JSON.stringify(result), "ada@example.com")
+    }).pipe(Effect.provide(cryptoLayer))
 )
+
+it.effect(
+  "supports HTTP loopback JWKS when issuer is HTTP loopback while rejecting HTTPS-to-HTTP downgrade",
+  () =>
+    Effect.gen(function*() {
+      yield* TestClock.setTime(seconds * 1000)
+      const keys = yield* generate
+      const jwk = yield* Effect.promise(() => jose.exportJWK(keys.publicKey))
+      const requests: Array<string> = []
+
+      const loopbackIssuer = "http://localhost:8080"
+      const loopbackJwks = "http://localhost:8080/jwks"
+
+      const loopbackVerifier = yield* makeRemoteVerifier(
+        transport((request) => {
+          requests.push(request.url)
+          return Response.json({ keys: [{ ...jwk, kid: "key" }] })
+        }),
+        {},
+        {
+          ...metadata,
+          issuer: loopbackIssuer,
+          authorization_endpoint: "http://localhost:8080/authorize",
+          token_endpoint: "http://localhost:8080/token",
+          revocation_endpoint: "http://localhost:8080/revoke",
+          jwks_uri: loopbackJwks
+        }
+      )
+
+      const verified = yield* loopbackVerifier.verify(
+        yield* sign(keys.privateKey, { ...claims, iss: loopbackIssuer }),
+        verification
+      )
+      assert.strictEqual(verified.issuer, loopbackIssuer)
+      assert.deepStrictEqual(requests, [loopbackJwks])
+
+      // Anti-downgrade: HTTPS issuer + HTTP loopback jwks_uri is still rejected before fetch.
+      const downgradeRequests: Array<string> = []
+      const downgradeVerifier = yield* Oidc.makeVerifierRemote({
+        clientId: "client",
+        jwks: { timeout: 1000 }
+      }).pipe(
+        Effect.provideService(
+          Discovery.Discovery,
+          Discovery.Discovery.of({
+            resolve: Effect.succeed({
+              ...metadata,
+              jwks_uri: "http://127.0.0.1:8080/jwks"
+            })
+          })
+        ),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          transport((request) => {
+            downgradeRequests.push(request.url)
+            return Response.json({ keys: [] })
+          })
+        )
+      )
+
+      assertReason(
+        yield* downgradeVerifier.verify("eyJhbGciOiJSUzI1NiJ9.e30.AQ").pipe(Effect.flip),
+        "InvalidArgument"
+      )
+      assert.deepStrictEqual(downgradeRequests, [])
+    }).pipe(Effect.provide(cryptoLayer))
+)
+
+it.effect("fetches UserInfo with explicit userInfoEndpoint, optional expectedSubject, and claims schema", () =>
+  Effect.gen(function*() {
+    const http = transport((request) => {
+      assert.strictEqual(request.url, "https://issuer.example/userinfo")
+      assert.strictEqual(request.headers.authorization, "Bearer access-123")
+      return Response.json({ sub: "user-1", email: "ada@example.com", email_verified: true })
+    })
+
+    // Standalone call with explicit userInfoEndpoint, no Discovery, no expectedSubject, and typed schema.
+    const typed = yield* Oidc.fetchUserInfo({
+      userInfoEndpoint: "https://issuer.example/userinfo",
+      accessToken: Redacted.make("access-123"),
+      claims: Oidc.StandardClaims
+    }).pipe(Effect.provideService(HttpClient.HttpClient, http))
+
+    assert.strictEqual(Redacted.value(typed).sub, "user-1")
+    assert.strictEqual(Redacted.value(typed).email, "ada@example.com")
+
+    // Subject mismatch when expectedSubject is supplied.
+    const mismatch = yield* Oidc.fetchUserInfo({
+      userInfoEndpoint: "https://issuer.example/userinfo",
+      accessToken: Redacted.make("access-123"),
+      expectedSubject: "other-user"
+    }).pipe(Effect.provideService(HttpClient.HttpClient, http), Effect.flip)
+
+    const reason = assertReason(mismatch, "TokenVerificationFailed")
+    assert.strictEqual(reason.reason, "subjectMismatch")
+
+    // Custom schema failure returns InvalidResponse.
+    const badSchema = yield* Oidc.fetchUserInfo({
+      userInfoEndpoint: "https://issuer.example/userinfo",
+      accessToken: Redacted.make("access-123"),
+      claims: Schema.Struct({ sub: Schema.String, required_field: Schema.Number })
+    }).pipe(Effect.provideService(HttpClient.HttpClient, http), Effect.flip)
+
+    assertReason(badSchema, "InvalidResponse")
+  }))
 
 it.effect(
   "rejects authenticated wrong typ/issuer/aud/azp/time/nonce/hash claims with zero clock tolerance",
@@ -148,17 +265,16 @@ it.effect(
       )
 
       // typ is rejected immediately after signature verification, before exp/claim checks.
-      expect(
+      const typErr = assertReason(
         yield* verifier
           .verify(
             yield* sign(keys.privateKey, { ...claims, exp: 0 }, { typ: "at+jwt" }),
             verification
           )
-          .pipe(Effect.flip)
-      ).toMatchObject({
-        _tag: "OAuthError",
-        reason: { _tag: "TokenVerificationFailed", reason: "typ" }
-      })
+          .pipe(Effect.flip),
+        "TokenVerificationFailed"
+      )
+      assert.strictEqual(typErr.reason, "typ")
 
       const invalidCases: ReadonlyArray<readonly [Partial<jose.JWTPayload>, string]> = [
         [{ iss: metadata.issuer.slice(0, -1) }, "issuer"],
@@ -179,37 +295,36 @@ it.effect(
       ]
 
       for (const [override, expectedReason] of invalidCases) {
-        expect(
+        const reason = assertReason(
           yield* verifier
             .verify(yield* sign(keys.privateKey, { ...claims, ...override }), verification)
-            .pipe(Effect.flip)
-        ).toMatchObject({
-          _tag: "OAuthError",
-          reason: { _tag: "TokenVerificationFailed", reason: expectedReason }
-        })
+            .pipe(Effect.flip),
+          "TokenVerificationFailed"
+        )
+        assert.strictEqual(reason.reason, expectedReason)
       }
-      expect(
+
+      const futureReqErr = assertReason(
         yield* verifier
           .verify(yield* sign(keys.privateKey, claims), {
             ...verification,
             requestedAt: DateTime.makeUnsafe(seconds * 1000 + 1)
           })
-          .pipe(Effect.flip)
-      ).toMatchObject({
-        _tag: "OAuthError",
-        reason: { _tag: "TokenVerificationFailed", reason: "maxAge" }
-      })
-      expect(
+          .pipe(Effect.flip),
+        "TokenVerificationFailed"
+      )
+      assert.strictEqual(futureReqErr.reason, "maxAge")
+
+      const missingCodeHashErr = assertReason(
         yield* verifier
           .verify(yield* sign(keys.privateKey, claims), {
             ...Struct.omit(verification, ["code"]),
             requireCodeHash: true
           })
-          .pipe(Effect.flip)
-      ).toMatchObject({
-        _tag: "OAuthError",
-        reason: { _tag: "TokenVerificationFailed", reason: "hash" }
-      })
+          .pipe(Effect.flip),
+        "TokenVerificationFailed"
+      )
+      assert.strictEqual(missingCodeHashErr.reason, "hash")
 
       // Exact future-tolerance boundary divides once ((nowMillis + toleranceMillis) / 1000)
       // so exact equality passes for iat, nbf, and auth_time.
@@ -238,8 +353,11 @@ it.effect(
         }
       )
 
-      expect(boundaryVerified.subject).toBe("provider-subject")
-      expect(DateTime.toEpochMillis(boundaryVerified.authenticatedAt!)).toBe(boundaryNowMillis)
+      assert.strictEqual(boundaryVerified.subject, "provider-subject")
+      assert.strictEqual(
+        DateTime.toEpochMillis(boundaryVerified.authenticatedAt!),
+        boundaryNowMillis + 100
+      )
 
       for (
         const futureOverride of [
@@ -248,7 +366,7 @@ it.effect(
           { auth_time: pastFutureSeconds }
         ]
       ) {
-        expect(
+        const reason = assertReason(
           yield* tolerantVerifier
             .verify(
               yield* sign(keys.privateKey, {
@@ -263,13 +381,12 @@ it.effect(
                 requestedAt: DateTime.makeUnsafe(boundaryNowMillis)
               }
             )
-            .pipe(Effect.flip)
-        ).toMatchObject({
-          _tag: "OAuthError",
-          reason: { _tag: "TokenVerificationFailed", reason: "notYetValid" }
-        })
+            .pipe(Effect.flip),
+          "TokenVerificationFailed"
+        )
+        assert.strictEqual(reason.reason, "notYetValid")
       }
-    }).pipe(Effect.scoped, Effect.provide(cryptoLayer))
+    }).pipe(Effect.provide(cryptoLayer))
 )
 
 it.effect(
@@ -291,36 +408,41 @@ it.effect(
         exp: 0
       })
 
-      expect(yield* verifier.verify(invalid, verification).pipe(Effect.flip)).toMatchObject({
-        _tag: "OAuthError",
-        reason: { _tag: "TokenVerificationFailed", reason: "signature" }
-      })
-      expect(
-        yield* verifier
-          .verify(Redacted.make("malformed.jwt.signature"), verification)
-          .pipe(Effect.flip)
-      ).toMatchObject({
-        _tag: "OAuthError",
-        reason: { _tag: "TokenVerificationFailed", reason: "malformed" }
-      })
+      assert.strictEqual(
+        assertReason(
+          yield* verifier.verify(invalid, verification).pipe(Effect.flip),
+          "TokenVerificationFailed"
+        ).reason,
+        "signature"
+      )
+      assert.strictEqual(
+        assertReason(
+          yield* verifier
+            .verify(Redacted.make("malformed.jwt.signature"), verification)
+            .pipe(Effect.flip),
+          "TokenVerificationFailed"
+        ).reason,
+        "malformed"
+      )
 
       const unavailable = yield* makeRemoteVerifier(
         transport(() => new Response(null, { status: 503 }))
       )
 
-      expect(
-        yield* unavailable
-          .verify(yield* sign(keys.privateKey, claims), verification)
-          .pipe(Effect.flip)
-      ).toMatchObject({
-        _tag: "OAuthError",
-        reason: { _tag: "TransportFailed", endpoint: "jwks" }
-      })
-    }).pipe(Effect.scoped, Effect.provide(cryptoLayer))
+      assert.strictEqual(
+        assertReason(
+          yield* unavailable
+            .verify(yield* sign(keys.privateKey, claims), verification)
+            .pipe(Effect.flip),
+          "TransportFailed"
+        ).endpoint,
+        "jwks"
+      )
+    }).pipe(Effect.provide(cryptoLayer))
 )
 
 it.effect(
-  "refresh binds issuer/subject/audience/optional nonce/auth_time without treating old max_age as a new login",
+  "refresh binds issuer/subject/audience/optional nonce/authenticatedAt without treating old max_age as a new login",
   () =>
     Effect.gen(function*() {
       yield* TestClock.setTime(seconds * 1000)
@@ -338,7 +460,7 @@ it.effect(
           issuer: metadata.issuer,
           audience: "client",
           nonce: Redacted.make("nonce"),
-          authTime: seconds - 7200
+          authenticatedAt: DateTime.makeUnsafe((seconds - 7200) * 1000)
         }
       }
 
@@ -349,7 +471,8 @@ it.effect(
         c_hash: undefined
       }
 
-      expect((yield* verifier.verify(yield* sign(keys.privateKey, refreshed), input)).subject).toBe(
+      assert.strictEqual(
+        (yield* verifier.verify(yield* sign(keys.privateKey, refreshed), input)).subject,
         "provider-subject"
       )
       for (
@@ -359,16 +482,15 @@ it.effect(
           [{ auth_time: seconds - 7199 }, "continuity"]
         ] as const
       ) {
-        expect(
+        const reason = assertReason(
           yield* verifier
             .verify(yield* sign(keys.privateKey, { ...refreshed, ...override }), input)
-            .pipe(Effect.flip)
-        ).toMatchObject({
-          _tag: "OAuthError",
-          reason: { _tag: "TokenVerificationFailed", reason: expectedReason }
-        })
+            .pipe(Effect.flip),
+          "TokenVerificationFailed"
+        )
+        assert.strictEqual(reason.reason, expectedReason)
       }
-    }).pipe(Effect.scoped, Effect.provide(cryptoLayer))
+    }).pipe(Effect.provide(cryptoLayer))
 )
 
 // Regression at c4752e3 (Effect-TS/effect#9884): max_age=0 checked auth_time + 0 < floor(now),
@@ -397,39 +519,41 @@ it.effect(
         }
       )
 
-      expect(verified.subject).toBe("provider-subject")
-      expect(verified.authTime).toBe(seconds - 2)
+      assert.strictEqual(verified.subject, "provider-subject")
+      assert.strictEqual(DateTime.toEpochMillis(verified.authenticatedAt!), (seconds - 2) * 1000)
 
       // Authentication before requestedAt is still rejected under max_age=0.
-      expect(
-        yield* verifier
-          .verify(yield* sign(keys.privateKey, { ...claims, auth_time: seconds - 6 }), {
-            ...verification,
-            requestedAt,
-            maxAge: 0
-          })
-          .pipe(Effect.flip)
-      ).toMatchObject({
-        _tag: "OAuthError",
-        reason: { _tag: "TokenVerificationFailed", reason: "maxAge" }
-      })
+      assert.strictEqual(
+        assertReason(
+          yield* verifier
+            .verify(yield* sign(keys.privateKey, { ...claims, auth_time: seconds - 6 }), {
+              ...verification,
+              requestedAt,
+              maxAge: 0
+            })
+            .pipe(Effect.flip),
+          "TokenVerificationFailed"
+        ).reason,
+        "maxAge"
+      )
 
       // Millisecond precision: fractional requestedAt neither admits an extra
       // second nor falsely rejects auth_time at the exact millisecond cutoff.
       const fractionalRequestedAt = DateTime.makeUnsafe((seconds - 5) * 1000 + 900)
 
-      expect(
-        yield* verifier
-          .verify(yield* sign(keys.privateKey, { ...claims, auth_time: seconds - 10 + 0.2 }), {
-            ...verification,
-            requestedAt: fractionalRequestedAt,
-            maxAge: "5 seconds"
-          })
-          .pipe(Effect.flip)
-      ).toMatchObject({
-        _tag: "OAuthError",
-        reason: { _tag: "TokenVerificationFailed", reason: "maxAge" }
-      })
+      assert.strictEqual(
+        assertReason(
+          yield* verifier
+            .verify(yield* sign(keys.privateKey, { ...claims, auth_time: seconds - 10 + 0.2 }), {
+              ...verification,
+              requestedAt: fractionalRequestedAt,
+              maxAge: "5 seconds"
+            })
+            .pipe(Effect.flip),
+          "TokenVerificationFailed"
+        ).reason,
+        "maxAge"
+      )
 
       const exactCutoff = yield* verifier.verify(
         yield* sign(keys.privateKey, { ...claims, auth_time: seconds - 10 + 0.9 }),
@@ -440,7 +564,7 @@ it.effect(
         }
       )
 
-      expect(exactCutoff.subject).toBe("provider-subject")
+      assert.strictEqual(exactCutoff.subject, "provider-subject")
 
       // Integer auth_time covers its whole second even when requestedAt has sub-second millis.
       const sameSecondInteger = yield* verifier.verify(
@@ -452,7 +576,7 @@ it.effect(
         }
       )
 
-      expect(sameSecondInteger.subject).toBe("provider-subject")
+      assert.strictEqual(sameSecondInteger.subject, "provider-subject")
 
       // Exact fractional equality does not suffer from float multiplication rounding (2038-02-01T00:00:00.002Z).
       const y2038Millis = 2_148_595_200_002
@@ -474,44 +598,46 @@ it.effect(
         }
       )
 
-      expect(exactY2038.authTime).toBe(y2038Seconds)
-      expect(DateTime.toEpochMillis(exactY2038.authenticatedAt!)).toBe(y2038Millis)
-    }).pipe(Effect.scoped, Effect.provide(cryptoLayer))
+      assert.strictEqual(DateTime.toEpochMillis(exactY2038.authenticatedAt!), y2038Millis)
+    }).pipe(Effect.provide(cryptoLayer))
 )
 
-// Regression at c4752e3: refresh compared claims.auth_time !== previous.authTime even when
-// previous.authTime was omitted, falsely rejecting refreshed tokens that include auth_time.
-it.effect("accepts refresh ID token carrying auth_time when previous.authTime is omitted", () =>
-  Effect.gen(function*() {
-    yield* TestClock.setTime(seconds * 1000)
-    const keys = yield* generate
-    const jwk = yield* Effect.promise(() => jose.exportJWK(keys.publicKey))
+// Regression at c4752e3: refresh compared claims.auth_time !== previous.authenticatedAt even when
+// previous.authenticatedAt was omitted, falsely rejecting refreshed tokens that include auth_time.
+it.effect(
+  "accepts refresh ID token carrying auth_time when previous.authenticatedAt is omitted",
+  () =>
+    Effect.gen(function*() {
+      yield* TestClock.setTime(seconds * 1000)
+      const keys = yield* generate
+      const jwk = yield* Effect.promise(() => jose.exportJWK(keys.publicKey))
 
-    const verifier = yield* makeRemoteVerifier(
-      transport(() => Response.json({ keys: [{ ...jwk, kid: "key" }] }))
-    )
+      const verifier = yield* makeRemoteVerifier(
+        transport(() => Response.json({ keys: [{ ...jwk, kid: "key" }] }))
+      )
 
-    const verified = yield* verifier.verify(
-      yield* sign(keys.privateKey, {
-        ...claims,
-        nonce: undefined,
-        auth_time: seconds - 7200,
-        c_hash: undefined
-      }),
-      {
-        ...verification,
-        previous: {
-          subject: "provider-subject",
-          issuer: metadata.issuer,
-          audience: "client",
-          nonce: Redacted.make("nonce")
+      const verified = yield* verifier.verify(
+        yield* sign(keys.privateKey, {
+          ...claims,
+          nonce: undefined,
+          auth_time: seconds - 7200,
+          c_hash: undefined
+        }),
+        {
+          ...verification,
+          previous: {
+            subject: "provider-subject",
+            issuer: metadata.issuer,
+            audience: "client",
+            nonce: Redacted.make("nonce")
+          }
         }
-      }
-    )
+      )
 
-    expect(verified.subject).toBe("provider-subject")
-    expect(verified.authTime).toBe(seconds - 7200)
-  }).pipe(Effect.scoped, Effect.provide(cryptoLayer)))
+      assert.strictEqual(verified.subject, "provider-subject")
+      assert.strictEqual(DateTime.toEpochMillis(verified.authenticatedAt!), (seconds - 7200) * 1000)
+    }).pipe(Effect.provide(cryptoLayer))
+)
 
 it.effect("rejects missing jwks_uri, non-matching algorithms, and closed verifier scopes", () =>
   Effect.gen(function*() {
@@ -523,10 +649,7 @@ it.effect("rejects missing jwks_uri, non-matching algorithms, and closed verifie
     const { jwks_uri: _jwksUri, ...withoutJwks } = metadata
     const missingJwks = yield* makeRemoteVerifier(http, {}, withoutJwks)
 
-    expect(yield* missingJwks.verify(token, verification).pipe(Effect.flip)).toMatchObject({
-      _tag: "OAuthError",
-      reason: { _tag: "InvalidArgument" }
-    })
+    assertReason(yield* missingJwks.verify(token, verification).pipe(Effect.flip), "InvalidArgument")
 
     const hmacOnly = yield* makeRemoteVerifier(
       http,
@@ -534,10 +657,13 @@ it.effect("rejects missing jwks_uri, non-matching algorithms, and closed verifie
       { ...metadata, id_token_signing_alg_values_supported: ["HS256"] }
     )
 
-    expect(yield* hmacOnly.verify(token, verification).pipe(Effect.flip)).toMatchObject({
-      _tag: "OAuthError",
-      reason: { _tag: "TokenVerificationFailed", reason: "algorithm" }
-    })
+    assert.strictEqual(
+      assertReason(
+        yield* hmacOnly.verify(token, verification).pipe(Effect.flip),
+        "TokenVerificationFailed"
+      ).reason,
+      "algorithm"
+    )
 
     const scope = yield* Scope.make()
 
@@ -547,11 +673,12 @@ it.effect("rejects missing jwks_uri, non-matching algorithms, and closed verifie
 
     yield* Scope.close(scope, Exit.void)
 
-    expect(yield* verifier.verify(token, verification).pipe(Effect.flip)).toMatchObject({
-      _tag: "OAuthError",
-      reason: { _tag: "TransportFailed", endpoint: "jwks" }
-    })
-  }).pipe(Effect.scoped, Effect.provide(cryptoLayer)))
+    const closedReason = assertReason(
+      yield* verifier.verify(token, verification).pipe(Effect.flip),
+      "TransportFailed"
+    )
+    assert.strictEqual(closedReason.endpoint, "jwks")
+  }).pipe(Effect.provide(cryptoLayer)))
 
 it.effect("captures verification policy before JWKS I/O", () =>
   Effect.gen(function*() {
@@ -578,94 +705,79 @@ it.effect("captures verification policy before JWKS I/O", () =>
     yield* Deferred.await(entered)
     policy.nonce = Redacted.make("substituted")
     yield* Deferred.succeed(release, undefined)
-    expect((yield* Fiber.join(fiber)).subject).toBe("provider-subject")
-  }).pipe(Effect.scoped, Effect.provide(cryptoLayer)))
+    assert.strictEqual((yield* Fiber.join(fiber)).subject, "provider-subject")
+  }).pipe(Effect.provide(cryptoLayer)))
 
-// Regression at 5199d99: owner closure left signature work running; gate cleanup to expose it.
-for (const termination of ["owner closure", "caller interruption"] as const) {
-  it.effect(`${termination} interrupts and joins active OIDC verification`, () =>
-    Effect.gen(function*() {
-      yield* TestClock.setTime(seconds * 1000)
-      const keys = yield* generate
-      const jwk = yield* Effect.promise(() => jose.exportJWK(keys.publicKey))
+it.effect("caller interruption interrupts and joins active OIDC verification", () =>
+  Effect.gen(function*() {
+    yield* TestClock.setTime(seconds * 1000)
+    const keys = yield* generate
+    const jwk = yield* Effect.promise(() => jose.exportJWK(keys.publicKey))
 
-      const owner = yield* Effect.acquireRelease(Scope.make(), (scope) => Scope.close(scope, Exit.void))
+    const signatures = yield* Signature.Signature
+    const entered = yield* Deferred.make<void>()
+    const cleanupStarted = yield* Deferred.make<void>()
+    const allowCleanup = yield* Deferred.make<void>()
+    let shouldGate = true
+    let cleanupFinished = false
+    let terminationFinished = false
 
-      const signatures = yield* Signature.Signature
-      const entered = yield* Deferred.make<void>()
-      const cleanupStarted = yield* Deferred.make<void>()
-      const allowCleanup = yield* Deferred.make<void>()
-      let shouldGate = true
-      let cleanupFinished = false
-      let terminationFinished = false
+    yield* Effect.addFinalizer(() => Deferred.succeed(allowCleanup, undefined))
 
-      yield* Effect.addFinalizer(() => Deferred.succeed(allowCleanup, undefined))
-
-      const gated = Signature.Signature.of({
-        ...signatures,
-        verify: (key, signature, data) =>
-          shouldGate
-            ? signatures.verify(key, signature, data).pipe(
-              Effect.tap(() => Deferred.succeed(entered, undefined)),
-              Effect.andThen(Effect.never),
-              Effect.ensuring(
-                Effect.gen(function*() {
-                  yield* Deferred.succeed(cleanupStarted, undefined)
-                  yield* Deferred.await(allowCleanup)
-                  cleanupFinished = true
-                })
-              )
+    const gated = Signature.Signature.of({
+      ...signatures,
+      verify: (key, signature, data) =>
+        shouldGate
+          ? signatures.verify(key, signature, data).pipe(
+            Effect.tap(() => Deferred.succeed(entered, undefined)),
+            Effect.andThen(Effect.never),
+            Effect.ensuring(
+              Effect.gen(function*() {
+                yield* Deferred.succeed(cleanupStarted, undefined)
+                yield* Deferred.await(allowCleanup)
+                cleanupFinished = true
+              })
             )
-            : signatures.verify(key, signature, data)
-      })
+          )
+          : signatures.verify(key, signature, data)
+    })
 
-      const verifier = yield* makeRemoteVerifier(
-        transport(() => Response.json({ keys: [{ ...jwk, kid: "key" }] }))
-      ).pipe(
-        Effect.provideService(Scope.Scope, owner),
-        Effect.provideService(Signature.Signature, gated)
-      )
+    const verifier = yield* makeRemoteVerifier(
+      transport(() => Response.json({ keys: [{ ...jwk, kid: "key" }] }))
+    ).pipe(Effect.provideService(Signature.Signature, gated))
 
-      const token = yield* sign(keys.privateKey, { ...claims, nonce: "wrong-nonce" })
-      const active = yield* verifier.verify(token, verification).pipe(Effect.forkChild)
+    const token = yield* sign(keys.privateKey, { ...claims, nonce: "wrong-nonce" })
+    const active = yield* verifier.verify(token, verification).pipe(Effect.forkChild)
 
-      yield* Deferred.await(entered)
+    yield* Deferred.await(entered)
 
-      const terminating = yield* (
-        termination === "owner closure" ? Scope.close(owner, Exit.void) : Fiber.interrupt(active)
-      ).pipe(
-        Effect.tap(() =>
-          Effect.sync(() => {
-            terminationFinished = true
-          })
-        ),
-        Effect.forkChild
-      )
-
-      expect(
-        yield* Effect.raceFirst(
-          Deferred.await(cleanupStarted).pipe(Effect.as("cleanup")),
-          Fiber.join(terminating).pipe(Effect.as("terminated"))
-        )
-      ).toBe("cleanup")
-      expect(terminationFinished).toBe(false)
-      yield* Deferred.succeed(allowCleanup, undefined)
-      yield* Fiber.join(terminating)
-      expect(cleanupFinished).toBe(true)
-
-      if (termination === "owner closure") {
-        expect(yield* Fiber.join(active).pipe(Effect.flip)).toMatchObject({
-          _tag: "OAuthError",
-          reason: { _tag: "TransportFailed", endpoint: "jwks" }
+    const terminating = yield* Fiber.interrupt(active).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          terminationFinished = true
         })
-      } else {
-        const exit = yield* Fiber.await(active)
+      ),
+      Effect.forkChild
+    )
 
-        expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
-        shouldGate = false
-        expect(
-          (yield* verifier.verify(yield* sign(keys.privateKey, claims), verification)).subject
-        ).toBe("provider-subject")
-      }
-    }).pipe(Effect.scoped, Effect.provide(cryptoLayer)))
-}
+    assert.strictEqual(
+      yield* Effect.raceFirst(
+        Deferred.await(cleanupStarted).pipe(Effect.as("cleanup")),
+        Fiber.join(terminating).pipe(Effect.as("terminated"))
+      ),
+      "cleanup"
+    )
+    assert.isFalse(terminationFinished)
+    yield* Deferred.succeed(allowCleanup, undefined)
+    yield* Fiber.join(terminating)
+    assert.isTrue(cleanupFinished)
+
+    const exit = yield* Fiber.await(active)
+
+    assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+    shouldGate = false
+    assert.strictEqual(
+      (yield* verifier.verify(yield* sign(keys.privateKey, claims), verification)).subject,
+      "provider-subject"
+    )
+  }).pipe(Effect.provide(cryptoLayer)))

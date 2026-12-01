@@ -1,11 +1,11 @@
-import { expect } from "@effect/vitest"
+import { assert } from "@effect/vitest"
 import { Digest, Mac, SecureRandom, Signature } from "effect/crypto"
 import * as Effect from "effect/Effect"
 import * as HttpClient from "effect/http/HttpClient"
 import type * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as Layer from "effect/Layer"
-import { ClientAuth, Discovery, Grant, type OAuth } from "effect/oauth"
+import { ClientAuth, Discovery, Grant, type OAuth, OAuthError } from "effect/oauth"
 import * as Redacted from "effect/Redacted"
 import type * as Schema from "effect/Schema"
 
@@ -57,7 +57,7 @@ export const transport = (respond: (request: HttpClientRequest.HttpClientRequest
   HttpClient.make((request) => Effect.sync(() => HttpClientResponse.fromWeb(request, respond(request))))
 
 export const form = (request: HttpClientRequest.HttpClientRequest) => {
-  expect(request.body._tag).toBe("Uint8Array")
+  assert.strictEqual(request.body._tag, "Uint8Array")
   if (request.body._tag !== "Uint8Array") throw new Error("Expected encoded form body")
 
   return new URLSearchParams(new TextDecoder().decode(request.body.body))
@@ -68,3 +68,13 @@ export const receipt = (body: Record<string, Schema.Json>, status = 200): Grant.
   contentType: "application/json",
   body: Redacted.make(body)
 })
+
+export const assertReason = <Tag extends OAuthError.OAuthErrorReason["_tag"]>(
+  error: OAuthError.OAuthError,
+  tag: Tag
+): Extract<OAuthError.OAuthErrorReason, { readonly _tag: Tag }> => {
+  assert.isTrue(OAuthError.isOAuthError(error))
+  assert.isTrue(OAuthError.isOAuthErrorReason(error.reason))
+  assert.strictEqual(error.reason._tag, tag)
+  return error.reason as Extract<OAuthError.OAuthErrorReason, { readonly _tag: Tag }>
+}

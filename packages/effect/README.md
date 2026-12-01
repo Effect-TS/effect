@@ -91,7 +91,7 @@ See [third-party notices](THIRD_PARTY_NOTICES.md) for test attribution.
 
 ## OAuth and OpenID Connect
 
-`effect/oauth` provides unstable relying-party APIs for OAuth 2.1 and OpenID Connect, built on `effect/http`, `effect/crypto`, and `effect/jose`. `Discovery` resolves authorization-server metadata, `ClientAuth` authenticates the client with a secret or a JWT assertion, and `Grant` builds authorization-code, refresh-token, and client-credentials grants. `OAuth` provides a scoped client with authorization transactions, callback validation, token exchange, and revocation. `Oidc` verifies ID tokens and fetches UserInfo, `Pkce` implements `S256`, and every failure is an `OAuthError` with a closed `reason` union.
+`effect/oauth` provides unstable relying-party APIs for OAuth 2.1 and OpenID Connect, built on `effect/http`, `effect/crypto`, and `effect/jose`. `Discovery` resolves authorization-server metadata, `ClientAuth` authenticates the client with a secret or a JWT assertion, and `Grant` builds authorization-code, refresh-token, and client-credentials grants. `OAuth` provides stateless endpoint operations and a `Discovery`-bound client with authorization transactions, callback validation, token exchange, and revocation. `Oidc` verifies ID tokens and fetches UserInfo, `Pkce` implements `S256`, and every failure is an `OAuthError` with a closed `reason` union.
 
 Applications own callback routes, transaction and token storage, and sessions. Token requests are sent once: an uncertain outcome is reported and never retried. Endpoints must use HTTPS unless the configured issuer is an HTTP loopback URL.
 

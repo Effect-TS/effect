@@ -1,10 +1,9 @@
 /**
- * OAuth 2.1 token grants, raw private receipts, and bearer token-set parsing.
+ * OAuth 2.1 token grants, raw private receipts, and token-set parsing.
  *
  * Typed constructors ({@link authorizationCode}, {@link fromTransaction},
- * {@link refreshToken}, {@link clientCredentials}) build redacted grants and
- * reject reserved OAuth or client-authentication keys in `options.parameters`.
- * {@link make} constructs custom form grants while still reserving `grant_type`
+ * {@link refreshToken}, {@link clientCredentials}) build redacted grants.
+ * {@link make} constructs custom form grants while reserving `grant_type`
  * and client-authentication parameters. {@link parseTokens} projects a
  * validated {@link TokenReceipt} into a {@link TokenSet} after any
  * provider-specific raw receipt inspection.
@@ -13,7 +12,6 @@
  * @since 4.2.0
  */
 import * as Effect from "../Effect.ts"
-import * as Predicate from "../Predicate.ts"
 import * as Redacted from "../Redacted.ts"
 import * as Schema from "../Schema.ts"
 import * as InternalGrant from "./internal/grant.ts"
@@ -22,14 +20,6 @@ import * as V from "./internal/validation.ts"
 import * as OAuthError from "./OAuthError.ts"
 
 const TypeId = InternalGrant.TypeId
-
-const clientAuthOwnedKeys: ReadonlySet<string> = new Set([
-  "grant_type",
-  "client_id",
-  "client_secret",
-  "client_assertion",
-  "client_assertion_type"
-])
 
 /**
  * Schema for an uninterpreted private token-endpoint receipt.
@@ -83,21 +73,26 @@ export const TokenReceiptFromJson: Schema.Struct<{
 })
 
 /**
- * Schema for a parsed OAuth 2.1 bearer token response.
+ * Schema for a parsed OAuth 2.1 token response.
+ *
+ * **Details**
+ *
+ * `tokenType` is normalized to lowercase (for example `"bearer"` or `"dpop"`).
+ * {@link parseTokens} restricts accepted token types to `"bearer"` by default.
  *
  * @stability unstable
  * @category schemas
  * @since 4.2.0
  */
 export const TokenSet: Schema.Struct<{
-  readonly tokenType: Schema.Literal<"bearer">
+  readonly tokenType: Schema.String
   readonly accessToken: Schema.RedactedFromValue<Schema.String>
   readonly refreshToken: Schema.optionalKey<Schema.RedactedFromValue<Schema.String>>
   readonly idToken: Schema.optionalKey<Schema.RedactedFromValue<Schema.String>>
   readonly expiresIn: Schema.optionalKey<Schema.Finite>
   readonly scope: Schema.optionalKey<Schema.String>
 }> = Schema.Struct({
-  tokenType: Schema.Literal("bearer"),
+  tokenType: V.text(64),
   accessToken: Schema.RedactedFromValue(V.text(16384)),
   refreshToken: Schema.optionalKey(Schema.RedactedFromValue(V.text(16384))),
   idToken: Schema.optionalKey(Schema.RedactedFromValue(V.text(65536))),
@@ -106,7 +101,7 @@ export const TokenSet: Schema.Struct<{
 })
 
 /**
- * A parsed OAuth 2.1 bearer token set with credentials kept in `Redacted`.
+ * A parsed OAuth 2.1 token set with credentials kept in `Redacted`.
  *
  * @stability unstable
  * @category models
@@ -140,7 +135,7 @@ const ExpiresIn = Schema.Union([
 
 const RawToken = Schema.Struct({
   access_token: V.text(16384),
-  token_type: Schema.String.check(Schema.isPattern(/^[Bb][Ee][Aa][Rr][Ee][Rr]$/)),
+  token_type: V.text(64),
   refresh_token: Schema.optionalKey(Schema.NullOr(V.text(16384))),
   id_token: Schema.optionalKey(V.text(65536)),
   expires_in: Schema.optionalKey(ExpiresIn),
@@ -174,216 +169,25 @@ const invalidResponse = (status: number, description: string): OAuthError.OAuthE
     reason: new OAuthError.InvalidResponse({ endpoint: "token", status, description })
   })
 
-const normalizeSecretHandle = (
-  value: unknown
-):
-  | { readonly valid: true; readonly handle: Redacted.Redacted<string> }
-  | { readonly valid: false } =>
-  Redacted.isRedacted(value)
-    ? { valid: true, handle: value as Redacted.Redacted<string> }
-    : typeof value === "string"
-    ? { valid: true, handle: Redacted.make(value) }
-    : { valid: false }
+const toRedacted = (value: string | Redacted.Redacted<string>): Redacted.Redacted<string> =>
+  Redacted.isRedacted(value) ? value : Redacted.make(value)
 
-const recordFromEntries = (
-  entries: ReadonlyArray<readonly [string, string]>
-): Record<string, string> => {
-  const target: Record<string, string> = {}
-
-  for (const [key, value] of entries) {
-    Object.defineProperty(target, key, {
-      value,
-      enumerable: true,
-      configurable: true,
-      writable: true
-    })
-  }
-
-  return target
-}
-
-const snapshotRecord = (
-  record: Readonly<Record<string, string>> | undefined
-): ReadonlyArray<readonly [string, string]> | undefined => {
-  if (record === undefined) return undefined
-  if (!Predicate.isObject(record)) return undefined
-  const entries: Array<readonly [string, string]> = []
-
-  for (const key of Object.keys(record)) {
-    const descriptor = Object.getOwnPropertyDescriptor(record, key)
-
-    if (descriptor === undefined || !("value" in descriptor)) continue
-    entries.push(Object.freeze([key, descriptor.value as string] as const))
-  }
-
-  return entries
-}
-
-const snapshotStrings = (
-  values: ReadonlyArray<string> | undefined
-): ReadonlyArray<string> | undefined => (Array.isArray(values) ? [...values] : undefined)
-
-const buildGrant = (
-  grantType: string,
-  parameters: ReadonlyArray<readonly [string, string | Redacted.Redacted<string>]>,
-  validate: () => Effect.Effect<InternalGrant.ResolvedGrant, OAuthError.OAuthError>,
-  binding?: { readonly issuer: string; readonly clientId: string }
-): Grant => {
-  const frozenParams = Object.freeze(parameters.map(([k, v]) => Object.freeze([k, v] as const)))
-
-  const grant: Grant = Object.freeze({
-    [TypeId]: TypeId,
-    grantType,
-    parameters: frozenParams,
-    ...(binding === undefined ? {} : { issuer: binding.issuer, clientId: binding.clientId })
-  })
-
-  InternalGrant.validators.set(grant, validate)
-
-  return grant
-}
-
-const decodeSecretHandle = (
-  normalized:
-    | { readonly valid: true; readonly handle: Redacted.Redacted<string> }
-    | { readonly valid: false },
-  maxLength: number,
-  description: string
-): Effect.Effect<string, OAuthError.OAuthError> =>
-  !normalized.valid
-    ? Effect.fail(V.invalidArgument(`Invalid ${description}`))
-    : V.revealString(
-      normalized.handle,
-      () => V.invalidArgument(`${description} is unavailable`),
-      () => V.invalidArgument(`Invalid ${description}`)
-    ).pipe(
-      Effect.filterOrFail(
-        (item) => item.length > 0 && item.length <= maxLength,
-        () => V.invalidArgument(`Invalid ${description}`)
-      )
-    )
-
-const decodeVerifierHandle = (
-  normalized:
-    | { readonly valid: true; readonly handle: Redacted.Redacted<string> }
-    | { readonly valid: false }
-): Effect.Effect<string, OAuthError.OAuthError> =>
-  !normalized.valid
-    ? Effect.fail(V.invalidArgument("Invalid PKCE verifier"))
-    : V.revealString(
-      normalized.handle,
-      () => V.invalidArgument("PKCE verifier is unavailable"),
-      () => V.invalidArgument("Invalid PKCE verifier")
-    ).pipe(
-      Effect.tap((revealed) => V.configuration(V.Verifier, Redacted.make(revealed), "Invalid PKCE verifier"))
-    )
-
-const decodeExtraAndResources = Effect.fnUntraced(function*(
-  parameters: unknown,
-  resources: unknown
-): Effect.fn.Return<Array<readonly [string, string]>, OAuthError.OAuthError> {
-  const out: Array<readonly [string, string]> = []
-
+const appendExtrasAndResources = (
+  entries: Array<readonly [string, string | Redacted.Redacted<string>]>,
+  parameters: Readonly<Record<string, string>> | undefined,
+  resources: ReadonlyArray<string> | undefined
+): void => {
   if (parameters !== undefined) {
-    const validatedParams = yield* V.configuration(
-      V.Parameters,
-      parameters,
-      "Invalid grant parameters"
-    )
-
-    for (const [key, value] of Object.entries(validatedParams)) {
-      if (key.toLowerCase() === "resource") {
-        yield* V.configuration(V.Resource, value, "Invalid grant resource parameter")
-      }
-      out.push([key, value])
+    for (const [key, value] of Object.entries(parameters)) {
+      entries.push([key, value])
     }
   }
-
   if (resources !== undefined) {
-    const validatedResources = yield* V.configuration(
-      V.Resources,
-      resources,
-      "Invalid grant resources"
-    )
-
-    for (const resource of validatedResources) {
-      out.push(["resource", resource])
+    for (const resource of resources) {
+      entries.push(["resource", resource])
     }
   }
-
-  return out
-})
-
-const validateRawParameters = Effect.fnUntraced(function*(
-  grantType: unknown,
-  parameters: unknown
-): Effect.fn.Return<InternalGrant.ResolvedGrant, OAuthError.OAuthError> {
-  const validGrantType = yield* V.configuration(V.text(128), grantType, "Invalid grant_type")
-
-  // oxlint-disable-next-line no-control-regex -- Reject control characters in grant_type.
-  if (/[\r\n\u0000-\u001f\u007f]/u.test(validGrantType)) {
-    return yield* V.invalidArgument("Invalid grant_type")
-  }
-
-  if (!Array.isArray(parameters)) {
-    return yield* V.invalidArgument("Grant parameters must be an array of key-value pairs")
-  }
-
-  const out: Array<readonly [string, string]> = []
-
-  for (const entry of parameters) {
-    if (!Array.isArray(entry) || entry.length !== 2) {
-      return yield* V.invalidArgument("Invalid grant parameter entry")
-    }
-
-    const key: unknown = entry[0]
-    const value: unknown = entry[1]
-
-    if (
-      typeof key !== "string" ||
-      key.length === 0 ||
-      key.length > 256 ||
-      // oxlint-disable-next-line no-control-regex -- Reject control characters in form parameter names.
-      /[\r\n\u0000-\u001f\u007f]/u.test(key)
-    ) {
-      return yield* V.invalidArgument("Invalid grant parameter key")
-    }
-
-    if (clientAuthOwnedKeys.has(key.toLowerCase())) {
-      return yield* V.invalidArgument("Grant parameters cannot set grant_type or client auth keys")
-    }
-
-    const revealed = yield* V.revealString(
-      value as string | Redacted.Redacted<string>,
-      () => V.invalidArgument("Grant parameter value is unavailable"),
-      () => V.invalidArgument("Invalid grant parameter value")
-    )
-
-    out.push([key, revealed])
-  }
-
-  // Keep extras/resources placed ahead of the primary grant credential before
-  // `grant_type` for standard code/refresh grants constructed via `Grant.make`.
-  const primaryKey = validGrantType === "refresh_token"
-    ? "refresh_token"
-    : validGrantType === "authorization_code"
-    ? "code"
-    : undefined
-
-  const splitIndex = primaryKey === undefined ? -1 : out.findIndex(([key]) => key === primaryKey)
-
-  return splitIndex > 0
-    ? {
-      grantType: validGrantType,
-      leadingParameters: out.slice(0, splitIndex),
-      trailingParameters: out.slice(splitIndex)
-    }
-    : {
-      grantType: validGrantType,
-      leadingParameters: [],
-      trailingParameters: out
-    }
-})
+}
 
 /**
  * Constructs a custom form-encoded token grant.
@@ -403,63 +207,83 @@ const validateRawParameters = Effect.fnUntraced(function*(
  * @category constructors
  * @since 4.2.0
  */
-export const make: (
+export const make = (
   grantType: string,
   parameters: ReadonlyArray<readonly [string, string | Redacted.Redacted<string>]>
-) => Grant = (grantType, parameters) => {
-  const copied = Array.isArray(parameters)
-    ? parameters.map((entry) =>
-      Array.isArray(entry) && entry.length === 2
-        ? (Object.freeze([entry[0], entry[1]] as const) as readonly [
-          string,
-          string | Redacted.Redacted<string>
-        ])
-        : entry
-    )
-    : undefined
-
-  const grant: Grant = Object.freeze({
-    [TypeId]: TypeId,
-    grantType,
-    parameters: Object.freeze(
-      (copied ?? []).filter(
-        (entry): entry is readonly [string, string | Redacted.Redacted<string>] =>
-          Array.isArray(entry) && entry.length === 2
-      )
-    )
-  })
-
-  InternalGrant.validators.set(grant, () => validateRawParameters(grantType, copied))
-
-  return grant
-}
+): Grant => ({
+  [TypeId]: TypeId,
+  grantType,
+  parameters: parameters.map(([k, v]) => [k, v] as const)
+})
 
 /**
- * Parses a validated {@link TokenReceipt} into a bearer {@link TokenSet}.
+ * Parses a validated {@link TokenReceipt} into a {@link TokenSet}.
  *
  * **Details**
  *
  * Inspect provider-specific receipt extensions before calling `parseTokens`.
- * `expires_in` accepts finite non-negative numbers and decimal strings without
- * whitespace or exponent syntax. A JSON `null` `refresh_token` is omitted, and
- * an array `scope` is joined with spaces.
+ * `token_type` comparison is case-insensitive and defaults to accepting only
+ * `"bearer"`; pass `options.expectedTokenType` (for example `"dpop"` or
+ * `["bearer", "dpop"]`) to accept other token types. `expires_in` accepts
+ * finite non-negative numbers and decimal strings without whitespace or
+ * exponent syntax. A JSON `null` `refresh_token` is omitted, and an array
+ * `scope` is joined with spaces.
+ *
+ * **Example** (Parsing a raw token receipt)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Redacted } from "effect"
+ * import { Grant } from "effect/oauth"
+ *
+ * const tokens = await Effect.runPromise(
+ *   Grant.parseTokens({
+ *     status: 200,
+ *     contentType: "application/json",
+ *     body: Redacted.make({
+ *       access_token: "token-123",
+ *       token_type: "Bearer",
+ *       expires_in: 3600
+ *     })
+ *   })
+ * )
+ * tokens.tokenType // => "bearer"
+ * tokens.expiresIn // => 3600
+ * ```
  *
  * @stability unstable
  * @category parsing
  * @since 4.2.0
  */
-export const parseTokens: (
-  receipt: TokenReceipt
-) => Effect.Effect<TokenSet, OAuthError.OAuthError> = Effect.fnUntraced(function*(
-  input: TokenReceipt
+export const parseTokens = Effect.fnUntraced(function*(
+  input: TokenReceipt,
+  options?: {
+    readonly expectedTokenType?: string | ReadonlyArray<string> | undefined
+  }
 ): Effect.fn.Return<TokenSet, OAuthError.OAuthError> {
-  const receipt = yield* V.decode(TokenReceipt, input, () => V.invalidArgument("Invalid OAuth token receipt"))
+  const receipt = yield* V.decode(
+    TokenReceipt,
+    input,
+    () => V.invalidArgument("Invalid OAuth token receipt")
+  )
+
+  const expectedTokenTypes = options?.expectedTokenType === undefined
+    ? ["bearer"]
+    : typeof options.expectedTokenType === "string"
+    ? [options.expectedTokenType.toLowerCase()]
+    : options.expectedTokenType.map((entry) => entry.toLowerCase())
+
+  if (expectedTokenTypes.length === 0 || expectedTokenTypes.some((entry) => entry.length === 0)) {
+    return yield* V.invalidArgument("expectedTokenType must contain non-empty token type names")
+  }
 
   if (!Transport.isJson(receipt.contentType)) {
     return yield* invalidResponse(receipt.status, "Expected application/json token receipt")
   }
 
-  const raw = yield* V.reveal(receipt.body, () => V.invalidArgument("Token receipt body is unavailable"))
+  const raw = yield* V.reveal(
+    receipt.body,
+    () => V.invalidArgument("Token receipt body is unavailable")
+  )
 
   if (Object.hasOwn(raw, "error")) {
     if (successFields.some((key) => Object.hasOwn(raw, key))) {
@@ -505,6 +329,12 @@ export const parseTokens: (
     () => invalidResponse(receipt.status, "Invalid OAuth token response payload")
   )
 
+  const normalizedTokenType = value.token_type.toLowerCase()
+
+  if (!expectedTokenTypes.includes(normalizedTokenType)) {
+    return yield* invalidResponse(receipt.status, `Unexpected token_type: ${value.token_type}`)
+  }
+
   const scope: string | undefined = typeof value.scope === "string"
     ? value.scope
     : value.scope === undefined
@@ -516,7 +346,7 @@ export const parseTokens: (
   }
 
   return {
-    tokenType: "bearer",
+    tokenType: normalizedTokenType,
     accessToken: Redacted.make(value.access_token),
     ...(value.refresh_token === undefined || value.refresh_token === null
       ? {}
@@ -536,193 +366,68 @@ export const parseTokens: (
  * @category constructors
  * @since 4.2.0
  */
-export const authorizationCode: (options: {
+export const authorizationCode = (options: {
   readonly code: string | Redacted.Redacted<string>
   readonly redirectUri?: string | undefined
   readonly pkceVerifier?: string | Redacted.Redacted<string> | undefined
   readonly resources?: ReadonlyArray<string> | undefined
   readonly parameters?: Readonly<Record<string, string>> | undefined
-}) => Grant = (options) => {
-  const validObject = Predicate.isObject(options)
-  const rawParameters = validObject ? options.parameters : undefined
-  const rawResources = validObject ? options.resources : undefined
-  const paramEntries = snapshotRecord(rawParameters)
-  const resourceSnapshot = snapshotStrings(rawResources)
-  const rawCode = validObject ? options.code : undefined
-  const codeHandle = normalizeSecretHandle(rawCode)
-  const redirectUri = validObject ? options.redirectUri : undefined
-  const rawPkceVerifier = validObject ? options.pkceVerifier : undefined
-
-  const pkceHandle = rawPkceVerifier === undefined ? undefined : normalizeSecretHandle(rawPkceVerifier)
-
+}): Grant => {
   const entries: Array<readonly [string, string | Redacted.Redacted<string>]> = []
 
-  if (paramEntries !== undefined) entries.push(...paramEntries)
-  if (resourceSnapshot !== undefined) {
-    for (const resource of resourceSnapshot) entries.push(["resource", resource])
+  appendExtrasAndResources(entries, options.parameters, options.resources)
+  entries.push(["code", toRedacted(options.code)])
+  if (options.pkceVerifier !== undefined) {
+    entries.push(["code_verifier", toRedacted(options.pkceVerifier)])
   }
-  if (codeHandle.valid) {
-    entries.push(["code", codeHandle.handle])
-  }
-  if (pkceHandle !== undefined && pkceHandle.valid) {
-    entries.push(["code_verifier", pkceHandle.handle])
-  }
-  if (redirectUri !== undefined) {
-    entries.push(["redirect_uri", redirectUri])
+  if (options.redirectUri !== undefined) {
+    entries.push(["redirect_uri", options.redirectUri])
   }
 
-  return buildGrant(
-    "authorization_code",
-    entries,
-    Effect.fnUntraced(function*() {
-      if (!validObject) {
-        return yield* V.invalidArgument("Invalid authorization code grant input")
-      }
-
-      const leading = yield* decodeExtraAndResources(
-        rawParameters === undefined
-          ? undefined
-          : paramEntries === undefined
-          ? rawParameters
-          : recordFromEntries(paramEntries),
-        rawResources === undefined ? undefined : (resourceSnapshot ?? rawResources)
-      )
-
-      const trailing: Array<readonly [string, string]> = []
-      const revealedCode = yield* decodeSecretHandle(codeHandle, 16384, "authorization code")
-
-      trailing.push(["code", revealedCode])
-
-      if (pkceHandle !== undefined) {
-        const revealedVerifier = yield* decodeVerifierHandle(pkceHandle)
-
-        trailing.push(["code_verifier", revealedVerifier])
-      }
-
-      if (redirectUri !== undefined) {
-        const validRedirectUri = yield* V.configuration(
-          V.Callback,
-          redirectUri,
-          "Invalid redirectUri"
-        )
-
-        trailing.push(["redirect_uri", validRedirectUri])
-      }
-
-      return {
-        grantType: "authorization_code",
-        leadingParameters: leading,
-        trailingParameters: trailing
-      }
-    })
-  )
+  return {
+    [TypeId]: TypeId,
+    grantType: "authorization_code",
+    parameters: entries
+  }
 }
 
 /**
  * Constructs an `authorization_code` grant bound to a stored transaction's
- * `issuer`, `clientId`, `redirectUri`, optional `pkceVerifier`, and optional
- * `resources`. `OAuth.Client` verifies `issuer` and `clientId` before sending
- * the code.
+ * optional `issuer`, `clientId`, `redirectUri`, optional `pkceVerifier`, and
+ * optional `resources`. Token exchange verifies `issuer` (when present) and
+ * `clientId` before sending the code.
  *
  * @stability unstable
  * @category constructors
  * @since 4.2.0
  */
-export const fromTransaction: (
+export const fromTransaction = (
   code: string | Redacted.Redacted<string>,
   transaction: {
-    readonly issuer: string
+    readonly issuer?: string | undefined
     readonly clientId: string
     readonly redirectUri: string
     readonly pkceVerifier?: Redacted.Redacted<string> | undefined
     readonly resources?: ReadonlyArray<string> | undefined
   },
   options?: { readonly parameters?: Readonly<Record<string, string>> | undefined }
-) => Grant = (code, transaction, options) => {
-  const validTransaction = Predicate.isObject(transaction)
-  const validOptions = options === undefined || Predicate.isObject(options)
-  const rawParameters = validOptions ? options?.parameters : options
-  const rawResources = validTransaction ? transaction.resources : undefined
-  const paramEntries = validOptions ? snapshotRecord(options?.parameters) : undefined
-  const resourceSnapshot = snapshotStrings(rawResources)
-  const issuer = validTransaction ? transaction.issuer : ""
-  const clientId = validTransaction ? transaction.clientId : ""
-  const redirectUri = validTransaction ? transaction.redirectUri : undefined
-  const rawPkceVerifier = validTransaction ? transaction.pkceVerifier : undefined
-  const codeHandle = normalizeSecretHandle(code)
-
-  const pkceHandle = rawPkceVerifier === undefined ? undefined : normalizeSecretHandle(rawPkceVerifier)
-
+): Grant => {
   const entries: Array<readonly [string, string | Redacted.Redacted<string>]> = []
 
-  if (paramEntries !== undefined) entries.push(...paramEntries)
-  if (resourceSnapshot !== undefined) {
-    for (const resource of resourceSnapshot) entries.push(["resource", resource])
+  appendExtrasAndResources(entries, options?.parameters, transaction.resources)
+  entries.push(["code", toRedacted(code)])
+  if (transaction.pkceVerifier !== undefined) {
+    entries.push(["code_verifier", toRedacted(transaction.pkceVerifier)])
   }
-  if (codeHandle.valid) {
-    entries.push(["code", codeHandle.handle])
+  entries.push(["redirect_uri", transaction.redirectUri])
+
+  return {
+    [TypeId]: TypeId,
+    grantType: "authorization_code",
+    parameters: entries,
+    ...(transaction.issuer === undefined ? {} : { issuer: transaction.issuer }),
+    clientId: transaction.clientId
   }
-  if (pkceHandle !== undefined && pkceHandle.valid) {
-    entries.push(["code_verifier", pkceHandle.handle])
-  }
-  if (redirectUri !== undefined) {
-    entries.push(["redirect_uri", redirectUri])
-  }
-
-  return buildGrant(
-    "authorization_code",
-    entries,
-    Effect.fnUntraced(function*() {
-      if (!validTransaction || !validOptions) {
-        return yield* V.invalidArgument("Invalid authorization transaction grant input")
-      }
-
-      const validIssuer = yield* V.configuration(V.Issuer, issuer, "Invalid transaction issuer")
-
-      const validClientId = yield* V.configuration(
-        V.text(1024),
-        clientId,
-        "Invalid transaction clientId"
-      )
-
-      const validRedirectUri = yield* V.configuration(
-        V.Callback,
-        redirectUri,
-        "Invalid transaction redirectUri"
-      )
-
-      const leading = yield* decodeExtraAndResources(
-        rawParameters === undefined
-          ? undefined
-          : paramEntries === undefined
-          ? rawParameters
-          : recordFromEntries(paramEntries),
-        rawResources === undefined ? undefined : (resourceSnapshot ?? rawResources)
-      )
-
-      const trailing: Array<readonly [string, string]> = []
-      const revealedCode = yield* decodeSecretHandle(codeHandle, 16384, "authorization code")
-
-      trailing.push(["code", revealedCode])
-
-      if (pkceHandle !== undefined) {
-        const revealedVerifier = yield* decodeVerifierHandle(pkceHandle)
-
-        trailing.push(["code_verifier", revealedVerifier])
-      }
-
-      trailing.push(["redirect_uri", validRedirectUri])
-
-      return {
-        grantType: "authorization_code",
-        leadingParameters: leading,
-        trailingParameters: trailing,
-        issuer: validIssuer,
-        clientId: validClientId
-      }
-    }),
-    validTransaction ? { issuer, clientId } : undefined
-  )
 }
 
 /**
@@ -733,76 +438,25 @@ export const fromTransaction: (
  * @category constructors
  * @since 4.2.0
  */
-export const refreshToken: (options: {
+export const refreshToken = (options: {
   readonly refreshToken: string | Redacted.Redacted<string>
   readonly scopes?: ReadonlyArray<string> | undefined
   readonly resources?: ReadonlyArray<string> | undefined
   readonly parameters?: Readonly<Record<string, string>> | undefined
-}) => Grant = (options) => {
-  const validObject = Predicate.isObject(options)
-  const rawParameters = validObject ? options.parameters : undefined
-  const rawResources = validObject ? options.resources : undefined
-  const rawScopes = validObject ? options.scopes : undefined
-  const paramEntries = snapshotRecord(rawParameters)
-  const resourceSnapshot = snapshotStrings(rawResources)
-  const scopeSnapshot = snapshotStrings(rawScopes)
-  const rawToken = validObject ? options.refreshToken : undefined
-  const tokenHandle = normalizeSecretHandle(rawToken)
-
+}): Grant => {
   const entries: Array<readonly [string, string | Redacted.Redacted<string>]> = []
 
-  if (paramEntries !== undefined) entries.push(...paramEntries)
-  if (resourceSnapshot !== undefined) {
-    for (const resource of resourceSnapshot) entries.push(["resource", resource])
-  }
-  if (tokenHandle.valid) {
-    entries.push(["refresh_token", tokenHandle.handle])
-  }
-  if (scopeSnapshot !== undefined && scopeSnapshot.length > 0) {
-    entries.push(["scope", scopeSnapshot.join(" ")])
+  appendExtrasAndResources(entries, options.parameters, options.resources)
+  entries.push(["refresh_token", toRedacted(options.refreshToken)])
+  if (options.scopes !== undefined && options.scopes.length > 0) {
+    entries.push(["scope", options.scopes.join(" ")])
   }
 
-  return buildGrant(
-    "refresh_token",
-    entries,
-    Effect.fnUntraced(function*() {
-      if (!validObject) {
-        return yield* V.invalidArgument("Invalid refresh token grant input")
-      }
-
-      const leading = yield* decodeExtraAndResources(
-        rawParameters === undefined
-          ? undefined
-          : paramEntries === undefined
-          ? rawParameters
-          : recordFromEntries(paramEntries),
-        rawResources === undefined ? undefined : (resourceSnapshot ?? rawResources)
-      )
-
-      const trailing: Array<readonly [string, string]> = []
-      const revealedToken = yield* decodeSecretHandle(tokenHandle, 16384, "refresh token")
-
-      trailing.push(["refresh_token", revealedToken])
-
-      if (rawScopes !== undefined) {
-        const validScopes = yield* V.configuration(
-          V.Scopes,
-          scopeSnapshot ?? rawScopes,
-          "Invalid refresh token scopes"
-        )
-
-        if (validScopes.length > 0) {
-          trailing.push(["scope", validScopes.join(" ")])
-        }
-      }
-
-      return {
-        grantType: "refresh_token",
-        leadingParameters: leading,
-        trailingParameters: trailing
-      }
-    })
-  )
+  return {
+    [TypeId]: TypeId,
+    grantType: "refresh_token",
+    parameters: entries
+  }
 }
 
 /**
@@ -811,7 +465,7 @@ export const refreshToken: (options: {
  *
  * **Details**
  *
- * `OAuth.Client` rejects `client_credentials` when authenticated with
+ * Token exchange rejects `client_credentials` when authenticated with
  * `ClientAuth.none` unless `allowUnauthenticatedClientCredentials: true` is
  * configured for mutual-TLS transports (RFC 6749 §4.4).
  *
@@ -819,65 +473,21 @@ export const refreshToken: (options: {
  * @category constructors
  * @since 4.2.0
  */
-export const clientCredentials: (options?: {
+export const clientCredentials = (options?: {
   readonly scopes?: ReadonlyArray<string> | undefined
   readonly resources?: ReadonlyArray<string> | undefined
   readonly parameters?: Readonly<Record<string, string>> | undefined
-}) => Grant = (options) => {
-  const validOptions = options === undefined || Predicate.isObject(options)
-  const rawParameters = validOptions ? options?.parameters : options
-  const rawResources = validOptions ? options?.resources : undefined
-  const rawScopes = validOptions ? options?.scopes : undefined
-  const paramEntries = validOptions ? snapshotRecord(options?.parameters) : undefined
-  const resourceSnapshot = snapshotStrings(rawResources)
-  const scopeSnapshot = snapshotStrings(rawScopes)
-
+}): Grant => {
   const entries: Array<readonly [string, string | Redacted.Redacted<string>]> = []
 
-  if (paramEntries !== undefined) entries.push(...paramEntries)
-  if (resourceSnapshot !== undefined) {
-    for (const resource of resourceSnapshot) entries.push(["resource", resource])
-  }
-  if (scopeSnapshot !== undefined && scopeSnapshot.length > 0) {
-    entries.push(["scope", scopeSnapshot.join(" ")])
+  appendExtrasAndResources(entries, options?.parameters, options?.resources)
+  if (options?.scopes !== undefined && options.scopes.length > 0) {
+    entries.push(["scope", options.scopes.join(" ")])
   }
 
-  return buildGrant(
-    "client_credentials",
-    entries,
-    Effect.fnUntraced(function*() {
-      if (!validOptions) {
-        return yield* V.invalidArgument("Invalid client credentials grant input")
-      }
-
-      const leading = yield* decodeExtraAndResources(
-        rawParameters === undefined
-          ? undefined
-          : paramEntries === undefined
-          ? rawParameters
-          : recordFromEntries(paramEntries),
-        rawResources === undefined ? undefined : (resourceSnapshot ?? rawResources)
-      )
-
-      const trailing: Array<readonly [string, string]> = []
-
-      if (rawScopes !== undefined) {
-        const validScopes = yield* V.configuration(
-          V.Scopes,
-          scopeSnapshot ?? rawScopes,
-          "Invalid client credentials scopes"
-        )
-
-        if (validScopes.length > 0) {
-          trailing.push(["scope", validScopes.join(" ")])
-        }
-      }
-
-      return {
-        grantType: "client_credentials",
-        leadingParameters: leading,
-        trailingParameters: trailing
-      }
-    })
-  )
+  return {
+    [TypeId]: TypeId,
+    grantType: "client_credentials",
+    parameters: entries
+  }
 }
