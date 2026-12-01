@@ -241,6 +241,13 @@ describe("VirtualList", () => {
       const keys = Array.from({ length: 1000 }, (_, i) => "k" + i)
       const list = await setup({ keys, itemSize: 40, sticky: [0, 100, 400] })
       await list.layOut()
+      // The window starts at header 100, so the one before stays mounted for
+      // the handover on the way back up.
+      await list.scrollTo(20 + 101 * 40)
+      assert.strictEqual(
+        list.children(),
+        "header s0 0 s3880 " + span(98, 113) + " s35440"
+      )
       await list.scrollTo(20 + 400 * 40 - 16)
       const header = nativeDock ? "EffectUIStickyHeader" : "RCTView"
       assert.strictEqual(list.row(100).viewName, header)

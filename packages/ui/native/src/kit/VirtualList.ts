@@ -41,11 +41,12 @@
  * `scrolling` turns `true` when a drag begins and `false` when the
  * momentum after it ends, or 100ms after a drag that has none.
  *
- * `sticky` keeps the last sticky item at or before the viewport's start
- * mounted. In a vertical list it is pinned to the viewport until the next
- * sticky item pushes it away, where the app's build has the
- * `EffectUIStickyHeader` view from the `EffectUINative` pod: on macOS, and
- * on iOS. Elsewhere, such as in Expo Go, it stays at its own offset.
+ * `sticky` keeps the header of the section on screen mounted, and the one
+ * before it. In a vertical list the native `EffectUIStickyHeader` view pins
+ * it to the viewport until the next sticky item pushes it away. The view
+ * ships with `@effect/ui-native` for iOS, Android and macOS, and needs a
+ * build that includes it, such as a development build. Elsewhere, such as in
+ * Expo Go, headers stay at their own offset, and development builds warn.
  *
  * **Example** (A list of rows)
  *
@@ -81,6 +82,7 @@
  * @stability experimental
  * @since 4.2.0
  */
+import * as dev from "#dev"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -689,6 +691,7 @@ export const VirtualList = Native.component({
       (globalThis as any).__nativeComponentRegistry__hasComponent?.(
           "EffectUIStickyHeader"
         ) === true
+    if (!horizontal && !docks && props.sticky?.length) dev.unpinnedSticky()
 
     const onScroll = (event: Native.ScrollPayload): Message | undefined => {
       const offset = horizontal ? event.x : event.y

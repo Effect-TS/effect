@@ -12,3 +12,5 @@ const hmrClient = {
 export const install: typeof On.install = (register) => {
   register("HMRClient", hmrClient)
 }
+
+export const unpinnedSticky: typeof On.unpinnedSticky = () => {}
