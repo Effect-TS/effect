@@ -4,12 +4,12 @@ import * as Schema from "effect/Schema"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
 import * as Virtualizer from "effect/ui/Virtualizer"
-import { assert, describe, it } from "vitest"
+import { assert, describe, it, onTestFinished } from "vitest"
 import * as FakeFabric from "../utils/FakeFabric.ts"
 
 const Message = UiSchema.TaggedEnum({ Set: { props: Schema.Unknown } })
 
-const setup = async (initial: VirtualListProps, nativeDock = false) => {
+const setup = async (initial: VirtualListProps) => {
   const Screen = Native.component({
     name: "Screen",
     model: Schema.Struct({ props: Schema.Unknown }),
@@ -38,8 +38,7 @@ const setup = async (initial: VirtualListProps, nativeDock = false) => {
   })
   const events: Array<VirtualListEvents> = []
   const mounted = await FakeFabric.mount(
-    (root) => Renderer.mount(Screen, {}, root),
-    { os: nativeDock ? "macos" : "ios" }
+    (root) => Renderer.mount(Screen, {}, root)
   )
   const settle = async () => {
     for (let i = 0; i < 4; i++) await mounted.settle()
@@ -224,14 +223,23 @@ describe("VirtualList", () => {
     await list.close()
   })
 
+  // Alone, as it sets React Native's component registry, a global.
   it.each([false, true])(
-    "pins and hands off headers and anchors a resizing list (macOS: %s)",
+    "renders headers as the native header view where the build has it, and anchors a resizing list (native header: %s)",
+    { concurrent: false },
     async (nativeDock) => {
+      // React Native's registry of the components the build has.
+      const registry = globalThis as {
+        __nativeComponentRegistry__hasComponent?: (name: string) => boolean
+      }
+      if (nativeDock) {
+        registry.__nativeComponentRegistry__hasComponent = (name) => name === "EffectUIStickyHeader"
+        onTestFinished(() => {
+          delete registry.__nativeComponentRegistry__hasComponent
+        })
+      }
       const keys = Array.from({ length: 1000 }, (_, i) => "k" + i)
-      const list = await setup(
-        { keys, itemSize: 40, sticky: [0, 100, 400] },
-        nativeDock
-      )
+      const list = await setup({ keys, itemSize: 40, sticky: [0, 100, 400] })
       await list.layOut()
       assert.deepStrictEqual(list.scrolls(), [])
       await list.scrollTo(20 + 300 * 40)
@@ -267,15 +275,13 @@ describe("VirtualList", () => {
       assert.strictEqual(list.events[list.events.length - 1]!.first, 301)
 
       await list.scrollTo(20 + 400 * 80 - 16)
-      if (nativeDock) {
-        assert.strictEqual(list.row(100).viewName, "EffectUIStickyHeader")
-        assert.strictEqual(list.row(400).viewName, "EffectUIStickyHeader")
-        assert.strictEqual(list.row(399).viewName, "RCTView")
-      } else {
-        assert.strictEqual(list.row(100).props.top, 23920)
-      }
+      const header = nativeDock ? "EffectUIStickyHeader" : "RCTView"
+      assert.strictEqual(list.row(100).viewName, header)
+      assert.strictEqual(list.row(400).viewName, header)
+      assert.strictEqual(list.row(399).viewName, "RCTView")
+      // Without the view, a header is an ordinary row at its own offset.
+      assert.isUndefined(list.row(100).props.top)
       await list.scrollTo(20 + 400 * 80 + 8)
-      if (!nativeDock) assert.strictEqual(list.row(400).props.top, 8)
       await list.setProps({
         keys: ["prepended", ...keys],
         itemSize: 40,

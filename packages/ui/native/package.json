@@ -59,6 +59,7 @@
   },
   "files": [
     "src/**/*.ts",
+    "ios/*.mm",
     "macos/*.mm",
     "EffectUINative.podspec",
     "dist/**/*.js",

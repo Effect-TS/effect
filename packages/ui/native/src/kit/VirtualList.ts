@@ -42,7 +42,10 @@
  * momentum after it ends, or 100ms after a drag that has none.
  *
  * `sticky` keeps the last sticky item at or before the viewport's start
- * pinned to the viewport until the next sticky item pushes it away.
+ * mounted. In a vertical list it is pinned to the viewport until the next
+ * sticky item pushes it away, where the app's build has the
+ * `EffectUIStickyHeader` view from the `EffectUINative` pod: on macOS, and
+ * on iOS. Elsewhere, such as in Expo Go, it stays at its own offset.
  *
  * **Example** (A list of rows)
  *
@@ -147,7 +150,6 @@ const Measurement = Schema.Struct({
 const Model = Schema.Struct({
   ...Virtualizer.Model.fields,
   scrollOffset: Schema.Number,
-  nativeDock: Schema.Boolean,
   viewport: Schema.Number,
   // -1 until native reports the content size.
   content: Schema.Number,
@@ -176,7 +178,6 @@ type Model = typeof Model.Type
 const Message = UiSchema.TaggedEnum({
   LaidOutViewport: { size: Schema.Number, cross: Schema.Number },
   Scrolled: {
-    nativeDock: Schema.Boolean,
     offset: Schema.Number,
     viewport: Schema.Number,
     content: Schema.Number
@@ -468,7 +469,6 @@ export const VirtualList = Native.component({
     // cross-size changes invalidate only unmounted items.
     width: 1,
     scrollOffset: 0,
-    nativeDock: false,
     viewport: 0,
     content: -1,
     cross: 0,
@@ -533,7 +533,6 @@ export const VirtualList = Native.component({
             {
               ...current,
               aimed: leftTarget || missed ? null : current.aimed,
-              nativeDock: message.nativeDock,
               scrollOffset: message.offset,
               viewport: message.viewport,
               content: message.content
@@ -711,33 +710,21 @@ export const VirtualList = Native.component({
       rect: { readonly width: number; readonly height: number }
     ) => horizontal ? rect.width : rect.height
 
-    const start = model.scrollOffset - originOf(model, props)
-    const nativeDock = !horizontal && model.nativeDock
-    let pinned = -1
-    let next = plan.count
-    for (const header of nativeDock ? [] : props.sticky ?? []) {
-      if (header < 0 || header >= plan.count) continue
-      if (plan.offsetOf(header) <= start) pinned = Math.max(pinned, header)
-      else next = Math.min(next, header)
-    }
-    const shift = pinned < 0 ? 0 : Math.min(
-      start - plan.offsetOf(pinned),
-      plan.offsetOf(next) - plan.offsetOf(pinned + 1)
-    )
+    // Native pins the headers where the build has the view.
+    const docks = !horizontal &&
+      (globalThis as any).__nativeComponentRegistry__hasComponent?.(
+          "EffectUIStickyHeader"
+        ) === true
 
     const onScroll = (event: Native.ScrollPayload): Message | undefined => {
       const offset = horizontal ? event.x : event.y
       const viewport = length(event)
       const content = horizontal ? event.contentWidth : event.contentHeight
       const start = startOf(model, props, offset, plan)
-      const nativeDock = event.platform === "macos"
       // Most scroll events leave the same items visible and send nothing.
       // A waiting request's plan is around its target, not the viewport, so
-      // the scroll that reaches the target is sent, as is every scroll that
-      // moves a pinned header.
-      return nativeDock === model.nativeDock &&
-          (pinned < 0 || Virtualizer.same(offset, model.scrollOffset)) &&
-          props.trackScroll !== true && plan.request === null &&
+      // the scroll that reaches the target is sent.
+      return props.trackScroll !== true && plan.request === null &&
           Virtualizer.same(viewport, model.viewport) &&
           Virtualizer.same(content, model.content) &&
           Virtualizer.within(plan.first, start) &&
@@ -746,7 +733,7 @@ export const VirtualList = Native.component({
           atEndOf({ scrollOffset: offset, viewport, content }, props) ===
             model.atEnd
         ? undefined
-        : Message.Scrolled({ offset, viewport, content, nativeDock })
+        : Message.Scrolled({ offset, viewport, content })
     }
 
     const spacerPart = p.part(
@@ -774,7 +761,7 @@ export const VirtualList = Native.component({
     }
 
     const itemPart = p.part("view", (b, index: number) => {
-      if (nativeDock && props.sticky?.includes(index)) {
+      if (docks && props.sticky?.includes(index)) {
         b = b.forward((node) => ({
           ...View.build(
             node.style({ zIndex: 10 }).prop("collapsable", false),
@@ -782,9 +769,6 @@ export const VirtualList = Native.component({
           ),
           tag: "virtualListStickyHeader"
         }))
-      }
-      if (index === pinned && shift > 0) {
-        b = b.forward((node) => node.style({ [horizontal ? "left" : "top"]: shift, zIndex: 10 }))
       }
       if (props.measure === false) {
         const size = props.sizes?.[index] ?? props.itemSize
