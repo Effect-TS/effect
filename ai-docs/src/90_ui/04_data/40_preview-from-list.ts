@@ -4,11 +4,12 @@
  * Pass a summary card from a list click to a detail page through a single
  * `UiAtom.share` slot without seeding the detail query's cache.
  */
+import { Note } from "#domain/Note"
 import { GetNote } from "#queries/GetNote"
 import { ListNotes } from "#queries/ListNotes"
-import { Layer, Option, Schema } from "effect"
+import { Layer, Option, Schema, Struct } from "effect"
 import { AsyncResult, Atom } from "effect/reactivity"
-import { Command, Component, Router, UiAtom, UiSchema } from "effect/ui"
+import { Component, UiAtom, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Notes } from "../fixtures/notes/services/Notes.ts"
 import { AppRoute } from "../fixtures/routes.ts"
@@ -16,29 +17,25 @@ import { AppRoute } from "../fixtures/routes.ts"
 // A summary card carries only the fields a list already has, never pretending
 // to be a full `Note`. Keep this shared slot in its own module so list and
 // detail pages can both import it without coupling to each other's queries.
-export const NoteCard = Schema.Struct({
-  id: Schema.String,
-  title: Schema.String
-})
+export const NoteCard = Schema.Struct(Struct.pick(Note.fields, ["id", "title"]))
 export type NoteCard = typeof NoteCard.Type
 
 // One bounded slot holds the card of the link last clicked. `Atom.keepAlive`
 // keeps the value between the list unmounting and the detail page mounting.
-const previewAtom = Atom.make<Option.Option<NoteCard>>(Option.none()).pipe(
-  Atom.keepAlive
+export const NotePreview = UiAtom.share(
+  Atom.make<Option.Option<NoteCard>>(Option.none()).pipe(Atom.keepAlive),
+  {
+    name: "NotePreview",
+    schema: Schema.Option(NoteCard)
+  }
 )
-
-export const NotePreview = UiAtom.share(previewAtom, {
-  name: "NotePreview",
-  schema: Schema.Option(NoteCard)
-})
 
 export const NotesListMessage = UiSchema.TaggedEnum({
   ClickedNote: { card: NoteCard }
 })
 
 // Any list — including parameterized lists and search results — can write the
-// card it already holds before pushing the detail route.
+// card it already holds when its link is clicked.
 export const NotesListNoDeps = Html.component({
   name: "NotesList",
   model: Schema.Null,
@@ -46,17 +43,9 @@ export const NotesListNoDeps = Html.component({
   queries: { notes: { query: ListNotes, args: () => ({}) } }
 }).make({
   init: () => null,
-  update: {
-    // Write the preview and navigate in the same update so the detail page
-    // reads the card on its first render, with no skeleton flash.
-    ClickedNote: ($, { card }) =>
-      $.run(
-        NotePreview.set(Option.some(card)),
-        Router.push(AppRoute, AppRoute.Note({ params: { id: card.id } })).pipe(
-          Command.asNoop
-        )
-      )
-  },
+  // The link's click handler runs before the Router follows the link, so the
+  // detail page reads the card on its first render, with no skeleton flash.
+  update: ($, { card }) => $.run(NotePreview.set(Option.some(card))),
   view: (h) =>
     AsyncResult.match(h.queries.notes, {
       onInitial: () => h.p("Loading notes…"),
@@ -65,13 +54,8 @@ export const NotesListNoDeps = Html.component({
         h.ul(
           notes.map((note) =>
             h.li.key(note.id).children(
-              h.button
-                .on(
-                  "click",
-                  NotesListMessage.ClickedNote({
-                    card: { id: note.id, title: note.title }
-                  })
-                )
+              h.a.attr("href", AppRoute.Note.href({ params: { id: note.id } }))
+                .on("click", NotesListMessage.ClickedNote({ card: { id: note.id, title: note.title } }))
                 .children(note.title)
             )
           )
@@ -104,32 +88,16 @@ export const NoteDetailNoDeps = Html.component({
   update: () => null,
   view: (h) => {
     // Only use the slot when it matches the current note. On a direct visit,
-    // or when another note's card is in the slot, `preview` is `None` and the
-    // view falls back to the skeleton.
-    const preview = Option.filter(
-      h.reads.preview,
-      (card) => card.id === h.props.id
+    // or when another note's card is in the slot, there is no heading until
+    // the note loads.
+    const heading = Option.match(
+      Option.filter(h.reads.preview, (card) => card.id === h.props.id),
+      { onNone: () => null, onSome: (card) => h.h1(card.title) }
     )
 
     return AsyncResult.match(h.queries.note, {
-      onInitial: () =>
-        Option.match(preview, {
-          onNone: () => h.p("Loading note…"),
-          onSome: (card) =>
-            h.article(
-              h.h1(card.title),
-              h.p("Loading body…")
-            )
-        }),
-      onFailure: () =>
-        Option.match(preview, {
-          onNone: () => h.p.attr("role", "alert").children("Couldn't load this note."),
-          onSome: (card) =>
-            h.article(
-              h.h1(card.title),
-              h.p.attr("role", "alert").children("Couldn't load this note.")
-            )
-        }),
+      onInitial: () => h.article(heading, h.p("Loading note…")),
+      onFailure: () => h.article(heading, h.p.attr("role", "alert").children("Couldn't load this note.")),
       onSuccess: ({ value: note }) =>
         h.article(
           h.h1(note.title),
