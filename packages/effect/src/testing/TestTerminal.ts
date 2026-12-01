@@ -124,6 +124,8 @@ export declare namespace TestTerminal {
 /**
  * Creates a `TestTerminal` with fixed dimensions and an empty script.
  *
+ * **Details**
+ *
  * `readLine` returns the text up to the next `enter` or `return`. When input
  * ends first, it returns the partial line, or fails with `Terminal.QuitError`
  * when no text was typed. Escape, Ctrl+C and Ctrl+D fail with `Terminal.QuitError`,
@@ -238,7 +240,7 @@ export const make = (options?: TestTerminal.Options): Effect.Effect<TestTerminal
  * await Effect.runPromise(program) // => "Ada"
  * ```
  *
- * @see {@link make} for the terminal options
+ * @see {@link TestTerminal.Options} for the terminal options
  *
  * @stability unstable
  * @category layers
@@ -267,6 +269,8 @@ export const inputText = (text: string): Effect.Effect<void, never, Terminal.Ter
 
 /**
  * Queues one key event on the provided `TestTerminal`.
+ *
+ * **Details**
  *
  * Only single-character names carry `input`. Escape, Ctrl+C and Ctrl+D end
  * input for the reader that receives them.
