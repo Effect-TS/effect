@@ -4835,6 +4835,20 @@ describe("Runtime", () => {
         ),
         wire
       )
+      // A v1 FetchStarted frame without `empty` or `watcher` still decodes for DevTools.
+      const v1 = {
+        _tag: "FetchStarted",
+        seq: 3,
+        at: 10,
+        session: "s",
+        query: "users/GetUser",
+        logKey: `{"id":"1"}`,
+        trigger: "visibility",
+        restart: false,
+        inWindow: false,
+        stored: true
+      } as const
+      assert.deepStrictEqual(Schema.decodeUnknownSync(MessageLog.Wire)(v1), v1)
     })
 
     it("Redacted values in component Schemas are sent as placeholders", () => {

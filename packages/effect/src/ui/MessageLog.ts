@@ -1219,7 +1219,7 @@ export const Wire = Schema.Union([
     restart: Schema.Boolean,
     inWindow: Schema.Boolean,
     stored: Schema.Boolean,
-    empty: Schema.Boolean,
+    empty: Schema.optionalKey(Schema.Boolean),
     watcher: Schema.optionalKey(Schema.String),
     page: Schema.optionalKey(Schema.Number),
     cursor: Schema.optionalKey(Schema.Json),

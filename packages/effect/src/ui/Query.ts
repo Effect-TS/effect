@@ -4031,6 +4031,8 @@ interface Entry {
   deferred: Trigger | undefined
   /** The parent span of the latest invalidation (or dropped fetch) deferred under a live patch. */
   deferredParent: queryCore.SpanContext | undefined
+  /** The watcher path of the first watch or `loadMore` deferred under a live patch or hydration window. */
+  deferredWatcher: string | undefined
   /** The caller-only fetch `get` callers join, while a patch is live. */
   shared: Shared | undefined
   /** Sequence numbers: when the entry was made, and the last write or invalidation that hit it. */
@@ -4512,7 +4514,8 @@ interface ListOps {
     env: CacheEnv,
     entry: Entry,
     trigger: Trigger,
-    parent?: queryCore.SpanContext | undefined
+    parent?: queryCore.SpanContext | undefined,
+    watcher?: string | undefined
   ) => void
 }
 
@@ -4868,8 +4871,12 @@ const listOps: ListOps = {
       return constVoid
     } else {
       entry.target = Math.max(entry.target ?? held, held + 1)
-      if (env.hasLive(entry)) entry.deferred ??= "loadMore"
-      else if (!env.inWindow(entry) && env.fetches) {
+      if (env.hasLive(entry)) {
+        entry.deferred ??= "loadMore"
+        entry.deferredWatcher ??= watcher
+      } else if (env.inWindow(entry)) {
+        entry.deferredWatcher ??= watcher
+      } else if (env.fetches) {
         listStart(env, entry, "loadMore", build, undefined, watcher)
       }
     }
@@ -4911,7 +4918,7 @@ const listOps: ListOps = {
     env.invalidateEntry(entry, "reset")
     env.emit(entry)
   },
-  heldLoadMore: (env, entry, trigger, parent) => {
+  heldLoadMore: (env, entry, trigger, parent, watcher) => {
     if (
       entry.target === undefined || entry.target <= listHeldPages(entry).length
     ) {
@@ -4920,7 +4927,7 @@ const listOps: ListOps = {
     }
     const build = env.survivingBuild(entry)
     if (build !== undefined) {
-      return listStart(env, entry, trigger, build, parent)
+      return listStart(env, entry, trigger, build, parent, watcher)
     }
     entry.target = undefined
     env.resumeAll(entry.moreWaiters, Exit.interrupt())
@@ -5215,6 +5222,7 @@ const buildCache = (
       patches: [],
       deferred: undefined,
       deferredParent: undefined,
+      deferredWatcher: undefined,
       shared: undefined,
       born: ++seq,
       touched: 0,
@@ -5727,6 +5735,7 @@ const buildCache = (
     if (hasLive(entry)) {
       entry.deferred ??= trigger
       if (parent !== undefined) entry.deferredParent = parent
+      entry.deferredWatcher ??= watcher
       return
     }
     startFetch(entry, trigger, build, false, false, parent, watcher)
@@ -6152,18 +6161,21 @@ const buildCache = (
           let seen = false
           let hasCause = false
           let cause: number | undefined
+          const track = holdCause !== undefined
           for (const watcher of entry.watchers) {
             if (watcher.generation < since) fresh = false
             else {
               if (watcher.windowed) windowed = true
-              if (watcher.watcher !== undefined && watcherPath === undefined) {
-                watcherPath = watcher.watcher
-              }
-              if (!hasCause) {
-                hasCause = true
-                cause = watcher.cause
-              } else if (cause !== watcher.cause) {
-                cause = undefined
+              if (track) {
+                if (watcher.watcher !== undefined && watcherPath === undefined) {
+                  watcherPath = watcher.watcher
+                }
+                if (!hasCause) {
+                  hasCause = true
+                  cause = watcher.cause
+                } else if (cause !== watcher.cause) {
+                  cause = undefined
+                }
               }
             }
             if (
@@ -6390,8 +6402,10 @@ const buildCache = (
     }
     // A refetch held back by a patch keeps the trigger it was held with.
     const trigger = entry.deferred ?? cause
+    const deferredWatcher = entry.deferredWatcher
     entry.deferred = undefined
     entry.deferredParent = undefined
+    entry.deferredWatcher = undefined
     // A live stream closes, and a watched entry opens another.
     if (entry.live !== undefined) dropFetch(entry)
     // In flight: interrupted and restarted, watched or not.
@@ -6400,7 +6414,9 @@ const buildCache = (
     }
     if (entry.watchers.size > 0) {
       const build = survivingBuild(entry)
-      if (build !== undefined) ensureFetch(entry, trigger, build, parent)
+      if (build !== undefined) {
+        ensureFetch(entry, trigger, build, parent, deferredWatcher)
+      }
     }
   }
   const invalidate: CacheInternals["invalidate"] = (
@@ -6443,8 +6459,10 @@ const buildCache = (
       entry.shared = undefined
       const deferred = entry.deferred
       const deferredParent = entry.deferredParent
+      const deferredWatcher = entry.deferredWatcher
       entry.deferred = undefined
       entry.deferredParent = undefined
+      entry.deferredWatcher = undefined
       // An invalidation held back by the patch closes an open stream now, watched or not.
       if (deferred !== undefined && entry.live !== undefined) dropFetch(entry)
       if (entry.fetch === undefined && entry.watchers.size > 0) {
@@ -6455,7 +6473,8 @@ const buildCache = (
               entry,
               deferred ?? "invalidation",
               build,
-              deferredParent
+              deferredParent,
+              deferredWatcher
             )
           }
         } else if (
@@ -6470,7 +6489,8 @@ const buildCache = (
           cacheEnv(),
           entry,
           deferred ?? "loadMore",
-          deferredParent
+          deferredParent,
+          deferredWatcher
         )
       }
       // A dropped walk nothing restarted isn't owed a restart by a later fetch, and a prefetch's claim is spent.
@@ -6680,6 +6700,7 @@ const buildCache = (
         dropFetch(entry, fetch)
         entry.deferred ??= fetch.trigger
         entry.deferredParent ??= fetch.parent
+        entry.deferredWatcher ??= fetch.watcher
         // A patch restarts a list's walk from the first page, once nothing holds it. A dropped append is a held
         // load more, not a restart.
         if (entry.def.list !== undefined && !fetch.append) {
@@ -6923,7 +6944,15 @@ const buildCache = (
         entry.def.list !== undefined && entry.fetch === undefined &&
         !hasLive(entry)
       ) {
-        entry.def.list.ops.heldLoadMore(cacheEnv(), entry, "loadMore")
+        const deferredWatcher = entry.deferredWatcher
+        entry.deferredWatcher = undefined
+        entry.def.list.ops.heldLoadMore(
+          cacheEnv(),
+          entry,
+          "loadMore",
+          undefined,
+          deferredWatcher
+        )
       }
     }
   }
