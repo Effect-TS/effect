@@ -67,6 +67,11 @@ const reTextDirective = new RegExp(
   "^:" + NAME + "(?:\\[[^\\]\\n]*\\]|\\{[^}\\n]*\\})",
   "u"
 )
+// The whole inline directive, label and attributes, kept as literal text.
+const reTextDirectiveSource = new RegExp(
+  "^:" + NAME + "(?:\\[[^\\]\\n]*\\])?(?:\\{[^}\\n]*\\})?",
+  "u"
+)
 const reLoneTextDirective = new RegExp("^:" + NAME + "[ \\t]*(?:\\n|$)", "u")
 const reFootnoteDefinition = /^\[\^([^\]\s]+)\]:[^\n]*(?:\n|$)/
 const reDefinition =
@@ -1422,9 +1427,13 @@ export const parse = (
             (paragraph && lineStart && reLoneTextDirective.test(after)))
         ) {
           report("textDirective", lineAt(pos), pos)
+          const source = reTextDirectiveSource.exec(after)![0]
+          pos += source.length
+          text(source, true)
+        } else {
+          pos++
+          text(char)
         }
-        pos++
-        text(char)
       } else {
         string()
       }

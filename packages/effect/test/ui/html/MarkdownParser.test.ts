@@ -675,5 +675,20 @@ describe("parseMarkdownLenient", () => {
       { _tag: "Paragraph", content: [{ _tag: "Text", value: "see [^b]" }] }
     ])
     expect(footnotes.problems.map((problem) => problem.line)).toStrictEqual([1, 2, 6])
+
+    const directive = parseMarkdownLenient(":a[*x*]{url=\"https://a.com\"} then https://b.com")
+    expect(directive.document.blocks).toStrictEqual([{
+      _tag: "Paragraph",
+      content: [
+        { _tag: "Text", value: ":a[*x*]{url=\"https://a.com\"} then " },
+        {
+          _tag: "Link",
+          url: "https://b.com",
+          title: Option.none(),
+          content: [{ _tag: "Text", value: "https://b.com" }]
+        }
+      ]
+    }])
+    expect(directive.problems.map((problem) => problem.line)).toStrictEqual([1])
   })
 })
