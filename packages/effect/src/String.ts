@@ -729,6 +729,10 @@ export const codePointAt: {
 /**
  * Returns the index of the first occurrence of a substring safely, or `None` if not found.
  *
+ * **Details**
+ *
+ * When `position` is provided, the search starts at that index.
+ *
  * **Example** (Finding the first substring index)
  *
  * ```ts import.meta.vitest
@@ -736,6 +740,7 @@ export const codePointAt: {
  *
  * pipe("abbbc", String.indexOf("b")) // => Option.some(1)
  * String.indexOf("abbbc", "z") // => Option.none()
+ * String.indexOf("ababa", "a", 1) // => Option.some(2)
  * ```
  *
  * @stability stable
@@ -743,18 +748,18 @@ export const codePointAt: {
  * @since 2.0.0
  */
 export const indexOf: {
-  (searchString: string): (self: string) => Option.Option<number>
-  (self: string, searchString: string): Option.Option<number>
-} = dual(
-  2,
-  (self: string, searchString: string): Option.Option<number> => {
-    const i = self.indexOf(searchString)
-    return i < 0 ? Option.none() : Option.some(i)
-  }
-)
+  (searchString: string, position?: number): (self: string) => Option.Option<number>
+  (self: string, searchString: string, position?: number): Option.Option<number>
+} = (a: string, b?: string | number, c?: number): any =>
+  typeof b === "string" ? toIndex(a.indexOf(b, c)) : (self: string) => toIndex(self.indexOf(a, b))
 
 /**
  * Returns the index of the last occurrence of a substring safely, or `None` if not found.
+ *
+ * **Details**
+ *
+ * When `position` is provided, only matches starting at or before that index
+ * are found.
  *
  * **Example** (Finding the last substring index)
  *
@@ -763,6 +768,7 @@ export const indexOf: {
  *
  * pipe("abbbc", String.lastIndexOf("b")) // => Option.some(3)
  * String.lastIndexOf("abbbc", "d") // => Option.none()
+ * String.lastIndexOf("ababa", "a", 3) // => Option.some(2)
  * ```
  *
  * @stability stable
@@ -770,15 +776,12 @@ export const indexOf: {
  * @since 2.0.0
  */
 export const lastIndexOf: {
-  (searchString: string): (self: string) => Option.Option<number>
-  (self: string, searchString: string): Option.Option<number>
-} = dual(
-  2,
-  (self: string, searchString: string): Option.Option<number> => {
-    const i = self.lastIndexOf(searchString)
-    return i < 0 ? Option.none() : Option.some(i)
-  }
-)
+  (searchString: string, position?: number): (self: string) => Option.Option<number>
+  (self: string, searchString: string, position?: number): Option.Option<number>
+} = (a: string, b?: string | number, c?: number): any =>
+  typeof b === "string" ? toIndex(a.lastIndexOf(b, c)) : (self: string) => toIndex(self.lastIndexOf(a, b))
+
+const toIndex = (i: number): Option.Option<number> => i < 0 ? Option.none() : Option.some(i)
 
 /**
  * Computes locale-aware ordering for two strings, with optional locales and
