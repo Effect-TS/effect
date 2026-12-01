@@ -1674,8 +1674,6 @@ describe("DevToolsServer", { concurrent: false }, () => {
           }
         }
       }
-      const scope = yield* Scope.make()
-      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
       yield* Remote.connect("ws://127.0.0.1:4774/control", {
         roots,
         size: 100,
@@ -1687,13 +1685,12 @@ describe("DevToolsServer", { concurrent: false }, () => {
         picks: () => [],
         changes
       }).pipe(
+        Effect.andThen(until(() => snapshots.length === 2)),
         Effect.provideService(Socket.WebSocketConstructor, () => socket),
-        Scope.provide(scope)
+        Effect.scoped
       )
-      yield* until(() => snapshots.length === 2)
       assert.deepStrictEqual(snapshots, [[], ["s"]])
-      yield* Scope.close(scope, Exit.void)
       PubSub.publishUnsafe(changes, undefined)
       assert.strictEqual(PubSub.sizeUnsafe(changes), 0)
-    }).pipe(Effect.scoped))
+    }))
 })
