@@ -294,8 +294,8 @@ export interface ToastItem extends ToastData {
  * - `swipeDirections`: the directions a swipe dismisses a toast in, as the
  *   module's **Swiping** describes. Left out or empty, toasts don't swipe.
  * - `swipeDistance`: dismissal distance in px, 40 by default.
- * - `swipeVelocity`: dismissal speed in px/ms for drags of at least 10px
- *   that fall short of `swipeDistance`, 0.5 by default.
+ * - `swipeVelocity`: release speed threshold in px/ms (default 0.5).
+ *   Dismisses below `swipeDistance` after at least 10px of movement.
  *
  * @stability unstable
  * @category schemas
@@ -474,8 +474,7 @@ const exited = (node: HTMLElement) =>
 const movementX = "--toast-swipe-movement-x"
 const movementY = "--toast-swipe-movement-y"
 
-// A restart, as when the swipe settings change mid-drag, cuts off a swipe
-// without reporting it, so one still marked `data-swiping` ends here.
+// Restarting cuts off a swipe without reporting it; clear `data-swiping` here.
 const follow = (
   node: HTMLElement,
   directions: ReadonlyArray<SwipeDirection>,

@@ -566,19 +566,19 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       const t1 = byId("t1")!
 
-      // 42px at 1px/16ms (0.0625px/ms): below both 45px and 0.11px/ms.
+      // 0.0625px/ms: below both thresholds.
       drag(t1, 42, 42)
       release(t1, 42)
       yield* tick
       assert.strictEqual(dismissed(), "")
 
-      // 20px over ~144ms (~0.156px/ms): above 0.11px/ms despite staying below 45px.
+      // 0.15625px/ms: exceeds the speed threshold alone.
       drag(t1, 20, 8)
       release(t1, 20)
       yield* tick
       assert.strictEqual(dismissed(), "t1")
 
-      // 45px at 1px/16ms: reaches swipeDistance despite moving below 0.11px/ms.
+      // 0.0625px/ms: reaches the distance threshold alone.
       post.click()
       yield* tick
       const t2 = byId("t2")!
