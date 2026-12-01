@@ -368,16 +368,15 @@ const aim = (
   const waiting = Virtualizer.waitingOf(model, props)
   if (waiting !== null) {
     const target = Virtualizer.targetOf(model, props, waiting)
-    if (target !== null) {
+    if (target !== null && waiting.target._tag === "End") to = -1
+    else if (target !== null) {
       // Far down a list, native's float layout drifts from the plan by a
       // fraction of a point, so aim from where native put the window. A
       // larger difference is a layout native hasn't applied yet.
       const origin = originOf(model, props)
       const shift = shiftOf(model, props)
       // Unrounded, so native rounds it to its own pixels.
-      to = waiting.target._tag === "End"
-        ? -1
-        : Math.max(0, (Math.abs(shift - origin) < 1 ? shift : origin) + target)
+      to = Math.max(0, (Math.abs(shift - origin) < 1 ? shift : origin) + target)
     }
   }
   if (to === null) return { model, command: null }
@@ -559,14 +558,15 @@ export const VirtualList = Native.component({
         )
       case "LaidOutItem": {
         const { at, first, index, key, size } = message
+        const id = key ?? String(index)
         // Native reports a mount's layouts before the scroll it adjusts in
         // that mount, such as for a prepend, so the placed row moves now.
-        const placed = model.placed?.key === (key ?? String(index)) &&
+        const placed = model.placed?.key === id &&
             currentOf(Virtualizer.plan(model, props), props, message)
           ? { ...model.placed, index, at }
           : model.placed
         if (model.pending.length === 0) {
-          const known = model.sizes[key ?? String(index)]
+          const known = model.sizes[id]
           if (
             known !== undefined && Virtualizer.same(known, size) &&
             (!first ||
@@ -691,6 +691,8 @@ export const VirtualList = Native.component({
         () => Stream.make(Message.Fixed())
       ),
       // Read once, to keep `Dimensions` and its listener out of the bundle.
+      // A copy of `deviceScale` in `internal/asset.ts`: under Metro, sharing
+      // it costs `Image` apps more than the copy costs lists.
       Subscription.make("VirtualList.scale", "", () =>
         Stream.fromEffect(Native.Device.useSync((device) => {
           const dimensions = device.module("DeviceInfo")?.getConstants?.().Dimensions
