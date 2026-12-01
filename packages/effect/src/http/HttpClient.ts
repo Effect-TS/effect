@@ -2120,23 +2120,22 @@ export const withScope = <E, R>(
   transformResponse(self, Effect.provideServiceEffect(RequestScope, Effect.scope))
 
 /**
- * Context reference that controls whether a request may follow redirects. The
- * default is on.
+ * Controls whether a request may follow redirects. Defaults to `true`.
  *
  * **When to use**
  *
- * Use to keep a request that must not be re-sent to another URL, such as one
- * that carries credentials in its body, from following redirects.
+ * Set to `false` to prevent redirecting a request that carries credentials.
  *
  * **Details**
  *
  * When it is `false`, {@link followRedirects} returns the redirect response,
- * fetch-based clients send the request with `redirect: "manual"` whatever
- * their `RequestInit`, and the undici client turns off redirect interceptors.
+ * fetch-based clients override `RequestInit.redirect` with `"manual"`, and
+ * the undici client turns off redirect interceptors.
  * Clients that cannot turn redirects off, such as `XMLHttpRequest` and fetch
  * polyfills built on it, fail with a `TransportError` before sending the
  * request. On React Native, fetch-based clients also fail unless
- * `FetchHttpClient.Fetch` is provided explicitly.
+ * `FetchHttpClient.Fetch` explicitly supplies an implementation that supports
+ * `redirect: "manual"`, such as `expo/fetch`.
  *
  * @stability unstable
  * @category redirects
@@ -2154,7 +2153,8 @@ export const FollowRedirectsEnabled = Context.Reference<boolean>("effect/http/Ht
  * Follows `3xx` responses that include a `Location` header, up to
  * `maxRedirects` (default `10`) times. When the limit is reached or the
  * `Location` header is not a valid URL, the last redirect response is returned.
- * Setting {@link FollowRedirectsEnabled} to `false` turns it off for a request.
+ * Setting {@link FollowRedirectsEnabled} to `false` returns the first response
+ * without following redirects.
  *
  * **Gotchas**
  *

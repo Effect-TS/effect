@@ -91,7 +91,7 @@ See [third-party notices](THIRD_PARTY_NOTICES.md) for test attribution.
 
 ## OAuth and OpenID Connect
 
-`effect/oauth` provides unstable OAuth 2.1 and OpenID Connect clients, built on `effect/http`, `effect/crypto`, and `effect/jose`. `OAuth.Client` builds authorization requests with PKCE, checks callbacks, and sends token and revocation requests. `Oidc.Client` adds ID token verification and UserInfo, and only apps that use it load `effect/jose`. `ClientAuth` authenticates the client, and every failure is an `OAuthError`.
+`effect/oauth` provides unstable OAuth 2.1 and OpenID Connect clients, built on `effect/http`, `effect/crypto`, and `effect/jose`. `OAuth.Client` builds authorization requests with PKCE, checks callbacks, and sends token and revocation requests. `Oidc.Client` adds ID token verification and UserInfo. `ClientAuth` authenticates the client, and every failure is an `OAuthError`.
 
 Applications own callback routes, transaction and token storage, and sessions. Server metadata is discovered from the `issuer` on first use, or passed as `server`. For several providers, build one client per provider with `OAuth.make` or `Oidc.make`.
 
@@ -118,14 +118,13 @@ const start = Oidc.Client.use((client) =>
   client.authorize({ redirectUri: "https://app.example/callback", scopes: ["profile"] })
 )
 
-// Checks the callback, redeems the code, and verifies the ID token.
 const finish = (callbackUrl: string, transaction: OAuth.Transaction) =>
   Oidc.Client.use((client) => client.callback(transaction, callbackUrl))
 ```
 
-Token, refresh, and revocation requests never follow redirects, so they need an `HttpClient` that can turn redirects off. This includes public clients using `ClientAuth.none`, because the code exchange sends the PKCE verifier. Fetch, undici, and `node:http` can. `BrowserHttpClient.layerXMLHttpRequest`, `NativeHttpClient.layer`, and React Native's built-in fetch cannot, so these requests fail before sending. Building the authorization URL works with any client.
+Token, refresh, and revocation requests never follow redirects, so they need an `HttpClient` that can turn redirects off. This includes public clients using `ClientAuth.none`, because the code exchange sends the PKCE verifier. Fetch, undici, and `node:http` can. `BrowserHttpClient.layerXMLHttpRequest`, `NativeHttpClient.layer`, and React Native's built-in fetch cannot, so these requests fail before sending. Building the authorization URL does not require disabling redirects.
 
-On React Native, the global fetch is not trusted, because it may be React Native's built-in one. Provide a fetch that supports `redirect: "manual"`, such as `expo/fetch`, explicitly:
+On React Native, requests with redirects disabled reject the global fetch, which may wrap the built-in implementation. Provide a fetch that supports `redirect: "manual"`, such as `expo/fetch`, explicitly. Use this `HttpLive` layer in place of `FetchHttpClient.layer` in the example above:
 
 ```ts
 import { Layer } from "effect"

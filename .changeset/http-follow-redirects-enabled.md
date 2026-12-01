@@ -5,4 +5,4 @@
 "@effect/ui-native": patch
 ---
 
-Add `HttpClient.FollowRedirectsEnabled`. Setting it to `false` stops a request from following redirects in `HttpClient.followRedirects`, fetch, and undici, and makes clients that cannot turn redirects off (XMLHttpRequest, React Native, and fetch on React Native unless `FetchHttpClient.Fetch` is provided) fail before sending.
+Add `HttpClient.FollowRedirectsEnabled` to disable redirects per request; transports that cannot disable redirects fail before sending. On React Native, explicitly provide a fetch implementation that supports `redirect: "manual"` through `FetchHttpClient.Fetch`.

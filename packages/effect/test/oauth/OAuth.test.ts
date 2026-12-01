@@ -198,7 +198,6 @@ describe("callback", () => {
         assert.strictEqual(reason._tag, "CallbackRejected")
         assert.strictEqual(reason._tag === "CallbackRejected" && reason.reason, expected)
       }
-      // A transaction from another client.
       for (
         const other of [{ ...transaction, clientId: "other" }, { ...transaction, issuer: "https://other.example" }]
       ) {

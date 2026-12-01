@@ -110,8 +110,8 @@ export interface UserInfo {
 }
 
 /**
- * Schema for the standard OpenID Connect profile claims, all optional, for
- * decoding ID token claims or UserInfo.
+ * Decodes standard OpenID Connect claims from an ID token or UserInfo
+ * response. Requires `sub`; profile claims are optional.
  *
  * @stability unstable
  * @category schemas
@@ -160,7 +160,7 @@ export class Client extends Context.Service<
   Client,
   Omit<OAuth.Client["Service"], "authorize" | "callback" | "refresh"> & {
     /**
-     * Like `OAuth.Client`'s, and also requests the `openid` scope with a
+     * Builds an OAuth authorization URL with the `openid` scope and a
      * fresh `nonce`. `maxAge` is sent as `max_age` and checked against the
      * ID token's `auth_time`.
      */
@@ -171,16 +171,16 @@ export class Client extends Context.Service<
       readonly parameters?: UrlParams.Input | undefined
     }) => Effect.Effect<{ readonly url: URL; readonly transaction: OAuth.Transaction }, OAuthError.OAuthError>
     /**
-     * Like `OAuth.Client`'s, then verifies the ID token, which is required,
-     * against the transaction.
+     * Checks the callback and redeems the code, then requires an ID token
+     * issued to the transaction's client and verifies it against the transaction.
      */
     readonly callback: (
       transaction: OAuth.Transaction,
       params: OAuth.CallbackInput
     ) => Effect.Effect<OAuth.Tokens & { readonly claims: IdTokenClaims }, OAuthError.OAuthError>
     /**
-     * Like `OAuth.Client`'s, and verifies an ID token when one is returned.
-     * Compare its `sub` with the original one before using it.
+     * Refreshes tokens and verifies any returned ID token for this client.
+     * Compare its `sub` with the original ID token's `sub` before using it.
      */
     readonly refresh: (
       refreshToken: string | Redacted.Redacted<string>,
@@ -190,10 +190,11 @@ export class Client extends Context.Service<
       }
     ) => Effect.Effect<OAuth.Tokens & { readonly claims?: IdTokenClaims | undefined }, OAuthError.OAuthError>
     /**
-     * Verifies an ID token: its signature, issuer, audiences, `azp`, expiry,
-     * `iat`, and `typ`, and when given, its `nonce`, `auth_time` against
-     * `maxAge` measured from `requestedAt` (milliseconds, defaulting to now),
-     * and `at_hash` against `accessToken`.
+     * Verifies the signature, issuer, audiences, `azp`, expiry, and `iat`.
+     * Checks `typ` and `auth_time` when present, and matches `nonce` when
+     * requested. With `maxAge`, requires `auth_time` no older than that duration
+     * at `requestedAt` (milliseconds, defaulting to now), allowing clock tolerance.
+     * With `accessToken`, checks `at_hash` when the token contains it.
      */
     readonly verifyIdToken: (
       idToken: string | Redacted.Redacted<string>,
@@ -216,12 +217,12 @@ export class Client extends Context.Service<
 >()("effect/oauth/Oidc/Client") {}
 
 /**
- * Options for {@link make} and {@link layer}: the `OAuth` options, plus
- * `audiences`, other client IDs that `verifyIdToken` accepts as an ID
- * token's `aud` and `azp` (ID tokens from `callback` and `refresh` must be
- * issued to `clientId`),
- * `clockTolerance` for ID token times (30 seconds by default), and `jwks`, a
- * key set to use instead of the server's `jwks_uri`.
+ * Extends `OAuth.Options` with ID token verification settings.
+ *
+ * `audiences` adds client IDs accepted by `verifyIdToken` in `aud` and
+ * `azp`. Tokens from `callback` and `refresh` must still be issued to
+ * `clientId`. `clockTolerance` allows 30 seconds by default; `jwks` supplies
+ * a key set instead of fetching one from the server's `jwks_uri`.
  *
  * @stability unstable
  * @category models
@@ -256,7 +257,6 @@ export const make = Effect.fnUntraced(function*<R = never>(
   const httpClient = options.transformClient === undefined
     ? yield* HttpClient.HttpClient
     : options.transformClient(yield* HttpClient.HttpClient)
-  // Share one transformed client with `OAuth.make`.
   const oauth = yield* OAuth.make({ ...options, transformClient: undefined }).pipe(
     Effect.provideService(HttpClient.HttpClient, httpClient)
   )
