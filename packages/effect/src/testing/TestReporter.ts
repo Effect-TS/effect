@@ -224,7 +224,7 @@ export const console = (options?: {
         // a file is written once, when it ends
         const files = new Map(state.files)
         files.delete(event.file)
-        state = { files }
+        state = { ...state, files }
         return report(file)
       })
 

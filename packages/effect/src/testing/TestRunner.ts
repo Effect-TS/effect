@@ -279,6 +279,10 @@ const makeOpenEvents = () => {
 
 const liveClock = Clock.Clock.defaultValue()
 
+// Events of the runner itself, stamped with the live clock when they happen
+const stamped = (make: (timestamp: number) => ReadonlyArray<TestEvent.RunEvent>) =>
+  Stream.fromIterableEffect(Effect.sync(() => make(liveClock.currentTimeMillisUnsafe())))
+
 const runJob = (
   pool: Pool,
   layers: Layers,
@@ -312,9 +316,6 @@ const runJob = (
       Stream.onExit((exit) => pool.release(worker, isolate, Exit.isSuccess(exit)))
     )
   }))
-  // the events of the runner itself, stamped with the live clock when they happen
-  const stamped = (make: (timestamp: number) => ReadonlyArray<TestEvent.RunEvent>) =>
-    Stream.fromIterableEffect(Effect.sync(() => make(liveClock.currentTimeMillisUnsafe())))
   return stamped((timestamp) => [
     job.project === undefined
       ? { _tag: "FileStarted", file, timestamp }
@@ -357,18 +358,23 @@ export const stream = (jobs: Iterable<Job>, options?: RunOptions): Stream.Stream
     const layers = yield* makeLayers()
     const bail = options?.bail
     let failures = 0
-    return Stream.flatMap(
-      Stream.fromIterable(jobs),
-      (job) =>
-        Stream.unwrap(Effect.sync(() =>
-          bail !== undefined && failures >= bail
-            ? Stream.empty
-            : Stream.tap(runJob(pool, layers, workers, job), (event) =>
-              Effect.sync(() => {
-                failures += failuresOf(event)
-              }))
-        )),
-      { concurrency: maxWorkers }
+    const all = Array.from(jobs)
+    const files = all.map(({ file, project }) => project === undefined ? { file } : { file, project })
+    return stamped((timestamp) => [{ _tag: "RunStarted", files, timestamp }]).pipe(
+      Stream.concat(Stream.flatMap(
+        Stream.fromIterable(all),
+        (job) =>
+          Stream.unwrap(Effect.sync(() =>
+            bail !== undefined && failures >= bail
+              ? Stream.empty
+              : Stream.tap(runJob(pool, layers, workers, job), (event) =>
+                Effect.sync(() => {
+                  failures += failuresOf(event)
+                }))
+          )),
+        { concurrency: maxWorkers }
+      )),
+      Stream.concat(stamped((timestamp) => [{ _tag: "RunEnded", timestamp }]))
     )
   }))
 

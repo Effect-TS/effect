@@ -11,9 +11,11 @@
  *   event it carries.
  * - `TestExecutor` reports {@link Event}s as it runs specs, starting with
  *   the tree of their suites and tests ({@link Discovered}).
- * - `TestRunner` reports {@link RunEvent}s as it runs files on workers: each
- *   file starts, reports the events of its specs as they crossed from its
- *   worker ({@link FileEvent}), may fail ({@link FileFailed}), and ends.
+ * - `TestRunner` reports {@link RunEvent}s as it runs files on workers: the
+ *   run starts with the files it will run ({@link RunStarted}), each file
+ *   starts, reports the events of its specs as they crossed from its worker
+ *   ({@link FileEvent}), may fail ({@link FileFailed}), and ends, and the run
+ *   ends ({@link RunEnded}).
  * - An event holds its annotations as an `AnnotationMap` where it happened,
  *   and crosses a process boundary as a {@link PartialEvent}, its annotations
  *   serialized with the codec of the transport ({@link serializeEvent}), as
@@ -368,6 +370,40 @@ export const summarize = <A>(summary: Summary<A>, event: Event<A>): Summary<A> =
 // -----------------------------------------------------------------------------
 
 /**
+ * A run of files started: `files` are the files it will run, in order, each
+ * with its project, before any of them starts.
+ *
+ * **Details**
+ *
+ * A file may not start: when the run bails, the files it did not start yet
+ * never do.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface RunStarted {
+  readonly _tag: "RunStarted"
+  readonly files: ReadonlyArray<{
+    readonly file: string
+    readonly project?: string | undefined
+  }>
+  readonly timestamp: number
+}
+
+/**
+ * A run of files ended: every file it started has ended.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.1.8
+ */
+export interface RunEnded {
+  readonly _tag: "RunEnded"
+  readonly timestamp: number
+}
+
+/**
  * A file started running.
  *
  * @stability unstable
@@ -439,14 +475,14 @@ export interface FileEnded {
 }
 
 /**
- * What happens while files run: each file starts, reports the events of its
- * specs, may fail, and ends.
+ * What happens while files run: the run starts, each file starts, reports
+ * the events of its specs, may fail, and ends, and the run ends.
  *
  * @stability unstable
  * @category events
  * @since 4.1.8
  */
-export type RunEvent = FileStarted | FileEvent | FileFailed | FileEnded
+export type RunEvent = RunStarted | FileStarted | FileEvent | FileFailed | FileEnded | RunEnded
 
 // -----------------------------------------------------------------------------
 // Run summary

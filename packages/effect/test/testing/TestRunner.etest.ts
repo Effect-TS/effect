@@ -4,7 +4,16 @@ import { Cause, Deferred, Effect, Layer, Stream } from "effect"
 
 import { RpcClientError, RpcSerialization } from "effect/rpc"
 
-import { Test, TestEvent, TestExecutor, TestLoader, type TestResult, TestRpc, TestRunner } from "effect/testing"
+import {
+  Test,
+  TestEvent,
+  TestExecutor,
+  TestLoader,
+  type TestResult,
+  TestRpc,
+  TestRunner,
+  TestState
+} from "effect/testing"
 
 const boom = new Error("boom")
 
@@ -59,7 +68,11 @@ const files: Files = {
 }
 
 const describeEvent = (event: TestEvent.RunEvent) =>
-  event._tag === "FileEvent"
+  event._tag === "RunStarted"
+    ? `RunStarted ${event.files.map(({ file }) => file).join(" ")}`
+    : event._tag === "RunEnded"
+    ? "RunEnded"
+    : event._tag === "FileEvent"
     ? `${event.file}: ${event.event._tag}${event.event._tag === "Discovered" ? "" : ` ${event.event.id}`}`
     : `${event._tag} ${event.file}`
 
@@ -82,9 +95,10 @@ const counted = () => {
 }
 
 export const testRunner = Test.suite("TestRunner", [
-  Test.test("runs every job, reporting each file's events between FileStarted and FileEnded", function*() {
+  Test.test("lists the files of a run first, then reports each file's events between its start and end", function*() {
     const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts"), job("b.ts")], { maxWorkers: 1 }))
     assert.deepStrictEqual(events.map(describeEvent), [
+      "RunStarted a.ts b.ts",
       "FileStarted a.ts",
       "a.ts: Discovered",
       "a.ts: SuiteStarted ",
@@ -102,7 +116,8 @@ export const testRunner = Test.suite("TestRunner", [
       "b.ts: TestEnded math/1",
       "b.ts: SuiteEnded math",
       "b.ts: SuiteEnded ",
-      "FileEnded b.ts"
+      "FileEnded b.ts",
+      "RunEnded"
     ])
   }).pipe(Test.provide(inMemory(files))),
   Test.test("run returns the summary, shows each event to onEvent, and reports projects", function*() {
@@ -124,7 +139,7 @@ export const testRunner = Test.suite("TestRunner", [
   }).pipe(Test.provide(inMemory(files))),
   Test.test("a file that can't be loaded fails, and the other files still run", function*() {
     const events = yield* Stream.runCollect(TestRunner.stream([job("missing.ts"), job("a.ts")], { maxWorkers: 1 }))
-    assert.deepStrictEqual(events.slice(0, 3).map(describeEvent), [
+    assert.deepStrictEqual(events.slice(1, 4).map(describeEvent), [
       "FileStarted missing.ts",
       "FileFailed missing.ts",
       "FileEnded missing.ts"
@@ -144,18 +159,20 @@ export const testRunner = Test.suite("TestRunner", [
   Test.test("when a worker fails, the tests and suites its file started end, then the file fails", function*() {
     const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts")]))
     assert.deepStrictEqual(events.map(describeEvent), [
+      "RunStarted a.ts",
       "FileStarted a.ts",
       "a.ts: SuiteStarted ",
       "a.ts: TestStarted adds",
       "a.ts: TestEnded adds",
       "a.ts: SuiteEnded ",
       "FileFailed a.ts",
-      "FileEnded a.ts"
+      "FileEnded a.ts",
+      "RunEnded"
     ])
-    const ended = (events[3] as TestEvent.FileEvent).event as { readonly result: TestResult.Result }
+    const ended = (events[4] as TestEvent.FileEvent).event as { readonly result: TestResult.Result }
     assert.strictEqual(ended.result._tag, "Failed")
     assert.include(Cause.pretty((ended.result as TestResult.Failure).cause), "did not finish: its file failed")
-    assert.include(Cause.pretty((events[5] as TestEvent.FileFailed).cause), "worker exited")
+    assert.include(Cause.pretty((events[6] as TestEvent.FileFailed).cause), "worker exited")
   }).pipe(Test.provide(Layer.succeed(
     TestRunner.Workers,
     TestRunner.Workers.of({
@@ -303,10 +320,16 @@ export const testRunner = Test.suite("TestRunner", [
     const failure = summary.failures[0] as TestEvent.FileEvent
     assert.strictEqual(failure.event._tag, "SuiteFailed")
   }).pipe(Test.provide(inMemory({ "empty.ts": {} }))),
-  Test.test("after bail failures, no new file starts", function*() {
+  Test.test("after bail failures, no new file starts, and the files it listed but did not start are skipped", function*() {
     const events = yield* Stream.runCollect(TestRunner.stream([job("b.ts"), job("a.ts")], { maxWorkers: 1, bail: 1 }))
     assert.deepStrictEqual(events.filter((event) => event._tag === "FileStarted").map((event) => event.file), [
       "b.ts"
     ])
+    const state = events.reduce(TestState.update, TestState.empty)
+    assert.deepStrictEqual([...state.files.values()].map((file) => [file.file, file.status]), [
+      ["b.ts", "failed"],
+      ["a.ts", "skipped"]
+    ])
+    assert.isDefined(state.endedAt)
   }).pipe(Test.provide(inMemory(files)))
 ]) satisfies Test.Spec<never>

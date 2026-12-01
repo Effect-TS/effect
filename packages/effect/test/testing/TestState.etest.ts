@@ -115,6 +115,28 @@ export const testState = Test.suite("TestState", [
     assert.deepStrictEqual([...done.suites.values()].map((suite) => suite.status), ["running", "skipped", "excluded"])
     assert.strictEqual(done.status, "passed")
   }),
+  Test.test("queues the files a run lists, in its order, and skips those it never started", function*() {
+    const queued = [
+      { _tag: "RunStarted", files: [{ file: "a.ts", project: "unit" }, { file: "b.ts" }], timestamp: 1 },
+      { _tag: "FileStarted", file: "b.ts", timestamp: 2 }
+    ] as const
+    const running = fold(queued)
+    assert.strictEqual(running.startedAt, 1)
+    assert.deepStrictEqual([...running.files.values()].map((file) => [file.file, file.status, file.startedAt]), [
+      ["a.ts", "queued", undefined],
+      ["b.ts", "running", 2]
+    ])
+    const done = fold([
+      ...queued,
+      { _tag: "FileEnded", file: "b.ts", timestamp: 3 },
+      { _tag: "RunEnded", timestamp: 4 }
+    ])
+    assert.strictEqual(done.endedAt, 4)
+    assert.deepStrictEqual([...done.files.values()].map((file) => [file.file, file.status]), [
+      ["a.ts", "skipped"],
+      ["b.ts", "passed"]
+    ])
+  }),
   Test.test("fails a file when a test, a suite or the file itself fails", function*() {
     const failure = Cause.fail("nope")
     const cases: ReadonlyArray<readonly [string, ReadonlyArray<TestEvent.RunEvent>]> = [
