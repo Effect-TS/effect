@@ -14,8 +14,10 @@ import * as UrlParams from "effect/http/UrlParams"
 import * as Logger from "effect/Logger"
 import * as IpNetwork from "effect/net/IpNetwork"
 import * as Option from "effect/Option"
+import * as RateLimiter from "effect/persistence/RateLimiter"
 import * as References from "effect/References"
 import * as Scheduler from "effect/Scheduler"
+import { TestClock } from "effect/testing"
 import * as Tracer from "effect/Tracer"
 
 describe("HttpMiddleware", () => {
@@ -678,6 +680,104 @@ describe("HttpMiddleware", () => {
           }),
           { remoteAddress: "198.51.100.7", host: "b.test", url: "http://b.test/a" }
         )
+      }))
+  })
+
+  describe("rateLimit", () => {
+    const serve = Effect.fnUntraced(function*(
+      app: Effect.Effect<HttpServerResponse.HttpServerResponse, unknown, HttpServerRequest.HttpServerRequest>,
+      peer: string
+    ) {
+      let response: HttpServerResponse.HttpServerResponse | undefined
+      const request = HttpServerRequest.fromWeb(new Request("http://app.test/login", { method: "POST" }))
+        .modify({ remoteAddress: Option.some(peer) })
+      yield* HttpEffect.toHandled(app, (_request, sent) =>
+        Effect.sync(() => {
+          response = sent
+        })).pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request))
+      return response!
+    })
+
+    it.effect.each(
+      [
+        { algorithm: "fixed-window", firstReset: "60", retryAfter: "60" },
+        { algorithm: "token-bucket", firstReset: "3", retryAfter: "3" }
+      ] as const
+    )(
+      "$algorithm: rejects the 21st request in a 20 per minute window",
+      ({ algorithm, firstReset, retryAfter }) =>
+        Effect.gen(function*() {
+          const limiter = yield* RateLimiter.make
+          let handled = 0
+          const app = Effect.sync(() => {
+            handled++
+            return HttpServerResponse.text("ok")
+          }).pipe(HttpMiddleware.rateLimit({
+            limiter,
+            algorithm,
+            limit: 20,
+            window: "1 minute",
+            key: (request) => Effect.succeed(`login:${Option.getOrElse(request.peerAddress, () => "unknown")}`),
+            exceededResponse: () => HttpServerResponse.text("slow down", { status: 429 })
+          }))
+
+          const allowed = []
+          for (let i = 0; i < 20; i++) {
+            allowed.push(yield* serve(app, "203.0.113.9"))
+          }
+          // Retry-After and RateLimit-Reset round up to whole seconds.
+          yield* TestClock.adjust("500 millis")
+          const rejected = yield* serve(app, "203.0.113.9")
+          const otherPeer = yield* serve(app, "198.51.100.7")
+
+          assert.strictEqual(handled, 21)
+          assert.deepStrictEqual(
+            [allowed[0], allowed[19]].map((response) => [
+              response.status,
+              response.headers["ratelimit-limit"],
+              response.headers["ratelimit-remaining"],
+              response.headers["ratelimit-reset"],
+              response.headers["retry-after"]
+            ]),
+            [[200, "20", "19", firstReset, undefined], [200, "20", "0", "60", undefined]]
+          )
+          assert.strictEqual(rejected.status, 429)
+          assert.strictEqual(yield* Effect.promise(() => HttpServerResponse.toWeb(rejected).text()), "slow down")
+          assert.deepStrictEqual(
+            [
+              rejected.headers["ratelimit-limit"],
+              rejected.headers["ratelimit-remaining"],
+              rejected.headers["ratelimit-reset"],
+              rejected.headers["retry-after"]
+            ],
+            ["20", "0", retryAfter, retryAfter]
+          )
+          assert.strictEqual(otherPeer.status, 200)
+        }).pipe(Effect.provide(RateLimiter.layerStoreMemory))
+    )
+
+    it.effect("propagates store failures", () =>
+      Effect.gen(function*() {
+        const storeError = new RateLimiter.RateLimiterError({
+          reason: new RateLimiter.RateLimitStoreError({ message: "store unavailable" })
+        })
+        const limiter: RateLimiter.RateLimiter = {
+          [RateLimiter.TypeId]: RateLimiter.TypeId,
+          consume: () => Effect.fail(storeError),
+          adaptiveConsume: () => Effect.fail(storeError),
+          adaptiveFeedback: () => Effect.fail(storeError)
+        }
+        const app = Effect.succeed(HttpServerResponse.text("ok")).pipe(
+          HttpMiddleware.rateLimit({ limiter, limit: 20, window: "1 minute", key: () => "login" })
+        )
+        const request = HttpServerRequest.fromWeb(new Request("http://app.test/login"))
+
+        const error = yield* app.pipe(
+          Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+          Effect.flip
+        )
+
+        assert.strictEqual(error, storeError)
       }))
   })
 })
