@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Route malformed percent-escapes in URL path segments to the union's `"/*"` catch-all route in `effect/ui`'s `Route.union`, keeping the malformed segment as written in `params["*"]`.
+Make `Route.union` in `effect/ui` resolve malformed path escapes to the `"/*"` catch-all under the route base, preserving malformed segments in `params["*"]`.
