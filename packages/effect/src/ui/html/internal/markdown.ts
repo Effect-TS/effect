@@ -1,5 +1,4 @@
 import * as Option from "../../../Option.ts"
-import * as Result from "../../../Result.ts"
 import type * as Markdown from "../Markdown.ts"
 import { isAllowedUrl, unsupportedUrl } from "../Markdown.ts"
 import { entities } from "./markdownEntities.ts"
@@ -33,7 +32,6 @@ const guidance = {
   definition: "Reference-style link definitions are not supported. Use inline links (`[text](url)`).",
   footnoteReference: "Footnotes are not supported.",
   footnoteDefinition: "Footnotes are not supported.",
-  "task list item": "Task list items are not supported.",
   "leaf directive label":
     "Leaf directive labels (`::Name[label]`) are not supported. Pass information through attributes (`::Name{label=\"...\"}`) instead."
 }
@@ -198,6 +196,12 @@ interface BlockNode {
   attributes: Record<string, string>
   header: Array<string>
   alignments: Array<Markdown.Alignment>
+  /** Length of the leading reference definitions, which stay literal text. */
+  literal: number
+  /** A directive's opening and closing lines, kept to recover it as text when it has a problem. */
+  source: string
+  closing: string | undefined
+  problem: string | undefined
 }
 
 interface ListMarker {
@@ -328,11 +332,16 @@ const nonEmpty = Option.liftPredicate((text: string) => text !== "")
 // Lowering then raising the case folds a label as CommonMark matches it, so "ẞ" matches "SS".
 const normalizeLabel = (label: string): string => label.trim().replace(/[ \t\n]+/g, " ").toLowerCase().toUpperCase()
 
-/** @internal */
+/**
+ * Parses the whole source, keeping every unsupported construct as text, and
+ * returns the document with its problems sorted by position.
+ *
+ * @internal
+ */
 export const parse = (
   input: string,
   options: Options = {}
-): Result.Result<Markdown.Document, Problem> => {
+): { readonly document: Markdown.Document; readonly problems: ReadonlyArray<Problem> } => {
   const problems: Array<Problem> = []
   const report = (type: keyof typeof guidance, line: number, column = 0) =>
     problems.push({ line, column, message: unsupported(type, line) })
@@ -370,7 +379,11 @@ export const parse = (
     label: undefined,
     attributes: {},
     header: [],
-    alignments: []
+    alignments: [],
+    literal: 0,
+    source: "",
+    closing: undefined,
+    problem: undefined
   })
   const document = makeBlock("document", undefined, 1)
   let tip: BlockNode | undefined = document
@@ -456,32 +469,33 @@ export const parse = (
     siblings.splice(siblings.indexOf(block), 1)
   }
 
-  const stripDefinitions = (block: BlockNode) => {
+  const readDefinitions = (block: BlockNode) => {
     for (;;) {
-      const footnote = /^\[\^([^\]\s]+)\]:/.exec(block.text)
+      const text = block.text.slice(block.literal)
+      const line = block.line + block.text.slice(0, block.literal).split("\n").length - 1
+      const footnote = /^\[\^([^\]\s]+)\]:/.exec(text)
       if (footnote !== null) {
         footnotes.add(normalizeLabel(footnote[1]))
-        report("footnoteDefinition", block.line)
-        block.text = ""
+        report("footnoteDefinition", line)
+        block.literal = block.text.length
         return
       }
       const definition =
         /^\[((?:[^\\[\]]|\\[\s\S]){1,999})\]:[ \t]*\n?[ \t]*(?:<((?:[^<>\n\\]|\\.)*)>|([^\s<][^\s]*))(?:(?:[ \t]+|[ \t]*\n[ \t]*)("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\))[ \t]*(?:\n|$)|[ \t]*(?:\n|$))/
-          .exec(block.text)
+          .exec(text)
       if (definition === null || definition[1].trim() === "") {
         return
       }
       definitions.add(normalizeLabel(definition[1]))
-      report("definition", block.line)
-      const consumed = definition[0]
-      block.line += consumed.split("\n").length - 1
-      block.text = block.text.slice(consumed.length)
+      report("definition", line)
+      block.literal += definition[0].length
     }
   }
+  const onlyDefinitions = (block: BlockNode) => block.text.slice(block.literal).trim() === ""
   const finalize = (block: BlockNode) => {
     block.open = false
     if (block.type === "paragraph") {
-      stripDefinitions(block)
+      readDefinitions(block)
       if (block.text.trim() === "") {
         remove(block)
       }
@@ -595,6 +609,7 @@ export const parse = (
         for (let open = tip; open !== undefined && open !== block; open = tip) {
           finalize(open)
         }
+        block.closing = rest().trimEnd()
         finalize(block)
         return CONSUMED
       }
@@ -688,8 +703,8 @@ export const parse = (
         return NONE
       }
       closeUnmatched()
-      stripDefinitions(container)
-      if (container.text.trim() === "") {
+      readDefinitions(container)
+      if (onlyDefinitions(container)) {
         return NONE
       }
       container.type = "heading"
@@ -753,21 +768,18 @@ export const parse = (
       closeUnmatched()
       const leaf = match[1].length === 2
       const attributes = parseAttributes(match[4])
-      if (attributes === undefined) {
-        problems.push({
-          line: lineNumber,
-          column: 0,
-          message: `Malformed attributes ${match[4]} on island "${
-            match[2]
-          }" (line ${lineNumber}). Write each attribute as name="value", separated by spaces.`
-        })
-      }
       addChild("directive", {
         leaf,
         fenceLength: match[1].length,
         name: match[2],
         label: leaf && match[3] === "" ? undefined : match[3],
-        attributes: attributes ?? {}
+        attributes: attributes ?? {},
+        source: rest().trimEnd(),
+        problem: attributes === undefined
+          ? `Malformed attributes ${match[4]} on island "${
+            match[2]
+          }" (line ${lineNumber}). Write each attribute as name="value", separated by spaces.`
+          : undefined
       })
       advanceToEnd()
       return leaf ? LEAF : CONTAINER
@@ -914,16 +926,13 @@ export const parse = (
     let brackets: Bracket | null = null
     let hardBreak = false
     const lineAt = (index: number) => startLine + subject.slice(0, index).split("\n").length - 1
-    const safeUrl = (url: string, index: number): string => {
-      if (!isAllowedUrl(url)) {
-        const line = lineAt(index)
-        problems.push({
-          line,
-          column: index,
-          message: unsupportedUrl(url, line)
-        })
+    const disallowed = (url: string, index: number): boolean => {
+      if (isAllowedUrl(url)) {
+        return false
       }
-      return url
+      const line = lineAt(index)
+      problems.push({ line, column: index, message: unsupportedUrl(url, line) })
+      return true
     }
     const text = (value: string): RawText => {
       const node: RawText = { _tag: "Text", value }
@@ -1145,8 +1154,17 @@ export const parse = (
         text("]")
         return
       }
+      const deactivate = () => {
+        for (let bracket = brackets; bracket !== null; bracket = bracket.previous) {
+          if (!bracket.image) {
+            bracket.active = false
+          }
+        }
+      }
       const afterBracket = pos
       let target = subject[pos] === "(" ? inlineLink() : null
+      // A reference or a disallowed URL keeps its brackets and destination as text.
+      let recovered = target !== null && disallowed(target.url, opener.index)
       if (target === null) {
         const label = match(/^\[(?:[^\\[\]]|\\[\s\S]){0,999}\]/)
         const reference = label !== null && label[0].length > 2
@@ -1159,7 +1177,7 @@ export const parse = (
           footnotes.has(normalizeLabel(reference.slice(1)))
         ) {
           report("footnoteReference", lineAt(opener.index), opener.index)
-          target = { url: "", title: null }
+          recovered = true
         } else if (
           reference !== null && definitions.has(normalizeLabel(reference))
         ) {
@@ -1168,10 +1186,18 @@ export const parse = (
             lineAt(opener.index),
             opener.index
           )
-          target = { url: "", title: null }
+          recovered = true
         } else {
           pos = afterBracket
         }
+      }
+      if (recovered) {
+        processEmphasis(opener.previousDelimiter)
+        text(subject.slice(afterBracket - 1, pos))
+        if (!opener.image) {
+          deactivate()
+        }
+        return
       }
       if (target === null) {
         text("]")
@@ -1181,7 +1207,7 @@ export const parse = (
       processEmphasis(opener.previousDelimiter)
       const content = nodes.splice(from + 1)
       nodes.pop()
-      const url = safeUrl(target.url, opener.index)
+      const { url } = target
       if (opener.image) {
         nodes.push({
           _tag: "Image",
@@ -1196,15 +1222,7 @@ export const parse = (
           title: Option.fromNullOr(target.title),
           content: withoutLiteralLinks(content)
         })
-        for (
-          let bracket = brackets;
-          bracket !== null;
-          bracket = bracket.previous
-        ) {
-          if (!bracket.image) {
-            bracket.active = false
-          }
-        }
+        deactivate()
       }
     }
     const openBracket = (image: boolean) => {
@@ -1261,10 +1279,14 @@ export const parse = (
       }
       const start = pos
       const uri = match(reUriAutolink)
+      if (uri !== null && disallowed(uri[1], start)) {
+        text(uri[0])
+        return
+      }
       if (uri !== null) {
         nodes.push({
           _tag: "Link",
-          url: safeUrl(uri[1], start),
+          url: uri[1],
           title: Option.none(),
           content: [{ _tag: "Text", value: uri[1] }]
         })
@@ -1408,13 +1430,19 @@ export const parse = (
     return tidy(nodes).flatMap(emails)
   }
 
-  const content = (block: BlockNode, paragraph = false) => {
-    const leading = /^[ \t\n]*/.exec(block.text)?.[0] ?? ""
-    return parseInlines(
-      block.text.slice(leading.length).replace(/[ \t\n]+$/, ""),
-      block.line + leading.split("\n").length - 1,
+  const content = (block: BlockNode, paragraph = false): Array<RawInline> => {
+    const literal = block.text.slice(0, block.literal)
+    const rest = block.text.slice(block.literal)
+    const leading = /^[ \t\n]*/.exec(rest)?.[0] ?? ""
+    const inlines = parseInlines(
+      rest.slice(leading.length).replace(/[ \t\n]+$/, ""),
+      block.line + (literal + leading).split("\n").length - 1,
       paragraph
     )
+    return literal === "" ? inlines : tidy([
+      { _tag: "Text", value: inlines.length === 0 ? literal.replace(/[ \t\n]+$/, "") : literal },
+      ...inlines
+    ])
   }
   const row = (
     cells: ReadonlyArray<string>,
@@ -1428,21 +1456,32 @@ export const parse = (
   })
   const toListItem = (item: BlockNode): Markdown.ListItem => {
     const first = item.children[0]
-    if (
-      first?.type === "paragraph" && /^\[[ \txX]\][ \t\n]+\S/.test(first.text)
-    ) {
-      report("task list item", item.line)
+    const marker = first?.type === "paragraph"
+      ? /^\[([ \txX])\][ \t\n]+(?=\S)/.exec(first.text)
+      : null
+    if (marker !== null) {
+      first.line += marker[0].split("\n").length - 1
+      first.text = first.text.slice(marker[0].length)
     }
-    return { _tag: "ListItem", blocks: item.children.map(toBlock) }
+    return {
+      _tag: "ListItem",
+      checked: marker === null ? Option.none() : Option.some(marker[1].toLowerCase() === "x"),
+      blocks: item.children.flatMap(toBlocks)
+    }
   }
-  const toBlock = (block: BlockNode): Markdown.Block => {
+  const literalParagraph = (value: string): Markdown.Block => ({
+    _tag: "Paragraph",
+    content: [{ _tag: "Text", value }]
+  })
+  const toBlocks = (block: BlockNode): Array<Markdown.Block> => [toBlock(block)].flat()
+  const toBlock = (block: BlockNode): Markdown.Block | Array<Markdown.Block> => {
     switch (block.type) {
       case "heading":
         return { _tag: "Heading", level: block.level, content: content(block) }
       case "thematicBreak":
         return { _tag: "ThematicBreak" }
       case "blockquote":
-        return { _tag: "Blockquote", blocks: block.children.map(toBlock) }
+        return { _tag: "Blockquote", blocks: block.children.flatMap(toBlocks) }
       case "code": {
         const info = /^(\S*)\s*([\s\S]*)$/.exec(block.info)
         const language = info?.[1] ?? ""
@@ -1473,16 +1512,17 @@ export const parse = (
           )
         }
       case "directive": {
-        if (block.leaf && block.label !== undefined) {
-          report("leaf directive label", block.line)
-        }
-        const problem = options.island?.(
-          block.name,
-          block.attributes,
-          block.line
-        )
+        const problem = block.problem ??
+          (block.leaf && block.label !== undefined
+            ? unsupported("leaf directive label", block.line)
+            : options.island?.(block.name, block.attributes, block.line))
         if (problem !== undefined) {
           problems.push({ line: block.line, column: 0, message: problem })
+          return [
+            literalParagraph(block.source),
+            ...block.children.flatMap(toBlocks),
+            ...(block.closing === undefined ? [] : [literalParagraph(block.closing)])
+          ]
         }
         const label: Array<Markdown.Block> = block.label === undefined
           ? []
@@ -1494,26 +1534,22 @@ export const parse = (
           _tag: "Island",
           name: block.name,
           attributes: block.attributes,
-          blocks: [...label, ...block.children.map(toBlock)]
+          blocks: [...label, ...block.children.flatMap(toBlocks)]
         }
       }
       default:
         return { _tag: "Paragraph", content: content(block, true) }
     }
   }
-  const blocks = document.children.map(toBlock)
-  const [problem, ...others] = problems
-  if (problem === undefined) {
-    return Result.succeed({ blocks })
-  }
-  return Result.fail(
-    others.reduce(
-      (first, next) =>
-        next.line < first.line ||
-          (next.line === first.line && next.column < first.column)
-          ? next
-          : first,
-      problem
-    )
-  )
+  const blocks = document.children.flatMap(toBlocks)
+  // One construct can be reported twice, such as an HTML block and its tags.
+  const messages = new Set<string>()
+  const unique = problems
+    .sort((a, b) => a.line - b.line || a.column - b.column)
+    .filter(({ message }) => {
+      const seen = messages.has(message)
+      messages.add(message)
+      return !seen
+    })
+  return { document: { blocks }, problems: unique }
 }

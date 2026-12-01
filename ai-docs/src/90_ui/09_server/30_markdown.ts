@@ -68,3 +68,8 @@ export const GuidePage = GuidePageNoDeps.pipe(
 // parser with `MarkdownParser.parseMarkdown(body, { islands: GuideIslands })`
 // on the server or in the browser. It throws a `ParseError`, so wrap it in
 // `Effect.try` where users write the source.
+//
+// For text your app didn't write, such as a model's streamed answer, use
+// `MarkdownParser.parseMarkdownLenient(answer, { islands: {} })`. It never
+// throws on the source: unsupported syntax stays as literal text and comes back
+// in `problems`, with its line.

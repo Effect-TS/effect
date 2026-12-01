@@ -1,13 +1,17 @@
 /**
  * Parses Markdown source into a `Markdown.Document`, with no dependencies.
  *
- * The parser follows CommonMark and adds GFM tables, strikethrough and
- * autolinks, and `::Name` and `:::Name` island directives. Anything
- * outside the `Markdown` vocabulary fails with the construct and its line:
- * raw HTML, reference links and images, footnotes, task lists, inline
+ * The parser follows CommonMark and adds GFM tables, strikethrough,
+ * autolinks and task lists, and `::Name` and `:::Name` island directives.
+ * Anything outside the `Markdown` vocabulary fails with the construct and
+ * its line: raw HTML, reference links and images, footnotes, inline
  * directives, leaf directive labels, and URLs that fail
  * `Markdown.isAllowedUrl`. A bare `:name` in prose, such as `10:30`, is
  * text.
+ *
+ * For text your app didn't write, such as a model's streamed answer,
+ * `parseMarkdownLenient` keeps each unsupported construct as its source text
+ * and returns the problems instead of throwing.
  *
  * It is a pure function of a string, so it runs in a build, a script, a
  * server or a browser. The Vite plugin in `effect/ui/html/MarkdownVite`
@@ -39,6 +43,19 @@ export class ParseError extends Data.TaggedError("ParseError")<{
 }> {}
 
 /**
+ * One construct that strict parsing rejects: its 1-based line, and a message
+ * that names the construct and the line.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface Problem {
+  readonly line: number
+  readonly message: string
+}
+
+/**
  * The frontmatter schema: a struct over string fields.
  *
  * @stability unstable
@@ -48,8 +65,8 @@ export class ParseError extends Data.TaggedError("ParseError")<{
 export type FrontmatterDefinition = Markdown.IslandDefinition
 
 /**
- * Options for `parseMarkdown`, `parseMarkdownWithFrontmatter` and the Vite
- * plugin.
+ * Options for `parseMarkdown`, `parseMarkdownWithFrontmatter`,
+ * `parseMarkdownLenient` and the Vite plugin.
  *
  * **Details**
  *
@@ -81,6 +98,18 @@ export interface Options {
 export interface Parsed {
   readonly document: Markdown.Document
   readonly frontmatter: Option.Option<Readonly<Record<string, string>>>
+}
+
+/**
+ * The result of `parseMarkdownLenient`: the document, its frontmatter
+ * fields, and every problem in it, sorted by line.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface LenientParsed extends Parsed {
+  readonly problems: ReadonlyArray<Problem>
 }
 
 const isStruct = (value: unknown): boolean => Schema.isSchema(value) && "fields" in value
@@ -194,44 +223,127 @@ const unquote = (value: string): string =>
 const parseFrontmatter = (
   lines: ReadonlyArray<string>,
   schema: FrontmatterDefinition
-): Readonly<Record<string, string>> => {
+): Result.Result<Readonly<Record<string, string>>, Problem> => {
   const fields = new Map<string, string>()
   const fieldLines = new Map<string, number>()
-  lines.forEach((text, index) => {
+  for (const [index, text] of lines.entries()) {
     if (text.trim() === "") {
-      return
+      continue
     }
     const line = index + 2
     const entry = frontmatterEntry.exec(text)
     if (entry === null) {
-      throw new ParseError({
+      return Result.fail({
         line,
         message:
           `Invalid frontmatter entry (line ${line}). Frontmatter supports flat \`key: value\` pairs of strings only. Nesting, lists, and multi-line values are not supported.`
       })
     }
     if (fields.has(entry[1])) {
-      throw new ParseError({
+      return Result.fail({
         line,
         message: `Duplicate frontmatter field "${entry[1]}" (line ${line}).`
       })
     }
     fields.set(entry[1], unquote(entry[2].trim()))
     fieldLines.set(entry[1], line)
-  })
+  }
   const values = Object.fromEntries(fields)
   const problem = checkFields(schema, values)
-  if (problem !== undefined) {
-    const line = (problem.name === undefined ? undefined : fieldLines.get(problem.name)) ??
-      1
-    throw new ParseError({
-      line,
-      message: problem._tag === "Unknown"
-        ? `Unknown frontmatter field "${problem.name}" (line ${line}). ${allowedText(problem.allowed, "fields")}`
-        : `Invalid frontmatter (line ${line}). ${problem.detail}`
-    })
+  if (problem === undefined) {
+    return Result.succeed(values)
   }
-  return values
+  const line = (problem.name === undefined ? undefined : fieldLines.get(problem.name)) ?? 1
+  return Result.fail({
+    line,
+    message: problem._tag === "Unknown"
+      ? `Unknown frontmatter field "${problem.name}" (line ${line}). ${allowedText(problem.allowed, "fields")}`
+      : `Invalid frontmatter (line ${line}). ${problem.detail}`
+  })
+}
+
+/**
+ * Parses Markdown source without throwing on its content: each unsupported
+ * construct stays in the document as its source text, and `problems` lists
+ * what strict parsing rejects.
+ *
+ * **When to use**
+ *
+ * Use when your app didn't write the Markdown, such as a model's answer that
+ * is re-parsed as it streams, and one unsupported construct shouldn't hide the
+ * rest of the document.
+ *
+ * **Details**
+ *
+ * The smallest unsupported construct becomes text and the node around it
+ * stays, so `<br>` in a table cell leaves the table in place:
+ *
+ * - Raw HTML, inline directives, reference links and images, footnote
+ *   references and reference definitions are text.
+ * - A link, image or autolink whose URL fails `Markdown.isAllowedUrl` is its
+ *   source as text. Markdown inside it still parses.
+ * - An island that fails `options` is its opening line as a paragraph, then
+ *   its blocks, then its closing `:::` line.
+ * - A frontmatter block without a `frontmatter` schema is read as Markdown.
+ *   One that fails the schema is left out.
+ *
+ * The document always decodes with the `Markdown.Document` schema, and raw
+ * HTML is always a `Text` node, which `Markdown.view` renders escaped.
+ * `problems[0]` is the problem `parseMarkdown` throws for the same source.
+ *
+ * **Gotchas**
+ *
+ * - Pass `islands: {}` when the source may hold directives. Without
+ *   `islands`, any `::Name` parses as an island, which renders nothing
+ *   unless a view is registered for it.
+ * - Options that aren't schema structs still throw.
+ *
+ * **Example** (Parsing a streamed answer)
+ *
+ * ```ts import.meta.vitest
+ * import { MarkdownParser } from "effect/ui/html"
+ *
+ * const { document, problems } = MarkdownParser.parseMarkdownLenient(
+ *   "| Step | Note |\n| - | - |\n| 1 | first<br>second |",
+ *   { islands: {} }
+ * )
+ *
+ * document.blocks.map((block) => block._tag) // => ["Table"]
+ * problems.map((problem) => problem.line) // => [3]
+ * ```
+ *
+ * @see {@link parseMarkdown} for Markdown you author, which fails on the first problem.
+ * @stability unstable
+ * @category parsing
+ * @since 4.2.0
+ */
+export const parseMarkdownLenient = (
+  input: string,
+  options: Options = {}
+): LenientParsed => {
+  const { frontmatter, islands } = checkOptions(options)
+  const source = input.replace(/^\uFEFF/, "")
+  const split = splitFrontmatter(source)
+  const problems: Array<Problem> = []
+  let fields: Parsed["frontmatter"] = Option.none()
+  if (split !== undefined && frontmatter === undefined) {
+    problems.push({ line: 1, message: unsupported("yaml", 1) })
+  } else if (split !== undefined && frontmatter !== undefined) {
+    const result = parseFrontmatter(split.lines, frontmatter)
+    if (Result.isSuccess(result)) {
+      fields = Option.some(result.success)
+    } else {
+      problems.push(result.failure)
+    }
+  }
+  const body = parse(
+    split === undefined || frontmatter === undefined ? source : split.body,
+    { island: islands === undefined ? undefined : islandCheck(islands) }
+  )
+  for (const { line, message } of body.problems) {
+    problems.push({ line, message })
+  }
+  return { document: body.document, frontmatter: fields, problems }
 }
 
 /**
@@ -249,27 +361,13 @@ const parseFrontmatter = (
  */
 export const parseMarkdownWithFrontmatter = (
   input: string,
-  options: Options = {}
+  options?: Options
 ): Parsed => {
-  const { frontmatter, islands } = checkOptions(options)
-  const source = input.replace(/^\uFEFF/, "")
-  const split = splitFrontmatter(source)
-  if (split !== undefined && frontmatter === undefined) {
-    throw new ParseError({ line: 1, message: unsupported("yaml", 1) })
+  const { document, frontmatter, problems } = parseMarkdownLenient(input, options)
+  if (problems.length > 0) {
+    throw new ParseError(problems[0])
   }
-  const fields = split === undefined || frontmatter === undefined
-    ? Option.none()
-    : Option.some(parseFrontmatter(split.lines, frontmatter))
-  const result = parse(split?.body ?? source, {
-    island: islands === undefined ? undefined : islandCheck(islands)
-  })
-  if (Result.isFailure(result)) {
-    throw new ParseError({
-      line: result.failure.line,
-      message: result.failure.message
-    })
-  }
-  return { document: result.success, frontmatter: fields }
+  return { document, frontmatter }
 }
 
 /**
@@ -288,6 +386,7 @@ export const parseMarkdownWithFrontmatter = (
  * document.blocks.map((block) => block._tag) // => ["Heading", "Paragraph"]
  * ```
  *
+ * @see {@link parseMarkdownLenient} for Markdown your app didn't write.
  * @stability unstable
  * @category parsing
  * @since 4.2.0
