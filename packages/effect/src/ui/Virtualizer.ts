@@ -807,49 +807,6 @@ const visibleItems = (
     ]
 }
 
-// The last sticky item before the window's first row.
-const stickyOf = (
-  props: Props,
-  layout: Layout,
-  row: number
-): number | null => {
-  let found: number | null = null
-  for (const index of props.sticky ?? []) {
-    if (
-      index >= 0 && index < layout.count && (found === null || index > found) &&
-      rowOf(layout, index) < row
-    ) found = index
-  }
-  return found
-}
-
-// The first sticky item after the window's last row, while it is close
-// enough to push the pinned one off: with the window as tall as the pinned
-// item, it would be in it. A header taller than the viewport needs the next
-// one mounted before it scrolls into the window.
-const pushingOf = (
-  props: Props,
-  layout: Layout,
-  band: Band | null,
-  row: number
-): number | null => {
-  if (band === null || row >= layout.rows) return null
-  let pinned: number | null = null
-  let next: number | null = null
-  for (const index of props.sticky ?? []) {
-    if (index < 0 || index >= layout.count) continue
-    if (layout.offsets[rowOf(layout, index)]! <= band.start) {
-      if (pinned === null || index > pinned) pinned = index
-    } else if (next === null || index < next) next = index
-  }
-  if (pinned === null || next === null || rowOf(layout, next) < row) return null
-  const at = rowOf(layout, pinned)
-  const size = layout.offsets[at + 1]! - layout.offsets[at]!
-  return layout.offsets[rowOf(layout, next)]! < layout.offsets[row]! + size - (band.end - band.start)
-    ? next
-    : null
-}
-
 // Adds a range of rows to keep rendered, merged with any it touches.
 const keep = (
   rows: Array<[number, number]>,
@@ -862,6 +819,44 @@ const keep = (
     kept = [Math.min(start, kept[0]), Math.max(end, kept[1])]
   }
   rows.splice(at, 0, kept)
+}
+
+// Keeps the last sticky item before the window's first row rendered, and the
+// first one after its last row while it is close enough to push the pinned
+// one off: with the window as tall as the pinned item, it would be in it. A
+// header taller than the viewport needs the next one mounted before it
+// scrolls into the window.
+const keepSticky = (
+  rows: Array<[number, number]>,
+  props: Props,
+  layout: Layout,
+  band: Band | null,
+  startRow: number,
+  endRow: number
+): void => {
+  let before = -1
+  let pinned = -1
+  let next = layout.count
+  for (const index of props.sticky ?? []) {
+    if (index < 0 || index >= layout.count) continue
+    const row = rowOf(layout, index)
+    if (row < startRow) before = Math.max(before, index)
+    if (band === null) continue
+    if (layout.offsets[row]! <= band.start) pinned = Math.max(pinned, index)
+    else next = Math.min(next, index)
+  }
+  if (before >= 0) {
+    const row = rowOf(layout, before)
+    keep(rows, [row, row + 1])
+  }
+  if (band === null || pinned < 0 || next === layout.count || endRow >= layout.rows) return
+  const at = rowOf(layout, pinned)
+  const row = rowOf(layout, next)
+  if (
+    row >= endRow &&
+    layout.offsets[row]! < layout.offsets[endRow]! + layout.offsets[at + 1]! - layout.offsets[at]! -
+        (band.end - band.start)
+  ) keep(rows, [row, row + 1])
 }
 
 interface Window {
@@ -906,11 +901,7 @@ const windowOf = (
     const row = rowOf(layout, focused)
     keep(rows, [Math.max(0, row - 1), Math.min(layout.rows, row + 2)])
   }
-  for (const sticky of [stickyOf(props, layout, startRow), pushingOf(props, layout, band, endRow)]) {
-    if (sticky === null) continue
-    const row = rowOf(layout, sticky)
-    keep(rows, [row, row + 1])
-  }
+  keepSticky(rows, props, layout, band, startRow, endRow)
   const last = rows[rows.length - 1]![1]
   const ranges = rows.map(([start, end]) =>
     [
