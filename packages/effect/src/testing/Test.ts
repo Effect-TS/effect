@@ -213,24 +213,13 @@ export const failed = (
 export type Spec<R = never> = Labeled<R> | Multiple<R> | Exec<R> | Around<R> | Dynamic<R> | Case<R>
 
 /**
- * Fields shared by every {@link Spec} case.
- *
- * @stability unstable
- * @category models
- * @since 4.1.8
- */
-export interface SpecProto<out R> extends Pipeable.Pipeable, Inspectable.Inspectable {
-  readonly [TypeId]: { readonly _R: Types.Covariant<R> }
-}
-
-/**
  * A named subtree.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface Labeled<out R = never> extends SpecProto<R> {
+export interface Labeled<out R = never> extends Spec.Proto<R> {
   readonly _tag: "Labeled"
   readonly label: string
   readonly spec: Spec<R>
@@ -243,7 +232,7 @@ export interface Labeled<out R = never> extends SpecProto<R> {
  * @category models
  * @since 4.1.8
  */
-export interface Multiple<out R = never> extends SpecProto<R> {
+export interface Multiple<out R = never> extends Spec.Proto<R> {
   readonly _tag: "Multiple"
   readonly specs: ReadonlyArray<Spec<R>>
 }
@@ -255,7 +244,7 @@ export interface Multiple<out R = never> extends SpecProto<R> {
  * @category models
  * @since 4.1.8
  */
-export interface Exec<out R = never> extends SpecProto<R> {
+export interface Exec<out R = never> extends Spec.Proto<R> {
   readonly _tag: "Exec"
   readonly concurrency: Types.Concurrency
   readonly spec: Spec<R>
@@ -270,7 +259,7 @@ export interface Exec<out R = never> extends SpecProto<R> {
  * @category models
  * @since 4.1.8
  */
-export interface Around<out R = never> extends SpecProto<R> {
+export interface Around<out R = never> extends Spec.Proto<R> {
   readonly _tag: "Around"
   readonly setup: Effect.Effect<Context.Context<never>, Failure, R | Scope.Scope>
   readonly spec: Spec<any>
@@ -284,7 +273,7 @@ export interface Around<out R = never> extends SpecProto<R> {
  * @category models
  * @since 4.1.8
  */
-export interface Dynamic<out R = never> extends SpecProto<R> {
+export interface Dynamic<out R = never> extends Spec.Proto<R> {
   readonly _tag: "Dynamic"
   readonly spec: Effect.Effect<Spec<R>, Failure, R | Scope.Scope>
 }
@@ -304,7 +293,7 @@ export interface Dynamic<out R = never> extends SpecProto<R> {
  * @category models
  * @since 4.1.8
  */
-export interface Case<out R = never> extends SpecProto<R> {
+export interface Case<out R = never> extends Spec.Proto<R> {
   readonly _tag: "Case"
   readonly test: Effect.Effect<Success, Failure, R | Scope.Scope>
   readonly annotations: TestAnnotation.Annotations
@@ -320,13 +309,25 @@ export interface Case<out R = never> extends SpecProto<R> {
  */
 export declare namespace Spec {
   /**
+   * What every case of a {@link Spec} shares: the services it needs, and
+   * being pipeable and inspectable.
+   *
+   * @stability unstable
+   * @category models
+   * @since 4.1.8
+   */
+  export interface Proto<out R> extends Pipeable.Pipeable, Inspectable.Inspectable {
+    readonly [TypeId]: { readonly _R: Types.Covariant<R> }
+  }
+
+  /**
    * The services a spec needs.
    *
    * @stability unstable
    * @category utility types
    * @since 4.1.8
    */
-  export type Services<S> = S extends { readonly [TypeId]: { readonly _R: Types.Covariant<infer R> } } ? R : never
+  export type Services<S> = S extends Proto<infer R> ? R : never
 
   /**
    * A constraint matching any spec.
@@ -375,8 +376,9 @@ const SpecProto = {
   }
 }
 
-const make = <S extends Spec<any>>(fields: Omit<S, keyof SpecProto<any>>): S =>
-  Object.assign(Object.create(SpecProto), fields)
+const make = <S extends Spec<any>>(
+  fields: Omit<S, keyof Spec.Proto<any>>
+): S => Object.assign(Object.create(SpecProto), fields)
 
 /**
  * Names a subtree.
