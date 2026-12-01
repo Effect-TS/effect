@@ -67,6 +67,8 @@ describe("callback", () => {
       assert.strictEqual(url.searchParams.get("max_age"), "300")
       assert.strictEqual(url.searchParams.get("nonce"), transaction.nonce)
       assert.strictEqual(transaction.maxAge, 300)
+      const reserved = yield* failureReason(client.authorize({ redirectUri, parameters: { nonce: "n" } }))
+      assert.strictEqual(reserved._tag, "RequestFailed")
 
       setTokenBody({
         id_token: yield* sign({
@@ -81,6 +83,13 @@ describe("callback", () => {
       // The key set is fetched once and reused.
       yield* client.verifyIdToken(result.idToken!, { nonce: transaction.nonce })
       assert.strictEqual(requests.filter((request) => request.url === server.jwks_uri).length, 1)
+
+      // `verifyIdToken` trusts `client2`, but the callback needs a token for `client`.
+      const forClient2 = yield* sign({ nonce: transaction.nonce, auth_time: now, aud: "client2" })
+      yield* client.verifyIdToken(forClient2)
+      setTokenBody({ id_token: forClient2 })
+      const otherClient = yield* failureReason(client.callback(transaction, { code: "code", state: transaction.state }))
+      assert.strictEqual(otherClient._tag, "VerificationFailed")
 
       setTokenBody({})
       const missing = yield* failureReason(client.callback(transaction, { code: "code", state: transaction.state }))

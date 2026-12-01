@@ -8,6 +8,13 @@
  * service, so timeouts, retries, and proxies are configured there or with
  * `transformClient`.
  *
+ * Token, refresh, and revocation requests never follow redirects, so they
+ * need an `HttpClient` that can turn redirects off. This includes public
+ * clients, since the code exchange sends the PKCE verifier. Fetch, undici,
+ * and `node:http` can. `XMLHttpRequest`, `NativeHttpClient`, and React
+ * Native's built-in fetch cannot, and fail before sending; on React Native,
+ * use `FetchHttpClient` with `expo/fetch`, the global fetch from Expo SDK 56.
+ *
  * **Example** (Signing in with an authorization code)
  *
  * ```ts
@@ -58,6 +65,7 @@ import {
   optionalString,
   readJson,
   requestFailed,
+  reservedParameter,
   utf8
 } from "./internal/utils.ts"
 import * as OAuthError from "./OAuthError.ts"
@@ -78,6 +86,7 @@ export interface AuthorizationServer {
   readonly userinfo_endpoint?: string | undefined
   readonly jwks_uri?: string | undefined
   readonly authorization_response_iss_parameter_supported?: boolean | undefined
+  readonly require_pushed_authorization_requests?: boolean | undefined
   readonly [key: string]: unknown
 }
 
@@ -170,7 +179,8 @@ export class Client extends Context.Service<Client, {
   /**
    * Builds an authorization URL with a fresh `state` and PKCE `S256`
    * challenge. `parameters` are added to the URL, for example `prompt` or
-   * `resource`.
+   * `resource`; parameters the client sets, and `code_verifier`, are
+   * rejected. Fails when the server requires pushed authorization requests.
    */
   readonly authorize: (options: {
     readonly redirectUri: string
@@ -184,7 +194,8 @@ export class Client extends Context.Service<Client, {
   readonly callback: (transaction: Transaction, params: CallbackInput) => Effect.Effect<Tokens, OAuthError.OAuthError>
   /**
    * Redeems an authorization code obtained without a transaction from this
-   * client, for example by a mobile app.
+   * client, for example by a mobile app. Like every token request, it needs
+   * an `HttpClient` that can turn redirects off.
    */
   readonly exchangeCode: (options: {
     readonly code: string
@@ -342,6 +353,18 @@ const invalidEndpoint = (server: Readonly<Record<string, unknown>>): string | un
   return key === undefined ? undefined : `The ${key} is not an HTTPS URL`
 }
 
+// Set by `authorize`, or secret (`code_verifier`).
+const reservedParameters = [
+  "response_type",
+  "client_id",
+  "redirect_uri",
+  "scope",
+  "state",
+  "code_challenge",
+  "code_challenge_method",
+  "code_verifier"
+]
+
 // A redirect must not re-send client credentials.
 const noRedirect = Effect.provideService(HttpClient.FollowRedirectsEnabled, false)
 
@@ -403,7 +426,11 @@ export const make = Effect.fnUntraced(function*<R = never>(
       return yield* requestFailed(endpoint, `The authorization server has no ${endpoint} endpoint`)
     }
     const credentials = yield* clientAuth({ clientId, issuer: metadata.issuer, endpoint: url }).pipe(
-      Effect.updateContext((context: Context.Context<never>) => Context.merge(authContext, context))
+      // The caller's clock applies even when it is the default, which has no
+      // entry to override the captured one.
+      Effect.updateContext((context: Context.Context<never>) =>
+        Context.add(Context.merge(authContext, context), Clock.Clock, Context.get(context, Clock.Clock))
+      )
     )
     const request = HttpClientRequest.post(url, {
       acceptJson: true,
@@ -458,7 +485,15 @@ export const make = Effect.fnUntraced(function*<R = never>(
     authorize: Effect.fnUntraced(function*(authorizeOptions) {
       const metadata = yield* server
       if (metadata.authorization_endpoint === undefined) {
-        return yield* requestFailed("discovery", "The authorization server has no authorization endpoint")
+        return yield* requestFailed("authorization", "The authorization server has no authorization endpoint")
+      }
+      if (metadata.require_pushed_authorization_requests === true) {
+        return yield* requestFailed("authorization", "The authorization server requires pushed authorization requests")
+      }
+      const parameters = UrlParams.fromInput(authorizeOptions.parameters ?? []).params
+      const reserved = reservedParameter(parameters, reservedParameters)
+      if (reserved !== undefined) {
+        return yield* requestFailed("authorization", `The ${reserved} parameter is reserved`)
       }
       const state = yield* randomString(random)
       const codeVerifier = yield* randomString(random)
@@ -473,7 +508,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
           ["state", state],
           ["code_challenge", Base64Url.encode(challenge)],
           ["code_challenge_method", "S256"],
-          ...UrlParams.fromInput(authorizeOptions.parameters ?? []).params
+          ...parameters
         ] as const
       ) {
         url.searchParams.append(key, unwrap(value))

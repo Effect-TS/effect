@@ -71,3 +71,13 @@ export const matchesIssuer = (
  */
 export const cacheSuccess = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<Effect.Effect<A, E, R>> =>
   Effect.cachedWithTTL(effect, (exit) => Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)
+
+/**
+ * Returns the first parameter in `parameters` whose name is in `reserved`.
+ *
+ * @internal
+ */
+export const reservedParameter = (
+  parameters: ReadonlyArray<readonly [string, unknown]>,
+  reserved: ReadonlyArray<string>
+): string | undefined => parameters.find(([key]) => reserved.includes(key))?.[0]
