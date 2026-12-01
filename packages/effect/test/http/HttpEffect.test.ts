@@ -592,12 +592,13 @@ describe("HttpEffect", () => {
           strictEqual(value, undefined)
           isReady = true
         })
+        const pending = handler(new Request("http://localhost:3000/"))
         await new Promise((resolve) => setTimeout(resolve, 0))
         strictEqual(isReady, false)
         gate.resolve()
         await waiting
         strictEqual(isReady, true)
-        const response = await handler(new Request("http://localhost:3000/"))
+        const response = await pending
         strictEqual(await response.text(), "420")
       } finally {
         await dispose()
