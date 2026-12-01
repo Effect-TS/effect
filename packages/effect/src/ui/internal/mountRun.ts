@@ -10,14 +10,15 @@ import { follow, fork, inlined, servicesOf } from "./fork.ts"
 import * as Kernel from "./kernel.ts"
 import type * as mountArgs from "./mountArgs.ts"
 import { isNoop } from "./noop.ts"
-import { afterCommit, refsOf } from "./refs.ts"
+import { afterCommit, commitQueue, refsOf } from "./refs.ts"
 import { Refs } from "./services.ts"
 
 class Running {
   readonly rec: Kernel.Rec
   mount: Mount.Any
   args: mountArgs.MountArgs | undefined = undefined
-  pendingArgs = false
+  private committedMount: Mount.Any | undefined
+  private pendingArgs: Array<() => void> | undefined
   fiber: Fiber.Fiber<unknown, unknown> | undefined = undefined
   cut: (<A>(f: () => A) => A) | undefined = undefined
   ctx: Context.Context<any> | undefined = undefined
@@ -46,7 +47,8 @@ class Running {
     }
     if (this.cut !== undefined || inst.closed) return
     const tree = inst.tree
-    const { args, argsSchema, name } = this.mount
+    const mounted = this.committedMount = this.mount
+    const { args, argsSchema, name } = mounted
     const started = from(() => tree.log?.(inst, { _tag: "MountStarted", name, args, argsSchema }))
     let silent: boolean | undefined
     const send = (result: unknown) =>
@@ -66,10 +68,11 @@ class Running {
         follow(tree)(() => Kernel.send(inst, message, source))
       })
     const changes = Stream.suspend(() => {
-      const kept = this.mount["~args"]
+      const committed = this.committedMount ?? mounted
+      const kept = committed["~args"]
       let made = this.args
       if (made === undefined) {
-        const fresh = made = this.args = kept.make(this.mount.args)
+        const fresh = made = this.args = kept.make(committed.args)
         Effect.runSync(
           Scope.addFinalizer(this.scope, Effect.sync(() => kept.close(fresh)))
         )
@@ -120,19 +123,30 @@ class Running {
     const previous = this.mount
     if (previous === mount) return
     this.mount = mount
-    const args = this.args
-    if (args === undefined || this.pendingArgs || previous["~sameArgs"](mount)) return
-    this.pendingArgs = true
-    atCommit(this.rec.inst.tree, mount, () => {
-      this.pendingArgs = false
-      const latest = this.mount
-      if (this.cut === undefined && !previous["~sameArgs"](latest)) {
-        inlined(() => latest["~args"].publish(args, latest.args))
-      }
+    if (this.committedMount === undefined || previous["~sameArgs"](mount)) return
+    const queue = commitQueue(this.rec.inst.tree, mount.beforeCommit)
+    if (queue === undefined) {
+      this.pendingArgs = undefined
+      return this.publishArgs()
+    }
+    if (this.pendingArgs === queue) return
+    this.pendingArgs = queue
+    queue.push(() => {
+      if (this.pendingArgs !== queue) return
+      this.pendingArgs = undefined
+      this.publishArgs()
     })
+  }
+  private publishArgs(): void {
+    const latest = this.mount
+    if (this.cut !== undefined || this.committedMount?.["~sameArgs"](latest)) return
+    this.committedMount = latest
+    const args = this.args
+    if (args !== undefined) inlined(() => latest["~args"].publish(args, latest.args))
   }
   stop(): void {
     if (this.cut !== undefined) return
+    this.pendingArgs = undefined
     const tree = this.rec.inst.tree
     this.cut = follow(tree)
     const closer = tree.closed ? Fiber.getCurrent() : undefined
@@ -160,13 +174,9 @@ export const attach = (mount: Mount.Any, rec: Kernel.Rec): void => {
   const next = new Running(rec, mount)
   running.set(rec, next)
   const from = follow(tree)
-  atCommit(tree, mount, () => next.start(from))
-}
-
-const atCommit = (tree: Kernel.Tree, mount: Mount.Any, run: () => void): void => {
-  if (mount.beforeCommit === true && tree.scheduled) {
-    ;(tree.committing ??= []).push(run)
-  } else afterCommit(tree, run)
+  const queue = commitQueue(tree, mount.beforeCommit)
+  if (queue === undefined) next.start(from)
+  else queue.push(() => next.start(from))
 }
 
 const still = (mount: Mount.Any, rec: Kernel.Rec): void => {

@@ -395,8 +395,8 @@ export const isDefinition = (u: unknown): u is Definition.Any => Predicate.hasPr
  *   `onMount` then rejects an element that renders to another kind of node.
  *   Left unannotated it's `unknown`, and the mount goes on any element.
  * - `args`, the args the element had when the mount started.
- * - `changes`, a Stream that starts with the current args. Updated args are
- *   published after the render commits, or before the host commit with
+ * - `changes`, a Stream that starts with the latest published args. Updated
+ *   args are published after the render commits, or before the host commit with
  *   `beforeCommit`. The runtime compares args with the Schema's equivalence.
  *   A reader that falls behind gets only the latest.
  *

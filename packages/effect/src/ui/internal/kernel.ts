@@ -903,10 +903,11 @@ const flushNow = (tree: Tree, from: bigint | undefined): void => {
     }
   }
   tree.scheduled = tree.flushing = false
-  tree.host.commit?.()
+  // A host commit can trigger another render with its own callbacks.
   const committed = tree.committed
+  tree.committed = undefined
+  tree.host.commit?.()
   if (committed !== undefined) {
-    tree.committed = undefined
     for (let index = 0; index < committed.length; index++) committed[index]!()
   }
   if (from !== undefined) tree.slow!.flush!(from)
