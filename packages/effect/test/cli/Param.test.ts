@@ -202,8 +202,7 @@ describe("Param", () => {
         const prompt = Prompt.String({ message: "Name" })
         const flag = Flag.String("name").pipe(Flag.withFallbackPrompt(prompt))
 
-        yield* TestTerminal.inputText("Chandra")
-        yield* TestTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("Chandra\n")
 
         const [remaining, value] = yield* flag.parse({
           flags: {},
@@ -232,8 +231,7 @@ describe("Param", () => {
         const prompt = Prompt.String({ message: "File" })
         const argument = Argument.String("file").pipe(Argument.withFallbackPrompt(prompt))
 
-        yield* TestTerminal.inputText("notes.txt")
-        yield* TestTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("notes.txt\n")
 
         const [remaining, value] = yield* argument.parse({
           flags: {},
@@ -261,8 +259,7 @@ describe("Param", () => {
         assert.strictEqual(provided, "Ava")
         assert.strictEqual(yield* Ref.get(calls), 0)
 
-        yield* TestTerminal.inputText("Mia")
-        yield* TestTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("Mia\n")
 
         const [remaining, prompted] = yield* flag.parse({
           flags: {},
@@ -292,8 +289,7 @@ describe("Param", () => {
         assert.deepStrictEqual(providedRemaining, ["tail"])
         assert.strictEqual(yield* Ref.get(calls), 0)
 
-        yield* TestTerminal.inputText("draft.md")
-        yield* TestTerminal.inputKey("enter")
+        yield* TestTerminal.inputText("draft.md\n")
 
         const [promptedRemaining, prompted] = yield* argument.parse({
           flags: {},

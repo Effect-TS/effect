@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Context, Effect, Exit, Fiber, FileSystem, Layer, Option, Path, Redacted, Runtime, Schema, Stdio } from "effect"
+import { Context, Effect, Exit, FileSystem, Layer, Option, Path, Redacted, Runtime, Schema, Stdio } from "effect"
 import {
   Argument,
   CliConfig,
@@ -61,11 +61,8 @@ describe("Command", () => {
     Effect.gen(function*() {
       const command = Command.make("greet", { name: Flag.String("name") }, () => Effect.void)
 
-      const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(Effect.forkChild)
-      yield* TestTerminal.inputText("Alice")
-      yield* TestTerminal.inputKey("enter")
-      yield* TestTerminal.inputKey("enter")
-      yield* Fiber.join(fiber)
+      yield* TestTerminal.inputText("Alice\n\n")
+      yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"])
 
       const logs = (yield* TestConsole.logLines).join("\n")
       assert.include(logs, "$ greet --name Alice")
@@ -154,12 +151,8 @@ describe("Command", () => {
               captured.push(args)
             })))
 
-        const fiber = yield* Command.runWith(command, { version: "1.0.0" })([]).pipe(Effect.forkChild)
-        yield* TestTerminal.inputText("Alice")
-        yield* TestTerminal.inputKey("enter")
-        yield* TestTerminal.inputText("2")
-        yield* TestTerminal.inputKey("enter")
-        yield* Fiber.join(fiber)
+        yield* TestTerminal.inputText("Alice\n2\n")
+        yield* Command.runWith(command, { version: "1.0.0" })([])
 
         assert.deepStrictEqual(captured, [["greet", "--name", "Alice", "--", "2"]])
       }).pipe(Effect.provide(TestLayer)))
@@ -171,11 +164,8 @@ describe("Command", () => {
           name: Flag.String("name")
         }, ({ name }) => Effect.sync(() => captured.push(name)))
 
-        const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(Effect.forkChild)
-        yield* TestTerminal.inputText("Alice Smith")
-        yield* TestTerminal.inputKey("enter")
-        yield* TestTerminal.inputKey("enter")
-        yield* Fiber.join(fiber)
+        yield* TestTerminal.inputText("Alice Smith\n\n")
+        yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"])
 
         assert.deepStrictEqual(captured, ["Alice Smith"])
         const output = [...yield* TestConsole.logLines, ...yield* TestTerminal.output].join("\n")
@@ -211,11 +201,8 @@ describe("Command", () => {
           offset: Flag.Int("offset")
         }, ({ offset }) => Effect.sync(() => captured.push(offset)))
 
-        const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(Effect.forkChild)
-        yield* TestTerminal.inputText("-2")
-        yield* TestTerminal.inputKey("enter")
-        yield* TestTerminal.inputKey("enter")
-        yield* Fiber.join(fiber)
+        yield* TestTerminal.inputText("-2\n\n")
+        yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"])
 
         assert.deepStrictEqual(captured, [-2])
         const output = [...yield* TestConsole.logLines, ...yield* TestTerminal.output].join("\n")
@@ -240,10 +227,8 @@ describe("Command", () => {
             value: Flag.String("value")
           }, ({ value }) => Effect.sync(() => captured.push(value)))
 
-          const fiber = yield* Command.wizard(command).pipe(Effect.forkChild)
-          yield* TestTerminal.inputText(value)
-          yield* TestTerminal.inputKey("enter")
-          const args = yield* Fiber.join(fiber)
+          yield* TestTerminal.inputText(`${value}\n`)
+          const args = yield* Command.wizard(command)
 
           assert.deepStrictEqual(args, ["demo", ...expectedArgs])
           yield* Command.runWith(command, { version: "1.0.0" })(args.slice(1))
@@ -259,15 +244,9 @@ describe("Command", () => {
           value: Flag.String("value").pipe(Flag.atLeast(1))
         }, ({ value }) => Effect.sync(() => captured.push(value)))
 
-        const fiber = yield* Command.wizard(command).pipe(Effect.forkChild)
         yield* TestTerminal.inputKey("backspace")
-        yield* TestTerminal.inputText("4")
-        yield* TestTerminal.inputKey("enter")
-        for (const value of values) {
-          yield* TestTerminal.inputText(value)
-          yield* TestTerminal.inputKey("enter")
-        }
-        const args = yield* Fiber.join(fiber)
+        yield* TestTerminal.inputText(`4\n${values.join("\n")}\n`)
+        const args = yield* Command.wizard(command)
 
         assert.deepStrictEqual(args, ["demo", "--value=-v", "--value", "plain", "--value=--name=x", "--value", ""])
         yield* Command.runWith(command, { version: "1.0.0" })(args.slice(1))
@@ -286,13 +265,8 @@ describe("Command", () => {
             captured.push([Redacted.value(password), account])
           }))
 
-        const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(Effect.forkChild)
-        yield* TestTerminal.inputText(secret)
-        yield* TestTerminal.inputKey("enter")
-        yield* TestTerminal.inputText("alice")
-        yield* TestTerminal.inputKey("enter")
-        yield* TestTerminal.inputKey("enter")
-        yield* Fiber.join(fiber)
+        yield* TestTerminal.inputText(`${secret}\nalice\n\n`)
+        yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"])
 
         const output = [...yield* TestConsole.logLines, ...yield* TestTerminal.output].join("\n")
         const currentCommand = output.slice(output.indexOf("Current command"), output.indexOf("Command ready"))
@@ -314,9 +288,8 @@ describe("Command", () => {
             invoked = true
           }))
 
-        const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(Effect.forkChild)
         yield* TestTerminal.inputKey("c", { ctrl: true })
-        yield* Fiber.join(fiber)
+        yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"])
 
         const output = [...yield* TestConsole.logLines, ...yield* TestTerminal.output].join("\n")
         assert.isFalse(invoked)
@@ -330,10 +303,8 @@ describe("Command", () => {
           dryRun: Flag.Boolean("dry-run")
         }, ({ dryRun }) => Effect.sync(() => captured.push(dryRun)))
 
-        const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(Effect.forkChild)
-        yield* TestTerminal.inputKey("y")
-        yield* TestTerminal.inputKey("enter")
-        yield* Fiber.join(fiber)
+        yield* TestTerminal.inputText("y\n")
+        yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"])
 
         const output = [...yield* TestConsole.logLines, ...yield* TestTerminal.output].join("\n")
         assert.deepStrictEqual(captured, [true])
@@ -350,13 +321,8 @@ describe("Command", () => {
         }, ({ value }) => Effect.sync(() => captured.push(value)))
         const command = Command.make("root").pipe(Command.withSubcommands([child]))
 
-        const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["child", "--wizard"]).pipe(
-          Effect.forkChild
-        )
-        yield* TestTerminal.inputText("selected")
-        yield* TestTerminal.inputKey("enter")
-        yield* TestTerminal.inputKey("enter")
-        yield* Fiber.join(fiber)
+        yield* TestTerminal.inputText("selected\n\n")
+        yield* Command.runWith(command, { version: "1.0.0" })(["child", "--wizard"])
 
         assert.deepStrictEqual(captured, ["selected"])
       }).pipe(Effect.provide(TestLayer)))
@@ -369,18 +335,13 @@ describe("Command", () => {
           value: Argument.String("value")
         }, ({ name, value }) => Effect.sync(() => captured.push([name, value])))
 
-        const fiber = yield* Command.runWith(command, { version: "1.0.0" })([
+        yield* TestTerminal.inputText("prompted\nprompted\n\n")
+        yield* Command.runWith(command, { version: "1.0.0" })([
           "--name",
           "typed",
           "typed",
           "--wizard"
-        ]).pipe(Effect.forkChild)
-        yield* TestTerminal.inputText("prompted")
-        yield* TestTerminal.inputKey("enter")
-        yield* TestTerminal.inputText("prompted")
-        yield* TestTerminal.inputKey("enter")
-        yield* TestTerminal.inputKey("enter")
-        yield* Fiber.join(fiber)
+        ])
 
         assert.deepStrictEqual(captured, [["prompted", "prompted"]])
       }).pipe(Effect.provide(TestLayer)))
@@ -401,16 +362,13 @@ describe("Command", () => {
           }))
         const command = root.pipe(Command.withSubcommands([child]))
 
-        const fiber = yield* Command.runWith(command, { version: "1.0.0" })([
+        yield* TestTerminal.inputText("false\n\n")
+        yield* Command.runWith(command, { version: "1.0.0" })([
           "child",
           "-s4",
           "typed",
           "--wizard"
-        ]).pipe(Effect.forkChild)
-        yield* TestTerminal.inputText("false")
-        yield* TestTerminal.inputKey("enter")
-        yield* TestTerminal.inputKey("enter")
-        yield* Fiber.join(fiber)
+        ])
 
         assert.deepStrictEqual(captured, [[true, true, "false"]])
       }).pipe(Effect.provide(TestLayer)))
@@ -544,10 +502,9 @@ describe("Command", () => {
                 captured.push(args)
               })))
 
-          const fiber = yield* Command.runWith(command, { version: "1.0.0" })([]).pipe(Effect.forkChild)
           yield* TestTerminal.inputKey("down")
           yield* TestTerminal.inputKey("enter")
-          yield* Fiber.join(fiber)
+          yield* Command.runWith(command, { version: "1.0.0" })([])
 
           assert.deepStrictEqual(captured, [["app", "--watch=until-done"]])
         }).pipe(Effect.provide(TestLayer)))
@@ -1131,12 +1088,8 @@ describe("Command", () => {
         const failure = new CliError.UserError({ cause: "Deployment failed" })
         const command = Command.make("deploy", {}, () => failure)
 
-        const fiber = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(
-          Effect.flip,
-          Effect.forkChild
-        )
         yield* TestTerminal.inputKey("enter")
-        const error = yield* Fiber.join(fiber)
+        const error = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(Effect.flip)
 
         assert.strictEqual(error, failure)
         assert.deepStrictEqual(yield* TestConsole.errorLines, ["\nERROR\n  Deployment failed"])

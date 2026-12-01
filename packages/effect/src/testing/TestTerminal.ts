@@ -190,15 +190,13 @@ export const make = (options?: TestTerminal.Options): Effect.Effect<TestTerminal
       while (true) {
         const input = yield* Effect.option(Queue.take(reader))
         if (Option.isNone(input)) {
-          if (line.length > 0) return line
-          break
+          return line.length > 0 ? line : yield* new Terminal.QuitError({})
         }
+        if (isQuitKey(input.value)) return yield* new Terminal.QuitError({})
         const { key } = input.value
-        if (isQuitKey(input.value)) break
         if (key.name === "enter" || key.name === "return") return line
-        line += Option.getOrElse(input.value.input, () => "")
+        if (Option.isSome(input.value.input)) line += input.value.input.value
       }
-      return yield* Effect.fail(new Terminal.QuitError({}))
     }))
 
     const terminal = Terminal.make({
@@ -333,12 +331,5 @@ const keyInput = (name: string, modifiers?: TestTerminal.Modifiers): Terminal.Us
   }
 })
 
-const textInput = (char: string): Terminal.UserInput => ({
-  input: Option.some(char),
-  key: {
-    name: char === "\n" ? "enter" : char === "\r" ? "return" : char,
-    ctrl: false,
-    meta: false,
-    shift: false
-  }
-})
+const textInput = (char: string): Terminal.UserInput =>
+  keyInput(char === "\n" ? "enter" : char === "\r" ? "return" : char)

@@ -25,20 +25,10 @@ const PathLayer = Path.layer
 // process environment.
 const ThemeLayer = Layer.succeed(Prompt.Theme, Prompt.makeTheme({ colors: true }))
 
-const TestLayer = Layer.mergeAll(
-  FileSystemLayer,
-  PathLayer,
-  TestTerminal.layer(),
-  ThemeLayer
-)
+const makeTestLayer = (options?: TestTerminal.TestTerminal.Options) =>
+  Layer.mergeAll(FileSystemLayer, PathLayer, TestTerminal.layer(options), ThemeLayer)
 
-// For tests that feed input to a prompt that is already running.
-const OpenTestLayer = Layer.mergeAll(
-  FileSystemLayer,
-  PathLayer,
-  TestTerminal.layer({ open: true }),
-  ThemeLayer
-)
+const TestLayer = makeTestLayer()
 const Action = Data.taggedEnum<Prompt.ActionDefinition>()
 
 const escape = String.fromCharCode(27)
@@ -134,8 +124,7 @@ describe("Prompt.Date", () => {
       const initial = new Date(2024, 0, 1, 12)
       yield* TestTerminal.inputText("1")
       yield* TestTerminal.inputKey("tab")
-      yield* TestTerminal.inputText("5")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("5\n")
 
       const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "MM-DD" }))
 
@@ -148,8 +137,7 @@ describe("Prompt.Date", () => {
       yield* TestTerminal.inputKey("tab")
       yield* TestTerminal.inputText("1")
       yield* TestTerminal.inputKey("tab")
-      yield* TestTerminal.inputText("5")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("5\n")
 
       const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "DD-MM" }))
 
@@ -159,8 +147,7 @@ describe("Prompt.Date", () => {
   it.effect("accumulates multiple digits while staying in the same field", () =>
     Effect.gen(function*() {
       const initial = new Date(2024, 0, 1, 12)
-      yield* TestTerminal.inputText("15")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("15\n")
 
       const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "DD" }))
 
@@ -172,8 +159,7 @@ describe("Prompt.Date", () => {
       const initial = new Date(2024, 0, 1, 12)
       yield* TestTerminal.inputText("1")
       yield* TestTerminal.inputKey("tab")
-      yield* TestTerminal.inputText("5")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("5\n")
 
       const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "DD" }))
 
@@ -246,8 +232,7 @@ describe("Prompt.Int", () => {
     Effect.gen(function*() {
       const prompt = Prompt.Int({ message: "Count", default: 4 })
 
-      yield* TestTerminal.inputText("2")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("2\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, 42)
@@ -258,8 +243,7 @@ describe("Prompt.Int", () => {
       const prompt = Prompt.Int({ message: "Count", default: 42 })
 
       yield* TestTerminal.inputKey("u", { ctrl: true })
-      yield* TestTerminal.inputText("7")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("7\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, 7)
@@ -267,8 +251,7 @@ describe("Prompt.Int", () => {
 
   it.effect("preserves the sign of a negative integer with a leading zero", () =>
     Effect.gen(function*() {
-      yield* TestTerminal.inputText("-07")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("-07\n")
 
       const value = yield* Prompt.run(Prompt.Int({ message: "Count" }))
 
@@ -279,8 +262,7 @@ describe("Prompt.Int", () => {
 describe("Prompt.Number", () => {
   it.effect("preserves a leading zero in the fractional part", () =>
     Effect.gen(function*() {
-      yield* TestTerminal.inputText("0.05")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("0.05\n")
 
       const value = yield* Prompt.run(Prompt.Number({ message: "Rate" }))
 
@@ -289,8 +271,7 @@ describe("Prompt.Number", () => {
 
   it.effect("accepts a negative value between -1 and 0", () =>
     Effect.gen(function*() {
-      yield* TestTerminal.inputText("-0.05")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("-0.05\n")
 
       const value = yield* Prompt.run(Prompt.Number({ message: "Rate" }))
 
@@ -301,8 +282,7 @@ describe("Prompt.Number", () => {
     Effect.gen(function*() {
       const prompt = Prompt.Number({ message: "Rate" })
 
-      yield* TestTerminal.inputText("12.5")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("12.5\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, 12.5)
@@ -321,8 +301,7 @@ describe("Prompt.Number", () => {
 
       yield* TestTerminal.inputText("12.5")
       yield* TestTerminal.inputKey("u", { ctrl: true })
-      yield* TestTerminal.inputText("7.25")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("7.25\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, 7.25)
@@ -363,8 +342,7 @@ describe("Prompt.String", () => {
 
   it.effect("renders theme colors from context with per-prompt overrides", () =>
     Effect.gen(function*() {
-      yield* TestTerminal.inputText("A")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("A\n")
 
       yield* Prompt.run(Prompt.String({
         message: "Name",
@@ -392,11 +370,9 @@ describe("Prompt.String", () => {
 
   it.effect("renders validation errors with the theme error color", () =>
     Effect.gen(function*() {
-      yield* TestTerminal.inputText("bad")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("bad\n")
       yield* TestTerminal.inputKey("u", { ctrl: true })
-      yield* TestTerminal.inputText("ok")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("ok\n")
 
       yield* Prompt.run(Prompt.String({
         message: "Name",
@@ -430,8 +406,7 @@ describe("Prompt.String", () => {
         default: "Jane"
       })
 
-      yield* TestTerminal.inputText(" Doe")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText(" Doe\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "Jane Doe")
@@ -446,8 +421,7 @@ describe("Prompt.String", () => {
 
       yield* TestTerminal.inputText(" Doe")
       yield* TestTerminal.inputKey("u", { ctrl: true })
-      yield* TestTerminal.inputText("John")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("John\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "John")
@@ -462,8 +436,7 @@ describe("Prompt.String", () => {
 
       yield* TestTerminal.inputText(" Doe")
       yield* TestTerminal.inputKey("a", { ctrl: true })
-      yield* TestTerminal.inputText("Dr. ")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("Dr. \n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "Dr. Jane Doe")
@@ -479,8 +452,7 @@ describe("Prompt.String", () => {
       yield* TestTerminal.inputKey("left")
       yield* TestTerminal.inputKey("left")
       yield* TestTerminal.inputKey("e", { ctrl: true })
-      yield* TestTerminal.inputText(" Doe")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText(" Doe\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "Jane Doe")
@@ -494,8 +466,7 @@ describe("Prompt.String", () => {
 
       yield* TestTerminal.inputText("Ja")
       yield* TestTerminal.inputKey("l", { ctrl: true })
-      yield* TestTerminal.inputText("ne")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("ne\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "Jane")
@@ -526,8 +497,7 @@ describe("Prompt.String", () => {
 describe("Prompt.List", () => {
   it.effect("preserves an empty string delimiter", () =>
     Effect.gen(function*() {
-      yield* TestTerminal.inputText("hello")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("hello\n")
 
       const result = yield* Prompt.run(Prompt.List({ message: "Letters", delimiter: "" }))
 
@@ -674,8 +644,7 @@ describe("Prompt.Select", () => {
 describe("Prompt.Password", () => {
   it.effect("renders the password mask from the prompt theme", () =>
     Effect.gen(function*() {
-      yield* TestTerminal.inputText("abc")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("abc\n")
 
       yield* Prompt.run(Prompt.Password({ message: "Password" })).pipe(
         Effect.provideService(Prompt.Theme, Prompt.makeTheme({ passwordMask: "•" }))
@@ -708,8 +677,7 @@ describe("Prompt.Password", () => {
         default: "secret"
       })
 
-      yield* TestTerminal.inputText("123")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("123\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(Redacted.value(result), "secret123")
@@ -772,8 +740,7 @@ describe("Prompt.AutoComplete", () => {
         ]
       })
 
-      yield* TestTerminal.inputText("ban")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("ban\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "banana")
@@ -855,8 +822,7 @@ describe("Prompt.AutoComplete", () => {
         ]
       })
 
-      yield* TestTerminal.inputText("zzz")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("zzz\n")
       for (let i = 0; i < 3; i++) {
         yield* TestTerminal.inputKey("backspace")
       }
@@ -921,8 +887,7 @@ describe("Prompt.AutoComplete", () => {
         ]
       })
 
-      yield* TestTerminal.inputText("jira")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("jira\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "feat/jira-fetch-tool")
@@ -947,8 +912,7 @@ describe("Prompt.AutoComplete", () => {
         ]
       })
 
-      yield* TestTerminal.inputText("worktree")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("worktree\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "feat/worktree-tool")
@@ -1044,8 +1008,7 @@ describe("Prompt.File", () => {
         startingPath: "/workspace"
       })
 
-      yield* TestTerminal.inputText("ban")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("ban\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "/workspace/banana.txt")
@@ -1107,8 +1070,7 @@ describe("Prompt.File", () => {
         startingPath: "/workspace"
       })
 
-      yield* TestTerminal.inputText("jest")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("jest\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "/workspace/jest.config.ts")
@@ -1129,8 +1091,7 @@ describe("Prompt.File", () => {
         startingPath: "/workspace"
       })
 
-      yield* TestTerminal.inputText("package")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("package\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "/workspace/package.json")
@@ -1387,7 +1348,7 @@ describe("Prompt.MultiSelect", () => {
 
       const result = yield* Fiber.join(fiber)
       assert.deepStrictEqual(result, [])
-    }).pipe(Effect.provide(OpenTestLayer)))
+    }).pipe(Effect.provide(makeTestLayer({ open: true }))))
 })
 
 describe("Prompt.Custom", () => {
@@ -1488,7 +1449,7 @@ describe("Prompt.Custom", () => {
 
       const result = yield* Fiber.join(fiber)
       assert.strictEqual(result, 2)
-    }).pipe(Effect.provide(OpenTestLayer)))
+    }).pipe(Effect.provide(makeTestLayer({ open: true }))))
 
   it.effect("falls back to process when no events are pending", () =>
     Effect.gen(function*() {
@@ -1546,9 +1507,7 @@ describe("Prompt.Custom", () => {
         }
       )
 
-      yield* TestTerminal.inputKey("x")
-      yield* TestTerminal.inputKey("y")
-      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("xy\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "xy")
