@@ -220,7 +220,7 @@ describe("Menu contextTrigger", () => {
         tracked(scene),
         sent("ShowedPopup")
       )
-      assert.deepInclude(trackedArgs(scene), { touch: true, release: false })
+      assert.deepInclude(trackedArgs(scene), { openMethod: "touch", release: false })
       assert.deepStrictEqual(trackedArgs(scene).position.anchorRect, {
         x: 30,
         y: 40,

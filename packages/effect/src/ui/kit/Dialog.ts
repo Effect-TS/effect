@@ -274,6 +274,7 @@ import {
   isElement,
   isHTMLElement,
   listenTrees,
+  ringFor,
   rootOf,
   showsIn,
   tabbablesIn
@@ -473,6 +474,7 @@ const DialogMessage = UiSchema.TaggedEnum({
   FocusedOutside: {},
   CancelledCloseWatcher: {},
   ShowedPortal: {},
+  BlurredTrigger: {},
   RenderedFirstFrame: {},
   FinishedTransition: { open: Schema.Boolean },
   ChangedNested: { count: Schema.Number }
@@ -587,7 +589,7 @@ const TrackDialog = Mount.makeStream(
       const popup = (): HTMLElement =>
         (rootOf(node).getElementById(current.popupId) as HTMLElement | null) ??
           node
-      const takes = (element: HTMLElement, visible = false): boolean => {
+      const takes = (element: HTMLElement, visible?: boolean): boolean => {
         handOff(element, visible)
         return focusedNow() === element
       }
@@ -618,6 +620,7 @@ const TrackDialog = Mount.makeStream(
       }
       let trigger = findTrigger()
       const active = focusedNow()
+      const activeRing = ringFor(args.openMethod, active)
       let focusInside = node.contains(active)
       let lastFocused: HTMLElement | null = focusInside
         ? active as HTMLElement
@@ -647,24 +650,23 @@ const TrackDialog = Mount.makeStream(
         return false
       }
 
-      const focusFirst = (from: Element | null) => {
+      const focusFirst = (from: Element | null, visible?: boolean) => {
         const root = popup()
         if (from !== root && root.contains(from)) return
         if (!current.initialFocus) {
           // The page behind a modal is inert, so focus can't stay there.
-          if (current.modal === true) return handOff(root)
+          if (current.modal === true) return handOff(root, visible)
           const focused = focusedNow()
           if (focused === null || !node.contains(focused)) return
           if (
             isHTMLElement(from) && from !== document.body && from.isConnected
-          ) handOff(from)
+          ) handOff(from, visible)
           else (focused as HTMLElement).blur()
           return
         }
         const marked = Array.from(
           node.querySelectorAll<HTMLElement>("[autofocus]")
         ).find((element) => !inNested(node, element))
-        const visible = current.openMethod === "keyboard"
         if (
           marked === undefined && current.openMethod !== "touch" &&
           tabbables(node, root).some((element) => takes(element, visible))
@@ -916,10 +918,16 @@ const TrackDialog = Mount.makeStream(
       }
       const observer = new MutationObserver(recover)
 
-      const opening = (from: Element | null, since = moves) =>
+      const opening = (
+        from: Element | null,
+        ring: boolean | undefined,
+        since = moves
+      ) =>
         frame(() => {
           const moved = moves > since && showsIn(popup(), focusedNow())
-          if (current.open && topmost("focus") && !moved) focusFirst(from)
+          if (current.open && topmost("focus") && !moved) {
+            focusFirst(from, ring)
+          }
           const focused = focusedNow()
           focusInside = node.contains(focused)
           if (focusInside) lastFocused = focused as HTMLElement
@@ -931,12 +939,12 @@ const TrackDialog = Mount.makeStream(
       const parentsOf = () => stack.layers.filter((other) => other.node.contains(node))
       const restoreFocus = (
         parents: ReadonlyArray<typeof entry>,
-        held: boolean
+        held: boolean,
+        visible?: boolean
       ) => {
         const {
           closedByFocusOut,
           closedByOutsidePress,
-          closeMethod,
           finalFocus,
           popupId
         } = current
@@ -956,7 +964,6 @@ const TrackDialog = Mount.makeStream(
           if (focusInside && node.contains(focused)) focused?.blur()
           return
         }
-        const visible = closeMethod === "keyboard"
         const marked = closedByFocusOut || (closedByOutsidePress && away)
           ? null
           : byAttribute(rootOf(node), "data-final-focus", popupId)
@@ -967,20 +974,24 @@ const TrackDialog = Mount.makeStream(
         ) => element != null && !node.contains(element) && focusable(element))
         handOff(back, visible)
       }
-      const restore = (parents: ReadonlyArray<typeof entry>) =>
+      const restore = (
+        parents: ReadonlyArray<typeof entry>,
+        ring?: boolean
+      ) =>
         frame(() => {
-          if (!current.open) restoreFocus(parents, false)
+          if (!current.open) restoreFocus(parents, false, ring)
         })
       const closing = () => {
         const parents = parentsOf()
         const press = dismissing
-        if (press === undefined) return restore(parents)
+        const ring = ringFor(current.closeMethod, focusedNow())
+        if (press === undefined) return restore(parents, ring)
         const done = new AbortController()
         const options = { capture: true, signal: done.signal }
         const end = (event: PointerEvent) => {
           if (event.pointerId !== press) return
           done.abort()
-          restore(parents)
+          restore(parents, ring)
         }
         document.addEventListener("pointerup", end, options)
         document.addEventListener("pointercancel", end, options)
@@ -1005,7 +1016,10 @@ const TrackDialog = Mount.makeStream(
           (next.initialFocus && !previous.initialFocus ||
             next.modal === true && previous.modal !== true &&
               !node.contains(focusedNow()))
-        ) opening(focusedNow())
+        ) {
+          const focused = focusedNow()
+          opening(focused, ringFor(current.openMethod, focused))
+        }
         if (next.open !== previous.open || next.modal !== previous.modal) hold()
         // A mode change with focus already in an iframe sends no new `blur`.
         if (next.modal !== previous.modal && node.contains(focusedNow())) {
@@ -1023,7 +1037,7 @@ const TrackDialog = Mount.makeStream(
           if (isHTMLElement(focused) && !node.contains(focused)) {
             before = focused
           }
-          opening(focused)
+          opening(focused, ringFor(current.openMethod, focused))
         }
         transition.follow(previous, next)
       }
@@ -1037,7 +1051,7 @@ const TrackDialog = Mount.makeStream(
         showed = true
         raiseAboveShown(node, signal)
         // Include focus moves made during mounting, before this call.
-        opening(active, 0)
+        opening(active, activeRing, 0)
       }
 
       return Effect.acquireRelease(
@@ -1083,7 +1097,8 @@ const TrackDialog = Mount.makeStream(
             if (current.open) {
               const parents = parentsOf()
               const held = focusInside
-              frame(() => restoreFocus(parents, held))
+              const ring = ringFor(current.closeMethod, focusedNow())
+              frame(() => restoreFocus(parents, held, ring))
             }
           })
       )
@@ -1338,6 +1353,7 @@ export const Dialog = Html.component({
       $.props.open
         ? $.evolve({ mounted: true, reason: null, closeMethod: null })
         : $.evolve({ mounted: true }),
+    BlurredTrigger: ($) => $.props.open ? $.model : $.evolve({ openMethod: null }),
     RenderedFirstFrame: ($) => $.props.open ? $.evolve({ started: true }) : $.model,
     FinishedTransition: ($, { open }) => {
       if (open !== $.props.open) return $.model
@@ -1385,10 +1401,12 @@ export const Dialog = Html.component({
         // A click can still reach a disabled button from an element inside it.
         return disabled
           ? button
-          : button.on(
-            "click",
-            ({ pointerType }) => DialogMessage.ClickedTrigger({ triggerId, key, pointerType })
-          )
+          : button
+            .on(
+              "click",
+              ({ pointerType }) => DialogMessage.ClickedTrigger({ triggerId, key, pointerType })
+            )
+            .on("blur", DialogMessage.BlurredTrigger())
       }
     )
     const trigger = View.wrapPart(
