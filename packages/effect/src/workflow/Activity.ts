@@ -14,12 +14,15 @@ import type * as Cause from "../Cause.ts"
 import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
+import * as Exit from "../Exit.ts"
 import { dual } from "../Function.ts"
+import * as Hash from "../Hash.ts"
 import { findRecoverableError } from "../internal/effect.ts"
 import { Random } from "../internal/random.ts"
 import { buildFromOptions } from "../internal/schedule.ts"
 import * as Pull from "../Pull.ts"
 import type * as RandomService from "../Random.ts"
+import * as Result from "../Result.ts"
 import * as Schedule from "../Schedule.ts"
 import * as Schema from "../Schema.ts"
 import type { Scope } from "../Scope.ts"
@@ -234,61 +237,51 @@ export const retry: {
       })
 )
 
-const retryDurable = (
+const retryDurable = Effect.fnUntraced(function*(
   effect: Effect.Effect<any, any, any>,
   options: Effect.Retry.Options<any>,
   name: string
-): Effect.Effect<any, any, any> =>
-  Effect.flatMap(internal.InstanceTag, (instance) =>
-    Schedule.toStep(buildFromOptions(options)).pipe(
-      // Building the schedule can also draw randomness, so seed it per retry.
-      Effect.provideService(Random, seededRandom(`${instance.executionId}/Activity.retry/${name}`)),
-      Effect.flatMap((step) => {
-        let meta = Schedule.CurrentMetadata.defaultValue()
-        const loop = (attempt: number): Effect.Effect<any, any, any> =>
-          effect.pipe(
-            Effect.provideService(CurrentAttempt, attempt),
-            Effect.provideService(Schedule.CurrentMetadata, meta),
-            Effect.provideService(RetryingExecution, instance.executionId),
-            Effect.catchCauseFilter(findRecoverableError, (error, cause) => {
-              const key = `Activity.retry/${name}/${attempt}`
-              return Effect.flatMap(
-                make({ name: key, success: Schema.Number, execute: Clock.currentTimeMillis }),
-                (now) =>
-                  step(now, error).pipe(
-                    Effect.provideService(Random, seededRandom(`${instance.executionId}/${key}`)),
-                    Pull.matchEffect({
-                      onSuccess: ([output, duration]) => {
-                        const start = meta.attempt === 0 ? now : meta.start
-                        meta = {
-                          input: error,
-                          output,
-                          duration,
-                          attempt,
-                          start,
-                          now,
-                          elapsed: now - start,
-                          elapsedSincePrevious: meta.attempt === 0 ? 0 : now - meta.now
-                        }
-                        return Effect.andThen(DurableClock.sleep({ name: key, duration }), loop(attempt + 1))
-                      },
-                      onFailure: Effect.failCause,
-                      onDone: () => Effect.failCause(cause)
-                    })
-                  )
-              )
-            })
-          )
-        return loop(1)
-      })
-    ))
-
-// Mulberry32 seeded with an FNV-1a hash of `seed`.
-const seededRandom = (seed: string): RandomService.Random => {
-  let state = 2166136261
-  for (let i = 0; i < seed.length; i++) {
-    state = Math.imul(state ^ seed.charCodeAt(i), 16777619)
+) {
+  const instance = yield* internal.InstanceTag
+  // Replay restarts at attempt 1 and steps the schedule with the same inputs,
+  // so one seeded stream per retry reproduces every random draw.
+  const random = seededRandom(`${instance.executionId}/Activity.retry/${name}`)
+  const step = yield* Effect.provideService(Schedule.toStep(buildFromOptions(options)), Random, random)
+  let meta = Schedule.CurrentMetadata.defaultValue()
+  for (let attempt = 1;; attempt++) {
+    const exit = yield* effect.pipe(
+      Effect.provideService(CurrentAttempt, attempt),
+      Effect.provideService(Schedule.CurrentMetadata, meta),
+      Effect.provideService(RetryingExecution, instance.executionId),
+      Effect.exit
+    )
+    const error = Exit.isFailure(exit) ? findRecoverableError(exit.cause) : undefined
+    if (error === undefined || Result.isFailure(error)) return yield* exit
+    const key = `Activity.retry/${name}/${attempt}`
+    const now = yield* make({ name: key, success: Schema.Number, execute: Clock.currentTimeMillis })
+    const next = yield* step(now, error.success).pipe(
+      Effect.provideService(Random, random),
+      Pull.catchDone(() => Effect.succeed(undefined))
+    )
+    if (next === undefined) return yield* exit
+    const start = meta.attempt === 0 ? now : meta.start
+    meta = {
+      input: error.success,
+      output: next[0],
+      duration: next[1],
+      attempt,
+      start,
+      now,
+      elapsed: now - start,
+      elapsedSincePrevious: meta.attempt === 0 ? 0 : now - meta.now
+    }
+    yield* DurableClock.sleep({ name: key, duration: next[1] })
   }
+})
+
+// Mulberry32 seeded with a hash of `seed`.
+const seededRandom = (seed: string): RandomService.Random => {
+  let state = Hash.string(seed)
   const nextDoubleUnsafe = () => {
     state = (state + 0x6D2B79F5) | 0
     let t = Math.imul(state ^ (state >>> 15), 1 | state)
