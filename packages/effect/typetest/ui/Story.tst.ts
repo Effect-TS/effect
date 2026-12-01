@@ -653,5 +653,8 @@ describe("Story.fromLog", () => {
         Component.Props<typeof Counter>
       >
     >()
+    expect<Component.Headless.Any>().type.toBeAssignableTo<
+      Parameters<typeof Story.fromLog>[0]
+    >()
   })
 })

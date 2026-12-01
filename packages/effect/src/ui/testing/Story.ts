@@ -988,9 +988,9 @@ export const fromLog: {
     Component.Props<C>
   >
   // Last, so concrete components hit the overload above and
-  // `Parameters<typeof Story.fromLog>[0]` is `Component.Mountable.Any`.
+  // `Parameters<typeof Story.fromLog>[0]` accepts both mounted and headless components.
   (
-    component: Component.Mountable.Any,
+    component: Component.Mountable.Any | Component.Headless.Any,
     entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
     options?: { readonly path?: string | undefined }
   ): Replay<unknown, unknown, unknown>
