@@ -3525,9 +3525,9 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
     const content = options?.content
     const mapper = content && Object.hasOwn(content, tool.name) ? content[tool.name as Names] : undefined
     const absentResult = isAbsentAst(SchemaAST.toEncoded(tool.successSchema.ast))
-    const outputSchema = mapper || absentResult ? undefined : toolJsonSchema(tool.successSchema, false)
+    const successJsonSchema = mapper || absentResult ? undefined : toolJsonSchema(tool.successSchema, false)
     // String results are usually prose for a model, so they are sent once as plain text.
-    const textResult = outputSchema?.type === "string"
+    const textResult = successJsonSchema?.type === "string"
     // Decoding copies a caller-owned raw schema, so later mutation does not change the descriptor.
     const inputSchema = rawJsonSchema === undefined
       ? toolJsonSchema(tool.parametersSchema, strict)
@@ -3543,7 +3543,7 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
       title,
       description: Tool.getDescription(tool),
       inputSchema: inputSchema as McpSchema.ToolJson,
-      outputSchema: textResult ? undefined : outputSchema,
+      outputSchema: textResult ? undefined : successJsonSchema,
       annotations: {
         ...(title !== undefined ? { title } : undefined),
         readOnlyHint,

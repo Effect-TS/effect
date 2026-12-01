@@ -492,11 +492,11 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           }
         })
         const message = yield* test.decodeResult(response)
-        const result = Schema.decodeUnknownSync(McpSchema.CallToolResult)(message.result)
-        const [block] = result.content
-        assert.strictEqual(block.type, "text")
+        const result = Schema.decodeUnknownSync(
+          Schema.Struct({ content: Schema.Tuple([Schema.Struct({ text: Schema.String })]) })
+        )(message.result)
         const observed = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(
-          JSON.parse(block.type === "text" ? block.text : "")
+          JSON.parse(result.content[0].text)
         )
 
         assert.strictEqual(observed.sentinel, "preserved")
