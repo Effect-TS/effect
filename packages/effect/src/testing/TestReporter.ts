@@ -29,8 +29,7 @@ import type * as Cause from "../Cause.ts"
 import * as Console from "../Console.ts"
 import * as Effect from "../Effect.ts"
 import * as Formatter from "../Formatter.ts"
-import * as Predicate from "../Predicate.ts"
-import type * as Test from "./Test.ts"
+import * as Test from "./Test.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import type * as TestExecutor from "./TestExecutor.ts"
 import * as TestRunner from "./TestRunner.ts"
@@ -75,38 +74,30 @@ interface FileReport {
   readonly lines: Array<string>
 }
 
-// Set on errors whose properties were formatted where they were thrown (Test.FailureValue)
-const formattedProperties = Symbol.for("effect/testing/Test/formattedProperties")
-
-const errorKeys = new Set(["name", "message", "stack", "cause"])
-
 // Properties of assertion errors that their message or the expected/received lines already show
 const assertionKeys = new Set(["actual", "expected", "operator", "generatedMessage", "showDiff", "diff"])
 
 // Stack frames of the runtime and of Effect itself
 const internalFrame = /\bnode:[a-z]|\/effect\/(src|dist)\/|\/node_modules\/effect\//
 
-const formatProperty = (error: Error, key: string): string => {
-  const value = (error as unknown as Record<string, unknown>)[key]
-  return Predicate.hasProperty(error, formattedProperties) ? String(value) : Formatter.format(value, { space: 2 })
-}
-
 const renderValue = (value: unknown, depth: number): Array<string> => {
   if (!(value instanceof Error)) {
     return [typeof value === "string" ? value : Formatter.format(value, { space: 2 })]
   }
+  const properties = Test.errorProperties(value)
   // A tagged error is named by its tag (a schema error's name is its identifier)
-  const tag = Predicate.hasProperty(value, "_tag") ? formatProperty(value, "_tag").replace(/^"|"$/g, "") : undefined
-  const name = tag ?? value.name
+  const name = properties._tag === undefined ? value.name : properties._tag.replace(/^"|"$/g, "")
   const lines = [value.message === "" ? name : `${name}: ${value.message}`]
-  const keys = Object.keys(value)
-  for (const key of keys) {
-    if (errorKeys.has(key) || assertionKeys.has(key) || key === "_tag") continue
-    if (key === "code" && formatProperty(value, key).includes("ERR_ASSERTION")) continue
-    lines.push(`${key}: ${formatProperty(value, key)}`)
+  for (const [key, text] of Object.entries(properties)) {
+    if (assertionKeys.has(key) || key === "_tag") continue
+    if (key === "code" && text.includes("ERR_ASSERTION")) continue
+    lines.push(`${key}: ${text}`)
   }
-  if (keys.includes("actual") && keys.includes("expected") && !value.message.includes("actual - expected")) {
-    lines.push(`Expected: ${formatProperty(value, "expected")}`, `Received: ${formatProperty(value, "actual")}`)
+  if (
+    properties.actual !== undefined && properties.expected !== undefined &&
+    !value.message.includes("actual - expected")
+  ) {
+    lines.push(`Expected: ${properties.expected}`, `Received: ${properties.actual}`)
   }
   for (const line of (value.stack ?? "").split("\n")) {
     const frame = line.trim()
@@ -130,8 +121,8 @@ const renderValue = (value: unknown, depth: number): Array<string> => {
  * the fields of a tagged error), the `actual` and `expected` values of an
  * assertion error whose message does not show them, the stack frames outside
  * the runtime and Effect, and its `cause`. Any other value renders formatted.
- * Errors that crossed from a worker carry their properties formatted where
- * they were thrown (`Test.FailureValue`).
+ * Properties are rendered as `Test.errorProperties` formats them, so an error
+ * that crossed from a worker shows them as they were where it was thrown.
  *
  * @stability unstable
  * @category rendering

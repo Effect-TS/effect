@@ -93,13 +93,7 @@ const toJson = (value: unknown): Schema.Json => {
 
 const encodeFailureValue = (value: unknown, depth: number): Schema.Json => {
   if (!(value instanceof Error)) return { _tag: "Value", value: toJson(value) }
-  const formatted = Predicate.hasProperty(value, formattedProperties)
-  const properties: Record<string, string> = {}
-  for (const key of Object.keys(value)) {
-    if (errorKeys.has(key)) continue
-    const property = (value as unknown as Record<string, unknown>)[key]
-    properties[key] = formatted ? String(property) : Formatter.format(property, { space: 2 })
-  }
+  const properties = errorProperties(value)
   return {
     _tag: "Error",
     name: value.name,
@@ -124,6 +118,31 @@ const decodeFailureValue = (json: Schema.Json): unknown => {
   if (Predicate.isObject(encoded.properties)) Object.assign(error, encoded.properties)
   Object.defineProperty(error, formattedProperties, { value: true })
   return error
+}
+
+/**
+ * The own properties of an error other than its name, message, stack and
+ * `cause`, such as the fields of a tagged error or the `actual` and `expected`
+ * of an assertion error, as text, in the order of its keys.
+ *
+ * **Details**
+ *
+ * They are formatted where the error is. An error that crossed from a worker
+ * ({@link FailureValue}) carries them as they were formatted there.
+ *
+ * @stability unstable
+ * @category results
+ * @since 4.1.8
+ */
+export const errorProperties = (error: Error): Record<string, string> => {
+  const formatted = Predicate.hasProperty(error, formattedProperties)
+  const properties: Record<string, string> = {}
+  for (const key of Object.keys(error)) {
+    if (errorKeys.has(key)) continue
+    const property = (error as unknown as Record<string, unknown>)[key]
+    properties[key] = formatted ? String(property) : Formatter.format(property, { space: 2 })
+  }
+  return properties
 }
 
 /**
