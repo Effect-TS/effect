@@ -103,9 +103,9 @@ describe("Effect.addFinalizer", () => {
       yield* Deferred.succeed(resume, undefined)
       assert.isTrue(Exit.isInterrupted(yield* Fiber.await(acquirer)))
       assert.isUndefined(released)
-      assert.isTrue(Option.isNone(FiberRefs.get(yield* Effect.getFiberRefs, FiberRef.interruptedCause)))
+      assert.isTrue(Cause.isEmpty(yield* FiberRef.get(FiberRef.interruptedCause)))
       const closed = yield* Effect.exit(Scope.close(scope, Exit.void))
-      assert.isTrue(Option.isNone(FiberRefs.get(yield* Effect.getFiberRefs, FiberRef.interruptedCause)))
+      assert.isTrue(Cause.isEmpty(yield* FiberRef.get(FiberRef.interruptedCause)))
       assert.deepStrictEqual(closed, Exit.void)
       assert.strictEqual(released, "resource")
     }))
@@ -144,17 +144,25 @@ describe("Effect.addFinalizer", () => {
       }
     }))
 
-  it.effect("preserves an interrupt arriving during a finalizer registered by a masked interrupted acquirer", () =>
+  it.effect("preserves interrupts arriving across masked-acquirer and already-interrupted finalizers", () =>
     Effect.gen(function*() {
       const scope = yield* Scope.make()
-      const entered = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
+      const entered1 = yield* Deferred.make<void>()
+      const release1 = yield* Deferred.make<void>()
+      const entered2 = yield* Deferred.make<void>()
+      const release2 = yield* Deferred.make<void>()
+      yield* Effect.addFinalizer(() =>
+        Effect.gen(function*() {
+          yield* Deferred.succeed(entered2, undefined)
+          yield* Deferred.await(release2)
+        })
+      ).pipe(Scope.extend(scope))
       const acquirerInterruptor = yield* Effect.fiberId
       const acquired = yield* interruptBefore(
         Effect.addFinalizer(() =>
           Effect.gen(function*() {
-            yield* Deferred.succeed(entered, undefined)
-            yield* Deferred.await(release)
+            yield* Deferred.succeed(entered1, undefined)
+            yield* Deferred.await(release1)
           })
         ).pipe(Scope.extend(scope))
       )
@@ -164,54 +172,24 @@ describe("Effect.addFinalizer", () => {
         yield* Scope.close(scope, Exit.void).pipe(Effect.uninterruptible)
         continuedAfterClose = true
       }).pipe(Effect.fork)
-      yield* Deferred.await(entered)
-      const closerInterruptor = yield* Effect.fiberId.pipe(Effect.fork, Effect.flatMap(Fiber.join))
-      yield* Fiber.interruptAsFork(closer, closerInterruptor)
-      yield* Deferred.succeed(release, undefined)
+      yield* Deferred.await(entered1)
+      const firstInterruptor = yield* Effect.fiberId.pipe(Effect.fork, Effect.flatMap(Fiber.join))
+      yield* Fiber.interruptAsFork(closer, firstInterruptor)
+      yield* Deferred.succeed(release1, undefined)
+      yield* Deferred.await(entered2)
+      const secondInterruptor = yield* Effect.fiberId.pipe(Effect.fork, Effect.flatMap(Fiber.join))
+      yield* Fiber.interruptAsFork(closer, secondInterruptor)
+      yield* Deferred.succeed(release2, undefined)
       const exit = yield* Fiber.await(closer)
       assert.isFalse(continuedAfterClose)
       assert.isTrue(Exit.isFailure(exit))
       if (Exit.isFailure(exit)) {
         assert.isTrue(Cause.isInterruptedOnly(exit.cause))
         const interruptors = Cause.interruptors(exit.cause)
-        assert.isTrue(HashSet.has(interruptors, closerInterruptor))
-        assert.isFalse(HashSet.has(interruptors, acquirerInterruptor))
-      }
-    }))
-
-  it.effect("preserves an additional interrupt arriving while an already-interrupted closer runs a finalizer", () =>
-    Effect.gen(function*() {
-      const scope = yield* Scope.make()
-      const ready = yield* Deferred.make<void>()
-      const resume = yield* Deferred.make<void>()
-      const entered = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
-      yield* Effect.addFinalizer(() =>
-        Effect.gen(function*() {
-          yield* Deferred.succeed(entered, undefined)
-          yield* Deferred.await(release)
-        })
-      ).pipe(Scope.extend(scope))
-      const closer = yield* Effect.gen(function*() {
-        yield* Deferred.succeed(ready, undefined)
-        yield* Deferred.await(resume)
-        yield* Scope.close(scope, Exit.void)
-      }).pipe(Effect.uninterruptible, Effect.fork)
-      yield* Deferred.await(ready)
-      const firstInterruptor = yield* Effect.fiberId
-      yield* Fiber.interruptAsFork(closer, firstInterruptor)
-      yield* Deferred.succeed(resume, undefined)
-      yield* Deferred.await(entered)
-      const secondInterruptor = yield* Effect.fiberId.pipe(Effect.fork, Effect.flatMap(Fiber.join))
-      yield* Fiber.interruptAsFork(closer, secondInterruptor)
-      yield* Deferred.succeed(release, undefined)
-      const exit = yield* Fiber.await(closer)
-      assert.isTrue(Exit.isFailure(exit))
-      if (Exit.isFailure(exit)) {
-        assert.isTrue(Cause.isInterruptedOnly(exit.cause))
-        const interruptors = Cause.interruptors(exit.cause)
+        assert.strictEqual(HashSet.size(interruptors), 2)
         assert.isTrue(HashSet.has(interruptors, firstInterruptor))
         assert.isTrue(HashSet.has(interruptors, secondInterruptor))
+        assert.isFalse(HashSet.has(interruptors, acquirerInterruptor))
       }
     }))
 
