@@ -6362,7 +6362,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 ### `@effect/opentelemetry/NodeSdk`
 
-- `NodeSdk.Configuration` -> `NodeSdk.Configuration`: The configuration interface remains; v4 adds metricTemporality and loggerMergeWithExisting options. It requires OpenTelemetry JS SDK 3.x: `tracerConfig` takes `TracerProviderOptions` from `@opentelemetry/sdk-trace` (which replaces `sdk-trace-base`, `sdk-trace-node` and `sdk-trace-web`), and `loggerProviderConfig` takes `LoggerProviderOptions` from `@opentelemetry/sdk-logs`. Samplers and span limits are no longer read from `OTEL_*` environment variables; set them in `tracerConfig`.
+- `NodeSdk.Configuration` -> `NodeSdk.Configuration`: Requires OpenTelemetry JS SDK 3.x. `tracerConfig` takes `TracerProviderOptions` from `@opentelemetry/sdk-trace`, which replaces `sdk-trace-base`, `sdk-trace-node` and `sdk-trace-web`. `loggerProviderConfig` takes `LoggerProviderOptions` from `@opentelemetry/sdk-logs`. V4 also adds `metricTemporality` and `loggerMergeWithExisting` options. Set samplers and span limits in `tracerConfig`; they are no longer read from `OTEL_*` environment variables.
 
 ### `@effect/opentelemetry/Otlp`
 
@@ -6414,7 +6414,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 ### `@effect/opentelemetry/WebSdk`
 
-- `WebSdk.Configuration` -> `WebSdk.Configuration`: The configuration interface remains; v4 adds metricTemporality and loggerMergeWithExisting options. It requires OpenTelemetry JS SDK 3.x: `tracerConfig` takes `TracerProviderOptions` from `@opentelemetry/sdk-trace` (which replaces `sdk-trace-base`, `sdk-trace-node` and `sdk-trace-web`), and `loggerProviderConfig` takes `LoggerProviderOptions` from `@opentelemetry/sdk-logs`.
+- `WebSdk.Configuration` -> `WebSdk.Configuration`: Requires OpenTelemetry JS SDK 3.x. `tracerConfig` takes `TracerProviderOptions` from `@opentelemetry/sdk-trace`, which replaces `sdk-trace-base`, `sdk-trace-node` and `sdk-trace-web`. `loggerProviderConfig` takes `LoggerProviderOptions` from `@opentelemetry/sdk-logs`. V4 also adds `metricTemporality` and `loggerMergeWithExisting` options.
 
 ### `@effect/platform-browser/BrowserHttpClient`
 
@@ -6772,7 +6772,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `CommandExecutor.ProcessTypeId` -> `none`: The ChildProcessHandle marker is internal in v4; use the ChildProcessHandle interface.
 
-- `CommandExecutor.Signal` -> `ChildProcess.Signal`: Moved to effect/process/ChildProcess. It adds `SIGEMT`, so include it in exhaustive switches and lookup tables.
+- `CommandExecutor.Signal` -> `ChildProcess.Signal`: Import `ChildProcess.Signal` from `effect/process/ChildProcess`. The union adds `SIGEMT`; include it in exhaustive switches and lookup tables.
 
 - `CommandExecutor.TypeId` -> `none`: The Context.Service class replaces the public executor type-id alias.
 
