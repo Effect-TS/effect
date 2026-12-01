@@ -212,6 +212,7 @@ import type * as Component from "../Component.ts"
 import * as Html from "../html/Html.ts"
 import * as HtmlSubscription from "../html/HtmlSubscription.ts"
 import * as Mount from "../Mount.ts"
+import * as Subscription from "../Subscription.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as UiStruct from "../UiStruct.ts"
 import * as View from "../View.ts"
@@ -360,6 +361,7 @@ const ToastProviderMessage = UiSchema.TaggedEnum({
   BlurredViewport: {},
   TappedViewport: {},
   TouchedOutside: {},
+  ChangedLimit: {},
   FocusedWindow: {},
   BlurredWindow: {},
   ChangedVisibility: { visible: Schema.Boolean },
@@ -832,8 +834,11 @@ type ProviderUpdate = Component.Update<
 const without = (ids: ReadonlyArray<string>, id: string) => ids.filter((other) => other !== id)
 
 // More than one toast shows under the limit, so a tap has a stack to open.
-const stacked = ($: ProviderUpdate, toasts: ReadonlyArray<Entry>) =>
-  Math.min(toasts.filter((toast) => toast.transition !== "ending").length, $.props.limit ?? 3) > 1
+const stacked = (props: ToastProviderProps, toasts: ReadonlyArray<Entry>) =>
+  Math.min(toasts.filter((toast) => toast.transition !== "ending").length, props.limit ?? 3) > 1
+
+// A lower `limit` can leave a tapped stack with one toast.
+const changedLimit = Subscription.make("changedLimit", Stream.make(ToastProviderMessage.ChangedLimit()))
 
 // The toast `id` while it shows. A closing one only waits for its exit.
 const shown = (model: ToastProviderModel, id: string) =>
@@ -880,7 +885,7 @@ const close = ($: ProviderUpdate, id: string, user: boolean) => {
     UiStruct.evolve($.model, {
       toasts,
       hovering: showing && $.model.hovering,
-      tapped: $.model.tapped && stacked($, toasts),
+      tapped: $.model.tapped && stacked($.props, toasts),
       swiping: without($.model.swiping, id)
     })
   ).run(stop(id))
@@ -1000,8 +1005,11 @@ export const ToastProvider = Html.component({
     LeftViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: false })),
     FocusedViewport: ($) => settle($, UiStruct.evolve($.model, { focused: true })),
     BlurredViewport: ($) => settle($, UiStruct.evolve($.model, { focused: false })),
-    TappedViewport: ($) => stacked($, $.model.toasts) ? settle($, UiStruct.evolve($.model, { tapped: true })) : $.model,
+    TappedViewport: ($) =>
+      stacked($.props, $.model.toasts) ? settle($, UiStruct.evolve($.model, { tapped: true })) : $.model,
     TouchedOutside: ($) => settle($, UiStruct.evolve($.model, { tapped: false })),
+    ChangedLimit: ($) =>
+      settle($, UiStruct.evolve($.model, { tapped: $.model.tapped && stacked($.props, $.model.toasts) })),
     FocusedWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: true })),
     BlurredWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: false })),
     ChangedVisibility: ($, { visible }) => settle($, UiStruct.evolve($.model, { visible })),
@@ -1039,7 +1047,8 @@ export const ToastProvider = Html.component({
         })
         : $.model
   },
-  subscriptions: () => attention,
+  subscriptions: ({ model, props }) =>
+    model.tapped && !stacked(props, model.toasts) ? [...attention, changedLimit] : attention,
   parts: (p, model) => {
     const expanded = expandedBy(model)
     const stack = stackOf(model.toasts, p.props.limit ?? 3)

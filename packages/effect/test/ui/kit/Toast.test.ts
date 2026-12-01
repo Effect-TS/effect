@@ -109,9 +109,10 @@ const mountPage = Effect.fnUntraced(function*(
       document.createElement("div")
     )
     : host
-  yield* BrowserHost.mountEffect(Page, { ...props, timeout }, container)
+  const root = yield* BrowserHost.mountEffect(Page, { ...props, timeout }, container)
   yield* tick
   return {
+    root,
     host,
     byId: (id: string) => container.querySelector<HTMLElement>("#" + id),
     region: container.querySelector<HTMLElement>("[role=region]")!
@@ -544,11 +545,18 @@ describe("ToastProvider", { concurrent: false }, () => {
 
   it.effect("a tap past a swipe, or with one toast under the limit, doesn't expand, and a closed shadow root keeps a tap inside", () =>
     Effect.gen(function*() {
-      const limited = yield* mountPage(200, { limit: 1 })
+      const limited = yield* mountPage(200)
       limited.byId("post")!.click()
       limited.byId("complete")!.click()
       limited.byId("post")!.click()
       yield* tick
+      tap(limited.byId("t2")!)
+      yield* tick
+      assert.isTrue(limited.region.hasAttribute("data-expanded"))
+      // A lower limit leaves one toast, so the tap no longer holds it.
+      limited.root.setProps({ timeout: 200, limit: 1 })
+      yield* tick
+      assert.isFalse(limited.region.hasAttribute("data-expanded"))
       tap(limited.byId("t2")!)
       yield* tick
       assert.isFalse(limited.region.hasAttribute("data-expanded"))
