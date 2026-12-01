@@ -172,7 +172,6 @@ export class PlayCursor {
     })
   }
 
-  /** The one live mount in the tree matching `target`, and on the one element `locator` matches when given. */
   findMount(
     target: Mount.Definition.Any | Mount.Any,
     locator: Locator.Locator | undefined,

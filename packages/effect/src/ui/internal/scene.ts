@@ -401,9 +401,9 @@ const trackMounts = (
 }
 
 /**
- * Splits an optional leading `Locator` from mount step arguments. A missing
- * result is `noop`: a mount that ends with `Component.noop` takes none, but
- * `undefined` given is a result.
+ * Splits an optional leading `Locator` from mount step arguments. Omitting
+ * the result supplies `noop`, as required by mounts that end with
+ * `Component.noop`. Explicit `undefined` remains a result.
  *
  * @internal
  */
@@ -423,8 +423,9 @@ export const splitMountArgs = (
 }
 
 /**
- * The one of `all` matching `target`, and on the element `on` locates when
- * given. Throws when none or several do, listing `all` with `describe`.
+ * Returns the unique mount matching `target` within the optional `on` scope.
+ * Errors list all mounts, including those outside the scope, to help diagnose
+ * missing or ambiguous matches.
  *
  * @internal
  */
@@ -677,7 +678,7 @@ export class SceneCursor extends Cursor {
     // Another `shared` step may give a value the view still misses.
     return engine.renderSharing(state) ? trackMounts(state, step) : state
   }
-  /** Locates without `findOne`: a host's refusals are for user actions, and mounts run on any element. */
+  /** Bypasses host interaction refusals so Scene can acknowledge mounts on inert elements. */
   private findMount(
     state: engine.State<any, any, any, any>,
     step: string,
@@ -705,7 +706,6 @@ export class SceneCursor extends Cursor {
           } already ended: one that isn't from Mount.makeStream ends once`
         )
       }
-      // `findMount` matched `target`, so `result` is the Source of this mount.
       const message = (live.mount.resolve as (result: unknown) => unknown)(result)
       return engine.dispatch(
         withMount(state, live, { ...live, acknowledged: true, ended: true }),
