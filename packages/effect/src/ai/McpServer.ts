@@ -113,8 +113,7 @@ interface QueuedServerNotification {
   readonly requestLiveness?: { active: boolean } | undefined
 }
 
-// Server plumbing lives on the service under an enumerable symbol, so
-// wrappers made with `Object.create` or object spread share it.
+// An enumerable symbol lets object spread and `Object.create` wrappers share state.
 const stateKey = Symbol()
 interface ServerState {
   readonly core: McpCore.McpCore
@@ -1051,11 +1050,9 @@ const toolOutcome = (
  * Handlers use this service to register capabilities and resolve incoming MCP
  * requests.
  *
- * To intercept registrations, provide a wrapper made with object spread or
- * `Object.create` that overrides members such as `addTool` or
- * `addToolSource`. `registerToolkit` and `registerToolSource` call these
- * members, and middleware, skills, and transports given the wrapper share the
- * wrapped server's state.
+ * Wrap this service with object spread or `Object.create` to override `addTool`
+ * or `addToolSource`. Toolkit and tool source registration call these members.
+ * Global middleware, skills, and transports use the wrapped server's shared state.
  *
  * @stability unstable
  * @category services
@@ -3841,7 +3838,7 @@ export const registerToolSource = <RList = never, RCall = never>(
   Effect.gen(function*() {
     const services = yield* Effect.context<never>()
     const registry = yield* McpServer
-    // Forward members explicitly; spreading would drop prototype methods.
+    // Preserve prototype methods and their original receiver.
     yield* registry.addToolSource({
       list: options.list as ToolSourceOptions<any>["list"],
       call: (name, payload) => options.call(name, payload) as ReturnType<ToolSourceOptions<any, any>["call"]>,

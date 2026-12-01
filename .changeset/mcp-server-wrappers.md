@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `McpServer` wrappers made with object spread or `Object.create` failing in global middleware, skills, and transports, and add `McpServer.addToolSource` so wrappers can intercept tool sources.
+`McpServer` wrappers made with object spread or `Object.create` now support global middleware, skills, and transports. Override the new `addToolSource` service member to intercept tool source registrations.
