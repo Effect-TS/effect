@@ -1193,7 +1193,7 @@ const ServiceNotFoundErrorTypeId = "~effect/Context/ServiceNotFoundError" as con
  * **Details**
  *
  * `key` holds the missing service's key. The error is otherwise a plain
- * `Error` with the message `Service not found: <key>`.
+ * `Error`.
  *
  * @see {@link isServiceNotFoundError} for recognizing the defect
  *
