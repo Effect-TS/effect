@@ -13,4 +13,4 @@
 "@effect/sql-sqlite-wasm": patch
 ---
 
-Allow client `spanAttributes` to override connection default span attributes and derived span names while preserving unspecified defaults and statement-owned attributes.
+SQL client `spanAttributes` now override connection defaults in query spans and derived span names. Unspecified attributes keep their defaults, and statement attributes such as `db.query.text` still reflect the executed query.
