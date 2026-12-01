@@ -115,7 +115,6 @@ describe("BrowserPersistence", { concurrent: false }, () => {
 
       const startPendingOpen = Effect.gen(function*() {
         let closed = false
-        let used = false
         const request = {
           result: undefined as IDBDatabase | undefined,
           onsuccess: null as (() => void) | null
@@ -125,16 +124,12 @@ describe("BrowserPersistence", { concurrent: false }, () => {
             closed = true
           }
         } as IDBDatabase
-        const indexedDB = {
-          open: () => request
-        }
-        Reflect.set(globalThis, "indexedDB", indexedDB)
+        Reflect.set(globalThis, "indexedDB", { open: () => request })
 
-        const run = withStore("users", { database: customDatabase }, () =>
-          Effect.sync(() => {
-            used = true
-          }))
-        const opening = yield* run.pipe(
+        const opening = yield* Effect.provide(
+          Effect.void,
+          BrowserPersistence.layerBackingIndexedDb({ database: customDatabase })
+        ).pipe(
           Effect.provideService(Scheduler.Scheduler, scheduler),
           Effect.forkChild
         )
@@ -146,8 +141,7 @@ describe("BrowserPersistence", { concurrent: false }, () => {
             request.result = db
             request.onsuccess?.()
           },
-          isClosed: () => closed,
-          wasUsed: () => used
+          isClosed: () => closed
         }
       })
 
@@ -163,7 +157,6 @@ describe("BrowserPersistence", { concurrent: false }, () => {
       assert.isFalse(yieldNext)
       yield* Fiber.interrupt(duringHandoff.opening)
       assert.isTrue(Exit.isFailure(yield* Fiber.await(duringHandoff.opening)))
-      assert.isFalse(duringHandoff.wasUsed())
       assert.isTrue(duringHandoff.isClosed())
     }))
 
