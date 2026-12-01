@@ -1853,7 +1853,8 @@ describe("WorkflowEngine", () => {
         }
 
         const result = yield* pollUntil(workflow, executionId, "Complete")
-        assert.deepStrictEqual(result, new Workflow.Complete({ exit: Exit.fail("temporarily unavailable") }))
+        assert(result._tag === "Complete" && Exit.isFailure(result.exit))
+        assert.deepStrictEqual(Cause.findErrorOption(result.exit.cause), Option.some("temporarily unavailable"))
         assert.deepStrictEqual(attempts, [1, 2, 3, 4])
       }).pipe(Effect.provide(layer))
     }))
