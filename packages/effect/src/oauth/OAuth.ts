@@ -12,8 +12,9 @@
  * need an `HttpClient` that can turn redirects off. This includes public
  * clients, since the code exchange sends the PKCE verifier. Fetch, undici,
  * and `node:http` can. `XMLHttpRequest`, `NativeHttpClient`, and React
- * Native's built-in fetch cannot, and fail before sending; on React Native,
- * use `FetchHttpClient` with `expo/fetch`, the global fetch from Expo SDK 56.
+ * Native's built-in fetch cannot, and fail before sending. On React Native,
+ * use `FetchHttpClient.layer` and provide `expo/fetch` as
+ * `FetchHttpClient.Fetch`; the global fetch is not trusted there.
  *
  * **Example** (Signing in with an authorization code)
  *
