@@ -1037,41 +1037,37 @@ describe("Router", { concurrent: false }, () => {
       head: ({ model }) => [Head.title(model.route._tag)],
       view: (h, model) => h.el("p", model.route._tag)
     })
-    return Effect.gen(function*() {
-      const root = yield* TestHost.mount(Root, Router.props(routes))
-      yield* TestHost.settle
-      assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
+    return run(
+      Router.make({ routes, history, onSettled: (done) => settled.push(done) }),
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(Root, Router.props(routes))
+        yield* TestHost.settle
+        assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
 
-      const router = yield* Router.Router
-      assert.strictEqual(yield* router.navigate("/first"), "navigated")
-      yield* TestHost.settle
-      assert.strictEqual(router.location().url, "/first")
-      assert.deepStrictEqual(history.entries(), ["/", "/first"])
-      assert.strictEqual(root.text(), "Home")
-      assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
+        const router = yield* Router.Router
+        assert.strictEqual(yield* router.navigate("/first"), "navigated")
+        yield* TestHost.settle
+        assert.strictEqual(router.location().url, "/first")
+        assert.deepStrictEqual(history.entries(), ["/", "/first"])
+        assert.strictEqual(root.text(), "Home")
+        assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
 
-      // A second navigation before commit supersedes the first without settling either.
-      assert.strictEqual(yield* router.navigate("/second"), "navigated")
-      yield* TestHost.settle
-      assert.strictEqual(router.location().url, "/second")
-      assert.deepStrictEqual(history.entries(), ["/", "/first", "/second"])
-      assert.strictEqual(root.text(), "Home")
-      assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
+        // A second navigation before commit supersedes the first without settling either.
+        assert.strictEqual(yield* router.navigate("/second"), "navigated")
+        yield* TestHost.settle
+        assert.strictEqual(router.location().url, "/second")
+        assert.deepStrictEqual(history.entries(), ["/", "/first", "/second"])
+        assert.strictEqual(root.text(), "Home")
+        assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
 
-      root.send(Message.Commit())
-      yield* TestHost.settle
-      assert.strictEqual(root.text(), "Second")
-      assert.deepStrictEqual(summary(), [
-        [0, "/", "Home"],
-        [2, "/second", "Second"]
-      ])
-    }).pipe(
-      Effect.provide(Router.make({
-        routes,
-        history,
-        onSettled: (done) => settled.push(done)
-      })),
-      Effect.provide(TestHost.layer())
+        root.send(Message.Commit())
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Second")
+        assert.deepStrictEqual(summary(), [
+          [0, "/", "Home"],
+          [2, "/second", "Second"]
+        ])
+      })
     )
   })
 

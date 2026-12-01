@@ -90,7 +90,6 @@ import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import type * as Fiber from "../Fiber.ts"
-import { constVoid } from "../Function.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
@@ -1201,11 +1200,15 @@ export const subscription = <U extends Routes, Msg>(
  * @category subscriptions
  * @since 4.2.0
  */
-export const unsettled: Subscription.Subscription<never, Router> = /*#__PURE__*/ Subscription.direct(
-  "effect/ui/Router/unsettled",
-  undefined,
-  undefined,
-  (context) => engines.get(Context.get(context, Router))?.hold() ?? constVoid
+export const unsettled: Subscription.Subscription<never, Router> = /*#__PURE__*/ Object.assign(
+  Subscription.make("effect/ui/Router/unsettled", Stream.never),
+  {
+    // Attached synchronously, so releasing it in an `update` settles in that update's flush.
+    [services.direct]: (context: Context.Context<never>) => {
+      const engine = engines.get(Context.get(context as Context.Context<Router>, Router))
+      return engine && { initial: Effect.void, close: engine.hold() }
+    }
+  }
 )
 
 // ---------------------------------------------------------------------------
@@ -2637,10 +2640,8 @@ const build = (
       },
       hold: () => {
         unsettled++
-        let held = true
         return () => {
-          if (held) unsettled--
-          held = false
+          unsettled--
         }
       },
       listen: (f) => {
