@@ -7989,59 +7989,42 @@ export const updateContext: {
 ): Channel<OutElem, InElem, OutErr, InErr, OutDone, InDone, R2> =>
   fromTransform((upstream, scope) =>
     Effect.withFiber((fiber) => {
+      const token = {}
       const startupContext = fiber.context
       const startupUpdated: Context.Context<never> = f(startupContext as Context.Context<R2>)
-      let ambientByFiber: WeakMap<Fiber.Fiber<any, any>, Context.Context<never>> | undefined
-      let activeContexts: Array<Context.Context<never>> | undefined
       const wrappedUpstream = Effect.withFiber((upstreamFiber) => {
-        let ambient: Context.Context<never> | undefined
-        if (ambientByFiber !== undefined) {
-          let current: FiberImpl<any, any> | undefined = upstreamFiber as FiberImpl<any, any>
-          while (current !== undefined) {
-            ambient = ambientByFiber.get(current)
-            if (ambient !== undefined) break
-            current = current._parent
+        const impl = upstreamFiber as FiberImpl<any, any>
+        let entry = impl._ambient
+        while (entry !== undefined) {
+          if (entry.token === token) {
+            const prevContext = impl.context
+            const prevAmbient = impl._ambient
+            const changed = prevContext !== entry.context
+            impl._ambient = entry.prev
+            if (changed) impl.setContext(entry.context)
+            onExitUnsafe(impl, () => {
+              if (changed) impl.setContext(prevContext)
+              impl._ambient = prevAmbient
+              return undefined
+            })
+            return upstream
           }
+          entry = entry.prev
         }
-        ambient ??= activeContexts !== undefined && activeContexts.length > 0
-          ? activeContexts[activeContexts.length - 1]
-          : startupContext
-        if (upstreamFiber.context === ambient) return upstream
-        const prev = upstreamFiber.context
-        upstreamFiber.setContext(ambient)
-        onExitUnsafe(upstreamFiber, () => {
-          upstreamFiber.setContext(prev)
-          return undefined
-        })
         return upstream
       })
       const runWithUpdated = <A, E>(effect: Effect.Effect<A, E, any>): Effect.Effect<A, E, R2> =>
         Effect.withFiber((pullFiber) => {
-          const prev = pullFiber.context
+          const impl = pullFiber as FiberImpl<any, any>
+          const prev = impl.context
           const next: Context.Context<never> = prev === startupContext ? startupUpdated : f(prev as any)
-          const changed = prev !== next
-          const trackAmbient = prev !== startupContext || (activeContexts !== undefined && activeContexts.length > 0)
-          if (!changed && !trackAmbient) return effect
-          let prevAmbient: Context.Context<never> | undefined
-          if (trackAmbient) {
-            ambientByFiber ??= new WeakMap()
-            activeContexts ??= []
-            prevAmbient = ambientByFiber.get(pullFiber)
-            ambientByFiber.set(pullFiber, prev)
-            activeContexts.push(prev)
-          }
-          if (changed) pullFiber.setContext(next)
-          onExitUnsafe(pullFiber, () => {
-            if (changed) pullFiber.setContext(prev)
-            if (trackAmbient) {
-              if (prevAmbient === undefined) {
-                ambientByFiber!.delete(pullFiber)
-              } else {
-                ambientByFiber!.set(pullFiber, prevAmbient)
-              }
-              const index = activeContexts!.lastIndexOf(prev)
-              if (index !== -1) activeContexts!.splice(index, 1)
-            }
+          if (prev === next) return effect
+          const prevAmbient = impl._ambient
+          impl._ambient = { token, context: prev, prev: prevAmbient }
+          impl.setContext(next)
+          onExitUnsafe(impl, () => {
+            impl.setContext(prev)
+            impl._ambient = prevAmbient
             return undefined
           })
           return effect

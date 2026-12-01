@@ -537,6 +537,13 @@ const captureAsyncContext = (): AsyncContext | undefined =>
 export const getCurrentFiber = (): Fiber.Fiber<any, any> | undefined => (globalThis as any)[currentFiberTypeId]
 
 /** @internal */
+export interface AmbientContextEntry {
+  readonly token: object
+  readonly context: Context.Context<never>
+  readonly prev: AmbientContextEntry | undefined
+}
+
+/** @internal */
 export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
   constructor(
     context: Context.Context<never>,
@@ -557,6 +564,7 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
     this._running = false
     this._deferredInterrupt = false
     this._parent = undefined
+    this._ambient = parent?._ambient
     this._asyncContext = undefined
     this.cache.runtimeMetrics?.recordFiberStart(this.context)
     this.supervisor = this.cache.supervisor
@@ -581,6 +589,7 @@ export class FiberImpl<A = any, E = any> implements Fiber.Fiber<A, E> {
   declare _running: boolean
   declare _deferredInterrupt: boolean
   declare _parent: FiberImpl<any, any> | undefined
+  declare _ambient: AmbientContextEntry | undefined
   declare _asyncContext: AsyncContext | undefined
 
   // set in setContext
@@ -1818,6 +1827,7 @@ export const raceAll = <Eff extends Effect.Effect<any, any, any>>(
         // Register the fiber before it runs, so a race it settles during its
         // first step interrupts it.
         const fiber = new FiberImpl(parent.context)
+        fiber._ambient = (parent as FiberImpl)._ambient
         fibers.add(fiber)
         fiber.addObserver((exit) => {
           fibers.delete(fiber)
@@ -1858,6 +1868,7 @@ export const raceAllFirst = <Eff extends Effect.Effect<any, any, any>>(
         // Register the fiber before it runs, so a race it settles during its
         // first step interrupts it.
         const fiber = new FiberImpl(parent.context)
+        fiber._ambient = (parent as FiberImpl)._ambient
         fibers.add(fiber)
         fiber.addObserver((exit) => {
           fibers.delete(fiber)

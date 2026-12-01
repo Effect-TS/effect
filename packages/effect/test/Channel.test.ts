@@ -932,36 +932,54 @@ describe("Channel", () => {
       Effect.gen(function*() {
         const readServices = Effect.all([Effect.serviceOption(A), Effect.serviceOption(B)])
         const downstream = Channel.contextWith((startup: Context.Context<never>) =>
-          Channel.mapEffect(
-            Channel.identity<unknown, never, void>(),
-            (upstream) =>
-              Effect.map(readServices, (pull) => ({
-                startup: [Context.getOption(startup, A), Context.getOption(startup, B)],
-                upstream,
-                pull
-              }))
+          Channel.fromTransform((upstream) =>
+            Effect.gen(function*() {
+              const gate = yield* Deferred.make<void>()
+              let worker: Fiber.Fiber<unknown, unknown> | undefined
+              return Effect.suspend(() => {
+                if (worker === undefined) {
+                  return Effect.flatMap(
+                    Effect.forkDetach(
+                      Effect.andThen(
+                        Deferred.await(gate),
+                        Effect.zipWith(upstream, readServices, (upstreamServices, pull) => ({
+                          startup: [Context.getOption(startup, A), Context.getOption(startup, B)],
+                          upstream: upstreamServices,
+                          pull
+                        }))
+                      )
+                    ),
+                    (fiber) => {
+                      worker = fiber
+                      return Effect.succeed("ack" as const)
+                    }
+                  )
+                }
+                return Effect.andThen(Deferred.succeed(gate, undefined), Fiber.join(worker))
+              })
+            })
           )
         )
-        const forkUpstream = Channel.fromTransform((upstream) =>
-          Effect.succeed(Effect.flatMap(Effect.forkChild(upstream), Fiber.join))
-        )
         const channel = Channel.fromEffect(readServices).pipe(
-          Channel.pipeTo(Channel.updateContext(downstream, (_: Context.Context<never>) => Context.make(B, "b"))),
-          Channel.pipeTo(Channel.updateContext(forkUpstream, (ctx: Context.Context<never>) => ctx))
+          Channel.pipeTo(Channel.updateContext(Channel.identity(), (ctx: Context.Context<never>) => ctx)),
+          Channel.pipeTo(Channel.updateContext(downstream, (_: Context.Context<never>) => Context.make(B, "b")))
         )
-        const [emitted, after] = yield* Effect.scoped(
+        const [ack, emitted, after] = yield* Effect.scoped(
           Effect.gen(function*() {
             const scope = yield* Effect.scope
             const pull = yield* Channel.toPullScoped(channel, scope).pipe(Effect.provideService(A, "startup"))
-            return yield* Effect.zip(pull, readServices).pipe(Effect.provideService(A, "pull"))
+            const first = yield* pull.pipe(Effect.provideService(A, "first"))
+            const [second, caller] = yield* Effect.zip(pull, readServices).pipe(Effect.provideService(A, "second"))
+            return [first, second, caller] as const
           })
         )
+        assert.strictEqual(ack, "ack")
         assert.deepStrictEqual(emitted, {
           startup: [Option.none(), Option.some("b")],
-          upstream: [Option.some("pull"), Option.none()],
+          upstream: [Option.some("first"), Option.none()],
           pull: [Option.none(), Option.some("b")]
         })
-        assert.deepStrictEqual(after, [Option.some("pull"), Option.none()])
+        assert.deepStrictEqual(after, [Option.some("second"), Option.none()])
       }))
   })
 
