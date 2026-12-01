@@ -21,8 +21,9 @@ const pointerEvents: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Fires `event` at the capture listeners, then at the bubble ones, and
- * returns whether one cancelled the default.
+ * Fires `event` on `target` at the capture listeners, then at the bubble ones,
+ * and returns whether one cancelled the default. Native window events are not
+ * cancelable, so `preventDefault` is a no-op there.
  *
  * `listening` is asked for a phase's listeners as the phase starts, as a
  * browser reads them, so a bubble listener the capture phase added hears the
@@ -33,26 +34,29 @@ const pointerEvents: ReadonlySet<string> = new Set([
  * @internal
  */
 export const fire = (
+  target: "document" | "window",
   event: string,
   given: object | undefined,
   listening: (capture: boolean) => Iterable<Listener>
 ): boolean => {
-  const defaults = event === "keydown" || event === "keyup"
+  const defaults = target === "window"
+    ? event === "scroll"
+      ? scroll
+      : event === "resize"
+      ? resize
+      : undefined
+    : event === "keydown" || event === "keyup"
     ? key
     : event === "mousedown" || event === "mouseup"
     ? scene.mouse
     : pointerEvents.has(event)
     ? scene.pointer
-    : event === "scroll"
-    ? scroll
-    : event === "resize"
-    ? resize
     : undefined
   const prevented = (given as { readonly defaultPrevented?: unknown } | undefined)
     ?.defaultPrevented === true
   let cancelled = false
   const preventDefault = () => {
-    cancelled = true
+    if (target !== "window") cancelled = true
   }
   for (const capture of [true, false]) {
     for (const listener of listening(capture)) {

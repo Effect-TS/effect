@@ -670,7 +670,7 @@ class StepsImpl extends internal.SceneCursor {
       (state) => {
         let out = state
         let heard = false
-        cancelled = fireGlobal.fire(event, given, (capture) => {
+        cancelled = fireGlobal.fire(target, event, given, (capture) => {
           const sub = out.declared().find((sub) => {
             const declared = globalEvents.listenerOf(sub)
             return declared !== undefined && declared.target === target &&
