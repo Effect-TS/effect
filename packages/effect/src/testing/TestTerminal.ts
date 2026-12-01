@@ -147,7 +147,7 @@ export const make = (options?: TestTerminal.Options): Effect.Effect<TestTerminal
     const columns = options?.columns ?? 80
     const rows = options?.rows ?? 24
     let open = options?.open === true
-    const script: Array<Terminal.UserInput> = []
+    let script: Array<Terminal.UserInput> = []
     const readers = new Set<Queue.Queue<Terminal.UserInput, Cause.Done>>()
     const output: Array<string> = []
 
@@ -155,16 +155,9 @@ export const make = (options?: TestTerminal.Options): Effect.Effect<TestTerminal
     // waits for more input in open mode.
     const deliver = () => {
       for (const reader of readers) {
-        let ended = !open
-        while (script.length > 0) {
-          const input = script.shift()!
-          Queue.offerUnsafe(reader, input)
-          if (isQuitKey(input)) {
-            ended = true
-            break
-          }
-        }
-        if (!ended) return
+        const quit = script.findIndex(isQuitKey)
+        Queue.offerAllUnsafe(reader, script.splice(0, quit === -1 ? script.length : quit + 1))
+        if (quit === -1 && open) return
         Queue.endUnsafe(reader)
         readers.delete(reader)
       }
@@ -172,7 +165,7 @@ export const make = (options?: TestTerminal.Options): Effect.Effect<TestTerminal
 
     const enqueue = (inputs: ReadonlyArray<Terminal.UserInput>) =>
       Effect.sync(() => {
-        script.push(...inputs)
+        script = script.concat(inputs)
         deliver()
       })
 
@@ -186,7 +179,8 @@ export const make = (options?: TestTerminal.Options): Effect.Effect<TestTerminal
         Effect.map(Queue.clear(reader), (unread) => {
           readers.delete(reader)
           Queue.endUnsafe(reader)
-          script.unshift(...unread)
+          script = unread.concat(script)
+          deliver()
         })
     )
 
@@ -210,7 +204,10 @@ export const make = (options?: TestTerminal.Options): Effect.Effect<TestTerminal
     const terminal = Terminal.make({
       columns: Effect.succeed(columns),
       rows: Effect.succeed(rows),
-      size: Effect.tap(Queue.make<Terminal.Size, Cause.Done>(), (queue) => Queue.offer(queue, { columns, rows })),
+      size: Effect.acquireRelease(
+        Effect.tap(Queue.make<Terminal.Size, Cause.Done>(), (queue) => Queue.offer(queue, { columns, rows })),
+        Queue.end
+      ),
       readInput,
       readLine,
       display: (text) =>
@@ -327,7 +324,7 @@ const isQuitKey = ({ key }: Terminal.UserInput): boolean =>
   key.name === "escape" || (key.ctrl && (key.name === "c" || key.name === "d"))
 
 const keyInput = (name: string, modifiers?: TestTerminal.Modifiers): Terminal.UserInput => ({
-  input: name.length === 1 ? Option.some(name) : Option.none(),
+  input: Array.from(name).length === 1 ? Option.some(name) : Option.none(),
   key: {
     name,
     ctrl: modifiers?.ctrl === true,

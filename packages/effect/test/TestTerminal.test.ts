@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Fiber, Terminal } from "effect"
+import { Effect, Exit, Fiber, Scope, Terminal } from "effect"
 import { TestTerminal } from "effect/testing"
 
 describe("TestTerminal", () => {
@@ -22,5 +22,18 @@ describe("TestTerminal", () => {
       yield* TestTerminal.endInput
 
       assert.strictEqual(yield* Fiber.join(fiber), "partial")
+    }).pipe(Effect.provide(TestTerminal.layer({ open: true }))))
+
+  it.effect("input left unread by a closed reader goes to the next waiting reader", () =>
+    Effect.gen(function*() {
+      const terminal = yield* Terminal.Terminal
+      const scope = yield* Scope.make()
+      yield* Scope.provide(terminal.readInput, scope)
+      yield* TestTerminal.inputText("x\n")
+      const fiber = yield* Effect.forkChild(terminal.readLine)
+      yield* Effect.yieldNow
+      yield* Scope.close(scope, Exit.void)
+
+      assert.strictEqual(yield* Fiber.join(fiber), "x")
     }).pipe(Effect.provide(TestTerminal.layer({ open: true }))))
 })
