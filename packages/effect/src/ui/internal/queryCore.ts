@@ -355,6 +355,7 @@ export interface Persistence {
     result: AsyncResult.AsyncResult<any, any>,
     report: (problem: Query.Problem.Any) => void
   ) => void
+  readonly flush: () => void
 }
 
 /** @internal */
