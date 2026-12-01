@@ -955,9 +955,9 @@ const build = (
  * `catchAll`: it ranks last, and a required search field that fails to
  * decode resolves to it, so `parse` returns a route for every URL under the
  * base and the Model never holds an `Option`. A malformed percent-escape in
- * the path or search resolves to it too, with the malformed segment kept as
- * written in `params["*"]`. Without one, `parse` returns `Option.none()` for
- * such URLs and `catchAll` is `undefined`.
+ * the path or search resolves to it too, with malformed path segments kept
+ * as written in `params["*"]`. Without one, `parse` returns `Option.none()`
+ * for such URLs and `catchAll` is `undefined`.
  *
  * **Gotchas**
  *
