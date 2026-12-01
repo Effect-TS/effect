@@ -1692,8 +1692,9 @@ const commandLayers = Layer.mergeAll(
  * subtree, because which instances the navigation unmounts is only known
  * after it. On back and forward, an instance created for the entry adopts its
  * saved state, so only the re-keyed subtree is restored, and an instance that
- * stayed mounted keeps its own. As with hydration, `init` is replayed and
- * every one of its Commands runs. A component's `restore` option in
+ * stayed mounted keeps its own. As with hydration, `init` is replayed for
+ * its Commands, but a restored instance skips those marked with
+ * `Command.skipOnRestore`. A component's `restore` option in
  * `Component.define` keeps it out of the snapshot, or saves another Model in
  * place of its own. An owner of shared state whose `shares` has `collects`
  * also saves the message its readers' reports last sent, and a restored owner

@@ -1909,8 +1909,9 @@ export const withParentSpan: {
 )
 
 /**
- * Marks a Command so that `init` issuing it on Back or forward doesn't run
- * it. Every other mount runs it, hydration included.
+ * Marks a Command so that `init` doesn't run it when the instance adopts
+ * state saved in a history entry, on Back, forward or a reload. A fresh
+ * mount, or hydration from the server's state, runs it.
  *
  * **When to use**
  *
@@ -1921,8 +1922,8 @@ export const withParentSpan: {
  * **Details**
  *
  * Works on issued and unmatched Commands of both kinds, on either side of
- * `match` and `map`. Only history restore reads it, and an instance with
- * `restore: false` or no saved state starts from `init` and runs it. Sets
+ * `match` and `map`. Only history restore reads it: an instance with
+ * `restore: false`, no saved state or state that doesn't decode runs it. Sets
  * `skipOnRestore` on the issued Command, so a Story test can assert it.
  *
  * **Example** (Starting a checkout once per visit)
