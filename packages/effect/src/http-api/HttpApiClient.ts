@@ -744,16 +744,15 @@ export const group = <
 }
 
 /**
- * Builds a typed client for an `HttpApiGroup` that is not part of an
- * `HttpApi`, using the `HttpClient` service.
+ * Builds a typed client for an `HttpApiGroup` without an `HttpApi`.
  *
  * **Details**
  *
- * `HttpClient` and client middleware are resolved when the client is built, so
- * the returned methods only require the services of the endpoint schemas and
- * of a streaming request body. Client middleware receives the group that was
- * passed in. The group's `topLevel` setting has no effect. `transformResponse`
- * must preserve the success, error and service types of the decoded response.
+ * Building the client requires `HttpClient` and any required client
+ * middleware. Its methods only require the services of the endpoint schemas and
+ * of streaming request bodies. Middleware receives the group as passed in, and
+ * `topLevel` is ignored. `transformResponse` must preserve the response's
+ * success, error and service types.
  *
  * **Example** (Defining a client service)
  *
@@ -776,11 +775,11 @@ export const group = <
  * class TodoClient extends Context.Service<TodoClient>()("app/TodoClient", {
  *   make: HttpApiClient.fromGroup(Todos, { baseUrl: "https://api.example.com" })
  * }) {
- *   // Requires HttpClient
+ *   // Requires HttpClient to build
  *   static readonly layer = Layer.effect(TodoClient, TodoClient.make)
  * }
  *
- * // Requires only TodoClient
+ * // Calling a method requires only TodoClient
  * const program = Effect.gen(function*() {
  *   const todos = yield* TodoClient
  *   return yield* todos.findById({ params: { id: 123 } })
