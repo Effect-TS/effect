@@ -1,4 +1,4 @@
-import { PgClient, type PgConnection, PgPool } from "@effect/sql-pg"
+import { PgClient, PgConnection, PgPool } from "@effect/sql-pg"
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Clock, Effect, Exit, Fiber, Latch, Option, Queue, Redacted, References, Schedule, Tracer } from "effect"
 import type * as Duration from "effect/Duration"
@@ -348,6 +348,25 @@ describe("PgPool connection spans", () => {
         span.attributes.get("server.port")
       ], expected)
     }).pipe(Effect.withTracer(tracer), Effect.provide(Reactivity.layer))
+  })
+
+  it.effect("parents a connection opened by a pooled password provider under the provider's span", () => {
+    const { isRoot, named, tracer } = recording()
+    return Effect.scoped(Effect.gen(function*() {
+      const nested = Effect.scoped(PgConnection.make({ username: "test", stream: emptyQueryStream }))
+      const pool = yield* PgPool.make({
+        username: "test",
+        stream: emptyQueryStream,
+        password: nested.pipe(Effect.orDie, Effect.as(Redacted.make("pw")), Effect.withSpan("resolve password"))
+      })
+      yield* pool.get
+      const [provider] = named("resolve password")
+      // The pool's attempt starts first; the provider's connection opens inside it.
+      const [outer, inner] = named("sql.connect")
+      assert.isTrue(isRoot(outer))
+      assert.isFalse(isRoot(inner))
+      assert.strictEqual(Option.getOrThrow(inner.parent).spanId, provider.spanId)
+    })).pipe(Effect.withTracer(tracer))
   })
 
   it.effect("overrides queryTextValues span names with SpanNameGenerator while keeping attributes", () => {

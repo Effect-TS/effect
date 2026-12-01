@@ -426,7 +426,9 @@ export const make = (options: Config): Effect.Effect<PgConnection, SqlError, Sco
               span.attribute("server.address", config.host)
               span.attribute("server.port", config.port)
             }
-            return Effect.onExit(restore(Effect.withParentSpan(attempt, span)), (exit) => {
+            // The root flag belongs to this attempt only, not connections opened inside it.
+            const scoped = attempt.pipe(Effect.withParentSpan(span), Effect.provideService(rootConnectSpan, false))
+            return Effect.onExit(restore(scoped), (exit) => {
               // The span gets a sanitized failure so exporters never see error text.
               let spanExit: Exit.Exit<unknown, unknown> = Exit.void
               if (Exit.isSuccess(exit)) {
