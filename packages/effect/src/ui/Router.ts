@@ -1684,9 +1684,9 @@ const commandLayers = Layer.mergeAll(
  * The Router resolves every href through `routes`: redirects and a trailing
  * slash are replaced with the canonical URL, and an href the routes don't
  * parse is a full page load. The Layer dies when the routes don't parse the
- * start URL, so declare a `"/*"` route. It implements blocking, history
- * restore and the settle timing; a host adds scroll, announcements and focus
- * in `onSettled`.
+ * start URL; a `"/*"` route covers every URL under the base. It implements
+ * blocking, history restore and the settle timing; a host adds scroll,
+ * announcements and focus in `onSettled`.
  *
  * History restore: unless `restore` is `false`, before leaving an entry,
  * the Router saves the encoded state of every mounted instance by path: its
