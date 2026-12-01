@@ -874,14 +874,6 @@ const WaitBeforeContextGrace = wait(
   MenuMessage.CompletedWaitBeforeContextGrace
 )
 
-const clearClosed = (model: MenuModel): MenuModel =>
-  UiStruct.evolve(model, {
-    openMethod: null,
-    active: null,
-    activeByKey: false,
-    pressing: false
-  })
-
 interface Reads {
   readonly props: MenuProps
   readonly reads: Shared
@@ -2652,8 +2644,16 @@ export const Menu = Html.component({
   }),
   update: {
     PressedTrigger: ($, { key, pointerType, triggerId }) => pressTrigger($, methodOf(pointerType), key, triggerId),
-    ReleasedTrigger: ($) => $.props.open ? $.evolve({ pressing: false }) : clearClosed($.model),
-    BlurredTrigger: ($) => $.props.open ? $.model : clearClosed($.model),
+    ReleasedTrigger: ($) => $.evolve({ pressing: false }),
+    BlurredTrigger: ($) =>
+      $.props.open
+        ? $.model
+        : $.evolve({
+          openMethod: null,
+          active: null,
+          activeByKey: false,
+          pressing: false
+        }),
     PressedContextTrigger: ($, { key, pointerType, triggerId, x, y }) => {
       const point = contextPoint(x, y, pointerType)
       const { justOpened, openMethod, trigger } = $.model

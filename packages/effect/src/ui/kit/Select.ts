@@ -569,14 +569,6 @@ type SelectUpdate<V extends string> = Component.Update<
 
 const Trigger = Html.ref("SelectTrigger", "button")
 
-const clearClosed = (model: SelectModel): SelectModel =>
-  UiStruct.evolve(model, {
-    openMethod: null,
-    active: null,
-    activeByKey: false,
-    pressing: false
-  })
-
 const selectedIndexOf = (props: SelectProps): number => {
   const values = valuesOf(props)
   return props.items.findIndex((item) => values.includes(item.value))
@@ -1428,8 +1420,16 @@ export const makeSelect = <V extends string>(
     }),
     update: {
       PressedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
-      ReleasedTrigger: ($) => $.props.open ? $.evolve({ pressing: false }) : clearClosed($.model),
-      BlurredTrigger: ($) => $.props.open ? $.model : clearClosed($.model),
+      ReleasedTrigger: ($) => $.evolve({ pressing: false }),
+      BlurredTrigger: ($) =>
+        $.props.open
+          ? $.model
+          : $.evolve({
+            openMethod: null,
+            active: null,
+            activeByKey: false,
+            pressing: false
+          }),
       ClickedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
       PressedTriggerKey: ($, { key }) => {
         const props = $.props
