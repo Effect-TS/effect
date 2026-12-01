@@ -255,7 +255,7 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
       const paint = (
         session: string,
         seq: number
-      ): Effect.Effect<BrowserHost.Painted | undefined> =>
+      ): Effect.Effect<Control.Paused | undefined> =>
         lock.withPermit(Effect.uninterruptible(Effect.suspend(() => {
           const root = roots.get(session)
           const state = history.at(session, seq)
@@ -265,19 +265,17 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
             : unpause).pipe(
               Effect.andThen(root.pause(state)),
               Effect.map((painted) => {
-                paused = {
-                  root,
-                  at: {
-                    session,
-                    seq,
-                    fellBack: painted.fellBack,
-                    fallbacks: painted.fallbacks,
-                    skipped: painted.skipped
-                  }
+                const at = {
+                  session,
+                  seq,
+                  fellBack: painted.fellBack,
+                  fallbacks: painted.fallbacks,
+                  skipped: painted.skipped
                 }
+                paused = { root, at }
                 if (painted.topLayer) raisePanel()
                 changed()
-                return painted
+                return at
               })
             )
         })))

@@ -98,6 +98,8 @@ const visit = async (page, url) => {
   return frame
 }
 
+const dialogUnderPanel = (scene) => scene.copy?.dialog.popover === true && scene.panelOnTop
+
 // Pauses at the entry that opened the dialog, so the copy shows it and the menu.
 const pause = async (page, frame) => {
   await frame.getByRole("button", { name: "Time travel", exact: true }).click({
@@ -106,10 +108,7 @@ const pause = async (page, frame) => {
   await frame.getByRole("button", { name: "Resume the live page" }).waitFor()
   await frame.locator(".row-button", { hasText: "ClickedOpenDialog" }).first()
     .click()
-  return settle(
-    page,
-    (scene) => scene.copy?.dialog.popover === true && scene.panelOnTop
-  )
+  return settle(page, dialogUnderPanel)
 }
 
 await run("pause", async ({ browser, expect, failures, url }) => {
@@ -226,7 +225,7 @@ await run("pause", async ({ browser, expect, failures, url }) => {
   const [shadow, shadowFrame] = await open("pause.html?shadow")
   const inShadow = await pause(shadow, shadowFrame)
   expect(
-    inShadow.copy?.dialog.popover === true && inShadow.panelOnTop,
+    dialogUnderPanel(inShadow),
     "the panel stays above the copy's dialog when the app is in a shadow root",
     inShadow
   )
