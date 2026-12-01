@@ -35,7 +35,6 @@ jobs:
           report_file="$(mktemp)"
           trap 'rm -f "${report_file}"' EXIT
 
-          # write_report <output name> <artifact path> <max bytes> <max lines> <label> <awk validator>
           write_report() {
             local name="$1" source="$2" max_bytes="$3" max_lines="$4" label="$5" validator="$6"
             local source_valid=true byte_count line_count delimiter
