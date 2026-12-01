@@ -126,7 +126,7 @@ export type Entry =
   | {
     readonly _tag: "Serialized"
     readonly encoded: unknown
-    readonly codecFor: RpcSerialization.CodecFor | undefined
+    readonly codec: RpcSerialization.CodecFor | undefined
   }
 
 const Proto = {
@@ -179,10 +179,10 @@ export const serialize = (
       if (entry._tag === "Recorded") {
         return Effect.map(
           Schema.encodeEffect(codecFor(entry.annotation.schema))(entry.value),
-          (encoded) => [id, { _tag: "Serialized", encoded, codecFor }]
+          (encoded) => [id, { _tag: "Serialized", encoded, codec: codecFor }]
         )
       }
-      if (entry.codecFor === undefined || entry.codecFor === codecFor) return Effect.succeed([id, entry])
+      if (entry.codec === undefined || entry.codec === codecFor) return Effect.succeed([id, entry])
       return Effect.fail(
         new Schema.SchemaError(
           new SchemaIssue.InvalidValue({
@@ -209,7 +209,7 @@ export const deserialize = (self: AnnotationMap, codecFor: RpcSerialization.Code
     new Map(
       Array.from(self.entries, ([id, entry]) => [
         id,
-        entry._tag === "Serialized" && entry.codecFor === undefined ? { ...entry, codecFor } : entry
+        entry._tag === "Serialized" && entry.codec === undefined ? { ...entry, codec: codecFor } : entry
       ])
     )
   )
@@ -239,7 +239,7 @@ export const AnnotationMap: Schema.declare<AnnotationMap> = Schema.declare(isAnn
               new Map(
                 Object.entries(record).map((
                   [id, value]
-                ) => [id, { _tag: "Serialized", encoded: value, codecFor: undefined }])
+                ) => [id, { _tag: "Serialized", encoded: value, codec: undefined }])
               )
             )
           ),
@@ -281,10 +281,10 @@ export const get: {
   const entry = self.entries.get(annotation.id)
   if (entry === undefined) return annotation.initial
   if (entry._tag === "Recorded") return entry.value as V
-  if (entry.codecFor === undefined) {
+  if (entry.codec === undefined) {
     throw new Error(`Annotation "${annotation.id}" can't be read: deserialize the annotations first (deserialize)`)
   }
-  return Schema.decodeUnknownSync(entry.codecFor(annotation.schema))(entry.encoded) as V
+  return Schema.decodeUnknownSync(entry.codec(annotation.schema))(entry.encoded) as V
 })
 
 /**
