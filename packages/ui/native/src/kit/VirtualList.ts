@@ -203,6 +203,17 @@ const Message = UiSchema.TaggedEnum({
 
 type Message = typeof Message.Type
 
+// Read once, to keep `Dimensions` and its listener out of the bundle. A copy
+// of `deviceScale` in `internal/asset.ts`: under Metro, sharing it costs
+// `Image` apps more than the copy costs lists.
+const scaled = Subscription.make(
+  "VirtualList.scale",
+  Stream.fromEffect(Native.Device.useSync((device) => {
+    const dimensions = device.module("DeviceInfo")?.getConstants().Dimensions
+    return Message.Scaled({ scale: (dimensions?.window ?? dimensions?.windowPhysicalPixels)?.scale ?? 1 })
+  }))
+)
+
 const Root = Native.ref("VirtualList")
 
 const withRoot = (
@@ -282,12 +293,9 @@ const landed = ({ scale }: Model, offset: number, target: number): boolean =>
   Math.round(offset * scale) === Math.round(Math.fround(Math.fround(target) * scale))
 
 // The row whose native placement maps the core's layout to native's: a
-// waiting request's target, so a jump aims from that row's own pixel, or else
-// the window's first row.
-const placedOf = ({ request, window }: Virtualizer.Plan): number => {
-  const index = request?.index ?? window[0]
-  return index >= window[0] && index < window[1] ? index : window[0]
-}
+// waiting request's target, which its plan's window holds, so a jump aims
+// from that row's own pixel, or else the window's first row.
+const placedOf = ({ request, window }: Virtualizer.Plan): number => request?.index ?? window[0]
 
 // Whether a layout report is for the items the list renders now, rather than
 // a late one from before a dataset or key change.
@@ -698,14 +706,7 @@ export const VirtualList = Native.component({
         "",
         () => Stream.make(Message.Fixed())
       ),
-      // Read once, to keep `Dimensions` and its listener out of the bundle.
-      // A copy of `deviceScale` in `internal/asset.ts`: under Metro, sharing
-      // it costs `Image` apps more than the copy costs lists.
-      Subscription.make("VirtualList.scale", "", () =>
-        Stream.fromEffect(Native.Device.useSync((device) => {
-          const dimensions = device.module("DeviceInfo")?.getConstants?.().Dimensions
-          return Message.Scaled({ scale: (dimensions?.window ?? dimensions?.windowPhysicalPixels)?.scale ?? 1 })
-        })))
+      scaled
     ]
   },
   parts: (p, model) => {
@@ -721,10 +722,8 @@ export const VirtualList = Native.component({
     ) => horizontal ? rect.width : rect.height
 
     // Native pins the headers where the build has the view.
-    const docks = !horizontal &&
-      (globalThis as any).__nativeComponentRegistry__hasComponent?.(
-          "EffectUIStickyHeader"
-        ) === true
+    const docks: boolean = !horizontal &&
+      (globalThis as any).__nativeComponentRegistry__hasComponent?.("EffectUIStickyHeader")
     if (!horizontal && !docks && props.sticky?.length) dev.unpinnedSticky()
 
     const onScroll = (event: Native.ScrollPayload): Message | undefined => {
