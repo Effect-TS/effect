@@ -467,21 +467,18 @@ export const toWebHandler: <E>(
   toWebHandlerWith(Context.empty())
 
 /**
- * Builds a Web `Request` handler from a layer and handler factory, returning the handler with `dispose` and `ready` functions for the layer lifecycle.
+ * Builds a Web `Request` handler from a layer and handler factory, returning `handler`, `ready`, and `dispose` functions.
  *
  * **Details**
  *
  * Every call to `dispose` returns the same promise, which resolves once the
  * layer resources have been released.
  *
- * Every call to `ready` returns the same promise, which resolves once the
- * handler is installed or rejects with the build error.
+ * `ready()` returns a promise that resolves once the handler is installed or
+ * rejects with the build error.
  *
- * The layer is built immediately, so the cost is paid when the handler is
- * created rather than on the first request. A layer that performs asynchronous
- * work while building may still be in progress when the first request arrives,
- * in which case that request waits for the build to finish. If the build fails,
- * every request rejects with the build error.
+ * Layer construction starts immediately. Requests wait for the build to finish
+ * and reject with the build error if it fails.
  *
  * **Gotchas**
  *
@@ -536,8 +533,7 @@ export const toWebHandlerLayerWith = <
       options.middleware
     ) as any
   }))
-  // A failed build must not become an unhandled rejection at startup. Every
-  // request still rejects with the build error below.
+  // Prevent unhandled rejections at startup; ready() and requests still reject.
   readyPromise.catch(constVoid)
   const ready = () => readyPromise
   function handler(
@@ -553,20 +549,18 @@ export const toWebHandlerLayerWith = <
 }
 
 /**
- * Builds a Web `Request` handler for an HTTP server effect using a layer to provide its services, returning the handler with `dispose` and `ready` functions.
+ * Builds a Web `Request` handler for an HTTP server effect using a layer to provide its services, returning `handler`, `ready`, and `dispose` functions.
  *
  * **Details**
  *
  * Every call to `dispose` returns the same promise, which resolves once the
- * layer resources have been released. Every call to `ready` returns the same
- * promise, which resolves once the handler is installed or rejects with the
- * build error.
+ * layer resources have been released.
  *
- * The layer is built immediately, so the cost is paid when the handler is
- * created rather than on the first request. A layer that performs asynchronous
- * work while building may still be in progress when the first request arrives,
- * in which case that request waits for the build to finish. If the build fails,
- * every request rejects with the build error.
+ * `ready()` returns a promise that resolves once the handler is installed or
+ * rejects with the build error.
+ *
+ * Layer construction starts immediately. Requests wait for the build to finish
+ * and reject with the build error if it fails.
  *
  * **Gotchas**
  *
