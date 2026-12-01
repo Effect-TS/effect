@@ -86,13 +86,16 @@ const TypeId = "~effect/testing/TestAnnotation/AnnotationMap"
  *
  * **Details**
  *
- * The values cross process boundaries as cluster envelopes do: each value is
- * serialized with the codec of the transport before the map is encoded
- * ({@link serialize}), carried as it is by the {@link AnnotationMap} schema,
- * and read with the codec it was serialized with on the other side
- * ({@link deserialize}). A value is decoded each time it is read through its
- * annotation, so values whose annotation is unknown on a side are kept, and
- * forwarded as they arrived.
+ * - A map is either decoded or serialized, as a whole. A decoded map holds
+ *   values recorded on this side: {@link add}, {@link merge} and {@link get}
+ *   work with it.
+ * - {@link serialize} encodes every value with the codec of the transport the
+ *   map will cross, as cluster serializes a request payload, and the
+ *   {@link AnnotationMap} schema carries the values as they were encoded.
+ * - A serialized map is only read: once {@link deserialize} gives it the codec
+ *   it was serialized with, {@link get} decodes the value of an annotation
+ *   each time it is read. Values whose annotation is unknown on a side stay in
+ *   it as they are.
  *
  * @stability unstable
  * @category annotations
@@ -101,8 +104,26 @@ const TypeId = "~effect/testing/TestAnnotation/AnnotationMap"
 export interface AnnotationMap extends Inspectable.Inspectable {
   readonly [TypeId]: typeof TypeId
   /** @internal */
-  readonly entries: ReadonlyMap<string, Entry>
+  readonly state: State
 }
+
+/**
+ * The values of an {@link AnnotationMap}: decoded, each with its annotation,
+ * or serialized, with the codec they were serialized with once that is known
+ * ({@link deserialize}).
+ *
+ * @internal
+ */
+export type State =
+  | {
+    readonly _tag: "Decoded"
+    readonly values: ReadonlyMap<string, { readonly annotation: TestAnnotation<any>; readonly value: unknown }>
+  }
+  | {
+    readonly _tag: "Serialized"
+    readonly encoded: Readonly<Record<string, unknown>>
+    readonly codec: RpcSerialization.CodecFor | undefined
+  }
 
 // An annotation value as a codec serialized it, carried as it is: unchanged by
 // JSON and string tree codecs, and as bytes by binary ones, as cluster's
@@ -114,37 +135,27 @@ const OpaqueHole: Schema.declare<any> = Schema.declare((_: unknown): _ is any =>
   toCodec: () => Schema.link<any>()(Schema.Uint8Array, SchemaTransformation.passthrough())
 })
 
-/**
- * A value of an {@link AnnotationMap}: recorded on this side, with its
- * annotation, or serialized, with the codec it was serialized with once that
- * is known ({@link deserialize}).
- *
- * @internal
- */
-export type Entry =
-  | { readonly _tag: "Recorded"; readonly annotation: TestAnnotation<any>; readonly value: unknown }
-  | {
-    readonly _tag: "Serialized"
-    readonly encoded: unknown
-    readonly codec: RpcSerialization.CodecFor | undefined
-  }
-
 const Proto = {
   ...Inspectable.BaseProto,
   [TypeId]: TypeId,
   toJSON(this: AnnotationMap): unknown {
-    return Object.fromEntries(
-      Array.from(
-        this.entries,
-        ([id, entry]) => [id, entry._tag === "Recorded" ? entry.value : entry.encoded]
-      )
-    )
+    return this.state._tag === "Serialized"
+      ? this.state.encoded
+      : Object.fromEntries(Array.from(this.state.values, ([id, { value }]) => [id, value]))
   }
 }
 
-const makeMap = (entries: ReadonlyMap<string, Entry>): AnnotationMap => Object.assign(Object.create(Proto), { entries })
+const makeMap = (state: State): AnnotationMap => Object.assign(Object.create(Proto), { state })
 
 const isAnnotationMap = (u: unknown): u is AnnotationMap => Predicate.hasProperty(u, TypeId)
+
+// The values of a decoded map, which only a decoded map has
+const decodedValues = (self: AnnotationMap, operation: string) => {
+  if (self.state._tag === "Serialized") {
+    throw new Error(`Annotations can't be ${operation} a serialized map: it is only read (get)`)
+  }
+  return self.state.values
+}
 
 /**
  * No annotations.
@@ -153,18 +164,18 @@ const isAnnotationMap = (u: unknown): u is AnnotationMap => Predicate.hasPropert
  * @category annotations
  * @since 4.1.8
  */
-export const empty: AnnotationMap = makeMap(new Map())
+export const empty: AnnotationMap = makeMap({ _tag: "Decoded", values: new Map() })
 
 /**
- * Serializes every annotation value with `codecFor`, the codec of the
- * transport the annotations will cross, as cluster serializes a request
- * payload (`Message.serializeRequest`).
+ * Serializes a map with `codecFor`, the codec of the transport it will cross:
+ * every value, with the schema of its annotation, as cluster serializes a
+ * request payload (`Message.serializeRequest`).
  *
  * **Details**
  *
- * A value that was received serialized is kept as it was received when it was
- * deserialized with the same codec, or not deserialized at all. With another
- * codec it fails: its schema is unknown on this side.
+ * A map that is serialized already is kept as it is when it was serialized
+ * with the same codec, or received and not deserialized; with another codec it
+ * fails, since the schemas of its values are unknown on this side.
  *
  * @stability unstable
  * @category annotations
@@ -173,46 +184,43 @@ export const empty: AnnotationMap = makeMap(new Map())
 export const serialize = (
   self: AnnotationMap,
   codecFor: RpcSerialization.CodecFor
-): Effect.Effect<AnnotationMap, Schema.SchemaError> =>
-  Effect.map(
-    Effect.forEach(self.entries, ([id, entry]): Effect.Effect<readonly [string, Entry], Schema.SchemaError> => {
-      if (entry._tag === "Recorded") {
-        return Effect.map(
-          Schema.encodeEffect(codecFor(entry.annotation.schema))(entry.value),
-          (encoded) => [id, { _tag: "Serialized", encoded, codec: codecFor }]
-        )
-      }
-      if (entry.codec === undefined || entry.codec === codecFor) return Effect.succeed([id, entry])
-      return Effect.fail(
+): Effect.Effect<AnnotationMap, Schema.SchemaError> => {
+  const state = self.state
+  if (state._tag === "Serialized") {
+    return state.codec === undefined || state.codec === codecFor
+      ? Effect.succeed(self)
+      : Effect.fail(
         new Schema.SchemaError(
           new SchemaIssue.InvalidValue({
-            message: `Annotation "${id}" was serialized with another codec, and its schema is unknown here`
+            message: "The annotations were serialized with another codec, and their schemas are unknown here"
           })
         )
       )
-    }),
-    (entries) => makeMap(new Map(entries))
+  }
+  return Effect.map(
+    Effect.forEach(
+      state.values,
+      ([id, { annotation, value }]) =>
+        Effect.map(Schema.encodeEffect(codecFor(annotation.schema))(value), (encoded) => [id, encoded] as const)
+    ),
+    (entries) => makeMap({ _tag: "Serialized", encoded: Object.fromEntries(entries), codec: codecFor })
   )
+}
 
 /**
- * Records `codecFor` as the codec the serialized annotation values were
- * serialized with, so they can be read, as cluster keeps the codec of an
- * incoming request (`IncomingRequest.codecFor`). Values whose codec is known
- * already keep it.
+ * Gives a serialized map the codec it was serialized with, `codecFor`, so its
+ * values can be read, as cluster keeps the codec of an incoming request
+ * (`IncomingRequest.codecFor`). A map whose codec is known already, and a
+ * decoded map, are kept as they are.
  *
  * @stability unstable
  * @category annotations
  * @since 4.1.8
  */
 export const deserialize = (self: AnnotationMap, codecFor: RpcSerialization.CodecFor): AnnotationMap =>
-  makeMap(
-    new Map(
-      Array.from(self.entries, ([id, entry]) => [
-        id,
-        entry._tag === "Serialized" && entry.codec === undefined ? { ...entry, codec: codecFor } : entry
-      ])
-    )
-  )
+  self.state._tag === "Serialized" && self.state.codec === undefined
+    ? makeMap({ ...self.state, codec: codecFor })
+    : self
 
 /**
  * The schema of {@link AnnotationMap}: each annotation value under the
@@ -220,8 +228,8 @@ export const deserialize = (self: AnnotationMap, codecFor: RpcSerialization.Code
  *
  * **Details**
  *
- * Encoding fails when a value is not serialized. A decoded map holds the values
- * as they were received, to be read after {@link deserialize}.
+ * Encoding a map that is not serialized fails. A decoded map is serialized,
+ * to be read after {@link deserialize}.
  *
  * @stability unstable
  * @category annotations
@@ -233,30 +241,15 @@ export const AnnotationMap: Schema.declare<AnnotationMap> = Schema.declare(isAnn
     Schema.link<AnnotationMap>()(
       Schema.Record(Schema.String, OpaqueHole),
       SchemaTransformation.transformEffect({
-        decode: (record) =>
-          Effect.succeed<AnnotationMap>(
-            makeMap(
-              new Map(
-                Object.entries(record).map((
-                  [id, value]
-                ) => [id, { _tag: "Serialized", encoded: value, codec: undefined }])
-              )
+        decode: (encoded) => Effect.succeed(makeMap({ _tag: "Serialized", encoded, codec: undefined })),
+        encode: (annotations) =>
+          annotations.state._tag === "Serialized"
+            ? Effect.succeed(annotations.state.encoded)
+            : Effect.fail(
+              new SchemaIssue.InvalidValue({
+                message: "The annotations are not serialized: serialize them first (serialize)"
+              })
             )
-          ),
-        encode: (annotations) => {
-          const record: Record<string, unknown> = {}
-          for (const [id, entry] of annotations.entries) {
-            if (entry._tag === "Recorded") {
-              return Effect.fail(
-                new SchemaIssue.InvalidValue({
-                  message: `Annotation "${id}" is not serialized: serialize the annotations first (serialize)`
-                })
-              )
-            }
-            record[id] = entry.encoded
-          }
-          return Effect.succeed(record)
-        }
       })
     )
 })
@@ -266,9 +259,9 @@ export const AnnotationMap: Schema.declare<AnnotationMap> = Schema.declare(isAnn
  *
  * **Details**
  *
- * A value that was received serialized is decoded with the codec it was
- * serialized with each time it is read, and throws when it can't be decoded,
- * or when the map was not deserialized ({@link deserialize}).
+ * The value of a serialized map is decoded with the codec it was serialized
+ * with each time it is read, and throws when it can't be decoded, or when the
+ * map was not deserialized ({@link deserialize}).
  *
  * @stability unstable
  * @category annotations
@@ -278,18 +271,21 @@ export const get: {
   <V>(annotation: TestAnnotation<V>): (self: AnnotationMap) => V
   <V>(self: AnnotationMap, annotation: TestAnnotation<V>): V
 } = dual(2, <V>(self: AnnotationMap, annotation: TestAnnotation<V>): V => {
-  const entry = self.entries.get(annotation.id)
-  if (entry === undefined) return annotation.initial
-  if (entry._tag === "Recorded") return entry.value as V
-  if (entry.codec === undefined) {
+  const state = self.state
+  if (state._tag === "Decoded") {
+    const recorded = state.values.get(annotation.id)
+    return recorded === undefined ? annotation.initial : recorded.value as V
+  }
+  if (!Object.hasOwn(state.encoded, annotation.id)) return annotation.initial
+  if (state.codec === undefined) {
     throw new Error(`Annotation "${annotation.id}" can't be read: deserialize the annotations first (deserialize)`)
   }
-  return Schema.decodeUnknownSync(entry.codec(annotation.schema))(entry.encoded) as V
+  return Schema.decodeUnknownSync(state.codec(annotation.schema))(state.encoded[annotation.id]) as V
 })
 
 /**
  * Records `value` for an annotation, combining it with any value already
- * recorded.
+ * recorded. A serialized map is only read, so recording on it throws.
  *
  * @stability unstable
  * @category annotations
@@ -299,27 +295,25 @@ export const add: {
   <V>(annotation: TestAnnotation<V>, value: V): (self: AnnotationMap) => AnnotationMap
   <V>(self: AnnotationMap, annotation: TestAnnotation<V>, value: V): AnnotationMap
 } = dual(3, <V>(self: AnnotationMap, annotation: TestAnnotation<V>, value: V): AnnotationMap => {
-  const entries = new Map(self.entries)
-  entries.set(annotation.id, {
-    _tag: "Recorded",
-    annotation,
-    value: annotation.combine(get(self, annotation), value)
-  })
-  return makeMap(entries)
+  const values = new Map(decodedValues(self, "recorded on"))
+  values.set(annotation.id, { annotation, value: annotation.combine(get(self, annotation), value) })
+  return makeMap({ _tag: "Decoded", values })
 })
 
 /**
- * Combines two sets of annotations: the values recorded in `that` replace
- * the values of the same annotations in `self`.
+ * Combines two maps: the values recorded in `that` replace the values of the
+ * same annotations in `self`. A serialized map is only read, so merging one
+ * throws.
  *
  * @stability unstable
  * @category annotations
  * @since 4.1.8
  */
-export const merge = (self: AnnotationMap, that: AnnotationMap): AnnotationMap =>
-  that.entries.size === 0
-    ? self
-    : makeMap(new Map([...self.entries, ...that.entries]))
+export const merge = (self: AnnotationMap, that: AnnotationMap): AnnotationMap => {
+  const values = decodedValues(self, "merged into")
+  const other = decodedValues(that, "merged from")
+  return other.size === 0 ? self : makeMap({ _tag: "Decoded", values: new Map([...values, ...other]) })
+}
 
 /**
  * Records the annotations of one test, or of setup, while it runs: the runner
