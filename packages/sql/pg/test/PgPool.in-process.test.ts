@@ -774,63 +774,85 @@ describe("PgPool transport capacity", () => {
 })
 
 describe("PgPool unconfirmed cancellation", () => {
-  it.live("rejects queued and follow-up queries on a held checkout after an unconfirmed cancel", () => {
-    const cancelRequestCode = 80_877_102
-    const sockets: Array<Duplex> = []
-    return Effect.scoped(Effect.gen(function*() {
-      const queryStarted = Latch.makeUnsafe()
-      const cancelStarted = Latch.makeUnsafe()
-      let session!: Duplex
-      let cancel!: Duplex
-      let postStartupWrites = 0
+  const cancelRequestCode = 80_877_102
 
+  const makeCancelServer = () => {
+    const queryStarted = Latch.makeUnsafe()
+    const cancelStarted = Latch.makeUnsafe()
+    const sockets: Array<Duplex> = []
+    let session!: Duplex
+    let cancel!: Duplex
+    let postStartupWrites = 0
+
+    const stream = () => {
+      let startup = true
+      const socket = new Duplex({
+        read() {},
+        write(chunk: Buffer, _encoding, callback) {
+          if (startup) {
+            startup = false
+            if (chunk.length >= 8 && chunk.readInt32BE(4) === cancelRequestCode) {
+              cancel = socket
+              cancelStarted.openUnsafe()
+            } else {
+              session = socket
+              queueMicrotask(() => socket.push(ready))
+            }
+          } else {
+            postStartupWrites++
+            if (postStartupWrites === 1) queryStarted.openUnsafe()
+            else if (chunk[0] !== 0x58) queueMicrotask(() => socket.push(emptyQueryResult))
+          }
+          callback()
+        }
+      })
+      sockets.push(socket)
+      return socket
+    }
+
+    return {
+      stream,
+      queryStarted,
+      cancelStarted,
+      postStartupWrites: () => postStartupWrites,
+      completeFirst: () => {
+        session.push(emptyQueryResult)
+      },
+      closeCancel: () => {
+        cancel.destroy()
+      },
+      destroy: () => {
+        for (const socket of sockets) socket.destroy()
+      }
+    }
+  }
+
+  it.live("rejects queued and follow-up queries on a held checkout after an unconfirmed cancel", () => {
+    const server = makeCancelServer()
+    return Effect.scoped(Effect.gen(function*() {
       const pool = yield* PgPool.make({
         username: "test",
         maxConnections: 1,
         prepare: false,
-        stream: () => {
-          let startup = true
-          const socket = new Duplex({
-            read() {},
-            write(chunk: Buffer, _encoding, callback) {
-              if (startup) {
-                startup = false
-                if (chunk.length >= 8 && chunk.readInt32BE(4) === cancelRequestCode) {
-                  cancel = socket
-                  cancelStarted.openUnsafe()
-                } else {
-                  session = socket
-                  queueMicrotask(() => socket.push(ready))
-                }
-              } else {
-                postStartupWrites++
-                if (postStartupWrites === 1) queryStarted.openUnsafe()
-                else if (chunk[0] !== 0x58) queueMicrotask(() => socket.push(emptyQueryResult))
-              }
-              callback()
-            }
-          })
-          sockets.push(socket)
-          return socket
-        }
+        stream: server.stream
       })
 
       const held = yield* pool.get
       const original = yield* Effect.forkChild(held.query("SELECT 1"))
-      yield* queryStarted.await
+      yield* server.queryStarted.await
       const queued = yield* Effect.forkChild(Effect.result(held.query("SELECT 2")), { startImmediately: true })
       const interruption = yield* Effect.forkChild(Fiber.interrupt(original))
-      yield* cancelStarted.await
+      yield* server.cancelStarted.await
 
       // The statement completes normally without 57014 and the cancel socket closes.
-      session.push(emptyQueryResult)
-      cancel.destroy()
+      server.completeFirst()
+      server.closeCancel()
       yield* Fiber.join(interruption)
 
       const queuedResult = yield* Fiber.join(queued)
       const followUpResult = yield* Effect.result(held.query("SELECT 3"))
 
-      assert.strictEqual(postStartupWrites, 1)
+      assert.strictEqual(server.postStartupWrites(), 1)
       assert.strictEqual(queuedResult._tag, "Failure")
       if (queuedResult._tag === "Failure") {
         assert.strictEqual(queuedResult.failure.reason._tag, "ConnectionError")
@@ -840,9 +862,44 @@ describe("PgPool unconfirmed cancellation", () => {
         assert.strictEqual(followUpResult.failure.reason._tag, "ConnectionError")
       }
     })).pipe(
-      Effect.ensuring(Effect.sync(() => {
-        for (const socket of sockets) socket.destroy()
-      })),
+      Effect.ensuring(Effect.sync(server.destroy)),
+      Effect.timeout("5 seconds")
+    )
+  })
+
+  it.live("preserves a completed query result and blocks an immediate follow-up after connection.interrupt", () => {
+    const server = makeCancelServer()
+    return Effect.scoped(Effect.gen(function*() {
+      const pool = yield* PgPool.make({
+        username: "test",
+        maxConnections: 1,
+        prepare: false,
+        stream: server.stream
+      })
+
+      const held = yield* pool.get
+      const sequence = yield* Effect.forkChild(Effect.gen(function*() {
+        const first = yield* held.query("SELECT 1")
+        const second = yield* Effect.result(held.query("SELECT 2"))
+        return { first, second }
+      }))
+      yield* server.queryStarted.await
+      const interrupting = yield* Effect.forkChild(held.interrupt)
+      yield* server.cancelStarted.await
+
+      server.completeFirst()
+      server.closeCancel()
+      yield* Fiber.join(interrupting)
+
+      const { first, second } = yield* Fiber.join(sequence)
+      assert.strictEqual(first.command, "SELECT")
+      assert.strictEqual(server.postStartupWrites(), 1)
+      assert.strictEqual(second._tag, "Failure")
+      if (second._tag === "Failure") {
+        assert.strictEqual(second.failure.reason._tag, "ConnectionError")
+      }
+    })).pipe(
+      Effect.ensuring(Effect.sync(server.destroy)),
       Effect.timeout("5 seconds")
     )
   })

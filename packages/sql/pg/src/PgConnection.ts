@@ -541,8 +541,14 @@ class PgConnectionImpl implements PgConnection {
         const retire = this.cancelPending
         this.cancelPending = false
         if (this.consumer !== undefined) {
+          if (retire) {
+            const consumer = this.consumer
+            this.consumer = undefined
+            this.fatal(unconfirmedCancelError())
+            consumer.onMessage(message)
+            return
+          }
           this.consumer.onMessage(message)
-          if (retire) this.fatal(unconfirmedCancelError())
           return
         }
         break
@@ -1711,7 +1717,9 @@ class QueryMachine implements Consumer {
   }
 
   private failDesync(message: string): void {
-    this.conn.fatal(connectionQueryError(new Error(message), `PgConnection: ${message}`))
+    const error = connectionQueryError(new Error(message), `PgConnection: ${message}`)
+    this.conn.fatal(error)
+    this.onFatal(error)
   }
 
   onFatal(error: SqlError): void {
