@@ -8,8 +8,8 @@
  * keeps every log as a `TestAnnotation.OutputEntry`. A test reads them with
  * {@link entries}, and each is also recorded on the test as
  * `TestAnnotation.output` ({@link TestAnnotation.record}), so the runner
- * reports them with its result. Every test gets one of its own
- * (`Test.testServices`), and so does setup (`Test.setupServices`).
+ * reports them with its result. Every test and every setup gets one of its
+ * own (`Test.testServices`).
  *
  * **Example** (Checking what a test logged)
  *

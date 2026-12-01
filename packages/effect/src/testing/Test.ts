@@ -1137,17 +1137,42 @@ const recordingTestConsole: Layer.Layer<TestConsole.TestConsole> = Layer.effect(
 ) as any
 
 /**
- * The test services every test gets by default: a `TestClock`, a
- * `TestConsole` and a `TestLogger` of its own, as `it.effect` does in
- * `@effect/vitest`.
+ * The test services every test and every setup gets by default: a
+ * `TestClock`, a `TestConsole` and a `TestLogger` of its own, as `it.effect`
+ * does in `@effect/vitest`, and as ZIO's test environment is.
  *
  * **Details**
  *
- * The runner builds them for each test, outside everything its spec wraps
- * around it, so what a spec provides wins: {@link live} runs tests with the
- * live clock and console, and providing `TestClock.layer(options)` with
- * {@link provide} replaces the clock alone. What the test logs and writes to
- * its `TestConsole` is recorded on it as `TestAnnotation.output`.
+ * - The runner builds them for each test, and for each setup
+ *   ({@link provideShared}, {@link aroundAll}) and dynamic suite, so a shared
+ *   service gets a clock of its own, apart from its tests' clocks.
+ * - What a spec provides wins over them: {@link live} runs what is beneath
+ *   with the live clock and console, providing `TestClock.layer(options)`
+ *   with {@link provide} replaces the clock of each test, and providing it
+ *   with {@link provideShared} gives the tests of a suite one clock to share,
+ *   with whatever is provided with it.
+ * - What a test or setup logs and writes to its `TestConsole` is recorded on
+ *   it as `TestAnnotation.output`. The output of setup goes with the tests it
+ *   fails when it fails.
+ *
+ * **Example** (A suite whose tests share a clock with a service)
+ *
+ * ```ts
+ * import { Effect, Layer } from "effect"
+ * import { Test, TestClock } from "effect/testing"
+ *
+ * // a service that expires its entries in the background
+ * declare const Cache: { readonly layer: Layer.Layer<never> }
+ *
+ * export const cache = Test.suite("cache", [
+ *   Test.test("expires entries", function*() {
+ *     yield* TestClock.adjust("1 hour")
+ *   })
+ * ]).pipe(
+ *   Test.provideShared(Cache.layer.pipe(Layer.provideMerge(TestClock.layer()))),
+ *   Test.sequential
+ * ) satisfies Test.Spec<never>
+ * ```
  *
  * @stability unstable
  * @category layers
@@ -1159,26 +1184,15 @@ export const testServices: Layer.Layer<TestClock.TestClock | TestConsole.TestCon
   TestLogger.layer
 )
 
-/**
- * The services setup gets (`provideShared`, `aroundAll`): a `TestLogger` of
- * its own, so what it logs is recorded, and goes with the tests it fails when
- * it fails.
- *
- * @stability unstable
- * @category layers
- * @since 4.1.8
- */
-export const setupServices: Layer.Layer<never> = TestLogger.layer
-
 const liveServices = Context.make(Clock, liveClock).pipe(
   Context.add(Scheduler.Scheduler, Scheduler.Scheduler.defaultValue()),
   Context.add(Console.Console, Console.Console.defaultValue())
 )
 
 /**
- * Runs every test beneath with the live clock, scheduler and console instead
- * of the test services it gets by default ({@link testServices}), as `it.live`
- * does in `@effect/vitest`.
+ * Runs every test, setup and dynamic suite beneath with the live clock,
+ * scheduler and console instead of the test services it gets by default
+ * ({@link testServices}), as `it.live` does in `@effect/vitest`.
  *
  * **Example** (Waiting for real)
  *
@@ -1193,4 +1207,9 @@ const liveServices = Context.make(Clock, liveClock).pipe(
  * @category aspects
  * @since 4.1.8
  */
-export const live: Aspect = each((test) => Effect.provide(test, liveServices))
+export const live: Aspect = (self) =>
+  transform(self, {
+    test: (testCase) => makeCase(Effect.provide(testCase.test, liveServices), testCase.annotations),
+    around: (self, spec) => setup(Effect.provide(self.setup, liveServices), spec),
+    dynamic: (_, spec) => dynamic(Effect.provide(spec, liveServices))
+  })

@@ -31,6 +31,7 @@
  */
 import * as Cause from "../Cause.ts"
 import { Clock } from "../Clock.ts"
+import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
@@ -405,13 +406,16 @@ export type RunOptions = typeof RunOptions.Type
 
 // What every part of one run shares.
 /**
- * The services each test and each setup of a run gets, built for it alone.
+ * The services each test and each setup of a run gets, built for it alone:
+ * `testServices`, {@link Test.testServices} by default (`TestClock`,
+ * `TestConsole`, `TestLogger`).
  *
  * **Details**
  *
- * - `testServices`: {@link Test.testServices} by default (`TestClock`,
- *   `TestConsole`, `TestLogger`).
- * - `setupServices`: {@link Test.setupServices} by default (`TestLogger`).
+ * What a spec provides wins over them, whether to one test
+ * ({@link Test.provide}) or shared by the tests of a suite
+ * ({@link Test.provideShared}): the services a run gives are the defaults
+ * beneath.
  *
  * They can't fail to build. Services that can, such as a database, are
  * provided to specs with {@link Test.provide} or {@link Test.provideShared}.
@@ -426,12 +430,10 @@ export type RunOptions = typeof RunOptions.Type
  */
 export interface Services {
   readonly testServices?: Layer.Layer<never> | undefined
-  readonly setupServices?: Layer.Layer<never> | undefined
 }
 
 interface RunState {
   readonly testServices: Layer.Layer<never>
-  readonly setupServices: Layer.Layer<never>
   readonly selection: Selection | undefined
   readonly bail: number | undefined
   failures: number
@@ -446,6 +448,8 @@ interface Position {
   // and with what the setup recorded.
   readonly setupFailure: Cause.Cause<unknown> | undefined
   readonly setupAnnotations: TestAnnotation.Annotations
+  // What the setup above provides, which wins over the services of the run
+  readonly provided: Context.Context<never>
   readonly run: RunState
 }
 
@@ -470,15 +474,17 @@ const resultOf = (
   }
 }
 
-// Runs `effect` with `services` built for it alone, recording into `recorder`
+// Runs `effect` with the services of the run built for it alone, beneath what
+// the setup above provides, recording into `recorder`
 const withServices = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
-  services: Layer.Layer<never>,
+  at: Position,
   recorder: TestAnnotation.Recorder
 ): Effect.Effect<A, E, any> =>
-  Effect.flatMap(Layer.build(Layer.fresh(services)), (context) => Effect.provide(effect, context)).pipe(
-    Effect.provideService(TestAnnotation.CurrentRecorder, recorder)
-  )
+  Effect.flatMap(
+    Layer.build(Layer.fresh(at.run.testServices)),
+    (context) => Effect.provide(Effect.provide(effect, at.provided), context)
+  ).pipe(Effect.provideService(TestAnnotation.CurrentRecorder, recorder))
 
 // Walks `spec` when it has or may produce a selected test.
 const walkSelected = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, any> =>
@@ -525,10 +531,10 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
       return Effect.suspend(() => {
         if (hasBailed(run)) return Effect.void
         const recorder = TestAnnotation.makeRecorder()
-        return Effect.scoped(Effect.matchCauseEffect(withServices(spec.setup, run.setupServices, recorder), {
+        return Effect.scoped(Effect.matchCauseEffect(withServices(spec.setup, at, recorder), {
           onFailure: (cause) =>
             walk(spec.spec, { ...at, setupFailure: causeOf(cause), setupAnnotations: recorder.annotations() }),
-          onSuccess: (context) => Effect.provide(walk(spec.spec, at), context)
+          onSuccess: (context) => walk(spec.spec, { ...at, provided: Context.merge(at.provided, context) })
         }))
       })
     case "Dynamic": {
@@ -536,7 +542,8 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
       return Effect.suspend(() => {
         if (hasBailed(run)) return Effect.void
         if (at.setupFailure !== undefined) return suiteFailed(at.setupFailure)
-        return Effect.scoped(Effect.matchCauseEffect(spec.spec, {
+        const recorder = TestAnnotation.makeRecorder()
+        return Effect.scoped(Effect.matchCauseEffect(withServices(spec.spec, at, recorder), {
           onFailure: (cause) => suiteFailed(causeOf(cause)),
           onSuccess: (child) => walkSelected(child, at)
         }))
@@ -560,9 +567,9 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
               start = liveClock.currentTimeNanosUnsafe()
             })),
             Effect.andThen(
-              // a scope and test services of its own, outside everything the spec wraps around
-              // the test, so that aspects such as `Test.live` replace them
-              restore(Effect.scoped(withServices(spec.test, run.testServices, recorder))).pipe(
+              // a scope and test services of its own, beneath what the spec provides, so that
+              // `Test.provide`, `Test.provideShared` and `Test.live` replace them
+              restore(Effect.scoped(withServices(spec.test, at, recorder))).pipe(
                 // Runs however the test ends, including when the run is interrupted.
                 Effect.onExit((exit) =>
                   run.emit({
@@ -631,7 +638,6 @@ const walkSpecs = (
   }
   const run: RunState = {
     testServices: options?.testServices ?? Test.testServices,
-    setupServices: options?.setupServices ?? Test.setupServices,
     selection: options?.select,
     bail: options?.bail,
     failures: 0,
@@ -649,6 +655,7 @@ const walkSpecs = (
     concurrency: options?.concurrency ?? 1,
     setupFailure: undefined,
     setupAnnotations: TestAnnotation.empty,
+    provided: Context.empty(),
     run
   }
   // Specs get their own stack frames and layer memo map, not those of whatever

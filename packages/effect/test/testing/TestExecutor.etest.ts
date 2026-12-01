@@ -1,6 +1,19 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Console, Context, Deferred, Effect, Fiber, Layer, Logger, References, Schema, Stream } from "effect"
+import {
+  Cause,
+  Clock,
+  Console,
+  Context,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Logger,
+  References,
+  Schema,
+  Stream
+} from "effect"
 
 import { Test, TestAnnotation, TestClock, TestConsole, TestExecutor, TestLogger } from "effect/testing"
 
@@ -131,6 +144,36 @@ export const testExecutor = Test.suite("TestExecutor", [
           Test.suite("s", [Test.test("sleeps", Effect.sleep("10 millis")), now]).pipe(Test.live)
         )
         assert.strictEqual(summary.passed, 2)
+      }),
+      Test.test("setup gets a test clock of its own, apart from its tests' clocks", function*() {
+        const times: Array<number> = []
+        const now = Effect.flatMap(Clock.currentTimeMillis, (millis) => Effect.sync(() => times.push(millis)))
+        const spec = Test.suite("s", [
+          Test.test("a", Effect.andThen(TestClock.adjust("1 hour"), now)),
+          Test.test("b", now)
+        ]).pipe(Test.sequential, Test.beforeAll(Effect.andThen(TestClock.adjust("1 minute"), now)))
+        const summary = yield* TestExecutor.run(spec)
+        assert.strictEqual(summary.passed, 2)
+        assert.deepStrictEqual(times, [60_000, 3_600_000, 0])
+      }),
+      Test.test("the tests of a suite share a clock provided with provideShared", function*() {
+        const times: Array<number> = []
+        const now = Effect.flatMap(Clock.currentTimeMillis, (millis) => Effect.sync(() => times.push(millis)))
+        const spec = Test.suite("s", [
+          Test.test("a", Effect.andThen(TestClock.adjust("1 hour"), now)),
+          Test.test("b", now)
+        ]).pipe(Test.sequential, Test.provideShared(TestClock.layer()))
+        const summary = yield* TestExecutor.run(spec)
+        assert.strictEqual(summary.passed, 2)
+        assert.deepStrictEqual(times, [3_600_000, 3_600_000])
+      }),
+      Test.test("Test.live runs setup with the live clock too", function*() {
+        const times: Array<number> = []
+        const now = Effect.flatMap(Clock.currentTimeMillis, (millis) => Effect.sync(() => times.push(millis)))
+        const spec = Test.suite("s", [Test.test("a", () => {})]).pipe(Test.beforeAll(now), Test.live)
+        const summary = yield* TestExecutor.run(spec)
+        assert.strictEqual(summary.passed, 1)
+        assert.isAbove(times[0], 0)
       }),
       Test.test("runs setup once when the run reaches it and releases it once everything beneath has run", function*() {
         const log: Array<string> = []
@@ -411,7 +454,7 @@ export const testExecutor = Test.suite("TestExecutor", [
         const setup = Test.suite("s", [Test.test("a", () => {})]).pipe(
           Test.beforeAll(Effect.andThen(Effect.log("connecting"), Effect.fail("no database")))
         )
-        const failed = yield* Stream.runCollect(TestExecutor.stream(setup, { setupServices: Layer.empty }))
+        const failed = yield* Stream.runCollect(TestExecutor.stream(setup, { testServices: Layer.empty }))
         assert.strictEqual(endedOf(failed, "0").result._tag, "Failed")
         assert.deepStrictEqual(outputOf(endedOf(failed, "0")), [])
       }),
