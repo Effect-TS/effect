@@ -438,7 +438,6 @@ describe("Param", () => {
         const flag = Flag.String("name").pipe(Flag.withFallbackPrompt(prompt))
         const argument = Argument.String("file").pipe(Argument.withFallbackPrompt(prompt))
 
-        // Ends terminal input so a prompt that runs anyway quits instead of waiting
         yield* TestTerminal.inputKey("c", { ctrl: true })
 
         const flagError = yield* Effect.flip(flag.parse({ flags: {}, arguments: [] }))

@@ -1,11 +1,10 @@
 /**
- * Provides a scripted implementation of the Effect `Terminal` service for
- * tests.
+ * Provides scripted terminal input and captures displayed text for tests.
  *
  * Tests queue keys and text before or while a program reads terminal input,
- * then assert on the frames the program displayed. Input is finite by default:
- * once the script runs out, readers see end of input, so `Prompt.run` fails
- * with `Terminal.QuitError` instead of waiting for a key that never arrives.
+ * then inspect the displayed text with {@link output}. Input is finite by default:
+ * if a prompt still needs input when the script runs out, `Prompt.run` fails
+ * with `Terminal.QuitError`.
  * Pass `open: true` to keep input open until {@link endInput}.
  *
  * @stability unstable
@@ -125,16 +124,10 @@ export declare namespace TestTerminal {
 /**
  * Creates a `TestTerminal` with fixed dimensions and an empty script.
  *
- * **When to use**
- *
- * Use to hold a test terminal directly instead of through the `Terminal`
- * service.
- *
- * **Gotchas**
- *
  * `readLine` returns the text up to the next `enter` or `return`. When input
  * ends first, it returns the partial line, or fails with `Terminal.QuitError`
- * when no text was typed.
+ * when no text was typed. Escape, Ctrl+C and Ctrl+D fail with `Terminal.QuitError`,
+ * even after partial input.
  *
  * @see {@link layer} for providing the terminal as the `Terminal` service
  *
@@ -151,8 +144,7 @@ export const make = (options?: TestTerminal.Options): Effect.Effect<TestTerminal
     const readers = new Set<Queue.Queue<Terminal.UserInput, Cause.Done>>()
     const output: Array<string> = []
 
-    // Feeds the oldest reader first. A reader stays registered only while it
-    // waits for more input in open mode.
+    // The oldest reader receives input until its input ends or its scope closes.
     const deliver = () => {
       for (const reader of readers) {
         const quit = script.findIndex(isQuitKey)
@@ -229,11 +221,6 @@ export const make = (options?: TestTerminal.Options): Effect.Effect<TestTerminal
  * Creates a `Layer` that provides a fresh `TestTerminal` as the `Terminal`
  * service.
  *
- * **When to use**
- *
- * Use to run prompts and other terminal programs against scripted input in
- * tests.
- *
  * **Example** (Feeding input to a running prompt)
  *
  * ```ts import.meta.vitest
@@ -280,8 +267,6 @@ export const inputText = (text: string): Effect.Effect<void, never, Terminal.Ter
 
 /**
  * Queues one key event on the provided `TestTerminal`.
- *
- * **Gotchas**
  *
  * Only single-character names carry `input`. Escape, Ctrl+C and Ctrl+D end
  * input for the reader that receives them.

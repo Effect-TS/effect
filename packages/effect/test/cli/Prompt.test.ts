@@ -1433,10 +1433,9 @@ describe("Prompt.Custom", () => {
 
       const fiber = yield* Prompt.run(prompt).pipe(Effect.forkChild)
 
-      // Give the prompt loop time to start and block on the race
+      // Let the prompt start waiting for input or external events.
       yield* Effect.yieldNow
 
-      // Push two events
       yield* Queue.offer(eventQueue, "tick")
       yield* Effect.yieldNow
       yield* Queue.offer(eventQueue, "tock")
@@ -1444,7 +1443,6 @@ describe("Prompt.Custom", () => {
       yield* Queue.offer(eventQueue, "tick")
       yield* Effect.yieldNow
 
-      // Submit via keypress
       yield* TestTerminal.inputKey("enter")
 
       const result = yield* Fiber.join(fiber)
