@@ -1885,18 +1885,25 @@ describe("WorkflowEngine", () => {
       assert.strictEqual(result, "CronParseError")
     }))
 
-  it.effect("layerMemory durable retry replays randomness drawn while building the schedule", () =>
+  it.effect("layerMemory durable retry replays the schedule's random draws", () =>
     Effect.gen(function*() {
-      const draws: Array<number> = []
-      const workflow = Workflow.make("WorkflowEngine/DurableRetrySeededInit", {
+      const setupDraws: Array<number> = []
+      const stepDraws: Array<number> = []
+      const workflow = Workflow.make("WorkflowEngine/DurableRetrySeeded", {
         payload: { id: Schema.String },
         error: Schema.String,
         idempotencyKey: ({ id }) => id
       })
-      const schedule = Schedule.fromStep(Effect.map(Random.next, (draw) => {
-        draws.push(draw)
+      // Setup draws once directly and once inside a memoized activity, which
+      // only draws on the first run.
+      const schedule = Schedule.fromStep(Effect.gen(function*() {
+        setupDraws.push(yield* Random.next)
+        yield* Activity.make({ name: "SetupDraw", success: Schema.Number, execute: Random.next })
         return (_now: number, _input: string) =>
-          Effect.succeed([draw, Duration.minutes(10)] as [number, Duration.Duration])
+          Effect.map(Random.next, (draw) => {
+            stepDraws.push(draw)
+            return [draw, Duration.minutes(10)] as [number, Duration.Duration]
+          })
       }))
       const layer = workflow.toLayer(() =>
         Activity.make({
@@ -1913,8 +1920,29 @@ describe("WorkflowEngine", () => {
         yield* pollUntil(workflow, executionId, "Suspended")
         yield* TestClock.adjust("10 minutes")
         yield* pollUntil(workflow, executionId, "Complete")
-        assert.strictEqual(draws.length, 2)
-        assert.strictEqual(draws[0], draws[1])
+        assert.strictEqual(setupDraws.length, 2)
+        assert.strictEqual(setupDraws[0], setupDraws[1])
+        assert.strictEqual(stepDraws.length, 2)
+        assert.strictEqual(stepDraws[0], stepDraws[1])
       }).pipe(Effect.provide(layer))
+    }))
+
+  it.effect("layerMemory durable retry propagates mixed causes like Effect.retry", () =>
+    Effect.gen(function*() {
+      const workflow = Workflow.make("WorkflowEngine/DurableRetryMixedCause", {
+        payload: { id: Schema.String },
+        success: Schema.String,
+        idempotencyKey: ({ id }) => id
+      })
+      const layer = workflow.toLayer(() =>
+        Effect.failCause(Cause.combine(Cause.fail("typed"), Cause.die("defect"))).pipe(
+          Activity.retry({ name: "Mixed", schedule: Schedule.spaced("1 minute") }),
+          Effect.exit,
+          Effect.map((exit) => Exit.isFailure(exit) ? exit.cause.reasons.map((reason) => reason._tag).join(",") : "ok")
+        )
+      ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
+
+      const result = yield* workflow.execute({ id: "a" }).pipe(Effect.provide(layer))
+      assert.strictEqual(result, "Die,Die")
     }))
 })

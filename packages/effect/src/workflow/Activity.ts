@@ -179,6 +179,8 @@ export const make: <
  * - With `schedule`, effects inside the policy (effectful `while` / `until`,
  *   `modifyDelay`, taps) run again on every replay. Keep them deterministic
  *   and read time from the schedule metadata rather than `Clock`.
+ * - Random draws made inside a memoized activity are skipped on replay, which
+ *   shifts later draws in the same schedule step.
  * - Changing the policy of a running workflow is not replay safe. Replay can
  *   stop early or wait again for delays that already completed.
  *
@@ -243,10 +245,13 @@ const retryDurable = Effect.fnUntraced(function*(
   name: string
 ) {
   const instance = yield* internal.InstanceTag
-  // Replay restarts at attempt 1 and steps the schedule with the same inputs,
-  // so one seeded stream per retry reproduces every random draw.
-  const random = seededRandom(`${instance.executionId}/Activity.retry/${name}`)
-  const step = yield* Effect.provideService(Schedule.toStep(buildFromOptions(options)), Random, random)
+  // Setup and each step get their own seed, so a draw skipped on replay (for
+  // example inside a memoized activity) cannot shift draws in later steps.
+  const step = yield* Effect.provideService(
+    Schedule.toStep(buildFromOptions(options)),
+    Random,
+    seededRandom(`${instance.executionId}/Activity.retry/${name}`)
+  )
   let meta = Schedule.CurrentMetadata.defaultValue()
   for (let attempt = 1;; attempt++) {
     const exit = yield* effect.pipe(
@@ -255,12 +260,13 @@ const retryDurable = Effect.fnUntraced(function*(
       Effect.provideService(RetryingExecution, instance.executionId),
       Effect.exit
     )
-    const error = Exit.isFailure(exit) ? findRecoverableError(exit.cause) : undefined
-    if (error === undefined || Result.isFailure(error)) return yield* exit
+    if (Exit.isSuccess(exit)) return exit.value
+    const error = findRecoverableError(exit.cause)
+    if (Result.isFailure(error)) return yield* Effect.failCause(error.failure)
     const key = `Activity.retry/${name}/${attempt}`
     const now = yield* make({ name: key, success: Schema.Number, execute: Clock.currentTimeMillis })
     const next = yield* step(now, error.success).pipe(
-      Effect.provideService(Random, random),
+      Effect.provideService(Random, seededRandom(`${instance.executionId}/${key}`)),
       Pull.catchDone(() => Effect.succeed(undefined))
     )
     if (next === undefined) return yield* exit
