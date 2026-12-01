@@ -1123,10 +1123,17 @@ Missing key
           )
 
           // Completes without advancing TestClock, proving no sleep was scheduled.
-          const response = yield* retryClient.get("http://test/").pipe(
-            Effect.catchReason("HttpClientError", "StatusCodeError", (reason) => Effect.succeed(reason.response))
-          )
-          strictEqual(response.status, 503)
+          const request = retryClient.get("http://test/")
+          if (header === "date") {
+            const error = yield* Effect.flip(request)
+            assert.instanceOf(error, HttpClientError.HttpClientError)
+            if (error.reason._tag !== "StatusCodeError") {
+              assert.fail(`Expected StatusCodeError, got ${error.reason._tag}`)
+            }
+            strictEqual(error.reason.response.status, 503)
+          } else {
+            strictEqual((yield* request).status, 503)
+          }
           strictEqual(yield* Ref.get(attempts), 1)
         })
     )
