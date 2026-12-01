@@ -109,6 +109,7 @@ describe("Query", () => {
     Query.StreamService<"S">()("S", {
       args: { id: Schema.String },
       success: Schema.Number,
+      persist: true,
       reactivityKeys: (args) => {
         expect(args).type.toBe<{ readonly id: string }>()
         return ["notes:" + args.id]

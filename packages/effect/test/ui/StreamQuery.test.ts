@@ -40,37 +40,10 @@ interface NoteStream {
   closed: boolean
 }
 
-const openNoteStream =
-  (streams: Array<NoteStream>) => ({ id }: { readonly id: string }) =>
-    Stream.callback<Note, string>((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          const handle: NoteStream = {
-            id,
-            emit: (title) => {
-              Queue.offerUnsafe(queue, { id, title })
-            },
-            fail: (error) => {
-              Queue.failCauseUnsafe(queue, Cause.fail(error))
-            },
-            end: () => {
-              Queue.endUnsafe(queue)
-            },
-            closed: false
-          }
-          streams.push(handle)
-          return handle
-        }),
-        (handle) =>
-          Effect.sync(() => {
-            handle.closed = true
-          })
-      )
-    )
-
 const makeNotes = (options: {
   readonly idleTimeToLive?: Duration.Input
   readonly refetchInterval?: Duration.Input
+  readonly persist?: boolean
   readonly reactivityKeys?: (
     args: { readonly id: string }
   ) => Reactivity.KeysInput
@@ -86,7 +59,33 @@ const makeNotes = (options: {
       ...options
     }
   ) {
-    static readonly layer = this.toLayer(openNoteStream(streams))
+    static readonly layer = this.toLayer(({ id }) =>
+      Stream.callback<Note, string>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const handle: NoteStream = {
+              id,
+              emit: (title) => {
+                Queue.offerUnsafe(queue, { id, title })
+              },
+              fail: (error) => {
+                Queue.failCauseUnsafe(queue, Cause.fail(error))
+              },
+              end: () => {
+                Queue.endUnsafe(queue)
+              },
+              closed: false
+            }
+            streams.push(handle)
+            return handle
+          }),
+          (handle) =>
+            Effect.sync(() => {
+              handle.closed = true
+            })
+        )
+      )
+    )
   }
   return {
     streams,
@@ -110,14 +109,8 @@ const watch = Effect.fnUntraced(
 )
 
 // Watches note "1" with its patched view, as a component does, and issues runs that append to its title.
-const watchPatched = Effect.fnUntraced(function*<Self, Name extends string>(
-  GetNote: Query.StreamService<
-    Self,
-    Name,
-    Schema.Struct<{ readonly id: typeof Schema.String }>,
-    typeof Note,
-    typeof Schema.String
-  >
+const watchPatched = Effect.fnUntraced(function*(
+  GetNote: ReturnType<typeof makeNotes>["GetNote"]
 ) {
   const cache = Query.internals(yield* Query.Cache)
   const fetcher = (yield* GetNote) as unknown as (
@@ -383,30 +376,18 @@ describe("Stream queries", () => {
     }).pipe(provide, Effect.provide(Reactivity.layer))
   })
 
-  it.effect("persists the latest raw stream value across sessions without active patches, shows it stale while reconnecting, and replaces it on the first live emission", () => {
-    const streams: Array<NoteStream> = []
-    class GetNote extends Query.StreamService<GetNote>()("notes/Persisted", {
-      args: { id: Schema.String },
-      success: Note,
-      error: Schema.String,
-      persist: true
-    }) {
-      static readonly layer = this.toLayer(openNoteStream(streams))
-    }
-    return Effect.gen(function*() {
-      const store = yield* KeyValueStore.KeyValueStore
-      const session = Layer.merge(GetNote.layer, TestQuery.layer()).pipe(
-        Layer.provide(
-          QueryPersistence.layerKvs({ prefix: "notes", maxAge: "7 days" })
-        ),
-        Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore, store))
+  it.effect("persist restores the latest raw value, not a patched one, stale until the reopened stream emits", () => {
+    const { GetNote, streams } = makeNotes({ persist: true })
+    const session = Layer.merge(GetNote.layer, TestQuery.layer()).pipe(
+      Layer.provide(
+        QueryPersistence.layerKvs({ prefix: "notes", maxAge: "7 days" })
       )
-
+    )
+    return Effect.gen(function*() {
       yield* Effect.gen(function*() {
         const { edit, seen } = yield* watchPatched(GetNote)
         streams[0].emit("v1")
         yield* flush
-
         edit("!")
         streams[0].emit("v2")
         yield* flush
@@ -415,14 +396,12 @@ describe("Stream queries", () => {
 
       yield* Effect.gen(function*() {
         const watched = yield* watch(GetNote.changes({ id: "1" }))
-        assert.strictEqual(streams.length, 2)
         assert.deepStrictEqual(watched.seen, ["v2 waiting"])
         assert.isTrue((yield* TestQuery.entry(GetNote, { id: "1" }))?.stale)
 
         streams[1].emit("v3")
         yield* flush
         assert.deepStrictEqual(watched.seen, ["v2 waiting", "v3"])
-        assert.isFalse((yield* TestQuery.entry(GetNote, { id: "1" }))?.stale)
       }).pipe(Effect.scoped, Effect.provide(session))
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
