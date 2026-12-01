@@ -4870,6 +4870,8 @@ const listOps: ListOps = {
       env.afterQuiet(entry)
       return constVoid
     } else {
+      // The first load more to raise the target owns the fetch; a later one joins it.
+      const first = (entry.target ?? 0) <= held
       entry.target = Math.max(entry.target ?? held, held + 1)
       if (env.hasLive(entry)) {
         if (entry.deferred === undefined) {
@@ -4877,7 +4879,7 @@ const listOps: ListOps = {
           entry.deferredWatcher = watcher
         }
       } else if (env.inWindow(entry)) {
-        entry.deferredWatcher ??= watcher
+        if (first) entry.deferredWatcher = watcher
       } else if (env.fetches) {
         listStart(env, entry, "loadMore", build, undefined, watcher)
       }
