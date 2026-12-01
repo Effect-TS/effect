@@ -75,10 +75,11 @@
  * With `swipeDirections` on the provider, a toast follows a drag from a
  * finger, a pen or the primary mouse button, locked to the axis it first
  * moves 6px along. Released in an allowed direction, it dismisses once it
- * has moved 40px, or 10px while still moving at 0.5px/ms. Any other
- * release, or a cancelled drag, puts it back. Buttons, links, form controls
- * and anything with `data-swipe-ignore`, the root included, never start a
- * drag. A drag pauses the timers, as hovering does.
+ * has moved `swipeDistance` px (40 by default), or 10px while still moving
+ * at `swipeVelocity` px/ms (0.5 by default). Any other release, or a
+ * cancelled drag, puts it back. Buttons, links, form controls and anything
+ * with `data-swipe-ignore`, the root included, never start a drag. A drag
+ * pauses the timers, as hovering does.
  *
  * While dragging, the root has `data-swiping`, inline `transition: none`,
  * and `--toast-swipe-movement-x` or `--toast-swipe-movement-y` in px, for
@@ -292,6 +293,9 @@ export interface ToastItem extends ToastData {
  *   the module's **Layering** describes. `true` when left out.
  * - `swipeDirections`: the directions a swipe dismisses a toast in, as the
  *   module's **Swiping** describes. Left out or empty, toasts don't swipe.
+ * - `swipeDistance`: dismissal distance in px, 40 by default.
+ * - `swipeVelocity`: release speed threshold in px/ms (default 0.5).
+ *   Dismisses below `swipeDistance` after at least 10px of movement.
  *
  * @stability unstable
  * @category schemas
@@ -301,7 +305,9 @@ export const ToastProviderProps = Schema.Struct({
   timeout: Schema.optional(Schema.Number),
   limit: Schema.optional(Schema.Number),
   topLayer: Schema.optional(Schema.Boolean),
-  swipeDirections: Schema.optional(Schema.Array(SwipeDirection))
+  swipeDirections: Schema.optional(Schema.Array(SwipeDirection)),
+  swipeDistance: Schema.optional(Schema.Number),
+  swipeVelocity: Schema.optional(Schema.Number)
 })
 
 /**
@@ -468,11 +474,12 @@ const exited = (node: HTMLElement) =>
 const movementX = "--toast-swipe-movement-x"
 const movementY = "--toast-swipe-movement-y"
 
-// A restart, as when the directions change mid-drag, cuts off a swipe
-// without reporting it, so one still marked `data-swiping` ends here.
+// Restarting cuts off a swipe without reporting it; clear `data-swiping` here.
 const follow = (
   node: HTMLElement,
-  directions: ReadonlyArray<SwipeDirection>
+  directions: ReadonlyArray<SwipeDirection>,
+  distance?: number,
+  velocity?: number
 ) =>
   Stream.callback<Tracked>((queue) =>
     Effect.acquireRelease(
@@ -485,7 +492,15 @@ const follow = (
           report({ _tag: "EndedSwipe", dismissed: false })
         }
         const unmeasure = measure(node, report)
-        const unswipe = swipe(node, directions, movementX, movementY, report)
+        const unswipe = swipe(
+          node,
+          directions,
+          movementX,
+          movementY,
+          report,
+          distance,
+          velocity
+        )
         return () => {
           unmeasure()
           unswipe()
@@ -505,13 +520,16 @@ const TrackToast = Mount.makeStream(
     args: {
       id: Schema.String,
       ending: Schema.Boolean,
-      swipeDirections: Schema.Array(SwipeDirection)
+      swipeDirections: Schema.Array(SwipeDirection),
+      swipeDistance: Schema.optional(Schema.Number),
+      swipeVelocity: Schema.optional(Schema.Number)
     }
   },
   (node: HTMLElement, _args, changes) =>
     Stream.switchMap(
       changes,
-      ({ ending, swipeDirections }) => ending ? exited(node) : follow(node, swipeDirections)
+      ({ ending, swipeDirections, swipeDistance, swipeVelocity }) =>
+        ending ? exited(node) : follow(node, swipeDirections, swipeDistance, swipeVelocity)
     )
 )
 
@@ -1088,7 +1106,13 @@ export const ToastProvider = Html.component({
           ? ToastProviderMessage.PressedEscape({ id: toast.id })
           : undefined))
         .onMount(
-          TrackToast({ id: toast.id, ending, swipeDirections }).pipe(
+          TrackToast({
+            id: toast.id,
+            ending,
+            swipeDirections,
+            swipeDistance: p.props.swipeDistance,
+            swipeVelocity: p.props.swipeVelocity
+          }).pipe(
             Mount.map((tracked): ToastProviderMessage => ({
               ...tracked,
               id: toast.id
