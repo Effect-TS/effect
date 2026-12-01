@@ -1914,7 +1914,7 @@ export const withParentSpan: {
  *
  * **When to use**
  *
- * Use for an `init` Command that starts work already recorded in the restored
+ * Use when an `init` Command starts work already recorded in the restored
  * Model, such as starting a checkout.
  *
  * **Details**
