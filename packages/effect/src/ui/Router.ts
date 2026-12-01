@@ -90,6 +90,7 @@ import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import type * as Fiber from "../Fiber.ts"
+import { constVoid } from "../Function.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
@@ -1128,6 +1129,85 @@ export const subscription = <U extends Routes, Msg>(
   })
 }
 
+/**
+ * Holds off settlement while a root keeps the previous page on screen, as
+ * while it loads the destination's data.
+ *
+ * **When to use**
+ *
+ * Use when a root holds the requested route apart from the one it shows,
+ * and renders the destination only once its data is ready. Return it from
+ * `subscriptions` while the two differ.
+ *
+ * **Details**
+ *
+ * While any instance holds it, neither the initial load nor a navigation
+ * settles: no scroll, announcement or focus, no `Router.settled`, and the
+ * Back and Forward restore state is kept for the page still to mount. The
+ * URL, history and `changes` update as usual. Releasing it in an `update`
+ * settles in the flush that `update` renders, so a commit inside
+ * `viewTransition` scrolls and moves focus inside the transition.
+ *
+ * A navigation that supersedes a held one replaces it, and the release
+ * settles only the latest.
+ *
+ * **Gotchas**
+ *
+ * Release it when loading fails too: a hold that is never released means the
+ * navigation never settles. Hold it in the root that receives the route;
+ * settlement waits for that root's next flush.
+ *
+ * **Example** (Showing the destination once its data is loaded)
+ *
+ * ```ts import.meta.vitest
+ * import { Component, Route, Router, UiSchema } from "effect/ui"
+ * import { Schema } from "effect"
+ *
+ * const AppRoute = Route.union({
+ *   Home: Route.make("/"),
+ *   Person: Route.make("/people/:id", { params: { id: Schema.Number } })
+ * })
+ *
+ * const Message = UiSchema.TaggedEnum({
+ *   Requested: { route: AppRoute },
+ *   // Sent by the Command that prefetches the requested page's queries.
+ *   Loaded: {}
+ * })
+ *
+ * const App = Component.define({
+ *   name: "App",
+ *   props: Schema.Struct({ route: AppRoute }),
+ *   model: Schema.Struct({ route: AppRoute, next: Schema.NullOr(AppRoute) }),
+ *   message: Message
+ * }).make({
+ *   init: ($) => ({ route: $.props.route, next: null }),
+ *   update: ($, message) =>
+ *     Message.match(message, {
+ *       Requested: ({ route }) => $.evolve({ next: () => route }),
+ *       Loaded: () =>
+ *         $.model.next === null
+ *           ? $.model
+ *           : $.set({ route: $.model.next, next: null }).viewTransition()
+ *     }),
+ *   subscriptions: ({ model }) => [
+ *     Router.subscription(AppRoute, model.next ?? model.route, (route) => Message.Requested({ route })),
+ *     model.next !== null && Router.unsettled
+ *   ],
+ *   view: (h, model) => h.el("p", model.route._tag)
+ * })
+ * ```
+ *
+ * @stability unstable
+ * @category subscriptions
+ * @since 4.2.0
+ */
+export const unsettled: Subscription.Subscription<never, Router> = /*#__PURE__*/ Subscription.direct(
+  "effect/ui/Router/unsettled",
+  undefined,
+  undefined,
+  (context) => engines.get(Context.get(context, Router))?.hold() ?? constVoid
+)
+
 // ---------------------------------------------------------------------------
 // Prefetch
 // ---------------------------------------------------------------------------
@@ -1441,12 +1521,14 @@ export interface History {
  * **Details**
  *
  * A navigation settles when the first attached root flushes after receiving
- * it, with no provided Layer build begun since still pending and no child
- * waiting for hydrated or restored state to decode.
+ * it, with no provided Layer build begun since still pending, no child
+ * waiting for hydrated or restored state to decode, and no `Router.unsettled`
+ * held.
  *
  * The initial location settles once that root flushes with no pending Layer
- * builds or state decoding. It has `location.seq: 0`, `from: ""`,
- * `quiet: true` and `scroll: false`. Use it to end a page-load span.
+ * builds, state decoding or `Router.unsettled`. It has `location.seq: 0`,
+ * `from: ""`, `quiet: true` and `scroll: false`. Use it to end a page-load
+ * span.
  * If a navigation starts first, the initial location never settles.
  *
  * Superseded navigations never settle. To avoid leaving a span open, end
@@ -1584,6 +1666,8 @@ export class PatchSearchLostBlock extends Data.TaggedClass("PatchSearchLostBlock
 
 interface Engine {
   readonly delivered: (seq: number) => void
+  /** Holds off settlement until the returned release runs. */
+  readonly hold: () => () => void
   /** Calls `f` with each location `set` moves to, synchronously. */
   readonly listen: (f: (location: Location) => void) => () => void
 }
@@ -2089,6 +2173,8 @@ const build = (
     const settledListeners = new Set<(settled: Settled) => void>()
     let lastSettled: Settled | undefined
     let loaded = false
+    /** The `Router.unsettled` holds. */
+    let unsettled = 0
     const settled = feed(settledListeners, () => lastSettled)
     const settle = (done: Settled) => {
       // Publish after the hook so a subscriber it starts receives this settle only once.
@@ -2409,6 +2495,7 @@ const build = (
         ),
       kernel: routeRun.make,
       afterFlush: (root, info) => {
+        if (unsettled > 0) return
         if (info.buildsPendingSince(0) === 0) {
           forgetRestoring(root)
           if (
@@ -2546,6 +2633,14 @@ const build = (
         ) {
           // Delivered inside a flush, the root renders it in that flush; otherwise in the next.
           pending.since = root.since()
+        }
+      },
+      hold: () => {
+        unsettled++
+        let held = true
+        return () => {
+          if (held) unsettled--
+          held = false
         }
       },
       listen: (f) => {

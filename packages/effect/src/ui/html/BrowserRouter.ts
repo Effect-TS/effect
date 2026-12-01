@@ -22,8 +22,9 @@
  * root mounted inside a shadow root, open or closed.
  *
  * Once a navigation settles (the first flush after the root received it in
- * which no Layer build begun since is still pending), the router scrolls,
- * announces the page in a polite live region and moves focus. A push goes to
+ * which no Layer build begun since is still pending and no
+ * `Router.unsettled` is held), the router scrolls, announces the page in a
+ * polite live region and moves focus. A push goes to
  * the top or to its `#hash` element, and back and forward restore the saved
  * position. Focus goes to the page's `[autofocus]` element, else to the
  * `#hash` element of a push. Otherwise it is reset to the top of the document
