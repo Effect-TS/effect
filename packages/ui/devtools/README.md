@@ -173,7 +173,7 @@ Run `effect-ui-devtools` in another terminal and open the URL it prints, `http:/
 
 ### React Native
 
-In an `@effect/ui-native` app, provide `DevToolsHeadless.layer({ host: "native" })` so the session reports its host as `"native"` and connects to the default loopback server (`http://127.0.0.1:4774`):
+In an `@effect/ui-native` app, set the session's host to `"native"`:
 
 ```ts
 import * as DevToolsHeadless from "@effect/ui-devtools/DevToolsHeadless"
@@ -188,13 +188,13 @@ NativeApp.register(
 )
 ```
 
-On an Android emulator (or a USB-connected Android device), forward the server port before connecting:
+On an Android emulator or device, forward the port so the app reaches the server at the default `http://127.0.0.1:4774`:
 
 ```sh
 adb reverse tcp:4774 tcp:4774
 ```
 
-Keep `DevToolsHeadless.layer({ host: "native" })` on its default `http://127.0.0.1:4774` rather than Android's `http://10.0.2.2:4774` host alias. React Native derives the WebSocket `Origin` header from the URL, and the DevTools server rejects non-loopback origins with HTTP 403. With `adb reverse`, the emulator reaches the host server over `127.0.0.1:4774` and sends a loopback `Origin`. If `effect-ui-devtools` runs on another port (`--port <n>`), forward that port with `adb reverse tcp:<n> tcp:<n>` and pass `server: "http://127.0.0.1:<n>"`.
+Don't use the emulator's `http://10.0.2.2:4774` host alias instead: React Native derives the WebSocket `Origin` from the URL, and the server rejects non-loopback origins with HTTP 403. For a server on another port, forward that port and pass `server: "http://127.0.0.1:<port>"`.
 
 ## The core
 
