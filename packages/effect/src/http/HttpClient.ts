@@ -983,7 +983,11 @@ export const retry: {
  * transient, and is ignored in "response-only" mode.
  *
  * A `Retry-After` header on a transient response, or on the response of a
- * status code error, sets the minimum delay before the next attempt.
+ * status code error, sets the minimum delay before the next attempt. Set
+ * `maxRetryAfter` to stop retrying without sleeping when a valid `Retry-After`
+ * header exceeds that duration (returning the last response or surfacing the
+ * original error). It does not cap the caller's `schedule` or act as a total
+ * timeout.
  *
  * @stability unstable
  * @category error handling
@@ -1008,6 +1012,7 @@ export const retryTransient: {
       readonly while?: Predicate.Predicate<NoInfer<E | ES>>
       readonly schedule?: Schedule.Schedule<B, NoInfer<Input>, ES, R1>
       readonly times?: number
+      readonly maxRetryAfter?: Duration.Input | undefined
     }
   ): <R>(self: HttpClient.With<E, R>) => HttpClient.With<E | ES, R1 | R>
   <
@@ -1030,6 +1035,7 @@ export const retryTransient: {
       readonly while?: Predicate.Predicate<NoInfer<E | ES>>
       readonly schedule?: Schedule.Schedule<B, NoInfer<Input>, ES, R1>
       readonly times?: number
+      readonly maxRetryAfter?: Duration.Input | undefined
     }
   ): HttpClient.With<E | ES, R1 | R>
   <B, E, ES = never, R1 = never>(
@@ -1054,12 +1060,16 @@ export const retryTransient: {
       readonly while?: Predicate.Predicate<E | ES>
       readonly schedule?: Schedule.Schedule<B, any, ES, R1>
       readonly times?: number
+      readonly maxRetryAfter?: Duration.Input | undefined
     } | Schedule.Schedule<B, any, ES, R1>
   ): HttpClient.With<E | ES, R1 | R> => {
     const isOnlySchedule = Schedule.isSchedule(options)
     const retryOn = isOnlySchedule ? "errors-and-responses" : options.retryOn ?? "errors-and-responses"
     const schedule = withRetryAfter(
-      isOnlySchedule ? options : options.schedule ?? Schedule.forever
+      isOnlySchedule ? options : options.schedule ?? Schedule.forever,
+      isOnlySchedule || options.maxRetryAfter === undefined
+        ? undefined
+        : Duration.fromInputUnsafe(options.maxRetryAfter)
     )
     const times = isOnlySchedule ? undefined : options.times
     return transformResponse(
@@ -2539,13 +2549,17 @@ const retryAfterOf = (input: unknown, nowMillis: number): Duration.Duration | un
 }
 
 const withRetryAfter = <ES, R1>(
-  schedule: Schedule.Schedule<unknown, any, ES, R1>
+  schedule: Schedule.Schedule<unknown, any, ES, R1>,
+  maxRetryAfter?: Duration.Duration
 ): Schedule.Schedule<unknown, any, ES, R1> =>
   Schedule.fromStep(
     Effect.map(Schedule.toStep(schedule), (step) => (now: number, input: unknown) => {
       const retryAfter = retryAfterOf(input, now)
       if (retryAfter === undefined) {
         return step(now, input)
+      }
+      if (maxRetryAfter !== undefined && Duration.isGreaterThan(retryAfter, maxRetryAfter)) {
+        return Effect.flatMap(step(now, input), ([output]) => Cause.done(output))
       }
       return Effect.map(step(now, input), ([output, delay]) => [output, Duration.max(delay, retryAfter)])
     })

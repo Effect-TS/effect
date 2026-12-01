@@ -115,10 +115,10 @@ describe("HttpClient", () => {
   })
 
   describe("retryTransient", () => {
-    it("should accept retryOn values", () => {
-      client.pipe(HttpClient.retryTransient({ retryOn: "errors-only" }))
-      client.pipe(HttpClient.retryTransient({ retryOn: "response-only" }))
-      client.pipe(HttpClient.retryTransient({ retryOn: "errors-and-responses" }))
+    it("should accept retryOn and maxRetryAfter values", () => {
+      client.pipe(HttpClient.retryTransient({ retryOn: "errors-only", maxRetryAfter: "30 seconds" }))
+      client.pipe(HttpClient.retryTransient({ retryOn: "response-only", maxRetryAfter: 30_000 }))
+      HttpClient.retryTransient(client, { retryOn: "errors-and-responses", maxRetryAfter: undefined })
     })
 
     it("should reject mode option", () => {

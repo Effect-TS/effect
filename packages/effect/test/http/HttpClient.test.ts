@@ -1092,6 +1092,112 @@ Missing key
           strictEqual((yield* Fiber.join(fiber)).status, 200)
         })
     )
+
+    it.effect.each([
+      { name: "delta-seconds in response mode", mode: "response" as const, status: 503 },
+      { name: "HTTP date in error mode", mode: "error" as const, status: 429 }
+    ])(
+      "stops retrying without sleeping when Retry-After exceeds maxRetryAfter ($name)",
+      ({ mode, status }) =>
+        Effect.gen(function*() {
+          const retryAfter = mode === "error"
+            ? new Date((yield* Clock.currentTimeMillis) + 60_000).toUTCString()
+            : "60"
+          const { attempts, client } = yield* makeSequenceClient([
+            { status, headers: { "retry-after": retryAfter } },
+            { status: 200 }
+          ])
+          const retryClient = (mode === "error" ? HttpClient.filterStatusOk(client) : client).pipe(
+            HttpClient.retryTransient({
+              retryOn: mode === "error" ? "errors-only" : "response-only",
+              times: 2,
+              maxRetryAfter: "30 seconds"
+            })
+          )
+
+          // Completes without advancing TestClock, proving no sleep was scheduled.
+          const exit = yield* Effect.exit(retryClient.get("http://test/"))
+          strictEqual(yield* Ref.get(attempts), 1)
+
+          if (mode === "response") {
+            assert.isTrue(Exit.isSuccess(exit))
+            strictEqual(exit.value.status, status)
+          } else {
+            assert.isTrue(Exit.isFailure(exit))
+            const error = Cause.squash(exit.cause)
+            assert.instanceOf(error, HttpClientError.HttpClientError)
+            strictEqual(error.reason._tag, "StatusCodeError")
+            strictEqual(error.reason.response.status, status)
+          }
+        })
+    )
+
+    it.effect("honors Retry-After at maxRetryAfter across multiple attempts", () =>
+      Effect.gen(function*() {
+        const { attempts, client } = yield* makeSequenceClient([
+          { status: 503, headers: { "retry-after": "30" } },
+          { status: 503, headers: { "retry-after": "30" } },
+          { status: 200 }
+        ])
+        const retryClient = client.pipe(
+          HttpClient.retryTransient({ times: 2, maxRetryAfter: "30 seconds" })
+        )
+        const fiber = yield* retryClient.get("http://test/").pipe(
+          Effect.forkChild({ startImmediately: true })
+        )
+
+        yield* TestClock.adjust("30 seconds")
+        strictEqual(yield* Ref.get(attempts), 2)
+        yield* TestClock.adjust("30 seconds")
+        strictEqual((yield* Fiber.join(fiber)).status, 200)
+        strictEqual(yield* Ref.get(attempts), 3)
+      }))
+
+    it.effect("does not cap caller schedule delays when Retry-After is missing or invalid", () =>
+      Effect.gen(function*() {
+        const { attempts, client } = yield* makeSequenceClient([
+          { status: 503 },
+          { status: 503, headers: { "retry-after": "-5" } },
+          { status: 200 }
+        ])
+        const retryClient = client.pipe(
+          HttpClient.retryTransient({
+            times: 2,
+            schedule: Schedule.spaced("1 minute"),
+            maxRetryAfter: "5 seconds"
+          })
+        )
+        const fiber = yield* retryClient.get("http://test/").pipe(
+          Effect.forkChild({ startImmediately: true })
+        )
+
+        yield* TestClock.adjust("59 seconds")
+        strictEqual(yield* Ref.get(attempts), 1)
+        yield* TestClock.adjust("1 second")
+        strictEqual(yield* Ref.get(attempts), 2)
+        yield* TestClock.adjust("1 minute")
+        strictEqual((yield* Fiber.join(fiber)).status, 200)
+      }))
+
+    it.effect("preserves caller schedule failures when Retry-After exceeds maxRetryAfter", () =>
+      Effect.gen(function*() {
+        const { attempts, client } = yield* makeSequenceClient([
+          { status: 503, headers: { "retry-after": "60" } },
+          { status: 200 }
+        ])
+        const retryClient = client.pipe(
+          HttpClient.retryTransient({
+            times: 1,
+            schedule: Schedule.fromStep(Effect.succeed(() => Effect.fail("schedule-failed" as const))),
+            maxRetryAfter: "5 seconds"
+          })
+        )
+
+        const exit = yield* Effect.exit(retryClient.get("http://test/"))
+        strictEqual(yield* Ref.get(attempts), 1)
+        assert.isTrue(Exit.isFailure(exit))
+        strictEqual(Cause.squash(exit.cause), "schedule-failed")
+      }))
   })
 
   describe("timeout", () => {
