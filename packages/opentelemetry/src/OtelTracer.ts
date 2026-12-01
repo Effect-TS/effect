@@ -524,11 +524,16 @@ export class OtelSpan implements Tracer.Span {
   }
 }
 
+const randomId = (length: 16 | 32, invalid: string): string => {
+  const id = Hex.random(length)
+  return id === invalid ? `${invalid.slice(0, -1)}1` : id
+}
+
 const makeUnsampledSpan = (traceApi: Otel.TraceAPI, parent: Otel.SpanContext | undefined): Otel.Span => {
   const valid = parent !== undefined && traceApi.isSpanContextValid(parent)
   return traceApi.wrapSpanContext({
-    traceId: valid ? parent.traceId : Hex.random(32),
-    spanId: Hex.random(16),
+    traceId: valid ? parent.traceId : randomId(32, Otel.INVALID_TRACEID),
+    spanId: randomId(16, Otel.INVALID_SPANID),
     traceFlags: Otel.TraceFlags.NONE,
     traceState: (valid ? parent.traceState : undefined)!
   })

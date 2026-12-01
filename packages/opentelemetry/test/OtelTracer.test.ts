@@ -64,8 +64,19 @@ describe("Tracer", () => {
       traceState: "vendor=1"
     })
     return Effect.gen(function*() {
-      const [root, rootOtel] = yield* Effect.all([Effect.currentSpan, OtelTracer.currentOtelSpan]).pipe(
-        Effect.withSpan("unsampled-root", { sampled: false })
+      const random = Math.random
+      const [root, rootOtel] = yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          Math.random = () => 0
+        }),
+        () =>
+          Effect.all([Effect.currentSpan, OtelTracer.currentOtelSpan]).pipe(
+            Effect.withSpan("unsampled-root", { sampled: false })
+          ),
+        () =>
+          Effect.sync(() => {
+            Math.random = random
+          })
       )
       const rootContext = rootOtel.spanContext()
       assert.strictEqual(root.sampled, false)
