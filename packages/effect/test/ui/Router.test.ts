@@ -292,22 +292,36 @@ describe("Router", { concurrent: false }, () => {
         (route) => Effect.sync(() => messages.push(route))
       ).pipe(Effect.forkScoped)
       yield* Effect.yieldNow
-      assert.strictEqual(yield* router.replace(x), "navigated")
       assert.strictEqual(yield* router.push(x), "navigated")
       assert.strictEqual(yield* router.patchSearch(x, { q: "x" }), "navigated")
       yield* Effect.yieldNow
       assert.deepStrictEqual(messages, [])
-
       assert.deepStrictEqual(history.entries(), ["/search?q=x&utm=1"])
+
+      // A same-route replace rewrites the current entry without starting a navigation.
+      assert.strictEqual(yield* router.navigate("/search?q=x&utm=2", { replace: true }), "navigated")
+      yield* Effect.yieldNow
+      assert.deepStrictEqual(messages, [x])
+      assert.deepStrictEqual(history.entries(), ["/search?q=x&utm=2"])
+      assert.strictEqual(router.location().url, "/search?q=x&utm=2")
+      assert.strictEqual(router.location().seq, 0)
+
+      assert.strictEqual(yield* router.replace(x), "navigated")
+      yield* Effect.yieldNow
+      assert.deepStrictEqual(messages, [x])
+      assert.deepStrictEqual(history.entries(), ["/search?q=x"])
+      assert.strictEqual(router.location().url, "/search?q=x")
+      assert.strictEqual(router.location().seq, 0)
+      assert.strictEqual(router.location().action, "initial")
 
       // A new hash gets one history entry, even when followed twice.
       yield* router.navigate("/search?q=x#top")
       yield* router.navigate("/search?q=x#top")
       yield* Effect.yieldNow
-      assert.deepStrictEqual(messages, [x, x])
+      assert.deepStrictEqual(messages, [x, x, x])
       assert.deepStrictEqual(history.entries(), [
-        "/search?q=x&utm=1",
-        "/search?q=x&utm=1#top"
+        "/search?q=x",
+        "/search?q=x#top"
       ])
     }).pipe(Effect.provide(Router.memory({ routes, history })))
   })
@@ -980,19 +994,22 @@ describe("Router", { concurrent: false }, () => {
     return run(
       layer,
       Effect.gen(function*() {
+        const router = yield* Router.Router
         const root = yield* mount
         yield* TestHost.settle
-        click(root, "Slow")
+        yield* router.navigate("/slow?token=secret")
         yield* TestHost.settle
         assert.isTrue(root.text().includes("Slow"))
         assert.deepStrictEqual(settled.map((done) => done.title), [
           "Home · App"
         ])
+        // Rewriting the URL before the navigation settles updates the settled URL too.
+        yield* router.replace(AppRoute.Slow())
         yield* TestClock.adjust("1 second")
         yield* TestHost.settle
-        assert.deepStrictEqual(settled.map((done) => done.title), [
-          "Home · App",
-          "Slow · App"
+        assert.deepStrictEqual(settled.map((done) => [done.title, done.location.url]), [
+          ["Home · App", "/"],
+          ["Slow · App", "/slow"]
         ])
       })
     )
