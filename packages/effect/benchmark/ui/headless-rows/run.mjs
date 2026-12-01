@@ -11,7 +11,7 @@
 //
 // What is built: entry.ts is bundled with esbuild (minified IIFE, es2023,
 // process.env.NODE_ENV = "production") straight from packages/ui/src, so it measures the working
-// tree. esbuild strips types only; `pnpm check` type checks entry.ts through tsconfig.tests.json.
+// tree. esbuild strips types only; `pnpm check` type checks entry.ts through tsconfig.tests-ui.json.
 //
 // Variants. Each renders the same 1k rows, li.row[data-done] > button[aria-expanded][aria-controls] +
 // span + div#panel[hidden], under one list component whose Model is the rows:

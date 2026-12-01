@@ -12,16 +12,18 @@
     "./packages/**/test/**/*.ts",
     "./packages/**/test/**/*.json",
     "./packages/**/typetest/**/*.ts",
-    "./packages/**/benchmark/**/*.ts",
-    // The `virtual:effect/ui/document` types, which the Vite fixture's server entry uses.
-    "./packages/effect/src/ui/html/HtmlServerViteDocument.d.ts",
-    // The React Native modules @effect/ui-native's tests import, such as its asset registry.
-    "./packages/ui/native/src/internal/reactNative.d.ts"
+    "./packages/**/benchmark/**/*.ts"
   ],
   "exclude": [
     "**/node_modules/**",
     "**/dist/**",
     "./packages/platform/deno/**",
+    // Checked by tsconfig.tests-ui.json. In one program with these, tsc ran out
+    // of memory in CI.
+    "./packages/effect/test/ui/**",
+    "./packages/effect/typetest/ui/**",
+    "./packages/effect/benchmark/ui/**",
+    "./packages/ui/**",
     // Declares `Reactivity.Keys`, which would make reactivity keys strict for every test in this program.
     // TSTyche still checks it in its own program.
     "./packages/effect/typetest/reactivity/ReactivityKeys.tst.ts",

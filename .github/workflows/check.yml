@@ -52,8 +52,8 @@ jobs:
       matrix:
         include:
           # CI type checks with the official compiler; `pnpm check` runs tsrs locally.
-          # One project at a time with two checkers, so tsc stays within this
-          # runner's memory.
+          # Check and Alchemy build one project at a time with two checkers. In
+          # parallel, the larger projects together exceed this runner's memory.
           - name: Check
             deno: ""
             command: pnpm check-tsc --builders 1 --checkers 2
@@ -65,7 +65,7 @@ jobs:
             command: pnpm test-types --target '>=5.9'
           - name: Alchemy
             deno: ""
-            command: pnpm exec tsc -b packages/platform/cloudflare/tsconfig.alchemy.json
+            command: pnpm exec tsc -b packages/platform/cloudflare/tsconfig.alchemy.json --builders 1 --checkers 2
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install dependencies
@@ -201,12 +201,17 @@ jobs:
             bun: ""
             flush: "1"
             command: pnpm test-ui
-          # `deno check` skips effect/ui too; Node and Bun run its tests.
+          # One Deno run of everything exceeds the runner's memory, so the effect/ui
+          # tests get their own job. The host packages are Node-only.
           - runtime: Deno
             deno: v2.9.6
             bun: ""
             pg-lifecycle: true
             command: EFFECT_UI_TESTS=0 deno task test --max-concurrency=10
+          - runtime: Deno (effect/ui)
+            deno: v2.9.6
+            bun: ""
+            command: deno task test --project effect --project effect-isolated test/ui/ --max-concurrency=10
           - runtime: Bun
             deno: ""
             bun: 1.4.5

@@ -1,8 +1,8 @@
 ---
-"effect": minor
-"@effect/ui-devtools": minor
-"@effect/ui-native": minor
-"@effect/ui-opentui": minor
+"effect": patch
+"@effect/ui-devtools": patch
+"@effect/ui-native": patch
+"@effect/ui-opentui": patch
 ---
 
 Add `effect/ui`, a UI library built on Effect, moved here from the Effect-TS/ui repository. Its API is unstable and may change in minor releases.
