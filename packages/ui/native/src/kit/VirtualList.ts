@@ -542,17 +542,26 @@ export const VirtualList = Native.component({
           )
         )
       case "LaidOutItem": {
+        const { at, first, index, key, size } = message
+        // Native reports a mount's layouts before the scroll it adjusts in
+        // that mount, such as for a prepend, so the placed row moves now.
+        const placed = model.placed?.key === (key ?? String(index))
+          ? { ...model.placed, index, at }
+          : model.placed
         if (model.pending.length === 0) {
-          const { at, first, index, key, size } = message
           const known = model.sizes[key ?? String(index)]
           if (
             known !== undefined && Virtualizer.same(known, size) &&
             (!first ||
               (model.placed?.index === index &&
                 Virtualizer.same(model.placed.at, at)))
-          ) return $
+          ) return placed === model.placed ? $ : $.set({ ...model, placed })
         }
-        const step = $.set({ ...model, pending: [...model.pending, message] })
+        const step = $.set({
+          ...model,
+          placed,
+          pending: [...model.pending, message]
+        })
         return model.pending.length === 0 ? step.run(Measure.make()) : step
       }
       case "Measured": {

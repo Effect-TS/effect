@@ -286,6 +286,24 @@ describe("VirtualList", () => {
     await list.close()
   })
 
+  it("keeps the visible row when native's scroll for a prepend arrives before its layouts apply", async () => {
+    const keys = Array.from({ length: 1000 }, (_, i) => "k" + i)
+    const list = await setup({ keys, itemSize: 40 })
+    await list.layOut()
+    await list.scrollTo(2020)
+    await list.measure(47, 1900, 40)
+    assert.strictEqual(list.events[list.events.length - 1]!.first, 50)
+    const prepended = Array.from({ length: 20 }, (_, i) => "p" + i)
+    await list.setProps({ keys: [...prepended, ...keys], itemSize: 40 })
+    // Native moves row k47 down by the prepended rows and keeps it in place.
+    list.fabric.emit(list.row(67), "topLayout", {
+      layout: { x: 0, y: 2700, width: 300, height: 40 }
+    })
+    await list.scrollTo(2820, 40820)
+    assert.strictEqual(list.events[list.events.length - 1]!.first, 70)
+    await list.close()
+  })
+
   it("drops where native placed a row on switching to fixed sizes, before any native event", async () => {
     const sizes = Array.from({ length: 1000 }, (_, i) => i === 900 ? 120 : 40)
     const list = await setup({ count: 1000, itemSize: 40, sizes })
