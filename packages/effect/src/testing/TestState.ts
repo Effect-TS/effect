@@ -1,0 +1,247 @@
+/**
+ * The state of a run of test files, as its events build it: each file, and
+ * the suites and tests in it, with their status, result and timing.
+ *
+ * **Details**
+ *
+ * - {@link update} adds a `TestEvent.RunEvent` to a {@link State}; folding
+ *   the events of a run from {@link empty} gives its state at any point, for
+ *   any view to show: what has run, what is running, and since when. It is a
+ *   pure function of the events, which carry when they happened, so a run
+ *   replays to the same state.
+ * - A state is immutable: an update copies the file the event is about, and
+ *   shares the rest.
+ * - Ids are positions in a file, so the suites around a test are the suites
+ *   whose ids its id starts with.
+ *
+ * **Example** (The state of a run as it goes)
+ *
+ * ```ts
+ * import { Stream } from "effect"
+ * import { type TestEvent, TestState } from "effect/testing"
+ *
+ * declare const events: Stream.Stream<TestEvent.RunEvent>
+ *
+ * const states = Stream.scan(events, TestState.empty, TestState.update)
+ * ```
+ *
+ * @stability unstable
+ * @since 4.1.8
+ */
+import type * as Cause from "../Cause.ts"
+import type * as Duration from "../Duration.ts"
+import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
+import type * as TestAnnotation from "./TestAnnotation.ts"
+import type * as TestEvent from "./TestEvent.ts"
+import type * as TestResult from "./TestResult.ts"
+
+/**
+ * A test of a file.
+ *
+ * **Details**
+ *
+ * - `status` is `"running"` until it ends, then how it ended.
+ * - `annotations` are those of its latest event, read with `codecFor`, the
+ *   codec they crossed with (`TestAnnotation.decode`).
+ * - `startedAt` is undefined for a test that ended without running, because
+ *   setup above it failed.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export interface Test {
+  readonly id: string
+  readonly labels: ReadonlyArray<string>
+  readonly status: "running" | "passed" | "failed" | "ignored"
+  readonly result: TestResult.Result | undefined
+  readonly annotations: TestAnnotation.Encoded
+  readonly codecFor: RpcSerialization.CodecFor
+  readonly startedAt: number | undefined
+  readonly endedAt: number | undefined
+  readonly duration: Duration.Duration | undefined
+}
+
+/**
+ * A suite of a file: `"running"` until it ends, or `"failed"` when it could
+ * not produce its tests (`TestEvent.SuiteFailed`), with `failure` as the
+ * cause.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export interface Suite {
+  readonly id: string
+  readonly labels: ReadonlyArray<string>
+  readonly status: "running" | "ended" | "failed"
+  readonly failure: Cause.Cause<unknown> | undefined
+  readonly startedAt: number | undefined
+  readonly endedAt: number | undefined
+}
+
+/**
+ * A file of a run.
+ *
+ * **Details**
+ *
+ * - `status` is `"running"` until it ends, then `"failed"` when a test or
+ *   suite in it failed or the file itself did, and `"passed"` otherwise.
+ * - `failure` is the cause the file failed with (`TestEvent.FileFailed`).
+ * - `suites` and `tests` are by id, in the order they started.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export interface File {
+  readonly file: string
+  readonly project: string | undefined
+  readonly status: "running" | "passed" | "failed"
+  readonly failure: Cause.Cause<unknown> | undefined
+  readonly suites: ReadonlyMap<string, Suite>
+  readonly tests: ReadonlyMap<string, Test>
+  readonly startedAt: number
+  readonly endedAt: number | undefined
+}
+
+/**
+ * The state of a run: its files, in the order they started.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export interface State {
+  readonly files: ReadonlyMap<string, File>
+}
+
+/**
+ * The state of a run before anything happened.
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.1.8
+ */
+export const empty: State = { files: new Map() }
+
+const statusOf = (result: TestResult.Result): Test["status"] =>
+  result._tag === "Succeeded" ? "passed" : result._tag === "Ignored" ? "ignored" : "failed"
+
+const updateFile = (state: State, file: File): State => ({ files: new Map(state.files).set(file.file, file) })
+
+// The file an event is about, started implicitly when its FileStarted was not seen
+const fileOf = (state: State, file: string, timestamp: number): File =>
+  state.files.get(file) ?? {
+    file,
+    project: undefined,
+    status: "running",
+    failure: undefined,
+    suites: new Map(),
+    tests: new Map(),
+    startedAt: timestamp,
+    endedAt: undefined
+  }
+
+const updateSuite = (file: File, suite: Suite): File => ({ ...file, suites: new Map(file.suites).set(suite.id, suite) })
+
+const updateTest = (file: File, test: Test): File => ({ ...file, tests: new Map(file.tests).set(test.id, test) })
+
+const onFileEvent = (file: File, { codecFor, event }: TestEvent.FileEvent): File => {
+  switch (event._tag) {
+    case "SuiteStarted":
+      return updateSuite(file, {
+        id: event.id,
+        labels: event.labels,
+        status: "running",
+        failure: undefined,
+        startedAt: event.timestamp,
+        endedAt: undefined
+      })
+    case "SuiteEnded": {
+      const suite = file.suites.get(event.id)
+      return updateSuite(file, {
+        id: event.id,
+        labels: event.labels,
+        status: suite?.status === "failed" ? "failed" : "ended",
+        failure: suite?.failure,
+        startedAt: suite?.startedAt,
+        endedAt: event.timestamp
+      })
+    }
+    case "SuiteFailed": {
+      const suite = file.suites.get(event.id)
+      return {
+        ...updateSuite(file, {
+          id: event.id,
+          labels: event.labels,
+          status: "failed",
+          failure: event.cause,
+          startedAt: suite?.startedAt,
+          endedAt: suite?.endedAt
+        }),
+        status: "failed"
+      }
+    }
+    case "TestStarted":
+      return updateTest(file, {
+        id: event.id,
+        labels: event.labels,
+        status: "running",
+        result: undefined,
+        annotations: event.annotations,
+        codecFor,
+        startedAt: event.timestamp,
+        endedAt: undefined,
+        duration: undefined
+      })
+    case "TestEnded": {
+      const status = statusOf(event.result)
+      const updated = updateTest(file, {
+        id: event.id,
+        labels: event.labels,
+        status,
+        result: event.result,
+        annotations: event.annotations,
+        codecFor,
+        startedAt: file.tests.get(event.id)?.startedAt,
+        endedAt: event.timestamp,
+        duration: event.duration
+      })
+      return status === "failed" ? { ...updated, status: "failed" } : updated
+    }
+  }
+}
+
+/**
+ * Adds an event of a run to its state.
+ *
+ * @stability unstable
+ * @category updating
+ * @since 4.1.8
+ */
+export const update = (state: State, event: TestEvent.RunEvent): State => {
+  switch (event._tag) {
+    case "FileStarted":
+      return updateFile(state, {
+        ...fileOf(empty, event.file, event.timestamp),
+        project: event.project
+      })
+    case "FileEvent":
+      return updateFile(state, onFileEvent(fileOf(state, event.file, event.event.timestamp), event))
+    case "FileFailed":
+      return updateFile(state, {
+        ...fileOf(state, event.file, event.timestamp),
+        status: "failed",
+        failure: event.cause
+      })
+    case "FileEnded": {
+      const file = fileOf(state, event.file, event.timestamp)
+      return updateFile(state, {
+        ...file,
+        status: file.status === "failed" ? "failed" : "passed",
+        endedAt: event.timestamp
+      })
+    }
+  }
+}

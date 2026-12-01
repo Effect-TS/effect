@@ -94,3 +94,9 @@ export * as TestRunner from "./TestRunner.ts"
  * @since 4.0.0
  */
 export * as TestSchema from "./TestSchema.ts"
+
+/**
+ * @stability unstable
+ * @since 4.1.8
+ */
+export * as TestState from "./TestState.ts"

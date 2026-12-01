@@ -32,6 +32,7 @@ import * as Formatter from "../Formatter.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import type * as TestEvent from "./TestEvent.ts"
 import * as TestRunner from "./TestRunner.ts"
+import * as TestState from "./TestState.ts"
 
 /**
  * Sees a run as it happens.
@@ -64,14 +65,6 @@ export const run = (
   }).pipe(
     Effect.tap((summary) => Effect.forEach(reporters, (reporter) => reporter.onEnd(summary), { discard: true }))
   )
-
-interface FileReport {
-  readonly project: string | undefined
-  passed: number
-  failed: number
-  ignored: number
-  readonly lines: Array<string>
-}
 
 // Stack frames of the runtime and of Effect itself
 const internalFrame = /\bnode:[a-z]|\/effect\/(src|dist)\/|\/node_modules\/effect\//
@@ -160,7 +153,7 @@ export const console = (options?: {
   readonly output?: "failed" | "all" | "none" | undefined
 }): Effect.Effect<Reporter> =>
   Effect.sync(() => {
-    const files = new Map<string, FileReport>()
+    let state = TestState.empty
     const root = options?.root === undefined
       ? undefined
       : options.root.endsWith("/")
@@ -170,80 +163,67 @@ export const console = (options?: {
 
     const outputPolicy = options?.output ?? "failed"
     // The output of a test, read with the codec it crossed with
-    const outputOf = (
-      event: TestEvent.FileEvent & { readonly event: TestEvent.TestEnded<TestAnnotation.Encoded> }
-    ) =>
-      TestAnnotation.decode(event.event.annotations, TestAnnotation.output, event.codecFor).pipe(
+    const outputOf = (test: TestState.Test) =>
+      TestAnnotation.decode(test.annotations, TestAnnotation.output, test.codecFor).pipe(
         Effect.map((output) => output.length === 0 ? [] : ["      Output:", indent(renderOutput(output), "        ")]),
         Effect.catch((error) => Effect.succeed(["      Output could not be read:", indent(error.message, "        ")]))
       )
 
-    const onTestEnded = (
-      report: FileReport,
-      fileEvent: TestEvent.FileEvent & { readonly event: TestEvent.TestEnded<TestAnnotation.Encoded> }
-    ): Effect.Effect<void> => {
-      const event = fileEvent.event
-      const result = event.result
-      switch (result._tag) {
-        case "Succeeded":
-        case "Ignored": {
-          if (result._tag === "Succeeded") report.passed++
-          else report.ignored++
-          if (outputPolicy !== "all") return Effect.void
-          return Effect.map(outputOf(fileEvent), (output) => {
-            if (output.length > 0) report.lines.push(`  ✓ ${nameOf(event)}`, ...output)
-          })
-        }
-        case "Failed":
-          report.failed++
-          report.lines.push(`  ✗ ${nameOf(event)}`, indent(renderCause(result.cause), "      "))
-          if (outputPolicy === "none") return Effect.void
-          return Effect.map(outputOf(fileEvent), (output) => {
-            report.lines.push(...output)
-          })
-      }
-    }
-
-    const onEvent = (event: TestEvent.RunEvent): Effect.Effect<void> => {
-      switch (event._tag) {
-        case "FileStarted":
-          files.set(event.file, { project: event.project, passed: 0, failed: 0, ignored: 0, lines: [] })
-          return Effect.void
-        case "FileEvent": {
-          const report = files.get(event.file)
-          if (report === undefined) return Effect.void
-          const fileEvent = event.event
-          if (fileEvent._tag === "TestEnded") return onTestEnded(report, { ...event, event: fileEvent })
-          if (fileEvent._tag === "SuiteFailed") {
-            report.failed++
-            report.lines.push(`  ✗ ${nameOf(fileEvent)}`, indent(renderCause(fileEvent.cause), "      "))
+    // A file as a whole, from its state when it ended
+    const report = Effect.fnUntraced(function*(file: TestState.File) {
+      const lines: Array<string> = []
+      let passed = 0
+      let failed = 0
+      let ignored = 0
+      for (const test of file.tests.values()) {
+        switch (test.result?._tag) {
+          case "Succeeded":
+          case "Ignored": {
+            if (test.result._tag === "Succeeded") passed++
+            else ignored++
+            const output = outputPolicy === "all" ? yield* outputOf(test) : []
+            if (output.length > 0) lines.push(`  ✓ ${nameOf(test)}`, ...output)
+            break
           }
-          return Effect.void
-        }
-        case "FileFailed": {
-          const report = files.get(event.file)
-          if (report === undefined) return Effect.void
-          report.failed++
-          report.lines.push("  ✗ the file failed to run", indent(renderCause(event.cause), "      "))
-          return Effect.void
-        }
-        case "FileEnded": {
-          const report = files.get(event.file)
-          if (report === undefined) return Effect.void
-          files.delete(event.file)
-          const counts = [
-            report.passed > 0 ? plural(report.passed, "passed") : undefined,
-            report.failed > 0 ? plural(report.failed, "failed") : undefined,
-            report.ignored > 0 ? plural(report.ignored, "ignored") : undefined
-          ].filter((count) => count !== undefined)
-          const project = report.project === undefined ? "" : `[${report.project}] `
-          const heading = `${report.failed > 0 ? "✗" : "✓"} ${project}${pathOf(event.file)} (${
-            counts.length > 0 ? counts.join(", ") : "no tests"
-          })`
-          return Console.log([heading, ...report.lines].join("\n"))
+          case "Failed":
+            failed++
+            lines.push(`  ✗ ${nameOf(test)}`, indent(renderCause(test.result.cause), "      "))
+            if (outputPolicy !== "none") lines.push(...yield* outputOf(test))
+            break
         }
       }
-    }
+      for (const suite of file.suites.values()) {
+        if (suite.failure === undefined) continue
+        failed++
+        lines.push(`  ✗ ${nameOf(suite)}`, indent(renderCause(suite.failure), "      "))
+      }
+      if (file.failure !== undefined) {
+        failed++
+        lines.push("  ✗ the file failed to run", indent(renderCause(file.failure), "      "))
+      }
+      const counts = [
+        passed > 0 ? plural(passed, "passed") : undefined,
+        failed > 0 ? plural(failed, "failed") : undefined,
+        ignored > 0 ? plural(ignored, "ignored") : undefined
+      ].filter((count) => count !== undefined)
+      const project = file.project === undefined ? "" : `[${file.project}] `
+      const heading = `${failed > 0 ? "✗" : "✓"} ${project}${pathOf(file.file)} (${
+        counts.length > 0 ? counts.join(", ") : "no tests"
+      })`
+      yield* Console.log([heading, ...lines].join("\n"))
+    })
+
+    const onEvent = (event: TestEvent.RunEvent): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        state = TestState.update(state, event)
+        if (event._tag !== "FileEnded") return Effect.void
+        const file = state.files.get(event.file)!
+        // a file is written once, when it ends
+        const files = new Map(state.files)
+        files.delete(event.file)
+        state = { files }
+        return report(file)
+      })
 
     const onEnd = (summary: TestEvent.RunSummary): Effect.Effect<void> =>
       Console.log(

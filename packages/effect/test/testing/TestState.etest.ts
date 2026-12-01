@@ -1,0 +1,96 @@
+import { assert } from "@effect/vitest"
+
+import { Cause, Duration } from "effect"
+
+import { RpcSerialization } from "effect/rpc"
+
+import { Test, type TestEvent, TestResult, TestState } from "effect/testing"
+
+const codecFor = RpcSerialization.json.codecFor
+
+// The events of a run of "a.ts", stamped 1, 2, 3, …
+const run = (...events: ReadonlyArray<TestEvent.PartialEvent>): ReadonlyArray<TestEvent.RunEvent> => [
+  { _tag: "FileStarted", file: "a.ts", project: "unit", timestamp: 0 },
+  ...events.map((event): TestEvent.RunEvent => ({ _tag: "FileEvent", file: "a.ts", event, codecFor }))
+]
+
+const fold = (events: ReadonlyArray<TestEvent.RunEvent>) => events.reduce(TestState.update, TestState.empty)
+
+const started = (id: string, timestamp: number): TestEvent.PartialEvent => ({
+  _tag: "TestStarted",
+  id,
+  labels: [id],
+  annotations: {},
+  timestamp
+})
+
+const ended = (id: string, result: TestResult.Result, timestamp: number): TestEvent.PartialEvent => ({
+  _tag: "TestEnded",
+  id,
+  labels: [id],
+  result,
+  duration: Duration.millis(timestamp),
+  annotations: { "effect/testing/Retried": 1 },
+  timestamp
+})
+
+export const testState = Test.suite("TestState", [
+  Test.test("follows a file, its suites and its tests as they start and end, with when they did", function*() {
+    const events = run(
+      { _tag: "SuiteStarted", id: "", labels: [], timestamp: 1 },
+      started("0", 2),
+      started("1", 3),
+      ended("0", TestResult.succeeded, 4)
+    )
+    const running = fold(events).files.get("a.ts")!
+    assert.strictEqual(running.status, "running")
+    assert.strictEqual(running.project, "unit")
+    assert.deepStrictEqual([...running.tests.values()].map((test) => [test.id, test.status, test.startedAt]), [
+      ["0", "passed", 2],
+      ["1", "running", 3]
+    ])
+    const test = running.tests.get("0")!
+    assert.strictEqual(test.endedAt, 4)
+    assert.deepStrictEqual(test.annotations, { "effect/testing/Retried": 1 })
+    assert.strictEqual(test.codecFor, codecFor)
+    const done = fold([
+      ...events,
+      { _tag: "FileEvent", file: "a.ts", event: ended("1", TestResult.ignored, 5), codecFor },
+      { _tag: "FileEvent", file: "a.ts", event: { _tag: "SuiteEnded", id: "", labels: [], timestamp: 6 }, codecFor },
+      { _tag: "FileEnded", file: "a.ts", timestamp: 7 }
+    ]).files.get("a.ts")!
+    assert.strictEqual(done.status, "passed")
+    assert.strictEqual(done.endedAt, 7)
+    assert.strictEqual(done.suites.get("")!.status, "ended")
+    assert.strictEqual(done.tests.get("1")!.status, "ignored")
+  }),
+  Test.test("fails a file when a test, a suite or the file itself fails", function*() {
+    const failure = Cause.fail("nope")
+    const cases: ReadonlyArray<readonly [string, ReadonlyArray<TestEvent.RunEvent>]> = [
+      ["a test", run(started("0", 1), ended("0", TestResult.failed(failure), 2))],
+      ["a suite", run({ _tag: "SuiteFailed", id: "0", labels: ["s"], cause: failure, timestamp: 1 })],
+      ["the file", [...run(), { _tag: "FileFailed", file: "a.ts", cause: failure, timestamp: 1 }]]
+    ]
+    for (const [label, events] of cases) {
+      const file = fold([...events, { _tag: "FileEnded", file: "a.ts", timestamp: 9 }]).files.get("a.ts")!
+      assert.strictEqual(file.status, "failed", label)
+    }
+  }),
+  Test.test("a test whose setup failed ends without having started", function*() {
+    const file = fold(run(ended("0", TestResult.failed(Cause.fail("setup")), 1))).files.get("a.ts")!
+    const test = file.tests.get("0")!
+    assert.strictEqual(test.status, "failed")
+    assert.isUndefined(test.startedAt)
+  }),
+  Test.test("updates leave the state they start from as it was", function*() {
+    const before = fold(run(started("0", 1)))
+    const after = TestState.update(before, {
+      _tag: "FileEvent",
+      file: "a.ts",
+      event: ended("0", TestResult.succeeded, 2),
+      codecFor
+    })
+    assert.strictEqual(before.files.get("a.ts")!.tests.get("0")!.status, "running")
+    assert.strictEqual(after.files.get("a.ts")!.tests.get("0")!.status, "passed")
+  })
+]) satisfies Test.Spec<never>
