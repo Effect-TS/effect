@@ -1528,7 +1528,7 @@ export const make = <P, E, V extends string = string>(
           "data-readonly": flag(readOnly)
         })
 
-    const inputs = nativeField ? [] : formInputs(p, {
+    const inputs = nativeField ? [] : formInputs<Message>(p, {
       name: props.name,
       form: props.form,
       autoComplete: props.autoComplete,

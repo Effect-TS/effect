@@ -1614,7 +1614,7 @@ export const makeSelect = <V extends string>(
       const placed = <B extends Attributed<B>>(builder: B): B =>
         states(builder).attrs({ "data-side": shownSide, "data-align": align })
 
-      const inputs = formInputs(p, {
+      const inputs = formInputs<SelectMessage>(p, {
         name: props.name,
         form: props.form,
         autoComplete: props.autoComplete,
