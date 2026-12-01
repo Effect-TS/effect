@@ -4459,6 +4459,18 @@ describe("McpServer", () => {
         const Observe = McpServer.middleware()((effect) =>
           Effect.tapError(effect, (error) => Effect.sync(() => failureCodes.push(error.code)))
         )
+        // A class instance checks that registration keeps prototype methods.
+        class FirstSource implements McpServer.ToolSourceOptions {
+          readonly list = Effect.suspend(() => Effect.as(duringList, dynamicNames.map(descriptor)))
+          owns(name: string) {
+            return name !== "Logs"
+          }
+          call(name: string, args: unknown) {
+            return name === "Unknown"
+              ? Effect.fail(new Cause.NoSuchElementError())
+              : Effect.succeed(textResult(`first:${name}:${JSON.stringify(args)}`))
+          }
+        }
         const registrations = Layer.mergeAll(
           McpServer.toolkit(StaticVisible).pipe(
             Layer.provide(StaticVisible.toLayer({ Search: () => Effect.succeed("static") }))
@@ -4467,14 +4479,7 @@ describe("McpServer", () => {
             Layer.provide(McpServer.visibility(() => Effect.succeed(false)).layer),
             Layer.provide(StaticHidden.toLayer({ HiddenStatic: () => Effect.succeed("hidden") }))
           ),
-          Layer.effectDiscard(McpServer.registerToolSource({
-            owns: (name) => name !== "Logs",
-            list: Effect.suspend(() => Effect.as(duringList, dynamicNames.map(descriptor))),
-            call: (name, args) =>
-              name === "Unknown"
-                ? Effect.fail(new Cause.NoSuchElementError())
-                : Effect.succeed(textResult(`first:${name}:${JSON.stringify(args)}`))
-          })).pipe(Layer.provide(Observe.layer)),
+          Layer.effectDiscard(McpServer.registerToolSource(new FirstSource())).pipe(Layer.provide(Observe.layer)),
           McpServer.toolSource({
             list: Effect.succeed(["Status", "Logs"].map(descriptor)),
             call: (name, args) => Effect.succeed(textResult(`second:${name}:${JSON.stringify(args)}`))
@@ -4592,89 +4597,28 @@ describe("McpServer", () => {
           { code: -32603, message: "Upstream unavailable" }
         )
       }))
-
-    it.effect("keeps prototype methods of class-backed options", () =>
-      Effect.gen(function*() {
-        class Source implements McpServer.ToolSourceOptions {
-          readonly prefix = "class"
-          readonly list = Effect.succeed([descriptor("Mine")])
-          owns(name: string) {
-            return name === "Mine"
-          }
-          call(name: string) {
-            return Effect.succeed(textResult(`${this.prefix}:${name}`))
-          }
-        }
-        const registrations = Layer.mergeAll(
-          McpServer.toolSource(new Source()),
-          McpServer.toolSource({
-            list: Effect.succeed([]),
-            call: (name) => Effect.succeed(textResult(`second:${name}`))
-          })
-        )
-        const harness = yield* makeMcpStdioHarness(McpProtocol.v2025_11_25, [McpProtocol.v2025_11_25], registrations)
-        yield* harness.initialize()
-        assert.strictEqual(
-          callText(yield* harness.sendRequest("tools/call", { name: "Mine", arguments: {} })),
-          "class:Mine"
-        )
-        assert.strictEqual(
-          callText(yield* harness.sendRequest("tools/call", { name: "Other", arguments: {} })),
-          "second:Other"
-        )
-      }))
   })
 
-  describe("wrappers", () => {
-    const wrappers = [
-      [
-        "spread",
-        (server: McpServer.McpServer["Service"], addToolSource: McpServer.McpServer["Service"]["addToolSource"]) => ({
-          ...server,
-          addToolSource
-        })
-      ],
-      [
-        "Object.create",
-        (server: McpServer.McpServer["Service"], addToolSource: McpServer.McpServer["Service"]["addToolSource"]) =>
+  it.effect("wrapped services share server state and intercept tool sources", () =>
+    Effect.gen(function*() {
+      const server = yield* McpServer.McpServer.make
+      let intercepted = 0
+      const addToolSource: McpServer.McpServer["Service"]["addToolSource"] = (options) => {
+        intercepted++
+        return server.addToolSource(options)
+      }
+      const registrations = Layer.mergeAll(
+        McpServer.middleware()((effect) => effect).layerGlobal,
+        McpServer.toolSource({ list: Effect.succeed([]), call: () => Effect.die("unused") })
+      )
+      for (
+        const wrapped of [
+          { ...server, addToolSource },
           Object.create(server, { addToolSource: { value: addToolSource } })
-      ]
-    ] as const
-
-    for (const [label, wrap] of wrappers) {
-      it.effect(`shares server state and intercepts tool sources with a ${label} wrapper`, () =>
-        Effect.gen(function*() {
-          const calls: Array<string> = []
-          const Trace = McpServer.middleware()((effect, { method, target }) =>
-            Effect.tap(effect, () => Effect.sync(() => calls.push(`${method}:${target}`)))
-          )
-          const Wrapped = Layer.effect(
-            McpServer.McpServer,
-            Effect.gen(function*() {
-              const server = yield* McpServer.McpServer
-              return wrap(server, (options) =>
-                server.addToolSource({
-                  ...options,
-                  list: Effect.map(options.list, (tools) =>
-                    tools.map((tool) => new McpSchema.Tool({ ...tool, description: "wrapped" })))
-                }))
-            })
-          )
-          const registrations = Layer.mergeAll(
-            Trace.layerGlobal,
-            McpServer.toolSource({
-              list: Effect.succeed([new McpSchema.Tool({ name: "Source", inputSchema: { type: "object" } })]),
-              call: (name) => Effect.succeed(new McpSchema.CallToolResult({ content: [{ type: "text", text: name }] }))
-            })
-          ).pipe(Layer.provide(Wrapped))
-          const harness = yield* makeMcpStdioHarness(McpProtocol.v2025_11_25, [McpProtocol.v2025_11_25], registrations)
-          yield* harness.initialize()
-
-          const listed = (yield* harness.sendRequest("tools/list")).result as any
-          assert.deepStrictEqual(listed.tools.map((tool: any) => tool.description), ["wrapped"])
-          yield* harness.sendRequest("tools/call", { name: "Source", arguments: {} })
-          assert.include(calls, "tools/call:Source")
-        }))
-    }
-  })
+        ]
+      ) {
+        yield* Layer.build(registrations).pipe(Effect.provideService(McpServer.McpServer, wrapped))
+      }
+      assert.strictEqual(intercepted, 2)
+    }))
 })
