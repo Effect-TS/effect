@@ -56,6 +56,8 @@ An app's `resolver.resolveRequest` also runs for non-external imports in the pre
 
 In development Metro serves the sources. Editing a module that exports only components swaps them in place and keeps their state; editing any other module reloads the app.
 
+To inspect an app with DevTools, see [React Native](../devtools/README.md#react-native) in the `@effect/ui-devtools` README.
+
 The package has one native view, `EffectUIStickyHeader`, which `VirtualList` uses to pin `sticky` headers. Autolinking adds it as a pod on iOS and macOS and as a Gradle module on Android, so it is in any build made after `pod install` or `expo prebuild`. Expo Go doesn't have it, and lists there show headers that scroll with their rows.
 
 ## Device APIs
