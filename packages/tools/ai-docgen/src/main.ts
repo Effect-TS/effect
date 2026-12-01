@@ -45,7 +45,7 @@ Command.make("effect-ai-docgen", { directory, output, watch }).pipe(
   Command.withHandler(Effect.fnUntraced(function*({ directory, output, watch }) {
     const fs = yield* FileSystem.FileSystem
     const pathService = yield* Path.Path
-    const options: RenderOptions = { linkBase: process.cwd(), heading: "###" }
+    const options: RenderOptions = { linkBase: pathService.dirname(output), heading: "###" }
     const markdown = yield* directoryToMarkdown(directory, options)
     yield* fs.writeFileString(output, markdown)
 
@@ -87,15 +87,19 @@ const readIndex = Effect.fn("readIndex")(function*(directory: string) {
   const fs = yield* FileSystem.FileSystem
 
   const content = yield* fs.readFileString(pathService.join(directory, "index.md")).pipe(
+    Effect.map(normalizeNewlines),
     Effect.orElseSucceed(() => "")
   )
-  const match = /^---\n([\s\S]*?)\n---\n/.exec(content)
+  const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(content)
   if (match === null) {
     return { guide: undefined, body: String.trim(content) } as const
   }
   const guide = yield* Schema.decodeUnknownEffect(Frontmatter)(Yaml.parse(match[1])).pipe(Effect.orDie)
   return { guide, body: String.trim(content.slice(match[0].length)) } as const
 })
+
+// Files checked out with CRLF line endings generate the same output.
+const normalizeNewlines = String.replaceAll("\r\n", "\n")
 
 const linkItem = (title: string, path: string, description: string | undefined) => {
   const link = `- **[${title}](./${path})**`
@@ -137,6 +141,8 @@ const directoryToMarkdown = Effect.fn("directoryToMarkdown")(
             return linkItem(guide.title, pathService.relative(options.linkBase, guidePath), guide.description)
           }
 
+          // An inlined section may have been a guide before.
+          yield* fs.remove(pathService.join(filePath, guideFileName), { force: true })
           return `${yield* directoryToMarkdown(filePath, options)}\n`
         } else if (/\.tsx?$/.test(file)) {
           const metadata = yield* tsFileMetadata(filePath)
@@ -179,7 +185,7 @@ const tsFileMetadata = Effect.fn("tsFileMetadata")(function*(filePath: string) {
   const pathService = yield* Path.Path
   const fs = yield* FileSystem.FileSystem
 
-  let content = yield* fs.readFileString(filePath)
+  let content = normalizeNewlines(yield* fs.readFileString(filePath))
   const fileNameWithoutExt = pathService.basename(filePath, pathService.extname(filePath))
 
   let title: string = pipe(
