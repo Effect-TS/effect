@@ -35,6 +35,7 @@ import type * as HttpApiEndpoint from "./HttpApiEndpoint.ts"
 import { BadRequestProblem, HttpApiSchemaError, InternalServerErrorProblem } from "./HttpApiError.ts"
 import type * as HttpApiGroup from "./HttpApiGroup.ts"
 import type * as HttpApiSecurity from "./HttpApiSecurity.ts"
+import { securityEncode } from "./internal/securityEncode.ts"
 
 const TypeId = "~effect/http-api/HttpApiMiddleware"
 
@@ -645,3 +646,63 @@ export const layerClient = <Id extends AnyId, S, R, EX = never, RX = never>(
       ]])
     )
   }))
+
+/**
+ * Provides a client-side middleware implementation that sets a credential where
+ * one of the middleware's declared security schemes expects it.
+ *
+ * **When to use**
+ *
+ * Use when a generated client should authenticate every request through a
+ * security middleware, so renaming or moving the declared scheme also changes
+ * what the client sends.
+ *
+ * **Details**
+ *
+ * `key` selects one declared scheme, and `credential` must produce that
+ * scheme's credential type. It runs once per request and may only fail with the
+ * middleware's `clientError`, and its requirements become requirements of the
+ * layer. The credential is set with `HttpApiClient.securityEncode`.
+ *
+ * **Example** (Sending an API key from the declaration)
+ *
+ * ```ts
+ * import { Effect, Redacted } from "effect"
+ * import { HttpApiMiddleware, HttpApiSecurity } from "effect/http-api"
+ *
+ * class Auth extends HttpApiMiddleware.Service<Auth>()("Auth", {
+ *   security: { apiKey: HttpApiSecurity.apiKey({ key: "x-api-key" }) }
+ * }) {}
+ *
+ * const AuthClient = HttpApiMiddleware.layerClientSecurity(
+ *   Auth,
+ *   "apiKey",
+ *   Effect.succeed(Redacted.make("secret"))
+ * )
+ * ```
+ *
+ * @see {@link layerClient} to send no credential or customize the request further, together with `HttpApiClient.securityEncode`
+ * @stability unstable
+ * @category layers
+ * @since 4.1.8
+ */
+export const layerClientSecurity = <
+  Id extends AnyId,
+  Security extends Record<string, HttpApiSecurity.HttpApiSecurity>,
+  const Key extends keyof Security & string,
+  R
+>(
+  tag: Context.Key<Id, any> & { readonly security: Security },
+  key: Key,
+  credential: Effect.Effect<
+    HttpApiSecurity.HttpApiSecurity.Type<Security[Key]>,
+    Id[typeof TypeId]["clientError"],
+    R
+  >
+): Layer.Layer<ForClient<Id>, never, R> => {
+  const security = tag.security[key]
+  return layerClient(
+    tag,
+    ({ next, request }) => Effect.flatMap(credential, (value) => next(securityEncode(request, security, value)))
+  )
+}

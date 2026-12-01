@@ -19,7 +19,7 @@ import type * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import * as Ndjson from "../encoding/Ndjson.ts"
 import * as Sse from "../encoding/Sse.ts"
-import { identity } from "../Function.ts"
+import { dual, identity } from "../Function.ts"
 import * as Headers from "../http/Headers.ts"
 import * as HttpBody from "../http/HttpBody.ts"
 import * as HttpClient from "../http/HttpClient.ts"
@@ -46,7 +46,9 @@ import * as HttpApiEndpoint from "./HttpApiEndpoint.ts"
 import type * as HttpApiGroup from "./HttpApiGroup.ts"
 import type * as HttpApiMiddleware from "./HttpApiMiddleware.ts"
 import * as HttpApiSchema from "./HttpApiSchema.ts"
+import type * as HttpApiSecurity from "./HttpApiSecurity.ts"
 import * as HttpApiPath from "./internal/path.ts"
+import * as internalSecurity from "./internal/securityEncode.ts"
 
 /**
  * The type-safe client shape generated from HTTP API groups, with non-top-level
@@ -1057,6 +1059,72 @@ export const urlBuilder = <Api extends HttpApi.Constraint>(api: Api, options?: {
 
   return builder as UrlBuilder<Api>
 }
+
+/**
+ * Sets a credential on a request where the security scheme declares it,
+ * the client-side inverse of `HttpApiBuilder.securityDecode`.
+ *
+ * **When to use**
+ *
+ * Use with `HttpApiMiddleware.layerClient` or `HttpClient.mapRequest` when
+ * the credential needs custom handling, such as sending no credential while
+ * signed out or refreshing a token, but its wire location should still follow
+ * the declaration.
+ *
+ * **Details**
+ *
+ * - `HttpApiSecurity.basic` sets `Authorization: Basic ...`.
+ * - `HttpApiSecurity.http` and `HttpApiSecurity.bearer` set
+ *   `Authorization: <scheme> <token>`.
+ * - `HttpApiSecurity.apiKey` sets the declared header, query parameter, or
+ *   cookie. A cookie value is URI-encoded and replaces a cookie with the same
+ *   name, keeping the others.
+ *
+ * **Gotchas**
+ *
+ * - Browsers drop the `Cookie` header from `fetch` requests, so cookie
+ *   schemes only reach the server from non-browser clients.
+ * - `HttpClient.withCookiesRef` replaces the `cookie` header when its jar has
+ *   matching cookies, discarding a cookie credential.
+ *
+ * **Example** (Skipping the credential when signed out)
+ *
+ * ```ts
+ * import { Effect, Option, Redacted } from "effect"
+ * import { HttpApiClient, HttpApiMiddleware, HttpApiSecurity } from "effect/http-api"
+ *
+ * class Auth extends HttpApiMiddleware.Service<Auth>()("Auth", {
+ *   security: { bearer: HttpApiSecurity.bearer }
+ * }) {}
+ *
+ * declare const currentToken: Effect.Effect<Option.Option<Redacted.Redacted>>
+ *
+ * const AuthClient = HttpApiMiddleware.layerClient(Auth, ({ next, request }) =>
+ *   Effect.flatMap(currentToken, (token) =>
+ *     next(
+ *       Option.isSome(token)
+ *         ? HttpApiClient.securityEncode(request, Auth.security.bearer, token.value)
+ *         : request
+ *     )
+ *   ))
+ * ```
+ *
+ * @see {@link HttpApiMiddleware.layerClientSecurity} for a layer that reads a credential and sets it on every request
+ * @stability unstable
+ * @category security
+ * @since 4.1.8
+ */
+export const securityEncode: {
+  <S extends HttpApiSecurity.HttpApiSecurity>(
+    security: S,
+    credential: HttpApiSecurity.HttpApiSecurity.Type<S>
+  ): (self: HttpClientRequest.HttpClientRequest) => HttpClientRequest.HttpClientRequest
+  <S extends HttpApiSecurity.HttpApiSecurity>(
+    self: HttpClientRequest.HttpClientRequest,
+    security: S,
+    credential: HttpApiSecurity.HttpApiSecurity.Type<S>
+  ): HttpClientRequest.HttpClientRequest
+} = dual(3, internalSecurity.securityEncode)
 
 // ----------------------------------------------------------------------------
 
