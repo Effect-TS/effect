@@ -6927,7 +6927,7 @@ const NON_BLANK_REGEXP = /\S/u
  *
  * **When to use**
  *
- * Use for required free-form text. To also forbid surrounding whitespace,
+ * Use when free-form text is required. To also forbid surrounding whitespace,
  * combine {@link isNonEmpty} with {@link isTrimmed} instead.
  *
  * **Details**
