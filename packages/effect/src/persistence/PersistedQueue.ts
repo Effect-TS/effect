@@ -12,9 +12,8 @@
  * acknowledgement redelivers the element, so handlers must be idempotent.
  *
  * `layerStoreSql` and `makeStoreSql` run the queue migrations before building
- * the store. To run migrations with a different connection, such as a schema
- * owner in a deploy step, use `layerMigrationsSql` there and `layerStorageSql`
- * in the runtime.
+ * the store. To migrate as the schema owner during deployment, use
+ * `layerMigrationsSql`, then start workers with `layerStorageSql`.
  *
  * @stability unstable
  * @since 4.0.0
@@ -1602,9 +1601,9 @@ const sqlTableName = (options: { readonly tableName?: string | undefined } | und
  * An id re-offered with `deduplicate: "untilExecuted"` keeps only its latest
  * failure.
  *
- * `makeStoreSql` first runs the queue migrations, so the connection needs DDL
- * permissions. PostgreSQL takes an exclusive lock on the
- * `<tableName>_migrations` history table.
+ * Runs migrations before building the store. The connection needs privileges
+ * to apply pending migrations. On PostgreSQL, the migrator takes an
+ * `ACCESS EXCLUSIVE` lock on `<tableName>_migrations`, even if none are pending.
  *
  * **Gotchas**
  *
@@ -1637,13 +1636,13 @@ export const makeStoreSql = (
 }
 
 /**
- * Creates a SQL-backed `PersistedQueueStore` without DDL or startup schema
- * checks.
+ * Creates a SQL-backed `PersistedQueueStore` without running migrations or
+ * checking the schema.
  *
  * **Details**
  *
- * Behaves like `makeStoreSql` once the schema exists. Run `layerMigrationsSql`
- * or `migrationsSql` separately before using this store.
+ * First apply migrations with `layerMigrationsSql` or pass `migrationsSql` to
+ * a SQL migrator.
  *
  * The connection needs `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on the
  * queue table, plus `USAGE` on its sequence on PostgreSQL.
@@ -2235,14 +2234,14 @@ export const makeStorageSql: (
 })
 
 /**
- * Migration loader for the SQL queue table.
+ * Returns a migration loader for the SQL queue table, defaulting to
+ * `effect_queue`.
  *
  * **Details**
  *
- * The default table name is `effect_queue`. Record history in
- * `<tableName>_migrations`, the table `layerMigrationsSql` and `makeStoreSql`
- * use, so the other entry points find the schema current. The loader needs
- * `SqlClient` because some migrations only apply to PostgreSQL.
+ * Pass the loader to a SQL migrator and set its history table to
+ * `<tableName>_migrations` to share history with `layerMigrationsSql` and
+ * `makeStoreSql`. The loader uses `SqlClient` to select migrations by dialect.
  *
  * @stability unstable
  * @category migrations
@@ -2487,8 +2486,8 @@ const sqlMigrations = (tableName: string, client: SqlClient.SqlClient) =>
             WHERE state = 'pending'`
       })
     }),
-    // Registered only on PostgreSQL, so existing queues on other dialects have
-    // no new history row to record at startup.
+    // Keep 0003 PostgreSQL-only: recording it on other dialects would require
+    // history-table INSERT privileges for previously migrated queues to start.
     ...client.onDialectOrElse({
       pg: () => ({
         // Migration 0002 widened the column but not its SERIAL sequence.
@@ -2512,9 +2511,9 @@ const sqlMigrations = (tableName: string, client: SqlClient.SqlClient) =>
  *
  * **Details**
  *
- * Use an owner connection in a deploy step, then use `layerStorageSql` with a
- * DML-only runtime connection. History is recorded in `<tableName>_migrations`.
- * Migration errors become defects.
+ * Use a schema-owner connection during deployment, then start workers with
+ * `layerStorageSql` and the privileges listed in `makeStorageSql`.
+ * Records history in `<tableName>_migrations`. Migration errors become defects.
  *
  * @stability unstable
  * @category layers
@@ -2525,12 +2524,13 @@ export const layerMigrationsSql = (
 ): Layer.Layer<never, never, SqlClient.SqlClient> => Layer.effectDiscard(runSqlMigrations(sqlTableName(options)))
 
 /**
- * Provides a SQL-backed `PersistedQueueStore` without DDL or startup schema
- * checks, using `makeStorageSql`.
+ * Provides a SQL-backed `PersistedQueueStore` without running migrations or
+ * checking the schema, using `makeStorageSql`.
  *
  * **Details**
  *
- * Run `layerMigrationsSql` separately before using this layer.
+ * Apply migrations with `layerMigrationsSql` first. See `makeStorageSql` for
+ * the worker connection's required privileges.
  *
  * @stability unstable
  * @category layers
@@ -2549,14 +2549,13 @@ export const layerStorageSql: (
 )
 
 /**
- * Provides a SQL-backed `PersistedQueueStore` using `makeStoreSql`, running
- * migrations first.
+ * Runs migrations and provides a SQL-backed `PersistedQueueStore` using
+ * `makeStoreSql`.
  *
  * **Details**
  *
- * The connection needs DDL permissions. PostgreSQL takes an exclusive lock on
- * the migration history table. Use `layerMigrationsSql` and `layerStorageSql`
- * to migrate separately.
+ * See `makeStoreSql` for migration privileges and locking. Use
+ * `layerMigrationsSql` and `layerStorageSql` to migrate separately.
  *
  * @stability unstable
  * @category layers
