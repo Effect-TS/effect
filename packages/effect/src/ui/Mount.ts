@@ -103,11 +103,11 @@ export type DefinitionTypeId = typeof DefinitionTypeId
  * If `paint` is absent or throws, the copy reports the instance as skipped;
  * without `paint`, the node stays as the view rendered it.
  *
- * With `beforeCommit: true`, the body starts and receives updated args once
- * its node is in the document but before the host commit shows popovers and
- * modal dialogs. Use it to capture focus before a dialog moves focus inside.
- * The body must require no services, so it can start without waiting for an
- * ancestor Layer.
+ * With `beforeCommit: true`, the body starts and receives updated args after
+ * rendering, before the host commit shows popovers and modal dialogs. Its node
+ * is already in the document. Use it to capture focus before a dialog moves
+ * focus inside. The body must require no services, so it can start without
+ * waiting for an ancestor Layer.
  *
  * @stability unstable
  * @category models
@@ -266,8 +266,7 @@ export interface Issued<
    */
   readonly "~args": typeof mountArgs
   /**
-   * Whether this mount's args equal `args` by the args Schema's equivalence,
-   * reached through the mount for the same reason.
+   * Compares this mount's args with `args` using the args Schema's equivalence.
    *
    * @internal
    */
@@ -334,7 +333,6 @@ const Proto = {
     changes: mountArgs.changes
   },
   "~sameArgs"(this: Any, args: unknown) {
-    // `Schema.toEquivalence` keeps the equivalence it derives for a schema.
     return this.args === args ||
       Schema.toEquivalence(this.argsSchema as Schema.Schema<unknown>)(this.args, args)
   },
@@ -399,10 +397,10 @@ export const isDefinition = (u: unknown): u is Definition.Any => Predicate.hasPr
  *   `onMount` then rejects an element that renders to another kind of node.
  *   Left unannotated it's `unknown`, and the mount goes on any element.
  * - `args`, the args the element had when the mount started.
- * - `changes`, a Stream that starts with the latest published args. Updated
- *   args are published after the render commits (or before the host commit with
- *   `beforeCommit`) when they differ by the Schema's equivalence. A reader that
- *   falls behind gets only the latest.
+ * - `changes`, a Stream that starts each reader with the latest published args.
+ *   The runtime publishes updates that differ by the Schema's equivalence after
+ *   the host commits, or after rendering but before the host commits with
+ *   `beforeCommit: true`. A reader that falls behind gets only the latest.
  *
  * Mount startup, publishing new args to `changes` and Scope closure run
  * synchronously with their triggering commit until the work waits or reaches

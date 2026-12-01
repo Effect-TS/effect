@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Deliver updated `effect/ui` Mount arguments in their commit phase (after the host commits, or before the host commits when `beforeCommit: true`).
+Publish updated `effect/ui` Mount arguments after the host commits, or after rendering but before the host commits with `beforeCommit: true`. New `changes` subscribers start with the latest published arguments.
