@@ -2,4 +2,4 @@
 "@effect/ui-devtools": patch
 ---
 
-Subscribe to DevTools control state changes before sending the initial snapshot so roots registered during the handshake are not missed.
+Show roots registered while DevTools connects in the session list without waiting for another update.
