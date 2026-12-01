@@ -58,10 +58,10 @@ const globalEventsOf = (
         {
           ...(custom === true
             ? { detail: (event as CustomEvent).detail ?? null }
-            : target === "window" && view !== null && name === "scroll"
-            ? { top: view.scrollY, left: view.scrollX }
-            : target === "window" && view !== null && name === "resize"
-            ? { width: view.innerWidth, height: view.innerHeight }
+            : target === "window" && name === "scroll"
+            ? { top: view!.scrollY, left: view!.scrollX }
+            : target === "window" && name === "resize"
+            ? { width: view!.innerWidth, height: view!.innerHeight }
             : payloadOf(
               name,
               event,
