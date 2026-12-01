@@ -19,7 +19,10 @@ if (!Fs.existsSync(Path.join(dist, "index.d.ts"))) {
 
 const pkg = JSON.parse(Fs.readFileSync(Path.join(pkgDir, "package.json"), "utf8"))
 const entrypoints = Object.entries(pkg.publishConfig.exports)
-  .filter(([key, target]) => target !== null && key !== "./package.json" && !key.includes("*"))
+  // Types-only entries, such as `effect/ui/html/MarkdownContent`, hold ambient declarations rather than modules.
+  .filter(([key, target]) =>
+    typeof target === "string" && key !== "./package.json" && !key.includes("*")
+  )
   .map(([key, target]) => [Path.posix.join(pkg.name, key), [Path.join(pkgDir, target.replace(/\.js$/, ".d.ts"))]])
 
 const dir = Fs.mkdtempSync(Path.join(Os.tmpdir(), "effect-dist-types-"))

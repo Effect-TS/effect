@@ -52,9 +52,11 @@ jobs:
       matrix:
         include:
           # CI type checks with the official compiler; `pnpm check` runs tsrs locally.
+          # Check and Alchemy build one project at a time with two checkers. In
+          # parallel, the larger projects together exceed this runner's memory.
           - name: Check
             deno: ""
-            command: pnpm check-tsc
+            command: pnpm check-tsc --builders 1 --checkers 2
           - name: Deno
             deno: v2.9.6
             command: deno check .
@@ -63,7 +65,7 @@ jobs:
             command: pnpm test-types --target '>=5.9'
           - name: Alchemy
             deno: ""
-            command: pnpm exec tsc -b packages/platform/cloudflare/tsconfig.alchemy.json
+            command: pnpm exec tsc -b packages/platform/cloudflare/tsconfig.alchemy.json --builders 1 --checkers 2
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install dependencies
@@ -165,18 +167,51 @@ jobs:
             deno: ""
             bun: ""
             # The full suite exceeds Node's default ~2 GiB heap on this runner.
-            command: NODE_OPTIONS=--max-old-space-size=4096 pnpm test --max-concurrency=10
+            # The effect/ui suites run in jobs of their own below, as one run of
+            # everything exceeds this runner's memory.
+            command: EFFECT_UI_TESTS=0 NODE_OPTIONS=--max-old-space-size=4096 pnpm test --max-concurrency=10
           # Node 25 and older handle upgrade request bodies differently.
           - runtime: Node 24 (platform-node)
             node: 24
             deno: ""
             bun: ""
             command: pnpm vitest run --project @effect/platform-node --max-concurrency=10
+          # The effect/ui tests under each render flush policy (see `TestHost.layer`).
+          - runtime: Node (effect/ui, flush queued)
+            node: ""
+            deno: ""
+            bun: ""
+            flush: queued
+            command: pnpm test-ui
+          - runtime: Node (effect/ui, flush first)
+            node: ""
+            deno: ""
+            bun: ""
+            flush: first
+            command: pnpm test-ui
+          - runtime: Node (effect/ui, flush last)
+            node: ""
+            deno: ""
+            bun: ""
+            flush: last
+            command: pnpm test-ui
+          - runtime: Node (effect/ui, flush 1)
+            node: ""
+            deno: ""
+            bun: ""
+            flush: "1"
+            command: pnpm test-ui
+          # One Deno run of everything exceeds the runner's memory, so the effect/ui
+          # tests get their own job. The host packages are Node-only.
           - runtime: Deno
             deno: v2.9.6
             bun: ""
             pg-lifecycle: true
-            command: deno task test --max-concurrency=10
+            command: EFFECT_UI_TESTS=0 deno task test --max-concurrency=10
+          - runtime: Deno (effect/ui)
+            deno: v2.9.6
+            bun: ""
+            command: deno task test --project effect --project effect-isolated test/ui/ --max-concurrency=10
           - runtime: Bun
             deno: ""
             bun: 1.4.5
@@ -204,6 +239,8 @@ jobs:
       - name: Test
         if: ${{ !matrix.pg-lifecycle }}
         run: ${{ matrix.command }}
+        env:
+          EFFECT_UI_TEST_FLUSH: ${{ matrix.flush }}
       - name: Test with PostgreSQL lifecycle capture
         if: matrix.pg-lifecycle
         shell: bash
@@ -263,3 +300,18 @@ jobs:
         uses: ./.github/actions/setup
       - name: Test Documentation
         run: pnpm doctest
+
+  browser:
+    name: Test (Browser)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install dependencies
+        uses: ./.github/actions/setup
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run browser checks
+        run: pnpm check-browser
