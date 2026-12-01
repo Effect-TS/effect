@@ -159,7 +159,7 @@ describe("VirtualList", () => {
     await list.close()
   })
 
-  it("scrolls to a waiting key once it arrives, re-aims as sizes move it, and stops on a drag", async () => {
+  it("scrolls to a waiting key once it arrives, re-aims as sizes move it or native lands elsewhere, and stops on a drag", async () => {
     const keys = Array.from({ length: 1000 }, (_, i) => "k" + i)
     const scrollTo = {
       target: Virtualizer.ScrollTarget.Key({ key: "target" })
@@ -181,11 +181,20 @@ describe("VirtualList", () => {
     await list.measure(500, 20 + 500 * 40, 80)
     assert.deepStrictEqual(list.scrolls(), [20 + 500 * 40, 20 + 500 * 80])
 
+    // Native can land elsewhere, as Android does when it runs the scroll
+    // before the mount and then anchors the mount's shift on top of it.
+    await list.scrollTo(20 + 500 * 80 - 3000, 40020)
+    assert.deepStrictEqual(list.scrolls(), [
+      20 + 500 * 40,
+      20 + 500 * 80,
+      20 + 500 * 80
+    ])
+
     // Once there, a drag drops the request.
     await list.scrollTo(20 + 500 * 80, 20 + 1000 * 80)
     await list.emit(list.scroll(), "topScrollBeginDrag", {})
     await list.measure(501, 20 + 501 * 80, 60)
-    assert.strictEqual(list.scrolls().length, 2)
+    assert.strictEqual(list.scrolls().length, 3)
     await list.close()
   })
 
