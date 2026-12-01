@@ -157,7 +157,7 @@ export const parse = (input: string): Record<string, unknown> => {
 
   const remove: Array<string> = []
   for (const section of Object.keys(output)) {
-    if (!isSection(output[section])) {
+    if (typeof output[section] !== "object" || output[section] === null || Array.isArray(output[section])) {
       continue
     }
 
