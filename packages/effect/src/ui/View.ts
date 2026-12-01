@@ -586,7 +586,7 @@ export type Input<Msg, R = never> =
  * The default requirement is `any` for generic constraints, not annotations:
  * annotating a value as `Children<Msg>` erases its requirements. Give an
  * optional children option a default, `C extends View.Children<Msg> = []`:
- * a call that leaves it out infers the constraint, whose requirement is
+ * otherwise omitting it falls back to the constraint, whose requirement is
  * `any`.
  *
  * @stability unstable

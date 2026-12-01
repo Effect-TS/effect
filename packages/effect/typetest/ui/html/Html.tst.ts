@@ -67,9 +67,9 @@ describe("Html", () => {
       expect(h.props).type.toBe<unknown>()
       return h.button.on("click", message).children("Save")
     }
-    const Field = <M, C extends View.Children<M>>(h: Html.H<M>, options: {
+    const Field = <M, C extends View.Children<M> = []>(h: Html.H<M>, options: {
       readonly label: string
-      readonly children: C
+      readonly children?: C
     }) => h.label.children(options.label, h.div.children(options.children))
     const SaveButton = Html.component({
       name: "SaveButton",
@@ -81,6 +81,9 @@ describe("Html", () => {
       update: ($) => $.model,
       view: (h) => {
         expect(Button<"Save">).type.not.toBeCallableWith(h, "Delete")
+        expect(Field(h, { label: h.props.id })).type.toBe<
+          Html.Element<"Save", never, Html.EventsOf<"label">, HTMLLabelElement, "label">
+        >()
         const clock = {} as View.Node<"Save", Clock>
         const logger = {} as View.Node<"Save", Logger>
         return Field(h, {
@@ -100,33 +103,6 @@ describe("Html", () => {
         Html.Elements
       >
     >()
-  })
-
-  it("an optional children option with a default keeps requirements when left out", () => {
-    const Card = <M, C extends View.Children<M> = []>(h: Html.H<M>, options: {
-      readonly title: string
-      readonly action?: C
-    }) => h.section.children(options.title, h.div.children(options.action ?? []))
-    const Plain = Html.component({
-      name: "Plain",
-      model: Schema.Number,
-      message: Schema.Literal("Save")
-    }).make({
-      init: () => 0,
-      update: ($) => $.model,
-      view: (h) => Card(h, { title: "Plain" })
-    })
-    const WithAction = Html.component({
-      name: "WithAction",
-      model: Schema.Number,
-      message: Schema.Literal("Save")
-    }).make({
-      init: () => 0,
-      update: ($) => $.model,
-      view: (h) => Card(h, { title: "Clock", action: [{} as View.Node<"Save", Clock>] })
-    })
-    expect<Component.Requirements<typeof Plain>>().type.toBe<never>()
-    expect<Component.Requirements<typeof WithAction>>().type.toBe<Clock>()
   })
 
   it("the module is a vocabulary", () => {
