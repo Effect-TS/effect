@@ -44,7 +44,7 @@
  * @since 4.1.8
  */
 import * as Cause from "../Cause.ts"
-import { Clock } from "../Clock.ts"
+import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
@@ -469,13 +469,14 @@ const TimeoutSetting = Context.Reference<Duration.Duration | undefined>("effect/
 // Tests
 // -----------------------------------------------------------------------------
 
-const liveClock = Clock.defaultValue()
+const liveClock = Clock.Clock.defaultValue()
 
 // Runs `effect` with the live clock, while `f` passes the caller's clock back
 // to the code that should see it.
 const withLiveClock = <A, E, R>(
-  f: (callerClock: Clock) => Effect.Effect<A, E, R>
-): Effect.Effect<A, E, R> => Effect.clockWith((callerClock) => Effect.provideService(f(callerClock), Clock, liveClock))
+  f: (callerClock: Clock.Clock) => Effect.Effect<A, E, R>
+): Effect.Effect<A, E, R> =>
+  Effect.clockWith((callerClock) => Effect.provideService(f(callerClock), Clock.Clock, liveClock))
 
 // One run of the body, on a fiber of its own so that the fibers it forks with
 // `Effect.forkChild` end with it. The fiber is detached from the caller, so a
@@ -1060,9 +1061,9 @@ export const provideShared: {
 } = dual(2, (self: Spec<any>, layer: Layer.Layer<any, any, any>): Spec<any> => setup(buildLayer(layer), self))
 
 /**
- * Runs every test, setup and dynamic suite beneath with the live clock,
- * scheduler and console instead of those of its test environment, as
- * `it.live` does in `@effect/vitest`: `provide(TestEnvironment.live)`.
+ * Runs every test, setup and dynamic suite beneath with the live clock and
+ * console instead of those of its test environment, as `it.live` does in
+ * `@effect/vitest`: `provide(TestEnvironment.live)`.
  *
  * **Example** (Waiting for real)
  *

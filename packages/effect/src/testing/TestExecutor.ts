@@ -30,7 +30,7 @@
  * @since 4.1.8
  */
 import * as Cause from "../Cause.ts"
-import { Clock } from "../Clock.ts"
+import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
@@ -47,7 +47,7 @@ import * as Test from "./Test.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestEnvironment from "./TestEnvironment.ts"
 
-const liveClock = Clock.defaultValue()
+const liveClock = Clock.Clock.defaultValue()
 
 // -----------------------------------------------------------------------------
 // Events

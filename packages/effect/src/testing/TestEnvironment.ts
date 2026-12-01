@@ -51,11 +51,9 @@
  * @stability unstable
  * @since 4.1.8
  */
-import { Clock } from "../Clock.ts"
+import * as Clock from "../Clock.ts"
 import * as Console from "../Console.ts"
-import * as Context from "../Context.ts"
 import * as Layer from "../Layer.ts"
-import * as Scheduler from "../Scheduler.ts"
 import * as TestClock from "./TestClock.ts"
 import * as TestConsole from "./TestConsole.ts"
 import * as TestLogger from "./TestLogger.ts"
@@ -92,17 +90,15 @@ export const layer: Layer.Layer<TestEnvironment> = Layer.mergeAll(
 )
 
 /**
- * The live clock, scheduler and console, which replace those of a test
- * environment where provided (`Test.live`, `Test.provide`). Logs are still
- * recorded by the `TestLogger` of the environment beneath.
+ * The live clock and console, which replace those of a test environment where
+ * provided (`Test.live`, `Test.provide`). Logs are still recorded by the
+ * `TestLogger` of the environment beneath.
  *
  * @stability unstable
  * @category layers
  * @since 4.1.8
  */
-export const live: Layer.Layer<never> = Layer.succeedContext(
-  Context.make(Clock, Clock.defaultValue()).pipe(
-    Context.add(Scheduler.Scheduler, Scheduler.Scheduler.defaultValue()),
-    Context.add(Console.Console, Console.Console.defaultValue())
-  )
+export const live: Layer.Layer<never> = Layer.mergeAll(
+  Layer.succeed(Clock.Clock, Clock.Clock.defaultValue()),
+  Layer.succeed(Console.Console, Console.Console.defaultValue())
 )
