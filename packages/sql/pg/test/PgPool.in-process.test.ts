@@ -352,7 +352,6 @@ describe("PgPool connection spans", () => {
         }).pipe(Effect.withTracerEnabled(poolTraced))
         yield* pool.get
         const [provider] = named("resolve password")
-        // The provider's connection opens inside the pool's attempt, which is traced only with the pool.
         const attempts = named("sql.connect")
         const inner = attempts[attempts.length - 1]
         assert.strictEqual(attempts.length, poolTraced ? 2 : 1)

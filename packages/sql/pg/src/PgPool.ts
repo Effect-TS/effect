@@ -185,9 +185,7 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
   const createdAt = new WeakMap<PgConnection.PgConnection, number>()
   const checkedOut = new WeakSet<PgConnection.PgConnection>()
 
-  // The pool opens sessions on its own fiber, where a span would have no
-  // statement parent. Each connect is recorded here instead and reported on the
-  // session's first checkout, under the statement that waited for it.
+  // Retain attempt timing and span identity for the first checkout's db.connect span.
   const connects = new WeakMap<
     PgConnection.PgConnection,
     readonly [startTime: bigint, endTime: bigint, span: Tracer.AnySpan | undefined]
@@ -235,9 +233,7 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
   // One permit per open transport. The pool replaces a retired session at
   // once, but the replacement only connects after the old transport closes.
   const transports = Semaphore.makeUnsafe(maxConnections)
-  // Pool acquisitions run in the context captured when the pool was built;
-  // mark them as explicit root spans so reconnects ignore both Effect and
-  // ambient OpenTelemetry parents.
+  // Root attempts ignore inherited Effect and ambient OpenTelemetry parents.
   const openConnection = Effect.provideService(PgConnection.make(options), rootConnectSpan, true)
   const acquire = Effect.uninterruptibleMask((restore) => {
     // Closed once: on connect failure/interruption or when the transport closes.

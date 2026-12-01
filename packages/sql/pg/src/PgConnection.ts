@@ -375,8 +375,8 @@ export const PgConnection = Context.Service<PgConnection>("@effect/sql-pg/PgConn
  * Unix sockets and custom streams should set `ssl.servername` explicitly.
  *
  * When tracing is enabled, each session attempt emits a `sql.connect` client
- * span with `error.type` and `db.response.status_code` on non-interrupt
- * failures.
+ * span with `error.type` on non-interrupt failures and `db.response.status_code`
+ * when the server supplies a valid SQLSTATE.
  *
  * @stability unstable
  * @category constructors
@@ -411,7 +411,7 @@ export const make = (options: Config): Effect.Effect<PgConnection, SqlError, Sco
             )
           }
         }),
-        // The pool's root flag applies to this attempt's span only, not connections opened inside it.
+        // Let nested connections inherit their caller's span.
         Effect.provideService(rootConnectSpan, false)
       )
       if (!fiber.cache.tracerEnabled) return attempt
@@ -429,7 +429,7 @@ export const make = (options: Config): Effect.Effect<PgConnection, SqlError, Sco
               span.attribute("server.port", config.port)
             }
             return Effect.onExit(restore(Effect.withParentSpan(attempt, span)), (exit) => {
-              // The span gets a sanitized failure so exporters never see error text.
+              // Keep raw error text out of the span's exit.
               let spanExit: Exit.Exit<unknown, unknown> = Exit.void
               if (Exit.isSuccess(exit)) {
                 exit.value[internalsKey].connectSpan = Tracer.externalSpan({
@@ -2456,7 +2456,6 @@ const connect = (
     const failErrorResponse = (fields: PgProtocol.ErrorFields, message: string): void => {
       const reason = classifyFields(fields, message, "connect")
       const code = fields.code
-      // Exported as a span attribute, so only well-formed SQLSTATEs pass.
       fail(
         reason,
         reason._tag === "AuthenticationError" ? "auth" : "refused",

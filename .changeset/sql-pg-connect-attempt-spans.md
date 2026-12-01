@@ -2,4 +2,4 @@
 "@effect/sql-pg": minor
 ---
 
-Emit a `sql.connect` client span for each PostgreSQL connection attempt when tracing is enabled, recording low-cardinality `error.type` and `db.response.status_code` on failure. Pooled attempts emit root spans linked from the `db.connect` statement wait span when `SpanPropagationEnabled` is active.
+When tracing is enabled, each PostgreSQL connection attempt gets a `sql.connect` client span with `error.type` on non-interrupt failures and `db.response.status_code` when the server supplies a valid SQLSTATE. Pooled attempts are root spans linked from the `db.connect` statement wait span when `SpanPropagationEnabled` is active.
