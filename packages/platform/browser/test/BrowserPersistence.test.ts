@@ -100,16 +100,14 @@ describe("BrowserPersistence", { concurrent: false }, () => {
       let opened = false
       let closed = false
       const request = {
-        transaction: null as IDBTransaction | null,
         result: undefined as IDBDatabase | undefined,
         onsuccess: null as (() => void) | null
       }
       const db = {
         close: () => {
           closed = true
-        },
-        addEventListener: () => {}
-      } as unknown as IDBDatabase
+        }
+      } as IDBDatabase
       const indexedDB = {
         open: () => {
           opened = true
