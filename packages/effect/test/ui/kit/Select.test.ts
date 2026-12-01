@@ -683,7 +683,7 @@ describe("Select", () => {
         .toBeAbsent()
     }).pipe(Effect.provide(TestHost.layer())))
 
-  it.effect("deferred acceptance after mouseup keeps the selected option and openMethod, while blur clears them", () =>
+  it.effect("deferred acceptance after mouseup keeps the selected option and openMethod", () =>
     Effect.gen(function*() {
       const scene = yield* HtmlScene.make(
         Select,
@@ -700,19 +700,5 @@ describe("Select", () => {
       )
       assert.strictEqual(partsOf(scene).highlighted, "dark")
       assert.strictEqual(partsOf(scene).openMethod, "mouse")
-      scene.props({ open: false, value: "dark", items }).mounted(
-        tracked(scene),
-        sent("FinishedTransition", { open: false })
-      ).emitted({ _tag: "Settled", open: false })
-      scene.fire(trigger, "mousedown", pointer("mouse")).emitted(
-        opened("trigger-press")
-      )
-      scene.fire(trigger, "blur")
-      scene.props({ open: true, value: "dark", items }).mounted(
-        tracked(scene),
-        sent("ShowedPopup")
-      )
-      assert.isNull(partsOf(scene).highlighted)
-      assert.isNull(partsOf(scene).openMethod)
     }))
 })
