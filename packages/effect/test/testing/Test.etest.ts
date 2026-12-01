@@ -1,8 +1,8 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Context, Deferred, Effect, Exit, Layer, Ref, Schema } from "effect"
+import { Cause, Clock, Context, Deferred, Effect, Exit, Layer, Ref, Schema, Stream } from "effect"
 
-import { Test, TestAnnotation, TestClock } from "effect/testing"
+import { Test, TestAnnotation, TestClock, TestEnvironment, TestExecutor } from "effect/testing"
 
 const boom = new Error("boom")
 
@@ -38,6 +38,15 @@ const successOf = (exit: Exit.Exit<Test.Success, Test.Failure>): Test.Success =>
   assert.isTrue(Exit.isSuccess(exit), Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "")
   return (exit as Exit.Success<Test.Success>).value
 }
+
+// Runs a spec of one test with the executor, as often as its retries and
+// repeats say, and returns its result
+const resultOf = (spec: Test.Spec<never>) =>
+  Effect.map(Stream.runCollect(TestExecutor.stream(spec)), (events) => {
+    const ended = events.filter((event) => event._tag === "TestEnded")
+    assert.strictEqual(ended.length, 1)
+    return (ended[0] as TestExecutor.TestEnded).result
+  })
 
 // A body that fails its first `failures` runs, then passes
 const failingTimes = Effect.fnUntraced(function*(failures: number) {
@@ -190,23 +199,24 @@ export const test = Test.suite("Test", [
   Test.suite("retries and repeats", [
     Test.test("retries a failing test and counts the retries", function*() {
       const { body, runs } = yield* failingTimes(2)
-      const success = successOf(yield* runCase(Test.test("flaky", body).pipe(Test.retries(2))))
-      assert.strictEqual(TestAnnotation.get(success.annotations, TestAnnotation.retried), 2)
+      const result = yield* resultOf(Test.test("flaky", body).pipe(Test.retries(2)))
+      assert.strictEqual(result._tag, "Succeeded")
+      assert.strictEqual(TestAnnotation.get(result.annotations, TestAnnotation.retried), 2)
       assert.strictEqual(yield* Ref.get(runs), 3)
     }),
     Test.test("fails once the retries are used up", function*() {
       const { body, runs } = yield* failingTimes(2)
-      const failure = failureOf(yield* runCase(Test.test("flaky", body).pipe(Test.retries(1))))
-      assert.strictEqual(Cause.squash(failure.cause), 2)
-      assert.strictEqual(TestAnnotation.get(failure.annotations, TestAnnotation.retried), 1)
+      const result = yield* resultOf(Test.test("flaky", body).pipe(Test.retries(1)))
+      assert.strictEqual(result._tag, "Failed")
+      assert.strictEqual(Cause.squash((result as Test.Failure).cause), 2)
+      assert.strictEqual(TestAnnotation.get(result.annotations, TestAnnotation.retried), 1)
       assert.strictEqual(yield* Ref.get(runs), 2)
     }),
     Test.test("repeats a passing test and counts the extra runs", function*() {
       const runs = yield* Ref.make(0)
-      const success = successOf(
-        yield* runCase(Test.test("stable", Ref.update(runs, (n) => n + 1)).pipe(Test.repeats(3)))
-      )
-      assert.strictEqual(TestAnnotation.get(success.annotations, TestAnnotation.repeated), 2)
+      const result = yield* resultOf(Test.test("stable", Ref.update(runs, (n) => n + 1)).pipe(Test.repeats(3)))
+      assert.strictEqual(result._tag, "Succeeded")
+      assert.strictEqual(TestAnnotation.get(result.annotations, TestAnnotation.repeated), 2)
       assert.strictEqual(yield* Ref.get(runs), 3)
     }),
     Test.test("stops repeating at the first run that fails", function*() {
@@ -215,17 +225,57 @@ export const test = Test.suite("Test", [
         Ref.updateAndGet(runs, (n) => n + 1),
         (n) => n === 2 ? Effect.fail("second") : Effect.void
       )
-      const failure = failureOf(yield* runCase(Test.test("unstable", body).pipe(Test.repeats(5))))
-      assert.strictEqual(Cause.squash(failure.cause), "second")
+      const result = yield* resultOf(Test.test("unstable", body).pipe(Test.repeats(5)))
+      assert.strictEqual(result._tag, "Failed")
+      assert.strictEqual(Cause.squash((result as Test.Failure).cause), "second")
       assert.strictEqual(yield* Ref.get(runs), 2)
     }),
-    Test.test("the retries nearest to the test win", function*() {
-      const { body } = yield* failingTimes(1)
-      const spec = Test.suite("s", [Test.test("t", body).pipe(Test.retries(1))]).pipe(Test.retries(0))
-      const exit = yield* Effect.scoped(
-        Effect.exit(testCase(((spec as Test.Labeled).spec as Test.Multiple).specs[0]).test)
+    Test.test("the settings nearest to the test win", () => {
+      const spec = Test.suite("s", [Test.test("t", () => {}).pipe(Test.retries(1), Test.repeats(2))]).pipe(
+        Test.retries(5),
+        Test.repeats(7)
       )
-      assert.isTrue(Exit.isSuccess(exit))
+      const inner = testCase(((spec as Test.Labeled).spec as Test.Multiple).specs[0])
+      assert.strictEqual(inner.retries, 1)
+      assert.strictEqual(inner.repeats, 2)
+    }),
+    Test.test("each run starts with a scope and an environment of its own", function*() {
+      const log: Array<string> = []
+      const { body } = yield* failingTimes(1)
+      const spec = Test.test("flaky", function*() {
+        log.push(`starts at ${yield* Clock.currentTimeMillis}`)
+        yield* Effect.addFinalizer(() => Effect.sync(() => log.push("closes")))
+        yield* TestClock.adjust("1 hour")
+        yield* body
+      }).pipe(Test.retries(1))
+      assert.strictEqual((yield* resultOf(spec))._tag, "Succeeded")
+      assert.deepStrictEqual(log, ["starts at 0", "closes", "starts at 0", "closes"])
+    }),
+    Test.test("what provide gives a test is built again for each run, wherever retries is placed", function*() {
+      for (const place of ["inside", "outside"] as const) {
+        let built = 0
+        const counted = Layer.effectDiscard(Effect.sync(() => built++))
+        const { body } = yield* failingTimes(1)
+        const flaky = Test.test("flaky", body)
+        const spec = place === "inside"
+          ? flaky.pipe(Test.retries(1), Test.provide(counted))
+          : flaky.pipe(Test.provide(counted), Test.retries(1))
+        assert.strictEqual((yield* resultOf(spec))._tag, "Succeeded")
+        assert.strictEqual(built, 2, place)
+      }
+    }),
+    Test.test("a run does not reset an environment its suite shares", function*() {
+      const { body } = yield* failingTimes(1)
+      const times: Array<number> = []
+      const spec = Test.suite("s", [
+        Test.test("flaky", function*() {
+          times.push(yield* Clock.currentTimeMillis)
+          yield* TestClock.adjust("1 hour")
+          yield* body
+        }).pipe(Test.retries(1))
+      ]).pipe(Test.provideShared(TestEnvironment.layer))
+      assert.strictEqual((yield* resultOf(spec))._tag, "Succeeded")
+      assert.deepStrictEqual(times, [0, 3_600_000])
     })
   ]),
   Test.suite("failing", function*() {

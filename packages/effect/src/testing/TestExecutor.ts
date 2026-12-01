@@ -487,6 +487,45 @@ const withEnvironment = <A, E, R>(
     (context) => Effect.provide(Effect.provide(effect, at.provided), context)
   ).pipe(Effect.provideService(TestAnnotation.CurrentRecorder, recorder))
 
+// Runs a test as often as its retries and repeats say. Each run starts afresh,
+// with a scope and an environment of its own, beneath what the spec provides,
+// so that `Test.provide`, `Test.provideShared` and `Test.live` replace them.
+const runAttempts = (
+  testCase: Test.Case<any>,
+  at: Position,
+  recorder: TestAnnotation.Recorder
+): Effect.Effect<Test.Success, Test.Failure, any> =>
+  Effect.gen(function*() {
+    const retries = testCase.retries ?? 0
+    const repeats = testCase.repeats ?? 1
+    let retried = 0
+    const counted = <A extends Test.Success | Test.Failure>(result: A, extraRuns: number): A => ({
+      ...result,
+      annotations: TestAnnotation.add(
+        TestAnnotation.add(result.annotations, TestAnnotation.retried, retried),
+        TestAnnotation.repeated,
+        extraRuns
+      )
+    })
+    let last: Test.Success | undefined
+    for (let run = 0; run < repeats; run++) {
+      for (let retry = 0;; retry++) {
+        const exit = yield* Effect.exit(Effect.scoped(withEnvironment(testCase.test, at, recorder)))
+        if (Exit.isSuccess(exit)) {
+          last = exit.value
+          break
+        }
+        if (retry >= retries) {
+          const failure = Option.getOrElse(Cause.findErrorOption(exit.cause), () => Test.failed(exit.cause))
+          return yield* Effect.fail(counted(failure, run))
+        }
+        retried++
+      }
+      if (last._tag === "Ignored") return last
+    }
+    return counted(last!, repeats - 1)
+  })
+
 // Walks `spec` when it has or may produce a selected test.
 const walkSelected = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, any> =>
   at.run.selection === undefined || hasSelected(spec, at.id, at.labels, at.run.selection)
@@ -568,9 +607,7 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
               start = liveClock.currentTimeNanosUnsafe()
             })),
             Effect.andThen(
-              // a scope and test services of its own, beneath what the spec provides, so that
-              // `Test.provide`, `Test.provideShared` and `Test.live` replace them
-              restore(Effect.scoped(withEnvironment(spec.test, at, recorder))).pipe(
+              restore(runAttempts(spec, at, recorder)).pipe(
                 // Runs however the test ends, including when the run is interrupted.
                 Effect.onExit((exit) =>
                   run.emit({

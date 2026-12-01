@@ -384,8 +384,15 @@ export interface Dynamic<out R = never> extends SpecProto<R> {
 }
 
 /**
- * A test: an `Effect` that succeeds with a {@link Success} or fails with a
- * {@link Failure}, and the annotations known before it runs.
+ * A test: an `Effect` that runs it once and succeeds with a {@link Success} or
+ * fails with a {@link Failure}, the annotations known before it runs, and how
+ * often the runner runs it.
+ *
+ * **Details**
+ *
+ * `retries` is how many more times the runner runs it after it fails, and
+ * `repeats` how many times in a row it has to pass ({@link retries},
+ * {@link repeats}); `undefined` when no aspect set them (no retries, one run).
  *
  * @stability unstable
  * @category models
@@ -395,6 +402,8 @@ export interface Case<out R = never> extends SpecProto<R> {
   readonly _tag: "Case"
   readonly test: Effect.Effect<Success, Failure, R | Scope.Scope>
   readonly annotations: TestAnnotation.Annotations
+  readonly retries: number | undefined
+  readonly repeats: number | undefined
 }
 
 /**
@@ -452,7 +461,9 @@ const SpecProto = {
         return {
           _id: "Spec",
           _tag: this._tag,
-          annotations: this.annotations
+          annotations: this.annotations,
+          ...(this.retries === undefined ? {} : { retries: this.retries }),
+          ...(this.repeats === undefined ? {} : { repeats: this.repeats })
         }
     }
   }
@@ -521,20 +532,30 @@ export const dynamic = <S extends Spec<any>, R2>(
 // `Failure`.
 const makeCase = <R>(
   test: Effect.Effect<Success, Failure, R>,
-  annotations: TestAnnotation.Annotations = TestAnnotation.empty
-): Spec<Exclude<R, Scope.Scope>> => make<Case<any>>({ _tag: "Case", test, annotations })
+  annotations: TestAnnotation.Annotations = TestAnnotation.empty,
+  runs: { readonly retries: number | undefined; readonly repeats: number | undefined } = {
+    retries: undefined,
+    repeats: undefined
+  }
+): Spec<Exclude<R, Scope.Scope>> =>
+  make<Case<any>>({ _tag: "Case", test, annotations, retries: runs.retries, repeats: runs.repeats })
+
+// The same test case with another `test` and `annotations`
+const updateCase = <R>(
+  testCase: Case<any>,
+  test: Effect.Effect<Success, Failure, R>,
+  annotations: TestAnnotation.Annotations = testCase.annotations
+): Spec<Exclude<R, Scope.Scope>> => makeCase(test, annotations, testCase)
 
 // -----------------------------------------------------------------------------
 // Settings
 // -----------------------------------------------------------------------------
 
-// Read by the test itself when it runs. Aspects provide them around every test
-// beneath, so the one provided nearest to a test wins.
+// Read by the test itself when it runs, around its body only. Aspects provide
+// it around every test beneath, so the one provided nearest to a test wins.
 const TimeoutSetting = Context.Reference<Duration.Duration | undefined>("effect/testing/Test/TimeoutSetting", {
   defaultValue: () => undefined
 })
-const RetriesSetting = Context.Reference<number>("effect/testing/Test/RetriesSetting", { defaultValue: () => 0 })
-const RepeatsSetting = Context.Reference<number>("effect/testing/Test/RepeatsSetting", { defaultValue: () => 1 })
 
 // -----------------------------------------------------------------------------
 // Tests
@@ -635,27 +656,11 @@ const attempt = (
     })
   )
 
+// One run of the body, within its timeout
 const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<Success, Failure, any> =>
   Effect.gen(function*() {
-    const timeout = yield* TimeoutSetting
-    const retries = yield* RetriesSetting
-    const repeats = yield* RepeatsSetting
-    let retriedCount = 0
-    const annotations = (runs: number) =>
-      TestAnnotation.add(
-        TestAnnotation.add(TestAnnotation.empty, TestAnnotation.retried, retriedCount),
-        TestAnnotation.repeated,
-        runs
-      )
-    for (let run = 0; run < repeats; run++) {
-      for (let retry = 0;; retry++) {
-        const exit = yield* attempt(body, timeout)
-        if (Exit.isSuccess(exit)) break
-        if (retry >= retries) return yield* Effect.fail(failed(exit.cause, annotations(run)))
-        retriedCount++
-      }
-    }
-    return succeeded(annotations(repeats - 1))
+    const exit = yield* attempt(body, yield* TimeoutSetting)
+    return Exit.isSuccess(exit) ? succeeded() : yield* Effect.fail(failed(exit.cause))
   })
 
 /**
@@ -663,15 +668,17 @@ const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<Success
  *
  * **Details**
  *
+ * - The test runs the body once. The runner runs it again for its
+ *   {@link retries} and {@link repeats}, each time with a `Scope` and an
+ *   environment of its own.
  * - Each run of the body happens on a fiber of its own: fibers it forks with
  *   `Effect.forkChild` are interrupted when the run ends.
- * - The test reads its {@link timeout}, {@link retries} and {@link repeats}
- *   settings when it runs. A timeout fails the run at once, with a
- *   `TimeoutError`, and finishes interrupting the body in the background.
+ * - The test reads its {@link timeout} when it runs. A timeout fails the run
+ *   at once, with a `TimeoutError`, and finishes interrupting the body in the
+ *   background.
  * - A body that fails, dies, throws, rejects or interrupts itself fails the
  *   test with a {@link Failure}.
- * - The test needs a `Scope`, which whoever runs it provides; retries and
- *   repeats share it.
+ * - The test needs a `Scope`, which whoever runs it provides.
  *
  * **Example** (Tests with each kind of body)
  *
@@ -810,7 +817,7 @@ export const map: {
 } = dual(2, (
   self: Spec<any>,
   f: (test: Effect.Effect<Success, Failure, any>) => Effect.Effect<Success, Failure, any>
-): Spec<any> => transform(self, { test: (testCase) => makeCase(f(testCase.test), testCase.annotations) }))
+): Spec<any> => transform(self, { test: (testCase) => updateCase(testCase, f(testCase.test)) }))
 
 // Rebuilds a spec bottom-up, letting `cases` replace the cases it handles.
 const transform = (
@@ -853,7 +860,7 @@ export const annotate: {
   <R, V>(self: Spec<R>, annotation: TestAnnotation.TestAnnotation<V>, value: V): Spec<R>
 } = dual(3, <V>(self: Spec<any>, annotation: TestAnnotation.TestAnnotation<V>, value: V): Spec<any> =>
   transform(self, {
-    test: (testCase) => makeCase(testCase.test, TestAnnotation.add(testCase.annotations, annotation, value))
+    test: (testCase) => updateCase(testCase, testCase.test, TestAnnotation.add(testCase.annotations, annotation, value))
   }))
 
 // -----------------------------------------------------------------------------
@@ -909,9 +916,16 @@ export const timeout = (duration: Duration.Input): Aspect => {
 }
 
 /**
- * Sets how many more times each test beneath runs after it fails. The setting
- * nearest to a test wins. Retries are counted in the `TestAnnotation.retried`
- * annotation.
+ * Sets how many more times the runner runs each test beneath after it fails.
+ *
+ * **Details**
+ *
+ * - The setting nearest to a test wins, wherever the aspect is placed among
+ *   others.
+ * - Each run starts afresh: with a `Scope` and an environment of its own, and
+ *   with what {@link provide} and {@link beforeEach} give it built again.
+ *   What a suite shares ({@link provideShared}) stays shared.
+ * - Retries are counted in the `TestAnnotation.retried` annotation.
  *
  * @stability unstable
  * @category aspects
@@ -919,13 +933,27 @@ export const timeout = (duration: Duration.Input): Aspect => {
  */
 export const retries = (count: number): Aspect => {
   const value = Math.max(0, Math.floor(count))
-  return each((test) => Effect.provideService(test, RetriesSetting, value))
+  return (self) =>
+    transform(self, {
+      test: (testCase) =>
+        testCase.retries !== undefined ? testCase : makeCase(testCase.test, testCase.annotations, {
+          retries: value,
+          repeats: testCase.repeats
+        })
+    })
 }
 
 /**
- * Sets how many times in a row each test beneath has to pass. The test stops
- * at the first run that fails (after its {@link retries}). The setting nearest
- * to a test wins. Extra runs are counted in the `TestAnnotation.repeated` annotation.
+ * Sets how many times in a row the runner runs each test beneath, which has to
+ * pass every time.
+ *
+ * **Details**
+ *
+ * - The test stops at the first run that fails (after its {@link retries}).
+ * - The setting nearest to a test wins, wherever the aspect is placed among
+ *   others.
+ * - Each run starts afresh, as each retry does.
+ * - Extra runs are counted in the `TestAnnotation.repeated` annotation.
  *
  * @stability unstable
  * @category aspects
@@ -933,7 +961,14 @@ export const retries = (count: number): Aspect => {
  */
 export const repeats = (count: number): Aspect => {
   const value = Math.max(1, Math.floor(count))
-  return each((test) => Effect.provideService(test, RepeatsSetting, value))
+  return (self) =>
+    transform(self, {
+      test: (testCase) =>
+        testCase.repeats !== undefined ? testCase : makeCase(testCase.test, testCase.annotations, {
+          retries: testCase.retries,
+          repeats: value
+        })
+    })
 }
 
 /**
@@ -975,7 +1010,7 @@ export const failing = (predicate: (failure: Failure) => boolean = () => true): 
  */
 export const ignore: Aspect = (self) =>
   transform(self, {
-    test: (testCase) => makeCase(Effect.succeed(ignored()), testCase.annotations),
+    test: (testCase) => updateCase(testCase, Effect.succeed(ignored())),
     around: (_, spec) => spec,
     dynamic: () => multiple([])
   })
@@ -1099,7 +1134,7 @@ export const provide: {
   const withLayer = <A>(effect: Effect.Effect<A, Failure, any>) =>
     Effect.flatMap(buildLayer(layer), (context) => Effect.provide(effect, context))
   return transform(self, {
-    test: (testCase) => makeCase(withLayer(testCase.test), testCase.annotations),
+    test: (testCase) => updateCase(testCase, withLayer(testCase.test)),
     around: (self, spec) => setup(withLayer(self.setup), spec),
     dynamic: (_, spec) => dynamic(withLayer(spec))
   })
