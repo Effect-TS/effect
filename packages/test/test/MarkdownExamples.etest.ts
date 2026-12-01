@@ -68,7 +68,7 @@ const markdownPlugin = (): Plugin => ({
       ].join("\n")
     }
     const example = examples[Number(index)]
-    return transformWithOxc("\n".repeat(example.line) + example.source, `${file}.ts`, { lang: "ts" })
+    return transformWithOxc("\n".repeat(example.line) + example.source, file, { lang: "ts" })
   }
 })
 
@@ -91,8 +91,8 @@ export const markdownExamplesTest = Test.suite("Markdown examples", [
       [["guide.md", "adds"], "passed"],
       [["guide.md", "is wrong"], "failed"]
     ])
-    // the failure points at the module of its example
+    // the failure points at the line of the example in its file
     const wrong = file.tests.get("examples/1")!.result as TestResult.Failure
-    assert.include(TestReporter.renderCause(wrong.cause), `${root}/guide.md?example=1`)
+    assert.include(TestReporter.renderCause(wrong.cause), `${root}/guide.md:24:`)
   }).pipe(Test.provide(Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads)), Test.live)
 ]) satisfies Test.Spec<never>

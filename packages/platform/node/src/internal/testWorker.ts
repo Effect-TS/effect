@@ -5,6 +5,10 @@ import * as TestRpc from "effect/testing/TestRpc"
 import * as NodeRuntime from "../NodeRuntime.ts"
 import * as NodeWorkerRunner from "../NodeWorkerRunner.ts"
 
+// Stack traces of the modules a worker evaluates point into their sources,
+// through the source maps their loader inlines, such as Vite's
+process.setSourceMapsEnabled(true)
+
 TestRpc.layerWorker.pipe(
   Layer.provide(NodeWorkerRunner.layer),
   Layer.launch,
