@@ -629,4 +629,43 @@ describe("parseMarkdownLenient", () => {
     expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
     expect(() => Markdown.encodeDocument(document)).not.toThrow()
   })
+
+  it("recovers only the definition and keeps source literals out of email autolinking", () => {
+    const { document, problems } = parseMarkdownLenient(lines(
+      "[^a]: note",
+      "**Important** <br>",
+      "",
+      "[id]: /url",
+      "Title",
+      "===",
+      "",
+      "<span title=\"a@example.com\"> <other:b@example.com> or c@example.com"
+    ))
+
+    expect(document.blocks).toStrictEqual([
+      {
+        _tag: "Paragraph",
+        content: [
+          { _tag: "Text", value: "[^a]: note\n" },
+          { _tag: "Strong", content: [{ _tag: "Text", value: "Important" }] },
+          { _tag: "Text", value: " <br>" }
+        ]
+      },
+      { _tag: "Paragraph", content: [{ _tag: "Text", value: "[id]: /url" }] },
+      { _tag: "Heading", level: 1, content: [{ _tag: "Text", value: "Title" }] },
+      {
+        _tag: "Paragraph",
+        content: [
+          { _tag: "Text", value: "<span title=\"a@example.com\"> <other:b@example.com> or " },
+          {
+            _tag: "Link",
+            url: "mailto:c@example.com",
+            title: Option.none(),
+            content: [{ _tag: "Text", value: "c@example.com" }]
+          }
+        ]
+      }
+    ])
+    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 2, 4, 8, 8])
+  })
 })

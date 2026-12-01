@@ -68,6 +68,9 @@ const reTextDirective = new RegExp(
   "u"
 )
 const reLoneTextDirective = new RegExp("^:" + NAME + "[ \\t]*(?:\\n|$)", "u")
+const reFootnoteDefinition = /\[\^([^\]\s]+)\]:[ \t]*(?:\n[ \t]*)?/y
+const reDefinition =
+  /\[((?:[^\\[\]]|\\[\s\S]){1,999})\]:[ \t]*\n?[ \t]*(?:<((?:[^<>\n\\]|\\.)*)>|([^\s<][^\s]*))(?:(?:[ \t]+|[ \t]*\n[ \t]*)("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\))[ \t]*(?:\n|$)|[ \t]*(?:\n|$))/y
 const reDelimiterRow = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
 const reEmailAutolink =
   /^<([a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>/
@@ -211,7 +214,8 @@ interface ListMarker {
   readonly width: number
 }
 
-type RawText = { readonly _tag: "Text"; value: string }
+// `literal` marks recovered source, which email autolinking skips.
+type RawText = { readonly _tag: "Text"; value: string; readonly literal?: true }
 type RawInline =
   | RawText
   | { readonly _tag: "InlineCode"; readonly value: string }
@@ -270,18 +274,25 @@ const textOf = (node: RawInline): string => {
 
 const plainText = (nodes: ReadonlyArray<RawInline>): string => nodes.map(textOf).join("")
 
-const tidy = (nodes: ReadonlyArray<RawInline>): Array<RawInline> => {
+// Merges adjacent text. With `keepLiteral`, literal and other text stay apart;
+// without it, the `literal` mark is dropped.
+const tidy = (nodes: ReadonlyArray<RawInline>, keepLiteral = false): Array<RawInline> => {
   const out: Array<RawInline> = []
   for (const node of nodes) {
     const last = out.at(-1)
     if (node._tag !== "Text") {
       out.push(
-        "content" in node ? { ...node, content: tidy(node.content) } : node
+        "content" in node ? { ...node, content: tidy(node.content, keepLiteral) } : node
       )
-    } else if (last?._tag === "Text") {
+    } else if (last?._tag === "Text" && (!keepLiteral || last.literal === node.literal)) {
       last.value += node.value
     } else if (node.value !== "") {
-      out.push({ ...node })
+      out.push(
+        keepLiteral && node.literal ? { _tag: "Text", value: node.value, literal: true } : {
+          _tag: "Text",
+          value: node.value
+        }
+      )
     }
   }
   return out
@@ -294,7 +305,7 @@ const emails = (node: RawInline): Array<RawInline> => {
   ) {
     return [{ ...node, content: node.content.flatMap(emails) }]
   }
-  if (node._tag !== "Text") {
+  if (node._tag !== "Text" || node.literal) {
     return [node]
   }
   const out: Array<RawInline> = []
@@ -469,25 +480,28 @@ export const parse = (
     siblings.splice(siblings.indexOf(block), 1)
   }
 
+  // Rescans from the start, so a second call reads the same definitions; their
+  // repeated problems are deduplicated.
   const readDefinitions = (block: BlockNode) => {
+    let line = block.line
+    block.literal = 0
     for (;;) {
-      const text = block.text.slice(block.literal)
-      const line = block.line + block.text.slice(0, block.literal).split("\n").length - 1
-      const footnote = /^\[\^([^\]\s]+)\]:/.exec(text)
+      reFootnoteDefinition.lastIndex = block.literal
+      const footnote = reFootnoteDefinition.exec(block.text)
       if (footnote !== null) {
         footnotes.add(normalizeLabel(footnote[1]))
         report("footnoteDefinition", line)
-        block.literal = block.text.length
+        block.literal += footnote[0].length
         return
       }
-      const definition =
-        /^\[((?:[^\\[\]]|\\[\s\S]){1,999})\]:[ \t]*\n?[ \t]*(?:<((?:[^<>\n\\]|\\.)*)>|([^\s<][^\s]*))(?:(?:[ \t]+|[ \t]*\n[ \t]*)("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\))[ \t]*(?:\n|$)|[ \t]*(?:\n|$))/
-          .exec(text)
+      reDefinition.lastIndex = block.literal
+      const definition = reDefinition.exec(block.text)
       if (definition === null || definition[1].trim() === "") {
         return
       }
       definitions.add(normalizeLabel(definition[1]))
       report("definition", line)
+      line += definition[0].split("\n").length - 1
       block.literal += definition[0].length
     }
   }
@@ -934,8 +948,8 @@ export const parse = (
       problems.push({ line, column: index, message: unsupportedUrl(url, line) })
       return true
     }
-    const text = (value: string): RawText => {
-      const node: RawText = { _tag: "Text", value }
+    const text = (value: string, literal = false): RawText => {
+      const node: RawText = literal ? { _tag: "Text", value, literal } : { _tag: "Text", value }
       nodes.push(node)
       return node
     }
@@ -1193,7 +1207,7 @@ export const parse = (
       }
       if (recovered) {
         processEmphasis(opener.previousDelimiter)
-        text(subject.slice(afterBracket - 1, pos))
+        text(subject.slice(afterBracket - 1, pos), true)
         if (!opener.image) {
           deactivate()
         }
@@ -1280,7 +1294,7 @@ export const parse = (
       const start = pos
       const uri = match(reUriAutolink)
       if (uri !== null && disallowed(uri[1], start)) {
-        text(uri[0])
+        text(uri[0], true)
         return
       }
       if (uri !== null) {
@@ -1295,7 +1309,7 @@ export const parse = (
       const html = match(reHtmlTag)
       if (html !== null) {
         report("html", lineAt(start), start)
-        text(html[0])
+        text(html[0], true)
         return
       }
       pos++
@@ -1427,23 +1441,20 @@ export const parse = (
       }
     }
     processEmphasis(null)
-    return tidy(nodes).flatMap(emails)
+    return tidy(tidy(nodes, true).flatMap(emails))
   }
 
+  // The block's inlines after its leading definitions, which `definitionsText` returns.
   const content = (block: BlockNode, paragraph = false): Array<RawInline> => {
-    const literal = block.text.slice(0, block.literal)
     const rest = block.text.slice(block.literal)
     const leading = /^[ \t\n]*/.exec(rest)?.[0] ?? ""
-    const inlines = parseInlines(
+    return parseInlines(
       rest.slice(leading.length).replace(/[ \t\n]+$/, ""),
-      block.line + (literal + leading).split("\n").length - 1,
+      block.line + (block.text.slice(0, block.literal) + leading).split("\n").length - 1,
       paragraph
     )
-    return literal === "" ? inlines : tidy([
-      { _tag: "Text", value: inlines.length === 0 ? literal.replace(/[ \t\n]+$/, "") : literal },
-      ...inlines
-    ])
   }
+  const definitionsText = (block: BlockNode): string => block.text.slice(0, block.literal)
   const row = (
     cells: ReadonlyArray<string>,
     line: number
@@ -1476,8 +1487,11 @@ export const parse = (
   const toBlocks = (block: BlockNode): Array<Markdown.Block> => [toBlock(block)].flat()
   const toBlock = (block: BlockNode): Markdown.Block | Array<Markdown.Block> => {
     switch (block.type) {
-      case "heading":
-        return { _tag: "Heading", level: block.level, content: content(block) }
+      case "heading": {
+        const heading: Markdown.Block = { _tag: "Heading", level: block.level, content: content(block) }
+        const definitions = definitionsText(block)
+        return definitions === "" ? heading : [literalParagraph(definitions.trimEnd()), heading]
+      }
       case "thematicBreak":
         return { _tag: "ThematicBreak" }
       case "blockquote":
@@ -1537,8 +1551,17 @@ export const parse = (
           blocks: [...label, ...block.children.flatMap(toBlocks)]
         }
       }
-      default:
-        return { _tag: "Paragraph", content: content(block, true) }
+      default: {
+        const definitions = definitionsText(block)
+        const inlines = content(block, true)
+        return {
+          _tag: "Paragraph",
+          content: definitions === "" ? inlines : tidy([
+            { _tag: "Text", value: inlines.length === 0 ? definitions.trimEnd() : definitions },
+            ...inlines
+          ])
+        }
+      }
     }
   }
   const blocks = document.children.flatMap(toBlocks)
