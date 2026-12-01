@@ -727,11 +727,11 @@ export const codePointAt: {
 } = dual(2, (self: string, index: number): Option.Option<number> => Option.fromUndefinedOr(self.codePointAt(index)))
 
 /**
- * Returns the index of the first occurrence of a substring safely, or `None` if not found.
+ * Returns the index of the first occurrence of a substring, or `None` if not found.
  *
  * **Details**
  *
- * When `position` is provided, the search starts at that index.
+ * Searches forward from `position` (default: `0`).
  *
  * **Example** (Finding the first substring index)
  *
@@ -754,12 +754,11 @@ export const indexOf: {
   typeof b === "string" ? toIndex(a.indexOf(b, c)) : (self: string) => toIndex(self.indexOf(a, b))
 
 /**
- * Returns the index of the last occurrence of a substring safely, or `None` if not found.
+ * Returns the index of the last occurrence of a substring, or `None` if not found.
  *
  * **Details**
  *
- * When `position` is provided, only matches starting at or before that index
- * are found.
+ * Searches backward from `position` (default: the end of the string).
  *
  * **Example** (Finding the last substring index)
  *
