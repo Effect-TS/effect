@@ -60,9 +60,12 @@
  * - `title`, `description`, `action`, `close`: `data-type`
  *
  * The stack is expanded while the pointer is on the viewport or keyboard
- * focus is in it. `data-behind` marks the content of every toast but the
- * front one. `data-limited` marks a toast past the provider's `limit`,
- * which is also `inert`.
+ * focus is in it. With two or more toasts, a tap on one also expands it,
+ * until a touch outside the viewport or one toast is left. A tap on a
+ * button, link, form control or `data-swipe-ignore` element doesn't.
+ * `data-behind` marks the content of every toast but the front one.
+ * `data-limited` marks a toast past the provider's `limit`, which is also
+ * `inert`.
  *
  * `root` sets `--toast-index`, the toast's place from the front,
  * `--toast-offset-y`, the height of the toasts in front of it, and
@@ -215,7 +218,7 @@ import { attrSelector, flag, visuallyHidden, withStyle } from "./internal/attrib
 import { activeOf, focusVisible } from "./internal/dom.ts"
 import { isHover, onHover } from "./internal/interaction.ts"
 import { sleep } from "./internal/sleep.ts"
-import { isHorizontal, swipe, SwipeDirection } from "./internal/swipe.ts"
+import { isHorizontal, noSwipe, swipe, SwipeDirection } from "./internal/swipe.ts"
 import { keepOnTop, layered } from "./internal/topLayer.ts"
 import { frameOf, whenFinished } from "./internal/transition.ts"
 
@@ -354,6 +357,8 @@ const ToastProviderMessage = UiSchema.TaggedEnum({
   LeftViewport: {},
   FocusedViewport: {},
   BlurredViewport: {},
+  TappedViewport: {},
+  TouchedOutside: {},
   FocusedWindow: {},
   BlurredWindow: {},
   ChangedVisibility: { visible: Schema.Boolean },
@@ -377,13 +382,15 @@ const Entry = Schema.Struct({
 type Entry = typeof Entry.Type
 
 // Newest first. `hovering`: the pointer is on the viewport. `focused`:
-// keyboard focus is in it. `windowFocused`: the window has focus.
-// `visible`: the page isn't hidden. `swiping`: the toasts being dragged.
-// The timers run only while all five allow it.
+// keyboard focus is in it. `tapped`: a finger tapped a stack of two or
+// more. `windowFocused`: the window has focus. `visible`: the page isn't
+// hidden. `swiping`: the toasts being dragged. The timers run only while
+// all six allow it.
 const ToastProviderModel = Schema.Struct({
   toasts: Schema.Array(Entry),
   hovering: Schema.Boolean,
   focused: Schema.Boolean,
+  tapped: Schema.Boolean,
   windowFocused: Schema.Boolean,
   visible: Schema.Boolean,
   swiping: Schema.Array(Schema.String)
@@ -533,7 +540,12 @@ const TrackToast = Mount.makeStream(
     )
 )
 
-type ViewportFact = "FocusedViewport" | "BlurredViewport" | "LeftViewport"
+type ViewportFact =
+  | "FocusedViewport"
+  | "BlurredViewport"
+  | "LeftViewport"
+  | "TappedViewport"
+  | "TouchedOutside"
 
 // Distinguishes this provider's toast roots from nested dialogs and other providers.
 const rootAttr = "data-toast-root"
@@ -541,8 +553,8 @@ const rootAttr = "data-toast-root"
 // What the viewport needs from its document: F6 into the viewport and back,
 // keyboard focus inside it, a pointer that left while the toast under it was
 // removed, and focus that a closing toast left with nowhere to stay. `empty`:
-// no toast shows, so F6 is the page's. `hovering`: what the Model believes
-// about the pointer.
+// no toast shows, so F6 is the page's. `hovering` and `tapped`: what the
+// Model believes about the pointer and the last tap.
 const TrackViewport = Mount.makeStream(
   "TrackViewport",
   {
@@ -550,6 +562,7 @@ const TrackViewport = Mount.makeStream(
       id: Schema.String,
       empty: Schema.Boolean,
       hovering: Schema.Boolean,
+      tapped: Schema.Boolean,
       topLayer: Schema.Boolean
     }
   },
@@ -557,7 +570,9 @@ const TrackViewport = Mount.makeStream(
     Stream.callback<ViewportFact>((queue) =>
       Effect.gen(function*() {
         const document = node.ownerDocument
-        let { empty, hovering, topLayer } = args
+        let { empty, hovering, tapped, topLayer } = args
+        // WebKit gives a tap's click no pointerType, so the press says.
+        let touched = false
         let unkeep = () => {}
         let focused = false
         const toastRoot = attrSelector(rootAttr, args.id)
@@ -665,6 +680,20 @@ const TrackViewport = Mount.makeStream(
             Queue.offerUnsafe(queue, "LeftViewport")
           }
         }
+        const onPointerDown = (event: PointerEvent) => {
+          touched = event.pointerType === "touch"
+          if (touched && tapped && !event.composedPath().includes(node)) {
+            tapped = false
+            Queue.offerUnsafe(queue, "TouchedOutside")
+          }
+        }
+        // Controls only do their own job, so dismissing several toasts in a
+        // row doesn't move the next one under the finger.
+        const onClick = (event: MouseEvent) => {
+          if (touched && !tapped && (event.target as Element).closest(noSwipe) === null) {
+            Queue.offerUnsafe(queue, "TappedViewport")
+          }
+        }
         const handOff = (records: ReadonlyArray<MutationRecord>) => {
           const focus = active()
           if (!node.contains(focus)) return
@@ -690,6 +719,11 @@ const TrackViewport = Mount.makeStream(
               capture: true,
               signal
             })
+            document.addEventListener("pointerdown", onPointerDown, {
+              capture: true,
+              signal
+            })
+            node.addEventListener("click", onClick, { signal })
             node.addEventListener("focusin", onFocusIn, { signal })
             node.addEventListener("focusout", onFocusOut, { signal })
             return () => {
@@ -704,6 +738,7 @@ const TrackViewport = Mount.makeStream(
           Effect.sync(() => {
             empty = next.empty
             hovering = next.hovering
+            tapped = next.tapped
             if (next.topLayer !== topLayer) {
               topLayer = next.topLayer
               unkeep()
@@ -721,8 +756,9 @@ const attention = [
   HtmlSubscription.onVisibility((visible) => ToastProviderMessage.ChangedVisibility({ visible }))
 ]
 
-// The stack is expanded while the pointer is on it or keyboard focus is in it.
-const expandedBy = (model: ToastProviderModel): boolean => model.hovering || model.focused
+// The stack is expanded while the pointer is on it, keyboard focus is in it
+// or a tap holds it open.
+const expandedBy = (model: ToastProviderModel): boolean => model.hovering || model.focused || model.tapped
 
 const pausedBy = (model: ToastProviderModel): boolean =>
   expandedBy(model) || !model.windowFocused || !model.visible ||
@@ -781,6 +817,8 @@ type ProviderUpdate = Component.Update<
 
 const without = (ids: ReadonlyArray<string>, id: string) => ids.filter((other) => other !== id)
 
+const countShowing = (toasts: ReadonlyArray<Entry>) => toasts.filter((toast) => toast.transition !== "ending").length
+
 // The toast `id` while it shows. A closing one only waits for its exit.
 const shown = (model: ToastProviderModel, id: string) =>
   model.toasts.find((toast) => toast.id === id && toast.transition !== "ending")
@@ -812,7 +850,7 @@ const settle = ($: ProviderUpdate, next: ToastProviderModel) => {
 
 // A toast that shows starts closing, and its swipe, if any, ends. Once none
 // shows, the pointer is taken to have left, since a viewport that empties
-// sends no pointerleave.
+// sends no pointerleave. Once only one shows, a tap no longer holds the stack.
 const close = ($: ProviderUpdate, id: string, user: boolean) => {
   const entry = shown($.model, id)
   if (entry === undefined) return $.model
@@ -820,12 +858,13 @@ const close = ($: ProviderUpdate, id: string, user: boolean) => {
     $.model,
     UiStruct.evolve(entry, { transition: "ending", height: 0 })
   )
-  const showing = toasts.some((toast) => toast.transition !== "ending")
+  const showing = countShowing(toasts)
   const step = settle(
     $,
     UiStruct.evolve($.model, {
       toasts,
-      hovering: showing && $.model.hovering,
+      hovering: showing > 0 && $.model.hovering,
+      tapped: showing > 1 && $.model.tapped,
       swiping: without($.model.swiping, id)
     })
   ).run(stop(id))
@@ -902,6 +941,7 @@ export const ToastProvider = Html.component({
     toasts: [],
     hovering: false,
     focused: false,
+    tapped: false,
     windowFocused: true,
     visible: true,
     swiping: []
@@ -944,6 +984,9 @@ export const ToastProvider = Html.component({
     LeftViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: false })),
     FocusedViewport: ($) => settle($, UiStruct.evolve($.model, { focused: true })),
     BlurredViewport: ($) => settle($, UiStruct.evolve($.model, { focused: false })),
+    TappedViewport: ($) =>
+      countShowing($.model.toasts) < 2 ? $.model : settle($, UiStruct.evolve($.model, { tapped: true })),
+    TouchedOutside: ($) => settle($, UiStruct.evolve($.model, { tapped: false })),
     FocusedWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: true })),
     BlurredWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: false })),
     ChangedVisibility: ($, { visible }) => settle($, UiStruct.evolve($.model, { visible })),
@@ -1047,6 +1090,7 @@ export const ToastProvider = Html.component({
             id: owner,
             empty,
             hovering: model.hovering,
+            tapped: model.tapped,
             topLayer
           }).pipe(
             Mount.map((fact) => ToastProviderMessage[fact]())
