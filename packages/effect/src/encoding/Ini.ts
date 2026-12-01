@@ -113,7 +113,10 @@ export const parse = (input: string): Record<string, unknown> => {
       if (section === "__proto__") {
         current = Object.create(null)
       } else {
-        current = output[section] ??= Object.create(null)
+        const existing = output[section]
+        current = typeof existing === "object" && existing !== null
+          ? existing
+          : (output[section] = Object.create(null))
       }
       continue
     }
