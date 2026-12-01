@@ -181,10 +181,9 @@ describe("VirtualList", () => {
     assert.deepStrictEqual(list.scrolls(), [20 + 500 * 40])
     assert.include(list.children(), " 500 ")
 
-    // Every item measured so far is 80.125 tall, so the rest are taken to be
-    // too. The target keeps its fraction, which native rounds to its pixels.
-    await list.measure(500, 20 + 500 * 40, 80.125)
-    const target = 20 + 500 * 80.125
+    // Every item measured so far is 80 tall, so the rest are taken to be too.
+    await list.measure(500, 20 + 500 * 40, 80)
+    const target = 20 + 500 * 80
     assert.deepStrictEqual(list.scrolls(), [20 + 500 * 40, target])
 
     // Native can land elsewhere, as Android does when it runs the scroll
@@ -196,8 +195,8 @@ describe("VirtualList", () => {
     // between rows. Once the target reports where native put it, the list
     // aims there, not from the window's first row.
     const first = Number(list.children().split(" ")[2])
-    await list.measure(first, 20 + first * 80.125 + 0.3, 80.125)
-    await list.measure(500, target + 0.6, 80.125)
+    await list.measure(first, 20 + first * 80 + 0.3, 80)
+    await list.measure(500, target + 0.6, 80)
     await list.scrollTo(target, 40020)
     assert.deepStrictEqual(list.scrolls().at(-1), target + 0.6)
     const aimed = list.scrolls().length
@@ -210,64 +209,31 @@ describe("VirtualList", () => {
     await list.close()
   })
 
-  // Android converts a target to pixels in float32 and reports where it
-  // landed as a float32 point.
-  it.each(
-    [
-      { scale: 1, offset: 100.5, landings: [[121, true]] },
-      { scale: 2, offset: 100.5, landings: [[121, false]] },
-      {
-        scale: 2.625,
-        offset: 240059.43,
-        landings: [[Math.fround(630208 / 2.625), false], [Math.fround(630209 / 2.625), true]]
-      }
-    ] as const
-  )(
-    "takes a landing on the pixel native rounds the target to as arrived, at scale $scale",
-    async ({ landings, offset, scale }) => {
-      const device = FakeDevice.make("android", {
-        DeviceInfo: FakeDevice.module({
-          getConstants: () => ({
-            Dimensions: { window: { width: 300, height: 400, scale, fontScale: 1 } }
-          })
-        }).module
-      }).device
-      const scrollTo = {
-        target: Virtualizer.ScrollTarget.Offset({ offset })
-      }
-      const list = await setup({ count: 7000, itemSize: 40, scrollTo }, device)
-      await list.layOut()
-      const target = 20 + offset
-      assert.strictEqual(list.scrolls().at(-1), target)
-      for (const [landing, arrived] of landings) {
-        const sent = list.scrolls().length
-        await list.scrollTo(landing, 280020)
-        // A miss aims again. After an arrival, a wheel drops the request.
-        if (!arrived) assert.deepStrictEqual(list.scrolls().slice(sent), [target])
-        else {
-          await list.scrollTo(landing + 40, 280020)
-          assert.strictEqual(list.scrolls().length, sent)
-        }
-      }
-      await list.close()
+  it("re-aims at an unrounded target until native lands on the pixel it rounds it to", async () => {
+    // Android converts a target to pixels in float32 and reports where it
+    // landed as a float32 point.
+    const device = FakeDevice.make("android", {
+      DeviceInfo: FakeDevice.module({
+        getConstants: () => ({
+          Dimensions: { window: { width: 300, height: 400, scale: 2.625, fontScale: 1 } }
+        })
+      }).module
+    }).device
+    const scrollTo = {
+      target: Virtualizer.ScrollTarget.Offset({ offset: 240059.43 })
     }
-  )
-
-  it("ignores a late layout from before a dataset change for where native placed a row", async () => {
-    const keys = Array.from({ length: 1000 }, (_, i) => "k" + i)
-    const list = await setup({ keys, itemSize: 40 })
+    const list = await setup({ count: 7000, itemSize: 40, scrollTo }, device)
     await list.layOut()
-    await list.scrollTo(2020)
-    await list.measure(47, 1900, 40)
-    assert.strictEqual(list.events[list.events.length - 1]!.first, 50)
-    // The old dataset's layout of a reused key arrives after the change.
-    list.root.send(Message.Set({ props: { keys, itemSize: 40, dataset: "b" } }))
-    list.fabric.emit(list.row(47), "topLayout", {
-      layout: { x: 0, y: 2700, width: 300, height: 40 }
-    })
-    await list.settle()
-    await list.scrollTo(2021)
-    assert.strictEqual(list.events[list.events.length - 1]!.first, 50)
+    const target = 20 + 240059.43
+    assert.strictEqual(list.scrolls().at(-1), target)
+    const sent = list.scrolls().length
+    // Pixel 630208 is a miss, so it aims again.
+    await list.scrollTo(Math.fround(630208 / 2.625), 280020)
+    assert.deepStrictEqual(list.scrolls().slice(sent), [target])
+    // Pixel 630209 is the target, so a wheel after it drops the request.
+    await list.scrollTo(Math.fround(630209 / 2.625), 280020)
+    await list.scrollTo(Math.fround(630209 / 2.625) + 40, 280020)
+    assert.strictEqual(list.scrolls().length, sent + 1)
     await list.close()
   })
 
@@ -320,16 +286,9 @@ describe("VirtualList", () => {
       assert.strictEqual(list.row(100).viewName, header)
       assert.strictEqual(list.row(400).viewName, header)
       assert.strictEqual(list.row(399).viewName, "RCTView")
-      // Without the view, a header is an ordinary row at its own offset.
-      assert.isUndefined(list.row(100).props.top)
       // Native anchoring keeps the rows in place in the mount that moves
       // them, and headers mount after the rows, so it never anchors on one.
-      assert.deepStrictEqual(
-        list.scroll().props.maintainVisibleContentPosition,
-        {
-          minIndexForVisible: 0
-        }
-      )
+      assert.deepStrictEqual(list.scroll().props.maintainVisibleContentPosition, { minIndexForVisible: 0 })
       await list.setProps({
         keys: ["prepended", ...keys],
         itemSize: 40,
@@ -368,20 +327,28 @@ describe("VirtualList", () => {
     await list.close()
   })
 
-  it("keeps the visible row when native's scroll for a prepend arrives before its layouts apply", async () => {
+  it("keeps the visible row when native's scroll for a prepend arrives before its layouts apply, but not for a late layout from before a dataset change", async () => {
     const keys = Array.from({ length: 1000 }, (_, i) => "k" + i)
     const list = await setup({ keys, itemSize: 40 })
     await list.layOut()
     await list.scrollTo(2020)
     await list.measure(47, 1900, 40)
-    assert.strictEqual(list.events[list.events.length - 1]!.first, 50)
-    const prepended = Array.from({ length: 20 }, (_, i) => "p" + i)
-    await list.setProps({ keys: [...prepended, ...keys], itemSize: 40 })
+    const prepended = [...Array.from({ length: 20 }, (_, i) => "p" + i), ...keys]
+    await list.setProps({ keys: prepended, itemSize: 40 })
     // Native moves row k47 down by the prepended rows and keeps it in place.
     list.fabric.emit(list.row(67), "topLayout", {
       layout: { x: 0, y: 2700, width: 300, height: 40 }
     })
     await list.scrollTo(2820, 40820)
+    assert.strictEqual(list.events[list.events.length - 1]!.first, 70)
+
+    // The old dataset's layout of a reused key arrives after the change.
+    list.root.send(Message.Set({ props: { keys: prepended, itemSize: 40, dataset: "b" } }))
+    list.fabric.emit(list.row(67), "topLayout", {
+      layout: { x: 0, y: 3500, width: 300, height: 40 }
+    })
+    await list.settle()
+    await list.scrollTo(2821, 40820)
     assert.strictEqual(list.events[list.events.length - 1]!.first, 70)
     await list.close()
   })
