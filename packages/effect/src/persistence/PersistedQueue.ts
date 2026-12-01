@@ -1631,7 +1631,10 @@ export const makeStoreSql = (
   PersistedQueueStore["Service"],
   SqlError,
   SqlClient.SqlClient | Scope.Scope
-> => Effect.andThen(runSqlMigrations(options), makeStorageSql(options))
+> => {
+  const tableName = sqlTableName(options)
+  return Effect.andThen(runSqlMigrations(tableName), makeStorageSql({ ...options, tableName }))
+}
 
 /**
  * Creates a SQL-backed `PersistedQueueStore` without DDL or startup schema
@@ -2247,15 +2250,15 @@ export const makeStorageSql: (
  */
 export const migrationsSql = (
   options?: { readonly tableName?: string | undefined } | undefined
-): Migrator.Loader<SqlClient.SqlClient> =>
-  Effect.flatMap(SqlClient.SqlClient, (client) => sqlMigrations(sqlTableName(options), client.withoutTransforms()))
+): Migrator.Loader<SqlClient.SqlClient> => {
+  const tableName = sqlTableName(options)
+  return Effect.flatMap(SqlClient.SqlClient, (client) => sqlMigrations(tableName, client.withoutTransforms()))
+}
 
-const runSqlMigrations = (
-  options: { readonly tableName?: string | undefined } | undefined
-): Effect.Effect<void, never, SqlClient.SqlClient> =>
+const runSqlMigrations = (tableName: string): Effect.Effect<void, never, SqlClient.SqlClient> =>
   Migrator.make({})({
-    loader: migrationsSql(options),
-    table: `${sqlTableName(options)}_migrations`
+    loader: migrationsSql({ tableName }),
+    table: `${tableName}_migrations`
   }).pipe(Effect.asVoid, Effect.orDie)
 
 const sqlMigrations = (tableName: string, client: SqlClient.SqlClient) =>
@@ -2517,7 +2520,7 @@ const sqlMigrations = (tableName: string, client: SqlClient.SqlClient) =>
  */
 export const layerMigrationsSql = (
   options?: { readonly tableName?: string | undefined } | undefined
-): Layer.Layer<never, never, SqlClient.SqlClient> => Layer.effectDiscard(runSqlMigrations(options))
+): Layer.Layer<never, never, SqlClient.SqlClient> => Layer.effectDiscard(runSqlMigrations(sqlTableName(options)))
 
 /**
  * Provides a SQL-backed `PersistedQueueStore` without DDL or startup schema
