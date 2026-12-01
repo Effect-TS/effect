@@ -315,10 +315,10 @@ export const make = (
       connection
     )
 
-    const spanAttributes: ReadonlyArray<readonly [string, unknown]> = [
-      [ATTR_DB_SYSTEM_NAME, "sqlite"],
-      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : [])
-    ]
+    const spanAttributes: ReadonlyArray<readonly [string, unknown]> = Object.entries({
+      [ATTR_DB_SYSTEM_NAME]: "sqlite",
+      ...options.spanAttributes
+    })
 
     const client = (yield* Client.make({
       driver: "sqlite-do",

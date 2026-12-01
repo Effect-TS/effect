@@ -370,14 +370,14 @@ const makeImpl = Effect.fnUntraced(function*<R>(
   ): Effect.Effect<Queue.Dequeue<PgConnection.Notification, SqlError>, SqlError, Scope.Scope> =>
     Effect.flatMap(listenAcquirer, (connection) => connection.listen(channel))
 
-  const spanAttributes: ReadonlyArray<readonly [string, unknown]> = [
-    [ATTR_DB_SYSTEM_NAME, "postgresql"],
+  const spanAttributes: ReadonlyArray<readonly [string, unknown]> = Object.entries({
+    [ATTR_DB_SYSTEM_NAME]: "postgresql",
     // PostgreSQL connects to the database named after the user when none is given.
-    [ATTR_DB_NAMESPACE, resolved.startupParameters.database ?? resolved.username],
-    [ATTR_SERVER_ADDRESS, resolved.host],
-    [ATTR_SERVER_PORT, resolved.port],
-    ...(config.spanAttributes ? Object.entries(config.spanAttributes) : [])
-  ]
+    [ATTR_DB_NAMESPACE]: resolved.startupParameters.database ?? resolved.username,
+    [ATTR_SERVER_ADDRESS]: resolved.host,
+    [ATTR_SERVER_PORT]: resolved.port,
+    ...config.spanAttributes
+  })
 
   const client = yield* Client.make({
     driver: "pg",

@@ -316,13 +316,13 @@ export const make = (
         options.transformResultNames
       ).array :
       undefined
-    const spanAttributes: ReadonlyArray<[string, unknown]> = [
-      [ATTR_DB_SYSTEM_NAME, "microsoft.sql_server"],
-      [ATTR_DB_NAMESPACE, options.database ?? "master"],
-      [ATTR_SERVER_ADDRESS, options.server],
-      [ATTR_SERVER_PORT, options.port ?? 1433],
-      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : [])
-    ]
+    const spanAttributes: ReadonlyArray<[string, unknown]> = Object.entries({
+      [ATTR_DB_SYSTEM_NAME]: "microsoft.sql_server",
+      [ATTR_DB_NAMESPACE]: options.database ?? "master",
+      [ATTR_SERVER_ADDRESS]: options.server,
+      [ATTR_SERVER_PORT]: options.port ?? 1433,
+      ...options.spanAttributes
+    })
 
     // oxlint-disable-next-line prefer-const
     let pool: Pool.Pool<MssqlConnection, SqlError>

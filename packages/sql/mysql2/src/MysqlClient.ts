@@ -449,19 +449,13 @@ export const make = (
     // statement can be killed by thread id before the connection is reused.
     const acquirer = Effect.map(acquireConn, (conn) => new ConnectionImpl(conn))
 
-    const spanAttributes: Array<[string, unknown]> = [
-      [ATTR_DB_SYSTEM_NAME, "mysql"],
-      [ATTR_SERVER_ADDRESS, options.host ?? "localhost"],
-      [ATTR_SERVER_PORT, options.port ?? 3306]
-    ]
-
-    if (options.database) {
-      spanAttributes.push([ATTR_DB_NAMESPACE, options.database])
-    }
-
-    if (options.spanAttributes) {
-      spanAttributes.push(...Object.entries(options.spanAttributes))
-    }
+    const spanAttributes: Array<[string, unknown]> = Object.entries({
+      [ATTR_DB_SYSTEM_NAME]: "mysql",
+      [ATTR_SERVER_ADDRESS]: options.host ?? "localhost",
+      [ATTR_SERVER_PORT]: options.port ?? 3306,
+      ...(options.database ? { [ATTR_DB_NAMESPACE]: options.database } : undefined),
+      ...options.spanAttributes
+    })
 
     return Object.assign(
       yield* Client.make({
