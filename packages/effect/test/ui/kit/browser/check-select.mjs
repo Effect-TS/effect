@@ -85,4 +85,22 @@ await run("select", async ({ browser, expect, failures, url }) => {
     "A keyboard-driven consumer open after a declined pointer open keeps the focus ring on the popup",
     consumer
   )
+
+  // Tab moves focus off the trigger while the popup is still exiting.
+  await page.goto(url + "select.html")
+  await page.addStyleTag({
+    content: ".popup { transition: opacity 300ms } .popup[data-ending-style] { opacity: 0 }"
+  })
+  await page.locator("#trigger").click()
+  await banana().click()
+  await page.keyboard.press("Tab")
+  await page.waitForTimeout(50)
+  const exiting = await page.locator(
+    ".popup[data-ending-style] [data-highlighted]"
+  ).allTextContents()
+  expect(
+    exiting.length === 1 && exiting[0] === "Banana",
+    "Focus leaving the trigger keeps the picked item highlighted in an exiting popup",
+    exiting
+  )
 }, { root: import.meta.dirname })

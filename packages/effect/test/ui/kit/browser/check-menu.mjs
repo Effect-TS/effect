@@ -100,4 +100,17 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     "A keyboard-driven consumer open after a declined pointer open keeps the focus ring on the popup",
     consumer
   )
+
+  // The dialog takes focus from the trigger while the popup is still exiting.
+  await page.goto(url + "menu.html")
+  await page.addStyleTag({ content: ".popup { transition: opacity 300ms } .popup[data-ending-style] { opacity: 0 }" })
+  await page.locator("#menu").click()
+  await banana().click()
+  await page.waitForTimeout(600)
+  const highlighted = await page.locator("#highlighted").textContent()
+  expect(
+    highlighted === "null",
+    "A pick that opens a dialog during the menu's exit transition clears the highlight",
+    highlighted
+  )
 }, { root: import.meta.dirname })

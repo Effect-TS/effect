@@ -13,7 +13,8 @@ const Message = UiSchema.TaggedEnum({
     which: Schema.Literals(["menu", "combobox", "dialog"]),
     open: Schema.Boolean
   },
-  OpenedMenu: {}
+  OpenedMenu: {},
+  Highlighted: { value: Schema.NullOr(Schema.String) }
 })
 const toggle = (which: "menu" | "combobox" | "dialog") => ({
   RequestedOpen: () => Message.Toggled({ which, open: true }),
@@ -31,14 +32,21 @@ const Page = Html.component({
   model: Schema.Struct({
     menu: Schema.Boolean,
     combobox: Schema.Boolean,
-    dialog: Schema.Boolean
+    dialog: Schema.Boolean,
+    highlighted: Schema.NullOr(Schema.String)
   }),
   message: Message
 }).make({
-  init: () => ({ menu: false, combobox: false, dialog: false }),
+  init: () => ({
+    menu: false,
+    combobox: false,
+    dialog: false,
+    highlighted: null
+  }),
   update: {
     Toggled: ($, { open, which }) => $.evolve({ [which]: open && !$.props.decline }),
-    OpenedMenu: ($) => $.evolve({ menu: true })
+    OpenedMenu: ($) => $.evolve({ menu: true }),
+    Highlighted: ($, { value }) => $.evolve({ highlighted: value })
   },
   view: (h, model) =>
     h.div(
@@ -47,7 +55,7 @@ const Page = Html.component({
         onEmit: {
           ...toggle("menu"),
           Picked: () => Message.Toggled({ which: "dialog", open: true }),
-          Highlighted: ignored,
+          Highlighted: ({ value }) => Message.Highlighted({ value }),
           RequestedQuery: ignored,
           Settled: ignored
         },
@@ -112,6 +120,7 @@ const Page = Html.component({
             )
           )
       }),
+      h.output.attr("id", "highlighted").children(String(model.highlighted)),
       h.button.attr("id", "open-menu").on("click", Message.OpenedMenu())
         .children("Open menu")
     )
