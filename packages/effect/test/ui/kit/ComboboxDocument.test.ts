@@ -462,14 +462,13 @@ describe("Combobox in a document", { concurrent: false }, () => {
       input().focus()
       mousedown(input())
       yield* tick
-      // A window deactivation fires focusout while the input stays active.
+      // Simulate window deactivation with the input still active.
       input().dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
       yield* tick
       assert.isTrue(shown())
       input().blur()
       yield* tick
       assert.isFalse(shown())
-      // Keeping the popup open when focus moves elsewhere still asks once.
       root.setProps({ ...props, keepOpen: true })
       input().focus()
       mousedown(input())

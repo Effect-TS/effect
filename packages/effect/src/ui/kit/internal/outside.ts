@@ -8,9 +8,8 @@ export interface Outside {
   readonly inside: (target: Node) => boolean
   readonly pressed: (pointerType: string) => void
   readonly focused?: (() => void) | undefined
-  // Focus moved from inside to anywhere else, including <body> and out of
-  // the document, which fire no focusin. Skipped when `focused` already
-  // reported the move.
+  // Focus left the inside region, even without a focusin event.
+  // Skipped when `focused` already reported the move.
   readonly left?: (() => void) | undefined
 }
 
