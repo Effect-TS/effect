@@ -3518,7 +3518,6 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
     }
     const content = options?.content
     const mapper = content && Object.hasOwn(content, tool.name) ? content[tool.name as Names] : undefined
-    // Absent results, such as `Schema.Void`, encode to JSON null but have no structured form.
     const absentResult = isAbsentAst(SchemaAST.toEncoded(tool.successSchema.ast))
     // Decoding copies a caller-owned raw schema, so later mutation does not change the descriptor.
     const inputSchema = rawJsonSchema === undefined
