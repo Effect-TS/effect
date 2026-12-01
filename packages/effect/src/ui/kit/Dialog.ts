@@ -919,8 +919,8 @@ const TrackDialog = Mount.makeStream(
 
       const opening = (
         from: Element | null,
-        since: number,
-        ring: boolean | undefined
+        ring: boolean | undefined,
+        since = moves
       ) =>
         frame(() => {
           const moved = moves > since && showsIn(popup(), focusedNow())
@@ -1017,7 +1017,7 @@ const TrackDialog = Mount.makeStream(
               !node.contains(focusedNow()))
         ) {
           const focused = focusedNow()
-          opening(focused, moves, ringFor(current.openMethod, focused))
+          opening(focused, ringFor(current.openMethod, focused))
         }
         if (next.open !== previous.open || next.modal !== previous.modal) hold()
         // A mode change with focus already in an iframe sends no new `blur`.
@@ -1036,7 +1036,7 @@ const TrackDialog = Mount.makeStream(
           if (isHTMLElement(focused) && !node.contains(focused)) {
             before = focused
           }
-          opening(focused, moves, ringFor(current.openMethod, focused))
+          opening(focused, ringFor(current.openMethod, focused))
         }
         transition.follow(previous, next)
       }
@@ -1050,7 +1050,7 @@ const TrackDialog = Mount.makeStream(
         showed = true
         raiseAboveShown(node, signal)
         // Include focus moves made during mounting, before this call.
-        opening(active, 0, activeRing)
+        opening(active, activeRing, 0)
       }
 
       return Effect.acquireRelease(

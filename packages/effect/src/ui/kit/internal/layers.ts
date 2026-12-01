@@ -1,4 +1,4 @@
-import { focusVisible as hasFocusRing, perDocument, safeRing } from "./dom.ts"
+import { focusVisible, focusWith, perDocument, safeRing } from "./dom.ts"
 import { onPressClick, trackComposing } from "./interaction.ts"
 import { isAndroid } from "./platform.ts"
 import { frameOf } from "./transition.ts"
@@ -63,15 +63,14 @@ export const handOff = (
   visible?: boolean
 ): void => {
   if (element == null) return
-  const focusVisible = safeRing(element, visible)
+  const ring = safeRing(element, visible)
   handing++
   try {
     // `focus` on the focused element is a no-op, so drop the ring the browser's autofocus drew.
-    if (
-      focusVisible === false && element.matches(":focus") &&
-      hasFocusRing(element)
-    ) element.blur()
-    element.focus({ preventScroll: true, focusVisible } as FocusOptions)
+    if (ring === false && element.matches(":focus") && focusVisible(element)) {
+      element.blur()
+    }
+    focusWith(element, ring)
   } finally {
     handing--
   }

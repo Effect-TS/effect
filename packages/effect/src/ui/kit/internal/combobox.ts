@@ -27,7 +27,7 @@ import {
 } from "./attributes.ts"
 import { backdropStyle, blockers, cutPath, dismissAttrs, dismissSpan } from "./blocker.ts"
 import { type Directed, isRtl, rightToLeft, watchDirectionWhile } from "./direction.ts"
-import { byAttribute, focusFinal, isElement, isHTMLElement, keepFocus, trapTab } from "./dom.ts"
+import { byAttribute, focusFinal, focusWith, isElement, isHTMLElement, keepFocus, trapTab } from "./dom.ts"
 import { textFilter } from "./filter.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valuesOf } from "./formInputs.ts"
 import { methodOf, onHover } from "./interaction.ts"
@@ -975,14 +975,10 @@ const watch = (
         const input = popup().querySelector<HTMLElement>(
           attrSelector("data-combobox-input", current.owner)
         )
-        if (current.touch || input === null) {
-          popup().focus({
-            preventScroll: true,
-            focusVisible: current.touch ? false : undefined
-          } as FocusOptions)
-        } else {
-          input.focus({ preventScroll: true })
-        }
+        focusWith(
+          current.touch || input === null ? popup() : input,
+          current.touch ? false : undefined
+        )
         if (current.pressing) keepFocus(find("data-combobox-trigger"))
       }
       if (!current.started) {

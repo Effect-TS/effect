@@ -119,9 +119,7 @@ export const ringFor = (
   from: Element | null
 ): boolean | undefined => {
   if (method !== null) return method === "keyboard"
-  while (from?.shadowRoot?.activeElement != null) {
-    from = from.shadowRoot.activeElement
-  }
+  from = deepest(from)
   return from !== null && from.matches(":focus") && !focusVisible(from)
     ? false
     : undefined
@@ -129,34 +127,35 @@ export const ringFor = (
 
 const nonTextInput = /^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/
 
-const isTextEntry = (element: Element): boolean => {
-  if (element.localName === "textarea") return true
-  if (element.localName === "input") {
-    return !nonTextInput.test((element as HTMLInputElement).type)
-  }
-  if (isHTMLElement(element) && element.isContentEditable) return true
-  const editable = element.getAttribute("contenteditable")
-  return editable !== null && /^(|true|plaintext-only)$/i.test(editable)
-}
-
 // `false` would also hide the ring of a text field, which always shows one.
 export const safeRing = (
-  element: Element,
+  element: HTMLElement,
   visible: boolean | undefined
-): boolean | undefined => visible === false && isTextEntry(element) ? undefined : visible
+): boolean | undefined =>
+  visible === false && (
+      element.localName === "textarea" || element.isContentEditable ||
+      element.localName === "input" &&
+        !nonTextInput.test((element as HTMLInputElement).type)
+    )
+    ? undefined
+    : visible
+
+export const focusWith = (
+  element: HTMLElement,
+  focusVisible: boolean | undefined
+): void => element.focus({ preventScroll: true, focusVisible } as FocusOptions)
 
 export const focusableSelector =
   "a[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]:not([contenteditable=\"false\"])"
 
-export const activeOf = (
-  root: Document | ShadowRoot
-): Element | null => {
-  let active = root.activeElement
+const deepest = (active: Element | null): Element | null => {
   while (active?.shadowRoot?.activeElement != null) {
     active = active.shadowRoot.activeElement
   }
   return active
 }
+
+export const activeOf = (root: Document | ShadowRoot): Element | null => deepest(root.activeElement)
 
 export const radioGroup = (element: HTMLElement): Array<HTMLInputElement> => {
   const radio = element as HTMLInputElement
@@ -306,10 +305,7 @@ export const focusFinal = (
   const marked = byAttribute(root, "data-final-focus", popupId)
   const back = marked ?? fallback
   if (back !== null && (marked !== null || lost)) {
-    back.focus({
-      preventScroll: true,
-      focusVisible: safeRing(back, ringFor(method, activeOf(root)))
-    } as FocusOptions)
+    focusWith(back, safeRing(back, ringFor(method, activeOf(root))))
   }
 }
 

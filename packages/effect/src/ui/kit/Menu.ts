@@ -284,7 +284,7 @@ import {
 } from "./internal/attributes.ts"
 import { backdropStyle, blockers, cutPath } from "./internal/blocker.ts"
 import { isRtl, provided, rightToLeft } from "./internal/direction.ts"
-import { focusFinal, isElement, isHTMLElement, keepFocus, override, ringFor } from "./internal/dom.ts"
+import { focusFinal, focusWith, isElement, isHTMLElement, keepFocus, override, ringFor } from "./internal/dom.ts"
 import { type TextFilter, textFilter } from "./internal/filter.ts"
 import { isHover, methodOf, onHover } from "./internal/interaction.ts"
 import { joinEscape } from "./internal/layers.ts"
@@ -1502,19 +1502,11 @@ const watch = (
           current.initialFocus && document.activeElement !== popup() &&
           node.contains(document.activeElement)
         ) {
-          popup().focus({
-            preventScroll: true,
-            focusVisible: visible
-          } as FocusOptions)
+          focusWith(popup(), visible)
         }
         return
       }
-      if (document.activeElement !== item) {
-        item.focus({
-          preventScroll: true,
-          focusVisible: visible
-        } as FocusOptions)
-      }
+      if (document.activeElement !== item) focusWith(item, visible)
       if (scroll) item.scrollIntoView?.({ block: "nearest" })
     }
 
@@ -1574,12 +1566,7 @@ const watch = (
       const field = input()
       if (field !== null) field.focus({ preventScroll: true })
       else if (current.active !== null) focusActive(false, visible)
-      else if (current.initialFocus) {
-        popup().focus({
-          preventScroll: true,
-          focusVisible: visible
-        } as FocusOptions)
-      }
+      else if (current.initialFocus) focusWith(popup(), visible)
       if (node.contains(document.activeElement)) keepFocus(anchor)
       if (!current.started) {
         frame(() => frame(() => send(MenuMessage.RenderedFirstFrame())))
@@ -1628,7 +1615,7 @@ const watch = (
         item !== null && node.contains(item) && item.localName !== "a" &&
         !item.hasAttribute("aria-haspopup")
       ) {
-        item.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
+        focusWith(item, false)
         item.dispatchEvent(
           new (view ?? globalThis).MouseEvent("click", {
             bubbles: true,

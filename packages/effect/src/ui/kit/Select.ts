@@ -231,6 +231,7 @@ import { backdropStyle, blockers, cutPath, dismissAttrs, dismissSpan } from "./i
 import {
   focusedOf,
   focusFinal,
+  focusWith,
   isElement,
   isHTMLElement,
   keepFocus,
@@ -1058,20 +1059,10 @@ const watch = (
         ? null
         : root.getElementById(current.active)
       if (item === null) {
-        if (focusedOf(node) !== popup()) {
-          popup().focus({
-            preventScroll: true,
-            focusVisible: visible
-          } as FocusOptions)
-        }
+        if (focusedOf(node) !== popup()) focusWith(popup(), visible)
         return
       }
-      if (focusedOf(node) !== item) {
-        item.focus({
-          preventScroll: true,
-          focusVisible: visible
-        } as FocusOptions)
-      }
+      if (focusedOf(node) !== item) focusWith(item, visible)
       if (scroll) item.scrollIntoView({ block: "nearest" })
     }
 
