@@ -54,6 +54,7 @@
     { "path": "packages/ui/devtools" },
     { "path": "packages/ui/native" },
     { "path": "packages/ui/opentui" },
+    { "path": "packages/ui/three" },
     { "path": "packages/vitest" }
   ]
 }
