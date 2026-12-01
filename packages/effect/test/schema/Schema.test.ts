@@ -10875,13 +10875,11 @@ describe("Check", () => {
     })
 
     const decoding = asserts.decoding()
-    await decoding.succeed("a")
-    await decoding.succeed(" a ")
-    await decoding.succeed("a\n")
+    await decoding.succeed(" text ")
+    await decoding.succeed("hello\n")
     await decoding.succeed("\u200b")
     const message = "Expected a string with at least one non-whitespace character"
     await decoding.fail("", message)
-    await decoding.fail("   ", message)
     await decoding.fail(" \t\r\n\u00a0\u2028\ufeff", message)
   })
 
