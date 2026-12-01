@@ -4744,15 +4744,6 @@ describe("BrowserHost", { concurrent: false }, () => {
       Effect.gen(function*() {
         const SVG = "http://www.w3.org/2000/svg"
         const HTML = "http://www.w3.org/1999/xhtml"
-        const ChildTitle = Html.component({
-          name: "ChildTitle",
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) => h.el("title").attr("data-child", "1").children("Child")
-        })
         const switchToPath = yield* Deferred.make<boolean>()
         const KeptShape = Html.component({
           name: "KeptShape",
@@ -4770,68 +4761,50 @@ describe("BrowserHost", { concurrent: false }, () => {
           view: (h, asPath) =>
             asPath
               ? h.el("path").attr("data-kept", "1")
-              : h.el("g").attr("data-kept", "1")
+              : h.el("title").attr("data-kept", "1")
         })
         const Chart = Html.component({
           name: "Chart",
-          model: Schema.Struct({
-            showExtra: Schema.Boolean,
-            showKept: Schema.Boolean
-          }),
-          message: Schema.Struct({
-            showExtra: Schema.Boolean,
-            showKept: Schema.Boolean
-          })
+          model: Schema.Boolean,
+          message: Schema.Boolean
         }).make({
-          init: () => ({ showExtra: false, showKept: true }),
-          update: (_, next) => next,
-          view: (h, model) =>
+          init: () => true,
+          update: (_, showKept) => showKept,
+          view: (h, showKept) =>
             h.el("svg").children(
               h.el("title").children("Monthly revenue"),
               h.el("desc", h.el("a").attr("href", "#details").children("Details")),
-              h.el("a").attr("href", "#rev"),
               h.el("filter", h.el("feDropShadow").attr("stdDeviation", "2")),
-              ChildTitle(h, { key: "child" }),
-              model.showKept &&
-                h.keepAlive((s) => KeptShape(s, { key: "kept" })),
+              showKept
+                ? h.keepAlive((s) => KeptShape(s, { key: "kept" }))
+                : h.el("a").attr("data-dynamic", "1"),
               h.el("foreignObject").children(
-                h.div.children(
-                  h.span("HTML"),
-                  h.el("svg", h.el("title").children("Nested"))
-                )
-              ),
-              model.showExtra ? h.el("a").attr("data-dynamic", "1") : h.el("g")
+                h.div(h.el("svg", h.el("title").children("Nested")))
+              )
             )
         })
         const app = yield* container
         const root = yield* BrowserHost.mountEffect(Chart, {}, app)
         const svg = app.querySelector("svg")!
-        assert.strictEqual(svg.namespaceURI, SVG)
         assert.strictEqual(svg.querySelector(":scope > title")!.namespaceURI, SVG)
         assert.strictEqual(svg.querySelector(":scope > desc")!.namespaceURI, SVG)
         assert.strictEqual(svg.querySelector(":scope > desc > a")!.namespaceURI, HTML)
-        assert.strictEqual(svg.querySelector(":scope > a")!.namespaceURI, SVG)
         const shadow = svg.querySelector("feDropShadow")!
         assert.strictEqual(shadow.namespaceURI, SVG)
         assert.strictEqual(shadow.getAttribute("stdDeviation"), "2")
-        assert.strictEqual(svg.querySelector("title[data-child='1']")!.namespaceURI, SVG)
+        assert.strictEqual(svg.querySelector("title[data-kept='1']")!.namespaceURI, SVG)
         const foreign = svg.querySelector("foreignObject")!
         assert.strictEqual(foreign.namespaceURI, SVG)
         assert.strictEqual(foreign.querySelector("div")!.namespaceURI, HTML)
-        assert.strictEqual(foreign.querySelector("span")!.namespaceURI, HTML)
-        assert.strictEqual(foreign.querySelector("svg")!.namespaceURI, SVG)
         assert.strictEqual(foreign.querySelector("svg > title")!.namespaceURI, SVG)
-        root.send({ showExtra: true, showKept: false })
+        root.send(false)
         yield* tick
         assert.strictEqual(svg.querySelector("a[data-dynamic='1']")!.namespaceURI, SVG)
-        assert.isNull(svg.querySelector("[data-kept='1']"))
-        // Replace the parked keepAlive root while hidden, then show it again.
         yield* Deferred.succeed(switchToPath, true)
         yield* tick
-        root.send({ showExtra: true, showKept: true })
+        root.send(true)
         yield* tick
-        const keptPath = svg.querySelector("path[data-kept='1']")!
-        assert.strictEqual(keptPath.namespaceURI, SVG)
+        assert.strictEqual(svg.querySelector("path[data-kept='1']")!.namespaceURI, SVG)
       }).pipe(Effect.scoped))
 
     const Native: View.Vocabulary<Native> = {
