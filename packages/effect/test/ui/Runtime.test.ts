@@ -407,7 +407,8 @@ describe("Runtime", () => {
           "/Wrap/Row[a]"
         ])
         root.send(true)
-        yield* TestHost.settle
+        yield* Effect.exit(TestHost.settle)
+        yield* TestHost.expectProblem("InterruptedByRemount")
         assert.strictEqual(root.text(), "a:0")
         const rows = root.log().filter((
           entry
@@ -1359,6 +1360,131 @@ describe("Runtime", () => {
       })))
   })
 
+  describe("a remount that stops Commands", () => {
+    const Hold = Command.make("test/Hold", { args: {} }, () => Effect.never)
+    const Upload = Component.define({
+      name: "Upload",
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({
+      init: ($) => $.set(null).run(Hold.make()),
+      update: ($) => $.model,
+      view: (h) => h.text("uploading")
+    })
+    const Dialog = Component.define({
+      name: "Dialog",
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.el("section", Upload(h, {}))
+    })
+    const Frame = Html.component({
+      name: "Frame",
+      model: Schema.Null,
+      message: Schema.Never,
+      slots: ["body"]
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.div(h.slots.body)
+    })
+    const app = { name: "App", model: Schema.String, message: Schema.String } as const
+
+    it.effect("is reported to the sink above it when the view that wrote the child mounts it again in the same flush", () =>
+      provideHost(Effect.gen(function*() {
+        const problems: Array<unknown> = []
+        const App = Component.provide(
+          Html.component(app).make({
+            init: () => "a",
+            update: (_, page) => page,
+            view: (h, page) =>
+              page === "a"
+                ? h.div(Dialog(h, {}), Frame(h, { slots: { body: [] } }))
+                : h.div(Frame(h, { slots: { body: [Dialog(h, {})] } }))
+          }),
+          Layer.succeed(Query.Problems, (problem) => problems.push(problem))
+        )
+        const root = yield* TestHost.mount(App, {})
+        yield* TestHost.settle
+        root.send("b")
+        yield* TestHost.settle
+        const [problem] = problems as ReadonlyArray<Command.InterruptedByRemount>
+        assert.instanceOf(problem, Command.InterruptedByRemount)
+        assert.deepStrictEqual([problems.length, problem.path, problem.remountedAt, problem.commands], [
+          1,
+          "/App/Dialog[]",
+          "/App/Frame[]/[body]/Dialog[]",
+          [{ path: "/App/Dialog[]/Upload[]", command: "test/Hold" }]
+        ])
+      })))
+
+    it.effect("tells a headless child, which h.keepAlive can't keep, to keep a component with a view", () =>
+      provideHost(Effect.gen(function*() {
+        const Tracker = Component.define({ name: "Tracker", model: Schema.Null, message: Schema.Never })
+          .make({ init: ($) => $.set(null).run(Hold.make()), update: ($) => $.model, parts: () => ({}) })
+        const App = Html.component(app).make({
+          init: () => "a",
+          update: (_, page) => page,
+          view: (h, page) => {
+            const tracker = Tracker(h, { view: () => h.text("tracking") })
+            return page === "a" ? h.div(h.el("aside", tracker)) : h.div(h.el("main", tracker))
+          }
+        })
+        const root = yield* TestHost.mount(App, {})
+        yield* TestHost.settle
+        root.send("b")
+        yield* Effect.exit(TestHost.settle)
+        const [problem] = yield* TestHost.expectProblem("InterruptedByRemount")
+        assert.include(problem.message, "wrap Tracker in a component with a view")
+      })))
+
+    it.effect("isn't reported when another view mounts the same child", () =>
+      provideHost(Effect.gen(function*() {
+        const Page = Html.component({ name: "Page", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.div(Upload(h, {}))
+        })
+        const App = Html.component(app).make({
+          init: () => "a",
+          update: (_, page) => page,
+          view: (h, page) => h.div(page === "a" ? Upload(h, {}) : Page(h, {}))
+        })
+        const root = yield* TestHost.mount(App, {})
+        yield* TestHost.settle
+        root.send("b")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "uploading")
+      })))
+
+    it.effect("isn't reported when a keyed provide remounts its children, or what its caller put in its slot", () =>
+      provideHost(Effect.gen(function*() {
+        const Room = Component.provide(
+          Html.component({
+            name: "Room",
+            props: Schema.Struct({ room: Schema.String }),
+            model: Schema.Null,
+            message: Schema.Never,
+            slots: ["body"]
+          }).make({ init: () => null, update: ($) => $.model, view: (h) => h.div(Upload(h, {}), h.slots.body) }),
+          { key: (props) => props.room, layer: () => Layer.empty }
+        )
+        // The slot's upload is written by App, not the Room the key change clears.
+        const App = Html.component(app).make({
+          init: () => "a",
+          update: (_, room) => room,
+          view: (h, room) => Room(h, { props: { room }, slots: { body: [Upload(h, {})] } })
+        })
+        const root = yield* TestHost.mount(App, {})
+        yield* TestHost.settle
+        root.send("b")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "uploadinguploading")
+      })))
+  })
+
   describe("run owners", () => {
     // The server behind the fake API, and the requests that reached the query's fetcher.
     const makeServer = () => ({ count: 0, requests: 0, interrupted: 0 })
@@ -1619,7 +1745,12 @@ describe("Runtime", () => {
             const root = yield* TestHost.mount(App, {})
             yield* TestHost.settle
             for (const text of clicks) click(root, text)
-            yield* TestHost.settle
+            if (by === "/App/List[]/Row[a]") {
+              // The row's own delete is interrupted when the patch removes it, and the rollback draws it again.
+              yield* TestHost.settle.pipe(Effect.catchTag("ProblemsError", () => Effect.void))
+            } else {
+              yield* TestHost.settle
+            }
             const at = (tag: string, path: string) =>
               root.log().find((entry) => entry._tag === tag && "path" in entry && entry.path === path)
             const unmounted = at("Unmounted", "/App/List[]/Row[a]")
@@ -1647,6 +1778,7 @@ describe("Runtime", () => {
         )
         assert.isDefined(own)
         assert.deepStrictEqual([unmounted, interrupted], [own, own])
+        yield* TestHost.expectProblem("InterruptedByRemount")
         // The later append's patch doesn't replace the close's cause.
         const [byClose, , close] = yield* teardown(
           "/App/List[]",

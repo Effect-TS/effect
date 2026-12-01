@@ -1,6 +1,9 @@
 import type * as View from "../View.ts"
-import type { Instance, Rec } from "./kernel.ts"
+import { servicesOf } from "./fork.ts"
+import type { Instance, Rec, Tree } from "./kernel.ts"
 import { checkChildPaths, checkContentPaths, checkFallbackPaths, type ChildPaths } from "./paths.ts"
+import * as queryCore from "./queryCore.ts"
+import { InterruptedByRemount } from "./remount.ts"
 
 export const dev: boolean = true
 
@@ -149,6 +152,89 @@ export const checkDeclarer = (inst: Instance, view: View.Outlet): void => {
   if (inst.parent === undefined) {
     throw new Error(
       inst.path + " places the slot " + view.name + ", and is a root"
+    )
+  }
+}
+
+interface Flush {
+  readonly lost: Array<{ readonly inst: Instance; readonly commands: ReadonlyArray<string> }>
+  readonly mounted: Array<Instance>
+}
+
+const flushes = new WeakMap<Tree, Flush>()
+
+const flushOf = (tree: Tree): Flush => {
+  let flush = flushes.get(tree)
+  if (flush === undefined) {
+    flushes.set(tree, flush = { lost: [], mounted: [] })
+  }
+  return flush
+}
+
+export const lostIn = (tree: Tree): number => flushes.get(tree)?.lost.length ?? 0
+
+/** Excludes intentional remounts caused by a keyed provide's `Kernel.clear`. */
+export const noteCleared = (tree: Tree, from: number): void => {
+  const flush = flushes.get(tree)
+  if (flush !== undefined) flush.lost.length = from
+}
+
+export const noteClosing = (
+  inst: Instance,
+  runs: ReadonlyArray<{ readonly status: string; readonly command: { readonly name: string } }>
+): void => {
+  if (inst.tree.closed) return
+  const commands: Array<string> = []
+  for (const run of runs) if (run.status !== "stopping") commands.push(run.command.name)
+  if (commands.length > 0) flushOf(inst.tree).lost.push({ inst, commands })
+}
+
+export const noteMounted = (inst: Instance): void => {
+  flushOf(inst.tree).mounted.push(inst)
+}
+
+/**
+ * Matches `h.keepAlive` identity: author, component, and key.
+ * Groups lost descendant runs under the topmost closed instance.
+ */
+export const checkRemounts = (tree: Tree): void => {
+  const flush = flushes.get(tree)
+  if (flush === undefined) return
+  flushes.delete(tree)
+  const byTop = new Map<Instance, Array<InterruptedByRemount["commands"][number]>>()
+  for (const { commands, inst } of flush.lost) {
+    let top = inst
+    while (top.parent?.closed) top = top.parent
+    if (top.parent === undefined) continue
+    let lost = byTop.get(top)
+    if (lost === undefined) byTop.set(top, lost = [])
+    for (const command of commands) lost.push({ path: inst.path, command })
+  }
+  for (const [top, commands] of byTop) {
+    const view = top.at!.v as View.Child<any, any>
+    if (view.alive !== undefined) continue
+    const next = flush.mounted.find((inst) => {
+      if (inst.closed || inst.parent !== top.parent) return false
+      const other = inst.at!.v as View.Child<any, any>
+      return other.component === view.component && other.key === view.key
+    })
+    if (next === undefined) continue
+    const names = commands.map(({ command, path }) => path === top.path ? command : command + " (" + path + ")")
+    const keep = top.component.view === undefined
+      ? "wrap " + top.component.definition.name + " in a component with a view and keep that one with h.keepAlive"
+      : "write it inside h.keepAlive and call it with s"
+    queryCore.report(
+      servicesOf(top.env),
+      new InterruptedByRemount({
+        path: top.path,
+        remountedAt: next.path,
+        commands,
+        message: "[effect/ui] " + top.path + " unmounted and mounted again in the same flush, as a new instance" +
+          (next.path === top.path ? "" : " at " + next.path) +
+          ". Its Model was reset, and these Commands were stopped: " + names.join(", ") + ". To keep the work, " +
+          keep + ", or issue the Commands from a component that stays mounted." +
+          " If these are two different children, give each its own key."
+      })
     )
   }
 }

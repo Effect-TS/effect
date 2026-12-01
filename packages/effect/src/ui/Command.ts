@@ -2012,3 +2012,31 @@ function cleanupFailed(
     message: `[effect/ui] ${path}'s Command ${command} was stopped, and it died before its fiber exited.`
   })
 }
+
+export {
+  /**
+   * Reports Command runs lost when the same view remounts the same component
+   * and key in one flush. The new instance starts from `init`; the lost runs'
+   * results reach no `update`.
+   *
+   * **Details**
+   *
+   * Includes running, queued, and finished runs with undelivered results,
+   * including descendants' runs. Reported through `Query.Problems` in development
+   * (`console.warn` by default). `TestHost.settle` and Play tests fail unless the
+   * problem is consumed with `expectProblem`.
+   *
+   * Use `h.keepAlive` and call the child with `s`, or issue Commands from a
+   * component that stays mounted. For a headless child, keep a component with
+   * a view around it instead.
+   *
+   * Nothing is reported for a keep-alive child, for children a keyed
+   * `Component.provide` remounts, or for a mount in a later flush. Production
+   * builds never report it.
+   *
+   * @stability unstable
+   * @category problems
+   * @since 4.2.0
+   */
+  InterruptedByRemount
+} from "./internal/remount.ts"

@@ -5,8 +5,12 @@ import {
   checkKeys,
   checkPaths,
   checkPlaced,
+  checkRemounts,
   checkShown,
-  dev
+  dev,
+  lostIn,
+  noteCleared,
+  noteMounted
 } from "#ui/dev"
 import * as Cause from "../../Cause.ts"
 import * as Context from "../../Context.ts"
@@ -906,6 +910,7 @@ const flushNow = (tree: Tree, from: bigint | undefined): void => {
     for (let index = 0; index < committed.length; index++) committed[index]!()
   }
   if (from !== undefined) tree.slow!.flush!(from)
+  if (dev) checkRemounts(tree)
 }
 
 // A view is called through this, as it may have a `call` of its own.
@@ -1047,7 +1052,9 @@ const render = (inst: Instance): void => {
 
 /** @internal */
 export const clear = (inst: Instance): void => {
+  const lost = dev ? lostIn(inst.tree) : 0
   inst.rendered = patch(authorOf(inst), inst.rendered!, emptyText)
+  if (dev) noteCleared(inst.tree, lost)
 }
 
 /** @internal */
@@ -1227,6 +1234,7 @@ export const mountChild = (
     : owner
   owner.live++
   born.push(owner, rec)
+  if (dev && held === undefined) noteMounted(child)
   if (held !== undefined) rec.kids = [held]
   else if (start(child) === undefined) rec.kids = [stand(child, child.failure!)]
   else if (owner.closed) close(child)
