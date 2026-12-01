@@ -697,30 +697,38 @@ describe("RpcServer", () => {
       assert.deepStrictEqual(yield* Queue.take(messages), { _tag: "ClientEnd", clientId: 2 })
     }))
 
-  it.effect("isolates synchronous handler throws when fatal defects are disabled", () =>
+  it.effect("isolates synchronous handler and middleware throws when fatal defects are disabled", () =>
     Effect.gen(function*() {
+      class Throws extends RpcMiddleware.Service<Throws>()("Throws") {}
       const started = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
       const group = RpcGroup.make(
         Rpc.make("pending", { success: Schema.String }),
         Rpc.make("throws", { success: Schema.String }),
-        Rpc.make("throwsStream", { success: Schema.String, stream: true })
+        Rpc.make("throwsStream", { success: Schema.String, stream: true }),
+        Rpc.make("throwsMiddleware", { success: Schema.String }).middleware(Throws)
       )
       const messages = yield* Queue.unbounded<RpcMessage.FromServer<RpcGroup.Rpcs<typeof group>>>()
       const server = yield* RpcServer.makeNoSerialization(group, {
         disableFatalDefects: true,
         onFromServer: (message) => Queue.offer(messages, message).pipe(Effect.asVoid)
-      }).pipe(Effect.provide(group.toLayer({
-        pending: () =>
-          Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as("served")),
-        throws: (): Effect.Effect<string> => {
-          throw "boom"
-        },
-        throwsStream: (): Stream.Stream<string> => {
-          throw "boom stream"
-        }
-      })))
-      const request = (id: string, tag: "pending" | "throws" | "throwsStream") => ({
+      }).pipe(Effect.provide(Layer.mergeAll(
+        group.toLayer({
+          pending: () =>
+            Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as("served")),
+          throws: (): Effect.Effect<string> => {
+            throw "boom"
+          },
+          throwsStream: (): Stream.Stream<string> => {
+            throw "boom stream"
+          },
+          throwsMiddleware: () => Effect.succeed("unreachable")
+        }),
+        Layer.succeed(Throws, () => {
+          throw "boom middleware"
+        })
+      )))
+      const request = (id: string, tag: "pending" | "throws" | "throwsStream" | "throwsMiddleware") => ({
         _tag: "Request" as const,
         id: RpcMessage.RequestId(id),
         tag,
@@ -731,6 +739,7 @@ describe("RpcServer", () => {
       yield* Deferred.await(started)
       yield* server.write(1, request("2", "throws"))
       yield* server.write(1, request("3", "throwsStream"))
+      yield* server.write(1, request("4", "throwsMiddleware"))
       const summarize = (message: RpcMessage.FromServer<RpcGroup.Rpcs<typeof group>>): ReadonlyArray<unknown> =>
         message._tag === "Exit"
           ? [
@@ -744,6 +753,7 @@ describe("RpcServer", () => {
           : [message._tag]
       assert.deepStrictEqual(summarize(yield* Queue.take(messages)), ["2", [["Die", "boom"]]])
       assert.deepStrictEqual(summarize(yield* Queue.take(messages)), ["3", [["Die", "boom stream"]]])
+      assert.deepStrictEqual(summarize(yield* Queue.take(messages)), ["4", [["Die", "boom middleware"]]])
       yield* Deferred.succeed(release, undefined)
       assert.deepStrictEqual(summarize(yield* Queue.take(messages)), ["1", ["Success", "served"]])
     }))
