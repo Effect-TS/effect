@@ -473,19 +473,11 @@ const TimeoutSetting = Context.Reference<Duration.Duration | undefined>("effect/
 // Tests
 // -----------------------------------------------------------------------------
 
-const liveClock = Clock.Clock.defaultValue()
-
-// Runs `effect` with the live clock, while `f` passes the caller's clock back
-// to the code that should see it.
-const withLiveClock = <A, E, R>(
-  f: (callerClock: Clock.Clock) => Effect.Effect<A, E, R>
-): Effect.Effect<A, E, R> =>
-  Effect.clockWith((callerClock) => Effect.provideService(f(callerClock), Clock.Clock, liveClock))
-
 // One run of the body, on a fiber of its own so that the fibers it forks with
 // `Effect.forkChild` end with it. The fiber is detached from the caller, so a
 // timeout can return without waiting for the body to finish interrupting;
-// interrupting the caller interrupts the body and waits for it.
+// interrupting the caller interrupts the body and waits for it. The timeout
+// runs on the live clock: the body keeps the clock it was forked with.
 const attempt = (
   body: Effect.Effect<void, unknown, any>,
   timeout: Duration.Duration | undefined
@@ -496,7 +488,7 @@ const attempt = (
       const awaitBody = restore(Fiber.await(fiber))
       const result = timeout === undefined || !Duration.isFinite(timeout)
         ? Effect.map(awaitBody, Option.some)
-        : withLiveClock(() => Effect.timeoutOption(awaitBody, timeout))
+        : Effect.provideService(Effect.timeoutOption(awaitBody, timeout), Clock.Clock, Clock.Clock.defaultValue())
       return result.pipe(
         Effect.onInterrupt(() => Fiber.interrupt(fiber)),
         Effect.flatMap(Option.match({
