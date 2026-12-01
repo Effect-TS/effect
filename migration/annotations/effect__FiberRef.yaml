@@ -126,7 +126,7 @@ effect/FiberRef#unsafeMakePatch:
   note: "Define a normal Context.Reference; custom Differ, fork patches, and join behavior are not supported in v4."
 effect/FiberRef#unsafeMakeSupervisor:
   replacement: "none"
-  note: "Supervisor and FiberRef were removed; track managed fibers explicitly with FiberSet or FiberMap."
+  note: "FiberRef was removed, and fibers only report to the `Supervisor.Supervisor` reference. Add a Supervisor with `Supervisor.layer` or `Effect.withSupervisor`, or provide the reference to replace it."
 effect/FiberRef#update:
   replacement: "Ref.update"
   note: "Use Ref for mutable state; for fiber-local configuration compute a value and scope it with Effect.provideService."
