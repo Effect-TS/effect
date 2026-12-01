@@ -1990,19 +1990,18 @@ describe("Query", () => {
       )
       const fetch = GetNote.get({}).pipe(Effect.provideContext(ctx))
 
-      // Foreground writes still batch while visible.
       yield* fetch
       yield* flush
       assert.isUndefined(yield* saved)
 
-      // Hiding starts a write immediately with the scope open and clock held still, even offline.
+      // No clock advance or scope close: hiding alone must start the write, even offline.
       gate.closeUnsafe()
       connectivity.set(false)
       visibility.set(false)
       yield* flush
       assert.strictEqual(writes, 1)
 
-      // Saving while hidden waits for the in-flight write, then flushes immediately after it.
+      // The newer value must wait for the blocked write, without another delay.
       value = "v2"
       yield* fetch
       yield* flush
@@ -2012,7 +2011,6 @@ describe("Query", () => {
       yield* flush
       assert.strictEqual(yield* saved, "v2")
 
-      // Returning to visible restores foreground batching, and scope close drains after an in-flight write.
       visibility.set(true)
       value = "v3"
       yield* fetch
@@ -2025,6 +2023,7 @@ describe("Query", () => {
 
       value = "v4"
       yield* fetch
+      // Scope close must wait for the blocked write before draining the newer value.
       const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
       yield* flush
       assert.strictEqual(writes, 3)

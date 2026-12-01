@@ -14,9 +14,10 @@
  *   `get` refetches immediately, and a failed refetch keeps the saved value as
  *   `previousSuccess` (including fetches that fail before hydration adoption).
  * - Fetches, Command `writes`, and infinite query `loadMore`/`reset` are saved;
- *   optimistic patches and Failures are not. Writes flush at most once per
- *   second while visible, immediately when hidden or saved while hidden, and
- *   once on Scope close.
+ *   optimistic patches and Failures are not. Writes batch for one second while
+ *   visible. Hiding the app or saving while hidden skips that delay, including
+ *   while offline. Each batch waits for the previous write to finish, and
+ *   Scope close flushes any remaining writes.
  *
  * **Gotchas**
  *
@@ -213,7 +214,7 @@ export const layerKvs = (options: {
           { concurrency: "unbounded", discard: true }
         )
       })
-      // Added before the fiber, so it runs after the fiber's interruption: what is left goes out once.
+      // Register first so scope close stops the writer before flushing remaining writes.
       yield* Effect.addFinalizer(() => flush)
       yield* latch.await.pipe(
         Effect.andThen(Effect.raceFirst(Effect.sleep(1000), immediate.await)),

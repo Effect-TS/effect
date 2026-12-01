@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Flush pending `effect/ui` query writes when the app becomes hidden and save subsequent updates without the one-second delay while it stays hidden.
+`QueryPersistence.layerKvs` now skips the one-second write delay when the app becomes hidden and for subsequent saves while hidden, including while offline.
