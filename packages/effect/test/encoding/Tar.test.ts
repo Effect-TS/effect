@@ -82,14 +82,15 @@ describe("Tar", () => {
         assert.strictEqual(yield* failure(encode([long])), "SizeMismatch")
       }))
 
-    it.effect("omits the end-of-archive marker when writeEndOfArchiveMarker is false", () =>
+    it.effect("omits the end-of-archive marker when omitEndOfArchive is true", () =>
       Effect.gen(function*() {
-        const first = yield* encode([Tar.file("a.txt", "a")], { writeEndOfArchiveMarker: false })
+        const first = yield* encode([Tar.file("a.txt", "a")], { omitEndOfArchive: true })
         const last = yield* encode([Tar.file("b.txt", "b")])
         const output = yield* decode(Buffer.concat([first, last]))
         assert.deepStrictEqual(output.map((entry) => entry.header.path), ["a.txt", "b.txt"])
         assert.deepStrictEqual(output.map((entry) => text(entry.body)), ["a", "b"])
-        assert.strictEqual((yield* encode([], { writeEndOfArchiveMarker: false })).length, 0)
+        assert.strictEqual((yield* encode([], { omitEndOfArchive: true })).length, 0)
+        assert.strictEqual((yield* encode([], { omitEndOfArchive: false })).length, 1024)
       }))
   })
 
