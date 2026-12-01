@@ -1410,12 +1410,12 @@ export const StreamService: <Self>() => <
       readonly error?: Error | undefined
       readonly idleTimeToLive?: Duration.Input | undefined
       readonly tags?: ReadonlyArray<Tag> | undefined
+      readonly persist?: boolean | undefined
       readonly reactivityKeys?:
         | ((args: Service.ArgsSchema<Args>["Type"]) => Reactivity.KeysInput)
         | undefined
       readonly staleTime?: never
       readonly refetchInterval?: never
-      readonly persist?: never
     }
 ) => StreamService<
   Self,
@@ -1432,13 +1432,14 @@ export const StreamService: <Self>() => <
     readonly error?: Schema.Top | undefined
     readonly idleTimeToLive?: Duration.Input | undefined
     readonly tags?: ReadonlyArray<Tag> | undefined
+    readonly persist?: boolean | undefined
     readonly reactivityKeys?: ((args: any) => Reactivity.KeysInput) | undefined
   }
 ): any =>
   queryClass(makeDef(
     name,
-    // Overridden, not left out: an options variable can still hold them.
-    { ...options, staleTime: 0, refetchInterval: undefined, persist: false },
+    // Override fetch-only options that may still be present in an options variable.
+    { ...options, staleTime: 0, refetchInterval: undefined },
     undefined,
     liveOps
   ))
@@ -4949,7 +4950,8 @@ const liveOps: LiveOps = {
           const value = chunk[env.settleOnce ? 0 : chunk.length - 1]
           const result = AsyncResult.success(value, { timestamp: env.now() })
           if (entry.live === fetch) {
-            // An invalidation stays owed.
+            // Save the live value without clearing a pending invalidation.
+            env.save(entry, result)
             entry.result = result
             confirmHeld(entry)
             env.emit(entry)

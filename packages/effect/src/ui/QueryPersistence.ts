@@ -13,11 +13,11 @@
  * - Restored entries start stale with their original timestamp: a watch or
  *   `get` refetches immediately, and a failed refetch keeps the saved value as
  *   `previousSuccess` (including fetches that fail before hydration adoption).
- * - Fetches, Command `writes`, and infinite query `loadMore`/`reset` are saved;
- *   optimistic patches and Failures are not. Writes batch for one second while
- *   visible. Hiding the app or saving while hidden skips that delay, including
- *   while offline. Each batch waits for the previous write to finish, and
- *   Scope close flushes any remaining writes.
+ * - Successes from fetches, stream emissions, Command `writes`, and infinite
+ *   query `loadMore`/`reset` are saved. Optimistic patches and Failures are not.
+ *   Writes batch for one second while visible. Hiding the app or saving while
+ *   hidden skips that delay, including while offline. Each batch waits for the
+ *   previous write to finish, and Scope close flushes any remaining writes.
  *
  * **Gotchas**
  *

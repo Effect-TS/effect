@@ -1,9 +1,10 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Stream } from "effect"
 import type { Duration } from "effect"
+import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
-import { Query } from "effect/ui"
+import { Query, QueryPersistence } from "effect/ui"
 import { TestQuery } from "effect/ui/testing"
 
 const Note = Schema.Struct({ id: Schema.String, title: Schema.String })
@@ -42,6 +43,7 @@ interface NoteStream {
 const makeNotes = (options: {
   readonly idleTimeToLive?: Duration.Input
   readonly refetchInterval?: Duration.Input
+  readonly persist?: boolean
   readonly reactivityKeys?: (
     args: { readonly id: string }
   ) => Reactivity.KeysInput
@@ -372,5 +374,35 @@ describe("Stream queries", () => {
       assert.strictEqual(streams.length, 3)
       assert.isTrue((yield* TestQuery.entry(GetNote, { id: "2" }))?.stale)
     }).pipe(provide, Effect.provide(Reactivity.layer))
+  })
+
+  it.effect("persist restores the latest raw value, not a patched one, stale until the reopened stream emits", () => {
+    const { GetNote, streams } = makeNotes({ persist: true })
+    const session = Layer.merge(GetNote.layer, TestQuery.layer()).pipe(
+      Layer.provide(
+        QueryPersistence.layerKvs({ prefix: "notes", maxAge: "7 days" })
+      )
+    )
+    return Effect.gen(function*() {
+      yield* Effect.gen(function*() {
+        const { edit, seen } = yield* watchPatched(GetNote)
+        streams[0].emit("v1")
+        yield* flush
+        edit("!")
+        streams[0].emit("v2")
+        yield* flush
+        assert.deepStrictEqual(seen, ["v1", "v1! patched", "v2! patched"])
+      }).pipe(Effect.scoped, Effect.provide(session))
+
+      yield* Effect.gen(function*() {
+        const watched = yield* watch(GetNote.changes({ id: "1" }))
+        assert.deepStrictEqual(watched.seen, ["v2 waiting"])
+        assert.isTrue((yield* TestQuery.entry(GetNote, { id: "1" }))?.stale)
+
+        streams[1].emit("v3")
+        yield* flush
+        assert.deepStrictEqual(watched.seen, ["v2 waiting", "v3"])
+      }).pipe(Effect.scoped, Effect.provide(session))
+    }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 })
