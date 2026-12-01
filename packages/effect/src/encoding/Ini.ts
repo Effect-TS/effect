@@ -169,7 +169,7 @@ export const parse = (input: string): Record<string, unknown> => {
       if (part === "__proto__") {
         continue
       }
-      if (!isRecord(current[part])) {
+      if (!hasOwn.call(current, part) || !isRecord(current[part])) {
         current[part] = Object.create(null)
       }
       current = current[part]
