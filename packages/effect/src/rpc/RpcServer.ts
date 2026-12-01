@@ -958,15 +958,24 @@ export const make: <Rpcs extends Rpc.Any>(
     })
 
   const onInvalidRequest = options?.onInvalidRequest
-  const reportInvalidRequest = (
+  // without a `requestId` the id itself is invalid, so the defect is sent to
+  // the connection
+  const rejectRequest = (
     client: Client,
     request: RequestEncoded,
     reason: InvalidRequest["reason"],
     message: string,
+    requestId?: RequestId,
+    encodeExit: Schemas["encodeExit"] = encodeUnknownRequestExit
+  ): Effect.Effect<void> => {
     // a thunk, as `Protocol.send` may write as soon as it is called
-    reply: () => Effect.Effect<void>
-  ): Effect.Effect<void> =>
-    onInvalidRequest
+    const reply = () =>
+      request.isNotification === true
+        ? dropNotification(message)
+        : requestId === undefined
+        ? sendDefect(client, message)
+        : sendRequestDefect(client, requestId, encodeExit, message)
+    return onInvalidRequest
       ? Effect.andThen(
         Effect.ignoreCause(
           Effect.suspend(() => onInvalidRequest({ reason, message, clientId: client.id, request })),
@@ -975,25 +984,7 @@ export const make: <Rpcs extends Rpc.Any>(
         reply
       )
       : reply()
-
-  const rejectRequest = (
-    client: Client,
-    requestId: RequestId,
-    encodeExit: Schemas["encodeExit"],
-    request: RequestEncoded,
-    reason: InvalidRequest["reason"],
-    message: string
-  ) =>
-    reportInvalidRequest(
-      client,
-      request,
-      reason,
-      message,
-      () =>
-        request.isNotification === true
-          ? dropNotification(message)
-          : sendRequestDefect(client, requestId, encodeExit, message)
-    )
+  }
 
   const writeDecodedRequest = (
     client: Client,
@@ -1008,7 +999,7 @@ export const make: <Rpcs extends Rpc.Any>(
     try {
       headers = Headers.fromInput(request.headers)
     } catch {
-      return rejectRequest(client, requestId, schemas.encodeExit, request, "InvalidHeaders", "Invalid request headers")
+      return rejectRequest(client, request, "InvalidHeaders", "Invalid request headers", requestId, schemas.encodeExit)
     }
     // nothing is encoded for a notification, and only a reply would remove its schemas
     if (request.isNotification !== true) {
@@ -1060,15 +1051,13 @@ export const make: <Rpcs extends Rpc.Any>(
               break
             }
             default: {
-              const message = `Invalid request id: ${request.id}`
-              return reportInvalidRequest(client, request, "InvalidId", message, () => sendDefect(client, message))
+              return rejectRequest(client, request, "InvalidId", `Invalid request id: ${request.id}`)
             }
           }
         }
         const rpc = group.requests.get(tag)
         if (!rpc) {
-          const message = `Unknown request tag: ${tag}`
-          return rejectRequest(client, requestId, encodeUnknownRequestExit, request, "UnknownTag", message)
+          return rejectRequest(client, request, "UnknownTag", `Unknown request tag: ${tag}`, requestId)
         }
         const schemas = getSchemas(rpc as any)
         const replySchemas = !isNotification && request.discard === true
@@ -1087,11 +1076,11 @@ export const make: <Rpcs extends Rpc.Any>(
             onFailure: (error) =>
               rejectRequest(
                 client,
-                requestId,
-                replySchemas.encodeExit,
                 request,
                 "InvalidPayload",
-                SchemaIssue.defaultFormatter(error.issue)
+                SchemaIssue.defaultFormatter(error.issue),
+                requestId,
+                replySchemas.encodeExit
               ),
             onSuccess: (payload) => writeDecodedRequest(client, requestId, replySchemas, request, payload)
           }
