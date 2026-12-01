@@ -4740,6 +4740,73 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.isTrue(submit.defaultPrevented)
       }).pipe(Effect.scoped))
 
+    it.effect("preserves SVG namespaces across descendants, HTML integration points, updates, and keepAlive", () =>
+      Effect.gen(function*() {
+        const SVG = "http://www.w3.org/2000/svg"
+        const HTML = "http://www.w3.org/1999/xhtml"
+        const switchToPath = yield* Deferred.make<boolean>()
+        const KeptShape = Html.component({
+          name: "KeptShape",
+          model: Schema.Boolean,
+          message: Schema.Boolean
+        }).make({
+          init: () => false,
+          update: (_, asPath) => asPath,
+          subscriptions: () => [
+            Subscription.make(
+              "switch",
+              Stream.fromEffect(Deferred.await(switchToPath))
+            )
+          ],
+          view: (h, asPath) =>
+            asPath
+              ? h.el("path").attr("data-kept", "1")
+              : h.el("title").attr("data-kept", "1")
+        })
+        const Chart = Html.component({
+          name: "Chart",
+          model: Schema.Boolean,
+          message: Schema.Boolean
+        }).make({
+          init: () => true,
+          update: (_, showKept) => showKept,
+          view: (h, showKept) =>
+            h.el("svg").children(
+              h.el("title").children("Monthly revenue"),
+              h.el("desc", h.el("a").attr("href", "#details").children("Details")),
+              h.el("filter", h.el("feDropShadow").attr("stdDeviation", "2")),
+              showKept
+                ? h.keepAlive((s) => KeptShape(s, { key: "kept" }))
+                : h.el("a").attr("data-dynamic", "1"),
+              h.el("foreignObject").children(
+                h.div(h.el("svg", h.el("title").children("Nested")))
+              )
+            )
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Chart, {}, app)
+        const svg = app.querySelector("svg")!
+        assert.strictEqual(svg.querySelector(":scope > title")!.namespaceURI, SVG)
+        assert.strictEqual(svg.querySelector(":scope > desc")!.namespaceURI, SVG)
+        assert.strictEqual(svg.querySelector(":scope > desc > a")!.namespaceURI, HTML)
+        const shadow = svg.querySelector("feDropShadow")!
+        assert.strictEqual(shadow.namespaceURI, SVG)
+        assert.strictEqual(shadow.getAttribute("stdDeviation"), "2")
+        assert.strictEqual(svg.querySelector("title[data-kept='1']")!.namespaceURI, SVG)
+        const foreign = svg.querySelector("foreignObject")!
+        assert.strictEqual(foreign.namespaceURI, SVG)
+        assert.strictEqual(foreign.querySelector("div")!.namespaceURI, HTML)
+        assert.strictEqual(foreign.querySelector("svg > title")!.namespaceURI, SVG)
+        root.send(false)
+        yield* tick
+        assert.strictEqual(svg.querySelector("a[data-dynamic='1']")!.namespaceURI, SVG)
+        yield* Deferred.succeed(switchToPath, true)
+        yield* tick
+        root.send(true)
+        yield* tick
+        assert.strictEqual(svg.querySelector("path[data-kept='1']")!.namespaceURI, SVG)
+      }).pipe(Effect.scoped))
+
     const Native: View.Vocabulary<Native> = {
       name: "native",
       tags: { view: new View.ElementBuilder("view") }

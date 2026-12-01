@@ -378,7 +378,7 @@ export const make = (
             env.ctx === undefined && env.cause === undefined
           ) {
             const at = tree.host.parentOf(Kernel.nodeOf(old))
-            kept.rendered = Kernel.create(kept, old.v)
+            kept.rendered = Kernel.create(kept, old.v, at)
             if (at != null) Kernel.unplace(tree.host, at, old)
             Kernel.release(kept, old)
           }

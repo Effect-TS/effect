@@ -130,8 +130,8 @@ const bridge = (
   step: Recorder.Recording["step"],
   ownsHead: boolean
 ): Kernel.Host => ({
-  createElement: (tag, props) => {
-    const node = host.createElement(tag, props)
+  createElement: (tag, props, parent) => {
+    const node = host.createElement(tag, props, parent)
     if (tag.length === 4 && node?.nodeName === "FORM") {
       host.setEvents(node, View.noFields, () => false, View.noFields)
     }
@@ -179,7 +179,7 @@ const bridge = (
   remove: (_parent, node) => host.remove(node),
   createContainer: host.createContainer === undefined
     ? undefined
-    : () => host.createContainer!(),
+    : (parent) => host.createContainer!(parent),
   parentOf: (node) => host.parentOf(node),
   nextOf: (node) => host.nextOf(node) ?? null,
   commit: host.commit === undefined ? undefined : () => host.commit!(),
