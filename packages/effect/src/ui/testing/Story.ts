@@ -964,25 +964,41 @@ export interface Replay<
  * the component as `Component.Headless` without its model and message type
  * arguments widens those types to `unknown`.
  *
+ * A component read from a log entry has its types erased, so it replays as
+ * `Replay<unknown, unknown, unknown>`.
+ *
  * @stability unstable
  * @category replay
  * @since 4.2.0
  */
-export const fromLog = <C extends AnyComponent>(
-  component: C,
+export const fromLog: {
+  <C extends AnyComponent>(
+    component: C,
+    entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
+    options?: { readonly path?: string | undefined }
+  ): Replay<
+    Component.Model<C>,
+    Component.Message<C>,
+    Component.Events<C>,
+    {
+      readonly [K in keyof Component.Queries<C>]: Component.QueryResultOf<
+        Component.Queries<C>[K]
+      >
+    },
+    Component.Props<C>
+  >
+  // Last, so concrete components hit the overload above and
+  // `Parameters<typeof Story.fromLog>[0]` is `Component.Mountable.Any`.
+  (
+    component: Component.Mountable.Any,
+    entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
+    options?: { readonly path?: string | undefined }
+  ): Replay<unknown, unknown, unknown>
+} = (
+  component: Component.Mountable.Any | Component.Headless.Any,
   entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
   options?: { readonly path?: string | undefined }
-): Replay<
-  Component.Model<C>,
-  Component.Message<C>,
-  Component.Events<C>,
-  {
-    readonly [K in keyof Component.Queries<C>]: Component.QueryResultOf<
-      Component.Queries<C>[K]
-    >
-  },
-  Component.Props<C>
-> =>
+) =>
   replay.replayLog(
     "Story.fromLog",
     component as unknown as Component.Component<
