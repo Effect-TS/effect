@@ -1,7 +1,7 @@
 import * as NativeVitest from "@effect/ui-native/node/NativeVitest"
 import * as os from "node:os"
 import * as path from "node:path"
-import { defineConfig, mergeConfig, type ViteUserConfig } from "vitest/config"
+import { defineConfig, type TestProjectInlineConfiguration, type TestUserConfig } from "vitest/config"
 
 const isDeno = process.versions.deno !== undefined
 const isBun = process.versions.bun !== undefined
@@ -17,16 +17,18 @@ const clusterTestsEnabled = process.env.EFFECT_CLUSTER_TESTS === "1"
 // process of their own and keep each run's memory within its runner.
 const uiTestsEnabled = process.env.EFFECT_UI_TESTS !== "0"
 
-// Projects that set only `test` options share the Vite server of this config,
-// so `effect` is transformed once instead of once per project.
+// Projects without `vite` options share the Vite server of this config, so
+// `effect` is transformed once instead of once per project.
 const project = (
   name: string,
   directory: string,
   include: boolean = true,
-  test: NonNullable<ViteUserConfig["test"]> = {}
-): Array<ViteUserConfig> =>
+  test: TestUserConfig = {},
+  vite: Omit<TestProjectInlineConfiguration, "test"> = {}
+): Array<TestProjectInlineConfiguration> =>
   include
     ? [{
+      ...vite,
       test: {
         name,
         dir: path.join(import.meta.dirname, directory),
@@ -34,17 +36,6 @@ const project = (
         ...test
       }
     }]
-    : []
-
-// A project that changes the Vite config needs a Vite server of its own.
-const viteProject = (
-  name: string,
-  directory: string,
-  include: boolean,
-  config: ViteUserConfig
-): Array<ViteUserConfig> =>
-  include
-    ? [mergeConfig({ root: directory, test: { name, include: ["test/**/*.test.{ts,tsx}"] } }, config)]
     : []
 
 export const exclude = [
@@ -149,12 +140,9 @@ export default defineConfig({
         environment: "jsdom",
         setupFiles: [path.join(import.meta.dirname, "packages/atom/react/vitest.setup.ts")]
       }),
-      ...viteProject("@effect/atom-solid", "packages/atom/solid", true, {
+      ...project("@effect/atom-solid", "packages/atom/solid", true, { environment: "jsdom" }, {
         resolve: {
           conditions: ["browser"]
-        },
-        test: {
-          environment: "jsdom"
         }
       }),
       ...project("@effect/atom-vue", "packages/atom/vue", true, {
@@ -163,14 +151,15 @@ export default defineConfig({
       ...project("@effect/opentelemetry", "packages/opentelemetry"),
       // The UI host packages run on Node: NativeVitest needs Node's module hooks and OpenTUI needs its FFI.
       ...project("@effect/ui-devtools", "packages/ui/devtools", isNode && uiTestsEnabled),
-      ...viteProject("@effect/ui-native", "packages/ui/native", isNode && uiTestsEnabled, {
-        plugins: [NativeVitest.plugin()],
+      ...project("@effect/ui-native", "packages/ui/native", isNode && uiTestsEnabled, {
         // A setup file loading the kit, in order, checks that the plugin's
         // hooks are installed before any setup file runs.
-        test: {
-          setupFiles: ["test/utils/setup.ts"],
-          sequence: { setupFiles: "list" }
-        }
+        setupFiles: ["test/utils/setup.ts"],
+        sequence: { setupFiles: "list" }
+      }, {
+        // The plugin resolves its cache and packages from `root`.
+        root: "packages/ui/native",
+        plugins: [NativeVitest.plugin()]
       }),
       ...project("@effect/ui-opentui", "packages/ui/opentui", isNode && uiTestsEnabled, {
         execArgv: ["--experimental-ffi"]
