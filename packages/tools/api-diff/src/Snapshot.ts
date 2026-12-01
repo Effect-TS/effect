@@ -735,6 +735,35 @@ const snapshotExtractionError = (diagnostics: ReadonlyArray<SnapshotDiagnostic>)
     diagnostics
   })
 
+const compilerOptions: ts.CompilerOptions = {
+  module: ts.ModuleKind.NodeNext,
+  moduleResolution: ts.ModuleResolutionKind.NodeNext,
+  target: ts.ScriptTarget.ESNext,
+  skipLibCheck: true,
+  types: [],
+  noEmit: true
+}
+
+// Every program loads the same bundled TypeScript lib declarations, so parse
+// them once. Other files are read fresh so edits between extractions are seen.
+const compilerHost = ts.createCompilerHost(compilerOptions)
+const libDirectory = compilerHost.getDefaultLibLocation!() + "/"
+const libSourceFiles = new Map<string, ts.SourceFile>()
+const readSourceFile = compilerHost.getSourceFile
+compilerHost.getSourceFile = (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
+  if (shouldCreateNewSourceFile || !fileName.startsWith(libDirectory)) {
+    return readSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile)
+  }
+  let sourceFile = libSourceFiles.get(fileName)
+  if (sourceFile === undefined) {
+    sourceFile = readSourceFile(fileName, languageVersion, onError)
+    if (sourceFile !== undefined) {
+      libSourceFiles.set(fileName, sourceFile)
+    }
+  }
+  return sourceFile
+}
+
 const extractSnapshot = (
   options: ExtractSnapshotOptions,
   discovered: DiscoveryResult,
@@ -750,14 +779,8 @@ const extractSnapshot = (
   }
   const program = ts.createProgram({
     rootNames: discovered.entrypoints.map((entrypoint) => entrypoint.declarationFile),
-    options: {
-      module: ts.ModuleKind.NodeNext,
-      moduleResolution: ts.ModuleResolutionKind.NodeNext,
-      target: ts.ScriptTarget.ESNext,
-      skipLibCheck: true,
-      types: [],
-      noEmit: true
-    }
+    options: compilerOptions,
+    host: compilerHost
   })
   // The declarations were already checked by the branch-native build. Re-checking
   // them with the pinned extractor compiler would introduce lib-version drift.
