@@ -2290,6 +2290,8 @@ export const TracerPropagationEnabled = Context.Reference<boolean>("effect/http/
 /**
  * Generates names for outgoing HTTP client spans.
  *
+ * **Details**
+ *
  * Defaults to the method plus `urlTemplate`, such as `GET /users/:id`, or just
  * the method when no template is set. Provide `(request) => request.method`
  * to use method-only names.

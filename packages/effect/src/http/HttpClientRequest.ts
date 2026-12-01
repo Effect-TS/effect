@@ -594,8 +594,9 @@ export const setUrl: {
 })
 
 /**
- * Sets the request path template, such as `/users/:id`, for the client span's
- * `url.template` attribute and default name.
+ * Sets the request path template, such as `/users/:id`, for the client span's `url.template` attribute and default name.
+ *
+ * **Gotchas**
  *
  * `setUrl` and `updateUrl` clear the template, as does `appendUrl` with a non-empty
  * path. Redirects clear it too. `prependUrl` preserves it without adding the prefix
