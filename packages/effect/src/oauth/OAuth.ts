@@ -42,7 +42,6 @@ import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Base64Url from "../encoding/Base64Url.ts"
 import * as Exit from "../Exit.ts"
-import * as FetchHttpClient from "../http/FetchHttpClient.ts"
 import * as HttpClient from "../http/HttpClient.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
 import * as UrlParams from "../http/UrlParams.ts"
@@ -335,14 +334,8 @@ const invalidEndpoint = (server: Readonly<Record<string, unknown>>): string | un
   }
 }
 
-// Neither `fetch` nor `HttpClient.followRedirects` may follow a redirect that
-// re-sends client credentials.
-const noRedirect = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.updateContext(effect, (context: Context.Context<R>) =>
-    Context.add(context, FetchHttpClient.RequestInit, {
-      ...Context.getOrUndefined(context, FetchHttpClient.RequestInit),
-      redirect: "manual"
-    }).pipe(Context.add(HttpClient.FollowRedirectsEnabled, false)))
+// A redirect must not re-send client credentials.
+const noRedirect = Effect.provideService(HttpClient.FollowRedirectsEnabled, false)
 
 const randomString = (random: SecureRandom.SecureRandom["Service"]) =>
   Effect.map(random.randomBytes(32), Base64Url.encode)

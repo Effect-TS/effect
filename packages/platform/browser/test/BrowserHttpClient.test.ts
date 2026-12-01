@@ -164,6 +164,23 @@ describe("BrowserHttpClient", () => {
     })))
   })
 
+  it.effect("rejects a request that must not follow redirects before sending it", () => {
+    let hits = 0
+    return Effect.gen(function*() {
+      const error = yield* HttpClient.post("http://localhost:8080/token").pipe(
+        Effect.provideService(HttpClient.FollowRedirectsEnabled, false),
+        Effect.flip
+      )
+      assert.strictEqual(error.reason._tag, "TransportError")
+      assert.strictEqual(hits, 0)
+    }).pipe(Effect.provide(layer({
+      post: ["http://localhost:8080/token", (request) => {
+        hits++
+        request.respond(200)
+      }]
+    })))
+  })
+
   it.effect("does not send a request whose scope has already closed", () => {
     let hits = 0
     return Effect.gen(function*() {

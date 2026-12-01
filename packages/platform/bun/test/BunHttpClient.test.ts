@@ -1,6 +1,7 @@
 import * as BunHttpClient from "@effect/platform-bun/BunHttpClient"
 import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
+import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
 import * as Layer from "effect/Layer"
 import * as Fs from "node:fs"
@@ -34,5 +35,22 @@ describe("BunHttpClient", () => {
         )
       )
       assert.deepStrictEqual(responses, ["layer", "request"])
+    }))
+
+  it.effect("sends with redirect manual when FollowRedirectsEnabled is false, over layerOptions", () =>
+    Effect.gen(function*() {
+      const inits: Array<RequestInit | undefined> = []
+      yield* HttpClient.get("http://localhost/").pipe(
+        Effect.provideService(HttpClient.FollowRedirectsEnabled, false),
+        Effect.provide(BunHttpClient.layerOptions({ redirect: "follow" })),
+        Effect.provideService(
+          FetchHttpClient.Fetch,
+          Object.assign(async (_input: RequestInfo | URL, init?: RequestInit) => {
+            inits.push(init)
+            return new Response()
+          }, { preconnect: () => {} }) as typeof fetch
+        )
+      )
+      assert.strictEqual(inits[0]?.redirect, "manual")
     }))
 })
