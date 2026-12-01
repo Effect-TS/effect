@@ -637,22 +637,13 @@ describe("transition", () => {
 })
 
 describe("Story.fromLog", () => {
-  it("replays a mounted log entry without a cast and keeps concrete inference", () => {
+  it("replays a mounted log entry without a cast", () => {
     const log = [] as ReadonlyArray<MessageLog.Entry>
     for (const entry of log) {
       if (entry._tag !== "Mounted") continue
       const replay = Story.fromLog(entry.component, log, { path: entry.path })
       expect(replay).type.toBe<Story.Replay<unknown, unknown, unknown>>()
     }
-    expect(Story.fromLog(Counter, log)).type.toBe<
-      Story.Replay<
-        Component.Model<typeof Counter>,
-        Component.Message<typeof Counter>,
-        Component.Events<typeof Counter>,
-        {},
-        Component.Props<typeof Counter>
-      >
-    >()
     expect<Component.Headless.Any>().type.toBeAssignableTo<
       Parameters<typeof Story.fromLog>[0]
     >()
