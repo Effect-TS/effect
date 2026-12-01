@@ -29,20 +29,6 @@ import { parse, unsupported } from "./internal/markdown.ts"
 import type * as Markdown from "./Markdown.ts"
 
 /**
- * Markdown source that is outside the vocabulary or fails the options'
- * schemas. `line` is the 1-based line of the problem, and `message` names
- * the construct and the line.
- *
- * @stability unstable
- * @category errors
- * @since 4.2.0
- */
-export class ParseError extends Data.TaggedError("ParseError")<{
-  readonly message: string
-  readonly line: number
-}> {}
-
-/**
  * One construct that strict parsing rejects: its 1-based line, and a message
  * that names the construct and the line.
  *
@@ -54,6 +40,17 @@ export interface Problem {
   readonly line: number
   readonly message: string
 }
+
+/**
+ * Markdown source that is outside the vocabulary or fails the options'
+ * schemas. `line` is the 1-based line of the problem, and `message` names
+ * the construct and the line.
+ *
+ * @stability unstable
+ * @category errors
+ * @since 4.2.0
+ */
+export class ParseError extends Data.TaggedError("ParseError")<Problem> {}
 
 /**
  * The frontmatter schema: a struct over string fields.
@@ -326,24 +323,25 @@ export const parseMarkdownLenient = (
   const split = splitFrontmatter(source)
   const problems: Array<Problem> = []
   let fields: Parsed["frontmatter"] = Option.none()
-  if (split !== undefined && frontmatter === undefined) {
-    problems.push({ line: 1, message: unsupported("yaml", 1) })
-  } else if (split !== undefined && frontmatter !== undefined) {
-    const result = parseFrontmatter(split.lines, frontmatter)
-    if (Result.isSuccess(result)) {
-      fields = Option.some(result.success)
+  let body = source
+  if (split !== undefined) {
+    if (frontmatter === undefined) {
+      problems.push({ line: 1, message: unsupported("yaml", 1) })
     } else {
-      problems.push(result.failure)
+      body = split.body
+      const result = parseFrontmatter(split.lines, frontmatter)
+      if (Result.isSuccess(result)) {
+        fields = Option.some(result.success)
+      } else {
+        problems.push(result.failure)
+      }
     }
   }
-  const body = parse(
-    split === undefined || frontmatter === undefined ? source : split.body,
-    { island: islands === undefined ? undefined : islandCheck(islands) }
-  )
-  for (const { line, message } of body.problems) {
+  const parsed = parse(body, { island: islands === undefined ? undefined : islandCheck(islands) })
+  for (const { line, message } of parsed.problems) {
     problems.push({ line, message })
   }
-  return { document: body.document, frontmatter: fields, problems }
+  return { document: parsed.document, frontmatter: fields, problems }
 }
 
 /**

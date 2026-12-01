@@ -3,11 +3,12 @@
  *
  * A `Document` is the block tree of one Markdown source: CommonMark without
  * raw HTML, plus GFM tables, strikethrough and task lists, and island
- * directives that render your own views. `MarkdownParser.parseMarkdown` builds one, and the
- * Vite plugin in `effect/ui/html/MarkdownVite` compiles `.md` imports
- * into its JSON form at build time, so no parser ships to the browser.
- * `decodeDocument` turns that JSON back into a `Document`, and `view`
- * renders it, with an override for any node and a view for each island.
+ * directives that render your own views. `MarkdownParser.parseMarkdown`
+ * builds one, and the Vite plugin in `effect/ui/html/MarkdownVite` compiles
+ * `.md` imports into its JSON form at build time, so no parser ships to the
+ * browser. `decodeDocument` turns that JSON back into a `Document`, and
+ * `view` renders it, with an override for any node and a view for each
+ * island.
  *
  * **Example** (Rendering a compiled post)
  *
