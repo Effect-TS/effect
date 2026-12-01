@@ -1,4 +1,4 @@
-import { PgClient, type PgConnection, PgPool } from "@effect/sql-pg"
+import { PgClient, PgConnection, PgPool } from "@effect/sql-pg"
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Clock, Effect, Fiber, Latch, Option, Queue, Redacted, References, Schedule, Tracer } from "effect"
 import type * as Duration from "effect/Duration"
@@ -244,14 +244,21 @@ describe("PgPool connection spans", () => {
 
   const recording = () => {
     const spans: Array<Tracer.NativeSpan> = []
+    const roots = new WeakSet<Tracer.NativeSpan>()
     const tracer = Tracer.make({
       span(options) {
         const span = new Tracer.NativeSpan(options)
         spans.push(span)
+        if (options.root) roots.add(span)
         return span
       }
     })
-    return { tracer, spans, named: (name: string) => spans.filter((span) => span.name === name) }
+    return {
+      tracer,
+      spans,
+      named: (name: string) => spans.filter((span) => span.name === name),
+      isRoot: (span: Tracer.NativeSpan) => roots.has(span)
+    }
   }
 
   const emptyQueryStream = () => {
@@ -329,7 +336,7 @@ describe("PgPool connection spans", () => {
         stream: emptyQueryStream
       })
       yield* sql`SELECT 1`
-      const span = spans.find((span) => span.attributes.has("db.system.name"))!
+      const span = spans.find((span) => span.attributes.has("db.query.text"))!
       assert.ok(span)
       assert.deepStrictEqual([
         span.name,
@@ -340,6 +347,34 @@ describe("PgPool connection spans", () => {
       assert.strictEqual(span.attributes.get("db.query.text"), "SELECT 1")
     }).pipe(Effect.withTracer(tracer), Effect.provide(Reactivity.layer))
   })
+
+  it.effect.each([true, false])(
+    "parents a connection opened by a pooled password provider under the provider's span (pool traced: %s)",
+    (poolTraced) => {
+      const { isRoot, named, tracer } = recording()
+      return Effect.scoped(Effect.gen(function*() {
+        const nested = Effect.scoped(PgConnection.make({ username: "test", stream: emptyQueryStream }))
+        const pool = yield* PgPool.make({
+          username: "test",
+          stream: emptyQueryStream,
+          password: nested.pipe(
+            Effect.orDie,
+            Effect.as(Redacted.make("pw")),
+            Effect.withSpan("resolve password"),
+            Effect.withTracerEnabled(true)
+          )
+        }).pipe(Effect.withTracerEnabled(poolTraced))
+        yield* pool.get
+        const [provider] = named("resolve password")
+        const attempts = named("sql.connect")
+        const inner = attempts[attempts.length - 1]
+        assert.strictEqual(attempts.length, poolTraced ? 2 : 1)
+        if (poolTraced) assert.isTrue(isRoot(attempts[0]))
+        assert.isFalse(isRoot(inner))
+        assert.strictEqual(Option.getOrThrow(inner.parent).spanId, provider.spanId)
+      })).pipe(Effect.withTracer(tracer))
+    }
+  )
 
   it.effect("overrides queryTextValues span names with SpanNameGenerator while keeping attributes", () => {
     const { spans, tracer } = recording()
@@ -355,7 +390,7 @@ describe("PgPool connection spans", () => {
       )
       assert.deepStrictEqual(
         spans
-          .filter((span) => span.attributes.has("db.system.name"))
+          .filter((span) => span.attributes.has("db.query.text"))
           .map((span) => [
             span.name,
             span.attributes.get("db.namespace"),
@@ -383,7 +418,7 @@ describe("PgPool connection spans", () => {
       readonly timing?: boolean
     } = {}
   ) => {
-    const { named, tracer } = recording()
+    const { isRoot, named, tracer } = recording()
     return Effect.scoped(Effect.gen(function*() {
       const server = yield* heldServer
       const pool = yield* PgPool.make({
@@ -391,14 +426,19 @@ describe("PgPool connection spans", () => {
         maxConnections: 1,
         acquireTimeout: options.acquireTimeout,
         stream: server.stream
-      })
+      }).pipe(Effect.withSpan("pool startup"))
       const first = yield* Effect.forkChild(Effect.scoped(checkout(pool)).pipe(Effect.withSpan("first statement")))
       const answer = yield* Queue.take(server.startups)
       yield* TestClock.adjust("40 millis")
       yield* answer
       yield* Fiber.join(first)
       yield* Effect.scoped(pool.get).pipe(Effect.withSpan("second statement"))
-      return { connects: named("db.connect"), first: named("first statement")[0] }
+      return {
+        attempts: named("sql.connect"),
+        connects: named("db.connect"),
+        first: named("first statement")[0],
+        isRoot
+      }
     })).pipe(
       Effect.provideService(References.TracerTimingEnabled, options.timing ?? true),
       (effect) => traced(effect, tracer, options.propagate ?? true)
@@ -415,14 +455,19 @@ describe("PgPool connection spans", () => {
           [(pool: PgPool.PgPool) => pool.reserve, undefined]
         ] as const
       ) {
-        const { connects, first } = yield* firstCheckout(checkout, { acquireTimeout })
+        const { attempts, connects, first, isRoot } = yield* firstCheckout(checkout, { acquireTimeout })
+        assert.strictEqual(attempts.length, 1)
+        assert.isTrue(isRoot(attempts[0]))
         assert.strictEqual(connects.length, 1)
         const [connect] = connects
         assert.strictEqual(Option.getOrThrow(connect.parent).spanId, first.spanId)
         assert.strictEqual(connect.status.startTime, first.status.startTime)
         assert.strictEqual(connect.attributes.get("db.client.connection.connect_time_ms"), 40)
+        assert.strictEqual(connect.links[0].span.spanId, attempts[0].spanId)
       }
-      assert.strictEqual((yield* firstCheckout(use, { propagate: false })).connects.length, 0)
+      const noPropagate = yield* firstCheckout(use, { propagate: false })
+      assert.strictEqual(noPropagate.connects.length, 0)
+      assert.strictEqual(noPropagate.attempts.length, 1)
       assert.strictEqual((yield* firstCheckout(use, { timing: false })).connects.length, 0)
     }))
 
