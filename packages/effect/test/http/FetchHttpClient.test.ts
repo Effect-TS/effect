@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option, Stream } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { FetchHttpClient, HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { afterEach, vi } from "vitest"
 
 const NativeRequest = globalThis.Request
@@ -57,17 +57,27 @@ describe("FetchHttpClient", { concurrent: false }, () => {
       )
     ))
 
-  it.effect("fails without sending through a fetch polyfill when redirects must not be followed", () => {
-    let calls = 0
-    const polyfill = Object.assign(makeFetch(async () => (calls++, new Response())), { polyfill: true })
+  it.effect("only sends without following redirects through a fetch that supports it", () => {
+    const inits: Array<RequestInit | undefined> = []
+    const record = () => makeFetch(async (_, init) => (inits.push(init), new Response()))
+    const noRedirect = Effect.provideService(HttpClient.FollowRedirectsEnabled, false)
+    const transportError = <R>(effect: Effect.Effect<unknown, HttpClientError.HttpClientError, R>) =>
+      Effect.map(Effect.flip(noRedirect(effect)), (error) => assert.strictEqual(error.reason._tag, "TransportError"))
     return Effect.gen(function*() {
-      const error = yield* HttpClient.get("https://example.test").pipe(
-        Effect.provideService(HttpClient.FollowRedirectsEnabled, false),
-        Effect.flip
+      const get = HttpClient.get("https://example.test")
+      yield* transportError(
+        get.pipe(Effect.provideService(FetchHttpClient.Fetch, Object.assign(record(), { polyfill: true })))
       )
-      assert.strictEqual(error.reason._tag, "TransportError")
-      assert.strictEqual(calls, 0)
-    }).pipe(Effect.provide(FetchHttpClient.layer), Effect.provideService(FetchHttpClient.Fetch, polyfill))
+      // On React Native, an unmarked global may wrap the built-in fetch.
+      vi.stubGlobal("navigator", { product: "ReactNative" })
+      vi.stubGlobal("fetch", record())
+      yield* transportError(get)
+      assert.strictEqual(inits.length, 0)
+      yield* noRedirect(get.pipe(Effect.provideService(FetchHttpClient.Fetch, record())))
+      assert.strictEqual(inits[0]?.redirect, "manual")
+      vi.stubGlobal("fetch", undefined)
+      yield* transportError(get)
+    }).pipe(Effect.provide(FetchHttpClient.layer))
   })
 
   it.effect("exposes the original Web response body", () => {

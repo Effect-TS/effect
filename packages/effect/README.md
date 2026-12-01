@@ -123,4 +123,16 @@ const finish = (callbackUrl: string, transaction: OAuth.Transaction) =>
   Oidc.Client.use((client) => client.callback(transaction, callbackUrl))
 ```
 
-Token, refresh, and revocation requests never follow redirects, so they need an `HttpClient` that can turn redirects off. This includes public clients using `ClientAuth.none`, because the code exchange sends the PKCE verifier. Fetch, undici, and `node:http` can. `BrowserHttpClient.layerXMLHttpRequest`, `NativeHttpClient.layer`, and React Native's built-in fetch cannot, so these requests fail before sending. On React Native, use `FetchHttpClient.layer` with `expo/fetch`, which Expo SDK 56 and later install as the global fetch. Building the authorization URL works with any client.
+Token, refresh, and revocation requests never follow redirects, so they need an `HttpClient` that can turn redirects off. This includes public clients using `ClientAuth.none`, because the code exchange sends the PKCE verifier. Fetch, undici, and `node:http` can. `BrowserHttpClient.layerXMLHttpRequest`, `NativeHttpClient.layer`, and React Native's built-in fetch cannot, so these requests fail before sending. Building the authorization URL works with any client.
+
+On React Native, the global fetch is not trusted, because it may be React Native's built-in one. Provide a fetch that supports `redirect: "manual"`, such as `expo/fetch`, explicitly:
+
+```ts
+import { Layer } from "effect"
+import { FetchHttpClient } from "effect/http"
+import { fetch } from "expo/fetch"
+
+const HttpLive = FetchHttpClient.layer.pipe(
+  Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch as typeof globalThis.fetch))
+)
+```
