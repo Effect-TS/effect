@@ -12,8 +12,8 @@ export const testAnnotation = Test.suite("TestAnnotation", function*() {
     initial: new Date(0),
     combine: (_, that) => that
   })
-  const json = Schema.toCodecJson(TestAnnotation.Annotations)
-  const binary = SchemaBinary.toCodec(TestAnnotation.Annotations)
+  const json = Schema.toCodecJson(TestAnnotation.AnnotationMap)
+  const binary = SchemaBinary.toCodec(TestAnnotation.AnnotationMap)
   const recorded = TestAnnotation.add(TestAnnotation.empty, lastRun, new Date(1000))
   return [
     Test.test("are serialized with a codec, carried as the codec serialized them, and read with it", function*() {

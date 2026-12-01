@@ -8,7 +8,7 @@
  *   processes, the `Schema` of its value, an initial value, and how two values
  *   combine. Values are recorded and read through it ({@link add},
  *   {@link get}).
- * - {@link Annotations} hold the values of one test. They cross process
+ * - An {@link AnnotationMap} holds the values of one test. They cross process
  *   boundaries as cluster request payloads do: each value is serialized with
  *   the codec of the transport ({@link serialize}), carried as it is, and read
  *   with that codec on the other side ({@link deserialize}).
@@ -22,6 +22,7 @@
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import { dual } from "../Function.ts"
+import * as Inspectable from "../Inspectable.ts"
 import * as Predicate from "../Predicate.ts"
 import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as Schema from "../Schema.ts"
@@ -78,17 +79,17 @@ export const make = <V>(id: string, options: {
   readonly combine: (self: V, that: V) => V
 }): TestAnnotation<V> => ({ id, ...options })
 
-const AnnotationsTypeId = "~effect/testing/Test/Annotations"
+const TypeId = "~effect/testing/TestAnnotation/AnnotationMap"
 
 /**
  * The values recorded on a test, by {@link TestAnnotation}.
  *
  * **Details**
  *
- * Annotations cross process boundaries as cluster envelopes do: each value is
- * serialized with the codec of the transport before the annotations are
- * encoded ({@link serialize}), carried as it is by the
- * {@link Annotations} schema, and read with the codec it was serialized with
+ * The values cross process boundaries as cluster envelopes do: each value is
+ * serialized with the codec of the transport before the map is encoded
+ * ({@link serialize}), carried as it is by the {@link AnnotationMap} schema,
+ * and read with the codec it was serialized with
  * on the other side ({@link deserialize}). A value is decoded when
  * it is read through its annotation, so values whose annotation is unknown on
  * a side are kept, and serialized again as they arrived.
@@ -97,8 +98,8 @@ const AnnotationsTypeId = "~effect/testing/Test/Annotations"
  * @category annotations
  * @since 4.1.8
  */
-export interface Annotations {
-  readonly [AnnotationsTypeId]: typeof AnnotationsTypeId
+export interface AnnotationMap extends Inspectable.Inspectable {
+  readonly [TypeId]: typeof TypeId
 }
 
 // An annotation value as a codec serialized it, carried as it is: unchanged by
@@ -119,13 +120,15 @@ interface Entry {
   decoded: { readonly annotation: TestAnnotation<any>; readonly value: unknown } | undefined
 }
 
-class AnnotationsImpl implements Annotations {
-  readonly [AnnotationsTypeId] = AnnotationsTypeId
+// The entries of a map, which its public type keeps out of sight
+interface Entries {
   readonly entries: ReadonlyMap<string, Entry>
-  constructor(entries: ReadonlyMap<string, Entry>) {
-    this.entries = entries
-  }
-  toJSON(): unknown {
+}
+
+const Proto = {
+  ...Inspectable.BaseProto,
+  [TypeId]: TypeId,
+  toJSON(this: Entries): unknown {
     return Object.fromEntries(
       Array.from(
         this.entries,
@@ -135,9 +138,11 @@ class AnnotationsImpl implements Annotations {
   }
 }
 
-const entriesOf = (self: Annotations): ReadonlyMap<string, Entry> => (self as AnnotationsImpl).entries
+const makeMap = (entries: ReadonlyMap<string, Entry>): AnnotationMap => Object.assign(Object.create(Proto), { entries })
 
-const isAnnotations = (u: unknown): u is Annotations => Predicate.hasProperty(u, AnnotationsTypeId)
+const entriesOf = (self: AnnotationMap): ReadonlyMap<string, Entry> => (self as unknown as Entries).entries
+
+const isAnnotationMap = (u: unknown): u is AnnotationMap => Predicate.hasProperty(u, TypeId)
 
 /**
  * No annotations.
@@ -146,7 +151,7 @@ const isAnnotations = (u: unknown): u is Annotations => Predicate.hasProperty(u,
  * @category annotations
  * @since 4.1.8
  */
-export const empty: Annotations = new AnnotationsImpl(new Map())
+export const empty: AnnotationMap = makeMap(new Map())
 
 /**
  * Serializes every annotation value with `codecFor`, the codec of the
@@ -165,9 +170,9 @@ export const empty: Annotations = new AnnotationsImpl(new Map())
  * @since 4.1.8
  */
 export const serialize = (
-  self: Annotations,
+  self: AnnotationMap,
   codecFor: RpcSerialization.CodecFor
-): Effect.Effect<Annotations, Schema.SchemaError> =>
+): Effect.Effect<AnnotationMap, Schema.SchemaError> =>
   Effect.map(
     Effect.forEach(entriesOf(self), ([id, entry]): Effect.Effect<readonly [string, Entry], Schema.SchemaError> => {
       const serialized = entry.serialized
@@ -190,7 +195,7 @@ export const serialize = (
         (value) => [id, { serialized: { value, codecFor }, decoded }]
       )
     }),
-    (entries) => new AnnotationsImpl(new Map(entries))
+    (entries) => makeMap(new Map(entries))
   )
 
 /**
@@ -203,8 +208,8 @@ export const serialize = (
  * @category annotations
  * @since 4.1.8
  */
-export const deserialize = (self: Annotations, codecFor: RpcSerialization.CodecFor): Annotations =>
-  new AnnotationsImpl(
+export const deserialize = (self: AnnotationMap, codecFor: RpcSerialization.CodecFor): AnnotationMap =>
+  makeMap(
     new Map(
       Array.from(entriesOf(self), ([id, entry]) => [
         id,
@@ -216,7 +221,7 @@ export const deserialize = (self: Annotations, codecFor: RpcSerialization.CodecF
   )
 
 /**
- * The schema of {@link Annotations}: each annotation value under the
+ * The schema of {@link AnnotationMap}: each annotation value under the
  * annotation's `id`, carried as it was serialized ({@link serialize}).
  *
  * **Details**
@@ -228,15 +233,15 @@ export const deserialize = (self: Annotations, codecFor: RpcSerialization.CodecF
  * @category annotations
  * @since 4.1.8
  */
-export const Annotations: Schema.declare<Annotations> = Schema.declare(isAnnotations, {
-  expected: "Annotations",
+export const AnnotationMap: Schema.declare<AnnotationMap> = Schema.declare(isAnnotationMap, {
+  expected: "AnnotationMap",
   toCodecJson: () =>
-    Schema.link<Annotations>()(
+    Schema.link<AnnotationMap>()(
       Schema.Record(Schema.String, OpaqueHole),
       SchemaTransformation.transformEffect({
         decode: (record) =>
-          Effect.succeed<Annotations>(
-            new AnnotationsImpl(
+          Effect.succeed<AnnotationMap>(
+            makeMap(
               new Map(
                 Object.entries(record).map((
                   [id, value]
@@ -277,9 +282,9 @@ export const Annotations: Schema.declare<Annotations> = Schema.declare(isAnnotat
  * @since 4.1.8
  */
 export const get: {
-  <V>(annotation: TestAnnotation<V>): (self: Annotations) => V
-  <V>(self: Annotations, annotation: TestAnnotation<V>): V
-} = dual(2, <V>(self: Annotations, annotation: TestAnnotation<V>): V => {
+  <V>(annotation: TestAnnotation<V>): (self: AnnotationMap) => V
+  <V>(self: AnnotationMap, annotation: TestAnnotation<V>): V
+} = dual(2, <V>(self: AnnotationMap, annotation: TestAnnotation<V>): V => {
   const entry = entriesOf(self).get(annotation.id)
   if (entry === undefined) return annotation.initial
   if (entry.decoded !== undefined && (entry.decoded.annotation === annotation || entry.serialized === undefined)) {
@@ -304,15 +309,15 @@ export const get: {
  * @since 4.1.8
  */
 export const add: {
-  <V>(annotation: TestAnnotation<V>, value: V): (self: Annotations) => Annotations
-  <V>(self: Annotations, annotation: TestAnnotation<V>, value: V): Annotations
-} = dual(3, <V>(self: Annotations, annotation: TestAnnotation<V>, value: V): Annotations => {
+  <V>(annotation: TestAnnotation<V>, value: V): (self: AnnotationMap) => AnnotationMap
+  <V>(self: AnnotationMap, annotation: TestAnnotation<V>, value: V): AnnotationMap
+} = dual(3, <V>(self: AnnotationMap, annotation: TestAnnotation<V>, value: V): AnnotationMap => {
   const entries = new Map(entriesOf(self))
   entries.set(annotation.id, {
     serialized: undefined,
     decoded: { annotation, value: annotation.combine(get(self, annotation), value) }
   })
-  return new AnnotationsImpl(entries)
+  return makeMap(entries)
 })
 
 /**
@@ -323,10 +328,10 @@ export const add: {
  * @category annotations
  * @since 4.1.8
  */
-export const merge = (self: Annotations, that: Annotations): Annotations =>
+export const merge = (self: AnnotationMap, that: AnnotationMap): AnnotationMap =>
   entriesOf(that).size === 0
     ? self
-    : new AnnotationsImpl(new Map([...entriesOf(self), ...entriesOf(that)]))
+    : makeMap(new Map([...entriesOf(self), ...entriesOf(that)]))
 
 /**
  * Records the annotations of one test, or of setup, while it runs: the runner
@@ -345,7 +350,7 @@ export const merge = (self: Annotations, that: Annotations): Annotations =>
  */
 export interface Recorder {
   readonly record: <V>(annotation: TestAnnotation<V>, value: V) => void
-  readonly annotations: () => Annotations
+  readonly annotations: () => AnnotationMap
 }
 
 /**

@@ -133,7 +133,7 @@ export type SuiteFailed = typeof SuiteFailed.Type
 export const TestStarted = Schema.TaggedStruct("TestStarted", {
   id: Schema.String,
   labels: Schema.Array(Schema.String),
-  annotations: TestAnnotation.Annotations
+  annotations: TestAnnotation.AnnotationMap
 })
 
 /**
@@ -326,7 +326,7 @@ const isTestSelected = (
   selection: Selection,
   id: string,
   labels: ReadonlyArray<string>,
-  annotations: TestAnnotation.Annotations
+  annotations: TestAnnotation.AnnotationMap
 ): boolean => {
   if (isNonEmpty(selection.ids) && !selection.ids.some((selected) => isWithin(id, selected))) return false
   if (isNonEmpty(selection.tags) || isNonEmpty(selection.excludeTags)) {
@@ -448,7 +448,7 @@ interface Position {
   // Set beneath setup that failed: nothing beneath runs, and every test fails with this,
   // and with what the setup recorded.
   readonly setupFailure: Cause.Cause<unknown> | undefined
-  readonly setupAnnotations: TestAnnotation.Annotations
+  readonly setupAnnotations: TestAnnotation.AnnotationMap
   // What the setup above provides, which wins over the services of the run
   readonly provided: Context.Context<never>
   readonly run: RunState
@@ -463,7 +463,7 @@ const causeOf = (cause: Cause.Cause<Test.Failure>): Cause.Cause<unknown> =>
 const resultOf = (
   testCase: Test.Case<any>,
   exit: Exit.Exit<Test.Success, Test.Failure>,
-  recorded: TestAnnotation.Annotations
+  recorded: TestAnnotation.AnnotationMap
 ): Test.Success | Test.Failure => {
   const result = Exit.isSuccess(exit)
     ? exit.value

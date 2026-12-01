@@ -91,7 +91,7 @@ export const FailureCause = Schema.Cause(Schema.Defect({ includeStack: true }), 
  * @category results
  * @since 4.1.8
  */
-export const Succeeded = Schema.TaggedStruct("Succeeded", { annotations: TestAnnotation.Annotations })
+export const Succeeded = Schema.TaggedStruct("Succeeded", { annotations: TestAnnotation.AnnotationMap })
 
 /**
  * The test passed.
@@ -109,7 +109,7 @@ export type Succeeded = typeof Succeeded.Type
  * @category results
  * @since 4.1.8
  */
-export const Ignored = Schema.TaggedStruct("Ignored", { annotations: TestAnnotation.Annotations })
+export const Ignored = Schema.TaggedStruct("Ignored", { annotations: TestAnnotation.AnnotationMap })
 
 /**
  * The test was not run ({@link ignore}). An ignored test is a success.
@@ -146,7 +146,7 @@ export type Success = typeof Success.Type
  * @category results
  * @since 4.1.8
  */
-export const Failure = Schema.TaggedStruct("Failed", { cause: FailureCause, annotations: TestAnnotation.Annotations })
+export const Failure = Schema.TaggedStruct("Failed", { cause: FailureCause, annotations: TestAnnotation.AnnotationMap })
 
 /**
  * How a test fails: with `cause`, whether it failed, died, threw, timed out or
@@ -165,7 +165,7 @@ export type Failure = typeof Failure.Type
  * @category results
  * @since 4.1.8
  */
-export const succeeded = (annotations: TestAnnotation.Annotations = TestAnnotation.empty): Succeeded => ({
+export const succeeded = (annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty): Succeeded => ({
   _tag: "Succeeded",
   annotations
 })
@@ -177,7 +177,7 @@ export const succeeded = (annotations: TestAnnotation.Annotations = TestAnnotati
  * @category results
  * @since 4.1.8
  */
-export const ignored = (annotations: TestAnnotation.Annotations = TestAnnotation.empty): Ignored => ({
+export const ignored = (annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty): Ignored => ({
   _tag: "Ignored",
   annotations
 })
@@ -191,7 +191,7 @@ export const ignored = (annotations: TestAnnotation.Annotations = TestAnnotation
  */
 export const failed = (
   cause: Cause.Cause<unknown>,
-  annotations: TestAnnotation.Annotations = TestAnnotation.empty
+  annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty
 ): Failure => ({ _tag: "Failed", cause, annotations })
 
 // -----------------------------------------------------------------------------
@@ -296,7 +296,7 @@ export interface Dynamic<out R = never> extends Spec.Proto<R> {
 export interface Case<out R = never> extends Spec.Proto<R> {
   readonly _tag: "Case"
   readonly test: Effect.Effect<Success, Failure, R | Scope.Scope>
-  readonly annotations: TestAnnotation.Annotations
+  readonly annotations: TestAnnotation.AnnotationMap
   readonly retries: number | undefined
   readonly repeats: number | undefined
 }
@@ -440,7 +440,7 @@ export const dynamic = <S extends Spec<any>, R2>(
 // `Failure`.
 const makeCase = <R>(
   test: Effect.Effect<Success, Failure, R>,
-  annotations: TestAnnotation.Annotations = TestAnnotation.empty,
+  annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty,
   runs: { readonly retries: number | undefined; readonly repeats: number | undefined } = {
     retries: undefined,
     repeats: undefined
@@ -452,7 +452,7 @@ const makeCase = <R>(
 const updateCase = <R>(
   testCase: Case<any>,
   test: Effect.Effect<Success, Failure, R>,
-  annotations: TestAnnotation.Annotations = testCase.annotations
+  annotations: TestAnnotation.AnnotationMap = testCase.annotations
 ): Spec<Exclude<R, Scope.Scope>> => makeCase(test, annotations, testCase)
 
 // -----------------------------------------------------------------------------
