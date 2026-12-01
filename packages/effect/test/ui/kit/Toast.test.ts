@@ -64,7 +64,9 @@ const Page = Html.component({
     timeout: Schema.Number,
     swipeDirections: Schema.optional(
       Schema.Array(Schema.Literals(["up", "down", "left", "right"]))
-    )
+    ),
+    swipeDistance: Schema.optional(Schema.Number),
+    swipeVelocity: Schema.optional(Schema.Number)
   }),
   model: Schema.String,
   message: PageMessage
@@ -78,7 +80,9 @@ const Page = Html.component({
       props: {
         timeout: h.props.timeout,
         limit: 2,
-        swipeDirections: h.props.swipeDirections
+        swipeDirections: h.props.swipeDirections,
+        swipeDistance: h.props.swipeDistance,
+        swipeVelocity: h.props.swipeVelocity
       },
       onEmit: { Dismissed: ({ id }) => PageMessage.Dismissed({ id }) },
       view: (toastProvider) =>
@@ -109,6 +113,8 @@ const mountPage = Effect.fnUntraced(function*(
   options?: {
     readonly shadow?: boolean
     readonly swipeDirections?: ReadonlyArray<"up" | "down" | "left" | "right">
+    readonly swipeDistance?: number
+    readonly swipeVelocity?: number
   }
 ) {
   yield* popovers
@@ -123,7 +129,9 @@ const mountPage = Effect.fnUntraced(function*(
     : host
   yield* BrowserHost.mountEffect(Page, {
     timeout,
-    swipeDirections: options?.swipeDirections
+    swipeDirections: options?.swipeDirections,
+    swipeDistance: options?.swipeDistance,
+    swipeVelocity: options?.swipeVelocity
   }, container)
   yield* tick
   return {
@@ -564,6 +572,43 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(dismissed(), "t1")
       time += 300
       release(t2, 55)
+      yield* tick
+      assert.strictEqual(dismissed(), "t2")
+    }))
+
+  it.effect("swipeDistance and swipeVelocity override the dismissal thresholds", () =>
+    Effect.gen(function*() {
+      yield* holdExits
+      const { byId } = yield* mountPage(0, {
+        swipeDirections: ["right"],
+        swipeDistance: 45,
+        swipeVelocity: 0.11
+      })
+      const dismissed = () => document.querySelector("output")!.textContent
+      const post = byId("post")!
+      post.click()
+      yield* tick
+      const t1 = byId("t1")!
+
+      // 42px at 1px/16ms (0.0625px/ms): below both 45px and 0.11px/ms.
+      drag(t1, 42, 42)
+      release(t1, 42)
+      yield* tick
+      assert.strictEqual(dismissed(), "")
+
+      // 20px over ~144ms (~0.156px/ms): above 0.11px/ms despite staying below 45px.
+      drag(t1, 20, 8)
+      release(t1, 20)
+      yield* tick
+      assert.strictEqual(dismissed(), "t1")
+      assert.strictEqual(t1.getAttribute("data-swipe-direction"), "right")
+
+      // 45px at 1px/16ms: reaches swipeDistance despite moving below 0.11px/ms.
+      post.click()
+      yield* tick
+      const t2 = byId("t2")!
+      drag(t2, 45, 45)
+      release(t2, 45)
       yield* tick
       assert.strictEqual(dismissed(), "t2")
     }))
