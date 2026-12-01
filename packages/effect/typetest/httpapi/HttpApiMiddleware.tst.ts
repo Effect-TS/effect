@@ -1,4 +1,4 @@
-import { Context, Schema } from "effect"
+import { Context, type Effect, hole, type Layer, type Redacted, Schema } from "effect"
 import { HttpApiEndpoint, HttpApiError, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity } from "effect/http-api"
 import { describe, expect, it } from "tstyche"
 
@@ -110,6 +110,41 @@ describe("HttpApiMiddleware", () => {
       expect<HttpApiEndpoint.Middleware<typeof authenticated>>().type.toBe<NeedsUser | Auth>()
       expect<HttpApiEndpoint.MiddlewareServices<typeof needsUser>>().type.toBe<CurrentUser>()
       expect<HttpApiEndpoint.MiddlewareServices<typeof authenticated>>().type.toBe<Token>()
+    })
+  })
+
+  describe("layerClientSecurity", () => {
+    it("types the credential effect from the selected scheme", () => {
+      class ClientFailure extends Schema.TaggedError<ClientFailure>()("ClientFailure", {}) {}
+      class TokenStore extends Context.Service<TokenStore, string>()("TokenStore") {}
+
+      class Auth extends HttpApiMiddleware.Service<Auth, {
+        clientError: ClientFailure
+      }>()("Auth", {
+        security: {
+          apiKey: HttpApiSecurity.apiKey({ key: "x-api-key" }),
+          basic: HttpApiSecurity.basic
+        }
+      }) {}
+      class Logger extends HttpApiMiddleware.Service<Logger>()("Logger") {}
+
+      const token = hole<Effect.Effect<Redacted.Redacted, ClientFailure, TokenStore>>()
+
+      expect(HttpApiMiddleware.layerClientSecurity(Auth, "apiKey", token)).type.toBe<
+        Layer.Layer<HttpApiMiddleware.ForClient<Auth>, never, TokenStore>
+      >()
+      // undeclared scheme
+      expect(HttpApiMiddleware.layerClientSecurity).type.not.toBeCallableWith(Auth, "bearer", token)
+      // credential type of another scheme
+      expect(HttpApiMiddleware.layerClientSecurity).type.not.toBeCallableWith(Auth, "basic", token)
+      // error outside the middleware's clientError
+      expect(HttpApiMiddleware.layerClientSecurity).type.not.toBeCallableWith(
+        Auth,
+        "apiKey",
+        hole<Effect.Effect<Redacted.Redacted, string>>()
+      )
+      // middleware without security schemes
+      expect(HttpApiMiddleware.layerClientSecurity).type.not.toBeCallableWith(Logger, "apiKey", token)
     })
   })
 })
