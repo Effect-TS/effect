@@ -66,23 +66,34 @@ const blank = PasswordValidation.init({ current: empty, next: empty, confirm: em
 
 export const PasswordForm = Html.component({
   name: "PasswordForm",
-  model: Schema.Struct({ form: PasswordValidation.State, done: Schema.Boolean }),
+  model: Schema.Struct({
+    form: PasswordValidation.State,
+    saving: Schema.Boolean,
+    done: Schema.Boolean
+  }),
   message: PasswordFormMessage
 }).make({
-  init: () => ({ form: blank, done: false }),
+  init: () => ({ form: blank, saving: false, done: false }),
   update: {
-    ChangedField: ($, { name, value }) => $.evolve({ form: PasswordValidation.change(name, value) }),
+    // A new edit starts a new attempt, so the last success notice goes.
+    ChangedField: ($, { name, value }) => $.evolve({ form: PasswordValidation.change(name, value), done: false }),
     SubmittedForm: ($) => {
       const form = PasswordValidation.submit($.model.form)
       return Option.match(PasswordValidation.validate(form).value, {
         onNone: () => $.evolve({ form: () => form }),
-        onSome: ({ current, next }) => $.evolve({ form: () => form }).run(ChangePassword.make({ current, next }))
+        // Commands run concurrently by default, so guard against a second
+        // submit while one is pending. The fields are disabled meanwhile too,
+        // so the success below can't clear anything typed after the submit.
+        onSome: ({ current, next }) =>
+          $.model.saving
+            ? $.model
+            : $.evolve({ form: () => form, saving: true }).run(ChangePassword.make({ current, next }))
       })
     },
     // Clear the fields, so the form stops holding the passwords.
-    ChangedPassword: () => ({ form: blank, done: true }),
+    ChangedPassword: () => ({ form: blank, saving: false, done: true }),
     RejectedCurrent: ($) =>
-      $.evolve({ form: PasswordValidation.reject({ current: ["That isn't your current password"] }) })
+      $.evolve({ saving: false, form: PasswordValidation.reject({ current: ["That isn't your current password"] }) })
   },
   view: (h, model) => {
     const { fields } = PasswordValidation.validate(model.form)
@@ -95,7 +106,7 @@ export const PasswordForm = Html.component({
           type: "password",
           autocomplete: name === "current" ? "current-password" : "new-password",
           "aria-invalid": fields[name]._tag === "Invalid" ? "true" : undefined
-        }).value(Redacted.value(fields[name].value))
+        }).value(Redacted.value(fields[name].value)).disabled(model.saving)
           .on("input", ({ value }) => PasswordFormMessage.ChangedField({ name, value: Redacted.make(value) })),
         fields[name]._tag === "Invalid" ? h.span.attr("role", "alert").children(fields[name].errors[0]) : null
       )
@@ -110,7 +121,7 @@ export const PasswordForm = Html.component({
         )
       ),
       input("confirm", "Repeat new password"),
-      h.button.attr("type", "submit").children("Change password")
+      h.button.attr("type", "submit").disabled(model.saving).children("Change password")
     )
   }
 })

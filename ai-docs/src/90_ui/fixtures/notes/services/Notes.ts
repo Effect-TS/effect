@@ -1,4 +1,4 @@
-import { Note, NoteNotFound, NoteResults, NoteSaveError, type NoteSort } from "#domain/Note"
+import { Note, NoteLoadError, NoteNotFound, NoteResults, NoteSaveError, type NoteSort } from "#domain/Note"
 import { Context, Effect, Layer, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 
@@ -16,7 +16,7 @@ export const pageSize = 20
 // capture it, so a component's `update` and `view` never name it.
 export class Notes extends Context.Service<Notes, {
   readonly list: Effect.Effect<ReadonlyArray<Note>>
-  get(id: string): Effect.Effect<Note, NoteNotFound>
+  get(id: string): Effect.Effect<Note, NoteNotFound | NoteLoadError>
   save(note: Note): Effect.Effect<Note, NoteSaveError>
   search(search: NoteSearch): Effect.Effect<NoteResults>
 }>()("app/Notes") {
@@ -27,12 +27,17 @@ export class Notes extends Context.Service<Notes, {
   static readonly layerHttp = Layer.effect(
     Notes,
     Effect.gen(function*() {
-      const client = (yield* HttpClient.HttpClient).pipe(
+      const api = (yield* HttpClient.HttpClient).pipe(
         // `mapRequestInput` runs before the provided client's own request
         // transforms, so one that adds a base URL sees `/api/notes`.
-        HttpClient.mapRequestInput(HttpClientRequest.prependUrl("/api")),
-        HttpClient.filterStatusOk
+        HttpClient.mapRequestInput(HttpClientRequest.prependUrl("/api"))
       )
+      const client = HttpClient.filterStatusOk(api)
+
+      // Ids are user data. Encode each as one path segment, or an id such as
+      // `draft#2` requests `/notes/draft` and a save overwrites that note.
+      // The server's router decodes the segment back to the id.
+      const notePath = (id: string) => `/notes/${encodeURIComponent(id)}`
 
       const list = client.get("/notes").pipe(
         Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Array(Note))),
@@ -41,14 +46,24 @@ export class Notes extends Context.Service<Notes, {
         Effect.orDie
       )
 
-      const get = (id: string) =>
-        client.get(`/notes/${id}`).pipe(
-          Effect.flatMap(HttpClientResponse.schemaBodyJson(Note)),
-          Effect.mapError(() => new NoteNotFound({ id }))
+      // Only a 404 means the note doesn't exist. Every other failure (a 5xx,
+      // a dropped connection, a body that doesn't decode) is a load error, so
+      // the page can offer to try again instead of saying the note is gone.
+      const get = Effect.fnUntraced(function*(id: string) {
+        const response = yield* api.get(notePath(id)).pipe(
+          Effect.mapError((error) => new NoteLoadError({ id, reason: error.message }))
         )
+        if (response.status === 404) {
+          return yield* new NoteNotFound({ id })
+        }
+        return yield* HttpClientResponse.filterStatusOk(response).pipe(
+          Effect.flatMap(HttpClientResponse.schemaBodyJson(Note)),
+          Effect.mapError((error) => new NoteLoadError({ id, reason: error.message }))
+        )
+      })
 
       const save = (note: Note) =>
-        HttpClientRequest.put(`/notes/${note.id}`).pipe(
+        HttpClientRequest.put(notePath(note.id)).pipe(
           HttpClientRequest.bodyJsonUnsafe(note),
           client.execute,
           Effect.flatMap(HttpClientResponse.schemaBodyJson(Note)),

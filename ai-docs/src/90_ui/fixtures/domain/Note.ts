@@ -23,6 +23,14 @@ export class NoteNotFound extends Schema.TaggedError<NoteNotFound>()("NoteNotFou
   id: Schema.String
 }) {}
 
+// The note exists, or may, but couldn't be loaded: the server failed, the
+// network dropped, or the response didn't decode. A retry can fix this, so a
+// view must never show it as a missing note.
+export class NoteLoadError extends Schema.TaggedError<NoteLoadError>()("NoteLoadError", {
+  id: Schema.String,
+  reason: Schema.String
+}) {}
+
 export class NoteSaveError extends Schema.TaggedError<NoteSaveError>()("NoteSaveError", {
   reason: Schema.String
 }) {}

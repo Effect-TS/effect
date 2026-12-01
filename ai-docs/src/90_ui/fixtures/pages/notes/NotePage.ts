@@ -1,5 +1,5 @@
 import { GetNote } from "#queries/GetNote"
-import { Layer, Schema } from "effect"
+import { Layer, Option, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, Head, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -49,7 +49,12 @@ export const NotePageNoDeps = Html.component({
     // `h.queries.note` is the query's result as an `AsyncResult`.
     AsyncResult.match(h.queries.note, {
       onInitial: () => h.p("Loading note…"),
-      onFailure: () => h.p("This note doesn't exist."),
+      // `GetNote` fails with `NoteNotFound` only on a 404. Any other
+      // failure is a `NoteLoadError`, which may pass on the next fetch.
+      onFailure: (failure) =>
+        Option.exists(AsyncResult.error(failure), (error) => error._tag === "NoteNotFound")
+          ? h.p("This note doesn't exist.")
+          : h.p.attr("role", "alert").children("Couldn't load this note. Try again later."),
       onSuccess: ({ value: note }) =>
         h.article(
           // The Collapsible draws the frame and opens and closes the body.

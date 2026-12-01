@@ -1,4 +1,4 @@
-import { Note, NoteNotFound, NotesTag } from "#domain/Note"
+import { Note, NoteLoadError, NoteNotFound, NotesTag } from "#domain/Note"
 import { Effect, Schema } from "effect"
 import { Query } from "effect/ui"
 import { Notes } from "../notes/services/Notes.ts"
@@ -10,7 +10,9 @@ export class GetNote extends Query.Service<GetNote>()(
   {
     args: { id: Schema.String },
     success: Note,
-    error: NoteNotFound,
+    // Both errors are typed, so a view can tell a missing note from one
+    // that failed to load.
+    error: Schema.Union([NoteNotFound, NoteLoadError]),
     staleTime: "30 seconds",
     tags: [NotesTag]
   }

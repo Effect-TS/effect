@@ -12,7 +12,8 @@ export const NotesHttpFake = (seed: ReadonlyArray<Note>) =>
     const notes = new Map(seed.map((note) => [note.id, note]))
     return HttpClient.make((request, url) =>
       Effect.sync(() => {
-        const id = url.pathname.slice("/api/notes/".length)
+        // `Notes.layerHttp` encodes the id as one path segment.
+        const id = decodeURIComponent(url.pathname.slice("/api/notes/".length))
         if (request.method === "PUT" && request.body._tag === "Uint8Array") {
           notes.set(id, JSON.parse(new TextDecoder().decode(request.body.body)))
         }

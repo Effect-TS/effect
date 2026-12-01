@@ -6,7 +6,7 @@
  */
 import { GetNote } from "#queries/GetNote"
 import { SearchNotes } from "#queries/SearchNotes"
-import { Layer, Schema } from "effect"
+import { Layer, Option, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -15,7 +15,7 @@ import { Notes } from "../fixtures/notes/services/Notes.ts"
 export const NoteSidebarMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { q: Schema.String },
   SubmittedSearch: {},
-  FailedNote: {}
+  MissedNote: {}
 })
 
 export const NoteSidebarEvents = UiSchema.TaggedEnum({
@@ -41,7 +41,12 @@ export const NoteSidebarNoDeps = Html.component({
       args: ({ props }) => ({ id: props.noteId }),
       // Give an entry an `onChange` only when `update` must react to a new
       // result. Return `undefined` for results it doesn't care about.
-      onChange: (result) => AsyncResult.isFailure(result) ? NoteSidebarMessage.FailedNote() : undefined
+      // Only a missing note closes the sidebar. A load error stays in the
+      // view, since the next fetch may succeed.
+      onChange: (result) =>
+        Option.exists(AsyncResult.error(result), (error) => error._tag === "NoteNotFound")
+          ? NoteSidebarMessage.MissedNote()
+          : undefined
     },
     // One query at many args: one cache entry per linked note, shared with
     // every other component that shows the same note.
@@ -72,13 +77,13 @@ export const NoteSidebarNoDeps = Html.component({
         ? $.model
         : $.set({ q: "" }).emit(NoteSidebarEvents.Linked({ id: first.id }))
     },
-    FailedNote: ($) => $.emit(NoteSidebarEvents.Missing({ id: $.props.noteId }))
+    MissedNote: ($) => $.emit(NoteSidebarEvents.Missing({ id: $.props.noteId }))
   },
   view: (h, model) =>
     h.aside(
       AsyncResult.match(h.queries.note, {
         onInitial: () => h.p("Loading…"),
-        onFailure: () => null,
+        onFailure: () => h.p.attr("role", "alert").children("Couldn't load this note."),
         onSuccess: ({ value }) => h.h2(value.title)
       }),
       // A `queryMany` result is a list of `{ args, result }`, one per args,
