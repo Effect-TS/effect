@@ -73,7 +73,11 @@ describe("FetchHttpClient", { concurrent: false }, () => {
       vi.stubGlobal("fetch", record())
       yield* transportError(get)
       assert.strictEqual(inits.length, 0)
-      yield* noRedirect(get.pipe(Effect.provideService(FetchHttpClient.Fetch, record())))
+      // `redirect: "manual"` also wins over a `RequestInit` default, as set by `BunHttpClient.layerOptions`.
+      yield* noRedirect(get.pipe(
+        Effect.provideService(FetchHttpClient.Fetch, record()),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "follow" })
+      ))
       assert.strictEqual(inits[0]?.redirect, "manual")
       vi.stubGlobal("fetch", undefined)
       yield* transportError(get)

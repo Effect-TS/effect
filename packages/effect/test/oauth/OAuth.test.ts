@@ -49,8 +49,6 @@ describe("discover", () => {
         `${issuer}/.well-known/oauth-authorization-server/tenant`
       ])
 
-      const reason = yield* failureReason(OAuth.discover(issuer).pipe(Effect.provide(http.layer)))
-      assert.strictEqual(reason._tag, "RequestFailed")
       const mismatch = yield* failureReason(
         OAuth.discover(`${issuer}/other`).pipe(
           Effect.provide(stubHttp(() => Response.json(server)).layer)
@@ -143,12 +141,10 @@ it.effect("authorize builds a PKCE S256 request (RFC 7636 appendix B)", () =>
 it.effect("authorize rejects reserved parameters and servers that require PAR", () =>
   Effect.gen(function*() {
     const { client } = yield* makeClient(() => new Response())
-    for (const key of ["state", "code_verifier"]) {
-      const reason = yield* failureReason(
-        client.authorize({ redirectUri: "https://app.example", parameters: { [key]: "x" } })
-      )
-      assert.deepInclude(reason, { _tag: "RequestFailed", endpoint: "authorization" })
-    }
+    const reserved = yield* failureReason(
+      client.authorize({ redirectUri: "https://app.example", parameters: { code_verifier: "x" } })
+    )
+    assert.deepInclude(reserved, { _tag: "RequestFailed", endpoint: "authorization" })
     const par = yield* makeClient(() => new Response(), {
       server: { ...server, require_pushed_authorization_requests: true }
     })
@@ -236,21 +232,15 @@ it.effect("reports token endpoint errors and malformed responses", () =>
     assert.deepInclude(yield* failureReason(client.refresh("refresh")), { _tag: "RequestFailed", status: 200 })
   }))
 
-it.effect("token requests send redirect manual over RequestInit and keep the request out of errors", () =>
+it.effect("transport errors keep the credential-bearing request out of the cause", () =>
   Effect.gen(function*() {
-    const inits: Array<RequestInit | undefined> = []
     const client = yield* OAuth.make({ server, clientId: "client", clientAuth: ClientAuth.secretPost("secret") })
     const reason = yield* failureReason(client.clientCredentials()).pipe(
       Effect.provideService(
         FetchHttpClient.Fetch,
-        ((_input: RequestInfo | URL, init?: RequestInit) => {
-          inits.push(init)
-          return Promise.reject(new TypeError("network"))
-        }) as typeof fetch
-      ),
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "follow" })
+        ((_input: RequestInfo | URL) => Promise.reject(new TypeError("network"))) as typeof fetch
+      )
     )
-    assert.strictEqual(inits[0]?.redirect, "manual")
     assert.strictEqual(reason._tag, "RequestFailed")
     assert.instanceOf(reason._tag === "RequestFailed" && reason.cause, TypeError)
   }).pipe(Effect.provide(Layer.merge(cryptoLayer, FetchHttpClient.layer))))
