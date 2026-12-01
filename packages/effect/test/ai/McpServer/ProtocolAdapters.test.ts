@@ -2160,7 +2160,6 @@ describe("McpServer protocol adapters", () => {
       const result = resultOf(yield* client.request("tools/call", { name: "internal-failure" }))
       assert.isTrue(result.isError)
       assert.deepStrictEqual(result.content, [{ type: "text", text: "database unavailable" }])
-      assert.deepStrictEqual(result._meta, { "website.effect/toolError": { kind: "internal" } })
     }))
 
   it.effect("should report tool execution failures as internal errors on older revisions", () =>

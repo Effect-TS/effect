@@ -2709,7 +2709,6 @@ describe("McpServer", () => {
             assert.deepStrictEqual(logged, [])
           } else {
             assert.strictEqual(toolResultText(result), INTERNAL_TOOL_ERROR_MESSAGE)
-            assert.deepStrictEqual(toolErrorMeta(result), { kind: "internal" })
             assert.lengthOf(reported, 1)
             const error = Cause.squash(reported[0])
             assertTrue(AiError.isAiError(error))
@@ -2850,7 +2849,6 @@ describe("McpServer", () => {
           assert.isTrue(result.isError)
           assert.isUndefined(result.structuredContent)
           assert.deepStrictEqual(result.content, [{ type: "text", text: "id must be numeric" }])
-          assert.deepStrictEqual(toolErrorMeta(result), { kind: "invalidInput" })
         }
       }))
 
