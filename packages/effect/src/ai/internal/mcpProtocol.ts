@@ -140,6 +140,9 @@ export const requireCompleteOperation = <A>(
     ? Effect.succeed(outcome.value)
     : Effect.fail(new McpCore.UnsupportedByProtocol({ protocolVersion, feature: "Client input" }))
 
+/**
+ * @internal
+ */
 export const toolErrorResult = (
   content: PublicMcpSchema.CallToolResult["content"],
   info: PublicMcpSchema.ToolErrorInfo
