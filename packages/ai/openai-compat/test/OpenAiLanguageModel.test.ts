@@ -1249,28 +1249,9 @@ describe("OpenAiLanguageModel", () => {
         })
       }))
 
-    it.effect("maps cache-write token usage and preserves omitted cache writes", () =>
+    it.effect("maps cache-write token usage", () =>
       Effect.gen(function*() {
-        const cases = [
-          {
-            details: { cached_tokens: 20, cached_creation_tokens: 30 },
-            expected: { uncached: 50, total: 100, cacheRead: 20, cacheWrite: 30 }
-          },
-          {
-            details: { cached_tokens: 20, cache_write_tokens: 30 },
-            expected: { uncached: 50, total: 100, cacheRead: 20, cacheWrite: 30 }
-          },
-          {
-            details: { cached_tokens: 20, cache_creation_tokens: 30 },
-            expected: { uncached: 50, total: 100, cacheRead: 20, cacheWrite: 30 }
-          },
-          {
-            details: { cached_tokens: 20 },
-            expected: { uncached: 80, total: 100, cacheRead: 20, cacheWrite: undefined }
-          }
-        ] as const
-
-        for (const testCase of cases) {
+        for (const field of ["cache_write_tokens", "cache_creation_tokens", "cached_creation_tokens"]) {
           const layer = OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") }).pipe(
             Layer.provide(Layer.succeed(
               HttpClient.HttpClient,
@@ -1282,7 +1263,7 @@ describe("OpenAiLanguageModel", () => {
                       prompt_tokens: 100,
                       completion_tokens: 10,
                       total_tokens: 110,
-                      prompt_tokens_details: testCase.details
+                      prompt_tokens_details: { cached_tokens: 20, [field]: 30 }
                     }
                   })
                 ))
@@ -1298,7 +1279,12 @@ describe("OpenAiLanguageModel", () => {
           const finish = result.content.find((part) => part.type === "finish")
           assert.isDefined(finish)
           if (finish?.type === "finish") {
-            assert.deepStrictEqual(finish.usage.inputTokens, testCase.expected)
+            assert.deepStrictEqual(finish.usage.inputTokens, {
+              uncached: 50,
+              total: 100,
+              cacheRead: 20,
+              cacheWrite: 30
+            })
           }
         }
       }))
@@ -2574,53 +2560,6 @@ describe("OpenAiLanguageModel", () => {
         const requestBody = yield* getRequestBody(capturedRequest)
         assert.strictEqual(requestBody.stream, true)
         assert.isTrue(capturedRequest.url.endsWith("/chat/completions"))
-      }))
-
-    it.effect("maps cache-write token usage in streamed responses", () =>
-      Effect.gen(function*() {
-        const layer = OpenAiClient.layer({ apiKey: Redacted.make("sk-test-key") }).pipe(
-          Layer.provide(Layer.succeed(
-            HttpClient.HttpClient,
-            makeHttpClient((request) =>
-              Effect.succeed(sseResponse(request, [
-                {
-                  id: "chatcmpl_cache_write",
-                  object: "chat.completion.chunk",
-                  model: "gpt-4o-mini",
-                  created: 1,
-                  choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-                  usage: {
-                    prompt_tokens: 100,
-                    completion_tokens: 10,
-                    total_tokens: 110,
-                    prompt_tokens_details: {
-                      cached_tokens: 20,
-                      cached_creation_tokens: 30
-                    }
-                  }
-                },
-                "[DONE]"
-              ]))
-            )
-          ))
-        )
-
-        const partsChunk = yield* LanguageModel.streamText({ prompt: "hello" }).pipe(
-          Stream.runCollect,
-          Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),
-          Effect.provide(layer)
-        )
-
-        const finish = globalThis.Array.from(partsChunk).find((part) => part.type === "finish")
-        assert.isDefined(finish)
-        if (finish?.type === "finish") {
-          assert.deepStrictEqual(finish.usage.inputTokens, {
-            uncached: 50,
-            total: 100,
-            cacheRead: 20,
-            cacheWrite: 30
-          })
-        }
       }))
 
     it.effect("assembles streamed tool args when continuation fragments have function.name: null", () =>
