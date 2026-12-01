@@ -983,11 +983,13 @@ export const retry: {
  * transient, and is ignored in "response-only" mode.
  *
  * A `Retry-After` header on a transient response, or on the response of a
- * status code error, sets the minimum delay before the next attempt. Set
- * `maxRetryAfter` to stop retrying without sleeping when a valid `Retry-After`
- * header exceeds that duration (returning the last response or surfacing the
- * original error). It does not cap the caller's `schedule` or act as a total
- * timeout.
+ * status code error, sets the minimum delay before the next attempt.
+ *
+ * Set `maxRetryAfter` to stop retries before sleeping when a valid `Retry-After`
+ * exceeds the limit. The client returns the last response or fails with the
+ * original error; failures from the caller's `schedule` still propagate.
+ * A delay equal to the limit is honored. Missing or invalid headers use the
+ * caller's schedule. The limit does not cap schedule delays or set a total timeout.
  *
  * @stability unstable
  * @category error handling

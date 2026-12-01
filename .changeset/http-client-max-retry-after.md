@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add an opt-in `maxRetryAfter` option to `HttpClient.retryTransient` to stop retrying without sleeping when a valid `Retry-After` header exceeds the configured limit.
+Add an optional `maxRetryAfter` limit to `HttpClient.retryTransient`. A valid `Retry-After` above the limit stops retries before sleeping.

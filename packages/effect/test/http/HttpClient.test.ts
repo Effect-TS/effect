@@ -1054,11 +1054,9 @@ Missing key
       }))
 
     it.effect.each([
-      // a header at maxRetryAfter is still honored
       { name: "seconds", header: "1", status: 503, delay: 1_000, maxRetryAfter: Duration.seconds(1) },
       { name: "a five-minute Retry-After", header: "300", status: 429, delay: 300_000 },
       { name: "HTTP date on an errors-only retry", header: "date", status: 429, delay: 30_000 },
-      // maxRetryAfter does not cap the caller's schedule
       {
         name: "a longer schedule",
         header: "5",
@@ -1122,7 +1120,7 @@ Missing key
             })
           )
 
-          // Completes without advancing TestClock, proving no sleep was scheduled.
+          // A retry sleep would block here because TestClock is not advanced.
           const request = retryClient.get("http://test/")
           if (header === "date") {
             const error = yield* Effect.flip(request)
