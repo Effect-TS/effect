@@ -341,6 +341,7 @@ export class Instance {
   declare reading: unknown
   declare kept:
     | {
+      round: number
       readonly done: () => void
       readonly parked: () => ReadonlyArray<Rec>
       /** Whether a child the instance keeps is written by its view. */
@@ -965,6 +966,11 @@ export const authorOf = (inst: Instance): Instance =>
     ? inst.parent!
     : inst
 
+// A round is one outermost render an author writes, its own or a closure's.
+const write = (by: Instance): void => {
+  if (by.writing++ === 0 && by.kept !== undefined) by.kept.round++
+}
+
 const start = (inst: Instance): Rec | undefined => {
   let first: Next
   const component = inst.component
@@ -999,7 +1005,7 @@ const start = (inst: Instance): Rec | undefined => {
     const tree = viewOf(inst)
     if (tree === undefined) return undefined
     let rendered: Rec
-    by.writing++
+    write(by)
     try {
       rendered = create(by, tree)
       if (dev && shown !== fallbacks) checkShown(inst.path, [rendered])
@@ -1032,7 +1038,7 @@ const render = (inst: Instance): void => {
   const by = authorOf(inst)
   slot = by === inst ? undefined : inst.path
   busy++
-  by.writing++
+  write(by)
   try {
     inst.component["~render"]?.(inst)
     const tree = viewOf(inst)

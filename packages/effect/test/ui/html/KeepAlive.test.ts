@@ -2,10 +2,10 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Context, Deferred, Effect, Layer, Schema, SchemaGetter, SchemaIssue } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Component, Query } from "effect/ui"
+import { Component, Query, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
-import { ssr } from "effect/ui/html/testing"
-import { TestHost } from "effect/ui/testing"
+import { HtmlPlay, ssr } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
 import { collectGarbage } from "../utils/gc.ts"
 
 let inits = { avatar: 0, profile: 0, badge: 0 }
@@ -1829,6 +1829,59 @@ describe("keep-alive children of a headless child", () => {
           undefined
         ])
       }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "moves a kept child repeatedly when only the headless child reruns its view closure",
+    () =>
+      Effect.gen(function*() {
+        let barInits = 0
+        const ProviderMessage = UiSchema.TaggedEnum({ Bumped: {} })
+        const Provider = Html.component({
+          name: "Provider",
+          model: Schema.Number,
+          message: ProviderMessage,
+          shares: { value: ({ model }) => ({ n: model }), receives: ["Bumped"] }
+        }).make({
+          init: () => 0,
+          update: ($) => $.model + 1,
+          parts: (_, model) => ({ n: model })
+        })
+        const BarMessage = UiSchema.TaggedEnum({ ClickedBump: {} })
+        const Bar = Html.component({
+          name: "Bar",
+          model: Schema.Null,
+          message: BarMessage
+        }).make({
+          init: () => {
+            barInits++
+            return null
+          },
+          update: ($) => $.send(Provider, ProviderMessage.Bumped()),
+          view: (h) => h.button.on("click", BarMessage.ClickedBump()).children("bump")
+        })
+        const App = Html.component({
+          name: "App",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) =>
+            h.main(Provider(h, {
+              view: (p) =>
+                p.n % 2 === 0
+                  ? h.div.children(h.keepAlive((s) => Bar(s, { key: "bar" })))
+                  : h.section.children(h.keepAlive((s) => Bar(s, { key: "bar" })))
+            }))
+        })
+        const play = yield* HtmlPlay.make(App, {})
+        yield* play.click("bump")
+        yield* play.expect(Locator.inside(Locator.tag("section"), Locator.tag("button"))).toExist()
+        yield* play.click("bump")
+        assert.strictEqual(barInits, 1)
+        yield* play.expect(Locator.inside(Locator.tag("div"), Locator.tag("button"))).toExist()
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
   )
 })
 
