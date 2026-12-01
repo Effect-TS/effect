@@ -145,6 +145,10 @@ describe("String", () => {
     it("returns unchanged if no match", () => {
       strictEqual(pipe("abc", S.replace("z", "x")), "abc")
     })
+
+    it("data-first", () => {
+      strictEqual(S.replace("abab", "b", "c"), "acab")
+    })
   })
 
   describe("trim", () => {
@@ -176,6 +180,13 @@ describe("String", () => {
 
     it("no arguments returns full string", () => {
       strictEqual(pipe("hello", S.slice()), "hello")
+      strictEqual(pipe("hello", S.slice(undefined, 2)), "he")
+    })
+
+    it("data-first", () => {
+      strictEqual(S.slice("abcd", 1, 3), "bc")
+      strictEqual(S.slice("hello"), "hello")
+      strictEqual(S.slice("hello", undefined, 2), "he")
     })
   })
 
@@ -251,6 +262,12 @@ describe("String", () => {
     it("starts searching at the given position", () => {
       assertFalse(pipe("hello", S.includes("hel", 1)))
       assertTrue(pipe("hello", S.includes("ell", 1)))
+      assertTrue(pipe("hello", S.includes("hel", undefined)))
+    })
+
+    it("data-first", () => {
+      assertTrue(S.includes("hello world", "world"))
+      assertFalse(S.includes("hello", "hel", 1))
     })
   })
 
@@ -266,6 +283,11 @@ describe("String", () => {
     it("checks the prefix at the given position", () => {
       assertTrue(pipe("hello world", S.startsWith("world", 6)))
     })
+
+    it("data-first", () => {
+      assertTrue(S.startsWith("hello world", "hello"))
+      assertTrue(S.startsWith("hello world", "world", 6))
+    })
   })
 
   describe("endsWith", () => {
@@ -279,6 +301,11 @@ describe("String", () => {
 
     it("checks the suffix at the given end position", () => {
       assertTrue(pipe("hello world", S.endsWith("hello", 5)))
+    })
+
+    it("data-first", () => {
+      assertTrue(S.endsWith("hello world", "world"))
+      assertTrue(S.endsWith("hello world", "hello", 5))
     })
   })
 
@@ -303,6 +330,11 @@ describe("String", () => {
 
     it("extracts from start to end", () => {
       strictEqual(pipe("abcd", S.substring(1)), "bcd")
+    })
+
+    it("data-first", () => {
+      strictEqual(S.substring("abcd", 1), "bcd")
+      strictEqual(S.substring("abcd", 1, 3), "bc")
     })
   })
 
@@ -352,6 +384,10 @@ describe("String", () => {
     it("returns none when not found", () => {
       assertNone(pipe("abbbc", S.indexOf("z")))
     })
+
+    it("data-first", () => {
+      assertSome(S.indexOf("abbbc", "b"), 1)
+    })
   })
 
   describe("lastIndexOf", () => {
@@ -362,6 +398,10 @@ describe("String", () => {
     it("returns none when not found", () => {
       assertNone(pipe("abbbc", S.lastIndexOf("z")))
     })
+
+    it("data-first", () => {
+      assertSome(S.lastIndexOf("abbbc", "b"), 3)
+    })
   })
 
   describe("localeCompare", () => {
@@ -369,6 +409,19 @@ describe("String", () => {
       strictEqual(pipe("a", S.localeCompare("b")), -1)
       strictEqual(pipe("b", S.localeCompare("a")), 1)
       strictEqual(pipe("a", S.localeCompare("a")), 0)
+    })
+
+    it("data-first", () => {
+      strictEqual(S.localeCompare("a", "b"), -1)
+    })
+
+    it("forwards locales and options in both forms", () => {
+      strictEqual(pipe("ä", S.localeCompare("z", ["de"])), -1)
+      strictEqual(pipe("ä", S.localeCompare("z", ["sv"])), 1)
+      strictEqual(S.localeCompare("ä", "z", ["de"]), -1)
+      strictEqual(S.localeCompare("ä", "z", ["sv"]), 1)
+      strictEqual(pipe("2", S.localeCompare("10", undefined, { numeric: true })), -1)
+      strictEqual(S.localeCompare("2", "10", undefined, { numeric: true }), -1)
     })
   })
 
@@ -382,11 +435,22 @@ describe("String", () => {
     it("returns none when the pattern does not match", () => {
       assertNone(pipe("hello", S.match(/x/)))
     })
+
+    it("data-first", () => {
+      const result = S.match("hello", /l+/)
+      assert(Option.isSome(result))
+      strictEqual(result.value[0], "ll")
+    })
   })
 
   describe("matchAll", () => {
     it("returns all matches", () => {
       const result = Array.from(pipe("hello world", S.matchAll(/l/g)))
+      strictEqual(result.length, 3)
+    })
+
+    it("data-first", () => {
+      const result = Array.from(S.matchAll("hello world", /l/g))
       strictEqual(result.length, 3)
     })
   })
@@ -411,6 +475,11 @@ describe("String", () => {
 
     it("does not truncate if already longer", () => {
       strictEqual(pipe("hello", S.padEnd(3)), "hello")
+    })
+
+    it("data-first", () => {
+      strictEqual(S.padEnd("a", 5), "a    ")
+      strictEqual(S.padEnd("a", 5, "_"), "a____")
     })
   })
 
@@ -452,6 +521,11 @@ describe("String", () => {
     it("does not truncate if already longer", () => {
       strictEqual(pipe("hello", S.padStart(3)), "hello")
     })
+
+    it("data-first", () => {
+      strictEqual(S.padStart("a", 5), "    a")
+      strictEqual(S.padStart("a", 5, "_"), "____a")
+    })
   })
 
   describe("repeat", () => {
@@ -465,6 +539,10 @@ describe("String", () => {
       strictEqual(pipe("ab", S.repeat(-1)), "")
       strictEqual(pipe("ab", S.repeat(Number.NaN)), "")
     })
+
+    it("data-first", () => {
+      strictEqual(S.repeat("ab", 3), "ababab")
+    })
   })
 
   describe("replaceAll", () => {
@@ -474,6 +552,10 @@ describe("String", () => {
 
     it("replaces all occurrences with regex", () => {
       strictEqual(pipe("ababb", S.replaceAll(/b/g, "c")), "acacc")
+    })
+
+    it("data-first", () => {
+      strictEqual(S.replaceAll("ababb", "b", "c"), "acacc")
     })
   })
 
