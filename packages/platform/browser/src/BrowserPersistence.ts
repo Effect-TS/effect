@@ -20,11 +20,6 @@ import * as Persistence from "effect/persistence/Persistence"
 /**
  * Creates a `BackingPersistence` layer backed by IndexedDB, optionally using the provided database name.
  *
- * **When to use**
- *
- * Use when composing persistence manually and the lower-level
- * `BackingPersistence` service should be backed by browser IndexedDB.
- *
  * **Details**
  *
  * The database name defaults to `"effect_persistence"`. Entries are stored by
@@ -33,7 +28,7 @@ import * as Persistence from "effect/persistence/Persistence"
  *
  * **Gotchas**
  *
- * Layer acquisition reports `PersistenceError` if IndexedDB cannot be opened.
+ * Building the layer can fail with `PersistenceError` if IndexedDB cannot be opened.
  * Acquisition can be interrupted while waiting for an open request.
  * Connections close on `versionchange` so other tabs can upgrade or delete the
  * database. Store operations report `PersistenceError` for IndexedDB request,
@@ -77,6 +72,11 @@ const storeIdIndexName = "storeId"
 
 /**
  * Creates a `Persistence` layer backed by IndexedDB, optionally using the provided database name.
+ *
+ * Building the layer can fail with `PersistenceError` if IndexedDB cannot be opened.
+ * The database name defaults to `"effect_persistence"`.
+ *
+ * @see {@link layerBackingIndexedDb} for connection lifecycle and store failure behavior
  *
  * @stability unstable
  * @category layers
@@ -129,7 +129,7 @@ const openDatabase = (database: string): Effect.Effect<IDBDatabase, Persistence.
 
     return Effect.sync(() => {
       interrupted = true
-      // Close if `onsuccess` delivered a connection before the fiber resumed and registered its scope finalizer.
+      // Interruption can occur after `onsuccess` but before the scope finalizer is registered.
       db?.close()
     })
   })
@@ -280,8 +280,7 @@ const abortTransaction = (transaction: IDBTransaction): void => {
   }
 }
 
-// A failed request aborts its transaction with the request's error, so
-// `onabort` reports request, constraint, and quota failures.
+// Request errors abort the transaction, so `onabort` also reports request failures.
 const withEntriesTransaction = <A = void>(
   db: IDBDatabase,
   mode: IDBTransactionMode,
