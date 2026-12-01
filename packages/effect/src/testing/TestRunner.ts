@@ -39,6 +39,7 @@
  * @since 4.1.8
  */
 import * as Cause from "../Cause.ts"
+import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
@@ -254,8 +255,8 @@ const makeOpenEvents = () => {
           break
       }
     },
-    // The tests fail as unfinished; the file reports the cause
-    end: (): Array<TestEvent.FileEvent> => [
+    // The tests fail as unfinished, at `timestamp`; the file reports the cause
+    end: (timestamp: number): Array<TestEvent.FileEvent> => [
       ...Array.from(tests.values(), ({ event, ...started }): TestEvent.FileEvent => ({
         ...started,
         event: {
@@ -264,16 +265,19 @@ const makeOpenEvents = () => {
           labels: event.labels,
           result: { _tag: "Failed", cause: Cause.die(new Error("did not finish: its file failed")) },
           duration: Duration.zero,
-          annotations: event.annotations
+          annotations: event.annotations,
+          timestamp
         }
       })),
       ...suites.reverse().map(({ event, ...started }): TestEvent.FileEvent => ({
         ...started,
-        event: { _tag: "SuiteEnded", id: event.id, labels: event.labels }
+        event: { _tag: "SuiteEnded", id: event.id, labels: event.labels, timestamp }
       }))
     ]
   }
 }
+
+const liveClock = Clock.Clock.defaultValue()
 
 const runJob = (
   pool: Pool,
@@ -308,20 +312,22 @@ const runJob = (
       Stream.onExit((exit) => pool.release(worker, isolate, Exit.isSuccess(exit)))
     )
   }))
-  return Stream.make<Array<TestEvent.RunEvent>>(
-    job.project === undefined ? { _tag: "FileStarted", file } : { _tag: "FileStarted", file, project: job.project }
-  ).pipe(
+  // the events of the runner itself, stamped with the live clock when they happen
+  const stamped = (make: (timestamp: number) => ReadonlyArray<TestEvent.RunEvent>) =>
+    Stream.fromIterableEffect(Effect.sync(() => make(liveClock.currentTimeMillisUnsafe())))
+  return stamped((timestamp) => [
+    job.project === undefined
+      ? { _tag: "FileStarted", file, timestamp }
+      : { _tag: "FileStarted", file, project: job.project, timestamp }
+  ]).pipe(
     Stream.concat(
       Stream.catchCause(events, (cause: Cause.Cause<unknown>) =>
         // an interruption has no errors, and stops the run rather than failing the file
         Cause.hasInterruptsOnly(cause) ?
           Stream.failCause(cause as Cause.Cause<never>) :
-          Stream.fromIterable<TestEvent.RunEvent>([
-            ...open.end(),
-            { _tag: "FileFailed", file, cause }
-          ]))
+          stamped((timestamp) => [...open.end(timestamp), { _tag: "FileFailed", file, cause, timestamp }]))
     ),
-    Stream.concat(Stream.make<Array<TestEvent.RunEvent>>({ _tag: "FileEnded", file }))
+    Stream.concat(stamped((timestamp) => [{ _tag: "FileEnded", file, timestamp }]))
   )
 }
 

@@ -114,6 +114,13 @@ export const testRunner = Test.suite("TestRunner", [
     assert.strictEqual(summary.failed, 1)
     assert.include(Cause.pretty((summary.failures[0] as TestEvent.FileFailed).cause), "no such file")
   }).pipe(Test.provide(inMemory(files))),
+  Test.test("the runner stamps the events of files with the live clock", function*() {
+    const before = Date.now()
+    const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts")]))
+    const after = Date.now()
+    const timestamps = events.map((event) => event._tag === "FileEvent" ? event.event.timestamp : event.timestamp)
+    assert.isTrue(timestamps.every((timestamp) => timestamp >= before && timestamp <= after), String(timestamps))
+  }).pipe(Test.provide(inMemory(files))),
   Test.test("when a worker fails, the tests and suites its file started end, then the file fails", function*() {
     const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts")]))
     assert.deepStrictEqual(events.map(describeEvent), [
@@ -137,11 +144,12 @@ export const testRunner = Test.suite("TestRunner", [
         Effect.succeed(TestRpc.Client.of({
           codecFor: RpcSerialization.json.codecFor,
           Run: () =>
-            Stream.make({ _tag: "SuiteStarted" as const, id: "", labels: [] }, {
+            Stream.make({ _tag: "SuiteStarted" as const, id: "", labels: [], timestamp: 0 }, {
               _tag: "TestStarted" as const,
               id: "adds",
               labels: ["adds"],
-              annotations: {}
+              annotations: {},
+              timestamp: 0
             }).pipe(Stream.concat(Stream.fail(
               new RpcClientError.RpcClientError({
                 reason: new RpcClientError.RpcClientDefect({ message: "worker exited", cause: undefined })

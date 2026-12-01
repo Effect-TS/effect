@@ -166,6 +166,15 @@ export const testExecutor = Test.suite("TestExecutor", [
           assert.isUndefined(Context.getOrUndefined(Cause.reasonAnnotations(reason), Cause.StackTrace))
         }
       }),
+      Test.test("events are stamped with the live clock, whatever clock the tests run with", function*() {
+        const before = Date.now()
+        const spec = Test.suite("s", [Test.test("a", TestClock.adjust("1 hour"))])
+        const events = yield* Stream.runCollect(TestExecutor.stream(spec))
+        const after = Date.now()
+        const timestamps = events.map((event) => event.timestamp)
+        assert.isTrue(timestamps.every((timestamp) => timestamp >= before && timestamp <= after), String(timestamps))
+        assert.deepStrictEqual(timestamps, [...timestamps].sort((a, b) => a - b))
+      }),
       Test.test("Test.live runs tests with the live clock instead", function*() {
         const now = Test.test(
           "is not at zero",

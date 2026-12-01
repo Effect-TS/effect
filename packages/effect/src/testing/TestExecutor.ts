@@ -233,13 +233,20 @@ export interface EnvironmentOptions {
   readonly environment?: Layer.Layer<never> | undefined
 }
 
+// An event before it is stamped with when it happened
+type Unstamped = TestEvent.Event extends infer E ? E extends unknown ? Omit<E, "timestamp"> : never : never
+
+// Stamps an event with the live clock, whatever clock the tests run with
+const stamp = (event: Unstamped): TestEvent.Event =>
+  ({ ...event, timestamp: liveClock.currentTimeMillisUnsafe() }) as TestEvent.Event
+
 // What every part of one run shares.
 interface RunState {
   readonly environment: Layer.Layer<never>
   readonly selection: Selection | undefined
   readonly bail: number | undefined
   failures: number
-  readonly emit: (event: TestEvent.Event) => Effect.Effect<void>
+  readonly emit: (event: Unstamped) => Effect.Effect<void>
 }
 
 interface Position {
@@ -482,7 +489,7 @@ const walkSpecs = (
         { _tag: "SuiteFailed", id: "", labels: [], cause: Cause.fail(new NoTestsError()) },
         { _tag: "SuiteEnded", id: "", labels: [] }
       ] as const,
-      emit,
+      (event) => Effect.suspend(() => emit(stamp(event))),
       { discard: true }
     )
   }
@@ -496,7 +503,7 @@ const walkSpecs = (
         if (event._tag === "SuiteFailed" || (event._tag === "TestEnded" && event.result._tag === "Failed")) {
           run.failures++
         }
-        return emit(event)
+        return emit(stamp(event))
       })
   }
   const at: Position = {

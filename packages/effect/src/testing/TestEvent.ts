@@ -5,6 +5,10 @@
  *
  * **Details**
  *
+ * - Every event has a `timestamp`: when it happened, in milliseconds since
+ *   the epoch, on the live clock of the process that reported it, whatever
+ *   clock the tests run with. A {@link FileEvent} keeps the timestamp of the
+ *   event it carries.
  * - `TestExecutor` reports {@link Event}s as it runs specs.
  * - `TestRunner` reports {@link RunEvent}s as it runs files on workers: each
  *   file starts, reports the events of its specs as they crossed from its
@@ -36,7 +40,8 @@ import * as TestResult from "./TestResult.ts"
  */
 export const SuiteStarted = Schema.TaggedStruct("SuiteStarted", {
   id: Schema.String,
-  labels: Schema.Array(Schema.String)
+  labels: Schema.Array(Schema.String),
+  timestamp: Schema.Number
 })
 
 /**
@@ -59,7 +64,8 @@ export type SuiteStarted = typeof SuiteStarted.Type
  */
 export const SuiteEnded = Schema.TaggedStruct("SuiteEnded", {
   id: Schema.String,
-  labels: Schema.Array(Schema.String)
+  labels: Schema.Array(Schema.String),
+  timestamp: Schema.Number
 })
 
 /**
@@ -82,7 +88,8 @@ export type SuiteEnded = typeof SuiteEnded.Type
 export const SuiteFailed = Schema.TaggedStruct("SuiteFailed", {
   id: Schema.String,
   labels: Schema.Array(Schema.String),
-  cause: TestResult.FailureCause
+  cause: TestResult.FailureCause,
+  timestamp: Schema.Number
 })
 
 /**
@@ -113,6 +120,7 @@ export interface TestStarted<out A = TestAnnotation.AnnotationMap> {
   readonly id: string
   readonly labels: ReadonlyArray<string>
   readonly annotations: A
+  readonly timestamp: number
 }
 
 /**
@@ -136,6 +144,7 @@ export interface TestEnded<out A = TestAnnotation.AnnotationMap> {
   readonly result: TestResult.Result
   readonly duration: Duration.Duration
   readonly annotations: A
+  readonly timestamp: number
 }
 
 /**
@@ -168,14 +177,16 @@ export const PartialEvent: Schema.Codec<PartialEvent, unknown> = Schema.Union([
   Schema.TaggedStruct("TestStarted", {
     id: Schema.String,
     labels: Schema.Array(Schema.String),
-    annotations: TestAnnotation.Encoded
+    annotations: TestAnnotation.Encoded,
+    timestamp: Schema.Number
   }),
   Schema.TaggedStruct("TestEnded", {
     id: Schema.String,
     labels: Schema.Array(Schema.String),
     result: TestResult.Result,
     duration: Schema.Duration,
-    annotations: TestAnnotation.Encoded
+    annotations: TestAnnotation.Encoded,
+    timestamp: Schema.Number
   })
 ])
 
@@ -267,6 +278,7 @@ export interface FileStarted {
   readonly _tag: "FileStarted"
   readonly file: string
   readonly project?: string | undefined
+  readonly timestamp: number
 }
 
 /**
@@ -309,6 +321,7 @@ export interface FileFailed {
   readonly _tag: "FileFailed"
   readonly file: string
   readonly cause: Cause.Cause<unknown>
+  readonly timestamp: number
 }
 
 /**
@@ -322,6 +335,7 @@ export interface FileFailed {
 export interface FileEnded {
   readonly _tag: "FileEnded"
   readonly file: string
+  readonly timestamp: number
 }
 
 /**
