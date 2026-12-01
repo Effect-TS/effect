@@ -131,10 +131,7 @@ export default defineConfig({
             : [])
         ]
       ),
-      // Vitest starts one Vite server per project, and each keeps its own
-      // transformed copy of every module its tests reach, including the effect
-      // sources. Packages that need no config of their own share this project so
-      // those copies are held once.
+      // Share one Vite server to avoid caching transformed modules per package.
       ...project(
         "packages",
         ".",
