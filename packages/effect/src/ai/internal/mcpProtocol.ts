@@ -141,6 +141,21 @@ export const requireCompleteOperation = <A>(
     : Effect.fail(new McpCore.UnsupportedByProtocol({ protocolVersion, feature: "Client input" }))
 
 /**
+ * Reports a rejected input or execution failure as a classified tool result,
+ * for revisions from 2025-11-25 that return them as `isError` results.
+ *
+ * @internal
+ */
+export const toolErrorResult = (error: McpCore.InvalidToolInput | McpCore.ToolExecutionError) =>
+  PublicMcpSchema.CallToolResult.make({
+    content: [PublicMcpSchema.TextContent.make({ type: "text", text: error.message })],
+    isError: true,
+    _meta: {
+      [PublicMcpSchema.TOOL_ERROR_META_KEY]: { kind: error._tag === "InvalidToolInput" ? "invalidInput" : "internal" }
+    }
+  })
+
+/**
  * Projects boolean property schemas to equivalent objects for pre-June adapters.
  * Their dated tool descriptors require object-valued direct property schemas.
  *

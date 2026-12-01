@@ -2022,6 +2022,49 @@ export class CallToolResult extends Schema.Class<CallToolResult>("@effect/ai/Mcp
 }) {}
 
 /**
+ * The `_meta` key under which `McpServer` classifies an `isError` tool result
+ * as a {@link ToolErrorInfo}.
+ *
+ * @stability unstable
+ * @category constants
+ * @since 4.2.0
+ */
+export const TOOL_ERROR_META_KEY = "website.effect/toolError" as const
+
+/**
+ * Schema for the classification `McpServer` attaches to an `isError` tool
+ * result under {@link TOOL_ERROR_META_KEY}.
+ *
+ * **Details**
+ *
+ * - `failure`: a declared failure of a toolkit tool. `tag` is the failure's
+ *   `_tag`, when it has one.
+ * - `invalidInput`: the arguments were rejected, by schema validation or by
+ *   the handler failing with {@link InvalidParams}. Revisions before
+ *   `2025-11-25` report these as JSON-RPC errors instead.
+ * - `internal`: an undeclared failure or defect, with its details scrubbed.
+ *
+ * Results a handler marks with `isError` itself are not classified.
+ *
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.0
+ */
+export const ToolErrorInfo = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("failure"), tag: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ kind: Schema.Literals(["invalidInput", "internal"]) })
+])
+
+/**
+ * The classification of an `isError` tool result.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export type ToolErrorInfo = typeof ToolErrorInfo.Type
+
+/**
  * Represents a client request to invoke a tool provided by the server.
  *
  * **When to use**

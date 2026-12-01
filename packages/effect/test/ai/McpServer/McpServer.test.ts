@@ -4632,11 +4632,19 @@ describe("McpServer", () => {
         )
         assert.deepStrictEqual(
           (yield* harness.sendRequest("tools/call", { name: "Invalid", arguments: {} })).result,
-          { content: [{ type: "text", text: "Missing id" }], isError: true }
+          {
+            content: [{ type: "text", text: "Missing id" }],
+            isError: true,
+            _meta: { "website.effect/toolError": { kind: "invalidInput" } }
+          }
         )
         assert.deepStrictEqual(
           (yield* harness.sendRequest("tools/call", { name: "Broken", arguments: {} })).result,
-          { content: [{ type: "text", text: "Upstream failed" }], isError: true }
+          {
+            content: [{ type: "text", text: "Upstream failed" }],
+            isError: true,
+            _meta: { "website.effect/toolError": { kind: "internal" } }
+          }
         )
 
         state.failList = true
