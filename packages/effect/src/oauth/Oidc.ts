@@ -1777,7 +1777,7 @@ export const layerVerifierRemote = (
  * Ensures `"openid"` is included idempotently in `scopes`, resolves one
  * `nonce` (caller-supplied `options.nonce` or a fresh 256-bit random value),
  * generates a 256-bit `state` and optional PKCE `S256` pair (`pkce` defaults
- * to `true`, `requireAdvertisedPkce` defaults to `true`), and delegates to
+ * to `true`, `requireAdvertisedPkce` defaults to `false`), and delegates to
  * `client.prepareAuthorization` so URL and transaction come from one metadata
  * snapshot.
  *
@@ -1827,7 +1827,7 @@ export const authorize = Effect.fnUntraced(function*(
     scopes,
     nonce,
     state,
-    requireAdvertisedPkce: options.requireAdvertisedPkce ?? true,
+    requireAdvertisedPkce: options.requireAdvertisedPkce ?? false,
     ...(pkce === undefined ? {} : { pkce })
   })
 })

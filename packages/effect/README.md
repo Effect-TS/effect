@@ -99,7 +99,7 @@ Applications own callback routes, transaction and token storage, and sessions. T
 import { Effect, Layer, Redacted } from "effect"
 import { Digest, SecureRandom, Signature } from "effect/crypto"
 import { FetchHttpClient } from "effect/http"
-import { ClientAuth, Discovery, Grant, OAuth, Oidc } from "effect/oauth"
+import { ClientAuth, Discovery, Grant, OAuth, OAuthError, Oidc } from "effect/oauth"
 
 const clientId = "client-id"
 
@@ -124,7 +124,16 @@ const finish = Effect.fnUntraced(function*(callbackUrl: string, transaction: OAu
   const callback = yield* OAuth.callbackParamsFromQuery(callbackUrl)
   const { code } = yield* OAuth.validateCallback(callback, transaction)
   const tokens = yield* client.exchange(Grant.fromTransaction(code, transaction))
-  const identity = tokens.idToken === undefined ? undefined : yield* verifier.verify(tokens.idToken, {
+  if (tokens.idToken === undefined) {
+    return yield* new OAuthError.OAuthError({
+      reason: new OAuthError.InvalidResponse({
+        endpoint: "token",
+        status: 200,
+        description: "OIDC token response did not include an id_token"
+      })
+    })
+  }
+  const identity = yield* verifier.verify(tokens.idToken, {
     nonce: transaction.nonce,
     maxAge: transaction.maxAge,
     requestedAt: transaction.requestedAt,

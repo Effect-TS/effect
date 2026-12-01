@@ -4,6 +4,7 @@
 // MIT notices in ../../THIRD_PARTY_NOTICES.md.
 import { assert, it } from "@effect/vitest"
 import * as Cause from "effect/Cause"
+import * as Clock from "effect/Clock"
 import * as DateTime from "effect/DateTime"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
@@ -15,6 +16,7 @@ import * as UrlParams from "effect/http/UrlParams"
 import { Jwk, Jwt } from "effect/jose"
 import * as Layer from "effect/Layer"
 import { ClientAuth, Discovery, Grant, OAuth, OAuthError, Oidc, Pkce } from "effect/oauth"
+import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
@@ -678,8 +680,9 @@ it.effect(
         nonce: Redacted.make("nonce"),
         codeChallenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
         maxAge: "0 seconds" as const,
+        prompt: "consent",
         resources: ["urn:one", "urn:two"],
-        parameters: { prompt: "consent", resource: "urn:legacy", audience: "api" }
+        parameters: { resource: "urn:legacy", audience: "api" }
       }
 
       const url = new URL(Redacted.value(yield* client.authorizationUrl(input)))
@@ -690,18 +693,28 @@ it.effect(
       assert.isNull(url.searchParams.get("response_mode"))
       assert.strictEqual(url.searchParams.get("code_challenge_method"), "S256")
       assert.strictEqual(url.searchParams.get("max_age"), "0")
+      assert.strictEqual(url.searchParams.get("prompt"), "consent")
       assert.deepStrictEqual(url.searchParams.getAll("resource"), [
         "urn:legacy",
         "urn:one",
         "urn:two"
       ])
       assert.strictEqual(url.searchParams.get("audience"), "api")
-      assertReason(
-        yield* client
-          .authorizationUrl({ ...input, parameters: { CLIENT_ID: "attacker" } })
-          .pipe(Effect.flip),
-        "InvalidArgument"
-      )
+      for (
+        const invalidOverride of [
+          { parameters: { CLIENT_ID: "attacker" } },
+          { parameters: { PROMPT: "none" } },
+          { parameters: { LOGIN_HINT: "user@example.com" } },
+          { prompt: "   " },
+          { prompt: "none login" },
+          { prompt: "login  consent" }
+        ]
+      ) {
+        assertReason(
+          yield* client.authorizationUrl({ ...input, ...invalidOverride }).pipe(Effect.flip),
+          "InvalidArgument"
+        )
+      }
       assertReason(
         yield* client
           .exchangeRaw(
@@ -1121,3 +1134,135 @@ for (const termination of ["caller", "timeout"] as const) {
       )
     }))
 }
+
+it.effect(
+  "preserves caller Clock, RequestInit, and omits construction ParentSpan during client.exchange",
+  () =>
+    Effect.gen(function*() {
+      const seenInits: Array<RequestInit | undefined> = []
+      const seenParents: Array<Option.Option<Tracer.AnySpan>> = []
+      const seenAssertions: Array<string> = []
+
+      const pair = yield* Jwk.generateKeyPair({ algorithm: "ES256" })
+      const privateKey = yield* Jwk.importPrivate(pair.privateKey, "ES256")
+
+      const customTracer = Tracer.make({
+        span: (spanOptions) => {
+          seenParents.push(spanOptions.parent)
+          return new Tracer.NativeSpan(spanOptions)
+        }
+      })
+
+      const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+        seenInits.push(init)
+        const body = new URLSearchParams(String(init?.body ?? ""))
+        seenAssertions.push(body.get("client_assertion") ?? "")
+        return Response.json(tokenBody)
+      }) as typeof globalThis.fetch
+
+      const baseClock = yield* Clock.Clock
+      const fixedClock = (millis: number): Clock.Clock => ({
+        ...baseClock,
+        currentTimeMillis: Effect.succeed(millis),
+        currentTimeMillisUnsafe: () => millis,
+        currentTimeNanos: Effect.succeed(BigInt(millis) * 1_000_000n),
+        currentTimeNanosUnsafe: () => BigInt(millis) * 1_000_000n
+      })
+
+      const client = yield* OAuth.make({
+        clientId: "client",
+        clientAuth: ClientAuth.privateKeyJwt(privateKey),
+        timeout: "1 second"
+      }).pipe(
+        Effect.withSpan("startup-layer-span"),
+        Effect.provide(Layer.merge(localDiscovery, FetchHttpClient.layer)),
+        Effect.provideService(Clock.Clock, fixedClock(1_700_000_000_000)),
+        Effect.provideService(FetchHttpClient.Fetch, fakeFetch),
+        Effect.provideService(FetchHttpClient.RequestInit, { integrity: "sha256-construction" })
+      )
+
+      yield* client.exchange(codeGrant).pipe(
+        Effect.provideService(Clock.Clock, fixedClock(1_800_000_000_000)),
+        Effect.withTracer(customTracer),
+        Effect.provideService(FetchHttpClient.RequestInit, { integrity: "sha256-caller" })
+      )
+
+      assert.strictEqual(seenInits[0]?.integrity, "sha256-caller")
+      assert.strictEqual(seenInits[0]?.redirect, "manual")
+      assert.isTrue(seenParents.length > 0)
+      for (const parent of seenParents) {
+        assert.isTrue(Option.isNone(parent))
+      }
+      const decoded = yield* Jwt.decodeUnverified(seenAssertions[0])
+      assert.strictEqual(decoded.claims.iat, 1_800_000_000)
+    }).pipe(Effect.provide(cryptoLayer))
+)
+
+it.effect(
+  "defaults issuerIdentification to optional when issuer is present and Oidc.authorize requireAdvertisedPkce to false",
+  () =>
+    Effect.gen(function*() {
+      const { code_challenge_methods_supported: _omitPkce, ...minimalMeta } = metadata
+
+      const statelessWithIssuer = yield* OAuth.prepareAuthorization({
+        authorizationEndpoint: minimalMeta.authorization_endpoint!,
+        clientId: "client",
+        issuer: minimalMeta.issuer,
+        redirectUri: "https://app.example/callback",
+        scopes: ["openid"],
+        state: Redacted.make("state-opt")
+      })
+
+      assert.strictEqual(statelessWithIssuer.transaction.issuerIdentification, "optional")
+
+      const client = yield* OAuth.make(options).pipe(
+        Effect.provide(Discovery.layerLocal(minimalMeta)),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          transport(() => Response.json(tokenBody))
+        )
+      )
+
+      // Oidc.authorize succeeds without code_challenge_methods_supported by default
+      // and defaults issuerIdentification to "optional".
+      const authorized = yield* Oidc.authorize({
+        redirectUri: "https://app.example/callback",
+        scopes: ["profile"]
+      }).pipe(Effect.provideService(OAuth.Client, client))
+
+      assert.strictEqual(authorized.transaction.issuerIdentification, "optional")
+
+      // Explicit requireAdvertisedPkce: true still rejects unadvertised PKCE.
+      assertReason(
+        yield* Oidc.authorize({
+          redirectUri: "https://app.example/callback",
+          scopes: ["profile"],
+          requireAdvertisedPkce: true
+        }).pipe(Effect.provideService(OAuth.Client, client), Effect.flip),
+        "InvalidArgument"
+      )
+
+      const state = Redacted.value(authorized.transaction.state)
+      const withMatchingIss = yield* OAuth.callbackParamsFromQuery(
+        `/callback?code=c1&state=${state}&iss=${encodeURIComponent(minimalMeta.issuer)}`
+      )
+      const withoutIss = yield* OAuth.callbackParamsFromQuery(`/callback?code=c1&state=${state}`)
+      const withWrongIss = yield* OAuth.callbackParamsFromQuery(
+        `/callback?code=c1&state=${state}&iss=${encodeURIComponent("https://wrong.example")}`
+      )
+
+      assert.strictEqual(
+        Redacted.value((yield* OAuth.validateCallback(withMatchingIss, authorized.transaction)).code),
+        "c1"
+      )
+      assert.strictEqual(
+        Redacted.value((yield* OAuth.validateCallback(withoutIss, authorized.transaction)).code),
+        "c1"
+      )
+      const mismatch = assertReason(
+        yield* OAuth.validateCallback(withWrongIss, authorized.transaction).pipe(Effect.flip),
+        "CallbackRejected"
+      )
+      assert.strictEqual(mismatch.reason, "issuerMismatch")
+    }).pipe(Effect.provide(cryptoLayer))
+)

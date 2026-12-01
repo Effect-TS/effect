@@ -37,6 +37,7 @@ import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Redacted from "../Redacted.ts"
 import * as Schema from "../Schema.ts"
+import * as Tracer from "../Tracer.ts"
 import * as ClientAuth from "./ClientAuth.ts"
 import * as Discovery from "./Discovery.ts"
 import * as Grant from "./Grant.ts"
@@ -320,6 +321,20 @@ const ResponseModeSchema = Schema.Literals(["query", "form_post"])
 const IssuerIdentificationSchema = Schema.Literals(["required", "optional", "unsupported"])
 const TokenTypeHintSchema = Schema.Literals(["access_token", "refresh_token"])
 
+const PromptSchema = V.text(256).check(
+  Schema.makeFilter((value) => {
+    if (value !== value.trim()) return false
+    const tokens = value.split(" ")
+
+    if (tokens.some((token) => token.length === 0 || !/^[\x21-\x7e]+$/u.test(token))) {
+      return false
+    }
+    if (new Set(tokens).size !== tokens.length) return false
+
+    return !(tokens.includes("none") && tokens.length > 1)
+  })
+)
+
 // Block only parameters directly managed by authorization URL assembly or
 // confidential client credentials; allow extensions such as `id_token_hint`,
 // `authorization_details`, `request_uri`, `request`, `login_hint_token`, etc.
@@ -336,7 +351,9 @@ const authorizationReservedParams: ReadonlySet<string> = new Set([
   "code_challenge_method",
   "nonce",
   "scope",
-  "max_age"
+  "max_age",
+  "prompt",
+  "login_hint"
 ])
 
 const AuthorizationParameters = V.ExtraParameters(authorizationReservedParams)
@@ -448,7 +465,7 @@ const parseSharedAuthOptions = Effect.fnUntraced(function*(options: {
 
   const prompt = options.prompt === undefined
     ? undefined
-    : yield* V.configuration(V.text(256), options.prompt, "Invalid prompt")
+    : yield* V.configuration(PromptSchema, options.prompt, "Invalid prompt")
 
   const loginHint = options.loginHint === undefined
     ? undefined
@@ -862,7 +879,8 @@ export const authorizationUrl = Effect.fnUntraced(function*(options: {
  * **Details**
  *
  * `issuer` is optional for pure OAuth 2.0 providers when `issuerIdentification`
- * is `"unsupported"` (the default when `issuer` is omitted).
+ * is `"unsupported"`. When omitted, `issuerIdentification` defaults to
+ * `"optional"` if `issuer` is provided and `"unsupported"` otherwise.
  *
  * @stability unstable
  * @category authorization
@@ -906,7 +924,7 @@ export const prepareAuthorization = Effect.fnUntraced(function*(options: {
   }
 
   const issuerIdentification = options.issuerIdentification === undefined
-    ? "unsupported"
+    ? issuer === undefined ? "unsupported" : "optional"
     : yield* V.configuration(
       IssuerIdentificationSchema,
       options.issuerIdentification,
@@ -1089,7 +1107,10 @@ export const make = Effect.fnUntraced(function*<R = never, RR = never>(
   const requestLimits = yield* parseTransportLimits(options)
   const discovery = yield* Discovery.Discovery
   const http = yield* Transport.capture
-  const authContext = yield* Effect.context<R | RR>()
+  const authContext = Context.omit(Tracer.ParentSpan)(yield* Effect.context<R | RR>()) as Context.Context<R | RR>
+  const withAuthContext = <A, E>(
+    effect: Effect.Effect<A, E, R | RR>
+  ): Effect.Effect<A, E> => Effect.updateContext(effect, (current) => Context.merge(authContext, current))
 
   const clientAuthorizationUrl = Effect.fnUntraced(function*(input: {
     readonly redirectUri: string
@@ -1186,7 +1207,7 @@ export const make = Effect.fnUntraced(function*<R = never, RR = never>(
       }
       issuerIdentification = "required"
     } else {
-      issuerIdentification = requestedIssuerIdentification ?? "unsupported"
+      issuerIdentification = requestedIssuerIdentification ?? "optional"
     }
 
     return yield* prepareAuthorizationCore({
@@ -1204,15 +1225,17 @@ export const make = Effect.fnUntraced(function*<R = never, RR = never>(
     const metadata = yield* discovery.resolve
     const { issuer, endpoint } = yield* resolveMetadataEndpoint(metadata, "token")
 
-    return yield* exchangeRawCore(http, {
-      tokenEndpoint: endpoint,
-      clientId,
-      clientAuth,
-      grant,
-      issuer,
-      allowUnauthenticatedClientCredentials,
-      requestLimits
-    }).pipe(Effect.provideContext(authContext))
+    return yield* withAuthContext(
+      exchangeRawCore(http, {
+        tokenEndpoint: endpoint,
+        clientId,
+        clientAuth,
+        grant,
+        issuer,
+        allowUnauthenticatedClientCredentials,
+        requestLimits
+      })
+    )
   })
 
   const clientExchange = (
@@ -1230,15 +1253,17 @@ export const make = Effect.fnUntraced(function*<R = never, RR = never>(
     const metadata = yield* discovery.resolve
     const { issuer, endpoint } = yield* resolveMetadataEndpoint(metadata, "revocation")
 
-    return yield* revokeCore(http, {
-      revocationEndpoint: endpoint,
-      clientId,
-      clientAuth: revocationAuth,
-      token: input.token,
-      tokenTypeHint: input.tokenTypeHint,
-      issuer,
-      requestLimits
-    }).pipe(Effect.provideContext(authContext))
+    return yield* withAuthContext(
+      revokeCore(http, {
+        revocationEndpoint: endpoint,
+        clientId,
+        clientAuth: revocationAuth,
+        token: input.token,
+        tokenTypeHint: input.tokenTypeHint,
+        issuer,
+        requestLimits
+      })
+    )
   })
 
   return Client.of({
