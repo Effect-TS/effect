@@ -79,5 +79,10 @@ export const Shell = Html.component({
 //   with no splitting at all.
 // - Nothing preloads the chunk when a link opens the page directly: the
 //   entry chunk loads, then the page's.
+// - `Router.prefetch` takes a lazy page, as in
+//   `Search: (route) => [Router.page(SearchPage, { route })]`: link intent
+//   starts the load, then prefetches the page's queries. Their Layers must be
+//   provided at the declarer, so they leave the chunk. A page that keeps them
+//   in its module, as this one does, preloads with a Command as above.
 // - Only a component can be lazy. A headless component or a view function
 //   can't; make a page written as a view function a component first.

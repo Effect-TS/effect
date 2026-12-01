@@ -455,14 +455,20 @@ describe("Component", () => {
     const todo = { id: "", title: "", done: false }
     const LazyTodo = Component.lazy("LazyTodo", () => Promise.resolve(TodoItem))
 
-    it("reads props, events, requirements and fallback result from the loaded component", () => {
+    it("reads props, events, requirements, queries and fallback result from the loaded component", () => {
       expect(LazyTodo).type.toBe<
         Component.Lazy<
           { readonly todo: typeof Todo.Type },
           typeof TodoItemEvents.Type,
-          SaveTodo
+          SaveTodo,
+          never,
+          false,
+          Component.Queries<typeof TodoItem>
         >
       >()
+      expect<Component.Props<typeof LazyTodo>>().type.toBe<{ readonly todo: typeof Todo.Type }>()
+      expect<Component.Events<typeof LazyTodo>>().type.toBe<typeof TodoItemEvents.Type>()
+      expect<Component.Requirements<typeof LazyTodo>>().type.toBe<SaveTodo>()
       ParentDef.view((h) => {
         expect(
           LazyTodo(h, {
@@ -501,7 +507,9 @@ describe("Component", () => {
         "LazyPlain",
         () => Promise.resolve(Plain)
       )
-      expect(LazyPlain).type.toBe<Component.Lazy<{}, never>>()
+      expect(LazyPlain).type.toBe<
+        Component.Lazy<{}, never, never, never, false, Component.Queries<typeof Plain>>
+      >()
       ParentDef.view((h) =>
         h.el(
           "div",

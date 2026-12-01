@@ -1151,7 +1151,7 @@ const PageTypeId = "~effect/ui/Router/Page" as const
  */
 export interface Page<out R = never> {
   readonly [PageTypeId]: { readonly _R: Types.Covariant<R> }
-  readonly component: Component.Mountable.Any
+  readonly component: Component.Mountable.Any | Component.Lazy.Any
   readonly props: unknown
 }
 
@@ -1166,9 +1166,13 @@ export interface Page<out R = never> {
 export type PageRequirements<C> = C extends unknown ? Component.QueryServices<Component.Queries<C>>
   : never
 
-// A `Mountable` has its Model erased, and with it the queries `Router.page` adds to the declarer. Checked
-// per member, so a union with one erased member is rejected too.
-type PageInput<C> = true extends (C extends unknown ? IsErased<Component.Model<C>> : never) ? ErasedPage
+// A `Mountable` has its Model erased, and with it the queries `Router.page` adds to the declarer, as does
+// a lazy component whose queries are `unknown`. Checked per member, so a union with one erased member is
+// rejected too.
+type PageInput<C> = true extends (
+  C extends Component.Lazy.Members<infer _P, infer _E, infer _R, infer _Sl, infer L> ? unknown extends L ? true : false
+    : IsErased<Component.Model<C>>
+) ? ErasedPage
   : unknown
 
 type IsErased<M> = [M] extends [never] ? true : 0 extends (1 & M) ? true : false
@@ -1186,19 +1190,22 @@ interface ErasedPage {
  * The props argument is left out when the component takes none, as with
  * a component call's `props`. The page's own queries join the declaring component's
  * requirements, so a query the page provides itself is a compile error at
- * `mount`: provide it at the declarer, or return `[]` for that route.
+ * `mount`: provide it at the declarer, or return `[]` for that route. This
+ * holds for a `Component.lazy` page too, whose queries' Layers then leave its
+ * chunk.
  *
  * **Gotchas**
  *
  * Accepts a component built with `Component.define`, with or without
- * `Component.provide`. Rejects features and `Component.Mountable` values,
- * whose erased Model hides their queries.
+ * `Component.provide`, and a `Component.lazy` of one. Rejects features,
+ * `Component.Mountable` values and a lazy component that loads one, whose
+ * erased Model hides their queries.
  *
  * @stability unstable
  * @category subscriptions
  * @since 4.2.0
  */
-export const page = <C extends Component.Mountable.Any>(
+export const page = <C extends Component.Mountable.Any | Component.Lazy.Any>(
   component: C & PageInput<C>,
   ...props: {} extends Component.Props<C> ? [props?: Component.Props<C>]
     : [props: Component.Props<C>]
@@ -1259,6 +1266,11 @@ type PageRequirement<P> = P extends Page<infer R> ? R : never
  * unless a `Component.provide` sits between the page and the component that
  * needs it. A throw from `init`, a query or `view` during the walk stops
  * that page's walk and is reported as `PrefetchThrew`.
+ *
+ * A lazy page or child whose module hasn't loaded starts loading, and is
+ * walked with the same props once it has, unless the declarer has gone. While
+ * that load is in flight, the route's next run doesn't walk it again. A push
+ * can settle first, so such a page is left out of the check below.
  *
  * It runs on `intent(href)`, which `BrowserRouter` calls on hover, focus
  * and touch, at most once per route every 30 seconds per declarer. A push, a

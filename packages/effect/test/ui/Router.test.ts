@@ -2010,14 +2010,41 @@ describe("Router.prefetch", { concurrent: false }, () => {
     )
   })
 
-  const makeLazyApp = () => {
+  // A page that counts its `init` runs and shows a lazy card for person `id + 100`.
+  const makeCardPage = () => {
+    let releaseCard!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseCard = resolve
+    })
+    const LazyCard = Component.lazy("LazyCard", () => gate.then(() => Prefetching.Card))
+    const inits = { count: 0 }
+    const CardPage = Component.define({
+      name: "CardPage",
+      props: Schema.Struct({ id: Schema.Number }),
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: { person: { query: GetPerson, args: ({ props }) => ({ id: props.id }) } }
+    }).make({
+      init: () => {
+        inits.count++
+        return {}
+      },
+      update: ($) => $.model,
+      view: (h) => LazyCard(h, { key: "card", props: { id: h.props.id + 100 }, fallback: () => h.text("card") })
+    })
+    return { CardPage, releaseCard, inits }
+  }
+
+  const makeLazyApp = (
+    page: typeof Prefetching.Detail | ReturnType<typeof makeCardPage>["CardPage"] = Prefetching.Detail
+  ) => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
     const LazyDetail = Component.lazy(
       "LazyDetail",
-      () => gate.then(() => Prefetching.Detail)
+      () => gate.then(() => page)
     )
     const LazyRoutes = Routes.subset(["Home", "Person"])
     const Msg = UiSchema.TaggedEnum({ ChangedRoute: { route: LazyRoutes } })
@@ -2111,6 +2138,50 @@ describe("Router.prefetch", { concurrent: false }, () => {
           "GetPerson{\"id\":3}",
           "prefetch"
         ])
+      })
+    ))
+
+  it.effect("prefetches a lazy child of a lazy page once the child loads", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const { CardPage, inits, releaseCard } = makeCardPage()
+        const { mountLazy, release } = makeLazyApp(CardPage)
+        const router = yield* Router.Router
+        const root = yield* mountLazy
+        yield* TestHost.settle
+        yield* router.intent("/people/1")
+        release()
+        yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+        assert.deepStrictEqual(fetched(root), [["GetPerson{\"id\":1}", "prefetch"]])
+        releaseCard()
+        yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+        assert.deepStrictEqual(fetched(root), [
+          ["GetPerson{\"id\":1}", "prefetch"],
+          ["GetPerson{\"id\":101}", "prefetch"]
+        ])
+        assert.strictEqual(inits.count, 1)
+      })
+    ))
+
+  it.effect("walks a lazy page once when a click follows a hover during its load", () =>
+    prefetching(
+      "/",
+      Effect.gen(function*() {
+        const { CardPage, inits, releaseCard } = makeCardPage()
+        const { mountLazy, release } = makeLazyApp(CardPage)
+        const router = yield* Router.Router
+        const root = yield* mountLazy
+        yield* TestHost.settle
+        yield* router.intent("/people/1")
+        yield* router.navigate("/people/1")
+        release()
+        releaseCard()
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Card")
+        assert.deepStrictEqual(tags(yield* TestHost.problems), [])
+        // One walk and one mount.
+        assert.strictEqual(inits.count, 2)
       })
     ))
 })

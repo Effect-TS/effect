@@ -342,9 +342,10 @@ describe("keepAlive: true", () => {
       { id },
       {} as Element
     )
-    const page = Router.page(Upload, { id })
-    const Loaded = Component.lazy("Loaded", async () => page.component)
-    const Provided = Component.provide(page.component, Layer.empty)
+    expect(Router.page).type.toBeCallableWith(Upload, { id })
+    const erased: Component.Mountable.Any = Upload
+    const Loaded = Component.lazy("Loaded", async () => erased)
+    const Provided = Component.provide(erased, Layer.empty)
     // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
     Loaded(h, { props: { id } })
     // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive

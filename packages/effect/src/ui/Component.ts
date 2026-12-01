@@ -2211,6 +2211,7 @@ type KeepAliveOnly<Ka extends boolean, Ends extends boolean> = [Ka] extends [fal
  */
 export type Props<C> = C extends Mountable.Members<infer P, infer _Events, infer _R> ? P
   : C extends Headless<infer P, infer _E, infer _Parts, infer _R, infer _Rcv, never> ? P
+  : C extends Lazy.Members<infer P, infer _E, infer _R, infer _Sl, infer _L> ? P
   : never
 
 /**
@@ -2255,6 +2256,7 @@ type PlainProps<Props> = unknown extends Props ? Primitive | AnyObject
  */
 export type Events<C> = C extends Mountable.Members<infer _Props, infer E, infer _R> ? E
   : C extends Headless<infer _P, infer E, infer _Parts, infer _R, infer _Rcv, never> ? E
+  : C extends Lazy.Members<infer _P, infer E, infer _R, infer _Sl, infer _L> ? E
   : never
 
 /**
@@ -2264,7 +2266,9 @@ export type Events<C> = C extends Mountable.Members<infer _Props, infer E, infer
  * @category utility types
  * @since 4.2.0
  */
-export type Requirements<C> = C extends Mountable.Members<infer _Props, infer _Events, infer R> ? R : never
+export type Requirements<C> = C extends Mountable.Members<infer _Props, infer _Events, infer R> ? R
+  : C extends Lazy.Members<infer _P, infer _E, infer R, infer _Sl, infer _L> ? R
+  : never
 
 /**
  * The Model of a component.
@@ -2314,6 +2318,7 @@ export type Message<C> = C extends Members<
  * @since 4.2.0
  */
 export type Slots<C> = C extends Mountable.Members<infer _Props, infer _Events, infer _R, infer Sl> ? Sl
+  : C extends Lazy.Members<infer _P, infer _E, infer _R, infer Sl, infer _L> ? Sl
   : never
 
 /**
@@ -2419,7 +2424,7 @@ export type KeyedNames<L> =
  * @category utility types
  * @since 4.2.0
  */
-export type QueryServices<L> = ServiceOf<L[keyof L]>
+export type QueryServices<L> = L extends unknown ? ServiceOf<L[keyof L]> : never
 
 type ServiceOf<D> = D extends { readonly query: { readonly Identifier: infer Self } } ? Self : never
 
@@ -5334,7 +5339,9 @@ export type LazyTypeId = typeof LazyTypeId
 /**
  * A component whose module is loaded with a dynamic `import()`, as returned
  * by `lazy`. A parent declares it as it would the component: its props,
- * events, slots and requirements are the loaded component's. The first child
+ * events, slots and requirements are the loaded component's. `L` is the
+ * loaded component's queries, which `Router.page` reads, and `unknown` when
+ * they are erased. The first child
  * rendered starts loading the module. Its `fallback` is passed `Initial`
  * while the module loads, and `Failure` if the load or the child fails.
  *
@@ -5347,8 +5354,9 @@ export interface Lazy<
   out Events,
   out R = never,
   in Sl extends string = never,
-  out Ka extends boolean = false
-> extends Lazy.Members<Props, Events, R, Sl>, Mountable.Call<Props, Events, R, Sl, Lazy.Result, Ka> {}
+  out Ka extends boolean = false,
+  out L = unknown
+> extends Lazy.Members<Props, Events, R, Sl, L>, Mountable.Call<Props, Events, R, Sl, Lazy.Result, Ka> {}
 
 /**
  * Helper types for `Lazy`.
@@ -5367,9 +5375,11 @@ export declare namespace Lazy {
     in out Props,
     out Events,
     out R = never,
-    in Sl extends string = never
+    in Sl extends string = never,
+    out L = unknown
   > {
     readonly [LazyTypeId]: Info<Props, Events, R, Sl>
+    readonly "~L"?: L
     /**
      * Starts loading the module without rendering anything, such as when the
      * pointer enters a link. Settles once the module has loaded or failed to,
@@ -5436,8 +5446,8 @@ export const isLazy: (u: unknown) => u is Lazy.Any = internalLazy.isLazy
  * **Details**
  *
  * `load` returns the component, usually from `import()`. The props,
- * events, slots and requirements are read from its type, which TypeScript
- * erases, so the module is imported only when `load` runs. Nothing else in
+ * events, slots, requirements and queries are read from its type, which
+ * TypeScript erases, so the module is imported only when `load` runs. Nothing else in
  * the app may import the module statically, or the bundler keeps it in the
  * importing chunk.
  *
@@ -5499,7 +5509,14 @@ export const isLazy: (u: unknown) => u is Lazy.Any = internalLazy.isLazy
 export const lazy: <C extends Mountable.Any>(
   name: string,
   load: () => Promise<C>
-) => Lazy<Props<C>, Events<C>, Requirements<C>, Slots<C>, KeepAliveOf<C>> = (
+) => Lazy<
+  Props<C>,
+  Events<C>,
+  Requirements<C>,
+  Slots<C>,
+  KeepAliveOf<C>,
+  C extends { readonly "~L"?: infer L } ? L : unknown
+> = (
   name,
   load
 ) => internalLazy.make(name, load, keeper) as any

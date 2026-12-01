@@ -98,10 +98,28 @@ export const declare = (
 ): () => void => {
   // The printed routes the declaration ran for, and when.
   const ran = new Map<string, number>()
-  return register({
+  // The printed routes whose walk waits for a lazy component to load.
+  const waiting = new Set<string>()
+  let released = false
+  const live = () => !released && !inst.closed && inst.failure === undefined
+  // Walks a lazy component once it has loaded, in the declarer's context as it is then.
+  const later = (printed: string): Later => {
+    let pending = 0
+    return (component, walk) => {
+      if (pending++ === 0) waiting.add(printed)
+      void component.preload().then(() => {
+        const loaded = lazy.componentOf(component)
+        const envCtx = inst.env.ctx
+        if (loaded !== undefined && envCtx !== undefined && live()) walk(loaded, envCtx)
+      }).finally(() => {
+        if (--pending === 0) waiting.delete(printed)
+      })
+    }
+  }
+  const unregister = register({
     routes: () => declared.declaration.routes,
     run: (route, intent) => {
-      if (inst.closed || inst.failure !== undefined) return undefined
+      if (!live()) return undefined
       const now = runtime.now()
       for (const [key, at] of ran) {
         if (now - at >= intentGuardMillis) ran.delete(key)
@@ -115,11 +133,26 @@ export const declare = (
         inst,
         declared.declaration,
         route,
-        intent
+        intent,
+        // A route already waiting on a load, as on a click after a hover, isn't walked twice.
+        waiting.has(printed) ? undefined : later(printed)
       )
     }
   })
+  return () => {
+    released = true
+    unregister()
+  }
 }
+
+/**
+ * Starts a lazy component's load and walks it once loaded, unless the declarer has gone. The walk's
+ * entries aren't checked.
+ */
+type Later = (
+  component: Component.Lazy.Any,
+  walk: (loaded: Component.Any, envCtx: Context.Context<any>) => void
+) => void
 
 interface WalkedPage {
   readonly name: string
@@ -140,7 +173,8 @@ const runDeclaration = (
   inst: Instance,
   declaration: services.Prefetch,
   route: { readonly _tag: string },
-  intent: boolean
+  intent: boolean,
+  later: Later | undefined
 ): services.PrefetchCheck | undefined => {
   // A declarer whose own Layer is still building, or failed, sees none of its queries yet.
   const envCtx = inst.env.ctx
@@ -157,11 +191,16 @@ const runDeclaration = (
     return undefined
   }
   if (intent) {
-    for (const page of pages) walkPage(problems, runtime, inst, envCtx, page)
+    for (const page of pages) walkPage(problems, runtime, inst, envCtx, later, page)
     return undefined
   }
   const since = runtime.since()
-  const walked = pages.map((page) => walkPage(problems, runtime, inst, envCtx, page))
+  // A lazy page that hasn't loaded has no name to check it by: it is left out.
+  const walked: Array<WalkedPage> = []
+  for (const page of pages) {
+    const done = walkPage(problems, runtime, inst, envCtx, later, page)
+    if (done !== undefined) walked.push(done)
+  }
   // Records the watches of the instances created from here until the check ends.
   const end = runtime.record()
   return {
@@ -190,22 +229,45 @@ const prefetchThrew = (
   })
 
 /**
- * Walks one page with no instance: `init` with its props, its Commands discarded, then what its
- * queries would watch first, then its initial view, recursing into component children. A throw stops
- * the page's walk. The declarer is unaffected.
+ * Walks one page with no instance. A lazy page that hasn't loaded is walked once it has, and
+ * `undefined` is returned.
  */
 const walkPage = (
   problems: Problems,
   runtime: Runtime,
   inst: Instance,
   envCtx: Context.Context<any>,
+  later: Later | undefined,
   page: services.Page
-): WalkedPage => {
-  const component = page.component as Component.Any
-  const walked: WalkedPage = {
-    name: component.definition.name,
-    entries: new Map()
+): WalkedPage | undefined => {
+  const component = lazy.componentOf(page.component)
+  if (component !== undefined) {
+    return walk(problems, runtime, inst, envCtx, later, component.definition.name, component, page.props, false)
   }
+  later?.(
+    page.component as Component.Lazy.Any,
+    (loaded, envCtx) => walk(problems, runtime, inst, envCtx, later, loaded.definition.name, loaded, page.props, false)
+  )
+  return undefined
+}
+
+/**
+ * Walks a component with no instance: `init` with its props, its Commands discarded, then what its
+ * queries would watch first, then its initial view, recursing into component children. A throw stops
+ * the walk. The declarer is unaffected. `name` is the page's.
+ */
+const walk = (
+  problems: Problems,
+  runtime: Runtime,
+  inst: Instance,
+  envCtx: Context.Context<any>,
+  later: Later | undefined,
+  name: string,
+  root: Component.Any,
+  rootProps: unknown,
+  rootProvided: boolean
+): WalkedPage => {
+  const walked: WalkedPage = { name, entries: new Map() }
   const visit = (
     component: Component.Any,
     props: unknown,
@@ -271,9 +333,12 @@ const walkPage = (
           // A headless child's view is a closure over its parts, which this walk doesn't run.
           if (node.view !== undefined) return
           const resolved = lazy.componentOf(node.component)
-          return resolved === undefined
-            ? undefined
-            : visit(resolved, node.props, behind)
+          if (resolved !== undefined) return visit(resolved, node.props, behind)
+          // Walked apart, so this walk's entries stay those of the walk that ran now.
+          return later?.(
+            node.component as Component.Lazy.Any,
+            (loaded, envCtx) => walk(problems, runtime, inst, envCtx, later, name, loaded, node.props, behind)
+          )
       }
     }
     visitNode(
@@ -297,11 +362,9 @@ const walkPage = (
     )
   }
   try {
-    visit(component, page.props, false)
+    visit(root, rootProps, rootProvided)
   } catch (error) {
-    runtime.report(
-      prefetchThrew(problems, inst, component.definition.name, error)
-    )
+    runtime.report(prefetchThrew(problems, inst, name, error))
   }
   return walked
 }
