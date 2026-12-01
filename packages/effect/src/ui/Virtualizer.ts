@@ -171,12 +171,10 @@ export const Props = Schema.Struct({
    */
   reserveStart: Schema.optional(Schema.Number),
   /**
-   * Indices of items to keep mounted, such as section headers. The last one
-   * before the window's first row stays rendered at its own offset, so the
-   * previous header is mounted while the window starts at the current one.
-   * The next one is also rendered once it is within the pinned item's size
-   * of the viewport, for an item taller than the viewport.
-   * This does not pin the item to the viewport.
+   * Indices of items to keep mounted, such as section headers: the last one
+   * before the window, and the next one once it could push off a pinned item
+   * taller than the viewport. They render at their own offset; this does not
+   * pin them.
    */
   sticky: Schema.optional(Schema.Array(Schema.Number)),
   /**
@@ -863,12 +861,10 @@ const windowOf = (
     const row = rowOf(layout, focused)
     keep(rows, [Math.max(0, row - 1), Math.min(layout.rows, row + 2)])
   }
-  // Keep the last sticky item before the window's first row rendered, and
-  // the first one after the viewport while it is close enough to push the
-  // pinned one off: with the window as tall as the pinned item, it would be
-  // in it. A header taller than the viewport needs the next one mounted
-  // before it scrolls into the window. Without a band, the window starts at
-  // row 0. A next item already in the window merges into it.
+  // Keep the last sticky item before the window, and the next one once it
+  // would be in a window as tall as the pinned item, so a header taller than
+  // the viewport has it mounted before the push starts. Without a band the
+  // window starts at row 0.
   if (band !== null) {
     const { offsets } = layout
     let before = -1

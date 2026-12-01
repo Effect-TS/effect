@@ -43,10 +43,9 @@
  *
  * `sticky` keeps the header of the section on screen mounted, and the one
  * before it. In a vertical list the native `EffectUIStickyHeader` view pins
- * it to the viewport until the next sticky item pushes it away. The view
- * ships with `@effect/ui-native` for iOS, Android and macOS, and needs a
- * build that includes it, such as a development build. Elsewhere, such as in
- * Expo Go, headers stay at their own offset, and development builds warn.
+ * it to the viewport until the next sticky item pushes it away. That needs a
+ * build with `@effect/ui-native`'s native code, such as a development build.
+ * In Expo Go headers scroll with their rows, and development builds warn.
  *
  * **Example** (A list of rows)
  *
@@ -173,7 +172,7 @@ const Model = Schema.Struct({
   ),
   pending: Schema.Array(Measurement),
   momentum: Schema.Boolean,
-  // The device's pixels per point, the grid native lands a scroll on.
+  // Pixels per point, the grid native lands a scroll on.
   scale: Schema.Number
 })
 
@@ -203,9 +202,8 @@ const Message = UiSchema.TaggedEnum({
 
 type Message = typeof Message.Type
 
-// Read once, to keep `Dimensions` and its listener out of the bundle. A copy
-// of `deviceScale` in `internal/asset.ts`: under Metro, sharing it costs
-// `Image` apps more than the copy costs lists.
+// Read once, which keeps `Dimensions` out of the bundle. Copied from
+// `deviceScale` in `internal/asset.ts`, as sharing it costs `Image` apps more.
 const scaled = Subscription.make(
   "VirtualList.scale",
   Stream.fromEffect(Native.Device.useSync((device) => {
@@ -286,28 +284,27 @@ const following = (model: Model, props: VirtualListProps): boolean =>
 // above it changes.
 const anchoredOf = (props: VirtualListProps): boolean => props.measure !== false || props.keys !== undefined
 
-// Whether native landed on a scroll target: on the pixel it rounds the
-// unrounded target to. Android converts the target in float32, and far down a
-// list reports the landing as a float32 point, so compare pixels.
+// Whether native landed on the pixel it rounds `target` to. Android converts
+// the target and reports the landing in float32.
 const landed = ({ scale }: Model, offset: number, target: number): boolean =>
   Math.round(offset * scale) === Math.round(Math.fround(Math.fround(target) * scale))
 
 // The row whose native placement maps the core's layout to native's: a
-// waiting request's target, which its plan's window holds, so a jump aims
-// from that row's own pixel, or else the window's first row.
+// waiting request's target, so a jump aims from its own pixel, or else the
+// window's first row.
 const placedOf = ({ request, window }: Virtualizer.Plan): number => request?.index ?? window[0]
 
-// Whether a layout report is for the items the list renders now, rather than
-// a late one from before a dataset or key change.
+// Whether a layout report is current, not a late one from before a dataset
+// or key change.
 const currentOf = (
   plan: Virtualizer.Plan,
   props: VirtualListProps,
   { epoch, index, key }: typeof Measurement.Type
 ): boolean => epoch === plan.epoch && index < plan.count && key === Virtualizer.keyOf(props, index)
 
-// Where native has the start of the core's layout. Measured from where
-// native placed the row from `placedOf`, since the core's estimates for the
-// items before it can change before native lays out the spacer they size.
+// Where native has the start of the core's layout, from where it placed the
+// `placedOf` row. Estimates above that row can change before native lays out
+// their spacer.
 const shiftOf = (
   model: Model,
   props: VirtualListProps,
@@ -386,12 +383,12 @@ const aim = (
     const target = Virtualizer.targetOf(model, props, waiting)
     if (target !== null && waiting.target._tag === "End") to = -1
     else if (target !== null) {
-      // Far down a list, native's float layout drifts from the plan by a
-      // fraction of a point, so aim from where native put the window. A
-      // larger difference is a layout native hasn't applied yet.
+      // Far down a list native's float layout drifts from the plan by under
+      // a point, so aim from where native put the row. A larger shift is a
+      // layout native hasn't applied yet.
       const origin = originOf(model, props)
       const shift = shiftOf(model, props)
-      // Unrounded, so native rounds it to its own pixels.
+      // Unrounded: native rounds it to its pixels.
       to = Math.max(0, (Math.abs(shift - origin) < 1 ? shift : origin) + target)
     }
   }
@@ -528,9 +525,8 @@ export const VirtualList = Native.component({
           Virtualizer.same(model.content, message.content) &&
           Virtualizer.same(model.viewport, message.viewport) &&
           landed(model, model.scrollOffset, target)
-        // Short of a waiting request's target, aim again. Android runs a
-        // scroll before the mount it was aimed for, then anchors that
-        // mount's shift on top of it.
+        // Short of a waiting target, aim again: Android can run the scroll
+        // before its mount, then anchor the mount's shift on top.
         const missed = away && !leftTarget &&
           Virtualizer.waitingOf(model, props) !== null
         const current = leftTarget
@@ -575,8 +571,8 @@ export const VirtualList = Native.component({
       case "LaidOutItem": {
         const { at, first, index, key, size } = message
         const id = key ?? String(index)
-        // Native reports a mount's layouts before the scroll it adjusts in
-        // that mount, such as for a prepend, so the placed row moves now.
+        // Native reports a mount's layouts before its scroll adjustment, such
+        // as for a prepend, so move the placed row now.
         const placed = model.placed?.key === id &&
             currentOf(Virtualizer.plan(model, props), props, message)
           ? { ...model.placed, index, at }
@@ -721,7 +717,6 @@ export const VirtualList = Native.component({
       rect: { readonly width: number; readonly height: number }
     ) => horizontal ? rect.width : rect.height
 
-    // Native pins the headers where the build has the view.
     const docks: boolean = !horizontal &&
       (globalThis as any).__nativeComponentRegistry__hasComponent?.("EffectUIStickyHeader")
     if (!horizontal && !docks && props.sticky?.length) dev.unpinnedSticky()

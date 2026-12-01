@@ -191,9 +191,8 @@ describe("VirtualList", () => {
     await list.scrollTo(target - 3000, 40020)
     assert.deepStrictEqual(list.scrolls(), [20 + 500 * 40, target, target])
 
-    // Far down a list, native's float layout drifts from the plan, also
-    // between rows. Once the target reports where native put it, the list
-    // aims there, not from the window's first row.
+    // Native's layout drifts from the plan, also between rows, so the list
+    // aims from where the target is, not the window's first row.
     const first = Number(list.children().split(" ")[2])
     await list.measure(first, 20 + first * 80 + 0.3, 80)
     await list.measure(500, target + 0.6, 80)
@@ -261,7 +260,6 @@ describe("VirtualList", () => {
     "renders headers as the native header view where the build has it, and anchors natively (native header: %s)",
     { concurrent: false },
     async (nativeDock) => {
-      // React Native's registry of the components the build has.
       const registry = globalThis as {
         __nativeComponentRegistry__hasComponent?: (name: string) => boolean
       }
@@ -286,8 +284,7 @@ describe("VirtualList", () => {
       assert.strictEqual(list.row(100).viewName, header)
       assert.strictEqual(list.row(400).viewName, header)
       assert.strictEqual(list.row(399).viewName, "RCTView")
-      // Native anchoring keeps the rows in place in the mount that moves
-      // them, and headers mount after the rows, so it never anchors on one.
+      // Headers mount after the rows, so native anchoring never picks one.
       assert.deepStrictEqual(list.scroll().props.maintainVisibleContentPosition, { minIndexForVisible: 0 })
       await list.setProps({
         keys: ["prepended", ...keys],
