@@ -67,8 +67,7 @@ export interface HttpClientRequest extends Inspectable.Inspectable, Pipeable {
   readonly headers: Headers.Headers
   readonly body: HttpBody.HttpBody
   /**
-   * The route template of the request path, such as `/users/:id`, recorded
-   * as `url.template` on client spans.
+   * Request path template, such as `/users/:id`, recorded as `url.template` on client spans.
    */
   readonly urlTemplate: string | undefined
 }
@@ -595,11 +594,12 @@ export const setUrl: {
 })
 
 /**
- * Sets the route template of the request path, such as `/users/:id`, recorded as `url.template` and used in the default client span name.
+ * Sets the request path template, such as `/users/:id`, for the client span's
+ * `url.template` attribute and default name.
  *
- * **Gotchas**
- *
- * `setUrl`, `updateUrl`, and `appendUrl` with a non-empty path clear the template, and redirects do not keep it. `prependUrl` keeps it, so base URLs stay out of the template.
+ * `setUrl` and `updateUrl` clear the template, as does `appendUrl` with a non-empty
+ * path. Redirects clear it too. `prependUrl` preserves it without adding the prefix
+ * to the template.
  *
  * @stability unstable
  * @category combinators

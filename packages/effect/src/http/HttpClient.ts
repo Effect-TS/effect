@@ -2288,13 +2288,11 @@ export const TracerPropagationEnabled = Context.Reference<boolean>("effect/http/
 })
 
 /**
- * Context reference for generating the span name used for outgoing client request spans.
+ * Generates names for outgoing HTTP client spans.
  *
- * **Details**
- *
- * Defaults to the request method, followed by the request's `urlTemplate` when
- * it has one, such as `GET /users/:id`. Provide `(request) => request.method`
- * to use the bare method.
+ * Defaults to the method plus `urlTemplate`, such as `GET /users/:id`, or just
+ * the method when no template is set. Provide `(request) => request.method`
+ * to use method-only names.
  *
  * @stability unstable
  * @category services
