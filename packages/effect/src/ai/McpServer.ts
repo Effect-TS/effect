@@ -1053,9 +1053,9 @@ const toolOutcome = (
  *
  * To intercept registrations, provide a wrapper made with object spread or
  * `Object.create` that overrides members such as `addTool` or
- * `addToolSource`. Registration helpers, including `registerToolkit`, call
- * these members, and middleware, skills, and transports given the wrapper share
- * the wrapped server's state.
+ * `addToolSource`. `registerToolkit` and `registerToolSource` call these
+ * members, and middleware, skills, and transports given the wrapper share the
+ * wrapped server's state.
  *
  * @stability unstable
  * @category services
@@ -1298,7 +1298,7 @@ export class McpServer extends Context.Service<McpServer, {
         })
         return notifications.client["notifications/resources/list_changed"]({})
       })
-    const service = McpServer.of({
+    const service: WithState = {
       notifications: notifications.client,
       notifyElicitationComplete: ({ clientId, elicitationId }) =>
         withoutSharedConsumer() ? Effect.void : Deferred.make<void>().pipe(
@@ -1550,16 +1550,16 @@ export class McpServer extends Context.Service<McpServer, {
             hasMore: result.hasMore
           }
         }
-      })
-    })
-    ;(service as WithState)[stateKey] = {
-      core: internalCore,
-      addSkillFile: (options) => addResource(options, false),
-      notifications: notificationsQueue,
-      notificationDelivery,
-      globalMiddleware
+      }),
+      [stateKey]: {
+        core: internalCore,
+        addSkillFile: (options) => addResource(options, false),
+        notifications: notificationsQueue,
+        notificationDelivery,
+        globalMiddleware
+      }
     }
-    return service
+    return McpServer.of(service)
   })
 
   /**
