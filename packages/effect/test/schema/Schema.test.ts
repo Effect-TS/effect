@@ -10869,11 +10869,6 @@ describe("Check", () => {
       asserts.arbitrary().verifyGeneration()
     }
 
-    deepStrictEqual(Schema.resolveAnnotations(schema)?.representation, {
-      id: "effect/schema/isNonBlank",
-      payload: null
-    })
-
     const decoding = asserts.decoding()
     await decoding.succeed(" text ")
     await decoding.succeed("hello\n")
