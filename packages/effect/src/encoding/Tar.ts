@@ -163,6 +163,8 @@ export interface EntryOptions {
 /**
  * Options for {@link encode}.
  *
+ * **Details**
+ *
  * Set `endOfArchive` to `false` for intermediate fragments of a concatenated
  * archive. Use the default, `true`, for the final fragment to append the two
  * 512-byte zero blocks that mark the archive's end.
