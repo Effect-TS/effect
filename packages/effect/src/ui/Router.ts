@@ -200,13 +200,15 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  * A change to the `#hash` alone within the same route isn't a route change.
  * `navigate` takes an href: one the routes parse is pushed (or replaced), and
  * anything else is a full page load. An href to the current route, with the
- * same tag and printed route, isn't a navigation: the URL keeps its
- * undeclared params, only a new `#hash` is written and no sequence is bumped.
- * `changes` emits the current location again, so the root hears that a link
- * to its own page was followed. `push` and `replace` of the current route
- * emit nothing, unless a push writes a new entry for the `#hash`. Back and
- * forward to another entry of the same route emit the current location
- * again too, with that entry's `index`.
+ * same tag and printed route, isn't a navigation and bumps no sequence: a push
+ * keeps the URL's undeclared params and only writes a new `#hash`, while a
+ * replace rewrites the current entry to the URL it was given. `changes` emits
+ * the current location again, so the root hears that a link to its own page was
+ * followed. `push` and `replace` of the current route emit nothing, unless a
+ * push writes a new entry for the `#hash`; `replace` still rewrites the current
+ * entry to the printed route, dropping undeclared params. Back and forward to
+ * another entry of the same route emit the current location again too, with
+ * that entry's `index`.
  *
  * `settled` replays the latest `Settled`, if any, then emits new settles
  * after the host handles scroll, announcements and focus. See `Settled`
@@ -369,12 +371,13 @@ export const push = <U extends Routes>(
  *
  * **Details**
  *
- * Typed like `push`, and like it does nothing for the current route. A
- * replace that stays on the page, with the same tag and pathname, settles
- * quietly: it isn't announced and leaves focus and scroll alone. A search
- * that a page writes as the user types is better written with `patchSearch`.
- * The component requires `Replace`. For a route whose tag is known,
- * `navigable` is shorter.
+ * Typed like `push`. For the current route it emits no route change, but still
+ * rewrites the current entry to the printed route (dropping undeclared search
+ * params). A replace that stays on the page, with the same tag and pathname,
+ * settles quietly: it isn't announced and leaves focus and scroll alone. A
+ * search that a page writes as the user types is better written with
+ * `patchSearch`. The component requires `Replace`. For a route whose tag is
+ * known, `navigable` is shorter.
  *
  * @stability unstable
  * @category commands
@@ -2212,24 +2215,26 @@ const build = (
       syncHash()
       const route = found.value.route
       const printed = canonical(routes, found.value, url)
-      // A route equal to the current one, by tag and printed route, keeps the URL with its undeclared
-      // params and isn't a navigation. Only the hash can change.
+      // A route equal to the current one, by tag and printed route, isn't a navigation.
+      // A replace rewrites the entry to the URL it was given; a push keeps the current URL
+      // with its undeclared params and only writes a new hash.
       if (
         printed === current.url ||
         (route._tag === current.route._tag &&
           routes.print(route) === routes.print(current.route))
       ) {
         const changed = hash !== current.hash
-        if (changed) {
-          // A change to the hash alone: a new entry, and no route change.
-          if (replace) replaceNow(current.url + hash, writeState({ index }))
+        const next = replace ? printed : current.url
+        if (changed || next !== current.url) {
+          // A new entry or a rewritten one, and no route change.
+          if (replace) replaceNow(next + hash, writeState({ index }))
           else {
             flush()
             leave()
             index++
-            history.push(current.url + hash, writeState({ index }))
+            history.push(next + hash, writeState({ index }))
           }
-          current = { ...current, hash, index }
+          current = { ...current, url: next, hash, index }
         }
         // A repeated hash link writes nothing, but the host can still scroll back to it.
         if (changed || (source === "href" && hash !== "")) {
@@ -2455,7 +2460,7 @@ const build = (
           )
         }
         settle({
-          location: done.location,
+          location: { ...done.location, url: current.url },
           from: done.from,
           index: done.index,
           container: root.container,
