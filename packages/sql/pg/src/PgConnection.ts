@@ -273,10 +273,9 @@ export interface PgConnection {
    *
    * On interruption, the connection drains to `ReadyForQuery` and sends a
    * `CancelRequest` if needed. Unless the backend confirms cancellation with
-   * `57014`, a pool retires the session before its next checkout. A retained
-   * checkout and an unpooled session remain exposed to a late cancel.
-   * `statement_timeout` also reports `57014` and can be mistaken for
-   * confirmation.
+   * `57014`, the session is retired so neither the pool nor the current handle
+   * can send another statement on it. `statement_timeout` also reports `57014`
+   * and can be mistaken for confirmation.
    */
   readonly query: (
     sql: string,
@@ -537,13 +536,16 @@ class PgConnectionImpl implements PgConnection {
       case "ErrorResponse":
         if (message.fields.code === queryCanceledCode) this.cancelPending = false
         break
-      case "ReadyForQuery":
+      case "ReadyForQuery": {
         this.transactionStatus = message.status
-        if (this.cancelPending) {
-          this.cancelPending = false
-          this.retire()
-        }
-        break
+        if (!this.cancelPending) break
+        // Without a 57014 response, a late cancel could interrupt the next statement.
+        // Retire before waking the caller, which may immediately submit another query.
+        const consumer = this.consumer
+        this.consumer = undefined
+        this.fatal(unconfirmedCancelError())
+        return consumer?.onMessage(message)
+      }
       case "NotificationResponse": {
         const queues = this.channels.get(message.channel)
         if (queues !== undefined) {
@@ -576,16 +578,15 @@ class PgConnectionImpl implements PgConnection {
     )
   }
 
-  /** Marks the session dead: optionally destroys the socket, fails the active statement
-   * and every listen queue, and notifies pool hooks unless the session's own
-   * scope is being released. */
   fatal(error: SqlError, destroySocket = true): void {
     if (this.deadWith !== undefined) return
     this.deadWith = error
     if (destroySocket) this.session.socket.destroy()
     const consumer = this.consumer
     this.consumer = undefined
-    this.retire()
+    if (!this.closed) {
+      for (const hook of this.retireHooks) hook()
+    }
     consumer?.onFatal(error)
     const sets = Array.from(this.channels.values())
     this.channels.clear()
@@ -593,11 +594,6 @@ class PgConnectionImpl implements PgConnection {
     for (const set of sets) {
       for (const queue of set) Queue.failCauseUnsafe(queue, cause)
     }
-  }
-
-  private retire(): void {
-    if (this.closed) return
-    for (const hook of this.retireHooks) hook()
   }
 
   closeUnsafe(): void {
@@ -853,8 +849,8 @@ class PgConnectionImpl implements PgConnection {
   /** Sends a `CancelRequest` for this session on a side connection. */
   readonly cancel: Effect.Effect<void> = Effect.suspend(() => {
     if (this.deadWith !== undefined) return Effect.void
-    this.cancelPending = true
-    if (this.consumer === undefined) this.retire()
+    if (this.consumer === undefined) this.fatal(unconfirmedCancelError())
+    else this.cancelPending = true
     return sendCancelRequest(this.resolved, this.session)
   })
 
@@ -1555,6 +1551,12 @@ const connectionQueryError = (cause: unknown, message: string): SqlError =>
 const pinReleasedError = (): SqlError =>
   connectionQueryError(new Error("Pinned connection was released"), "PgConnection: Pinned connection was released")
 
+const unconfirmedCancelError = (): SqlError =>
+  connectionQueryError(
+    new Error("Connection retired after unconfirmed cancellation"),
+    "PgConnection: Connection retired after unconfirmed cancellation"
+  )
+
 const escapeIdentifier = (identifier: string): string => `"${identifier.replaceAll("\"", "\"\"")}"`
 
 type QueryPhase = "close" | "parse" | "bind" | "describe" | "rows" | "complete" | "error" | "drain"
@@ -1705,7 +1707,9 @@ class QueryMachine implements Consumer {
   }
 
   private failDesync(message: string): void {
-    this.conn.fatal(connectionQueryError(new Error(message), `PgConnection: ${message}`))
+    const error = connectionQueryError(new Error(message), `PgConnection: ${message}`)
+    this.conn.fatal(error)
+    this.onFatal(error)
   }
 
   onFatal(error: SqlError): void {

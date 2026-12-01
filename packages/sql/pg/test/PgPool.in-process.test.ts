@@ -1,4 +1,4 @@
-import { PgClient, PgPool } from "@effect/sql-pg"
+import { PgClient, type PgConnection, PgPool } from "@effect/sql-pg"
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Clock, Effect, Fiber, Latch, Option, Queue, Redacted, References, Schedule, Tracer } from "effect"
 import type * as Duration from "effect/Duration"
@@ -771,4 +771,124 @@ describe("PgPool transport capacity", () => {
       yield* pool.use((conn) => conn.pin)
       yield* pool.use((conn) => conn.query("SELECT 1", [], false)).pipe(Effect.timeout("250 millis"))
     }))
+})
+
+describe("PgPool unconfirmed cancellation", () => {
+  const cancelRequestCode = 80_877_102
+
+  const withCancelSession = <A, E, R>(
+    f: (ctx: {
+      readonly held: PgConnection.PgConnection
+      readonly queryStarted: Latch.Latch
+      readonly cancelStarted: Latch.Latch
+      readonly postStartupWrites: () => number
+      readonly completeUnconfirmed: () => void
+    }) => Effect.Effect<A, E, R>
+  ) => {
+    const queryStarted = Latch.makeUnsafe()
+    const cancelStarted = Latch.makeUnsafe()
+    const sockets: Array<Duplex> = []
+    let session!: Duplex
+    let cancel!: Duplex
+    let postStartupWrites = 0
+
+    return Effect.scoped(Effect.gen(function*() {
+      const pool = yield* PgPool.make({
+        username: "test",
+        maxConnections: 1,
+        prepare: false,
+        stream: () => {
+          let startup = true
+          const socket = new Duplex({
+            read() {},
+            write(chunk: Buffer, _encoding, callback) {
+              if (startup) {
+                startup = false
+                if (chunk.length >= 8 && chunk.readInt32BE(4) === cancelRequestCode) {
+                  cancel = socket
+                  cancelStarted.openUnsafe()
+                } else {
+                  session = socket
+                  queueMicrotask(() => socket.push(ready))
+                }
+              } else {
+                postStartupWrites++
+                if (postStartupWrites === 1) queryStarted.openUnsafe()
+                else if (chunk[0] !== 0x58) queueMicrotask(() => socket.push(emptyQueryResult))
+              }
+              callback()
+            }
+          })
+          sockets.push(socket)
+          return socket
+        }
+      })
+      return yield* f({
+        held: yield* pool.get,
+        queryStarted,
+        cancelStarted,
+        postStartupWrites: () => postStartupWrites,
+        completeUnconfirmed: () => {
+          session.push(emptyQueryResult)
+          cancel.destroy()
+        }
+      })
+    })).pipe(
+      Effect.ensuring(Effect.sync(() => {
+        for (const socket of sockets) socket.destroy()
+      })),
+      Effect.timeout("5 seconds")
+    )
+  }
+
+  it.live("rejects queued and follow-up queries on a held checkout after an unconfirmed cancel", () =>
+    withCancelSession(Effect.fnUntraced(function*({
+      cancelStarted,
+      completeUnconfirmed,
+      held,
+      postStartupWrites,
+      queryStarted
+    }) {
+      const original = yield* Effect.forkChild(held.query("SELECT 1"))
+      yield* queryStarted.await
+      const queued = yield* Effect.forkChild(Effect.flip(held.query("SELECT 2")), { startImmediately: true })
+      const interruption = yield* Effect.forkChild(Fiber.interrupt(original))
+      yield* cancelStarted.await
+
+      completeUnconfirmed()
+      yield* Fiber.join(interruption)
+
+      const queuedError = yield* Fiber.join(queued)
+      const followUpError = yield* Effect.flip(held.query("SELECT 3"))
+
+      assert.strictEqual(postStartupWrites(), 1)
+      assert.strictEqual(queuedError.reason._tag, "ConnectionError")
+      assert.strictEqual(followUpError.reason._tag, "ConnectionError")
+    })))
+
+  it.live("preserves a completed query result and blocks an immediate follow-up after connection.interrupt", () =>
+    withCancelSession(Effect.fnUntraced(function*({
+      cancelStarted,
+      completeUnconfirmed,
+      held,
+      postStartupWrites,
+      queryStarted
+    }) {
+      const sequence = yield* Effect.forkChild(Effect.gen(function*() {
+        const first = yield* held.query("SELECT 1")
+        const second = yield* Effect.flip(held.query("SELECT 2"))
+        return { first, second }
+      }))
+      yield* queryStarted.await
+      const interrupting = yield* Effect.forkChild(held.interrupt)
+      yield* cancelStarted.await
+
+      completeUnconfirmed()
+      yield* Fiber.join(interrupting)
+
+      const { first, second } = yield* Fiber.join(sequence)
+      assert.strictEqual(first.command, "SELECT")
+      assert.strictEqual(postStartupWrites(), 1)
+      assert.strictEqual(second.reason._tag, "ConnectionError")
+    })))
 })

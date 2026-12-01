@@ -514,7 +514,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
       yield* blocker.query("ROLLBACK")
     }), cancellationTestTimeout)
 
-  it.effect("keeps a held session after an unconfirmed query cancel", () =>
+  it.effect("retires a held session after an unconfirmed query cancel", () =>
     Effect.gen(function*() {
       const config = yield* poolConfig
       const gate = new CancelRequestGate()
@@ -535,12 +535,12 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
         yield* blocker.query("COMMIT")
         yield* Fiber.join(interruption)
 
-        const beforeDelivery = yield* connection.query("SELECT pg_backend_pid()::int4 AS pid")
-        assert.deepStrictEqual(beforeDelivery.rows, [{ pid: connection.processId }])
+        const error = yield* Effect.flip(connection.query("SELECT pg_backend_pid()::int4 AS pid"))
+        assert.strictEqual(error.reason._tag, "ConnectionError")
         gate.release()
         yield* gate.delivered
-        const afterDelivery = yield* connection.query("SELECT pg_backend_pid()::int4 AS pid")
-        assert.deepStrictEqual(afterDelivery.rows, [{ pid: connection.processId }])
+        const replacement = yield* pool.use((next) => next.query("SELECT pg_backend_pid()::int4 AS pid"))
+        assert.notStrictEqual(replacement.rows[0].pid, connection.processId)
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => gate.release()).pipe(
