@@ -661,10 +661,23 @@ const start = (
   )
   const fallback = options?.fallback
   let frozen = false
-  const queries = makeCell(ctx, options, server, (cache) => {
-    cache.onFetch((event) => {
-      if (!frozen) recording.tree({ _tag: "FetchStarted", ...event })
+  let recorded = recording === messageLog.silent
+    ? undefined
+    : new Map<queryCore.Cache, () => void>()
+  const recordFetch = (event: any) => {
+    if (!frozen) recording.tree({ _tag: "FetchStarted", ...event })
+  }
+  const onCache = recorded && ((cache: queryCore.Cache) => {
+    if (recorded === undefined || recorded.has(cache)) return
+    let live = true
+    const off = cache.onFetch(recordFetch, () => {
+      live = false
+      recorded?.delete(cache)
     })
+    if (live) recorded.set(cache, off)
+  })
+  const queries = makeCell(ctx, options, server, (cache) => {
+    onCache?.(cache)
     if (idle !== undefined) cache.onFetchEnd(idle.check)
     hydrating?.onCache(cache)
   })
@@ -720,6 +733,7 @@ const start = (
         log: record,
         slow: Context.get(ctx, services.SlowPhases)?.(ctx),
         onEmit: options?.onEmit,
+        onCache,
         schedule: (task) => {
           const run = recording.follow()
           executor.schedule(() => {
@@ -838,6 +852,8 @@ const start = (
         failed = Effect.die(error)
       }
       mounted.close()
+      for (const off of recorded?.values() ?? []) off()
+      recorded = undefined
       return Effect.andThen(awaitOwned, Effect.andThen(queries.dispose, failed))
     })
   }
@@ -880,6 +896,29 @@ const findInRec = (
 
 /** @internal */
 export const pending = (root: Root): ReadonlyArray<Pending> => pendingOf(root.instance as unknown as Kernel.Instance)
+
+/** @internal */
+export const pendingFetches = (root: Root): ReturnType<queryCore.Cache["pending"]> => {
+  const caches = new Set<queryCore.Cache>([root.cache])
+  const visit = (inst: Kernel.Instance): void => {
+    if (inst.closed) return
+    const cell = inst.env.ctx && Context.getOrUndefined(inst.env.ctx, queryCore.CacheKey)
+    if (cell !== undefined) caches.add(queryCore.loaded!.internals(cell as never))
+    if (inst.rendered !== undefined) visitRec(inst.rendered)
+    if (inst.kept !== undefined) {
+      for (const entry of inst.kept.children()) {
+        if (entry.rec === undefined) visit(entry.inst)
+      }
+      for (const rec of inst.kept.parked()) visitRec(rec)
+    }
+  }
+  const visitRec = (rec: Kernel.Rec): void => {
+    if (rec.kids !== undefined) { for (const kid of rec.kids) visitRec(kid) }
+    else if (rec.v._tag === "Child") visit(rec.inst)
+  }
+  visit(root.instance as unknown as Kernel.Instance)
+  return Array.from(caches, (cache) => cache.pending()).flat()
+}
 
 /** @internal */
 export const loads = (root: Root): ReadonlyArray<Load> => loadsOf(root.instance as unknown as Kernel.Instance)

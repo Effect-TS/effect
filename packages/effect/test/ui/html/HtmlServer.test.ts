@@ -1710,6 +1710,39 @@ describe("HtmlServer", { concurrent: false }, () => {
       expect(app.querySelector("p")!.textContent).toBe("server:server")
     }).pipe(Effect.scoped))
 
+  it.effect("a component that provides Query.layer() server-renders its query from the request cache", () =>
+    Effect.gen(function*() {
+      class Get extends Query.Service<Get>()("test/ServerScopedQuery", {
+        success: Schema.String,
+        error: Schema.Never,
+        staleTime: "1 minute"
+      }) {
+        static readonly layer = this.toLayer(() => Effect.as(Effect.yieldNow, "loaded"))
+      }
+      const View = Html.component({
+        name: "ServerScopedView",
+        props: Schema.Struct({ person: Schema.String }),
+        model: Schema.Struct({}),
+        message: Schema.Never,
+        queries: { get: { query: Get, args: () => ({}) } }
+      }).make({
+        init: () => ({}),
+        update: {},
+        view: (h) =>
+          h.p(
+            AsyncResult.isSuccess(h.queries.get)
+              ? h.queries.get.value
+              : "loading"
+          )
+      })
+      const Scoped = Component.provide(View, {
+        key: (props) => props.person,
+        layer: () => Layer.mergeAll(Query.layer(), Get.layer)
+      })
+      const rendered = yield* HtmlServer.renderToHtml(Scoped, { person: "a" })
+      expect(rendered.html).toContain("<p>loaded</p>")
+    }))
+
   it.effect("rebuilds nothing outside the instance whose nodes don't match", () =>
     Effect.gen(function*() {
       const Item = Html.component({

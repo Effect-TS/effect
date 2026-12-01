@@ -189,6 +189,15 @@ class Runs implements Kernel.Runs {
       ctx = servicesOf(env)
     }
     const command = run.command
+    if (run.handle !== undefined) {
+      try {
+        run.handle = queryCore.loaded!.run.rebindRun(inst.tree, ctx, run.handle, command)
+      } catch (error) {
+        run.handle = undefined
+        this.remove(run)
+        return failBegin(inst, command, error)
+      }
+    }
     const tree = inst.tree
     const scope = Scope.makeUnsafe("sequential")
     let source: MessageLog.Source = {
@@ -268,10 +277,7 @@ class Runs implements Kernel.Runs {
                 early.get(tree)?.delete(run)
                 return Effect.die(error)
               }
-              if (sets.length > 0) {
-                queryCore.loaded!.run.cacheOf(inst)
-                beginEarly(tree)
-              }
+              if (sets.length > 0) beginEarly(tree)
             }
             const handle = run.handle
             const made = sets
@@ -529,14 +535,15 @@ const entriesOf = (runs: Runs) => runs.list.map(entryOf)
 
 const early = new WeakMap<Kernel.Tree, Map<Run, Kernel.Instance>>()
 
-const begin = (inst: Kernel.Instance, command: Issued): Query.RunHandle =>
-  queryCore.loaded!.run.cacheOf(inst).beginRun({
-    command: command.name,
-    invalidates: command.invalidates as ReadonlyArray<Query.Target>,
-    optimistic: command.optimistic as ReadonlyArray<Query.Patch>,
-    afterRefetch: command._tag === "Effect" &&
-      command.afterRefetch !== undefined
-  })
+const failBegin = (inst: Kernel.Instance, command: Issued, error: unknown): void =>
+  Kernel.fail(
+    inst,
+    inst.rendered === undefined && inst.failure === undefined ? "init" : "update",
+    Cause.die(error),
+    undefined,
+    undefined,
+    command.name
+  )
 
 const beginEarly = (tree: Kernel.Tree): void => {
   const runs = early.get(tree)
@@ -544,7 +551,7 @@ const beginEarly = (tree: Kernel.Tree): void => {
   early.delete(tree)
   tree.cached = undefined
   for (const [run, at] of runs) {
-    run.handle = begin(at, run.command)
+    run.handle = queryCore.loaded!.run.beginRun(at, run.command)
     if (run.span !== undefined) run.handle.start(run.span)
   }
 }
@@ -568,21 +575,10 @@ export const issue = (
   let handle: Query.RunHandle | undefined
   if (command.service !== undefined && queryCore.loaded !== undefined) {
     try {
-      queryCore.loaded.run.cacheOf(inst)
-      beginEarly(inst.tree)
-      handle = begin(inst, command)
+      // Resolving the cache begins the tree's early runs first.
+      handle = queryCore.loaded.run.beginRun(inst, command)
     } catch (error) {
-      const where = inst.rendered === undefined && inst.failure === undefined
-        ? "init"
-        : "update"
-      return Kernel.fail(
-        inst,
-        where,
-        Cause.die(error),
-        undefined,
-        undefined,
-        command.name
-      )
+      return failBegin(inst, command, error)
     }
   }
   for (const entry of decision.interrupt) runs.stop(entry.value, "switch")

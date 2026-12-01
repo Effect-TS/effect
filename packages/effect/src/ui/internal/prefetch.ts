@@ -49,7 +49,7 @@ export interface Runtime {
   readonly report: (
     problem: { readonly _tag: string; readonly message: string }
   ) => void
-  readonly cache: () => queryCore.Cache
+  readonly cache: (ctx: Context.Context<any>) => queryCore.Cache
   /** The key `watched` holds for an entry. */
   readonly entryKey: (query: string, argsKey: string) => string
   readonly root: () => Instance
@@ -241,8 +241,9 @@ const walkPage = (
           }
           continue
         }
+        const cache = runtime.cache(envCtx)
         for (const entry of entries) {
-          runtime.cache().prefetch(
+          cache.prefetch(
             def,
             entry.args,
             fetcher.value as (args: any) => Effect.Effect<any, any>
