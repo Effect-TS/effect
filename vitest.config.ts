@@ -1,3 +1,4 @@
+import * as NativeVitest from "@effect/ui-native/node/NativeVitest"
 import * as os from "node:os"
 import * as path from "node:path"
 import { defineConfig, mergeConfig, type ViteUserConfig } from "vitest/config"
@@ -162,6 +163,20 @@ export default defineConfig({
         }
       }),
       ...project("@effect/opentelemetry", "packages/opentelemetry"),
+      // The UI host packages run on Node: NativeVitest needs Node's module hooks and OpenTUI needs its FFI.
+      ...project("@effect/ui-devtools", "packages/ui/devtools", isNode),
+      ...project("@effect/ui-native", "packages/ui/native", isNode, {
+        plugins: [NativeVitest.plugin()],
+        // A setup file loading the kit, in order, checks that the plugin's
+        // hooks are installed before any setup file runs.
+        test: {
+          setupFiles: ["test/utils/setup.ts"],
+          sequence: { setupFiles: "list" }
+        }
+      }),
+      ...project("@effect/ui-opentui", "packages/ui/opentui", isNode, {
+        test: { execArgv: ["--experimental-ffi"] }
+      }),
       ...project("@effect/platform-browser", "packages/platform/browser", true, {
         test: {
           environment: "happy-dom",

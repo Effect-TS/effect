@@ -50,6 +50,7 @@
     "@effect/jsdocs": "workspace:^",
     "@effect/oxc": "workspace:^",
     "@effect/tsgo": "^0.73.2",
+    "@effect/ui-native": "workspace:^",
     "@effect/utils": "workspace:^",
     "@effect/vitest": "workspace:^",
     "@faker-js/faker": "^10.6.0",

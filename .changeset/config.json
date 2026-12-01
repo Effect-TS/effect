@@ -53,6 +53,9 @@
       "@effect/sql-sqlite-node",
       "@effect/sql-sqlite-react-native",
       "@effect/sql-sqlite-wasm",
+      "@effect/ui-devtools",
+      "@effect/ui-native",
+      "@effect/ui-opentui",
       "@effect/vitest"
     ]
   ],

@@ -172,6 +172,17 @@ jobs:
             deno: ""
             bun: ""
             command: pnpm vitest run --project @effect/platform-node --max-concurrency=10
+          # The effect/ui tests again under each render flush policy (see `TestHost.layer`).
+          - runtime: Node (effect/ui flush policies)
+            node: ""
+            deno: ""
+            bun: ""
+            command: |
+              for flush in first last 1; do
+                export EFFECT_UI_TEST_FLUSH=$flush
+                pnpm vitest run --project effect test/ui --max-concurrency=10 || exit 1
+                pnpm vitest run --project "@effect/ui-*" --max-concurrency=10 || exit 1
+              done
           - runtime: Deno
             deno: v2.9.6
             bun: ""
