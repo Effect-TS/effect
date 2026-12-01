@@ -68,6 +68,7 @@ export const toHandled = <E, R, EH, RH>(
       const fiber = Fiber.getCurrent()!
       reportServerCauseUnsafe(fiber, cause)
       const handler = frame.preResponseHandler
+      frame.preResponseHandler = undefined
       const cont = cause.reasons.length === 0 ? Effect.succeed(response) : Effect.failCause(cause)
       if (handler === undefined) {
         ;(request as any)[handledSymbol] = true
@@ -95,6 +96,7 @@ export const toHandled = <E, R, EH, RH>(
   ): Effect.Effect<HttpServerResponse, EH | HttpServerError, RH> => {
     const request = frame.request
     const handler = frame.preResponseHandler
+    frame.preResponseHandler = undefined
     if (handler === undefined) {
       ;(request as any)[handledSymbol] = true
       return Effect.mapEager(
@@ -135,7 +137,8 @@ export const toHandled = <E, R, EH, RH>(
   }
 
   // Sends a response the app did not send, such as one returned by middleware
-  // that skipped the app. Pre-response handlers run at most once here.
+  // that skipped the app. Every send path clears the handler before running it,
+  // so a failed handler does not run again on the error response.
   const sendUnhandled = (frame: RequestFrame, response: HttpServerResponse): Effect.Effect<unknown, EH, RH> => {
     const handler = frame.preResponseHandler
     if (handler === undefined) return handleResponse(frame.request, response)
