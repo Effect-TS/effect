@@ -6901,11 +6901,16 @@ describe("Runtime", () => {
         const root = yield* TestHost.mount(Scoped, {})
         yield* TestHost.settle
         assert.strictEqual(root.text(), "loading")
+        assert.deepStrictEqual(
+          root.pending().map((p) => p._tag === "Fetch" ? p.query : p._tag),
+          ["test/ScopedInboxSlow"]
+        )
         signedIn = "b"
         root.send("b")
         yield* TestHost.settle
         assert.strictEqual(interrupted, 1)
         assert.strictEqual(root.text(), "inbox of b")
+        assert.deepStrictEqual(root.pending(), [])
       })))
 
     it.effect("a Command issued in the flush that changes a keyed provide's key invalidates its new cache", () =>
@@ -6963,6 +6968,46 @@ describe("Runtime", () => {
         yield* TestClock.adjust("2 seconds")
         yield* TestHost.settle
         assert.strictEqual(root.text(), "b:run 3")
+      })))
+
+    it.effect("unsubscribes fetch recording from an external Query.Cache when a mount closes", () =>
+      provideHost(Effect.gen(function*() {
+        let runs = 0
+        class GetExt extends Query.Service<GetExt>()("test/ExternalCacheGet", {
+          success: Schema.String,
+          error: Schema.Never,
+          staleTime: 0
+        }) {
+          static readonly layer = this.toLayer(() => Effect.sync(() => `run ${++runs}`))
+        }
+        const externalScope = yield* Scope.make()
+        yield* Effect.addFinalizer(() => Scope.close(externalScope, Exit.void))
+        const externalCtx = yield* Layer.buildWithScope(Query.layer(), externalScope)
+        const externalCache = Context.get(externalCtx, Query.Cache)
+        const View = Component.provide(
+          Component.define({
+            name: "ExtCacheView",
+            model: Schema.Struct({}),
+            message: Schema.Never,
+            queries: { data: { query: GetExt, args: () => ({}) } }
+          }).make({
+            init: () => ({}),
+            update: {},
+            view: (h) => h.text(AsyncResult.isSuccess(h.queries.data) ? h.queries.data.value : "loading")
+          }),
+          Layer.mergeAll(Layer.succeed(Query.Cache, externalCache), GetExt.layer)
+        )
+        const scope1 = yield* Scope.make()
+        const root1 = yield* TestHost.mount(View, {}).pipe(Scope.provide(scope1))
+        yield* TestHost.settle
+        assert.strictEqual(root1.text(), "run 1")
+        assert.strictEqual(root1.fetches().length, 1)
+        yield* Scope.close(scope1, Exit.void)
+        const root2 = yield* TestHost.mount(View, {})
+        yield* TestHost.settle
+        assert.strictEqual(root2.text(), "run 2")
+        assert.strictEqual(root1.fetches().length, 1)
+        assert.strictEqual(root2.fetches().length, 1)
       })))
 
     /** A Layer that logs its release. */

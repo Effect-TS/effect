@@ -1475,4 +1475,127 @@ describe("history restore of a page whose hydration hasn't settled", {
       )
     }
   )
+
+  it.effect(
+    "Back does not seed the parent's cache when a component's provided Layer fails",
+    () => {
+      const history = Router.memoryHistory("/")
+      let failLayer = false
+      const layerGate = Deferred.makeUnsafe<void, string>()
+      class GetScopedFail extends Query.Service<GetScopedFail>()(
+        "test/RestoreScopedFailQuery",
+        {
+          success: Schema.String,
+          error: Schema.Never,
+          staleTime: "1 minute"
+        }
+      ) {
+        static readonly layer = this.toLayer(() => Effect.succeed("first"))
+      }
+      const Child = Component.provide(
+        Html.component({
+          name: "ScopedRestoreFailChild",
+          model: Schema.String,
+          message: Schema.String,
+          queries: { item: { query: GetScopedFail, args: () => ({}) } }
+        }).make({
+          init: () => "ok",
+          update: (_, status) => status,
+          view: (h, status) =>
+            h.p(
+              `${status}:${
+                AsyncResult.isSuccess(h.queries.item)
+                  ? h.queries.item.value
+                  : "loading"
+              }`
+            )
+        }),
+        Layer.mergeAll(
+          Layer.effectDiscard(
+            Effect.suspend(() => failLayer ? Deferred.await(layerGate) : Effect.void)
+          ).pipe(Layer.provideMerge(Query.layer())),
+          GetScopedFail.layer
+        ),
+        { local: true, onFailure: () => "layer-failed" }
+      )
+      const Outer = Html.component({
+        name: "ScopedRestoreFailOuter",
+        model: Schema.Struct({}),
+        message: Schema.Never,
+        queries: { item: { query: GetScopedFail, args: () => ({}) } }
+      }).make({
+        init: () => ({}),
+        update: ($) => $.model,
+        view: (h) =>
+          h.span(
+            AsyncResult.isSuccess(h.queries.item)
+              ? h.queries.item.value
+              : "outer-loading"
+          )
+      }).pipe(Component.provide(GetScopedFail.toLayer(() => Effect.never)))
+      const App = Html.component({
+        name: "ScopedRestoreFailApp",
+        props: Schema.Struct({ route: Routes }),
+        model: Schema.Struct({ route: Routes, showOuter: Schema.Boolean }),
+        message: Msg
+      }).make({
+        init: ($) => ({ route: $.props.route, showOuter: false }),
+        update: ($, message) =>
+          Msg.match(message, {
+            Changed: (changed) => ({ ...$.model, route: changed.route }),
+            Go: () =>
+              $.run(
+                Router.push(Routes, Routes.Away()).pipe(
+                  Command.map(() => Msg.Went())
+                )
+              ),
+            Next: () => ({ ...$.model, showOuter: true }),
+            Went: () => $.model
+          }),
+        subscriptions: ({ model: { route } }) => [
+          Router.subscription(
+            Routes,
+            route,
+            (changed) => Msg.Changed({ route: changed })
+          )
+        ],
+        view: (h, model) =>
+          h.main(
+            model.route._tag === "Away"
+              ? h.p("away")
+              : h.div(
+                Child(h, { key: "c" }),
+                model.showOuter ? Outer(h, { key: "o" }) : null
+              )
+          )
+      })
+      return Effect.gen(function*() {
+        const app = document.createElement("div")
+        document.body.appendChild(app)
+        yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
+        const props = Router.props(Routes)
+        const root = yield* BrowserHost.mountEffect(App, props, app)
+        yield* tick
+        assert.strictEqual(app.querySelector("p")!.textContent, "ok:first")
+        root.send(Msg.Go())
+        yield* tick
+        failLayer = true
+        history.go(-1)
+        yield* tick
+        yield* Deferred.fail(layerGate, "boom")
+        yield* tick
+        // Mount a sibling reading the same query after Child's Layer fails:
+        // the failed subtree must not have seeded the parent's cache.
+        root.send(Msg.Next())
+        yield* tick
+        assert.strictEqual(
+          app.querySelector("span")!.textContent,
+          "outer-loading"
+        )
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(Router.make({ routes: Routes, history }))
+      )
+    }
+  )
 })

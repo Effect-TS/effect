@@ -3152,8 +3152,11 @@ interface CacheInternals {
    * stale. Never from a snapshot taken under a patch. Returns whether it did.
    */
   readonly seed: (snapshot: unknown) => boolean
-  /** Called at every fetch start. */
-  readonly onFetch: (listener: (event: FetchEvent) => void) => () => void
+  /** Called at every fetch start. `onDispose` runs when the cache disposes before the listener is removed. */
+  readonly onFetch: (
+    listener: (event: FetchEvent) => void,
+    onDispose?: () => void
+  ) => () => void
   /**
    * Called once a stored fetch has ended and its entry has emitted. For a
    * stream query: at its first element, and again when its stream closes.
@@ -5007,6 +5010,7 @@ const buildCache = (
   const attached = new Set<Build>()
   const fetchListeners = new Set<(event: FetchEvent) => void>()
   const fetchEndListeners = new Set<() => void>()
+  const disposeListeners = new Set<() => void>()
   const timers = new Set<Fiber.Fiber<any, any>>()
   // Every fetch fiber until its cleanup has finished, and per entry the interrupted one its next fetch waits for.
   const fetchFibers = new Set<Fiber.Fiber<any, any>>()
@@ -7046,7 +7050,20 @@ const buildCache = (
     closeWindow,
     isWindowOpen: () => windowOpen,
     seed,
-    onFetch: (listener) => addListener(fetchListeners, listener),
+    onFetch: (listener, onDispose) => {
+      if (disposed) {
+        onDispose?.()
+        return () => {}
+      }
+      const offFetch = addListener(fetchListeners, listener)
+      const offDispose = onDispose === undefined
+        ? undefined
+        : addListener(disposeListeners, onDispose)
+      return () => {
+        offFetch()
+        offDispose?.()
+      }
+    },
     onFetchEnd: (listener) => addListener(fetchEndListeners, listener),
     misses: () => {
       const out: Array<{ readonly query: string; readonly logKey: string }> = []
@@ -7105,6 +7122,11 @@ const buildCache = (
 
   const dispose = Effect.suspend(() => {
     disposed = true
+    fetchListeners.clear()
+    fetchEndListeners.clear()
+    const onDisposes = Array.from(disposeListeners)
+    disposeListeners.clear()
+    for (const onDispose of onDisposes) onDispose()
     offVisibility()
     offConnectivity()
     for (const build of attached) build.listeners.delete(buildClosed)

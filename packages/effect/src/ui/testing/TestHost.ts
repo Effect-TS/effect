@@ -931,7 +931,7 @@ export const register = (
         _tag: "Command",
         ...run
       })),
-      ...root.cache.pending().map((fetch): Pending => ({
+      ...runtime.pendingFetches(root).map((fetch): Pending => ({
         _tag: "Fetch",
         path: root.path,
         ...fetch

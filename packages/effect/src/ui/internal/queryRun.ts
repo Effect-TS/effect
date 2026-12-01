@@ -305,7 +305,9 @@ export const first = (inst: Kernel.Instance): void => {
   const seeds = state.seeds
   if (seeds !== undefined) {
     state.seeds = undefined
+    const env = inst.env
     against(inst, (ctx) => {
+      if (inst.env !== env || env.cause !== undefined) return
       const cache = cacheIn(inst.tree, ctx)
       for (const snapshot of seeds) cache.seed(snapshot as never)
     })
