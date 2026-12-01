@@ -3,6 +3,7 @@ import type * as View from "../View.ts"
 import type { Instance, Rec, Tree } from "./kernel.ts"
 import { checkChildPaths, checkContentPaths, checkFallbackPaths, type ChildPaths } from "./paths.ts"
 import * as queryCore from "./queryCore.ts"
+import { InterruptedByRemount } from "./remount.ts"
 
 export const dev: boolean = true
 
@@ -155,22 +156,6 @@ export const checkDeclarer = (inst: Instance, view: View.Outlet): void => {
   }
 }
 
-/** What `Command.InterruptedByRemount` holds. */
-export interface Remount {
-  readonly message: string
-  readonly path: string
-  readonly remountedAt: string
-  readonly commands: ReadonlyArray<{ readonly path: string; readonly command: string }>
-}
-
-// Set by `Command.ts`, which this module can't import. Runs are only made
-// there, so it is set before any instance holds one.
-let interruptedByRemount: ((remount: Remount) => unknown) | undefined
-
-export const setInterruptedByRemount = (make: (remount: Remount) => unknown): void => {
-  interruptedByRemount = make
-}
-
 interface Flush {
   /** Instances that closed holding runs, with the runs' Command names. */
   readonly lost: Array<{ readonly inst: Instance; readonly commands: ReadonlyArray<string> }>
@@ -216,7 +201,7 @@ export const checkRemounts = (tree: Tree): void => {
   if (flush === undefined) return
   flushes.delete(tree)
   if (flush.lost.length === 0) return
-  const byTop = new Map<Instance, Array<Remount["commands"][number]>>()
+  const byTop = new Map<Instance, Array<InterruptedByRemount["commands"][number]>>()
   for (const { commands, inst } of flush.lost) {
     let top = inst
     while (top.parent !== undefined && top.parent.closed) top = top.parent
@@ -235,17 +220,24 @@ export const checkRemounts = (tree: Tree): void => {
     })
     if (next === undefined) continue
     const names = commands.map(({ command, path }) => path === top.path ? command : command + " (" + path + ")")
+    // A headless child isn't kept under `s`, so only a component with a view around it can be.
+    const keep = top.component.view === undefined
+      ? "To keep the work, issue the Commands from a component that stays mounted, or wrap " +
+        top.component.definition.name +
+        " in a component with a view and keep that one with h.keepAlive."
+      : "To keep the instance, write it inside h.keepAlive and call it with s, or issue the Commands from a" +
+        " component that stays mounted."
+    // Its own context, so a Problems sink provided above it hears of it.
     queryCore.report(
-      tree.context ?? Context.empty(),
-      interruptedByRemount!({
+      top.env.ctx ?? Context.empty(),
+      new InterruptedByRemount({
         path: top.path,
         remountedAt: next.path,
         commands,
         message: "[effect/ui] " + top.path + " unmounted and mounted again in the same flush, as a new instance" +
           (next.path === top.path ? "" : " at " + next.path) +
-          ". Its Model was reset, and these Commands were stopped: " + names.join(", ") +
-          ". To keep the instance, write it inside h.keepAlive and call it with s, or issue the Commands from a" +
-          " component that stays mounted. If these are two different children, give each its own key."
+          ". Its Model was reset, and these Commands were stopped: " + names.join(", ") + ". " + keep +
+          " If these are two different children, give each its own key."
       })
     )
   }

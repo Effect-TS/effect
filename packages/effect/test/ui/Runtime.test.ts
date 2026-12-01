@@ -1393,30 +1393,53 @@ describe("Runtime", () => {
     })
     const app = { name: "App", model: Schema.String, message: Schema.String } as const
 
-    it.effect("is reported when the view that wrote the child mounts it again in the same flush", () =>
+    it.effect("is reported to the sink above it when the view that wrote the child mounts it again in the same flush", () =>
       provideHost(Effect.gen(function*() {
+        const problems: Array<unknown> = []
         // Page "b" moves the dialog into the frame's slot.
+        const App = Component.provide(
+          Html.component(app).make({
+            init: () => "a",
+            update: (_, page) => page,
+            view: (h, page) =>
+              page === "a"
+                ? h.div(Dialog(h, {}), Frame(h, { slots: { body: [] } }))
+                : h.div(Frame(h, { slots: { body: [Dialog(h, {})] } }))
+          }),
+          Layer.succeed(Query.Problems, (problem) => problems.push(problem))
+        )
+        const root = yield* TestHost.mount(App, {})
+        yield* TestHost.settle
+        root.send("b")
+        yield* TestHost.settle
+        const [problem] = problems as ReadonlyArray<Command.InterruptedByRemount>
+        assert.instanceOf(problem, Command.InterruptedByRemount)
+        assert.deepStrictEqual([problems.length, problem.path, problem.remountedAt, problem.commands], [
+          1,
+          "/App/Dialog[]",
+          "/App/Frame[]/[body]/Dialog[]",
+          [{ path: "/App/Dialog[]/Upload[]", command: "test/Hold" }]
+        ])
+      })))
+
+    it.effect("tells a headless child, which h.keepAlive can't keep, to keep a component with a view", () =>
+      provideHost(Effect.gen(function*() {
+        const Tracker = Component.define({ name: "Tracker", model: Schema.Null, message: Schema.Never })
+          .make({ init: ($) => $.set(null).run(Hold.make()), update: ($) => $.model, parts: () => ({}) })
         const App = Html.component(app).make({
           init: () => "a",
           update: (_, page) => page,
-          view: (h, page) =>
-            page === "a"
-              ? h.div(Dialog(h, {}), Frame(h, { slots: { body: [] } }))
-              : h.div(Frame(h, { slots: { body: [Dialog(h, {})] } }))
+          view: (h, page) => {
+            const tracker = Tracker(h, { view: () => h.text("tracking") })
+            return page === "a" ? h.div(h.el("aside", tracker)) : h.div(h.el("main", tracker))
+          }
         })
         const root = yield* TestHost.mount(App, {})
         yield* TestHost.settle
         root.send("b")
         yield* Effect.exit(TestHost.settle)
-        const [problem] = (yield* TestHost.expectProblem("InterruptedByRemount")) as ReadonlyArray<
-          Command.InterruptedByRemount
-        >
-        assert.instanceOf(problem, Command.InterruptedByRemount)
-        assert.deepStrictEqual([problem.path, problem.remountedAt, problem.commands], [
-          "/App/Dialog[]",
-          "/App/Frame[]/[body]/Dialog[]",
-          [{ path: "/App/Dialog[]/Upload[]", command: "test/Hold" }]
-        ])
+        const [problem] = yield* TestHost.expectProblem("InterruptedByRemount")
+        assert.include(problem.message, "wrap Tracker in a component with a view")
       })))
 
     it.effect("isn't reported when another view mounts the same child", () =>
