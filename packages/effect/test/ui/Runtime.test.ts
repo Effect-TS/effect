@@ -5513,43 +5513,65 @@ describe("Runtime", () => {
       )
     })
 
-    it.effect("a late subscriber starts with the latest published args, not an uncommitted render", () => {
+    it.effect("a late subscriber starts with the latest published args, not an uncommitted or equivalent render", () => {
       const order: Array<string> = []
       const host = TestHost.makeHost()
+      const Item = Schema.Struct({ n: Schema.Number, rev: Schema.Number }).annotate({
+        toEquivalence: () => (a: { readonly n: number }, b: { readonly n: number }) => a.n === b.n
+      })
       return Effect.gen(function*() {
-        const read = yield* Deferred.make<void>()
-        const Watch = Mount.make(
-          "Watch",
-          { args: { n: Schema.Number } },
-          (_node, _args, changes) =>
-            Deferred.await(read).pipe(
-              Effect.andThen(Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`args ${n}`)))),
-              Effect.as(Component.noop)
-            )
-        )
+        const readA = yield* Deferred.make<void>()
+        const readB = yield* Deferred.make<void>()
+        const watch = (name: string, gate: Deferred.Deferred<void>) =>
+          Mount.make(
+            name,
+            { args: Item },
+            (_node, _args, changes) =>
+              Deferred.await(gate).pipe(
+                Effect.andThen(
+                  Stream.runForEach(changes, ({ n, rev }) => Effect.sync(() => order.push(`${name} ${n}:${rev}`)))
+                ),
+                Effect.as(Component.noop)
+              )
+          )
+        const WatchA = watch("a", readA)
+        const WatchB = watch("b", readB)
         const Begin = Mount.make(
           "Begin",
-          { beforeCommit: true },
-          () => Deferred.succeed(read, undefined).pipe(Effect.as(Component.noop))
+          { args: { which: Schema.Literals(["a", "b"]) }, beforeCommit: true },
+          (_node, _args, changes) =>
+            Stream.runForEach(changes, ({ which }) => Deferred.succeed(which === "a" ? readA : readB, undefined))
+              .pipe(Effect.as(Component.noop))
         )
         const Page = Component.define({
           name: "Page",
-          model: Schema.Number,
-          message: Schema.Number,
+          model: Item,
+          message: Item,
           elements: Tiny
         }).make({
-          init: () => 0,
-          update: (_, n) => n,
-          view: (h, n) => h.box(h.field.onMount(Watch({ n })), n === 2 ? h.field.onMount(Begin()) : null)
+          init: () => ({ n: 0, rev: 0 }),
+          update: (_, item) => item,
+          view: (h, item) =>
+            h.box(
+              h.field.onMount(WatchA(item)),
+              h.field.onMount(WatchB(item)),
+              item.rev === 2
+                ? h.field.onMount(Begin({ which: "a" }))
+                : item.rev === 3
+                ? h.field.onMount(Begin({ which: "b" }))
+                : null
+            )
         })
         const root = yield* TestHost.mount(Page, {})
         yield* TestHost.settle
-        root.send(1)
+        root.send({ n: 1, rev: 1 })
         yield* TestHost.settle
         order.length = 0
-        root.send(2)
+        root.send({ n: 1, rev: 2 })
         yield* TestHost.settle
-        assert.deepStrictEqual(order, ["args 1", "commit", "args 2"])
+        root.send({ n: 2, rev: 3 })
+        yield* TestHost.settle
+        assert.deepStrictEqual(order, ["a 1:1", "commit", "b 1:1", "commit", "a 2:3", "b 2:3"])
       }).pipe(
         Effect.provide(Renderer.layer({
           ...host,
@@ -5604,7 +5626,7 @@ describe("Runtime", () => {
         provideHost
       ))
 
-    it.effect("defers pending args when a host commit triggers a synchronous re-render", () => {
+    it.effect("defers pending start and args when a host commit triggers a synchronous re-render", () => {
       const order: Array<string> = []
       const host = TestHost.makeHost()
       let redraw: (() => void) | undefined
@@ -5614,6 +5636,15 @@ describe("Runtime", () => {
         (_node, _args, changes) =>
           Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`args ${n}`)))
             .pipe(Effect.as(Component.noop))
+      )
+      const Born = Mount.make(
+        "Born",
+        { args: { n: Schema.Number } },
+        (_node, args, changes) =>
+          Effect.sync(() => order.push(`born start ${args.n}`)).pipe(
+            Effect.andThen(Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`born args ${n}`)))),
+            Effect.as(Component.noop)
+          )
       )
       const Child = Component.define({
         name: "Child",
@@ -5633,7 +5664,12 @@ describe("Runtime", () => {
       }).make({
         init: () => 0,
         update: (_, n) => n,
-        view: (h, n) => h.box(h.field.onMount(Watch({ n })), Child(h, {}))
+        view: (h, n) =>
+          h.box(
+            h.field.onMount(Watch({ n })),
+            n > 0 ? h.field.onMount(Born({ n })) : null,
+            Child(h, {})
+          )
       })
       return Effect.gen(function*() {
         const root = yield* TestHost.mount(Page, {})
@@ -5646,7 +5682,7 @@ describe("Runtime", () => {
         }
         root.send(1)
         yield* TestHost.settle
-        assert.deepStrictEqual(order, ["commit", "commit", "args 2"])
+        assert.deepStrictEqual(order, ["commit", "commit", "args 2", "born start 2", "born args 2"])
       }).pipe(
         Effect.provide(Renderer.layer({
           ...host,

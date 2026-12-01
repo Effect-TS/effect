@@ -27,15 +27,17 @@ class Running {
   readonly rec: Kernel.Rec
   mount: Mount.Any
   args: mountArgs.MountArgs | undefined = undefined
-  private published: Mount.Any | undefined = undefined
+  private published: unknown = undefined
   private pending: Array<() => void> | undefined = undefined
+  private from: (<A>(f: () => A) => A) | undefined
   fiber: Fiber.Fiber<unknown, unknown> | undefined = undefined
   cut: (<A>(f: () => A) => A) | undefined = undefined
   ctx: Context.Context<any> | undefined = undefined
   readonly scope = Scope.makeUnsafe("sequential")
-  constructor(rec: Kernel.Rec, mount: Mount.Any) {
+  constructor(rec: Kernel.Rec, mount: Mount.Any, from: <A>(f: () => A) => A) {
     this.rec = rec
     this.mount = mount
+    this.from = from
   }
   get path(): string {
     return this.rec.inst.path
@@ -57,8 +59,9 @@ class Running {
     }
     if (this.cut !== undefined || inst.closed) return
     const tree = inst.tree
-    const mounted = this.published = this.mount
-    const { args, argsSchema, name } = mounted
+    const { args, argsSchema, name } = this.mount
+    this.published = args
+    this.ctx = ctx
     const started = from(() => tree.log?.(inst, { _tag: "MountStarted", name, args, argsSchema }))
     let silent: boolean | undefined
     const send = (result: unknown) =>
@@ -78,11 +81,10 @@ class Running {
         follow(tree)(() => Kernel.send(inst, message, source))
       })
     const changes = Stream.suspend(() => {
-      const current = this.published ?? mounted
-      const kept = current["~args"]
+      const kept = this.mount["~args"]
       let made = this.args
       if (made === undefined) {
-        const fresh = made = this.args = kept.make(current.args)
+        const fresh = made = this.args = kept.make(this.published)
         Effect.runSync(
           Scope.addFinalizer(this.scope, Effect.sync(() => kept.close(fresh)))
         )
@@ -91,7 +93,6 @@ class Running {
     })
     const scope = this.scope
     const standIn = tree.host.runsMounts
-    this.ctx = ctx
     const fiber = this.fiber = fork(
       tree,
       Context.add(Context.add(ctx, Scope.Scope, scope), Refs, refsOf(inst)),
@@ -129,40 +130,45 @@ class Running {
       })
     })
   }
-  update(mount: Mount.Any): void {
-    const previous = this.mount
-    if (previous === mount) return
-    this.mount = mount
-    if (this.published === undefined) return
-    if (this.pending === undefined && previous["~sameArgs"](mount)) {
-      this.published = mount
-      return
-    }
-    const queue = queueOf(this.rec.inst.tree, mount.beforeCommit)
+  schedule(): void {
+    const queue = queueOf(this.rec.inst.tree, this.mount.beforeCommit)
     if (queue === undefined) {
       this.pending = undefined
-      return this.publish()
+      return this.commit()
     }
     if (this.pending === queue) return
     this.pending = queue
     queue.push(() => {
       if (this.pending !== queue) return
       this.pending = undefined
-      this.publish()
+      this.commit()
     })
   }
-  private publish(): void {
+  private commit(): void {
+    if (this.from !== undefined) {
+      const from = this.from
+      this.from = undefined
+      return this.start(from)
+    }
     const latest = this.mount
-    if (this.cut !== undefined || this.rec.inst.closed || this.published === undefined) return
-    const changed = !this.published["~sameArgs"](latest)
-    this.published = latest
-    if (changed && this.args !== undefined) {
+    if (this.cut !== undefined || this.rec.inst.closed || latest["~sameArgs"](this.published)) return
+    this.published = latest.args
+    if (this.args !== undefined) {
       inlined(() => latest["~args"].publish(this.args!, latest.args))
     }
+  }
+  update(mount: Mount.Any): void {
+    if (this.mount === mount) return
+    this.mount = mount
+    if (this.from !== undefined) return this.schedule()
+    if (this.ctx === undefined) return
+    if (this.pending === undefined && mount["~sameArgs"](this.published)) return
+    this.schedule()
   }
   stop(): void {
     if (this.cut !== undefined) return
     this.pending = undefined
+    this.from = undefined
     const tree = this.rec.inst.tree
     this.cut = follow(tree)
     const closer = tree.closed ? Fiber.getCurrent() : undefined
@@ -187,13 +193,9 @@ export const attach = (mount: Mount.Any, rec: Kernel.Rec): void => {
     return current.update(mount)
   }
   current?.stop()
-  const next = new Running(rec, mount)
+  const next = new Running(rec, mount, follow(tree))
   running.set(rec, next)
-  const from = follow(tree)
-  const start = () => next.start(from)
-  const queue = queueOf(tree, mount.beforeCommit)
-  if (queue === undefined) start()
-  else queue.push(start)
+  next.schedule()
 }
 
 const still = (mount: Mount.Any, rec: Kernel.Rec): void => {

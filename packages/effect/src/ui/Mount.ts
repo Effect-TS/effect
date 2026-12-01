@@ -266,11 +266,12 @@ export interface Issued<
    */
   readonly "~args": typeof mountArgs
   /**
-   * `sameArgs` with `that`, reached through the mount for the same reason.
+   * Whether this mount's args equal `args` by the args Schema's equivalence,
+   * reached through the mount for the same reason.
    *
    * @internal
    */
-  readonly "~sameArgs": (that: Any) => boolean
+  readonly "~sameArgs": (args: unknown) => boolean
 }
 
 /**
@@ -332,8 +333,8 @@ const Proto = {
     close: mountArgs.close,
     changes: mountArgs.changes
   },
-  "~sameArgs"(this: Any, that: Any) {
-    return sameArgs(this, that)
+  "~sameArgs"(this: Any, args: unknown) {
+    return sameValues(this, args)
   },
   "~attach"(this: Any, rec: Kernel.Rec) {
     mountRun.attach(this, rec)
@@ -602,6 +603,13 @@ export const map: {
   }
 )
 
+const sameValues = (self: Any, args: unknown): boolean =>
+  self.args === args ||
+  Schema.toEquivalence(self.argsSchema as Schema.Schema<unknown>)(
+    self.args,
+    args
+  )
+
 /**
  * Whether two issued mounts are one mount with the same args: the same name,
  * and args equal by the args Schema's equivalence. The runtime and a story
@@ -609,12 +617,4 @@ export const map: {
  *
  * @internal
  */
-export const sameArgs = (self: Any, that: Any): boolean => {
-  if (self.name !== that.name) return false
-  if (self.args === that.args) return true
-  // `Schema.toEquivalence` keeps the equivalence it derives for a schema.
-  return Schema.toEquivalence(self.argsSchema as Schema.Schema<unknown>)(
-    self.args,
-    that.args
-  )
-}
+export const sameArgs = (self: Any, that: Any): boolean => self.name === that.name && sameValues(self, that.args)
