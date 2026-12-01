@@ -123,6 +123,13 @@ await run("pause", async ({ browser, expect, failures, url }) => {
   await frame.getByRole("button", { name: "Close the inspector" }).click()
   await frame.getByRole("button", { name: "Open the Effect UI inspector" })
     .waitFor()
+  // The frame shrinks to the launcher on the next rendering update.
+  await page.waitForFunction(() => {
+    const frame = document.querySelector("iframe[data-effect-ui-devtools]")
+    const root = frame.contentDocument.getElementById("root")
+    return frame.offsetWidth === root.offsetWidth &&
+      frame.offsetHeight === root.offsetHeight
+  })
   const collapsed = await scene(page)
   expect(
     JSON.stringify(collapsed.cursors.slice(0, 3)) ===
