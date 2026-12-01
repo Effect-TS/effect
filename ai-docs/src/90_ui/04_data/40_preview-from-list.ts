@@ -88,7 +88,13 @@ export const NoteDetailNoDeps = Html.component({
   model: Schema.Null,
   message: Schema.Never,
   queries: {
-    note: { query: GetNote, args: ({ props }) => ({ id: props.id }) }
+    note: {
+      query: GetNote,
+      args: ({ props }) => ({ id: props.id }),
+      // If `NoteDetail` stays mounted when `props.id` changes, drop the prior
+      // note so `onInitial` shows the next card or skeleton instead of stale data.
+      dropPrevious: true
+    }
   },
   // Requires `AtomRegistry`: provide one shared registry at the app root so
   // list and detail pages read and write the same slot.
