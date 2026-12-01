@@ -906,7 +906,12 @@ export const pendingFetches = (root: Root): ReturnType<queryCore.Cache["pending"
     const cell = inst.env.ctx && Context.getOrUndefined(inst.env.ctx, queryCore.CacheKey)
     if (cell !== undefined) caches.add(queryCore.loaded!.internals(cell as never))
     if (inst.rendered !== undefined) visitRec(inst.rendered)
-    for (const entry of inst.kept?.children() ?? []) visit(entry.inst)
+    if (inst.kept !== undefined) {
+      for (const entry of inst.kept.children()) {
+        if (entry.rec === undefined) visit(entry.inst)
+      }
+      for (const rec of inst.kept.parked()) visitRec(rec)
+    }
   }
   const visitRec = (rec: Kernel.Rec): void => {
     if (rec.kids !== undefined) { for (const kid of rec.kids) visitRec(kid) }
