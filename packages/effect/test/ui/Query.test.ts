@@ -1960,17 +1960,19 @@ describe("Query", () => {
     return Effect.gen(function*() {
       const memory = yield* KeyValueStore.KeyValueStore
       const session = yield* persisted(GetNote.layer)
+      const saved = Effect.map(
+        GetNote.peek({}).pipe(Effect.provide(session)),
+        (result) => AsyncResult.isSuccess(result) ? result.value : undefined
+      )
       const visibility = Query.makeSignal(true)
       const connectivity = Query.makeSignal(true)
-      const releaseFirst = Latch.makeUnsafe()
-      const releaseThird = Latch.makeUnsafe()
-      const gates = new Map<number, Latch.Latch>([[1, releaseFirst], [3, releaseThird]])
+      const gate = Latch.makeUnsafe(true)
       let writes = 0
       const store: KeyValueStore.KeyValueStore = {
         ...memory,
         set: Effect.fnUntraced(function*(key, text) {
-          const gate = gates.get(++writes)
-          if (gate !== undefined) yield* gate.await
+          writes++
+          yield* gate.await
           yield* memory.set(key, text)
         })
       }
@@ -1981,57 +1983,55 @@ describe("Query", () => {
           Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore, store))
         )
       )
-      const app = Layer.merge(GetNote.layer, Query.layer()).pipe(Layer.provide(shared))
-
       const scope = yield* Scope.make()
-      const ctx = yield* Layer.buildWithScope(app, scope)
+      const ctx = yield* Layer.buildWithScope(
+        Layer.merge(GetNote.layer, Query.layer()).pipe(Layer.provide(shared)),
+        scope
+      )
+      const fetch = GetNote.get({}).pipe(Effect.provideContext(ctx))
 
       // Foreground writes still batch while visible.
-      yield* GetNote.get({}).pipe(Effect.provideContext(ctx))
+      yield* fetch
       yield* flush
-      assert.strictEqual(writes, 0)
+      assert.isUndefined(yield* saved)
 
       // Hiding starts a write immediately with the scope open and clock held still, even offline.
+      gate.closeUnsafe()
       connectivity.set(false)
       visibility.set(false)
       yield* flush
       assert.strictEqual(writes, 1)
 
-      // Saving a newer value while hidden waits for the in-flight write, then flushes immediately after it.
+      // Saving while hidden waits for the in-flight write, then flushes immediately after it.
       value = "v2"
-      yield* GetNote.get({}).pipe(Effect.provideContext(ctx))
+      yield* fetch
       yield* flush
       assert.strictEqual(writes, 1)
 
-      releaseFirst.openUnsafe()
+      gate.openUnsafe()
       yield* flush
-      assert.strictEqual(writes, 2)
-      const afterHidden = yield* GetNote.peek({}).pipe(Effect.provide(session))
-      assert(AsyncResult.isSuccess(afterHidden))
-      assert.strictEqual(afterHidden.value, "v2")
+      assert.strictEqual(yield* saved, "v2")
 
       // Returning to visible restores foreground batching, and scope close drains after an in-flight write.
       visibility.set(true)
       value = "v3"
-      yield* GetNote.get({}).pipe(Effect.provideContext(ctx))
+      yield* fetch
       yield* flush
-      assert.strictEqual(writes, 2)
+      assert.strictEqual(yield* saved, "v2")
 
+      gate.closeUnsafe()
       yield* advance("1 second")
       assert.strictEqual(writes, 3)
 
       value = "v4"
-      yield* GetNote.get({}).pipe(Effect.provideContext(ctx))
+      yield* fetch
       const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
       yield* flush
       assert.strictEqual(writes, 3)
 
-      releaseThird.openUnsafe()
+      gate.openUnsafe()
       yield* Fiber.join(closing)
-      assert.strictEqual(writes, 4)
-      const afterClose = yield* GetNote.peek({}).pipe(Effect.provide(session))
-      assert(AsyncResult.isSuccess(afterClose))
-      assert.strictEqual(afterClose.value, "v4")
+      assert.strictEqual(yield* saved, "v4")
     }).pipe(Effect.provide(KeyValueStore.layerMemory))
   })
 
