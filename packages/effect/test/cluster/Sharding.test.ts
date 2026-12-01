@@ -1577,8 +1577,7 @@ describe.concurrent("Sharding", () => {
         entityRegistrationTimeout: 600,
         entityTerminationTimeout: 0,
         entityMessagePollInterval: 100,
-        sendRetryInterval: 100,
-        refreshAssignmentsInterval: 0
+        sendRetryInterval: 100
       })
       const env = TestEntityNoState.pipe(
         Layer.provideMerge(Sharding.layer),
@@ -1642,8 +1641,7 @@ describe.concurrent("Sharding", () => {
         entityRegistrationTimeout: 600,
         entityTerminationTimeout: 0,
         entityMessagePollInterval: "1 hour",
-        sendRetryInterval: 100,
-        refreshAssignmentsInterval: 0
+        sendRetryInterval: 100
       })
       const env = TestEntityNoState.pipe(
         Layer.provideMerge(Sharding.layer),
@@ -1720,8 +1718,7 @@ describe.concurrent("Sharding", () => {
         entityRegistrationTimeout: 1000,
         entityTerminationTimeout: 0,
         entityMessagePollInterval: 100,
-        sendRetryInterval: 100,
-        refreshAssignmentsInterval: 0
+        sendRetryInterval: 100
       })
       const registeredEnv = TestEntityNoState.pipe(
         Layer.provideMerge(Sharding.layer),
@@ -2041,8 +2038,7 @@ describe.concurrent("Sharding", () => {
             entityMailboxCapacity: 10,
             entityTerminationTimeout: 0,
             entityMessagePollInterval: 5000,
-            sendRetryInterval: 100,
-            refreshAssignmentsInterval: 0
+            sendRetryInterval: 100
           }))
         ))
       )
@@ -2861,7 +2857,7 @@ describe.concurrent("Sharding defect recovery", () => {
         yield* advanceUntil(Scope.close(targetScope, Exit.void))
         // A caller left parked waits out `entityTerminationTimeout`.
         const closing = yield* Effect.forkChild(Scope.close(runnerScope, Exit.void), { startImmediately: true })
-        for (let i = 0; i < 100 && closing.pollUnsafe() === undefined; i++) yield* TestClock.adjust(1000)
+        yield* TestClock.adjust(100_000)
         yield* Fiber.join(closing)
         assert.deepStrictEqual(state, { children: 0, continued: [] })
 
@@ -3986,7 +3982,12 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         yield* TestClock.adjust(10_000)
         assert.deepStrictEqual(releases, [ShardId.make("default", 1)])
       }).pipe(
-        Effect.provide(TerminationSharding(entityLayer, storageState, { entityTerminationTimeout: 10_000 })),
+        Effect.provide(TerminationSharding(entityLayer, storageState, {
+          entityTerminationTimeout: 10_000,
+          entityMessagePollInterval: 100,
+          entityReplyPollInterval: 100,
+          refreshAssignmentsInterval: 100
+        })),
         Effect.scoped
       )
     }))
@@ -4617,7 +4618,8 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
         shardLockExpiration: 300,
         shardLockRefreshInterval: 1000,
         // Keep 30 seconds of polling cheap
-        entityMessagePollInterval: 100
+        entityMessagePollInterval: 100,
+        refreshAssignmentsInterval: 100
       }).pipe(Effect.provide(Logger.layer([logger])), Effect.provideService(Metric.MetricRegistry, registry))
       // These finalizers run before either scope closes, even on assertion failure.
       const entityGate = yield* makeGate
@@ -4751,7 +4753,9 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
       })
       const { sharding } = yield* buildSharding(storageState, {
         shardsPerGroup: 1,
-        shardLockRefreshInterval: 100
+        shardLockRefreshInterval: 100,
+        entityMessagePollInterval: 100,
+        refreshAssignmentsInterval: 100
       }).pipe(Effect.provide(Logger.layer([logger])))
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -5568,8 +5572,7 @@ const testConfigDefaults: Partial<ShardingConfig.ShardingConfig["Service"]> = {
   entityMailboxCapacity: 10,
   entityTerminationTimeout: 0,
   entityMessagePollInterval: 5000,
-  sendRetryInterval: 100,
-  refreshAssignmentsInterval: 0
+  sendRetryInterval: 100
 }
 
 const TestShardingConfig = ShardingConfig.layer(testConfigDefaults)

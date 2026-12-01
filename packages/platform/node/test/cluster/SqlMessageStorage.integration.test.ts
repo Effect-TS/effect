@@ -1370,8 +1370,7 @@ describe("SqlMessageStorage", () => {
       const config = ShardingConfig.layer({
         entityRegistrationTimeout: 6000,
         entityTerminationTimeout: 0,
-        entityMessagePollInterval: 100,
-        refreshAssignmentsInterval: 0
+        entityMessagePollInterval: 100
       })
       const delayedEnv = TestEntityLayer.pipe(
         Layer.provide(Layer.effectDiscard(Effect.sleep(10_000))),
