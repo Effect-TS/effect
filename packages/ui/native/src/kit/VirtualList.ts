@@ -34,15 +34,19 @@
  * the scroll has laid out, or the items around a `scrollTo` target.
  * `scrollTo` jumps to its target after layout and as measured sizes move
  * the target, until the user drags. While items are measured or `keys` are
- * passed, the scroll keeps the first visible item in place as preceding
- * items change. `followEnd` jumps to the end when content grows while the
- * user is there. Both ignore `behavior`.
+ * passed, `maintainVisibleContentPosition` keeps the first visible item in
+ * place as preceding items change. `followEnd` jumps to the end when content
+ * grows while the user is there. Both ignore `behavior`.
  *
  * `scrolling` turns `true` when a drag begins and `false` when the
  * momentum after it ends, or 100ms after a drag that has none.
  *
- * `sticky` keeps the last sticky item at or before the viewport's start
- * pinned to the viewport until the next sticky item pushes it away.
+ * `sticky` keeps the header of the section on screen mounted, and the one
+ * before it. In a vertical list the native `EffectUIStickyHeader` view pins
+ * it to the viewport until the next sticky item pushes it away. The view
+ * ships with `@effect/ui-native` for iOS, Android and macOS, and needs a
+ * build that includes it, such as a development build. Elsewhere, such as in
+ * Expo Go, headers stay at their own offset, and development builds warn.
  *
  * **Example** (A list of rows)
  *
@@ -78,6 +82,7 @@
  * @stability experimental
  * @since 4.2.0
  */
+import * as dev from "#dev"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
@@ -147,7 +152,6 @@ const Measurement = Schema.Struct({
 const Model = Schema.Struct({
   ...Virtualizer.Model.fields,
   scrollOffset: Schema.Number,
-  nativeDock: Schema.Boolean,
   viewport: Schema.Number,
   // -1 until native reports the content size.
   content: Schema.Number,
@@ -176,7 +180,6 @@ type Model = typeof Model.Type
 const Message = UiSchema.TaggedEnum({
   LaidOutViewport: { size: Schema.Number, cross: Schema.Number },
   Scrolled: {
-    nativeDock: Schema.Boolean,
     offset: Schema.Number,
     viewport: Schema.Number,
     content: Schema.Number
@@ -269,20 +272,19 @@ const following = (model: Model, props: VirtualListProps): boolean =>
 // above it changes.
 const anchoredOf = (props: VirtualListProps): boolean => props.measure !== false || props.keys !== undefined
 
-// The start of a viewport scrolled to `offset`, in the core's layout.
-// Measured from the first item of the plan's window where native placed it,
-// since the core's estimates for the items before it can change before
-// native lays out the spacer they size.
-const startOf = (
+// Where native has the start of the core's layout. Measured from the first
+// item of the plan's window where native placed it, since the core's
+// estimates for the items before it can change before native lays out the
+// spacer they size.
+const shiftOf = (
   model: Model,
   props: VirtualListProps,
-  offset = model.scrollOffset,
   given?: Virtualizer.Plan
 ): number => {
   const { placed } = model
-  const fallback = offset - originOf(model, props)
+  const fallback = originOf(model, props)
   // Native lays fixed rows out as planned, also before `Fixed` arrives.
-  if (placed === null || props.measure === false || props.sticky?.length) {
+  if (placed === null || props.measure === false) {
     return fallback
   }
   const plan = given ?? Virtualizer.plan(model, props)
@@ -295,9 +297,17 @@ const startOf = (
     }
   }
   return index >= from && index < to
-    ? plan.offsetOf(index) + offset - placed.at
+    ? placed.at - plan.offsetOf(index)
     : fallback
 }
+
+// The start of a viewport scrolled to `offset`, in the core's layout.
+const startOf = (
+  model: Model,
+  props: VirtualListProps,
+  offset = model.scrollOffset,
+  given?: Virtualizer.Plan
+): number => offset - shiftOf(model, props, given)
 
 // After a content change, the stored offset can precede native's anchor
 // adjustment. Keep the same visible item until the next scroll event.
@@ -343,9 +353,15 @@ const aim = (
   if (waiting !== null) {
     const target = Virtualizer.targetOf(model, props, waiting)
     if (target !== null) {
+      // Far down a list, native's float layout drifts from the plan by a
+      // fraction of a point, so aim from where native put the window. A
+      // larger difference is a layout native hasn't applied yet.
+      const origin = originOf(model, props)
+      const shift = shiftOf(model, props)
+      // Unrounded, so native rounds it to its own pixels.
       to = waiting.target._tag === "End"
         ? -1
-        : Math.max(0, Math.round(originOf(model, props) + target))
+        : Math.max(0, (Math.abs(shift - origin) < 1 ? shift : origin) + target)
     }
   }
   if (to === null) return { model, command: null }
@@ -362,26 +378,6 @@ const aim = (
       ? ScrollEnd.make()
       : ScrollList.make({ offset: to, horizontal: props.horizontal === true })
   }
-}
-
-// Native anchoring could follow a pinned header as it moves, so sticky lists
-// keep the visible row in place themselves.
-const anchorTarget = (model: Model, props: VirtualListProps) => {
-  const { position } = model
-  if (
-    !props.sticky?.length || position === null || model.viewport === 0 ||
-    following(model, props) || Virtualizer.waitingOf(model, props) !== null
-  ) return null
-  const target = position.key !== null && props.keys?.[position.index] !== position.key
-    ? Virtualizer.ScrollTarget.Key({ key: position.key })
-    : Virtualizer.ScrollTarget.Index({ index: position.index })
-  const top = Virtualizer.targetOf(model, props, { target })
-  if (top === null) return null
-  const to = Math.max(
-    0,
-    Math.round(originOf(model, props) + top + position.offset)
-  )
-  return Math.abs(model.scrollOffset - to) > 1 ? to : null
 }
 
 type Update = Component.Update<
@@ -433,7 +429,7 @@ type ItemOf<B extends View.PartTarget<"view">> = ReturnType<B["attr"]>
  *
  * `list` sets the scroll's `layout`, `scroll`, `contentSizeChange` and drag
  * and momentum handlers, `horizontal`, and `maintainVisibleContentPosition`
- * for non-sticky lists while items are measured or `keys` are passed.
+ * while items are measured or `keys` are passed.
  * `item` sets a `layout` handler, or with `measure: false` the item's size.
  *
  * @stability experimental
@@ -455,7 +451,6 @@ export const VirtualList = Native.component({
     // cross-size changes invalidate only unmounted items.
     width: 1,
     scrollOffset: 0,
-    nativeDock: false,
     viewport: 0,
     content: -1,
     cross: 0,
@@ -496,11 +491,16 @@ export const VirtualList = Native.component({
         const aimed = model.aimed
         const end = Math.max(0, message.content - message.viewport)
         const target = aimed?.to === -1 ? end : Math.min(aimed?.to ?? -1, end)
-        const leftTarget = target >= 0 &&
+        const away = target >= 0 && !Virtualizer.same(message.offset, target)
+        const leftTarget = away &&
           Virtualizer.same(model.content, message.content) &&
           Virtualizer.same(model.viewport, message.viewport) &&
-          Virtualizer.same(model.scrollOffset, target) &&
-          !Virtualizer.same(message.offset, target)
+          Virtualizer.same(model.scrollOffset, target)
+        // Short of a waiting request's target, aim again. Android runs a
+        // scroll before the mount it was aimed for, then anchors that
+        // mount's shift on top of it.
+        const missed = away && !leftTarget &&
+          Virtualizer.waitingOf(model, props) !== null
         const current = leftTarget
           ? Virtualizer.update(
             model,
@@ -514,8 +514,7 @@ export const VirtualList = Native.component({
           moved(
             {
               ...current,
-              aimed: leftTarget ? null : current.aimed,
-              nativeDock: message.nativeDock,
+              aimed: leftTarget || missed ? null : current.aimed,
               scrollOffset: message.offset,
               viewport: message.viewport,
               content: message.content
@@ -542,17 +541,30 @@ export const VirtualList = Native.component({
           )
         )
       case "LaidOutItem": {
+        const { at, first, index, key, size } = message
+        // Native reports a mount's layouts before the scroll it adjusts in
+        // that mount, such as for a prepend, so the placed row moves now.
+        const placed = model.placed?.key === (key ?? String(index))
+          ? { ...model.placed, index, at }
+          : model.placed
         if (model.pending.length === 0) {
-          const { at, first, index, key, size } = message
           const known = model.sizes[key ?? String(index)]
           if (
             known !== undefined && Virtualizer.same(known, size) &&
             (!first ||
               (model.placed?.index === index &&
                 Virtualizer.same(model.placed.at, at)))
-          ) return $
+          ) {
+            return placed === model.placed
+              ? $
+              : finish($, props, { model: { ...model, placed }, events: [] })
+          }
         }
-        const step = $.set({ ...model, pending: [...model.pending, message] })
+        const step = $.set({
+          ...model,
+          placed,
+          pending: [...model.pending, message]
+        })
         return model.pending.length === 0 ? step.run(Measure.make()) : step
       }
       case "Measured": {
@@ -596,14 +608,8 @@ export const VirtualList = Native.component({
             Virtualizer.Message.RequestedScroll({ scrollTo: message.scrollTo })
           )
         )
-      case "Resolved": {
-        const offset = anchorTarget(model, props)
-        return offset === null ?
-          finish($, props, { model, events: [] }) :
-          $.run(
-            ScrollList.make({ offset, horizontal: props.horizontal === true })
-          )
-      }
+      case "Resolved":
+        return finish($, props, { model, events: [] })
       case "Fixed":
         return $.set({ ...model, placed: null })
       case "DragBegan": {
@@ -643,7 +649,7 @@ export const VirtualList = Native.component({
       ? null
       : Virtualizer.waitingOf(model, props)
     const target = held === null
-      ? anchorTarget(model, props)
+      ? null
       : Virtualizer.targetOf(model, withDefaults(props), held)
     return [
       fresh !== null &&
@@ -680,33 +686,22 @@ export const VirtualList = Native.component({
       rect: { readonly width: number; readonly height: number }
     ) => horizontal ? rect.width : rect.height
 
-    const start = model.scrollOffset - originOf(model, props)
-    const nativeDock = !horizontal && model.nativeDock
-    let pinned = -1
-    let next = plan.count
-    for (const header of nativeDock ? [] : props.sticky ?? []) {
-      if (header < 0 || header >= plan.count) continue
-      if (plan.offsetOf(header) <= start) pinned = Math.max(pinned, header)
-      else next = Math.min(next, header)
-    }
-    const shift = pinned < 0 ? 0 : Math.min(
-      start - plan.offsetOf(pinned),
-      plan.offsetOf(next) - plan.offsetOf(pinned + 1)
-    )
+    // Native pins the headers where the build has the view.
+    const docks = !horizontal &&
+      (globalThis as any).__nativeComponentRegistry__hasComponent?.(
+          "EffectUIStickyHeader"
+        ) === true
+    if (!horizontal && !docks && props.sticky?.length) dev.unpinnedSticky()
 
     const onScroll = (event: Native.ScrollPayload): Message | undefined => {
       const offset = horizontal ? event.x : event.y
       const viewport = length(event)
       const content = horizontal ? event.contentWidth : event.contentHeight
       const start = startOf(model, props, offset, plan)
-      const nativeDock = event.platform === "macos"
       // Most scroll events leave the same items visible and send nothing.
       // A waiting request's plan is around its target, not the viewport, so
-      // the scroll that reaches the target is sent, as is every scroll that
-      // moves a pinned header.
-      return nativeDock === model.nativeDock &&
-          (pinned < 0 || Virtualizer.same(offset, model.scrollOffset)) &&
-          props.trackScroll !== true && plan.request === null &&
+      // the scroll that reaches the target is sent.
+      return props.trackScroll !== true && plan.request === null &&
           Virtualizer.same(viewport, model.viewport) &&
           Virtualizer.same(content, model.content) &&
           Virtualizer.within(plan.first, start) &&
@@ -715,7 +710,7 @@ export const VirtualList = Native.component({
           atEndOf({ scrollOffset: offset, viewport, content }, props) ===
             model.atEnd
         ? undefined
-        : Message.Scrolled({ offset, viewport, content, nativeDock })
+        : Message.Scrolled({ offset, viewport, content })
     }
 
     const spacerPart = p.part(
@@ -743,7 +738,7 @@ export const VirtualList = Native.component({
     }
 
     const itemPart = p.part("view", (b, index: number) => {
-      if (nativeDock && props.sticky?.includes(index)) {
+      if (docks && props.sticky?.includes(index)) {
         b = b.forward((node) => ({
           ...View.build(
             node.style({ zIndex: 10 }).prop("collapsable", false),
@@ -752,15 +747,12 @@ export const VirtualList = Native.component({
           tag: "virtualListStickyHeader"
         }))
       }
-      if (index === pinned && shift > 0) {
-        b = b.forward((node) => node.style({ [horizontal ? "left" : "top"]: shift, zIndex: 10 }))
-      }
       if (props.measure === false) {
         const size = props.sizes?.[index] ?? props.itemSize
         return b.forward((node) => node.style({ [axis]: size }))
       }
       const key = Virtualizer.keyOf(props, index)
-      const first = !props.sticky?.length && index === anchor
+      const first = index === anchor
       return b.on("layout", ({ layout }) =>
         Message.LaidOutItem({
           epoch: plan.epoch,
@@ -828,7 +820,7 @@ export const VirtualList = Native.component({
           .on("momentumScrollEnd", Message.MomentumEnded())
           .forward((node) => {
             let scroll = horizontal ? node.horizontal() : node
-            if (anchored && !props.sticky?.length) {
+            if (anchored) {
               scroll = scroll.prop("maintainVisibleContentPosition", {
                 minIndexForVisible: 0
               })

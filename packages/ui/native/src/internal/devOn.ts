@@ -89,6 +89,17 @@ const makeClient = (url: string, entry: string) => {
   return client
 }
 
+let warnedUnpinned = false
+
+export const unpinnedSticky = (): void => {
+  if (warnedUnpinned) return
+  warnedUnpinned = true
+  // oxlint-disable-next-line no-console
+  console.warn(
+    "[@effect/ui-native] VirtualList doesn't pin its `sticky` headers, because this build has no EffectUIStickyHeader view. Pinning needs a build with @effect/ui-native's native code, such as a development build, not Expo Go."
+  )
+}
+
 export const install = (
   register: (name: string, module: object) => void
 ): void => {
