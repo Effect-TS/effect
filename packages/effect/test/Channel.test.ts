@@ -942,18 +942,23 @@ describe("Channel", () => {
               }))
           )
         )
-        const [emitted, after] = yield* Channel.fromEffect(readServices).pipe(
+        const channel = Channel.fromEffect(readServices).pipe(
           Channel.pipeTo(Channel.updateContext(downstream, (_: Context.Context<never>) => Context.make(B, "b"))),
-          Channel.runCollect,
-          Effect.zip(readServices),
-          Effect.provideService(A, "a")
+          Channel.pipeTo(Channel.updateContext(Channel.identity(), (ctx: Context.Context<never>) => ctx))
         )
-        assert.deepStrictEqual(emitted, [{
+        const [emitted, after] = yield* Effect.scoped(
+          Effect.gen(function*() {
+            const scope = yield* Effect.scope
+            const pull = yield* Channel.toPullScoped(channel, scope).pipe(Effect.provideService(A, "startup"))
+            return yield* Effect.zip(pull, readServices).pipe(Effect.provideService(A, "pull"))
+          })
+        )
+        assert.deepStrictEqual(emitted, {
           startup: [Option.none(), Option.some("b")],
-          upstream: [Option.some("a"), Option.none()],
+          upstream: [Option.some("pull"), Option.none()],
           pull: [Option.none(), Option.some("b")]
-        }])
-        assert.deepStrictEqual(after, [Option.some("a"), Option.none()])
+        })
+        assert.deepStrictEqual(after, [Option.some("pull"), Option.none()])
       }))
   })
 

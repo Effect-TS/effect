@@ -39,7 +39,7 @@ import type * as Filter from "./Filter.ts"
 import type { LazyArg } from "./Function.ts"
 import { constant, constTrue, constVoid, dual, identity as identity_ } from "./Function.ts"
 import * as Count from "./internal/count.ts"
-import { ClockRef, endSpan, findRecoverableError, ignoreCauseLogger } from "./internal/effect.ts"
+import { ClockRef, endSpan, findRecoverableError, ignoreCauseLogger, onExitUnsafe } from "./internal/effect.ts"
 import { addSpanStackTrace } from "./internal/tracer.ts"
 import * as Iterable from "./Iterable.ts"
 import * as Latch from "./Latch.ts"
@@ -7981,12 +7981,51 @@ export const updateContext: {
   f: (context: Context.Context<R2>) => Context.Context<Env>
 ): Channel<OutElem, InElem, OutErr, InErr, OutDone, InDone, R2> =>
   fromTransform((upstream, scope) =>
-    Effect.contextWith((context: Context.Context<R2>) => {
-      const updated = f(context)
-      const update = (current: Context.Context<R2>) => current === context ? updated : f(current)
+    Effect.withFiber((fiber) => {
+      const startupContext = fiber.context
+      const startupUpdated: Context.Context<never> = f(startupContext as Context.Context<R2>)
+      let ambientByFiber: WeakMap<Fiber.Fiber<any, any>, Context.Context<never>> | undefined
+      const wrappedUpstream = Effect.withFiber((upstreamFiber) => {
+        const ambient = ambientByFiber?.get(upstreamFiber) ?? startupContext
+        if (upstreamFiber.context === ambient) return upstream
+        const prev = upstreamFiber.context
+        upstreamFiber.setContext(ambient)
+        onExitUnsafe(upstreamFiber, () => {
+          upstreamFiber.setContext(prev)
+          return undefined
+        })
+        return upstream
+      })
+      const runWithUpdated = <A, E>(effect: Effect.Effect<A, E, any>): Effect.Effect<A, E, R2> =>
+        Effect.withFiber((pullFiber) => {
+          const prev = pullFiber.context
+          const next: Context.Context<never> = prev === startupContext ? startupUpdated : f(prev as any)
+          const changed = prev !== next
+          const trackAmbient = prev !== startupContext || ambientByFiber !== undefined
+          if (!changed && !trackAmbient) return effect
+          let prevAmbient: Context.Context<never> | undefined
+          if (trackAmbient) {
+            ambientByFiber ??= new WeakMap()
+            prevAmbient = ambientByFiber.get(pullFiber)
+            ambientByFiber.set(pullFiber, prev)
+          }
+          if (changed) pullFiber.setContext(next)
+          onExitUnsafe(pullFiber, () => {
+            if (changed) pullFiber.setContext(prev)
+            if (trackAmbient) {
+              if (prevAmbient === undefined) {
+                ambientByFiber!.delete(pullFiber)
+              } else {
+                ambientByFiber!.set(pullFiber, prevAmbient)
+              }
+            }
+            return undefined
+          })
+          return effect
+        })
       return Effect.map(
-        Effect.updateContext(toTransform(self)(Effect.updateContext(upstream, constant(context)), scope), update),
-        Effect.updateContext(update)
+        runWithUpdated(toTransform(self)(wrappedUpstream, scope)),
+        runWithUpdated
       )
     })
   ))
