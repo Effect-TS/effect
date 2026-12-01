@@ -781,7 +781,7 @@ export const lastIndexOf: {
 } = (a: string, b?: string | number, c?: number): any =>
   typeof b === "string" ? toIndex(a.lastIndexOf(b, c)) : (self: string) => toIndex(self.lastIndexOf(a, b))
 
-const toIndex = (i: number): Option.Option<number> => i < 0 ? Option.none() : Option.some(i)
+const toIndex = (i: number): Option.Option<number> => i >= 0 ? Option.some(i) : Option.none()
 
 /**
  * Computes locale-aware ordering for two strings, with optional locales and
