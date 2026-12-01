@@ -5585,48 +5585,7 @@ describe("Runtime", () => {
       )
     })
 
-    it.effect("superseded or removed mounts skip pending arg publications in the same flush", () =>
-      Effect.gen(function*() {
-        const kept: Array<number> = []
-        const dropped: Array<number> = []
-        const watch = (name: string, out: Array<number>) =>
-          Mount.make(
-            name,
-            { args: { n: Schema.Number } },
-            (_node, _args, changes) =>
-              Stream.runForEach(changes, ({ n }) => Effect.sync(() => out.push(n)))
-                .pipe(Effect.as(Component.noop))
-          )
-        const Keep = watch("Keep", kept)
-        const Drop = watch("Drop", dropped)
-        const Advance = Mount.make("Advance", { beforeCommit: true }, () => Effect.succeed(2))
-        const Page = Component.define({
-          name: "Page",
-          model: Schema.Number,
-          message: Schema.Number,
-          elements: Tiny
-        }).make({
-          init: () => 0,
-          update: (_, n) => n,
-          view: (h, n) =>
-            h.box(
-              h.field.onMount(Keep({ n })),
-              n < 2 ? h.field.onMount(Drop({ n })) : null,
-              n === 1 ? h.field.onMount(Advance()) : null
-            )
-        })
-        const root = yield* TestHost.mount(Page, {})
-        yield* TestHost.settle
-        root.send(1)
-        yield* TestHost.settle
-        assert.deepStrictEqual(kept, [0, 2])
-        assert.deepStrictEqual(dropped, [0])
-      }).pipe(
-        Effect.provide(Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })),
-        provideHost
-      ))
-
-    it.effect("defers pending start and args when a host commit triggers a synchronous re-render", () => {
+    it.effect("defers pending start and args and skips removed mounts across a re-entrant host commit", () => {
       const order: Array<string> = []
       const host = TestHost.makeHost()
       let redraw: (() => void) | undefined
@@ -5635,6 +5594,13 @@ describe("Runtime", () => {
         { args: { n: Schema.Number } },
         (_node, _args, changes) =>
           Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`args ${n}`)))
+            .pipe(Effect.as(Component.noop))
+      )
+      const Drop = Mount.make(
+        "Drop",
+        { args: { n: Schema.Number } },
+        (_node, _args, changes) =>
+          Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`drop ${n}`)))
             .pipe(Effect.as(Component.noop))
       )
       const Born = Mount.make(
@@ -5667,6 +5633,7 @@ describe("Runtime", () => {
         view: (h, n) =>
           h.box(
             h.field.onMount(Watch({ n })),
+            n < 2 ? h.field.onMount(Drop({ n })) : null,
             n > 0 ? h.field.onMount(Born({ n })) : null,
             Child(h, {})
           )
