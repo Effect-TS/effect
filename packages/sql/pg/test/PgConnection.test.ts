@@ -7,14 +7,21 @@ import { Duplex } from "node:stream"
 
 const recording = () => {
   const spans: Array<Tracer.NativeSpan> = []
+  const roots = new WeakMap<Tracer.NativeSpan, boolean>()
   const tracer = Tracer.make({
     span(options) {
       const span = new Tracer.NativeSpan(options)
       spans.push(span)
+      roots.set(span, options.root)
       return span
     }
   })
-  return { tracer, spans, named: (name: string) => spans.filter((span) => span.name === name) }
+  return {
+    tracer,
+    spans,
+    named: (name: string) => spans.filter((span) => span.name === name),
+    isRoot: (span: Tracer.NativeSpan) => roots.get(span) === true
+  }
 }
 
 const backendMessage = (tag: string, payload: Buffer): Buffer => {
@@ -62,7 +69,7 @@ describe("PgConnection config", () => {
     }))
 
   it.effect("interrupts a stalled password provider when connectTimeout expires", () => {
-    const { named, tracer } = recording()
+    const { isRoot, named, tracer } = recording()
     return Effect.gen(function*() {
       let connected = false
       let interrupted = false
@@ -96,6 +103,7 @@ describe("PgConnection config", () => {
       assert.strictEqual(attempts.length, 1)
       const [attempt] = attempts
       assert.strictEqual(attempt.kind, "client")
+      assert.isFalse(isRoot(attempt))
       assert.strictEqual(Option.getOrThrow(attempt.parent).spanId, named("caller")[0].spanId)
       assert.strictEqual(Option.getOrThrow(named("resolve password")[0].parent).spanId, attempt.spanId)
       assert.strictEqual(attempt.status._tag, "Ended")
@@ -110,6 +118,21 @@ describe("PgConnection config", () => {
 
   it.effect("traces connect failures and omits error.type on caller interruption", () =>
     Effect.gen(function*() {
+      const assertNoSecrets = (attempt: Tracer.NativeSpan) => {
+        const serializedAttributes = JSON.stringify(Array.from(attempt.attributes.entries()))
+        const serializedErrors = attempt.status._tag === "Ended" && Exit.isFailure(attempt.status.exit)
+          ? Cause.prettyErrors(attempt.status.exit.cause, { includeCauseInStack: true })
+            .map((error) => `${error.message}\n${error.stack ?? ""}`)
+            .join("\n")
+          : ""
+        for (const text of [serializedAttributes, serializedErrors]) {
+          assert.isFalse(text.includes("super-secret"))
+          assert.isFalse(text.includes("postgres://"))
+          assert.isFalse(text.includes("secret-socket-msg"))
+          assert.isFalse(text.includes("secret-password-defect"))
+        }
+      }
+
       const runFailure = (stream: () => Duplex, config?: PgConnection.Config) => {
         const { named, tracer } = recording()
         return Effect.gen(function*() {
@@ -124,10 +147,7 @@ describe("PgConnection config", () => {
           assert.strictEqual(attempt.kind, "client")
           assert.strictEqual(attempt.status._tag, "Ended")
           if (attempt.status._tag === "Ended") assert.isTrue(Exit.isFailure(attempt.status.exit))
-          const serialized = JSON.stringify(Array.from(attempt.attributes.entries()))
-          assert.isFalse(serialized.includes("super-secret"))
-          assert.isFalse(serialized.includes("postgres://"))
-          assert.isFalse(serialized.includes("secret-socket-msg"))
+          assertNoSecrets(attempt)
           return attempt
         }).pipe(Effect.scoped, Effect.withTracer(tracer))
       }
@@ -171,6 +191,21 @@ describe("PgConnection config", () => {
       assert.strictEqual(refusedStartupSpan.attributes.get("error.type"), "refused")
       assert.strictEqual(refusedStartupSpan.attributes.get("db.response.status_code"), "53300")
 
+      const malformedCodeSpan = yield* runFailure(() => {
+        const socket = new Duplex({
+          read() {},
+          write(_chunk: Buffer, _encoding, callback) {
+            queueMicrotask(() =>
+              socket.push(backendMessage("E", Buffer.from("SFATAL\0Cnot-a-sqlstate\0Mbad code\0\0")))
+            )
+            callback()
+          }
+        })
+        return socket
+      })
+      assert.strictEqual(malformedCodeSpan.attributes.get("error.type"), "refused")
+      assert.isFalse(malformedCodeSpan.attributes.has("db.response.status_code"))
+
       const desyncSpan = yield* runFailure(() => {
         const socket = new Duplex({
           read() {},
@@ -183,6 +218,22 @@ describe("PgConnection config", () => {
       })
       assert.strictEqual(desyncSpan.attributes.get("error.type"), "other")
       assert.isFalse(desyncSpan.attributes.has("db.response.status_code"))
+
+      const defectRecording = recording()
+      const defectExit = yield* Effect.exit(
+        Effect.scoped(PgConnection.make({
+          username: "test",
+          password: Effect.die(new Error("secret-password-defect")),
+          stream: () => new Duplex({ read() {}, write() {} })
+        }))
+      ).pipe(Effect.withTracer(defectRecording.tracer))
+      assert.isTrue(Exit.isFailure(defectExit))
+      if (Exit.isFailure(defectExit)) {
+        assert.include(Cause.pretty(defectExit.cause), "secret-password-defect")
+      }
+      const [defectSpan] = defectRecording.named("sql.connect")
+      assert.strictEqual(defectSpan.attributes.get("error.type"), "other")
+      assertNoSecrets(defectSpan)
 
       const { named, tracer } = recording()
       const interrupted = yield* Effect.scoped(Effect.gen(function*() {

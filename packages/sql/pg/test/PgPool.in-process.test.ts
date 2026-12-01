@@ -48,14 +48,21 @@ const waitFor = (predicate: () => boolean) =>
 
 const recording = () => {
   const spans: Array<Tracer.NativeSpan> = []
+  const roots = new WeakMap<Tracer.NativeSpan, boolean>()
   const tracer = Tracer.make({
     span(options) {
       const span = new Tracer.NativeSpan(options)
       spans.push(span)
+      roots.set(span, options.root)
       return span
     }
   })
-  return { tracer, spans, named: (name: string) => spans.filter((span) => span.name === name) }
+  return {
+    tracer,
+    spans,
+    named: (name: string) => spans.filter((span) => span.name === name),
+    isRoot: (span: Tracer.NativeSpan) => roots.get(span) === true
+  }
 }
 
 describe("PgPool failed startup", () => {
@@ -128,7 +135,7 @@ describe("PgPool failed startup", () => {
   )
 
   it.effect("connectRetrySchedule retries connect failures until one is not retryable", () => {
-    const { named, tracer } = recording()
+    const { isRoot, named, tracer } = recording()
     return Effect.scoped(Effect.gen(function*() {
       let attempts = 0
       const pool = yield* PgPool.make({
@@ -153,14 +160,15 @@ describe("PgPool failed startup", () => {
       assert.deepStrictEqual(
         named("sql.connect").map((span) => [
           span.kind,
+          isRoot(span),
           Option.isNone(span.parent),
           span.status._tag === "Ended" && Exit.isFailure(span.status.exit),
           span.attributes.get("error.type"),
           span.attributes.get("db.response.status_code")
         ]),
         [
-          ["client", true, true, "refused", undefined],
-          ["client", true, true, "auth", "28P01"]
+          ["client", true, true, true, "refused", undefined],
+          ["client", true, true, true, "auth", "28P01"]
         ]
       )
     })).pipe(Effect.withTracer(tracer))
@@ -384,7 +392,7 @@ describe("PgPool connection spans", () => {
       readonly timing?: boolean
     } = {}
   ) => {
-    const { named, tracer } = recording()
+    const { isRoot, named, tracer } = recording()
     return Effect.scoped(Effect.gen(function*() {
       const server = yield* heldServer
       const pool = yield* PgPool.make({
@@ -399,7 +407,12 @@ describe("PgPool connection spans", () => {
       yield* answer
       yield* Fiber.join(first)
       yield* Effect.scoped(pool.get).pipe(Effect.withSpan("second statement"))
-      return { attempts: named("sql.connect"), connects: named("db.connect"), first: named("first statement")[0] }
+      return {
+        attempts: named("sql.connect"),
+        connects: named("db.connect"),
+        first: named("first statement")[0],
+        isRoot
+      }
     })).pipe(
       Effect.provideService(References.TracerTimingEnabled, options.timing ?? true),
       (effect) => traced(effect, tracer, options.propagate ?? true)
@@ -416,10 +429,11 @@ describe("PgPool connection spans", () => {
           [(pool: PgPool.PgPool) => pool.reserve, undefined]
         ] as const
       ) {
-        const { attempts, connects, first } = yield* firstCheckout(checkout, { acquireTimeout })
+        const { attempts, connects, first, isRoot } = yield* firstCheckout(checkout, { acquireTimeout })
         assert.strictEqual(attempts.length, 1)
         const [attempt] = attempts
         assert.strictEqual(attempt.kind, "client")
+        assert.isTrue(isRoot(attempt))
         assert.isTrue(Option.isNone(attempt.parent))
         assert.strictEqual(connects.length, 1)
         const [connect] = connects

@@ -18,7 +18,7 @@ import * as Semaphore from "effect/Semaphore"
 import { ConnectionError, SqlError } from "effect/sql/SqlError"
 import { SpanPropagationEnabled } from "effect/sql/Statement"
 import * as Tracer from "effect/Tracer"
-import { connectionInternals } from "./internal/connection.ts"
+import { connectionInternals, rootConnectSpan } from "./internal/connection.ts"
 import * as PgConnection from "./PgConnection.ts"
 
 const defaultMultiplexConcurrency = 32
@@ -236,12 +236,9 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
   // once, but the replacement only connects after the old transport closes.
   const transports = Semaphore.makeUnsafe(maxConnections)
   // Pool acquisitions run in the context captured when the pool was built;
-  // omit any parent span so reconnects stay root spans rather than hanging off
-  // a startup span.
-  const openConnection = Effect.updateContext(
-    PgConnection.make(options),
-    (context: Context.Context<Scope.Scope>) => Context.omit(Tracer.ParentSpan)(context)
-  )
+  // mark them as explicit root spans so reconnects ignore both Effect and
+  // ambient OpenTelemetry parents.
+  const openConnection = Effect.provideService(PgConnection.make(options), rootConnectSpan, true)
   const acquire = Effect.uninterruptibleMask((restore) => {
     // Closed once: on connect failure/interruption or when the transport closes.
     const permit = Scope.makeUnsafe()

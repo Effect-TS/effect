@@ -12,6 +12,7 @@
 import type * as Arr from "effect/Array"
 import * as Cause from "effect/Cause"
 import * as Channel from "effect/Channel"
+import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import type * as Duration from "effect/Duration"
@@ -19,6 +20,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Queue from "effect/Queue"
 import type * as Redacted from "effect/Redacted"
+import { TracerTimingEnabled } from "effect/References"
 import * as EffectResult from "effect/Result"
 import * as Scheduler from "effect/Scheduler"
 import * as Scope from "effect/Scope"
@@ -33,7 +35,7 @@ import type { Duplex } from "node:stream"
 import * as Tls from "node:tls"
 import type { ConnectionOptions } from "node:tls"
 import { resolveConfig, type ResolvedConfig } from "./internal/config.ts"
-import { type ConnectionInternals, internalsKey } from "./internal/connection.ts"
+import { type ConnectionInternals, internalsKey, rootConnectSpan } from "./internal/connection.ts"
 import * as PasswordInternal from "./internal/password.ts"
 import { classifySqlState, validateChannelName } from "./internal/sqlError.ts"
 import * as PgAuth from "./PgAuth.ts"
@@ -420,31 +422,54 @@ export const make = (options: Config): Effect.Effect<PgConnection, SqlError, Sco
 
       if (!fiber.cache.tracerEnabled) return attempt(undefined, undefined)
 
-      return Effect.useSpan("sql.connect", { kind: "client" }, (span) => {
-        span.attribute("db.system.name", "postgresql")
-        span.attribute("db.namespace", config.startupParameters.database ?? config.username)
-        if (config.path === undefined && config.stream === undefined) {
-          span.attribute("server.address", config.host)
-          span.attribute("server.port", config.port)
-        }
-        const failure: ConnectFailure = {}
-        const link = Tracer.externalSpan({
-          spanId: span.spanId,
-          traceId: span.traceId,
-          sampled: span.sampled
-        })
-        return Effect.provideService(attempt(failure, link), Tracer.ParentSpan, span).pipe(
-          Effect.onExit((exit) => {
-            if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
-              span.attribute("error.type", failure.type ?? "other")
-              if (failure.sqlState !== undefined && failure.sqlState.length > 0) {
-                span.attribute("db.response.status_code", failure.sqlState)
-              }
-            }
-            return Effect.void
+      const root = fiber.getRef(rootConnectSpan)
+      const clock = fiber.getRef(Clock.Clock)
+      const timingEnabled = fiber.getRef(TracerTimingEnabled)
+
+      return Effect.uninterruptibleMask((restore) =>
+        Effect.flatMap(Effect.makeSpan("sql.connect", { kind: "client", root }), (span) => {
+          span.attribute("db.system.name", "postgresql")
+          span.attribute("db.namespace", config.startupParameters.database ?? config.username)
+          if (config.path === undefined && config.stream === undefined) {
+            span.attribute("server.address", config.host)
+            span.attribute("server.port", config.port)
+          }
+          const failure: ConnectFailure = {}
+          const link = Tracer.externalSpan({
+            spanId: span.spanId,
+            traceId: span.traceId,
+            sampled: span.sampled
           })
-        )
-      })
+          return restore(
+            Effect.updateContext(attempt(failure, link), (context: Context.Context<Scope.Scope>) =>
+              context.pipe(
+                Context.add(Tracer.ParentSpan, span),
+                Context.add(rootConnectSpan, false)
+              ))
+          ).pipe(
+            Effect.onExit((exit) => {
+              let spanExit: Exit.Exit<unknown, unknown> = Exit.void
+              if (Exit.isFailure(exit)) {
+                if (Cause.hasInterruptsOnly(exit.cause)) {
+                  spanExit = exit
+                } else {
+                  const type = failure.type ?? "other"
+                  const sqlState = failure.sqlState !== undefined && sqlStatePattern.test(failure.sqlState)
+                    ? failure.sqlState
+                    : undefined
+                  span.attribute("error.type", type)
+                  if (sqlState !== undefined) {
+                    span.attribute("db.response.status_code", sqlState)
+                  }
+                  spanExit = sanitizedConnectFailure(type, sqlState)
+                }
+              }
+              span.end(timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0, spanExit)
+              return Effect.void
+            })
+          )
+        })
+      )
     }))
 
 type ConnectFailureType = "timeout" | "refused" | "auth" | "other"
@@ -453,6 +478,18 @@ interface ConnectFailure {
   type?: ConnectFailureType | undefined
   sqlState?: string | undefined
 }
+
+const sqlStatePattern = /^[0-9A-Z]{5}$/
+const bigint0 = BigInt(0)
+
+const sanitizedConnectFailure = (type: ConnectFailureType, sqlState?: string): Exit.Exit<never, Error> =>
+  Exit.fail(
+    new Error(
+      sqlState !== undefined
+        ? `PgConnection: connect failed (${type}, SQLSTATE ${sqlState})`
+        : `PgConnection: connect failed (${type})`
+    )
+  )
 
 interface Session {
   readonly socket: Duplex
