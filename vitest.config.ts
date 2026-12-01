@@ -49,7 +49,6 @@ export const exclude = [
   "**/node_modules/**",
   "**/dist/**",
   "**/benchmark/**",
-  "**/bundle/**",
   "**/typetest/**",
   "**/coverage/**",
   "**/test/utils/**",
@@ -170,6 +169,7 @@ export default defineConfig({
           "packages/sql/sqlite-wasm",
           ...(isNode ? ["packages/tools/ai-codegen"] : []),
           "packages/tools/api-diff",
+          "packages/tools/bundle",
           "packages/tools/doctest",
           "packages/tools/docgen",
           "packages/tools/jsdocs",
@@ -180,8 +180,6 @@ export default defineConfig({
           "packages/tools/oxc"
         ].map((directory) => `${directory}/test/**/*.test.{ts,tsx}`)
       ),
-      // The shared "**/bundle/**" exclude would match this package from the repository root.
-      ...project("@effect/bundle", "packages/tools/bundle"),
       ...project("effect-isolated", "packages/effect", true, {}, undefined, effectIsolatedTests),
       // dfx imports `effect`, which has to be the same instance as the tests'
       // for things like `Redacted` to work, so vite resolves it too.
