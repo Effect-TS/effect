@@ -2,6 +2,4 @@
 "@effect/platform-browser": minor
 ---
 
-Fix `BrowserPersistence` IndexedDB connection cleanup, interruptible acquisition, and typed failures for open and transaction errors.
-
-`layerBackingIndexedDb` and `layerIndexedDb` now expose `PersistenceError` during acquisition. Handle it when building either layer.
+Fix `BrowserPersistence` to close IndexedDB connections on `versionchange`, support interruptible layer acquisition, and roll back failed `setMany` batches. `layerBackingIndexedDb` and `layerIndexedDb` now expose `PersistenceError` in their layer error channel when opening IndexedDB fails.

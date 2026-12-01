@@ -6,7 +6,7 @@ import * as Fiber from "effect/Fiber"
 import * as Option from "effect/Option"
 import * as Persistence from "effect/persistence/Persistence"
 import { TestClock } from "effect/testing"
-import { indexedDB as fakeIndexedDb } from "fake-indexeddb"
+import { IDBVersionChangeEvent, indexedDB as fakeIndexedDb } from "fake-indexeddb"
 
 const defaultDatabase = "effect_persistence"
 const customDatabase = "effect_persistence_custom"
@@ -49,17 +49,13 @@ describe("BrowserPersistence", { concurrent: false }, () => {
       Effect.provide(BrowserPersistence.layerBackingIndexedDb())
     ))
 
-  it.effect("reports an open error as PersistenceError", () =>
+  it.effect("reports open failures as PersistenceError", () =>
     Effect.gen(function*() {
       Reflect.deleteProperty(globalThis, "indexedDB")
-      try {
-        const error = yield* Effect.flip(
-          Effect.provide(Persistence.BackingPersistence, BrowserPersistence.layerBackingIndexedDb())
-        )
-        assert.instanceOf(error, Persistence.PersistenceError)
-      } finally {
-        Reflect.set(globalThis, "indexedDB", fakeIndexedDb)
-      }
+      const error = yield* Effect.flip(
+        Effect.provide(Persistence.Persistence, BrowserPersistence.layerIndexedDb())
+      )
+      assert.instanceOf(error, Persistence.PersistenceError)
     }))
 
   it.effect("closes the connection on versionchange and reports later reads as PersistenceError", () =>
@@ -72,34 +68,51 @@ describe("BrowserPersistence", { concurrent: false }, () => {
         assert.propertyVal(error.cause, "name", "InvalidStateError")
       })))
 
-  it.live("interrupts acquisition while another connection blocks deletion", () =>
+  it.effect("waits after blocked and succeeds once the blocking connection closes", () =>
     withDatabase(customDatabase, (held) =>
       Effect.gen(function*() {
-        const request = globalThis.indexedDB.deleteDatabase(customDatabase)
-        const deleted = new Promise<void>((resolve) => {
-          request.onsuccess = () => resolve()
-        })
-        yield* Effect.promise(() =>
-          new Promise<void>((resolve) => {
-            request.onblocked = () => resolve()
-          })
+        let openRequest: IDBOpenDBRequest | undefined
+        Reflect.set(globalThis, "indexedDB", Object.assign(Object.create(fakeIndexedDb), {
+          open: (name: string, version?: number) => {
+            openRequest = fakeIndexedDb.open(name, version)
+            return openRequest
+          }
+        }))
+
+        const deleted = yield* startBlockedDelete(customDatabase)
+        const opening = yield* Effect.forkChild(
+          withStore("users", { database: customDatabase }, (store) =>
+            store.set("key1", { name: "Alice" }, undefined).pipe(Effect.andThen(store.get("key1"))))
         )
+        yield* Effect.yieldNow
+        assert.isDefined(openRequest)
+        openRequest.dispatchEvent(new IDBVersionChangeEvent("blocked"))
+        yield* Effect.yieldNow
+        assert.isUndefined(opening.pollUnsafe())
+
+        held.close()
+        yield* deleted
+        assert.deepStrictEqual(yield* Fiber.join(opening), { name: "Alice" })
+      })))
+
+  it.live("interrupts acquisition while blocked and cleans up the late connection", () =>
+    withDatabase(customDatabase, (held) =>
+      Effect.gen(function*() {
+        const deleted = yield* startBlockedDelete(customDatabase)
 
         const opening = yield* withStore("users", { database: customDatabase }, () => Effect.void).pipe(
           Effect.forkChild
         )
         yield* Effect.yieldNow
-        const cancel = yield* Effect.forkChild(Fiber.interrupt(opening))
-        const interrupted = yield* Fiber.await(opening).pipe(Effect.timeoutOption(Duration.millis(100)))
+        const interrupted = yield* Fiber.interrupt(opening).pipe(Effect.timeoutOption(Duration.millis(100)))
         held.close()
-        yield* Effect.promise(() => deleted)
-        yield* Fiber.join(cancel)
+        yield* deleted
 
         assert.isTrue(Option.isSome(interrupted), "Acquisition should interrupt before deletion completes")
         yield* deleteDatabase(customDatabase)
       })))
 
-  it.effect("rolls back a batch when a request throws synchronously", () =>
+  it.effect("rolls back setMany when a request throws synchronously", () =>
     withStore("users", undefined, (store) =>
       Effect.gen(function*() {
         const error = yield* Effect.flip(store.setMany([
@@ -279,4 +292,13 @@ const deleteDatabase = (database: string): Effect.Effect<void, Error> =>
     request.onsuccess = () => resume(Effect.void)
     request.onerror = () => resume(Effect.fail(new Error("Could not delete the database", { cause: request.error })))
     request.onblocked = () => resume(Effect.fail(new Error("A connection blocked database deletion")))
+  })
+
+const startBlockedDelete = (database: string): Effect.Effect<Effect.Effect<void>> =>
+  Effect.callback((resume) => {
+    const request = fakeIndexedDb.deleteDatabase(database)
+    const deleted = new Promise<void>((resolve) => {
+      request.onsuccess = () => resolve()
+    })
+    request.onblocked = () => resume(Effect.succeed(Effect.promise(() => deleted)))
   })
