@@ -153,10 +153,10 @@
  * - A `<tbody>` list is a single lane and can't use `layout: "absolute"`, and
  *   `layout: "absolute"` is a single lane whatever the CSS. Neither can be
  *   horizontal.
- * - Content before the list is watched for size and for the `class`, `style`,
- *   `hidden` and `open` attributes, and the elements around it for children.
- *   A change elsewhere that moves the list, such as a stylesheet loading, shows
- *   at the next scroll or resize.
+ * - Content before the list, and after it inside `viewport`, is watched for
+ *   size and for the `class`, `style`, `hidden` and `open` attributes, and
+ *   the elements around it for children. A change elsewhere that moves the
+ *   list, such as a stylesheet loading, shows at the next scroll or resize.
  * - On the server, and on a host that doesn't run mounts, the first
  *   `initialCount` items are rendered, or those around a `scrollTo` target.
  *
@@ -762,7 +762,7 @@ const TrackVirtualList = Mount.makeStream(
 
         const watchOutside = () => {
           const ancestors: Array<Element> = []
-          const before = new Set<Element>()
+          const siblings = new Set<Element>()
           if (viewport !== list) {
             const owner = viewport ?? document.documentElement
             for (
@@ -771,18 +771,18 @@ const TrackVirtualList = Mount.makeStream(
               child = child.parentElement
             ) {
               ancestors.push(child.parentElement)
-              for (
-                let sibling = child.previousElementSibling;
-                sibling !== null;
-                sibling = sibling.previousElementSibling
-              ) {
-                before.add(sibling)
+              for (const sibling of child.parentElement.children) {
+                if (sibling === child) {
+                  if (ownViewport === null) break
+                  continue
+                }
+                siblings.add(sibling)
               }
             }
           }
-          observeOnly(watched, before)
+          observeOnly(watched, siblings, { box: "border-box" })
           structureObserver?.disconnect()
-          for (const element of before) {
+          for (const element of siblings) {
             structureObserver?.observe(element, {
               attributes: true,
               attributeFilter: layoutAttributes
@@ -901,6 +901,7 @@ const TrackVirtualList = Mount.makeStream(
               window.getComputedStyle(list).direction === "rtl"
             ? -1
             : 1
+          const prevOwn = ownViewport
           const next = resolveViewport()
           if (listening === undefined || next !== viewport) {
             listening?.abort()
@@ -929,6 +930,8 @@ const TrackVirtualList = Mount.makeStream(
               viewport.addEventListener("scroll", onScroll, options)
               if (viewport !== list) resizeObserver?.observe(viewport)
             }
+            watchOutside()
+          } else if (ownViewport !== prevOwn) {
             watchOutside()
           }
           observeOnly(observed, new Set(args.measure ? itemsOf() : []), {
