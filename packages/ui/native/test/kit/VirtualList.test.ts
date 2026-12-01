@@ -305,6 +305,18 @@ describe("VirtualList", () => {
     }
   )
 
+  it("mounts the next header before it starts pushing a header taller than the viewport off", async () => {
+    // Header 0 is 600 tall in a 400 viewport, and header 20 is 790 down.
+    const sizes = Array.from({ length: 100 }, (_, i) => i === 0 ? 600 : 10)
+    const list = await setup({ count: 100, itemSize: 10, sizes, measure: false, sticky: [0, 20] })
+    await list.layOut()
+    await list.scrollTo(20 + 150)
+    // From 190 down, header 20 pushes header 0 up.
+    await list.scrollTo(20 + 201)
+    assert.include(list.children(), " 20 ")
+    await list.close()
+  })
+
   it("corrects scroll filtering by where native placed the first row, and falls back when that row is gone", async () => {
     const list = await setup({ count: 1000, itemSize: 40 })
     await list.layOut()
