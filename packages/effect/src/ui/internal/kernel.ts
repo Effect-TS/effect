@@ -250,6 +250,10 @@ export interface Tree {
   readonly follow?: ((late?: boolean) => <A>(f: () => A) => A) | undefined
   /** Runs `f` as if from a task of its own, so what it logs follows from no current fact. */
   readonly apart?: (<A>(f: () => A) => A) | undefined
+  /** The active fact's `seq`, when logging is enabled. */
+  readonly origin?: (() => number | undefined) | undefined
+  /** Runs `f` with `cause` as the active fact's `seq`, when logging is enabled. */
+  readonly under?: (<A>(cause: number | undefined, f: () => A) => A) | undefined
   owned?: Set<Fiber.Fiber<unknown, unknown>> | undefined
   /** How many entries into the tree are running. Its `starts` run when the outermost returns. */
   entered: number
@@ -1932,6 +1936,8 @@ export interface Options {
   readonly schedule?: Tree["schedule"] | undefined
   readonly follow?: Tree["follow"] | undefined
   readonly apart?: Tree["apart"] | undefined
+  readonly origin?: Tree["origin"] | undefined
+  readonly under?: Tree["under"] | undefined
   /** Keeps the mount's entry open, for the host to `leave` once it is wired. */
   readonly unwired?: boolean | undefined
 }

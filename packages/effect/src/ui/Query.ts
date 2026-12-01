@@ -2885,6 +2885,10 @@ interface FetchEvent {
    * stored: a run reading back its own target, or a `get` under a live patch.
    */
   readonly stored: boolean
+  /** True when the entry held no `Success` as the fetch started. */
+  readonly empty: boolean
+  /** The path of the instance whose watch or `$.loadMore` started the fetch. */
+  readonly watcher?: string
   /** On an infinite query: the index of the page this request loads. */
   readonly page?: number
   /** On an infinite query: the encoded cursor of the page, absent for the first. */
@@ -3048,7 +3052,11 @@ interface CacheInternals {
       more: More<any> | undefined
     ) => void,
     onDefect?: ((cause: Cause.Cause<never>) => void) | undefined,
-    options?: { readonly patched?: boolean | undefined } | undefined
+    options?: {
+      readonly patched?: boolean | undefined
+      readonly watcher?: string | undefined
+      readonly cause?: number | undefined
+    } | undefined
   ) => WatchHandle
   /**
    * Holds the zero-to-one decisions until the returned release is called, by
@@ -3066,7 +3074,9 @@ interface CacheInternals {
    * Failure survived, it is dropped and the entry fetches, as if the last
    * watcher had left first. Otherwise it is delivered.
    */
-  readonly hold: () => () => void
+  readonly hold: (
+    onCause?: ((cause: number | undefined, f: () => void) => void) | undefined
+  ) => () => void
   /** The server value. Doesn't create the entry or reset its idle timer. */
   readonly peek: (
     def: QueryDef,
@@ -3089,7 +3099,8 @@ interface CacheInternals {
     def: QueryDef,
     args: unknown,
     fetcher: Fetcher,
-    resume: (exit: Exit.Exit<LoadedMore<any>, any>) => void
+    resume: (exit: Exit.Exit<LoadedMore<any>, any>) => void,
+    watcher?: string | undefined
   ) => () => void
   /** A list's reset: drops the pages after the first, then invalidates. */
   readonly reset: (def: QueryDef, args: unknown) => void
@@ -3888,6 +3899,10 @@ interface Watcher {
   lastMore: More<any> | undefined
   /** Gets the patched view, not the server value. */
   readonly patched: boolean
+  /** The path of the watching instance, when logging is enabled. */
+  readonly path: string | undefined
+  /** The active fact's `seq` at registration, when logging is enabled. */
+  readonly cause: number | undefined
   /** The hold it registered under, or -1. */
   readonly generation: number
   /** Registered inside the fetch-free window. */
@@ -3916,6 +3931,7 @@ interface FetchRec {
   /** On an infinite query: an append of one page, instead of a walk from the first. */
   readonly append: boolean
   readonly parent: queryCore.SpanContext | undefined
+  readonly watcher: string | undefined
 }
 
 /** A `loadMore` caller, waiting for the walk or append that reaches its page. */
@@ -4016,6 +4032,8 @@ interface Entry {
   deferred: Trigger | undefined
   /** The parent span of the latest invalidation (or dropped fetch) deferred under a live patch. */
   deferredParent: queryCore.SpanContext | undefined
+  /** The watcher path that came with `deferred`, or of a `loadMore` held by a hydration window. */
+  deferredWatcher: string | undefined
   /** The caller-only fetch `get` callers join, while a patch is live. */
   shared: Shared | undefined
   /** Sequence numbers: when the entry was made, and the last write or invalidation that hit it. */
@@ -4409,7 +4427,8 @@ interface CacheEnv {
     restart: boolean,
     stored: boolean,
     page?: PageRef | undefined,
-    parent?: queryCore.SpanContext | undefined
+    parent?: queryCore.SpanContext | undefined,
+    watcher?: string | undefined
   ) => void
   readonly startFetch: (
     entry: Entry,
@@ -4417,13 +4436,15 @@ interface CacheEnv {
     build: Build,
     restart: boolean,
     append?: boolean,
-    parent?: queryCore.SpanContext | undefined
+    parent?: queryCore.SpanContext | undefined,
+    watcher?: string | undefined
   ) => void
   readonly ensureFetch: (
     entry: Entry,
     trigger: Trigger,
     build: Build,
-    parent?: queryCore.SpanContext | undefined
+    parent?: queryCore.SpanContext | undefined,
+    watcher?: string | undefined
   ) => void
   readonly store: (entry: Entry, result: Settled) => void
   /** Saves a Success that isn't stored through `store`, keeping its timestamp. */
@@ -4486,14 +4507,16 @@ interface ListOps {
     def: QueryDef,
     args: unknown,
     fetcher: Fetcher,
-    resume: (exit: Exit.Exit<LoadedMore<any>, any>) => void
+    resume: (exit: Exit.Exit<LoadedMore<any>, any>) => void,
+    watcher?: string | undefined
   ) => () => void
   readonly reset: (env: CacheEnv, def: QueryDef, args: unknown) => void
   readonly heldLoadMore: (
     env: CacheEnv,
     entry: Entry,
     trigger: Trigger,
-    parent?: queryCore.SpanContext | undefined
+    parent?: queryCore.SpanContext | undefined,
+    watcher?: string | undefined
   ) => void
 }
 
@@ -4657,7 +4680,8 @@ const listStart = (
   entry: Entry,
   trigger: Trigger,
   build: Build,
-  parent?: queryCore.SpanContext | undefined
+  parent?: queryCore.SpanContext | undefined,
+  watcher?: string | undefined
 ): void => {
   const held = listHeldPages(entry).length
   const append = entry.result?._tag === "Success" && entry.target === held + 1
@@ -4668,9 +4692,16 @@ const listStart = (
       env.emit(entry)
       return env.afterQuiet(entry)
     }
-    return env.startFetch(entry, trigger, build, false, false, parent)
+    return env.startFetch(entry, trigger, build, false, false, parent, watcher)
   }
-  env.startFetch(entry, trigger, build, false, append, parent)
+  env.startFetch(entry, trigger, build, false, append, parent, watcher)
+}
+
+/** Keep the first trigger's watcher, even when absent; later requests only join. */
+const holdBack = (entry: Entry, trigger: Trigger, watcher: string | undefined): void => {
+  if (entry.deferred !== undefined) return
+  entry.deferred = trigger
+  entry.deferredWatcher = watcher
 }
 
 const listOps: ListOps = {
@@ -4689,7 +4720,8 @@ const listOps: ListOps = {
           false,
           true,
           { page: index, cursor },
-          fetch.parent
+          fetch.parent,
+          fetch.watcher
         )
       }
     }
@@ -4814,7 +4846,7 @@ const listOps: ListOps = {
           ? Effect.succeed(out.pages)
           : Effect.failCause(out.cause!)
     ),
-  loadMore: (env, def, args, fetcher, resume) => {
+  loadMore: (env, def, args, fetcher, resume, watcher) => {
     if (env.isDisposed()) {
       resume(Exit.interrupt())
       return constVoid
@@ -4846,10 +4878,14 @@ const listOps: ListOps = {
       env.afterQuiet(entry)
       return constVoid
     } else {
+      // Joining a pending page must preserve the first caller's watcher.
+      const first = (entry.target ?? 0) <= held
       entry.target = Math.max(entry.target ?? held, held + 1)
-      if (env.hasLive(entry)) entry.deferred ??= "loadMore"
-      else if (!env.inWindow(entry) && env.fetches) {
-        listStart(env, entry, "loadMore", build)
+      if (env.hasLive(entry)) holdBack(entry, "loadMore", watcher)
+      else if (env.inWindow(entry)) {
+        if (first) entry.deferredWatcher = watcher
+      } else if (env.fetches) {
+        listStart(env, entry, "loadMore", build, undefined, watcher)
       }
     }
     entry.moreError = undefined
@@ -4890,7 +4926,7 @@ const listOps: ListOps = {
     env.invalidateEntry(entry, "reset")
     env.emit(entry)
   },
-  heldLoadMore: (env, entry, trigger, parent) => {
+  heldLoadMore: (env, entry, trigger, parent, watcher) => {
     if (
       entry.target === undefined || entry.target <= listHeldPages(entry).length
     ) {
@@ -4899,7 +4935,7 @@ const listOps: ListOps = {
     }
     const build = env.survivingBuild(entry)
     if (build !== undefined) {
-      return listStart(env, entry, trigger, build, parent)
+      return listStart(env, entry, trigger, build, parent, watcher)
     }
     entry.target = undefined
     env.resumeAll(entry.moreWaiters, Exit.interrupt())
@@ -5195,6 +5231,7 @@ const buildCache = (
       patches: [],
       deferred: undefined,
       deferredParent: undefined,
+      deferredWatcher: undefined,
       shared: undefined,
       born: ++seq,
       touched: 0,
@@ -5381,7 +5418,8 @@ const buildCache = (
     restart: boolean,
     stored: boolean,
     page?: PageRef | undefined,
-    parent?: queryCore.SpanContext | undefined
+    parent?: queryCore.SpanContext | undefined,
+    watcher?: string | undefined
   ): void => {
     if (fetchListeners.size === 0) return
     notify(fetchListeners, {
@@ -5391,6 +5429,8 @@ const buildCache = (
       restart,
       inWindow: inWindow(entry),
       stored,
+      empty: entry.result === undefined || isBareFailure(entry.result),
+      ...(watcher === undefined ? undefined : { watcher }),
       ...pageFields(page),
       ...spanFields(parent)
     })
@@ -5610,7 +5650,8 @@ const buildCache = (
     build: Build,
     restart: boolean,
     append = false,
-    parent?: queryCore.SpanContext | undefined
+    parent?: queryCore.SpanContext | undefined,
+    watcher?: string | undefined
   ): void => {
     if (entry.heldRestart && !append) {
       entry.heldRestart = false
@@ -5626,7 +5667,8 @@ const buildCache = (
       build,
       fiber: undefined,
       append,
-      parent: effectiveParent
+      parent: effectiveParent,
+      watcher
     }
     entry.fetch = fetch
     if (!idleEligible(entry)) cancelIdle(entry)
@@ -5646,7 +5688,7 @@ const buildCache = (
       ))
     }
     // Reported before the entry turns ordinary, so the event says whether it fetched inside the window.
-    emitFetch(entry, trigger, restart, true, page, effectiveParent)
+    emitFetch(entry, trigger, restart, true, page, effectiveParent, watcher)
     // A fetch after hydration makes the entry ordinary: a `get` joins it.
     entry.hydrated = false
     // The fetcher never starts inside the call that asked for it, nor before the fetch it replaces has finished
@@ -5691,16 +5733,17 @@ const buildCache = (
     entry: Entry,
     trigger: Trigger,
     build: Build,
-    parent?: queryCore.SpanContext | undefined
+    parent?: queryCore.SpanContext | undefined,
+    watcher?: string | undefined
   ): void => {
     if (entry.fetch !== undefined || disposed || !fetches) return
     if (settleOnce && entry.result !== undefined) return
     if (hasLive(entry)) {
-      entry.deferred ??= trigger
+      holdBack(entry, trigger, watcher)
       if (parent !== undefined) entry.deferredParent = parent
       return
     }
-    startFetch(entry, trigger, build, false, false, parent)
+    startFetch(entry, trigger, build, false, false, parent, watcher)
   }
   /** Ten restarts in a row with no settle between are reported, once. */
   const countRestart = (entry: Entry): void => {
@@ -5839,7 +5882,7 @@ const buildCache = (
       (fetch.build.closed ? undefined : fetch.build)
     if (build === undefined) return revert(entry)
     countRestart(entry)
-    startFetch(entry, fetch.trigger, build, true, false, parent)
+    startFetch(entry, fetch.trigger, build, true, false, parent, fetch.watcher)
   }
   function buildClosed(build: Build): void {
     attached.delete(build)
@@ -6002,7 +6045,7 @@ const buildCache = (
     } else if (first && isStale(entry) && !windowed) {
       // Only the zero-to-one transition is a fetch trigger: a joining watcher never refetches. Inside the
       // fetch-free window a hydrated entry isn't fetched.
-      ensureFetch(entry, "watch", build)
+      ensureFetch(entry, "watch", build, undefined, watchOptions?.watcher)
     }
     const patched = watchOptions?.patched === true
     // A bare Failure that the last watcher leaving would drop is withheld until release, which drops it if no
@@ -6024,6 +6067,8 @@ const buildCache = (
       build,
       lastMore: moreOf(entry),
       patched,
+      path: watchOptions?.watcher,
+      cause: watchOptions?.cause,
       generation: holds > 0 ? generation : -1,
       windowed,
       provisional,
@@ -6078,12 +6123,16 @@ const buildCache = (
   let holds = 0
   // Raised when a hold begins with none open. A watcher at this generation or later registered during it.
   let generation = 0
+  let holdCause:
+    | ((cause: number | undefined, f: () => void) => void)
+    | undefined
   // Each entry a watcher registered on during the hold.
   const held = new Set<Entry>()
   // Each entry whose last watcher left with `abandon` during the hold.
   const abandoned = new Set<Entry>()
-  const hold: CacheInternals["hold"] = () => {
+  const hold: CacheInternals["hold"] = (onCause) => {
     if (holds++ === 0) generation++
+    holdCause ??= onCause
     const since = generation
     let released = false
     return () => {
@@ -6109,14 +6158,28 @@ const buildCache = (
         for (const entry of entries) {
           if (entry.removed || entry.watchers.size === 0) continue
           let build: Build | undefined
+          let watcherPath: string | undefined
           let fresh = true
           // Only the watchers that survive count: one that registered inside the window and left is gone.
           let windowed = false
           let withheld = false
           let seen = false
+          let hasCause = false
+          let cause: number | undefined
+          const onCause = holdCause
           for (const watcher of entry.watchers) {
             if (watcher.generation < since) fresh = false
-            else if (watcher.windowed) windowed = true
+            else {
+              if (watcher.windowed) windowed = true
+              if (onCause !== undefined) {
+                watcherPath ??= watcher.path
+                // Distinct causes cannot be attributed to a single render.
+                if (!hasCause) {
+                  hasCause = true
+                  cause = watcher.cause
+                } else if (cause !== watcher.cause) cause = undefined
+              }
+            }
             if (
               watcher.provisional !== undefined &&
               watcher.provisional === entry.result
@@ -6137,7 +6200,8 @@ const buildCache = (
           }
           if (fresh) {
             if (!windowed && build !== undefined && isStale(entry)) {
-              ensureFetch(entry, "watch", build)
+              if (onCause === undefined) ensureFetch(entry, "watch", build)
+              else onCause(cause, () => ensureFetch(entry, "watch", build, undefined, watcherPath))
             }
             scheduleInterval(entry)
           }
@@ -6145,6 +6209,7 @@ const buildCache = (
           if (withheld && seen) emit(entry)
         }
       }
+      holdCause = undefined
       holds--
     }
   }
@@ -6214,6 +6279,7 @@ const buildCache = (
             restart: false,
             inWindow: false,
             stored: false,
+            empty: true,
             ...pageFields(page),
             ...spanFields(parent)
           })
@@ -6281,10 +6347,16 @@ const buildCache = (
     afterQuiet(entry)
   }
 
-  const loadMore: CacheInternals["loadMore"] = (def, args, fetcher, resume) =>
+  const loadMore: CacheInternals["loadMore"] = (
+    def,
+    args,
+    fetcher,
+    resume,
+    watcher
+  ) =>
     def.list === undefined
       ? constVoid
-      : def.list.ops.loadMore(cacheEnv(), def, args, fetcher, resume)
+      : def.list.ops.loadMore(cacheEnv(), def, args, fetcher, resume, watcher)
 
   const reset: CacheInternals["reset"] = (def, args) => {
     def.list?.ops.reset(cacheEnv(), def, args)
@@ -6320,14 +6392,16 @@ const buildCache = (
     if (entry.result !== undefined) entry.invalidated = true
     // Under a live patch the refetch waits for the last live owner.
     if (hasLive(entry)) {
-      entry.deferred ??= cause
+      holdBack(entry, cause, undefined)
       entry.deferredParent = parent
       return
     }
-    // A refetch held back by a patch keeps the trigger it was held with.
-    const trigger = entry.deferred ?? cause
+    const deferred = entry.deferred
+    const trigger = deferred ?? cause
+    const deferredWatcher = deferred === undefined ? undefined : entry.deferredWatcher
     entry.deferred = undefined
     entry.deferredParent = undefined
+    entry.deferredWatcher = undefined
     // A live stream closes, and a watched entry opens another.
     if (entry.live !== undefined) dropFetch(entry)
     // In flight: interrupted and restarted, watched or not.
@@ -6336,7 +6410,9 @@ const buildCache = (
     }
     if (entry.watchers.size > 0) {
       const build = survivingBuild(entry)
-      if (build !== undefined) ensureFetch(entry, trigger, build, parent)
+      if (build !== undefined) {
+        ensureFetch(entry, trigger, build, parent, deferredWatcher)
+      }
     }
   }
   const invalidate: CacheInternals["invalidate"] = (
@@ -6379,8 +6455,10 @@ const buildCache = (
       entry.shared = undefined
       const deferred = entry.deferred
       const deferredParent = entry.deferredParent
+      const deferredWatcher = entry.deferredWatcher
       entry.deferred = undefined
       entry.deferredParent = undefined
+      entry.deferredWatcher = undefined
       // An invalidation held back by the patch closes an open stream now, watched or not.
       if (deferred !== undefined && entry.live !== undefined) dropFetch(entry)
       if (entry.fetch === undefined && entry.watchers.size > 0) {
@@ -6391,7 +6469,9 @@ const buildCache = (
               entry,
               deferred ?? "invalidation",
               build,
-              deferredParent
+              deferredParent,
+              // Without a deferred trigger, this watcher belongs to a window-held loadMore.
+              deferred === undefined ? undefined : deferredWatcher
             )
           }
         } else if (
@@ -6406,7 +6486,8 @@ const buildCache = (
           cacheEnv(),
           entry,
           deferred ?? "loadMore",
-          deferredParent
+          deferredParent,
+          deferredWatcher
         )
       }
       // A dropped walk nothing restarted isn't owed a restart by a later fetch, and a prefetch's claim is spent.
@@ -6487,7 +6568,7 @@ const buildCache = (
         // Under another run's live patch it isn't stored, and the entry goes stale.
         entry.touched = ++seq
         if (entry.result !== undefined) entry.invalidated = true
-        entry.deferred ??= "invalidation"
+        holdBack(entry, "invalidation", undefined)
         entry.deferredParent = run.span
         continue
       }
@@ -6614,7 +6695,7 @@ const buildCache = (
       const fetch = entry.fetch
       if (fetch !== undefined) {
         dropFetch(entry, fetch)
-        entry.deferred ??= fetch.trigger
+        holdBack(entry, fetch.trigger, fetch.watcher)
         entry.deferredParent ??= fetch.parent
         // A patch restarts a list's walk from the first page, once nothing holds it. A dropped append is a held
         // load more, not a restart.
@@ -6853,13 +6934,30 @@ const buildCache = (
       // A watched stream query opens its stream, which the window held back.
       if (entry.def.live !== undefined) {
         const build = survivingBuild(entry)
-        if (build !== undefined) ensureFetch(entry, "watch", build)
+        if (build !== undefined) {
+          let path: string | undefined
+          for (const watcher of entry.watchers) {
+            if (watcher.build === build) {
+              path = watcher.path
+              break
+            }
+          }
+          ensureFetch(entry, "watch", build, undefined, path)
+        }
       }
       if (
         entry.def.list !== undefined && entry.fetch === undefined &&
         !hasLive(entry)
       ) {
-        entry.def.list.ops.heldLoadMore(cacheEnv(), entry, "loadMore")
+        const deferredWatcher = entry.deferredWatcher
+        entry.deferredWatcher = undefined
+        entry.def.list.ops.heldLoadMore(
+          cacheEnv(),
+          entry,
+          "loadMore",
+          undefined,
+          deferredWatcher
+        )
       }
     }
   }

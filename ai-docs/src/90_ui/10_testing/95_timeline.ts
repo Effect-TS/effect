@@ -73,4 +73,20 @@ describe("App timeline", () => {
       assert.isUndefined(replay.divergence)
       assert.strictEqual(replay.model.saved, "Oat milk")
     }))
+
+  // Initial-render watch fetches have `causedBy === log[0].seq` (SessionStarted).
+  // Check other cold watch fetches against the page's expected dependent reads;
+  // `watcher` identifies the component, but the log cannot prove a dependency.
+  // After Router.prefetch, check the navigation's log for cold watch fetches
+  // to find reads that still started without a cached success.
+  it.effect("starts no cold watch fetch behind another query on initial load", () =>
+    Effect.gen(function*() {
+      const { log } = yield* session("queued")
+      const start = log[0]!.seq
+      const late = log.filter((entry) =>
+        entry._tag === "FetchStarted" && entry.trigger === "watch" &&
+        entry.empty && entry.causedBy !== start
+      )
+      assert.deepStrictEqual(late, [])
+    }))
 })

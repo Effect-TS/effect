@@ -541,9 +541,10 @@ const start = (
   let flushes = 0
   let inFlush = true
   const since = () => inFlush ? flushes : flushes + 1
-  const recording = messageLog.recorder === undefined
+  const recording = !logService.enabled || messageLog.recorder === undefined
     ? messageLog.silent
     : messageLog.recorder(logService, clock, session, component.definition.name)
+  const traced = recording === messageLog.silent ? undefined : recording
   let initCommands: ReadonlyArray<unknown> | undefined
   const hydrate = options?.hydrate
   const hot = options?.hot
@@ -664,7 +665,7 @@ const start = (
   )
   const fallback = options?.fallback
   let frozen = false
-  let recorded = recording === messageLog.silent
+  let recorded = traced === undefined
     ? undefined
     : new Map<queryCore.Cache, () => void>()
   const recordFetch = (event: any) => {
@@ -749,8 +750,10 @@ const start = (
             }
           })
         },
-        follow: recording.follow,
-        apart: recording.apart,
+        follow: traced?.follow,
+        apart: traced?.apart,
+        origin: traced?.origin,
+        under: traced?.under,
         unwired: true,
         report: reportTo(ctx, server?.failures),
         fallback: fallback === undefined ?
