@@ -17,8 +17,8 @@ const clusterTestsEnabled = process.env.EFFECT_CLUSTER_TESTS === "1"
 // process of their own and keep each run's memory within its runner.
 const uiTestsEnabled = process.env.EFFECT_UI_TESTS !== "0"
 
-// Projects without `vite` options share the Vite server of this config, so
-// `effect` is transformed once instead of once per project.
+// Projects without `vite` options share the root Vite server and its
+// transformed modules, reducing memory use.
 const project = (
   name: string,
   directory: string,
@@ -152,8 +152,7 @@ export default defineConfig({
       // The UI host packages run on Node: NativeVitest needs Node's module hooks and OpenTUI needs its FFI.
       ...project("@effect/ui-devtools", "packages/ui/devtools", isNode && uiTestsEnabled),
       ...project("@effect/ui-native", "packages/ui/native", isNode && uiTestsEnabled, {
-        // A setup file loading the kit, in order, checks that the plugin's
-        // hooks are installed before any setup file runs.
+        // Loading the kit during setup checks that the plugin's hooks are already installed.
         setupFiles: ["test/utils/setup.ts"],
         sequence: { setupFiles: "list" }
       }, {

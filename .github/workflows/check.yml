@@ -166,7 +166,6 @@ jobs:
             node: ""
             deno: ""
             bun: ""
-            # The effect/ui suites run in jobs of their own below under each flush policy.
             command: EFFECT_UI_TESTS=0 pnpm test --max-concurrency=10
           # Node 25 and older handle upgrade request bodies differently.
           - runtime: Node 24 (platform-node)
