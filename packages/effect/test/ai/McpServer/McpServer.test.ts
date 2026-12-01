@@ -269,6 +269,8 @@ const makeToolkitTestClient = Effect.fnUntraced(function*(
   return { client, reported, logged }
 })
 
+const toolErrorMeta = (result: McpSchema.CallToolResult): unknown => result._meta?.["website.effect/toolError"]
+
 const toolResultText = (result: McpSchema.CallToolResult): string => {
   const content = result.content[0]
   assertTrue(content?.type === "text", "Expected text tool-result content")
@@ -2631,6 +2633,7 @@ describe("McpServer", () => {
 
           assert.isTrue(result.isError)
           assert.strictEqual(toolResultText(result), JSON.stringify({ missingCents: "250", retryAfter: "5" }))
+          assert.deepStrictEqual(toolErrorMeta(result), { kind: "failure" })
         }))
     }
 
@@ -2693,10 +2696,12 @@ describe("McpServer", () => {
                 ? failure.message
                 : JSON.stringify(yield* Schema.encodeEffect(AiError.AiError)(failure))
             )
+            assert.deepStrictEqual(toolErrorMeta(result), { kind: "failure", tag: "AiError" })
             assert.deepStrictEqual(reported, [])
             assert.deepStrictEqual(logged, [])
           } else {
             assert.strictEqual(toolResultText(result), INTERNAL_TOOL_ERROR_MESSAGE)
+            assert.deepStrictEqual(toolErrorMeta(result), { kind: "internal" })
             assert.lengthOf(reported, 1)
             const error = Cause.squash(reported[0])
             assertTrue(AiError.isAiError(error))
@@ -2837,6 +2842,7 @@ describe("McpServer", () => {
           assert.isTrue(result.isError)
           assert.isUndefined(result.structuredContent)
           assert.deepStrictEqual(result.content, [{ type: "text", text: "id must be numeric" }])
+          assert.deepStrictEqual(toolErrorMeta(result), { kind: "invalidInput" })
         }
       }))
 
