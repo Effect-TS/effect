@@ -7,6 +7,7 @@ import * as Fiber from "effect/Fiber"
 import * as FiberRef from "effect/FiberRef"
 import * as HashSet from "effect/HashSet"
 import * as Scope from "effect/Scope"
+import * as Supervisor from "effect/Supervisor"
 
 const interruptBefore = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function*() {
@@ -75,6 +76,53 @@ describe("Effect.addFinalizer", () => {
       yield* Scope.close(scope, Exit.void)
       assert.strictEqual(observed, "acquirer")
       assert.strictEqual(yield* FiberRef.get(ref), "closer")
+    }))
+
+  it.effect("preserves an interrupt arriving while a later finalizer runs", () =>
+    Effect.gen(function*() {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const fiber = yield* Effect.scoped(
+        Effect.zipRight(
+          Effect.addFinalizer(() => Effect.zipRight(Deferred.succeed(entered, undefined), Deferred.await(release))),
+          Effect.addFinalizer(() => Effect.void)
+        )
+      ).pipe(Effect.fork)
+      yield* Deferred.await(entered)
+      yield* Fiber.interruptFork(fiber)
+      yield* Deferred.succeed(release, undefined)
+      assert.isTrue(Exit.isInterrupted(yield* Fiber.await(fiber)))
+    }))
+
+  it.effect("restores the closer's FiberRefs when a finalizer throws synchronously", () =>
+    Effect.gen(function*() {
+      const scope = yield* Scope.make()
+      const ref = FiberRef.unsafeMake("initial")
+      yield* FiberRef.set(ref, "acquirer")
+      yield* Effect.addFinalizer((): Effect.Effect<void> => {
+        throw new Error("boom")
+      }).pipe(Scope.extend(scope))
+      yield* FiberRef.set(ref, "closer")
+      yield* Effect.exit(Scope.close(scope, Exit.void))
+      assert.strictEqual(yield* FiberRef.get(ref), "closer")
+    }))
+
+  it.effect("does not apply the acquirer's supervisor twice", () =>
+    Effect.gen(function*() {
+      let started = 0
+      class Counter extends Supervisor.AbstractSupervisor<void> {
+        value = Effect.void
+        onStart() {
+          started++
+        }
+      }
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Effect.fork(Effect.void)).pipe(
+        Effect.supervised(new Counter()),
+        Scope.extend(scope)
+      )
+      yield* Scope.close(scope, Exit.void)
+      assert.strictEqual(started, 1)
     }))
 
   it.effect("acquireRelease does not import interruption from masked acquisition", () =>

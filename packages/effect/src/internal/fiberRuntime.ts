@@ -1719,17 +1719,25 @@ export const addFinalizer = <X, R>(
           core.withFiberRuntime((runtimeFinalizer) => {
             const preRefs = runtimeFinalizer.getFiberRefs()
             const preFlags = runtimeFinalizer.currentRuntimeFlags
-            const interruptedCause = runtimeFinalizer.getFiberRef(core.currentInterruptedCause)
-            const patchRefs = FiberRefsPatch.diff(preRefs, acquireRefs)
+            const interruptedCause = preRefs.locals.get(core.currentInterruptedCause)
+            const locals = new Map(acquireRefs.locals)
+            if (interruptedCause === undefined) {
+              locals.delete(core.currentInterruptedCause)
+            } else {
+              locals.set(core.currentInterruptedCause, interruptedCause)
+            }
+            const refs = fiberRefs.unsafeMake(locals)
             const patchFlags = runtimeFlags_.diff(preFlags, acquireFlags)
-            const inverseRefs = FiberRefsPatch.diff(acquireRefs, preRefs)
-            runtimeFinalizer.setFiberRefs(
-              FiberRefsPatch.patch(patchRefs, runtimeFinalizer.id(), acquireRefs)
-            )
-            runtimeFinalizer.setFiberRef(core.currentInterruptedCause, interruptedCause)
+            const inverseRefs = FiberRefsPatch.diff(refs, preRefs)
+            runtimeFinalizer.setFiberRefs(refs)
 
             return ensuring(
-              core.withRuntimeFlags(finalizer(exit) as Effect.Effect<X>, patchFlags),
+              core.withRuntimeFlags(
+                core.suspend(() =>
+                  finalizer(exit) as Effect.Effect<X>
+                ),
+                patchFlags
+              ),
               core.sync(() => {
                 runtimeFinalizer.setFiberRefs(
                   FiberRefsPatch.patch(inverseRefs, runtimeFinalizer.id(), runtimeFinalizer.getFiberRefs())
