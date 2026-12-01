@@ -44,6 +44,7 @@ import { Locator, Story, TestHost } from "effect/ui/testing"
 import { vi } from "vitest"
 import { Counter, CounterMessage } from "./fixtures/components.ts"
 import { Tiny, type TinyField } from "./fixtures/vocabulary.ts"
+import { getGc } from "./utils/gc.ts"
 
 const provideHost = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(TestHost.layer()))
 const tags = (
@@ -3941,6 +3942,79 @@ describe("Runtime", () => {
           "MessageLog: the connection to ws://log failed, not retrying"
         ]])
       }))
+
+    it.effect("socket drops frames while disconnected and replays in order on reconnect", () => {
+      const dispatcher = new Scheduler.MixedScheduler("sync").makeDispatcher()
+      return Effect.scoped(Effect.gen(function*() {
+        const sent: Array<string | number> = []
+        let log: MessageLog.MessageLog
+        let open = true
+        let closePeer: (() => void) | undefined
+        let reconnecting = false
+        const record = (seq: number, app: string) =>
+          log.record({ _tag: "SessionStarted", session: "s", seq, at: seq, app })
+        const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
+          readyState: open ? 1 : 3,
+          addEventListener(type, listener) {
+            if (type === "close") closePeer = () => listener({ code: 1006 })
+          },
+          removeEventListener() {},
+          close() {},
+          send(data) {
+            const frame = JSON.parse(String(data))
+            sent.push(frame._tag === "Hello" ? frame._tag : frame.seq)
+            if (frame._tag === "Hello" && reconnecting) {
+              record(80, "during")
+              // Force encoding during replay to verify it queues behind replayed frames.
+              dispatcher.flush()
+            }
+          }
+        }))
+        const context = yield* Layer.build(
+          MessageLog.socket("ws://log", { buffer: 2 }).pipe(Layer.provide(ws))
+        )
+        log = Context.get(context, MessageLog.MessageLog)
+        yield* TestClock.adjust(10)
+        assert.deepStrictEqual(sent, ["Hello"])
+
+        sent.length = 0
+        open = false
+        closePeer!()
+        yield* TestClock.adjust(10)
+
+        const payload = "x".repeat(262_144)
+        // getGc uses Node's V8 flags, unavailable on Bun and Deno.
+        const gc = process.versions.bun === undefined && process.versions.deno === undefined
+          ? yield* Effect.promise(getGc)
+          : undefined
+        let before = 0
+        if (gc !== undefined) {
+          gc()
+          before = process.memoryUsage().heapUsed
+        }
+        for (let seq = 0; seq < 80; seq++) record(seq, payload)
+        yield* TestClock.adjust(10)
+        if (gc !== undefined) {
+          gc()
+          assert.isBelow(process.memoryUsage().heapUsed - before, 4 * 1024 * 1024)
+        }
+        assert.deepStrictEqual(sent, [])
+
+        open = true
+        reconnecting = true
+        yield* TestClock.adjust(200)
+        record(81, "after")
+        yield* TestClock.adjust(10)
+        assert.deepStrictEqual(sent, ["Hello", 77, 78, 79, 80, 81])
+      })).pipe(
+        Effect.provide(Logger.layer([])),
+        Effect.provideService(Scheduler.Scheduler, {
+          executionMode: "sync",
+          shouldYield: () => false,
+          makeDispatcher: () => dispatcher
+        })
+      )
+    })
 
     it.effect("makeEncoded queues on record, batches as Wire frames, recovers when onBatch dies, and drops after its Scope", () =>
       Effect.gen(function*() {
