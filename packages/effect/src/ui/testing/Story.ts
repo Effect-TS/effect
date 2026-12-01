@@ -141,8 +141,9 @@ export interface Story<
   Model,
   Msg,
   Events,
-  Queries = { readonly [name: string]: unknown }
-> extends Shared.Record<Props, Model, Msg, Events> {
+  Queries = { readonly [name: string]: unknown },
+  Ka extends boolean = false
+> extends Shared.Record<Props, Model, Msg, Events, Ka> {
   readonly model: Model
   /**
    * The query results, beside the Model: what each query last
@@ -213,7 +214,8 @@ export interface Steps<C extends AnyComponent> extends Shared.Steps<C> {
       readonly [K in keyof Component.Queries<C>]: Component.QueryResultOf<
         Component.Queries<C>[K]
       >
-    }
+    },
+    Component.KeepAliveOf<C>
   >
 
   /**
@@ -837,11 +839,11 @@ export const head: {
     model: Model,
     ...props: {} extends Props ? [props?: Props] : [props: Props]
   ): ReadonlyArray<View.HeadEntry<V>>
-  <Props, Model, Msg, Events>(
-    record: Shared.Record<Props, Model, Msg, Events>
+  <Props, Model, Msg, Events, Ka extends boolean>(
+    record: Shared.Record<Props, Model, Msg, Events, Ka>
   ): ReadonlyArray<unknown>
 } = (
-  self: AnyComponent | Shared.Record<any, any, any, any>,
+  self: AnyComponent | Shared.Record<any, any, any, any, boolean>,
   model?: unknown,
   props?: unknown
 ) => {

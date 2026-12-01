@@ -2177,10 +2177,21 @@ type SlotRequirements<SC> = SC extends unknown ? View.Requirements<SC[keyof SC]>
  */
 export type Any = Mountable<any, any, any>
 
-// Whether a call of `C` must take `s`: true when some member of a union may be flagged, or when the type has
-// no call signature to say, as `Mountable.Members` hasn't.
-type KeepAliveOf<C> = C extends { readonly "~Ka"?: false } ? "~Ka" extends keyof C ? false : true
-  : true
+/**
+ * Whether `C` is defined with `keepAlive: true`: `boolean` for a union
+ * of both, or for a type without a call signature to say, as
+ * `Mountable.Members` hasn't. Unless it's `false`, a call of `C` must
+ * take the `s` of `h.keepAlive`.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+// A type without `"~Ka"` matches neither branch: an object type of optional properties only takes a type
+// that shares one.
+export type KeepAliveOf<C> = C extends { readonly "~Ka"?: false } ? false
+  : C extends { readonly "~Ka"?: true } ? true
+  : boolean
 
 // What a call takes when `keepAlive` may be true: `s`'s brand, which `h` lacks. Without an explicit `Ends`,
 // `h` infers `never` and meets a type nothing fits, so the error names the fix. `Ka` is the check type so the

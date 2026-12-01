@@ -1,7 +1,7 @@
 import { Context, Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, Feature, UiSchema, type View } from "effect/ui"
-import { Scene } from "effect/ui/testing"
+import { Scene, Story } from "effect/ui/testing"
 import { describe, expect, it } from "tstyche"
 
 const EditorMessage = UiSchema.TaggedEnum({
@@ -508,6 +508,7 @@ describe("an erased component", () => {
     .make({ init: () => null, update: ($) => $.model, view: (h) => h.el("p") })
 
   it("takes props, with an optional key", () => {
+    const erased = Story.start(Plain, {}).current.component
     ParentDef.view((h) => {
       expect(any(h, { key: "a", props: {} })).type.toBe<
         View.Child<typeof ParentMessage.Type, any>
@@ -516,6 +517,7 @@ describe("an erased component", () => {
       expect(any).type.not.toBeCallableWith(h, { key: "a" })
       expect(AnyProps).type.not.toBeCallableWith(h, { key: "a" })
       expect(any(h, { props: {} })).type.not.toRaiseError()
+      expect(erased(h, { key: "a" })).type.not.toRaiseError()
       return h.el("p")
     })
   })

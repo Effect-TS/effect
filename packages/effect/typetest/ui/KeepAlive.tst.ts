@@ -323,8 +323,11 @@ describe("keepAlive: true", () => {
       // @ts-expect-error This expression is not callable
       entry.component(h, { props: entry.props })
     }
-    // @ts-expect-error This expression is not callable
-    Story.start(Upload, { id }).current.component(h, { props: { id } })
+    const story = Story.start(Upload, { id }).current
+    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
+    story.component(h, { props: { id } })
+    expect(h.keepAlive((s) => story.component(s, { props: { id } }))).type.not.toRaiseError()
+    expect(Story.head(story)).type.not.toRaiseError()
   })
 
   it("types its own view helpers and head", () => {

@@ -114,7 +114,9 @@ export type MountedResult<D> = [Mount.Result<D>] extends [Component.Noop] ? []
  * @category models
  * @since 4.2.0
  */
-export interface Scene<Props, Model, Msg, Events> extends Shared.Record<Props, Model, Msg, Events> {
+export interface Scene<Props, Model, Msg, Events, Ka extends boolean = false>
+  extends Shared.Record<Props, Model, Msg, Events, Ka>
+{
   /**
    * Whether the interaction that made this record cancelled its event's
    * default, as the browser host would: its handler was set with
@@ -209,7 +211,8 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
     Component.Props<C>,
     Component.Model<C>,
     Component.Message<C>,
-    Component.Events<C>
+    Component.Events<C>,
+    Component.KeepAliveOf<C>
   >
   /** Whether the last interaction cancelled its event's default, as `current.defaultPrevented` reports it. */
   readonly defaultPrevented: boolean

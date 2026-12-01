@@ -89,8 +89,8 @@ export interface AwaitedQuery {
  * @category models
  * @since 4.2.0
  */
-export interface Record<Props, Model, Msg, Events> {
-  readonly component: Component.Members<
+export interface Record<Props, Model, Msg, Events, Ka extends boolean = false> {
+  readonly component: Component.Component<
     any,
     Props,
     Model,
@@ -98,7 +98,9 @@ export interface Record<Props, Model, Msg, Events> {
     Events,
     any,
     any,
-    any
+    any,
+    any,
+    Ka
   >
   readonly props: Props
   /** Commands issued but not yet resolved, oldest first. */
@@ -292,7 +294,8 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
     Component.Props<C>,
     Component.Model<C>,
     Component.Message<C>,
-    Component.Events<C>
+    Component.Events<C>,
+    Component.KeepAliveOf<C>
   >
   /** Commands issued but not yet resolved, oldest first, after the last step. */
   readonly pending: this["current"]["pending"]
