@@ -4,16 +4,9 @@ import type * as Renderer from "../Renderer.ts"
 import type * as Kernel from "./kernel.ts"
 
 /** @internal */
-export const commitQueue = (tree: Kernel.Tree, beforeCommit = false): Array<() => void> | undefined => {
-  if (!tree.scheduled) return undefined
-  return beforeCommit ? (tree.committing ??= []) : (tree.committed ??= [])
-}
-
-/** @internal */
 export const afterCommit = (tree: Kernel.Tree, f: () => void): void => {
-  const queue = commitQueue(tree)
-  if (queue === undefined) f()
-  else queue.push(f)
+  if (tree.scheduled) (tree.committed ??= []).push(f)
+  else f()
 }
 
 const find = (rec: Kernel.Rec, key: string, inst: Kernel.Instance): unknown => {

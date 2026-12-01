@@ -5462,7 +5462,7 @@ describe("Runtime", () => {
         provideHost
       ))
 
-    it.effect("mounts start and publish new args on their side of the host commit", () => {
+    it.effect("a beforeCommit mount starts and updates before the host's commit, and another after it", () => {
       const order: Array<string> = []
       const host = TestHost.makeHost()
       const track = (name: string, beforeCommit: boolean) =>
@@ -5513,7 +5513,7 @@ describe("Runtime", () => {
       )
     })
 
-    it.effect("a mount's first reader sees committed args even when it starts during a render", () => {
+    it.effect("a late subscriber starts with the latest published args, not an uncommitted render", () => {
       const order: Array<string> = []
       const host = TestHost.makeHost()
       return Effect.gen(function*() {
@@ -5540,14 +5540,16 @@ describe("Runtime", () => {
         }).make({
           init: () => 0,
           update: (_, n) => n,
-          view: (h, n) => h.box(h.field.onMount(Watch({ n })), n === 1 ? h.field.onMount(Begin()) : null)
+          view: (h, n) => h.box(h.field.onMount(Watch({ n })), n === 2 ? h.field.onMount(Begin()) : null)
         })
         const root = yield* TestHost.mount(Page, {})
         yield* TestHost.settle
-        order.length = 0
         root.send(1)
         yield* TestHost.settle
-        assert.deepStrictEqual(order, ["args 0", "commit", "args 1"])
+        order.length = 0
+        root.send(2)
+        yield* TestHost.settle
+        assert.deepStrictEqual(order, ["args 1", "commit", "args 2"])
       }).pipe(
         Effect.provide(Renderer.layer({
           ...host,
@@ -5561,38 +5563,21 @@ describe("Runtime", () => {
       )
     })
 
-    it.effect.each([false, true])(
-      "does not publish args from a render queued during the preceding commit (host callback: %s)",
-      (duringHostCommit) => {
-        const order: Array<string> = []
-        const host = TestHost.makeHost()
-        let redraw: (() => void) | undefined
-        const Kick = Mount.make(
-          "Kick",
-          {},
-          () =>
-            Effect.sync(() => {
-              if (!duringHostCommit) redraw?.()
-              return Component.noop
-            })
-        )
-        const Watch = Mount.make(
-          "Watch",
-          { args: { n: Schema.Number } },
-          (_node, _args, changes) =>
-            Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`args ${n}`)))
-              .pipe(Effect.as(Component.noop))
-        )
-        const Child = Component.define({
-          name: "Child",
-          model: Schema.Null,
-          message: Schema.Literal("Ping"),
-          elements: Tiny
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) => h.label.on("click", "Ping").children("reconcile")
-        })
+    it.effect("superseded or removed mounts skip pending arg publications in the same flush", () =>
+      Effect.gen(function*() {
+        const kept: Array<number> = []
+        const dropped: Array<number> = []
+        const watch = (name: string, out: Array<number>) =>
+          Mount.make(
+            name,
+            { args: { n: Schema.Number } },
+            (_node, _args, changes) =>
+              Stream.runForEach(changes, ({ n }) => Effect.sync(() => out.push(n)))
+                .pipe(Effect.as(Component.noop))
+          )
+        const Keep = watch("Keep", kept)
+        const Drop = watch("Drop", dropped)
+        const Advance = Mount.make("Advance", { beforeCommit: true }, () => Effect.succeed(2))
         const Page = Component.define({
           name: "Page",
           model: Schema.Number,
@@ -5602,35 +5587,79 @@ describe("Runtime", () => {
           init: () => 0,
           update: (_, n) => n,
           view: (h, n) =>
-            h.box(n === 1 ? h.field.onMount(Kick()) : h.label("idle"), h.field.onMount(Watch({ n })), Child(h, {}))
+            h.box(
+              h.field.onMount(Keep({ n })),
+              n < 2 ? h.field.onMount(Drop({ n })) : null,
+              n === 1 ? h.field.onMount(Advance()) : null
+            )
         })
-        return Effect.gen(function*() {
-          const root = yield* TestHost.mount(Page, {})
-          yield* TestHost.settle
-          order.length = 0
-          redraw = () => {
-            redraw = undefined
-            root.send(2)
-            // A child message reconciles the dirty parent synchronously.
-            click(root, "reconcile")
+        const root = yield* TestHost.mount(Page, {})
+        yield* TestHost.settle
+        root.send(1)
+        yield* TestHost.settle
+        assert.deepStrictEqual(kept, [0, 2])
+        assert.deepStrictEqual(dropped, [0])
+      }).pipe(
+        Effect.provide(Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })),
+        provideHost
+      ))
+
+    it.effect("defers pending args when a host commit triggers a synchronous re-render", () => {
+      const order: Array<string> = []
+      const host = TestHost.makeHost()
+      let redraw: (() => void) | undefined
+      const Watch = Mount.make(
+        "Watch",
+        { args: { n: Schema.Number } },
+        (_node, _args, changes) =>
+          Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`args ${n}`)))
+            .pipe(Effect.as(Component.noop))
+      )
+      const Child = Component.define({
+        name: "Child",
+        model: Schema.Null,
+        message: Schema.Literal("Ping"),
+        elements: Tiny
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.label.on("click", "Ping").children("reconcile")
+      })
+      const Page = Component.define({
+        name: "Page",
+        model: Schema.Number,
+        message: Schema.Number,
+        elements: Tiny
+      }).make({
+        init: () => 0,
+        update: (_, n) => n,
+        view: (h, n) => h.box(h.field.onMount(Watch({ n })), Child(h, {}))
+      })
+      return Effect.gen(function*() {
+        const root = yield* TestHost.mount(Page, {})
+        yield* TestHost.settle
+        order.length = 0
+        redraw = () => {
+          redraw = undefined
+          root.send(2)
+          click(root, "reconcile")
+        }
+        root.send(1)
+        yield* TestHost.settle
+        assert.deepStrictEqual(order, ["commit", "commit", "args 2"])
+      }).pipe(
+        Effect.provide(Renderer.layer({
+          ...host,
+          runsMounts: true,
+          commit: () => {
+            host.commit?.()
+            order.push("commit")
+            redraw?.()
           }
-          root.send(1)
-          yield* TestHost.settle
-          assert.deepStrictEqual(order, ["commit", "commit", "args 2"])
-        }).pipe(
-          Effect.provide(Renderer.layer({
-            ...host,
-            runsMounts: true,
-            commit: () => {
-              host.commit?.()
-              order.push("commit")
-              if (duringHostCommit) redraw?.()
-            }
-          })),
-          provideHost
-        )
-      }
-    )
+        })),
+        provideHost
+      )
+    })
 
     it.effect("a reader of a mount's args that outlives the mount ends when the element is removed", () =>
       Effect.gen(function*() {
