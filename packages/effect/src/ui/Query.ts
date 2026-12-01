@@ -3899,7 +3899,7 @@ interface Watcher {
   /** Gets the patched view, not the server value. */
   readonly patched: boolean
   /** The path of the watching instance, when logging is enabled. */
-  readonly watcher: string | undefined
+  readonly path: string | undefined
   /** The active fact's `seq` at registration, when logging is enabled. */
   readonly cause: number | undefined
   /** The hold it registered under, or -1. */
@@ -4696,6 +4696,13 @@ const listStart = (
   env.startFetch(entry, trigger, build, false, append, parent, watcher)
 }
 
+/** The first trigger held back by a live patch, and its watcher: a later trigger doesn't lend it its own. */
+const holdBack = (entry: Entry, trigger: Trigger, watcher: string | undefined): void => {
+  if (entry.deferred !== undefined) return
+  entry.deferred = trigger
+  entry.deferredWatcher = watcher
+}
+
 const listOps: ListOps = {
   itemsOf: infiniteItems,
   heldPages: listHeldPages,
@@ -4873,12 +4880,8 @@ const listOps: ListOps = {
       // The first load more to raise the target owns the fetch; a later one joins it.
       const first = (entry.target ?? 0) <= held
       entry.target = Math.max(entry.target ?? held, held + 1)
-      if (env.hasLive(entry)) {
-        if (entry.deferred === undefined) {
-          entry.deferred = "loadMore"
-          entry.deferredWatcher = watcher
-        }
-      } else if (env.inWindow(entry)) {
+      if (env.hasLive(entry)) holdBack(entry, "loadMore", watcher)
+      else if (env.inWindow(entry)) {
         if (first) entry.deferredWatcher = watcher
       } else if (env.fetches) {
         listStart(env, entry, "loadMore", build, undefined, watcher)
@@ -5407,9 +5410,6 @@ const buildCache = (
       watcher.onChange(result as Settled, patched, more)
     }
   }
-  const isEmpty = (result: Settled | undefined): boolean =>
-    result === undefined ||
-    (result._tag === "Failure" && Option.isNone(result.previousSuccess))
   const emitFetch = (
     entry: Entry,
     trigger: Trigger,
@@ -5427,7 +5427,7 @@ const buildCache = (
       restart,
       inWindow: inWindow(entry),
       stored,
-      empty: isEmpty(entry.result),
+      empty: entry.result === undefined || isBareFailure(entry.result),
       ...(watcher === undefined ? undefined : { watcher }),
       ...pageFields(page),
       ...spanFields(parent)
@@ -5721,12 +5721,6 @@ const buildCache = (
     if (fetch?.fiber === undefined) return
     draining.set(drainKey(entry), fetch.fiber)
     fetch.fiber.interruptUnsafe()
-  }
-  /** The first trigger held back by a live patch, and its watcher: a later trigger doesn't lend it its own. */
-  const holdBack = (entry: Entry, trigger: Trigger, watcher: string | undefined): void => {
-    if (entry.deferred !== undefined) return
-    entry.deferred = trigger
-    entry.deferredWatcher = watcher
   }
   /**
    * One fetch per entry: a caller that finds one in flight joins it. Under a
@@ -6067,7 +6061,7 @@ const buildCache = (
       build,
       lastMore: moreOf(entry),
       patched,
-      watcher: watchOptions?.watcher,
+      path: watchOptions?.watcher,
       cause: watchOptions?.cause,
       generation: holds > 0 ? generation : -1,
       windowed,
@@ -6131,12 +6125,8 @@ const buildCache = (
   // Each entry whose last watcher left with `abandon` during the hold.
   const abandoned = new Set<Entry>()
   const hold: CacheInternals["hold"] = (onCause) => {
-    if (holds++ === 0) {
-      generation++
-      holdCause = onCause
-    } else if (holdCause === undefined && onCause !== undefined) {
-      holdCause = onCause
-    }
+    if (holds++ === 0) generation++
+    holdCause ??= onCause
     const since = generation
     let released = false
     return () => {
@@ -6170,21 +6160,19 @@ const buildCache = (
           let seen = false
           let hasCause = false
           let cause: number | undefined
-          const track = holdCause !== undefined
+          // Attribution is gathered only when something records.
+          const onCause = holdCause
           for (const watcher of entry.watchers) {
             if (watcher.generation < since) fresh = false
             else {
               if (watcher.windowed) windowed = true
-              if (track) {
-                if (watcher.watcher !== undefined && watcherPath === undefined) {
-                  watcherPath = watcher.watcher
-                }
+              if (onCause !== undefined) {
+                watcherPath ??= watcher.path
+                // The fresh watchers' shared cause, or none when they disagree.
                 if (!hasCause) {
                   hasCause = true
                   cause = watcher.cause
-                } else if (cause !== watcher.cause) {
-                  cause = undefined
-                }
+                } else if (cause !== watcher.cause) cause = undefined
               }
             }
             if (
@@ -6207,14 +6195,8 @@ const buildCache = (
           }
           if (fresh) {
             if (!windowed && build !== undefined && isStale(entry)) {
-              if (hasCause && holdCause !== undefined) {
-                holdCause(
-                  cause,
-                  () => ensureFetch(entry, "watch", build, undefined, watcherPath)
-                )
-              } else {
-                ensureFetch(entry, "watch", build, undefined, watcherPath)
-              }
+              if (onCause === undefined) ensureFetch(entry, "watch", build)
+              else onCause(cause, () => ensureFetch(entry, "watch", build, undefined, watcherPath))
             }
             scheduleInterval(entry)
           }

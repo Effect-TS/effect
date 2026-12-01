@@ -27,8 +27,6 @@ export const silent: Recorder.Recording = {
   session: run,
   follow: () => run,
   apart: run,
-  origin: () => undefined,
-  under: (_cause, f) => f(),
   tree: () => {},
   numberOf: () => undefined
 }

@@ -12,8 +12,9 @@ export interface Recording {
   readonly session: <A>(f: () => A) => A
   readonly follow: NonNullable<Kernel.Tree["follow"]>
   readonly apart: NonNullable<Kernel.Tree["apart"]>
-  readonly origin: () => number | undefined
-  readonly under: <A>(cause: number | undefined, f: () => A) => A
+  /** Absent when nothing records. */
+  readonly origin?: (() => number | undefined) | undefined
+  readonly under?: (<A>(cause: number | undefined, f: () => A) => A) | undefined
   readonly tree: (
     draft: { readonly _tag: string; readonly [field: string]: unknown }
   ) => void
