@@ -565,6 +565,45 @@ export const test: {
 ): Spec<any> => labeled(label, makeCase(runBody(Effect.asVoid(typeof body === "function" ? Effect.gen(body) : body))))
 
 /**
+ * Creates a test whose body is a plain or `async` function, as vitest's `it`
+ * takes: the test calls it, and waits for the Promise it returns.
+ *
+ * **Details**
+ *
+ * - It runs as a {@link test} does, with the same retries, repeats, timeout
+ *   and environment.
+ * - What the function produces is discarded. A function that throws, and a
+ *   Promise that rejects, fail the test with a defect.
+ * - A function returning an `Effect` is rejected: give the `Effect`, or a
+ *   generator function, to {@link test}.
+ *
+ * **Example** (Plain and async tests)
+ *
+ * ```ts
+ * import { Test } from "effect/testing"
+ *
+ * Test.fn("adds", () => {
+ *   if (1 + 1 !== 2) throw new Error("1 + 1 is not 2")
+ * })
+ * Test.fn("fetches", async () => {
+ *   await Promise.resolve()
+ * })
+ * ```
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.1.8
+ */
+export const fn = <Out extends void | PromiseLike<unknown>>(label: string, f: () => Out): Spec<never> =>
+  test(
+    label,
+    Effect.suspend(() => {
+      const out = f()
+      return Predicate.isPromiseLike(out) ? Effect.asVoid(Effect.promise(() => out)) : Effect.void
+    })
+  )
+
+/**
  * The children accepted by {@link suite}: an array of specs, or an `Effect`,
  * generator function, or function producing them (an array or a Promise),
  * which runs when the suite runs.

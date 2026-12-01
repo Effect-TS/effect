@@ -113,7 +113,9 @@ export const test = Test.suite("Test", [
         Test.test("t", function*() {
           yield* Effect.succeed(1)
         })
-      ]
+      ],
+      ["a plain function given to Test.fn", Test.fn("t", () => {})],
+      ["an async function given to Test.fn", Test.fn("t", async () => 1)]
     ]
     const failing: ReadonlyArray<readonly [string, Test.Spec<never>, unknown]> = [
       ["a typed failure", Test.test("t", Effect.fail("nope")), "nope"],
@@ -125,7 +127,15 @@ export const test = Test.suite("Test", [
           throw boom
         }),
         boom
-      ]
+      ],
+      [
+        "a plain function that throws, given to Test.fn",
+        Test.fn("t", () => {
+          throw boom
+        }),
+        boom
+      ],
+      ["a rejected Promise, given to Test.fn", Test.fn("t", () => Promise.reject(boom)), boom]
     ]
     return [
       ...Array.from(passing).flatMap(([label, spec]) => [Test.test(`succeeds with ${label}`, function*() {

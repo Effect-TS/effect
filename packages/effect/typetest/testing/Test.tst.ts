@@ -25,6 +25,20 @@ describe("Test.test", () => {
   })
 })
 
+describe("Test.fn", () => {
+  it("creates a test from a plain or async function, needing nothing", () => {
+    expect(Test.fn("plain", () => {})).type.toBe<Test.Spec<never>>()
+    expect(Test.fn("async", async () => 1)).type.toBe<Test.Spec<never>>()
+  })
+
+  it("rejects a function returning an Effect, and a generator function", () => {
+    expect(Test.fn).type.not.toBeCallableWith("t", () => Effect.void)
+    expect(Test.fn).type.not.toBeCallableWith("t", function*() {
+      yield* Effect.void
+    })
+  })
+})
+
 describe("Test.suite", () => {
   it("needs the services of all its children, static or produced", () => {
     expect(Test.suite("s", [Test.test("a", Effect.service(A)), Test.test("b", Effect.service(B))])).type.toBe<
