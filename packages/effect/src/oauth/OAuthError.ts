@@ -4,8 +4,8 @@
  *
  * **Gotchas**
  *
- * Map the error before it reaches a browser. Reasons describe what failed, but
- * never include tokens, client credentials, or the failed HTTP request.
+ * Map errors to application messages before sending them to a browser.
+ * Reasons can retain provider descriptions and underlying causes.
  *
  * @stability unstable
  * @since 4.2.0
@@ -21,8 +21,8 @@ const TypeId = "~effect/oauth/OAuthError" as const
  *
  * **Details**
  *
- * `cause` is the transport or decoding failure, without the request, which
- * can carry credentials.
+ * Transport failures retain the underlying cause rather than the
+ * `HttpClientError` wrapper, whose request can carry credentials.
  *
  * @stability unstable
  * @category errors
@@ -66,8 +66,8 @@ export class ErrorResponse extends Data.TaggedError("ErrorResponse")<{
 }
 
 /**
- * Reason for an authorization callback that does not belong to the
- * transaction or the authorization server. No token request is sent.
+ * Reason for a malformed callback or one that does not match the transaction
+ * or authorization server. The client sends no token request.
  *
  * @stability unstable
  * @category errors

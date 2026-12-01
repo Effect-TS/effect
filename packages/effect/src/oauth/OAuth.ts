@@ -174,7 +174,7 @@ export type CallbackInput = URL | string | UrlParams.Input
  */
 export class Client extends Context.Service<Client, {
   /**
-   * The authorization server metadata, discovered on first use.
+   * The supplied server metadata, or metadata discovered and cached on first use.
    */
   readonly server: Effect.Effect<AuthorizationServer, OAuthError.OAuthError>
   /**
@@ -243,8 +243,9 @@ export class Client extends Context.Service<Client, {
  * issuer comparison applied to the discovery document, the callback `iss`
  * parameter, and ID tokens, for multi-tenant providers whose issuer varies.
  *
- * The issuer and every endpoint must be HTTPS URLs, or HTTP URLs on a
- * loopback host for local development.
+ * The issuer, authorization, token, revocation, and UserInfo URLs must use
+ * HTTPS, or HTTP on a loopback host for local development. OIDC remote key
+ * sets require HTTPS.
  *
  * @stability unstable
  * @category models
@@ -282,8 +283,9 @@ const errorResponse = (
     : requestFailed(endpoint, "The response is not a valid token or error response", status)
 
 /**
- * Fetches and validates authorization server metadata, from the OpenID
- * Connect well-known URL or, failing that, the RFC 8414 one.
+ * Fetches and validates authorization server metadata from the OpenID
+ * Connect well-known URL. Tries the RFC 8414 URL if the first returns a
+ * status other than 200.
  *
  * **Details**
  *
@@ -354,7 +356,7 @@ const invalidEndpoint = (server: Readonly<Record<string, unknown>>): string | un
   return key === undefined ? undefined : `The ${key} is not an HTTPS URL`
 }
 
-// Set by `authorize`, or secret (`code_verifier`).
+// Extension parameters must not override generated values or expose the verifier.
 const reservedParameters = [
   "response_type",
   "client_id",
@@ -405,8 +407,6 @@ export const make = Effect.fnUntraced(function*<R = never>(
     : options.transformClient(yield* HttpClient.HttpClient)
   const random = yield* SecureRandom.SecureRandom
   const digest = yield* Digest.Digest
-  // Services for `clientAuth`. The caller's services take precedence, so
-  // calls keep their own clock and tracer.
   const authContext = yield* Effect.context<R>()
   const clientAuth: ClientAuth.ClientAuth<R> = options.clientAuth ?? ClientAuth.none
   const clientId = options.clientId
@@ -538,8 +538,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
         return yield* fail(new OAuthError.CallbackRejected({ reason: "stateMismatch" }))
       }
       const metadata = yield* server
-      // A transaction from another client would send its code and verifier to
-      // the wrong token endpoint.
+      // Bind the transaction to this registration before sending its code and verifier.
       if (transaction.issuer !== metadata.issuer || transaction.clientId !== clientId) {
         return yield* fail(new OAuthError.CallbackRejected({ reason: "transactionMismatch" }))
       }

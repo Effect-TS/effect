@@ -52,12 +52,7 @@ const encoder = new TextEncoder()
 /** @internal */
 export const utf8 = (value: string): Uint8Array => encoder.encode(value)
 
-/**
- * Checks an issuer with `isIssuer` when it is given, and against `expected`
- * otherwise.
- *
- * @internal
- */
+/** @internal */
 export const matchesIssuer = (
   isIssuer: ((issuer: string) => boolean) | undefined,
   expected: string,
@@ -72,11 +67,7 @@ export const matchesIssuer = (
 export const cacheSuccess = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<Effect.Effect<A, E, R>> =>
   Effect.cachedWithTTL(effect, (exit) => Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)
 
-/**
- * Returns the first parameter in `parameters` whose name is in `reserved`.
- *
- * @internal
- */
+/** @internal */
 export const reservedParameter = (
   parameters: ReadonlyArray<readonly [string, unknown]>,
   reserved: ReadonlyArray<string>
