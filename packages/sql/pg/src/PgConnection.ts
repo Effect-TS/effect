@@ -539,8 +539,8 @@ class PgConnectionImpl implements PgConnection {
       case "ReadyForQuery": {
         this.transactionStatus = message.status
         if (!this.cancelPending) break
-        // Without a 57014 the cancel may still land on a later statement.
-        // Retire first so a follow-up the consumer starts synchronously fails.
+        // Without a 57014 response, a late cancel could interrupt the next statement.
+        // Retire before waking the caller, which may immediately submit another query.
         const consumer = this.consumer
         this.consumer = undefined
         this.fatal(unconfirmedCancelError())
@@ -578,9 +578,6 @@ class PgConnectionImpl implements PgConnection {
     )
   }
 
-  /** Marks the session dead: optionally destroys the socket, fails the active statement
-   * and every listen queue, and notifies pool hooks unless the session's own
-   * scope is being released. */
   fatal(error: SqlError, destroySocket = true): void {
     if (this.deadWith !== undefined) return
     this.deadWith = error
