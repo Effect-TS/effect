@@ -89,8 +89,13 @@ export interface AwaitedQuery {
  * @category models
  * @since 4.2.0
  */
-export interface Record<Props, Model, Msg, Events, Ka extends boolean = false> {
-  readonly component: Component.Component<
+export interface Record<
+  Props,
+  Model,
+  Msg,
+  Events,
+  Ka extends boolean = false,
+  C = Component.Component<
     any,
     Props,
     Model,
@@ -102,6 +107,8 @@ export interface Record<Props, Model, Msg, Events, Ka extends boolean = false> {
     never,
     Ka
   >
+> {
+  readonly component: C
   readonly props: Props
   /** Commands issued but not yet resolved, oldest first. */
   readonly pending: ReadonlyArray<Pending<Msg>>
@@ -227,6 +234,24 @@ export type StreamTarget =
 type AnyComponent =
   | Component.Members<any, any, any, any, any, any, any, any>
   | Component.Members<any, any, any, never, any, any, any, any>
+  | Component.Headless.Any
+
+/**
+ * The type of `current.component` in a test. Preserves a headless component's
+ * type so the record does not expose a `view` it cannot render.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type RecordComponent<C extends AnyComponent> = C extends Component.Headless.Any ? C
+  : Record<
+    Component.Props<C>,
+    Component.Model<C>,
+    Component.Message<C>,
+    Component.Events<C>,
+    Component.KeepAliveOf<C>
+  >["component"]
 
 /**
  * The steps every kind of test shares. Each step runs as soon as it's
@@ -295,7 +320,8 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
     Component.Model<C>,
     Component.Message<C>,
     Component.Events<C>,
-    Component.KeepAliveOf<C>
+    Component.KeepAliveOf<C>,
+    RecordComponent<C>
   >
   /** Commands issued but not yet resolved, oldest first, after the last step. */
   readonly pending: this["current"]["pending"]

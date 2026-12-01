@@ -1727,7 +1727,10 @@ export interface Headless<
   in Sh = never,
   in SV = never,
   in Rp = never,
-  in K = never
+  in K = never,
+  out Model = unknown,
+  out Msg = unknown,
+  out L = {}
 > extends Pipeable.Pipeable {
   /**
    * Declares a child of this component in a parent's view, from the parent's
@@ -1771,8 +1774,8 @@ export interface Headless<
   /** What `define` returned. `provide` keeps it, so `definition.name` is the name the component was defined with. */
   readonly definition: Definition.Any
   readonly props: Schema.Codec<Props, any>
-  readonly model: Schema.Codec<any, any>
-  readonly message: Schema.Codec<any, any>
+  readonly model: Schema.Codec<Model, any>
+  readonly message: Schema.Codec<Msg, any>
   readonly events: Schema.Codec<Events, any>
   /**
    * The Schema of the messages an owner takes from the components below it,
@@ -1813,6 +1816,7 @@ export interface Headless<
     | undefined
   readonly elements: View.Vocabulary<any> | undefined
   readonly "~queries": unknown
+  readonly "~L"?: L
 }
 
 /**
@@ -2205,7 +2209,9 @@ type KeepAliveOnly<Ka extends boolean, Ends extends boolean> = [Ka] extends [fal
  * @category utility types
  * @since 4.2.0
  */
-export type Props<C> = C extends Mountable.Members<infer P, infer _Events, infer _R> ? P : never
+export type Props<C> = C extends Mountable.Members<infer P, infer _Events, infer _R> ? P
+  : C extends Headless<infer P, infer _E, infer _Parts, infer _R, infer _Rcv, never> ? P
+  : never
 
 /**
  * Accepts plain props or an Effect that produces them. Effects must satisfy
@@ -2247,7 +2253,9 @@ type PlainProps<Props> = unknown extends Props ? Primitive | AnyObject
  * @category utility types
  * @since 4.2.0
  */
-export type Events<C> = C extends Mountable.Members<infer _Props, infer E, infer _R> ? E : never
+export type Events<C> = C extends Mountable.Members<infer _Props, infer E, infer _R> ? E
+  : C extends Headless<infer _P, infer E, infer _Parts, infer _R, infer _Rcv, never> ? E
+  : never
 
 /**
  * The requirements of a component: the Commands and feature services it uses.
@@ -2275,6 +2283,7 @@ export type Model<C> = C extends Members<
   infer _V,
   infer _L
 > ? M
+  : C extends Headless.Any ? C["model"]["Type"]
   : never
 
 /**
@@ -2294,6 +2303,7 @@ export type Message<C> = C extends Members<
   infer _V,
   infer _L
 > ? Msg
+  : C extends Headless.Any ? C["message"]["Type"]
   : never
 
 /**
@@ -3097,7 +3107,10 @@ export interface Definition<
     ([SV] extends [never] ? never : Shared<Name>) | Composed.Shares<Parts>,
     SV,
     Rp,
-    K
+    K,
+    Model,
+    Msg,
+    L
   >
   /**
    * Finishes a headless owner with no parts of its own. The caller's `view`
@@ -3153,7 +3166,10 @@ export interface Definition<
     Shared<Name>,
     SV,
     Rp,
-    K
+    K,
+    Model,
+    Msg,
+    L
   >
   /** Finishes the component. */
   make<

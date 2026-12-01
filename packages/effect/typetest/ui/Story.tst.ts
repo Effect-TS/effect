@@ -214,6 +214,40 @@ describe("Story", () => {
     expect(shared(steps)).type.toBe<Story.Steps<typeof Static>>()
   })
 
+  it("accepts a headless component and keeps its Model and messages", () => {
+    const Message = UiSchema.TaggedEnum({ Opened: { id: Schema.String } })
+    const Provider = Component.define({
+      name: "Provider",
+      props: Schema.Struct({}),
+      model: Schema.Struct({ open: Schema.NullOr(Schema.String) }),
+      message: Message,
+      shares: { value: ({ model }) => ({ open: model.open }), receives: ["Opened"] }
+    }).make({
+      init: () => ({ open: null }),
+      update: (_, { id }) => ({ open: id })
+    })
+    const story = Story.start(Provider, {})
+    expect(story.model).type.toBe<{ readonly open: string | null }>()
+    expect(story.current.component).type.not.toHaveProperty("view")
+    expect(counter.current.component).type.toHaveProperty("view")
+    expect(story.send).type.not.toBeCallableWith({ _tag: "Other" })
+    expect(Story.make(Provider, {})).type.toBe<Effect.Effect<Story.Steps<typeof Provider>, never, Scope.Scope>>()
+    expect(Story.fromLog(Provider, []).model).type.toBe<{ readonly open: string | null }>()
+    Story.explore(Provider, {}, {
+      messages: [Message.Opened({ id: "a" })],
+      depth: 1,
+      invariant: (s) => {
+        expect(s.model).type.toBe<{ readonly open: string | null }>()
+      }
+    })
+    Story.check(Provider, {}, {
+      transition: (t) => {
+        expect(t).type.toBe<Story.Transition<{ readonly open: string | null }, typeof Message.Type>>()
+      }
+    })
+    expect(Scene.make).type.not.toBeCallableWith(Provider, {})
+  })
+
   it("resolves a Command with the definition's own message", () => {
     expect(todoItem.resolve).type.toBeCallableWith(
       SaveTodo,
