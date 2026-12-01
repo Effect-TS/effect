@@ -440,8 +440,7 @@ export interface Data extends Declared {
    */
   readonly parentSpan: SpanContext | undefined
   /**
-   * `true` when `Command.skipOnRestore` marked it, so `init` doesn't run
-   * it when the instance adopts state saved in a history entry.
+   * When `true`, history restore skips this Command in the `init` result.
    */
   readonly skipOnRestore?: true | undefined
   /**
@@ -1909,22 +1908,20 @@ export const withParentSpan: {
 )
 
 /**
- * Marks a Command so that `init` doesn't run it when the instance adopts
- * state saved in a history entry, on Back, forward or a reload. A fresh
- * mount, or hydration from the server's state, runs it.
+ * Marks a Command to be skipped in the `init` result when an instance restores
+ * saved history state, including on Back, forward or reload. Fresh mounts and
+ * hydration from server state still run it.
  *
  * **When to use**
  *
- * Use when an `init` Command's effect is already part of the restored
- * Model, such as one that starts a flow the first visit recorded. Without
- * it, a page restored from history runs all of `init`'s Commands again.
+ * Use for an `init` Command that starts work already recorded in the restored
+ * Model, such as starting a checkout.
  *
  * **Details**
  *
- * Works on issued and unmatched Commands of both kinds, on either side of
- * `match` and `map`. Only history restore reads it: an instance with
- * `restore: false`, no saved state or state that doesn't decode runs it. Sets
- * `skipOnRestore` on the issued Command, so a Story test can assert it.
+ * Accepts issued and unmatched Commands; `match` and `map` preserve the marker.
+ * An instance with `restore: false`, no saved state or state that fails to decode
+ * still runs the Command. Story tests can inspect its `skipOnRestore` field.
  *
  * **Example** (Starting a checkout once per visit)
  *

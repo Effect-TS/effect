@@ -3,10 +3,6 @@ import { Context, Effect, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Story } from "effect/ui/testing"
 
-// What `@effect/machine`'s `UiMachine` builds from public exports: Actions on
-// one silent, queued `Command.Service` lane, and invocations as keyed
-// Subscriptions whose handler is a service.
-
 const Action = Schema.Union([
   Schema.TaggedStruct("Charge", {}),
   Schema.TaggedStruct("Notify", {})
