@@ -60,6 +60,13 @@ export const NoteListNoDeps = Html.component({
     // that must survive leaving the page goes on the layout. Wrapping the body
     // in `Effect.uninterruptible` only lets a started run finish, and its
     // result then reaches no `update`.
+    //
+    // In development, when the view that wrote a child mounts it again in the
+    // same flush, as when the child moves to another element or slot, and the
+    // old instance's runs were stopped, `Command.InterruptedByRemount` is
+    // reported, and `TestHost.settle` fails on it. Write the child inside
+    // `h.keepAlive` and call it with `s` to keep the instance. A child that
+    // is gone for a render and then comes back isn't reported.
     ClickedDuplicate: ($, { note }) =>
       $.run(
         DuplicateNote.make({ note }).pipe(

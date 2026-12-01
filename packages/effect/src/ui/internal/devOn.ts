@@ -1,6 +1,8 @@
+import * as Context from "../../Context.ts"
 import type * as View from "../View.ts"
-import type { Instance, Rec } from "./kernel.ts"
+import type { Instance, Rec, Tree } from "./kernel.ts"
 import { checkChildPaths, checkContentPaths, checkFallbackPaths, type ChildPaths } from "./paths.ts"
+import * as queryCore from "./queryCore.ts"
 
 export const dev: boolean = true
 
@@ -149,6 +151,102 @@ export const checkDeclarer = (inst: Instance, view: View.Outlet): void => {
   if (inst.parent === undefined) {
     throw new Error(
       inst.path + " places the slot " + view.name + ", and is a root"
+    )
+  }
+}
+
+/** What `Command.InterruptedByRemount` holds. */
+export interface Remount {
+  readonly message: string
+  readonly path: string
+  readonly remountedAt: string
+  readonly commands: ReadonlyArray<{ readonly path: string; readonly command: string }>
+}
+
+// Set by `Command.ts`, which this module can't import. Runs are only made
+// there, so it is set before any instance holds one.
+let interruptedByRemount: ((remount: Remount) => unknown) | undefined
+
+export const setInterruptedByRemount = (make: (remount: Remount) => unknown): void => {
+  interruptedByRemount = make
+}
+
+interface Flush {
+  /** Instances that closed holding runs, with the runs' Command names. */
+  readonly lost: Array<{ readonly inst: Instance; readonly commands: ReadonlyArray<string> }>
+  readonly mounted: Array<Instance>
+  /** Inside `Kernel.clear`, whose closes are intended. */
+  clearing: number
+}
+
+const flushes = new WeakMap<Tree, Flush>()
+
+const flushOf = (tree: Tree): Flush => {
+  let flush = flushes.get(tree)
+  if (flush === undefined) {
+    flushes.set(tree, flush = { lost: [], mounted: [], clearing: 0 })
+  }
+  return flush
+}
+
+export const noteClearing = (tree: Tree, by: 1 | -1): void => {
+  flushOf(tree).clearing += by
+}
+
+export const noteClosing = (inst: Instance): void => {
+  const runs = inst.runs?.pending()
+  if (runs === undefined) return
+  const commands: Array<string> = []
+  for (const run of runs) if (run.status !== "stopping") commands.push(run.name)
+  const flush = flushOf(inst.tree)
+  if (commands.length > 0 && flush.clearing === 0) flush.lost.push({ inst, commands })
+}
+
+export const noteMounted = (inst: Instance): void => {
+  flushOf(inst.tree).mounted.push(inst)
+}
+
+/**
+ * Reports each instance that closed in this flush holding runs, when its author
+ * mounted the same component and key again in it: the identity `h.keepAlive`
+ * keeps. Runs closed with a descendant are reported at the topmost closed one.
+ */
+export const checkRemounts = (tree: Tree): void => {
+  const flush = flushes.get(tree)
+  if (flush === undefined) return
+  flushes.delete(tree)
+  if (flush.lost.length === 0) return
+  const byTop = new Map<Instance, Array<Remount["commands"][number]>>()
+  for (const { commands, inst } of flush.lost) {
+    let top = inst
+    while (top.parent !== undefined && top.parent.closed) top = top.parent
+    if (top.parent === undefined) continue
+    let lost = byTop.get(top)
+    if (lost === undefined) byTop.set(top, lost = [])
+    for (const command of commands) lost.push({ path: inst.path, command })
+  }
+  for (const [top, commands] of byTop) {
+    const view = top.at!.v as View.Child<any, any>
+    if (view.alive !== undefined) continue
+    const next = flush.mounted.find((inst) => {
+      if (inst.closed || inst.parent !== top.parent) return false
+      const other = inst.at!.v as View.Child<any, any>
+      return other.component === view.component && other.key === view.key
+    })
+    if (next === undefined) continue
+    const names = commands.map(({ command, path }) => path === top.path ? command : command + " (" + path + ")")
+    queryCore.report(
+      tree.context ?? Context.empty(),
+      interruptedByRemount!({
+        path: top.path,
+        remountedAt: next.path,
+        commands,
+        message: "[effect/ui] " + top.path + " unmounted and mounted again in the same flush, as a new instance" +
+          (next.path === top.path ? "" : " at " + next.path) +
+          ". Its Model was reset, and these Commands were stopped: " + names.join(", ") +
+          ". To keep the instance, write it inside h.keepAlive and call it with s, or issue the Commands from a" +
+          " component that stays mounted. If these are two different children, give each its own key."
+      })
     )
   }
 }

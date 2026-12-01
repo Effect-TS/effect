@@ -106,6 +106,7 @@
  * @stability unstable
  * @since 4.2.0
  */
+import { dev, setInterruptedByRemount } from "#ui/dev"
 import type * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
 import { TaggedClass } from "../Data.ts"
@@ -2012,3 +2013,38 @@ function cleanupFailed(
     message: `[effect/ui] ${path}'s Command ${command} was stopped, and it died before its fiber exited.`
   })
 }
+
+/**
+ * In development, an instance unmounted while it held runs, and the same view
+ * mounted the same component and key again in the same flush. The new
+ * instance starts from `init`, and the old one's runs were stopped, so their
+ * results reach no `update`.
+ *
+ * **Details**
+ *
+ * A run counts if it was running, queued, or finished with its result not yet
+ * delivered. Runs of the instance's descendants are reported with it. A child
+ * that moves between elements, or into another component's slot, is mounted
+ * again this way. Wrapping it in `h.keepAlive` and calling it with `s` keeps
+ * the instance. When the child removes itself, as a row whose own Command
+ * deletes it, issue the Command from a component that stays mounted instead.
+ *
+ * Nothing is reported for a keep-alive child, for children a keyed
+ * `Component.provide` remounts, or for a mount in a later flush. Production
+ * builds never report it.
+ *
+ * @stability unstable
+ * @category problems
+ * @since 4.2.0
+ */
+export class InterruptedByRemount extends TaggedClass("InterruptedByRemount")<{
+  readonly message: string
+  /** The path of the instance that unmounted. */
+  readonly path: string
+  /** The path of the instance mounted in its place. It differs from `path` when the child moved into or out of a slot. */
+  readonly remountedAt: string
+  /** The stopped runs, each with the path of the instance that issued it. */
+  readonly commands: ReadonlyArray<{ readonly path: string; readonly command: string }>
+}> {}
+
+if (dev) setInterruptedByRemount((remount) => new InterruptedByRemount(remount))

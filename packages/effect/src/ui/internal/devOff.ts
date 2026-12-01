@@ -17,3 +17,13 @@ export const checkLayers: typeof On.checkLayers = () => {}
 export const checkFallback: typeof On.checkFallback = () => {}
 
 export const checkDeclarer: typeof On.checkDeclarer = () => {}
+
+export const setInterruptedByRemount: typeof On.setInterruptedByRemount = () => {}
+
+export const noteClearing: typeof On.noteClearing = () => {}
+
+export const noteClosing: typeof On.noteClosing = () => {}
+
+export const noteMounted: typeof On.noteMounted = () => {}
+
+export const checkRemounts: typeof On.checkRemounts = () => {}
