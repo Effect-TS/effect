@@ -964,8 +964,9 @@ export interface Replay<
  * the component as `Component.Headless` without its model and message type
  * arguments widens those types to `unknown`.
  *
- * A component read from a log entry has its types erased, so it replays as
- * `Replay<unknown, unknown, unknown>`.
+ * To replay a mounted instance from a log, pass `entry.component` and
+ * `{ path: entry.path }`. The log does not preserve the component's type
+ * arguments, so the replay's model, messages, events and props are `unknown`.
  *
  * @stability unstable
  * @category replay
@@ -987,8 +988,8 @@ export const fromLog: {
     },
     Component.Props<C>
   >
-  // Last, so concrete components hit the overload above and
-  // `Parameters<typeof Story.fromLog>[0]` accepts both mounted and headless components.
+  // Keep the fallback last to preserve inference for concrete components and
+  // let `Parameters<typeof fromLog>` use the broader signature.
   (
     component: Component.Mountable.Any | Component.Headless.Any,
     entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
