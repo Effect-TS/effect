@@ -244,8 +244,8 @@ export const make = (
         onCommitFailure,
         releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
         spanAttributes: [
-          ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-          [ATTR_DB_SYSTEM_NAME, "sqlite"]
+          [ATTR_DB_SYSTEM_NAME, "sqlite"],
+          ...(options.spanAttributes ? Object.entries(options.spanAttributes) : [])
         ],
         transformRows
       })) as SqliteClient & Client.SqlClient,

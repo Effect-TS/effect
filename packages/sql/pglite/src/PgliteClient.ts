@@ -219,8 +219,8 @@ export const fromClient = (
       : undefined
 
     const spanAttributes: Array<[string, unknown]> = [
-      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-      [ATTR_DB_SYSTEM_NAME, "postgresql"]
+      [ATTR_DB_SYSTEM_NAME, "postgresql"],
+      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : [])
     ]
 
     const connection = new PgliteConnection(pglite)

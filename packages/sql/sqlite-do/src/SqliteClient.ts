@@ -316,8 +316,8 @@ export const make = (
     )
 
     const spanAttributes: ReadonlyArray<readonly [string, unknown]> = [
-      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-      [ATTR_DB_SYSTEM_NAME, "sqlite"]
+      [ATTR_DB_SYSTEM_NAME, "sqlite"],
+      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : [])
     ]
 
     const client = (yield* Client.make({

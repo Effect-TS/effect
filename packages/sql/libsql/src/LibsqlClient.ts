@@ -205,8 +205,8 @@ export const make = (
       undefined
 
     const spanAttributes: Array<[string, unknown]> = [
-      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-      [ATTR_DB_SYSTEM_NAME, "sqlite"]
+      [ATTR_DB_SYSTEM_NAME, "sqlite"],
+      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : [])
     ]
 
     class LibsqlConnectionImpl implements LibsqlConnection {

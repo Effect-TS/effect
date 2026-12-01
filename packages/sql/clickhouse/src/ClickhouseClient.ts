@@ -185,6 +185,10 @@ export interface ClickhouseClientConfig extends Clickhouse.ClickHouseClientConfi
    * statement.
    */
   readonly disableInitialPing?: boolean | undefined
+  /**
+   * Attributes added to every query span. They override the attributes the client sets itself,
+   * so `db.namespace` can name the logical database when a proxy or pooler sits in between.
+   */
   readonly spanAttributes?: Record<string, unknown> | undefined
   readonly transformResultNames?: ((str: string) => string) | undefined
   readonly transformQueryNames?: ((str: string) => string) | undefined
@@ -392,9 +396,9 @@ export const make = (
         acquirer: Effect.succeed(connection),
         compiler,
         spanAttributes: [
-          ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
           [ATTR_DB_SYSTEM_NAME, "clickhouse"],
-          [ATTR_DB_NAMESPACE, options.database ?? "default"]
+          [ATTR_DB_NAMESPACE, options.database ?? "default"],
+          ...(options.spanAttributes ? Object.entries(options.spanAttributes) : [])
         ],
         beginTransaction: "BEGIN TRANSACTION",
         transformRows

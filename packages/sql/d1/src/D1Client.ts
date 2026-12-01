@@ -224,8 +224,8 @@ export const make = (
       Statement.defaultTransforms(options.transformResultNames).array :
       undefined
     const spanAttributes: Array<readonly [string, unknown]> = [
-      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-      [ATTR_DB_SYSTEM_NAME, "sqlite"]
+      [ATTR_DB_SYSTEM_NAME, "sqlite"],
+      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : [])
     ]
 
     const makeConnection = Effect.gen(function*() {

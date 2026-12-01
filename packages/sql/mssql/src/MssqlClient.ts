@@ -262,6 +262,10 @@ export interface MssqlClientConfig {
    */
   readonly parameterTypes?: Record<Statement.PrimitiveKind, DataType> | undefined
 
+  /**
+   * Attributes added to every query span. They override the attributes the client sets itself,
+   * so `db.namespace` can name the logical database when a proxy or pooler sits in between.
+   */
   readonly spanAttributes?: Record<string, unknown> | undefined
 
   readonly transformResultNames?: ((str: string) => string) | undefined
@@ -313,11 +317,11 @@ export const make = (
       ).array :
       undefined
     const spanAttributes: ReadonlyArray<[string, unknown]> = [
-      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
       [ATTR_DB_SYSTEM_NAME, "microsoft.sql_server"],
       [ATTR_DB_NAMESPACE, options.database ?? "master"],
       [ATTR_SERVER_ADDRESS, options.server],
-      [ATTR_SERVER_PORT, options.port ?? 1433]
+      [ATTR_SERVER_PORT, options.port ?? 1433],
+      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : [])
     ]
 
     // oxlint-disable-next-line prefer-const

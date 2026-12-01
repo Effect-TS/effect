@@ -227,6 +227,10 @@ export interface MysqlClientConfig {
    */
   readonly disablePreparedStatements?: boolean | undefined
 
+  /**
+   * Attributes added to every query span. They override the attributes the client sets itself,
+   * so `db.namespace` can name the logical database when a proxy or pooler sits in between.
+   */
   readonly spanAttributes?: Record<string, unknown> | undefined
 
   readonly transformResultNames?: ((str: string) => string) | undefined
@@ -446,7 +450,6 @@ export const make = (
     const acquirer = Effect.map(acquireConn, (conn) => new ConnectionImpl(conn))
 
     const spanAttributes: Array<[string, unknown]> = [
-      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
       [ATTR_DB_SYSTEM_NAME, "mysql"],
       [ATTR_SERVER_ADDRESS, options.host ?? "localhost"],
       [ATTR_SERVER_PORT, options.port ?? 3306]
@@ -454,6 +457,10 @@ export const make = (
 
     if (options.database) {
       spanAttributes.push([ATTR_DB_NAMESPACE, options.database])
+    }
+
+    if (options.spanAttributes) {
+      spanAttributes.push(...Object.entries(options.spanAttributes))
     }
 
     return Object.assign(

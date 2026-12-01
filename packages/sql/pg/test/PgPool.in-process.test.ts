@@ -306,6 +306,15 @@ describe("PgPool connection spans", () => {
       make: PgClient.make,
       config: { url: Redacted.make("postgres:///?user=app_user") },
       expected: ["app_user", "app_user", "localhost", 5432]
+    },
+    {
+      name: "spanAttributes override the connection's database and server",
+      make: PgClient.make,
+      config: {
+        url: Redacted.make("postgres://test@pooler.internal:6432/postgres"),
+        spanAttributes: { "db.namespace": "orders", "server.address": "orders-db" }
+      },
+      expected: ["orders", "orders", "orders-db", 6432]
     }
   ])("query span metadata: $name", ({ config, expected, make }) => {
     const { spans, tracer } = recording()

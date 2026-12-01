@@ -172,6 +172,10 @@ export interface PgClientConfig<R = never> {
    * Forwarded without parsing `-c` flags or checking for duplicate GUCs.
    */
   readonly startupOptions?: string | undefined
+  /**
+   * Attributes added to every query span. They override the attributes the client sets itself,
+   * so `db.namespace` can name the logical database when a proxy or pooler sits in between.
+   */
   readonly spanAttributes?: Record<string, unknown> | undefined
 
   readonly transformResultNames?: ((str: string) => string) | undefined
@@ -367,12 +371,12 @@ const makeImpl = Effect.fnUntraced(function*<R>(
     Effect.flatMap(listenAcquirer, (connection) => connection.listen(channel))
 
   const spanAttributes: ReadonlyArray<readonly [string, unknown]> = [
-    ...(config.spanAttributes ? Object.entries(config.spanAttributes) : []),
     [ATTR_DB_SYSTEM_NAME, "postgresql"],
     // PostgreSQL connects to the database named after the user when none is given.
     [ATTR_DB_NAMESPACE, resolved.startupParameters.database ?? resolved.username],
     [ATTR_SERVER_ADDRESS, resolved.host],
-    [ATTR_SERVER_PORT, resolved.port]
+    [ATTR_SERVER_PORT, resolved.port],
+    ...(config.spanAttributes ? Object.entries(config.spanAttributes) : [])
   ]
 
   const client = yield* Client.make({
