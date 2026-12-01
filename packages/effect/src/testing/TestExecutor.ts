@@ -489,11 +489,13 @@ const withEnvironment = <A, E, R>(
 
 // Runs a test as often as its retries and repeats say. Each run starts afresh,
 // with a scope and an environment of its own, beneath what the spec provides,
-// so that `Test.provide`, `Test.provideShared` and `Test.live` replace them.
+// so that `Test.provide`, `Test.provideShared` and `Test.live` replace them,
+// and records into a recorder of its own: the result keeps what the run that
+// decided it recorded.
 const runAttempts = (
   testCase: Test.Case<any>,
   at: Position,
-  recorder: TestAnnotation.Recorder
+  recording: { recorder: TestAnnotation.Recorder }
 ): Effect.Effect<Test.Success, Test.Failure, any> =>
   Effect.gen(function*() {
     const retries = testCase.retries ?? 0
@@ -510,7 +512,8 @@ const runAttempts = (
     let last: Test.Success | undefined
     for (let run = 0; run < repeats; run++) {
       for (let retry = 0;; retry++) {
-        const exit = yield* Effect.exit(Effect.scoped(withEnvironment(testCase.test, at, recorder)))
+        recording.recorder = TestAnnotation.makeRecorder()
+        const exit = yield* Effect.exit(Effect.scoped(withEnvironment(testCase.test, at, recording.recorder)))
         if (Exit.isSuccess(exit)) {
           last = exit.value
           break
@@ -600,21 +603,22 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
           return run.emit({ _tag: "TestEnded", id, labels, result, duration: Duration.zero })
         }
         return Effect.uninterruptibleMask((restore) => {
-          const recorder = TestAnnotation.makeRecorder()
+          // the recorder of the run going on, which decides the result when it is the last
+          const recording = { recorder: TestAnnotation.makeRecorder() }
           let start = BigInt(0)
           return run.emit({ _tag: "TestStarted", id, labels, annotations: spec.annotations }).pipe(
             Effect.andThen(Effect.sync(() => {
               start = liveClock.currentTimeNanosUnsafe()
             })),
             Effect.andThen(
-              restore(runAttempts(spec, at, recorder)).pipe(
+              restore(runAttempts(spec, at, recording)).pipe(
                 // Runs however the test ends, including when the run is interrupted.
                 Effect.onExit((exit) =>
                   run.emit({
                     _tag: "TestEnded",
                     id,
                     labels,
-                    result: resultOf(spec, exit, recorder.annotations()),
+                    result: resultOf(spec, exit, recording.recorder.annotations()),
                     duration: Duration.nanos(liveClock.currentTimeNanosUnsafe() - start)
                   })
                 ),

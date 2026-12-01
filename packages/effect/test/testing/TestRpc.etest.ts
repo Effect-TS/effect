@@ -103,10 +103,10 @@ export const testRpc = Test.suite("TestRpc", [
         const failed = events.find((event) => event._tag === "TestEnded" && event.result._tag === "Failed")
         const annotations = (failed as TestExecutor.TestEnded).result.annotations
         assert.strictEqual(TestAnnotation.get(annotations, TestAnnotation.retried), 1)
-        // both runs logged
+        // the output of the run that decided the result
         assert.deepStrictEqual(
           TestAnnotation.get(annotations, TestAnnotation.output).map((entry) => entry.message),
-          ["before failing", "before failing"]
+          ["before failing"]
         )
       }
     }),

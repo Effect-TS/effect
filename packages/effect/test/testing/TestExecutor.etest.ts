@@ -435,6 +435,25 @@ export const testExecutor = Test.suite("TestExecutor", [
         `${entry.source} ${entry.level} ${entry.message}`
       )
     return [
+      Test.test("a test run again keeps what the run that decided its result recorded", function*() {
+        const queries = TestAnnotation.make("test/Queries", {
+          schema: Schema.Number,
+          initial: 0,
+          combine: (a, b) => a + b
+        })
+        let runs = 0
+        const spec = Test.test("flaky", function*() {
+          runs++
+          yield* Effect.log(`run ${runs}`)
+          yield* TestAnnotation.record(queries, 1)
+          if (runs < 3) return yield* Effect.fail("not yet")
+        }).pipe(Test.retries(2))
+        const ended = endedOf(yield* Stream.runCollect(TestExecutor.stream(spec)), "")
+        assert.strictEqual(ended.result._tag, "Succeeded")
+        assert.deepStrictEqual(outputOf(ended), ["log Info run 3"])
+        assert.strictEqual(TestAnnotation.get(ended.result.annotations, queries), 1)
+        assert.strictEqual(TestAnnotation.get(ended.result.annotations, TestAnnotation.retried), 2)
+      }),
       Test.test("tests sharing an environment each keep their own output", function*() {
         const spec = Test.suite("s", [
           Test.test("a", Effect.andThen(Effect.log("from a"), Console.log("a printed"))),

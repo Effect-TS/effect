@@ -925,6 +925,8 @@ export const timeout = (duration: Duration.Input): Aspect => {
  * - Each run starts afresh: with a `Scope` and an environment of its own, and
  *   with what {@link provide} and {@link beforeEach} give it built again.
  *   What a suite shares ({@link provideShared}) stays shared.
+ * - The result keeps what the run that decided it recorded, such as its
+ *   output (`TestAnnotation.output`).
  * - Retries are counted in the `TestAnnotation.retried` annotation.
  *
  * @stability unstable
@@ -952,7 +954,8 @@ export const retries = (count: number): Aspect => {
  * - The test stops at the first run that fails (after its {@link retries}).
  * - The setting nearest to a test wins, wherever the aspect is placed among
  *   others.
- * - Each run starts afresh, as each retry does.
+ * - Each run starts afresh, as each retry does, and the result keeps what the
+ *   run that decided it recorded.
  * - Extra runs are counted in the `TestAnnotation.repeated` annotation.
  *
  * @stability unstable
