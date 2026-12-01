@@ -9,31 +9,19 @@ import { gzipSync } from "node:zlib"
 import { build, version as vite } from "vite"
 
 const {
-  values: {
-    app: only,
-    base,
-    "base-unavailable": baseUnavailable,
-    development,
-    json,
-    output,
-    package: packageDir
-  }
+  values: { app: only, base, development, json, output, package: packageDir }
 } = parseArgs({
   options: {
     app: { type: "string", multiple: true },
     development: { type: "boolean", default: false },
     base: { type: "string" },
-    "base-unavailable": { type: "boolean", default: false },
     json: { type: "string" },
     output: { type: "string" },
     package: { type: "string" }
   }
 })
-assert.ok(!(base && baseUnavailable), "cannot combine --base and --base-unavailable")
 process.env.NODE_ENV = development ? "development" : "production"
-const effectDir = path.resolve(
-  packageDir ?? path.resolve(import.meta.dirname, "../../..")
-)
+const effectDir = path.resolve(packageDir ?? path.join(import.meta.dirname, "../../.."))
 const effect = JSON.parse(
   fs.readFileSync(path.join(effectDir, "package.json"), "utf8")
 ).version
@@ -178,10 +166,7 @@ async function bundle(root, input, check) {
 
 function pack(directory, into) {
   const packed = path.join(into, path.basename(directory) + ".tgz")
-  execFileSync("pnpm", ["pack", "--out", packed], {
-    cwd: directory,
-    stdio: ["ignore", "ignore", "inherit"]
-  })
+  execFileSync("pnpm", ["pack", "--out", packed], { cwd: directory })
   return packed
 }
 
@@ -225,19 +210,10 @@ for (const name of only ?? []) {
 }
 
 async function measure() {
-  for (
-    const entry of [
-      "dist/index.js",
-      "dist/ui/index.js",
-      "dist/ui/html/index.js",
-      "dist/ui/kit/index.js"
-    ]
-  ) {
-    assert.ok(
-      fs.existsSync(path.join(effectDir, entry)),
-      "Missing " + path.join(effectDir, entry) + ". Run pnpm build first."
-    )
-  }
+  assert.ok(
+    fs.existsSync(path.join(effectDir, "dist/index.js")),
+    "Missing " + effectDir + "/dist. Run pnpm build first."
+  )
   const root = fs.mkdtempSync(path.join(tmpdir(), "ui-bundle-size-"))
   try {
     install(root, pack(effectDir, root), "effect")
@@ -260,7 +236,6 @@ async function measure() {
       effect,
       node: process.version,
       development,
-      baselineRaw: baseline.raw,
       baselineGzip: baseline.gzip,
       apps: results
     }
@@ -288,15 +263,16 @@ const headers = ["App", "Chunks", "Raw bytes", "Gzip bytes", "Added gzip B"]
 const rows = result.apps.map((
   app
 ) => [label(app), app.chunks, app.raw, app.gzip, app.addedGzip])
-let baselineDelta = ""
 let baseNote = ""
-if (base) {
+if (base && !fs.existsSync(base)) {
+  baseNote = ". Base measurement unavailable"
+} else if (base) {
   const previous = previousApps(JSON.parse(fs.readFileSync(base, "utf8")))
   if (
     previous.development === development &&
     Number.isSafeInteger(previous.baselineGzip)
   ) {
-    baselineDelta = ` (Δ ${signed(result.baselineGzip - previous.baselineGzip)} B vs base)`
+    baseNote = ` (Δ ${signed(result.baselineGzip - previous.baselineGzip)} B vs base)`
   }
   headers.push("Δ raw bytes", "Δ gzip bytes")
   result.apps.forEach((app, index) => {
@@ -309,20 +285,14 @@ if (base) {
     rows[index].push(
       ...(valid
         ? [signed(app.raw - before.raw), signed(app.gzip - before.gzip)]
-        : ["unavailable", "unavailable"])
+        : ["n/a", "n/a"])
     )
   })
-} else if (baseUnavailable) {
-  baseNote = " Base measurement unavailable."
-  headers.push("Δ raw bytes", "Δ gzip bytes")
-  for (const row of rows) {
-    row.push("unavailable", "unavailable")
-  }
 }
 const body = [
   `Vite ${vite}/Rolldown, production${
     development ? " without the production condition" : ""
-  }, default Oxc minification, ${target}, ES modules, gzip level 9 per chunk. effect ${effect}, Node ${process.version}. Effect-only client: ${result.baselineGzip} B gzip${baselineDelta}.${baseNote}`,
+  }, default Oxc minification, ${target}, ES modules, gzip level 9 per chunk. effect ${effect}, Node ${process.version}. Effect-only client: ${result.baselineGzip} B gzip${baseNote}.`,
   "",
   ...[headers, headers.map(() => "---"), ...rows].map((cells) =>
     "| " + cells.join(" | ") + " |"

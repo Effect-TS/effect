@@ -140,13 +140,9 @@ jobs:
         run: node ./packages/tools/bundle/src/bin.ts compare --base-dir base/packages/tools/bundle/fixtures
       - name: Compare UI bundle size
         run: |
-          ui_base_args=(--base-unavailable)
-          if GITHUB_STEP_SUMMARY="" node ./packages/effect/benchmark/ui/bundle-size/run.mjs --package base/packages/effect --json ui-base.json; then
-            ui_base_args=(--base ui-base.json)
-          else
+          GITHUB_STEP_SUMMARY="" node ./packages/effect/benchmark/ui/bundle-size/run.mjs --package base/packages/effect --json ui-base.json ||
             echo "::warning::Base UI bundle size measurement was unavailable; reporting HEAD measurements without base deltas."
-          fi
-          node ./packages/effect/benchmark/ui/bundle-size/run.mjs "${ui_base_args[@]}" --output ui-stats.txt
+          node ./packages/effect/benchmark/ui/bundle-size/run.mjs --base ui-base.json --output ui-stats.txt
       - name: Upload stats artifact
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
