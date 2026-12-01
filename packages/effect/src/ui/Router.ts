@@ -1133,8 +1133,8 @@ export const subscription = <U extends Routes, Msg>(
  *
  * **When to use**
  *
- * Return it from `subscriptions` while a root loads the destination's data
- * and keeps the current page on screen.
+ * Use when a root loads the destination's data while keeping the current
+ * page on screen. Return it from `subscriptions` while loading.
  *
  * **Details**
  *
