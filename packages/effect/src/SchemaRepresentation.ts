@@ -806,13 +806,7 @@ export const isTrimmedReviver: FilterReviver<null> = makeReviverFilter(
 )
 
 /**
- * Reviver for persisted `isNonBlank` checks.
- *
- * **When to use**
- *
- * Use when reconstructing documents that may contain checks created by {@link Schema.isNonBlank}.
- *
- * @see {@link Schema.isNonBlank} for creating the corresponding check
+ * Reconstructs persisted {@link Schema.isNonBlank} checks.
  *
  * @stability unstable
  * @category validation

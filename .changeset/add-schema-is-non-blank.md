@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add `Schema.isNonBlank`, a check that accepts strings with at least one non-whitespace character, and the matching `SchemaRepresentation.isNonBlankReviver`.
+Add `Schema.isNonBlank` to reject empty and whitespace-only strings while preserving accepted strings unchanged, including surrounding whitespace. Add `SchemaRepresentation.isNonBlankReviver` to reconstruct persisted checks.
