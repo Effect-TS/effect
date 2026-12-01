@@ -156,11 +156,11 @@ export const suiteWith = (
 
   testApi.layer(Layer.empty, { timeout: "90 seconds" })("PersistedQueue SQL migrations", (it) => {
     it.effect(
-      "a store without migrations uses a schema migrated by layerStoreSqlMigrations",
+      "a store without migrations uses a schema migrated by layerMigrationsSql",
       () =>
         Effect.gen(function*() {
           const tableName = "effect_queue_separate_migrations"
-          const store = yield* PersistedQueue.makeStoreSqlNoMigrations({ tableName, pollInterval: "10 millis" })
+          const store = yield* PersistedQueue.makeStorageSql({ tableName, pollInterval: "10 millis" })
           const factory = yield* PersistedQueue.makeFactory.pipe(
             Effect.provideService(PersistedQueue.PersistedQueueStore, store)
           )
@@ -170,7 +170,7 @@ export const suiteWith = (
           const error = yield* Effect.flip(queue.offer("before"))
           assert.strictEqual(error._tag, "PersistedQueueError")
 
-          yield* Layer.build(PersistedQueue.layerStoreSqlMigrations({ tableName }))
+          yield* Layer.build(PersistedQueue.layerMigrationsSql({ tableName }))
           yield* queue.offer("after")
           assert.strictEqual(yield* queue.take(Effect.succeed), "after")
         }).pipe(TestClock.withLive),

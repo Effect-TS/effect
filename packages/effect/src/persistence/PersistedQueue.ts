@@ -11,6 +11,11 @@
  * Delivery is at-least-once: a crash between handler success and the
  * acknowledgement redelivers the element, so handlers must be idempotent.
  *
+ * `layerStoreSql` and `makeStoreSql` run the queue migrations before building
+ * the store. To run migrations with a different connection, such as a schema
+ * owner in a deploy step, use `layerMigrationsSql` there and `layerStorageSql`
+ * in the runtime.
+ *
  * @stability unstable
  * @since 4.0.0
  */
@@ -1575,6 +1580,9 @@ export const layerStoreRedis: (
   Redis.Redis
 > = flow(makeStoreRedis, Layer.effect(PersistedQueueStore))
 
+const sqlTableName = (options: { readonly tableName?: string | undefined } | undefined) =>
+  options?.tableName ?? "effect_queue"
+
 /**
  * Creates a SQL-backed `PersistedQueueStore`.
  *
@@ -1594,6 +1602,10 @@ export const layerStoreRedis: (
  * An id re-offered with `deduplicate: "untilExecuted"` keeps only its latest
  * failure.
  *
+ * `makeStoreSql` first runs the queue migrations, so the connection needs DDL
+ * permissions. PostgreSQL takes an exclusive lock on the
+ * `<tableName>_migrations` history table.
+ *
  * **Gotchas**
  *
  * An `"untilExecuted"` offer inside a transaction checks the id against that
@@ -1602,11 +1614,44 @@ export const layerStoreRedis: (
  * completed or failed after the first read still looks in flight, so the offer
  * is ignored.
  *
+ * @see {@link makeStorageSql} for a store that does not run migrations
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
-export const makeStoreSql: (
+export const makeStoreSql = (
+  options?: {
+    readonly tableName?: string | undefined
+    readonly pollInterval?: Duration.Input | undefined
+    readonly lockRefreshInterval?: Duration.Input | undefined
+    readonly lockExpiration?: Duration.Input | undefined
+  } | undefined
+): Effect.Effect<
+  PersistedQueueStore["Service"],
+  SqlError,
+  SqlClient.SqlClient | Scope.Scope
+> => Effect.andThen(runSqlMigrations(options), makeStorageSql(options))
+
+/**
+ * Creates a SQL-backed `PersistedQueueStore` without DDL or startup schema
+ * checks.
+ *
+ * **Details**
+ *
+ * Behaves like `makeStoreSql` once the schema exists. Run `layerMigrationsSql`
+ * or `migrationsSql` separately before using this store.
+ *
+ * The connection needs `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on the
+ * queue table, plus `USAGE` on its sequence on PostgreSQL.
+ *
+ * @see {@link layerStorageSql} for the layer form
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.1.8
+ */
+export const makeStorageSql: (
   options?: {
     readonly tableName?: string | undefined
     readonly pollInterval?: Duration.Input | undefined
@@ -1615,11 +1660,11 @@ export const makeStoreSql: (
   } | undefined
 ) => Effect.Effect<
   PersistedQueueStore["Service"],
-  SqlError,
+  never,
   SqlClient.SqlClient | Scope.Scope
 > = Effect.fnUntraced(function*(options) {
   const sql = (yield* SqlClient.SqlClient).withoutTransforms()
-  const tableName = options?.tableName ?? "effect_queue"
+  const tableName = sqlTableName(options)
   const tableNameSql = sql(tableName)
   const pollInterval = Duration.max(
     options?.pollInterval ? Duration.fromInputUnsafe(options.pollInterval) : Duration.millis(1000),
@@ -1634,13 +1679,6 @@ export const makeStoreSql: (
     Duration.millis(1)
   )
   const ackRetrySchedule = makeAckRetrySchedule(lockExpiration)
-
-  yield* Effect.orDie(
-    Migrator.make({})({
-      loader: sqlMigrations(tableName, sql),
-      table: `${tableName}_migrations`
-    })
-  )
 
   const sqlNow = sql.onDialectOrElse({
     // GETDATE() rounds to 1/300s and can land in the future, hiding freshly
@@ -2193,6 +2231,33 @@ export const makeStoreSql: (
   })
 })
 
+/**
+ * Migration loader for the SQL queue table.
+ *
+ * **Details**
+ *
+ * The default table name is `effect_queue`. Record history in
+ * `<tableName>_migrations`, the table `layerMigrationsSql` and `makeStoreSql`
+ * use, so the other entry points find the schema current. The loader needs
+ * `SqlClient` because some migrations only apply to PostgreSQL.
+ *
+ * @stability unstable
+ * @category migrations
+ * @since 4.1.8
+ */
+export const migrationsSql = (
+  options?: { readonly tableName?: string | undefined } | undefined
+): Migrator.Loader<SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (client) => sqlMigrations(sqlTableName(options), client.withoutTransforms()))
+
+const runSqlMigrations = (
+  options: { readonly tableName?: string | undefined } | undefined
+): Effect.Effect<void, never, SqlClient.SqlClient> =>
+  Migrator.make({})({
+    loader: migrationsSql(options),
+    table: `${sqlTableName(options)}_migrations`
+  }).pipe(Effect.asVoid, Effect.orDie)
+
 const sqlMigrations = (tableName: string, client: SqlClient.SqlClient) =>
   Migrator.fromRecord({
     "0001_create_table": Effect.gen(function*() {
@@ -2438,7 +2503,55 @@ const sqlMigrations = (tableName: string, client: SqlClient.SqlClient) =>
   })
 
 /**
- * Provides a SQL-backed `PersistedQueueStore` using `makeStoreSql`.
+ * Runs the SQL queue migrations without providing a store.
+ *
+ * **Details**
+ *
+ * Use an owner connection in a deploy step, then use `layerStorageSql` with a
+ * DML-only runtime connection. History is recorded in `<tableName>_migrations`.
+ * Migration errors become defects.
+ *
+ * @stability unstable
+ * @category layers
+ * @since 4.1.8
+ */
+export const layerMigrationsSql = (
+  options?: { readonly tableName?: string | undefined } | undefined
+): Layer.Layer<never, never, SqlClient.SqlClient> => Layer.effectDiscard(runSqlMigrations(options))
+
+/**
+ * Provides a SQL-backed `PersistedQueueStore` without DDL or startup schema
+ * checks, using `makeStorageSql`.
+ *
+ * **Details**
+ *
+ * Run `layerMigrationsSql` separately before using this layer.
+ *
+ * @stability unstable
+ * @category layers
+ * @since 4.1.8
+ */
+export const layerStorageSql: (
+  options?: {
+    readonly tableName?: string | undefined
+    readonly pollInterval?: Duration.Input | undefined
+    readonly lockRefreshInterval?: Duration.Input | undefined
+    readonly lockExpiration?: Duration.Input | undefined
+  } | undefined
+) => Layer.Layer<PersistedQueueStore, never, SqlClient.SqlClient> = flow(
+  makeStorageSql,
+  Layer.effect(PersistedQueueStore)
+)
+
+/**
+ * Provides a SQL-backed `PersistedQueueStore` using `makeStoreSql`, running
+ * migrations first.
+ *
+ * **Details**
+ *
+ * The connection needs DDL permissions. PostgreSQL takes an exclusive lock on
+ * the migration history table. Use `layerMigrationsSql` and `layerStorageSql`
+ * to migrate separately.
  *
  * @stability unstable
  * @category layers
