@@ -11,12 +11,12 @@
  *
  * Links are plain anchors with a printed route. A click is intercepted only
  * when the routes parse its href and it has no modifier key, `target` or
- * `download`. Anything else is a full page load. The router intercepts a
+ * `download`. The browser handles other clicks. The router intercepts a
  * form submission only if it is not already cancelled, uses GET, targets
  * the same window and has a URL the routes parse. It leaves other
  * submissions alone; the host still cancels handled and `dialog` forms.
- * Add `rel="external"` to an anchor or GET form to leave it to the browser
- * for a full page load even when the routes parse its URL.
+ * Add `rel="external"` to an anchor or GET form for a full page load even
+ * when the routes parse its URL. These anchors also skip route intent.
  * Following a link or form to the current route sends a
  * message without scrolling to the top, announcing or moving focus. A `#hash`
  * link still scrolls to its target, even when it's the current hash, and a
@@ -44,8 +44,8 @@
  * While a `Router.blocked` block is held, `BrowserRouter` requests a browser
  * warning before the page unloads unless `warnOnUnload` is `false`. See
  * `Router.blocked` for the warning's limits. While a block with a mapper is
- * held, it also stops `rel="external"` and unparsed http(s) links and GET
- * forms, other sites' included, and reports them to the block.
+ * held, it also stops and reports HTTP(S) links and GET forms marked
+ * `rel="external"` or whose URLs the routes cannot parse, including other sites.
  *
  * **Example** (A two-page app)
  *
@@ -490,11 +490,10 @@ const make = (
     }
     const parsed = (href: string | undefined) =>
       href !== undefined && Option.isSome(routes.parse(href)) ? href : undefined
-    /** Navigates to a link or GET form's `url` in place of the browser, when the Router takes it. */
     const follow = (event: Event, url: URL | undefined, external: boolean) => {
       if (url === undefined) return
       const href = (!external && parsed(local(url))) ||
-        // A reporting block also hears external and unparsed links.
+        // Report native navigation attempts as absolute URLs.
         (router.reporting() &&
             (url.protocol === "http:" || url.protocol === "https:")
           ? url.href
