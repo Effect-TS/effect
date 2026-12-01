@@ -16,7 +16,7 @@ const stabilityResult = (tag: string) => {
     fs.writeFileSync(
       path.join(cwd, "tsconfig.json"),
       JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
+        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", noLib: true },
         include: ["src/**/*.ts"]
       })
     )
@@ -70,7 +70,7 @@ const missingStabilityDiagnostics = (files: Record<string, string>, moduleStabil
     fs.writeFileSync(
       path.join(cwd, "tsconfig.json"),
       JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
+        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", noLib: true },
         include: ["src/**/*.ts"]
       })
     )
@@ -115,7 +115,7 @@ const signatureParseDiagnostics = (signature: string): ReadonlyArray<string> =>
   ) as SourceFileWithParseDiagnostics)
     .parseDiagnostics.map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"))
 
-describe("jsdocs", () => {
+describe("jsdocs", { concurrent: false }, () => {
   it("parses a raw JSDoc block", () => {
     const result = parseJSDoc(`/**
  * Creates a value.
@@ -274,7 +274,7 @@ export const value = 1
       fs.writeFileSync(
         path.join(cwd, config.tsconfig),
         JSON.stringify({
-          compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
+          compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", noLib: true },
           include: ["packages/**/src/**/*.ts"]
         })
       )
@@ -385,7 +385,7 @@ export const value = 1
     fs.writeFileSync(
       path.join(cwd, "tsconfig.json"),
       JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
+        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", noLib: true },
         include: ["src/**/*.ts"]
       })
     )
@@ -450,7 +450,7 @@ export const makeValue = () => 1
     fs.writeFileSync(
       path.join(cwd, "tsconfig.json"),
       JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
+        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", noLib: true },
         include: ["src/**/*.ts"]
       })
     )
@@ -847,7 +847,7 @@ export { _try as try }`
     fs.writeFileSync(
       path.join(cwd, "tsconfig.json"),
       JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
+        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", noLib: true },
         include: ["src/**/*.ts"]
       })
     )
@@ -913,7 +913,7 @@ export const makeValue = () => 1
     fs.writeFileSync(
       path.join(cwd, "tsconfig.json"),
       JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
+        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", noLib: true },
         include: ["src/**/*.ts"]
       })
     )
@@ -961,7 +961,7 @@ export const makeValue = () => 1
     fs.writeFileSync(
       path.join(cwd, "tsconfig.json"),
       JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
+        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", noLib: true },
         include: ["src/**/*.ts"]
       })
     )
@@ -1243,7 +1243,7 @@ export const makeReducer = () => Reducer
     fs.writeFileSync(
       path.join(cwd, "tsconfig.json"),
       JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
+        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", noLib: true },
         include: ["src/**/*.ts"]
       })
     )
@@ -1309,7 +1309,7 @@ export const useHidden = () => Hidden
     fs.writeFileSync(
       path.join(cwd, "tsconfig.json"),
       JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
+        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", noLib: true },
         include: ["src/**/*.ts"]
       })
     )
@@ -1477,7 +1477,7 @@ export const Tuple = Array
     fs.writeFileSync(
       path.join(cwd, "tsconfig.json"),
       JSON.stringify({
-        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022" },
+        compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", noLib: true },
         include: ["src/**/*.ts"]
       })
     )
