@@ -793,7 +793,7 @@ export const group = <
  * @since 4.1.8
  */
 export const fromGroup = <Group extends HttpApiGroup.Constraint>(
-  group: Group,
+  self: Group,
   options?: {
     readonly transformClient?: ((client: HttpClient.HttpClient) => HttpClient.HttpClient) | undefined
     readonly transformResponse?:
@@ -806,17 +806,12 @@ export const fromGroup = <Group extends HttpApiGroup.Constraint>(
   never,
   HttpClient.HttpClient | HttpApiGroup.MiddlewareClient<Group>
 > =>
-  Effect.flatMap(HttpClient.HttpClient, (httpClient) => {
-    const top = group as unknown as HttpApiGroup.Top
-    const client: Record<string, any> = {}
-    return makeClient(HttpApi.make(top.identifier).add(top), {
+  Effect.flatMap(HttpClient.HttpClient, (httpClient) =>
+    group(HttpApi.make(self.identifier).add(self), {
       ...options,
-      httpClient: options?.transformClient ? options.transformClient(httpClient) : httpClient,
-      onEndpoint({ endpoint, endpointFn }) {
-        InternalRecord.assignProperty(client, endpoint.identifier, endpointFn)
-      }
-    }).pipe(Effect.as(client))
-  }) as any
+      group: self.identifier as HttpApiGroup.Identifier<Group>,
+      httpClient: options?.transformClient ? options.transformClient(httpClient) : httpClient
+    })) as any
 
 type EndpointReturn<
   Groups extends HttpApiGroup.Constraint,
