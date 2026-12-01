@@ -10,8 +10,10 @@ import { Html } from "effect/ui/html"
 
 // Before the Router leaves a history entry it saves every mounted instance's
 // Model and query results. On Back, forward, or a reload of a pushed entry,
-// the instance starts from them, and `init` runs again only for its
-// Commands. Owners of shared state restore like any other component.
+// an instance that restores saved state replays `init` for its Commands.
+// Pipe an init Command through `Command.skipOnRestore` to skip it when restoring
+// work already recorded in the Model. Fresh mounts and hydration from server
+// state still run it. Owners of shared state restore like any other component.
 
 const ShareNoteMessage = UiSchema.TaggedEnum({
   UpdatedEmail: { email: Schema.String },

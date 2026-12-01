@@ -440,6 +440,10 @@ export interface Data extends Declared {
    */
   readonly parentSpan: SpanContext | undefined
   /**
+   * When `true`, history restore skips this Command in the `init` result.
+   */
+  readonly skipOnRestore?: true | undefined
+  /**
    * The args Schema, for the log.
    *
    * @internal
@@ -1902,6 +1906,45 @@ export const withParentSpan: {
     )
   }
 )
+
+/**
+ * Marks a Command to be skipped in the `init` result when an instance restores
+ * saved history state, including on Back, forward or reload. Fresh mounts and
+ * hydration from server state still run it.
+ *
+ * **When to use**
+ *
+ * Use when an `init` Command starts work already recorded in the restored
+ * Model, such as starting a checkout.
+ *
+ * **Details**
+ *
+ * Accepts issued and unmatched Commands; `match` and `map` preserve the marker.
+ * An instance with `restore: false`, no saved state or state that fails to decode
+ * still runs the Command. Story tests can inspect its `skipOnRestore` field.
+ *
+ * **Example** (Starting a checkout once per visit)
+ *
+ * ```ts import.meta.vitest
+ * import { Command } from "effect/ui"
+ * import { Effect, Schema } from "effect"
+ *
+ * const StartCheckout = Command.make("StartCheckout", { args: { cart: Schema.String } }, () => Effect.void)
+ *
+ * // In `init`: `$.set(model).run(start)`
+ * const start = StartCheckout.make({ cart: "c1" }).pipe(Command.skipOnRestore)
+ * start.skipOnRestore // => true
+ * ```
+ *
+ * @stability unstable
+ * @category mapping
+ * @since 4.2.0
+ */
+export const skipOnRestore = <C extends Awaitable>(self: C): C =>
+  makeIssued(
+    { ...(self as unknown as Fields), skipOnRestore: true },
+    UnmatchedTypeId in self
+  )
 
 /**
  * Issues a Command that interrupts the running and queued runs of another one.

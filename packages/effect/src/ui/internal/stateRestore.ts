@@ -3,6 +3,7 @@ import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
 import type * as Fiber from "../../Fiber.ts"
 import type * as SchemaIssue from "../../SchemaIssue.ts"
+import type * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
 import type * as View from "../View.ts"
 import { runCodec } from "./codecRun.ts"
@@ -427,7 +428,7 @@ export const make = (options: Options): StateRestore => {
       }
       return {
         model: exit.value.model,
-        commands: first.commands,
+        commands: first.commands.filter((command) => !(command as Command.Data).skipOnRestore),
         events: [],
         lists: first.lists,
         sends: first.sends

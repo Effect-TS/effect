@@ -313,6 +313,25 @@ const Nesting = Html.component({
   view: (h) => h.keepAlive((s) => h.div(Outer(s, { key: "o" })))
 })
 
+const ran: Array<string> = []
+const Mark = Command.make("Mark", { args: { tag: Schema.String } }, ({ tag }) =>
+  Effect.sync(() => {
+    ran.push(tag)
+    return Component.noop
+  }))
+const Visit = Html.component({
+  name: "Visit",
+  model: Schema.Null,
+  message: Schema.Never
+}).make({
+  init: ($) =>
+    $.set(null).run(Mark.make({ tag: "always" })).run(
+      Mark.make({ tag: "once" }).pipe(Command.skipOnRestore)
+    ),
+  update: ($) => $.model,
+  view: (h) => h.p("visit")
+})
+
 type Page =
   | "slow form"
   | "slow side"
@@ -337,6 +356,7 @@ type Page =
   | "late owner"
   | "kept late owner"
   | "owner beside late form"
+  | "init commands"
 const Routes = Route.union({
   Home: Route.make("/"),
   Next: Route.make("/next"),
@@ -424,6 +444,8 @@ const appOf = (page: Page) =>
           ? KeptLateOwner(h, { key: "f" })
           : page === "owner beside late form"
           ? h.div(PlainOwner(h, { key: "f" }), LateForm(h, { key: "l" }))
+          : page === "init commands"
+          ? Visit(h, { key: "f" })
           : page === "open contact" || page === "late contact"
           ? LateCard(h, { key: "f" })
           : SlowForm(h, { key: "f" })
@@ -714,6 +736,23 @@ describe("history restore of a page whose hydration hasn't settled", {
             document.querySelector("input") !== null
           ])
       }))
+    )
+  })
+
+  it.effect("hydration runs an init Command marked skipOnRestore, and Back doesn't", () => {
+    const history = Router.memoryHistory("/")
+    return Effect.gen(function*() {
+      ran.length = 0
+      const { root } = yield* visit("init commands", true)
+      assert.deepStrictEqual(ran, ["always", "once"])
+      root.send(Msg.Go())
+      yield* tick
+      history.go(-1)
+      yield* tick
+      assert.deepStrictEqual(ran, ["always", "once", "always"])
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Router.make({ routes: Routes, history }))
     )
   })
 
