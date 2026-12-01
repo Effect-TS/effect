@@ -17,6 +17,11 @@ const clusterTestsEnabled = process.env.EFFECT_CLUSTER_TESTS === "1"
 // process of their own and keep each run's memory within its runner.
 const uiTestsEnabled = process.env.EFFECT_UI_TESTS !== "0"
 
+const defaultInclude = ["test/**/*.test.{ts,tsx}"]
+
+// Projects use `test.dir` instead of Vite `root` and inherit Vite options from
+// the root config so Vitest's shared Vite server caches transforms once across
+// projects instead of spinning up one Vite server per project.
 const project = (
   name: string,
   directory: string,
@@ -29,18 +34,15 @@ const project = (
     return []
   }
 
-  const cfg = mergeConfig({
-    root: directory,
-    test: { name }
+  const dir = path.join(import.meta.dirname, directory)
+  const merged = mergeConfig({
+    test: {
+      name,
+      dir
+    }
   }, config)
-
-  const merged = mergeConfig(shared, cfg)
-  if (projectExclude !== undefined) {
-    merged.test!.exclude = [...projectExclude]
-  }
-  if (projectInclude !== undefined) {
-    merged.test!.include = [...projectInclude]
-  }
+  merged.test!.exclude = [...(projectExclude ?? exclude)]
+  merged.test!.include = [...(projectInclude ?? defaultInclude)]
   return [merged]
 }
 
@@ -72,7 +74,7 @@ const effectIsolatedTests = [
   "test/ui/kit/**/*.test.ts"
 ]
 
-const shared: ViteUserConfig = {
+export default defineConfig({
   optimizeDeps: {
     exclude: ["bun:sqlite"]
   },
@@ -85,25 +87,17 @@ const shared: ViteUserConfig = {
     tsconfigPaths: true
   },
   test: {
-    exclude,
     passWithNoTests: true,
     setupFiles: [path.join(import.meta.dirname, "vitest.setup.ts")],
     sequence: {
       concurrent: true
     },
-    include: ["test/**/*.test.{ts,tsx}"],
     coverage: {
       provider: "v8",
       reporter: ["html"],
       reportsDirectory: "coverage",
       exclude
-    }
-  }
-}
-
-export default defineConfig({
-  test: {
-    passWithNoTests: true,
+    },
     // The shared cluster storage suite runs MSSQL alongside the other databases.
     ...(mssqlIntegrationTestsDisabled ? { testNamePattern: /^(?!.*SqlMessageStorage > mssql > )/ } : {}),
     projects: [
@@ -172,6 +166,7 @@ export default defineConfig({
       // The UI host packages run on Node: NativeVitest needs Node's module hooks and OpenTUI needs its FFI.
       ...project("@effect/ui-devtools", "packages/ui/devtools", isNode && uiTestsEnabled),
       ...project("@effect/ui-native", "packages/ui/native", isNode && uiTestsEnabled, {
+        root: path.join(import.meta.dirname, "packages/ui/native"),
         plugins: [NativeVitest.plugin()],
         // A setup file loading the kit, in order, checks that the plugin's
         // hooks are installed before any setup file runs.
