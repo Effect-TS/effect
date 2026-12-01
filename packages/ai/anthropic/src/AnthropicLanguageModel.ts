@@ -642,7 +642,7 @@ declare module "effect/ai/Response" {
       readonly container: typeof Generated.BetaContainer.Encoded | null
       readonly contextManagement: typeof Generated.BetaResponseContextManagement.Encoded | null
       readonly stopSequence: string | null
-      readonly stopDetails: typeof Generated.BetaRefusalStopDetails.Encoded | null
+      readonly stopDetails?: typeof Generated.BetaRefusalStopDetails.Encoded | null
       readonly usage: typeof Generated.BetaMessage.Encoded["usage"] | null
     } | null
   }
