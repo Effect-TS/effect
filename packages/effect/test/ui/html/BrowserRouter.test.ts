@@ -1180,4 +1180,58 @@ describe("BrowserRouter", { concurrent: false }, () => {
       // Closing the Scope restores the union's previous base.
       expect(AppRoute.base()).toBe("")
     }))
+
+  it.effect("writes only the entry index and skips pre-existing snapshots when restore is false", () =>
+    Effect.gen(function*() {
+      const Draft = Html.component({
+        name: "Draft",
+        model: Schema.String,
+        message: Schema.String
+      }).make({
+        init: () => "",
+        update: (_, text) => text,
+        view: (h, text) => h.input.value(text).on("input", ({ value }) => value)
+      })
+      const visit = Effect.fnUntraced(function*(restore?: boolean) {
+        const app = yield* container
+        const context = yield* Layer.build(BrowserRouter.layer({ routes: AppRoute, restore }))
+        const router = Context.get(context, Router.Router)
+        const root = yield* BrowserHost.mountEffect(Draft, {}, app).pipe(Effect.provideContext(context))
+        yield* tick
+        return {
+          router,
+          root,
+          field: HtmlLocator.getByRole(app, "textbox") as HTMLInputElement
+        }
+      })
+
+      window.history.replaceState(null, "", "/")
+      yield* Effect.gen(function*() {
+        const { field, router } = yield* visit(false)
+        HtmlLocator.type(field, "unsent")
+        yield* tick
+        yield* router.push(AppRoute.Person({ params: { id: 1 } }))
+        yield* tick
+        window.history.back()
+        yield* tick
+        expect(window.history.state).toEqual({ "effect/ui": { index: 0 } })
+      }).pipe(Effect.scoped)
+
+      window.history.replaceState(null, "", "/")
+      yield* Effect.gen(function*() {
+        const { field, router } = yield* visit()
+        HtmlLocator.type(field, "unsent")
+        yield* tick
+        yield* router.push(AppRoute.Person({ params: { id: 1 } }))
+        yield* tick
+        window.history.back()
+        yield* tick
+        expect(window.history.state).toEqual({ "effect/ui": { index: 0, snapshot: { "/Draft": "unsent" } } })
+      }).pipe(Effect.scoped)
+
+      yield* Effect.gen(function*() {
+        const { root } = yield* visit(false)
+        expect(root.model()).toBe("")
+      }).pipe(Effect.scoped)
+    }))
 })

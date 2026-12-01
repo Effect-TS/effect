@@ -146,6 +146,8 @@ export interface Options {
   readonly announce?: boolean | undefined
   /** Move focus after each navigation. Defaults to `true`. */
   readonly focus?: boolean | undefined
+  /** Save each entry's state when leaving it and restore it on back, forward and reload. Defaults to `true`. */
+  readonly restore?: boolean | undefined
   /**
    * Request a browser warning before the page unloads while a `Router.blocked` block is held.
    * Defaults to `true`. Turn it off in shells such as Electron, where a
@@ -410,6 +412,7 @@ const make = (
     const routerLayer = Router.make({
       routes,
       history: browserHistory,
+      restore: options.restore,
       throttle: {
         interval: replaceInterval,
         flushOn: (flush) => {

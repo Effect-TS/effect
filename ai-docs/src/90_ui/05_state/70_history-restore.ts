@@ -53,7 +53,9 @@ export const ShareNoteForm = Html.component({
   //
   // `restore: false` saves nothing, and the instance starts from `init`; the
   // components below are saved as usual. A `queries` entry takes its own
-  // `restore: false` to keep one large result out of history.
+  // `restore: false` to keep one large result out of history. Pass
+  // `restore: false` to `BrowserRouter.layer` (or `Router.memory`) to turn
+  // history restore off for the whole router.
   restore: (model) => UiStruct.evolve(model, { password: "", sending: false })
 }).make({
   init: () => ({ email: "", password: "", sending: false, error: null }),

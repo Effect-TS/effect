@@ -353,7 +353,7 @@ describe("restore", () => {
       }).pipe(
         Effect.scoped,
         Effect.provide(
-          Router.make({ routes: AppRoute, history, restore: false })
+          Router.memory({ routes: AppRoute, history, restore: false })
         )
       )
     }).pipe(Effect.provide(TestHost.layer())))
