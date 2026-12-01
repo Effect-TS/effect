@@ -136,10 +136,11 @@
  *
  * **Styling**
  *
- * `list` writes `padding-block-start`, `padding-block-end` and
- * `overflow-anchor: none` inline, and the first item of a range kept apart
- * from the others writes `margin-block-start`: the padding and margin stand in for the items
- * left out, so pad an element around the list instead. A `<tbody>` list
+ * `viewport` and `list` disable native scroll anchoring with inline
+ * `overflow-anchor: none`. `list` also writes `padding-block-start` and
+ * `padding-block-end`, and the first item of a range kept apart from the
+ * others writes `margin-block-start`: the padding and margin stand in for the
+ * items left out, so pad an element around the list instead. A `<tbody>` list
  * writes neither and adds spacer rows instead, and with `layout: "absolute"`
  * the list writes `position: relative` and each item `position`, `inset-inline`,
  * `top` and `transform`. A horizontal list writes the inline padding and
@@ -1260,11 +1261,12 @@ export const VirtualList = Html.component({
       atStart: model.position !== null && model.atStart,
       atEnd: model.position !== null && model.atEnd,
       scrolling: model.scrolling,
+      // Native anchoring on surrounding content can jump to the end before smooth followEnd runs.
       viewport: p.part(["div", "ul", "ol"], (b) =>
         b.attrs({
           [viewportAttr]: id,
           tabindex: model.overflowing ? "0" : "-1"
-        })),
+        }).forward(ownStyle("overflow-anchor:none"))),
       table: p.part(
         ["table", "div"],
         (b) =>
