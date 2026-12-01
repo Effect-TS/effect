@@ -1706,10 +1706,11 @@ export const acquireReleaseInterruptible: {
     addFinalizer((exit) => release(exit))
   ))
 
-const withoutInterruptedCause = (refs: FiberRefs.FiberRefs): FiberRefs.FiberRefs =>
-  refs.locals.has(core.currentInterruptedCause)
-    ? fiberRefs.delete_(refs, core.currentInterruptedCause)
-    : refs
+const setFiberRefsKeepingInterrupts = <A, E>(fiber: FiberRuntime<A, E>, refs: FiberRefs.FiberRefs) => {
+  const interruptedCause = fiber.getFiberRef(core.currentInterruptedCause)
+  fiber.setFiberRefs(refs)
+  fiber.setFiberRef(core.currentInterruptedCause, interruptedCause)
+}
 
 /* @internal */
 export const addFinalizer = <X, R>(
@@ -1717,40 +1718,31 @@ export const addFinalizer = <X, R>(
 ): Effect.Effect<void, never, R | Scope.Scope> =>
   core.withFiberRuntime(
     (runtime) => {
-      const acquireRefs = withoutInterruptedCause(runtime.getFiberRefs())
+      const acquireRefs = runtime.getFiberRefs()
       const acquireFlags = runtimeFlags_.disable(runtime.currentRuntimeFlags, runtimeFlags_.Interruption)
       return core.flatMap(scope, (scope) =>
         core.scopeAddFinalizerExit(scope, (exit) =>
           core.withFiberRuntime((runtimeFinalizer) => {
             const preRefs = runtimeFinalizer.getFiberRefs()
-            const preRefsWithoutInterrupt = withoutInterruptedCause(preRefs)
-            const preFlags = runtimeFinalizer.currentRuntimeFlags
-            const patchFlags = runtimeFlags_.diff(preFlags, acquireFlags)
             const effect = core.withRuntimeFlags(
               core.suspend(() =>
                 finalizer(exit) as Effect.Effect<X>
               ),
-              patchFlags
+              runtimeFlags_.diff(runtimeFinalizer.currentRuntimeFlags, acquireFlags)
             )
-            if (preRefsWithoutInterrupt === acquireRefs) {
+            if (preRefs === acquireRefs) {
               return effect
             }
-            const inverseRefs = FiberRefsPatch.diff(acquireRefs, preRefsWithoutInterrupt)
-            const interruptedCause = preRefs.locals.get(core.currentInterruptedCause)
-            if (interruptedCause !== undefined) {
-              const locals = new Map(acquireRefs.locals)
-              locals.set(core.currentInterruptedCause, interruptedCause)
-              runtimeFinalizer.setFiberRefs(fiberRefs.unsafeMake(locals))
-            } else {
-              runtimeFinalizer.setFiberRefs(acquireRefs)
-            }
+            const inverseRefs = FiberRefsPatch.diff(acquireRefs, preRefs)
+            setFiberRefsKeepingInterrupts(runtimeFinalizer, acquireRefs)
             return ensuring(
               effect,
-              core.sync(() => {
-                runtimeFinalizer.setFiberRefs(
+              core.sync(() =>
+                setFiberRefsKeepingInterrupts(
+                  runtimeFinalizer,
                   FiberRefsPatch.patch(inverseRefs, runtimeFinalizer.id(), runtimeFinalizer.getFiberRefs())
                 )
-              })
+              )
             )
           })))
     }
