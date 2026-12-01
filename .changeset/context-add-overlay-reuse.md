@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-`Context.add` no longer copies the whole service map when replacing a recently added service, cutting allocation in nested `Effect.provideService`, `Effect.withSpan` and `Effect.fn` calls.
+`Context.add` reuses an existing overlay slot when replacing a service, avoiding a full service-map copy even at the overlay limit.

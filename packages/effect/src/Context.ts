@@ -548,9 +548,7 @@ const applyOverlays = (map: Map<string, any>, overlay: Overlay | undefined): voi
   map.set(overlay.key, overlay.value)
 }
 
-// Returns a copy of the chain with `key` set to `value` in its original
-// position, so `mapUnsafe` order is kept, or `undefined` if `key` is absent.
-// Iterative, so a large `maxDepth` cannot overflow the stack.
+// Preserve the key's position to keep `mapUnsafe` iteration order.
 const replaceOverlay = (overlay: Overlay | undefined, key: string, value: unknown): Overlay | undefined => {
   let target = overlay
   while (target !== undefined && target.key !== key) target = target.parent
@@ -908,7 +906,6 @@ export const addUnsafe = <Services, I, S>(
 ): Context<Services | I> => {
   const impl = self as ContextImpl<Services>
   const cacheRoot = fiberCachedKeys.has(key) ? undefined : impl.cacheRoot
-  // Replacing an overlaid key keeps the depth, so repeated updates never rebase
   const overlay = replaceOverlay(impl.overlay, key, service)
   if (overlay !== undefined) {
     return makeOverlay(cacheRoot, impl.base, overlay, impl.depth, impl.maxDepth)
