@@ -181,6 +181,9 @@ type EventsOf<Child> = Child extends Feature.Service<any, any, infer E> ? E
   : Child extends Component.Headless<any, infer E, any, any, infer _Rcv, never> ? E
   : Component.Events<Child>
 
+/** A child a step names: a component, a headless component, a lazy component or a feature. */
+type ChildTarget = Component.Mountable.Any | Component.Headless.Any | Component.Lazy.Any | Feature.Any
+
 // The same union as `Steps.ts`'s, so `Scene.Steps.Any` extends `Steps.Steps.Any`.
 type AnyComponent =
   | Component.Members<any, any, any, any, any, any, any, any>
@@ -259,11 +262,7 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
    * closures would be.
    */
   childEmit<
-    Child extends
-      | Component.Mountable.Members<any, any, any>
-      | Component.Headless.Any
-      | Component.Lazy.Any
-      | Feature.Any
+    Child extends ChildTarget
   >(
     child: Child,
     event: EventsOf<Child>
@@ -273,11 +272,7 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
    * `child` at `key` to, if any. A message step.
    */
   childEmit<
-    Child extends
-      | Component.Mountable.Members<any, any, any>
-      | Component.Headless.Any
-      | Component.Lazy.Any
-      | Feature.Any
+    Child extends ChildTarget
   >(
     child: Child,
     key: string,
@@ -291,11 +286,7 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
    * step.
    */
   childFailure(
-    child:
-      | Component.Mountable.Members<any, any, any>
-      | Component.Headless.Any
-      | Component.Lazy.Any
-      | Feature.Any,
+    child: ChildTarget,
     cause: Cause.Cause<unknown>
   ): this
   /**
@@ -303,11 +294,7 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
    * does. A message step.
    */
   childFailure(
-    child:
-      | Component.Mountable.Members<any, any, any>
-      | Component.Headless.Any
-      | Component.Lazy.Any
-      | Feature.Any,
+    child: ChildTarget,
     key: string,
     cause: Cause.Cause<unknown>
   ): this
@@ -323,21 +310,13 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
    * `fallback`, as the runtime does for a feature slot.
    */
   childPending(
-    child:
-      | Component.Mountable.Members<any, any, any>
-      | Component.Headless.Any
-      | Component.Lazy.Any
-      | Feature.Any
+    child: ChildTarget
   ): this
   /**
    * Shows the slot of the child of `child` at `key` as pending.
    */
   childPending(
-    child:
-      | Component.Mountable.Members<any, any, any>
-      | Component.Headless.Any
-      | Component.Lazy.Any
-      | Feature.Any,
+    child: ChildTarget,
     key: string
   ): this
   /**
@@ -557,7 +536,7 @@ export const start: {
  */
 export const children = <Msg>(
   view: View.Node<Msg, any>,
-  component?: Component.Mountable.Members<any, any, any> | {
+  component?: Component.Mountable.Any | {
     readonly key: string
   }
 ): ReadonlyArray<View.Child<Msg, any>> => engine.children(view, component)
@@ -578,22 +557,14 @@ export const children = <Msg>(
 export const fallback: {
   <Msg>(
     view: View.Node<Msg, any>,
-    child:
-      | Component.Mountable.Members<any, any, any>
-      | Component.Headless.Any
-      | Component.Lazy.Any
-      | Feature.Any,
+    child: ChildTarget,
     result:
       | AsyncResult.Initial<never, unknown>
       | AsyncResult.Failure<never, unknown>
   ): View.Node<Msg, any> | undefined
   <Msg>(
     view: View.Node<Msg, any>,
-    child:
-      | Component.Mountable.Members<any, any, any>
-      | Component.Headless.Any
-      | Component.Lazy.Any
-      | Feature.Any,
+    child: ChildTarget,
     key: string,
     result:
       | AsyncResult.Initial<never, unknown>
@@ -601,11 +572,7 @@ export const fallback: {
   ): View.Node<Msg, any> | undefined
 } = <Msg>(
   view: View.Node<Msg, any>,
-  component:
-    | Component.Mountable.Members<any, any, any>
-    | Component.Headless.Any
-    | Component.Lazy.Any
-    | Feature.Any,
+  component: ChildTarget,
   ...args: ReadonlyArray<any>
 ): View.Node<Msg, any> | undefined => {
   const [key, result] = args.length === 1 ? [undefined, args[0]] : args

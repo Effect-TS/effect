@@ -102,7 +102,7 @@ const variance = {
 /** @internal */
 export const make = (
   name: string,
-  load: () => Promise<Component.Any>,
+  load: () => Promise<Component.Mountable.Any>,
   kept: Kernel.Keeper
 ): Component.Lazy.Any => {
   const preload = (): Promise<void> => {
