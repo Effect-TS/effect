@@ -2,9 +2,5 @@
 "effect": minor
 ---
 
-`McpServer.registerToolkit` and `McpServer.toolkit` now return a tool whose success JSON Schema has a top-level `type: "string"`, such as `Schema.String`, as one plain-text block on every protocol revision, without `outputSchema` or `structuredContent`.
-
-On 2026-07-28, clients that read the string from `structuredContent` must migrate:
-
-- `McpClient.callTool({ schema })` now fails validation for these tools. Omit `schema`, check `isError`, and read the text block on success.
-- With `toModelOutput`, the content is the model output, which may hold several or non-text blocks, or text that differs from the result. Tools whose clients need the typed value should wrap it in a `Schema.Struct`.
+MCP Toolkit tools whose success JSON Schema has a top-level `type: "string"` now omit `outputSchema` and `structuredContent`, returning plain text by default or `toModelOutput` content when configured.
+Clients must omit `schema` from `McpClient.callTool` and read `content` instead; see the [client migration guide](https://github.com/Effect-TS/effect/blob/v4/next-minor/packages/effect/MCP.md#migrate-clients-of-string-tools).
