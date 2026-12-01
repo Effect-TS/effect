@@ -219,7 +219,7 @@ it.effect("reports token endpoint errors and malformed responses", () =>
     assert.deepInclude(yield* failureReason(client.refresh("refresh")), { _tag: "RequestFailed", status: 200 })
   }))
 
-it.effect("token requests do not follow redirects and keep the request out of errors", () =>
+it.effect("token requests send redirect manual over RequestInit and keep the request out of errors", () =>
   Effect.gen(function*() {
     const inits: Array<RequestInit | undefined> = []
     const client = yield* OAuth.make({ server, clientId: "client", clientAuth: ClientAuth.secretPost("secret") })
@@ -230,7 +230,8 @@ it.effect("token requests do not follow redirects and keep the request out of er
           inits.push(init)
           return Promise.reject(new TypeError("network"))
         }) as typeof fetch
-      )
+      ),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "follow" })
     )
     assert.strictEqual(inits[0]?.redirect, "manual")
     assert.strictEqual(reason._tag, "RequestFailed")

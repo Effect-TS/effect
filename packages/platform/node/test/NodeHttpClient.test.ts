@@ -456,6 +456,29 @@ it.live("followRedirects releases redirect response bodies with a single socket"
     ))
   ))
 
+it.live("undici does not follow a redirect interceptor when FollowRedirectsEnabled is false", () =>
+  Effect.gen(function*() {
+    const client = yield* HttpClient.HttpClient
+    const followed = yield* client.get("/redirect")
+    expect(yield* followed.text).toBe("redirected")
+    const response = yield* client.get("/redirect").pipe(
+      Effect.provideService(HttpClient.FollowRedirectsEnabled, false)
+    )
+    expect(response.status).toBe(302)
+  }).pipe(
+    Effect.provide(LocalServerRoutes.pipe(
+      Layer.provideMerge(HttpServer.layerTestClient),
+      Layer.provide(NodeClient.layerUndiciNoDispatcher),
+      Layer.provide(
+        Layer.effect(NodeClient.Dispatcher)(Effect.map(
+          NodeClient.makeDispatcher,
+          (dispatcher) => dispatcher.compose(Undici.interceptors.redirect({ maxRedirections: 3 }))
+        ))
+      ),
+      Layer.provideMerge(NodeHttpServer.layer(Http.createServer, { port: 0 }))
+    ))
+  ))
+
 it.live("followRedirects releases scoped redirect response bodies with a single socket", () =>
   Effect.gen(function*() {
     const client = (yield* HttpClient.HttpClient).pipe(HttpClient.withScope, HttpClient.followRedirects())

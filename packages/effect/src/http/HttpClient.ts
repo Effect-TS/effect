@@ -2120,14 +2120,21 @@ export const withScope = <E, R>(
   transformResponse(self, Effect.provideServiceEffect(RequestScope, Effect.scope))
 
 /**
- * Context reference that controls whether {@link followRedirects} follows
- * redirects. The default is on.
+ * Context reference that controls whether a request may follow redirects. The
+ * default is on.
  *
  * **When to use**
  *
- * Use to stop a request that must not be re-sent to another URL, such as one
- * that carries credentials in its body, from following redirects when the
- * client may have been built with `followRedirects`.
+ * Use to keep a request that must not be re-sent to another URL, such as one
+ * that carries credentials in its body, from following redirects.
+ *
+ * **Details**
+ *
+ * When it is `false`, {@link followRedirects} returns the redirect response,
+ * fetch-based clients send the request with `redirect: "manual"` whatever
+ * their `RequestInit`, and the undici client turns off redirect interceptors.
+ * Clients that cannot turn redirects off, such as `XMLHttpRequest`, fail
+ * with a `TransportError` before sending the request.
  *
  * @stability unstable
  * @category redirects

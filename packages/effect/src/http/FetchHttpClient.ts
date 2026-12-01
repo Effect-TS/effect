@@ -139,6 +139,7 @@ const fetch: HttpClient.HttpClient = HttpClient.make((request, url, signal, fibe
             duplex: typeof ReadableStream !== "undefined" && body instanceof ReadableStream ? "half" : undefined,
             signal: uploadController ? AbortSignal.any([signal, uploadController.signal]) : signal
           }
+          if (!fiber.getRef(HttpClient.FollowRedirectsEnabled)) init.redirect = "manual"
           return fetch ? fetch(url, init) : globalThis.fetch(url, init)
         },
         catch: (cause) =>
