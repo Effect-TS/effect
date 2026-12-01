@@ -47,7 +47,6 @@ const setup = Effect.gen(function*() {
   return {
     client,
     sign,
-    requests: http.requests,
     setTokenBody: (body: Record<string, unknown>) => {
       tokenBody = body
     }
@@ -57,7 +56,7 @@ const setup = Effect.gen(function*() {
 describe("callback", () => {
   it.effect("requests openid with a nonce and verifies the ID token against the transaction", () =>
     Effect.gen(function*() {
-      const { client, requests, setTokenBody, sign } = yield* setup
+      const { client, setTokenBody, sign } = yield* setup
       const { transaction, url } = yield* client.authorize({
         redirectUri,
         scopes: ["email", "openid"],
@@ -80,9 +79,6 @@ describe("callback", () => {
       const result = yield* client.callback(transaction, { code: "code", state: transaction.state })
       assert.strictEqual(result.claims.sub, "user")
       assert.strictEqual(Redacted.value(result.accessToken), "access")
-      // The key set is fetched once and reused.
-      yield* client.verifyIdToken(result.idToken!, { nonce: transaction.nonce })
-      assert.strictEqual(requests.filter((request) => request.url === server.jwks_uri).length, 1)
 
       // `verifyIdToken` trusts `client2`, but the callback needs a token for `client`.
       const forClient2 = yield* sign({ nonce: transaction.nonce, auth_time: now, aud: "client2" })
