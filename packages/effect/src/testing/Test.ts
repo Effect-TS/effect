@@ -600,74 +600,18 @@ export const fn = <Out extends void | PromiseLike<unknown>>(label: string, f: ()
     })
   )
 
-/**
- * The children accepted by {@link suite}: an array of specs, or an `Effect`,
- * generator function, or function producing them (an array or a Promise),
- * which runs when the suite runs.
- *
- * @stability unstable
- * @category models
- * @since 4.1.8
- */
-export type Children =
-  | ReadonlyArray<Spec.Any>
-  | Effect.Effect<ReadonlyArray<Spec.Any>, unknown, any>
-  | (() =>
-    | ReadonlyArray<Spec.Any>
-    | Generator<Effect.Effect<any, any, any>, ReadonlyArray<Spec.Any>, any>
-    | PromiseLike<ReadonlyArray<Spec.Any>>)
-
-/**
- * The services {@link Children} need, other than `Scope`.
- *
- * @stability unstable
- * @category utility types
- * @since 4.1.8
- */
-export type ChildrenServices<C> = C extends ReadonlyArray<infer S> ? Spec.Services<S>
-  : C extends Effect.Effect<ReadonlyArray<infer S>, any, infer R> ? Exclude<R, Scope.Scope> | Spec.Services<S>
-  : C extends () => infer Out ? (
-      Out extends ReadonlyArray<infer S> ? Spec.Services<S>
-        : Out extends Generator<infer Eff, ReadonlyArray<infer S>, any> ?
-            | Exclude<
-              [Eff] extends [never] ? never : Eff extends Effect.Effect<any, any, infer R> ? R : never,
-              Scope.Scope
-            >
-            | Spec.Services<S>
-        : Out extends PromiseLike<ReadonlyArray<infer S>> ? Spec.Services<S>
-        : never
-    )
-  : never
-
 const toFailure = <A, R>(effect: Effect.Effect<A, unknown, R>): Effect.Effect<A, Failure, R> =>
   Effect.catchCause(effect, (cause) => Effect.fail(failed(cause)))
 
-const fromChildren = (children: Children): Spec<any> => {
-  if (Array.isArray(children)) return multiple(children)
-  const produce: Effect.Effect<ReadonlyArray<Spec.Any>, unknown, any> = Effect.isEffect(children)
-    ? children
-    : Effect.suspend(() => {
-      const out = (children as () => unknown)()
-      if (Effect.isEffect(out)) {
-        return Effect.die(
-          new Error(
-            "A suite's children function returned an Effect: pass the Effect itself, or use a generator function"
-          )
-        )
-      }
-      if (Predicate.isIterator(out) && Predicate.isIterable(out)) {
-        return Effect.gen(() => out as Generator<Effect.Effect<any, any, any>, ReadonlyArray<Spec.Any>>)
-      }
-      if (Predicate.isPromiseLike(out)) return Effect.promise(() => out as PromiseLike<ReadonlyArray<Spec.Any>>)
-      return Effect.succeed(out as ReadonlyArray<Spec.Any>)
-    })
-  return dynamic(toFailure(Effect.map(produce, multiple)))
-}
-
 /**
- * Groups specs under a label. Children given as an `Effect` or a function are
- * produced when the suite runs, in a `Scope` that stays open until all of them
- * have run; a failure to produce them fails the suite.
+ * Groups specs under a label: an array of them, or an `Effect` or a generator
+ * function (as `Effect.gen` takes) that produces them.
+ *
+ * **Details**
+ *
+ * Children given as an `Effect` or a generator function are produced when the
+ * suite runs, in a `Scope` that stays open until all of them have run; a
+ * failure to produce them fails the suite.
  *
  * **Example** (Static and dynamic suites)
  *
@@ -690,8 +634,35 @@ const fromChildren = (children: Children): Spec<any> => {
  * @category constructors
  * @since 4.1.8
  */
-export const suite = <const C extends Children>(label: string, children: C): Spec<ChildrenServices<C>> =>
-  labeled(label, fromChildren(children))
+export const suite: {
+  <const S extends ReadonlyArray<Spec.Any>>(label: string, children: S): Spec<Spec.Services<S[number]>>
+  <A extends ReadonlyArray<Spec.Any>, E, R>(
+    label: string,
+    children: Effect.Effect<A, E, R>
+  ): Spec<Exclude<R, Scope.Scope> | Spec.Services<A[number]>>
+  <Eff extends Effect.Effect<any, any, any>, A extends ReadonlyArray<Spec.Any>>(
+    label: string,
+    children: () => Generator<Eff, A, never>
+  ): Spec<
+    | Exclude<
+      [Eff] extends [never] ? never : [Eff] extends [Effect.Effect<infer _A, infer _E, infer R>] ? R : never,
+      Scope.Scope
+    >
+    | Spec.Services<A[number]>
+  >
+} = (
+  label: string,
+  children:
+    | ReadonlyArray<Spec.Any>
+    | Effect.Effect<ReadonlyArray<Spec.Any>, unknown, any>
+    | (() => Generator<Effect.Effect<any, any, any>, ReadonlyArray<Spec.Any>, never>)
+): Spec<any> => {
+  if (isSpecs(children)) return labeled(label, multiple(children))
+  const produce = typeof children === "function" ? Effect.gen(children) : children
+  return labeled(label, dynamic(toFailure(Effect.map(produce, multiple))))
+}
+
+const isSpecs = (u: unknown): u is ReadonlyArray<Spec.Any> => Array.isArray(u)
 
 // -----------------------------------------------------------------------------
 // Transformations

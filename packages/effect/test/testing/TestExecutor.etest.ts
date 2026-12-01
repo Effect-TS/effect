@@ -252,7 +252,7 @@ export const testExecutor = Test.suite("TestExecutor", [
           Test.suite("inner", [Test.test("b", function*() {
             ran = true
           })]),
-          Test.suite("dynamic", () => {
+          Test.suite("dynamic", function*() {
             produced = true
             return []
           })
@@ -276,7 +276,7 @@ export const testExecutor = Test.suite("TestExecutor", [
       }),
       Test.test("a dynamic suite produces its tests when the run reaches it, and fails when producing them fails", function*() {
         const spec = Test.suite("s", [
-          Test.suite("produced", () => [Test.test("a", Effect.void), Test.test("b", Effect.void)]),
+          Test.suite("produced", Effect.sync(() => [Test.test("a", Effect.void), Test.test("b", Effect.void)])),
           Test.suite("broken", Effect.fail("nope"))
         ])
         const { events, summary, trace } = yield* runWithEvents(spec)
@@ -352,7 +352,7 @@ export const testExecutor = Test.suite("TestExecutor", [
               Test.beforeAll(Effect.sync(() => log.push("db setup")))
             ),
             Test.test("b", Effect.void).pipe(Test.tag("unit")),
-            Test.suite("dynamic", () => {
+            Test.suite("dynamic", function*() {
               log.push("produced")
               return [Test.test("c", Effect.void).pipe(Test.tag("unit")), Test.test("d", Effect.void)]
             })

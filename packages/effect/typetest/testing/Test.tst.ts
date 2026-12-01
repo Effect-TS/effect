@@ -48,6 +48,13 @@ describe("Test.suite", () => {
       yield* C
       return [Test.test("a", Effect.service(A))]
     })).type.toBe<Test.Spec<A | C>>()
+    expect(Test.suite("e", Effect.map(C, () => [Test.test("b", Effect.service(B))]))).type.toBe<Test.Spec<B | C>>()
+    expect(Test.suite("f", Effect.fail("nope"))).type.toBe<Test.Spec<never>>()
+  })
+
+  it("rejects children that are neither specs, an Effect nor a generator function", () => {
+    expect(Test.suite).type.not.toBeCallableWith("s", () => [])
+    expect(Test.suite).type.not.toBeCallableWith("s", async () => [])
   })
 })
 

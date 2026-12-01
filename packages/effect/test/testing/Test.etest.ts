@@ -67,9 +67,9 @@ export const test = Test.suite("Test", [
       assert.strictEqual(group.specs[0]._tag, "Labeled")
       assert.strictEqual((group.specs[0] as Test.Labeled).spec._tag, "Case")
     }),
-    Test.test("children given as a function are produced only when the suite runs", function*() {
+    Test.test("children given as a generator function are produced only when the suite runs", function*() {
       let produced = 0
-      const spec = Test.suite("dynamic", () => {
+      const spec = Test.suite("dynamic", function*() {
         produced++
         return [Test.test("a", Effect.void)]
       })
@@ -323,7 +323,7 @@ export const test = Test.suite("Test", [
     Test.test("removes setup beneath and empties dynamic suites", function*() {
       const shared = Test.suite("s", [Test.test("t", Effect.void)]).pipe(Test.beforeAll(Effect.void), Test.ignore)
       assert.strictEqual(shared._tag, "Labeled")
-      const dynamic = Test.suite("d", () => [Test.test("t", Effect.void)]).pipe(Test.ignore)
+      const dynamic = Test.suite("d", Effect.sync(() => [Test.test("t", Effect.void)])).pipe(Test.ignore)
       const group = (dynamic as Test.Labeled).spec
       assert.strictEqual(group._tag, "Multiple")
       assert.strictEqual((group as Test.Multiple).specs.length, 0)
