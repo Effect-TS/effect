@@ -485,6 +485,62 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isNull(byId("t2"))
     }))
 
+  it.effect("a tap expands a stack of two or more and pauses the timers until a touch outside or one toast is left", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(200, { limit: 3 })
+      const expanded = () => region.hasAttribute("data-expanded")
+      const wait = (millis: number) => TestClock.adjust(`${millis} millis`).pipe(Effect.andThen(tick))
+      // WebKit gives a tap's click no pointerType, so only the pointerdown
+      // says it was a finger.
+      const tap = (target: HTMLElement) => {
+        pointer(target, "pointerdown", 0)
+        pointer(target, "pointerup", 0, 0)
+        target.click()
+      }
+      const post = byId("post")!
+      post.click()
+      byId("complete")!.click()
+      post.click()
+      post.click()
+      yield* tick
+
+      // Close does its own job, so the next toast isn't pulled from under
+      // the finger.
+      tap(byId("close-t3")!)
+      yield* tick
+      assert.isFalse(expanded())
+
+      tap(byId("t2")!)
+      yield* tick
+      assert.isTrue(expanded())
+      yield* wait(200)
+      assert.isNotNull(byId("t1"))
+
+      // A touch anywhere else collapses the stack, and the timers start
+      // again in full.
+      pointer(document.body, "pointerdown", 0)
+      yield* tick
+      assert.isFalse(expanded())
+      yield* wait(199)
+      assert.isNotNull(byId("t1"))
+      yield* wait(1)
+      assert.isNull(byId("t1"))
+      assert.isNull(byId("t2"))
+
+      // With one toast left there is no stack to hold open.
+      post.click()
+      post.click()
+      yield* tick
+      tap(byId("t5")!)
+      yield* tick
+      assert.isTrue(expanded())
+      tap(byId("close-t5")!)
+      yield* tick
+      assert.isFalse(expanded())
+      yield* wait(200)
+      assert.isNull(byId("t4"))
+    }))
+
   it.effect("a drag writes its movement and pauses the timers, and a release at 40px or 0.5px/ms in an allowed direction dismisses", () =>
     Effect.gen(function*() {
       yield* holdExits
