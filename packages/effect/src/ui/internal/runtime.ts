@@ -617,6 +617,9 @@ const start = (
     flush: () => flushes,
     since,
     buildsPendingSince: building,
+    wake: () => {
+      if (kernelRoot !== undefined) Kernel.wake(kernelRoot.instance.tree)
+    },
     hydrated: () =>
       kernelRoot !== undefined &&
       hydrating?.adopts(kernelRoot.instance) === true,

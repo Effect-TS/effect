@@ -1032,6 +1032,104 @@ describe("Router", { concurrent: false }, () => {
     )
   })
 
+  it.effect("defers navigation settlement while Router.unsettled is held", () => {
+    const routes = Route.union({
+      Home: Route.make("/"),
+      First: Route.make("/first"),
+      Second: Route.make("/second")
+    })
+    const Message = UiSchema.TaggedEnum({
+      Changed: { route: routes },
+      Commit: {}
+    })
+    const history = Router.memoryHistory("/")
+    const settled: Array<Router.Settled> = []
+    const summary = () => settled.map((done) => [done.location.seq, done.location.url, done.title])
+    const Root = Component.define({
+      name: "Root",
+      props: Schema.Struct({ route: routes }),
+      model: Schema.Struct({ route: routes, next: Schema.NullOr(routes) }),
+      message: Message
+    }).make({
+      init: ($) => ({ route: $.props.route, next: null }),
+      update: ($, message) =>
+        Message.match(message, {
+          Changed: ({ route }) => ({ ...$.model, next: route }),
+          Commit: () =>
+            $.model.next === null
+              ? $.model
+              : { route: $.model.next, next: null }
+        }),
+      subscriptions: ({ model }) => [
+        Router.subscription(
+          routes,
+          model.next ?? model.route,
+          (route) => Message.Changed({ route })
+        ),
+        model.next !== null && Router.unsettled
+      ],
+      head: ({ model }) => [Head.title(model.route._tag)],
+      view: (h, model) => h.el("p", model.route._tag)
+    })
+    const Loader = Component.define({ name: "Loader", model: Schema.Boolean, message: Schema.Boolean }).make({
+      init: () => false,
+      update: (_, holding) => holding,
+      subscriptions: ({ model }) => [model && Router.unsettled],
+      view: (h) => h.el("span")
+    })
+    return run(
+      Router.make({ routes, history, onSettled: (done) => settled.push(done) }),
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(Root, Router.props(routes))
+        const loader = yield* TestHost.mount(Loader, {})
+        yield* TestHost.settle
+        assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
+
+        const router = yield* Router.Router
+        assert.strictEqual(yield* router.navigate("/first"), "navigated")
+        yield* TestHost.settle
+        assert.strictEqual(router.location().url, "/first")
+        assert.strictEqual(root.text(), "Home")
+        assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
+
+        // A second navigation before commit supersedes the first without settling either.
+        assert.strictEqual(yield* router.navigate("/second"), "navigated")
+        yield* TestHost.settle
+        assert.strictEqual(router.location().url, "/second")
+        assert.deepStrictEqual(history.entries(), ["/", "/first", "/second"])
+        assert.strictEqual(root.text(), "Home")
+        assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
+
+        root.send(Message.Commit())
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Second")
+        assert.deepStrictEqual(summary(), [
+          [0, "/", "Home"],
+          [2, "/second", "Second"]
+        ])
+
+        // Overlapping hold in another root keeps settlement deferred until that root releases.
+        loader.send(true)
+        yield* router.navigate("/")
+        root.send(Message.Commit())
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Home")
+        assert.deepStrictEqual(summary(), [
+          [0, "/", "Home"],
+          [2, "/second", "Second"]
+        ])
+
+        loader.send(false)
+        yield* TestHost.settle
+        assert.deepStrictEqual(summary(), [
+          [0, "/", "Home"],
+          [2, "/second", "Second"],
+          [3, "/", "Home"]
+        ])
+      })
+    )
+  })
+
   it.effect("settles the initial location quietly once its Layer is built, and router.settled replays the latest settle", () => {
     const { history, layer, settled } = setup("/slow")
     return run(

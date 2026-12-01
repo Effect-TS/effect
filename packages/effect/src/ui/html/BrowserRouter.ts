@@ -23,11 +23,12 @@
  * bare `#` stays in the URL and scrolls to the top. Both work the same in a
  * root mounted inside a shadow root, open or closed.
  *
- * Once a navigation settles (the first flush after the root received it in
- * which no Layer build begun since is still pending), the router scrolls,
- * announces the page in a polite live region and moves focus. A push goes to
- * the top or to its `#hash` element, and back and forward restore the saved
- * position. Focus goes to the page's `[autofocus]` element, else to the
+ * Once a navigation settles, the router scrolls, announces the page in a
+ * polite live region and moves focus. Settlement waits for the receiving
+ * root to flush, Layer builds begun since navigation and state decoding to
+ * finish, and all `Router.unsettled` holds to release. A push goes to the top
+ * or to its `#hash` element, and back and forward restore the saved position.
+ * Focus goes to the page's `[autofocus]` element, else to the
  * `#hash` element of a push. Otherwise it is reset to the top of the document
  * when it is still on the followed link, such as one in a persistent nav, and
  * stays where the page moved it while rendering.

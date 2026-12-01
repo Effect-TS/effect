@@ -18,6 +18,7 @@ export interface Root {
   readonly flush: () => number
   readonly since: () => number
   readonly buildsPendingSince: (flush: number) => number
+  readonly wake: () => void
   readonly hydrated?: (() => boolean) | undefined
   readonly static?: boolean | undefined
   readonly navigated?: (() => void) | undefined
@@ -182,6 +183,7 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
     restored: () => {
       state.clear()
     },
+    wake: root.wake,
     still: (on) => {
       instance?.tree.transitions?.still(on)
     },
