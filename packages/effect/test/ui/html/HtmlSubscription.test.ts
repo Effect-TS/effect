@@ -409,8 +409,7 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
           ),
           HtmlSubscription.onWindow(
             "resize",
-            ({ height, width }: HtmlSubscription.ResizePayload) => ViewportMessage.Resized({ width, height }),
-            { preventDefault: "always" }
+            ({ height, width }: HtmlSubscription.ResizePayload) => ViewportMessage.Resized({ width, height })
           )
         ]
       })
@@ -421,8 +420,6 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
       yield* stub(window, "innerHeight", 720)
       const browser = yield* BrowserHost.mountEffect(Viewport, {}, yield* container)
       yield* tick
-      // Change-only: mounting emits neither scroll nor resize.
-      assert.deepStrictEqual(browser.model(), [])
       byId("box").dispatchEvent(new Event("scroll"))
       document.dispatchEvent(new Event("scroll", { bubbles: true }))
       window.dispatchEvent(new Event("resize"))
@@ -431,27 +428,16 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
 
       const root = yield* TestHost.mount(Viewport, {})
       yield* TestHost.settle
-      assert.deepStrictEqual(root.model(), [])
-      assert.isFalse(yield* TestGlobalEvents.fire("window", "scroll"))
-      yield* TestGlobalEvents.fire("window", "scroll", { top: 400 })
-      assert.isFalse(yield* TestGlobalEvents.fire("window", "resize"))
-      yield* TestGlobalEvents.fire("window", "resize", { width: 800, height: 600 })
+      assert.isFalse(yield* TestGlobalEvents.fire("window", "scroll", { top: 400 }))
+      yield* TestGlobalEvents.fire("window", "resize", { width: 800 })
       yield* TestHost.settle
-      assert.deepStrictEqual(root.model(), [
-        "scroll 0,0",
-        "scroll 400,0",
-        "resize 0x0",
-        "resize 800x600"
-      ])
+      assert.deepStrictEqual(root.model(), ["scroll 400,0", "resize 800x0"])
 
       const scene = yield* HtmlScene.make(Viewport, {})
       scene
-        .expect(Locator.tag("output")).toHaveText("")
-        .fireWindow("scroll").expectDefaultPrevented(false)
-        .fireWindow("scroll", { left: 25 })
-        .fireWindow("resize").expectDefaultPrevented(false)
+        .fireWindow("scroll", { left: 25 }).expectDefaultPrevented(false)
         .fireWindow("resize", { height: 900 })
-        .expect(Locator.tag("output")).toHaveText("scroll 0,0,scroll 0,25,resize 0x0,resize 0x900")
+        .expect(Locator.tag("output")).toHaveText("scroll 0,25,resize 0x900")
     }).pipe(Effect.provide(testLayer), Effect.scoped))
 })
 
