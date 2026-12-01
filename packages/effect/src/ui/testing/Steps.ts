@@ -237,8 +237,8 @@ type AnyComponent =
   | Component.Headless.Any
 
 /**
- * The component type exposed on a test record: the headless component itself
- * when `C` is headless, or the normalized `Component.Component` otherwise.
+ * The type of `current.component` in a test. Preserves a headless component's
+ * type so the record does not expose a `view` it cannot render.
  *
  * @stability unstable
  * @category utility types

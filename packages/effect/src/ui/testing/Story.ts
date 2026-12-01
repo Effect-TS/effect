@@ -960,8 +960,9 @@ export interface Replay<
  * such as a truncated Model, can't be decoded, and the error names the entry.
  *
  * A headless component, such as an owner of shared state, replays the same
- * way. A made component keeps its Model and messages; an erased
- * `Component.Headless` annotation types them as `unknown`.
+ * way, preserving the model and message types inferred by `make`. Annotating
+ * the component as `Component.Headless` without its model and message type
+ * arguments widens those types to `unknown`.
  *
  * @stability unstable
  * @category replay

@@ -191,7 +191,7 @@ type EventsOf<Child> = Child extends Feature.Service<any, any, infer E> ? E
 /** A child a step names: a component, a headless component, a lazy component or a feature. */
 type ChildTarget = Component.Mountable.Any | Component.Headless.Any | Component.Lazy.Any | Feature.Any
 
-// A subset of `Steps.ts`'s union (headless components need a stand-in `view` in a scene), so `Scene.Steps.Any` extends `Steps.Steps.Any`.
+// Headless components use a separate overload that requires a stand-in `view`.
 type AnyComponent =
   | Component.Members<any, any, any, any, any, any, any, any>
   | Component.Members<any, any, any, never, any, any, any, any>
