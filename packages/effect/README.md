@@ -93,13 +93,13 @@ See [third-party notices](THIRD_PARTY_NOTICES.md) for test attribution.
 
 `effect/oauth` provides unstable relying-party APIs for OAuth 2.1 and OpenID Connect, built on `effect/http`, `effect/crypto`, and `effect/jose`. `Discovery` resolves authorization-server metadata, `ClientAuth` authenticates the client with a secret or a JWT assertion, and `Grant` builds authorization-code, refresh-token, and client-credentials grants. `OAuth` provides stateless endpoint operations and a `Discovery`-bound client with authorization transactions, callback validation, token exchange, and revocation. `Oidc` verifies ID tokens and fetches UserInfo, `Pkce` implements `S256`, and every failure is an `OAuthError` with a closed `reason` union.
 
-Applications own callback routes, transaction and token storage, and sessions. Token requests are sent once: an uncertain outcome is reported and never retried. Endpoints must use HTTPS unless the configured issuer is an HTTP loopback URL.
+Applications own callback routes, transaction and token storage, and sessions. Token requests are sent once: an uncertain outcome is reported and never retried. HTTP callback handlers can wrap token exchange and session persistence in `Effect.uninterruptible` (still bounded by the client's `timeout`) so a browser disconnect mid-callback does not lose tokens from a spent single-use code. Endpoints must use HTTPS unless the configured issuer is an HTTP loopback URL.
 
 ```ts
 import { Effect, Layer, Redacted } from "effect"
 import { Digest, SecureRandom, Signature } from "effect/crypto"
 import { FetchHttpClient } from "effect/http"
-import { ClientAuth, Discovery, Grant, OAuth, OAuthError, Oidc } from "effect/oauth"
+import { ClientAuth, Discovery, Grant, OAuth, Oidc } from "effect/oauth"
 
 const clientId = "client-id"
 
@@ -120,25 +120,10 @@ const start = Oidc.authorize({ redirectUri: "https://app.example/callback", scop
 
 const finish = Effect.fnUntraced(function*(callbackUrl: string, transaction: OAuth.Transaction) {
   const client = yield* OAuth.Client
-  const verifier = yield* Oidc.Verifier
   const callback = yield* OAuth.callbackParamsFromQuery(callbackUrl)
   const { code } = yield* OAuth.validateCallback(callback, transaction)
   const tokens = yield* client.exchange(Grant.fromTransaction(code, transaction))
-  if (tokens.idToken === undefined) {
-    return yield* new OAuthError.OAuthError({
-      reason: new OAuthError.InvalidResponse({
-        endpoint: "token",
-        status: 200,
-        description: "OIDC token response did not include an id_token"
-      })
-    })
-  }
-  const identity = yield* verifier.verify(tokens.idToken, {
-    nonce: transaction.nonce,
-    maxAge: transaction.maxAge,
-    requestedAt: transaction.requestedAt,
-    accessToken: tokens.accessToken
-  })
+  const identity = yield* Oidc.verifyTransaction(tokens, transaction)
   return { tokens, identity }
 })
 ```

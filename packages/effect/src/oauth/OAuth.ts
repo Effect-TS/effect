@@ -15,9 +15,12 @@
  *
  * `exchange` and `exchangeRaw` are interruptible, single-attempt, and scoped
  * through the bounded response read. Never automatically retry an ambiguous
- * token exchange or revocation. `response_mode` is omitted on authorization
- * URLs for `"query"` (the default for `response_type=code`) and emitted only
- * for `"form_post"`.
+ * token exchange or revocation. HTTP callback handlers can wrap token exchange
+ * and session persistence in `Effect.uninterruptible` (still bounded by the
+ * client's `timeout`) so a browser disconnect mid-callback does not lose
+ * tokens from a spent single-use code. `response_mode` is omitted on
+ * authorization URLs for `"query"` (the default for `response_type=code`) and
+ * emitted only for `"form_post"`.
  *
  * @stability unstable
  * @since 4.2.0
@@ -72,8 +75,10 @@ export type IssuerIdentificationMode = "required" | "optional" | "unsupported"
  *
  * Uses `Schema.RedactedFromValue`, `DateTimeUtcFromMillis`, and
  * `DurationFromMillis` so transactions can be sealed directly with `Jwt.encrypt`.
- * `issuer` is optional for pure OAuth 2.0 flows where `issuerIdentification` is
- * `"unsupported"`.
+ * Pass a dedicated `typ` header (for example `{ typ: "oauth-transaction+jwt" }`)
+ * when sealing into cookies so transaction JWEs cannot be confused with other
+ * encrypted tokens sharing a key. `issuer` is optional for pure OAuth 2.0 flows
+ * where `issuerIdentification` is `"unsupported"`.
  *
  * @stability unstable
  * @category schemas
@@ -151,7 +156,9 @@ export interface AuthorizeOptions {
   /**
    * Authorization prompt value (for example `"none"`, `"login"`, `"consent"`,
    * `"select_account"`, `"create"`, or space-delimited combinations such as
-   * `"login consent"`).
+   * `"login consent"`). Note that `prompt: "login"` is an unverified
+   * front-channel parameter unless paired with `{ prompt: "login", maxAge: 0 }`
+   * (or PAR).
    */
   readonly prompt?: string | undefined
   readonly loginHint?: string | undefined
@@ -530,6 +537,11 @@ const encodeFormRequest = Effect.fnUntraced(function*(
   )
 })
 
+const discoveryFailed = (description: string): OAuthError.OAuthError =>
+  new OAuthError.OAuthError({
+    reason: new OAuthError.DiscoveryFailed({ description })
+  })
+
 const resolveMetadataEndpoint = Effect.fnUntraced(function*(
   metadata: Discovery.Metadata,
   requiredEndpoint: "authorization" | "token" | "revocation"
@@ -541,17 +553,17 @@ const resolveMetadataEndpoint = Effect.fnUntraced(function*(
     : metadata.revocation_endpoint
 
   if (rawEndpoint === undefined) {
-    return yield* V.invalidArgument(
+    return yield* discoveryFailed(
       `Discovery metadata does not include ${requiredEndpoint}_endpoint`
     )
   }
 
   if (!V.isValidEndpoint(rawEndpoint)) {
-    return yield* V.invalidArgument(`Discovery metadata ${requiredEndpoint}_endpoint is invalid`)
+    return yield* discoveryFailed(`Discovery metadata ${requiredEndpoint}_endpoint is invalid`)
   }
 
   if (!V.endpointMatchesIssuer(metadata.issuer, rawEndpoint)) {
-    return yield* V.invalidArgument(
+    return yield* discoveryFailed(
       `Discovery metadata ${requiredEndpoint}_endpoint scheme does not match issuer`
     )
   }
@@ -1178,6 +1190,13 @@ export const make = Effect.fnUntraced(function*<R = never, RR = never>(
     // Resolve discovery metadata once so URL and Transaction derive from the
     // exact same snapshot.
     const metadata = yield* discovery.resolve
+
+    if (metadata.require_pushed_authorization_requests === true) {
+      return yield* discoveryFailed(
+        "Authorization server requires pushed authorization requests (PAR)"
+      )
+    }
+
     const { issuer, endpoint } = yield* resolveMetadataEndpoint(metadata, "authorization")
 
     if (input.pkce !== undefined) {
@@ -1185,10 +1204,10 @@ export const make = Effect.fnUntraced(function*<R = never, RR = never>(
 
       if (supportedPkce !== undefined) {
         if (!supportedPkce.includes("S256")) {
-          return yield* V.invalidArgument("Authorization server does not support S256 PKCE")
+          return yield* discoveryFailed("Authorization server does not support S256 PKCE")
         }
       } else if (requireAdvertisedPkce) {
-        return yield* V.invalidArgument(
+        return yield* discoveryFailed(
           "Authorization server does not advertise S256 PKCE support"
         )
       }

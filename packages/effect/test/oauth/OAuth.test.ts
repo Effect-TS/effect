@@ -1232,14 +1232,14 @@ it.effect(
 
       assert.strictEqual(authorized.transaction.issuerIdentification, "optional")
 
-      // Explicit requireAdvertisedPkce: true still rejects unadvertised PKCE.
+      // Explicit requireAdvertisedPkce: true still rejects unadvertised PKCE as DiscoveryFailed.
       assertReason(
         yield* Oidc.authorize({
           redirectUri: "https://app.example/callback",
           scopes: ["profile"],
           requireAdvertisedPkce: true
         }).pipe(Effect.provideService(OAuth.Client, client), Effect.flip),
-        "InvalidArgument"
+        "DiscoveryFailed"
       )
 
       const state = Redacted.value(authorized.transaction.state)
@@ -1264,5 +1264,71 @@ it.effect(
         "CallbackRejected"
       )
       assert.strictEqual(mismatch.reason, "issuerMismatch")
+    }).pipe(Effect.provide(cryptoLayer))
+)
+
+it.effect(
+  "validates PAR/JARM discovery fields and rejects direct prepareAuthorization when PAR is required",
+  () =>
+    Effect.gen(function*() {
+      // HTTPS issuer cannot specify an HTTP loopback PAR endpoint.
+      assertReason(
+        yield* Discovery.makeLocal({
+          ...metadata,
+          pushed_authorization_request_endpoint: "http://127.0.0.1:8080/par"
+        }).pipe(Effect.flip),
+        "InvalidArgument"
+      )
+
+      const parMetadata: Discovery.Metadata = {
+        ...metadata,
+        pushed_authorization_request_endpoint: "https://issuer.example/par",
+        require_pushed_authorization_requests: true,
+        response_modes_supported: ["query", "form_post", "jwt"],
+        authorization_signing_alg_values_supported: ["RS256", "ES256"]
+      }
+
+      const discovery = yield* Discovery.makeLocal(parMetadata)
+      const resolved = yield* discovery.resolve
+
+      assert.strictEqual(resolved.pushed_authorization_request_endpoint, "https://issuer.example/par")
+      assert.strictEqual(resolved.require_pushed_authorization_requests, true)
+      assert.deepStrictEqual(resolved.response_modes_supported, ["query", "form_post", "jwt"])
+      assert.deepStrictEqual(resolved.authorization_signing_alg_values_supported, ["RS256", "ES256"])
+
+      const client = yield* OAuth.make(options).pipe(
+        Effect.provideService(Discovery.Discovery, discovery),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          transport(() => Response.json(tokenBody))
+        )
+      )
+
+      // Direct front-channel prepareAuthorization / authorize fails with DiscoveryFailed.
+      assertReason(
+        yield* OAuth.authorize({
+          redirectUri: "https://app.example/callback",
+          scopes: ["read"]
+        }).pipe(Effect.provideService(OAuth.Client, client), Effect.flip),
+        "DiscoveryFailed"
+      )
+
+      // Remote discovery also rejects an HTTP loopback PAR endpoint on an HTTPS issuer.
+      const remoteParDowngrade = yield* Discovery.makeRemote({
+        issuer: metadata.issuer,
+        timeout: "1 second"
+      }).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          transport(() =>
+            Response.json({
+              ...metadata,
+              pushed_authorization_request_endpoint: "http://127.0.0.1:8080/par"
+            })
+          )
+        )
+      )
+
+      assertReason(yield* remoteParDowngrade.resolve.pipe(Effect.flip), "DiscoveryFailed")
     }).pipe(Effect.provide(cryptoLayer))
 )
