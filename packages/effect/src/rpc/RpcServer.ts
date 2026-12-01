@@ -687,10 +687,10 @@ export interface InvalidRequest {
  * `onInvalidRequest` is called for each request rejected before dispatch,
  * because its tag is unknown or its payload, headers or id are invalid. Such
  * requests never reach `onRequest` or middleware. The callback runs on the
- * connection's fiber before the rejection is sent, so a slow callback delays
- * only that client's messages. Failures are ignored and logged at
- * `References.UnhandledLogLevel`, and the client still receives the same
- * defect.
+ * fiber that delivered the message, before the rejection is sent, so a slow
+ * callback delays the messages that follow on that fiber. Failures are
+ * ignored and logged at `References.UnhandledLogLevel`, and the client still
+ * receives the same defect.
  *
  * **Gotchas**
  *
@@ -963,7 +963,8 @@ export const make: <Rpcs extends Rpc.Any>(
     request: RequestEncoded,
     reason: InvalidRequest["reason"],
     message: string,
-    reply: Effect.Effect<void>
+    // a thunk, as `Protocol.send` may write as soon as it is called
+    reply: () => Effect.Effect<void>
   ): Effect.Effect<void> =>
     onInvalidRequest
       ? Effect.andThen(
@@ -973,7 +974,7 @@ export const make: <Rpcs extends Rpc.Any>(
         ),
         reply
       )
-      : reply
+      : reply()
 
   const rejectRequest = (
     client: Client,
@@ -988,9 +989,10 @@ export const make: <Rpcs extends Rpc.Any>(
       request,
       reason,
       message,
-      request.isNotification === true
-        ? dropNotification(message)
-        : sendRequestDefect(client, requestId, encodeExit, message)
+      () =>
+        request.isNotification === true
+          ? dropNotification(message)
+          : sendRequestDefect(client, requestId, encodeExit, message)
     )
 
   const writeDecodedRequest = (
@@ -1059,7 +1061,7 @@ export const make: <Rpcs extends Rpc.Any>(
             }
             default: {
               const message = `Invalid request id: ${request.id}`
-              return reportInvalidRequest(client, request, "InvalidId", message, sendDefect(client, message))
+              return reportInvalidRequest(client, request, "InvalidId", message, () => sendDefect(client, message))
             }
           }
         }

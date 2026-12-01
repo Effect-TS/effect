@@ -237,15 +237,19 @@ describe("RpcServer", () => {
   it.effect("reports requests rejected before dispatch to onInvalidRequest, even when it fails", () =>
     Effect.gen(function*() {
       const group = RpcGroup.make(Rpc.make("echo", { payload: { value: Schema.String }, success: Schema.String }))
-      const invalid: Array<unknown> = []
-      const sent: Array<unknown> = []
+      // hook calls and replies share one log, so their order is checked too
+      const events: Array<unknown> = []
       const disconnects = yield* Queue.unbounded<number>()
       let writeRequest!: (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
       const protocol = yield* RpcServer.Protocol.make((writeRequest_) => {
         writeRequest = writeRequest_
         return Effect.succeed({
           disconnects,
-          send: (_, response) => Effect.sync(() => sent.push(response)),
+          // writes when called, as a custom protocol may
+          send: (_, response) => {
+            events.push(response)
+            return Effect.void
+          },
           end: () => Effect.void,
           clientIds: Effect.succeed(new Set([1])),
           initialMessage: Effect.succeedNone,
@@ -258,7 +262,7 @@ describe("RpcServer", () => {
       })
       yield* RpcServer.make(group, {
         // a failing callback must not change the replies or stop the server
-        onInvalidRequest: (request) => Effect.sync(() => invalid.push(request)).pipe(Effect.andThen(Effect.die("boom")))
+        onInvalidRequest: (request) => Effect.sync(() => events.push(request)).pipe(Effect.andThen(Effect.die("boom")))
       }).pipe(
         Effect.provideService(RpcServer.Protocol, protocol),
         Effect.provide(group.toLayer({ echo: ({ value }) => Effect.succeed(value) })),
@@ -278,28 +282,26 @@ describe("RpcServer", () => {
         yield* writeRequest(1, request as any)
       }
       yield* writeRequest(1, { _tag: "Request", id: "4", tag: "echo", payload: { value: "a" }, headers: [] })
-      while (sent.length < 5) yield* Effect.yieldNow
+      while (events.length < 12) yield* Effect.yieldNow
 
       const payloadMessage = `Expected string\n  at ["value"]`
-      assert.deepStrictEqual(invalid, [
-        { reason: "UnknownTag", message: "Unknown request tag: unknown", clientId: 1, request: unknownTag },
-        { reason: "InvalidPayload", message: payloadMessage, clientId: 1, request: invalidPayload },
-        { reason: "InvalidHeaders", message: "Invalid request headers", clientId: 1, request: invalidHeaders },
-        { reason: "InvalidId", message: "Invalid request id: null", clientId: 1, request: invalidId },
-        { reason: "UnknownTag", message: "Unknown request tag: unknown", clientId: 1, request: notifications[0] },
-        { reason: "InvalidPayload", message: payloadMessage, clientId: 1, request: notifications[1] },
-        { reason: "InvalidHeaders", message: "Invalid request headers", clientId: 1, request: notifications[2] }
-      ])
       const die = (requestId: string, defect: string) => ({
         _tag: "Exit",
         requestId,
         exit: { _tag: "Failure", cause: [{ _tag: "Die", defect }] }
       })
-      assert.deepStrictEqual(sent, [
+      assert.deepStrictEqual(events, [
+        { reason: "UnknownTag", message: "Unknown request tag: unknown", clientId: 1, request: unknownTag },
         die("1", "Unknown request tag: unknown"),
+        { reason: "InvalidPayload", message: payloadMessage, clientId: 1, request: invalidPayload },
         die("2", payloadMessage),
+        { reason: "InvalidHeaders", message: "Invalid request headers", clientId: 1, request: invalidHeaders },
         die("3", "Invalid request headers"),
+        { reason: "InvalidId", message: "Invalid request id: null", clientId: 1, request: invalidId },
         { _tag: "Defect", defect: "Invalid request id: null" },
+        { reason: "UnknownTag", message: "Unknown request tag: unknown", clientId: 1, request: notifications[0] },
+        { reason: "InvalidPayload", message: payloadMessage, clientId: 1, request: notifications[1] },
+        { reason: "InvalidHeaders", message: "Invalid request headers", clientId: 1, request: notifications[2] },
         { _tag: "Exit", requestId: "4", exit: { _tag: "Success", value: "a" } }
       ])
     }))
