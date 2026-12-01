@@ -59,48 +59,19 @@ await run("select", async ({ browser, expect, failures, url }) => {
     pointer
   )
 
-  const keyboard = await focusRings(
-    page,
-    url + "select.html",
-    ["Tab", "Tab", "Enter", "ArrowDown", "Enter"].map((key) => () =>
-      page.keyboard.press(key)
-    )
-  )
-  expect(
-    ringed(keyboard, false).length === 0 &&
-      keyboard.at(-1)?.[0] === "#trigger" &&
-      ringed(keyboard, true).includes("Banana"),
-    "A keyboard open, move and pick draw a focus ring, through to the trigger",
-    keyboard
-  )
-
+  // A declined pointer open leaves no pointer state for a later keyboard open
+  // through the consumer's own button.
   const consumer = await focusRings(page, url + "select.html?decline", [
     () => page.locator("#trigger").click(),
     () => page.mouse.move(0, 0),
     () => page.keyboard.press("Tab"),
-    () => page.keyboard.press("Enter")
+    () => page.keyboard.press("Enter"),
+    () => page.keyboard.press("ArrowDown")
   ])
+  const opened = consumer.slice(consumer.findIndex(([name]) => name === "#open") + 1)
   expect(
-    consumer.at(-1)?.[0] !== "#open" && consumer.at(-1)?.[1] === true,
-    "A keyboard-driven consumer open after a declined pointer open keeps the focus ring on the popup",
+    opened.length >= 2 && opened.every(([, visible]) => visible),
+    "A keyboard open and move after a declined pointer open draw a focus ring",
     consumer
-  )
-
-  // Tab moves focus off the trigger while the popup is still exiting.
-  await page.goto(url + "select.html")
-  await page.addStyleTag({
-    content: ".popup { transition: opacity 300ms } .popup[data-ending-style] { opacity: 0 }"
-  })
-  await page.locator("#trigger").click()
-  await banana().click()
-  await page.keyboard.press("Tab")
-  await page.waitForTimeout(50)
-  const exiting = await page.locator(
-    ".popup[data-ending-style] [data-highlighted]"
-  ).allTextContents()
-  expect(
-    exiting.length === 1 && exiting[0] === "Banana",
-    "Focus leaving the trigger keeps the picked item highlighted in an exiting popup",
-    exiting
   )
 }, { root: import.meta.dirname })

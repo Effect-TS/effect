@@ -10,21 +10,18 @@ const items = [
 
 const Message = UiSchema.TaggedEnum({
   Toggled: {
-    which: Schema.Literals(["menu", "combobox", "dialog"]),
+    which: Schema.Literals(["menu", "combobox"]),
     open: Schema.Boolean
   },
-  OpenedMenu: {},
+  Picked: { value: Schema.NullOr(Schema.String) },
   Highlighted: { value: Schema.NullOr(Schema.String) }
 })
-const toggle = (which: "menu" | "combobox" | "dialog") => ({
+const toggle = (which: "menu" | "combobox") => ({
   RequestedOpen: () => Message.Toggled({ which, open: true }),
   RequestedClose: () => Message.Toggled({ which, open: false })
 })
 const ignored = () => undefined
-
 const search = new URLSearchParams(location.search)
-const field = search.has("field")
-const check = search.has("check")
 
 const Page = Html.component({
   name: "Page",
@@ -32,20 +29,15 @@ const Page = Html.component({
   model: Schema.Struct({
     menu: Schema.Boolean,
     combobox: Schema.Boolean,
-    dialog: Schema.Boolean,
+    picked: Schema.NullOr(Schema.String),
     highlighted: Schema.NullOr(Schema.String)
   }),
   message: Message
 }).make({
-  init: () => ({
-    menu: false,
-    combobox: false,
-    dialog: false,
-    highlighted: null
-  }),
+  init: () => ({ menu: false, combobox: false, picked: null, highlighted: null }),
   update: {
     Toggled: ($, { open, which }) => $.evolve({ [which]: open && !$.props.decline }),
-    OpenedMenu: ($) => $.evolve({ menu: true }),
+    Picked: ($, { value }) => $.evolve({ picked: value }),
     Highlighted: ($, { value }) => $.evolve({ highlighted: value })
   },
   view: (h, model) =>
@@ -54,7 +46,8 @@ const Page = Html.component({
         props: { open: model.menu, items },
         onEmit: {
           ...toggle("menu"),
-          Picked: () => Message.Toggled({ which: "dialog", open: true }),
+          // A pick opens a dialog, as an item such as "Rename…" does.
+          Picked: ({ value }) => Message.Picked({ value }),
           Highlighted: ({ value }) => Message.Highlighted({ value }),
           RequestedQuery: ignored,
           Settled: ignored
@@ -72,24 +65,27 @@ const Page = Html.component({
           )
       }),
       Dialog(h, {
-        props: { open: model.dialog },
-        onEmit: { ...toggle("dialog"), Settled: ignored },
+        props: { open: model.picked !== null },
+        onEmit: {
+          RequestedOpen: ignored,
+          RequestedClose: () => Message.Picked({ value: null }),
+          Settled: ignored
+        },
         view: (dialog) =>
           h.div(
             dialog.portal(h.div)?.children(
               dialog.popup(h.div).children(
-                field
-                  ? h.input.attr("id", "first")
-                  : check
-                  ? dialog.initialFocus(
-                    h.input.attr("type", "checkbox").attr("id", "first")
-                  )
+                model.picked === "apple"
+                  ? h.input.attr("id", "name")
+                  : search.has("check")
+                  ? dialog.initialFocus(h.input.attrs({ type: "checkbox", id: "first" }))
                   : h.button.attr("id", "first").children("First"),
                 dialog.close(h.button.attr("id", "close")).children("Close")
               )
             )
           )
       }),
+      h.output.attr("id", "highlighted").children(String(model.highlighted)),
       Combobox(h, {
         props: {
           open: model.combobox,
@@ -119,10 +115,7 @@ const Page = Html.component({
               )
             )
           )
-      }),
-      h.output.attr("id", "highlighted").children(String(model.highlighted)),
-      h.button.attr("id", "open-menu").on("click", Message.OpenedMenu())
-        .children("Open menu")
+      })
     )
 })
 

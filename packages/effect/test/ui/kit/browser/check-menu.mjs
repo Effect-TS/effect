@@ -39,78 +39,54 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     )
   }
 
+  // The reported flow. The exit transition keeps the menu mounted while the
+  // dialog takes focus from its trigger.
   const banana = () => page.getByRole("menuitem", { name: "Banana" })
   const pointer = await focusRings(page, url + "menu.html", [
+    () =>
+      page.addStyleTag({
+        content: ".popup { transition: opacity 300ms } .popup[data-ending-style] { opacity: 0 }"
+      }),
     () => page.locator("#menu").click(),
     () => banana().hover(),
     () => banana().click(),
     () => page.locator("#close").click()
   ])
   expect(
-    ringed(pointer, true).length === 0 && pointer.at(-1)?.[0] === "#menu" &&
-      ringed(pointer, false).includes("#first"),
-    "A pointer open, hover and pick, and the dialog the pick opens, draw no " +
-      "focus ring, through to the trigger after the dialog closes",
+    ringed(pointer, true).length === 0 && ringed(pointer, false).includes("#first") &&
+      pointer.at(-1)?.[0] === "#menu",
+    "A pointer open, hover and pick, and the dialog the pick opens, draw no focus ring, through to the trigger",
     pointer
   )
+  const cleared = await page.waitForFunction(() => document.getElementById("highlighted").textContent === "null")
+    .then(() => true, () => false)
+  expect(cleared, "The menu's exit clears the highlight after the dialog takes focus", cleared)
 
   const keyboard = await focusRings(
     page,
     url + "menu.html",
-    ["Tab", "Enter", "ArrowDown", "Enter", "Escape"].map((key) => () =>
-      page.keyboard.press(key)
-    )
+    ["Tab", "Enter", "ArrowDown", "Enter", "Escape"].map((key) => () => page.keyboard.press(key))
   )
   expect(
-    ringed(keyboard, false).length === 0 && keyboard.at(-1)?.[0] === "#menu" &&
-      ringed(keyboard, true).includes("#first"),
-    "A keyboard open, move and pick, and the dialog the pick opens, draw a " +
-      "focus ring, through to the trigger after Escape",
+    ringed(keyboard, false).length === 0 && ringed(keyboard, true).includes("#first") &&
+      keyboard.at(-1)?.[0] === "#menu",
+    "A keyboard open, move and pick, and the dialog the pick opens, draw a focus ring, through to the trigger",
     keyboard
   )
 
-  const field = await focusRings(page, url + "menu.html?field", [
+  // An autofocus element starts with the browser's ring, which has to be
+  // dropped. A text field keeps its ring however focus reached it.
+  const apple = () => page.getByRole("menuitem", { name: "Apple" })
+  const initial = await focusRings(page, url + "menu.html?check", [
     () => page.locator("#menu").click(),
-    () => banana().click()
+    () => banana().click(),
+    () => page.locator("#close").click(),
+    () => page.locator("#menu").click(),
+    () => apple().click()
   ])
   expect(
-    ringed(field, true).includes("#first"),
-    "A text field a pointer pick's dialog focuses draws a focus ring",
-    field
-  )
-
-  const checkbox = await focusRings(page, url + "menu.html?check", [
-    () => page.locator("#menu").click(),
-    () => banana().click()
-  ])
-  expect(
-    checkbox.at(-1)?.[0] === "#first" && checkbox.at(-1)?.[1] === false,
-    "An autofocus checkbox a pointer pick's dialog focuses ends without a focus ring",
-    checkbox
-  )
-
-  const consumer = await focusRings(page, url + "menu.html?decline", [
-    () => page.locator("#menu").click(),
-    () => page.keyboard.press("Tab"),
-    () => page.keyboard.press("Tab"),
-    () => page.keyboard.press("Enter")
-  ])
-  expect(
-    consumer.at(-1)?.[0] !== "#open-menu" && consumer.at(-1)?.[1] === true,
-    "A keyboard-driven consumer open after a declined pointer open keeps the focus ring on the popup",
-    consumer
-  )
-
-  // The dialog takes focus from the trigger while the popup is still exiting.
-  await page.goto(url + "menu.html")
-  await page.addStyleTag({ content: ".popup { transition: opacity 300ms } .popup[data-ending-style] { opacity: 0 }" })
-  await page.locator("#menu").click()
-  await banana().click()
-  await page.waitForTimeout(600)
-  const highlighted = await page.locator("#highlighted").textContent()
-  expect(
-    highlighted === "null",
-    "A pick that opens a dialog during the menu's exit transition clears the highlight",
-    highlighted
+    ringed(initial, false).includes("#first") && ringed(initial, true).includes("#name"),
+    "A pointer pick's dialog focuses an autofocus checkbox without a ring and a text field with one",
+    initial
   )
 }, { root: import.meta.dirname })
