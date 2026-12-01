@@ -1422,7 +1422,8 @@ export const makeSelect = <V extends string>(
       PressedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
       ReleasedTrigger: ($) => $.evolve({ pressing: false }),
       BlurredTrigger: ($) =>
-        $.props.open
+        // An exiting popup still shows its highlight, and its exit end reports it.
+        $.props.open || $.model.mounted
           ? $.model
           : $.evolve({
             openMethod: null,
