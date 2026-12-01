@@ -1,6 +1,8 @@
+import * as Duration from "../../Duration.ts"
 import * as Effect from "../../Effect.ts"
+import * as Exit from "../../Exit.ts"
 import type * as HttpClientError from "../../http/HttpClientError.ts"
-import * as Redacted from "../../Redacted.ts"
+import * as Predicate from "../../Predicate.ts"
 import * as OAuthError from "../OAuthError.ts"
 
 /** @internal */
@@ -36,16 +38,36 @@ export const httpFailure =
     })
 
 /** @internal */
-export const isRecord = (u: unknown): u is Readonly<Record<string, unknown>> =>
-  typeof u === "object" && u !== null && !Array.isArray(u)
+export const isRecord = (u: unknown): u is Readonly<Record<string, unknown>> => Predicate.isObject(u)
 
 /** @internal */
 export const optionalString = (u: unknown): u is string | undefined => u === undefined || typeof u === "string"
 
 /** @internal */
-export const reveal = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value
-
-/** @internal */
 export const readJson = (response: { readonly json: Effect.Effect<unknown, unknown> }): Effect.Effect<unknown> =>
   Effect.orElseSucceed(response.json, () => undefined)
+
+const encoder = new TextEncoder()
+
+/** @internal */
+export const utf8 = (value: string): Uint8Array => encoder.encode(value)
+
+/**
+ * Checks an issuer with `isIssuer` when it is given, and against `expected`
+ * otherwise.
+ *
+ * @internal
+ */
+export const matchesIssuer = (
+  isIssuer: ((issuer: string) => boolean) | undefined,
+  expected: string,
+  issuer: string
+): boolean => isIssuer === undefined ? issuer === expected : isIssuer(issuer)
+
+/**
+ * Caches a success forever and lets the next call retry a failure.
+ *
+ * @internal
+ */
+export const cacheSuccess = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<Effect.Effect<A, E, R>> =>
+  Effect.cachedWithTTL(effect, (exit) => Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)

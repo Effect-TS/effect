@@ -46,9 +46,9 @@ import * as Signature from "../crypto/Signature.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Base64Url from "../encoding/Base64Url.ts"
-import * as Exit from "../Exit.ts"
 import * as HttpClient from "../http/HttpClient.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
+import { unwrap } from "../http/internal/urlParams.ts"
 import * as UrlParams from "../http/UrlParams.ts"
 import * as Jwks from "../jose/Jwks.ts"
 import * as Jwt from "../jose/Jwt.ts"
@@ -56,10 +56,19 @@ import * as Layer from "../Layer.ts"
 import type * as Redacted from "../Redacted.ts"
 import * as Schema from "../Schema.ts"
 import * as Scope from "../Scope.ts"
-import * as ClientAuth from "./ClientAuth.ts"
-import { fail, httpFailure, isRecord, readJson, requestFailed, reveal, verificationFailed } from "./internal/utils.ts"
+import { fromConfig } from "./internal/config.ts"
+import {
+  cacheSuccess,
+  httpFailure,
+  isRecord,
+  matchesIssuer,
+  readJson,
+  requestFailed,
+  utf8,
+  verificationFailed
+} from "./internal/utils.ts"
 import * as OAuth from "./OAuth.ts"
-import * as OAuthError from "./OAuthError.ts"
+import type * as OAuthError from "./OAuthError.ts"
 
 const IdTokenClaimsSchema = Schema.StructWithRest(
   Schema.Struct({
@@ -241,10 +250,13 @@ export const make = Effect.fnUntraced(function*<R = never>(
   never,
   HttpClient.HttpClient | SecureRandom.SecureRandom | Digest.Digest | Signature.Signature | Scope.Scope | R
 > {
-  const oauth = yield* OAuth.make(options)
   const httpClient = options.transformClient === undefined
     ? yield* HttpClient.HttpClient
     : options.transformClient(yield* HttpClient.HttpClient)
+  // Share one transformed client with `OAuth.make`.
+  const oauth = yield* OAuth.make({ ...options, transformClient: undefined }).pipe(
+    Effect.provideService(HttpClient.HttpClient, httpClient)
+  )
   const random = yield* SecureRandom.SecureRandom
   const digest = yield* Digest.Digest
   const signature = yield* Signature.Signature
@@ -255,7 +267,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
 
   const keySet: Effect.Effect<Jwks.Jwks["Service"], OAuthError.OAuthError> = options.jwks !== undefined
     ? Effect.succeed(options.jwks)
-    : yield* Effect.cachedWithTTL(
+    : yield* cacheSuccess(
       Effect.flatMap(oauth.server, (server) =>
         server.jwks_uri === undefined
           ? requestFailed("discovery", "The authorization server has no jwks_uri")
@@ -263,8 +275,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
             Effect.provideService(HttpClient.HttpClient, httpClient),
             Effect.provideService(Scope.Scope, scope),
             Effect.catch((cause) => requestFailed("discovery", "The jwks_uri is not supported", undefined, cause))
-          )),
-      (exit) => Exit.isSuccess(exit) ? Duration.infinity : Duration.zero
+          ))
     )
 
   const verifyIdToken: Client["Service"]["verifyIdToken"] = Effect.fnUntraced(function*(idToken, verifyOptions) {
@@ -272,7 +283,6 @@ export const make = Effect.fnUntraced(function*<R = never>(
     const jwks = yield* keySet
     const { claims, protectedHeader } = yield* Jwt.verifyWithKeySet(IdTokenClaimsSchema, idToken, {
       algorithms,
-      issuer: isIssuer === undefined ? server.issuer : undefined,
       audience: audiences,
       clockTolerance
     }).pipe(
@@ -280,7 +290,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
       Effect.provideService(Signature.Signature, signature),
       Effect.catch((cause) => verificationFailed("The ID token is invalid", cause))
     )
-    if (isIssuer !== undefined && !isIssuer(claims.iss)) {
+    if (!matchesIssuer(isIssuer, server.issuer, claims.iss)) {
       return yield* verificationFailed("The ID token issuer is not accepted")
     }
     if (protectedHeader.typ !== undefined && !/^(application\/)?jwt$/i.test(protectedHeader.typ)) {
@@ -313,7 +323,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
     if (verifyOptions?.accessToken !== undefined && claims.at_hash !== undefined) {
       const hash = yield* digest.digest(
         hashAlgorithm(protectedHeader.alg),
-        new TextEncoder().encode(reveal(verifyOptions.accessToken))
+        utf8(unwrap(verifyOptions.accessToken))
       )
       if (Base64Url.encode(hash.subarray(0, hash.length / 2)) !== claims.at_hash) {
         return yield* verificationFailed("The ID token at_hash does not match the access token")
@@ -378,7 +388,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
         return yield* requestFailed("userinfo", "The UserInfo response is invalid", response.status)
       }
       if (userInfoOptions?.subject !== undefined && body.sub !== userInfoOptions.subject) {
-        return yield* fail(new OAuthError.VerificationFailed({ description: "The UserInfo subject does not match" }))
+        return yield* verificationFailed("The UserInfo subject does not match")
       }
       return body as UserInfo
     })
@@ -419,23 +429,8 @@ export const layer = <R = never>(
  * @category layers
  * @since 4.2.0
  */
-export const layerConfig = (options: {
-  readonly issuer: Config.Config<string>
-  readonly clientId: Config.Config<string>
-  readonly clientSecret?: Config.Config<Redacted.Redacted<string>> | undefined
-  readonly transformClient?: ((client: HttpClient.HttpClient) => HttpClient.HttpClient) | undefined
-}): Layer.Layer<
+export const layerConfig = (options: OAuth.ConfigOptions): Layer.Layer<
   Client | OAuth.Client,
   Config.ConfigError,
   HttpClient.HttpClient | SecureRandom.SecureRandom | Digest.Digest | Signature.Signature
-> =>
-  Layer.effectContext(Effect.gen(function*() {
-    const clientSecret = options.clientSecret === undefined ? undefined : yield* options.clientSecret
-    const client = yield* make({
-      issuer: yield* options.issuer,
-      clientId: yield* options.clientId,
-      clientAuth: clientSecret === undefined ? ClientAuth.none : ClientAuth.secretBasic(clientSecret),
-      transformClient: options.transformClient
-    })
-    return Context.make(Client, client).pipe(Context.add(OAuth.Client, client))
-  }))
+> => Layer.unwrap(Effect.map(fromConfig(options), layer))

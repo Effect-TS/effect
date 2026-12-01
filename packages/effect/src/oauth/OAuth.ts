@@ -38,18 +38,28 @@ import type * as Config from "../Config.ts"
 import * as Context from "../Context.ts"
 import * as Digest from "../crypto/Digest.ts"
 import * as SecureRandom from "../crypto/SecureRandom.ts"
-import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Base64Url from "../encoding/Base64Url.ts"
-import * as Exit from "../Exit.ts"
 import * as HttpClient from "../http/HttpClient.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
+import { unwrap } from "../http/internal/urlParams.ts"
 import * as UrlParams from "../http/UrlParams.ts"
 import * as Layer from "../Layer.ts"
 import * as Redacted from "../Redacted.ts"
 import * as Schema from "../Schema.ts"
 import * as ClientAuth from "./ClientAuth.ts"
-import { fail, httpFailure, isRecord, optionalString, readJson, requestFailed, reveal } from "./internal/utils.ts"
+import { fromConfig } from "./internal/config.ts"
+import {
+  cacheSuccess,
+  fail,
+  httpFailure,
+  isRecord,
+  matchesIssuer,
+  optionalString,
+  readJson,
+  requestFailed,
+  utf8
+} from "./internal/utils.ts"
 import * as OAuthError from "./OAuthError.ts"
 
 /**
@@ -303,7 +313,7 @@ const discoverWith = Effect.fnUntraced(function*(
     }
     const invalid = invalidEndpoint(body)
     if (invalid !== undefined) return yield* requestFailed("discovery", invalid, status)
-    if (isIssuer === undefined ? body.issuer !== issuer : !isIssuer(body.issuer as string)) {
+    if (!matchesIssuer(isIssuer, issuer, body.issuer as string)) {
       return yield* requestFailed("discovery", "The discovery document is for another issuer", status)
     }
     return body as AuthorizationServer
@@ -323,15 +333,13 @@ const parseEndpoint = (value: unknown): URL | undefined => {
   }
 }
 
-const endpoints = ["issuer", "authorization_endpoint", "token_endpoint", "revocation_endpoint", "userinfo_endpoint"]
+const requiredEndpoints = ["issuer", "token_endpoint"]
+const optionalEndpoints = ["authorization_endpoint", "revocation_endpoint", "userinfo_endpoint"]
 
 const invalidEndpoint = (server: Readonly<Record<string, unknown>>): string | undefined => {
-  for (const key of endpoints) {
-    const optional = key !== "issuer" && key !== "token_endpoint"
-    if (!(optional && server[key] === undefined) && parseEndpoint(server[key]) === undefined) {
-      return `The ${key} is not an HTTPS URL`
-    }
-  }
+  const key = [...requiredEndpoints, ...optionalEndpoints.filter((key) => server[key] !== undefined)]
+    .find((key) => parseEndpoint(server[key]) === undefined)
+  return key === undefined ? undefined : `The ${key} is not an HTTPS URL`
 }
 
 // A redirect must not re-send client credentials.
@@ -349,7 +357,7 @@ const callbackParams = (input: CallbackInput): ReadonlyArray<readonly [string, s
     }
   }
   if (input instanceof URL) return [...input.searchParams]
-  return UrlParams.fromInput(input).params.map(([key, value]) => [key, reveal(value)] as const)
+  return UrlParams.fromInput(input).params.map(([key, value]) => [key, unwrap(value)] as const)
 }
 
 /**
@@ -383,10 +391,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
   const invalid = options.server === undefined ? undefined : invalidEndpoint(options.server)
   const server: Effect.Effect<AuthorizationServer, OAuthError.OAuthError> = options.server !== undefined
     ? invalid === undefined ? Effect.succeed(options.server) : requestFailed("discovery", invalid)
-    : yield* Effect.cachedWithTTL(
-      discoverWith(httpClient, options.issuer, isIssuer),
-      (exit) => Exit.isSuccess(exit) ? Duration.infinity : Duration.zero
-    )
+    : yield* cacheSuccess(discoverWith(httpClient, options.issuer, isIssuer))
 
   const post = Effect.fnUntraced(function*(
     endpoint: "token" | "revocation",
@@ -457,7 +462,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
       }
       const state = yield* randomString(random)
       const codeVerifier = yield* randomString(random)
-      const challenge = yield* digest.digest(Digest.sha256, new TextEncoder().encode(codeVerifier))
+      const challenge = yield* digest.digest(Digest.sha256, utf8(codeVerifier))
       const url = new URL(metadata.authorization_endpoint)
       for (
         const [key, value] of [
@@ -471,7 +476,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
           ...UrlParams.fromInput(authorizeOptions.parameters ?? []).params
         ] as const
       ) {
-        url.searchParams.append(key, reveal(value))
+        url.searchParams.append(key, unwrap(value))
       }
       return {
         url,
@@ -507,7 +512,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
         if (metadata.authorization_response_iss_parameter_supported === true) {
           return yield* fail(new OAuthError.CallbackRejected({ reason: "missingIssuer" }))
         }
-      } else if (isIssuer === undefined ? iss !== metadata.issuer : !isIssuer(iss)) {
+      } else if (!matchesIssuer(isIssuer, metadata.issuer, iss)) {
         return yield* fail(new OAuthError.CallbackRejected({ reason: "issuerMismatch" }))
       }
       const error = values.get("error")
@@ -571,6 +576,20 @@ export const layer = <R = never>(
   Layer.effect(Client, make(options))
 
 /**
+ * Configuration read by {@link layerConfig} and `Oidc.layerConfig`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface ConfigOptions {
+  readonly issuer: Config.Config<string>
+  readonly clientId: Config.Config<string>
+  readonly clientSecret?: Config.Config<Redacted.Redacted<string>> | undefined
+  readonly transformClient?: ((client: HttpClient.HttpClient) => HttpClient.HttpClient) | undefined
+}
+
+/**
  * Layer that provides the {@link Client} service from configuration. The
  * client authenticates with `client_secret_basic` when `clientSecret` is
  * given, and as a public client otherwise.
@@ -579,21 +598,7 @@ export const layer = <R = never>(
  * @category layers
  * @since 4.2.0
  */
-export const layerConfig = (options: {
-  readonly issuer: Config.Config<string>
-  readonly clientId: Config.Config<string>
-  readonly clientSecret?: Config.Config<Redacted.Redacted<string>> | undefined
-  readonly transformClient?: ((client: HttpClient.HttpClient) => HttpClient.HttpClient) | undefined
-}): Layer.Layer<Client, Config.ConfigError, HttpClient.HttpClient | SecureRandom.SecureRandom | Digest.Digest> =>
-  Layer.effect(
-    Client,
-    Effect.gen(function*() {
-      const clientSecret = options.clientSecret === undefined ? undefined : yield* options.clientSecret
-      return yield* make({
-        issuer: yield* options.issuer,
-        clientId: yield* options.clientId,
-        clientAuth: clientSecret === undefined ? ClientAuth.none : ClientAuth.secretBasic(clientSecret),
-        transformClient: options.transformClient
-      })
-    })
-  )
+export const layerConfig = (
+  options: ConfigOptions
+): Layer.Layer<Client, Config.ConfigError, HttpClient.HttpClient | SecureRandom.SecureRandom | Digest.Digest> =>
+  Layer.unwrap(Effect.map(fromConfig(options), layer))
