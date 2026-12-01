@@ -64,6 +64,18 @@ const scene = (page) =>
     }
   })
 
+// The host paints the copy, then raises or shrinks its frame, a task or a rendering frame after the DOM
+// changes. Sample until `ok` holds, or return the last scene for the failure.
+const settle = async (page, ok) => {
+  const until = Date.now() + 2_000
+  let now = await scene(page)
+  while (!ok(now) && Date.now() < until) {
+    await page.waitForTimeout(20)
+    now = await scene(page)
+  }
+  return now
+}
+
 await run("pause", async ({ browser, expect, failures, url }) => {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
   page.on("pageerror", (error) => failures.push("page error " + String(error)))
@@ -95,9 +107,11 @@ await run("pause", async ({ browser, expect, failures, url }) => {
   await frame.getByRole("button", { name: "Resume the live page" }).waitFor()
   await frame.locator(".row-button", { hasText: "ClickedOpenDialog" }).first()
     .click()
-  await page.waitForTimeout(150)
 
-  const paused = await scene(page)
+  const paused = await settle(
+    page,
+    (scene) => scene.copy?.dialog.popover === true && scene.panelOnTop
+  )
   expect(
     !paused.liveShown && paused.copy?.count === "Count 1",
     "the copy shows the entry while live is hidden",
@@ -123,15 +137,17 @@ await run("pause", async ({ browser, expect, failures, url }) => {
   await frame.getByRole("button", { name: "Close the inspector" }).click()
   await frame.getByRole("button", { name: "Open the Effect UI inspector" })
     .waitFor()
-  const collapsed = await scene(page)
+  const blocked = (scene) =>
+    JSON.stringify(scene.cursors.slice(0, 3)) ===
+      JSON.stringify([
+        "copy not-allowed",
+        "cover not-allowed",
+        "cover not-allowed"
+      ]) &&
+    scene.cursors[3].startsWith("frame ")
+  const collapsed = await settle(page, blocked)
   expect(
-    JSON.stringify(collapsed.cursors.slice(0, 3)) ===
-        JSON.stringify([
-          "copy not-allowed",
-          "cover not-allowed",
-          "cover not-allowed"
-        ]) &&
-      collapsed.cursors[3].startsWith("frame "),
+    blocked(collapsed),
     "with the panel closed, the copy, its dialog and its menu show not-allowed and the launcher keeps its cursors",
     collapsed
   )

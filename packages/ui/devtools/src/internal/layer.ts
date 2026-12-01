@@ -250,11 +250,16 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
         )
       })
       const resume = lock.withPermit(unpause)
+      // A paint's covers open in the copy's shadow root, out of sight of the panel's `toggle` listener. When the
+      // copy's popovers raised the panel before their covers opened, the paint raises it again.
+      let raised = 0
+      let raisePanel = () => {}
       const paint = (
         session: string,
         seq: number
       ): Effect.Effect<BrowserHost.Painted | undefined> =>
         lock.withPermit(Effect.uninterruptible(Effect.suspend(() => {
+          const before = raised
           const root = roots.get(session)
           const state = history.at(session, seq)
           if (root === undefined || state === undefined) return Effect.undefined
@@ -273,6 +278,7 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
                     skipped: painted.skipped
                   }
                 }
+                if (raised !== before) raisePanel()
                 changed()
                 return painted
               })
@@ -447,16 +453,20 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
 
         const root = inner.documentElement
         raise(frame)
-        // Wait until opening finishes, and ignore inspector elements to avoid a raise loop between inspectors.
-        const opened = (event: Event) => {
-          if (
-            !(event.target as Element).matches(
-              ":popover-open:not([data-effect-ui-devtools],[data-effect-ui-devtools-highlight])"
-            ) || !frame.isConnected
-          ) return
+        raisePanel = () => {
+          if (!frame.isConnected) return
+          raised++
           // Flush layout before raising the frame or Chromium can leave parts of the panel unclickable.
           root.getBoundingClientRect()
           raise(frame)
+        }
+        // Wait until opening finishes, and ignore inspector elements to avoid a raise loop between inspectors.
+        const opened = (event: Event) => {
+          if (
+            (event.target as Element).matches(
+              ":popover-open:not([data-effect-ui-devtools],[data-effect-ui-devtools-highlight])"
+            )
+          ) raisePanel()
         }
         document.addEventListener("toggle", opened, true)
         yield* Effect.addFinalizer(() => Effect.sync(() => document.removeEventListener("toggle", opened, true)))
