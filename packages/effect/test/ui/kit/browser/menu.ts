@@ -1,7 +1,7 @@
 import { Effect, Layer, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlScheduler } from "effect/ui/html"
-import { Combobox, Menu } from "effect/ui/kit"
+import { Combobox, Dialog, Menu } from "effect/ui/kit"
 
 const items = [
   { value: "apple", label: "Apple" },
@@ -10,23 +10,30 @@ const items = [
 
 const Message = UiSchema.TaggedEnum({
   Toggled: {
-    which: Schema.Literals(["menu", "combobox"]),
+    which: Schema.Literals(["menu", "combobox", "dialog"]),
     open: Schema.Boolean
   }
 })
-const toggle = (which: "menu" | "combobox") => ({
+const toggle = (which: "menu" | "combobox" | "dialog") => ({
   RequestedOpen: () => Message.Toggled({ which, open: true }),
   RequestedClose: () => Message.Toggled({ which, open: false })
 })
 const ignored = () => undefined
 
+const search = new URLSearchParams(location.search)
+const field = search.has("field")
+
 const Page = Html.component({
   name: "Page",
   props: Schema.Struct({ decline: Schema.Boolean }),
-  model: Schema.Struct({ menu: Schema.Boolean, combobox: Schema.Boolean }),
+  model: Schema.Struct({
+    menu: Schema.Boolean,
+    combobox: Schema.Boolean,
+    dialog: Schema.Boolean
+  }),
   message: Message
 }).make({
-  init: () => ({ menu: false, combobox: false }),
+  init: () => ({ menu: false, combobox: false, dialog: false }),
   update: {
     Toggled: ($, { open, which }) => $.evolve({ [which]: open && !$.props.decline })
   },
@@ -36,7 +43,8 @@ const Page = Html.component({
         props: { open: model.menu, items },
         onEmit: {
           ...toggle("menu"),
-          Picked: ignored,
+          // A pick opens a dialog, as an item such as "Settings…" does.
+          Picked: () => Message.Toggled({ which: "dialog", open: true }),
           Highlighted: ignored,
           RequestedQuery: ignored,
           Settled: ignored
@@ -49,6 +57,21 @@ const Page = Html.component({
             menu.positioner(h.div).children(
               menu.popup(h.div.class("popup")).children(
                 ...items.map(({ label, value }) => menu.item({ element: h.div, value }).children(label))
+              )
+            )
+          )
+      }),
+      Dialog(h, {
+        props: { open: model.dialog },
+        onEmit: { ...toggle("dialog"), Settled: ignored },
+        view: (dialog) =>
+          h.div(
+            dialog.portal(h.div)?.children(
+              dialog.popup(h.div).children(
+                field
+                  ? h.input.attr("id", "first")
+                  : h.button.attr("id", "first").children("First"),
+                dialog.close(h.button.attr("id", "close")).children("Close")
               )
             )
           )
@@ -88,7 +111,7 @@ const Page = Html.component({
 
 BrowserHost.mount(
   Page,
-  { decline: new URLSearchParams(location.search).has("decline") },
+  { decline: search.has("decline") },
   document.getElementById("root")!
 ).pipe(
   // Mount during mousedown, before the browser's default focus action.

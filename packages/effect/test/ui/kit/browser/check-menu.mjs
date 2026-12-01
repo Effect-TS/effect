@@ -1,4 +1,5 @@
 import { run } from "../../../../../ui/devtools/test/browser/run.mts"
+import { focusRings, ringed } from "./focus-rings.mts"
 
 await run("menu", async ({ browser, expect, failures, url }) => {
   const page = await browser.newPage({ viewport: { width: 800, height: 600 } })
@@ -37,4 +38,45 @@ await run("menu", async ({ browser, expect, failures, url }) => {
       focused
     )
   }
+
+  const banana = () => page.getByRole("menuitem", { name: "Banana" })
+  const pointer = await focusRings(page, url + "menu.html", [
+    () => page.locator("#menu").click(),
+    () => banana().hover(),
+    () => banana().click(),
+    () => page.locator("#close").click()
+  ])
+  expect(
+    ringed(pointer, true).length === 0 && pointer.at(-1)?.[0] === "#menu" &&
+      ringed(pointer, false).includes("#first"),
+    "A pointer open, hover and pick, and the dialog the pick opens, draw no " +
+      "focus ring, through to the trigger after the dialog closes",
+    pointer
+  )
+
+  const keyboard = await focusRings(
+    page,
+    url + "menu.html",
+    ["Tab", "Enter", "ArrowDown", "Enter", "Escape"].map((key) => () =>
+      page.keyboard.press(key)
+    )
+  )
+  expect(
+    ringed(keyboard, false).length === 0 && keyboard.at(-1)?.[0] === "#menu" &&
+      ringed(keyboard, true).includes("#first"),
+    "A keyboard open, move and pick, and the dialog the pick opens, draw a " +
+      "focus ring, through to the trigger after Escape",
+    keyboard
+  )
+
+  // A text field rings however focus reached it.
+  const field = await focusRings(page, url + "menu.html?field", [
+    () => page.locator("#menu").click(),
+    () => banana().click()
+  ])
+  expect(
+    ringed(field, true).includes("#first"),
+    "A text field a pointer pick's dialog focuses draws a focus ring",
+    field
+  )
 }, { root: import.meta.dirname })
