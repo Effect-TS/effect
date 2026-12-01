@@ -17,6 +17,7 @@ class Running {
   readonly rec: Kernel.Rec
   mount: Mount.Any
   args: mountArgs.MountArgs | undefined = undefined
+  pendingArgs = false
   fiber: Fiber.Fiber<unknown, unknown> | undefined = undefined
   cut: (<A>(f: () => A) => A) | undefined = undefined
   ctx: Context.Context<any> | undefined = undefined
@@ -120,9 +121,15 @@ class Running {
     if (previous === mount) return
     this.mount = mount
     const args = this.args
-    if (args !== undefined && !previous["~sameArgs"](mount)) {
-      inlined(() => mount["~args"].publish(args, mount.args))
-    }
+    if (args === undefined || this.pendingArgs || previous["~sameArgs"](mount)) return
+    this.pendingArgs = true
+    atCommit(this.rec.inst.tree, mount, () => {
+      this.pendingArgs = false
+      const latest = this.mount
+      if (this.cut === undefined && !previous["~sameArgs"](latest)) {
+        inlined(() => latest["~args"].publish(args, latest.args))
+      }
+    })
   }
   stop(): void {
     if (this.cut !== undefined) return
@@ -153,10 +160,13 @@ export const attach = (mount: Mount.Any, rec: Kernel.Rec): void => {
   const next = new Running(rec, mount)
   running.set(rec, next)
   const from = follow(tree)
-  const start = () => next.start(from)
+  atCommit(tree, mount, () => next.start(from))
+}
+
+const atCommit = (tree: Kernel.Tree, mount: Mount.Any, run: () => void): void => {
   if (mount.beforeCommit === true && tree.scheduled) {
-    ;(tree.committing ??= []).push(start)
-  } else afterCommit(tree, start)
+    ;(tree.committing ??= []).push(run)
+  } else afterCommit(tree, run)
 }
 
 const still = (mount: Mount.Any, rec: Kernel.Rec): void => {

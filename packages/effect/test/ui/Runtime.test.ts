@@ -5462,40 +5462,42 @@ describe("Runtime", () => {
         provideHost
       ))
 
-    it.effect("a beforeCommit mount starts before the host's commit, and another after it", () => {
+    it.effect("mounts start and publish new args on their side of the host commit", () => {
       const order: Array<string> = []
       const host = TestHost.makeHost()
-      const Before = Mount.make(
-        "Before",
-        { args: {}, beforeCommit: true },
-        () => Effect.sync(() => (order.push("before"), Component.noop))
-      )
-      const After = Mount.make(
-        "After",
-        { args: {} },
-        () => Effect.sync(() => (order.push("after"), Component.noop))
-      )
-      const Msg = UiSchema.TaggedEnum({ Show: {} })
-      const Shows = Component.define({
-        name: "Shows",
-        model: Schema.Boolean,
+      const track = (name: string, beforeCommit: boolean) =>
+        Mount.make(
+          name,
+          { args: { n: Schema.Number }, beforeCommit },
+          (_node, _args, changes) =>
+            Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`${name} ${n}`)))
+              .pipe(Effect.as(Component.noop))
+        )
+      const Before = track("before", true)
+      const After = track("after", false)
+      const Msg = UiSchema.TaggedEnum({ Advance: {} })
+      const Counter = Component.define({
+        name: "Counter",
+        model: Schema.Number,
         message: Msg,
         elements: Tiny
       }).make({
-        init: () => false,
-        update: () => true,
-        view: (h, shown) =>
-          shown
-            ? h.box(h.field.onMount(After()), h.field.onMount(Before()))
+        init: () => 0,
+        update: ($) => $.model + 1,
+        view: (h, n) =>
+          n > 0
+            ? h.box(h.field.onMount(After({ n })), h.field.onMount(Before({ n })))
             : h.box()
       })
       return Effect.gen(function*() {
-        const root = yield* TestHost.mount(Shows, {})
+        const root = yield* TestHost.mount(Counter, {})
         yield* TestHost.settle
         order.length = 0
-        root.send(Msg.Show())
+        root.send(Msg.Advance())
         yield* TestHost.settle
-        assert.deepStrictEqual(order, ["before", "commit", "after"])
+        root.send(Msg.Advance())
+        yield* TestHost.settle
+        assert.deepStrictEqual(order, ["before 1", "commit", "after 1", "before 2", "commit", "after 2"])
       }).pipe(
         Effect.provide(
           Renderer.layer({

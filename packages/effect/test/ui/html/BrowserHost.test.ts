@@ -5036,19 +5036,19 @@ describe("BrowserHost", { concurrent: false }, () => {
       expect(interruptors).toEqual([[closer], [closer]])
     }).pipe(Effect.scoped))
 
-  it.effect("runs a mount's start, new args and release in the task that commits them", () =>
+  it.effect("runs a mount's start and new args with the DOM from that commit", () =>
     Effect.gen(function*() {
       const log: Array<string> = []
       const Logged = Mount.make(
         "Logged",
         { args: { n: Schema.Number } },
-        (_node, _args, changes) =>
+        (node: HTMLParagraphElement, _args, changes) =>
           Effect.addFinalizer(() => Effect.sync(() => log.push("release")))
             .pipe(
               Effect.andThen(
                 Stream.runForEach(
                   changes,
-                  ({ n }) => Effect.sync(() => log.push(`args ${n}`))
+                  ({ n }) => Effect.sync(() => log.push(`args ${n}, sibling ${node.nextElementSibling?.textContent}`))
                 )
               ),
               Effect.as(Component.noop)
@@ -5064,7 +5064,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         view: (h, n) =>
           n === null
             ? h.span("none")
-            : h.p.onMount(Logged({ n })).children("held")
+            : h.div(h.p.onMount(Logged({ n })).children("held"), h.span(String(n)))
       })
       const app = yield* container
       const root = yield* BrowserHost.mountEffect(Page, {}, app)
@@ -5075,8 +5075,49 @@ describe("BrowserHost", { concurrent: false }, () => {
           await Promise.resolve()
         }
       })
-      expect(log).toEqual(["args 1", "args 2", "release"])
+      expect(log).toEqual(["args 1, sibling 1", "args 2, sibling 2", "release"])
     }).pipe(Effect.scoped, Effect.provide(HtmlScheduler.layer({ budget: 0 }))))
+
+  it.effect.each([false, true])(
+    "only delivers the last args of a commit (mount removed: %s)",
+    (removed) =>
+      Effect.gen(function*() {
+        const seen: Array<number> = []
+        const Observe = Mount.make(
+          "Observe",
+          { args: { n: Schema.Number } },
+          (_node, _args, changes) =>
+            Stream.runForEach(changes, ({ n }) => Effect.sync(() => seen.push(n)))
+              .pipe(Effect.as(Component.noop))
+        )
+        const Remove = Mount.make(
+          "Remove",
+          { beforeCommit: true },
+          () => Effect.succeed(2)
+        )
+        const Page = Html.component({
+          name: "Page",
+          model: Schema.Number,
+          message: Schema.Number
+        }).make({
+          init: () => 0,
+          update: (_, message) => message,
+          view: (h, n) =>
+            h.div(
+              n < 2 || !removed ? h.p.onMount(Observe({ n })).children("observed") : null,
+              n === 1 ? h.span.onMount(Remove()).children("remove") : null
+            )
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Page, {}, app)
+        yield* tick
+        root.send(1)
+        yield* tick
+
+        expect(root.model()).toBe(2)
+        expect(seen).toEqual(removed ? [0] : [0, 2])
+      }).pipe(Effect.scoped)
+  )
 
   it.effect(
     "a click's Commands start before its listener returns, each running until its first wait",
