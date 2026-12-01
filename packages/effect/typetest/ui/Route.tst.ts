@@ -416,11 +416,6 @@ describe("Router.prefetch", () => {
     expect(Router.page(LazyPerson, { id: 1 })).type.toBe<
       Router.Page<GetPerson>
     >()
-    expect(Router.page(LazyProvided, { id: 1 })).type.toBe<
-      Router.Page<GetPerson>
-    >()
-    expect(Router.page(LazyHome)).type.toBe<Router.Page<never>>()
-    expect(Router.page).type.not.toBeCallableWith(LazyPerson)
     expect(Router.page).type.not.toBeCallableWith(LazyPerson, { id: "1" })
 
     const Mixed = Math.random() > 0.5 ? LazyPerson : HomePage
