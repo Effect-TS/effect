@@ -596,7 +596,7 @@ describe("HtmlHydrate", () => {
       ])
     }).pipe(Effect.scoped))
 
-  it.effect("creates an SVG child the server's HTML lacks in the SVG namespace, and leaves SVG forms' submits alone", () =>
+  it.effect("creates an SVG child the server's HTML lacks in the SVG namespace, and leaves SVG and MathML forms' submits alone", () =>
     Effect.gen(function*() {
       const Icon = Html.component({
         name: "Icon",
@@ -606,11 +606,14 @@ describe("HtmlHydrate", () => {
         init: () => null,
         update: ($) => $.model,
         view: (h) =>
-          h.el(
-            "svg",
-            h.el("title", "Chart"),
-            h.form.attr("method", "dialog"),
-            h.el("FORM").attr("method", "dialog")
+          h.div(
+            h.el(
+              "svg",
+              h.el("title", "Chart"),
+              h.form.attr("method", "dialog"),
+              h.el("FORM").attr("method", "dialog")
+            ),
+            h.el("math", h.form.attr("method", "dialog"))
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Icon, {})
@@ -620,15 +623,21 @@ describe("HtmlHydrate", () => {
       )
       assert.notStrictEqual(html, rendered.html)
       const app = yield* container(html)
+      // The test DOM parses <math> children as HTML, so build the MathML form a browser would.
+      const math = app.querySelector("math")!
+      const mathForm = document.createElementNS("http://www.w3.org/1998/Math/MathML", "form")
+      mathForm.setAttribute("method", "dialog")
+      math.replaceChildren(mathForm)
       yield* HtmlHydrate.hydrateEffect(Icon, {}, app, rendered.state)
       assert.strictEqual(
         app.querySelector("title")!.namespaceURI,
         "http://www.w3.org/2000/svg"
       )
-      for (const form of app.querySelector("svg")!.children) {
+      assert.strictEqual(math.firstElementChild, mathForm)
+      for (const form of [...app.querySelector("svg")!.children, mathForm]) {
         const submit = new Event("submit", { bubbles: true, cancelable: true })
         form.dispatchEvent(submit)
-        assert.isFalse(submit.defaultPrevented, form.nodeName)
+        assert.isFalse(submit.defaultPrevented, form.nodeName + " " + form.namespaceURI)
       }
     }).pipe(Effect.scoped))
 
