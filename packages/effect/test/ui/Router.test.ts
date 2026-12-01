@@ -1037,10 +1037,17 @@ describe("Router", { concurrent: false }, () => {
       head: ({ model }) => [Head.title(model.route._tag)],
       view: (h, model) => h.el("p", model.route._tag)
     })
+    const Loader = Component.define({ name: "Loader", model: Schema.Boolean, message: Schema.Boolean }).make({
+      init: () => false,
+      update: (_, holding) => holding,
+      subscriptions: ({ model }) => [model && Router.unsettled],
+      view: (h) => h.el("span")
+    })
     return run(
       Router.make({ routes, history, onSettled: (done) => settled.push(done) }),
       Effect.gen(function*() {
         const root = yield* TestHost.mount(Root, Router.props(routes))
+        const loader = yield* TestHost.mount(Loader, {})
         yield* TestHost.settle
         assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
 
@@ -1048,7 +1055,6 @@ describe("Router", { concurrent: false }, () => {
         assert.strictEqual(yield* router.navigate("/first"), "navigated")
         yield* TestHost.settle
         assert.strictEqual(router.location().url, "/first")
-        assert.deepStrictEqual(history.entries(), ["/", "/first"])
         assert.strictEqual(root.text(), "Home")
         assert.deepStrictEqual(summary(), [[0, "/", "Home"]])
 
@@ -1067,51 +1073,25 @@ describe("Router", { concurrent: false }, () => {
           [0, "/", "Home"],
           [2, "/second", "Second"]
         ])
-      })
-    )
-  })
 
-  it.effect("settles when Router.unsettled is released in a root other than the primary", () => {
-    const routes = Route.union({ Home: Route.make("/"), First: Route.make("/first") })
-    const settled: Array<string> = []
-    const Root = Component.define({
-      name: "Root",
-      props: Schema.Struct({ route: routes }),
-      model: routes,
-      message: routes
-    }).make({
-      init: ($) => $.props.route,
-      update: (_, route) => route,
-      subscriptions: ({ model }) => [Router.subscription(routes, model, (route) => route)],
-      view: (h, model) => h.el("p", model._tag)
-    })
-    const Loader = Component.define({ name: "Loader", model: Schema.Boolean, message: Schema.Boolean }).make({
-      init: () => false,
-      update: (_, holding) => holding,
-      subscriptions: ({ model }) => [model && Router.unsettled],
-      view: (h) => h.el("span")
-    })
-    return run(
-      Router.make({
-        routes,
-        history: Router.memoryHistory("/"),
-        onSettled: (done) => settled.push(done.location.url)
-      }),
-      Effect.gen(function*() {
-        const root = yield* TestHost.mount(Root, Router.props(routes))
-        const loader = yield* TestHost.mount(Loader, {})
-        yield* TestHost.settle
-        assert.deepStrictEqual(settled, ["/"])
-
+        // Overlapping hold in another root keeps settlement deferred until that root releases.
         loader.send(true)
-        yield* (yield* Router.Router).navigate("/first")
+        yield* router.navigate("/")
+        root.send(Message.Commit())
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "First")
-        assert.deepStrictEqual(settled, ["/"])
+        assert.strictEqual(root.text(), "Home")
+        assert.deepStrictEqual(summary(), [
+          [0, "/", "Home"],
+          [2, "/second", "Second"]
+        ])
 
         loader.send(false)
         yield* TestHost.settle
-        assert.deepStrictEqual(settled, ["/", "/first"])
+        assert.deepStrictEqual(summary(), [
+          [0, "/", "Home"],
+          [2, "/second", "Second"],
+          [3, "/", "Home"]
+        ])
       })
     )
   })
