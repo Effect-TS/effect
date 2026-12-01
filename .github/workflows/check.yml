@@ -52,9 +52,11 @@ jobs:
       matrix:
         include:
           # CI type checks with the official compiler; `pnpm check` runs tsrs locally.
+          # One project at a time with two checkers, so tsc stays within this
+          # runner's memory.
           - name: Check
             deno: ""
-            command: pnpm check-tsc
+            command: pnpm check-tsc --builders 1 --checkers 2
           - name: Deno
             deno: v2.9.6
             command: deno check .
@@ -165,29 +167,46 @@ jobs:
             deno: ""
             bun: ""
             # The full suite exceeds Node's default ~2 GiB heap on this runner.
-            command: NODE_OPTIONS=--max-old-space-size=4096 pnpm test --max-concurrency=10
+            # The effect/ui suites run in jobs of their own below, as one run of
+            # everything exceeds this runner's memory.
+            command: EFFECT_UI_TESTS=0 NODE_OPTIONS=--max-old-space-size=4096 pnpm test --max-concurrency=10
           # Node 25 and older handle upgrade request bodies differently.
           - runtime: Node 24 (platform-node)
             node: 24
             deno: ""
             bun: ""
             command: pnpm vitest run --project @effect/platform-node --max-concurrency=10
-          # The effect/ui tests again under each render flush policy (see `TestHost.layer`).
-          - runtime: Node (effect/ui flush policies)
+          # The effect/ui tests under each render flush policy (see `TestHost.layer`).
+          - runtime: Node (effect/ui, flush queued)
             node: ""
             deno: ""
             bun: ""
-            command: |
-              for flush in first last 1; do
-                export EFFECT_UI_TEST_FLUSH=$flush
-                pnpm vitest run --project effect test/ui --max-concurrency=10 || exit 1
-                pnpm vitest run --project "@effect/ui-*" --max-concurrency=10 || exit 1
-              done
+            flush: queued
+            command: pnpm test-ui
+          - runtime: Node (effect/ui, flush first)
+            node: ""
+            deno: ""
+            bun: ""
+            flush: first
+            command: pnpm test-ui
+          - runtime: Node (effect/ui, flush last)
+            node: ""
+            deno: ""
+            bun: ""
+            flush: last
+            command: pnpm test-ui
+          - runtime: Node (effect/ui, flush 1)
+            node: ""
+            deno: ""
+            bun: ""
+            flush: "1"
+            command: pnpm test-ui
+          # `deno check` skips effect/ui too; Node and Bun run its tests.
           - runtime: Deno
             deno: v2.9.6
             bun: ""
             pg-lifecycle: true
-            command: deno task test --max-concurrency=10
+            command: EFFECT_UI_TESTS=0 deno task test --max-concurrency=10
           - runtime: Bun
             deno: ""
             bun: 1.4.5
@@ -215,6 +234,8 @@ jobs:
       - name: Test
         if: ${{ !matrix.pg-lifecycle }}
         run: ${{ matrix.command }}
+        env:
+          EFFECT_UI_TEST_FLUSH: ${{ matrix.flush }}
       - name: Test with PostgreSQL lifecycle capture
         if: matrix.pg-lifecycle
         shell: bash

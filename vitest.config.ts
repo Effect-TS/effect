@@ -13,6 +13,9 @@ const integrationTestsEnabled = process.env.EFFECT_INTEGRATION_TESTS === "1"
 // Set EFFECT_MSSQL_INTEGRATION_TESTS=0 to skip only the MSSQL integration tests.
 const mssqlIntegrationTestsDisabled = integrationTestsEnabled && process.env.EFFECT_MSSQL_INTEGRATION_TESTS === "0"
 const clusterTestsEnabled = process.env.EFFECT_CLUSTER_TESTS === "1"
+// Set EFFECT_UI_TESTS=0 to skip the effect/ui suites, so CI can run them in a
+// process of their own and keep each run's memory within its runner.
+const uiTestsEnabled = process.env.EFFECT_UI_TESTS !== "0"
 
 const project = (
   name: string,
@@ -51,19 +54,22 @@ export const exclude = [
   "**/coverage/**",
   "**/test/utils/**",
   "**/test/cluster-integration/**",
+  ...(!uiTestsEnabled ? ["**/test/ui/**"] : []),
   ...(!integrationTestsEnabled ? ["**/*.integration.test.{ts,tsx}"] : []),
   "**/*.d.ts",
   "**/*.config.*",
   "**/vitest.*"
 ]
 
-// These suites install schema compilers into the global registry, which
-// cannot be undone, so each file needs its own module graph.
+// Each of these files needs its own module graph: the schema suites install
+// compilers into the global registry, which cannot be undone, and the
+// effect/ui/kit suites leave DOM state behind that breaks later kit files.
 const effectIsolatedTests = [
   "test/schema/HMR.test.ts",
   "test/schema/SchemaAOTCompiler*.test.ts",
   "test/schema/SchemaCompiler*.test.ts",
-  "test/schema/SchemaJITCompiler*.test.ts"
+  "test/schema/SchemaJITCompiler*.test.ts",
+  "test/ui/kit/**/*.test.ts"
 ]
 
 const shared: ViteUserConfig = {
@@ -164,8 +170,8 @@ export default defineConfig({
       }),
       ...project("@effect/opentelemetry", "packages/opentelemetry"),
       // The UI host packages run on Node: NativeVitest needs Node's module hooks and OpenTUI needs its FFI.
-      ...project("@effect/ui-devtools", "packages/ui/devtools", isNode),
-      ...project("@effect/ui-native", "packages/ui/native", isNode, {
+      ...project("@effect/ui-devtools", "packages/ui/devtools", isNode && uiTestsEnabled),
+      ...project("@effect/ui-native", "packages/ui/native", isNode && uiTestsEnabled, {
         plugins: [NativeVitest.plugin()],
         // A setup file loading the kit, in order, checks that the plugin's
         // hooks are installed before any setup file runs.
@@ -174,7 +180,7 @@ export default defineConfig({
           sequence: { setupFiles: "list" }
         }
       }),
-      ...project("@effect/ui-opentui", "packages/ui/opentui", isNode, {
+      ...project("@effect/ui-opentui", "packages/ui/opentui", isNode && uiTestsEnabled, {
         test: { execArgv: ["--experimental-ffi"] }
       }),
       ...project("@effect/platform-browser", "packages/platform/browser", true, {
