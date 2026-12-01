@@ -39,9 +39,7 @@ jobs:
             exit 1
           fi
 
-  # Each type check takes several minutes, so they run in parallel instead of
-  # sharing one job's timeout. The timeout allows for runners that are 2-3x
-  # slower than usual.
+  # Separate timeout budgets leave headroom for runners that are 2-3x slower than usual.
   types-matrix:
     name: Types (${{ matrix.name }})
     runs-on: namespace-profile-linux-small
@@ -61,7 +59,7 @@ jobs:
           - name: Deno
             deno: v2.9.6
             command: deno check .
-          # One job per TypeScript version in the `test-types` target; keep them in sync.
+          # Keep these versions in sync with the `test-types` target in package.json.
           - name: Tests TS 5.9
             deno: ""
             command: pnpm test-types --target 5.9
