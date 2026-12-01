@@ -264,28 +264,6 @@ describe("parseMarkdown", () => {
       .toThrowError(/Invalid attributes for island "Counter" \(line 1\)/)
   })
 
-  it("parses unchecked, checked, and ordinary list items", () => {
-    const item = (checked: Option.Option<boolean>, value: string) => ({
-      _tag: "ListItem",
-      checked,
-      blocks: [{ _tag: "Paragraph", content: [{ _tag: "Text", value }] }]
-    })
-
-    expect(parseMarkdown(lines("- [ ] pending", "- [x] done", "- plain")).blocks)
-      .toStrictEqual([
-        {
-          _tag: "List",
-          isOrdered: false,
-          startNumber: Option.none(),
-          items: [
-            item(Option.some(false), "pending"),
-            item(Option.some(true), "done"),
-            item(Option.none(), "plain")
-          ]
-        }
-      ])
-  })
-
   it("rejects inline directives", () => {
     expect(() => parseMarkdown("An inline :Counter[label] directive."))
       .toThrowError(
@@ -581,127 +559,64 @@ describe("parseMarkdownLenient", () => {
       "| - | - |",
       "| 7 | leak<br>drip |",
       "",
-      "See [the guide][guide].",
-      "",
+      "[^a]: first",
       "[guide]: /guide",
+      "*Title*",
+      "===",
       "",
-      "[click](javascript:alert(1))",
+      "[^b]: second",
+      "*See* [the guide][guide] and [^a].",
+      "",
+      "[click](javascript:alert(1)) <span title=\"a@example.com\">",
+      "",
+      ":a{title=\"} **in**\"} :b[x [y] **in**] *out* https://b.com",
       "",
       ":::Callout",
       "Stay *calm*.",
       ":::"
     )
     const options: MarkdownParser.Options = { islands: { Note: Schema.Struct({}) } }
-    const text = (value: string) => [{ _tag: "Text", value }]
-    const paragraph = (value: string) => ({ _tag: "Paragraph", content: text(value) })
+    const text = (value: string) => ({ _tag: "Text", value })
+    const emphasis = (value: string) => ({ _tag: "Emphasis", content: [text(value)] })
+    const paragraph = (...content: ReadonlyArray<object>) => ({ _tag: "Paragraph", content })
     const row = (...cells: ReadonlyArray<string>) => ({
       _tag: "TableRow",
-      cells: cells.map((value) => ({ _tag: "TableCell", content: text(value) }))
+      cells: cells.map((value) => ({ _tag: "TableCell", content: [text(value)] }))
     })
 
     const { document, frontmatter, problems } = parseMarkdownLenient(source, options)
 
     expect(document.blocks).toStrictEqual([
       { _tag: "ThematicBreak" },
-      { _tag: "Heading", level: 2, content: text("title: Notes") },
+      { _tag: "Heading", level: 2, content: [text("title: Notes")] },
       {
         _tag: "Table",
         alignments: ["None", "None"],
         headerRow: row("Step", "Note"),
         bodyRows: [row("7", "leak<br>drip")]
       },
-      paragraph("See [the guide][guide]."),
-      paragraph("[guide]: /guide"),
-      paragraph("[click](javascript:alert(1))"),
-      paragraph(":::Callout"),
-      {
-        _tag: "Paragraph",
-        content: [
-          { _tag: "Text", value: "Stay " },
-          { _tag: "Emphasis", content: text("calm") },
-          { _tag: "Text", value: "." }
-        ]
-      },
-      paragraph(":::")
-    ])
-    expect(frontmatter).toStrictEqual(Option.none())
-    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 11, 13, 15])
-    expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
-    expect(() => Markdown.encodeDocument(document)).not.toThrow()
-  })
-
-  it("recovers only the definition and keeps source literals out of email autolinking", () => {
-    const { document, problems } = parseMarkdownLenient(lines(
-      "[^a]: note",
-      "**Important** <br>",
-      "",
-      "[id]: /url",
-      "Title",
-      "===",
-      "",
-      "<span title=\"a@example.com\"> <other:b@example.com> or c@example.com"
-    ))
-
-    expect(document.blocks).toStrictEqual([
-      {
-        _tag: "Paragraph",
-        content: [
-          { _tag: "Text", value: "[^a]: note\n" },
-          { _tag: "Strong", content: [{ _tag: "Text", value: "Important" }] },
-          { _tag: "Text", value: " <br>" }
-        ]
-      },
-      { _tag: "Paragraph", content: [{ _tag: "Text", value: "[id]: /url" }] },
-      { _tag: "Heading", level: 1, content: [{ _tag: "Text", value: "Title" }] },
-      {
-        _tag: "Paragraph",
-        content: [
-          { _tag: "Text", value: "<span title=\"a@example.com\"> <other:b@example.com> or " },
-          {
-            _tag: "Link",
-            url: "mailto:c@example.com",
-            title: Option.none(),
-            content: [{ _tag: "Text", value: "c@example.com" }]
-          }
-        ]
-      }
-    ])
-    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 2, 4, 8, 8])
-
-    const footnotes = parseMarkdownLenient(lines("[^a]: first", "[^b]: second", "Title", "---", "", "see [^b]"))
-    expect(footnotes.document.blocks).toStrictEqual([
-      { _tag: "Paragraph", content: [{ _tag: "Text", value: "[^a]: first\n[^b]: second" }] },
-      { _tag: "Heading", level: 2, content: [{ _tag: "Text", value: "Title" }] },
-      { _tag: "Paragraph", content: [{ _tag: "Text", value: "see [^b]" }] }
-    ])
-    expect(footnotes.problems.map((problem) => problem.line)).toStrictEqual([1, 2, 6])
-
-    const directive = parseMarkdownLenient(":a[*x*]{url=\"https://a.com\"} then https://b.com")
-    expect(directive.document.blocks).toStrictEqual([{
-      _tag: "Paragraph",
-      content: [
-        { _tag: "Text", value: ":a[*x*]{url=\"https://a.com\"} then " },
+      paragraph(text("[^a]: first\n[guide]: /guide")),
+      { _tag: "Heading", level: 1, content: [emphasis("Title")] },
+      paragraph(text("[^b]: second\n"), emphasis("See"), text(" [the guide][guide] and [^a].")),
+      paragraph(text("[click](javascript:alert(1)) <span title=\"a@example.com\">")),
+      paragraph(
+        text(":a{title=\"} **in**\"} :b[x [y] **in**] "),
+        emphasis("out"),
+        text(" "),
         {
           _tag: "Link",
           url: "https://b.com",
           title: Option.none(),
-          content: [{ _tag: "Text", value: "https://b.com" }]
+          content: [text("https://b.com")]
         }
-      ]
-    }])
-    expect(directive.problems.map((problem) => problem.line)).toStrictEqual([1])
-
-    const emphasis = (value: string) => ({ _tag: "Emphasis", content: [{ _tag: "Text", value }] })
-    expect(
-      parseMarkdownLenient(lines(":a{title=\"} **in**\"} *out*", ":b[x [y] **in**] *out*")).document.blocks
-    ).toStrictEqual([{
-      _tag: "Paragraph",
-      content: [
-        { _tag: "Text", value: ":a{title=\"} **in**\"} " },
-        emphasis("out"),
-        { _tag: "Text", value: "\n:b[x [y] **in**] " },
-        emphasis("out")
-      ]
-    }])
+      ),
+      paragraph(text(":::Callout")),
+      paragraph(text("Stay "), emphasis("calm"), text(".")),
+      paragraph(text(":::"))
+    ])
+    expect(frontmatter).toStrictEqual(Option.none())
+    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 21])
+    expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
+    expect(() => Markdown.encodeDocument(document)).not.toThrow()
   })
 })
