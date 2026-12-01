@@ -2,7 +2,8 @@ import { run } from "./run.mts"
 
 const scene = (page) =>
   page.evaluate(() => {
-    const live = document.getElementById("root")
+    const root = document.getElementById("root")
+    const live = root.shadowRoot?.firstElementChild ?? root
     const copy = live.nextElementSibling?.shadowRoot
       ? live.nextElementSibling
       : null
@@ -76,10 +77,9 @@ const settle = async (page, ok) => {
   return now
 }
 
-await run("pause", async ({ browser, expect, failures, url }) => {
-  const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
-  page.on("pageerror", (error) => failures.push("page error " + String(error)))
-  await page.goto(url + "pause.html")
+// Logs a few entries, then opens the panel at the last ClickedCount.
+const visit = async (page, url) => {
+  await page.goto(url)
   await page.waitForSelector("body[data-ready]", { state: "attached" })
 
   await page.getByRole("button", { name: "Count 0" }).click()
@@ -95,6 +95,32 @@ await run("pause", async ({ browser, expect, failures, url }) => {
     .click()
   await frame.getByRole("dialog", { name: "Effect UI inspector" }).waitFor()
   await frame.locator(".row-button", { hasText: "ClickedCount" }).last().click()
+  return frame
+}
+
+// Pauses at the entry that opened the dialog, so the copy shows it and the menu.
+const pause = async (page, frame) => {
+  await frame.getByRole("button", { name: "Time travel", exact: true }).click({
+    timeout: 5_000
+  })
+  await frame.getByRole("button", { name: "Resume the live page" }).waitFor()
+  await frame.locator(".row-button", { hasText: "ClickedOpenDialog" }).first()
+    .click()
+  return settle(
+    page,
+    (scene) => scene.copy?.dialog.popover === true && scene.panelOnTop
+  )
+}
+
+await run("pause", async ({ browser, expect, failures, url }) => {
+  const open = async (path) => {
+    const page = await browser.newPage({
+      viewport: { width: 1200, height: 800 }
+    })
+    page.on("pageerror", (error) => failures.push("page error " + String(error)))
+    return [page, await visit(page, url + path)]
+  }
+  const [page, frame] = await open("pause.html")
   const travel = frame.getByRole("button", { name: "Time travel", exact: true })
   const tooltip = await travel.getAttribute("title")
   expect(
@@ -103,15 +129,7 @@ await run("pause", async ({ browser, expect, failures, url }) => {
     tooltip
   )
   const before = await scene(page)
-  await travel.click({ timeout: 5_000 })
-  await frame.getByRole("button", { name: "Resume the live page" }).waitFor()
-  await frame.locator(".row-button", { hasText: "ClickedOpenDialog" }).first()
-    .click()
-
-  const paused = await settle(
-    page,
-    (scene) => scene.copy?.dialog.popover === true && scene.panelOnTop
-  )
+  const paused = await pause(page, frame)
   expect(
     !paused.liveShown && paused.copy?.count === "Count 1",
     "the copy shows the entry while live is hidden",
@@ -203,5 +221,13 @@ await run("pause", async ({ browser, expect, failures, url }) => {
     live.live.dialog.modal === true,
     "the live dialog opens as a modal again",
     live
+  )
+
+  const [shadow, shadowFrame] = await open("pause.html?shadow")
+  const inShadow = await pause(shadow, shadowFrame)
+  expect(
+    inShadow.copy?.dialog.popover === true && inShadow.panelOnTop,
+    "the panel stays above the copy's dialog when the app is in a shadow root",
+    inShadow
   )
 })

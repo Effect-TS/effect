@@ -56,7 +56,15 @@ const Scene = Html.component({
     )
 })
 
-const Main = BrowserHost.mount(Scene, {}, document.getElementById("root")!)
+// `?shadow` mounts the app in a shadow root, where its popovers' `toggle` doesn't reach the document.
+const root = document.getElementById("root")!
+const Main = BrowserHost.mount(
+  Scene,
+  {},
+  location.search === "?shadow"
+    ? root.attachShadow({ mode: "open" }).appendChild(document.createElement("div"))
+    : root
+)
   .pipe(
     Layer.provide(DevTools.layer({ position: "BottomRight" }))
   )

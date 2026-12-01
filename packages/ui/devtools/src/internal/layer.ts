@@ -250,16 +250,13 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
         )
       })
       const resume = lock.withPermit(unpause)
-      // A paint's covers open in the copy's shadow root, out of sight of the panel's `toggle` listener. When the
-      // copy's popovers raised the panel before their covers opened, the paint raises it again.
-      let raised = 0
+      // A paint's covers, and its popovers when the app is in a shadow root, open out of the panel's `toggle` listener's reach.
       let raisePanel = () => {}
       const paint = (
         session: string,
         seq: number
       ): Effect.Effect<BrowserHost.Painted | undefined> =>
         lock.withPermit(Effect.uninterruptible(Effect.suspend(() => {
-          const before = raised
           const root = roots.get(session)
           const state = history.at(session, seq)
           if (root === undefined || state === undefined) return Effect.undefined
@@ -278,7 +275,7 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
                     skipped: painted.skipped
                   }
                 }
-                if (raised !== before) raisePanel()
+                if (painted.topLayer) raisePanel()
                 changed()
                 return painted
               })
@@ -455,7 +452,6 @@ const makeInternal = (options: Options, auto: boolean): Layer.Layer<never> =>
         raise(frame)
         raisePanel = () => {
           if (!frame.isConnected) return
-          raised++
           // Flush layout before raising the frame or Chromium can leave parts of the panel unclickable.
           root.getBoundingClientRect()
           raise(frame)

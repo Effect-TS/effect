@@ -203,7 +203,13 @@ export class Paint extends Command.Service<Paint>()(
             (painted) =>
               painted === undefined
                 ? OverlayMessage.FailedPaint({ session, seq })
-                : OverlayMessage.Painted({ session, seq, ...painted })
+                : OverlayMessage.Painted({
+                  session,
+                  seq,
+                  fellBack: painted.fellBack,
+                  fallbacks: painted.fallbacks,
+                  skipped: painted.skipped
+                })
           )
     })
   )

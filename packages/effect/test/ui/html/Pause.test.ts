@@ -56,7 +56,8 @@ it.effect("pause paints a frozen copy beside the hidden container, and resume sh
     expect(painted).toEqual({
       fellBack: [],
       fallbacks: [],
-      skipped: ["/Counter"]
+      skipped: ["/Counter"],
+      topLayer: false
     })
     const copy = app.nextElementSibling as HTMLElement
     expect(copy.outerHTML).toBe(
@@ -132,14 +133,15 @@ it.effect("the copy's canvas is painted from the paused state, or reported as sk
     expect(drawn.get(canvas)).toEqual(
       expect.arrayContaining(["setTransform(2,0,0,2,0,0)", "fillRect(0,0,5,1)"])
     )
-    expect(painted).toEqual({ fellBack: [], fallbacks: [], skipped: [] })
+    expect(painted).toEqual({ fellBack: [], fallbacks: [], skipped: [], topLayer: false })
     yield* roots[0].resume
 
     HTMLCanvasElement.prototype.getContext = () => null
     expect(yield* roots[0].pause(() => ({ model: 5 }))).toEqual({
       fellBack: [],
       fallbacks: [],
-      skipped: ["/Sketch"]
+      skipped: ["/Sketch"],
+      topLayer: false
     })
     yield* roots[0].resume
   }).pipe(Effect.scoped))
@@ -243,7 +245,8 @@ it.effect("pause reports the instances whose feature slot shows its fallback in 
     expect(painted).toEqual({
       fellBack: [],
       fallbacks: ["/Page/Pane[p]"],
-      skipped: []
+      skipped: [],
+      topLayer: false
     })
     yield* roots[0].resume
   }).pipe(Effect.scoped))
