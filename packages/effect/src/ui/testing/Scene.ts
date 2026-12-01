@@ -365,11 +365,25 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
    */
   mounted<D extends MountTarget>(target: D, ...result: MountedResult<D>): this
   /**
+   * Like `mounted(target, ...result)`, restricted to mounts on the element selected
+   * by `locator`. The locator must match exactly one element.
+   */
+  mounted<D extends MountTarget>(
+    locator: Locator.Locator,
+    target: D,
+    ...result: MountedResult<D>
+  ): this
+  /**
    * Asserts that exactly one mount is `mount`: the same definition, with the
    * args the view last rendered equal to its args. It acknowledges the mount
    * as running.
    */
   expectMount(mount: Mount.Any): this
+  /**
+   * Like `expectMount(mount)`, restricted to mounts on the element selected
+   * by `locator`. The locator must match exactly one element.
+   */
+  expectMount(locator: Locator.Locator, mount: Mount.Any): this
 
   /** Asserts on the elements `locator` matches in the current view. */
   expect(locator: Locator.Locator): Expect<this>

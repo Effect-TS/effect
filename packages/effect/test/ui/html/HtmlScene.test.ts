@@ -149,6 +149,25 @@ describe("HtmlScene", () => {
       )
     }))
 
+  it.effect("expectMount and mounted with a locator reach mounts on inert elements", () =>
+    Effect.gen(function*() {
+      const Reveal = Mount.make("Reveal", { args: {} }, () => Effect.succeed("ok"))
+      const ModalPage = Html.component({
+        name: "ModalPage",
+        model: Schema.String,
+        message: Schema.String
+      }).make({
+        init: () => "",
+        update: (_, message) => message,
+        view: (h, log) => h.div(h.img.attr("inert", "").onMount(Reveal()), h.output(log))
+      })
+      const scene = yield* HtmlScene.make(ModalPage, {})
+      scene
+        .expectMount(Locator.tag("img"), Reveal())
+        .mounted(Locator.tag("img"), Reveal, "ok")
+        .expect(Locator.tag("output")).toHaveText("ok")
+    }))
+
   it.effect("type, keydown, label and placeholder send what the browser host sends", () =>
     Effect.gen(function*() {
       const scene = yield* HtmlScene.make(Settings, {})

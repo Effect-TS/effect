@@ -321,7 +321,8 @@ describe("HtmlPlay", () => {
               h.input.attr("aria-label", "Name").on(
                 "input",
                 ({ value }) => `name:${value}`
-              )
+              ),
+              h.img.onMount(Focus().pipe(Mount.map((tag) => `mount:${tag}`)))
             ),
             h.output(entries.join("|"))
           )
@@ -347,7 +348,9 @@ describe("HtmlPlay", () => {
         )
       }
       yield* p.fire(deleteButton, "click")
-      yield* p.expect(log).toHaveText("delete")
+      yield* p.expectMount(Locator.tag("img"), Focus())
+      yield* p.mounted(Locator.tag("img"), Focus, "IMG")
+      yield* p.expect(log).toHaveText("delete|mount:IMG")
     }).pipe(play))
 
   it.effect("type, keydown and a click's defaults send what BrowserHost sends", () =>
@@ -759,6 +762,9 @@ describe("HtmlPlay", () => {
       const exit = yield* Effect.exit(p.mounted(Focus, "BUTTON"))
       const failure = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : ""
       assert.match(failure, /Counter\[a\].*Counter\[b\]/)
+      const expectExit = yield* Effect.exit(p.expectMount(Focus()))
+      assert.isTrue(Exit.isFailure(expectExit))
+      yield* p.expectMount(HtmlLocator.role("button", { name: "a" }), Focus())
       yield* p.mounted(
         HtmlLocator.role("button", { name: "b" }),
         Focus,
