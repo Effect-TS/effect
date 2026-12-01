@@ -1058,21 +1058,27 @@ export const InfiniteService: <Self>() => <
   Item = unknown,
   CursorSchema extends Service.NoServices = never,
   Error extends Service.NoServices = Schema.Never,
-  Items = unknown
+  Items = unknown,
+  Inferred = unknown
 >(
   name: Name,
   options:
     & NoInfer<
       & Given<"args", Args, {}>
       & Given<"error", Error, Schema.Never>
-      // Defer requiring `staleTime` until `items` is checked so omitting it doesn't abort `Item` inference.
-      & (0 extends (1 & Items) ? { readonly staleTime: Duration.Input }
+      // Defer requiring `staleTime` only during Pass 1 of inference (`Inferred`
+      // inferred from `page.ast`, `Items` not yet inferred from `items`), so
+      // explicit type-argument calls always require `staleTime` while omitting
+      // it in inferred calls doesn't abort `Item` inference.
+      & ((0 extends (1 & Inferred) ? false : unknown extends Inferred ? true : false) extends true
+        ? { readonly staleTime: Duration.Input }
+        : 0 extends (1 & Items) ? { readonly staleTime: Duration.Input }
         : unknown extends Items ? {}
         : { readonly staleTime: Duration.Input })
     >
     & {
       readonly args?: Args | undefined
-      readonly page: PageSchema
+      readonly page: PageSchema & { readonly ast: Inferred }
       readonly items: Items & ((page: PageSchema["Type"]) => ReadonlyArray<Item>)
       readonly key: (item: NoInfer<Item>) => string
       readonly error?: Error | undefined
