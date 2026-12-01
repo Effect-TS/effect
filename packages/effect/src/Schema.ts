@@ -6919,6 +6919,51 @@ export function isTrimmed(annotations?: Annotations.Filter) {
     }
   )
 }
+
+const NON_BLANK_REGEXP = /\S/u
+/**
+ * Validates that a string contains at least one non-whitespace character.
+ *
+ * **When to use**
+ *
+ * Use when free-form text must not be empty or whitespace-only, while still
+ * allowing leading and trailing whitespace such as a trailing newline. To also
+ * forbid surrounding whitespace, combine {@link isNonEmpty} with
+ * {@link isTrimmed}.
+ *
+ * **Details**
+ *
+ * Whitespace has the same meaning as in JavaScript `String.prototype.trim`.
+ * The empty string and whitespace-only strings are rejected. This is the
+ * schema counterpart of `String.hasNonWhitespace`.
+ *
+ * JSON Schema:
+ *
+ * This check corresponds to a `pattern` constraint in JSON Schema that matches
+ * strings containing a non-whitespace character.
+ *
+ * Arbitrary:
+ *
+ * During arbitrary generation, this applies a `patterns`
+ * constraint to ensure generated strings match the non-blank pattern.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.0
+ */
+export function isNonBlank(annotations?: Annotations.Filter) {
+  return isPattern(
+    NON_BLANK_REGEXP,
+    {
+      expected: "a string with at least one non-whitespace character",
+      representation: {
+        id: "effect/schema/isNonBlank",
+        payload: null
+      },
+      ...annotations
+    }
+  )
+}
 /**
  * Validates that a string matches the specified regular expression pattern.
  *
