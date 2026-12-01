@@ -5596,12 +5596,10 @@ describe("Runtime", () => {
           Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`args ${n}`)))
             .pipe(Effect.as(Component.noop))
       )
-      const Drop = Mount.make(
-        "Drop",
+      const Gone = Mount.make(
+        "Gone",
         { args: { n: Schema.Number } },
-        (_node, _args, changes) =>
-          Stream.runForEach(changes, ({ n }) => Effect.sync(() => order.push(`drop ${n}`)))
-            .pipe(Effect.as(Component.noop))
+        (_node, args) => Effect.sync(() => order.push(`gone start ${args.n}`)).pipe(Effect.as(Component.noop))
       )
       const Born = Mount.make(
         "Born",
@@ -5633,8 +5631,8 @@ describe("Runtime", () => {
         view: (h, n) =>
           h.box(
             h.field.onMount(Watch({ n })),
-            n < 2 ? h.field.onMount(Drop({ n })) : null,
-            n > 0 ? h.field.onMount(Born({ n })) : null,
+            n === 1 ? h.field.key("gone").onMount(Gone({ n })) : null,
+            n > 0 ? h.field.key("born").onMount(Born({ n })) : null,
             Child(h, {})
           )
       })
