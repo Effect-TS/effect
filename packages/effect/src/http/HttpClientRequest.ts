@@ -599,11 +599,11 @@ export const setUrl: {
  *
  * **Gotchas**
  *
- * `setUrl`, `appendUrl`, and `updateUrl` clear the template, and redirects do not keep it. `prependUrl` keeps it, so base URLs stay out of the template.
+ * `setUrl`, `updateUrl`, and `appendUrl` with a non-empty path clear the template, and redirects do not keep it. `prependUrl` keeps it, so base URLs stay out of the template.
  *
  * @stability unstable
  * @category combinators
- * @since 4.0.0
+ * @since 4.2.0
  */
 export const setUrlTemplate: {
   (urlTemplate: string): (self: HttpClientRequest) => HttpClientRequest
