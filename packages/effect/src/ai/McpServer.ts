@@ -3609,8 +3609,7 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
                   : successResult(encoded)
               )
             }
-            // Declared handler failures return their encoded payload, or request client input;
-            // anything else, including an undeclared AiError the Toolkit encoded, is classified by origin.
+            // The Toolkit also encodes undeclared AiError failures; route them through handleCause for scrubbing.
             if (result.failureOrigin !== "handler" || !isDeclaredFailure(result.result)) {
               return Effect.failCause(Cause.annotate(
                 Cause.fail(result.result),

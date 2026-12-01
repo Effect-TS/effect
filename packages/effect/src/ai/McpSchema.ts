@@ -2022,8 +2022,7 @@ export class CallToolResult extends Schema.Class<CallToolResult>("@effect/ai/Mcp
 }) {}
 
 /**
- * The `_meta` key under which `McpServer` classifies an `isError` tool result
- * as a {@link ToolErrorInfo}.
+ * Key for {@link ToolErrorInfo} in a tool result's `_meta`.
  *
  * @stability unstable
  * @category constants
@@ -2032,23 +2031,25 @@ export class CallToolResult extends Schema.Class<CallToolResult>("@effect/ai/Mcp
 export const TOOL_ERROR_META_KEY = "website.effect/toolError" as const
 
 /**
- * Schema for the classification `McpServer` attaches to an `isError` tool
- * result under {@link TOOL_ERROR_META_KEY}.
+ * Decodes the error classification `McpServer` adds to tool results in
+ * `_meta[TOOL_ERROR_META_KEY]`.
  *
  * **Details**
  *
- * - `failure`: a declared failure of a toolkit tool. `tag` is the failure's
- *   `_tag`, when it has one. This includes a declared {@link InvalidParams}
- *   returned by a `failureMode: "return"` tool, on every revision.
- * - `invalidInput`: the arguments were rejected, by schema validation or by
- *   an {@link InvalidParams} that the handler raised as an error. Revisions
- *   before `2025-11-25` report these as JSON-RPC errors instead.
+ * - `failure`: a declared toolkit failure in either failure mode. `tag` is
+ *   the failure's `_tag` when it is a nonempty string. A declared
+ *   {@link InvalidParams} in `failureMode: "return"` has this classification
+ *   on every protocol revision.
+ * - `invalidInput`: argument decoding failed, or a handler's
+ *   {@link InvalidParams} propagated to the protocol adapter. Revisions before
+ *   `2025-11-25` report these as JSON-RPC errors with code `-32602` instead.
  * - `internal`: a server-side execution error. For a toolkit tool this is an
  *   undeclared failure or defect, and the text is replaced with a generic
  *   message. An {@link InternalError} raised by an `addTool` or `toolSource`
  *   handler keeps its message, so the text is not guaranteed to be scrubbed.
  *
- * Results a handler marks with `isError` itself are not classified.
+ * Results a handler marks with `isError` itself are not classified. Error
+ * metadata does not populate `structuredContent`.
  *
  * @stability unstable
  * @category schemas

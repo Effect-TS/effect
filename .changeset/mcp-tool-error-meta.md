@@ -2,4 +2,4 @@
 "effect": minor
 ---
 
-`McpServer` now classifies `isError` tool results under `_meta["website.effect/toolError"]` as a declared `failure` (with its `_tag`), `invalidInput`, or `internal`. Decode it with `McpSchema.ToolErrorInfo`. Undeclared failures of `"return"`-mode toolkit tools are now scrubbed like in `"error"` mode.
+`McpServer` now classifies server-generated tool error results as `failure` (with an optional tag), `invalidInput`, or `internal` in `_meta["website.effect/toolError"]`, decoded with `McpSchema.ToolErrorInfo`. Undeclared failures in `"return"` mode now produce a generic error message, as in `"error"` mode.

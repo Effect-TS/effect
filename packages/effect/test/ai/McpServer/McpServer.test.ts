@@ -103,7 +103,6 @@ const InternalAiErrorTool = Tool.make("InternalAiErrorTool", {
   success: Schema.String
 })
 
-// The Toolkit encodes undeclared AiError failures in "return" mode too.
 const InternalAiErrorReturnTool = Tool.make("InternalAiErrorReturnTool", {
   success: Schema.String,
   failureMode: "return"

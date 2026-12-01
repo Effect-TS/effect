@@ -252,7 +252,6 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const result = yield* callTool("ErrorTool")
             assert.strictEqual(result.isError, true)
             assert.deepStrictEqual(result.content, [{ type: "text", text: "expected failure" }])
-            // Only failures the server classified itself are marked; this result came from the handler.
             assert.isUndefined(result._meta?.["website.effect/toolError"])
           }))
         it.effect("MUST keep tool execution errors distinct from protocol errors", () =>

@@ -140,11 +140,6 @@ export const requireCompleteOperation = <A>(
     ? Effect.succeed(outcome.value)
     : Effect.fail(new McpCore.UnsupportedByProtocol({ protocolVersion, feature: "Client input" }))
 
-/**
- * Builds an `isError` tool result classified under `TOOL_ERROR_META_KEY`.
- *
- * @internal
- */
 export const toolErrorResult = (
   content: PublicMcpSchema.CallToolResult["content"],
   info: PublicMcpSchema.ToolErrorInfo
@@ -156,8 +151,8 @@ export const toolErrorResult = (
   })
 
 /**
- * Reports a rejected input or execution failure as a classified tool result,
- * for revisions from 2025-11-25 that return them as `isError` results.
+ * From 2025-11-25, adapters return these failures as tool results instead of
+ * JSON-RPC errors.
  *
  * @internal
  */
