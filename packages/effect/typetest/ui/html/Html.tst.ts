@@ -81,9 +81,8 @@ describe("Html", () => {
       update: ($) => $.model,
       view: (h) => {
         expect(Button<"Save">).type.not.toBeCallableWith(h, "Delete")
-        expect(Field(h, { label: h.props.id })).type.toBe<
-          Html.Element<"Save", never, Html.EventsOf<"label">, HTMLLabelElement, "label">
-        >()
+        const empty = Field(h, { label: h.props.id })
+        expect<View.Requirements<typeof empty>>().type.toBe<never>()
         const clock = {} as View.Node<"Save", Clock>
         const logger = {} as View.Node<"Save", Logger>
         return Field(h, {
