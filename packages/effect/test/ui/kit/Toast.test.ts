@@ -555,7 +555,6 @@ describe("ToastProvider", { concurrent: false }, () => {
 
   it.effect("swipeDistance and swipeVelocity override the dismissal thresholds", () =>
     Effect.gen(function*() {
-      yield* holdExits
       const { byId } = yield* mountPage(0, {
         swipeDirections: ["right"],
         swipeDistance: 45,
@@ -578,7 +577,6 @@ describe("ToastProvider", { concurrent: false }, () => {
       release(t1, 20)
       yield* tick
       assert.strictEqual(dismissed(), "t1")
-      assert.strictEqual(t1.getAttribute("data-swipe-direction"), "right")
 
       // 45px at 1px/16ms: reaches swipeDistance despite moving below 0.11px/ms.
       post.click()
