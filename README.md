@@ -95,6 +95,7 @@ This monorepo contains the core `effect` package alongside integration packages 
 | [`@effect/ui-devtools`](packages/ui/devtools)                         | Inspector, overlay and MCP server for `effect/ui` apps   | [docs](https://effect.website/docs/v4/api/ui-devtools)             |
 | [`@effect/ui-native`](packages/ui/native)                             | React Native host for `effect/ui` (experimental)         | [docs](https://effect.website/docs/v4/api/ui-native)               |
 | [`@effect/ui-opentui`](packages/ui/opentui)                           | OpenTUI terminal host for `effect/ui` (experimental)     | [docs](https://effect.website/docs/v4/api/ui-opentui)              |
+| [`@effect/ui-three`](packages/ui/three)                               | Three.js scene host for `effect/ui` (experimental)       | [docs](https://effect.website/docs/v4/api/ui-three)                |
 | [`@effect/opentelemetry`](packages/opentelemetry)                     | [OpenTelemetry](https://opentelemetry.io) integration    | [docs](https://effect.website/docs/v4/api/opentelemetry)           |
 | [`@effect/vitest`](packages/vitest)                                   | Helpers for testing with [Vitest](https://vitest.dev)    | [docs](https://effect.website/docs/v4/api/vitest)                  |
 | [`@effect/docgen`](packages/tools/docgen)                             | Documentation generator for Effect projects              | [docs](https://effect.website/docs/v4/api/docgen)                  |

@@ -183,6 +183,7 @@ export default defineConfig({
       ...project("@effect/ui-opentui", "packages/ui/opentui", isNode && uiTestsEnabled, {
         test: { execArgv: ["--experimental-ffi"] }
       }),
+      ...project("@effect/ui-three", "packages/ui/three", isNode && uiTestsEnabled),
       ...project("@effect/platform-browser", "packages/platform/browser", true, {
         test: {
           environment: "happy-dom",
