@@ -2,8 +2,8 @@ import * as Component from "effect/ui/Component"
 import { kinds } from "./kinds.ts"
 
 interface Family {
-  readonly first: Component.Any
-  next: Component.Any
+  readonly first: Component.Mountable.Members<any, any, any>
+  next: Component.Mountable.Members<any, any, any>
 }
 
 type Swap = (

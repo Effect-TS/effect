@@ -1,6 +1,7 @@
-import { Schema } from "effect"
-import { Component, UiSchema, type View } from "effect/ui"
-import { Html } from "effect/ui/html"
+import { Layer, Schema } from "effect"
+import { Component, Router, UiSchema, type View } from "effect/ui"
+import { BrowserHost, Html } from "effect/ui/html"
+import { Scene, Story } from "effect/ui/testing"
 import { describe, expect, it } from "tstyche"
 
 const NoteId = Schema.String.pipe(Schema.brand("NoteId"))
@@ -194,5 +195,142 @@ describe("keepAlive", () => {
     }).make({ init: () => null, update: ($) => $.model, parts: () => ({}) })
     expect(h.keepAlive((s) => Headless(s, { view: () => s.el("p") }))).type.not
       .toRaiseError()
+  })
+})
+
+const Upload = Html.component({
+  name: "Upload",
+  keepAlive: true,
+  props: Schema.Struct({ id: Schema.String }),
+  model: Schema.String,
+  message: Schema.Never
+}).make({ init: () => "", update: ($) => $.model, view: (h) => h.p() })
+
+describe("keepAlive: true", () => {
+  it("is called with s, never with h", () => {
+    expect(h.keepAlive((s) => Upload(s, { props: { id: "a" } }))).type.toBe<
+      View.Child<Message, never>
+    >()
+    const row = (s: View.KeepAlive<Message>) => Upload(s, { props: { id } })
+    expect(h.keepAlive((s) => row(s))).type.not.toRaiseError()
+    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
+    Upload(h, { props: { id: "a" } })
+    const either = condition ? Upload : Tooltip
+    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
+    either(h, { props: { id: "a" } })
+    // @ts-expect-error Argument of type
+    Upload<Message, never, never, true>(h, { props: { id: "a" } })
+  })
+
+  it("is required when it may be true", () => {
+    const options = {
+      name: "Widened",
+      keepAlive: true,
+      model: Schema.Null,
+      message: Schema.Never
+    }
+    const Widened = Html.component(options).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.p()
+    })
+    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
+    Widened(h, {})
+    const Either = Component.lazy(
+      "Either",
+      async () => condition ? Upload : Component.provide(Upload, Layer.empty)
+    )
+    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
+    Either(h, { props: { id } })
+    const Mixed = Component.lazy(
+      "Mixed",
+      async () => condition ? Upload : Tooltip
+    )
+    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
+    Mixed(h, { props: { id } })
+  })
+
+  it("is kept by Html.component(logic), lazy and provide", () => {
+    const logic = Component.define({
+      name: "UploadLogic",
+      keepAlive: true,
+      model: Schema.String,
+      message: Schema.Never
+    }).logic({ init: () => "", update: ($) => $.model })
+    const Hosted = Html.component(logic).make({ view: (h) => h.p() })
+    const Lazy = Component.lazy("Upload", () => Promise.resolve(Upload))
+    const Provided = Component.provide(Upload, Layer.empty)
+    const Piped = Upload.pipe(Component.provide(Layer.empty))
+    expect(
+      h.keepAlive((s) => [
+        Hosted(s, {}),
+        Lazy(s, { key: "lazy", props: { id } }),
+        Provided(s, { key: "provided", props: { id } }),
+        Piped(s, { key: "piped", props: { id } })
+      ])
+    ).type.not.toRaiseError()
+    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
+    Hosted(h, {})
+    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
+    Lazy(h, { props: { id } })
+    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
+    Provided(h, { props: { id } })
+    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
+    Piped(h, { props: { id } })
+  })
+
+  it("can't be set on a headless component", () => {
+    const Headless = Component.define({
+      name: "Headless",
+      keepAlive: true,
+      model: Schema.Null,
+      message: Schema.Never
+    })
+    Headless.make({
+      init: () => null,
+      update: ($) => $.model,
+      // @ts-expect-error No overload matches this call
+      parts: () => ({})
+    })
+    const Owner = Component.define({
+      name: "Owner",
+      keepAlive: true,
+      model: Schema.Null,
+      message: Schema.Never,
+      shares: { value: () => 1, schema: Schema.Number }
+    })
+    // @ts-expect-error No overload matches this call
+    Owner.make({ init: () => null, update: ($) => $.model })
+  })
+
+  it("isn't callable with h once erased", () => {
+    const u: unknown = Upload
+    if (Component.isComponent(u)) {
+      expect(u).type.not.toBeCallableWith(h, { props: { id } })
+      expect(h.keepAlive((s) => u(s, { props: { id } }))).type.not
+        .toRaiseError()
+    }
+  })
+
+  it("mounts as a root, and is named by a page and a scene", () => {
+    expect(BrowserHost.mount).type.toBeCallableWith(
+      Upload,
+      { id },
+      {} as Element
+    )
+    expect(Story.make).type.toBeCallableWith(Upload, { id })
+    const page = Router.page(Upload, { id })
+    // @ts-expect-error This expression is not callable
+    page.component(h, { props: { id } })
+    const Loaded = Component.lazy("Loaded", async () => page.component)
+    const Provided = Component.provide(page.component, Layer.empty)
+    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
+    Loaded(h, { props: { id } })
+    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
+    Provided(h, { props: { id } })
+    expect(Scene.children).type.toBeCallableWith(
+      {} as View.Node<Message>,
+      Upload
+    )
   })
 })

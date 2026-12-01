@@ -15,6 +15,14 @@ import { NoteEditor } from "../fixtures/notes/components/NoteEditor.ts"
 // Model, its Commands in flight and its Subscriptions carry on (gate a
 // Subscription on the Model if it should pause). Keeping is chosen at the
 // call, so `NoteEditor` itself doesn't change.
+//
+// A component whose state must not be lost to an unmount, such as a dialog
+// with an upload in flight, can require its callers to keep it: define it
+// with `keepAlive: true`, and calling it with `h` is a type error that says
+// to write it inside `h.keepAlive`. The option only checks call sites: the
+// child is kept because it's called with `s`. It still mounts as the root,
+// `Component.lazy` and `Component.provide` keep the check, and a headless
+// component can't set it.
 
 const scratchpad: Note = { id: "scratchpad", title: "Scratchpad", body: "" }
 
@@ -95,3 +103,6 @@ export const NoteTabs = Html.component({
 //   element instead.
 // - A view helper typed `View.Helper` drops the mark `s` carries, so a child
 //   it renders with that `s` is kept, but its key isn't checked.
+// - A view helper that calls a `keepAlive: true` component takes
+//   `View.KeepAlive<Msg>`, not `View.Helper`. Such a component isn't a
+//   `Component.Any`, which is callable with `h`.
