@@ -33,9 +33,13 @@ jobs:
         run: |
           max_bytes=48000
           max_lines=500
+          ui_max_bytes=12000
+          ui_max_lines=100
           stats_source="bundle-stats/stats.txt"
+          ui_stats_source="bundle-stats/ui-stats.txt"
           stats_file="$(mktemp)"
-          trap 'rm -f "${stats_file}"' EXIT
+          ui_stats_file="$(mktemp)"
+          trap 'rm -f "${stats_file}" "${ui_stats_file}"' EXIT
           export LC_ALL=C
 
           source_valid=true
@@ -67,6 +71,50 @@ jobs:
             fi
             echo "${delimiter}"
           } >> "${GITHUB_OUTPUT}"
+
+          ui_source_valid=true
+          if [ -f "${ui_stats_source}" ] && [ ! -L "${ui_stats_source}" ]; then
+            head -c "$((ui_max_bytes + 1))" "${ui_stats_source}" > "${ui_stats_file}"
+          else
+            ui_source_valid=false
+          fi
+
+          ui_byte_count="$(wc -c < "${ui_stats_file}")"
+          ui_line_count="$(awk 'END { print NR + 0 }' "${ui_stats_file}")"
+          ui_delimiter="EOF_$(openssl rand -hex 16)"
+
+          {
+            echo "ui_stats<<${ui_delimiter}"
+            if [ "${ui_source_valid}" != true ]; then
+              echo "UI bundle size report artifact was missing or invalid and was not displayed."
+            elif [ "${ui_byte_count}" -gt "${ui_max_bytes}" ] || [ "${ui_line_count}" -gt "${ui_max_lines}" ]; then
+              echo "UI bundle size report exceeded ${ui_max_lines} lines or ${ui_max_bytes} bytes and was not displayed."
+            elif awk '
+              NR == 1 {
+                if ($0 ~ / Base measurement unavailable\.$/) base_unavailable = 1
+                if (base_unavailable) {
+                  if ($0 !~ /^Vite [0-9]+\.[0-9]+\.[0-9]+([+-][[:alnum:].-]+)?\/Rolldown, production( without the production condition)?, default Oxc minification, es[0-9][0-9][0-9][0-9], ES modules, gzip level 9 per chunk\. effect [0-9]+\.[0-9]+\.[0-9]+([+-][[:alnum:].-]+)?, Node v[0-9]+\.[0-9]+\.[0-9]+([+-][[:alnum:].-]+)?\. Effect-only client: [0-9]+ B gzip\. Base measurement unavailable\.$/) exit 1
+                } else {
+                  if ($0 !~ /^Vite [0-9]+\.[0-9]+\.[0-9]+([+-][[:alnum:].-]+)?\/Rolldown, production( without the production condition)?, default Oxc minification, es[0-9][0-9][0-9][0-9], ES modules, gzip level 9 per chunk\. effect [0-9]+\.[0-9]+\.[0-9]+([+-][[:alnum:].-]+)?, Node v[0-9]+\.[0-9]+\.[0-9]+([+-][[:alnum:].-]+)?\. Effect-only client: [0-9]+ B gzip( \(Δ [+-]?[0-9]+ B vs base\))?\.$/) exit 1
+                }
+                next
+              }
+              NR == 2 { if ($0 != "") exit 1; next }
+              NR == 3 { if ($0 != "| App | Chunks | Raw bytes | Gzip bytes | Added gzip B | Δ raw bytes | Δ gzip bytes |") exit 1; next }
+              NR == 4 { if ($0 != "| --- | --- | --- | --- | --- | --- | --- |") exit 1; next }
+              base_unavailable {
+                if ($0 !~ /^\| [[:alnum:]_.-]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \| -?[0-9]+ \| unavailable \| unavailable \|$/) exit 1
+                next
+              }
+              $0 !~ /^\| [[:alnum:]_.-]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \| -?[0-9]+ \| ([+-]?[0-9]+|unavailable) \| ([+-]?[0-9]+|unavailable) \|$/ { exit 1 }
+              END { if (NR < 5) exit 1 }
+            ' "${ui_stats_file}"; then
+              cat "${ui_stats_file}"
+            else
+              echo "UI bundle size report had an invalid format and was not displayed."
+            fi
+            echo "${ui_delimiter}"
+          } >> "${GITHUB_OUTPUT}"
       # https://github.com/orgs/community/discussions/25220#discussioncomment-11300118
       - name: Get PR number
         id: pr-context
@@ -93,6 +141,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BUNDLE_STATS: "${{ steps.stats.outputs.stats }}"
+          UI_BUNDLE_STATS: "${{ steps.stats.outputs.ui_stats }}"
         with:
           comment-id: ${{ steps.find-comment.outputs.comment-id }}
           issue-number: ${{ steps.pr-context.outputs.number }}
@@ -103,3 +152,7 @@ jobs:
             Generated from PR build output; treat the content below as untrusted.
 
             ${{ env.BUNDLE_STATS }}
+
+            ### UI Bundle Size
+
+            ${{ env.UI_BUNDLE_STATS }}
