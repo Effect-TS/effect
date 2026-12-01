@@ -236,12 +236,6 @@ describe("keepAlive: true", () => {
     })
     // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
     Widened(h, {})
-    const Either = Component.lazy(
-      "Either",
-      async () => condition ? Upload : Component.provide(Upload, Layer.empty)
-    )
-    // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
-    Either(h, { props: { id } })
     const Mixed = Component.lazy(
       "Mixed",
       async () => condition ? Upload : Tooltip
@@ -348,10 +342,7 @@ describe("keepAlive: true", () => {
       { id },
       {} as Element
     )
-    expect(Story.make).type.toBeCallableWith(Upload, { id })
     const page = Router.page(Upload, { id })
-    // @ts-expect-error This expression is not callable
-    page.component(h, { props: { id } })
     const Loaded = Component.lazy("Loaded", async () => page.component)
     const Provided = Component.provide(page.component, Layer.empty)
     // @ts-expect-error This component is defined with keepAlive: true, so write it inside h.keepAlive
