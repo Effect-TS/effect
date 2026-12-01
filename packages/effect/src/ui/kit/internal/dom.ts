@@ -109,6 +109,33 @@ export const focusVisible = (element: Element): boolean => {
   }
 }
 
+// Whether a focus move should show a ring: the method's answer when the kit
+// knows how the user asked for it, and otherwise what Selectors 4 asks of a
+// script: no ring when the element focus leaves has none. Chromium decides
+// from the last focus the user made instead, and a press the kit cancels with
+// `keepFocus`, or a click on an element that already has focus, is none.
+export const ringFor = (
+  method: string | null,
+  from: Element | null
+): boolean | undefined => {
+  if (method !== null) return method === "keyboard"
+  while (from?.shadowRoot?.activeElement != null) {
+    from = from.shadowRoot.activeElement
+  }
+  return from !== null && from.matches(":focus") && !focusVisible(from)
+    ? false
+    : undefined
+}
+
+// `false` would also hide the ring of a text field, which always shows one.
+export const safeRing = (
+  element: Element,
+  visible: boolean | undefined
+): boolean | undefined =>
+  visible === false && element.matches("input,textarea,[contenteditable]")
+    ? undefined
+    : visible
+
 export const focusableSelector =
   "a[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]:not([contenteditable=\"false\"])"
 
@@ -265,14 +292,14 @@ export const focusFinal = (
   popupId: string,
   fallback: HTMLElement | null,
   lost: boolean,
-  keyboard: boolean
+  method: string | null
 ): void => {
   const marked = byAttribute(root, "data-final-focus", popupId)
   const back = marked ?? fallback
   if (back !== null && (marked !== null || lost)) {
     back.focus({
       preventScroll: true,
-      focusVisible: keyboard ? true : undefined
+      focusVisible: safeRing(back, ringFor(method, activeOf(root)))
     } as FocusOptions)
   }
 }

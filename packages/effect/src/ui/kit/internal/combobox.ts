@@ -975,9 +975,14 @@ const watch = (
         const input = popup().querySelector<HTMLElement>(
           attrSelector("data-combobox-input", current.owner)
         )
-        ;(current.touch || input === null ? popup() : input).focus({
-          preventScroll: true
-        })
+        if (current.touch || input === null) {
+          popup().focus({
+            preventScroll: true,
+            focusVisible: current.touch ? false : undefined
+          } as FocusOptions)
+        } else {
+          input.focus({ preventScroll: true })
+        }
         if (current.pressing) keepFocus(find("data-combobox-trigger"))
       }
       if (!current.started) {
@@ -998,7 +1003,7 @@ const watch = (
           current.popupId,
           find("data-combobox-trigger"),
           lost,
-          current.closeMethod === "keyboard"
+          current.closeMethod
         )
       } else if (isHTMLElement(focused) && node.contains(focused)) {
         if (current.inputInPopup) focused.blur()
