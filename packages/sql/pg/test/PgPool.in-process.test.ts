@@ -840,7 +840,7 @@ describe("PgPool unconfirmed cancellation", () => {
       const held = yield* pool.get
       const original = yield* Effect.forkChild(held.query("SELECT 1"))
       yield* server.queryStarted.await
-      const queued = yield* Effect.forkChild(Effect.result(held.query("SELECT 2")), { startImmediately: true })
+      const queued = yield* Effect.forkChild(Effect.flip(held.query("SELECT 2")), { startImmediately: true })
       const interruption = yield* Effect.forkChild(Fiber.interrupt(original))
       yield* server.cancelStarted.await
 
@@ -849,18 +849,12 @@ describe("PgPool unconfirmed cancellation", () => {
       server.closeCancel()
       yield* Fiber.join(interruption)
 
-      const queuedResult = yield* Fiber.join(queued)
-      const followUpResult = yield* Effect.result(held.query("SELECT 3"))
+      const queuedError = yield* Fiber.join(queued)
+      const followUpError = yield* Effect.flip(held.query("SELECT 3"))
 
       assert.strictEqual(server.postStartupWrites(), 1)
-      assert.strictEqual(queuedResult._tag, "Failure")
-      if (queuedResult._tag === "Failure") {
-        assert.strictEqual(queuedResult.failure.reason._tag, "ConnectionError")
-      }
-      assert.strictEqual(followUpResult._tag, "Failure")
-      if (followUpResult._tag === "Failure") {
-        assert.strictEqual(followUpResult.failure.reason._tag, "ConnectionError")
-      }
+      assert.strictEqual(queuedError.reason._tag, "ConnectionError")
+      assert.strictEqual(followUpError.reason._tag, "ConnectionError")
     })).pipe(
       Effect.ensuring(Effect.sync(server.destroy)),
       Effect.timeout("5 seconds")
@@ -880,7 +874,7 @@ describe("PgPool unconfirmed cancellation", () => {
       const held = yield* pool.get
       const sequence = yield* Effect.forkChild(Effect.gen(function*() {
         const first = yield* held.query("SELECT 1")
-        const second = yield* Effect.result(held.query("SELECT 2"))
+        const second = yield* Effect.flip(held.query("SELECT 2"))
         return { first, second }
       }))
       yield* server.queryStarted.await
@@ -894,10 +888,7 @@ describe("PgPool unconfirmed cancellation", () => {
       const { first, second } = yield* Fiber.join(sequence)
       assert.strictEqual(first.command, "SELECT")
       assert.strictEqual(server.postStartupWrites(), 1)
-      assert.strictEqual(second._tag, "Failure")
-      if (second._tag === "Failure") {
-        assert.strictEqual(second.failure.reason._tag, "ConnectionError")
-      }
+      assert.strictEqual(second.reason._tag, "ConnectionError")
     })).pipe(
       Effect.ensuring(Effect.sync(server.destroy)),
       Effect.timeout("5 seconds")

@@ -538,20 +538,13 @@ class PgConnectionImpl implements PgConnection {
         break
       case "ReadyForQuery": {
         this.transactionStatus = message.status
-        const retire = this.cancelPending
-        this.cancelPending = false
-        if (this.consumer !== undefined) {
-          if (retire) {
-            const consumer = this.consumer
-            this.consumer = undefined
-            this.fatal(unconfirmedCancelError())
-            consumer.onMessage(message)
-            return
-          }
-          this.consumer.onMessage(message)
-          return
-        }
-        break
+        if (!this.cancelPending) break
+        // Without a 57014 the cancel may still land on a later statement.
+        // Retire first so a follow-up the consumer starts synchronously fails.
+        const consumer = this.consumer
+        this.consumer = undefined
+        this.fatal(unconfirmedCancelError())
+        return consumer?.onMessage(message)
       }
       case "NotificationResponse": {
         const queues = this.channels.get(message.channel)
