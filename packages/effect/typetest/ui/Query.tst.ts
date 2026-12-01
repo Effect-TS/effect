@@ -369,6 +369,26 @@ describe("InfiniteService", () => {
         }
       )
 
+    class ExplicitUnknownItem extends Query.InfiniteService<ExplicitUnknownItem>()<
+      "ExplicitUnknownItem",
+      {},
+      typeof StringPage,
+      unknown,
+      typeof Schema.Number
+    >("ExplicitUnknownItem", {
+      page: StringPage,
+      items: (page) => page.items,
+      key: (item) => {
+        expect(item).type.toBe<unknown>()
+        // @ts-expect-error 'item' is of type 'unknown'
+        item.toFixed()
+        return String(item)
+      },
+      cursor: Schema.Number,
+      next: (page) => Option.fromNullishOr(page.next),
+      staleTime: "1 minute"
+    }) {}
+
     class ExplicitValid extends Query.InfiniteService<ExplicitValid>()<
       "ExplicitValid",
       {},
@@ -391,6 +411,7 @@ describe("InfiniteService", () => {
     void ExplicitMissing
     void ExplicitUndefined
     void rowsWith
+    void ExplicitUnknownItem
     expect<Query.InfiniteQuery.Item<typeof WithStaleTime>>().type.toBe<string>()
     expect<Query.InfiniteQuery.Item<typeof ExplicitValid>>().type.toBe<string>()
   })
