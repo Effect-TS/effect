@@ -262,7 +262,6 @@ export const layerKvs = (options: {
         flush: () => {
           if (dirty.size === 0) return
           immediate.openUnsafe()
-          latch.openUnsafe()
         }
       }
       return persistence
