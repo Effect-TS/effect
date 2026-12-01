@@ -13,23 +13,13 @@ import { isNoop } from "./noop.ts"
 import { afterCommit, refsOf } from "./refs.ts"
 import { Refs } from "./services.ts"
 
-const queueOf = (
-  tree: Kernel.Tree,
-  beforeCommit: boolean | undefined
-): Array<() => void> | undefined =>
-  tree.scheduled
-    ? beforeCommit === true
-      ? (tree.committing ??= [])
-      : (tree.committed ??= [])
-    : undefined
-
 class Running {
   readonly rec: Kernel.Rec
   mount: Mount.Any
   args: mountArgs.MountArgs | undefined = undefined
   private published: unknown = undefined
   private pending: Array<() => void> | undefined = undefined
-  private from: (<A>(f: () => A) => A) | undefined
+  private readonly from: <A>(f: () => A) => A
   fiber: Fiber.Fiber<unknown, unknown> | undefined = undefined
   cut: (<A>(f: () => A) => A) | undefined = undefined
   ctx: Context.Context<any> | undefined = undefined
@@ -45,28 +35,23 @@ class Running {
   get node(): unknown {
     return this.rec.node
   }
-  start(from: <A>(f: () => A) => A): void {
+  private start(): void {
     const inst = this.rec.inst
     const env = inst.env
     let ctx = env.ctx
     if (ctx === undefined) {
       // A `beforeCommit` mount needs no services, so it doesn't wait for a Layer above it.
       if (env.cause === undefined && this.mount.beforeCommit !== true) {
-        env.waiting.push(() => {
-          if (env.cause !== undefined || this.cut !== undefined || inst.closed) return
-          this.from = from
-          this.schedule()
-        })
+        env.waiting.push(() => env.cause === undefined && this.schedule())
         return
       }
       ctx = servicesOf(env)
     }
-    if (this.cut !== undefined || inst.closed) return
     const tree = inst.tree
     const { args, argsSchema, name } = this.mount
     this.published = args
     this.ctx = ctx
-    const started = from(() => tree.log?.(inst, { _tag: "MountStarted", name, args, argsSchema }))
+    const started = this.from(() => tree.log?.(inst, { _tag: "MountStarted", name, args, argsSchema }))
     let silent: boolean | undefined
     const send = (result: unknown) =>
       Effect.sync(() => {
@@ -135,11 +120,12 @@ class Running {
     })
   }
   schedule(): void {
-    const queue = queueOf(this.rec.inst.tree, this.mount.beforeCommit)
-    if (queue === undefined) {
+    const tree = this.rec.inst.tree
+    if (!tree.scheduled) {
       this.pending = undefined
       return this.commit()
     }
+    const queue = this.mount.beforeCommit === true ? (tree.committing ??= []) : (tree.committed ??= [])
     if (this.pending === queue) return
     this.pending = queue
     queue.push(() => {
@@ -149,13 +135,10 @@ class Running {
     })
   }
   private commit(): void {
-    if (this.from !== undefined) {
-      const from = this.from
-      this.from = undefined
-      return this.start(from)
-    }
+    if (this.cut !== undefined || this.rec.inst.closed) return
+    if (this.ctx === undefined) return this.start()
     const latest = this.mount
-    if (this.cut !== undefined || this.rec.inst.closed || latest["~sameArgs"](this.published)) return
+    if (latest["~sameArgs"](this.published)) return
     this.published = latest.args
     if (this.args !== undefined) {
       inlined(() => latest["~args"].publish(this.args!, latest.args))
@@ -164,15 +147,13 @@ class Running {
   update(mount: Mount.Any): void {
     if (this.mount === mount) return
     this.mount = mount
-    if (this.from !== undefined) return this.schedule()
-    if (this.ctx === undefined) return
-    if (this.pending === undefined && mount["~sameArgs"](this.published)) return
-    this.schedule()
+    // A pending start or publication moves to the flush that rendered this mount.
+    if (this.pending !== undefined || (this.ctx !== undefined && !mount["~sameArgs"](this.published))) {
+      this.schedule()
+    }
   }
   stop(): void {
     if (this.cut !== undefined) return
-    this.pending = undefined
-    this.from = undefined
     const tree = this.rec.inst.tree
     this.cut = follow(tree)
     const closer = tree.closed ? Fiber.getCurrent() : undefined

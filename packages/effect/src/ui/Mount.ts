@@ -334,7 +334,9 @@ const Proto = {
     changes: mountArgs.changes
   },
   "~sameArgs"(this: Any, args: unknown) {
-    return sameValues(this, args)
+    // `Schema.toEquivalence` keeps the equivalence it derives for a schema.
+    return this.args === args ||
+      Schema.toEquivalence(this.argsSchema as Schema.Schema<unknown>)(this.args, args)
   },
   "~attach"(this: Any, rec: Kernel.Rec) {
     mountRun.attach(this, rec)
@@ -603,13 +605,6 @@ export const map: {
   }
 )
 
-const sameValues = (self: Any, args: unknown): boolean =>
-  self.args === args ||
-  Schema.toEquivalence(self.argsSchema as Schema.Schema<unknown>)(
-    self.args,
-    args
-  )
-
 /**
  * Whether two issued mounts are one mount with the same args: the same name,
  * and args equal by the args Schema's equivalence. The runtime and a story
@@ -617,4 +612,4 @@ const sameValues = (self: Any, args: unknown): boolean =>
  *
  * @internal
  */
-export const sameArgs = (self: Any, that: Any): boolean => self.name === that.name && sameValues(self, that.args)
+export const sameArgs = (self: Any, that: Any): boolean => self.name === that.name && self["~sameArgs"](that.args)
