@@ -661,7 +661,6 @@ const start = (
   )
   const fallback = options?.fallback
   let frozen = false
-  // Every cache the tree has resolved, with its unsubscribe from fetch recording, until it disposes or the mount closes.
   let recorded = recording === messageLog.silent
     ? undefined
     : new Map<queryCore.Cache, () => void>()

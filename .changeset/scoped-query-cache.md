@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Scope `Query.layer()` provided through `Component.provide` to that component and its subtree, so changing a keyed provide's key disposes the old cache, interrupts its in-flight fetches, and starts fresh while components outside keep the mount's default cache.
+When a keyed `Component.provide` supplies `Query.layer()`, changing the key now disposes the old cache and interrupts its in-flight fetches. Queries in that subtree use a new, empty cache, so unchanged query arguments no longer reuse results from the previous key.

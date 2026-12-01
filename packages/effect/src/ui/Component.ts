@@ -4780,10 +4780,9 @@ export type Provided<C, ROut, RIn> = C extends Component<
   >
 
 /**
- * Services the runtime owns or reads once at mount: the framework services and
- * the query cache's three references. A `provide` Layer can't remove them from
- * a component's requirements, though providing `Query.layer()` supplies a
- * subtree-scoped query cache.
+ * Services that `provide` cannot remove from a component's requirements because
+ * the runtime owns them or reads them once at mount. `Query.Cache` is excluded:
+ * `Query.layer()` can supply a cache to a component subtree.
  *
  * @stability unstable
  * @category utility types
@@ -5056,13 +5055,13 @@ type ErasedHandler<C, M, F, E> = Erased<C> extends true ? unknown extends F ? Er
  * against the new services. The previous selection is released once the new
  * one has built, and a selection still building is interrupted.
  *
- * By default a key change doesn't clear the query cache: a cache entry is a
- * query and its args, whichever selection fetched it, so a query whose data
- * depends on the selection either takes the selection in its args or runs under
- * a keyed provide that supplies `Query.layer()`. Providing `Query.layer()`
- * scopes a dedicated cache to that component and everything below it, so a key
- * change disposes the old cache, interrupts its in-flight fetches, and starts
- * fresh.
+ * By default, a key change leaves the query cache intact. Queries with unchanged
+ * args can reuse results fetched under the previous selection. If query data
+ * depends on the selection, include it in the query args or supply `Query.layer()`
+ * through the keyed provide. With `Query.layer()`, a key change disposes the old
+ * cache, interrupts its in-flight fetches, and gives the component and its
+ * descendants a new, empty cache. During server rendering, queries use the
+ * request's cache.
  *
  * A failed build goes to `onFailure` or fails the instance, as at mount, with
  * no fallback to the previous selection. The Commands waiting for that build

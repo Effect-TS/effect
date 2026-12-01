@@ -2030,8 +2030,8 @@ export class Cache extends Context.Service<Cache, {
 }>()("effect/ui/Query/Cache") {}
 
 /**
- * Layer that provides a query cache, for plain Effect code or for a component
- * subtree through `Component.provide`.
+ * Provides a query cache for Effect code or, through `Component.provide`, a
+ * component subtree.
  *
  * **Details**
  *
@@ -2041,11 +2041,11 @@ export class Cache extends Context.Service<Cache, {
  * from where the Layer is built, and is disposed with the Layer's Scope:
  * fetches in flight are interrupted, and the close waits for their cleanup.
  *
- * Provided through `Component.provide`, it becomes the cache of that component
- * and everything below it for the lifetime of that Layer build (per key for a
- * keyed provide, per instance for `{ local: true }` or a function of props,
- * shared per Env for a Layer value). During server rendering, every component
- * uses the request's cache.
+ * Through `Component.provide`, the cache serves the component and its descendants
+ * unless a nested provider supplies another cache. Its lifetime and sharing
+ * follow the Layer build, as described in `Component.provide`. A keyed provide
+ * creates a new, empty cache when its key changes. During server rendering,
+ * queries use the request's cache.
  *
  * **Gotchas**
  *
@@ -3152,7 +3152,11 @@ interface CacheInternals {
    * stale. Never from a snapshot taken under a patch. Returns whether it did.
    */
   readonly seed: (snapshot: unknown) => boolean
-  /** Called at every fetch start. `onDispose` runs when the cache disposes before the listener is removed. */
+  /**
+   * Subscribes to fetch starts. `onDispose` runs when the cache is disposed, or
+   * immediately if it is already disposed. The returned function removes both
+   * callbacks.
+   */
   readonly onFetch: (
     listener: (event: FetchEvent) => void,
     onDispose?: () => void

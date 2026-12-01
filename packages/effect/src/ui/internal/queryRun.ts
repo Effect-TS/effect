@@ -60,7 +60,6 @@ interface RunCommand {
 
 const loaded = (): queryCore.Loaded => queryCore.loaded!
 
-/** The caches held for a tree's pass, with their releases. */
 const holds = new WeakMap<Kernel.Tree, Map<Cache, () => void>>()
 const states = new WeakMap<Kernel.Instance, State>()
 const runCaches = new WeakMap<Query.RunHandle, Cache>()
@@ -72,7 +71,7 @@ export const cacheIn = (
   ctx: Context.Context<any>
 ): Cache => {
   tree.cached?.()
-  // A server render has the request's cache alone: it is what the render waits for and dehydrates.
+  // Server queries must use the cache that the request awaits and dehydrates.
   const cache = loaded().internals(
     Context.get(
       tree.host.server === undefined ? ctx : tree.context!,
@@ -107,8 +106,8 @@ export const beginRun = (
 ): Query.RunHandle => beginRunOn(cacheOf(inst), command)
 
 /**
- * Begins `handle`'s run again when `ctx` resolves to another cache than the one
- * it began on. Throws as `beginRun` does.
+ * If the cache changed while a command waited for its Layer, stops the old
+ * handle and begins a run on the new cache.
  *
  * @internal
  */
@@ -125,7 +124,7 @@ export const rebindRun = (
   return beginRunOn(cache, command)
 }
 
-/** Opens the cache's hold for the pass, which endPass releases. */
+/** Defers fetch decisions until the render pass has updated all watchers. */
 const hold = (tree: Kernel.Tree, cache: Cache): void => {
   let held = holds.get(tree)
   if (held === undefined) {
