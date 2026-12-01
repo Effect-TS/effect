@@ -7,8 +7,8 @@ import { Test, TestExecutor, TestLoader } from "effect/testing"
 import { fileURLToPath } from "node:url"
 
 export const testLoader = Test.suite("TestLoader", [
-  Test.test("fromModule keeps every exported spec, by export name", () => {
-    const a = Test.test("a", () => {})
+  Test.test("fromModule keeps every exported spec, by export name", function*() {
+    const a = Test.test("a", Effect.void)
     const b = Test.suite("b", [])
     assert.deepStrictEqual(TestLoader.fromModule({ a, helper: () => {}, value: 1, default: b }), {
       a,
@@ -62,10 +62,10 @@ export const testLoader = Test.suite("TestLoader", [
             "/virtual/entry.ts",
             `const math = await __vite_ssr_import__("./math.ts")`,
             `const testing = await __vite_ssr_import__("effect/testing")`,
-            `__vite_ssr_exportName__("adds", () => testing.Test.test("adds", () => {`,
+            `__vite_ssr_exportName__("adds", () => testing.Test.test("adds", function*() {`,
             `  if (math.add(1, 2) !== 3) throw new Error("1 + 2 is not 3")`,
             `}))`,
-            `__vite_ssr_exportName__("where", () => testing.Test.test(__vite_ssr_import_meta__.filename, () => {}))`
+            `__vite_ssr_exportName__("where", () => testing.Test.test(__vite_ssr_import_meta__.filename, function*() {}))`
           ),
           "./math.ts": code("/virtual/math.ts", `__vite_ssr_exportName__("add", () => (a, b) => a + b)`),
           "effect/testing": TestLoader.External.make({ url: testing })
@@ -89,7 +89,7 @@ export const testLoader = Test.suite("TestLoader", [
             `const a = await __vite_ssr_import__("/a.ts")`,
             `const b = await __vite_ssr_import__("/b.ts")`,
             `const testing = await __vite_ssr_import__("effect/testing")`,
-            `__vite_ssr_exportName__("shares", () => testing.Test.test("shares", () => {`,
+            `__vite_ssr_exportName__("shares", () => testing.Test.test("shares", function*() {`,
             `  if (a.shared !== b.shared) throw new Error("/shared.ts was evaluated twice")`,
             `}))`
           ),
@@ -115,7 +115,7 @@ export const testLoader = Test.suite("TestLoader", [
             "/entry.ts",
             `const a = await __vite_ssr_import__("/a.ts")`,
             `const testing = await __vite_ssr_import__("effect/testing")`,
-            `__vite_ssr_exportName__("cycle", () => testing.Test.test("cycle", () => {`,
+            `__vite_ssr_exportName__("cycle", () => testing.Test.test("cycle", function*() {`,
             `  if (a.fromB !== "a") throw new Error(String(a.fromB))`,
             `}))`
           ),

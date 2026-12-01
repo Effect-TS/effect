@@ -32,7 +32,7 @@
  * import { Test } from "effect/testing"
  *
  * export const math = Test.suite("math", [
- *   Test.test("adds", () => {
+ *   Test.test("adds", function*() {
  *     if (1 + 1 !== 2) throw new Error("expected 2")
  *   }),
  *   Test.test("flaky", Effect.void).pipe(Test.retries(2)),
@@ -469,64 +469,6 @@ const TimeoutSetting = Context.Reference<Duration.Duration | undefined>("effect/
 // Tests
 // -----------------------------------------------------------------------------
 
-/**
- * What a test runs: an `Effect`, a generator function (as `Effect.gen` and
- * `Effect.fn` take), an `async` function, or a function returning nothing.
- *
- * **Details**
- *
- * What the body produces is discarded. A function that throws, and a Promise
- * that rejects, fail the test with a defect. An `Effect` is already a
- * description of what to run, so it is passed as it is: a function returning
- * one fails the test with a defect.
- *
- * @stability unstable
- * @category models
- * @since 4.1.8
- */
-export type Body =
-  | Effect.Effect<unknown, unknown, any>
-  | (() =>
-    | Generator<Effect.Effect<any, any, any>, unknown, any>
-    | PromiseLike<unknown>
-    | void)
-
-/**
- * The services a {@link Body} needs, other than `Scope`.
- *
- * @stability unstable
- * @category utility types
- * @since 4.1.8
- */
-export type BodyServices<B> = Exclude<
-  B extends Effect.Effect<any, any, infer R> ? R
-    : B extends () => infer Out ? (
-        Out extends Generator<infer Eff, any, any> ?
-          [Eff] extends [never] ? never : Eff extends Effect.Effect<any, any, infer R> ? R : never
-          : never
-      )
-    : never,
-  Scope.Scope
->
-
-// A function that returns an `Effect` instead of being one
-const returnedEffect = () =>
-  Effect.die(new Error("A test body returned an Effect: pass the Effect itself, or use a generator function"))
-
-const fromBody = (body: Body): Effect.Effect<void, unknown, any> => {
-  if (Effect.isEffect(body)) return Effect.asVoid(body)
-  const f = body as () => unknown
-  return Effect.suspend(() => {
-    const out = f()
-    if (Effect.isEffect(out)) return returnedEffect()
-    if (Predicate.isIterator(out) && Predicate.isIterable(out)) {
-      return Effect.asVoid(Effect.gen(() => out as Generator<Effect.Effect<any, any, any>>))
-    }
-    if (Predicate.isPromiseLike(out)) return Effect.asVoid(Effect.promise(() => out))
-    return Effect.void
-  })
-}
-
 const liveClock = Clock.defaultValue()
 
 // Runs `effect` with the live clock, while `f` passes the caller's clock back
@@ -584,8 +526,10 @@ const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<Success
  * - The test reads its {@link timeout} when it runs. A timeout fails the run
  *   at once, with a `TimeoutError`, and finishes interrupting the body in the
  *   background.
- * - A body that fails, dies, throws, rejects or interrupts itself fails the
- *   test with a {@link Failure}.
+ * - The body is an `Effect`, or a generator function as `Effect.gen` takes.
+ *   What it produces is discarded.
+ * - A body that fails, dies or interrupts itself fails the test with a
+ *   {@link Failure}.
  * - The test needs a `Scope`, which whoever runs it provides.
  *
  * **Example** (Tests with each kind of body)
@@ -594,10 +538,8 @@ const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<Success
  * import { Effect } from "effect"
  * import { Test } from "effect/testing"
  *
- * Test.test("sync", () => {})
- * Test.test("async", async () => {})
  * Test.test("an Effect", Effect.void)
- * Test.test("a generator", function*() {
+ * Test.test("a generator function", function*() {
  *   yield* Effect.void
  * })
  * ```
@@ -606,8 +548,21 @@ const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<Success
  * @category constructors
  * @since 4.1.8
  */
-export const test = <B extends Body>(label: string, body: B): Spec<BodyServices<B>> =>
-  labeled(label, makeCase(runBody(fromBody(body))))
+export const test: {
+  <A, E, R>(label: string, body: Effect.Effect<A, E, R>): Spec<Exclude<R, Scope.Scope>>
+  <Eff extends Effect.Effect<any, any, any>, AEff>(
+    label: string,
+    body: () => Generator<Eff, AEff, never>
+  ): Spec<
+    Exclude<
+      [Eff] extends [never] ? never : [Eff] extends [Effect.Effect<infer _A, infer _E, infer R>] ? R : never,
+      Scope.Scope
+    >
+  >
+} = (
+  label: string,
+  body: Effect.Effect<unknown, unknown, any> | (() => Generator<Effect.Effect<any, any, any>, unknown, never>)
+): Spec<any> => labeled(label, makeCase(runBody(Effect.asVoid(typeof body === "function" ? Effect.gen(body) : body))))
 
 /**
  * The children accepted by {@link suite}: an array of specs, or an `Effect`,
@@ -685,13 +640,13 @@ const fromChildren = (children: Children): Spec<any> => {
  * import { Test } from "effect/testing"
  *
  * Test.suite("math", [
- *   Test.test("adds", () => {}),
- *   Test.suite("division", [Test.test("by zero", () => {})])
+ *   Test.test("adds", Effect.void),
+ *   Test.suite("division", [Test.test("by zero", Effect.void)])
  * ])
  *
  * Test.suite("dynamic", function*() {
  *   const names = yield* Effect.succeed(["a", "b"])
- *   return names.map((name) => Test.test(name, () => {}))
+ *   return names.map((name) => Test.test(name, Effect.void))
  * })
  * ```
  *

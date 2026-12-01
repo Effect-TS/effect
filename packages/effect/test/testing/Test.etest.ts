@@ -57,8 +57,8 @@ const failingTimes = Effect.fnUntraced(function*(failures: number) {
 
 export const test = Test.suite("Test", [
   Test.suite("structure", [
-    Test.test("a test is a labeled test case, and a suite a labeled group", () => {
-      const spec = Test.suite("math", [Test.test("adds", () => {})])
+    Test.test("a test is a labeled test case, and a suite a labeled group", function*() {
+      const spec = Test.suite("math", [Test.test("adds", Effect.void)])
       assert.strictEqual(spec._tag, "Labeled")
       assert.strictEqual((spec as Test.Labeled).label, "math")
       const group = (spec as Test.Labeled).spec as Test.Multiple
@@ -67,17 +67,17 @@ export const test = Test.suite("Test", [
       assert.strictEqual(group.specs[0]._tag, "Labeled")
       assert.strictEqual((group.specs[0] as Test.Labeled).spec._tag, "Case")
     }),
-    Test.test("children given as a function are produced only when the suite runs", () => {
+    Test.test("children given as a function are produced only when the suite runs", function*() {
       let produced = 0
       const spec = Test.suite("dynamic", () => {
         produced++
-        return [Test.test("a", () => {})]
+        return [Test.test("a", Effect.void)]
       })
       assert.strictEqual((spec as Test.Labeled).spec._tag, "Dynamic")
       assert.strictEqual(produced, 0)
     }),
-    Test.test("per-test aspects keep the shape of the tree", () => {
-      const spec = Test.suite("s", [Test.test("a", () => {})]).pipe(
+    Test.test("per-test aspects keep the shape of the tree", function*() {
+      const spec = Test.suite("s", [Test.test("a", Effect.void)]).pipe(
         Test.timeout("1 second"),
         Test.retries(1),
         Test.repeats(2),
@@ -87,16 +87,16 @@ export const test = Test.suite("Test", [
       assert.strictEqual(spec._tag, "Labeled")
       assert.strictEqual((spec as Test.Labeled).spec._tag, "Multiple")
     }),
-    Test.test("concurrency aspects add an Exec, shared setup an Around", () => {
-      const spec = Test.test("a", () => {})
+    Test.test("concurrency aspects add an Exec, shared setup an Around", function*() {
+      const spec = Test.test("a", Effect.void)
       assert.deepStrictEqual(Test.concurrent(4)(spec)._tag, "Exec")
       assert.deepStrictEqual((Test.concurrent(4)(spec) as Test.Exec).concurrency, 4)
       assert.deepStrictEqual(Test.sequential(spec)._tag, "Exec")
       assert.deepStrictEqual(Test.beforeAll(Effect.void)(spec)._tag, "Around")
       assert.deepStrictEqual(Test.provideShared(spec, Layer.succeed(Counter, { id: 1 }))._tag, "Around")
     }),
-    Test.test("tags are recorded on every test beneath and merge", () => {
-      const spec = Test.suite("s", [Test.test("a", () => {}).pipe(Test.tag("unit"))]).pipe(Test.tag("db"))
+    Test.test("tags are recorded on every test beneath and merge", function*() {
+      const spec = Test.suite("s", [Test.test("a", Effect.void).pipe(Test.tag("unit"))]).pipe(Test.tag("db"))
       assert.deepStrictEqual([
         ...TestAnnotation.get(
           testCase(((spec as Test.Labeled).spec as Test.Multiple).specs[0]).annotations,
@@ -106,51 +106,38 @@ export const test = Test.suite("Test", [
     })
   ]),
   Test.suite("running a test", function*() {
-    const passing: ReadonlyArray<
-      readonly [
-        string,
-        Test.Body
+    const passing: ReadonlyArray<readonly [string, Test.Spec<never>]> = [
+      ["an Effect", Test.test("t", Effect.succeed(1))],
+      [
+        "a generator function",
+        Test.test("t", function*() {
+          yield* Effect.succeed(1)
+        })
       ]
-    > = [
-      ["an Effect", Effect.succeed(1)],
-      ["a generator function", function*() {
-        yield* Effect.succeed(1)
-      }],
-      ["a sync function", () => {}],
-      ["an async function", async () => 1]
     ]
-    const failing: ReadonlyArray<
-      readonly [
-        string,
-        Test.Body,
-        unknown
+    const failing: ReadonlyArray<readonly [string, Test.Spec<never>, unknown]> = [
+      ["a typed failure", Test.test("t", Effect.fail("nope")), "nope"],
+      ["a defect", Test.test("t", Effect.die(boom)), boom],
+      [
+        "a generator function that throws",
+        Test.test("t", function*() {
+          yield* Effect.void
+          throw boom
+        }),
+        boom
       ]
-    > = [
-      ["a typed failure", Effect.fail("nope"), "nope"],
-      ["a defect", Effect.die(boom), boom],
-      ["a sync throw", () => {
-        throw boom
-      }, boom],
-      ["a rejected Promise", () => Promise.reject(boom), boom]
     ]
     return [
-      ...Array.from(passing).flatMap((
-        [label, body]
-      ) => [Test.test(`succeeds with ${label}`, function*() {
-        assert.strictEqual(successOf(yield* runCase(Test.test(label, body)))._tag, "Succeeded")
+      ...Array.from(passing).flatMap(([label, spec]) => [Test.test(`succeeds with ${label}`, function*() {
+        assert.strictEqual(successOf(yield* runCase(spec))._tag, "Succeeded")
       })]),
-      ...Array.from(failing).flatMap((
-        [label, body, expected]
-      ) => [Test.test(`fails holding the cause for ${label}`, function*() {
-        const failure = failureOf(yield* runCase(Test.test(label, body)))
-        assert.strictEqual(failure._tag, "Failed")
-        assert.strictEqual(Cause.squash(failure.cause), expected)
-      })]),
-      Test.test("a function returning an Effect fails the test: the Effect is passed as it is", function*() {
-        const body = (() => Effect.void) as unknown as Test.Body
-        const failure = failureOf(yield* runCase(Test.test("returns", body)))
-        assert.include(String(Cause.squash(failure.cause)), "A test body returned an Effect")
-      }),
+      ...Array.from(failing).flatMap(([label, spec, expected]) => [
+        Test.test(`fails holding the cause for ${label}`, function*() {
+          const failure = failureOf(yield* runCase(spec))
+          assert.strictEqual(failure._tag, "Failed")
+          assert.strictEqual(Cause.squash(failure.cause), expected)
+        })
+      ]),
       Test.test("a body interrupting itself fails the test", function*() {
         assert.isTrue(Cause.hasInterruptsOnly(failureOf(yield* runCase(Test.test("self", Effect.interrupt))).cause))
       }),
@@ -230,8 +217,8 @@ export const test = Test.suite("Test", [
       assert.strictEqual(Cause.squash((result as Test.Failure).cause), "second")
       assert.strictEqual(yield* Ref.get(runs), 2)
     }),
-    Test.test("the settings nearest to the test win", () => {
-      const spec = Test.suite("s", [Test.test("t", () => {}).pipe(Test.retries(1), Test.repeats(2))]).pipe(
+    Test.test("the settings nearest to the test win", function*() {
+      const spec = Test.suite("s", [Test.test("t", Effect.void).pipe(Test.retries(1), Test.repeats(2))]).pipe(
         Test.retries(5),
         Test.repeats(7)
       )
@@ -323,10 +310,10 @@ export const test = Test.suite("Test", [
       assert.strictEqual(successOf(exit)._tag, "Ignored")
       assert.isFalse(yield* Ref.get(ran))
     }),
-    Test.test("removes setup beneath and empties dynamic suites", () => {
-      const shared = Test.suite("s", [Test.test("t", () => {})]).pipe(Test.beforeAll(Effect.void), Test.ignore)
+    Test.test("removes setup beneath and empties dynamic suites", function*() {
+      const shared = Test.suite("s", [Test.test("t", Effect.void)]).pipe(Test.beforeAll(Effect.void), Test.ignore)
       assert.strictEqual(shared._tag, "Labeled")
-      const dynamic = Test.suite("d", () => [Test.test("t", () => {})]).pipe(Test.ignore)
+      const dynamic = Test.suite("d", () => [Test.test("t", Effect.void)]).pipe(Test.ignore)
       const group = (dynamic as Test.Labeled).spec
       assert.strictEqual(group._tag, "Multiple")
       assert.strictEqual((group as Test.Multiple).specs.length, 0)
@@ -351,7 +338,7 @@ export const test = Test.suite("Test", [
     Test.test("aroundAll's setup runs before in a scope and after when the scope closes", function*() {
       const log = yield* Ref.make<Array<string>>([])
       const note = (entry: string) => Ref.update(log, (l) => [...l, entry])
-      const spec = Test.suite("s", [Test.test("t", () => {})]).pipe(Test.aroundAll(note("before"), note("after")))
+      const spec = Test.suite("s", [Test.test("t", Effect.void)]).pipe(Test.aroundAll(note("before"), note("after")))
       assert.strictEqual(spec._tag, "Around")
       yield* Effect.scoped(Effect.andThen((spec as Test.Around).setup, note("tests")))
       assert.deepStrictEqual(yield* Ref.get(log), ["before", "tests", "after"])

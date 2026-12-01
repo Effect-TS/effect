@@ -48,9 +48,9 @@ const inMemory = (files: Files) => counting(files).workers("worker")
 const job = (file: string, isolate = false): TestRunner.Job => ({ file, isolate })
 
 const files: Files = {
-  "a.ts": { adds: Test.test("adds", () => {}) },
+  "a.ts": { adds: Test.test("adds", Effect.void) },
   "b.ts": {
-    math: Test.suite("math", [Test.test("subtracts", () => {}), Test.test("divides", Effect.fail(boom))])
+    math: Test.suite("math", [Test.test("subtracts", Effect.void), Test.test("divides", Effect.fail(boom))])
   }
 }
 

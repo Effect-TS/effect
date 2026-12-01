@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url"
 const specs: Record<string, { readonly [name: string]: Test.Spec<never> }> = {
   "/repo/src/math.test.ts": {
     math: Test.suite("math", [
-      Test.test("adds", () => {}),
-      Test.test("divides", () => {}).pipe(Test.tag("slow"))
+      Test.test("adds", Effect.void),
+      Test.test("divides", Effect.void).pipe(Test.tag("slow"))
     ])
   },
   "/repo/src/strings.test.ts": { concat: Test.test("concatenates", Effect.fail("nope")) }

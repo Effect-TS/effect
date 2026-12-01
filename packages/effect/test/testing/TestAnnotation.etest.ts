@@ -23,7 +23,7 @@ export const testAnnotation = Test.suite("TestAnnotation", function*() {
       assert.deepStrictEqual(TestAnnotation.get(received, lastRun), new Date(1000))
       assert.deepStrictEqual(TestAnnotation.get(TestAnnotation.empty, lastRun), new Date(0))
     }),
-    Test.test("can't be encoded before they are serialized, or read before they are deserialized", () => {
+    Test.test("can't be encoded before they are serialized, or read before they are deserialized", function*() {
       assert.throws(() => Schema.encodeSync(json)(recorded), /not serialized/)
       const received = Schema.decodeUnknownSync(json)({ "test/LastRun": "1970-01-01T00:00:01.000Z" })
       assert.throws(() => TestAnnotation.get(received, lastRun), /deserialize the annotations first/)

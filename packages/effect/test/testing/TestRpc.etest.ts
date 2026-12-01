@@ -15,10 +15,10 @@ const files: Record<string, {
 }> = {
   "math.ts": {
     addition: Test.suite("addition", [
-      Test.test("adds", () => {}),
+      Test.test("adds", Effect.void),
       Test.test("fails", Effect.andThen(Effect.log("before failing"), Effect.fail(boom))).pipe(Test.retries(1))
     ]),
-    unit: Test.test("tagged", () => {}).pipe(Test.tag("unit"))
+    unit: Test.test("tagged", Effect.void).pipe(Test.tag("unit"))
   }
 }
 

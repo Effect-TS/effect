@@ -9,7 +9,10 @@ import * as Assert from "node:assert/strict"
 const files: Record<string, {
   readonly [name: string]: Test.Spec<never>
 }> = {
-  "/repo/a.test.ts": { adds: Test.test("adds", () => {}), skipped: Test.test("skipped", () => {}).pipe(Test.ignore) },
+  "/repo/a.test.ts": {
+    adds: Test.test("adds", Effect.void),
+    skipped: Test.test("skipped", Effect.void).pipe(Test.ignore)
+  },
   "/repo/b.test.ts": {
     math: Test.suite("math", [Test.test("divides", Effect.fail(new Error("not a number")))])
   }
@@ -119,7 +122,7 @@ export const testReporter = Test.suite("TestReporter", [
       cause: Cause.Cause<unknown>
     ) => [TestReporter.renderCause(cause), TestReporter.renderCause(crossed(cause))]
     return [
-      Test.test("renders an error's name and message, here and after crossing from a worker", () => {
+      Test.test("renders an error's name and message, here and after crossing from a worker", function*() {
         for (const text of render(Cause.fail(new NotFound({ id: 1 })))) {
           assert.match(text, /^NotFound\n {2}at /)
         }
@@ -129,7 +132,7 @@ export const testReporter = Test.suite("TestReporter", [
           assert.include(text, "+ actual - expected")
         }
       }),
-      Test.test("renders causes, without stack frames of the runtime and Effect", () => {
+      Test.test("renders causes, without stack frames of the runtime and Effect", function*() {
         const error = new Error("outer", { cause: new TypeError("inner") })
         for (const text of render(Cause.die(error))) {
           assert.match(text, /^Error: outer\n {2}at .*TestReporter\.etest\.ts/)
@@ -137,7 +140,7 @@ export const testReporter = Test.suite("TestReporter", [
           assert.notMatch(text, /node:internal|\/effect\/src\//)
         }
       }),
-      Test.test("renders other values formatted", () => {
+      Test.test("renders other values formatted", function*() {
         assert.deepStrictEqual(render(Cause.fail("not a number")), ["not a number", "not a number"])
         assert.deepStrictEqual(render(Cause.fail({ code: 42 })), ["{\"code\":42}", "{\"code\":42}"])
         assert.strictEqual(TestReporter.renderCause(Cause.interrupt()), "interrupted")

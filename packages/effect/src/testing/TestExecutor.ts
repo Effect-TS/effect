@@ -18,7 +18,7 @@
  * import { Effect } from "effect"
  * import { Test, TestExecutor } from "effect/testing"
  *
- * const spec = Test.suite("math", [Test.test("adds", () => {})])
+ * const spec = Test.suite("math", [Test.test("adds", Effect.void)])
  *
  * const program = Effect.gen(function*() {
  *   const summary = yield* TestExecutor.run(spec)
@@ -742,7 +742,7 @@ const walkSpecs = (
  * import { Test } from "effect/testing"
  *
  * const spec = Test.suite("math", [
- *   Test.test("adds", () => {
+ *   Test.test("adds", function*() {
  *     if (1 + 1 !== 2) throw new Error("expected 2")
  *   })
  * ])

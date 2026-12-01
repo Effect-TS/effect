@@ -1,6 +1,6 @@
 // A test file whose test ends the worker running it
 import { Test } from "effect/testing"
 
-export const crashes = Test.test("exits", () => {
+export const crashes = Test.test("exits", function*() {
   process.exit(1)
 })
