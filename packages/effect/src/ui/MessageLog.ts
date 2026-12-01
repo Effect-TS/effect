@@ -2361,7 +2361,7 @@ export const socket = (url: string, options?: {
     MessageLog,
     Effect.gen(function*() {
       const size = Math.max(1, options?.buffer ?? 1_000)
-      const outbox = yield* Queue.unbounded<string>()
+      let outbox: Queue.Enqueue<string> | undefined
       const replay: Array<Sent> = []
       // Frames that left `replay` and still hold live state.
       const sessions = new Map<string, Sent>()
@@ -2445,7 +2445,7 @@ export const socket = (url: string, options?: {
                 frame
               })
               if (replay.length > size) keep(replay.shift()!)
-              Queue.offerUnsafe(outbox, frame)
+              if (outbox !== undefined) Queue.offerUnsafe(outbox, frame)
             }
           }),
         { maxEntryBytes: options?.maxEntryBytes }
@@ -2462,14 +2462,25 @@ export const socket = (url: string, options?: {
         const ws = yield* Socket.makeWebSocket(url)
         const writer = yield* ws.writer
         const reader = yield* ws.reader
-        // What's queued is already in the replay buffer, so it's sent from there.
-        const backlog = yield* Effect.map(Queue.clear(outbox), replayed)
-        yield* Effect.forEach(backlog, (frame) => writer.write(frame), {
-          discard: true
+        const queue = yield* Effect.acquireRelease(
+          Queue.unbounded<string>(),
+          (queue) =>
+            Effect.sync(() => {
+              if (outbox === queue) outbox = undefined
+              Queue.shutdownUnsafe(queue)
+            })
+        )
+        yield* Effect.suspend(() => {
+          // Snapshot replay and attach the live queue in the same synchronous step.
+          const backlog = replayed()
+          outbox = queue
+          return Effect.forEach(backlog, (frame) => writer.write(frame), {
+            discard: true
+          })
         })
         return yield* Effect.raceFirst(
           Effect.forever(
-            Effect.flatMap(Queue.take(outbox), (frame) => writer.write(frame))
+            Effect.flatMap(Queue.take(queue), (frame) => writer.write(frame))
           ),
           Effect.forever(reader.pull)
         )
