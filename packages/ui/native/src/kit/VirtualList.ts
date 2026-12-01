@@ -269,18 +269,17 @@ const following = (model: Model, props: VirtualListProps): boolean =>
 // above it changes.
 const anchoredOf = (props: VirtualListProps): boolean => props.measure !== false || props.keys !== undefined
 
-// The start of a viewport scrolled to `offset`, in the core's layout.
-// Measured from the first item of the plan's window where native placed it,
-// since the core's estimates for the items before it can change before
-// native lays out the spacer they size.
-const startOf = (
+// Where native has the start of the core's layout. Measured from the first
+// item of the plan's window where native placed it, since the core's
+// estimates for the items before it can change before native lays out the
+// spacer they size.
+const shiftOf = (
   model: Model,
   props: VirtualListProps,
-  offset = model.scrollOffset,
   given?: Virtualizer.Plan
 ): number => {
   const { placed } = model
-  const fallback = offset - originOf(model, props)
+  const fallback = originOf(model, props)
   // Native lays fixed rows out as planned, also before `Fixed` arrives.
   if (placed === null || props.measure === false || props.sticky?.length) {
     return fallback
@@ -295,9 +294,17 @@ const startOf = (
     }
   }
   return index >= from && index < to
-    ? plan.offsetOf(index) + offset - placed.at
+    ? placed.at - plan.offsetOf(index)
     : fallback
 }
+
+// The start of a viewport scrolled to `offset`, in the core's layout.
+const startOf = (
+  model: Model,
+  props: VirtualListProps,
+  offset = model.scrollOffset,
+  given?: Virtualizer.Plan
+): number => offset - shiftOf(model, props, given)
 
 // After a content change, the stored offset can precede native's anchor
 // adjustment. Keep the same visible item until the next scroll event.
@@ -343,11 +350,15 @@ const aim = (
   if (waiting !== null) {
     const target = Virtualizer.targetOf(model, props, waiting)
     if (target !== null) {
+      // Far down a list, native's float layout drifts from the plan by a
+      // fraction of a point, so aim from where native put the window. A
+      // larger difference is a layout native hasn't applied yet.
+      const origin = originOf(model, props)
+      const shift = shiftOf(model, props)
+      // Unrounded, so native rounds it to its own pixels.
       to = waiting.target._tag === "End"
         ? -1
-        // Unrounded, so native rounds it to its own pixels: whole points
-        // are up to half a point off on a 2.625x Android screen.
-        : Math.max(0, originOf(model, props) + target)
+        : Math.max(0, (Math.abs(shift - origin) < 1 ? shift : origin) + target)
     }
   }
   if (to === null) return { model, command: null }
@@ -562,7 +573,11 @@ export const VirtualList = Native.component({
             (!first ||
               (model.placed?.index === index &&
                 Virtualizer.same(model.placed.at, at)))
-          ) return placed === model.placed ? $ : $.set({ ...model, placed })
+          ) {
+            return placed === model.placed
+              ? $
+              : finish($, props, { model: { ...model, placed }, events: [] })
+          }
         }
         const step = $.set({
           ...model,

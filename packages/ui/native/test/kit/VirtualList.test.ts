@@ -188,11 +188,20 @@ describe("VirtualList", () => {
     await list.scrollTo(target - 3000, 40020)
     assert.deepStrictEqual(list.scrolls(), [20 + 500 * 40, target, target])
 
+    // Far down a list, native's float layout drifts from the plan by a
+    // fraction of a pixel. Once the window's first row reports where native
+    // put it, the list aims from there.
+    const first = Number(list.children().split(" ")[2])
+    await list.measure(first, 20 + first * 80.125 + 0.3, 80.125)
+    await list.scrollTo(target, 40020)
+    assert.deepStrictEqual(list.scrolls().at(-1), target + 0.3)
+    const aimed = list.scrolls().length
+
     // Once there, a drag drops the request.
-    await list.scrollTo(target, 20 + 1000 * 80)
+    await list.scrollTo(target + 0.3, 20 + 1000 * 80)
     await list.emit(list.scroll(), "topScrollBeginDrag", {})
     await list.measure(501, 20 + 501 * 80, 60)
-    assert.strictEqual(list.scrolls().length, 3)
+    assert.strictEqual(list.scrolls().length, aimed)
     await list.close()
   })
 
