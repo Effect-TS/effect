@@ -393,7 +393,7 @@ export const testExecutor = Test.suite("TestExecutor", [
         "TestEnded",
         "SuiteEnded"
       ])
-      const summary = events.reduce(TestExecutor.summarize, TestExecutor.emptySummary)
+      const summary = events.reduce<TestExecutor.Summary>(TestExecutor.summarize, TestExecutor.emptySummary)
       assert.strictEqual(summary.passed, 1)
       assert.strictEqual(summary.failed, 1)
     }),

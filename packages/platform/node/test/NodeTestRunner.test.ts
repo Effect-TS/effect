@@ -78,11 +78,14 @@ describe("NodeTestRunner", () => {
       const seen: Array<ReadonlyArray<string>> = []
       yield* TestRunner.run([job("math")], {
         onEvent: (event) =>
-          Effect.sync(() => {
-            if (event._tag === "FileEvent" && event.event._tag === "TestStarted" && event.event.id === "addition/1") {
-              seen.push(TestAnnotation.get(event.event.annotations, TestAnnotation.tagged))
-            }
-          })
+          event._tag === "FileEvent" && event.event._tag === "TestStarted" && event.event.id === "addition/1"
+            ? Effect.map(
+              Effect.orDie(TestAnnotation.decode(event.event.annotations, TestAnnotation.tagged, event.codecFor)),
+              (tags) => {
+                seen.push(tags)
+              }
+            )
+            : Effect.void
       })
       assert.deepStrictEqual(seen, [["unit"]])
     }).pipe(Effect.provide(NodeTestRunner.layerThreads)), { timeout: 30_000 })

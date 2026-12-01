@@ -5,7 +5,7 @@
  *
  * - Each group is named after the side that serves it. {@link WorkerRpcs},
  *   served by a worker: `Run` runs a test file as a stream of
- *   `TestExecutor.Event`s, the file given as the host's loader answered for
+ *   `TestExecutor.PartialEvent`s, the file given as the host's loader answered for
  *   it (`TestLoader.Answer`). {@link HostRpcs}, served by the host:
  *   `FetchModule` answers for a module that evaluated code imports. Requests, events and errors are Schemas, so they cross any RPC
  *   transport.
@@ -20,9 +20,9 @@
  *   load natively. A worker served with {@link layerServer} over any
  *   `RpcServer.Protocol` serves the same contract.
  * - Annotations cross as cluster request payloads do: the worker serializes
- *   them with the codec of its transport (`TestAnnotation.serialize`), and the
- *   host records the codec they were serialized with
- *   (`TestAnnotation.deserialize`).
+ *   them with the codec of its transport (`TestExecutor.serializeEvent`), and
+ *   the host reads them with that codec, the {@link Client}'s `codecFor`
+ *   (`TestAnnotation.decode`).
  *
  * @stability unstable
  * @since 4.1.8
@@ -48,47 +48,8 @@ import * as Stream from "../Stream.ts"
 import * as Worker from "../workers/Worker.ts"
 import type { WorkerError } from "../workers/WorkerError.ts"
 import * as WorkerRunner from "../workers/WorkerRunner.ts"
-import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 import * as TestLoader from "./TestLoader.ts"
-
-// Serializes the annotations of an event with `codecFor`, the codec of the
-// transport it will cross (`TestAnnotation.serialize`)
-const serializeEvent = (
-  event: TestExecutor.Event,
-  codecFor: RpcSerialization.CodecFor
-): Effect.Effect<TestExecutor.Event, Schema.SchemaError> => {
-  switch (event._tag) {
-    case "TestStarted":
-      return Effect.map(
-        TestAnnotation.serialize(event.annotations, codecFor),
-        (annotations) => ({ ...event, annotations })
-      )
-    case "TestEnded":
-      return Effect.map(
-        TestAnnotation.serialize(event.result.annotations, codecFor),
-        (annotations) => ({ ...event, result: { ...event.result, annotations } })
-      )
-    default:
-      return Effect.succeed(event)
-  }
-}
-
-// Records `codecFor`, the codec of the transport an event was received over, as
-// the codec its annotations were serialized with (`TestAnnotation.deserialize`)
-const deserializeEvent = (event: TestExecutor.Event, codecFor: RpcSerialization.CodecFor): TestExecutor.Event => {
-  switch (event._tag) {
-    case "TestStarted":
-      return { ...event, annotations: TestAnnotation.deserialize(event.annotations, codecFor) }
-    case "TestEnded":
-      return {
-        ...event,
-        result: { ...event.result, annotations: TestAnnotation.deserialize(event.result.annotations, codecFor) }
-      }
-    default:
-      return event
-  }
-}
 
 /**
  * The requests a worker serves, sent by its host: `Run` runs a test file, as
@@ -109,7 +70,7 @@ export class WorkerRpcs extends RpcGroup.make(
       module: TestLoader.Answer,
       options: Schema.optional(TestExecutor.RunOptions)
     },
-    success: TestExecutor.Event,
+    success: TestExecutor.PartialEvent,
     error: TestLoader.LoadError,
     stream: true
   })
@@ -161,7 +122,7 @@ export const layerHandlers: Layer.Layer<
         Stream.unwrap(Effect.map(importer.import(module), (specs) => {
           return Stream.mapEffect(
             TestExecutor.stream(specs, options),
-            (event) => Effect.orDie(serializeEvent(event, codecFor))
+            (event) => Effect.orDie(TestExecutor.serializeEvent(event, codecFor))
           )
         }))
     })
@@ -309,25 +270,28 @@ export const layerWorker: Layer.Layer<never, WorkerError, WorkerRunner.WorkerRun
 /**
  * A host's client for {@link WorkerRpcs}: runs the files of a worker.
  *
+ * **Details**
+ *
+ * `Run` streams the events of a file as they crossed from the worker
+ * (`TestExecutor.PartialEvent`), and `codecFor` is the codec of the transport
+ * they crossed, which reads their annotations (`TestAnnotation.decode`), as
+ * cluster keeps the codec of an incoming request (`IncomingRequest.codecFor`).
+ *
  * @stability unstable
  * @category services
  * @since 4.1.8
  */
 export class Client extends Context.Service<Client, {
+  readonly codecFor: RpcSerialization.CodecFor
   readonly Run: (payload: {
     readonly module: TestLoader.Answer
     readonly options?: TestExecutor.RunOptions | undefined
-  }) => Stream.Stream<TestExecutor.Event, TestLoader.LoadError | RpcClientError.RpcClientError>
+  }) => Stream.Stream<TestExecutor.PartialEvent, TestLoader.LoadError | RpcClientError.RpcClientError>
 }>()("effect/testing/TestRpc/Client") {}
 
 /**
- * Makes a {@link Client} over the `RpcClient.Protocol` provided to it.
- *
- * **Details**
- *
- * Responses are deserialized with the codec of the protocol
- * (`TestAnnotation.deserialize`), as cluster keeps the codec of an incoming
- * request, so the annotations a worker serialized can be read.
+ * Makes a {@link Client} over the `RpcClient.Protocol` provided to it, whose
+ * `codecFor` is the codec of the protocol.
  *
  * @stability unstable
  * @category constructors
@@ -337,9 +301,7 @@ export const makeClient: Effect.Effect<Client["Service"], never, RpcClient.Proto
   function*() {
     const { codecFor } = yield* RpcClient.Protocol
     const client = yield* RpcClient.make(WorkerRpcs)
-    return Client.of({
-      Run: (payload) => Stream.map(client.Run(payload), (event) => deserializeEvent(event, codecFor))
-    })
+    return Client.of({ codecFor, Run: client.Run })
   }
 )
 

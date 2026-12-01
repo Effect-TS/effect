@@ -1,6 +1,7 @@
 import { TestCli } from "@effect/test"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Exit, FileSystem, Layer, Option, Path, PathFilter, Runtime } from "effect"
+import { Effect, Exit, FileSystem, Layer, Option, Path, PathFilter, Runtime, Stream } from "effect"
+import { RpcSerialization } from "effect/rpc"
 import { Test, TestConsole, TestExecutor, TestRpc, TestRunner } from "effect/testing"
 import { fileURLToPath } from "node:url"
 
@@ -38,7 +39,12 @@ const workersWith = (load: (file: string) => { readonly [name: string]: Test.Spe
     capacity: 1,
     spawn: () =>
       Effect.succeed(TestRpc.Client.of({
-        Run: ({ module, options }) => TestExecutor.stream(load(module.url), options)
+        codecFor: RpcSerialization.json.codecFor,
+        Run: ({ module, options }) =>
+          Stream.mapEffect(
+            TestExecutor.stream(load(module.url), options),
+            (event) => Effect.orDie(TestExecutor.serializeEvent(event, RpcSerialization.json.codecFor))
+          )
       }))
   })
 

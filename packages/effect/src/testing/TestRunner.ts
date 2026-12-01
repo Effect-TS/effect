@@ -45,11 +45,11 @@ import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
 import * as Layer from "../Layer.ts"
-import * as Schema from "../Schema.ts"
+import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as Scope from "../Scope.ts"
 import * as Stream from "../Stream.ts"
 import type { WorkerError } from "../workers/WorkerError.ts"
-import * as Test from "./Test.ts"
+import type * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 import * as TestLoader from "./TestLoader.ts"
 import type * as TestRpc from "./TestRpc.ts"
@@ -122,38 +122,33 @@ export interface Job {
  * @category events
  * @since 4.1.8
  */
-export const FileStarted = Schema.TaggedStruct("FileStarted", {
-  file: Schema.String,
-  project: Schema.optional(Schema.String)
-})
+export interface FileStarted {
+  readonly _tag: "FileStarted"
+  readonly file: string
+  readonly project?: string | undefined
+}
 
 /**
- * A file started running.
+ * What a file reported while it ran, as it crossed from the worker running it:
+ * `event` with its annotations serialized, and `codecFor`, the codec of the
+ * transport it crossed, which reads them (`TestAnnotation.decode`), as cluster
+ * keeps the codec of an incoming request (`IncomingRequest.codecFor`).
+ *
+ * **Details**
+ *
+ * Ids in `event` are positions in the file, so `file` and the id together
+ * name a suite or a test.
  *
  * @stability unstable
  * @category events
  * @since 4.1.8
  */
-export type FileStarted = typeof FileStarted.Type
-
-/**
- * What a file reported while it ran. Ids in `event` are positions in the
- * file, so `file` and the id together name a suite or a test.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export const FileEvent = Schema.TaggedStruct("FileEvent", { file: Schema.String, event: TestExecutor.Event })
-
-/**
- * What a file reported while it ran.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export type FileEvent = typeof FileEvent.Type
+export interface FileEvent {
+  readonly _tag: "FileEvent"
+  readonly file: string
+  readonly event: TestExecutor.PartialEvent
+  readonly codecFor: RpcSerialization.CodecFor
+}
 
 /**
  * A file could not run to its end: it could not be loaded, it timed out, or
@@ -169,19 +164,11 @@ export type FileEvent = typeof FileEvent.Type
  * @category events
  * @since 4.1.8
  */
-export const FileFailed = Schema.TaggedStruct("FileFailed", {
-  file: Schema.String,
-  cause: Test.FailureCause
-})
-
-/**
- * A file could not run to its end.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export type FileFailed = typeof FileFailed.Type
+export interface FileFailed {
+  readonly _tag: "FileFailed"
+  readonly file: string
+  readonly cause: Cause.Cause<unknown>
+}
 
 /**
  * A file stopped running, after it ended or failed. Every {@link FileStarted}
@@ -191,16 +178,10 @@ export type FileFailed = typeof FileFailed.Type
  * @category events
  * @since 4.1.8
  */
-export const FileEnded = Schema.TaggedStruct("FileEnded", { file: Schema.String })
-
-/**
- * A file stopped running.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export type FileEnded = typeof FileEnded.Type
+export interface FileEnded {
+  readonly _tag: "FileEnded"
+  readonly file: string
+}
 
 /**
  * What happens while files run.
@@ -209,16 +190,7 @@ export type FileEnded = typeof FileEnded.Type
  * @category events
  * @since 4.1.8
  */
-export const Event = Schema.Union([FileStarted, FileEvent, FileFailed, FileEnded])
-
-/**
- * What happens while files run.
- *
- * @stability unstable
- * @category events
- * @since 4.1.8
- */
-export type Event = typeof Event.Type
+export type Event = FileStarted | FileEvent | FileFailed | FileEnded
 
 // -----------------------------------------------------------------------------
 // Summary
@@ -236,21 +208,12 @@ export type Event = typeof Event.Type
  * @category summary
  * @since 4.1.8
  */
-export const Summary = Schema.Struct({
-  passed: Schema.Number,
-  failed: Schema.Number,
-  ignored: Schema.Number,
-  failures: Schema.Array(Schema.Union([FileEvent, FileFailed]))
-})
-
-/**
- * The counts of a run of files, and what failed.
- *
- * @stability unstable
- * @category summary
- * @since 4.1.8
- */
-export type Summary = typeof Summary.Type
+export interface Summary {
+  readonly passed: number
+  readonly failed: number
+  readonly ignored: number
+  readonly failures: ReadonlyArray<FileEvent | FileFailed>
+}
 
 /**
  * The summary of a run before anything ran.
@@ -400,17 +363,18 @@ type Layers = Effect.Success<ReturnType<typeof makeLayers>>
 // The tests and suites of a file that started without ending, to end them
 // when the file fails.
 const makeOpenEvents = () => {
-  const suites: Array<TestExecutor.SuiteStarted> = []
-  const tests = new Map<string, TestExecutor.TestStarted>()
+  const suites: Array<FileEvent & { readonly event: TestExecutor.SuiteStarted }> = []
+  const tests = new Map<string, FileEvent & { readonly event: TestExecutor.TestStarted<TestAnnotation.Encoded> }>()
   return {
-    record: (event: TestExecutor.Event): void => {
+    record: (fileEvent: FileEvent): void => {
+      const event = fileEvent.event
       switch (event._tag) {
         case "SuiteStarted":
-          suites.push(event)
+          suites.push({ ...fileEvent, event })
           break
         case "SuiteEnded": {
           for (let index = suites.length - 1; index >= 0; index--) {
-            if (suites[index].id === event.id) {
+            if (suites[index].event.id === event.id) {
               suites.splice(index, 1)
               break
             }
@@ -418,7 +382,7 @@ const makeOpenEvents = () => {
           break
         }
         case "TestStarted":
-          tests.set(event.id, event)
+          tests.set(event.id, { ...fileEvent, event })
           break
         case "TestEnded":
           tests.delete(event.id)
@@ -426,18 +390,24 @@ const makeOpenEvents = () => {
       }
     },
     // The tests fail as unfinished; the file reports the cause
-    end: (): Array<TestExecutor.Event> => [
-      ...Array.from(tests.values(), (test): TestExecutor.Event => ({
-        _tag: "TestEnded",
-        id: test.id,
-        labels: test.labels,
-        result: Test.failed(Cause.die(new Error("did not finish: its file failed")), test.annotations),
-        duration: Duration.zero
+    end: (): Array<FileEvent> => [
+      ...Array.from(tests.values(), ({ event, ...started }): FileEvent => ({
+        ...started,
+        event: {
+          _tag: "TestEnded",
+          id: event.id,
+          labels: event.labels,
+          result: {
+            _tag: "Failed",
+            cause: Cause.die(new Error("did not finish: its file failed")),
+            annotations: event.annotations
+          },
+          duration: Duration.zero
+        }
       })),
-      ...suites.reverse().map((suite): TestExecutor.Event => ({
-        _tag: "SuiteEnded",
-        id: suite.id,
-        labels: suite.labels
+      ...suites.reverse().map(({ event, ...started }): FileEvent => ({
+        ...started,
+        event: { _tag: "SuiteEnded", id: event.id, labels: event.labels }
       }))
     ]
   }
@@ -468,8 +438,9 @@ const runJob = (
     })
     return timed.pipe(
       Stream.map((event): Event => {
-        open.record(event)
-        return { _tag: "FileEvent", file, event }
+        const fileEvent: FileEvent = { _tag: "FileEvent", file, event, codecFor: worker.client.codecFor }
+        open.record(fileEvent)
+        return fileEvent
       }),
       // a worker whose file failed or timed out may be broken or still busy
       Stream.onExit((exit) => pool.release(worker, isolate, Exit.isSuccess(exit)))
@@ -482,7 +453,7 @@ const runJob = (
       Stream.catchCause(events, (cause: Cause.Cause<unknown>) =>
         // an interruption has no errors, and stops the run rather than failing the file
         Cause.hasInterruptsOnly(cause) ? Stream.failCause(cause as Cause.Cause<never>) : Stream.fromIterable<Event>([
-          ...open.end().map((event): Event => ({ _tag: "FileEvent", file, event })),
+          ...open.end(),
           { _tag: "FileFailed", file, cause }
         ]))
     ),

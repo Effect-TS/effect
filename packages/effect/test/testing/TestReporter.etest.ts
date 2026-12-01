@@ -2,6 +2,8 @@ import { assert } from "@effect/vitest"
 
 import { Cause, Data, Effect, Layer, Schema, Stream } from "effect"
 
+import { RpcSerialization } from "effect/rpc"
+
 import { Test, TestConsole, TestExecutor, TestLoader, TestReporter, TestRpc, TestRunner } from "effect/testing"
 
 import * as Assert from "node:assert/strict"
@@ -28,9 +30,13 @@ const workersFor = (
     capacity: "unbounded",
     spawn: () =>
       Effect.succeed(TestRpc.Client.of({
+        codecFor: RpcSerialization.json.codecFor,
         Run: ({ module, options }) =>
           Object.hasOwn(files, module.url)
-            ? TestExecutor.stream(files[module.url], options)
+            ? Stream.mapEffect(
+              TestExecutor.stream(files[module.url], options),
+              (event) => Effect.orDie(TestExecutor.serializeEvent(event, RpcSerialization.json.codecFor))
+            )
             : Stream.fail(new TestLoader.LoadError({ specifier: module.url, cause: new Error("no such file") }))
       }))
   })

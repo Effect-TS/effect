@@ -29,7 +29,6 @@ import type * as Cause from "../Cause.ts"
 import * as Console from "../Console.ts"
 import * as Effect from "../Effect.ts"
 import * as Formatter from "../Formatter.ts"
-import type * as Test from "./Test.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import type * as TestExecutor from "./TestExecutor.ts"
 import * as TestRunner from "./TestRunner.ts"
@@ -170,30 +169,38 @@ export const console = (options?: {
     const pathOf = (file: string) => root !== undefined && file.startsWith(root) ? file.slice(root.length) : file
 
     const outputPolicy = options?.output ?? "failed"
-    const outputOf = (event: TestExecutor.TestEnded): Array<string> => {
-      const output = TestAnnotation.get(event.result.annotations, TestAnnotation.output)
-      return output.length === 0 ? [] : ["      Output:", indent(renderOutput(output), "        ")]
-    }
+    // The output of a test, read with the codec it crossed with
+    const outputOf = (
+      event: TestRunner.FileEvent & { readonly event: TestExecutor.TestEnded<TestAnnotation.Encoded> }
+    ) =>
+      TestAnnotation.decode(event.event.result.annotations, TestAnnotation.output, event.codecFor).pipe(
+        Effect.map((output) => output.length === 0 ? [] : ["      Output:", indent(renderOutput(output), "        ")]),
+        Effect.catch((error) => Effect.succeed(["      Output could not be read:", indent(error.message, "        ")]))
+      )
 
-    const onTestEnded = (report: FileReport, event: TestExecutor.TestEnded) => {
-      const result: Test.Success | Test.Failure = event.result
+    const onTestEnded = (
+      report: FileReport,
+      fileEvent: TestRunner.FileEvent & { readonly event: TestExecutor.TestEnded<TestAnnotation.Encoded> }
+    ): Effect.Effect<void> => {
+      const event = fileEvent.event
+      const result = event.result
       switch (result._tag) {
         case "Succeeded":
         case "Ignored": {
           if (result._tag === "Succeeded") report.passed++
           else report.ignored++
-          const output = outputPolicy === "all" ? outputOf(event) : []
-          if (output.length > 0) report.lines.push(`  ✓ ${nameOf(event)}`, ...output)
-          break
+          if (outputPolicy !== "all") return Effect.void
+          return Effect.map(outputOf(fileEvent), (output) => {
+            if (output.length > 0) report.lines.push(`  ✓ ${nameOf(event)}`, ...output)
+          })
         }
         case "Failed":
           report.failed++
-          report.lines.push(
-            `  ✗ ${nameOf(event)}`,
-            indent(renderCause(result.cause), "      "),
-            ...(outputPolicy === "none" ? [] : outputOf(event))
-          )
-          break
+          report.lines.push(`  ✗ ${nameOf(event)}`, indent(renderCause(result.cause), "      "))
+          if (outputPolicy === "none") return Effect.void
+          return Effect.map(outputOf(fileEvent), (output) => {
+            report.lines.push(...output)
+          })
       }
     }
 
@@ -205,10 +212,11 @@ export const console = (options?: {
         case "FileEvent": {
           const report = files.get(event.file)
           if (report === undefined) return Effect.void
-          if (event.event._tag === "TestEnded") onTestEnded(report, event.event)
-          else if (event.event._tag === "SuiteFailed") {
+          const fileEvent = event.event
+          if (fileEvent._tag === "TestEnded") return onTestEnded(report, { ...event, event: fileEvent })
+          if (fileEvent._tag === "SuiteFailed") {
             report.failed++
-            report.lines.push(`  ✗ ${nameOf(event.event)}`, indent(renderCause(event.event.cause), "      "))
+            report.lines.push(`  ✗ ${nameOf(fileEvent)}`, indent(renderCause(fileEvent.cause), "      "))
           }
           return Effect.void
         }

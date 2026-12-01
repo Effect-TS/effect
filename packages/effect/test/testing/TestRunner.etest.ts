@@ -2,7 +2,7 @@ import { assert } from "@effect/vitest"
 
 import { Cause, Deferred, Effect, Layer, Stream } from "effect"
 
-import { RpcClientError } from "effect/rpc"
+import { RpcClientError, RpcSerialization } from "effect/rpc"
 
 import { Test, TestExecutor, TestLoader, TestRpc, TestRunner } from "effect/testing"
 
@@ -15,9 +15,13 @@ type Files = Record<string, {
 // A worker that runs files from memory
 const workerOf = (files: Files) =>
   TestRpc.Client.of({
+    codecFor: RpcSerialization.json.codecFor,
     Run: ({ module, options }) =>
       Object.hasOwn(files, module.url)
-        ? TestExecutor.stream(files[module.url], options)
+        ? Stream.mapEffect(
+          TestExecutor.stream(files[module.url], options),
+          (event) => Effect.orDie(TestExecutor.serializeEvent(event, RpcSerialization.json.codecFor))
+        )
         : Stream.fail(new TestLoader.LoadError({ specifier: module.url, cause: new Error("no such file") }))
   })
 
@@ -121,11 +125,9 @@ export const testRunner = Test.suite("TestRunner", [
       "FileFailed a.ts",
       "FileEnded a.ts"
     ])
-    const ended = (events[3] as TestRunner.FileEvent).event as {
-      readonly result: Test.Success | Test.Failure
-    }
+    const ended = (events[3] as TestRunner.FileEvent).event as { readonly result: Test.PartialResult }
     assert.strictEqual(ended.result._tag, "Failed")
-    assert.include(Cause.pretty((ended.result as Test.Failure).cause), "did not finish: its file failed")
+    assert.include(Cause.pretty((ended.result as Test.Failure<unknown>).cause), "did not finish: its file failed")
     assert.include(Cause.pretty((events[5] as TestRunner.FileFailed).cause), "worker exited")
   }).pipe(Test.provide(Layer.succeed(
     TestRunner.Workers,
@@ -133,12 +135,13 @@ export const testRunner = Test.suite("TestRunner", [
       capacity: 1,
       spawn: () =>
         Effect.succeed(TestRpc.Client.of({
+          codecFor: RpcSerialization.json.codecFor,
           Run: () =>
             Stream.make({ _tag: "SuiteStarted" as const, id: "", labels: [] }, {
               _tag: "TestStarted" as const,
               id: "adds",
               labels: ["adds"],
-              annotations: Test.succeeded().annotations
+              annotations: {}
             }).pipe(Stream.concat(Stream.fail(
               new RpcClientError.RpcClientError({
                 reason: new RpcClientError.RpcClientDefect({ message: "worker exited", cause: undefined })
