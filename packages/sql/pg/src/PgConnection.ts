@@ -410,7 +410,9 @@ export const make = (options: Config): Effect.Effect<PgConnection, SqlError, Sco
               })
             )
           }
-        })
+        }),
+        // The pool's root flag applies to this attempt's span only, not connections opened inside it.
+        Effect.provideService(rootConnectSpan, false)
       )
       if (!fiber.cache.tracerEnabled) return attempt
 
@@ -426,9 +428,7 @@ export const make = (options: Config): Effect.Effect<PgConnection, SqlError, Sco
               span.attribute("server.address", config.host)
               span.attribute("server.port", config.port)
             }
-            // The root flag belongs to this attempt only, not connections opened inside it.
-            const scoped = attempt.pipe(Effect.withParentSpan(span), Effect.provideService(rootConnectSpan, false))
-            return Effect.onExit(restore(scoped), (exit) => {
+            return Effect.onExit(restore(Effect.withParentSpan(attempt, span)), (exit) => {
               // The span gets a sanitized failure so exporters never see error text.
               let spanExit: Exit.Exit<unknown, unknown> = Exit.void
               if (Exit.isSuccess(exit)) {

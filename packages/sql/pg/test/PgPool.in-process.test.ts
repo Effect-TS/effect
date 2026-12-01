@@ -350,24 +350,34 @@ describe("PgPool connection spans", () => {
     }).pipe(Effect.withTracer(tracer), Effect.provide(Reactivity.layer))
   })
 
-  it.effect("parents a connection opened by a pooled password provider under the provider's span", () => {
-    const { isRoot, named, tracer } = recording()
-    return Effect.scoped(Effect.gen(function*() {
-      const nested = Effect.scoped(PgConnection.make({ username: "test", stream: emptyQueryStream }))
-      const pool = yield* PgPool.make({
-        username: "test",
-        stream: emptyQueryStream,
-        password: nested.pipe(Effect.orDie, Effect.as(Redacted.make("pw")), Effect.withSpan("resolve password"))
-      })
-      yield* pool.get
-      const [provider] = named("resolve password")
-      // The pool's attempt starts first; the provider's connection opens inside it.
-      const [outer, inner] = named("sql.connect")
-      assert.isTrue(isRoot(outer))
-      assert.isFalse(isRoot(inner))
-      assert.strictEqual(Option.getOrThrow(inner.parent).spanId, provider.spanId)
-    })).pipe(Effect.withTracer(tracer))
-  })
+  it.effect.each([true, false])(
+    "parents a connection opened by a pooled password provider under the provider's span (pool traced: %s)",
+    (poolTraced) => {
+      const { isRoot, named, tracer } = recording()
+      return Effect.scoped(Effect.gen(function*() {
+        const nested = Effect.scoped(PgConnection.make({ username: "test", stream: emptyQueryStream }))
+        const pool = yield* PgPool.make({
+          username: "test",
+          stream: emptyQueryStream,
+          password: nested.pipe(
+            Effect.orDie,
+            Effect.as(Redacted.make("pw")),
+            Effect.withSpan("resolve password"),
+            Effect.withTracerEnabled(true)
+          )
+        }).pipe(Effect.withTracerEnabled(poolTraced))
+        yield* pool.get
+        const [provider] = named("resolve password")
+        // The provider's connection opens inside the pool's attempt, which is traced only with the pool.
+        const attempts = named("sql.connect")
+        const inner = attempts[attempts.length - 1]
+        assert.strictEqual(attempts.length, poolTraced ? 2 : 1)
+        if (poolTraced) assert.isTrue(isRoot(attempts[0]))
+        assert.isFalse(isRoot(inner))
+        assert.strictEqual(Option.getOrThrow(inner.parent).spanId, provider.spanId)
+      })).pipe(Effect.withTracer(tracer))
+    }
+  )
 
   it.effect("overrides queryTextValues span names with SpanNameGenerator while keeping attributes", () => {
     const { spans, tracer } = recording()
