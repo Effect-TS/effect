@@ -13,6 +13,9 @@ describe("Tar", () => {
     expect(entries.pipe(Stream.pipeThroughChannel(Tar.encode()))).type.toBe<
       Stream.Stream<Uint8Array, Tar.TarError | "A" | "B", "ServiceA" | "ServiceB">
     >()
+    expect(entries.pipe(Stream.pipeThroughChannel(Tar.encode({ endOfArchive: false })))).type.toBe<
+      Stream.Stream<Uint8Array, Tar.TarError | "A" | "B", "ServiceA" | "ServiceB">
+    >()
   })
 
   it("decode adds upstream errors to entry bodies", () => {

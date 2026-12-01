@@ -160,6 +160,23 @@ export interface EntryOptions {
   readonly pax?: Readonly<Record<string, string>> | undefined
 }
 
+/**
+ * Options for {@link encode}.
+ *
+ * **Details**
+ *
+ * - `endOfArchive`: whether to write the two 512-byte zero blocks that mark the
+ *   end of a tar archive. Defaults to `true`. Set to `false` for fragments
+ *   that will be concatenated before a final archive segment.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface EncodeOptions {
+  readonly endOfArchive?: boolean | undefined
+}
+
 const makeHeader = (
   path: string,
   type: "File" | "Directory" | "Symlink" | "Hardlink",
@@ -402,7 +419,7 @@ export const decode = <IE = never, Done = unknown>(): Channel.Channel<
  * header is added only for what USTAR cannot hold: a long or non-ASCII path,
  * link target, user or group name, a size of 8 GiB or more, a uid or gid above
  * `2097151`, an mtime outside the USTAR range, or custom `pax` records. The
- * archive ends with two zero blocks.
+ * archive ends with two zero blocks unless `options.endOfArchive` is `false`.
  *
  * Headers, padding and body chunks below 16 KiB are gathered into output chunks
  * of up to 64 KiB, and larger body chunks pass through without copying, so
@@ -436,7 +453,9 @@ export const decode = <IE = never, Done = unknown>(): Channel.Channel<
  * @category encoding
  * @since 4.0.5
  */
-export const encode = <IE = never, Done = unknown, In extends Entry<any, any> = Entry>(): Channel.Channel<
+export const encode = <IE = never, Done = unknown, In extends Entry<any, any> = Entry>(
+  options?: EncodeOptions
+): Channel.Channel<
   Arr.NonEmptyReadonlyArray<Uint8Array>,
   TarError | IE | (In extends Entry<infer E, any> ? E : never),
   Done,
@@ -448,6 +467,7 @@ export const encode = <IE = never, Done = unknown, In extends Entry<any, any> = 
   // Distribute over entry unions to infer body errors and services.
   type E = In extends Entry<infer E, any> ? E : never
   type R = In extends Entry<any, infer R> ? R : never
+  const endOfArchive = options?.endOfArchive ?? true
   return Channel.fromTransform((upstream: Pull.Pull<Arr.NonEmptyReadonlyArray<In>, IE, Done>, scope) =>
     Effect.sync(() => {
       const encoder = new Encoder()
@@ -502,7 +522,7 @@ export const encode = <IE = never, Done = unknown, In extends Entry<any, any> = 
           if (done !== undefined) return yield* Cause.done(done.value)
           const next = yield* Pull.catchDone(upstream, (value) => {
             done = { value: value as Done }
-            encoder.finish()
+            if (endOfArchive) encoder.finish()
             return Effect.undefined
           })
           if (next !== undefined) {
