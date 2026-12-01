@@ -618,8 +618,8 @@ const applyMiddleware = <A, E, R>(
   }
 ) => {
   for (const service of options.rpc.middlewares) {
-    const middleware = Context.getUnsafe(context, service)
     try {
+      const middleware = Context.getUnsafe(context, service)
       handler = middleware(handler as any, options) as any
     } catch (defect) {
       handler = Effect.die(defect)
