@@ -12,27 +12,35 @@ await run("virtual-list", async ({ browser, expect, failures, url }) => {
   })
   await page.waitForTimeout(100)
 
-  // The scroll position in each frame after the last row grows.
-  const { past, tops } = await page.evaluate(() =>
+  // The scroll position in each frame after the last row grows, until the
+  // list's end meets the viewport's or 2 seconds pass.
+  const { landed, tops } = await page.evaluate(() =>
     new Promise((resolve) => {
       const viewport = document.querySelector(".viewport")
+      const list = document.querySelector(".list")
       const tops = [viewport.scrollTop]
+      const until = performance.now() + 2000
       const sample = () => {
         tops.push(viewport.scrollTop)
-        if (tops.length < 30) return requestAnimationFrame(sample)
-        // How far the list's end ends up past the viewport's.
-        const past = document.querySelector(".list").getBoundingClientRect().bottom -
-          viewport.getBoundingClientRect().bottom
-        resolve({ past, tops })
+        const landed = Math.abs(
+          list.getBoundingClientRect().bottom -
+            viewport.getBoundingClientRect().bottom
+        ) < 1
+        if (landed || performance.now() > until) resolve({ landed, tops })
+        else requestAnimationFrame(sample)
       }
       document.getElementById("grow").click()
       requestAnimationFrame(sample)
     })
   )
+  // A jump goes straight to the end, or stops short of it, a glide passes
+  // through positions on the way.
+  const first = tops[0]
+  const last = tops.at(-1)
+  const between = new Set(tops.filter((top) => top > first && top < last))
   expect(
-    // A jump lands within a frame or two, a glide takes many.
-    tops[5] < tops.at(-1) && Math.abs(past) < 1,
+    landed && between.size >= 2,
     "A smooth followEnd glides to the end when the last row grows beside other content",
-    { past, tops }
+    { landed, tops }
   )
 }, { root: import.meta.dirname })
