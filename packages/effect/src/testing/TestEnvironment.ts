@@ -55,6 +55,7 @@ import { Clock } from "../Clock.ts"
 import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
+import * as Fiber from "../Fiber.ts"
 import * as TestOutput from "../internal/testOutput.ts"
 import * as Layer from "../Layer.ts"
 import * as Scheduler from "../Scheduler.ts"
@@ -72,16 +73,14 @@ import * as TestLogger from "./TestLogger.ts"
  */
 export type TestEnvironment = TestClock.TestClock | TestConsole.TestConsole
 
-// A TestConsole that also records every call on the test running, as
-// `TestAnnotation.output`
+// A TestConsole that also records every call on the test or setup making it,
+// as `TestAnnotation.output`, also when tests share the console
 const recordingTestConsole: Layer.Layer<TestConsole.TestConsole> = Layer.effect(Console.Console)(
-  Effect.gen(function*() {
-    const recorder = yield* Effect.service(TestAnnotation.CurrentRecorder)
-    return TestOutput.recordingConsole(
-      yield* TestConsole.make,
-      (entry) => recorder.record(TestAnnotation.output, [entry])
-    )
-  })
+  Effect.map(TestConsole.make, (console) =>
+    TestOutput.recordingConsole(console, (entry) => {
+      const fiber = Fiber.getCurrent()
+      if (fiber !== undefined) fiber.getRef(TestAnnotation.CurrentRecorder).record(TestAnnotation.output, [entry])
+    }))
 ) as any
 
 /**
@@ -92,8 +91,8 @@ const recordingTestConsole: Layer.Layer<TestConsole.TestConsole> = Layer.effect(
  *
  * Every test and every setup gets one of its own by default. What a test or
  * setup logs and writes to its `TestConsole` is recorded on it as
- * `TestAnnotation.output`; the output of setup goes with the tests it fails
- * when it fails.
+ * `TestAnnotation.output`, also when tests share an environment; the output
+ * of setup goes with the tests it fails when it fails.
  *
  * @stability unstable
  * @category layers

@@ -39,26 +39,29 @@ const kept = new WeakMap<Logger.Logger<unknown, void>, Array<TestAnnotation.Outp
 
 /**
  * Replaces the loggers of what it is provided to with one that keeps every
- * log, recording each on the test running as `TestAnnotation.output`.
+ * log, recording each on the test or setup that logs it as
+ * `TestAnnotation.output` (its `TestAnnotation.CurrentRecorder`), also when
+ * tests share the logger.
  *
  * @stability unstable
  * @category layers
  * @since 4.1.8
  */
-export const layer: Layer.Layer<never> = Layer.effectContext(Effect.gen(function*() {
-  const recorder = yield* Effect.service(TestAnnotation.CurrentRecorder)
+export const layer: Layer.Layer<never> = Layer.effectContext(Effect.sync(() => {
   const entries: Array<TestAnnotation.OutputEntry> = []
   const logger = Logger.make<unknown, void>((options) => {
     const entry = TestOutput.logEntry(options)
     entries.push(entry)
-    recorder.record(TestAnnotation.output, [entry])
+    options.fiber.getRef(TestAnnotation.CurrentRecorder).record(TestAnnotation.output, [entry])
   })
   kept.set(logger, entries)
   return Context.make(Logger.CurrentLoggers, new Set([logger]))
 }))
 
 /**
- * The logs the test running has written so far, oldest first.
+ * The logs the test logger among the current loggers has kept so far, oldest
+ * first: those of the test running, or of every test and setup sharing its
+ * environment.
  *
  * **Details**
  *

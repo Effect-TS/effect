@@ -435,6 +435,15 @@ export const testExecutor = Test.suite("TestExecutor", [
         `${entry.source} ${entry.level} ${entry.message}`
       )
     return [
+      Test.test("tests sharing an environment each keep their own output", function*() {
+        const spec = Test.suite("s", [
+          Test.test("a", Effect.andThen(Effect.log("from a"), Console.log("a printed"))),
+          Test.test("b", Effect.log("from b"))
+        ]).pipe(Test.sequential, Test.provideShared(TestEnvironment.layer))
+        const events = yield* Stream.runCollect(TestExecutor.stream(spec))
+        assert.deepStrictEqual(outputOf(endedOf(events, "0")), ["log Info from a", "console log a printed"])
+        assert.deepStrictEqual(outputOf(endedOf(events, "1")), ["log Info from b"])
+      }),
       Test.test("captures each test's logs and console calls in order, instead of printing them", function*() {
         const spec = Test.test("a", function*() {
           yield* Effect.log("one")
@@ -483,17 +492,18 @@ export const testExecutor = Test.suite("TestExecutor", [
         assert.strictEqual(ended.result._tag, "Failed")
         assert.deepStrictEqual(outputOf(ended), ["log Info connecting"])
       }),
-      Test.test("a run can give its tests and setup other services than the defaults", function*() {
+      Test.test("a run can give its tests and setup another environment than the default", function*() {
         const logs = Test.test("a", Effect.log("logged"))
         const defaults = yield* Stream.runCollect(TestExecutor.stream(logs))
         assert.deepStrictEqual(outputOf(endedOf(defaults, "")), ["log Info logged"])
-        // without a TestLogger, nothing is captured
-        const without = yield* Stream.runCollect(TestExecutor.stream(logs, { environment: Layer.empty }))
+        // with no loggers, nothing is captured
+        const silent = Logger.layer([])
+        const without = yield* Stream.runCollect(TestExecutor.stream(logs, { environment: silent }))
         assert.deepStrictEqual(outputOf(endedOf(without, "")), [])
         const setup = Test.suite("s", [Test.test("a", () => {})]).pipe(
           Test.beforeAll(Effect.andThen(Effect.log("connecting"), Effect.fail("no database")))
         )
-        const failed = yield* Stream.runCollect(TestExecutor.stream(setup, { environment: Layer.empty }))
+        const failed = yield* Stream.runCollect(TestExecutor.stream(setup, { environment: silent }))
         assert.strictEqual(endedOf(failed, "0").result._tag, "Failed")
         assert.deepStrictEqual(outputOf(endedOf(failed, "0")), [])
       }),
