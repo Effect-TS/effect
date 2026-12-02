@@ -830,22 +830,30 @@ export const min = <
 > =>
   fromStep(effect.map(
     effect.all(schedules.map(toStep)),
-    (steps) => (now, input) =>
-      effect.flatMap(
-        effect.forEach(steps, (step) =>
-          Pull.matchEffect(step(now, input as never), {
-            onSuccess: (result) => effect.succeed(result[1]),
-            onDone: () => effect.undefined,
-            onFailure: effect.failCause
-          })),
-        (results) => {
-          const duration = minDuration(results)
-          if (duration === undefined) {
-            return Cause.done(Duration.zero)
+    (steps) => {
+      const completed = new Set<number>()
+      return (now, input) =>
+        effect.flatMap(
+          effect.forEach(steps, (step, index) => {
+            if (completed.has(index)) return effect.undefined
+            return Pull.matchEffect(step(now, input as never), {
+              onSuccess: (result) => effect.succeed(result[1]),
+              onDone: () => {
+                completed.add(index)
+                return effect.undefined
+              },
+              onFailure: effect.failCause
+            })
+          }),
+          (results) => {
+            const duration = minDuration(results)
+            if (duration === undefined) {
+              return Cause.done(Duration.zero)
+            }
+            return effect.succeed([duration, duration] as [Duration.Duration, Duration.Duration])
           }
-          return effect.succeed([duration, duration] as [Duration.Duration, Duration.Duration])
-        }
-      )
+        )
+    }
   ))
 
 const minDuration = (results: ReadonlyArray<Duration.Duration | undefined>): Duration.Duration | undefined => {
