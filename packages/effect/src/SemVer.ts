@@ -11,7 +11,7 @@
  * @stability unstable
  * @since 4.0.6
  */
-import type { NonEmptyReadonlyArray } from "./Array.ts"
+import type { NonEmptyArray, NonEmptyReadonlyArray } from "./Array.ts"
 import * as Data from "./Data.ts"
 import * as Equal from "./Equal.ts"
 import * as Equ from "./Equivalence.ts"
@@ -184,9 +184,8 @@ const buildIdentifier = (identifier: string): string => {
 // whatever its iterator yields.
 const validateAll = <A>(identifiers: ReadonlyArray<A>, validate: (identifier: A) => A): Array<A> => {
   if (!Array.isArray(identifiers)) return invalid("identifiers must be an array")
-  const length = identifiers.length
-  const out = new Array<A>(length)
-  for (let i = 0; i < length; i++) out[i] = validate(identifiers[i])
+  const out: Array<A> = []
+  for (let i = 0, length = identifiers.length; i < length; i++) out.push(validate(identifiers[i]))
   return out
 }
 
@@ -227,7 +226,7 @@ export const compareCore = (self: Core, that: Core): -1 | 0 | 1 =>
   order.Number(self.patch, that.patch) ||
   comparePrerelease(self.prerelease, that.prerelease)
 
-const SemVerProto: Omit<Release, "major" | "minor" | "patch" | "prerelease" | "build"> = {
+const SemVerProto: Omit<SemVer, "major" | "minor" | "patch" | "prerelease" | "build"> = {
   [TypeId]: TypeId,
   [Equal.symbol](this: SemVer, that: unknown): boolean {
     return isSemVer(that) && Equivalence(this, that)
@@ -964,7 +963,7 @@ const nextPrerelease = (
   for (let i = prerelease.length - 1; i >= 0; i--) {
     const identifier = prerelease[i]
     if (typeof identifier === "number") {
-      const next: [string | number, ...Array<string | number>] = [...prerelease]
+      const next = prerelease.slice() as NonEmptyArray<string | number>
       next[i] = increment(identifier, "pre-release identifier")
       return next
     }
