@@ -616,8 +616,9 @@ const TrackDrag = Mount.makeStream(
             } catch {
               // The pointer is already gone, as after a synthetic event.
             }
+            // A touch's capture moving off the pressed handle bubbles here too.
             element.addEventListener("lostpointercapture", (lost) => {
-              if (lost.pointerId === down.pointerId) abandon()
+              if (lost.target === element && lost.pointerId === down.pointerId) abandon()
             }, options)
             // A mouse press on text would select it as the row moves.
             const unselect = () => view?.getSelection()?.removeAllRanges()

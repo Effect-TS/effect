@@ -319,6 +319,13 @@ describe("SortableList in a document", { concurrent: false }, () => {
       assert.isTrue(itemA.hasAttribute("data-dragging"))
       assert.strictEqual(itemA.style.getPropertyValue("--sortable-drag-y"), "-70px")
       assert.strictEqual(byId("first-c").getAttribute("data-drop-position"), "before")
+      // Touch captured the pressed handle. The row taking capture moves it
+      // off the handle, and that loss bubbles through the row.
+      handleA.dispatchEvent(
+        new PointerEvent("lostpointercapture", { bubbles: true, pointerId: 1, pointerType: "touch" })
+      )
+      yield* tick
+      assert.isTrue(itemA.hasAttribute("data-dragging"))
       pointer(handleA, "pointerup", 150, 230)
       // The click that ends the drag doesn't pick the row up.
       handleA.dispatchEvent(
