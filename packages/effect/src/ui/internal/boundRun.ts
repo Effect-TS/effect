@@ -25,7 +25,7 @@ interface Entry extends Kernel.BoundEntry {
   waiting: boolean
   /** Whether it waits for its module or its state, so a placement can keep the server's nodes. */
   holds: boolean
-  /** Whether it loaded its module once: a failed load is shown until the child is bound again. */
+  /** Whether this binding attempted a load; rebinding allows another attempt. */
   loaded: boolean
   /**
    * Stops following its lazy module, which can load in another placement
@@ -233,9 +233,9 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
     if (owner.closed || state.entries.get(segment(view)) !== entry) return
     run(owner, state.record)
     const placed = entry.placed
-    // One that waits again, as for its state to decode, keeps its placement as it is.
+    // A second wait, such as state decoding after a module loads, must keep the server nodes.
     if (entry.waiting) return
-    // A flush tells the runtime it may be idle, as when one no view places starts.
+    // Unplaced children also wake the tree so server rendering can detect completion.
     if (entry.inst !== undefined || placed === undefined) return Kernel.wake(tree)
     // A placement that can't start shows the failure, in place of any server nodes it holds.
     entry.holds = false
@@ -332,7 +332,6 @@ const due = (owner: Inst, state: State): void => {
   Kernel.wake(tree)
 }
 
-// Releases a child's nodes and takes them out of the host.
 const drop = (child: Inst): void => {
   const rendered = child.rendered!
   const tree = child.tree
@@ -347,7 +346,6 @@ const drop = (child: Inst): void => {
   tree.drawn?.(child, false)
 }
 
-// Leaves a blank where `old` was, as its child is placed elsewhere.
 const vacate = (owner: Inst, state: State, old: Rec): void => {
   const host = owner.tree.host
   const blank = Kernel.create(owner, blankView)

@@ -11,16 +11,19 @@ import { Html } from "effect/ui/html"
 import { NoteActivity } from "../fixtures/notes/components/NoteActivity.ts"
 import { NoteEditor } from "../fixtures/notes/components/NoteEditor.ts"
 
-// A child declared in the view with `NoteEditor(h, { ... })` lives while the
-// view declares it. Once a render leaves it out, it unmounts: its Model goes
-// and its running Commands are interrupted. That is what most children want,
-// so declare children in the view by default.
+// Overview
+// A tab editor may need to keep its draft and finish saving while another
+// tab is shown. Separate the editor's lifetime from where its view appears.
+// An ordinary `NoteEditor(h, { ... })` unmounts when the view leaves it out,
+// discarding its Model and interrupting its Commands. Use that default when
+// the child has no work or state to retain while absent.
 //
 // Bind a child in `children` on the definition when its state must outlive
 // the view leaving it out: a tab, a wizard step, a panel a toggle hides. A
 // bound child starts with its parent, before any view places it, and lives
 // while the parent lives and its entry resolves to the same component and
-// key. The view only decides where it shows, with `h.children.<name>`.
+// key, unless a keyed ancestor Layer changes and restarts it. The view
+// decides where it shows, with `h.children.<name>`.
 // Every bound child runs whether or not it's shown, so don't bind a long
 // list's rows to save a render.
 
@@ -44,10 +47,8 @@ export const NoteTabs = Html.component({
     lastSaved: Schema.NullOr(Schema.String)
   }),
   message: NoteTabsMessage,
-  // Asked with `{ model, props, queries }` after `init` and every update,
-  // as `subscriptions` is. Each entry names a binding, and the view places
-  // it by that name. Bound children's requirements join this component's,
-  // since they run whether or not the view places them.
+  // Evaluated with current Model, props and query results. Bound children's
+  // requirements join the parent's, even when the children are unplaced.
   children: ($) => ({
     // One child for the component's whole life. Its path is
     // `NoteTabs/NoteEditor[scratchpad]`; the editors below are NoteEditors
@@ -102,28 +103,27 @@ export const NoteTabs = Html.component({
         h.button.on("click", NoteTabsMessage.ToggledActivity()).children("Activity")
       ),
       // Only the active editor is placed. The others are unplaced: each
-      // keeps its Model, query results, Subscriptions and running Commands,
-      // so an autosave in flight still lands. What only its host nodes held
-      // is lost: scroll position, focus, the caret, the text of an
-      // uncontrolled input, and the state of the view-declared children
-      // under it. The editor's draft survives because the Model holds it.
+      // keeps its Model, query results, Subscriptions and running Commands.
+      // Its view stops running, its nodes are removed, and its view-scoped
+      // children unmount. Scroll position, focus, the caret and uncontrolled
+      // input text are lost. The draft survives because the Model holds it,
+      // and an autosave in flight can still complete.
       // A `childMany` placer takes the key and returns `null` for a key
       // that isn't bound.
       model.active === null
         ? h.children.scratchpad()
         : h.children.editors(model.active, { fallback: () => h.p("This note couldn't be opened.") }),
-      // `fallback` belongs to the place: it shows while a feature child's
-      // Layer builds or a lazy child's module loads, and if the child fails,
-      // until its key changes. Without it the place is blank. A placer
-      // returns `null` while its entry is unbound.
+      // Each placement owns its fallback for loading or failure.
+      // An unbound entry returns `null`, without showing a fallback.
       h.aside(h.children.activity({ fallback: () => h.p("Loading activity…") })),
       model.lastSaved !== null && h.p.attr("role", "status").children(`Saved ${model.lastSaved}`)
     )
 })
 
-// Keeping host state: to keep a scroll position or focus while a tab is
-// hidden, keep it placed and hide the element around it. Every editor would
-// render each time, but none would lose anything:
+// Keep host nodes while hiding a tab
+// Keep each editor placed inside a hidden element to retain its DOM nodes
+// and uncontrolled input text. The editors still render when updated.
+// Hiding does not guarantee that focus returns when the tab is shown.
 //
 //   Object.keys(model.open).map((id) =>
 //     h.section.key(id)
@@ -131,13 +131,19 @@ export const NoteTabs = Html.component({
 //       .children(h.children.editors(id))
 //   )
 //
-// A child declared in the view the same way, `NoteEditor(h, { ... })` inside
-// a hidden section, lives just as long, as long as the view keeps it.
+// Ordinary `NoteEditor(h, { ... })` children also stay mounted inside a
+// hidden section while the view continues to declare them.
 //
-// Details:
-// - Moving a placement to another element in the same render, such as a
-//   layout that puts the editor in a split pane on wide screens, keeps its
-//   host nodes. Placing one child twice in a render fails the parent.
+// Move a child between panels
+// Moving a placement in the same flush keeps its Model and reuses its nodes
+// where the host supports the move. Moving between HTML/SVG namespaces
+// rebuilds the affected nodes. On React Native, moving between native
+// parents recreates the native subtree: focus, scroll position and text
+// held only in the native control are lost. Text in the Model survives.
+// Reordering within one native parent preserves its native views.
+//
+// Other binding rules:
+// - Placing one child twice in a render fails the parent.
 // - A bound child resolves shared reads and Layers from its parent, not from
 //   the element or slot it's placed in.
 // - `MessageLog` logs `Placed` when a view places a child and draws its

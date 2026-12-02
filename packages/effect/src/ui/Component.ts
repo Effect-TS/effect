@@ -3541,8 +3541,8 @@ interface ManyPlacer<in out Msg, out R, in Sl extends string, out Result> {
 }
 
 /**
- * What a placer of `h.children` takes: the `fallback` and `slots` of the
- * place it puts the child in. The rest of the child is its binding's.
+ * Placement options for `h.children`: `fallback` and `slots`. The binding
+ * supplies the child's key, props and event handlers.
  *
  * @stability unstable
  * @category models
@@ -3858,11 +3858,10 @@ export interface DefineOptions<
    *
    * **Details**
    *
-   * A bound child lives while its instance does and the entry resolves to
-   * the same component and key, whether or not the view places it: an entry
-   * that becomes `undefined` ends it, and a changed key starts it over. Its
-   * requirements join the component's. `onEmit` and `onFailure` return this
-   * component's messages. See `Component.child`.
+   * Bound children run whether or not the view places them. Their
+   * requirements join the component's, and `onEmit` and `onFailure` return
+   * this component's messages. See `Component.child` for lifetime and
+   * placement rules.
    */
   readonly children?:
     | ((
@@ -5669,8 +5668,8 @@ type BoundOf<C, Msg> = Bound<Msg, Bind<C>["r"], Extract<Bind<C>["sl"], string>, 
 type BoundManyOf<C, Msg> = BoundMany<Msg, Bind<C>["r"], Extract<Bind<C>["sl"], string>, Bind<C>["result"]>
 
 /**
- * The options of `Component.child`: those of a call in the view, but
- * `fallback` and `slots`, which belong to each placement.
+ * Options for `Component.child`. `fallback` and `slots` belong to each
+ * placement instead.
  *
  * @stability unstable
  * @category models
@@ -5749,9 +5748,9 @@ type HandlerTag<Events> = [Events] extends [{ readonly _tag: string }]
  * **When to use**
  *
  * Use when a child's state must outlive the view leaving it out: a tab, a
- * wizard step, a panel a toggle hides, a preview that keeps playing. A child
- * declared in the view with `Child(h, { ... })` unmounts once a render leaves
- * it out, and its Model goes with it. Declare every other child in the view.
+ * wizard step or panel with background work. A child declared in the view
+ * with `Child(h, { ... })` unmounts once a render leaves it out, and its
+ * Model goes with it. Declare every other child in the view.
  *
  * **Details**
  *
@@ -5762,24 +5761,32 @@ type HandlerTag<Events> = [Events] extends [{ readonly _tag: string }]
  * each placement: `h.children.name({ fallback, slots })`.
  *
  * A bound child lives while its parent lives and its entry resolves to the
- * same component and key. An entry that becomes `undefined`, `null` or
- * `false` ends it, and one with a changed key starts it over. Its props and
- * `onEmit` are the entry's latest, whether or not the view places it.
+ * same component and key. Changing a keyed ancestor Layer also restarts it.
+ * An entry that becomes `undefined`, `null` or `false` ends it, and one
+ * with a changed key starts it over. Its props and `onEmit` are the entry's
+ * latest, whether or not the view places it.
  *
  * While no view places it, it keeps its Model, query results,
- * Subscriptions and Commands in flight, but its host nodes and the
- * descendants its view declared go: scroll position, focus and what the
- * user typed into an uncontrolled input are lost. Keep such a child placed
- * inside a hidden element instead.
+ * Subscriptions and Commands in flight. Its view does not run, its host
+ * nodes are removed, and its view-scoped descendants unmount. Scroll
+ * position, focus and uncontrolled input text are lost; text stored in the
+ * Model survives. To retain host nodes, keep the child placed inside a
+ * hidden element. Hiding does not guarantee focus restoration.
  *
- * A placement moved to another place in the same render keeps its nodes.
+ * Moving a placement in the same flush keeps its Model and reuses its
+ * nodes where the host supports the move. A move requiring a different
+ * HTML/SVG namespace rebuilds the affected nodes. On React Native, moving
+ * between native parents recreates the native subtree, losing focus,
+ * scroll position and uncontrolled input text. Reordering within the same
+ * native parent preserves its native views.
+ *
  * Placing one child twice in one render fails the parent. The child resolves
  * shared reads and Layers from its parent, not from where it's placed. A
  * lazy child starts loading when it's bound, and a feature child waits for
  * its Layer: until then a placement shows its `fallback`. Its requirements
  * join the parent's, since it runs whether or not the view places it.
  *
- * **Example** (A preview that keeps playing while hidden)
+ * **Example** (Keep a preview's Model while its view is absent)
  *
  * ```ts
  * import { Component, UiSchema } from "effect/ui"
@@ -5837,10 +5844,10 @@ export const child: <C extends Bindable, Msg = never, Tags extends HandlerTag<Bi
  *
  * **Details**
  *
- * Each key is one child, with the lifetime of a `Component.child`: it lives
- * while the parent lives and `keys` lists it, and starts over when the entry
- * resolves to another component. `props`, `onEmit` and `onFailure` get the
- * child's key. A placer called with a key that isn't bound returns `null`.
+ * Each key binds one child with the lifetime and placement rules of
+ * `Component.child`. Removing a key ends its child; changing the component
+ * starts it over. `props`, `onEmit` and `onFailure` get the child's key.
+ * A placer called with a key that isn't bound returns `null`.
  *
  * **Example** (Editor tabs that keep each document's state)
  *
