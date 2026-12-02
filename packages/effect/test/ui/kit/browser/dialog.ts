@@ -31,23 +31,23 @@ const Page = Html.component({
       },
       view: (dialog) =>
         search.has("backdrop")
-          // A full-page backdrop with a decorative child, and a viewport over its
-          // right half, with nothing focusable around the portal: a press
+          // A full-page backdrop holding a decorative child and a viewport over
+          // its right half, with nothing focusable around the portal: a press
           // outside the popup would focus the body.
           ? h.div(
             dialog.portal(h.div)?.children(
               dialog.backdrop(
                 h.div.attr("style", "position:fixed;inset:0").children(
-                  h.div.attr("style", "position:absolute;inset:0;background:#0003")
+                  h.div.attr("style", "position:absolute;inset:0;background:#0003"),
+                  dialog.viewport(
+                    h.div.attr("style", "position:fixed;inset:0 0 0 50%;display:grid;place-items:center")
+                  ).children(
+                    dialog.popup(h.div.attr("style", "width:200px")).children(h.input, h.input)
+                  )
                 )
               ),
-              dialog.viewport(
-                h.div.attr("style", "position:fixed;inset:0 0 0 50%;display:grid;place-items:center")
-              ).children(
-                dialog.popup(h.div.attr("style", "width:200px")).children(h.input),
-                // A consumer's control in a closed shadow root, beside the popup.
-                h.el("closed-field").attr("style", "display:block;position:fixed;left:20px;bottom:20px")
-              )
+              // A consumer's control in a closed shadow root, beside the popup.
+              h.el("closed-field").attr("style", "display:block;position:fixed;left:20px;bottom:20px")
             )
           )
           : h.div(
