@@ -1421,7 +1421,7 @@ describe("Runtime", () => {
         ])
       })))
 
-    it.effect("tells a headless child, which h.keepAlive can't keep, to keep a component with a view", () =>
+    it.effect("tells a headless child, which Component.child can't bind, to wrap it in a component with a view", () =>
       provideHost(Effect.gen(function*() {
         const Tracker = Component.define({ name: "Tracker", model: Schema.Null, message: Schema.Never })
           .make({ init: ($) => $.set(null).run(Hold.make()), update: ($) => $.model, parts: () => ({}) })
@@ -7181,7 +7181,7 @@ describe("Runtime", () => {
         assert.strictEqual(root.text(), "b:run 3")
       })))
 
-    it.effect("pending() keeps tracking a parked loading fallback's scoped fetch until the fallback closes", () =>
+    it.effect("pending() tracks a loading fallback's scoped fetch until its bound child is unplaced", () =>
       provideHost(Effect.gen(function*() {
         class GetFallback extends Query.Service<GetFallback>()("test/ParkedFallbackQuery", {
           success: Schema.String,
@@ -7210,16 +7210,13 @@ describe("Runtime", () => {
         const Host = Component.define({
           name: "ParkedHost",
           model: Schema.Struct({ open: Schema.Boolean, alive: Schema.Boolean }),
-          message: Schema.String
+          message: Schema.String,
+          children: ($) => ({ p: $.model.alive && Component.child(LazyChild, { key: "p" }) })
         }).make({
           init: () => ({ open: true, alive: true }),
           update: (_, message) => message === "park" ? { open: false, alive: true } : { open: false, alive: false },
           view: (h, model) =>
-            h.el(
-              "div",
-              h.keepAlive(({ model }) => model.alive, (s) =>
-                model.open ? LazyChild(s, { key: "p", fallback: () => Spinner(h, { key: "sp" }) }) : null)
-            )
+            h.el("div", model.open ? h.children.p({ fallback: () => Spinner(h, { key: "sp" }) }) : null)
         })
         const drain = TestHost.TestHost.useSync((host) => host.drain(host.budget))
         const pendingQueries = (root: TestHost.TestRoot<any, any, any>) =>
@@ -7229,10 +7226,49 @@ describe("Runtime", () => {
         assert.deepStrictEqual(pendingQueries(root), ["test/ParkedFallbackQuery"])
         root.send("park")
         yield* drain
-        assert.deepStrictEqual(pendingQueries(root), ["test/ParkedFallbackQuery"])
+        assert.deepStrictEqual(pendingQueries(root), [])
         root.send("drop")
         yield* drain
         assert.deepStrictEqual(pendingQueries(root), [])
+      })))
+
+    it.effect("pending() tracks the scoped fetch of a bound child its view doesn't place", () =>
+      provideHost(Effect.gen(function*() {
+        class GetUnplaced extends Query.Service<GetUnplaced>()("test/UnplacedQuery", {
+          success: Schema.String,
+          error: Schema.Never,
+          staleTime: "1 minute"
+        }) {
+          static readonly layer = this.toLayer(() => Effect.never)
+        }
+        const Loader = Component.provide(
+          Component.define({
+            name: "UnplacedLoader",
+            model: Schema.Struct({}),
+            message: Schema.Never,
+            queries: { data: { query: GetUnplaced, args: () => ({}) } }
+          }).make({
+            init: () => ({}),
+            update: {},
+            view: (h) => h.text("loading")
+          }),
+          Layer.mergeAll(Query.layer(), GetUnplaced.layer)
+        )
+        const Host = Component.define({
+          name: "UnplacedHost",
+          model: Schema.Null,
+          message: Schema.Never,
+          children: () => ({ loader: Component.child(Loader, { key: "l" }) })
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.el("div")
+        })
+        const root = yield* TestHost.mount(Host, {})
+        yield* TestHost.TestHost.useSync((host) => host.drain(host.budget))
+        assert.deepStrictEqual(root.pending().flatMap((p) => p._tag === "Fetch" ? [p.query] : []), [
+          "test/UnplacedQuery"
+        ])
       })))
 
     /** A Layer that logs its release. */

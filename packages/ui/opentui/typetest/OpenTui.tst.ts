@@ -1,6 +1,6 @@
 import { OpenTui } from "@effect/ui-opentui"
 import { Schema } from "effect"
-import type { Component, View } from "effect/ui"
+import { Component, type View } from "effect/ui"
 import { describe, expect, it } from "tstyche"
 
 describe("OpenTui vocabulary types", () => {
@@ -30,7 +30,8 @@ describe("OpenTui vocabulary types", () => {
     OpenTui.component({
       name: "Parent",
       model: Schema.Void,
-      message: Schema.Never
+      message: Schema.Never,
+      children: () => ({ kept: Component.child(Kept) })
     }).make({
       init: () => undefined,
       update: () => undefined,
@@ -49,10 +50,7 @@ describe("OpenTui vocabulary types", () => {
         return h.box.children(
           textNode,
           Child(h, {}),
-          h.keepAlive((s) => {
-            expect(s.text).type.toBe(h.text)
-            return s.box.children(Kept(s, { key: "k" }), s.text("ok"))
-          })
+          h.box.children(h.children.kept(), h.text("ok"))
         )
       }
     })

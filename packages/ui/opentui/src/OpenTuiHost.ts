@@ -205,11 +205,7 @@ class Slot {
   }
 }
 
-class Container {
-  readonly children: Array<HostNode> = []
-}
-
-type HostNode = OT.BaseRenderable | Slot | Container
+type HostNode = OT.BaseRenderable | Slot
 
 type Selectable = OT.SelectRenderable | OT.TabSelectRenderable
 
@@ -278,6 +274,20 @@ const isWithin = (
     at = realParent(at)
   ) {
     if (at === ancestor) return true
+  }
+  return false
+}
+
+// Whether the renderer draws `node`: it's under `root`, and neither it nor
+// a renderable above it is hidden.
+const shown = (node: HostNode | undefined, root: OT.BaseRenderable): boolean => {
+  for (
+    let at = node instanceof Slot ? node.parent : node;
+    at instanceof OT.BaseRenderable;
+    at = realParent(at)
+  ) {
+    if (!at.visible) return false
+    if (at === root) return true
   }
   return false
 }
@@ -372,8 +382,8 @@ const makeHostService = (
   let clipboard: OT.ClipboardService | undefined
   return {
     focus: (node) => {
-      // A parked node, such as one on a covered screen, isn't under the root.
-      if (!node.isDestroyed && isWithin(node, renderer.root)) node.focus()
+      // Not one that's hidden or detached.
+      if (!node.isDestroyed && shown(node, renderer.root)) node.focus()
     },
     blur: (node) => {
       if (!node.isDestroyed) node.blur()
@@ -459,7 +469,6 @@ export const makeHost = (
   let lastTitle: string | undefined
 
   const slots = new WeakMap<OT.BaseRenderable, Slot>()
-  const containerParent = new WeakMap<HostNode, Container>()
   const events = new WeakMap<OT.BaseRenderable, EventEntry>()
   const wanted = new WeakMap<Controlled, string | number>()
   const initialProps = new WeakMap<OT.BaseRenderable, Map<string, unknown>>()
@@ -470,11 +479,25 @@ export const makeHost = (
 
   const detached = new Set<HostNode>()
   const pendingFocus = new Map<OT.Renderable, boolean>()
-  // OpenTUI leaves focus, and its key and paste handlers, on a removed
-  // renderable. Parking blurs the focused descendant and unparking (Back on
-  // a screen stack) refocuses it, unless a commit while parked set its
-  // `.focused` since.
-  const parkedFocus = new WeakMap<HostNode, OT.Renderable>()
+  // OpenTUI leaves focus, and its key and paste handlers, on a hidden
+  // renderable's descendant. Hiding one (`visible: false`) parks its focused
+  // descendant: blurs it, and showing it again refocuses it, unless a commit
+  // while hidden set its `.focused` since.
+  const parkedFocus = new WeakMap<OT.BaseRenderable, OT.Renderable>()
+  const park = (node: OT.BaseRenderable): void => {
+    const focused = renderer.currentFocusedRenderable
+    if (focused !== null && isWithin(focused, node)) {
+      parkedFocus.set(node, focused)
+      focused.blur()
+    }
+  }
+  const unpark = (node: OT.BaseRenderable): void => {
+    const refocus = parkedFocus.get(node)
+    if (refocus !== undefined) {
+      parkedFocus.delete(node)
+      pendingFocus.set(refocus, true)
+    }
+  }
   const pendingRevert = new Set<Controlled>()
   let revertScheduled = false
 
@@ -619,16 +642,6 @@ export const makeHost = (
     )
   }
 
-  // Whether the node was parked in a container.
-  const detachFromContainer = (node: HostNode): boolean => {
-    const container = containerParent.get(node)
-    if (container === undefined) return false
-    const index = container.children.indexOf(node)
-    if (index >= 0) container.children.splice(index, 1)
-    containerParent.delete(node)
-    return true
-  }
-
   return {
     createElement(tag, props) {
       if (tag === "br") {
@@ -677,17 +690,21 @@ export const makeHost = (
     },
 
     setAttr(node, name, value) {
-      if (node instanceof Slot || node instanceof Container) return
+      if (node instanceof Slot) return
       ;(node as unknown as Record<string, unknown>)[name] = value
     },
 
     setProp(node, name, value) {
-      if (node instanceof Slot || node instanceof Container) return
+      if (node instanceof Slot) return
       if (name === "focused") {
         if (node instanceof OT.Renderable) {
           pendingFocus.set(node, Boolean(value))
         }
         return
+      }
+      if (name === "visible") {
+        if (value === false) park(node)
+        else unpark(node)
       }
       if (
         name === "showLineNumbers" && node instanceof OT.LineNumberRenderable
@@ -755,30 +772,22 @@ export const makeHost = (
 
     insertBefore(parent, node, ref) {
       detached.delete(node)
-      if (detachFromContainer(node)) {
-        const refocus = parkedFocus.get(node)
-        if (refocus !== undefined) {
-          parkedFocus.delete(node)
-          pendingFocus.set(refocus, true)
-        }
-      }
-      if (parent instanceof Container) {
-        const child = real(node)
-        const focused = renderer.currentFocusedRenderable
-        if (focused !== null && isWithin(focused, child)) {
-          parkedFocus.set(node, focused)
-          focused.blur()
-        }
-        detach(child)
-        if (node instanceof Slot) node.parent = parent
-        containerParent.set(node, parent)
-        const index = ref === undefined ? -1 : parent.children.indexOf(ref)
-        if (index < 0) parent.children.push(node)
-        else parent.children.splice(index, 0, node)
-        return
+      const child = real(node, parent)
+      // A move to another parent. OpenTUI moves a renderable still attached
+      // elsewhere, keeping its focus, but a slot moving between a text and a
+      // layout parent changes renderable, and a line-number gutter's target
+      // has to be cleared.
+      const from = node instanceof Slot && node.parent !== undefined
+        ? real(node, node.parent)
+        : child
+      const previous = realParent(from)
+      if (
+        previous !== undefined &&
+        (from !== child || previous instanceof OT.LineNumberRenderable)
+      ) {
+        detach(from)
       }
       if (node instanceof Slot) node.parent = parent
-      const child = real(node, parent)
       const target = parent as OT.BaseRenderable
       if (target instanceof OT.LineNumberRenderable) {
         if (child instanceof OT.Renderable) {
@@ -794,30 +803,17 @@ export const makeHost = (
     },
 
     remove(node) {
-      if (containerParent.has(node)) {
-        detachFromContainer(node)
-      } else {
-        detach(real(node))
-      }
+      detach(real(node))
       if (node instanceof Slot) node.parent = undefined
       detached.add(node)
     },
 
     parentOf(node) {
-      const container = containerParent.get(node)
-      if (container !== undefined) return container
       if (node instanceof Slot) return node.parent
-      if (node instanceof Container) return undefined
       return realParent(node)
     },
 
     nextOf(node) {
-      const container = containerParent.get(node)
-      if (container !== undefined) {
-        const index = container.children.indexOf(node)
-        return index >= 0 ? container.children[index + 1] : undefined
-      }
-      if (node instanceof Container) return undefined
       const child = real(node)
       const parent = realParent(child)
       if (parent === undefined) return undefined
@@ -829,7 +825,7 @@ export const makeHost = (
     },
 
     setEvents(node, handlers, dispatch, eventOptions) {
-      if (node instanceof Slot || node instanceof Container) return
+      if (node instanceof Slot) return
       let entry = events.get(node)
       if (entry === undefined) {
         entry = {
@@ -895,13 +891,10 @@ export const makeHost = (
     controlled: controlledProps,
     runsMounts: true,
 
-    createContainer() {
-      return new Container()
-    },
+    visible: (node) => shown(node, renderer.root),
 
     commit() {
       for (const node of detached) {
-        if (node instanceof Container || containerParent.has(node)) continue
         const child = real(node)
         if (realParent(child) === undefined) destroyHostNode(node)
       }
@@ -909,17 +902,19 @@ export const makeHost = (
       const live: Array<OT.Renderable> = []
       for (const [node, focused] of pendingFocus) {
         if (node.isDestroyed) continue
+        // Parked on the nearest hidden renderable.
+        let hidden: OT.BaseRenderable | undefined = node.visible ? undefined : node
         let top: OT.BaseRenderable = node
         for (let up = realParent(top); up !== undefined; up = realParent(top)) {
           top = up
+          if (hidden === undefined && !up.visible) hidden = up
         }
-        const parked = wrap(top)
-        if (top === renderer.root) {
+        if (hidden !== undefined) {
+          if (focused) parkedFocus.set(hidden, node)
+          else if (parkedFocus.get(hidden) === node) parkedFocus.delete(hidden)
+        } else if (top === renderer.root) {
           if (!focused && node.focused) node.blur()
           else if (focused) live.push(node)
-        } else if (containerParent.has(parked)) {
-          if (focused) parkedFocus.set(parked, node)
-          else if (parkedFocus.get(parked) === node) parkedFocus.delete(parked)
         }
       }
       for (const node of live) if (!node.focused) node.focus()

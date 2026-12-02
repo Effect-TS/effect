@@ -25,9 +25,11 @@ const findDeclared = (
   state: engine.State<any, any, any, any>,
   child: ChildTarget,
   key: string | undefined,
-  step: string
+  step: string,
+  bound = false
 ): engine.Occurrence => {
-  const found = engine.findChild(state.view(), child, key, step)
+  // A child the component binds is there whether or not the view places it.
+  const found = engine.findChild(state.view(), child, key, step, bound ? engine.unplaced(state) : [])
   const owner = found.child.owner
   if (
     owner !== undefined && owner.path !== "/" + state.component.definition.name
@@ -617,7 +619,7 @@ export class SceneCursor extends Cursor {
   childEmit(child: ChildTarget, ...args: KeyAnd<unknown>): this {
     const [key, event] = keyAnd(args)
     return this.act("childEmit", "message", (state) => {
-      const found = findDeclared(state, child, key, this.name("childEmit")).child
+      const found = findDeclared(state, child, key, this.name("childEmit"), true).child
       return engine.dispatch(state, found.onEmit(event))
     })
   }
@@ -627,7 +629,7 @@ export class SceneCursor extends Cursor {
   ): this {
     const [key, cause] = keyAnd(args)
     return this.act("childFailure", "message", (state) => {
-      const found = findDeclared(state, child, key, this.name("childFailure"))
+      const found = findDeclared(state, child, key, this.name("childFailure"), true)
       const failure: AsyncResult.Failure<never, unknown> = AsyncResult.failure(
         cause
       )

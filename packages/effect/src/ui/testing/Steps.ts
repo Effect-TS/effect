@@ -94,7 +94,6 @@ export interface Record<
   Model,
   Msg,
   Events,
-  Ka extends boolean = false,
   C = Component.Component<
     any,
     Props,
@@ -104,8 +103,7 @@ export interface Record<
     any,
     any,
     any,
-    never,
-    Ka
+    never
   >
 > {
   readonly component: C
@@ -139,6 +137,13 @@ export interface Record<
   /** Each of the component's queries, with its `Query`'s name and the args it returns for the current Model and props. */
   readonly queryInfo: () => ReadonlyArray<QueryInfo>
   /**
+   * The children the component's `children` binds for the current Model,
+   * props and query results, in the order it returns them, a `childMany`
+   * entry's in the order of its keys. Nothing starts. Throws when two share a
+   * path, which fails the instance in the runtime.
+   */
+  readonly bound: () => ReadonlyArray<BoundInfo>
+  /**
    * What the component reports to each owner its `reads` lists with a
    * `report`, by the name it lists the owner under, from the current Model
    * and props. An optional owner with no value given is absent, and has no
@@ -161,6 +166,41 @@ export interface QueryInfo {
   readonly query: string
   readonly args: unknown
 }
+
+/**
+ * One child a component binds with `children`, as a test records it: the
+ * entry that binds it, the name of what it's bound to, its key, the path the
+ * runtime starts it at and the props its binding passes.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface BoundInfo {
+  /** The name of the `children` entry that binds it. */
+  readonly name: string
+  /** The name of the component, lazy component or feature it is bound to. */
+  readonly child: string
+  /** Its key: the empty string for a `Component.child` without one. */
+  readonly key: string
+  /** Its path, `<parent path>/<Name>[<key>]`, whatever place the view shows it in. */
+  readonly path: string
+  readonly props: unknown
+}
+
+/**
+ * What `expectBound` expects of one `children` entry. A `Component.child`
+ * entry is an object: `key` and `props` are checked when given. A
+ * `Component.childMany` entry lists its keys in order, each a key or an
+ * object that also checks its props.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export type BoundExpected =
+  | { readonly key?: string | undefined; readonly props?: unknown }
+  | ReadonlyArray<string | { readonly key: string; readonly props?: unknown }>
 
 /** What `$.send` takes for an owner that receives `Rcv`: nothing when it takes any message. */
 type SendMessage<Rcv> = unknown extends Rcv ? never : Rcv
@@ -249,8 +289,7 @@ export type RecordComponent<C extends AnyComponent> = C extends Component.Headle
     Component.Props<C>,
     Component.Model<C>,
     Component.Message<C>,
-    Component.Events<C>,
-    Component.KeepAliveOf<C>
+    Component.Events<C>
   >["component"]
 
 /**
@@ -320,7 +359,6 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
     Component.Model<C>,
     Component.Message<C>,
     Component.Events<C>,
-    Component.KeepAliveOf<C>,
     RecordComponent<C>
   >
   /** Commands issued but not yet resolved, oldest first, after the last step. */
@@ -337,6 +375,8 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
   readonly subscriptions: ReadonlyArray<string>
   /** Each of the component's queries, with its `Query`'s name and the args it returns for the current Model and props. */
   readonly queryInfo: ReadonlyArray<QueryInfo>
+  /** The children the component binds after the last step, as `current.bound()` gives them. */
+  readonly bound: ReadonlyArray<BoundInfo>
 
   /**
    * Starts from any Model. An updater is called with the current Model:
@@ -580,6 +620,20 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
   expectHas(target: Target): this
   /** Asserts that nothing is pending. */
   expectNone(): this
+  /**
+   * Asserts that the component binds exactly the children `expected`
+   * lists, by the name of their `children` entry. An entry left out, or
+   * given as `undefined`, must be unbound.
+   *
+   * **Details**
+   *
+   * A `Component.child` entry is an object, whose `key` and `props` are
+   * checked when given. A `Component.childMany` entry is the list of its
+   * keys, in order, each a key or `{ key, props }`. Props compare with the
+   * child's `props` Schema, or structurally for a lazy child whose module
+   * hasn't loaded and a feature child. A failure lists what is bound.
+   */
+  expectBound(expected: { readonly [name: string]: BoundExpected | undefined }): this
 }
 
 /**

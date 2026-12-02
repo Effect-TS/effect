@@ -1839,9 +1839,9 @@ const commandLayers = Layer.mergeAll(
  * built, since only a built component's `restore` option is known. One built
  * but still waiting for its Layer or for its state to decode has the server's
  * state saved through its `restore` option. One not built yet, such as a
- * component below a waiting one, or a keep-alive child the server kept but the
- * client hasn't drawn, has none of its server state saved, even after
- * hydration has settled: after Back or forward it starts from `init`.
+ * component below a waiting one, has none of its server state saved, even
+ * after hydration has settled: after Back or forward it starts from `init`.
+ * A child bound with `children` is built with its parent, placed or not.
  *
  * A state whose Schema encodes asynchronously, as `Schema.File` does, joins
  * the snapshot in memory once it is encoded, after the push has written the
@@ -1936,10 +1936,7 @@ const build = (
       root.restored()
       if (restoring === undefined) return
       for (const path in restoring) {
-        if (
-          path === root.path || path.startsWith(root.path + "/") ||
-          path === "~kept" + root.path
-        ) {
+        if (path === root.path || path.startsWith(root.path + "/")) {
           delete restoring[path]
         }
       }

@@ -138,14 +138,16 @@ const App = OpenTui.component({
     )
   ],
   view: (h, stack) =>
-    RouterStack.Screens(h, {
+    h.box.children(RouterStack.Screens(h, {
       entries: stack,
-      screen: (s, { route }) =>
-        AppRoute.match(route, {
-          Issues: () => IssueList(s, { key: "issues" }),
-          Issue: ({ params }) => IssuePage(s, { key: "issue", props: params })
-        })
-    })
+      screen: (s, { route }, covered) =>
+        s.el("box").prop("visible", !covered).children(
+          AppRoute.match(route, {
+            Issues: () => IssueList(s, { key: "issues" }),
+            Issue: ({ params }) => IssuePage(s, { key: "issue", props: params })
+          })
+        )
+    }))
 })
 
 describe("RouterStack on OpenTUI", () => {

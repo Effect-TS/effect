@@ -998,6 +998,99 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
     )
   })
 
+  it.effect("fetches and updates a bound child's query from an owner whether placed or unplaced", () => {
+    const calls: Array<string> = []
+    class GetInbox extends Query.Service<GetInbox>()("reads/GetBoundInbox", {
+      args: { scope: Schema.String },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: "1 minute"
+    }) {
+      static readonly layer = this.toLayer(({ scope }) =>
+        Effect.sleep("10 millis").pipe(Effect.map(() => {
+          calls.push(scope)
+          return `Inbox ${scope}`
+        }))
+      )
+    }
+    const SessionMessage = UiSchema.TaggedEnum({ Switch: { scope: Schema.String } })
+    const Session = Component.define({
+      name: "Session",
+      model: Schema.String,
+      message: SessionMessage,
+      shares: { value: ({ model }) => model, receives: ["Switch"] }
+    }).make({ init: () => "a", update: (_, message) => message.scope })
+    const Label = Html.component({
+      name: "Label",
+      props: Schema.Struct({ text: Schema.String }),
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({ init: () => null, update: {}, view: (h) => h.p(h.props.text) })
+    const Inbox = Html.component({
+      name: "Inbox",
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: { session: Session },
+      queries: {
+        inbox: { query: GetInbox, args: ($) => $.reads.session === "" ? undefined : { scope: $.reads.session } }
+      },
+      children: ($) => ({
+        label: Component.child(Label, {
+          props: { text: AsyncResult.isSuccess($.queries.inbox) ? $.queries.inbox.value : "loading" }
+        })
+      })
+    }).make({ init: () => null, update: {}, view: (h) => h.children.label() })
+    const Host = Html.component({
+      name: "Host",
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: { session: Session },
+      children: () => ({ inbox: Component.child(Inbox) })
+    }).make({
+      init: () => null,
+      update: {},
+      view: (h) => h.reads.session === "a" || h.reads.session === "b" ? h.p("away") : h.children.inbox()
+    })
+    const Switcher = Html.component({ name: "Switcher", model: Schema.Null, message: SessionMessage }).make({
+      init: () => null,
+      update: ($, message) => $.send(Session, message),
+      view: (h) =>
+        h.div(
+          h.button.on("click", SessionMessage.Switch({ scope: "b" })).children("b"),
+          h.button.on("click", SessionMessage.Switch({ scope: "c" })).children("c"),
+          h.button.on("click", SessionMessage.Switch({ scope: "d" })).children("d"),
+          h.button.on("click", SessionMessage.Switch({ scope: "" })).children("none")
+        )
+    })
+    const App = Html.component({ name: "App", model: Schema.Null, message: Schema.Never }).make({
+      init: () => null,
+      update: {},
+      view: (h) => Session(h, { key: "s", view: () => h.div(Host(h, { key: "h" }), Switcher(h, { key: "w" })) })
+    })
+    return run(
+      GetInbox.layer,
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(App, {})
+        yield* load
+        assert.strictEqual(root.text(), "awaybcdnone")
+        click(root, "b")
+        yield* load
+        assert.strictEqual(root.text(), "awaybcdnone")
+        click(root, "c")
+        yield* load
+        assert.strictEqual(root.text(), "Inbox cbcdnone")
+        click(root, "d")
+        yield* load
+        assert.strictEqual(root.text(), "Inbox dbcdnone")
+        assert.deepStrictEqual(calls, ["a", "b", "c", "d"])
+        // Args that disable the query show Initial with no new result.
+        click(root, "none")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "loadingbcdnone")
+      })
+    )
+  })
+
   it.effect("follows the owner in a story, reading an owner only where it is read", () => {
     class GetInbox extends Query.Service<GetInbox>()("reads/GetInboxes", {
       args: { scope: Schema.String },

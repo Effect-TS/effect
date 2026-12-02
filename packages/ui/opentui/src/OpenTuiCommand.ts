@@ -291,8 +291,9 @@ export const ClearClipboard: Command.Factory<
 )
 
 /**
- * Focuses the renderable named by `ref` after commit. One parked off the
- * tree, such as on a covered `RouterStack.Screens` screen, stays unfocused.
+ * Focuses the renderable named by `ref` after commit. A hidden one, or one
+ * under a hidden renderable, such as on a covered `RouterStack.Screens`
+ * screen, stays unfocused.
  *
  * @stability experimental
  * @category commands

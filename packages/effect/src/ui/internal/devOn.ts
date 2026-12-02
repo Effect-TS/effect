@@ -1,7 +1,7 @@
 import type * as View from "../View.ts"
 import { servicesOf } from "./fork.ts"
 import type { Instance, Rec, Tree } from "./kernel.ts"
-import { checkChildPaths, checkContentPaths, checkFallbackPaths, type ChildPaths } from "./paths.ts"
+import { checkChildPaths, checkContentPaths, checkFallbackPaths, childName, type ChildPaths } from "./paths.ts"
 import * as queryCore from "./queryCore.ts"
 import { InterruptedByRemount } from "./remount.ts"
 
@@ -27,7 +27,16 @@ export const checkPaths = (
   inst: Instance,
   tree: View.Node<any, any>
 ): Instance | undefined => {
-  const placed = checkChildPaths(inst.path, tree).placed
+  const found = checkChildPaths(inst.path, tree)
+  // A child the view writes can't take the path of one the instance binds.
+  for (const [segment, entry] of inst.bound?.entries ?? []) {
+    const view = entry.inst?.at?.v as View.Child<any, any> | undefined
+    const other = view && found.paths?.get(childName(view.component))?.get(view.key as string)
+    if (other !== undefined && other.bound === undefined) {
+      throw new Error(inst.path + " renders a child at " + inst.path + "/" + segment + ", which it binds")
+    }
+  }
+  const placed = found.placed
   if (placed === undefined) placedBy.delete(inst)
   else placedBy.set(inst, placed)
   const at = inst.at
@@ -93,7 +102,7 @@ const shownIn = (paths: ChildPaths, rec: Rec, content: boolean): void => {
   const kids = rec.kids
   if (kids === undefined || view._tag === "Outlet") return
   if (view._tag === "Child") {
-    if (content && view.alive !== undefined) return
+    if (content && view.bound !== undefined) return
     checkFallbackPaths(paths, view, kids[0]!.v)
     shownIn(paths, kids[0]!, content)
   } else {for (let index = 0; index < kids.length; index++) {
@@ -194,7 +203,7 @@ export const noteMounted = (inst: Instance): void => {
 }
 
 /**
- * Matches `h.keepAlive` identity: author, component, and key.
+ * Matches a child's identity: parent, component, and key.
  * Groups lost descendant runs under the topmost closed instance.
  */
 export const checkRemounts = (tree: Tree): void => {
@@ -212,7 +221,7 @@ export const checkRemounts = (tree: Tree): void => {
   }
   for (const [top, commands] of byTop) {
     const view = top.at!.v as View.Child<any, any>
-    if (view.alive !== undefined) continue
+    if (view.bound !== undefined) continue
     const next = flush.mounted.find((inst) => {
       if (inst.closed || inst.parent !== top.parent) return false
       const other = inst.at!.v as View.Child<any, any>
@@ -221,8 +230,9 @@ export const checkRemounts = (tree: Tree): void => {
     if (next === undefined) continue
     const names = commands.map(({ command, path }) => path === top.path ? command : command + " (" + path + ")")
     const keep = top.component.view === undefined
-      ? "wrap " + top.component.definition.name + " in a component with a view and keep that one with h.keepAlive"
-      : "write it inside h.keepAlive and call it with s"
+      ? "wrap " + top.component.definition.name +
+        " in a component with a view and bind that one in its parent's children"
+      : "bind it in its parent's children with Component.child"
     queryCore.report(
       servicesOf(top.env),
       new InterruptedByRemount({

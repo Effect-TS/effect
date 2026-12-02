@@ -70,6 +70,9 @@ export abstract class Cursor {
   get queryInfo(): ReadonlyArray<Steps.QueryInfo> {
     return this.state.queryInfo()
   }
+  get bound(): ReadonlyArray<Steps.BoundInfo> {
+    return engine.boundInfo(this.state)
+  }
   pipe() {
     return pipeArguments(this, arguments)
   }
@@ -436,6 +439,10 @@ export abstract class Cursor {
     }
     return this
   }
+  expectBound(expected: { readonly [name: string]: Steps.BoundExpected | undefined }): this {
+    engine.expectBound(this.state, expected, this.name("expectBound"))
+    return this
+  }
 }
 
 /**
@@ -495,6 +502,7 @@ export const baseRecord = (state: engine.State<any, any, any, any>) => ({
   loadingMore: state.loadingMore,
   subscriptions: state.subscriptions,
   queryInfo: state.queryInfo,
+  bound: () => engine.boundInfo(state),
   get reports() {
     return engine.reportsOf(state)
   }

@@ -298,10 +298,6 @@ export const makeHost = (): Renderer.Host<TestNode> & {
       operations.push(`create ${JSON.stringify(text)}`)
       return makeText(text, along)
     },
-    createContainer() {
-      operations.push("create container")
-      return makeElement("#container", along)
-    },
     setText(node, text) {
       operations.push(`text ${describe(node)} -> ${JSON.stringify(text)}`)
       ;(node as TestText).text = text

@@ -71,7 +71,7 @@
 import { dual } from "effect/Function"
 import * as View from "effect/ui/View"
 import { commits, listeners, precommits, props } from "../internal/kinds.ts"
-import { container, mounted, rootOf, surface } from "../internal/node.ts"
+import { mounted, rootOf, surface } from "../internal/node.ts"
 import { rectOf } from "../internal/touch.ts"
 import type * as Native from "../Native.ts"
 import type { NativeNode } from "../NativeHost.ts"
@@ -954,10 +954,8 @@ const assign = (host: Native.ViewHost) => {
   const d = drivers.get(host)
   if (d == null) return
   for (const [n, st] of d.sticky) {
-    const top = rootOf(n).kind
     const options = st.options
-    const live = options !== undefined &&
-      (top === surface || top === container)
+    const live = options !== undefined && mounted(n)
     const kids: Array<NativeNode | undefined> = []
     if (live) {
       let i = 0
@@ -1210,16 +1208,14 @@ const native = (d: Driver): AnimatedModule => {
 const flush = (host: Native.ViewHost) => {
   for (const [name, n] of names) {
     if (n.host !== host) continue
-    const top = rootOf(n).kind
-    if (top !== surface && top !== container) names.delete(name)
+    if (!mounted(n)) names.delete(name)
   }
   const d = drivers.get(host)
   if (d == null) return
   docking?.measure(d)
   for (const [n, e] of d.entries) {
-    const top = rootOf(n).kind
-    // A node outside a surface or a kept child's container has been dropped.
-    if (e.spec === undefined || (top !== surface && top !== container)) {
+    // A node outside a surface has been dropped.
+    if (e.spec === undefined || !mounted(n)) {
       release(d, e)
       for (const t of e.targets.values()) drop(d, t)
       d.entries.delete(n)
@@ -1229,10 +1225,9 @@ const flush = (host: Native.ViewHost) => {
     // between the view and its wrapper as the host splits the props.
     const outer = n.outer?.kind.attach!(host)!.outer
     if (e.spec !== e.built || outer !== e.outer) update(d, e, e.spec, outer)
-    // The host gives a recreated view a new tag, and native drops the view
-    // of a kept child that is out of the tree.
+    // The host gives a recreated view a new tag.
     for (const c of e.graph!.props) {
-      const view = top === surface ? (c.outer ? n.outer! : n).tag : 0
+      const view = (c.outer ? n.outer! : n).tag
       if (view === c.view) continue
       const m = native(d)
       if (c.view !== 0) m.disconnectAnimatedNodeFromView(c.tag, c.view)
@@ -1242,7 +1237,7 @@ const flush = (host: Native.ViewHost) => {
   }
   for (const [name, s] of d.sources) {
     const top = s.node === undefined ? undefined : rootOf(s.node).kind
-    if (top !== undefined && top !== surface && top !== container) {
+    if (top !== undefined && top !== surface) {
       s.node = undefined
       s.pinned = false
     }

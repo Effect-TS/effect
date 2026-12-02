@@ -38,7 +38,8 @@ export interface Routed {
     owner: Kernel.Instance,
     rec: Kernel.Rec,
     path: string,
-    found: services.PageState
+    found: services.PageState,
+    component: unknown
   ) => () => void
   readonly attach: (instance: Kernel.Instance) => void
   readonly flushed: () => void
@@ -63,7 +64,6 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
   let instance: Kernel.Instance | undefined
   let detach: (() => void) | undefined
   const state = stateRestore.make({
-    rootPath: root.path,
     entry: hooks.entry,
     restore: hooks.restore,
     onEncodeFailure: (inst, cause) => warnUnencoded(inst, ctx, cause),
@@ -178,7 +178,7 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
     },
     navigated: () => {
       root.navigated?.()
-      state.pop()
+      state.clear()
     },
     restored: () => {
       state.clear()

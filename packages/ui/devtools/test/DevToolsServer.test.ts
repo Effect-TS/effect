@@ -538,7 +538,7 @@ describe("DevToolsServer", { concurrent: false }, () => {
               name: "note",
               result: note("c")
             },
-            { _tag: "Drawn", ...base(9) }
+            { _tag: "Placed", ...base(9) }
           ] as ReadonlyArray<MessageLog.Entry>
         ) log.record(entry)
 

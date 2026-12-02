@@ -226,7 +226,6 @@ const build = (
   } = {
     createElement: (tag, props, parent) => direct().createElement(tag, props, parent),
     createText: (text) => document.createTextNode(text),
-    createContainer: (parent) => direct().createContainer!(parent),
     setText: (node, text) => direct().setText(node, text),
     normalizeAttrs: (node, attrs) => direct().normalizeAttrs!(node, attrs),
     setAttr: (node, name, value, previous) => direct().setAttr(node, name, value, previous),
@@ -238,6 +237,7 @@ const build = (
     },
     parentOf: (node) => node.parentNode ?? undefined,
     nextOf: (node) => node.nextSibling ?? undefined,
+    fits: dom.fits,
     setEvents: (node, handlers, dispatch, options) =>
       direct().setEvents(
         node,
@@ -1288,7 +1288,7 @@ const copies = new WeakSet<globalThis.Node>()
  *
  * Returns `undefined` for the root's container, nodes outside it, nodes
  * rendered by a nested root, nodes in `pause`'s painted copy, and nodes of
- * parked `keepAlive` children.
+ * unplaced bound children.
  *
  * The lookup walks the root's render records when called. Nodes looked up
  * together share an index of each sibling list.

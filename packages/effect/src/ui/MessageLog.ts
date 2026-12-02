@@ -452,35 +452,34 @@ export interface Unmounted extends InstanceBase {
 }
 
 /**
- * A keep-alive child that no view writes now, and that its predicate keeps, took
- * its nodes out of the document. It stays mounted: it takes messages and
- * query results, and its Commands and Subscriptions go on.
+ * A bound child that its parent's view no longer places dropped its nodes,
+ * when the flush that unplaced it ended. It stays mounted: it takes messages,
+ * props and query results, and its Commands and Subscriptions go on.
  *
  * **Details**
  *
- * A kept child shows nothing, contributes no head entries and no reports,
- * and its element mounts are stopped. A ref lookup inside it finds no node.
- * A child moved from one place to another in one render logs nothing.
- * `Drawn` ends the interval.
+ * An unplaced child runs no view, and the view-scoped children under it
+ * unmount with its nodes. A child moved from one place to another in one
+ * flush logs nothing. `Placed` ends the interval.
  *
  * @stability unstable
  * @category models
  * @since 4.2.0
  */
-export interface Kept extends InstanceBase {
-  readonly _tag: "Kept"
+export interface Unplaced extends InstanceBase {
+  readonly _tag: "Unplaced"
 }
 
 /**
- * A kept child was written again, put its nodes back in the document, and
- * started its element mounts again.
+ * A bound child was placed by its parent's view and drew its nodes: the
+ * first time, or after `Unplaced`.
  *
  * @stability unstable
  * @category models
  * @since 4.2.0
  */
-export interface Drawn extends InstanceBase {
-  readonly _tag: "Drawn"
+export interface Placed extends InstanceBase {
+  readonly _tag: "Placed"
 }
 
 /**
@@ -926,8 +925,8 @@ export type InstanceEntry =
   | LayerFailed
   | Failed
   | Unmounted
-  | Kept
-  | Drawn
+  | Unplaced
+  | Placed
   | MountStarted
   | MountEnded
   | CommandStarted
@@ -1294,8 +1293,8 @@ export const Wire = Schema.Union([
     issued: Schema.optionalKey(IssuedWire)
   }),
   Schema.TaggedStruct("Unmounted", InstanceWire),
-  Schema.TaggedStruct("Kept", InstanceWire),
-  Schema.TaggedStruct("Drawn", InstanceWire),
+  Schema.TaggedStruct("Unplaced", InstanceWire),
+  Schema.TaggedStruct("Placed", InstanceWire),
   Schema.TaggedStruct("MountStarted", {
     ...InstanceWire,
     name: Schema.String,
@@ -1678,8 +1677,8 @@ export const makeEncoder = (options?: {
           }
         case "LayerReady":
         case "Unmounted":
-        case "Kept":
-        case "Drawn":
+        case "Unplaced":
+        case "Placed":
           return { _tag: entry._tag, ...instanceBase(entry) }
         case "LayerFailed":
           return {
