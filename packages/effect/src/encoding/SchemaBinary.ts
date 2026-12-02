@@ -1745,12 +1745,16 @@ class Reader {
     this.pos += n
     return out
   }
-  // Decoded bytes outlive the parser's buffer, so they are copied, not viewed.
+  // Decoded bytes outlive the input buffer, so they are copied, not viewed.
   takeCopy(n: number): Uint8Array<ArrayBuffer> {
     if (this.pos + n > this.end) invalid("complete value", undefined, this.options)
-    const out = this.buf.slice(this.pos, this.pos + n) as Uint8Array<ArrayBuffer>
+    const buf = this.buf
+    const start = this.pos
     this.pos += n
-    return out
+    // Buffer.prototype.slice returns a view, so only plain arrays use it.
+    return (buf.constructor === Uint8Array
+      ? buf.slice(start, this.pos)
+      : new Uint8Array(buf.subarray(start, this.pos))) as Uint8Array<ArrayBuffer>
   }
   // Decode a bounded child value without allocating another reader.
   enter(len: number): number {
