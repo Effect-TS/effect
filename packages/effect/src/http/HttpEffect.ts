@@ -467,18 +467,18 @@ export const toWebHandler: <E>(
   toWebHandlerWith(Context.empty())
 
 /**
- * Builds a Web `Request` handler from a layer and handler factory, returning the handler with a `dispose` function for the layer scope.
+ * Builds a Web `Request` handler from a layer and handler factory, returning `handler`, `ready`, and `dispose` functions.
  *
  * **Details**
  *
  * Every call to `dispose` returns the same promise, which resolves once the
  * layer resources have been released.
  *
- * The layer is built immediately, so the cost is paid when the handler is
- * created rather than on the first request. A layer that performs asynchronous
- * work while building may still be in progress when the first request arrives,
- * in which case that request waits for the build to finish. If the build fails,
- * every request rejects with the build error.
+ * `ready()` returns a promise that resolves once the handler is installed or
+ * rejects with the build error.
+ *
+ * Layer construction starts immediately. Requests wait for the build to finish
+ * and reject with the build error if it fails.
  *
  * **Gotchas**
  *
@@ -507,6 +507,7 @@ export const toWebHandlerLayerWith = <
   }
 ): {
   readonly dispose: () => Promise<void>
+  readonly ready: () => Promise<void>
   readonly handler: [ReqR] extends [never] ? (
       request: Request,
       context?: Context.Context<never> | undefined
@@ -523,18 +524,18 @@ export const toWebHandlerLayerWith = <
   let handlerCache:
     | ((request: Request, context?: Context.Context<ReqR> | undefined) => Promise<globalThis.Response>)
     | undefined
-  const handlerPromise = Effect.runPromise(Effect.gen(function*() {
+  const readyPromise = Effect.runPromise(Effect.gen(function*() {
     const context = yield* (options.memoMap
       ? Layer.buildWithMemoMap(layer, options.memoMap, scope)
       : Layer.buildWithScope(layer, scope))
-    return handlerCache = toWebHandlerWith<Provided, R>(context)(
+    handlerCache = toWebHandlerWith<Provided, R>(context)(
       yield* options.toHandler(context),
       options.middleware
     ) as any
   }))
-  // A failed build must not become an unhandled rejection at startup. Every
-  // request still rejects with the build error below.
-  handlerPromise.catch(constVoid)
+  // Prevent unhandled rejections at startup; ready() and requests still reject.
+  readyPromise.catch(constVoid)
+  const ready = () => readyPromise
   function handler(
     request: Request,
     context?: Context.Context<ReqR> | undefined
@@ -542,21 +543,24 @@ export const toWebHandlerLayerWith = <
     if (handlerCache) {
       return handlerCache(request, context)
     }
-    return handlerPromise.then((f) => f(request, context))
+    return readyPromise.then(() => handlerCache!(request, context))
   }
-  return { dispose, handler: handler as any } as const
+  return { dispose, ready, handler: handler as any } as const
 }
 
 /**
- * Builds a Web `Request` handler for an HTTP server effect using a layer to provide its services, returning the handler with a `dispose` function.
+ * Builds a Web `Request` handler for an HTTP server effect using a layer to provide its services, returning `handler`, `ready`, and `dispose` functions.
  *
  * **Details**
  *
- * The layer is built immediately, so the cost is paid when the handler is
- * created rather than on the first request. A layer that performs asynchronous
- * work while building may still be in progress when the first request arrives,
- * in which case that request waits for the build to finish. If the build fails,
- * every request rejects with the build error.
+ * Every call to `dispose` returns the same promise, which resolves once the
+ * layer resources have been released.
+ *
+ * `ready()` returns a promise that resolves once the handler is installed or
+ * rejects with the build error.
+ *
+ * Layer construction starts immediately. Requests wait for the build to finish
+ * and reject with the build error if it fails.
  *
  * **Gotchas**
  *
@@ -577,6 +581,7 @@ export const toWebHandlerLayer = <E, R, Provided, LE, ReqR = Exclude<R, Provided
   } | undefined
 ): {
   readonly dispose: () => Promise<void>
+  readonly ready: () => Promise<void>
   readonly handler: [ReqR] extends [never]
     ? (request: Request, context?: Context.Context<never> | undefined) => Promise<globalThis.Response>
     : (

@@ -578,7 +578,26 @@ describe("HttpEffect", () => {
       await dispose()
     })
 
-    test("a failing layer rejects every request without an unhandled rejection", async () => {
+    test("ready and early requests wait for an asynchronous layer build", async () => {
+      const gate = Promise.withResolvers<void>()
+      const { dispose, handler, ready } = HttpEffect.toWebHandlerLayer(
+        Effect.map(TestValue, (value) => HttpServerResponse.text(String(value))),
+        Layer.effect(TestValue, Effect.as(Effect.promise(() => gate.promise), 420))
+      )
+      let isReady = false
+      const readied = ready().then(() => {
+        isReady = true
+      })
+      const response = handler(new Request("http://localhost:3000/"))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      strictEqual(isReady, false)
+      gate.resolve()
+      await readied
+      strictEqual(await (await response).text(), "420")
+      await dispose()
+    })
+
+    test("a failing layer rejects ready and every request without an unhandled rejection", async () => {
       const unhandled: Array<unknown> = []
       const onUnhandled = (reason: unknown) => {
         unhandled.push(reason)
@@ -586,11 +605,12 @@ describe("HttpEffect", () => {
       process.on("unhandledRejection", onUnhandled)
       try {
         const error = new Error("boom")
-        const { handler } = HttpEffect.toWebHandlerLayer(
+        const { handler, ready } = HttpEffect.toWebHandlerLayer(
           Effect.succeed(HttpServerResponse.empty()),
           Layer.effectDiscard(Effect.fail(error))
         )
         await new Promise((resolve) => setTimeout(resolve, 0))
+        strictEqual(await ready().then(() => undefined, (cause) => cause), error)
         for (let i = 0; i < 2; i++) {
           const rejected = await handler(new Request("http://localhost:3000/")).then(
             () => undefined,
