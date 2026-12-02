@@ -848,14 +848,11 @@ const makeZonedFromAdjusted = (
     adjustedMillis + constDayMillis,
     zone
   )
-  // If there is no transition, we can return early
   if (beforeOffset === afterOffset) {
     return makeZonedProto(adjustedMillis - beforeOffset, zone)
   }
   const isForwards = beforeOffset < afterOffset
   const transitionMillis = beforeOffset - afterOffset
-  // If the transition is forwards, we only need to check if we should move the
-  // local wall clock time forward if it is inside the gap
   if (isForwards) {
     const currentAfterOffset = calculateNamedOffset(
       adjustedMillis - afterOffset,
@@ -866,7 +863,7 @@ const makeZonedFromAdjusted = (
     }
     const before = makeZonedProto(adjustedMillis - beforeOffset, zone)
     const beforeAdjustedMillis = toDate(before).getTime()
-    // If the wall clock time has changed, we are inside the gap
+    // A failed round trip identifies a wall-clock time skipped by the transition.
     if (adjustedMillis !== beforeAdjustedMillis) {
       switch (disambiguation) {
         case "reject": {
@@ -889,7 +886,6 @@ const makeZonedFromAdjusted = (
           return before
       }
     }
-    // The wall clock time is in the earlier offset, so we use that
     return before
   }
 
@@ -897,7 +893,6 @@ const makeZonedFromAdjusted = (
     adjustedMillis - beforeOffset,
     zone
   )
-  // The wall clock time is in the earlier offset, so we use that
   if (currentBeforeOffset === beforeOffset) {
     if (disambiguation === "earlier" || disambiguation === "compatible") {
       return makeZonedProto(adjustedMillis - beforeOffset, zone)
@@ -909,14 +904,12 @@ const makeZonedFromAdjusted = (
     if (laterOffset === beforeOffset) {
       return makeZonedProto(adjustedMillis - beforeOffset, zone)
     }
-    // If the offset changed in this period, then we are inside the period where
-    // the wall clock time occurs twice, once in the earlier offset and once in
-    // the later offset.
+    // Both offsets map to the requested wall-clock time.
     if (disambiguation === "reject") {
       const formatted = new Date(adjustedMillis).toISOString()
       throw new RangeError(`Ambiguous time: ${formatted} occurs twice in time zone ${zone.id}`)
     }
-    // If the disambiguation is "later" or "endOf", we return the later offset below
+    // Calendar ends select the later occurrence of a repeated wall-clock time.
   }
   return makeZonedProto(adjustedMillis - afterOffset, zone)
 }
@@ -973,7 +966,7 @@ export const mutate: {
   readonly disambiguation?: DateTime.Disambiguation | undefined
 }): DateTime.DateTime => mutateInternal(self, f, options?.disambiguation))
 
-// Keep the input offset when valid for the updated wall-clock time so repeated hours stay in the same occurrence.
+// Preserve the input offset when valid so rounding stays in the same occurrence of a repeated hour.
 const mutateWithOffset = (
   self: DateTime.DateTime,
   f: (date: Date) => void,
