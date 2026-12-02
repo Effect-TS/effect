@@ -41,10 +41,13 @@ import * as Result from "./Result.ts"
 import type * as Types from "./Types.ts"
 
 const TypeId = "~effect/Quantity"
+
 const UnitTypeId = "~effect/Quantity/Unit"
+
 const QuantityErrorTypeId = "~effect/Quantity/QuantityError"
 
 type Exponents = Dimension.Exponents
+
 type SameAs<A extends Exponents, B extends Exponents> = Dimension.SameAs<A, B>
 
 /**
@@ -214,6 +217,7 @@ const variance = { _D: (_: never) => _ }
 // inverse and products. Caches are bounded; past them, units are built
 // uninterned, which stays correct since equality falls back to the fields.
 const unitLimit = 64
+
 const productLimit = 64
 
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging
@@ -405,6 +409,10 @@ export const formatUnit = (self: Unit): string => {
   return impl.text = self.scale === 0 ? dimension : `${dimension}×10^${self.scale}`
 }
 
+// ---------------------------------------------------------------------------
+// Vocabularies
+// ---------------------------------------------------------------------------
+
 const VocabularyTypeId = "~effect/Quantity/Vocabulary"
 
 /**
@@ -509,9 +517,12 @@ const lexiconOf = (vocabulary: Vocabulary): Lexicon =>
   vocabulary instanceof Lexicon ? vocabulary : invalid("expected a Vocabulary made by Quantity.vocabulary")
 
 const parsedLimit = 1024
+
 const cachedLength = 256
+
 const unitsCache = (lexicon: Lexicon): Map<string, Result.Result<Unit, QuantityError>> =>
   lexicon.parsedUnits ??= new Map()
+
 const quantitiesCache = (lexicon: Lexicon): Map<string, Result.Result<Quantity, QuantityError>> =>
   lexicon.parsedQuantities ??= new Map()
 
@@ -583,14 +594,20 @@ type Reserved =
   | "⁸"
   | "⁹"
   | "⁻"
+
 type InvalidName<N> = N extends string ? string extends N ? never
   : N extends "" | `${bigint}` | `${string}${Reserved}${string}` ? N
   : never
   : never
+
 type Symbols<V> = { [K in keyof V]: keyof V[K] & string }[keyof V]
+
 type Owners<V, S> = { [K in keyof V]: S extends keyof V[K] ? K : never }[keyof V]
+
 type IsUnion<T, U = T> = T extends unknown ? [U] extends [T] ? false : true : never
+
 type Repeated<V> = { [S in Symbols<V>]: true extends IsUnion<Owners<V, S>> ? S : never }[Symbols<V>]
+
 type SameScale<V> = {
   [K in keyof V]: {
     [S in keyof V[K]]: number extends V[K][S] ? never
@@ -598,6 +615,7 @@ type SameScale<V> = {
       : never
   }[keyof V[K]]
 }[keyof V]
+
 type NotInteger<V> = {
   [K in keyof V]: {
     [S in keyof V[K]]: V[K][S] extends number
@@ -605,6 +623,7 @@ type NotInteger<V> = {
       : never
   }[keyof V[K]]
 }[keyof V]
+
 type Problem<K extends string, V> = [V] extends [never] ? unknown : { readonly [_ in K]: V }
 
 /**
@@ -817,9 +836,16 @@ export const merge: {
     attempt(() => mergeLexicons(lexiconOf(self), lexiconOf(that)) as unknown as Vocabulary)
 )
 
+// ---------------------------------------------------------------------------
+// Profiles: notations, precision and reading options
+// ---------------------------------------------------------------------------
+
 const spaceSeparators = [" ", "\u00A0", "\u202F", "\u2009"] as const
+
 const groupSeparators = ["", ...spaceSeparators, ".", ",", "'", "’"] as const
+
 const unitSeparators = ["", " ", "\u00A0", "\u202F"] as const
+
 const roundingModes: ReadonlyArray<BigDecimal.RoundingMode> = [
   "ceil",
   "floor",
@@ -1065,6 +1091,179 @@ const precisionFor = (notation: Notation, dimension: Dimension.Dimension): Preci
   return Object.hasOwn(precision, key) ? precision[key] : undefined
 }
 
+// The fields that are set, so that an explicit `undefined` keeps the default
+const definedOf = <A extends object>(options: A): Partial<A> =>
+  Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) as Partial<A>
+
+const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
+  const fail = (message: string): never => invalid(`Invalid Profile: ${message}`)
+  const notation: Notation = {
+    decimal: options.decimal ?? plain.decimal,
+    group: options.group ?? plain.group,
+    grouping: options.grouping ?? plain.grouping,
+    space: options.space ?? plain.space,
+    precision: options.precision,
+    unit: options.unit ?? plain.unit,
+    read: { ...readings.lenient, ...definedOf(options.read ?? {}) } as Reading
+  }
+  for (const [key, value] of Object.entries(notation.read)) {
+    const bound = key === "maximumExponent" || key === "maximumLength"
+    if (!(key in readings.lenient)) fail(`unknown reading option ${JSON.stringify(key)}`)
+    if (
+      key === "excessDecimals"
+        ? value !== "keep" && value !== "reject" && value !== "round"
+        : bound
+        ? !(Number.isSafeInteger(value) && (value as number) >= 0)
+        : typeof value !== "boolean"
+    ) {
+      fail(`invalid reading option ${key}: ${JSON.stringify(value)}`)
+    }
+  }
+  if (notation.decimal !== "." && notation.decimal !== ",") {
+    fail(`invalid decimal separator ${JSON.stringify(notation.decimal)}`)
+  }
+  if (!(groupSeparators as ReadonlyArray<string>).includes(notation.group)) {
+    fail(`invalid group separator ${JSON.stringify(notation.group)}`)
+  }
+  if (notation.grouping !== "thousands" && notation.grouping !== "indian") {
+    fail(`invalid grouping ${JSON.stringify(notation.grouping)}`)
+  }
+  if (notation.group === notation.decimal) {
+    fail(`the group and decimal separators are both ${JSON.stringify(notation.decimal)}`)
+  }
+  if (!(unitSeparators as ReadonlyArray<string>).includes(notation.space)) {
+    fail(`invalid space ${JSON.stringify(notation.space)}`)
+  }
+  const checkPrecision = (precision: Precision): void => {
+    if (!Number.isSafeInteger(precision.scale)) fail(`invalid precision scale ${precision.scale}`)
+    if (!roundingModes.includes(precision.mode)) fail(`invalid rounding mode ${JSON.stringify(precision.mode)}`)
+    const minimum = precision.minimum
+    if (minimum !== undefined && !(Number.isSafeInteger(minimum) && minimum <= precision.scale)) {
+      fail(`the minimum number of decimals ${minimum} must be an integer of at most ${precision.scale}`)
+    }
+  }
+  const precision = notation.precision
+  if (isPrecision(precision)) checkPrecision(precision)
+  else if (precision !== undefined) {
+    for (const [key, value] of Object.entries(precision)) {
+      // Keys are written as dimensions are, so that writing finds them
+      const parsed = key === dimensionlessKey ? undefined : Dimension.parse(key)
+      if (parsed !== undefined && (Result.isFailure(parsed) || Dimension.format(parsed.success) !== key)) {
+        fail(`invalid dimension ${JSON.stringify(key)} in precision`)
+      }
+      if (!isPrecision(value)) fail(`invalid precision for ${JSON.stringify(key)}`)
+      checkPrecision(value)
+    }
+  }
+  const unit = notation.unit
+  if (typeof unit === "object") {
+    for (const [dimension, token] of Object.entries(unit)) {
+      const preferred = lexicon.tokens.get(token)
+      if (preferred === undefined) fail(`unknown unit ${JSON.stringify(token)}`)
+      const expected = dimension === dimensionlessKey ? Dimension.dimensionless : Dimension.make(dimension)
+      if (!Dimension.Equivalence(preferred!.dimension, expected)) {
+        fail(`${JSON.stringify(token)} is not a unit of ${JSON.stringify(dimension)}`)
+      }
+    }
+  } else if (unit !== "as-is" && unit !== "compact" && unit !== "base") {
+    fail(`invalid unit choice ${JSON.stringify(unit)}`)
+  }
+  return new Lexicon(lexicon.dimensions, lexicon.tokens, lexicon.names, notation, lexicon)
+}
+
+type Decimal<O> = O extends { readonly decimal: "," } ? "," : "."
+
+type MismatchedPreferences<Units, P> = {
+  [K in keyof P]: P[K] extends keyof Units
+    ? Units[P[K]] extends Unit<infer E> ? K extends typeof dimensionlessKey ? {} extends E ? never : K
+      : E extends { readonly [_ in K & string]: 1 } ? keyof E extends K ? never : K
+      : K
+    : K
+    : K
+}[keyof P]
+
+/**
+ * The compile-time checks `profile` puts on literal options; each problem
+ * shows as a required property naming it.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export type ProfileCheck<Units, O> =
+  & Problem<
+    "group and decimal separators are the same",
+    // Only for single known separators: wide types are checked when the profile is built
+    O extends { readonly group: infer G } ?
+      true extends IsUnion<G> | IsUnion<O extends { readonly decimal: infer D } ? D : "."> ? never
+      : Extract<G, Decimal<O>>
+      : never
+  >
+  & Problem<
+    "preferred unit of another dimension",
+    O extends { readonly unit: infer P } ? P extends string ? never : MismatchedPreferences<Units, P> : never
+  >
+
+/**
+ * Derives a profile from a vocabulary: the same units, written and read with
+ * its own separators, precision, and choice of unit.
+ *
+ * **Details**
+ *
+ * A profile is a `Vocabulary`, so `parse`, `formatWith`, and
+ * `Schema.QuantityFromString` take it as they take any vocabulary. Reading
+ * is exact and accepts the variants a person types: any space as a space
+ * separator, `'` or `’`, the signs `-`, `−`, and `+`, exponents written `e3`,
+ * `×10^3`, or `×10³`, extra spaces, and a unit written without a space.
+ * Digit groups must be of three digits after the first; the other
+ * convention's separators are rejected rather than guessed.
+ *
+ * **Gotchas**
+ *
+ * With a `precision`, writing rounds, so reading back gives the rounded
+ * value. Throws `QuantityError` for options that are not consistent, which
+ * literal options cannot be.
+ *
+ * **Example** (Amounts as written in France)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Quantity, Result } from "effect"
+ *
+ * const Billing = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 } })
+ * const invoice = Quantity.profile(Billing, {
+ *   decimal: ",",
+ *   group: " ",
+ *   precision: { scale: 2, mode: "half-even" }
+ * })
+ *
+ * const total = Quantity.make(BigDecimal.fromStringUnsafe("1234.5"), Billing.units["€"])
+ * Quantity.formatWith(total, invoice) // => Result.succeed("1 234,50 €")
+ * Quantity.parseUnsafe("1 234,5 €", invoice).amount // => BigDecimal.fromStringUnsafe("1234.5")
+ * ```
+ *
+ * @see {@link ProfileOptions} for the options
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.1
+ */
+export const profile: {
+  <const O extends ProfileOptions<any>>(
+    options: O & ProfileCheck<{ readonly [token: string]: Unit }, O>
+  ): <Units extends { readonly [token: string]: Unit }>(vocabulary: Vocabulary<Units>) => Vocabulary<Units>
+  <Units extends { readonly [token: string]: Unit }, const O extends ProfileOptions<Units>>(
+    vocabulary: Vocabulary<Units>,
+    options: O & ProfileCheck<Units, O>
+  ): Vocabulary<Units>
+} = dual(
+  (args) => isVocabulary(args[0]),
+  (vocabulary: Vocabulary, options: ProfileOptions): Vocabulary =>
+    buildProfile(lexiconOf(vocabulary), options) as unknown as Vocabulary
+)
+
+// ---------------------------------------------------------------------------
+// Reading units and quantities
+// ---------------------------------------------------------------------------
+
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 const spaceClass = "[ \\t\\u00A0\\u202F\\u2009]"
@@ -1127,6 +1326,7 @@ const withinPrecision = (lexicon: Lexicon, self: QuantityImpl): Quantity => {
 }
 
 const isDigitCode = (c: number): boolean => c >= 48 && c <= 57
+
 const isSpaceCode = (c: number): boolean => c === 32 || c === 9 || c === 0xA0 || c === 0x202F || c === 0x2009
 
 // The common shapes, scanned without the pattern: an optional "-", digits grouped exactly as the notation
@@ -1241,217 +1441,6 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
   }
   throw unit.failure
 }
-
-// Writes `digits × 10^exponent` with the notation's separators
-// Writes `digits × 10^exponent` with the notation's separators, building only the result
-const writeAmount = (digits: Digits, exponent: number, notation: Notation): string => {
-  const negative = digits < 0
-  const text = String(negative ? -digits : digits)
-  const length = text.length
-  // Digits before the decimal point, taken from `text`, then zeros
-  const whole = exponent >= 0 ? length : length + exponent
-  const group = notation.group
-  let out = negative ? "-" : ""
-  if (whole <= 0) {
-    out += "0"
-  } else if (group === "" && exponent <= 0) {
-    out += whole === length ? text : text.slice(0, whole)
-  } else {
-    // The integer digits, padded with the exponent's zeros, in chunks of three after the first
-    const integer = exponent > 0 ? text + "0".repeat(exponent) : whole === length ? text : text.slice(0, whole)
-    if (group === "") {
-      out += integer
-    } else {
-      const size = integer.length
-      if (notation.grouping === "indian" && size > 3) {
-        // Groups of two, then the last three digits
-        const head = size - 3
-        let end = head % 2 || 2
-        out += integer.slice(0, end)
-        for (; end < head; end += 2) out += group + integer.slice(end, end + 2)
-        out += group + integer.slice(head)
-      } else {
-        let end = size % 3 || 3
-        out += integer.slice(0, end)
-        for (; end < size; end += 3) out += group + integer.slice(end, end + 3)
-      }
-    }
-  }
-  if (exponent < 0) {
-    out += notation.decimal
-    for (let i = whole; i < 0; i++) out += "0"
-    out += whole <= 0 ? text : text.slice(whole)
-  }
-  return out
-}
-
-// The fields that are set, so that an explicit `undefined` keeps the default
-const definedOf = <A extends object>(options: A): Partial<A> =>
-  Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) as Partial<A>
-
-const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
-  const fail = (message: string): never => invalid(`Invalid Profile: ${message}`)
-  const notation: Notation = {
-    decimal: options.decimal ?? plain.decimal,
-    group: options.group ?? plain.group,
-    grouping: options.grouping ?? plain.grouping,
-    space: options.space ?? plain.space,
-    precision: options.precision,
-    unit: options.unit ?? plain.unit,
-    read: { ...readings.lenient, ...definedOf(options.read ?? {}) } as Reading
-  }
-  for (const [key, value] of Object.entries(notation.read)) {
-    const bound = key === "maximumExponent" || key === "maximumLength"
-    if (!(key in readings.lenient)) fail(`unknown reading option ${JSON.stringify(key)}`)
-    if (
-      key === "excessDecimals"
-        ? value !== "keep" && value !== "reject" && value !== "round"
-        : bound
-        ? !(Number.isSafeInteger(value) && (value as number) >= 0)
-        : typeof value !== "boolean"
-    ) {
-      fail(`invalid reading option ${key}: ${JSON.stringify(value)}`)
-    }
-  }
-  if (notation.decimal !== "." && notation.decimal !== ",") {
-    fail(`invalid decimal separator ${JSON.stringify(notation.decimal)}`)
-  }
-  if (!(groupSeparators as ReadonlyArray<string>).includes(notation.group)) {
-    fail(`invalid group separator ${JSON.stringify(notation.group)}`)
-  }
-  if (notation.grouping !== "thousands" && notation.grouping !== "indian") {
-    fail(`invalid grouping ${JSON.stringify(notation.grouping)}`)
-  }
-  if (notation.group === notation.decimal) {
-    fail(`the group and decimal separators are both ${JSON.stringify(notation.decimal)}`)
-  }
-  if (!(unitSeparators as ReadonlyArray<string>).includes(notation.space)) {
-    fail(`invalid space ${JSON.stringify(notation.space)}`)
-  }
-  const checkPrecision = (precision: Precision): void => {
-    if (!Number.isSafeInteger(precision.scale)) fail(`invalid precision scale ${precision.scale}`)
-    if (!roundingModes.includes(precision.mode)) fail(`invalid rounding mode ${JSON.stringify(precision.mode)}`)
-    const minimum = precision.minimum
-    if (minimum !== undefined && !(Number.isSafeInteger(minimum) && minimum <= precision.scale)) {
-      fail(`the minimum number of decimals ${minimum} must be an integer of at most ${precision.scale}`)
-    }
-  }
-  const precision = notation.precision
-  if (isPrecision(precision)) checkPrecision(precision)
-  else if (precision !== undefined) {
-    for (const [key, value] of Object.entries(precision)) {
-      // Keys are written as dimensions are, so that writing finds them
-      const parsed = key === dimensionlessKey ? undefined : Dimension.parse(key)
-      if (parsed !== undefined && (Result.isFailure(parsed) || Dimension.format(parsed.success) !== key)) {
-        fail(`invalid dimension ${JSON.stringify(key)} in precision`)
-      }
-      if (!isPrecision(value)) fail(`invalid precision for ${JSON.stringify(key)}`)
-      checkPrecision(value)
-    }
-  }
-  const unit = notation.unit
-  if (typeof unit === "object") {
-    for (const [dimension, token] of Object.entries(unit)) {
-      const preferred = lexicon.tokens.get(token)
-      if (preferred === undefined) fail(`unknown unit ${JSON.stringify(token)}`)
-      const expected = dimension === dimensionlessKey ? Dimension.dimensionless : Dimension.make(dimension)
-      if (!Dimension.Equivalence(preferred!.dimension, expected)) {
-        fail(`${JSON.stringify(token)} is not a unit of ${JSON.stringify(dimension)}`)
-      }
-    }
-  } else if (unit !== "as-is" && unit !== "compact" && unit !== "base") {
-    fail(`invalid unit choice ${JSON.stringify(unit)}`)
-  }
-  return new Lexicon(lexicon.dimensions, lexicon.tokens, lexicon.names, notation, lexicon)
-}
-
-type Decimal<O> = O extends { readonly decimal: "," } ? "," : "."
-type MismatchedPreferences<Units, P> = {
-  [K in keyof P]: P[K] extends keyof Units
-    ? Units[P[K]] extends Unit<infer E> ? K extends typeof dimensionlessKey ? {} extends E ? never : K
-      : E extends { readonly [_ in K & string]: 1 } ? keyof E extends K ? never : K
-      : K
-    : K
-    : K
-}[keyof P]
-
-/**
- * The compile-time checks `profile` puts on literal options; each problem
- * shows as a required property naming it.
- *
- * @stability unstable
- * @category models
- * @since 4.2.1
- */
-export type ProfileCheck<Units, O> =
-  & Problem<
-    "group and decimal separators are the same",
-    // Only for single known separators: wide types are checked when the profile is built
-    O extends { readonly group: infer G } ?
-      true extends IsUnion<G> | IsUnion<O extends { readonly decimal: infer D } ? D : "."> ? never
-      : Extract<G, Decimal<O>>
-      : never
-  >
-  & Problem<
-    "preferred unit of another dimension",
-    O extends { readonly unit: infer P } ? P extends string ? never : MismatchedPreferences<Units, P> : never
-  >
-
-/**
- * Derives a profile from a vocabulary: the same units, written and read with
- * its own separators, precision, and choice of unit.
- *
- * **Details**
- *
- * A profile is a `Vocabulary`, so `parse`, `formatWith`, and
- * `Schema.QuantityFromString` take it as they take any vocabulary. Reading
- * is exact and accepts the variants a person types: any space as a space
- * separator, `'` or `’`, the signs `-`, `−`, and `+`, exponents written `e3`,
- * `×10^3`, or `×10³`, extra spaces, and a unit written without a space.
- * Digit groups must be of three digits after the first; the other
- * convention's separators are rejected rather than guessed.
- *
- * **Gotchas**
- *
- * With a `precision`, writing rounds, so reading back gives the rounded
- * value. Throws `QuantityError` for options that are not consistent, which
- * literal options cannot be.
- *
- * **Example** (Amounts as written in France)
- *
- * ```ts import.meta.vitest
- * import { BigDecimal, Quantity, Result } from "effect"
- *
- * const Billing = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 } })
- * const invoice = Quantity.profile(Billing, {
- *   decimal: ",",
- *   group: " ",
- *   precision: { scale: 2, mode: "half-even" }
- * })
- *
- * const total = Quantity.make(BigDecimal.fromStringUnsafe("1234.5"), Billing.units["€"])
- * Quantity.formatWith(total, invoice) // => Result.succeed("1 234,50 €")
- * Quantity.parseUnsafe("1 234,5 €", invoice).amount // => BigDecimal.fromStringUnsafe("1234.5")
- * ```
- *
- * @see {@link ProfileOptions} for the options
- * @stability unstable
- * @category constructors
- * @since 4.2.1
- */
-export const profile: {
-  <const O extends ProfileOptions<any>>(
-    options: O & ProfileCheck<{ readonly [token: string]: Unit }, O>
-  ): <Units extends { readonly [token: string]: Unit }>(vocabulary: Vocabulary<Units>) => Vocabulary<Units>
-  <Units extends { readonly [token: string]: Unit }, const O extends ProfileOptions<Units>>(
-    vocabulary: Vocabulary<Units>,
-    options: O & ProfileCheck<Units, O>
-  ): Vocabulary<Units>
-} = dual(
-  (args) => isVocabulary(args[0]),
-  (vocabulary: Vocabulary, options: ProfileOptions): Vocabulary =>
-    buildProfile(lexiconOf(vocabulary), options) as unknown as Vocabulary
-)
 
 const readToken = (lexicon: Lexicon, token: string): Unit =>
   lexicon.tokens.get(token) ?? invalid(`unknown unit ${JSON.stringify(token)}`)
@@ -1601,8 +1590,49 @@ export const parseUnitUnsafe: {
   (input: string, vocabulary: Vocabulary): Unit
 } = dual(2, (input: string, vocabulary: Vocabulary): Unit => Result.getOrThrow(parseUnit(input, vocabulary)))
 
+const readQuantity = (lexicon: Lexicon, input: string): Quantity => readAmount(lexicon, input)
+
+/**
+ * Reads a quantity from text through a declared vocabulary, failing with
+ * `QuantityError` for an invalid amount, unit, or vocabulary.
+ *
+ * **Details**
+ *
+ * The text is a decimal amount, optionally followed by one space and a unit
+ * in the syntax of `parseUnit`; an amount alone is dimensionless. The
+ * result's dimension is known only at runtime.
+ *
+ * @see {@link formatWith} for the inverse operation
+ * @see {@link refine} for typing the result
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.1
+ */
+export const parse: {
+  (vocabulary: Vocabulary): (input: string) => Result.Result<Quantity, QuantityError>
+  (input: string, vocabulary: Vocabulary): Result.Result<Quantity, QuantityError>
+} = dual(
+  2,
+  (input: string, vocabulary: Vocabulary): Result.Result<Quantity, QuantityError> =>
+    withLexicon("Quantity", input, vocabulary, quantitiesCache, readQuantity)
+)
+
+/**
+ * Reads a quantity from text through a declared vocabulary and throws
+ * `QuantityError` for invalid input.
+ *
+ * @see {@link parse} for non-throwing validation
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.1
+ */
+export const parseUnsafe: {
+  (vocabulary: Vocabulary): (input: string) => Quantity
+  (input: string, vocabulary: Vocabulary): Quantity
+} = dual(2, (input: string, vocabulary: Vocabulary): Quantity => Result.getOrThrow(parse(input, vocabulary)))
+
 // ---------------------------------------------------------------------------
-// Quantities
+// Digit arithmetic, on numbers while exact, then bigints
 // ---------------------------------------------------------------------------
 
 // A quantity is `digits × 10^exponent` in its unit. The digits are a JS number
@@ -1611,7 +1641,9 @@ export const parseUnitUnsafe: {
 type Digits = number | bigint
 
 const maxSafe = BigInt(Number.MAX_SAFE_INTEGER)
+
 const minSafe = -maxSafe
+
 const powersOfTen: ReadonlyArray<number> = Array.from({ length: 16 }, (_, i) => 10 ** i)
 
 const demote = (d: bigint): Digits => d <= maxSafe && d >= minSafe ? Number(d) : d
@@ -1767,6 +1799,7 @@ const isMultiple = (d: Digits, m: number): boolean => typeof d === "number" ? d 
 
 // Scratch registers, so that helpers return two values without allocating
 let alignedX: Digits = 0
+
 let alignedY: Digits = 0
 
 // Aligns `x × 10^xe` and `y × 10^ye` at their common exponent, which it returns
@@ -1817,6 +1850,10 @@ const readScalar = (n: Scalar): number => {
   scalarDigits = demote(n.value)
   return -n.scale || 0
 }
+
+// ---------------------------------------------------------------------------
+// Quantities
+// ---------------------------------------------------------------------------
 
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging
 interface QuantityImpl extends Omit<Quantity<any>, "pipe"> {}
@@ -2998,6 +3035,160 @@ export const between: WithOptions<"range", "boolean"> = dual(
     checkRange(options) && compareSame(self, options.minimum) >= 0 && compareSame(self, options.maximum) <= 0
 )
 
+// `self` written in `unit` of its dimension, without trailing zeros
+const inUnit = (self: QuantityImpl, unit: Unit): Quantity => {
+  const e = strip(self.digits, exponentIn(self, unit))
+  return unchecked(unit, strippedDigits, e)
+}
+
+/**
+ * Writes a quantity in the base unit of its dimension (scale `0`) with no
+ * trailing zeros: the canonical form equality and hashing use.
+ *
+ * **Example** (5 % of 1000 €)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Quantity } from "effect"
+ *
+ * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
+ * const percent = Quantity.makeUnit(Dimension.dimensionless, -2)
+ * const fee = Quantity.multiply(
+ *   Quantity.make(BigDecimal.fromBigInt(1000n), EUR),
+ *   Quantity.make(BigDecimal.fromBigInt(5n), percent)
+ * )
+ *
+ * Quantity.format(fee) // => "5000 EUR×10^-2"
+ * Quantity.format(Quantity.normalize(fee)) // => "50 EUR"
+ * ```
+ *
+ * @stability unstable
+ * @category converting
+ * @since 4.2.1
+ */
+export const normalize = <D extends Exponents>(self: Quantity<D>): Quantity<D> =>
+  inUnit(self as unknown as QuantityImpl, uncheckedUnit(self.unit.dimension, 0)) as Quantity<D>
+
+/**
+ * Writes a quantity in the vocabulary unit that reads best: the largest unit
+ * of its dimension in which the amount is at least one, else the smallest.
+ *
+ * **Details**
+ *
+ * The value is unchanged (the result is `Equal` to `self`). Without a unit of
+ * that dimension in the vocabulary, returns the `normalize`d quantity.
+ *
+ * **Example** (Kilo-euros when they read better)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Quantity, Result } from "effect"
+ *
+ * const vocabulary = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 } })
+ * const amount = Quantity.make(BigDecimal.fromBigInt(1500n), vocabulary.units["€"])
+ *
+ * Quantity.formatWith(Quantity.toCompact(amount, vocabulary), vocabulary) // => Result.succeed("1.5 k€")
+ * ```
+ *
+ * @stability unstable
+ * @category converting
+ * @since 4.2.1
+ */
+export const toCompact: {
+  (vocabulary: Vocabulary): <D extends Exponents>(self: Quantity<D>) => Quantity<D>
+  <D extends Exponents>(self: Quantity<D>, vocabulary: Vocabulary): Quantity<D>
+} = dual(2, (self: QuantityImpl, vocabulary: Vocabulary): Quantity => {
+  const unit = compactUnit(lexiconOf(vocabulary), self)
+  return unit === undefined ? normalize(self) : inUnit(self, unit)
+})
+
+// The largest unit of the vocabulary in which the amount is at least one, else the smallest
+const compactUnit = (lexicon: Lexicon, self: QuantityImpl): Unit | undefined => {
+  {
+    const digits = absDigits(self.digits)
+    const exponent = self.exponent + self.unit.scale
+    let best: Unit | undefined
+    let smallest: Unit | undefined
+    for (const [, unit] of lexicon.names) {
+      if (!Dimension.Equivalence(unit.dimension, self.unit.dimension)) continue
+      if (smallest === undefined || unit.scale < smallest.scale) smallest = unit
+      // The amount is at least one in `unit` when the value is at least `10^scale`
+      if ((best === undefined || unit.scale > best.scale) && compareAt(digits, exponent, 1, unit.scale) >= 0) {
+        best = unit
+      }
+    }
+    return best ?? smallest
+  }
+}
+
+/**
+ * Totals quantities of any dimensions: one sum per dimension, in the unit the
+ * dimension first appears in, in order of first appearance.
+ *
+ * **When to use**
+ *
+ * Use to total quantities of mixed dimensions, such as an invoice in several
+ * currencies; `makeReducerSum` is for one dimension.
+ *
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const sumByDimension = (quantities: Iterable<Quantity>): Array<Quantity> => {
+  const totals: Array<Quantity> = []
+  for (const q of quantities) {
+    let i = 0
+    while (i < totals.length && !Dimension.Equivalence(totals[i].unit.dimension, q.unit.dimension)) i++
+    totals[i] = i === totals.length ? q : add(totals[i] as QuantityImpl, q as QuantityImpl, false)
+  }
+  return totals
+}
+
+// ---------------------------------------------------------------------------
+// Writing quantities
+// ---------------------------------------------------------------------------
+
+// Writes `digits × 10^exponent` with the notation's separators
+// Writes `digits × 10^exponent` with the notation's separators, building only the result
+const writeAmount = (digits: Digits, exponent: number, notation: Notation): string => {
+  const negative = digits < 0
+  const text = String(negative ? -digits : digits)
+  const length = text.length
+  // Digits before the decimal point, taken from `text`, then zeros
+  const whole = exponent >= 0 ? length : length + exponent
+  const group = notation.group
+  let out = negative ? "-" : ""
+  if (whole <= 0) {
+    out += "0"
+  } else if (group === "" && exponent <= 0) {
+    out += whole === length ? text : text.slice(0, whole)
+  } else {
+    // The integer digits, padded with the exponent's zeros, in chunks of three after the first
+    const integer = exponent > 0 ? text + "0".repeat(exponent) : whole === length ? text : text.slice(0, whole)
+    if (group === "") {
+      out += integer
+    } else {
+      const size = integer.length
+      if (notation.grouping === "indian" && size > 3) {
+        // Groups of two, then the last three digits
+        const head = size - 3
+        let end = head % 2 || 2
+        out += integer.slice(0, end)
+        for (; end < head; end += 2) out += group + integer.slice(end, end + 2)
+        out += group + integer.slice(head)
+      } else {
+        let end = size % 3 || 3
+        out += integer.slice(0, end)
+        for (; end < size; end += 3) out += group + integer.slice(end, end + 3)
+      }
+    }
+  }
+  if (exponent < 0) {
+    out += notation.decimal
+    for (let i = whole; i < 0; i++) out += "0"
+    out += whole <= 0 ? text : text.slice(whole)
+  }
+  return out
+}
+
 /**
  * Formats a quantity for display as its amount and its unit separated by a
  * space.
@@ -3016,47 +3207,6 @@ export const format = (self: Quantity): string => {
     : BigDecimal.format(self.amount)
   return `${amount} ${formatUnit(self.unit)}`
 }
-
-const readQuantity = (lexicon: Lexicon, input: string): Quantity => readAmount(lexicon, input)
-
-/**
- * Reads a quantity from text through a declared vocabulary, failing with
- * `QuantityError` for an invalid amount, unit, or vocabulary.
- *
- * **Details**
- *
- * The text is a decimal amount, optionally followed by one space and a unit
- * in the syntax of `parseUnit`; an amount alone is dimensionless. The
- * result's dimension is known only at runtime.
- *
- * @see {@link formatWith} for the inverse operation
- * @see {@link refine} for typing the result
- * @stability unstable
- * @category constructors
- * @since 4.2.1
- */
-export const parse: {
-  (vocabulary: Vocabulary): (input: string) => Result.Result<Quantity, QuantityError>
-  (input: string, vocabulary: Vocabulary): Result.Result<Quantity, QuantityError>
-} = dual(
-  2,
-  (input: string, vocabulary: Vocabulary): Result.Result<Quantity, QuantityError> =>
-    withLexicon("Quantity", input, vocabulary, quantitiesCache, readQuantity)
-)
-
-/**
- * Reads a quantity from text through a declared vocabulary and throws
- * `QuantityError` for invalid input.
- *
- * @see {@link parse} for non-throwing validation
- * @stability unstable
- * @category constructors
- * @since 4.2.1
- */
-export const parseUnsafe: {
-  (vocabulary: Vocabulary): (input: string) => Quantity
-  (input: string, vocabulary: Vocabulary): Quantity
-} = dual(2, (input: string, vocabulary: Vocabulary): Quantity => Result.getOrThrow(parse(input, vocabulary)))
 
 const writeWith = (lexicon: Lexicon, self: Quantity): Result.Result<string, QuantityError> => {
   // A direct try: no closure or options object on the way
@@ -3168,6 +3318,49 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
     return entry[1] === undefined ? amount : amount + space + entry[1]
   }
 }
+
+/**
+ * Writes a quantity as text that `parse` reads back with the same
+ * vocabulary, failing with `QuantityError` when the vocabulary cannot name
+ * its unit.
+ *
+ * **Details**
+ *
+ * A unit that one of the vocabulary's symbols or dimension names stands for
+ * is written with it, symbols first. Any other unit is written in the base
+ * unit of its dimension, with the dimension's normal form, which needs every
+ * base dimension declared.
+ *
+ * **Example** (Round-tripping through a vocabulary)
+ *
+ * ```ts import.meta.vitest
+ * import { Quantity, Result } from "effect"
+ *
+ * const vocabulary = Quantity.vocabulary({ EUR: { "k€": 3 }, seat: {} })
+ *
+ * const price = Quantity.parseUnsafe("1.5 k€/seat", vocabulary)
+ *
+ * Result.getOrThrow(Quantity.formatWith(price, vocabulary)) // => "1500 EUR·seat^-1"
+ * Result.getOrThrow(Quantity.formatWith(Quantity.parseUnsafe("2 k€", vocabulary), vocabulary)) // => "2 k€"
+ * ```
+ *
+ * @see {@link parse} for the inverse operation
+ * @stability unstable
+ * @category converting
+ * @since 4.2.1
+ */
+export const formatWith: {
+  (vocabulary: Vocabulary): (self: Quantity) => Result.Result<string, QuantityError>
+  (self: Quantity, vocabulary: Vocabulary): Result.Result<string, QuantityError>
+} = dual(
+  2,
+  (self: Quantity, vocabulary: Vocabulary): Result.Result<string, QuantityError> =>
+    writeWith(lexiconOf(vocabulary), self)
+)
+
+// ---------------------------------------------------------------------------
+// Compiling profile writers
+// ---------------------------------------------------------------------------
 
 // What compiled writers call: the parts that do not depend on the profile's options
 const compilerRuntime = {
@@ -3357,150 +3550,4 @@ export const installCompiled = (
     const lexicon = lexiconOf(profiles[i])
     lexicon.writer = writer(compilerRuntime, lexicon)
   }
-}
-
-/**
- * Writes a quantity as text that `parse` reads back with the same
- * vocabulary, failing with `QuantityError` when the vocabulary cannot name
- * its unit.
- *
- * **Details**
- *
- * A unit that one of the vocabulary's symbols or dimension names stands for
- * is written with it, symbols first. Any other unit is written in the base
- * unit of its dimension, with the dimension's normal form, which needs every
- * base dimension declared.
- *
- * **Example** (Round-tripping through a vocabulary)
- *
- * ```ts import.meta.vitest
- * import { Quantity, Result } from "effect"
- *
- * const vocabulary = Quantity.vocabulary({ EUR: { "k€": 3 }, seat: {} })
- *
- * const price = Quantity.parseUnsafe("1.5 k€/seat", vocabulary)
- *
- * Result.getOrThrow(Quantity.formatWith(price, vocabulary)) // => "1500 EUR·seat^-1"
- * Result.getOrThrow(Quantity.formatWith(Quantity.parseUnsafe("2 k€", vocabulary), vocabulary)) // => "2 k€"
- * ```
- *
- * @see {@link parse} for the inverse operation
- * @stability unstable
- * @category converting
- * @since 4.2.1
- */
-export const formatWith: {
-  (vocabulary: Vocabulary): (self: Quantity) => Result.Result<string, QuantityError>
-  (self: Quantity, vocabulary: Vocabulary): Result.Result<string, QuantityError>
-} = dual(
-  2,
-  (self: Quantity, vocabulary: Vocabulary): Result.Result<string, QuantityError> =>
-    writeWith(lexiconOf(vocabulary), self)
-)
-
-// `self` written in `unit` of its dimension, without trailing zeros
-const inUnit = (self: QuantityImpl, unit: Unit): Quantity => {
-  const e = strip(self.digits, exponentIn(self, unit))
-  return unchecked(unit, strippedDigits, e)
-}
-
-/**
- * Writes a quantity in the base unit of its dimension (scale `0`) with no
- * trailing zeros: the canonical form equality and hashing use.
- *
- * **Example** (5 % of 1000 €)
- *
- * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Quantity } from "effect"
- *
- * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
- * const percent = Quantity.makeUnit(Dimension.dimensionless, -2)
- * const fee = Quantity.multiply(
- *   Quantity.make(BigDecimal.fromBigInt(1000n), EUR),
- *   Quantity.make(BigDecimal.fromBigInt(5n), percent)
- * )
- *
- * Quantity.format(fee) // => "5000 EUR×10^-2"
- * Quantity.format(Quantity.normalize(fee)) // => "50 EUR"
- * ```
- *
- * @stability unstable
- * @category converting
- * @since 4.2.1
- */
-export const normalize = <D extends Exponents>(self: Quantity<D>): Quantity<D> =>
-  inUnit(self as unknown as QuantityImpl, uncheckedUnit(self.unit.dimension, 0)) as Quantity<D>
-
-/**
- * Writes a quantity in the vocabulary unit that reads best: the largest unit
- * of its dimension in which the amount is at least one, else the smallest.
- *
- * **Details**
- *
- * The value is unchanged (the result is `Equal` to `self`). Without a unit of
- * that dimension in the vocabulary, returns the `normalize`d quantity.
- *
- * **Example** (Kilo-euros when they read better)
- *
- * ```ts import.meta.vitest
- * import { BigDecimal, Quantity, Result } from "effect"
- *
- * const vocabulary = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 } })
- * const amount = Quantity.make(BigDecimal.fromBigInt(1500n), vocabulary.units["€"])
- *
- * Quantity.formatWith(Quantity.toCompact(amount, vocabulary), vocabulary) // => Result.succeed("1.5 k€")
- * ```
- *
- * @stability unstable
- * @category converting
- * @since 4.2.1
- */
-export const toCompact: {
-  (vocabulary: Vocabulary): <D extends Exponents>(self: Quantity<D>) => Quantity<D>
-  <D extends Exponents>(self: Quantity<D>, vocabulary: Vocabulary): Quantity<D>
-} = dual(2, (self: QuantityImpl, vocabulary: Vocabulary): Quantity => {
-  const unit = compactUnit(lexiconOf(vocabulary), self)
-  return unit === undefined ? normalize(self) : inUnit(self, unit)
-})
-
-// The largest unit of the vocabulary in which the amount is at least one, else the smallest
-const compactUnit = (lexicon: Lexicon, self: QuantityImpl): Unit | undefined => {
-  {
-    const digits = absDigits(self.digits)
-    const exponent = self.exponent + self.unit.scale
-    let best: Unit | undefined
-    let smallest: Unit | undefined
-    for (const [, unit] of lexicon.names) {
-      if (!Dimension.Equivalence(unit.dimension, self.unit.dimension)) continue
-      if (smallest === undefined || unit.scale < smallest.scale) smallest = unit
-      // The amount is at least one in `unit` when the value is at least `10^scale`
-      if ((best === undefined || unit.scale > best.scale) && compareAt(digits, exponent, 1, unit.scale) >= 0) {
-        best = unit
-      }
-    }
-    return best ?? smallest
-  }
-}
-
-/**
- * Totals quantities of any dimensions: one sum per dimension, in the unit the
- * dimension first appears in, in order of first appearance.
- *
- * **When to use**
- *
- * Use to total quantities of mixed dimensions, such as an invoice in several
- * currencies; `makeReducerSum` is for one dimension.
- *
- * @stability unstable
- * @category math
- * @since 4.2.1
- */
-export const sumByDimension = (quantities: Iterable<Quantity>): Array<Quantity> => {
-  const totals: Array<Quantity> = []
-  for (const q of quantities) {
-    let i = 0
-    while (i < totals.length && !Dimension.Equivalence(totals[i].unit.dimension, q.unit.dimension)) i++
-    totals[i] = i === totals.length ? q : add(totals[i] as QuantityImpl, q as QuantityImpl, false)
-  }
-  return totals
 }
