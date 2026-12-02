@@ -840,19 +840,19 @@ export const Declaration: new(
                 return parameter
             }
             const parser = compile(parameter)
-            const standIn = new Declaration(
+            const run: DeclarationRun = () => (input, _, options) =>
+              parser(input, options) as Effect.Effect<unknown, SchemaIssue.Issue>
+            // Key by `run` so AST copies (e.g. annotate / check) still project
+            // to `parameter`'s decoded type in `toType`.
+            constructorStandIns.set(run, parameter)
+            return new Declaration(
               [],
-              () => (input, _, options) => parser(input, options) as Effect.Effect<unknown, SchemaIssue.Issue>,
+              run,
               undefined,
               undefined,
               undefined,
               parameter.context
             )
-            // Keep toType(standIn) pointing at parameter's type AST so Schema.is /
-            // Schema.asserts inside a declaration callback validate the decoded
-            // type rather than running the constructor parser.
-            types.set(standIn, toType(parameter))
-            return standIn
           })
       )
       try {
@@ -4766,6 +4766,7 @@ function canReuse(root: AST, edge: Suspend["thunk"]): boolean {
 }
 
 const types = new WeakMap<AST, AST>()
+const constructorStandIns = new WeakMap<DeclarationRun, AST>()
 const reversed = new WeakMap<AST, AST>()
 const encoded = new WeakSet<AST>()
 const reprojected = new WeakSet<AST>()
@@ -4837,6 +4838,16 @@ function projectOwner<A extends AST>(ast: A, project: (ast: A) => AST): A | unde
 function projectType<A extends AST>(ast: A): A {
   const owned = projectOwner(ast, stripEncoding)
   if (owned) return owned
+  if (isDeclaration(ast)) {
+    const original = constructorStandIns.get(ast.run)
+    if (original !== undefined) {
+      let out = stripEncoding(original)
+      if (ast.annotations !== undefined) out = annotate(out, ast.annotations)
+      if (ast.checks !== undefined) out = appendChecks(out, ast.checks)
+      if (ast.context !== out.context) out = replaceContext(out, ast.context)
+      return out as A
+    }
+  }
   if (isSuspend(ast)) return (flippedThunks.get(ast.thunk)?.project(ast) ?? ast.recur(stripEncoding)) as A
   const type = ("recur" in ast ? ast.recur(stripEncoding) : ast) as A
   if ("encodingChecks" in type && type.encodingChecks) {

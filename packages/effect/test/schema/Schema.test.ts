@@ -7438,7 +7438,7 @@ Expected a value between -2147483648 and 2147483647`
         Schema.declareConstructor<{ readonly value: A["Type"] }, { readonly value: A["Encoded"] }>()(
           [item],
           ([item]) => {
-            const isItem = Schema.is(item)
+            const isItem = Schema.is(item.pipe(Schema.annotate({ title: "item" })))
             return (input, ast, options) => {
               if (typeof input === "object" && input !== null && "value" in input && isItem(input.value)) {
                 return Effect.succeed(input as { readonly value: A["Type"] })
