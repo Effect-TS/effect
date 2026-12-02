@@ -792,13 +792,9 @@ const rateLimitHeaders =
       "ratelimit-remaining": remaining.toString()
     }
     if (!Duration.isFinite(reset)) {
-      // A window that never resets has no delay to report, so drop any left by another rule.
-      return Effect.succeed(
-        Response.setHeaders(
-          Response.removeHeader(Response.removeHeader(response, "ratelimit-reset"), "retry-after"),
-          headers
-        )
-      )
+      // No reset to report, so drop a stale one from another rule. Other rules
+      // never set Retry-After here, so an existing one is the app's and is kept.
+      return Effect.succeed(Response.setHeaders(Response.removeHeader(response, "ratelimit-reset"), headers))
     }
     const seconds = Math.ceil(Duration.toSeconds(reset)).toString()
     headers["ratelimit-reset"] = seconds

@@ -782,7 +782,8 @@ describe("HttpMiddleware", () => {
     it.effect("omits time headers when the window never resets", () =>
       Effect.gen(function*() {
         const limiter = yield* RateLimiter.make
-        const app = Effect.succeed(HttpServerResponse.text("ok")).pipe(
+        // The app's own Retry-After is kept on an admitted request.
+        const app = Effect.succeed(HttpServerResponse.empty({ status: 503, headers: { "retry-after": "120" } })).pipe(
           HttpMiddleware.rateLimit({ limiter, limit: 1, window: Duration.infinity, key: () => "login" })
         )
 
@@ -796,7 +797,7 @@ describe("HttpMiddleware", () => {
             response.headers["ratelimit-reset"],
             response.headers["retry-after"]
           ]),
-          [[200, "1", "0", undefined, undefined], [429, "1", "0", undefined, undefined]]
+          [[503, "1", "0", undefined, "120"], [429, "1", "0", undefined, undefined]]
         )
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
