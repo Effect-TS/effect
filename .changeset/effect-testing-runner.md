@@ -5,7 +5,7 @@
 
 Add a test runner to `effect/testing`, built from library modules:
 
-- `Test`: specs as a tree of static suites and tests, built with `Test.suite`, `Test.test` and `Test.fn`, and configured with aspects (`timeout`, `retries`, `repeats`, `eventually`, `failing`, `ignore`, `when`, `verify`, `debug`, `silent`, `tag`, `seed`, `concurrent`, `aroundEach`, `aroundAll`, `provide`, `provideShared`, `live`, …).
+- `Test`: specs as a tree of static suites and tests, built with `Test.suite`, `Test.test` and `Test.fn`, and configured with aspects (`timeout`, `retries`, `repeats`, `eventually`, `failing`, `ignore`, `when`, `verify`, `debug`, `silent`, `diagnose`, `tag`, `seed`, `concurrent`, `aroundEach`, `aroundAll`, `provide`, `provideShared`, `live`, …).
 - `TestEnvironment`: the environment every test and setup gets afresh (`layer`: `TestClock`, `TestConsole`, `TestLogger`, `TestRandom`, `TestSystem`), and the live one (`live`), shared or made live by providing them.
 - `TestRandom`: a seeded random generator, a new seed for every run unless `Test.seed` sets it; a test that draws records its seed, and a failure is reported with it. Values can be fed (`feedInts`, `feedDoubles`).
 - `TestSystem`: environment variables a test sets and clears for itself alone (`putEnv`, `clearEnv`), over those `Config` reads outside tests.
