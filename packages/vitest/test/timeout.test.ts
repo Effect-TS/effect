@@ -310,3 +310,13 @@ describe("it.layer release timeout", { concurrent: false }, () => {
     assert.deepStrictEqual(events, ["layer:acquired", "layer:release:start", "layer:release:end"])
   })
 })
+
+describe("it.layer parent acquisition timeout", () => {
+  const slow = Layer.effectDiscard(Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 250))))
+
+  it.layer(slow, { timeout: 1000 })((it) => {
+    it.layer(Layer.empty, { timeout: 100 })("nested layer", (it) => {
+      it.effect("builds the parent within the parent's timeout", () => Effect.void)
+    })
+  })
+})

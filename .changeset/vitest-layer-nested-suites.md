@@ -2,4 +2,4 @@
 "@effect/vitest": patch
 ---
 
-Fix unnamed `it.layer` blocks ignoring their `timeout` when releasing, and rebuilding or releasing early their layer for nested suites.
+Fix unnamed `it.layer` blocks ignoring their `timeout`, and nested blocks rebuilding or releasing early the layer of an enclosing block.

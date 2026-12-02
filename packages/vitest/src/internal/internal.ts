@@ -4,6 +4,7 @@
 
 import * as Arbitrary from "effect/Arbitrary"
 import * as Cause from "effect/Cause"
+import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -311,6 +312,19 @@ const makeProp =
       return result !== false
     }, timeout)
 
+type Acquisition = {
+  readonly effect: Effect.Effect<unknown>
+  readonly timeout: number | undefined
+}
+
+// The enclosing shared block of a nested block.
+type Parent = {
+  readonly context: Effect.Effect<Context.Context<never>>
+  // Enclosing unnamed blocks build in `beforeEach`, which runs after the
+  // `beforeAll` of nested suites, so nested blocks start these first.
+  readonly pending: ReadonlyArray<Acquisition>
+}
+
 const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
 <R, E>(
   layer_: Layer.Layer<R, E>,
@@ -321,8 +335,7 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
     readonly excludeTestServices?: boolean
     readonly buildPerTest?: boolean
   },
-  // Builds the enclosing block's services, so nested blocks reuse them from the memo map.
-  parent?: Effect.Effect<unknown>
+  parent?: Parent
 ): {
   (f: (it: Vitest.Vitest.MethodsNonLive<R, ExtraContext>) => void): void
   (
@@ -348,9 +361,23 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
   const buildPerTest = options?.buildPerTest ?? false
   const suiteOptions = options?.concurrent === undefined ? {} : { concurrent: options.concurrent }
 
+  const timeout = hookTimeout(options?.timeout)
+  // Nested blocks are built from the parent's services rather than its layer,
+  // which may not be memoized.
+  const buildWith = (memoMap: Layer.MemoMap, scope: Scope.Scope) => {
+    const build = Layer.buildWithMemoMap(withTestEnv, memoMap, scope)
+    return Effect.orDie(
+      parent === undefined ? build : Effect.flatMap(parent.context, (context) =>
+        build.pipe(
+          Effect.provideContext(context),
+          Effect.map((own) => Context.merge(context, own))
+        ))
+    )
+  }
+
   const makeBlockMethods = (
     provide: <A, E>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E>,
-    contextEffect?: Effect.Effect<unknown>
+    nestedParent: Parent | undefined
   ): Vitest.Vitest.MethodsNonLive<R, ExtraContext> =>
     makeItProxy(it, {
       effect: makeTester<R | Scope.Scope, ExtraContext>((effect) => provide(Effect.scoped(effect)), it),
@@ -361,27 +388,35 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
         readonly timeout?: Duration.Input
         readonly buildPerTest?: boolean
       }) {
-        return makeLayer(it)(Layer.provideMerge(nestedLayer, withTestEnv), {
+        const options = {
           ...nestedOptions,
           memoMap: Layer.forkMemoMapUnsafe(memoMap),
-          excludeTestServices,
           // The services of a per-test block only exist during a test, so
           // blocks nested in it are built per test as well.
           buildPerTest: buildPerTest || nestedOptions?.buildPerTest === true
-        }, contextEffect)
+        }
+        return nestedParent === undefined
+          ? makeLayer(it)(Layer.provideMerge(nestedLayer, withTestEnv), { ...options, excludeTestServices }, parent)
+          : makeLayer(it)(
+            nestedLayer as Layer.Layer<R | R2, E2>,
+            { ...options, excludeTestServices: true },
+            nestedParent
+          )
       }
     })
 
   if (buildPerTest) {
     // Each test builds into its own fork of the memo map, so it reuses the
     // services of enclosing blocks and releases the rest when it finishes.
-    const methods = makeBlockMethods((effect) =>
-      Effect.scopedWith((scope) =>
-        Layer.buildWithMemoMap(withTestEnv, Layer.forkMemoMapUnsafe(memoMap), scope).pipe(
-          Effect.orDie,
-          Effect.flatMap((context) => Effect.provide(effect, context))
-        )
-      )
+    const methods = makeBlockMethods(
+      (effect) =>
+        Effect.scopedWith((scope) =>
+          Effect.flatMap(
+            buildWith(Layer.forkMemoMapUnsafe(memoMap), scope),
+            (context) => Effect.provide(effect, context)
+          )
+        ),
+      undefined
     )
     if (args.length === 1) {
       return args[0](methods)
@@ -390,11 +425,8 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
   }
 
   const scope = Effect.runSync(Scope.make())
-  const build = Effect.orDie(Layer.buildWithMemoMap(withTestEnv, memoMap, scope))
-  const contextEffect = (parent === undefined ? build : Effect.andThen(parent, build)).pipe(
-    Effect.cached,
-    Effect.runSync
-  )
+  const contextEffect = Effect.runSync(Effect.cached(buildWith(memoMap, scope)))
+  const pending = parent?.pending ?? []
   let closed = false
   const closeScope = () => {
     if (closed) {
@@ -405,12 +437,14 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
     return runPromise(Scope.close(scope, Exit.void))
   }
 
-  const methods = makeBlockMethods(
-    (effect) => Effect.flatMap(contextEffect, (context) => Effect.provide(effect, context)),
-    contextEffect
-  )
+  const provide = <A, E>(effect: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(contextEffect, (context) => Effect.provide(effect, context))
 
   if (args.length === 1) {
+    const methods = makeBlockMethods(provide, {
+      context: contextEffect,
+      pending: [...pending, { effect: contextEffect, timeout }]
+    })
     const currentSuite = getCurrentSuite()
     const previousTasks = new Set(currentSuite.tasks)
 
@@ -418,7 +452,7 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
 
     const added = currentSuite.tasks.filter((task) => !previousTasks.has(task))
     if (added.length === 0) {
-      V.afterAll(() => closeScope(), hookTimeout(options?.timeout))
+      V.afterAll(() => closeScope(), timeout)
       return
     }
 
@@ -442,6 +476,12 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
     const releaseAfterLastTest = added.every((task) => task.type === "test") && !tests.some(runsMoreThanOnce)
     let remaining = tests.length
 
+    for (const acquisition of pending) {
+      V.beforeEach(
+        ({ signal, task }) => inBlock(task) ? runPromise(Effect.asVoid(acquisition.effect), { signal }) : undefined,
+        acquisition.timeout
+      )
+    }
     V.beforeEach(
       // Destructured so Vitest can parse the hook once the suite defines fixtures.
       ({ onTestFinished, signal, task }) => {
@@ -454,25 +494,22 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
             if (remaining === 0) {
               return closeScope()
             }
-          }, hookTimeout(options?.timeout))
+          }, timeout)
         }
         return runPromise(Effect.asVoid(contextEffect), { signal })
       },
-      hookTimeout(options?.timeout)
+      timeout
     )
-    V.afterAll(() => closeScope(), hookTimeout(options?.timeout))
+    V.afterAll(() => closeScope(), timeout)
     return
   }
 
+  const methods = makeBlockMethods(provide, { context: contextEffect, pending: [] })
   return V.describe(args[0], suiteOptions, () => {
-    V.beforeAll(
-      () => runPromise(Effect.asVoid(contextEffect)),
-      hookTimeout(options?.timeout)
-    )
-    V.afterAll(
-      () => closeScope(),
-      hookTimeout(options?.timeout)
-    )
+    for (const acquisition of [...pending, { effect: contextEffect, timeout }]) {
+      V.beforeAll(() => runPromise(Effect.asVoid(acquisition.effect)), acquisition.timeout)
+    }
+    V.afterAll(() => closeScope(), timeout)
     return args[1](methods)
   })
 }

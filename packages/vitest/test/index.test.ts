@@ -229,14 +229,13 @@ describe("layer", () => {
     })
   })
 
-  describe("anonymous layer with nested suites", { concurrent: false }, () => {
-    const resources: Array<{ open: boolean }> = []
-    afterAll(() => {
-      expect(resources.map((resource) => resource.open)).toEqual([false, false])
-    })
+  describe("anonymous layer with nested suites", () => {
+    class Resource extends Context.Service<Resource, { readonly open: boolean }>()("NestedResource") {}
 
-    class Resource extends Context.Service<Resource, { readonly open: boolean }>()("NestedResource") {
-      static layer = Layer.effect(Resource)(
+    // Each scenario records its own acquisitions, so either can run alone.
+    const makeResource = () => {
+      const resources: Array<{ open: boolean }> = []
+      const layer = Layer.effect(Resource)(
         Effect.acquireRelease(
           Effect.sync(() => {
             const resource = { open: true }
@@ -246,24 +245,36 @@ describe("layer", () => {
           (resource) => Effect.sync(() => resource.open = false)
         )
       )
+      return { resources, layer }
     }
 
-    const assertOpen = Effect.map(Resource, (resource) => expect(resource.open).toEqual(true))
-
-    it.layer(Resource.layer)((it) => {
-      it.layer(Layer.empty)("nested layer", (it) => {
-        it.effect("shares the resource", () => assertOpen)
+    describe("shared", { concurrent: false }, () => {
+      const { layer, resources } = makeResource()
+      const assertOpen = Effect.map(Resource, (resource) => expect(resource.open).toEqual(true))
+      afterAll(() => {
+        expect(resources.map((resource) => resource.open)).toEqual([false])
       })
-      it.effect("direct", () => assertOpen)
-      describe("nested describe", () => {
-        it.effect("runs before the release", () => assertOpen)
+
+      // A fresh layer is not memoized, so nested blocks must reuse the built services.
+      it.layer(Layer.fresh(layer), { excludeTestServices: true })((it) => {
+        it.layer(Layer.empty)("nested layer", (it) => {
+          it.effect("shares the resource", () => assertOpen)
+        })
+        it.effect("direct", () => assertOpen)
+        describe("nested describe", () => {
+          it.effect("runs before the release", () => assertOpen)
+        })
       })
     })
 
-    it.layer(Resource.layer)((it) => {
-      describe("nested describe", () => {
-        it("builds the layer before the test", () => {
-          expect(resources).toHaveLength(2)
+    describe("built before a nested test", () => {
+      const { layer, resources } = makeResource()
+
+      it.layer(layer)((it) => {
+        describe("nested describe", () => {
+          it("builds the layer before the test", () => {
+            expect(resources).toHaveLength(1)
+          })
         })
       })
     })
