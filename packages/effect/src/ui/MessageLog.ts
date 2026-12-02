@@ -1478,7 +1478,8 @@ export const makeEncoder = (options?: {
       encoders.set(schema, encode)
     }
     try {
-      return encode(value) as Schema.Json
+      // `Schema.Any` can pass through values that JSON cannot serialize.
+      return structural(encode(value))
     } catch (error) {
       warn(id, String(error))
       return failed
@@ -2161,7 +2162,7 @@ export const redactSchema = (schema: Schema.Top): Schema.Top =>
  */
 export const structural = (
   value: unknown,
-  seen: Set<unknown> = new Set()
+  seen?: Set<unknown> | undefined
 ): Schema.Json => {
   switch (typeof value) {
     case "string":
@@ -2178,22 +2179,26 @@ export const structural = (
   }
   if (value === null) return null
   if (Redacted.isRedacted(value)) return { "~redacted": true }
-  if (seen.has(value)) return { "~unserialisable": "cycle" }
+  if (seen?.has(value)) return { "~unserialisable": "cycle" }
   if (value instanceof Date) {
     return Number.isNaN(value.getTime())
       ? { "~unserialisable": "Date" }
       : value.toISOString()
   }
-  if (value instanceof Error) {
-    return { name: value.name, message: value.message }
-  }
-  seen.add(value)
+  const visited = seen ?? new Set()
+  visited.add(value)
   try {
-    if (Array.isArray(value)) return value.map((item) => structural(item, seen))
+    if (value instanceof Error) {
+      return {
+        name: guarded(() => structural(value.name, visited)),
+        message: guarded(() => structural(value.message, visited))
+      }
+    }
+    if (Array.isArray(value)) return value.map((item) => structural(item, visited))
     const proto = Object.getPrototypeOf(value as object)
     if (proto !== Object.prototype && proto !== null) {
       if (typeof (value as any).toJSON === "function") {
-        return structural((value as any).toJSON(), seen)
+        return structural((value as any).toJSON(), visited)
       }
       if (
         value instanceof Map || value instanceof Set ||
@@ -2202,13 +2207,14 @@ export const structural = (
         return { "~unserialisable": value.constructor.name }
       }
     }
-    const out: Record<string, Schema.Json> = {}
-    for (const key of Object.keys(value as object)) {
-      out[key] = structural((value as any)[key], seen)
-    }
-    return out
+    // Preserve `__proto__` as an own property.
+    return Object.fromEntries(
+      Object.keys(value as object).map((key) => [key, guarded(() => structural((value as any)[key], visited))])
+    )
+  } catch {
+    return failed
   } finally {
-    seen.delete(value)
+    visited.delete(value)
   }
 }
 
