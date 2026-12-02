@@ -30,10 +30,10 @@ module.exports = (config) => {
     return config
   })
   return withAppDelegate(config, (config) => {
-    // Match the template's access modifier, as in `internal import Expo`.
-    const expo = /^(\w+ )?import Expo$/m
-    const modifier = config.modResults.contents.match(expo)?.[1] ?? ""
-    let contents = insertAfter(config.modResults.contents, expo, `${modifier}import EffectUINative`, "AppDelegate")
+    // The template may write `internal import Expo`. AppBadge.swift imports
+    // EffectUINative plainly, and Swift rejects a module imported with
+    // different access levels, so this import stays plain too.
+    let contents = insertAfter(config.modResults.contents, /^(\w+ )?import Expo$/m, "import EffectUINative", "AppDelegate")
     contents = insertAfter(
       contents,
       /didFinishLaunchingWithOptions[^{]*\{/,
