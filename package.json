@@ -73,7 +73,7 @@
     "jscodeshift": "^17.4.0",
     "lalph": "^0.3.139",
     "madge": "^8.0.0",
-    "oxlint": "^1.95.0",
+    "oxlint": "^1.96.0",
     "pkg-pr-new": "0.0.95",
     "playwright": "^1.65.1",
     "rollup": "^4.68.9",
