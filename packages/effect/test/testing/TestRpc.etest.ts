@@ -1,6 +1,6 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Effect, Layer, Stream } from "effect"
+import { Cause, Duration, Effect, Layer, Stream } from "effect"
 
 import { HttpClient, HttpClientRequest, HttpClientResponse, HttpEffect } from "effect/http"
 
@@ -15,6 +15,7 @@ import {
   type TestResult,
   TestRpc,
   TestRunner,
+  TestSettings,
   type TestState
 } from "effect/testing"
 
@@ -29,6 +30,15 @@ const files: Record<string, {
       Test.test("fails", Effect.andThen(Effect.log("before failing"), Effect.fail(boom))).pipe(Test.retries(1))
     ]),
     unit: Test.test("tagged", Effect.void).pipe(Test.tag("unit"))
+  },
+  "settings.ts": {
+    // the settings of its run, as they crossed to the worker
+    reads: Test.test("reads its settings", function*() {
+      assert.deepStrictEqual(yield* Effect.service(TestSettings.CurrentSettings), {
+        timeout: Duration.seconds(5),
+        runs: 200
+      })
+    })
   }
 }
 
@@ -157,6 +167,16 @@ export const testRpc = Test.suite("TestRpc", [
         assert.strictEqual(yield* TestAnnotation.decode(test.annotations, TestAnnotation.retried, test.codecFor), 1)
         assert.strictEqual(failedFile._tag === "File" && failedFile.file.id, "missing.ts")
       }
+    }),
+    Test.test("the settings of a run reach the tests on the worker", function*() {
+      const client = yield* wireClient(RpcSerialization.layerJson)
+      const events = yield* Stream.runCollect(client.Run({
+        module: TestLoader.External.make({ url: "settings.ts" }),
+        options: { settings: { timeout: Duration.seconds(5), runs: 200 } }
+      }))
+      assert.deepStrictEqual(events.map(describeEvent).filter((event) => event.startsWith("TestEnded")), [
+        "TestEnded reads Succeeded"
+      ])
     }),
     Test.test("a LoadError reaches the host", function*() {
       const client = yield* wireClient(RpcSerialization.layerJson)
