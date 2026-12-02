@@ -1897,8 +1897,9 @@ const parseRateLimitWindow = (
   return parseResetHeader(clock, getHeader(headers, ...headerNames.reset))
 }
 
-// An invalid Retry-After is treated as absent (RFC 9110 §10.2.3).
-const retryAfterDelay = (
+// An invalid Retry-After is treated as absent (RFC 9110 §10.2.3); the
+// one millisecond floor keeps a past date or `0` from retrying immediately.
+const parseRetryAfter = (
   nowMillis: number,
   value: string | undefined
 ): Duration.Duration | undefined => {
@@ -1906,16 +1907,9 @@ const retryAfterDelay = (
     return undefined
   }
   const retryAfter = Headers.parseRetryAfter(value)
-  return Result.isSuccess(retryAfter) ? Headers.retryAfterDelay(retryAfter.success, nowMillis) : undefined
-}
-
-// The one millisecond floor keeps a past date or `0` from retrying immediately.
-const parseRetryAfter = (
-  nowMillis: number,
-  value: string | undefined
-): Duration.Duration | undefined => {
-  const delay = retryAfterDelay(nowMillis, value)
-  return delay === undefined ? undefined : Duration.max(delay, Duration.millis(1))
+  return Result.isSuccess(retryAfter)
+    ? Duration.max(Headers.retryAfterDelay(retryAfter.success, nowMillis), Duration.millis(1))
+    : undefined
 }
 
 const parseResetAfter = (value: string | undefined): Duration.Duration | undefined => {
@@ -2538,17 +2532,14 @@ const isTransientHttpError = (error: unknown) =>
   (error.reason._tag === "TransportError" ||
     (error.reason._tag === "StatusCodeError" && isTransientResponse(error.reason.response)))
 
-const retryAfterHeaderOf = (input: unknown): string | undefined => {
+const retryAfterOf = (input: unknown, nowMillis: number): Duration.Duration | undefined => {
   const response = Error.isHttpClientError(input)
     ? input.response
     : Predicate.hasProperty(input, HttpClientResponse.TypeId)
     ? input as HttpClientResponse.HttpClientResponse
     : undefined
-  return response?.headers["retry-after"]
+  return parseRetryAfter(nowMillis, response?.headers["retry-after"])
 }
-
-const retryAfterOf = (input: unknown, nowMillis: number): Duration.Duration | undefined =>
-  parseRetryAfter(nowMillis, retryAfterHeaderOf(input))
 
 /**
  * Creates a `Schedule.while` predicate that keeps retrying while the
@@ -2601,9 +2592,10 @@ const retryAfterOf = (input: unknown, nowMillis: number): Duration.Duration | un
 export const retryAfterAtMost = (
   max: Duration.Input
 ): <Input>(metadata: Schedule.InputMetadata<Input>) => boolean => {
-  const limit = Duration.fromInputUnsafe(max)
+  // Retry-After delays are floored at 1ms, so floor the limit to match.
+  const limit = Duration.max(Duration.fromInputUnsafe(max), Duration.millis(1))
   return ({ input, now }) => {
-    const delay = retryAfterDelay(now, retryAfterHeaderOf(input))
+    const delay = retryAfterOf(input, now)
     return delay === undefined || Duration.isLessThanOrEqualTo(delay, limit)
   }
 }

@@ -1117,11 +1117,8 @@ Missing key
             const request = retryClient.get("http://test/")
             if (header === "date") {
               const error = yield* Effect.flip(request)
-              assert.instanceOf(error, HttpClientError.HttpClientError)
-              if (error.reason._tag !== "StatusCodeError") {
-                assert.fail(`Expected StatusCodeError, got ${error.reason._tag}`)
-              }
-              strictEqual(error.reason.response.status, 503)
+              strictEqual(error.reason._tag, "StatusCodeError")
+              strictEqual(error.response?.status, 503)
             } else {
               strictEqual((yield* request).status, 503)
             }
