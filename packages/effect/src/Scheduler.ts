@@ -151,8 +151,6 @@ interface ChannelTask {
   next: ChannelTask | undefined
 }
 
-// One shared `MessageChannel` for browsers without `postTask` (e.g. WebKit):
-// one message per task, run in FIFO order behind a sentinel head.
 const makeChannel = (channel: MessageChannel) => {
   let head: ChannelTask = { f: undefined, next: undefined }
   let tail = head
@@ -171,7 +169,6 @@ const makeChannel = (channel: MessageChannel) => {
   }
 }
 
-// Created on first use, so importing the module opens no port
 let postChannel: ((f: () => void) => () => void) | undefined
 
 const setTimer: (f: () => void) => () => void =
@@ -185,9 +182,8 @@ const setTimer: (f: () => void) => () => void =
     : (f) => {
       const global = globalThis as BrowserGlobal
       if (typeof global.scheduler?.postTask === "function") return postTask(global.scheduler as TaskScheduler, f)
-      // Only browsers take the channel: Cloudflare Workers lack `setImmediate`
-      // too, but their timers are unclamped and throw in global scope, which
-      // `setImmediate` below relies on to fall back to a microtask.
+      // Keep Cloudflare Workers on timers: they are unclamped there, and their
+      // global-scope errors trigger the microtask fallback in `setImmediate` below.
       if (
         typeof global.MessageChannel === "function" &&
         (typeof global.window === "object" || typeof global.importScripts === "function")
