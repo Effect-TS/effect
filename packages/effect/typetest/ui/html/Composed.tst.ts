@@ -233,6 +233,10 @@ describe("p.part over a base part", () => {
                 >()
                 expect(title).type.toBe<View.Part<"h1" | "h2" | "h3" | "h4" | "h5" | "h6", [], never>>()
                 expect(item).type.toBe<View.Part<"li", [Item], never>>()
+                const either = Math.random() > 0.5 ? p.part("div", (b) => b) : p.part("button", (b) => b)
+                expect(p.part(either, (b) => b)).type.toBe<
+                  View.Part<"div", [], never> | View.Part<"button", [], never>
+                >()
                 expect(p.part).type.not.toBeCallableWith(
                   (_: View.PartTarget<"div">) => 42,
                   (b: any) => b

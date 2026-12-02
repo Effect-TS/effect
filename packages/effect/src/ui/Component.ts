@@ -2125,9 +2125,10 @@ type BaseArgs<P> = P extends (builder: any, ...args: infer Args) => any ? Args :
 
 /**
  * A decorated part: `P`'s signature, with the requirements of both layers.
- * Rebuilt rather than intersected with `P`, which it could then pass for.
+ * Rebuilt rather than intersected with `P`, which it could then pass for,
+ * and distributed so a union of parts keeps each one's tag and arguments.
  */
-type Decorated<P, R2> = [P] extends [View.Part<any, any, any>]
+type Decorated<P, R2> = P extends View.Part<any, any, any>
   ? View.Part<BaseTag<P>, BaseArgs<P>, View.PartRequirements<P> | R2>
   : View.OptionalPart<BaseTag<P>, BaseArgs<P>, View.PartRequirements<P> | R2>
 
