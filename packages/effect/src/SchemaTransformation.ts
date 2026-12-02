@@ -223,8 +223,7 @@ export type IssueMapper = (issue: SchemaIssue.Issue) => SchemaIssue.Issue
 const IssueMappedTypeId = "~effect/SchemaTransformation/IssueMappedTransformation"
 
 /**
- * A transformation whose downstream decoding issues are rewritten before they
- * are reported, e.g. to map paths back to the keys of the encoded input.
+ * Rewrites downstream issues, including when flipped for encoding.
  *
  * @internal
  */

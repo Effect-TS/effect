@@ -222,8 +222,7 @@ export function compile(
   if (!links) {
     return parseLocal
   }
-  // Issues from parsers downstream of an IssueMappedTransformation are mapped
-  // through every such link between them and the encoded input.
+  // Each parser's issues must pass through the remaining mappings back to the input.
   const mappers: Array<SchemaTransformation.IssueMapper | undefined> = []
   let mapper: SchemaTransformation.IssueMapper | undefined
   for (let i = links.length - 1; i >= 0; i--) {

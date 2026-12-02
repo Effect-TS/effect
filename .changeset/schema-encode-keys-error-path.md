@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `Schema.encodeKeys` to report field decoding failures at the encoded key path while preserving nested paths.
+Fix `Schema.encodeKeys` so field decoding errors point to the input key (for example, `page_size` instead of `limit`), preserving the rest of the nested path.
