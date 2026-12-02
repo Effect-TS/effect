@@ -9489,9 +9489,52 @@ Expected a value between -2147483648 and 2147483647`
 
       const decoding = asserts.decoding()
       await decoding.succeed({ c: "1", b: "2" }, { a: 1, b: 2 })
+      await decoding.fail(
+        { c: "a", b: "2" },
+        `Expected a finite number
+  at ["c"]`
+      )
 
       const encoding = asserts.encoding()
       await encoding.succeed({ a: 1, b: 2 }, { c: "1", b: "2" })
+    })
+
+    it("traverses recursive structs linearly", () => {
+      interface Node {
+        readonly held: string
+        readonly child: Node | null
+      }
+      interface NodeEncoded {
+        readonly wire_held: string
+        readonly child: NodeEncoded | null
+      }
+
+      let visits = 0
+      const schema = Schema.Struct({
+        held: Schema.String.check(Schema.makeFilter(() => {
+          visits++
+          return true
+        })),
+        child: Schema.NullOr(Schema.suspend((): Schema.Codec<Node, NodeEncoded> => schema))
+      }).pipe(Schema.encodeKeys({ held: "wire_held" }))
+
+      const depth = 10
+      let wire: NodeEncoded | null = null
+      let decoded: Node | null = null
+      for (let i = 0; i < depth; i++) {
+        wire = { wire_held: `x${i}`, child: wire }
+        decoded = { held: `x${i}`, child: decoded }
+      }
+
+      visits = 0
+      deepStrictEqual(Schema.decodeUnknownSync(schema)(wire), decoded)
+      const decodeVisits = visits
+
+      visits = 0
+      deepStrictEqual(Schema.encodeSync(schema)(decoded!), wire)
+      const encodeVisits = visits
+
+      deepStrictEqual({ decodeVisits, encodeVisits }, { decodeVisits: depth, encodeVisits: depth })
     })
 
     it("Class", async () => {
