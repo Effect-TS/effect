@@ -32,11 +32,10 @@ const isMaintainer = (association: string) =>
   association === "OWNER" || association === "MEMBER" || association === "COLLABORATOR"
 
 const entryRange = (changelog: string, version: string) => {
-  const header = `\n## ${version}\n`
-  const start = changelog.indexOf(header)
+  const start = changelog.indexOf(`\n## ${version}\n`)
   if (start === -1) return undefined
   const next = changelog.indexOf("\n## ", start + 1)
-  return { start, bodyStart: start + header.length, end: next === -1 ? changelog.length : next + 1 }
+  return { start, end: next === -1 ? changelog.length : next + 1 }
 }
 
 /** Pull requests credited by release lines in the changelog entry for `version`. */
@@ -85,8 +84,9 @@ export const addReporterSection = (
     return `- @${login} for ${links.join(", ")}`
   })
   const section = `${heading}\n\n${lines.join("\n")}\n`
-  const rest = changelog.slice(range.bodyStart).replace(/^\n+/, "")
-  return `${changelog.slice(0, range.bodyStart)}\n${section}\n${rest}`
+  // Directly below the `## <version>` line, ahead of the release notes
+  const at = changelog.indexOf("\n", range.start + 1) + 1
+  return `${changelog.slice(0, at)}\n${section}${changelog.slice(at)}`
 }
 
 /** Runs a GitHub GraphQL query and returns its `data`. */
