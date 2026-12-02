@@ -95,23 +95,28 @@ const within = (inst: Inst, top: Inst): boolean => {
   return false
 }
 
+// The nearest owner whose readers `inst` is among: those below it, or below its `scope` and the host itself for
+// a hosted provider.
 const above = (
   inst: Inst,
   test: (owner: Inst) => boolean
 ): Inst | undefined => {
   let found: Inst | undefined
-  const paths = [inst.path]
+  let depth = 0
+  const paths = [inst.path + "/"]
   for (let at = inst.parent; at !== undefined; at = at.parent) {
     if (at.under !== undefined) paths.push(at.under + "/")
   }
   if (inst.under !== undefined) paths.push(inst.under + "/")
   for (const owner of sharedOf(inst.tree).owners) {
-    const prefix = owner.path + "/"
+    const prefix = (owner.scope ?? owner.path) + "/"
     if (
-      !owner.closed && paths.some((path) => path.startsWith(prefix)) &&
-      test(owner) &&
-      (found === undefined || owner.path.length > found.path.length)
-    ) found = owner
+      !owner.closed && owner !== inst && prefix.length > depth && paths.some((path) => path.startsWith(prefix)) &&
+      test(owner)
+    ) {
+      found = owner
+      depth = prefix.length
+    }
   }
   return found
 }

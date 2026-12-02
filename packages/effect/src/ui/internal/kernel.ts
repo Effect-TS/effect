@@ -24,6 +24,7 @@ import * as View from "../View.ts"
 import { propsEqual } from "./equal.ts"
 import { withScheduler } from "./fork.ts"
 import { segmentOf, slotSegment } from "./paths.ts"
+import type { Decoded } from "./stateCodec.ts"
 
 /** @internal */
 export interface Host<N = any> {
@@ -120,6 +121,17 @@ export interface Runnable {
   ) => Next | undefined
   readonly view: Function
   readonly layer?: unknown
+  /** The providers it hosts: each starts with it, at a path beside its children. */
+  readonly hosts?: ReadonlyArray<Runnable> | undefined
+  /** Set with `hosts`: decodes the providers' server state in `from` with its own, `own`. */
+  readonly "~decode"?:
+    | ((
+      path: string,
+      own: Effect.Effect<Decoded, unknown>,
+      from: object,
+      page: (provider: Runnable, path: string) => Effect.Effect<Decoded, unknown>
+    ) => Effect.Effect<Decoded, unknown>)
+    | undefined
   readonly boot?: ((inst: Instance) => void) | undefined
   readonly "~sync"?:
     | ((inst: Instance, next?: Next, seq?: number | undefined | void) => void)
@@ -403,6 +415,10 @@ export class Instance {
   declare owning: Owned | undefined
   declare reading: unknown
   declare bound: Bound | undefined
+  /** The providers it hosts: started with it, at paths its children can't take, and drawn nowhere. */
+  declare hosted: Array<Instance> | undefined
+  /** For a hosted provider, its host's path: its readers are below it, and the host is one too. */
+  declare scope: string | undefined
   named: string | undefined = undefined
   constructor(
     tree: Tree,
@@ -1088,11 +1104,11 @@ const start = (inst: Instance, parent?: unknown): Rec | undefined => {
 
 /**
  * Starts a child `owner` binds, at `rec`, without drawing it: its path is
- * fixed under `owner`, and it resolves its services from `env`.
+ * fixed under `owner`, or `path` when given, and it resolves its services from `env`.
  *
  * @internal
  */
-export const bindChild = (owner: Instance, rec: Rec, component: Runnable, env: Env): Instance => {
+export const bindChild = (owner: Instance, rec: Rec, component: Runnable, env: Env, path?: string): Instance => {
   const outer = slot
   slot = undefined
   busy++
@@ -1105,6 +1121,7 @@ export const bindChild = (owner: Instance, rec: Rec, component: Runnable, env: E
       (rec.v as View.Child<any, any>).props,
       env
     )
+    child.named = path
     owner.live++
     if (dev) noteMounted(child)
     const booted = boot(child)
@@ -1147,8 +1164,8 @@ const none: ReadonlyArray<never> = []
  */
 export const unplaced = (inst: Instance): ReadonlyArray<Instance> => {
   const bound = inst.bound
-  if (bound === undefined) return none
-  const out: Array<Instance> = []
+  if (bound === undefined) return inst.hosted ?? none
+  const out = inst.hosted?.slice() ?? []
   for (const entry of bound.entries.values()) {
     const child = entry.inst
     if (child !== undefined && entry.placed === undefined && !child.closed) out.push(child)
