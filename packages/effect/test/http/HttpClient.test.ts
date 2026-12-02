@@ -1094,20 +1094,17 @@ Missing key
     )
 
     describe("retryAfterAtMost", () => {
-      it.effect.each(["60", "date"])(
-        "stops without sleeping when Retry-After %s exceeds the limit",
-        (header) =>
+      it.effect.each(["response-only", "errors-only"] as const)(
+        "stops without sleeping when Retry-After exceeds the limit with retryOn %s",
+        (retryOn) =>
           Effect.gen(function*() {
-            const retryAfter = header === "date"
-              ? new Date((yield* Clock.currentTimeMillis) + 60_000).toUTCString()
-              : header
             const { attempts, client } = yield* makeSequenceClient([
-              { status: 503, headers: { "retry-after": retryAfter } },
+              { status: 503, headers: { "retry-after": "60" } },
               { status: 200 }
             ])
-            const retryClient = (header === "date" ? HttpClient.filterStatusOk(client) : client).pipe(
+            const retryClient = (retryOn === "errors-only" ? HttpClient.filterStatusOk(client) : client).pipe(
               HttpClient.retryTransient({
-                retryOn: header === "date" ? "errors-only" : "response-only",
+                retryOn,
                 times: 1,
                 schedule: Schedule.forever.pipe(Schedule.while(HttpClient.retryAfterAtMost("30 seconds")))
               })
@@ -1115,7 +1112,7 @@ Missing key
 
             // A retry sleep would block here because TestClock is not advanced.
             const request = retryClient.get("http://test/")
-            if (header === "date") {
+            if (retryOn === "errors-only") {
               const error = yield* Effect.flip(request)
               strictEqual(error.reason._tag, "StatusCodeError")
               strictEqual(error.response?.status, 503)

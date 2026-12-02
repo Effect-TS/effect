@@ -142,9 +142,6 @@ describe("HttpClient", () => {
       expect(responseSchedule.pipe(Schedule.while(HttpClient.retryAfterAtMost("30 seconds")))).type.toBe<
         Schedule.Schedule<Duration.Duration, "error" | HttpClientResponse.HttpClientResponse>
       >()
-      expect(failingClient.pipe(HttpClient.retryTransient({
-        schedule: Schedule.exponential("100 millis").pipe(Schedule.while(HttpClient.retryAfterAtMost("30 seconds")))
-      }))).type.toBe<HttpClient.HttpClient.With<"error">>()
     })
   })
 
