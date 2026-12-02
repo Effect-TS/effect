@@ -167,7 +167,8 @@ export const focusWith = (
   element: HTMLElement,
   focusVisible: boolean | undefined
 ): void => {
-  if (focusVisible === false) keyed(element.ownerDocument)
+  // A ringless focus outlasts the key before it.
+  if (focusVisible === false) keyed(element.ownerDocument).key = false
   element.focus({ preventScroll: true, focusVisible } as FocusOptions)
 }
 

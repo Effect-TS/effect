@@ -106,6 +106,8 @@ const Page = Html.component({
             )
           )
       }),
+      // Opens the dialog from state, without a key or a press.
+      h.button.attr("id", "pick").on("click", Message.Picked({ value: "banana" })),
       h.output.attr("id", "highlighted").children(String(model.highlighted)),
       Combobox(h, {
         props: {

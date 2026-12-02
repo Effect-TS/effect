@@ -86,6 +86,19 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     mixed
   )
 
+  // A hover's ringless focus outlasts the key before it.
+  const hovered = await focusRings(page, url + "menu.html", [
+    () => page.locator("#menu").click(),
+    () => page.keyboard.press("ArrowDown"),
+    () => banana().hover(),
+    () => page.evaluate(() => document.getElementById("pick").click())
+  ])
+  expect(
+    ringed(hovered, false).includes("#first"),
+    "A dialog the app opens after a key and then a hover draws no focus ring",
+    hovered
+  )
+
   // An autofocus element starts with the browser's ring, which has to be
   // dropped. A text field keeps its ring however focus reached it.
   const apple = () => page.getByRole("menuitem", { name: "Apple" })
