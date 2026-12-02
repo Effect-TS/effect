@@ -60,3 +60,12 @@ describe("Dimension: no undesirable state", () => {
     expect(Dimension.fromExponents({ m: 2, s: -1 })).type.toBe<Dimension.Dimension<{ readonly m: 2; readonly s: -1 }>>()
   })
 })
+
+describe("Dimension: review of the literal checks", () => {
+  it("a valid entry hides no invalid one, and no entry is valid", () => {
+    expect(Dimension.fromExponents).type.not.toBeCallableWith({ m: 1, "a b": 1 })
+    expect(Dimension.fromExponents).type.not.toBeCallableWith({ m: 1, s: 0.5 })
+    expect(Dimension.fromExponents).type.toBeCallableWith({})
+    expect(Dimension.pow).type.not.toBeCallableWith(Dimension.make("m"), 9007199254740992)
+  })
+})

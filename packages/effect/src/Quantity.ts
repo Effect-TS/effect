@@ -82,6 +82,7 @@ type IntegerLiteral<N, Runtime extends string, Fraction extends string> = number
   { readonly [_ in `a number known only at runtime may be NaN, infinite or fractional: ${Runtime}`]: N }
   : `${N & number}` extends `${string}.${string}` | `${string}e${string}` | "NaN" | "Infinity" | "-Infinity" ?
     { readonly [_ in `not an integer: ${Fraction}`]: N }
+  : TooLong<`${N & number}`> extends true ? { readonly [_ in `16 digits or more, maybe unsafe: ${Runtime}`]: N }
   : unknown
 
 type Factor<N> = IntegerLiteral<N, "use timesNumber", "use timesBigDecimal">
@@ -151,6 +152,12 @@ type WithOptions<O extends keyof Options<Exponents>, R extends keyof Results<Exp
  *
  * An amount `a` in a unit of scale `s` denotes `a × 10^s` of the dimension's
  * base unit. The type parameter is the dimension's exponents.
+ *
+ * **Gotchas**
+ *
+ * Products and powers of units add and multiply their scales. A result
+ * past a safe integer (2^53) is a defect, as a numeric overflow is: no unit
+ * in use comes near it, and literals of 16 digits or more do not compile.
  *
  * @see {@link makeUnit} for creating units
  * @see {@link parseUnit} for reading units from text
@@ -774,6 +781,28 @@ type Reserved =
   | " "
   | "\t"
   | "\n"
+  | "\v"
+  | "\f"
+  | "\r"
+  | "\u00A0"
+  | "\u1680"
+  | "\u2000"
+  | "\u2001"
+  | "\u2002"
+  | "\u2003"
+  | "\u2004"
+  | "\u2005"
+  | "\u2006"
+  | "\u2007"
+  | "\u2008"
+  | "\u2009"
+  | "\u200A"
+  | "\u2028"
+  | "\u2029"
+  | "\u202F"
+  | "\u205F"
+  | "\u3000"
+  | "\uFEFF"
   | "·"
   | "*"
   | "/"
@@ -793,9 +822,25 @@ type Reserved =
   | "⁻"
 
 type InvalidName<N> = N extends string ? string extends N ? never
-  : N extends "" | `${bigint}` | `${string}${Reserved}${string}` ? N
+  : N extends "" | `${string}${Reserved}${string}` ? N
+  : AllDigits<N> extends true ? N
   : never
   : never
+
+type Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+
+// Only digits, as `/^\d+$/` reads them: such a name would read as an amount
+type AllDigits<S extends string> = S extends `${infer C}${infer R}` ?
+  C extends Digit ? R extends "" ? true : AllDigits<R>
+  : false
+  : false
+
+// 16 digits or more: past what a safe integer always holds
+type TooLong<S extends string> = S extends `-${infer R}` ? TooLong<R>
+  : S extends
+    `${infer _0}${infer _1}${infer _2}${infer _3}${infer _4}${infer _5}${infer _6}${infer _7}${infer _8}${infer _9}${infer _10}${infer _11}${infer _12}${infer _13}${infer _14}${infer _15}${infer _Rest}` ?
+    true
+  : false
 
 type Symbols<V> = { [K in keyof V]: keyof V[K] & string }[keyof V]
 
@@ -808,7 +853,9 @@ type Repeated<V> = { [S in Symbols<V>]: true extends IsUnion<Owners<V, S>> ? S :
 type NotInteger<V> = {
   [K in keyof V]: {
     [S in keyof V[K]]: V[K][S] extends number
-      ? `${V[K][S]}` extends `${string}.${string}` | `${string}e${string}` ? S & string : never
+      ? `${V[K][S]}` extends `${string}.${string}` | `${string}e${string}` ? S & string
+      : TooLong<`${V[K][S]}`> extends true ? S & string
+      : never
       : never
   }[keyof V[K]]
 }[keyof V]
@@ -940,10 +987,20 @@ const sameNotation = (x: Notation, y: Notation): boolean =>
   x === y || (
     x.decimal === y.decimal && x.group === y.group && x.grouping === y.grouping && x.space === y.space &&
     x.position === y.position && x.negative === y.negative &&
-    (x.precision === y.precision || JSON.stringify(x.precision) === JSON.stringify(y.precision)) &&
-    (x.unit === y.unit || JSON.stringify(x.unit) === JSON.stringify(y.unit)) &&
-    (x.read === y.read || JSON.stringify(x.read) === JSON.stringify(y.read))
+    sameOptions(x.precision, y.precision) && sameOptions(x.unit, y.unit) && sameOptions(x.read, y.read)
   )
+
+// Options compared by their own fields, whatever their order; undefined fields are as absent ones
+const sameOptions = (x: unknown, y: unknown): boolean => {
+  if (x === y) return true
+  if (typeof x !== "object" || typeof y !== "object" || x === null || y === null) return false
+  const keys = (o: object) => Object.keys(o).filter((k) => (o as Record<string, unknown>)[k] !== undefined)
+  const kx = keys(x)
+  if (kx.length !== keys(y).length) return false
+  return kx.every((k) =>
+    Object.hasOwn(y, k) && sameOptions((x as Record<string, unknown>)[k], (y as Record<string, unknown>)[k])
+  )
+}
 
 // Tokens of different units that differ only by letter case: a codec reading in any case cannot tell them apart
 const caseCollision = (tokens: ReadonlyMap<string, Unit>): string | undefined => {
@@ -969,16 +1026,20 @@ const mergeLexicons = (self: Lexicon, that: Lexicon): Lexicon => {
     }
   }
   // Both write a unit: with the same symbol, else the result would depend on the order of the merge
-  const written = (lexicon: Lexicon): Map<Unit, string> => {
-    const firsts = new Map<Unit, string>()
-    for (const [name, unit] of lexicon.names) if (!firsts.has(unit)) firsts.set(unit, name)
+  // Units keyed by their canonical text: equal units need not be one object once interning stops
+  const written = (lexicon: Lexicon): Map<string, string> => {
+    const firsts = new Map<string, string>()
+    for (const [name, unit] of lexicon.names) {
+      const key = formatUnit(unit)
+      if (!firsts.has(key)) firsts.set(key, name)
+    }
     return firsts
   }
   const ours = written(self)
   for (const [unit, name] of written(that)) {
     const own = ours.get(unit)
     if (own !== undefined && own !== name) {
-      fail(`${JSON.stringify(own)} and ${JSON.stringify(name)} both write ${formatUnit(unit)}`)
+      fail(`${JSON.stringify(own)} and ${JSON.stringify(name)} both write ${unit}`)
     }
   }
   const notation = sameNotation(self.notation, plain)
@@ -1660,14 +1721,20 @@ type Pairable<D extends string, R extends string, ME extends Marks, MD extends M
   & Problem<"dimensions written but not read", Exclude<D, R>>
 
 // Writes as the encoder, reads as the decoder: their marks are the same, so the notation's other fields decide
-const pairLexicons = (encoder: Lexicon, decoder: Lexicon): Lexicon =>
-  new Lexicon(
+// It writes only the symbols the decoder reads, so that what it writes reads back
+const pairLexicons = (encoder: Lexicon, decoder: Lexicon): Lexicon => {
+  const names = encoder.names.filter(([name, unit]) => {
+    const read = decoder.tokens.get(name)
+    return read !== undefined && (read === unit || UnitEquivalence(read, unit))
+  })
+  return new Lexicon(
     decoder.dimensions,
     decoder.tokens,
-    encoder.names,
+    names,
     { ...encoder.notation, read: decoder.notation.read },
     decoder
   )
+}
 
 /**
  * Derives an encoder: how quantities are written, with the options of a
@@ -1990,7 +2057,18 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
   if (simple !== undefined) return simple
   if (read.compound) {
     const parts = compoundParts(input)
-    if (parts !== undefined) return readCompound(lexicon, parts, input)
+    if (parts !== undefined) {
+      // Not every space before a digit separates parts: `€ 12.50`, `1.5 × 10^3 €` read as one amount
+      try {
+        return readCompound(lexicon, parts, input)
+      } catch (compound) {
+        try {
+          return readSingle(lexicon, input)
+        } catch {
+          throw compound
+        }
+      }
+    }
   }
   return readSingle(lexicon, input)
 }
@@ -4439,12 +4517,22 @@ const plainAmount = (decimal: string) => (digits: Digits, exponent: number): str
 const preferredUnit = (lexicon: Lexicon, choice: { readonly [dimension: string]: string }, unit: Unit): Unit => {
   const key = dimensionKey(unit.dimension)
   // Own properties only: a dimension may be named like a prototype property
-  return Object.hasOwn(choice, key) ? lexicon.tokens.get(choice[key])! : unit
+  // A symbol the codec does not read (a paired decoder may lack it): the unit as it is
+  return Object.hasOwn(choice, key) ? lexicon.tokens.get(choice[key]) ?? unit : unit
 }
 
-const chosenToken = (choice: { readonly [dimension: string]: string }, unit: Unit): string | undefined => {
+// The symbol chosen for the unit's dimension, when the codec writes the unit with it
+const chosenToken = (
+  lexicon: Lexicon,
+  choice: { readonly [dimension: string]: string },
+  unit: Unit
+): string | undefined => {
   const key = dimensionKey(unit.dimension)
-  return Object.hasOwn(choice, key) ? choice[key] : undefined
+  if (!Object.hasOwn(choice, key)) return undefined
+  const token = choice[key]
+  return lexicon.names.some(([name, named]) => name === token && (named === unit || UnitEquivalence(named, unit)))
+    ? token
+    : undefined
 }
 
 // A writer assembled once per codec from the pieces its options need
@@ -4501,7 +4589,7 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
     if (entry === undefined) {
       const [unit, token] = resolveUnit(lexicon, chosen)
       // The symbol a codec chose for the dimension, rather than the first alias of its unit
-      const named = typeof choice === "object" && unit === chosen ? chosenToken(choice, unit) : undefined
+      const named = typeof choice === "object" && unit === chosen ? chosenToken(lexicon, choice, unit) : undefined
       const written = named ?? token
       // What follows the amount, joined once: one concatenation per quantity written
       entry = [unit, written, precisionFor(notation, unit.dimension), written === undefined ? "" : space + written]
@@ -4572,6 +4660,7 @@ const compilerRuntime = {
   resolve: resolveUnit,
   base: (unit: Unit): Unit => uncheckedUnit(unit.dimension, 0),
   preferred: preferredUnit,
+  chosenToken,
   divide: (x: number, y: number, mode: BigDecimal.RoundingMode): number => divideDigits(x, y, mode) as number,
   fallback: (lexicon: Lexicon, self: QuantityImpl): string => interpretedWriter(lexicon)(self)
 }

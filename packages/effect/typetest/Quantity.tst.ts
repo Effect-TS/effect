@@ -453,3 +453,15 @@ describe("Quantity.makeAccumulator", () => {
     expect(acc.result()).type.toBe<Quantity.Quantity<{ readonly EUR: 1 }>>()
   })
 })
+
+describe("Quantity: review of the literal checks", () => {
+  it("refuses literals a safe integer may not hold, and names read back as amounts", () => {
+    expect(Quantity.makeUnit).type.not.toBeCallableWith(Dimension.make("EUR"), 9007199254740992)
+    expect(Quantity.times).type.not.toBeCallableWith(euros, 1152921504606846976)
+    expect(Quantity.makeUnit(Dimension.make("EUR"), 999999999999999)).type.toBe<Quantity.Unit<{ readonly EUR: 1 }>>()
+    expect(Quantity.vocabulary).type.not.toBeCallableWith({ "a b": {} })
+    expect(Quantity.vocabulary).type.not.toBeCallableWith({ EUR: { "007": 0 } })
+    expect(Quantity.vocabulary).type.not.toBeCallableWith({ EUR: { e: 9007199254740992 } })
+    expect(Quantity.vocabulary).type.toBeCallableWith({ EUR: { "€7": 0 } })
+  })
+})

@@ -429,12 +429,21 @@ type ValidName<N> = string extends N ?
 // An exponent known at compile time and an integer
 type IntegerLiteral<N> = number extends N ? { readonly "an exponent known only at runtime: use Dimension.parse": N }
   : `${N & number}` extends `${string}.${string}` | `${string}e${string}` ? { readonly "not an integer": N }
+  : TooLong<`${N & number}`> extends true ? { readonly "16 digits or more: use Dimension.parse": N }
   : unknown
+
+// 16 digits or more: past what a safe integer always holds
+type TooLong<S extends string> = S extends `-${infer R}` ? TooLong<R>
+  : S extends
+    `${infer _0}${infer _1}${infer _2}${infer _3}${infer _4}${infer _5}${infer _6}${infer _7}${infer _8}${infer _9}${infer _10}${infer _11}${infer _12}${infer _13}${infer _14}${infer _15}${infer _Rest}` ?
+    true
+  : false
 
 // Exponents known at compile time: valid names, integer exponents
 type ValidExponents<E> = string extends keyof E ? { readonly "exponents known only at runtime: use Dimension.parse": E }
-  : { [K in keyof E]: ValidName<K> & IntegerLiteral<E[K]> }[keyof E] extends infer C ?
-    [C] extends [unknown] ? unknown extends C ? unknown : { readonly "invalid exponents": E } : unknown
+  // The invalid entries themselves: a valid one must not hide them, and no entry at all is valid
+  : { [K in keyof E]: unknown extends ValidName<K> & IntegerLiteral<E[K]> ? never : K }[keyof E] extends infer C ?
+    [C] extends [never] ? unknown : { readonly "invalid exponents": C }
   : unknown
 
 /**

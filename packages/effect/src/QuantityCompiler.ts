@@ -46,7 +46,7 @@ const writerSource = (notation: Quantity.Notation): string | undefined => {
     }) }
       ${
       precision.minimum !== undefined && precision.minimum < precision.scale
-        ? `while (f > ${precision.minimum} && c % 10 === 0) { c /= 10; f-- }`
+        ? `while (f > ${Math.max(precision.minimum, 0)} && c % 10 === 0) { c /= 10; f-- }`
         : ""
     }`
   const group = notation.group
@@ -61,8 +61,14 @@ const writerSource = (notation: Quantity.Notation): string | undefined => {
     let e = resolved.get(chosen)
     if (e === undefined) {
       const r = R.resolve(lexicon, chosen)
+      // The symbol a codec chose for the dimension, rather than the first alias of its unit
+      const t = ${
+    typeof notation.unit === "object"
+      ? `(r[0] === chosen ? R.chosenToken(lexicon, ${literal(notation.unit)}, chosen) : undefined) ?? r[1]`
+      : "r[1]"
+  }
       // What follows the amount, joined once
-      e = [r[0], r[1] === undefined ? "" : ${literal(notation.space)} + r[1]]
+      e = [r[0], t === undefined ? "" : ${literal(notation.space)} + t]
       if (resolved.size < 1024) resolved.set(chosen, e)
     }
     const d = self.digits
