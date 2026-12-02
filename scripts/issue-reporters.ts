@@ -97,32 +97,65 @@ export const addReporterSection = (
   return `${changelog.slice(0, range.start)}${entry.trimEnd()}\n\n${section}${rest === "" ? "" : `\n${rest}`}`
 }
 
-const fetchPullRequests = async (numbers: ReadonlyArray<number>): Promise<Map<number, PullRequest>> => {
-  const token = process.env.GITHUB_TOKEN
-  if (!token) throw new Error("GITHUB_TOKEN is required to find issue reporters")
+/** Runs a GitHub GraphQL query and returns its `data`. */
+export type Graphql = (query: string, variables?: Record<string, unknown>) => Promise<any>
+
+interface IssuePage {
+  readonly nodes: ReadonlyArray<Issue>
+  readonly pageInfo: { readonly hasNextPage: boolean; readonly endCursor: string | null }
+}
+
+/**
+ * Fetches the pull requests in one query, then requests further pages of
+ * closing issues only for pull requests that have them.
+ */
+export const fetchPullRequests = async (
+  numbers: ReadonlyArray<number>,
+  graphql: Graphql
+): Promise<Map<number, PullRequest>> => {
   const [owner, name] = repo.split("/")
-  const fields = "number author { login } authorAssociation " +
-    "closingIssuesReferences(first: 100) { nodes { number url author { login } authorAssociation repository { nameWithOwner } } }"
-  const query = `query { repository(owner: "${owner}", name: "${name}") { ${
-    numbers.map((number) => `pr${number}: pullRequest(number: ${number}) { ${fields} }`).join(" ")
-  } } }`
+  const issues = (args: string) =>
+    `closingIssuesReferences(first: 100${args}) { pageInfo { hasNextPage endCursor } ` +
+    `nodes { number url author { login } authorAssociation repository { nameWithOwner } } }`
+  const data = await graphql(
+    `query { repository(owner: "${owner}", name: "${name}") { ${
+      numbers.map((number) =>
+        `pr${number}: pullRequest(number: ${number}) { number author { login } authorAssociation ${issues("")} }`
+      ).join(" ")
+    } } }`
+  )
+  const pullRequests = new Map<number, PullRequest>()
+  for (
+    const pr of Object.values(data.repository) as Array<(PullRequest & { closingIssuesReferences: IssuePage }) | null>
+  ) {
+    if (pr === null) continue
+    const nodes = [...pr.closingIssuesReferences.nodes]
+    let { endCursor, hasNextPage } = pr.closingIssuesReferences.pageInfo
+    while (hasNextPage) {
+      const next: IssuePage = (await graphql(
+        `query($number: Int!, $after: String!) { repository(owner: "${owner}", name: "${name}") { ` +
+          `pullRequest(number: $number) { ${issues(", after: $after")} } } }`,
+        { number: pr.number, after: endCursor }
+      )).repository.pullRequest.closingIssuesReferences
+      nodes.push(...next.nodes)
+      ;({ endCursor, hasNextPage } = next.pageInfo)
+    }
+    pullRequests.set(pr.number, { ...pr, closingIssuesReferences: { nodes } })
+  }
+  return pullRequests
+}
+
+const github = (token: string): Graphql => async (query, variables) => {
   const response = await fetch("https://api.github.com/graphql", {
     method: "POST",
     headers: { authorization: `bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ query })
+    body: JSON.stringify({ query, variables })
   })
-  const result = await response.json() as {
-    readonly data?: { readonly repository: Record<string, PullRequest | null> }
-    readonly errors?: ReadonlyArray<unknown>
-  }
+  const result = await response.json() as { readonly data?: unknown; readonly errors?: ReadonlyArray<unknown> }
   if (!response.ok || result.errors !== undefined || result.data === undefined) {
-    throw new Error(`Failed to fetch pull requests: ${response.status} ${JSON.stringify(result.errors ?? result)}`)
+    throw new Error(`GitHub GraphQL request failed: ${response.status} ${JSON.stringify(result.errors ?? result)}`)
   }
-  const pullRequests = new Map<number, PullRequest>()
-  for (const pr of Object.values(result.data.repository)) {
-    if (pr !== null) pullRequests.set(pr.number, pr)
-  }
-  return pullRequests
+  return result.data
 }
 
 if (import.meta.main) {
@@ -137,7 +170,9 @@ if (import.meta.main) {
   })
   const numbers = [...new Set(changelogs.flatMap(({ content, version }) => pullRequestNumbers(content, version)))]
   if (numbers.length > 0) {
-    const pullRequests = await fetchPullRequests(numbers)
+    const token = process.env.GITHUB_TOKEN
+    if (!token) throw new Error("GITHUB_TOKEN is required to find issue reporters")
+    const pullRequests = await fetchPullRequests(numbers, github(token))
     for (const { content, file, version } of changelogs) {
       const updated = addReporterSection(content, version, pullRequests)
       if (updated !== content) Fs.writeFileSync(file, updated)

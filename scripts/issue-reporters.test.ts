@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { addReporterSection, type Issue, type PullRequest } from "./issue-reporters.ts"
+import { addReporterSection, fetchPullRequests, type Issue, type PullRequest } from "./issue-reporters.ts"
 
 const issue = (number: number, login: string, authorAssociation = "CONTRIBUTOR", repo = "Effect-TS/effect"): Issue => ({
   number,
@@ -84,5 +84,39 @@ ${line(10961, "effect-bot")}
       ]], [5, "effect-bot", "MEMBER", [issue(6, "someone")]])
     )
     assert.strictEqual(result, changelog)
+  })
+})
+
+describe("fetchPullRequests", () => {
+  it("fetches later pages of closing issues", async () => {
+    const page = (nodes: ReadonlyArray<Issue>, endCursor: string | null) => ({
+      nodes,
+      pageInfo: { hasNextPage: endCursor !== null, endCursor }
+    })
+    const queries: Array<unknown> = []
+    const result = await fetchPullRequests([1, 2], async (_query, variables) => {
+      queries.push(variables)
+      return variables === undefined
+        ? {
+          repository: {
+            pr1: {
+              number: 1,
+              author: { login: "effect-bot" },
+              authorAssociation: "MEMBER",
+              closingIssuesReferences: page([issue(10, "first")], "cursor")
+            },
+            pr2: {
+              number: 2,
+              author: { login: "effect-bot" },
+              authorAssociation: "MEMBER",
+              closingIssuesReferences: page([issue(20, "other")], null)
+            }
+          }
+        }
+        : { repository: { pullRequest: { closingIssuesReferences: page([issue(11, "second")], null) } } }
+    })
+    assert.deepStrictEqual(result.get(1)?.closingIssuesReferences.nodes, [issue(10, "first"), issue(11, "second")])
+    assert.deepStrictEqual(result.get(2)?.closingIssuesReferences.nodes, [issue(20, "other")])
+    assert.deepStrictEqual(queries, [undefined, { number: 1, after: "cursor" }])
   })
 })
