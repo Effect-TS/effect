@@ -90,6 +90,7 @@ import * as SchemaTransformation from "./SchemaTransformation.ts"
 import * as SemVer_ from "./SemVer.ts"
 import * as SemVerRange_ from "./SemVerRange.ts"
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "./StandardSchema.ts"
+import * as Str from "./String.ts"
 import type { Assign, Lambda, Mutable, Simplify } from "./Struct.ts"
 import * as Struct_ from "./Struct.ts"
 import type { IsUnion, RequiredKeys } from "./Types.ts"
@@ -6918,6 +6919,36 @@ export function isTrimmed(annotations?: Annotations.Filter) {
       ...annotations
     }
   )
+}
+/**
+ * Validates that a string contains no unpaired UTF-16 surrogates.
+ *
+ * **When to use**
+ *
+ * Use when text must cross an encoding boundary that requires well-formed Unicode.
+ *
+ * **Details**
+ *
+ * Accepts empty strings and supplementary characters such as emoji. Arbitrary
+ * generation preserves complete surrogate pairs when shrinking examples.
+ * JSON Schema expresses this check as a Unicode pattern.
+ *
+ * @see {@link isMaxCodePoints} for limiting the code point count
+ * @stability stable
+ * @category validation
+ * @since 4.3.0
+ */
+export function isWellFormed(annotations?: Annotations.Filter) {
+  return makeFilter(Str.isWellFormed, {
+    expected: "a well-formed Unicode string",
+    representation: {
+      id: "effect/schema/isWellFormed",
+      payload: null
+    },
+    toJsonSchema: () => ({ pattern: /^[^\uD800-\uDFFF]*$/u.source }),
+    arbitraryConstraint: { wellFormed: true },
+    ...annotations
+  })
 }
 /**
  * Validates that a string matches the specified regular expression pattern.
@@ -19091,6 +19122,7 @@ export declare namespace Annotations {
       readonly maxLength?: number | undefined
       readonly minCodePoints?: number | undefined
       readonly maxCodePoints?: number | undefined
+      readonly wellFormed?: true | undefined
       readonly minSize?: number | undefined
       readonly maxSize?: number | undefined
       readonly minProperties?: number | undefined

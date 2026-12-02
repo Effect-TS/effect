@@ -306,6 +306,7 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
     const stringChecks: ReadonlyArray<
       readonly [string, SchemaAST.Check<string>, ReadonlyArray<string>, ReadonlyArray<string>]
     > = [
+      ["well formed", Schema.isWellFormed(), ["", "😀", "a"], ["\uD800", "\uDC00"]],
       ["min length", Schema.isMinLength(1), ["a"], [""]],
       ["min code points", Schema.isMinCodePoints(2), ["😀a"], ["😀"]],
       ["max code points", Schema.isMaxCodePoints(3), ["😀😀😀"], ["abcd"]],

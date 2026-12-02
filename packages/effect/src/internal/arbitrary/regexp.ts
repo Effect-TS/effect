@@ -1,4 +1,5 @@
 import type * as Schema from "../../Schema.ts"
+import * as Str from "../../String.ts"
 import * as Model from "./model.ts"
 
 type Pattern = Schema.Annotations.ToArbitrary.Pattern
@@ -146,13 +147,16 @@ function concatenation(nodes: ReadonlyArray<Node>): Node {
   }
 }
 
-function alternation(nodes: ReadonlyArray<Node>): Node {
+function alternation(nodes: ReadonlyArray<Node>, wellFormed = false): Node {
   const flattened: Array<Node> = []
   for (const node of nodes) {
     if (node._tag === "Alternation") flattened.push(...node.nodes)
     else flattened.push(node)
   }
-  return flattened.length === 1 ? flattened[0] : { _tag: "Alternation", nodes: flattened }
+  const choices = wellFormed && flattened.length > 1
+    ? flattened.filter((node) => node._tag !== "Literal" || Str.isWellFormed(node.value))
+    : flattened
+  return choices.length === 1 ? choices[0] : { _tag: "Alternation", nodes: choices }
 }
 
 function normalizeIntervals(intervals: ReadonlyArray<Interval>): ReadonlyArray<Interval> {
@@ -276,25 +280,28 @@ class Parser {
   private index = 0
   private supported = true
   private readonly source: string
-  private readonly dotAll: boolean
+  private readonly flags: string
+  private readonly wellFormed: boolean
 
-  constructor(source: string, dotAll: boolean) {
+  constructor({ flags, source }: Pattern, wellFormed: boolean) {
     this.source = source
-    this.dotAll = dotAll
+    this.flags = flags
+    this.wellFormed = wellFormed
   }
 
   parse(): Node | undefined {
-    const node = this.parseAlternation()
+    const node = this.parseAlternation(true)
     return this.supported && this.index === this.source.length ? node : undefined
   }
 
-  private parseAlternation(): Node {
+  private parseAlternation(root = false): Node {
     const nodes = [this.parseConcatenation()]
     while (this.peek() === "|") {
       this.index++
       nodes.push(this.parseConcatenation())
     }
-    return alternation(nodes)
+    // Without the Unicode flag, a surrogate can pair with a literal outside its group.
+    return alternation(nodes, this.wellFormed && (root || this.flags.includes("u")))
   }
 
   private parseConcatenation(): Node {
@@ -317,7 +324,7 @@ class Parser {
       case "$":
         return empty
       case ".":
-        return character(this.dotAll ? codePointIntervals : complementIntervals(lineTerminatorIntervals))
+        return character(this.flags.includes("s") ? codePointIntervals : complementIntervals(lineTerminatorIntervals))
       case "[":
         return this.parseCharacterClass()
       case "(":
@@ -789,7 +796,7 @@ function minimumLength(node: Node): number {
     case "Concatenation":
       return node.nodes.reduce((sum, child) => sum + minimumLength(child), 0)
     case "Repetition":
-      return minimumLength(node.node) * node.minimum
+      return node.minimum === 0 ? 0 : minimumLength(node.node) * node.minimum
   }
 }
 
@@ -826,12 +833,12 @@ function addUnanchoredSurroundings(node: Node, source: string, flags: string): N
  * https://github.com/dubzzz/fast-check/blob/v4.9.0/packages/fast-check/src/arbitrary/stringMatching.ts
  */
 /** @internal */
-export function compile(pattern: Pattern): Compiled | undefined {
+export function compile(pattern: Pattern, wellFormed = false): Compiled | undefined {
   const { flags, source } = pattern
   // Case folding, multiline assertions, and Unicode sets require dedicated AST semantics. Falling back preserves the
   // contract that a constructively supported pattern never silently ignores one of its flags.
   if (flags.includes("i") || flags.includes("m") || flags.includes("v")) return undefined
-  const parsed = new Parser(source, flags.includes("s")).parse()
+  const parsed = new Parser(pattern, wellFormed).parse()
   if (parsed === undefined) return undefined
   const restricted = flags.includes("u") ? parsed : restrictCharacterCodePoints(parsed, 0xffff)
   const node = addUnanchoredSurroundings(restricted, source, flags)
@@ -841,6 +848,7 @@ export function compile(pattern: Pattern): Compiled | undefined {
   return {
     minimumLength: minimum,
     generate: (state, minimumLength, maximumLength) => {
+      if (minimum === Number.POSITIVE_INFINITY) return undefined
       const lengths = possibleLengths(node, maximumLength, cache)
       const candidates: Array<number> = []
       for (let length = minimumLength; length <= maximumLength; length++) {

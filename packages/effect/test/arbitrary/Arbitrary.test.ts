@@ -288,6 +288,134 @@ describe("Arbitrary", { concurrent: false }, () => {
         }
       }))
 
+    describe("isWellFormed", () => {
+      const schema = Schema.String.check(Schema.isWellFormed())
+
+      for (
+        const [name, field, width] of [
+          ["strings", schema, 40],
+          ["literal patterns", schema.check(Schema.isPattern(/^foo$/u)), 20],
+          ["template literals", Schema.TemplateLiteral(["id:", Schema.String]).check(Schema.isWellFormed()), 40],
+          [
+            "templates with an empty suffix",
+            Schema.TemplateLiteral(["id:", Schema.String, ""]).check(Schema.isWellFormed()),
+            40
+          ]
+        ] as const
+      ) {
+        it.effect(`constructs wide objects of well-formed ${name} without discards`, () =>
+          Effect.gen(function*() {
+            const wide = Schema.Struct(
+              Object.fromEntries(Array.from({ length: width }, (_, i) => [`field${i}`, field]))
+            )
+            const result = yield* Arbitrary.checkEffect(Arbitrary.schema(wide), Schema.is(wide), {
+              runs: 500,
+              seed: 123,
+              maxDiscards: 0
+            })
+            assert.strictEqual(result._tag, "Passed")
+          }))
+      }
+
+      it.effect("combines well-formedness with length, code point, and pattern checks", () =>
+        Effect.gen(function*() {
+          for (
+            const checked of [
+              schema.check(Schema.isBetweenLength(2, 4)),
+              schema.check(Schema.isMinCodePoints(2), Schema.isMaxCodePoints(3)),
+              schema.check(Schema.isBetweenLength(32, 32), Schema.isBetweenCodePoints(16, 16)),
+              Schema.String.check(Schema.isPattern(/^a[\u{1f600}-\u{1f64f}]+$/u), Schema.isWellFormed()),
+              schema.check(Schema.isPattern(/^a[\u{1f600}-\u{1f64f}]+$/u))
+            ]
+          ) {
+            const values = yield* Arbitrary.sampleEffect(Arbitrary.schema(checked), {
+              count: 100,
+              maxDiscards: 0,
+              seed: 123,
+              size: 4
+            })
+            assert.isTrue(values.every(Schema.is(checked)))
+          }
+        }))
+
+      it.effect("starts a property check with the well-formed literal alternative", () =>
+        Effect.gen(function*() {
+          for (
+            const [pattern, expected] of [
+              [/^(?:foo|\uD800)$/u, "foo"],
+              [/^id:(?:foo|\uD800)$/u, "id:foo"],
+              [/^(?:(?:\uD800|\uDC00)!|okay)$/u, "okay"]
+            ] as const
+          ) {
+            const checked = schema.check(Schema.isPattern(pattern))
+            const result = yield* Arbitrary.checkEffect(Arbitrary.schema(checked), (value) => value === expected, {
+              runs: 20,
+              seed: 123,
+              maxDiscards: 0
+            })
+            assert.strictEqual(result._tag, "Passed")
+          }
+        }))
+
+      it.effect("generates a well-formed string next to a number in a template", () =>
+        Effect.gen(function*() {
+          const prefix = Schema.String.check(Schema.isPattern(/^(?:foo|\uD800)$/u))
+          const checked = Schema.TemplateLiteral([prefix, Schema.Int]).check(Schema.isWellFormed())
+          const result = yield* Arbitrary.checkEffect(Arbitrary.schema(checked), Schema.is(checked), {
+            runs: 20,
+            seed: 123,
+            maxDiscards: 0
+          })
+          assert.strictEqual(result._tag, "Passed")
+        }))
+
+      it.effect("keeps surrogate pairs that span a group or an empty template literal", () =>
+        Effect.gen(function*() {
+          for (
+            const checked of [
+              schema.check(Schema.isPattern(/^(?:ab|\uD83D)\uDE00$/)),
+              Schema.TemplateLiteral([
+                Schema.String.check(Schema.isPattern(/^(?:ab|\uD83D)$/)),
+                "",
+                Schema.String.check(Schema.isPattern(/^\uDE00$/))
+              ]).check(Schema.isWellFormed())
+            ]
+          ) {
+            const values = yield* Arbitrary.sampleEffect(Arbitrary.schema(checked), {
+              count: 1,
+              size: 0,
+              maxDiscards: 0
+            })
+            assert.deepStrictEqual(values, ["😀"])
+          }
+        }))
+
+      it.effect("handles optional and required patterns with no well-formed match in their group", () =>
+        Effect.gen(function*() {
+          const optional = schema.check(Schema.isPattern(/^(?:\uD800|[^\s\S])?$/u))
+          const values = yield* Arbitrary.sampleEffect(Arbitrary.schema(optional), { count: 1, maxDiscards: 0 })
+          assert.deepStrictEqual(values, [""])
+
+          const required = schema.check(Schema.isPattern(/^(?:\uD800|[^\s\S])$/u))
+          const result = yield* Arbitrary.checkEffect(Arbitrary.schema(required), () => true, { maxDiscards: 0 })
+          assert.strictEqual(result._tag, "Exhausted")
+        }))
+
+      it.effect("shrinks a well-formed string by whole code points", () =>
+        Effect.gen(function*() {
+          const result = yield* Arbitrary.checkEffect(Arbitrary.schema(schema), (value) => value === "", {
+            runs: 1,
+            size: 2,
+            seed: 17
+          })
+          assert.strictEqual(result._tag, "Falsified")
+          if (result._tag === "Falsified") {
+            assert.strictEqual(result.initialInput, "😀")
+            assert.strictEqual(result.shrunkInput, "\0")
+          }
+        }))
+    })
+
     it.effect("constructs strings with code point bounds and UTF-16 length bounds", () =>
       Effect.gen(function*() {
         const schemas = [

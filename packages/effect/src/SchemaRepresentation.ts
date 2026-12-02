@@ -806,6 +806,24 @@ export const isTrimmedReviver: FilterReviver<null> = makeReviverFilter(
 )
 
 /**
+ * Reviver for persisted `isWellFormed` checks.
+ *
+ * **When to use**
+ *
+ * Use when reconstructing documents containing checks created by {@link Schema.isWellFormed}.
+ *
+ * @see {@link Schema.isWellFormed} for creating the corresponding check
+ * @stability stable
+ * @category validation
+ * @since 4.3.0
+ */
+export const isWellFormedReviver: FilterReviver<null> = makeReviverFilter(
+  "effect/schema/isWellFormed",
+  Schema.Null,
+  ({ annotations }) => Schema.isWellFormed(annotations)
+)
+
+/**
  * Reviver for persisted `isPattern` checks.
  *
  * **When to use**
