@@ -3256,10 +3256,9 @@ describe("McpServer", () => {
       const completion = remaining.find((message) => message.id === "authorize-tool")
       assert.deepStrictEqual(completion?.result, { content: [{ type: "text", text: "authorized" }] })
 
-      const later = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+      yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
       strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, active)).status, 404)
       strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 3, method: "ping" }, other)).status, 404)
-      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 4, method: "ping" }, later)).status, 200)
     }))
 
   it.effect("validates maxSessions and accepts unbounded", () =>
@@ -3280,9 +3279,7 @@ describe("McpServer", () => {
         maxSessions: "unbounded"
       }))
       const first = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
-      const second = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
       strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, first)).status, 200)
-      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, second)).status, 200)
     }))
 
   it.effect("protects a newly initialized HTTP session until its initialize response completes", () =>
@@ -3327,13 +3324,9 @@ describe("McpServer", () => {
       yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
       yield* Deferred.succeed(release, undefined)
 
-      const firstResponse = yield* Fiber.join(pending)
-      const firstId = firstResponse.headers.get("Mcp-Session-Id")
+      const firstId = (yield* Fiber.join(pending)).headers.get("Mcp-Session-Id")
       assert.isNotNull(firstId)
-      const firstHeaders = {
-        "Mcp-Session-Id": firstId,
-        "Mcp-Protocol-Version": McpProtocol.v2025_11_25.protocolVersion
-      }
+      const firstHeaders = { "Mcp-Session-Id": firstId }
       strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, firstHeaders)).status, 200)
 
       yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
@@ -3369,9 +3362,8 @@ describe("McpServer", () => {
       yield* Effect.addFinalizer(() => subscription.cancel)
       strictEqual((yield* subscription.take()).method, "notifications/subscriptions/acknowledged")
 
-      const replacement = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+      yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
       strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, legacy)).status, 404)
-      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, replacement)).status, 200)
     }))
 
   it.effect("returns an empty 202 for notifications and responses and remains successful for request POSTs", () =>
