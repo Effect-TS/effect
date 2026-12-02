@@ -139,8 +139,6 @@ const postTask = (scheduler: TaskScheduler, f: () => void) => {
   }
 }
 
-// Browsers without `postTask` (e.g. WebKit) get the same unclamped FIFO from
-// one shared `MessageChannel`, opened on first use.
 let channel: TaskScheduler | undefined
 
 const makeChannel = (): TaskScheduler => {
