@@ -268,6 +268,45 @@ describe("Component queries", () => {
     })
   })
 
+  it("type args' reads like the shares they read, whichever comes first", () => {
+    const Session = Component.define({
+      name: "Session",
+      model: Schema.String,
+      message: Schema.Never,
+      shares: ({ model }) => model
+    }).make({ init: () => "a", update: ($) => $.model })
+    Component.define({
+      name: "ReadsFirst",
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      reads: { session: Session, maybe: { owner: Session, optional: true } },
+      queries: {
+        name: {
+          query: GetName,
+          args: ({ reads }) => {
+            expect(reads).type.toBe<{ readonly session: string; readonly maybe: string | undefined }>()
+            return { id: reads.session }
+          }
+        }
+      }
+    })
+    Component.define({
+      name: "QueriesFirst",
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: {
+        name: {
+          query: GetName,
+          args: ({ reads }) => {
+            expect(reads).type.toBe<{ readonly session: string; readonly maybe: string | undefined }>()
+            return { id: reads.session }
+          }
+        }
+      },
+      reads: { session: Session, maybe: { owner: Session, optional: true } }
+    })
+  })
+
   it("take undefined from onChange as no message", () => {
     Component.define({
       name: "OnFailure",

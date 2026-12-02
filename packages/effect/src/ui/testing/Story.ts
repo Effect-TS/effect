@@ -851,7 +851,7 @@ export const head: {
   props?: unknown
 ) => {
   if (!("pending" in self)) {
-    return self.head?.(model, props ?? {}, undefined) ?? []
+    return self.head?.(model, props ?? {}, undefined, engine.readsRecord(self as never, undefined)) ?? []
   }
   const state = cursor.stateOf.get(self)
   if (state === undefined) {
@@ -859,7 +859,12 @@ export const head: {
       "Story.head: the record didn't come from a Story or a Scene"
     )
   }
-  return state.component.head?.(state.model, state.props, state.results) ?? []
+  return state.component.head?.(
+    state.model,
+    state.props,
+    state.results,
+    engine.readsRecordAt(state)
+  ) ?? []
 }
 
 // ---------------------------------------------------------------------------

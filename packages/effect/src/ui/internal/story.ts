@@ -330,20 +330,52 @@ export const rootShared = (given: Owners | undefined): Component.SharedLookup =>
 // A reader's owner has no value in the story: a render that a `shared` step could still fix may miss it.
 class MissingShared extends Error {}
 
+// A later `shared` step may supply the missing owner.
+const orMissing = <A, B>(f: () => A, orElse: B): A | B => {
+  try {
+    return f()
+  } catch (error) {
+    if (!(error instanceof MissingShared)) throw error
+    return orElse
+  }
+}
+
 /**
- * Renders `story`, letting a missing shared value through: another `shared` step may give it.
+ * Renders the story, returning false if a shared value is missing.
  *
  * @internal
  */
-export const renderSharing = (story: State<any, any, any, any>): boolean => {
-  try {
+export const renderSharing = (story: State<any, any, any, any>): boolean =>
+  orMissing(() => {
     story.view()
     return true
-  } catch (error) {
-    if (!(error instanceof MissingShared)) throw error
-    return false
-  }
+  }, false)
+
+/** @internal */
+export const pruneSharing = (story: State<any, any, any, any>, module: string): State<any, any, any, any> =>
+  orMissing(() => pruneKeyed(story, module), story)
+
+/**
+ * Keeps `keepPending` marks only for queries still pending under the same args.
+ *
+ * @internal
+ */
+export const keptQueriesOf = (story: State<any, any, any, any>): Ack<any>["keptQueries"] => {
+  const kept = story.ack.keptQueries
+  // Avoid evaluating query args when there are no marks to clear.
+  if (kept.length === 0) return kept
+  const missing = unloaded(story)
+  return kept.filter((mark) => missing.some((entry) => entry.name === mark.name && entry.argsKey === mark.argsKey))
 }
+
+/** @internal */
+export const endKeptSharing = (story: State<any, any, any, any>): State<any, any, any, any> =>
+  orMissing(() => {
+    const kept = keptQueriesOf(story)
+    return kept.length === story.ack.keptQueries.length
+      ? story
+      : update(story, { ack: { ...story.ack, keptQueries: kept } })
+  }, story)
 
 /**
  * The values `story` was given, with `entries` set over them.
@@ -419,12 +451,7 @@ const sharedBefore = (
   const given = sharedGiven.get(story)
   if (given?.has(read.key)) return { value: given.get(read.key) }
   if (read.optional) return undefined
-  try {
-    return { value: sharedDefault(read.owner, given) }
-  } catch (error) {
-    if (error instanceof MissingShared) return undefined
-    throw error
-  }
+  return orMissing(() => ({ value: sharedDefault(read.owner, given) }), undefined)
 }
 
 /**
@@ -717,7 +744,8 @@ export const record = <Props, Model, Msg, Events>(
     boundOf(fields.component)?.context(
       fields.model,
       fields.props,
-      fields.results
+      fields.results,
+      readsRecord(fields.component, fields.shared)
     )
   const declared = () => {
     const keys = new Set<string>()
@@ -726,7 +754,8 @@ export const record = <Props, Model, Msg, Events>(
       const sub of fields.component.subscriptions?.(
         fields.model,
         fields.props,
-        fields.results
+        fields.results,
+        readsRecord(fields.component, fields.shared)
       ) ?? []
     ) {
       // The runtime fails the instance for it, so a test that reads the keys fails too.
@@ -910,6 +939,17 @@ export const stableRootShared = (
 
 const boundOf = componentQueries.boundOf
 
+/**
+ * Resolves the story's shared values lazily, falling back to owner defaults.
+ *
+ * @internal
+ */
+export const readsRecord = (component: Component.Any, given: Owners | undefined) =>
+  sharedReads.lazyRecord(component, rootShared(given))
+
+/** @internal */
+export const readsRecordAt = (story: State<any, any, any, any>) => readsRecord(story.component, sharedGiven.get(story))
+
 /** @internal */
 export const isKeyed = (
   story: State<any, any, any, any>,
@@ -933,7 +973,7 @@ const queryOf = (
 
 /** A query's args for the story's Model, props and results. */
 const argsAt = (story: State<any, any, any, any>, name: string) =>
-  boundOf(story.component)!.context(story.model, story.props, story.results)
+  boundOf(story.component)!.context(story.model, story.props, story.results, readsRecordAt(story))
     .argsOf(name)
 
 /**
@@ -956,7 +996,7 @@ const writeResult = (
   })
   return dispatch(
     out,
-    bound.context(out.model, out.props, out.results).changed(
+    bound.context(out.model, out.props, out.results, readsRecordAt(out)).changed(
       entry.name,
       changes
     )
@@ -1036,7 +1076,7 @@ export const givenResults = (
   // The result a query should hold for the current results, or undefined while a named query is
   // disabled or doesn't return the given args.
   const target = (entry: componentQueries.Entry): unknown => {
-    const current = bound.context(story.model, story.props, { ...results })
+    const current = bound.context(story.model, story.props, { ...results }, readsRecordAt(story))
       .argsOf(entry.name)
     if (!Object.hasOwn(given, entry.name)) {
       // From the results held before: a key an earlier round dropped can come back once the args settle.
@@ -1633,7 +1673,7 @@ function* currentEntries(
 > {
   const bound = boundOf(story.component)
   if (bound === undefined) return
-  const context = bound.context(story.model, story.props, story.results)
+  const context = bound.context(story.model, story.props, story.results, readsRecordAt(story))
   for (const query of bound.entries) {
     const current = context.argsOf(query.name)
     yield {
@@ -1822,7 +1862,7 @@ export const dispatch = <Props, Model, Msg, Events>(
         message,
         story.props,
         story.results,
-        sharedReads.record(story.component, rootShared(sharedGiven.get(story))),
+        readsRecordAt(story),
         collectedGiven.get(story)
       )
     )

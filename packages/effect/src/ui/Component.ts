@@ -1431,7 +1431,9 @@ export declare namespace Mountable {
       | ((
         model: any,
         props: Props,
-        queries?: Results | undefined
+        queries?: Results | undefined,
+        /** Shared values for query arguments. */
+        shared?: SharedRecord | SharedLookup | undefined
       ) => ReadonlyArray<Subscription.Subscription<any, R>>)
       | undefined
     /** The instance's head entries, a pure function of its Model, props and queries. */
@@ -1439,7 +1441,8 @@ export declare namespace Mountable {
       | ((
         model: any,
         props: Props,
-        queries?: Results | undefined
+        queries?: Results | undefined,
+        shared?: SharedRecord | SharedLookup | undefined
       ) => ReadonlyArray<unknown>)
       | undefined
     /** The component's vocabulary, if one was supplied. */
@@ -1630,14 +1633,16 @@ export interface Members<
     | ((
       model: Model,
       props: Props,
-      queries?: Results | undefined
+      queries?: Results | undefined,
+      shared?: SharedRecord | SharedLookup | undefined
     ) => ReadonlyArray<Subscription.Subscription<Msg, R>>)
     | undefined
   readonly head:
     | ((
       model: Model,
       props: Props,
-      queries?: Results | undefined
+      queries?: Results | undefined,
+      shared?: SharedRecord | SharedLookup | undefined
     ) => ReadonlyArray<View.HeadEntry<V>>)
     | undefined
   readonly layerFailure:
@@ -1804,14 +1809,16 @@ export interface Headless<
     | ((
       model: any,
       props: Props,
-      queries?: Results | undefined
+      queries?: Results | undefined,
+      shared?: SharedRecord | SharedLookup | undefined
     ) => ReadonlyArray<Subscription.Subscription<any, R>>)
     | undefined
   readonly head:
     | ((
       model: any,
       props: Props,
-      queries?: Results | undefined
+      queries?: Results | undefined,
+      shared?: SharedRecord | SharedLookup | undefined
     ) => ReadonlyArray<unknown>)
     | undefined
   readonly elements: View.Vocabulary<any> | undefined
@@ -2572,6 +2579,11 @@ const Proto = Object.assign(Object.create(Function.prototype), {
   pipe() {
     return Pipeable.pipeArguments(this, arguments)
   },
+  "~render"(this: Any, inst: unknown) {
+    if (this.layerKeys !== undefined) layerRun.reselect(inst as never)
+    sharedRun.rendered(inst as never)
+    if (this["~queries"] !== undefined) queryCore.loaded!.run.rendered(inst as never)
+  },
   "~sync"(this: Any, inst: unknown, next: unknown, seq: unknown) {
     if (this["~queries"] !== undefined) {
       queryCore.loaded!.run.sync(inst as never, next as never)
@@ -2608,8 +2620,7 @@ const HeadlessProto = Object.assign(Object.create(Function.prototype), {
   },
   pipe: Proto.pipe,
   "~sync": Proto["~sync"],
-  // Only a headless component shares state.
-  "~render": sharedRun.rendered,
+  "~render": Proto["~render"],
   "~first": Proto["~first"],
   "~kept": keeper,
   "~owned": owned,
@@ -3623,22 +3634,27 @@ export interface DefineOptions<
   readonly model: Schema.Codec<Model, any>
   readonly message: Schema.Codec<Msg, any>
   readonly events?: Schema.Codec<Events, any> | undefined
-  /** The queries the component shows, by name. */
+  /**
+   * The queries the component shows, by name. `args` can access `$.reads` and reruns
+   * when an owner's shared value changes.
+   */
   readonly queries?:
     | (
       & {
         readonly [K in keyof S]: {
           readonly query?: S[K] & OneQuery<M[K & keyof M]>
           readonly args: (
-            $: Current<
-              Model,
-              Props,
-              {
-                readonly [P in Exclude<keyof NoInfer<L>, K>]: QueryResultOf<
-                  NoInfer<L>[P]
-                >
-              }
-            >
+            $:
+              & Current<
+                Model,
+                Props,
+                {
+                  readonly [P in Exclude<keyof NoInfer<L>, K>]: QueryResultOf<
+                    NoInfer<L>[P]
+                  >
+                }
+              >
+              & { readonly reads: SharesReads<NoInfer<SO>, NoInfer<SOpt>, NoInfer<SA>> }
           ) => ArgsFor<S[K], M[K & keyof M]>
           readonly debounce?: Duration.Input | undefined
           /** `false` keeps the result out of history. */
@@ -4546,11 +4562,18 @@ const finish = (
   }
 ): Any => {
   const bound = bindQueries(definition.name, definition.queries)
+  const readsOf = (shared: SharedRecord | SharedLookup | undefined): SharedRecord =>
+    shared === undefined
+      ? unsupplied
+      : typeof shared === "function"
+      ? sharedReads.values(definition.name, reads, shared)
+      : shared
   const open = (
     model: unknown,
     props: unknown,
-    results: Results | undefined
-  ): any => bound === undefined ? {} : bound.context(model, props, results).queries
+    results: Results | undefined,
+    shared: SharedRecord | SharedLookup | undefined
+  ): any => bound === undefined ? {} : bound.context(model, props, results, readsOf(shared)).queries
   const updateFn = toUpdateFn(options.update)
   const subscriptions = options.subscriptions
   const head = options.head
@@ -4590,18 +4613,15 @@ const finish = (
         results?: Results,
         shared?: SharedRecord | SharedLookup,
         collected?: ReadonlyArray<unknown>
-      ) =>
-        toNext(
+      ) => {
+        const record = readsOf(shared)
+        return toNext(
           updateFn(
             makeUpdate(
               model,
               props,
-              open(model, props, results),
-              shared === undefined
-                ? unsupplied
-                : typeof shared === "function"
-                ? sharedReads.values(definition.name, reads, shared)
-                : shared,
+              open(model, props, results, record),
+              record,
               msg,
               component,
               definition.collects === undefined
@@ -4610,7 +4630,8 @@ const finish = (
             ),
             msg
           )
-        ),
+        )
+      },
       view: view === undefined
         ? undefined
         : View.readsPathLazily((
@@ -4630,13 +4651,13 @@ const finish = (
             lazy
           )
           if (definition.slots.length > 0) h.slots = outlets
-          if (bound !== undefined) {
-            const context = bound.context(model, props, results)
-            h.queries = context.queries
-            h.patched = context.patched
-          }
           if (reads.length > 0) {
             h.reads = sharedReads.values(definition.name, reads, shared)
+          }
+          if (bound !== undefined) {
+            const context = bound.context(model, props, results, h.reads)
+            h.queries = context.queries
+            h.patched = context.patched
           }
           const lazies = lazy?.lazy as View.Lazies | undefined
           lazies?.begin()
@@ -4679,17 +4700,17 @@ const finish = (
                 ),
             child: (component: Headless.Any, options: child.ComposeOptions) => child.compose(owner, component, options)
           }
-          if (bound !== undefined) {
-            const opened = bound.context(model, props, context.queries)
-            p.queries = opened.queries
-            p.patched = opened.patched
-          }
           if (reads.length > 0) {
             p.reads = sharedReads.values(
               definition.name,
               reads,
               context.shared
             )
+          }
+          if (bound !== undefined) {
+            const opened = bound.context(model, props, context.queries, p.reads)
+            p.queries = opened.queries
+            p.patched = opened.patched
           }
           if (definition.collects !== undefined) {
             p.collected = context.collected ?? sharedReads.noReports
@@ -4698,13 +4719,13 @@ const finish = (
         },
       subscriptions: subscriptions === undefined
         ? undefined
-        : (model: unknown, props: unknown, results?: Results) =>
-          subscriptions({ model, props, queries: open(model, props, results) })
+        : (model: unknown, props: unknown, results?: Results, shared?: SharedRecord | SharedLookup) =>
+          subscriptions({ model, props, queries: open(model, props, results, shared) })
             .filter((entry) => !!entry),
       head: head === undefined
         ? undefined
-        : (model: unknown, props: unknown, results?: Results) =>
-          head({ model, props, queries: open(model, props, results) }),
+        : (model: unknown, props: unknown, results?: Results, shared?: SharedRecord | SharedLookup) =>
+          head({ model, props, queries: open(model, props, results, shared) }),
       elements,
       layer: undefined,
       layerKeys: undefined,
@@ -4715,7 +4736,7 @@ const finish = (
     }
   )
   reads = sharedReads.readsOf(definition, component)
-  unsupplied = sharedReads.unsupplied(definition.name, reads)
+  unsupplied = sharedReads.lazyValues(definition.name, reads, undefined)
   return component
 }
 
@@ -5307,8 +5328,7 @@ export const provide: {
       sharedLayer,
       // Nested provides are built as one Layer, so one opt-out keeps all of them off the server.
       layerOnServer: component.layerOnServer && options?.server !== false,
-      boot: layerRun.boot,
-      "~render": layerKeys === undefined ? undefined : layerRun.reselect
+      boot: layerRun.boot
     })
   }
   // A component is an object with the type id; a Layer, an array, a function or a keyed selection means the curried form.

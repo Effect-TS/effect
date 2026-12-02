@@ -80,6 +80,13 @@ const missing = (name: string, read: Read): never => {
   )
 }
 
+const valueOf = (name: string, read: Read, lookup: Component.SharedLookup | undefined): unknown =>
+  lookup !== undefined
+    ? lookup(read.owner, read.optional)
+    : read.optional
+    ? undefined
+    : missing(name, read)
+
 /** @internal */
 export const values = (
   name: string,
@@ -87,13 +94,7 @@ export const values = (
   lookup: Component.SharedLookup | undefined
 ): Component.SharedRecord => {
   const out: { [name: string]: unknown } = {}
-  for (const read of reads) {
-    out[read.name] = lookup !== undefined
-      ? lookup(read.owner, read.optional)
-      : read.optional
-      ? undefined
-      : missing(name, read)
-  }
+  for (const read of reads) out[read.name] = valueOf(name, read, lookup)
   return out
 }
 
@@ -148,20 +149,62 @@ export const record = (
     : values(component.definition.name, reads, lookup)
 }
 
-/** @internal */
-export const unsupplied = (
+// Compare lazy records by identity to avoid invoking getters that may throw.
+const deferred = new WeakSet<object>()
+
+/**
+ * Looks up each shared value on first access and caches it.
+ *
+ * @internal
+ */
+export const lazyValues = (
   name: string,
-  reads: ReadonlyArray<Read>
+  reads: ReadonlyArray<Read>,
+  lookup: Component.SharedLookup | undefined
 ): Component.SharedRecord => {
-  const out: { [name: string]: unknown } = {}
+  const out = {}
   for (const read of reads) {
-    if (read.optional) out[read.name] = undefined
-    else {Object.defineProperty(out, read.name, {
-        enumerable: true,
-        get: () => missing(name, read)
-      })}
+    let resolved = false
+    let value: unknown
+    Object.defineProperty(out, read.name, {
+      enumerable: true,
+      get: () => {
+        if (!resolved) {
+          value = valueOf(name, read, lookup)
+          resolved = true
+        }
+        return value
+      }
+    })
   }
+  if (reads.length > 0) deferred.add(out)
   return Object.freeze(out)
+}
+
+/**
+ * Creates a shared record with lazy, cached lookups.
+ *
+ * @internal
+ */
+export const lazyRecord = (
+  component: Component.Any,
+  lookup: Component.SharedLookup
+): Component.SharedRecord | undefined => {
+  const reads = readsOf(component.definition)
+  return reads.length === 0 ? undefined : lazyValues(component.definition.name, reads, lookup)
+}
+
+/**
+ * Compares shared values by identity; owners retain values while `sharedEqual` holds.
+ * Lazy records match only by record identity, without invoking their getters.
+ *
+ * @internal
+ */
+export const sameRecord = (a: Component.SharedRecord, b: Component.SharedRecord): boolean => {
+  if (a === b) return true
+  if (deferred.has(a) || deferred.has(b)) return false
+  for (const name in b) if (a[name] !== b[name]) return false
+  return true
 }
 
 /**

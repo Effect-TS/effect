@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Option, Schema, Stream, Tracer } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { TestClock } from "effect/testing"
-import { Command, Head, MessageLog, Query, Route, Router, UiSchema } from "effect/ui"
+import { Command, Component, Head, MessageLog, Query, Route, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
 import { Locator, Story, TestHost } from "effect/ui/testing"
@@ -151,7 +151,7 @@ const makeApp = () => {
   }
 }
 
-const click = (root: TestHost.TestRoot<any, any, any>, text: string) =>
+const click = (root: TestHost.TestRoot<any, never, any>, text: string) =>
   Locator.fire(root.get(Locator.text(text, { exact: true })), "click")
 
 /** Runs a block on a fresh TestHost, so each run has its own query cache. */
@@ -927,5 +927,128 @@ describe("a query that follows another entry", { concurrent: false }, () => {
         assert.strictEqual(root.text(), "2,4")
       })
     )
+  })
+})
+
+describe("a query whose args read an owner", { concurrent: false }, () => {
+  it.effect("fetches under the owner's new value, with no update of the reader", () => {
+    const calls: Array<string> = []
+    class GetInbox extends Query.Service<GetInbox>()("reads/GetInbox", {
+      args: { scope: Schema.String },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: "1 minute"
+    }) {
+      static readonly layer = this.toLayer(({ scope }) =>
+        Effect.sleep("10 millis").pipe(Effect.map(() => {
+          calls.push(scope)
+          return `Inbox ${scope}`
+        }))
+      )
+    }
+    const SessionMessage = UiSchema.TaggedEnum({ Switch: { scope: Schema.String } })
+    const Session = Component.define({
+      name: "Session",
+      model: Schema.String,
+      message: SessionMessage,
+      shares: { value: ({ model }) => model, receives: ["Switch"] }
+    }).make({
+      init: () => "a",
+      update: (_, message) => message.scope
+    })
+    const Inbox = Html.component({
+      name: "Inbox",
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: { session: Session },
+      queries: { inbox: { query: GetInbox, args: ($) => ({ scope: $.reads.session }) } }
+    }).make({
+      init: () => null,
+      update: {},
+      view: (h) => h.p(AsyncResult.isSuccess(h.queries.inbox) ? h.queries.inbox.value : "loading")
+    })
+    const Switcher = Html.component({
+      name: "Switcher",
+      model: Schema.Null,
+      message: SessionMessage
+    }).make({
+      init: () => null,
+      update: ($, message) => $.send(Session, message),
+      view: (h) => h.button.on("click", SessionMessage.Switch({ scope: "b" })).children("switch")
+    })
+    const App = Html.component({ name: "App", model: Schema.Null, message: Schema.Never }).make({
+      init: () => null,
+      update: {},
+      view: (h) => Session(h, { key: "s", view: () => h.div(Inbox(h, { key: "i" }), Switcher(h, { key: "w" })) })
+    })
+    return run(
+      GetInbox.layer,
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(App, {})
+        yield* load
+        assert.strictEqual(root.text(), "Inbox aswitch")
+        click(root, "switch")
+        yield* load
+        assert.strictEqual(root.text(), "Inbox bswitch")
+        assert.deepStrictEqual(calls, ["a", "b"])
+        // The log holds the owner's value only with the reader's Updates.
+        assert.throws(() => Story.fromLog(Inbox, root.log()).queries().inbox, /holds only from its first Update/)
+        assert.deepStrictEqual(updates(root.log(), "/App/Session[s]/Inbox[i]"), [])
+      })
+    )
+  })
+
+  it.effect("follows the owner in a story, reading an owner only where it is read", () => {
+    class GetInbox extends Query.Service<GetInbox>()("reads/GetInboxes", {
+      args: { scope: Schema.String },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: "1 minute"
+    }) {}
+    const Scopes = Component.define({
+      name: "Scopes",
+      model: Schema.Array(Schema.String),
+      message: Schema.Never,
+      shares: ({ model }) => model
+    }).make({ init: () => ["d"], update: ($) => $.model })
+    // An unread owner with required props must not need a default.
+    const Tenant = Component.define({
+      name: "Tenant",
+      props: Schema.Struct({ id: Schema.String }),
+      model: Schema.String,
+      message: Schema.Never,
+      shares: ({ model }) => model
+    }).make({ init: ($) => $.props.id, update: ($) => $.model })
+    const Message = UiSchema.TaggedEnum({ Changed: { scopes: Schema.Array(Schema.String) } })
+    const Inboxes = Component.define({
+      name: "Inboxes",
+      model: Schema.Array(Schema.String),
+      message: Message,
+      reads: { scopes: Scopes, tenant: Tenant },
+      queries: {
+        inboxes: {
+          queryMany: GetInbox,
+          args: ($) => $.reads.scopes.map((scope) => ({ scope })),
+          onChange: (_, changes) => Message.Changed({ scopes: changes.map((change) => change.args.scope) })
+        }
+      }
+    }).make({
+      init: () => [],
+      update: ($, { scopes }) => [...$.model, scopes.join(",")],
+      head: ({ queries }) => [Head.title(`${queries.inboxes.length}`)],
+      view: (h) => h.el("p")
+    })
+    assert.deepStrictEqual(Story.head(Inboxes, []), [Head.title("1")])
+    return Effect.gen(function*() {
+      const story = yield* Story.make(Inboxes, {})
+      story.shared(Scopes, ["a"]).loaded("inboxes", { scope: "a" }, "A")
+      // Pruning the last key still calls onChange with an empty change list.
+      story.shared(Scopes, [])
+      assert.deepStrictEqual(story.model, ["a", ""])
+      // Returning to an old key must not restore its keepPending mark.
+      story.shared(Scopes, ["b"]).keepPending("inboxes").shared(Scopes, ["c"]).shared(Scopes, ["b"])
+      assert.throws(() => story.send(Message.Changed({ scopes: [] })), /"inboxes" has no result/)
+      story.loaded("inboxes", { scope: "b" }, "B")
+    })
   })
 })

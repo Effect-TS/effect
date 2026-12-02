@@ -11,6 +11,7 @@ import { follow, fork, servicesOf } from "./fork.ts"
 import * as Kernel from "./kernel.ts"
 import type * as componentQueries from "./queries.ts"
 import * as queryCore from "./queryCore.ts"
+import { record as sharedRecord, sameRecord } from "./shared.ts"
 import * as subscriptionCore from "./subscriptions.ts"
 
 type Cache = queryCore.Cache
@@ -48,6 +49,8 @@ interface State {
   queued: boolean
   synced: boolean
   mounting: boolean
+  /** The owners' values the queries last ran with. */
+  reads: Component.SharedRecord | undefined
 }
 
 interface RunCommand {
@@ -162,7 +165,8 @@ const stateOf = (inst: Kernel.Instance): State => {
       seeds: undefined,
       queued: false,
       synced: false,
-      mounting: false
+      mounting: false,
+      reads: undefined
     }
     states.set(inst, made)
     ;(inst.closers ??= []).push(() => releaseAll(made))
@@ -309,6 +313,20 @@ export const first = (inst: Kernel.Instance): void => {
   endPass(inst)
 }
 
+const readsOf = (inst: Kernel.Instance) =>
+  inst.look === undefined ? undefined : sharedRecord(inst.component as never, inst.look)
+
+/**
+ * Reruns queries after shared values change, once the reader's props are final.
+ *
+ * @internal
+ */
+// oxlint-disable-next-line effect/no-unused-internal
+export const rendered = (inst: Kernel.Instance): void => {
+  const ran = states.get(inst)?.reads
+  if (ran !== undefined && !sameRecord(ran, readsOf(inst)!)) sync(inst)
+}
+
 const watch = (
   inst: Kernel.Instance,
   state: State
@@ -320,7 +338,8 @@ const watch = (
     declared = bound.context(
       inst.model,
       inst.props,
-      inst.results as componentQueries.Results | undefined
+      inst.results as componentQueries.Results | undefined,
+      state.reads = readsOf(inst)
     ).watches()
   } catch (error) {
     failWith(inst, error)
@@ -597,7 +616,8 @@ const writeResult = (
     message = bound.context(
       inst.model,
       inst.props,
-      inst.results as componentQueries.Results
+      inst.results as componentQueries.Results,
+      readsOf(inst)
     ).changed(
       entry.name,
       changes
@@ -628,7 +648,8 @@ const issueList = (
     args = bound.context(
       inst.model,
       inst.props,
-      inst.results as componentQueries.Results | undefined
+      inst.results as componentQueries.Results | undefined,
+      readsOf(inst)
     ).argsOf(
       field.name
     ).args

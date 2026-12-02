@@ -49,9 +49,10 @@ export const sync = (inst: Kernel.Instance): void => {
       readonly subscriptions: (
         model: unknown,
         props: unknown,
-        results: unknown
+        results: unknown,
+        shared: unknown
       ) => ReadonlyArray<Subscription.Subscription<any, any>>
-    }).subscriptions(inst.model, inst.props, inst.results)
+    }).subscriptions(inst.model, inst.props, inst.results, inst.look)
   } catch (error) {
     if (server !== undefined) throw error
     return Kernel.fail(inst, "subscription", Cause.die(error))
