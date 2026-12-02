@@ -273,6 +273,7 @@ import {
   collectBlockedReturns,
   deepest,
   focusable,
+  focusableSelector,
   focusedOf,
   isElement,
   isHTMLElement,
@@ -826,21 +827,19 @@ const TrackDialog = Mount.makeStream(
           pressed = event.pointerType
         }
       }
-      // A press's mousedown focuses the nearest focusable element around its
-      // target. In the portal outside the popup (the backdrop, the viewport,
-      // the modal layer) that is one around the portal, or the body when
-      // none is, which the reclaim doesn't take back, as focus can rest
-      // there: focus would leave the open modal. A touch's compatibility
-      // mousedown, after a dialog its long press opened, lands there too. A
-      // scrollbar press still scrolls.
+      // A press with any button focuses the closest focusable element around
+      // its target. From the backdrop or the viewport, that element is around
+      // the portal, or is the body, and the reclaim doesn't take focus back
+      // from either. Keep focus in the modal instead. This also covers a
+      // touch's compatibility mousedown after a long press opened the modal.
+      // A scrollbar press still scrolls.
       const onMouseDown = (event: MouseEvent) => {
-        if (!current.open || current.modal === false || event.defaultPrevented) {
-          return
-        }
         const target = event.target as Node | null
         if (
-          isElement(target) && target.closest(dialogPortal) === node &&
-          !popup().contains(target) && !onScrollbar(target, event)
+          current.open && current.modal !== false && isElement(target) &&
+          target.closest(dialogPortal) === node &&
+          !node.contains(target.closest(focusableSelector)) &&
+          !onScrollbar(target, event)
         ) event.preventDefault()
       }
       const onPointerEnd = (event: PointerEvent) => {
