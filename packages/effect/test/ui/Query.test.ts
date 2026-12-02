@@ -20,6 +20,7 @@ import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Query, QueryPersistence } from "effect/ui"
 import { TestHost, TestQuery } from "effect/ui/testing"
+import { vi } from "vitest"
 
 const User = Schema.Struct({ id: Schema.String, name: Schema.String })
 type User = typeof User.Type
@@ -127,7 +128,7 @@ const triggers = Effect.map(
 describe("Query", () => {
   it("makeSignal's set still delivers past a throwing listener, and rethrows its error in a microtask", () => {
     // Through `map`, so an extra argument such as the index is ignored.
-    const [signal]: Array<Query.SettableSignal> = [true].map(Query.makeSignal)
+    const [signal] = [true].map(Query.makeSignal)
     const seen: Array<boolean> = []
     signal.subscribe((value) => {
       if (!value) throw new Error("listener failed")
@@ -135,13 +136,9 @@ describe("Query", () => {
     signal.subscribe((value) => seen.push(value))
     // Captured, so the rethrow doesn't reach vitest as an uncaught error.
     const microtasks: Array<() => void> = []
-    const queueMicrotask = globalThis.queueMicrotask
-    globalThis.queueMicrotask = (task) => void microtasks.push(task)
-    try {
-      signal.set(false)
-    } finally {
-      globalThis.queueMicrotask = queueMicrotask
-    }
+    vi.stubGlobal("queueMicrotask", (task: () => void) => void microtasks.push(task))
+    signal.set(false)
+    vi.unstubAllGlobals()
     assert.deepStrictEqual(seen, [false])
     assert.strictEqual(microtasks.length, 1)
     assert.throws(microtasks[0], "listener failed")

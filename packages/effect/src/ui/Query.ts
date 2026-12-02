@@ -2448,7 +2448,6 @@ export interface SettableSignal extends Signal {
  *
  * **Details**
  *
- * - `set` with the current value does nothing.
  * - Listeners run in subscription order.
  * - A `set` inside a listener is delivered after the current change has
  *   reached every listener.
@@ -2487,7 +2486,7 @@ export interface SettableSignal extends Signal {
  * @category constructors
  * @since 4.2.0
  */
-export const makeSignal = (initial?: boolean): SettableSignal => queryCore.makeSignal(initial)
+export const makeSignal: (initial?: boolean) => SettableSignal = queryCore.makeSignal
 
 // -----------------------------------------------------------------------------
 // Problems

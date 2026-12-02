@@ -243,14 +243,9 @@ export const makeSourceSignal = (
   }
 }
 
-/**
- * A settable signal. A listener's throw goes to `report`, which by default
- * rethrows it in a microtask.
- *
- * @internal
- */
-export const makeSignal = (
-  initial = true,
+/** A settable signal; `report` as in `makeSourceSignal`. */
+const makeSettableSignal = (
+  initial: boolean,
   report?: (error: unknown) => void
 ): Query.SettableSignal => {
   let value = initial
@@ -273,6 +268,9 @@ export const makeSignal = (
   }
 }
 
+/** @internal */
+export const makeSignal = (initial = true): Query.SettableSignal => makeSettableSignal(initial)
+
 /**
  * A settable signal for the test harnesses: `set` rethrows a listener's
  * error, so a failing listener fails the test where the value was set.
@@ -280,7 +278,7 @@ export const makeSignal = (
  * @internal
  */
 export const makeTestSignal = (initial = true): Query.SettableSignal =>
-  makeSignal(initial, (error) => {
+  makeSettableSignal(initial, (error) => {
     throw error
   })
 
