@@ -202,6 +202,7 @@ import * as View from "../View.ts"
 import { Dialog, DialogDismissReason, DialogProps } from "./Dialog.ts"
 import { flag, idOf, withStyle } from "./internal/attributes.ts"
 import {
+  activeOf,
   byAttribute,
   elementOf,
   followPointer,
@@ -209,7 +210,8 @@ import {
   onPath,
   onRange,
   pathTo,
-  registerProperties
+  registerProperties,
+  rootOf
 } from "./internal/dom.ts"
 import { popupAttribute, trackKeyboard, TrackKeyboardArgs } from "./internal/drawerKeyboard.ts"
 import { modalOf } from "./internal/modal.ts"
@@ -803,10 +805,13 @@ const canSwipeFromEdge = (
   atSwipeEdge(element, direction)
 
 const selectedIn = (document: Document, root: HTMLElement): boolean => {
-  const active = document.activeElement as HTMLInputElement | null
+  // Focus in an open shadow root shows as its host in `root`'s tree.
+  const tree = rootOf(root)
+  const active = root.contains(tree.activeElement)
+    ? activeOf(tree) as HTMLInputElement | null
+    : null
   if (
-    (active?.localName === "input" || active?.localName === "textarea") &&
-    root.contains(active)
+    active?.localName === "input" || active?.localName === "textarea"
   ) {
     try {
       const { selectionEnd, selectionStart } = active

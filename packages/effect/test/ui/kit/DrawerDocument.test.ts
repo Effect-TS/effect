@@ -389,6 +389,30 @@ describe("Drawer in a document", { concurrent: false }, () => {
     )
   }
 
+  it.effect("a touch doesn't swipe while text is selected in a field in an open shadow root", () =>
+    Effect.gen(function*() {
+      const root = yield* mount({})
+      sized(popup(), 300, 200)
+      const field = popup().appendChild(document.createElement("div"))
+        .attachShadow({ mode: "open" })
+        .appendChild(document.createElement("input"))
+      field.value = "Hello"
+      field.focus()
+      field.setSelectionRange(1, 3)
+      const handle = document.getElementById("handle")!
+      swipeTouch(handle, [10, 10], [10, 150])
+      touch(handle, "touchend", 10, 150)
+      yield* tick
+      assert.isTrue(root.model()!.open)
+      assert.strictEqual(movement(), "0px")
+
+      field.setSelectionRange(3, 3)
+      swipeTouch(handle, [10, 10], [10, 150])
+      touch(handle, "touchend", 10, 150)
+      yield* tick
+      assert.include(root.model()!.events, "RequestedClose:swipe")
+    }))
+
   it.effect("takes the swipe back when the consumer keeps the drawer open", () =>
     Effect.gen(function*() {
       const root = yield* mount({ refuse: true })
