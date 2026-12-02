@@ -1,6 +1,7 @@
 import { Context, type Effect, Schema } from "effect"
 import { Component, Mount, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { Dialog as KitDialog } from "effect/ui/kit"
 import { Scene } from "effect/ui/testing"
 import { describe, expect, it } from "tstyche"
 import { Dialog, DialogEvents, type Item, Menu, type MenuEvents } from "../../../test/ui/html/fixtures/headless.ts"
@@ -203,6 +204,81 @@ describe("p.child", () => {
         return {}
       }
     })
+  })
+})
+
+describe("p.part over a base part", () => {
+  it("keeps the base's signature, types the builder by its tag and passes its arguments", () => {
+    const Styled = define().make({
+      init: () => 0,
+      update: ($) => $.model,
+      parts: (p) =>
+        p.child(KitDialog, {
+          props: { open: false },
+          parts: (dialog) =>
+            p.child(Menu, {
+              props: { items: p.props.items },
+              onEmit: (event) => Msg.Picked({ id: event.id }),
+              parts: (menu) => {
+                const popup = p.part(dialog.popup, (b) => b.class("popup").on("click", Msg.Closed()))
+                const portal = p.part(dialog.portal, (b) => b.class("portal"))
+                const title = p.part(dialog.title, (b) => b.class("title"))
+                const item = p.part(menu.item, (b, item) => {
+                  expect(item).type.toBe<Item>()
+                  return b.class(item.disabled === true ? "off" : "on")
+                })
+                expect(popup).type.toBe<typeof dialog.popup>()
+                expect(portal).type.toBe<typeof dialog.portal>()
+                expect(title).type.toBe<typeof dialog.title>()
+                expect(item).type.toBe<typeof menu.item>()
+                return { ...dialog, popup, portal, title, item }
+              }
+            })
+        })
+    })
+    Styled(h, {
+      props: { items: [] },
+      view: (styled) => {
+        expect(styled.popup).type.not.toBeCallableWith(h.span)
+        expect(styled.title).type.toBeCallableWith(h.h3)
+        expect(styled.item).type.not.toBeCallableWith(h.li)
+        return h.div(styled.portal(h.div)?.children(styled.popup(h.div.class("wide"))))
+      }
+    })
+  })
+
+  it("an untagged base gives the host-neutral builder", () => {
+    define().make({
+      init: () => 0,
+      update: ($) => $.model,
+      parts: (p) =>
+        p.child(Dialog, {
+          props: { label: "Confirm" },
+          onEmit: () => Msg.Closed(),
+          parts: (dialog) => {
+            const close = p.part(dialog.close, (b) => {
+              expect(b).type.toBe<View.ContainerBuilder<typeof Msg.Type>>()
+              return b
+            })
+            expect(close).type.toBe<typeof dialog.close>()
+            return { close }
+          }
+        })
+    })
+  })
+
+  it("the component requires what both layers do", () => {
+    const Combo = define().make({
+      init: () => 0,
+      update: ($) => $.model,
+      parts: (p) =>
+        p.child(Timed, {
+          parts: (timed) => ({
+            clock: p.part(timed.clock, (b) => b.onMount(MarkSeen().pipe(Mount.map(() => Component.noop))))
+          })
+        })
+    })
+    expect<Component.Headless.Requirements<typeof Combo>>().type.toBe<Clock | Tracker>()
   })
 })
 

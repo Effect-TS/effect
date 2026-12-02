@@ -1948,6 +1948,25 @@ export interface PartsHelper<Msg, Props, V extends View.Elements> {
     ) => View.ElementBuilder<Msg, R2, any, any, any>
   ): View.Part<string, Args, R2>
   /**
+   * A part that applies `base`, such as a child's part, and then decorates
+   * what it returned as this component's own layer. It takes and returns
+   * what `base` does, so a wrapper restates no signature.
+   *
+   * **Details**
+   *
+   * `decorate` gets an empty builder of `base`'s tag, bound to this
+   * component's message type, and the arguments after the consumer's
+   * builder, which `base` gets too. When `base` returns `undefined`, so
+   * does the part, and `decorate` doesn't run.
+   */
+  part<P extends BasePart, R2 = never>(
+    base: P,
+    decorate: (
+      builder: BasePartBuilder<View.Tags<V, Msg>, Msg, PartTag<Parameters<P>[0]>>,
+      ...args: BasePartArgs<P>
+    ) => View.ElementBuilder<Msg, R2, any, any, any>
+  ): [R2] extends [never] ? P : P & { readonly "~R"?: (_: never) => View.PartRequirements<P> | R2 }
+  /**
    * Declares a headless child that this component owns, and turns the
    * child's parts into the ones the consumer gets. `parts` returns it in
    * place of a record.
@@ -2097,6 +2116,16 @@ export declare namespace Composed {
   export type Shares<P> = P extends Composed<infer _Parts, infer _R, infer Sh> ? Sh
     : never
 }
+
+/** A part `p.part` can decorate: a function that takes a builder first. */
+type BasePart = (builder: any, ...args: Array<any>) => unknown
+
+/** The builder of a decorated part's tag, or the host-neutral one when the tag isn't in the vocabulary. */
+type BasePartBuilder<T, Msg, Tag extends string> = [Tag] extends [keyof T] ? PartBuilder<T[Tag]>
+  : View.ContainerBuilder<Msg>
+
+/** What a decorated part takes after the builder. */
+type BasePartArgs<P extends BasePart> = Parameters<P> extends [any, ...infer Args] ? Args : never
 
 /**
  * The chain type of a tag's root builder: what a part's `decorate` gets.
@@ -4796,7 +4825,9 @@ const finish = (
             id: (name: string, key?: string | number) => View.idOf(owner.path, name, key),
             part: (...args: ReadonlyArray<any>) =>
               typeof args[0] === "function"
-                ? View.makePart(owner, undefined, args[0])
+                ? typeof args[1] === "function"
+                  ? View.decoratePart(owner, args[0], args[1])
+                  : View.makePart(owner, undefined, args[0])
                 : View.makePart(
                   owner,
                   typeof args[0] === "string" ? [args[0]] : args[0],

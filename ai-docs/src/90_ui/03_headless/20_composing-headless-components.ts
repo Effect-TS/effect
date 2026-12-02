@@ -52,16 +52,19 @@ export const TagPicker = Html.component({
   // consumer's closure type is inferred from what it returns.
   parts: (p, model) => {
     const picked = new Set(p.props.tags)
+    // Only the tags not picked yet are offered.
+    const offered = p.props.options.filter((option) => !picked.has(option.id))
     return p.child(Listbox, {
-      // Only the tags not picked yet are offered.
-      props: {
-        options: p.props.options.filter((option) => !picked.has(option.id)),
-        selected: null
-      },
+      props: { options: offered, selected: null },
       onEmit: { Picked: ({ id }) => TagPickerMessage.PickedTag({ id }) },
       parts: (listbox) => ({
         // Pass the Listbox's parts through as they are, beside our own.
         ...listbox,
+        // `p.part(base, decorate)` adds a layer of our own on top of a
+        // Listbox part. It keeps the part's signature, tag check and
+        // arguments, and anything `decorate` adds, handlers included,
+        // belongs to the TagPicker.
+        trigger: p.part(listbox.trigger, (b) => b.disabled(offered.length === 0)),
         tags: p.props.options.filter((option) => picked.has(option.id)),
         announced: model.announced,
         remove: p.part(

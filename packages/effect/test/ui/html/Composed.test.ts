@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Schema } from "effect"
-import { UiSchema } from "effect/ui"
+import { UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
 import { Locator, Scene, Story, TestHost } from "effect/ui/testing"
@@ -250,6 +250,61 @@ describe("p.child", () => {
       )
       assert.deepStrictEqual(failures(refused), ["/App/Owner[] view"])
       assert.strictEqual(refused.text(), "owner down")
+    }).pipe(provideHost))
+})
+
+const StyledMessage = UiSchema.TaggedEnum({ Clicked: {}, Closed: {} })
+
+const Styled = Html.component({
+  name: "Styled",
+  model: Schema.Array(Schema.String),
+  message: StyledMessage
+}).make({
+  init: () => [],
+  update: ($, message) => [...$.model, message._tag],
+  parts: (p, log) =>
+    p.child(Dialog, {
+      props: { label: "Styled" },
+      onEmit: () => StyledMessage.Closed(),
+      parts: (dialog) => ({
+        log,
+        trigger: p.part(dialog.trigger, (b) => b.class("btn").on("click", StyledMessage.Clicked())),
+        title: p.part(
+          <B extends View.PartTarget<"h2">>(element: B) => dialog.open ? dialog.title(element) : undefined,
+          (b) => b.class("title")
+        )
+      })
+    })
+})
+
+describe("p.part over a base part", () => {
+  it.effect("decorates what the base returned as the declaring component's layer, and keeps undefined", () =>
+    Effect.gen(function*() {
+      const root = yield* TestHost.mount(
+        Html.component({ name: "App", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) =>
+            Styled(h, {
+              view: (styled) =>
+                h.div(
+                  styled.trigger(h.button.class("wide")).children("Open"),
+                  styled.title(h.h2)?.children("Title"),
+                  h.p.children("log " + styled.log.join(","))
+                )
+            })
+        }),
+        {}
+      )
+      assert.strictEqual(element(root, "Open").attrs.class, "wide btn")
+      assert.strictEqual(root.text(), "Openlog ")
+      Locator.fire(element(root, "Open"), "click")
+      yield* TestHost.settle
+      assert.deepStrictEqual(updates(root), [
+        "/App/Styled[]/Dialog[] DomEvent Open",
+        "/App/Styled[] DomEvent Clicked"
+      ])
+      assert.strictEqual(element(root, "Title").attrs.class, "title")
     }).pipe(provideHost))
 })
 

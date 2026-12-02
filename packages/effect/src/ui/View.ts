@@ -1185,6 +1185,24 @@ export const makePart = (
 }
 
 /**
+ * A part that applies `base`, then a part of `owner` made from `decorate`
+ * to what `base` returned, unless that's `undefined`.
+ *
+ * @internal
+ */
+export const decoratePart = (
+  owner: Owner,
+  base: (target: PartTarget<any>, ...args: ReadonlyArray<any>) => any,
+  decorate: (builder: any, ...args: ReadonlyArray<any>) => ElementBuilder<any, any, any, any>
+): Part<any, any, any> => {
+  const own = makePart(owner, undefined, decorate)
+  return (target: PartTarget<any>, ...args: ReadonlyArray<any>): any => {
+    const out = base(target, ...args)
+    return out === undefined ? out : own(out, ...args)
+  }
+}
+
+/**
  * `record` with `name` set to `value` as its last entry, or without `name`
  * when `value` is `undefined`.
  */
