@@ -5434,11 +5434,16 @@ function bypassPass(
   const run = (
     accept: (input: unknown, options: SchemaAST.ParseOptions) => boolean
   ): SchemaAST.Declaration["run"] =>
-  () =>
-  (input, _ast, options) => accept(input, options) ? InternalParserProtocol.sameExit : parse(input, options)
+  ([parameter]) => {
+    // The bypass relies on the binary layer around this declaration. `toType`
+    // removes that layer and strips the parameter's encoding with it.
+    const bypass = parameter.encoding !== undefined
+    return (input, _ast, options) =>
+      bypass && accept(input, options) ? InternalParserProtocol.sameExit : parse(input, options)
+  }
   return Schema.make(
     new SchemaAST.Declaration(
-      [type.ast],
+      [Schema.encodeTo(Schema.Unknown)(type).ast],
       run(decodeAccept),
       { identifier: "binary value" },
       undefined,
@@ -5502,8 +5507,7 @@ function withExitSuccessDecode(target: Schema.Constraint, trusted: Trusted): Sch
 }
 
 // An exact schema is fully validated by the binary layer in both directions, so
-// this target adds nothing, except under `onExcessProperty: "error"`. It is not
-// a sound `Schema.is` guard, which is why only {@link toCodecDirect} uses it.
+// this target adds nothing, except under `onExcessProperty: "error"`.
 function passThrough(target: Schema.Constraint): Schema.Constraint {
   return bypassPass(target, reportsExcess, reportsExcess)
 }
