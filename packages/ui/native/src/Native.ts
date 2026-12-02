@@ -15,6 +15,7 @@ import * as Data from "effect/Data"
 import * as Component from "effect/ui/Component"
 import * as Renderer from "effect/ui/Renderer"
 import * as View from "effect/ui/View"
+import { hostedEvents } from "./internal/hosted.ts"
 import { kinds } from "./internal/kinds.ts"
 import type { NativeNode, UIManager } from "./NativeHost.ts"
 
@@ -1536,10 +1537,6 @@ export const defineView = /* @__NO_SIDE_EFFECTS__ */ <
   const builder = make()
   kinds.set(builder.tag, kind)
   return builder
-}
-
-const hostedEvents: ViewKind["events"] = {
-  topHostedEvent: (node, event: { name: string; payload: unknown }, host) => host.fire(node, event.name, event.payload)
 }
 
 /**
