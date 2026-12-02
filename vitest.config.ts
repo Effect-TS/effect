@@ -224,7 +224,7 @@ export default defineConfig({
       ...project("@effect/vitest-provide", "packages/vitest", true, {
         test: {
           include: ["test/arbitrary-configuration.test.ts"],
-          provide: { "effect/Arbitrary/CheckDefaults": { runs: 7 } }
+          provide: { "effect/Arbitrary/CheckDefaults": { runs: 7, size: undefined } }
         }
       }),
       ...project("@effect/sql-clickhouse", "packages/sql/clickhouse"),

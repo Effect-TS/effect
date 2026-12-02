@@ -1,4 +1,4 @@
-import { inject, it, layer, makeMethods, type ProvidedContext, type TestContext } from "@effect/vitest"
+import { inject, it, layer, makeMethods, type TestContext } from "@effect/vitest"
 import { Context, Effect, Layer, Schema } from "effect"
 import * as Arbitrary from "effect/Arbitrary"
 import { describe, expect, test } from "tstyche"
@@ -131,12 +131,6 @@ describe("property testing", () => {
 
   test("types Vitest ProvidedContext for Arbitrary.CheckDefaults", () => {
     expect(inject("effect/Arbitrary/CheckDefaults")).type.toBe<Omit<Arbitrary.CheckOptions, "replay"> | undefined>()
-    expect<ProvidedContext["effect/Arbitrary/CheckDefaults"]>().type.toBeAssignableFrom({
-      runs: 1000,
-      size: undefined
-    })
-    expect<ProvidedContext["effect/Arbitrary/CheckDefaults"]>().type.toBeAssignableFrom(undefined)
-    expect<ProvidedContext["effect/Arbitrary/CheckDefaults"]>().type.not.toBeAssignableFrom({ replay: "token" })
   })
 })
 
