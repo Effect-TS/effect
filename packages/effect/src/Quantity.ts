@@ -461,8 +461,10 @@ class Lexicon extends internal.Value {
   readonly parsedQuantities = new Map<string, Result.Result<Quantity, QuantityError>>()
   // How numbers are written and read, and its pattern for amounts
   readonly notation: Notation
-  readonly amount: RegExp
   readonly largestScale: number
+  // Built on first use: a profile pays only for what it does
+  pattern: RegExp | undefined = undefined
+  writer: ((self: QuantityImpl) => string) | undefined = undefined
   constructor(
     dimensions: ReadonlyArray<string>,
     tokens: ReadonlyMap<string, Unit>,
@@ -475,7 +477,6 @@ class Lexicon extends internal.Value {
     this.tokens = tokens
     this.names = names
     this.notation = notation
-    this.amount = amountPattern(notation)
     let largest = 0
     for (const [, unit] of tokens) largest = Math.max(largest, Math.abs(unit.scale))
     this.largestScale = largest
@@ -1059,7 +1060,7 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
   if (input.length > read.maximumLength) {
     return invalid(`the text is longer than the maximum of ${read.maximumLength} characters`)
   }
-  const match = lexicon.amount.exec(input)
+  const match = (lexicon.pattern ??= amountPattern(lexicon.notation)).exec(input)
   if (match === null) return invalid(`invalid amount ${JSON.stringify(input)}`)
   const [, sign, integer = "", fraction = "", e, power, superscript, rest] = match
   const digits = (lexicon.notation.group === "" ? integer : integer.replace(/\D/g, "")) + fraction
@@ -2895,52 +2896,87 @@ const tokenOf = (lexicon: Lexicon, unit: Unit): string | undefined => {
 }
 
 // The unit the notation writes `self` in
-const chosenUnit = (lexicon: Lexicon, self: QuantityImpl): Unit => {
-  const choice = lexicon.notation.unit
-  if (choice === "as-is") return self.unit
-  const base = uncheckedUnit(self.unit.dimension, 0)
-  if (choice === "base") return base
-  if (choice === "compact") return compactUnit(lexicon, self) ?? base
-  const dimension = self.unit.dimension
-  const key = Dimension.isDimensionless(dimension) ? dimensionlessKey : Dimension.format(dimension)
-  // Own properties only: a dimension may be named like a prototype property
-  return Object.hasOwn(choice, key) ? lexicon.tokens.get(choice[key])! : self.unit
-}
 
-const writeQuantity = (lexicon: Lexicon, self: Quantity): string => {
-  const quantity = self as QuantityImpl
-  let unit = chosenUnit(lexicon, quantity)
-  let token = tokenOf(lexicon, unit)
-  if (token === undefined) {
-    // No token names the unit: the base unit, named or written with the dimension's normal form
-    unit = uncheckedUnit(unit.dimension, 0)
-    token = tokenOf(lexicon, unit)
-    if (token === undefined && !Dimension.isDimensionless(unit.dimension)) {
-      const text = Dimension.format(unit.dimension)
-      const read = attempt(() => readUnit(lexicon, text))
-      if (Result.isFailure(read) || !UnitEquivalence(read.success, unit)) {
-        return invalid(`the vocabulary cannot write the unit ${formatUnit(self.unit)}`)
-      }
-      token = text
+const writeQuantity = (lexicon: Lexicon, self: Quantity): string =>
+  (lexicon.writer ??= makeWriter(lexicon))(self as QuantityImpl)
+
+// The unit to write `unit` in and its token: its own, else the base unit's, else the dimension's normal form
+const resolveUnit = (lexicon: Lexicon, unit: Unit): readonly [Unit, string | undefined] => {
+  const token = tokenOf(lexicon, unit)
+  if (token !== undefined) return [unit, token]
+  const base = uncheckedUnit(unit.dimension, 0)
+  const baseToken = tokenOf(lexicon, base)
+  if (baseToken !== undefined || Dimension.isDimensionless(base.dimension)) return [base, baseToken]
+  // The normal form reads back when each of its names is a token for that very base dimension
+  for (const [name] of base.dimension.exponents) {
+    const named = lexicon.tokens.get(name)
+    if (named === undefined || named.scale !== 0 || !Dimension.Equivalence(named.dimension, Dimension.make(name))) {
+      return invalid(`the vocabulary cannot write the unit ${formatUnit(unit)}`)
     }
   }
+  return [base, Dimension.format(base.dimension)]
+}
+
+// Digits without separators: the common case, with no grouping work at all
+const plainAmount = (decimal: string) => (digits: Digits, exponent: number): string => {
+  if (exponent === 0) return String(digits)
+  const negative = digits < 0
+  const text = String(negative ? -digits : digits)
+  const sign = negative ? "-" : ""
+  if (exponent > 0) return sign + text + "0".repeat(exponent)
+  const whole = text.length + exponent
+  return whole > 0
+    ? sign + text.slice(0, whole) + decimal + text.slice(whole)
+    : sign + "0" + decimal + "0".repeat(-whole) + text
+}
+
+// A writer assembled once per profile from the pieces its options need
+const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
   const notation = lexicon.notation
-  const exponent = exponentIn(quantity, unit)
+  const digitsOf = notation.group === ""
+    ? plainAmount(notation.decimal)
+    : (digits: Digits, exponent: number) => writeAmount(digits, exponent, notation)
   const precision = notation.precision
-  let amount: string
-  if (precision === undefined) {
-    const e = strip(quantity.digits, exponent)
-    amount = writeAmount(strippedDigits, e, notation)
-  } else {
-    const d = quantity.digits
-    const k = exponent + precision.scale
-    // Fast path: plain-number digits padded by a power of ten, as most amounts are
-    const digits = typeof d === "number" && k >= 0 && k < 16 && Number.isSafeInteger(d * powersOfTen[k])
-      ? d * powersOfTen[k]
-      : divideShifted(d, k, 1, precision.mode)
-    amount = writeAmount(digits, -precision.scale, notation)
+  const amountOf = precision === undefined
+    ? (digits: Digits, exponent: number) => {
+      // `strip` fills the register first; reading it in the same argument list would see the old value
+      const e = strip(digits, exponent)
+      return digitsOf(strippedDigits, e)
+    }
+    : (digits: Digits, exponent: number) => {
+      const k = exponent + precision.scale
+      // Plain-number digits padded by a power of ten need no division
+      const padded = typeof digits === "number" && k >= 0 && k < 16 ? digits * powersOfTen[k] : NaN
+      return digitsOf(
+        Number.isSafeInteger(padded) ? padded : divideShifted(digits, k, 1, precision.mode),
+        -precision.scale
+      )
+    }
+  const choice = notation.unit
+  const unitOf: (self: QuantityImpl) => Unit = choice === "as-is"
+    ? (self) => self.unit
+    : choice === "base"
+    ? (self) => uncheckedUnit(self.unit.dimension, 0)
+    : choice === "compact"
+    ? (self) => compactUnit(lexicon, self) ?? uncheckedUnit(self.unit.dimension, 0)
+    : (self) => {
+      const dimension = self.unit.dimension
+      const key = Dimension.isDimensionless(dimension) ? dimensionlessKey : Dimension.format(dimension)
+      // Own properties only: a dimension may be named like a prototype property
+      return Object.hasOwn(choice, key) ? lexicon.tokens.get(choice[key])! : self.unit
+    }
+  const resolved = new Map<Unit, readonly [Unit, string | undefined]>()
+  const space = notation.space
+  return (self) => {
+    const chosen = unitOf(self)
+    let entry = resolved.get(chosen)
+    if (entry === undefined) {
+      entry = resolveUnit(lexicon, chosen)
+      if (resolved.size < parsedLimit) resolved.set(chosen, entry)
+    }
+    const amount = amountOf(self.digits, exponentIn(self, entry[0]))
+    return entry[1] === undefined ? amount : amount + space + entry[1]
   }
-  return token === undefined ? amount : amount + notation.space + token
 }
 
 /**
