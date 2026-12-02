@@ -1193,7 +1193,7 @@ const TrackSwipe = Mount.makeStream(
           ) return
           if (
             canStart(event.target) === null ||
-            onPath(event, noSwipe + ",[" + contentAttribute + "]") ||
+            onPath(event, node, noSwipe + ",[" + contentAttribute + "]") ||
             scrollableAncestor(event, node, isHorizontal(args.direction)) !==
               null
           ) return
@@ -1228,7 +1228,7 @@ const TrackSwipe = Mount.makeStream(
           const cross = "[" + ignoreAttribute + "=\"" +
             (horizontal ? "y" : "x") + "\"]"
           if (
-            onPath(event, "[" + ignoreAttribute + "]:not(" + cross + ")") ||
+            onPath(event, node, "[" + ignoreAttribute + "]:not(" + cross + ")") ||
             selectedIn(document, node)
           ) return
           const scrollTarget = scrollTargetOf(event, node, horizontal)
@@ -1239,7 +1239,7 @@ const TrackSwipe = Mount.makeStream(
             lastY: first.clientY,
             scrollTarget,
             cross: scrollTargetOf(event, node, !horizontal) !== null ||
-              onPath(event, cross),
+              onPath(event, node, cross),
             allowSwipe: scrollTarget !== null &&
                 !atSwipeEdge(scrollTarget, args.direction)
               ? false

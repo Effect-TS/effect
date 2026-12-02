@@ -90,10 +90,16 @@ export const isHTMLElement = (node: unknown): node is HTMLElement => {
 export const elementOf = (target: EventTarget | null): Element | null =>
   isElement(target) ? target : (target as Node | null)?.parentElement ?? null
 
-// Whether an element the event passed through matches `selector`. Unlike
-// `target.closest`, it sees into open shadow roots, whose events show the host.
-export const onPath = (event: Event, selector: string): boolean =>
-  event.composedPath().some((target) => isElement(target) && target.matches(selector))
+// Whether an element the event passed through, from its target up to and
+// including `node`, matches `selector`. Unlike `target.closest`, it sees into
+// open shadow roots, whose events show the host.
+export const onPath = (event: Event, node: Node, selector: string): boolean => {
+  for (const target of event.composedPath()) {
+    if (isElement(target) && target.matches(selector)) return true
+    if (target === node) return false
+  }
+  return false
+}
 
 export const perDocument = <A>(
   make: (document: Document) => A

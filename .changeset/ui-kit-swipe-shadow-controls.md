@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Stop a drag from a button, link, form control or `data-swipe-ignore` element inside an open shadow root from starting a swipe on `Toast`, `Drawer` or `Swipe`.
+`Toast`, `Drawer` and `Swipe` now ignore a drag that starts on a control or `data-swipe-ignore` element inside an open shadow root, as they already do for one in the light DOM.

@@ -533,12 +533,15 @@ describe("ToastProvider", { concurrent: false }, () => {
         t1.style.getPropertyValue("--toast-swipe-movement-x"),
         ""
       )
-      // The shadow root's other content swipes.
+      // The shadow root's other content swipes, even inside an ignored
+      // element, which only stops a swipe outside the toast.
       const text = shadow.appendChild(document.createElement("span"))
+      t1.parentElement!.setAttribute("data-swipe-ignore", "")
       drag(text, 30, 20)
       yield* tick
       assert.strictEqual(t1.getAttribute("data-swiping"), "")
       release(text, 30)
+      t1.parentElement!.removeAttribute("data-swipe-ignore")
       shadow.host.remove()
 
       // A 30px flick after a pause: the speed is the release's.

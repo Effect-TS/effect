@@ -151,7 +151,7 @@ export const swipe = (
   const onPointerDown = (down: PointerEvent) => {
     if (
       stop !== undefined || down.button !== 0 ||
-      onPath(down, noSwipe)
+      onPath(down, node, noSwipe)
     ) return
     const samples = velocity()
     record(samples, { x: 0, y: 0 }, down.timeStamp)
