@@ -55,6 +55,7 @@ import * as UrlParams from "../http/UrlParams.ts"
 import * as Layer from "../Layer.ts"
 import * as Redacted from "../Redacted.ts"
 import * as Schema from "../Schema.ts"
+import * as Tracer from "../Tracer.ts"
 import * as ClientAuth from "./ClientAuth.ts"
 import type * as Dpop from "./Dpop.ts"
 import { fromConfig } from "./internal/config.ts"
@@ -66,6 +67,7 @@ import {
   isRecord,
   matchesIssuer,
   nonceCache,
+  noRedirect,
   optionalString,
   parseEndpoint,
   readJson,
@@ -164,8 +166,13 @@ export interface Tokens {
 }
 
 /**
- * Callback parameters: the callback URL, or its query or `form_post` body
- * parameters.
+ * Callback parameters: a callback URL (absolute or `/`-prefixed path), or
+ * parsed query or `form_post` parameters.
+ *
+ * **Details**
+ *
+ * Strings are parsed as callback URLs. Pass a raw `form_post` body as
+ * `new URLSearchParams(body)`.
  *
  * @stability unstable
  * @category models
@@ -188,8 +195,9 @@ export class Client extends Context.Service<Client, {
   /**
    * Builds an authorization URL with a fresh `state` and PKCE `S256`
    * challenge. `parameters` are added to the URL, for example `prompt` or
-   * `resource`; parameters the client sets, and `code_verifier`, are
-   * rejected. Fails when the server requires pushed authorization requests.
+   * `resource`; parameters the client sets, `code_verifier`, and client
+   * credentials are rejected. Fails when the server requires pushed
+   * authorization requests.
    */
   readonly authorize: (options: {
     readonly redirectUri: string
@@ -346,7 +354,7 @@ const discoverWith = Effect.fnUntraced(function*(
     status = response.status
     if (status !== 200) continue
     const body = yield* readJson(response)
-    if (!isRecord(body) || !optionalString(body.jwks_uri)) {
+    if (!isRecord(body) || !optionalString(body.jwks_uri ?? undefined)) {
       return yield* requestFailed("discovery", "The discovery document is invalid", status)
     }
     const invalid = invalidEndpoint(body)
@@ -363,7 +371,7 @@ const requiredEndpoints = ["issuer", "token_endpoint"]
 const optionalEndpoints = ["authorization_endpoint", "revocation_endpoint", "userinfo_endpoint"]
 
 const invalidEndpoint = (server: Readonly<Record<string, unknown>>): string | undefined => {
-  const key = [...requiredEndpoints, ...optionalEndpoints.filter((key) => server[key] !== undefined)]
+  const key = [...requiredEndpoints, ...optionalEndpoints.filter((key) => server[key] != null)]
     .find((key) => parseEndpoint(server[key]) === undefined)
   return key === undefined ? undefined : `The ${key} is not an HTTPS URL`
 }
@@ -372,10 +380,13 @@ const supportsDpopAlgorithm = (metadata: AuthorizationServer, signer: Dpop.Signe
   !Array.isArray(metadata.dpop_signing_alg_values_supported) ||
   metadata.dpop_signing_alg_values_supported.includes(signer.algorithm)
 
-// Extension parameters must not override generated values or expose the verifier.
+// Extension parameters must not override generated values or expose secrets.
 const reservedParameters = [
   "response_type",
   "client_id",
+  "client_secret",
+  "client_assertion",
+  "client_assertion_type",
   "redirect_uri",
   "scope",
   "state",
@@ -385,16 +396,15 @@ const reservedParameters = [
   "dpop_jkt"
 ]
 
-// A redirect must not re-send client credentials.
-const noRedirect = Effect.provideService(HttpClient.FollowRedirectsEnabled, false)
-
 const randomString = (random: SecureRandom.SecureRandom["Service"]) =>
   Effect.map(random.randomBytes(32), Base64Url.encode)
 
 const callbackParams = (input: CallbackInput): ReadonlyArray<readonly [string, string]> | undefined => {
   if (typeof input === "string") {
     try {
-      input = new URL(input, "http://localhost")
+      input = input.startsWith("/") && !input.startsWith("//")
+        ? new URL(input, "http://localhost")
+        : new URL(input)
     } catch {
       return undefined
     }
@@ -424,7 +434,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
     : options.transformClient(yield* HttpClient.HttpClient)
   const random = yield* SecureRandom.SecureRandom
   const digest = yield* Digest.Digest
-  const authContext = yield* Effect.context<R>()
+  const authContext = Context.omit(Tracer.ParentSpan)(yield* Effect.context<R>()) as Context.Context<R>
   const clientAuth: ClientAuth.ClientAuth<R> = options.clientAuth ?? ClientAuth.none
   const defaultDpop = options.dpop
   const clientId = options.clientId
@@ -444,7 +454,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
   ) {
     const metadata = yield* server
     const url = endpoint === "token" ? metadata.token_endpoint : metadata.revocation_endpoint
-    if (url === undefined) {
+    if (url == null) {
       return yield* requestFailed(endpoint, `The authorization server has no ${endpoint} endpoint`)
     }
     if (dpopSigner !== undefined && !supportsDpopAlgorithm(metadata, dpopSigner)) {
@@ -499,14 +509,20 @@ export const make = Effect.fnUntraced(function*<R = never>(
     }
     const { body, dpopNonce: responseNonce, status } = result
     // Some servers send an error with status 200.
-    if (status < 200 || status >= 300 || !isRecord(body) || body.error !== undefined) {
+    if (status < 200 || status >= 300 || !isRecord(body) || body.error != null) {
       return yield* errorResponse("token", body, status, responseNonce)
     }
     const { access_token, token_type, expires_in, refresh_token, id_token, scope, ...extra } = body
-    const expiresIn = typeof expires_in === "string" ? Number(expires_in) : expires_in
+    const rawExpiresIn = expires_in ?? undefined
+    const expiresIn = typeof rawExpiresIn === "string"
+      ? rawExpiresIn.trim() === "" ? Number.NaN : Number(rawExpiresIn)
+      : rawExpiresIn
+    const refreshToken = refresh_token ?? undefined
+    const idToken = id_token ?? undefined
+    const tokenScope = scope ?? undefined
     if (
-      typeof access_token !== "string" || typeof token_type !== "string" || !optionalString(refresh_token) ||
-      !optionalString(id_token) || !optionalString(scope) ||
+      typeof access_token !== "string" || typeof token_type !== "string" || !optionalString(refreshToken) ||
+      !optionalString(idToken) || !optionalString(tokenScope) ||
       (expiresIn !== undefined && (typeof expiresIn !== "number" || !Number.isFinite(expiresIn)))
     ) {
       return yield* requestFailed("token", "The token response is invalid", status)
@@ -518,9 +534,9 @@ export const make = Effect.fnUntraced(function*<R = never>(
       accessToken: Redacted.make(access_token),
       tokenType: token_type,
       expiresAt: expiresIn === undefined ? undefined : (yield* Clock.currentTimeMillis) + expiresIn * 1000,
-      refreshToken: refresh_token === undefined ? undefined : Redacted.make(refresh_token),
-      idToken: id_token === undefined ? undefined : Redacted.make(id_token),
-      scope,
+      refreshToken: refreshToken === undefined ? undefined : Redacted.make(refreshToken),
+      idToken: idToken === undefined ? undefined : Redacted.make(idToken),
+      scope: tokenScope,
       ...(responseNonce === undefined ? {} : { dpopNonce: responseNonce }),
       extra
     } satisfies Tokens
@@ -542,7 +558,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
     server,
     authorize: Effect.fnUntraced(function*(authorizeOptions) {
       const metadata = yield* server
-      if (metadata.authorization_endpoint === undefined) {
+      if (metadata.authorization_endpoint == null) {
         return yield* requestFailed("authorization", "The authorization server has no authorization endpoint")
       }
       if (metadata.require_pushed_authorization_requests === true) {

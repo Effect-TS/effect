@@ -96,7 +96,7 @@ const dpopError = (description: string, cause?: unknown): OAuthError.OAuthError 
 const dpopFailed = (description: string, cause?: unknown) =>
   fail(new OAuthError.ClientAuthFailed({ description, cause }))
 
-const extractPublicJwk = (jwk: Jwk.PrivateJwk): Jwk.PublicJwk => {
+const extractPublicJwk = (jwk: Jwk.PrivateJwk | Jwk.PublicJwk): Jwk.PublicJwk => {
   switch (jwk.kty) {
     case "RSA":
       return { kty: "RSA", n: jwk.n, e: jwk.e }
@@ -112,10 +112,12 @@ const extractPublicJwk = (jwk: Jwk.PrivateJwk): Jwk.PublicJwk => {
  *
  * **Details**
  *
- * Exports only the minimal public JWK coordinates (`kty` plus `n`/`e`,
- * `crv`/`x`/`y`, or `crv`/`x`), wipes temporary private JWK material, computes
- * the RFC 7638 `SHA-256` thumbprint, and uses each caller's `Clock` when
- * signing proofs.
+ * Pass `options.publicKey` (a matching `Jwk.PublicKey` or `Jwk.PublicJwk`)
+ * when using a non-extractable private key, such as a WebCrypto `CryptoKey`
+ * held in IndexedDB. Otherwise, the minimal public JWK coordinates (`kty` plus
+ * `n`/`e`, `crv`/`x`/`y`, or `crv`/`x`) are exported from `privateKey` and
+ * temporary private JWK material is wiped immediately. Computes the RFC 7638
+ * `SHA-256` thumbprint and uses each caller's `Clock` when signing proofs.
  *
  * **Example** (Minting a DPoP proof)
  *
@@ -143,7 +145,10 @@ const extractPublicJwk = (jwk: Jwk.PrivateJwk): Jwk.PublicJwk => {
  * @since 4.2.0
  */
 export const make = Effect.fnUntraced(function*(
-  privateKey: Jwk.PrivateKey
+  privateKey: Jwk.PrivateKey,
+  options?: {
+    readonly publicKey?: Jwk.PublicKey | Jwk.PublicJwk | undefined
+  }
 ): Effect.fn.Return<
   Signer,
   OAuthError.OAuthError,
@@ -155,12 +160,30 @@ export const make = Effect.fnUntraced(function*(
   const digest = Context.get(cryptoContext, Digest.Digest)
   const random = Context.get(cryptoContext, SecureRandom.SecureRandom)
 
-  const exported = yield* Jwk.exportPrivate(privateKey).pipe(
-    Effect.mapError((cause) => dpopError("Could not export DPoP public key parameters", cause))
-  )
-  const publicJwk = yield* Effect.sync(() => extractPublicJwk(Redacted.value(exported))).pipe(
-    Effect.ensuring(Effect.sync(() => Redacted.wipeUnsafe(exported)))
-  )
+  let publicJwk: Jwk.PublicJwk
+  const suppliedPublicKey = options?.publicKey
+  if (suppliedPublicKey !== undefined) {
+    if ("_tag" in suppliedPublicKey) {
+      if (suppliedPublicKey.algorithm !== privateKey.algorithm) {
+        return yield* dpopFailed(
+          `DPoP public key algorithm ${suppliedPublicKey.algorithm} does not match private key algorithm ${privateKey.algorithm}`
+        )
+      }
+      publicJwk = extractPublicJwk(suppliedPublicKey.jwk)
+    } else {
+      const imported = yield* Jwk.importPublic(suppliedPublicKey, privateKey.algorithm).pipe(
+        Effect.mapError((cause) => dpopError("Invalid DPoP public key", cause))
+      )
+      publicJwk = extractPublicJwk(imported.jwk)
+    }
+  } else {
+    const exported = yield* Jwk.exportPrivate(privateKey).pipe(
+      Effect.mapError((cause) => dpopError("Could not export DPoP public key parameters", cause))
+    )
+    publicJwk = yield* Effect.sync(() => extractPublicJwk(Redacted.value(exported))).pipe(
+      Effect.ensuring(Effect.sync(() => Redacted.wipeUnsafe(exported)))
+    )
+  }
   const thumbprint = yield* Jwk.thumbprint(publicJwk).pipe(
     Effect.mapError((cause) => dpopError("Could not compute DPoP JWK thumbprint", cause))
   )
@@ -274,5 +297,5 @@ export const generate = Effect.fnUntraced(function*(
     Effect.mapError((cause) => dpopError(`Could not import ${algorithm} DPoP private key`, cause))
   )
 
-  return yield* make(privateKey)
+  return yield* make(privateKey, { publicKey: pair.publicKey })
 })

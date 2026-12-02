@@ -1,9 +1,18 @@
 import * as Duration from "../../Duration.ts"
 import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
+import * as HttpClient from "../../http/HttpClient.ts"
 import type * as HttpClientError from "../../http/HttpClientError.ts"
 import * as Predicate from "../../Predicate.ts"
 import * as OAuthError from "../OAuthError.ts"
+
+/**
+ * Disables automatic redirect following so credentials and proofs are not
+ * forwarded to redirect targets.
+ *
+ * @internal
+ */
+export const noRedirect = Effect.provideService(HttpClient.FollowRedirectsEnabled, false)
 
 /** @internal */
 export const fail = (reason: OAuthError.OAuthErrorReason): Effect.Effect<never, OAuthError.OAuthError> =>

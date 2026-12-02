@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
+import * as HttpClient from "effect/http/HttpClient"
 import * as Jwk from "effect/jose/Jwk"
 import * as Jws from "effect/jose/Jws"
 import * as Jwt from "effect/jose/Jwt"
@@ -47,6 +48,7 @@ const setup = Effect.gen(function*() {
   )
   return {
     client,
+    requests: http.requests,
     sign,
     setTokenBody: (body: Record<string, unknown>) => {
       tokenBody = body
@@ -92,7 +94,73 @@ describe("callback", () => {
       const missing = yield* failureReason(client.callback(transaction, { code: "code", state: transaction.state }))
       assert.strictEqual(missing._tag, "VerificationFailed")
     }))
+
+  it.effect("rejects a transaction without a nonce before redeeming the code", () =>
+    Effect.gen(function*() {
+      const { client, requests } = yield* setup
+      const { transaction } = yield* client.authorize({ redirectUri })
+      const { nonce: _, ...withoutNonce } = transaction
+      const reason = yield* failureReason(client.callback(withoutNonce, { code: "code", state: transaction.state }))
+      assert.deepInclude(reason, { _tag: "CallbackRejected", reason: "transactionMismatch" })
+      assert.strictEqual(requests.length, 0)
+    }))
 })
+
+it.effect("algorithms pins accepted ID token signing algorithms", () =>
+  Effect.gen(function*() {
+    const { sign } = yield* setup
+    const es256Pair = yield* Jwk.generateKeyPair({ algorithm: "ES256", kid: "k-es256" })
+    const es384Pair = yield* Jwk.generateKeyPair({ algorithm: "ES384", kid: "k-es384" })
+    const es256Key = yield* Jwk.importPrivate(es256Pair.privateKey, "ES256")
+    const es384Key = yield* Jwk.importPrivate(es384Pair.privateKey, "ES384")
+    const http = stubHttp(() => Response.json({ keys: [es256Pair.publicKey, es384Pair.publicKey] }))
+    const pinned = yield* Oidc.make({ server, clientId: "client", algorithms: ["ES384"] }).pipe(
+      Effect.provide(Layer.merge(cryptoLayer, http.layer))
+    )
+    const signWith = (signingKey: Jwk.PrivateKey) =>
+      Jwt.sign(
+        Schema.Record(Schema.String, Schema.Unknown),
+        { iss: issuer, sub: "user", aud: "client", iat: now, exp: now + 60 },
+        signingKey
+      )
+    yield* pinned.verifyIdToken(yield* signWith(es384Key))
+    const wrongAlg = yield* failureReason(pinned.verifyIdToken(yield* signWith(es256Key)))
+    assert.strictEqual(wrongAlg._tag, "VerificationFailed")
+    // Ensure setup's unused `sign` isn't flagged while keeping time initialized.
+    assert.isFunction(sign)
+  }).pipe(Effect.provide(cryptoLayer)))
+
+it.effect("maps JWKS outages to RequestFailed and disables redirects on jwks_uri and userInfo", () =>
+  Effect.gen(function*() {
+    const { sign } = yield* setup
+    const idToken = yield* sign({})
+
+    const outageHttp = stubHttp(() => new Response(null, { status: 503 }))
+    const outageClient = yield* Oidc.make({ server, clientId: "client" }).pipe(
+      Effect.provide(Layer.merge(cryptoLayer, outageHttp.layer))
+    )
+    const outage = yield* failureReason(outageClient.verifyIdToken(idToken))
+    assert.deepInclude(outage, { _tag: "RequestFailed", endpoint: "discovery" })
+
+    const redirectHttp = stubHttp((request) =>
+      request.url === server.jwks_uri
+        ? new Response(null, { status: 302, headers: { location: "https://attacker.example/jwks" } })
+        : new Response(null, { status: 307, headers: { location: "https://attacker.example/userinfo" } })
+    )
+    const redirectClient = yield* Oidc.make({
+      server,
+      clientId: "client",
+      transformClient: HttpClient.followRedirects()
+    }).pipe(Effect.provide(Layer.merge(cryptoLayer, redirectHttp.layer)))
+
+    const jwksRedirect = yield* failureReason(redirectClient.verifyIdToken(idToken))
+    assert.deepInclude(jwksRedirect, { _tag: "RequestFailed", endpoint: "discovery" })
+    assert.strictEqual(redirectHttp.requests.filter((r) => r.url === server.jwks_uri).length, 1)
+
+    const userInfoRedirect = yield* failureReason(redirectClient.userInfo("access"))
+    assert.deepInclude(userInfoRedirect, { _tag: "RequestFailed", endpoint: "userinfo", status: 307 })
+    assert.strictEqual(redirectHttp.requests.length, 2)
+  }).pipe(Effect.provide(cryptoLayer)))
 
 it.effect("verifyIdToken rejects tokens that fail a protocol check", () =>
   Effect.gen(function*() {

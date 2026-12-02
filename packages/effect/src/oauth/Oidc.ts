@@ -9,7 +9,8 @@
  * code that needs only `OAuth.Client` works unchanged.
  *
  * ID tokens are verified with `Jwt.verifyWithKeySet` against the server's
- * `jwks_uri`, which must be HTTPS. Pass `jwks` to use another key set.
+ * `jwks_uri`, which must be HTTPS. Remote key set and UserInfo requests
+ * disable redirects. Pass `jwks` to use another key set.
  *
  * **Example** (Signing in)
  *
@@ -50,6 +51,7 @@ import * as HttpClient from "../http/HttpClient.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
 import { unwrap } from "../http/internal/urlParams.ts"
 import * as UrlParams from "../http/UrlParams.ts"
+import type * as Jwk from "../jose/Jwk.ts"
 import * as Jwks from "../jose/Jwks.ts"
 import * as Jwt from "../jose/Jwt.ts"
 import * as Layer from "../Layer.ts"
@@ -61,11 +63,13 @@ import { fromConfig } from "./internal/config.ts"
 import {
   cacheSuccess,
   dpopNonce,
+  fail,
   hasDpopNonceChallenge,
   httpFailure,
   isRecord,
   matchesIssuer,
   nonceCache,
+  noRedirect,
   readJson,
   requestFailed,
   reservedParameter,
@@ -73,7 +77,7 @@ import {
   verificationFailed
 } from "./internal/utils.ts"
 import * as OAuth from "./OAuth.ts"
-import type * as OAuthError from "./OAuthError.ts"
+import * as OAuthError from "./OAuthError.ts"
 
 const IdTokenClaimsSchema = Schema.StructWithRest(
   Schema.Struct({
@@ -176,8 +180,9 @@ export class Client extends Context.Service<
       readonly parameters?: UrlParams.Input | undefined
     }) => Effect.Effect<{ readonly url: URL; readonly transaction: OAuth.Transaction }, OAuthError.OAuthError>
     /**
-     * Checks the callback and redeems the code, then requires an ID token
-     * issued to the transaction's client and verifies it against the transaction.
+     * Checks the callback (requiring the transaction to carry a `nonce`) and
+     * redeems the code, then requires an ID token issued to the transaction's
+     * client and verifies it against the transaction.
      */
     readonly callback: (
       transaction: OAuth.Transaction,
@@ -231,22 +236,38 @@ export class Client extends Context.Service<
  *
  * **Details**
  *
- * `audiences` adds client IDs accepted by `verifyIdToken` in `aud` and
- * `azp`. Tokens from `callback` and `refresh` must still be issued to
- * `clientId`. `clockTolerance` allows 30 seconds by default; `jwks` supplies
- * a key set instead of fetching one from the server's `jwks_uri`.
+ * `algorithms` restricts the asymmetric signing algorithms accepted for ID
+ * tokens across `callback`, `refresh`, and `verifyIdToken` (for example, to
+ * enforce a client's registered `id_token_signed_response_alg`). Defaults to
+ * all supported asymmetric algorithms. `audiences` adds client IDs accepted by
+ * `verifyIdToken` in `aud` and `azp`. Tokens from `callback` and `refresh`
+ * must still be issued to `clientId`. `clockTolerance` allows 30 seconds by
+ * default; `jwks` supplies a key set instead of fetching one from the server's
+ * `jwks_uri`.
  *
  * @stability unstable
  * @category models
  * @since 4.2.0
  */
 export type Options<R = never> = OAuth.Options<R> & {
+  readonly algorithms?: ReadonlyArray<Jwk.AsymmetricAlgorithm> | undefined
   readonly audiences?: ReadonlyArray<string> | undefined
   readonly clockTolerance?: Duration.Input | undefined
   readonly jwks?: Jwks.Jwks["Service"] | undefined
 }
 
-const algorithms = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"] as const
+const defaultAlgorithms: ReadonlyArray<Jwk.AsymmetricAlgorithm> = [
+  "RS256",
+  "RS384",
+  "RS512",
+  "PS256",
+  "PS384",
+  "PS512",
+  "ES256",
+  "ES384",
+  "ES512",
+  "EdDSA"
+]
 
 const hashAlgorithm = (alg: string): Digest.Algorithm =>
   alg.endsWith("384") ? Digest.sha384 : alg.endsWith("512") || alg === "EdDSA" ? Digest.sha512 : Digest.sha256
@@ -269,6 +290,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
   const httpClient = options.transformClient === undefined
     ? yield* HttpClient.HttpClient
     : options.transformClient(yield* HttpClient.HttpClient)
+  const noRedirectHttpClient = HttpClient.transformResponse(httpClient, noRedirect)
   const oauth = yield* OAuth.make({ ...options, transformClient: undefined }).pipe(
     Effect.provideService(HttpClient.HttpClient, httpClient)
   )
@@ -276,6 +298,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
   const digest = yield* Digest.Digest
   const signature = yield* Signature.Signature
   const scope = yield* Effect.scope
+  const idTokenAlgorithms = options.algorithms ?? defaultAlgorithms
   const audiences = [options.clientId, ...(options.audiences ?? [])]
   const clockTolerance = Duration.toMillis(options.clockTolerance ?? "30 seconds")
   const defaultDpop = options.dpop
@@ -286,10 +309,10 @@ export const make = Effect.fnUntraced(function*<R = never>(
     ? Effect.succeed(options.jwks)
     : yield* cacheSuccess(
       Effect.flatMap(oauth.server, (server) =>
-        server.jwks_uri === undefined
+        server.jwks_uri == null
           ? requestFailed("discovery", "The authorization server has no jwks_uri")
           : Jwks.makeRemote({ url: server.jwks_uri }).pipe(
-            Effect.provideService(HttpClient.HttpClient, httpClient),
+            Effect.provideService(HttpClient.HttpClient, noRedirectHttpClient),
             Effect.provideService(Scope.Scope, scope),
             Effect.catch((cause) => requestFailed("discovery", "The jwks_uri is not supported", undefined, cause))
           ))
@@ -305,13 +328,17 @@ export const make = Effect.fnUntraced(function*<R = never>(
     const server = yield* oauth.server
     const jwks = yield* keySet
     const { claims, protectedHeader } = yield* Jwt.verifyWithKeySet(IdTokenClaimsSchema, idToken, {
-      algorithms,
+      algorithms: idTokenAlgorithms,
       audience: audiences,
       clockTolerance
     }).pipe(
       Effect.provideService(Jwks.Jwks, jwks),
       Effect.provideService(Signature.Signature, signature),
-      Effect.catch((cause) => verificationFailed("The ID token is invalid", cause))
+      Effect.catch((cause) =>
+        cause._tag === "JoseError" && cause.reason._tag === "KeySetUnavailable"
+          ? requestFailed("discovery", cause.reason.description, undefined, cause)
+          : verificationFailed("The ID token is invalid", cause)
+      )
     )
     if (!matchesIssuer(isIssuer, server.issuer, claims.iss)) {
       return yield* verificationFailed("The ID token issuer is not accepted")
@@ -386,6 +413,9 @@ export const make = Effect.fnUntraced(function*<R = never>(
       return { url, transaction: maxAge === undefined ? { ...transaction, nonce } : { ...transaction, nonce, maxAge } }
     }),
     callback: Effect.fnUntraced(function*(transaction, params, callbackOptions) {
+      if (transaction.nonce === undefined || transaction.nonce.length === 0) {
+        return yield* fail(new OAuthError.CallbackRejected({ reason: "transactionMismatch" }))
+      }
       const tokens = yield* oauth.callback(transaction, params, callbackOptions)
       if (tokens.idToken === undefined) return yield* verificationFailed("The token response has no ID token")
       const claims = yield* verify(tokens.idToken, {
@@ -407,7 +437,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
     verifyIdToken,
     userInfo: Effect.fnUntraced(function*(accessToken, userInfoOptions) {
       const server = yield* oauth.server
-      if (server.userinfo_endpoint === undefined) {
+      if (server.userinfo_endpoint == null) {
         return yield* requestFailed("userinfo", "The authorization server has no UserInfo endpoint")
       }
       const signer = userInfoOptions?.dpop ?? defaultDpop
@@ -416,7 +446,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
         const request = signer === undefined
           ? HttpClientRequest.bearerToken(baseRequest, accessToken)
           : yield* signer.authorize(baseRequest, accessToken, { nonce })
-        const response = yield* httpClient.execute(request).pipe(Effect.mapError(httpFailure("userinfo")))
+        const response = yield* noRedirectHttpClient.execute(request).pipe(Effect.mapError(httpFailure("userinfo")))
         const nextNonce = signer === undefined ? undefined : dpopNonce(response.headers)
         if (signer !== undefined && nextNonce !== undefined) {
           userInfoNonces.set(signer.thumbprint, nextNonce)
