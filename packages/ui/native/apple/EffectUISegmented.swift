@@ -78,11 +78,11 @@ final class EffectUISegmentedView: NSView, EffectUIHostedView {
     showSelected()
   }
 
-  // AppKit raises for an index past the last segment, so a selection whose
-  // segment is gone is cleared.
+  // AppKit raises for an index past the last segment, so such a selection
+  // shows none until its segment exists again.
   private func showSelected() {
-    if let index = selected, !(0..<control.segmentCount).contains(index) { selected = nil }
-    control.selectedSegment = momentary ? -1 : selected ?? -1
+    let index = selected.flatMap { (0..<control.segmentCount).contains($0) ? $0 : nil }
+    control.selectedSegment = momentary ? -1 : index ?? -1
   }
 
   override var intrinsicContentSize: NSSize {
@@ -161,9 +161,9 @@ final class EffectUISegmentedView: UIView, EffectUIHostedView {
   }
 
   private func showSelected() {
-    if let index = selected, !(0..<control.numberOfSegments).contains(index) { selected = nil }
+    let index = selected.flatMap { (0..<control.numberOfSegments).contains($0) ? $0 : nil }
     control.selectedSegmentIndex = control.isMomentary ? UISegmentedControl.noSegment
-      : selected ?? UISegmentedControl.noSegment
+      : index ?? UISegmentedControl.noSegment
   }
 
   override var intrinsicContentSize: CGSize {
