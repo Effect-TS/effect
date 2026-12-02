@@ -923,6 +923,71 @@ describe("RpcClient", () => {
       assert.strictEqual(yield* Fiber.join(healthy), "pong")
     }))
 
+  it.effect("discards buffered requests when a worker exits before ready", () =>
+    Effect.gen(function*() {
+      type SpawnedWorker = {
+        readonly received: Array<string>
+        readonly emit: (data: Worker.PlatformMessage) => void
+        readonly deferred: Deferred.Deferred<never, WorkerError>
+      }
+      const spawned = yield* Queue.unbounded<SpawnedWorker>()
+      const platform = Worker.makePlatform<{ readonly received: Array<string> }>()({
+        setup: ({ worker }) => {
+          let emit: ((data: Worker.PlatformMessage) => void) | undefined
+          return Effect.succeed({
+            received: worker.received,
+            setEmit(next: (data: Worker.PlatformMessage) => void) {
+              emit = next
+            },
+            postMessage(data: readonly [number, RpcMessage.FromClientEncoded]) {
+              if (data[0] !== 0) return
+              const message = data[1]
+              if (message._tag !== "Request") return
+              const value = (message.payload as { readonly value: string }).value
+              worker.received.push(value)
+              emit?.([1, {
+                _tag: "Exit",
+                requestId: message.id,
+                exit: { _tag: "Success", value }
+              }])
+            }
+          })
+        },
+        listen: ({ deferred, emit, port }) => {
+          port.setEmit(emit)
+          return Queue.offer(spawned, { received: port.received, emit, deferred }).pipe(Effect.asVoid)
+        }
+      })
+
+      const client = yield* RpcClient.make(EchoGroup).pipe(
+        Effect.provideServiceEffect(RpcClient.Protocol, RpcClient.makeProtocolWorker({ size: 1 })),
+        Effect.provideService(Worker.WorkerPlatform, platform),
+        Effect.provideService(Worker.Spawner, () => ({ received: [] }))
+      )
+
+      const firstWorker = yield* Queue.take(spawned)
+      const firstCall = yield* client.Echo({ value: "first" }).pipe(Effect.flip, Effect.forkChild)
+      yield* TestClock.adjust(0)
+
+      yield* Deferred.fail(
+        firstWorker.deferred,
+        new WorkerError({ reason: new WorkerReceiveError({ message: "worker exited" }) })
+      )
+      const error = yield* Fiber.join(firstCall)
+      assert.strictEqual(error.reason._tag, "WorkerReceiveError")
+
+      const retry = yield* client.Echo({ value: "retry" }).pipe(Effect.forkChild)
+      yield* TestClock.adjust(0)
+
+      yield* TestClock.adjust("1 second")
+      const replacementWorker = yield* Queue.take(spawned)
+      replacementWorker.emit([0])
+
+      assert.strictEqual(yield* Fiber.join(retry), "retry")
+      assert.deepStrictEqual(firstWorker.received, [])
+      assert.deepStrictEqual(replacementWorker.received, ["retry"])
+    }))
+
   it("preserves RpcClientError failures from a reloaded module copy", async () => {
     vi.resetModules()
     const ForeignRpcClientError = await vi.importActual<typeof RpcClientErrorModule>(
