@@ -108,6 +108,10 @@ export interface Attachable {
 }
 
 /** @internal */
+/** @internal */
+export type HostedProps = (props: any, model: any) => unknown
+
+/** @internal */
 export interface Runnable {
   readonly definition: { readonly name: string }
   readonly init: (props: any) => Next
@@ -123,6 +127,8 @@ export interface Runnable {
   readonly layer?: unknown
   /** The providers it hosts: each starts with it, at a path beside its children. */
   readonly hosts?: ReadonlyArray<Runnable> | undefined
+  /** The props each of `hosts` takes, from the host's props and Model. */
+  readonly hostProps?: ReadonlyArray<HostedProps | undefined> | undefined
   /** Set with `hosts`: decodes what `from` saved of the providers of the host at `path`. */
   readonly "~decode"?: ((path: string, from: Readonly<Record<string, unknown>>) => Effect.Effect<Hosted>) | undefined
   /** Set with `hosts`: before the host mounts as a root, decodes what history saved of its providers. */
