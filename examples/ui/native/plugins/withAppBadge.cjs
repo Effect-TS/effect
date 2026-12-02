@@ -4,16 +4,9 @@
 const { IOSConfig, withAppDelegate, withDangerousMod, withXcodeProject } = require("expo/config-plugins")
 const Fs = require("node:fs")
 const Path = require("node:path")
+const insertAfter = require("./insertAfter.cjs")
 
 const source = Path.join(__dirname, "AppBadge.swift")
-
-const insertAfter = (contents, anchor, line) => {
-  if (contents.includes(line)) return contents
-  const match = contents.match(anchor)
-  if (match === null) throw new Error("withAppBadge: no place to register AppBadge in AppDelegate")
-  const end = match.index + match[0].length
-  return contents.slice(0, end) + "\n" + line + contents.slice(end)
-}
 
 module.exports = (config) => {
   config = withDangerousMod(config, [
@@ -40,11 +33,12 @@ module.exports = (config) => {
     // Match the template's access modifier, as in `internal import Expo`.
     const expo = /^(\w+ )?import Expo$/m
     const modifier = config.modResults.contents.match(expo)?.[1] ?? ""
-    let contents = insertAfter(config.modResults.contents, expo, `${modifier}import EffectUINative`)
+    let contents = insertAfter(config.modResults.contents, expo, `${modifier}import EffectUINative`, "AppDelegate")
     contents = insertAfter(
       contents,
       /didFinishLaunchingWithOptions[^{]*\{/,
-      "    EffectUI.register(\"AppBadge\", props: [\"count\", \"badgeColor\"]) { AppBadge($0) }"
+      "    EffectUI.register(\"AppBadge\", props: [\"count\", \"badgeColor\"]) { AppBadge($0) }",
+      "AppDelegate"
     )
     config.modResults.contents = contents
     return config

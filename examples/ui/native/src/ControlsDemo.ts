@@ -46,7 +46,7 @@ export const ControlsDemo = Native.component({
           .style({ flexDirection: "row", alignItems: "center", gap: 8, padding: 6, alignSelf: "flex-start" })
           .children(
             SFSymbol(h, {
-              props: { name: "checklist", size: 17, weight: "medium", label: "Tasks" },
+              props: { name: "checklist", size: 17, weight: "medium", accessibilityLabel: "Tasks" },
               fallback: h.text.children("☑")
             }).style({ marginLeft: 6 }),
             h.text.children(`${model.count} tasks`),
