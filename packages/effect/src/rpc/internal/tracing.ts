@@ -2,23 +2,26 @@ import * as Context from "../../Context.ts"
 import { constUndefined } from "../../Function.ts"
 
 /**
- * Optional method namespace stored on an `RpcGroup`, used to qualify
- * `rpc.method` and the default span name as `${namespace}/${tag}`.
+ * Optional tracing identity stored on an `RpcGroup`. It qualifies
+ * `rpc.method` and the default span name as `${namespace}/${tag}`, and adds
+ * `attributes` to every client and server span.
  *
  * @internal
  */
-export const MethodNamespace = Context.Reference<string | undefined>(
-  "effect/rpc/internal/tracing/MethodNamespace",
-  { defaultValue: constUndefined }
-)
+export const GroupTracing = Context.Reference<
+  {
+    readonly namespace: string
+    readonly attributes: Record<string, unknown>
+  } | undefined
+>("effect/rpc/internal/tracing/GroupTracing", { defaultValue: constUndefined })
 
 /**
- * Computes the `rpc.method` value from an optional group namespace and RPC tag.
+ * Computes the `rpc.method` value from the group tracing identity and RPC tag.
  *
  * @internal
  */
-export const methodName = (namespace: string | undefined, tag: string): string =>
-  namespace === undefined ? tag : `${namespace}/${tag}`
+export const methodName = (group: typeof GroupTracing.Service, tag: string): string =>
+  group === undefined ? tag : `${group.namespace}/${tag}`
 
 /**
  * Names the span after the RPC method, or `${spanPrefix}.${method}` when a

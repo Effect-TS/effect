@@ -361,7 +361,6 @@ export const make = Effect.fnUntraced(function*<
         const server = yield* RpcServer.makeNoSerialization(entity.protocol, {
           spanAttributes: {
             ...options.spanAttributes,
-            "effect.cluster.entity.type": entity.type,
             "effect.cluster.entity.id": address.entityId
           },
           concurrency: options.concurrency ?? 1,

@@ -484,7 +484,10 @@ export const fromRpcGroup = <const Type extends string, Rpcs extends Rpc.Any>(
 ): Entity<Type, Rpcs> => {
   const self = Object.create(Proto)
   self.type = EntityType.make(type)
-  self.protocol = protocol.annotate(RpcTracing.MethodNamespace, type)
+  self.protocol = protocol.annotate(RpcTracing.GroupTracing, {
+    namespace: type,
+    attributes: { "effect.cluster.entity.type": type }
+  })
   self.getShardGroup = Context.get(protocol.annotations, ShardGroup)
   return self
 }
