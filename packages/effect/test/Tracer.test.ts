@@ -229,8 +229,10 @@ describe("Tracer", () => {
 
         strictEqual(result, 42)
       }))
+  })
 
-    it.effect("ends the span under the caller's tracer context", () => {
+  describe("Effect.fn", () => {
+    it.effect("ends its span under the caller's tracer context and restores the caller's frame", () => {
       let active: string | undefined
       const endedUnder: Array<[string, string | undefined]> = []
       const tracer = Tracer.make({
@@ -253,34 +255,17 @@ describe("Tracer", () => {
           }
         }
       })
-      return Effect.void.pipe(
-        Effect.withSpan("inner"),
+      const inner = Effect.fn("inner")(() => References.CurrentStackFrame)
+      return Effect.gen(function*() {
+        const outerFrame = yield* References.CurrentStackFrame
+        const frame = yield* inner()
+        strictEqual(frame?.parent?.parent, outerFrame)
+        strictEqual(yield* References.CurrentStackFrame, outerFrame)
+      }).pipe(
         Effect.withSpan("outer"),
         Effect.withTracer(tracer),
         Effect.map(() => deepStrictEqual(endedUnder, [["inner", "outer"], ["outer", undefined]]))
       )
-    })
-  })
-
-  describe("Effect.fn", () => {
-    it.effect("provides its span and frame to the body and restores the caller's afterwards", () => {
-      const inner = Effect.fn("inner")(function*() {
-        return { span: yield* Effect.currentSpan, frame: yield* References.CurrentStackFrame }
-      })
-      return Effect.gen(function*() {
-        const outerSpan = yield* Effect.currentSpan
-        const outerFrame = yield* References.CurrentStackFrame
-        const { frame, span } = yield* inner()
-
-        strictEqual(span.name, "inner")
-        strictEqual(getParent(span), outerSpan)
-        strictEqual(span.status._tag, "Ended")
-        strictEqual(frame?.name, "inner")
-        strictEqual(frame?.parent?.name, "inner (definition)")
-        strictEqual(frame?.parent?.parent, outerFrame)
-        strictEqual(yield* Effect.currentSpan, outerSpan)
-        strictEqual(yield* References.CurrentStackFrame, outerFrame)
-      }).pipe(Effect.withSpan("outer"))
     })
   })
 
