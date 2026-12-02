@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
 import { assertTrue, strictEqual, throws } from "@effect/vitest/utils"
-import { BigDecimal, Dimension, Equal, Quantity, Result } from "effect"
+import { BigDecimal, Dimension, Equal, Option, Quantity, Result } from "effect"
 import * as fc from "fast-check"
 
 const Billing = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, seat: {}, "1": { "%": -2 } })
@@ -174,7 +174,7 @@ describe("Quantity profiles", () => {
       fc.assert(fc.property(quantity, (x) => {
         const back = Quantity.parseUnsafe(write(x, cents), cents)
         const quantum = Quantity.make(BigDecimal.make(1n, 2), x.unit)
-        assertTrue(Equal.equals(back, Quantity.round(x, { quantum, mode: rounding.mode })))
+        assertTrue(Equal.equals(back, Option.getOrThrow(Quantity.round(x, { quantum, mode: rounding.mode }))))
       }))
     })
   })

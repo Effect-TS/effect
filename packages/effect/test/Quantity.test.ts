@@ -142,18 +142,22 @@ describe("Quantity", () => {
 
   it("converts exactly between units of one dimension", () => {
     strictEqual(BigDecimal.format(Quantity.convert(euros("1.25", 3), Quantity.makeUnit(EUR)).amount), "1250")
-    strictEqual(BigDecimal.format(Quantity.convert(q("0.25 %"), unit("bp")).amount), "25")
-    throws(() => Quantity.convert(q("1 €"), unit("m")), isMismatch)
+    const percent = Result.getOrThrow(Quantity.refine(q("0.25 %"), Dimension.dimensionless))
+    const bp = Result.getOrThrow(Quantity.refineUnit(unit("bp"), Dimension.dimensionless))
+    strictEqual(BigDecimal.format(Quantity.convert(percent, bp).amount), "25")
+    assertTrue(Result.isFailure(Quantity.refineUnit(unit("m"), Dimension.dimensionless)))
+    // unknown dimensions are refused at compile time; untyped, differing ones are a defect
+    throws(() => Quantity.convert(q("1 €") as any, unit("m") as any), isMismatch)
   })
 
   it("adds and subtracts in the first operand's unit", () => {
     strictEqual(Quantity.format(Quantity.sum(euros("1", 3), euros("250"))), "1.25 EUR×10^3")
     strictEqual(Quantity.format(Quantity.subtract(euros("1", 3), euros("250"))), "0.75 EUR×10^3")
-    throws(() => Quantity.sum(q("1 €"), q("1 m")), (error) => {
+    throws(() => Quantity.sum(q("1 €") as any, q("1 m") as any), (error) => {
       assertTrue(Quantity.isQuantityError(error))
       strictEqual(error.message, "dimension mismatch: EUR and m")
     })
-    throws(() => Quantity.subtract(q("1 €"), q("1 m")), isMismatch)
+    throws(() => Quantity.subtract(q("1 €") as any, q("1 m") as any), isMismatch)
     assertTrue(Equal.equals(Quantity.negate(euros("2")), euros("-2")))
   })
 
@@ -192,7 +196,7 @@ describe("Quantity", () => {
     assertTrue(Equal.equals(Quantity.clamp(euros("0.015", 3), range), euros("15")))
     assertTrue(Quantity.between(euros("10"), range))
     assertFalse(Quantity.between(euros("0.021", 3), range))
-    throws(() => Quantity.isLessThan(q("1 €"), q("1 m")), isMismatch)
+    throws(() => Quantity.isLessThan(q("1 €") as any, q("1 m") as any), isMismatch)
   })
 
   it("computes exactly, past the safe-integer range, as BigDecimal does", () => {
@@ -226,11 +230,13 @@ describe("Quantity", () => {
       }),
       { numRuns: 200 }
     )
-    const reducer = Quantity.makeReducerSum(Quantity.makeUnit(EUR, 0) as Quantity.Unit)
+    const reducer = Quantity.makeReducerSum(Quantity.makeUnit(EUR, 0))
     fc.assert(fc.property(fc.array(arb, { maxLength: 12 }), (xs) => {
-      assertTrue(Equal.equals(reducer.combineAll(xs), xs.reduce(Quantity.sum, reducer.initialValue)))
+      assertTrue(Equal.equals(reducer.combineAll(xs), xs.reduce((a, b) => Quantity.sum(a, b), reducer.initialValue)))
       const set = new Set(xs)
-      assertTrue(Equal.equals(reducer.combineAll(set), [...set].reduce(Quantity.sum, reducer.initialValue)))
+      assertTrue(
+        Equal.equals(reducer.combineAll(set), [...set].reduce((a, b) => Quantity.sum(a, b), reducer.initialValue))
+      )
     }))
   })
 

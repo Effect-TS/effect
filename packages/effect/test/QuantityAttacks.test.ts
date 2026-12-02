@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
 import { assertTrue } from "@effect/vitest/utils"
-import { Quantity, Result, Schema } from "effect"
+import { Dimension, Quantity, Result, Schema } from "effect"
 
 const V = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, m: {}, "1": { "%": -2 } })
 const fast = <A>(label: string, f: () => A): A => {
@@ -44,12 +44,14 @@ describe("Quantity under attack", () => {
   })
 
   it("keeps the worst bounded operations fast", () => {
-    const big = Quantity.parseUnsafe("1e1000 €", V)
-    const small = Quantity.parseUnsafe("1e-1000 k€", V)
+    const eur = (text: string) =>
+      Result.getOrThrow(Quantity.refine(Quantity.parseUnsafe(text, V), Dimension.make("EUR")))
+    const big = eur("1e1000 €")
+    const small = eur("1e-1000 k€")
     fast("sum of extremes", () => Quantity.sum(big, small))
     fast("compare extremes", () => Quantity.isLessThan(small, big))
     fast("format extremes", () => Quantity.formatWith(Quantity.sum(big, small), V))
-    const digits = Quantity.parseUnsafe("9".repeat(990) + " €", V)
-    fast("exact ratio of long amounts", () => Quantity.ratio(digits, Quantity.parseUnsafe("7".repeat(989) + "3 €", V)))
+    const digits = eur("9".repeat(990) + " €")
+    fast("exact ratio of long amounts", () => Quantity.ratio(digits, eur("7".repeat(989) + "3 €")))
   })
 })

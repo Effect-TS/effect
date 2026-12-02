@@ -193,7 +193,7 @@ describe("Quantity operations", () => {
     it("rounds to a multiple of the quantum, as the reference does", () => {
       fc.assert(
         fc.property(quantity, positive, mode, (x, quantum, mode) => {
-          const r = Quantity.round(x, { quantum, mode })
+          const r = Option.getOrThrow(Quantity.round(x, { quantum, mode }))
           const k = roundRational(div(value(x), value(quantum)), mode)
           assertTrue(sameValue(r, mul(ofInt(k), value(quantum))))
           assertTrue(r.unit === x.unit)
@@ -212,7 +212,7 @@ describe("Quantity operations", () => {
             BigDecimal.make(x.amount.value, x.amount.scale - x.unit.scale),
             { scale, mode }
           )
-          assertTrue(sameValue(Quantity.round(x, { quantum, mode }), ofDecimal(expected)))
+          assertTrue(sameValue(Option.getOrThrow(Quantity.round(x, { quantum, mode })), ofDecimal(expected)))
         }),
         runs
       )
@@ -221,7 +221,7 @@ describe("Quantity operations", () => {
     it("rounds half the way by the mode", () => {
       const cent = euros("0.01")
       const at = (amount: string, mode: BigDecimal.RoundingMode) =>
-        Quantity.format(Quantity.round(euros(amount), { quantum: cent, mode }))
+        Quantity.format(Option.getOrThrow(Quantity.round(euros(amount), { quantum: cent, mode })))
       strictEqual(at("2.345", "half-even"), "2.34 EUR")
       strictEqual(at("2.355", "half-even"), "2.36 EUR")
       strictEqual(at("-2.345", "half-from-zero"), "-2.35 EUR")
@@ -229,16 +229,19 @@ describe("Quantity operations", () => {
       strictEqual(at("2.341", "ceil"), "2.35 EUR")
       // cash rounding to 5 cents
       strictEqual(
-        Quantity.format(Quantity.round(euros("1.12"), { quantum: euros("0.05"), mode: "half-from-zero" })),
+        Quantity.format(
+          Option.getOrThrow(Quantity.round(euros("1.12"), { quantum: euros("0.05"), mode: "half-from-zero" }))
+        ),
         "1.1 EUR"
       )
     })
 
-    it("rejects a quantum that is not positive", () => {
+    it("returns None for a quantum that is not positive", () => {
       for (const quantum of [euros("0"), euros("-0.01")]) {
-        throws(() => Quantity.round(euros("1"), { quantum, mode: "floor" }), isQuantityError)
+        assertNone(Quantity.round(euros("1"), { quantum, mode: "floor" }))
       }
-      throws(() => Quantity.round(q("1 €"), { quantum: q("1 seat"), mode: "floor" }), isQuantityError)
+      // dimensions that differ cannot be written typed: untyped, they are a defect
+      throws(() => Quantity.round(q("1 €") as any, { quantum: q("1 seat") as any, mode: "floor" }), isQuantityError)
     })
   })
 
@@ -299,7 +302,7 @@ describe("Quantity operations", () => {
         runs
       )
       deepStrictEqual(Quantity.ratio(euros("1.5", 3), euros("6000")), Option.some(BigDecimal.make(25n, 2)))
-      throws(() => Quantity.ratio(q("1 €"), q("1 seat")), isQuantityError)
+      throws(() => Quantity.ratio(q("1 €") as any, q("1 seat") as any), isQuantityError)
     })
   })
 
@@ -338,7 +341,7 @@ describe("Quantity operations", () => {
       fc.assert(
         fc.property(multiple, ratios, ([quantum, k], rs) => {
           const x = Quantity.times(quantum, k)
-          const parts = Quantity.allocate(x, { ratios: rs, quantum })
+          const parts = Option.getOrThrow(Quantity.allocate(x, { ratios: rs, quantum }))
           strictEqual(parts.length, rs.length)
           const total = rs.reduce<bigint>((a, r) => a + BigInt(r), 0n)
           let sum: Rational = ofInt(0n)
@@ -357,36 +360,37 @@ describe("Quantity operations", () => {
     })
 
     it("gives the leftover quanta to the largest remainders, ties to the first", () => {
-      const parts = Quantity.allocate(euros("100"), { ratios: [1, 1, 1], quantum: euros("0.01") })
-      deepStrictEqual(parts.map(Quantity.format), ["33.34 EUR", "33.33 EUR", "33.33 EUR"])
-      const shares = Quantity.allocate(euros("0.05"), { ratios: [3, 7], quantum: euros("0.01") })
-      deepStrictEqual(shares.map(Quantity.format), ["0.02 EUR", "0.03 EUR"])
-      const negative = Quantity.allocate(euros("-100"), { ratios: [1, 1, 1], quantum: euros("0.01") })
-      deepStrictEqual(negative.map(Quantity.format), ["-33.34 EUR", "-33.33 EUR", "-33.33 EUR"])
+      const shares = (amount: string, ratios: Array<number>) =>
+        Option.getOrThrow(Quantity.allocate(euros(amount), { ratios, quantum: euros("0.01") })).map(Quantity.format)
+      deepStrictEqual(shares("100", [1, 1, 1]), ["33.34 EUR", "33.33 EUR", "33.33 EUR"])
+      deepStrictEqual(shares("0.05", [3, 7]), ["0.02 EUR", "0.03 EUR"])
+      deepStrictEqual(shares("-100", [1, 1, 1]), ["-33.34 EUR", "-33.33 EUR", "-33.33 EUR"])
     })
 
-    it("rejects bad ratios, a quantum that is not positive, and an amount that is not a whole number of quanta", () => {
+    it("returns None for bad ratios, a quantum that is not positive, an amount not a whole number of quanta", () => {
       const quantum = euros("0.01")
-      for (const rs of [[], [0, 0], [-1, 2], [1.5, 1]]) {
-        throws(() => Quantity.allocate(euros("1"), { ratios: rs, quantum }), isQuantityError)
+      for (const rs of [[], [0, 0], [-1, 2], [1.5, 1], [NaN, 1]]) {
+        assertNone(Quantity.allocate(euros("1"), { ratios: rs, quantum }))
       }
-      throws(() => Quantity.allocate(euros("1"), { ratios: [1], quantum: euros("0") }), isQuantityError)
-      throws(() => Quantity.allocate(euros("1.005"), { ratios: [1, 1], quantum }), isQuantityError)
+      assertNone(Quantity.allocate(euros("1"), { ratios: [1], quantum: euros("0") }))
+      assertNone(Quantity.allocate(euros("1"), { ratios: [1], quantum: euros("-0.01") }))
+      assertNone(Quantity.allocate(euros("1.005"), { ratios: [1, 1], quantum }))
     })
 
     it("splits into equal parts, the first ones taking the leftover", () => {
       fc.assert(
         fc.property(multiple, fc.integer({ min: 1, max: 12 }), ([quantum, k], n) => {
           const x = Quantity.times(quantum, k)
-          const parts = Quantity.split(x, { parts: n, quantum })
-          assertTrue(Equal.equals(parts, Quantity.allocate(x, { ratios: Array.from({ length: n }, () => 1), quantum })))
+          const parts = Option.getOrThrow(Quantity.split(x, { parts: n, quantum }))
+          const allocated = Quantity.allocate(x, { ratios: Array.from({ length: n }, () => 1), quantum })
+          assertTrue(Equal.equals(parts, Option.getOrThrow(allocated)))
           const sorted = parts.map(value).sort(cmp)
           assertTrue(cmp(sub(sorted[sorted.length - 1], sorted[0]), value(quantum)) <= 0)
         }),
         runs
       )
-      for (const parts of [0, -1, 1.5]) {
-        throws(() => Quantity.split(euros("1"), { parts, quantum: euros("0.01") }), isQuantityError)
+      for (const parts of [0, -1, 1.5, NaN]) {
+        assertNone(Quantity.split(euros("1"), { parts, quantum: euros("0.01") }))
       }
     })
   })
@@ -401,7 +405,7 @@ describe("Quantity operations", () => {
       )
       fc.assert(
         fc.property(quantity, breakpoints, (x, bps) => {
-          const parts = Quantity.partition(x, { breakpoints: bps })
+          const parts = Option.getOrThrow(Quantity.partition(x, { breakpoints: bps }))
           strictEqual(parts.length, bps.length + 1)
           let sum: Rational = ofInt(0n)
           let lower: Rational = ofInt(0n)
@@ -424,12 +428,12 @@ describe("Quantity operations", () => {
         runs
       )
       const tax = Quantity.partition(euros("25000"), { breakpoints: [euros("10000"), euros("20000")] })
-      deepStrictEqual(tax.map(Quantity.format), ["10000 EUR", "10000 EUR", "5000 EUR"])
+      deepStrictEqual(Option.getOrThrow(tax).map(Quantity.format), ["10000 EUR", "10000 EUR", "5000 EUR"])
     })
 
-    it("rejects breakpoints that do not increase from zero", () => {
+    it("returns None for breakpoints that do not increase from zero", () => {
       for (const bps of [[euros("0")], [euros("2"), euros("1")], [euros("1"), euros("1")], [euros("-1")]]) {
-        throws(() => Quantity.partition(euros("5"), { breakpoints: bps }), isQuantityError)
+        assertNone(Quantity.partition(euros("5"), { breakpoints: bps }))
       }
     })
   })
@@ -509,7 +513,7 @@ describe("Quantity operations", () => {
             Quantity.prorate(x, { part: 2, whole: 3, quantum, mode })
           )
           same(Quantity.partition({ breakpoints: [quantum] })(x), Quantity.partition(x, { breakpoints: [quantum] }))
-          const whole = Quantity.round(x, { quantum, mode })
+          const whole = Option.getOrThrow(Quantity.round(x, { quantum, mode }))
           same(
             Quantity.allocate({ ratios: [1, 2], quantum })(whole),
             Quantity.allocate(whole, { ratios: [1, 2], quantum })

@@ -48,7 +48,11 @@ const QuantityErrorTypeId = "~effect/Quantity/QuantityError"
 
 type Exponents = Dimension.Exponents
 
-type SameAs<A extends Exponents, B extends Exponents> = Dimension.SameAs<A, B>
+// One dimension, known at compile time: quantities of a dimension known only at runtime are refined first
+// (`refine`, `hasDimension`), so that an operation on them cannot meet two dimensions and throw
+type SameAs<A extends Exponents, B extends Exponents> = string extends keyof A ?
+  { readonly "dimension unknown at compile time: refine the quantity first": A }
+  : Dimension.SameAs<A, B>
 
 /**
  * A plain number: a `number`, a `bigint`, or a `BigDecimal`. A non-integer
@@ -83,6 +87,7 @@ interface Results<A extends Exponents> {
   readonly ratio: Option.Option<BigDecimal.BigDecimal>
   readonly quotient: Option.Option<readonly [quotient: bigint, remainder: Quantity<A>]>
   readonly optional: Option.Option<Quantity<A>>
+  readonly optionalQuantities: Option.Option<Array<Quantity<A>>>
 }
 
 // Options of an operation, by name; `C` is the compile-time check put on their quantities
@@ -2025,10 +2030,10 @@ const alignIn = (self: QuantityImpl, that: QuantityImpl): number => {
 }
 
 // Aligns a quantum with `self`, checking that it is positive
-const alignQuantum = (self: QuantityImpl, quantum: QuantityImpl): number => {
+// Aligns `self` and a quantum; undefined when the quantum is not positive
+const alignQuantum = (self: QuantityImpl, quantum: QuantityImpl): number | undefined => {
   const e = alignIn(self, quantum)
-  if (signDigits(alignedY) <= 0) invalid("the quantum must be positive")
-  return e
+  return signDigits(alignedY) > 0 ? e : undefined
 }
 
 // The exponent of `that`'s digits once expressed in `unit`
@@ -2149,6 +2154,44 @@ export const refine: {
 )
 
 /**
+ * Checks at runtime that a unit has a dimension, restoring its compile-time
+ * type, and fails with `QuantityError` otherwise.
+ *
+ * **When to use**
+ *
+ * Use when a unit read from text must be used with typed quantities, as in
+ * `convert`.
+ *
+ * **Example** (Converting to a parsed unit)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Quantity, Result } from "effect"
+ *
+ * const EUR = Dimension.make("EUR")
+ * const Billing = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 } })
+ * const thousands = Result.getOrThrow(Quantity.refineUnit(Result.getOrThrow(Quantity.parseUnit("k€", Billing)), EUR))
+ * const price = Quantity.make(BigDecimal.fromStringUnsafe("1250"), Billing.units["€"])
+ *
+ * Quantity.format(Quantity.convert(price, thousands)) // => "1.25 EUR×10^3"
+ * ```
+ *
+ * @see {@link refine} for quantities
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.1
+ */
+export const refineUnit: {
+  <D extends Exponents>(dimension: Dimension.Dimension<D>): (self: Unit) => Result.Result<Unit<D>, QuantityError>
+  <D extends Exponents>(self: Unit, dimension: Dimension.Dimension<D>): Result.Result<Unit<D>, QuantityError>
+} = dual(
+  2,
+  (self: Unit, dimension: Dimension.Dimension): Result.Result<Unit, QuantityError> =>
+    Dimension.Equivalence(self.dimension, dimension)
+      ? Result.succeed(self)
+      : Result.fail(mismatch(self, uncheckedUnit(dimension, 0)))
+)
+
+/**
  * Expresses a quantity in another unit of the same dimension.
  *
  * **Details**
@@ -2158,8 +2201,9 @@ export const refine: {
  *
  * **Gotchas**
  *
- * Throws `QuantityError` when the dimensions differ at runtime, which only
- * values typed with the wide `Exponents` can reach; `refine` them first.
+ * Quantities whose dimension is known only at runtime (typed with the wide
+ * `Exponents`, as `parse` returns them) are refused at compile time: `refine`
+ * them first. Only untyped code can pass two dimensions, a defect.
  *
  * **Example** (Converting kilo-euros to euros)
  *
@@ -2196,8 +2240,9 @@ const add = (self: QuantityImpl, that: QuantityImpl, negate: boolean): Quantity 
  *
  * **Gotchas**
  *
- * Throws `QuantityError` when the dimensions differ at runtime, which only
- * values typed with the wide `Exponents` can reach; `refine` them first.
+ * Quantities whose dimension is known only at runtime (typed with the wide
+ * `Exponents`, as `parse` returns them) are refused at compile time: `refine`
+ * them first. Only untyped code can pass two dimensions, a defect.
  *
  * **Example** (Adding euros to kilo-euros)
  *
@@ -2226,8 +2271,9 @@ export const sum: Binary<"quantity"> = dual(
  *
  * **Gotchas**
  *
- * Throws `QuantityError` when the dimensions differ at runtime, which only
- * values typed with the wide `Exponents` can reach; `refine` them first.
+ * Quantities whose dimension is known only at runtime (typed with the wide
+ * `Exponents`, as `parse` returns them) are refused at compile time: `refine`
+ * them first. Only untyped code can pass two dimensions, a defect.
  *
  * @stability unstable
  * @category math
@@ -2568,19 +2614,19 @@ export const divideAndRemainder: Binary<"quotient"> = dual(2, (self: QuantityImp
  *
  * **Gotchas**
  *
- * The mode is required: no rounding happens implicitly. Throws
- * `QuantityError` when the quantum is not positive.
+ * The mode is required: no rounding happens implicitly. Returns `None` when
+ * the quantum is not positive.
  *
  * **Example** (Rounding to the cent)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
  *
  * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
  * const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
  * const price = Quantity.make(BigDecimal.fromStringUnsafe("2.345"), EUR)
  *
- * Quantity.format(Quantity.round(price, { quantum: cent, mode: "half-even" })) // => "2.34 EUR"
+ * Option.map(Quantity.round(price, { quantum: cent, mode: "half-even" }), Quantity.format) // => Option.some("2.34 EUR")
  * ```
  *
  * @see {@link isLessThan} for the runtime check of dimensions
@@ -2588,13 +2634,14 @@ export const divideAndRemainder: Binary<"quotient"> = dual(2, (self: QuantityImp
  * @category math
  * @since 4.2.1
  */
-export const round: WithOptions<"round", "quantity"> = dual(
+export const round: WithOptions<"round", "optional"> = dual(
   2,
   (self: QuantityImpl, options: { readonly quantum: Quantity; readonly mode: BigDecimal.RoundingMode }) => {
     const e = alignQuantum(self, options.quantum as QuantityImpl)
+    if (e === undefined) return Option.none()
     const quantum = alignedY
     checkMode(options.mode)
-    return unchecked(self.unit, multiplyDigits(divideDigits(alignedX, quantum, options.mode), quantum), e)
+    return Option.some(unchecked(self.unit, multiplyDigits(divideDigits(alignedX, quantum, options.mode), quantum), e))
   }
 )
 
@@ -2603,24 +2650,23 @@ const allocateIn = (
   self: QuantityImpl,
   ratios: ReadonlyArray<number | bigint>,
   quantum: QuantityImpl
-): Array<Quantity> => {
+): Option.Option<Array<Quantity>> => {
   const e = alignQuantum(self, quantum)
+  if (e === undefined) return Option.none()
   const x = alignedX
   const step = alignedY
   const units = divideDigits(x, step, "to-zero")
-  if (compareDigits(multiplyDigits(units, step), x) !== 0) invalid("the amount must be a whole number of quanta")
+  if (compareDigits(multiplyDigits(units, step), x) !== 0) return Option.none()
   const n = ratios.length
   const weights: Array<Digits> = new Array(n)
   let total: Digits = 0
   for (let i = 0; i < n; i++) {
     const r = ratios[i]
-    if (typeof r === "bigint" ? r < BigInt(0) : !(Number.isSafeInteger(r) && r >= 0)) {
-      invalid(`ratios must be non-negative integers, received ${r}`)
-    }
+    if (typeof r === "bigint" ? r < BigInt(0) : !(Number.isSafeInteger(r) && r >= 0)) return Option.none()
     weights[i] = typeof r === "bigint" ? demote(r) : r + 0
     total = addDigits(total, weights[i])
   }
-  if (signDigits(total) === 0) invalid("ratios must not all be zero")
+  if (signDigits(total) === 0) return Option.none()
   const negative = signDigits(units) < 0
   const size = negative ? negateDigits(units) : units
   const shares: Array<Digits> = new Array(n)
@@ -2637,7 +2683,9 @@ const allocateIn = (
     const order = Array.from({ length: n }, (_, i) => i).sort((i, j) => compareDigits(rests[j], rests[i]) || i - j)
     for (let k = 0; k < Number(left); k++) shares[order[k]] = addDigits(shares[order[k]], 1)
   }
-  return shares.map((share) => unchecked(self.unit, multiplyDigits(negative ? negateDigits(share) : share, step), e))
+  return Option.some(
+    shares.map((share) => unchecked(self.unit, multiplyDigits(negative ? negateDigits(share) : share, step), e))
+  )
 }
 
 /**
@@ -2658,21 +2706,21 @@ const allocateIn = (
  *
  * **Gotchas**
  *
- * Throws `QuantityError` when the quantum is not positive, when `self` is not
- * a whole number of quanta (`round` it first), or when the ratios are not
+ * Returns `None` when the quantum is not positive, when `self` is not a
+ * whole number of quanta (`round` it first), or when the ratios are not
  * non-negative integers with a positive sum.
  *
  * **Example** (Sharing 100 € in 3 : 2 : 1, to the cent)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
  *
  * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
  * const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
  * const total = Quantity.make(BigDecimal.fromBigInt(100n), EUR)
  *
- * const shares = Quantity.allocate(total, { ratios: [3, 2, 1], quantum: cent }).map(Quantity.format)
- * shares // => ["50 EUR", "33.33 EUR", "16.67 EUR"]
+ * const shares = Quantity.allocate(total, { ratios: [3, 2, 1], quantum: cent })
+ * Option.map(shares, (parts) => parts.map(Quantity.format)) // => Option.some(["50 EUR", "33.33 EUR", "16.67 EUR"])
  * ```
  *
  * @see {@link split} for equal parts
@@ -2680,7 +2728,7 @@ const allocateIn = (
  * @category math
  * @since 4.2.1
  */
-export const allocate: WithOptions<"allocate", "quantities"> = dual(
+export const allocate: WithOptions<"allocate", "optionalQuantities"> = dual(
   2,
   (self: QuantityImpl, options: { readonly ratios: ReadonlyArray<number | bigint>; readonly quantum: Quantity }) =>
     allocateIn(self, options.ratios, options.quantum as QuantityImpl)
@@ -2693,14 +2741,14 @@ export const allocate: WithOptions<"allocate", "quantities"> = dual(
  * **Example** (100 € in three)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
  *
  * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
  * const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
  * const total = Quantity.make(BigDecimal.fromBigInt(100n), EUR)
  *
- * const parts = Quantity.split(total, { parts: 3, quantum: cent }).map(Quantity.format)
- * parts // => ["33.34 EUR", "33.33 EUR", "33.33 EUR"]
+ * const parts = Quantity.split(total, { parts: 3, quantum: cent })
+ * Option.map(parts, (parts) => parts.map(Quantity.format)) // => Option.some(["33.34 EUR", "33.33 EUR", "33.33 EUR"])
  * ```
  *
  * @see {@link allocate} for the details and the errors
@@ -2708,11 +2756,11 @@ export const allocate: WithOptions<"allocate", "quantities"> = dual(
  * @category math
  * @since 4.2.1
  */
-export const split: WithOptions<"split", "quantities"> = dual(
+export const split: WithOptions<"split", "optionalQuantities"> = dual(
   2,
   (self: QuantityImpl, options: { readonly parts: number; readonly quantum: Quantity }) => {
     const parts = options.parts
-    if (!Number.isSafeInteger(parts) || parts < 1) invalid(`parts must be a positive integer, received ${parts}`)
+    if (!Number.isSafeInteger(parts) || parts < 1) return Option.none()
     return allocateIn(self, Array.from({ length: parts }, () => 1), options.quantum as QuantityImpl)
   }
 )
@@ -2731,19 +2779,19 @@ export const split: WithOptions<"split", "quantities"> = dual(
  *
  * **Gotchas**
  *
- * Throws `QuantityError` when the breakpoints are not positive and strictly
+ * Returns `None` when the breakpoints are not positive and strictly
  * increasing.
  *
  * **Example** (Brackets at 10 000 € and 20 000 €)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
  *
  * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
  * const euros = (n: bigint) => Quantity.make(BigDecimal.fromBigInt(n), EUR)
  *
- * const bands = Quantity.partition(euros(25000n), { breakpoints: [euros(10000n), euros(20000n)] }).map(Quantity.format)
- * bands // => ["10000 EUR", "10000 EUR", "5000 EUR"]
+ * const bands = Quantity.partition(euros(25000n), { breakpoints: [euros(10000n), euros(20000n)] })
+ * Option.map(bands, (parts) => parts.map(Quantity.format)) // => Option.some(["10000 EUR", "10000 EUR", "5000 EUR"])
  * ```
  *
  * @see {@link isLessThan} for the runtime check of dimensions
@@ -2751,25 +2799,28 @@ export const split: WithOptions<"split", "quantities"> = dual(
  * @category math
  * @since 4.2.1
  */
-export const partition: WithOptions<"partition", "quantities"> = dual(
+export const partition: WithOptions<"partition", "optionalQuantities"> = dual(
   2,
-  (self: QuantityImpl, options: { readonly breakpoints: ReadonlyArray<Quantity> }): Array<Quantity> => {
+  (self: QuantityImpl, options: { readonly breakpoints: ReadonlyArray<Quantity> }): Option.Option<Array<Quantity>> => {
     const unit = self.unit
     const negative = sign(self) < 0
-    const x = negative ? negate(self) : self
-    const zero = unchecked(unit, 0, 0)
+    const x = (negative ? negate(self) : self) as QuantityImpl
+    const zero = unchecked(unit, 0, 0) as QuantityImpl
+    // Within one dimension: the smaller, the larger, the difference
+    const low = (a: QuantityImpl, b: QuantityImpl) => compareSame(a, b) <= 0 ? a : b
+    const high = (a: QuantityImpl, b: QuantityImpl) => compareSame(a, b) >= 0 ? a : b
+    const minus = (a: QuantityImpl, b: QuantityImpl) => add(a, b, true) as QuantityImpl
     const parts: Array<Quantity> = []
-    let lower: Quantity = zero
-    for (const breakpoint of options.breakpoints) {
-      const upper = convert(breakpoint, unit)
-      if (compareValues(upper as QuantityImpl, lower as QuantityImpl) <= 0) {
-        invalid("breakpoints must be positive and strictly increasing")
-      }
-      parts.push(max(subtract(min(x, upper), lower), zero))
+    let lower = zero
+    for (const breakpoint of options.breakpoints as ReadonlyArray<QuantityImpl>) {
+      assertSameDimension(breakpoint.unit, unit)
+      const upper = unchecked(unit, breakpoint.digits, exponentIn(breakpoint, unit)) as QuantityImpl
+      if (compareValues(upper, lower) <= 0) return Option.none()
+      parts.push(high(minus(low(x, upper), lower), zero))
       lower = upper
     }
-    parts.push(max(subtract(x, lower), zero))
-    return negative ? parts.map(negate) : parts
+    parts.push(high(minus(x, lower), zero))
+    return Option.some(negative ? parts.map(negate) : parts)
   }
 )
 
@@ -2784,8 +2835,7 @@ export const partition: WithOptions<"partition", "quantities"> = dual(
  *
  * **Gotchas**
  *
- * Returns `None` when `whole` is zero. Throws `QuantityError` when the quantum
- * is not positive.
+ * Returns `None` when `whole` is zero or the quantum is not positive.
  *
  * **Example** (Ten days of a 30 € month of 31 days)
  *
@@ -2824,6 +2874,7 @@ export const prorate: WithOptions<"prorate", "optional"> = dual(
     const wd = scalarDigits
     if (signDigits(wd) === 0) return Option.none()
     const e = alignQuantum(self, options.quantum as QuantityImpl)
+    if (e === undefined) return Option.none()
     const step = alignedY
     checkMode(options.mode)
     const k = divideShifted(multiplyDigits(alignedX, pd), pe - we, multiplyDigits(step, wd), options.mode)
@@ -2868,8 +2919,8 @@ export const ReducerMultiply: Reducer.Reducer<Quantity> = Reducer.make<Quantity>
  *
  * **Gotchas**
  *
- * Combining a value of another dimension throws `QuantityError`, which only
- * values typed with the wide `Exponents` can reach.
+ * Combining a value of another dimension, which only untyped code can pass,
+ * is a defect.
  *
  * **Example** (Totalling prices)
  *
@@ -3037,8 +3088,9 @@ type Compare = Binary<"boolean">
  *
  * **Gotchas**
  *
- * Throws `QuantityError` when the dimensions differ at runtime, which only
- * values typed with the wide `Exponents` can reach; `refine` them first.
+ * Quantities whose dimension is known only at runtime (typed with the wide
+ * `Exponents`, as `parse` returns them) are refused at compile time: `refine`
+ * them first. Only untyped code can pass two dimensions, a defect.
  *
  * @stability unstable
  * @category predicates
@@ -3111,10 +3163,6 @@ export const max: Binary<"quantity"> = dual(
 )
 
 // Refuses an empty range rather than answering for it
-const checkRange = (options: { readonly minimum: Quantity; readonly maximum: Quantity }): true =>
-  compareSame(options.minimum, options.maximum) <= 0 ||
-  invalid(`the minimum ${format(options.minimum)} exceeds the maximum ${format(options.maximum)}`)
-
 /**
  * Restricts a quantity to an inclusive range of the same dimension.
  *
@@ -3125,12 +3173,11 @@ const checkRange = (options: { readonly minimum: Quantity; readonly maximum: Qua
  */
 export const clamp: WithOptions<"range", "quantity"> = dual(
   2,
-  (self: Quantity, options: { readonly minimum: Quantity; readonly maximum: Quantity }): Quantity =>
-    checkRange(options) && compareSame(self, options.minimum) < 0
-      ? options.minimum
-      : compareSame(self, options.maximum) > 0
-      ? options.maximum
-      : self
+  (self: Quantity, options: { readonly minimum: Quantity; readonly maximum: Quantity }): Quantity => {
+    // As `Order.clamp`: the minimum first, then the maximum, so a maximum below the minimum wins
+    const atLeast = compareSame(self, options.minimum) < 0 ? options.minimum : self
+    return compareSame(atLeast, options.maximum) > 0 ? options.maximum : atLeast
+  }
 )
 
 /**
@@ -3145,7 +3192,7 @@ export const clamp: WithOptions<"range", "quantity"> = dual(
 export const between: WithOptions<"range", "boolean"> = dual(
   2,
   (self: Quantity, options: { readonly minimum: Quantity; readonly maximum: Quantity }): boolean =>
-    checkRange(options) && compareSame(self, options.minimum) >= 0 && compareSame(self, options.maximum) <= 0
+    compareSame(self, options.minimum) >= 0 && compareSame(self, options.maximum) <= 0
 )
 
 // `self` written in `unit` of its dimension, without trailing zeros

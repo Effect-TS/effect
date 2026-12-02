@@ -122,6 +122,42 @@ describe("Quantity", () => {
     expect(Quantity.sum(euros)).type.not.toBeCallableWith(perSeat)
   })
 
+  it("refuses quantities of a dimension known only at runtime, so that nothing can meet two and throw", () => {
+    const other = Quantity.parseUnsafe("1 m", Quantity.vocabulary({ m: {} }))
+    expect(Quantity.sum).type.not.toBeCallableWith(parsed, other)
+    expect(Quantity.sum).type.not.toBeCallableWith(parsed, parsed)
+    expect(Quantity.subtract).type.not.toBeCallableWith(parsed, parsed)
+    expect(Quantity.isLessThan).type.not.toBeCallableWith(parsed, parsed)
+    expect(Quantity.min).type.not.toBeCallableWith(parsed, parsed)
+    expect(Quantity.ratio).type.not.toBeCallableWith(parsed, parsed)
+    expect(Quantity.divideAndRemainder).type.not.toBeCallableWith(parsed, parsed)
+    expect(Quantity.clamp).type.not.toBeCallableWith(parsed, { minimum: parsed, maximum: parsed })
+    expect(Quantity.between).type.not.toBeCallableWith(parsed, { minimum: parsed, maximum: parsed })
+    expect(Quantity.sum(parsed)).type.not.toBeCallableWith(parsed)
+    expect(Quantity.sum).type.not.toBeCallableWith(euros, parsed)
+    expect(Quantity.sum).type.not.toBeCallableWith(parsed, euros)
+    expect(Quantity.convert).type.not.toBeCallableWith(parsed, EUR)
+    expect(Quantity.allocate).type.not.toBeCallableWith(parsed, { ratios: [1], quantum: parsed })
+    // refined, they combine
+    const price = Quantity.refine(parsed, Dimension.make("EUR"))
+    expect(price).type.toBe<Result.Result<Quantity.Quantity<{ readonly EUR: 1 }>, Quantity.QuantityError>>()
+    // operations that combine dimensions take them as they are
+    expect(Quantity.multiply(parsed, parsed)).type.toBe<Quantity.Quantity<Dimension.Exponents>>()
+    expect(Quantity.times(parsed, 2)).type.toBe<Quantity.Quantity<Dimension.Exponents>>()
+    expect(Quantity.format(parsed)).type.toBe<string>()
+  })
+
+  it("refines a unit read at runtime", () => {
+    const unit = Quantity.parseUnitUnsafe("EUR", Quantity.vocabulary({ EUR: {} }))
+    expect(unit).type.toBe<Quantity.Unit<Dimension.Exponents>>()
+    expect(Quantity.refineUnit(unit, Dimension.make("EUR"))).type.toBe<
+      Result.Result<Quantity.Unit<{ readonly EUR: 1 }>, Quantity.QuantityError>
+    >()
+    expect(pipe(unit, Quantity.refineUnit(Dimension.make("EUR")))).type.toBe<
+      Result.Result<Quantity.Unit<{ readonly EUR: 1 }>, Quantity.QuantityError>
+    >()
+  })
+
   it("keeps runtime dimensions wide until refined", () => {
     expect(parsed).type.toBe<Quantity.Quantity<Dimension.Exponents>>()
     expect(euros).type.toBeAssignableTo<Quantity.Quantity>()
@@ -170,13 +206,18 @@ describe("Quantity operations", () => {
   const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
   const perSeat = Quantity.make(amount, Quantity.divideUnit(EUR, seat))
   it("keeps the dimension, in either argument position and data-last", () => {
-    expect(Quantity.round(euros, { quantum: cent, mode: "half-even" })).type.toBe<R>()
+    // `None` where the parameters cannot be honoured: a quantum that is not positive, bad ratios or parts
+    expect(Quantity.round(euros, { quantum: cent, mode: "half-even" })).type.toBe<Option.Option<R>>()
     expect(Quantity.round(Quantity.make(amount, kilo), { quantum: Quantity.make(amount, EUR), mode: "floor" })).type
-      .toBe<R>()
-    expect(pipe(euros, Quantity.round({ quantum: cent, mode: "ceil" }))).type.toBe<R>()
-    expect(Quantity.allocate(euros, { ratios: [1, 2n], quantum: cent })).type.toBe<Array<R>>()
-    expect(Quantity.split(Quantity.make(amount, kilo), { parts: 3, quantum: cent })).type.toBe<Array<R>>()
-    expect(Quantity.partition(euros, { breakpoints: [cent, Quantity.make(amount, kilo)] })).type.toBe<Array<R>>()
+      .toBe<Option.Option<R>>()
+    expect(pipe(euros, Quantity.round({ quantum: cent, mode: "ceil" }))).type.toBe<Option.Option<R>>()
+    expect(Quantity.allocate(euros, { ratios: [1, 2n], quantum: cent })).type.toBe<Option.Option<Array<R>>>()
+    expect(Quantity.split(Quantity.make(amount, kilo), { parts: 3, quantum: cent })).type.toBe<
+      Option.Option<Array<R>>
+    >()
+    expect(Quantity.partition(euros, { breakpoints: [cent, Quantity.make(amount, kilo)] })).type.toBe<
+      Option.Option<Array<R>>
+    >()
     expect(Quantity.prorate(euros, { part: 10, whole: 31n, quantum: cent, mode: "half-even" })).type.toBe<
       Option.Option<R>
     >()

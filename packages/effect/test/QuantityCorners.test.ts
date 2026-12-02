@@ -1,9 +1,11 @@
 import { describe, it } from "@effect/vitest"
 import { assertTrue, strictEqual, throws } from "@effect/vitest/utils"
-import { type BigDecimal, Option, Quantity, Result } from "effect"
+import { type BigDecimal, Dimension, Option, Order, Quantity, Result } from "effect"
 
 const V = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, m: {} })
 const q = (s: string) => Quantity.parseUnsafe(s, V)
+// Quantities in euros, typed: operations on one dimension take only known ones
+const eur = (s: string) => Result.getOrThrow(Quantity.refine(q(s), Dimension.make("EUR")))
 const isQuantityError = (error: unknown): undefined => {
   assertTrue(Quantity.isQuantityError(error), String(error))
 }
@@ -17,7 +19,7 @@ describe("Quantity corner cases", () => {
   it("divides with remainder at any signs, truncating toward zero", () => {
     const show = (x: string, y: string) =>
       Option.getOrThrow(Option.map(
-        Quantity.divideAndRemainder(q(x), q(y)),
+        Quantity.divideAndRemainder(eur(x), eur(y)),
         ([n, r]) => `${n} r ${Quantity.format(r)}`
       ))
     strictEqual(show("7 €", "2 €"), "3 r 1 EUR")
@@ -36,18 +38,25 @@ describe("Quantity corner cases", () => {
 
   it("refuses an unknown rounding mode everywhere", () => {
     const mode = "banker" as BigDecimal.RoundingMode
-    throws(() => Quantity.round(q("5 €"), { quantum: q("1 €"), mode }), isQuantityError)
-    throws(() => Quantity.divideRounded(q("5 €"), q("3 €"), { scale: 2, mode }), isQuantityError)
-    throws(() => Quantity.ratioRounded(q("5 €"), q("3 €"), { scale: 2, mode }), isQuantityError)
+    // an unknown mode is not typed: a defect
+    throws(() => Quantity.round(eur("5 €"), { quantum: eur("1 €"), mode }), isQuantityError)
+    throws(() => Quantity.divideRounded(eur("5 €"), eur("3 €"), { scale: 2, mode }), isQuantityError)
+    throws(() => Quantity.ratioRounded(eur("5 €"), eur("3 €"), { scale: 2, mode }), isQuantityError)
     throws(
-      () => Quantity.prorate(q("5 €"), { part: 1, whole: 3, quantum: q("1 €"), mode }),
+      () => Quantity.prorate(eur("5 €"), { part: 1, whole: 3, quantum: eur("1 €"), mode }),
       isQuantityError
     )
   })
 
-  it("refuses a range whose minimum exceeds its maximum", () => {
-    throws(() => Quantity.clamp(q("5 €"), { minimum: q("10 €"), maximum: q("1 €") }), isQuantityError)
-    throws(() => Quantity.between(q("5 €"), { minimum: q("10 €"), maximum: q("1 €") }), isQuantityError)
+  it("treats a range whose minimum exceeds its maximum as Order does, without throwing", () => {
+    const range = { minimum: eur("10 €"), maximum: eur("1 €") }
+    for (const x of ["0 €", "5 €", "20 €"]) {
+      strictEqual(Quantity.format(Quantity.clamp(eur(x), range)), "1 EUR")
+      strictEqual(Quantity.between(eur(x), range), false)
+    }
+    // the same as Order.clamp and Order.isBetween on the amounts
+    strictEqual(Order.clamp(Order.Number)(5, { minimum: 10, maximum: 1 }), 1)
+    strictEqual(Order.isBetween(Order.Number)(5, { minimum: 10, maximum: 1 }), false)
   })
 
   it("bounds the exponents it reads, failing instead of throwing", () => {
