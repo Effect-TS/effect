@@ -455,8 +455,18 @@ describe("VirtualList in a document", { concurrent: false }, () => {
   it.effect("rebinds scrollContainer during resize delivery without a ResizeObserver loop error", () =>
     Effect.gen(function*() {
       const { errors, notify } = yield* browserResizeObservers
+      const innerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight")
+      yield* Effect.acquireRelease(
+        Effect.sync(() => Object.defineProperty(window, "innerHeight", { configurable: true, value: 100 })),
+        () =>
+          Effect.sync(() => {
+            if (innerHeight === undefined) delete (window as { innerHeight?: unknown }).innerHeight
+            else Object.defineProperty(window, "innerHeight", innerHeight)
+          })
+      )
       const { indices } = yield* Steps([{ scrollContainer: "nearest" }], { ownViewport: true })
       const viewport = document.querySelector(".viewport")!
+      assert.deepStrictEqual(indices(), span(0, 7))
       const style = document.createElement("style")
       style.textContent = ".viewport { overflow-y: auto !important; }"
       yield* Effect.acquireRelease(
