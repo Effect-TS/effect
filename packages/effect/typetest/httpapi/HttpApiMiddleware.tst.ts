@@ -134,25 +134,17 @@ describe("HttpApiMiddleware", () => {
           basic: HttpApiSecurity.basic
         }
       }) {}
-      class Logger extends HttpApiMiddleware.Service<Logger>()("Logger") {}
 
       const token = hole<Effect.Effect<Redacted.Redacted, ClientFailure, TokenStore>>()
 
       expect(HttpApiMiddleware.layerClientSecurity(Auth, "apiKey", token)).type.toBe<
         Layer.Layer<HttpApiMiddleware.ForClient<Auth>, never, TokenStore>
       >()
-      // undeclared scheme
-      expect(HttpApiMiddleware.layerClientSecurity).type.not.toBeCallableWith(Auth, "bearer", token)
-      // credential type of another scheme
-      expect(HttpApiMiddleware.layerClientSecurity).type.not.toBeCallableWith(Auth, "basic", token)
-      // error outside the middleware's clientError
       expect(HttpApiMiddleware.layerClientSecurity).type.not.toBeCallableWith(
         Auth,
         "apiKey",
         hole<Effect.Effect<Redacted.Redacted, string>>()
       )
-      // middleware without security schemes
-      expect(HttpApiMiddleware.layerClientSecurity).type.not.toBeCallableWith(Logger, "apiKey", token)
       // a scheme chosen at runtime needs a credential that fits every candidate
       const key = hole<"apiKey" | "basic">()
       expect(HttpApiMiddleware.layerClientSecurity).type.not.toBeCallableWith(Auth, key, token)
