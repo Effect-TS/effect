@@ -37,7 +37,10 @@ module.exports = (config) => {
     return config
   })
   return withAppDelegate(config, (config) => {
-    let contents = insertAfter(config.modResults.contents, /^import Expo$/m, "import EffectUINative")
+    // Match the template's access modifier, as in `internal import Expo`.
+    const expo = /^(\w+ )?import Expo$/m
+    const modifier = config.modResults.contents.match(expo)?.[1] ?? ""
+    let contents = insertAfter(config.modResults.contents, expo, `${modifier}import EffectUINative`)
     contents = insertAfter(
       contents,
       /didFinishLaunchingWithOptions[^{]*\{/,
