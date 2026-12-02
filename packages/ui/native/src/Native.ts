@@ -1461,6 +1461,12 @@ export interface ViewKind {
     | undefined
   /** Whether raw text may sit directly inside this view (nesting uses virtual text). */
   readonly text?: boolean | undefined
+  /**
+   * Whether native renders the node's children, `true` by default. With
+   * `false` they stay in the element tree but no native view is made for
+   * them, as for a fallback only Android shows.
+   */
+  readonly children?: ((host: ViewHost) => boolean) | undefined
   /** Inner content container created automatically for children, as in `scroll`. */
   readonly content?:
     | Pick<ViewKind, "viewName" | "defaults" | "events">

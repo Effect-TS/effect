@@ -18,8 +18,10 @@ final class EffectUISegmentedView: NSView, EffectUIHostedView {
   private let context: EffectUIContext
   private let control = NSSegmentedControl()
   private var container: NSView
-  private var momentary = false
   private var selected: Int?
+  private var momentary: Bool {
+    control.trackingMode == .momentary
+  }
 
   init(_ context: EffectUIContext) {
     self.context = context
@@ -46,8 +48,7 @@ final class EffectUISegmentedView: NSView, EffectUIHostedView {
 
   func update(_ changed: [String: Any]) {
     if changed.keys.contains("momentary") {
-      momentary = kitBool(changed["momentary"])
-      control.trackingMode = momentary ? .momentary : .selectOne
+      control.trackingMode = kitBool(changed["momentary"]) ? .momentary : .selectOne
     }
     if let segments = changed["segments"] as? [Any] {
       control.segmentCount = segments.count
@@ -96,7 +97,7 @@ final class EffectUISegmentedView: NSView, EffectUIHostedView {
 
   private func place() {
     let height = min(control.intrinsicContentSize.height, bounds.height)
-    container.frame = NSRect(x: 0, y: ((bounds.height - height) / 2).rounded(), width: bounds.width, height: height)
+    container.frame = kitCentered(height, in: bounds)
     // Before macOS 26 the control is the container.
     guard container !== control else { return }
     control.frame = container.bounds
@@ -172,8 +173,7 @@ final class EffectUISegmentedView: UIView, EffectUIHostedView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    let height = min(control.intrinsicContentSize.height, bounds.height)
-    control.frame = CGRect(x: 0, y: ((bounds.height - height) / 2).rounded(), width: bounds.width, height: height)
+    control.frame = kitCentered(min(control.intrinsicContentSize.height, bounds.height), in: bounds)
   }
 
   @objc private func changed() {

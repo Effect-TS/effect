@@ -4,17 +4,9 @@ import AppKit
 /// An SF Symbol at its own size. Clicks pass through to the element.
 final class EffectUISymbolView: NSImageView, EffectUIHostedView {
   private var props: [String: Any] = [:]
-  // Holds the Android `fallback`, which iOS and macOS don't show.
-  private let fallback = EffectUIPlatformView()
-
-  var contentView: EffectUIPlatformView? {
-    fallback
-  }
 
   init() {
     super.init(frame: .zero)
-    fallback.isHidden = true
-    addSubview(fallback)
     imageScaling = .scaleNone
   }
 
@@ -46,17 +38,9 @@ import UIKit
 /// An SF Symbol at its own size. Touches pass through to the element.
 final class EffectUISymbolView: UIImageView, EffectUIHostedView {
   private var props: [String: Any] = [:]
-  // Holds the Android `fallback`, which iOS and macOS don't show.
-  private let fallback = EffectUIPlatformView()
-
-  var contentView: EffectUIPlatformView? {
-    fallback
-  }
 
   init() {
     super.init(frame: .zero)
-    fallback.isHidden = true
-    addSubview(fallback)
     contentMode = .center
     tintColor = .label
   }

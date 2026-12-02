@@ -32,9 +32,8 @@
  * @since 4.2.0
  */
 import * as View from "effect/ui/View"
-import { apple, appleView, hostedEvents } from "../internal/hosted.ts"
+import { appleView, edited, hostedEvents, restore } from "../internal/hosted.ts"
 import * as Native from "../Native.ts"
-import type { NativeNode } from "../NativeHost.ts"
 
 /**
  * One segment: a label, or an SF Symbol whose `label` becomes its tooltip
@@ -113,8 +112,6 @@ export type SegmentedElement<Msg, R = never> = Native.Element<
   "segmented"
 >
 
-const changed = /* @__PURE__ */ new WeakMap<NativeNode, number>()
-
 const segmentedBase = Native.defineView(
   () => new Native.Element<any, never, SegmentedEvents, "segmented">("segmented"),
   {
@@ -122,22 +119,13 @@ const segmentedBase = Native.defineView(
     props: {
       // `value` is the host's controlled prop, re-applied after each event.
       value(n, value, host) {
-        if (host.os === "android") return
         host.set(n, "selected", value)
-        // Fabric sees no change when a change is rejected, so send a command.
-        const index = changed.get(n)
-        if (index !== undefined && index !== value) host.command(n, "setValue", [value])
-        changed.delete(n)
-      },
-      segments: apple("segments"),
-      momentary: apple("momentary"),
-      tint: apple("tintColor"),
-      size: apple("size"),
-      disabled: apple("disabled")
+        restore(n, value, host, "setValue")
+      }
     },
     events: {
       topHostedEvent(n, event: { name: string; payload: { index: number } }, host) {
-        if (event.name === "change") changed.set(n, event.payload.index)
+        if (event.name === "change") edited(n, event.payload.index)
         hostedEvents.topHostedEvent!(n, event, host)
       }
     }
@@ -179,7 +167,7 @@ export const Segmented = <Msg>(
     segments: props.segments,
     value: props.selected,
     momentary: props.momentary,
-    tint: props.tint,
+    tintColor: props.tint,
     size: props.size,
     disabled: props.disabled
   }

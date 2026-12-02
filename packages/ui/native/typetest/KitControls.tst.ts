@@ -15,7 +15,7 @@ describe("kit controls", () => {
 
   it("SFSymbol requires a name and takes a weight and an Android fallback", () => {
     expect(SFSymbol).type.toBeCallableWith(h, {
-      props: { name: "plus", size: 17, weight: "semibold", tint: "red", label: "Add" },
+      props: { name: "plus", size: 17, weight: "semibold", tint: "red", accessibilityLabel: "Add" },
       fallback: h.text.children("+")
     })
     expect(SFSymbol).type.not.toBeCallableWith(h, { props: { size: 17 } })

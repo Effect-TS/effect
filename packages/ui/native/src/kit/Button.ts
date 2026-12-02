@@ -27,7 +27,7 @@
  * @since 4.2.0
  */
 import * as View from "effect/ui/View"
-import { apple, appleView, hostedEvents } from "../internal/hosted.ts"
+import { android, appleView, hostedEvents } from "../internal/hosted.ts"
 import * as Native from "../Native.ts"
 import type { ControlSize } from "./Segmented.ts"
 
@@ -93,14 +93,7 @@ const buttonBase = Native.defineView(
   {
     viewName: appleView("EffectUIButton"),
     events: hostedEvents,
-    props: {
-      symbol: apple("symbol"),
-      label: apple("label"),
-      bezel: apple("bezel"),
-      tint: apple("tintColor"),
-      size: apple("size"),
-      disabled: apple("disabled")
-    }
+    children: android
   }
 )
 
@@ -112,7 +105,7 @@ const buttonBase = Native.defineView(
  *
  * Android has no SF Symbols, so there the element is a plain view around
  * `fallback`, which handles presses itself. macOS and iOS keep `fallback`
- * mounted but hidden.
+ * in the element tree but make no native view for it.
  *
  * On window glass, a `tint` of `"rgba(115, 115, 115, 0.4)"` keeps the
  * bezel visible.
@@ -138,7 +131,7 @@ export const Button = <Msg, R = never>(
       symbol: props.symbol,
       label: props.label,
       bezel: props.bezel,
-      tint: props.tint,
+      tintColor: props.tint,
       size: props.size,
       disabled,
       accessibilityLabel: props.accessibilityLabel ?? props.label

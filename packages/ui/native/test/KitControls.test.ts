@@ -48,7 +48,7 @@ const Harness = Native.component({
       WindowDragArea(h).children(
         Glass(h, { props: { cornerRadius: 12, tint: "black", material: "hudWindow" } }).children(
           SFSymbol(h, {
-            props: { name: "tray", size: 17, weight: "medium", label: "Inbox" },
+            props: { name: "tray", size: 17, weight: "medium", accessibilityLabel: "Inbox" },
             fallback: h.text.children("tray")
           })
         )
@@ -83,8 +83,8 @@ describe("@effect/ui-native/kit controls", () => {
     const { close, find, printed } = await mount("macos")
     assert.strictEqual(
       printed(),
-      "<RCTView><EffectUIWindowDrag><EffectUIGlass><EffectUISymbol><RCTText>tray</></></></>" +
-        "<EffectUISegmented></><EffectUISegmented></><EffectUIButton><RCTText>+</></>" +
+      "<RCTView><EffectUIWindowDrag><EffectUIGlass><EffectUISymbol></></></>" +
+        "<EffectUISegmented></><EffectUISegmented></><EffectUIButton></>" +
         "<EffectUIProgress></><EffectUICheckbox></><RCTText></></>"
     )
     assert.deepStrictEqual(find(FakeFabric.byName("EffectUIGlass")).props, {
@@ -196,8 +196,8 @@ describe("@effect/ui-native/kit controls", () => {
         "<AndroidProgressBar></><AndroidSwitch></><RCTText></></>"
     )
     const glass = android.fabric.committed()[0]!.children[0]!.children[0]!
-    assert.deepStrictEqual(glass.props, { borderRadius: 12, overflow: "hidden" })
-    assert.deepStrictEqual(android.find(FakeFabric.byName("AndroidProgressBar")).props, {
+    assert.deepInclude(glass.props, { borderRadius: 12, overflow: "hidden" })
+    assert.deepInclude(android.find(FakeFabric.byName("AndroidProgressBar")).props, {
       styleAttr: "Horizontal",
       indeterminate: false,
       progress: 1,

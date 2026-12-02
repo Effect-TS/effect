@@ -28,6 +28,8 @@ final class EffectUIProgressView: EffectUIPlatformView, EffectUIHostedView {
     bar.isIndeterminate = false
     bar.minValue = 0
     bar.maxValue = 1
+    setAccessibilityElement(true)
+    setAccessibilityRole(.progressIndicator)
     layer?.addSublayer(ring)
     layer?.addSublayer(pie)
     #else
@@ -35,6 +37,8 @@ final class EffectUIProgressView: EffectUIPlatformView, EffectUIHostedView {
     layer.addSublayer(ring)
     layer.addSublayer(pie)
     isUserInteractionEnabled = false
+    isAccessibilityElement = true
+    accessibilityTraits = .updatesFrequently
     #endif
     ring.fillColor = nil
     addSubview(bar)
@@ -68,14 +72,10 @@ final class EffectUIProgressView: EffectUIPlatformView, EffectUIHostedView {
     pie.isHidden = !circle
     #if os(macOS)
     bar.doubleValue = Double(value)
-    setAccessibilityElement(true)
-    setAccessibilityRole(.progressIndicator)
     setAccessibilityValue(NSNumber(value: Double(value)))
     #else
     bar.progress = Float(value)
     bar.progressTintColor = tint
-    isAccessibilityElement = true
-    accessibilityTraits = .updatesFrequently
     accessibilityValue = "\(Int((value * 100).rounded()))%"
     #endif
     drawCircle()
@@ -88,8 +88,7 @@ final class EffectUIProgressView: EffectUIPlatformView, EffectUIHostedView {
 
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
-    let height = bar.intrinsicContentSize.height
-    bar.frame = NSRect(x: 0, y: ((newSize.height - height) / 2).rounded(), width: newSize.width, height: height)
+    bar.frame = kitCentered(bar.intrinsicContentSize.height, in: bounds)
     drawCircle()
   }
 
@@ -100,8 +99,7 @@ final class EffectUIProgressView: EffectUIPlatformView, EffectUIHostedView {
   #else
   override func layoutSubviews() {
     super.layoutSubviews()
-    let height = bar.intrinsicContentSize.height
-    bar.frame = CGRect(x: 0, y: ((bounds.height - height) / 2).rounded(), width: bounds.width, height: height)
+    bar.frame = kitCentered(bar.intrinsicContentSize.height, in: bounds)
     drawCircle()
   }
 

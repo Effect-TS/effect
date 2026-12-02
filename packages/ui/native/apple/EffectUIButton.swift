@@ -7,18 +7,10 @@ import AppKit
 final class EffectUIButtonView: NSButton, EffectUIHostedView {
   private let context: EffectUIContext
   private var props: [String: Any] = [:]
-  // Holds the Android `fallback`, which iOS and macOS don't show.
-  private let fallback = EffectUIPlatformView()
-
-  var contentView: EffectUIPlatformView? {
-    fallback
-  }
 
   init(_ context: EffectUIContext) {
     self.context = context
     super.init(frame: .zero)
-    fallback.isHidden = true
-    addSubview(fallback)
     setButtonType(.momentaryPushIn)
     title = ""
     target = self
@@ -33,7 +25,7 @@ final class EffectUIButtonView: NSButton, EffectUIHostedView {
   func update(_ changed: [String: Any]) {
     props.merge(changed) { $1 }
     let label = props["label"] as? String
-    let description = props["accessibilityLabel"] as? String ?? label
+    let description = props["accessibilityLabel"] as? String
     let tint = props["tintColor"] as? NSColor
     let plain = props["bezel"] as? String == "plain"
     image = (props["symbol"] as? String).flatMap {
@@ -72,18 +64,10 @@ import UIKit
 final class EffectUIButtonView: UIButton, EffectUIHostedView {
   private let context: EffectUIContext
   private var props: [String: Any] = [:]
-  // Holds the Android `fallback`, which iOS and macOS don't show.
-  private let fallback = EffectUIPlatformView()
-
-  var contentView: EffectUIPlatformView? {
-    fallback
-  }
 
   init(_ context: EffectUIContext) {
     self.context = context
     super.init(frame: .zero)
-    fallback.isHidden = true
-    addSubview(fallback)
     addTarget(self, action: #selector(activated), for: .primaryActionTriggered)
   }
 
@@ -119,7 +103,7 @@ final class EffectUIButtonView: UIButton, EffectUIHostedView {
     default: configuration.buttonSize = .medium
     }
     self.configuration = configuration
-    accessibilityLabel = props["accessibilityLabel"] as? String ?? label
+    accessibilityLabel = props["accessibilityLabel"] as? String
     isEnabled = !kitBool(props["disabled"])
   }
 

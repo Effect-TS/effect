@@ -42,6 +42,7 @@
  * @since 4.2.0
  */
 import * as View from "effect/ui/View"
+import { edited, restore } from "../internal/hosted.ts"
 import * as Native from "../Native.ts"
 import type { NativeNode } from "../NativeHost.ts"
 
@@ -118,8 +119,6 @@ const defaults = { accessibilityRole: "switch" }
 // As React Native: an iOS switch keeps its own size in a stretching parent.
 const iosDefaults = { accessibilityRole: "switch", alignSelf: "flex-start" }
 
-const toggled = /* @__PURE__ */ new WeakMap<NativeNode, boolean>()
-
 // Keeps explicit iOS styles winning over `iosBackgroundColor` across updates.
 const iosStyles = /* @__PURE__ */ new WeakMap<
   NativeNode,
@@ -145,7 +144,7 @@ const iosStyle = (name: string) => (n: NativeNode, value: unknown, host: Native.
 
 const change = (n: NativeNode, event: { readonly value?: unknown } | undefined, host: Native.ViewHost) => {
   const checked = Boolean(event?.value)
-  toggled.set(n, checked)
+  edited(n, checked)
   host.fire(n, "change", { checked })
 }
 
@@ -159,11 +158,7 @@ const switchKind = {
       // from the committed value, and Android locks the switch until `on`
       // is set.
       host.set(n, ios ? "value" : "on", value)
-      // Fabric sees no change when a toggle is rejected, so send a command.
-      if (toggled.get(n) === !value) {
-        host.command(n, ios ? "setValue" : "setNativeValue", [value])
-      }
-      toggled.delete(n)
+      restore(n, value, host, ios ? "setValue" : "setNativeValue")
     },
     disabled(n, value, host) {
       if (host.os !== "android") host.set(n, "disabled", value)

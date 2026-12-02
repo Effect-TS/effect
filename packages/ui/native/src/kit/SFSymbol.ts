@@ -11,7 +11,7 @@
  * const Inbox = Native.component({ name: "Inbox" }).make({
  *   view: (h) =>
  *     SFSymbol(h, {
- *       props: { name: "tray.full", size: 17, weight: "medium", label: "Inbox" },
+ *       props: { name: "tray.full", size: 17, weight: "medium", accessibilityLabel: "Inbox" },
  *       fallback: h.text.children("Inbox")
  *     })
  * })
@@ -21,7 +21,7 @@
  * @since 4.2.0
  */
 import * as View from "effect/ui/View"
-import { apple, appleView } from "../internal/hosted.ts"
+import { android, appleView } from "../internal/hosted.ts"
 import * as Native from "../Native.ts"
 
 /**
@@ -52,8 +52,8 @@ export type SymbolWeight =
  *   default. The view sizes itself to the symbol.
  * - `weight`: see {@link SymbolWeight}.
  * - `tint`: the symbol's colour, the label colour by default.
- * - `label`: what assistive technology reads. Without it the symbol is
- *   decorative.
+ * - `accessibilityLabel`: what assistive technology reads. Without it the
+ *   symbol is decorative.
  *
  * @stability experimental
  * @category models
@@ -64,7 +64,7 @@ export interface SFSymbolProps {
   readonly size?: number | undefined
   readonly weight?: SymbolWeight | undefined
   readonly tint?: Native.Color | undefined
-  readonly label?: string | undefined
+  readonly accessibilityLabel?: string | undefined
 }
 
 /**
@@ -85,13 +85,7 @@ const symbolBase = Native.defineView(
   () => new Native.ViewElement<any, never, Native.ViewEvents, "sfSymbol">("sfSymbol"),
   {
     viewName: appleView("EffectUISymbol"),
-    props: {
-      name: apple("name"),
-      size: apple("size"),
-      weight: apple("weight"),
-      tint: apple("tintColor"),
-      label: apple("accessibilityLabel")
-    }
+    children: android
   }
 )
 
@@ -102,7 +96,7 @@ const symbolBase = Native.defineView(
  * **Details**
  *
  * On Android the element is a plain view around `fallback`. macOS and iOS
- * keep `fallback` mounted but hidden.
+ * keep `fallback` in the element tree but make no native view for it.
  *
  * @stability experimental
  * @category components
@@ -122,8 +116,8 @@ export const SFSymbol = <Msg, R = never>(
       name: props.name,
       size: props.size,
       weight: props.weight,
-      tint: props.tint,
-      label: props.label
+      tintColor: props.tint,
+      accessibilityLabel: props.accessibilityLabel
     }
   })
   return fallback === undefined ? element : element.children(fallback)

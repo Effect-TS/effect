@@ -20,7 +20,7 @@
  * @since 4.2.0
  */
 import * as View from "effect/ui/View"
-import { apple, appleView } from "../internal/hosted.ts"
+import { appleView } from "../internal/hosted.ts"
 import * as Native from "../Native.ts"
 
 /**
@@ -102,9 +102,7 @@ const glassBase = Native.defineView(
           host.set(n, "borderRadius", value)
           host.set(n, "overflow", value === undefined ? undefined : "hidden")
         }
-      },
-      tint: apple("tintColor"),
-      material: apple("material")
+      }
     }
   }
 )
@@ -131,7 +129,7 @@ export const Glass = <Msg>(
   return View.withFields(glassBase, {
     elementProps: {
       cornerRadius: props?.cornerRadius,
-      tint: props?.tint,
+      tintColor: props?.tint,
       material: props?.material
     }
   })

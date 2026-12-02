@@ -24,7 +24,6 @@
  * @since 4.2.0
  */
 import * as View from "effect/ui/View"
-import { apple } from "../internal/hosted.ts"
 import * as Native from "../Native.ts"
 
 /**
@@ -86,7 +85,6 @@ const progressBase = Native.defineView(
       progress(n, value, host) {
         host.set(n, host.os === "android" ? "progress" : "value", value)
       },
-      shape: apple("shape"),
       tint(n, value, host) {
         host.set(n, host.os === "android" ? "color" : "tintColor", value)
       }

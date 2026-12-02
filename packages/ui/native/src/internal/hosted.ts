@@ -11,18 +11,35 @@ export const hostedEvents: NonNullable<ViewKind["events"]> = {
 }
 
 /**
- * A prop setter that sets `name` on iOS and macOS, and ignores the prop on
- * Android.
- *
- * @internal
- */
-export const apple = (name: string) => (n: NativeNode, value: unknown, host: ViewHost) => {
-  if (host.os !== "android") host.set(n, name, value)
-}
-
-/**
  * The view name: `apple` on iOS and macOS, a plain view on Android.
  *
  * @internal
  */
 export const appleView = (apple: string) => (_: NativeNode, host: ViewHost) => host.os === "android" ? "RCTView" : apple
+
+/**
+ * Renders children on Android only, where they are the fallback.
+ *
+ * @internal
+ */
+export const android = (host: ViewHost) => host.os === "android"
+
+const shown = /* @__PURE__ */ new WeakMap<NativeNode, unknown>()
+
+/**
+ * Records the value native shows after a user edit.
+ *
+ * @internal
+ */
+export const edited = (n: NativeNode, value: unknown) => shown.set(n, value)
+
+/**
+ * Sends `command` with `value` when the app rejected the user's edit. Fabric
+ * sees no prop change then, so native would keep showing the edit.
+ *
+ * @internal
+ */
+export const restore = (n: NativeNode, value: unknown, host: ViewHost, command: string) => {
+  if (shown.has(n) && shown.get(n) !== value) host.command(n, command, [value])
+  shown.delete(n)
+}
