@@ -29,8 +29,7 @@ const WorktreesTest = Layer.succeed(
   })
 )
 
-// Roots ApiDiff in an empty temp repository, so it never reads the checked-in
-// migration annotations or guide.
+// Keep tests independent of the repository's migration annotations and guide.
 const TestRepoPath = Layer.effect(
   Path.Path,
   Effect.gen(function*() {

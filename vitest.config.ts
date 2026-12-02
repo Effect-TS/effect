@@ -246,8 +246,7 @@ export default defineConfig({
       ...project("@effect/sql-sqlite-react-native", "packages/sql/sqlite-react-native"),
       ...project("@effect/sql-sqlite-wasm", "packages/sql/sqlite-wasm"),
       ...project("@effect/ai-codegen", "packages/tools/ai-codegen", isNode),
-      // Each test file parses TypeScript's lib declarations once, which can take
-      // several seconds on loaded CI workers.
+      // Allow for the initial TypeScript lib parse on loaded CI workers.
       ...project("@effect/api-diff", "packages/tools/api-diff", true, { test: { testTimeout: 30_000 } }),
       ...project("@effect/bundle", "packages/tools/bundle"),
       ...project("@effect/doctest", "packages/tools/doctest"),

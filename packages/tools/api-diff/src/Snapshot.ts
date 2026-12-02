@@ -744,8 +744,7 @@ const compilerOptions: ts.CompilerOptions = {
   noEmit: true
 }
 
-// Every program loads the same bundled TypeScript lib declarations, so parse
-// them once. Other files are read fresh so edits between extractions are seen.
+// Reuse bundled TypeScript declarations; reread other files to pick up edits between extractions.
 const compilerHost = ts.createCompilerHost(compilerOptions)
 const libDirectory = compilerHost.getDefaultLibLocation!() + "/"
 const libSourceFiles = new Map<string, ts.SourceFile>()
