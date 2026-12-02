@@ -1453,6 +1453,7 @@ export class VoidElement<
  * @category models
  * @since 4.2.0
  */
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
 export interface VoidElement<
   out Msg,
   out R = never,
@@ -2331,6 +2332,7 @@ type Undeclared<P, K extends string> = K extends keyof P ? never : unknown
  * @category custom elements
  * @since 4.2.0
  */
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
 export interface CustomElementBuilder<
   out Msg,
   out R = never,

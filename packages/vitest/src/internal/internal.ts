@@ -51,7 +51,7 @@ const settleOnAbort = <A>(ctx: Vitest.TestContext, promise: Promise<A>) => {
   ctx.signal.addEventListener("abort", onAbort, { once: true })
   const cleanup = () => ctx.signal.removeEventListener("abort", onAbort)
   promise.then(cleanup, cleanup)
-  // A retry after a timed-out attempt reuses the aborted signal, so no event fires.
+  // Before Vitest 5.1.1, timeout retries reused an aborted signal without firing another abort event.
   if (ctx.signal.aborted) onAbort()
   return promise
 }

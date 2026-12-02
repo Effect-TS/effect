@@ -194,20 +194,20 @@
     "check": "tsc -b tsconfig.json"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "ajv": "^8.20.0",
     "ajv-draft-04": "^1.0.0",
     "ast-types": "^0.16.3",
     "commonmark-spec": "^0.31.2",
     "esbuild": "^0.28.2",
     "fake-indexeddb": "^6.2.8",
-    "immer": "^11.2.10",
+    "immer": "^11.2.13",
     "jose": "6.2.18",
     "miniflare": "5.20260925.0-alpha",
     "protobufjs": "^8.8.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tinybench": "^6.2.4",
+    "tinybench": "^6.2.5",
     "valibot": "^1.5.0",
     "yaml": "^2.9.1"
   }

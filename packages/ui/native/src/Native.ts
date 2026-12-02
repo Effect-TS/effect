@@ -1506,6 +1506,7 @@ export class Element<
  * @category models
  * @since 4.2.0
  */
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
 export interface Element<
   out Msg,
   out R = never,
