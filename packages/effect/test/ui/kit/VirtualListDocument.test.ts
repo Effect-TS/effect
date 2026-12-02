@@ -347,6 +347,7 @@ const elementResizeObservers = Effect.acquireRelease(
 const browserResizeObservers = Effect.acquireRelease(
   Effect.sync(() => {
     const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver")
+    const observed = new Map<Element, Set<ResizeObserverCallback>>()
     const pending = new Map<Element, Set<ResizeObserverCallback>>()
     const depth = (node: Node | null): number => node === null ? 0 : 1 + depth(node.parentNode)
     let scheduled = false
@@ -368,29 +369,42 @@ const browserResizeObservers = Effect.acquireRelease(
         new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications." })
       )
     }
+    const queue = (target: Element, callback: ResizeObserverCallback) => {
+      const callbacks = pending.get(target) ?? new Set()
+      pending.set(target, callbacks.add(callback))
+      if (!scheduled) {
+        scheduled = true
+        queueMicrotask(deliver)
+      }
+    }
     Object.defineProperty(window, "ResizeObserver", {
       configurable: true,
       value: class {
         constructor(readonly callback: ResizeObserverCallback) {}
         observe(target: Element) {
-          const callbacks = pending.get(target) ?? new Set()
-          pending.set(target, callbacks.add(this.callback))
-          if (!scheduled) {
-            scheduled = true
-            queueMicrotask(deliver)
-          }
+          const all = observed.get(target) ?? new Set()
+          observed.set(target, all.add(this.callback))
+          queue(target, this.callback)
         }
         unobserve(target: Element) {
+          observed.get(target)?.delete(this.callback)
           pending.get(target)?.delete(this.callback)
         }
         disconnect() {
+          for (const callbacks of observed.values()) callbacks.delete(this.callback)
           for (const callbacks of pending.values()) callbacks.delete(this.callback)
         }
       }
     })
-    return original
+    return {
+      original,
+      notify: (target: Element) => {
+        for (const callback of observed.get(target) ?? []) queue(target, callback)
+        deliver()
+      }
+    }
   }),
-  (original) =>
+  ({ original }) =>
     Effect.sync(() => {
       if (original === undefined) delete (window as { ResizeObserver?: unknown }).ResizeObserver
       else Object.defineProperty(window, "ResizeObserver", original)
@@ -443,6 +457,32 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         assert.deepStrictEqual(errors, [])
       }))
   }
+
+  it.effect("rebinds scrollContainer during resize delivery without a ResizeObserver loop error", () =>
+    Effect.gen(function*() {
+      const { notify } = yield* browserResizeObservers
+      const errors: Array<string> = []
+      const onError = (event: ErrorEvent) => errors.push(event.message)
+      yield* Effect.acquireRelease(
+        Effect.sync(() => window.addEventListener("error", onError)),
+        () => Effect.sync(() => window.removeEventListener("error", onError))
+      )
+      const { indices, scrollTo } = yield* Steps([{ scrollContainer: "nearest" }], { ownViewport: true })
+      const viewport = document.querySelector(".viewport")!
+      const style = document.createElement("style")
+      style.textContent = ".viewport { overflow-y: auto !important; }"
+      yield* Effect.acquireRelease(
+        Effect.sync(() => document.head.append(style)),
+        () => Effect.sync(() => style.remove())
+      )
+      notify(document.querySelector(".list")!)
+      yield* tick
+      scrollTo(1000)
+      yield* tick
+      assert.deepStrictEqual(errors, [])
+      assert.deepStrictEqual(indices(), span(47, 57))
+      assert.strictEqual(window.getComputedStyle(viewport).overflowY, "auto")
+    }))
 
   it.effect("keeps the focused item rendered while the list scrolls away from it", () =>
     Effect.gen(function*() {
