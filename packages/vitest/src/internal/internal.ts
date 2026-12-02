@@ -58,21 +58,23 @@ const settleOnAbort = <A>(ctx: Vitest.TestContext, promise: Promise<A>) => {
 
 const checkDefaultsKey = "effect/Arbitrary/CheckDefaults"
 
+const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+
 const ProvidedCheckDefaults = Schema.Struct({
-  runs: Schema.optionalKey(Schema.Number),
-  concurrency: Schema.optionalKey(Schema.Number),
-  size: Schema.optionalKey(Schema.Number),
-  maxDiscards: Schema.optionalKey(Schema.Number),
-  maxShrinks: Schema.optionalKey(Schema.Number),
-  seed: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number]))
+  runs: Schema.optional(PositiveInt),
+  concurrency: Schema.optional(PositiveInt),
+  size: Schema.optional(Schema.Natural),
+  maxDiscards: Schema.optional(Schema.Natural),
+  maxShrinks: Schema.optional(Schema.Natural),
+  seed: Schema.optional(Schema.Union([Schema.String, Schema.Number]))
 })
 
-// Excess keys are rejected so that a misspelled option fails the tests instead of being ignored.
+// Excess keys and invalid values are rejected so misconfigured defaults fail the tests instead of being ignored.
 const decodeProvidedCheckDefaults = Schema.decodeUnknownEffect(ProvidedCheckDefaults, { onExcessProperty: "error" })
 
 // Applies the check defaults from Vitest's `provide` option. Whatever the test
 // provides itself, such as a layer or `Effect.provideService`, takes priority.
-const withProvidedCheckDefaults = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> => {
+const withProvidedCheckDefaults = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
   const provided = V.inject(checkDefaultsKey)
   if (provided === undefined) return effect
   return Effect.flatMap(
@@ -205,7 +207,7 @@ export const beforeAll: typeof V.beforeAll = (fn, timeout) => {
   V.beforeAll(() => () => dispose(), timeout)
   V.beforeAll(
     runHook(fn, (_, effect, scope) => {
-      const fiber = Effect.runFork(effect)
+      const fiber = Effect.runFork(withProvidedCheckDefaults(effect))
       // Interrupting a setup that Vitest stopped waiting for awaits its release.
       dispose = () => runPromise(Effect.andThen(Fiber.interrupt(fiber), Scope.close(scope, Exit.void)))
       return runPromise(Fiber.join(fiber))
@@ -426,7 +428,9 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
   }
 
   const scope = Effect.runSync(Scope.make())
-  const contextEffect = Layer.buildWithMemoMap(blockLayer, memoMap, scope).pipe(
+  const contextEffect = Effect.suspend(() =>
+    withProvidedCheckDefaults(Layer.buildWithMemoMap(blockLayer, memoMap, scope))
+  ).pipe(
     Effect.orDie,
     Effect.cached,
     Effect.runSync

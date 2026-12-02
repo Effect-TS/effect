@@ -6,32 +6,29 @@ const passed = (runs: number) => ({ _tag: "Passed", runs, discards: 0 }) as cons
 describe("Arbitrary.CheckDefaults", () => {
   const arbitrary = Arbitrary.Constant(true)
 
-  it.effect("supplies options the call leaves out", () =>
+  it.effect("scopes defaults, respects explicit overrides and undefined fallbacks, and falls back to built-ins", () =>
     Effect.gen(function*() {
-      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true), passed(1000))
-      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: 2 }), passed(2))
-      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: undefined }), passed(1000))
-    }).pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 1000 })))
+      const check = Arbitrary.checkEffect(arbitrary, () => true)
+      const [few, many] = yield* Effect.all([
+        check.pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 2 })),
+        check.pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 5 }))
+      ], { concurrency: "unbounded" })
+      assert.deepStrictEqual(few, passed(2))
+      assert.deepStrictEqual(many, passed(5))
+      assert.deepStrictEqual(yield* check, passed(100))
 
-  it.effect("falls back to the built-in defaults", () =>
-    Effect.gen(function*() {
-      assert.deepStrictEqual(yield* Arbitrary.CheckDefaults, {})
-      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true), passed(100))
+      const discarded = Arbitrary.filter(arbitrary, () => false)
+      yield* Effect.gen(function*() {
+        assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: 2 }), passed(2))
+        assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: undefined }), passed(50))
+        const updated = yield* Arbitrary.checkEffect(discarded, () => true).pipe(
+          Effect.updateService(Arbitrary.CheckDefaults, (defaults) => ({ ...defaults, runs: 1 }))
+        )
+        assert.deepStrictEqual(updated, { _tag: "Exhausted", diagnostics: [], runs: 0, discards: 1, seed: "outer" })
+      }).pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 50, maxDiscards: 0, seed: "outer" }))
     }))
 
-  it.effect("applies discard and seed defaults", () =>
-    Effect.gen(function*() {
-      const discarded = Arbitrary.filter(arbitrary, () => false)
-      assert.deepStrictEqual(yield* Arbitrary.checkEffect(discarded, () => true, { runs: 1 }), {
-        _tag: "Exhausted",
-        diagnostics: [],
-        runs: 0,
-        discards: 1,
-        seed: "defaults"
-      })
-    }).pipe(Effect.provideService(Arbitrary.CheckDefaults, { maxDiscards: 0, seed: "defaults" })))
-
-  it.effect("uses the default concurrency unless the call overrides it", () =>
+  it.effect("uses default concurrency unless overridden", () =>
     Effect.gen(function*() {
       const ready = yield* Deferred.make<void>()
       let active = 0
@@ -55,28 +52,7 @@ describe("Arbitrary.CheckDefaults", () => {
       assert.strictEqual(maximum, 1)
     }).pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 3, concurrency: 3 })))
 
-  it.effect("is scoped to the Effect it is provided to", () =>
-    Effect.gen(function*() {
-      const check = Arbitrary.checkEffect(arbitrary, () => true)
-      const [few, many] = yield* Effect.all([
-        check.pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 2 })),
-        check.pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 5 }))
-      ], { concurrency: "unbounded" })
-      assert.deepStrictEqual(few, passed(2))
-      assert.deepStrictEqual(many, passed(5))
-      assert.deepStrictEqual(yield* check, passed(100))
-    }))
-
-  it.effect("merges an override onto the enclosing defaults with updateService", () =>
-    Effect.gen(function*() {
-      const discarded = Arbitrary.filter(arbitrary, () => false)
-      const result = yield* Arbitrary.checkEffect(discarded, () => true).pipe(
-        Effect.updateService(Arbitrary.CheckDefaults, (defaults) => ({ ...defaults, runs: 1 }))
-      )
-      assert.deepStrictEqual(result, { _tag: "Exhausted", diagnostics: [], runs: 0, discards: 1, seed: "outer" })
-    }).pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 50, maxDiscards: 0, seed: "outer" })))
-
-  it.effect("applies checking defaults without changing replay", () =>
+  it.effect("applies checking defaults without affecting replay", () =>
     Effect.gen(function*() {
       const arrays = Arbitrary.schema(Schema.Array(Schema.Boolean))
       const options = { runs: 1, size: 10, maxShrinks: 0, seed: "check" }
@@ -102,31 +78,28 @@ describe("Arbitrary.CheckDefaults", () => {
 })
 
 describe("Arbitrary.SampleDefaults", () => {
-  it.effect("supplies options the call leaves out", () =>
+  it.effect("applies defaults, respects overrides and undefined fallbacks, and stays independent of CheckDefaults", () =>
     Effect.gen(function*() {
-      const arbitrary = Arbitrary.Constant(true)
-      assert.deepStrictEqual(yield* Arbitrary.sampleEffect(arbitrary), [true, true, true])
-      assert.deepStrictEqual(yield* Arbitrary.sampleEffect(arbitrary, { count: 0 }), [])
-    }).pipe(Effect.provideService(Arbitrary.SampleDefaults, { count: 3 })))
-
-  it.effect("is independent of the check defaults", () =>
-    Effect.gen(function*() {
-      const arbitrary = Arbitrary.Constant(true)
-      assert.strictEqual((yield* Arbitrary.sampleEffect(arbitrary)).length, 10)
-    }).pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 4 })))
-
-  it.effect("applies size and seed defaults and keeps undefined fallbacks", () =>
-    Effect.gen(function*() {
-      const arbitrary = Arbitrary.schema(Schema.Array(Schema.Boolean))
+      const constant = Arbitrary.Constant(true)
+      const arrays = Arbitrary.schema(Schema.Array(Schema.Boolean))
       const options = { count: 5, size: 4, seed: "sample" }
-      const expected = yield* Arbitrary.sampleEffect(arbitrary, options)
-      const withDefaults = Effect.provideService(Arbitrary.SampleDefaults, options)
-      assert.deepStrictEqual(yield* withDefaults(Arbitrary.sampleEffect(arbitrary, { seed: undefined })), expected)
-      assert.deepStrictEqual(yield* withDefaults(Arbitrary.sampleEffect(arbitrary, { size: 0 })), [[], [], [], [], []])
-      const error = yield* Arbitrary.sampleEffect(Arbitrary.filter(Arbitrary.Constant(true), () => false)).pipe(
+      const expected = yield* Arbitrary.sampleEffect(arrays, options)
+
+      yield* Effect.gen(function*() {
+        assert.deepStrictEqual(yield* Arbitrary.sampleEffect(arrays, { seed: undefined }), expected)
+        assert.deepStrictEqual(yield* Arbitrary.sampleEffect(arrays, { size: 0 }), [[], [], [], [], []])
+        assert.deepStrictEqual(yield* Arbitrary.sampleEffect(constant, { count: 0 }), [])
+      }).pipe(Effect.provideService(Arbitrary.SampleDefaults, options))
+
+      const error = yield* Arbitrary.sampleEffect(Arbitrary.filter(constant, () => false)).pipe(
         Effect.provideService(Arbitrary.SampleDefaults, { count: 1, maxDiscards: 0, seed: 0 }),
         Effect.flip
       )
       assert.deepStrictEqual(error, { _tag: "SampleError", diagnostics: [], generated: 0, discards: 1, seed: 0 })
+
+      const independent = yield* Arbitrary.sampleEffect(constant).pipe(
+        Effect.provideService(Arbitrary.CheckDefaults, { runs: 4 })
+      )
+      assert.strictEqual(independent.length, 10)
     }))
 })

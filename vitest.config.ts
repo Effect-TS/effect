@@ -218,12 +218,12 @@ export default defineConfig({
       ),
       ...project("@effect/platform-node-shared", "packages/platform/node-shared", isNode),
       ...project("@effect/vitest", "packages/vitest", true, {
-        test: { exclude: [...exclude, "test/provide/**"] }
+        test: { exclude: [...exclude, "test/arbitrary-configuration.test.ts"] }
       }),
       // These tests read the check defaults that Vitest's `provide` option passes to the workers.
       ...project("@effect/vitest-provide", "packages/vitest", true, {
         test: {
-          include: ["test/provide/**/*.test.ts"],
+          include: ["test/arbitrary-configuration.test.ts"],
           provide: { "effect/Arbitrary/CheckDefaults": { runs: 7 } }
         }
       }),

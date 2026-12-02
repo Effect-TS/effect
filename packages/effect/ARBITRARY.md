@@ -1007,7 +1007,7 @@ export default defineConfig({
 ```
 
 Options passed to a test, such as `{ arbitrary: { runs: 50 } }`, take priority. The `@effect/vitest` import makes the
-key type-check in the configuration file. A misspelled option fails the tests instead of being ignored.
+key type-check in the configuration file. Misspelled options and invalid values fail the tests instead of being ignored.
 
 `@effect/vitest` turns `Falsified`, `Exhausted`, and `ReplayMismatch` results into test failures. The failure message
 includes the simplified failing input and replay token. Diagnostic values use `Formatter.format`, so strings remain quoted and

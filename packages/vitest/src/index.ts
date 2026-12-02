@@ -21,12 +21,12 @@ declare module "vitest" {
      * **Details**
      *
      * Each Effect test, property test, and Effect hook runs with these values as `Arbitrary.CheckDefaults`. Options
-     * passed to a property test, and `Arbitrary.CheckDefaults` provided inside the test, take priority. Unknown keys fail
-     * the tests.
+     * passed to a property test, and `Arbitrary.CheckDefaults` provided inside the test, take priority. Unknown keys
+     * and invalid option values fail the tests.
      *
      * @since 4.3.0
      */
-    readonly "effect/Arbitrary/CheckDefaults"?: Omit<Arbitrary.CheckOptions, "replay">
+    readonly "effect/Arbitrary/CheckDefaults"?: Omit<Arbitrary.CheckOptions, "replay"> | undefined
   }
 }
 
