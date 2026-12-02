@@ -155,10 +155,10 @@ const setTimer: (f: () => void) => () => void =
     }
 
 /**
- * Runs `f` on the next macrotask and returns a function that cancels it.
+ * Schedules `f` for the next macrotask and returns a cancellation function.
  *
- * Some runtimes (e.g. Cloudflare Workers) throw when a timer is set in global
- * scope. Falls back to a microtask so effects can still yield at module load.
+ * Falls back to a microtask if the host rejects timer setup, as Cloudflare
+ * Workers can at module load.
  *
  * @internal
  */

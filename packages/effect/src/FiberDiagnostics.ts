@@ -1,41 +1,39 @@
 /**
- * Keeps track of what the fibers of a program are doing: which are alive,
- * who forked them, and what each blocked one waits on. It also counts every
- * change, so you can tell whether anything happened, and keeps the causes of
- * fibers that died while nobody waited on them.
+ * Tracks live fibers, their parents and waits, lifecycle events, and defects
+ * from fibers that ended without an observed waiter.
  *
- * A `FiberDiagnostics` is a {@link Supervisor.Supervisor}: install it like
- * any Supervisor, then read it at any time. Use it to:
+ * A `FiberDiagnostics` is a {@link Supervisor.Supervisor}. Install it with
+ * `Effect.withSupervisor` around `main` to observe the main fiber and its
+ * descendants. Then use:
  *
- * - list every fiber when a program hangs, on a signal or from a debug
- *   endpoint ({@link snapshot});
- * - get called back when nothing has happened for a while ({@link watch});
- * - find the fibers a region left running ({@link settle}, {@link snapshot});
- * - find defects of fibers nobody joined ({@link unjoinedDefects}).
+ * - {@link snapshot} to inspect live fibers in start order.
+ * - {@link stats} to count fibers by state and observed lifecycle events.
+ * - {@link watch} to report quiet periods.
+ * - {@link settle} before checking which fibers a region left running.
+ * - {@link unjoinedDefects} to inspect defects from fibers without waiters.
  *
- * It holds the fibers and the objects they wait on, not a description of
- * them: presenting them is up to you. A fiber's `id` is the one loggers show,
- * and its `context` holds its `Effect.fn` frames
- * (`References.CurrentStackFrame`), span and log annotations. An object a
- * fiber waits on can describe itself with `toJSON` (see `Inspectable`).
- *
- * **Where it looks**
- *
- * It sees the fibers created where it is installed, as described in the
- * `Supervisor` module: `Effect.withSupervisor` around `main` sees the main
- * fiber and everything it forks.
+ * Snapshots contain fibers and wait primitives; callers decide how to render
+ * them. A fiber's `id` matches its log entries. Its `context` holds
+ * `Effect.fn` frames (`References.CurrentStackFrame`), spans and log
+ * annotations. Wait primitives may describe themselves through `toJSON`
+ * (see `Inspectable`).
  *
  * **Reading a stall**
  *
- * {@link watch} proves one fact: no observed fiber started, blocked, unblocked
- * or ended for at least `quietFor` of real time. It cannot prove that the
- * program is stuck. Grade the stall from the snapshot it passes to `onStall`:
+ * {@link watch} reports that no observed fiber started, blocked, unblocked
+ * or ended for at least `quietFor` of real time. A quiet period does not prove
+ * a deadlock. Interpret the snapshot passed to `onStall`:
  *
- * | Snapshot once quiet | Meaning | Why it can't say more |
- * |:--|:--|:--|
- * | Any fiber `Running` | Busy | A long computation and a loop that only yields look the same. |
- * | None `Running`, some `Pending` | Waiting on I/O, a timer or a promise | Slow and stuck look the same; it may still finish. |
- * | All `Blocked` | No observed fiber is running or pending | Every observed fiber is waiting on a known `blockedOn` primitive; a callback outside the fibers (for example `Stream.callback`, `Stream.fromEventListener`, or a `setTimeout` completing a `Deferred`) or an already-scheduled wake-up (such as from a `Queue` or `Semaphore`) may still unblock one. If none is outstanding, the fibers are deadlocked. Under `TestClock`, check `blockedOn` for a `TestClock` sleep latch. |
+ * | Snapshot once quiet | Interpretation |
+ * |:--|:--|
+ * | Any fiber `Running` | At least one fiber is not waiting. Computation and repeated yields may produce no lifecycle events. |
+ * | None `Running`, some `Pending` | At least one fiber is waiting on an external operation, such as I/O, a live timer or a promise. It may still finish. |
+ * | All `Blocked` | Fibers are waiting on known primitives. External callbacks or scheduled wake-ups may still unblock them. |
+ *
+ * For example: a `Stream.callback` producer or a `setTimeout` completing a
+ * `Deferred` can unblock a fiber. A `Queue` or `Semaphore` wake-up may also
+ * be scheduled already. Under `TestClock`, check `blockedOn` for a sleep
+ * latch that needs the test clock to advance.
  *
  * **Example** (Listing the fibers of a program on a signal)
  *
@@ -82,12 +80,11 @@
  *   it isn't seen and that defect is still listed. Waiting is also not
  *   handling: a fiber that was awaited and whose exit was then ignored is not
  *   listed.
- * - The region's own fiber is always listed because its joiner sits outside
- *   the region; pass `{ except: exit.cause }` to {@link unjoinedDefects} to
- *   exclude it along with anything that reached the result.
- * - Unjoined defect entries keep only `fiberId` and `cause` (never the fiber),
- *   are retained until the `FiberDiagnostics` is dropped (reads do not clear
- *   them), and are capped at the most recent 100.
+ * - A defect in the region's own fiber is listed when its waiter is outside
+ *   the observed region. Pass `{ except: exit.cause }` to
+ *   {@link unjoinedDefects} to exclude defects already in the result.
+ * - The most recent 100 unjoined defect entries are retained. Each holds
+ *   `fiberId` and `cause`, not the fiber. Reads do not clear the entries.
  *
  * @stability experimental
  * @since 4.2.1
@@ -198,11 +195,9 @@ export interface Pending {
  * **Details**
  *
  * - `started`: fibers started so far.
- * - `changes`: lifecycle events so far (start, block, unblock, end). If it
- *   is the same as before, nothing happened in between.
+ * - `changes`: observed lifecycle events so far (start, block, unblock, end).
  * - `running`: live {@link Running} fibers.
- * - `blocked`: live {@link Blocked} fibers. When it is the only nonzero
- *   count, see **Reading a stall** in the module documentation.
+ * - `blocked`: live {@link Blocked} fibers.
  * - `pending`: live {@link Pending} fibers.
  *
  * @stability experimental
@@ -286,7 +281,7 @@ const Proto = {
     return { _id: "FiberDiagnostics", ...statsUnsafe(this) }
   },
   onStart(this: FiberDiagnosticsImpl, fiber: AnyFiber, parent: AnyFiber | undefined) {
-    // a fiber forks while it runs: a forker it sees is live
+    // An observed parent is still live when it forks.
     const seen = parent !== undefined && this.live.has(parent)
     this.live.set(fiber, { parent: seen ? parent : undefined, _tag: "Running", blockedOn: undefined })
     this.started++
@@ -367,8 +362,7 @@ export const make = (): Effect.Effect<FiberDiagnostics> => Effect.sync(makeUnsaf
 const impl = (self: FiberDiagnostics): FiberDiagnosticsImpl => self as FiberDiagnosticsImpl
 
 /**
- * The live fibers it sees and what each one is doing, in the order they
- * started, now.
+ * Returns the current live fibers and their states in start order.
  *
  * **When to use**
  *
@@ -388,8 +382,8 @@ export const snapshotUnsafe = (self: FiberDiagnostics): ReadonlyArray<FiberState
 }
 
 /**
- * The live fibers it sees and what each one is doing, in the order they
- * started. See {@link FiberState}.
+ * Reads live fibers and their states in start order when executed.
+ * See {@link FiberState}.
  *
  * **Example** (Finding what a fiber waits on)
  *
@@ -416,7 +410,7 @@ export const snapshot = (self: FiberDiagnostics): Effect.Effect<ReadonlyArray<Fi
   Effect.sync(() => snapshotUnsafe(self))
 
 /**
- * The counts of the fibers it sees, now.
+ * Returns the current fiber and lifecycle event counts. See {@link Stats}.
  *
  * @stability experimental
  * @category getters
@@ -430,7 +424,7 @@ export const statsUnsafe = (self: FiberDiagnostics): Stats => {
 }
 
 /**
- * The counts of the fibers it sees. See {@link Stats}.
+ * Reads fiber and lifecycle event counts when executed. See {@link Stats}.
  *
  * @stability experimental
  * @category getters
@@ -439,8 +433,8 @@ export const statsUnsafe = (self: FiberDiagnostics): Stats => {
 export const stats = (self: FiberDiagnostics): Effect.Effect<Stats> => Effect.sync(() => statsUnsafe(self))
 
 /**
- * The causes of fibers that died with at least one defect while no fiber it
- * sees was waiting on them, now: the last 100.
+ * Returns up to 100 recent causes from fibers that ended with defects
+ * while no observed fiber was waiting on them.
  *
  * **Details**
  *
@@ -516,7 +510,7 @@ export const unjoinedDefects: {
 // waiting
 // -------------------------------------------------------------------------------------
 
-// a macrotask, on the same queue the default scheduler uses
+// Uses the default scheduler's task queue and microtask fallback.
 const nextTurn = Effect.callback<void>((resume) => Effect.sync(setImmediate(() => resume(Effect.void))))
 
 const allBlocked = (live: Map<AnyFiber, LiveRecord>): boolean => {
@@ -525,16 +519,17 @@ const allBlocked = (live: Map<AnyFiber, LiveRecord>): boolean => {
 }
 
 /**
- * Waits for fibers that are still finishing, so they aren't taken for
- * fibers left running.
+ * Gives finishing fibers up to 10 scheduler turns before checking for fibers
+ * a region left running.
  *
  * **Details**
  *
- * It waits a macrotask at a time while a fiber it sees is {@link Running} or
- * {@link Pending}, or something changed during the last one, at most 10
- * times. For example, an interrupted request's fiber may still wait for its
- * socket to close. On hosts that refuse to set timers, such as Cloudflare
- * Workers at module load, each wait is a microtask instead.
+ * Returns when no observed fibers remain, or after a turn with no lifecycle
+ * changes and all remaining fibers {@link Blocked}. Otherwise, it stops
+ * after 10 turns, even if fibers are still {@link Running} or {@link Pending}.
+ *
+ * Each turn waits for a macrotask. On hosts that reject timer setup, such as
+ * Cloudflare Workers at module load, it waits for a microtask instead.
  *
  * @stability experimental
  * @category waiting
@@ -554,21 +549,21 @@ export const settle: (self: FiberDiagnostics) => Effect.Effect<void> = Effect.fn
 const monotonicNow = (): number => Number(monotonicNowNanos()) / 1_000_000
 
 /**
- * Calls `onStall` with a {@link snapshot} once nothing has happened for
- * `quietFor` while fibers are alive: no fiber started, blocked, resumed or
- * ended.
+ * Calls `onStall` with a {@link snapshot} after at least `quietFor` of real
+ * time with live fibers and no observed start, block, unblock or end event.
  *
  * **Details**
  *
- * It calls `onStall` again only after something happened and then stopped
- * again. It checks on the runtime's own timers, outside Effect, so it works
- * when the program's scheduler or clock is what is stuck, and it doesn't keep
- * the process alive. It stops when the scope closes.
+ * Reports once per quiet period. Another lifecycle event allows a new
+ * report after the next quiet period. Uses host timers independently of
+ * Effect's scheduler and clock, and unrefs the timer where supported.
+ * The timer stops when the scope closes.
  *
- * Quiet time alone does not prove a deadlock — grade the snapshot passed to
- * `onStall` (see **Reading a stall** in the module documentation).
+ * Quiet time alone does not prove a deadlock. See **Reading a stall** in
+ * the module documentation. The host event loop must be able to run timers
+ * for reports to arrive.
  *
- * **Example** (Listing the fibers once a program stops making progress)
+ * **Example** (Listing fibers after a quiet period)
  *
  * ```ts
  * import { Effect, FiberDiagnostics } from "effect"
