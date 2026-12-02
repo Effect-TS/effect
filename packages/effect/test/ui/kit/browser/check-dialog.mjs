@@ -44,6 +44,17 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
     )
   }
 
+  // A control a consumer put beside the popup, in a closed shadow root,
+  // still takes focus on a press.
+  await opened("?backdrop")
+  await page.mouse.click(30, 570)
+  const field = await page.evaluate(() => document.activeElement?.localName)
+  expect(
+    field === "closed-field",
+    "A press on a control beside a modal's popup focuses it",
+    field
+  )
+
   await page.goto(url + "dialog.html")
   const visible = await page.getByRole("dialog").waitFor({
     state: "visible",

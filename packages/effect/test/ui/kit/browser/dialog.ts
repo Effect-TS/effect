@@ -38,7 +38,11 @@ const Page = Html.component({
               dialog.backdrop(h.div.attr("style", "position:fixed;inset:0")),
               dialog.viewport(
                 h.div.attr("style", "position:fixed;inset:0;display:grid;place-items:center")
-              ).children(dialog.popup(h.div.attr("style", "width:200px")).children(h.input))
+              ).children(
+                dialog.popup(h.div.attr("style", "width:200px")).children(h.input),
+                // A consumer's control in a closed shadow root, beside the popup.
+                h.el("closed-field").attr("style", "display:block;position:fixed;left:20px;bottom:20px")
+              )
             )
           )
           : h.div(
@@ -53,6 +57,15 @@ const Page = Html.component({
           )
     })
 })
+
+customElements.define(
+  "closed-field",
+  class extends HTMLElement {
+    connectedCallback() {
+      this.attachShadow({ mode: "closed" }).append(document.createElement("input"))
+    }
+  }
+)
 
 const root = document.getElementById("root")!
 const mode = search.get("shadow")

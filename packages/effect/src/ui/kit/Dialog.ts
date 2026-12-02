@@ -273,7 +273,6 @@ import {
   collectBlockedReturns,
   deepest,
   focusable,
-  focusableSelector,
   focusedOf,
   isElement,
   isHTMLElement,
@@ -769,15 +768,18 @@ const TrackDialog = Mount.makeStream(
         }
       }
 
-      const outside = (target: Node): boolean => {
+      // The portal, and what in it surrounds the popup: the backdrop, the
+      // viewport, the modal layer, and elements around the popup.
+      const surrounds = (target: Node | null): target is Element => {
         const root = popup()
-        if (root.contains(target) || onTrigger(target)) return false
-        if (current.modal === true) {
-          return isElement(target) && target !== node &&
-            target.closest(dialogPortal) === node &&
-            (target.contains(root) ||
-              target.getAttribute("role") === "presentation")
-        }
+        return isElement(target) && target.closest(dialogPortal) === node &&
+          !root.contains(target) &&
+          (target.contains(root) ||
+            target.getAttribute("role") === "presentation")
+      }
+      const outside = (target: Node): boolean => {
+        if (popup().contains(target) || onTrigger(target)) return false
+        if (current.modal === true) return target !== node && surrounds(target)
         return node.contains(target) || inKept(target) || !addedSince(target)
       }
       const hasBackdrop = (): boolean =>
@@ -827,18 +829,16 @@ const TrackDialog = Mount.makeStream(
           pressed = event.pointerType
         }
       }
-      // A press with any button focuses the closest focusable element around
-      // its target. From the backdrop or the viewport, that element is around
-      // the portal, or is the body, and the reclaim doesn't take focus back
-      // from either. Keep focus in the modal instead. This also covers a
-      // touch's compatibility mousedown after a long press opened the modal.
-      // A scrollbar press still scrolls.
+      // A press with any button on what surrounds the popup focuses the body,
+      // or a focusable element around the portal, and the reclaim doesn't take
+      // focus back from either. Keep focus in the modal instead, also for a
+      // touch's compatibility mousedown after a long press opened it. Presses
+      // on other elements, such as a consumer's controls beside the popup, and
+      // on a scrollbar keep their default.
       const onMouseDown = (event: MouseEvent) => {
         const target = event.target as Node | null
         if (
-          current.open && current.modal !== false && isElement(target) &&
-          target.closest(dialogPortal) === node &&
-          !node.contains(target.closest(focusableSelector)) &&
+          current.open && current.modal !== false && surrounds(target) &&
           !onScrollbar(target, event)
         ) event.preventDefault()
       }
