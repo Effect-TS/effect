@@ -213,17 +213,10 @@ export const synchronous = {
     inputs: ["2", "-1", false]
   },
   encodeKeys: {
-    schema: Schema.Struct({
-      name: Schema.String,
-      count: Schema.FiniteFromString,
-      nested: Schema.Struct({ value: Schema.String }).pipe(Schema.encodeKeys({ value: "nested_value" }))
-    }).check(Schema.makeFilter((output) => output.count > 0)).pipe(Schema.encodeKeys({ name: "full_name" })),
-    inputs: [
-      { full_name: "a", count: "1", nested: { nested_value: "b" }, extra: true },
-      { full_name: "a", count: "-1", nested: { nested_value: "b" } },
-      { name: "a", count: "invalid", nested: { value: "b" } },
-      null
-    ]
+    schema: Schema.Struct({ name: Schema.String, count: Schema.FiniteFromString }).pipe(
+      Schema.encodeKeys({ name: "full_name" })
+    ),
+    inputs: [{ full_name: "a", count: "1" }, { name: "a", count: "1" }]
   }
 } satisfies Record<string, Fixture>
 

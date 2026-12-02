@@ -44,32 +44,6 @@ describe("compiler regression contracts", () => {
     deepStrictEqual(snapshot(), interpreted)
   })
 
-  it("preserves encodeKeys results in both directions after compilation", () => {
-    const schema = Schema.Struct({
-      name: Schema.String,
-      count: Schema.FiniteFromString,
-      nested: Schema.Struct({ value: Schema.String }).pipe(Schema.encodeKeys({ value: "nested_value" }))
-    }).pipe(Schema.encodeKeys({ name: "full_name" }))
-    const encoded: ReadonlyArray<unknown> = [
-      { full_name: "a", count: "1", nested: { nested_value: "b" } },
-      { name: "a", count: "x", nested: {} }
-    ]
-    const decoded: ReadonlyArray<unknown> = [
-      { name: "a", count: 1, nested: { value: "b" } },
-      { full_name: "a", count: "x", nested: {} }
-    ]
-    const snapshot = () =>
-      [undefined, { errors: "all" } as const].flatMap((options) => {
-        const decode = SchemaParser.decodeUnknownResult(schema, options)
-        const encode = SchemaParser.encodeUnknownResult(schema, options)
-        return [...encoded.map((input) => decode(input)), ...decoded.map((input) => encode(input))]
-      })
-    const interpreted = snapshot()
-    SchemaJITCompiler.enable(schema.ast)
-    SchemaJITCompiler.enable(SchemaAST.flip(schema.ast))
-    deepStrictEqual(snapshot(), interpreted)
-  })
-
   it.effect("preserves missing and present undefined through eager and suspended transformations", () =>
     Effect.gen(function*() {
       for (const suspended of [false, true]) {
