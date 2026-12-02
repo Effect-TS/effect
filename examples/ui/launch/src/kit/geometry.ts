@@ -3,7 +3,7 @@ import {
   Positioning,
   Typeahead,
   VirtualKeyboard
-} from "@effect/ui-kit"
+} from "effect/ui/kit"
 
 // These modules have no views; the tiles draw their pure functions' results.
 

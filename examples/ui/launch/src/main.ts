@@ -1,6 +1,6 @@
 import { DevTools } from "@effect/ui-devtools"
-import { HtmlHydrate } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
+import { HtmlHydrate } from "effect/ui/html"
 import { snippets } from "virtual:snippets"
 import { LaunchPage } from "./LaunchPage.ts"
 

@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 
 export const HomePage = <M>(h: Html.H<M>) =>
   h.div.children(

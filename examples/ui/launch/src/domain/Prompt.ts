@@ -1,5 +1,5 @@
-import type { Markdown } from "@effect/ui/html"
 import { Schema } from "effect"
+import type { Markdown } from "effect/ui/html"
 import { Islands } from "./Island.ts"
 
 export const Prompt = Islands.AgentPrompt

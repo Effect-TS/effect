@@ -13,16 +13,14 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@effect/ui": "workspace:*",
     "@effect/ui-devtools": "workspace:*",
-    "@effect/ui-kit": "workspace:*",
-    "effect": "^4.1.6"
+    "effect": "workspace:*"
   },
   "devDependencies": {
-    "@effect/vitest": "^4.1.6",
+    "@effect/vitest": "workspace:*",
     "@fontsource-variable/geist": "^5.3.0",
     "@tailwindcss/vite": "^4.3.5",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.3.6"
+    "vite": "^8.4.0"
   }
 }

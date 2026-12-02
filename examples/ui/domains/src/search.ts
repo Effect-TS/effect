@@ -18,10 +18,8 @@ export type SearchState =
     readonly failed: boolean
   }
 
-export const invalidQueryMessage =
-  "Enter a domain name using letters, numbers, and hyphens (up to 63 characters)."
-export const failedSearchMessage =
-  "Could not load sample domains. Please try again."
+export const invalidQueryMessage = "Enter a domain name using letters, numbers, and hyphens (up to 63 characters)."
+export const failedSearchMessage = "Could not load sample domains. Please try again."
 
 export const searchState = (
   query: string,
@@ -41,11 +39,7 @@ export const searchState = (
   return {
     _tag: "Ready",
     domains: new Map(domains.map((domain) => [domain.name, domain])),
-    loading: results.some((result) =>
-      result.waiting || AsyncResult.isInitial(result)
-    ),
-    failed: results.some((result) =>
-      AsyncResult.isFailure(result) && !result.waiting
-    )
+    loading: results.some((result) => result.waiting || AsyncResult.isInitial(result)),
+    failed: results.some((result) => AsyncResult.isFailure(result) && !result.waiting)
   }
 }

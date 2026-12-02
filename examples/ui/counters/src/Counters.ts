@@ -1,7 +1,7 @@
-import { Head, UiSchema } from "@effect/ui"
-import { Button } from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
 import { Array, Schema } from "effect"
+import { Head, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Button } from "effect/ui/kit"
 import { Counter } from "./Counter.ts"
 
 export const CountersModel = Schema.Struct({
@@ -26,8 +26,7 @@ export const Counters = Html.component({
         counterIds: Array.append($.model.nextCounterId),
         nextCounterId: (id) => id + 1
       }),
-    ClickedRemoveCounter: ($, { id }) =>
-      $.evolve({ counterIds: Array.filter((counterId) => counterId !== id) })
+    ClickedRemoveCounter: ($, { id }) => $.evolve({ counterIds: Array.filter((counterId) => counterId !== id) })
   },
   head: ({ model }) => [Head.title(`Counters (${model.counterIds.length})`)],
   view: (h, model) =>

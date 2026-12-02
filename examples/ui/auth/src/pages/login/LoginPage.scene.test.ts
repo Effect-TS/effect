@@ -1,15 +1,10 @@
-import { Component } from "@effect/ui"
-import { Form, FormEvents, FormFocusInvalid } from "@effect/ui-kit"
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
 import { describe, it } from "@effect/vitest"
 import { Effect, Redacted } from "effect"
-import {
-  LoginPage,
-  LoginPageEvents,
-  LoginPageMessage,
-  SimulateAuthRequest
-} from "./LoginPage.ts"
+import { Component } from "effect/ui"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Form, FormEvents, FormFocusInvalid } from "effect/ui/kit"
+import { Locator } from "effect/ui/testing"
+import { LoginPage, LoginPageEvents, LoginPageMessage, SimulateAuthRequest } from "./LoginPage.ts"
 
 const alice = { userId: "1", email: "alice@example.com", name: "alice" }
 

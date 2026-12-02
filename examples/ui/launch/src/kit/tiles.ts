@@ -1,11 +1,13 @@
 import { Icon } from "#components/Icon"
+import { DateTime, Effect, Redacted, Schema, Stream } from "effect"
 import {
   Component,
   Mount,
   Subscription,
   UiSchema,
   type View
-} from "@effect/ui"
+} from "effect/ui"
+import { Html } from "effect/ui/html"
 import {
   Accordion,
   AccordionItem,
@@ -58,9 +60,7 @@ import {
   Tooltip,
   VirtualGrid,
   VirtualList
-} from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
-import { DateTime, Effect, Redacted, Schema, Stream } from "effect"
+} from "effect/ui/kit"
 import type { Module } from "./components.ts"
 import {
   floating,

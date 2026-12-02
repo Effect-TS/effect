@@ -1,6 +1,6 @@
-import { UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 
 export const HexColorPicker = Html.customElement({
   tag: "hex-color-picker",
@@ -75,8 +75,7 @@ export const QrDesigner = Html.component({
           h.input
             .class("border border-gray-300 bg-white px-3 py-2")
             .value(model.text)
-            .on("input", ({ value }) =>
-              QrDesignerMessage.ChangedText({ text: value }))
+            .on("input", ({ value }) => QrDesignerMessage.ChangedText({ text: value }))
         ),
         h.div.class("flex gap-2").children(
           targetButton(h, model.editing, "fill", "Foreground"),
@@ -85,8 +84,7 @@ export const QrDesigner = Html.component({
         HexColorPicker(h)
           .attr("aria-label", "Color")
           .color(model[model.editing])
-          .on("color-changed", ({ value }) =>
-            QrDesignerMessage.PickedColor({ color: value })),
+          .on("color-changed", ({ value }) => QrDesignerMessage.PickedColor({ color: value })),
         h.label.class(LABEL_CLASS).children(
           "Corner radius",
           h.input
@@ -95,8 +93,7 @@ export const QrDesigner = Html.component({
             .attr("max", "0.5")
             .attr("step", "0.05")
             .value(String(model.radius))
-            .on("input", ({ value }) =>
-              QrDesignerMessage.ChangedRadius({ radius: Number(value) }))
+            .on("input", ({ value }) => QrDesignerMessage.ChangedRadius({ radius: Number(value) }))
         )
       ),
       h.figure.class("bg-white p-6 shadow").children(

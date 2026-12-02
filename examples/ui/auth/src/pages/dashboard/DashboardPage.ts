@@ -1,5 +1,5 @@
 import type { Session } from "#domain/Session"
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 
 const StatCard = <M>(h: Html.H<M>, title: string, value: string) =>
   h.div.class("bg-white rounded-lg shadow-md p-6").children(

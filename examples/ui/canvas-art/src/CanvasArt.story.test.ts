@@ -1,16 +1,11 @@
-import { Story } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import {
-  CanvasArt,
-  CanvasArtMessage,
-  type CanvasArtModel,
-  GenerateBall
-} from "./CanvasArt.ts"
+import { Story } from "effect/ui/testing"
+import { CanvasArt, CanvasArtMessage, type CanvasArtModel, GenerateBall } from "./CanvasArt.ts"
 
 const empty: CanvasArtModel = { balls: [], nextId: 0, running: true }
 
-const frames = "@effect/ui/html/animationFrame"
+const frames = "effect/ui/html/animationFrame"
 
 describe("CanvasArt", () => {
   it.effect("a click generates a ball where it landed", () =>

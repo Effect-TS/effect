@@ -1,5 +1,5 @@
-import type { Locator, TestHost } from "@effect/ui/testing"
 import { Clock, Effect, Exit, Schema } from "effect"
+import type { Locator, TestHost } from "effect/ui/testing"
 
 /** One line of a Play test, run as the test runs it. */
 export interface Step<Play, R> {

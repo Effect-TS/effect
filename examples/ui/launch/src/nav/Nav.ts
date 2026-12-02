@@ -1,8 +1,8 @@
 import { Section } from "#domain/Section"
-import { Component, Subscription, UiSchema } from "@effect/ui"
-import { Collapsible, NavigationLinks } from "@effect/ui-kit"
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { Array, Option, Schema, Stream } from "effect"
+import { Component, Subscription, UiSchema } from "effect/ui"
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
+import { Collapsible, NavigationLinks } from "effect/ui/kit"
 
 export const NavMessage = UiSchema.TaggedEnum({
   ToggledSections: { isOpen: Schema.Boolean },

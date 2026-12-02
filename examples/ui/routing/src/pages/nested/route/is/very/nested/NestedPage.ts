@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 
 export const NestedPage = <M>(h: Html.H<M>) =>
   h.div.children(

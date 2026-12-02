@@ -1,6 +1,6 @@
-import { VirtualList } from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
+import { Html } from "effect/ui/html"
+import { VirtualList } from "effect/ui/kit"
 import { textOf } from "./shared.ts"
 
 export const GridDemo = Html.component({

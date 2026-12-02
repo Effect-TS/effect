@@ -23,5 +23,4 @@ export const searchPeople = (searchText: string): ReadonlyArray<Person> => {
   )
 }
 
-export const findPerson = (id: number) =>
-  Array.findFirst(people, (person) => person.id === id)
+export const findPerson = (id: number) => Array.findFirst(people, (person) => person.id === id)

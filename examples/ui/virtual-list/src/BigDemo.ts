@@ -1,7 +1,7 @@
-import { UiSchema } from "@effect/ui"
-import { VirtualList, VirtualListScrollTarget } from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { VirtualList, VirtualListScrollTarget } from "effect/ui/kit"
 import { textOf } from "./shared.ts"
 
 const BigMessage = UiSchema.TaggedEnum({

@@ -1,10 +1,6 @@
-import { Command, Head, Router, RouterStack, UiSchema } from "@effect/ui"
-import {
-  OpenTui,
-  OpenTuiCommand,
-  OpenTuiSubscription
-} from "@effect/ui-opentui"
+import { OpenTui, OpenTuiCommand, OpenTuiSubscription } from "@effect/ui-opentui"
 import { Schema } from "effect"
+import { Command, Head, Router, RouterStack, UiSchema } from "effect/ui"
 import { issues } from "./issues.ts"
 import { AppRoute } from "./routes.ts"
 
@@ -87,8 +83,7 @@ export const App = OpenTui.component({
 }).make({
   init: ($) => $.props.stack,
   update: {
-    Navigated: ($, { navigation }) =>
-      $.set(RouterStack.follow(AppRoute, $.model, navigation)),
+    Navigated: ($, { navigation }) => $.set(RouterStack.follow(AppRoute, $.model, navigation)),
     // Esc goes back a screen, and quits on the first one.
     PressedEscape: ($) =>
       $.run(
@@ -108,15 +103,17 @@ export const App = OpenTui.component({
       message: AppMessage.PressedEscape()
     }])
   ],
-  // The covered screens stay mounted off the tree, and only the top one
-  // gets keys.
+  // The covered screens stay mounted but hidden, and only the top one gets
+  // keys.
   view: (h, stack) =>
-    RouterStack.Screens(h, {
+    h.box.children(RouterStack.Screens(h, {
       entries: stack,
-      screen: (s, { route }) =>
-        AppRoute.match(route, {
-          Issues: () => IssueList(s, { key: "issues" }),
-          Issue: ({ params }) => IssuePage(s, { key: "issue", props: params })
-        })
-    })
+      screen: (s, { route }, covered) =>
+        s.el("box").prop("visible", !covered).children(
+          AppRoute.match(route, {
+            Issues: () => IssueList(s, { key: "issues" }),
+            Issue: ({ params }) => IssuePage(s, { key: "issue", props: params })
+          })
+        )
+    }))
 })

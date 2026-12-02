@@ -2,11 +2,11 @@ import * as Apple from "#domain/apple"
 import * as Direction from "#domain/direction"
 import * as Position from "#domain/position"
 import * as Snake from "#domain/snake"
-import { Command, Component, Head, Subscription, UiSchema } from "@effect/ui"
 import { Duration, Effect, Schema, Stream } from "effect"
+import { Command, Component, Head, Subscription, UiSchema } from "effect/ui"
 import { GAME, GAME_SPEED } from "./constants.ts"
 
-// The game on every host: no host import. `SnakeGame.ts` and `examples/snake-tui` add a view and keys.
+// The game on every host: no host import. `SnakeGame.ts` and `examples/ui/snake-tui` add a view and keys.
 
 export const GameState = Schema.Literals([
   "NotStarted",
@@ -41,9 +41,7 @@ export const GenerateApplePosition = Command.make(
   { args: { snake: Snake.Snake } },
   ({ snake }) =>
     Apple.generatePosition(snake).pipe(
-      Effect.map((position) =>
-        SnakeGameMessage.CompletedGenerateApplePosition({ position })
-      )
+      Effect.map((position) => SnakeGameMessage.CompletedGenerateApplePosition({ position }))
     )
 )
 
@@ -95,8 +93,7 @@ export const GAME_STATE_TEXT: Record<GameState, string> = {
   GameOver: "Game Over - Press R to restart"
 }
 
-const tickInterval = (points: number): number =>
-  Math.max(GAME_SPEED.MIN_INTERVAL, GAME_SPEED.BASE_INTERVAL - points)
+const tickInterval = (points: number): number => Math.max(GAME_SPEED.MIN_INTERVAL, GAME_SPEED.BASE_INTERVAL - points)
 
 export const SnakeGameLogic = Component.define({
   name: "SnakeGame",
@@ -112,8 +109,7 @@ export const SnakeGameLogic = Component.define({
         ? $.evolve({ nextDirection: direction })
         : $.model,
 
-    RequestedToggle: ($) =>
-      $.evolve({ gameState: (gameState) => NEXT_ON_TOGGLE[gameState] }),
+    RequestedToggle: ($) => $.evolve({ gameState: (gameState) => NEXT_ON_TOGGLE[gameState] }),
 
     RequestedRestart: ($) =>
       $.evolve(NEW_GAME).run(
@@ -123,10 +119,9 @@ export const SnakeGameLogic = Component.define({
     TickedClock: ($) => {
       if ($.model.gameState !== "Playing") return $.model
 
-      const direction =
-        Direction.isOpposite($.model.direction, $.model.nextDirection)
-          ? $.model.direction
-          : $.model.nextDirection
+      const direction = Direction.isOpposite($.model.direction, $.model.nextDirection)
+        ? $.model.direction
+        : $.model.nextDirection
       const willEatApple = Position.equivalence(
         Position.move($.model.snake[0], direction),
         $.model.apple
@@ -155,8 +150,7 @@ export const SnakeGameLogic = Component.define({
         : next
     },
 
-    CompletedGenerateApplePosition: ($, { position }) =>
-      $.evolve({ apple: position })
+    CompletedGenerateApplePosition: ($, { position }) => $.evolve({ apple: position })
   },
   subscriptions: ({ model }) => [
     model.gameState === "Playing" &&

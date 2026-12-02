@@ -1,12 +1,12 @@
-import type { HtmlHead } from "@effect/ui/html"
-import { HtmlPlay } from "@effect/ui/html/testing"
-import { Locator, TestHost } from "@effect/ui/testing"
 import { Effect, Layer, Random } from "effect"
 import { TestClock } from "effect/testing"
+import type { HtmlHead } from "effect/ui/html"
+import { HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
 import { SnakeGame } from "snake/SnakeGame"
 import { formatMs, type Frame, record, type Step } from "./trace.ts"
 
-// The locators of examples/snake/src/SnakeGame.play.test.ts.
+// The locators of examples/ui/snake/src/SnakeGame.play.test.ts.
 const scored = Locator.text("Score: 10")
 const paused = Locator.text("Paused - SPACE to continue")
 
@@ -92,7 +92,7 @@ const stateOf = (texts: ReadonlyArray<string>) =>
 export const run: Effect.Effect<ReadonlyArray<Frame>> = record({
   mount,
   steps,
-  // The classes examples/snake gives the snake's head, its body and
+  // The classes examples/ui/snake gives the snake's head, its body and
   // the apple.
   tone: (cell) => {
     const classes = cell.attrs.class ?? ""

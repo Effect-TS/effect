@@ -1,5 +1,5 @@
-import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
+import { BrowserHost } from "effect/ui/html"
 import { Uploads } from "./Uploads.ts"
 
 const Main = BrowserHost.mount(Uploads, {}, document.getElementById("root")!)

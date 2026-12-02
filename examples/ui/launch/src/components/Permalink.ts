@@ -1,6 +1,6 @@
-import { Command, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
+import { Command, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Icon } from "./Icon.ts"
 
 export const PermalinkMessage = UiSchema.TaggedEnum({

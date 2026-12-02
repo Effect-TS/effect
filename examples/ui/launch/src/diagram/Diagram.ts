@@ -1,8 +1,8 @@
 import { srOnly } from "#components/Classes"
 import { Scrubber } from "#components/Scrubber"
-import { UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { panel, SenderPicker, Transport } from "./controls.ts"
 import * as P from "./player.ts"
 import {

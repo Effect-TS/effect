@@ -1,19 +1,17 @@
-import { Router } from "@effect/ui"
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing"
-import { Locator, TestHost } from "@effect/ui/testing"
 import { assert, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
+import { Router } from "effect/ui"
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
 import { App } from "./App.ts"
 import { AppRoute } from "./routes.ts"
 
-const AppTest = (url: string) =>
-  Layer.mergeAll(Router.memory({ routes: AppRoute, url }), TestHost.layer())
+const AppTest = (url: string) => Layer.mergeAll(Router.memory({ routes: AppRoute, url }), TestHost.layer())
 
 const playApp = HtmlPlay.make(App, Router.props(AppRoute))
 
-const navigate = (href: string) =>
-  Effect.flatMap(Router.Router, (router) => router.navigate(href))
+const navigate = (href: string) => Effect.flatMap(Router.Router, (router) => router.navigate(href))
 
 const currentUrl = Effect.map(Router.Router, (router) => router.location().url)
 

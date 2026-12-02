@@ -1,9 +1,9 @@
 import type { Snippet } from "#domain/Snippet"
-import { Html } from "@effect/ui/html"
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing"
-import { Locator, TestHost } from "@effect/ui/testing"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Html } from "effect/ui/html"
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
 import { Page } from "../counter/effect/Page.ts"
 import { Listing } from "./Listing.ts"
 

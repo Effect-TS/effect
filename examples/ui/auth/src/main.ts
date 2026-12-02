@@ -1,6 +1,6 @@
-import { BrowserHost, BrowserRouter } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
+import { BrowserHost, BrowserRouter } from "effect/ui/html"
 import { App, appProps } from "./App.ts"
 import { SessionStore } from "./auth/services/SessionStore.ts"
 import { AppRoute } from "./routes.ts"

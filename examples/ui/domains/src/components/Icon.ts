@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 
 type Shape = readonly [
   tag: "circle" | "path" | "rect",

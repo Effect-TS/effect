@@ -1,7 +1,7 @@
-import { Head, UiSchema } from "@effect/ui"
-import { Button } from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
+import { Head, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Button } from "effect/ui/kit"
 
 export const CounterModel = Schema.Struct({
   count: Schema.Number
@@ -13,8 +13,7 @@ export const CounterMessage = UiSchema.TaggedEnum({
   ClickedReset: {}
 })
 
-const BUTTON_CLASS =
-  "bg-black text-white hover:bg-gray-700 px-4 py-2 transition"
+const BUTTON_CLASS = "bg-black text-white hover:bg-gray-700 px-4 py-2 transition"
 
 export const Counter = Html.component({
   name: "Counter",

@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-import { Subscription } from "@effect/ui"
-import { Collapsible, CollapsibleEvents } from "@effect/ui-kit"
-import { HtmlCommand } from "@effect/ui/html"
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Subscription } from "effect/ui"
+import { HtmlCommand } from "effect/ui/html"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Collapsible, CollapsibleEvents } from "effect/ui/kit"
+import { Locator } from "effect/ui/testing"
 import { Nav, NavMessage } from "./Nav.ts"
 
 // A scene doesn't run a child, so the Collapsible's event stands in

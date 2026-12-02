@@ -1,5 +1,5 @@
-import { Html } from "@effect/ui/html"
 import { Array, Option } from "effect"
+import { Html } from "effect/ui/html"
 import {
   type Carries,
   displayName,

@@ -1,7 +1,7 @@
-import { UiSchema } from "@effect/ui"
-import { VirtualList } from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { VirtualList } from "effect/ui/kit"
 
 const HeaderMessage = UiSchema.TaggedEnum({
   ToggledHeader: {},

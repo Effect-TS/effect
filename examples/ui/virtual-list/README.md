@@ -24,7 +24,7 @@ One page per `VirtualList` feature, and one for `VirtualGrid`. Start it with `pn
 `check-history.mjs` loads every older page of the `chat` page in a real browser and checks that the message under the pointer stays where it was when each page lands. Run it from the repository root, or as `pnpm check-history` in this folder:
 
 ```sh
-node examples/virtual-list/check-history.mjs [chromium|firefox|webkit] [--executable <path>]
+node examples/ui/virtual-list/check-history.mjs [chromium|firefox|webkit] [--executable <path>]
 ```
 
 It needs the browsers of the `playwright` dev dependency (`pnpm exec playwright install`). `--executable` picks another browser build.

@@ -1,11 +1,11 @@
 import type { Session } from "#domain/Session"
-import { Router } from "@effect/ui"
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing"
-import { Locator, TestHost } from "@effect/ui/testing"
 import { assert, it } from "@effect/vitest"
 import { Effect, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { TestClock } from "effect/testing"
+import { Router } from "effect/ui"
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
 import { App, appProps } from "./App.ts"
 import { SessionStore } from "./auth/services/SessionStore.ts"
 import { AppRoute } from "./routes.ts"
@@ -25,8 +25,7 @@ const AppTest = (url: string) =>
 
 const storedSession = SessionStore.use((store) => store.get)
 
-const storeSession = (session: Session) =>
-  SessionStore.use((store) => store.set(session))
+const storeSession = (session: Session) => SessionStore.use((store) => store.set(session))
 
 const currentUrl = Effect.map(Router.Router, (router) => router.location().url)
 

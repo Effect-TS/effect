@@ -1,10 +1,10 @@
 import type { Person } from "#domain/Person"
 import { SearchPeople } from "#queries/SearchPeople"
-import { Command, Component, Router, UiSchema } from "@effect/ui"
-import { Button, Input } from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { Command, Component, Router, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Button, Input } from "effect/ui/kit"
 import { AppRoute } from "../../routes.ts"
 
 const PeopleRoute = AppRoute.subset(["People"])
@@ -16,9 +16,7 @@ const statusText = (
   if (searchText === "") {
     return "Click on any person to view their details:"
   }
-  return `${people.length} ${
-    people.length === 1 ? "result" : "results"
-  } for “${searchText}”`
+  return `${people.length} ${people.length === 1 ? "result" : "results"} for “${searchText}”`
 }
 
 export const PeoplePageMessage = UiSchema.TaggedEnum({
@@ -49,8 +47,7 @@ export const PeoplePageNoDeps = PeoplePageDef.make({
   init: () => ({}),
 
   update: {
-    ChangedSearchInput: ($, { value }) =>
-      $.emit(PeoplePageEvents.ChangedSearchInput({ value })),
+    ChangedSearchInput: ($, { value }) => $.emit(PeoplePageEvents.ChangedSearchInput({ value })),
 
     SubmittedSearch: ($) =>
       $.run(
@@ -78,8 +75,7 @@ export const PeoplePageNoDeps = PeoplePageDef.make({
               ),
               Input(h, {
                 props: { value: h.props.searchInput },
-                onUpdate: ({ value }) =>
-                  PeoplePageMessage.ChangedSearchInput({ value })
+                onUpdate: ({ value }) => PeoplePageMessage.ChangedSearchInput({ value })
               })
                 .attr("id", "people-search")
                 .attr("type", "search")

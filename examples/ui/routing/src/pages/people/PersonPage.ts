@@ -1,6 +1,6 @@
 import { findPerson } from "#domain/Person"
-import type { Html } from "@effect/ui/html"
 import { Option } from "effect"
+import type { Html } from "effect/ui/html"
 import { AppRoute } from "../../routes.ts"
 
 const Detail = <M>(h: Html.H<M>, label: string, value: string) =>

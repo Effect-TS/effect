@@ -1,9 +1,9 @@
 import type { Snippet } from "#domain/Snippet"
-import { Html } from "@effect/ui/html"
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
 import { assert, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Html } from "effect/ui/html"
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
 import { Code } from "./Code.ts"
 import { scrolls, TestLayer } from "./testing.ts"
 

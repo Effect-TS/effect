@@ -1,8 +1,8 @@
-/// <reference types="@effect/ui/html/HtmlServerViteDocument" />
-import { HtmlServer } from "@effect/ui/html"
+/// <reference types="effect/ui/html/HtmlServerViteDocument" />
 import { Effect } from "effect"
 import { HttpRouter, HttpServerResponse } from "effect/http"
-import { document } from "virtual:@effect/ui/document"
+import { HtmlServer } from "effect/ui/html"
+import { document } from "virtual:effect/ui/document"
 import { snippets } from "virtual:snippets"
 import { LaunchPage } from "./LaunchPage.ts"
 

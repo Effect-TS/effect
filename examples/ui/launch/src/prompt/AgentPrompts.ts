@@ -1,10 +1,10 @@
 import { Icon } from "#components/Icon"
 import * as TabStrip from "#components/TabStrip"
 import { Prompt } from "#domain/Prompt"
-import { Command, UiSchema } from "@effect/ui"
-import { Button, Tabs, Tooltip } from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
+import { Command, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Button, Tabs, Tooltip } from "effect/ui/kit"
 
 export const AgentPromptsMessage = UiSchema.TaggedEnum({
   SelectedPrompt: { label: Schema.String },

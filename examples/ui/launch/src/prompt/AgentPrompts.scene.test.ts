@@ -1,7 +1,7 @@
-import { Tabs, TabsEvents } from "@effect/ui-kit"
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Tabs, TabsEvents } from "effect/ui/kit"
 import {
   AgentPrompts,
   AgentPromptsMessage,

@@ -1,14 +1,13 @@
 import { searchSample } from "#domain/Domain"
 import { catalogRange, rangeOfPage, topRange } from "#domain/Listing"
-import { Router } from "@effect/ui"
-import { Story } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Router } from "effect/ui"
+import { Story } from "effect/ui/testing"
 import { AppMessage, AppNoDeps } from "./App.ts"
 import { AppRoute } from "./routes.ts"
 
-const search = (q?: string) =>
-  AppRoute.Search({ search: q === undefined ? {} : { q } })
+const search = (q?: string) => AppRoute.Search({ search: q === undefined ? {} : { q } })
 const top = (label: string) => searchSample({ label, ...topRange })
 const firstPage = (label: string) => ({ label, ...rangeOfPage(0) })
 

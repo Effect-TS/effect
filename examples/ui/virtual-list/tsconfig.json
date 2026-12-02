@@ -1,7 +1,15 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "extends": "../../tsconfig.base.json",
-  "include": ["src/**/*.ts", "vite.config.ts"],
+  "extends": "../../../tsconfig.base.json",
+  "references": [
+    {
+      "path": "../../../packages/effect"
+    }
+  ],
+  "include": [
+    "src/**/*.ts",
+    "vite.config.ts"
+  ],
   "compilerOptions": {
     "rootDir": ".",
     "noEmit": true,

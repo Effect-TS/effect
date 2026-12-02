@@ -1,12 +1,10 @@
 import { FileTreeEntry, formatFileSize } from "#domain/FileTree"
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { AppRoute } from "../routes.ts"
 
-export const filesUrl = (path: ReadonlyArray<string>) =>
-  AppRoute.Files.href({ params: { "*": path.join("/") } })
+export const filesUrl = (path: ReadonlyArray<string>) => AppRoute.Files.href({ params: { "*": path.join("/") } })
 
-const entryCountLabel = (count: number): string =>
-  count === 1 ? "1 item" : `${count} items`
+const entryCountLabel = (count: number): string => count === 1 ? "1 item" : `${count} items`
 
 export const EntryList = <M>(
   h: Html.H<M>,

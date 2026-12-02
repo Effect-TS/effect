@@ -1,13 +1,7 @@
-import { Story } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import {
-  FAKE_FILES,
-  UploadFile,
-  Uploads,
-  UploadsMessage,
-  type UploadsModel
-} from "./Uploads.ts"
+import { Story } from "effect/ui/testing"
+import { FAKE_FILES, UploadFile, Uploads, UploadsMessage, type UploadsModel } from "./Uploads.ts"
 
 const [firstFile, secondFile, thirdFile] = FAKE_FILES
 
@@ -32,8 +26,7 @@ const clickedCancelFirstUpload = UploadsMessage.ClickedCancelUpload({
   uploadId: 0
 })
 
-const statuses = (model: UploadsModel) =>
-  model.uploads.map((upload) => upload.status)
+const statuses = (model: UploadsModel) => model.uploads.map((upload) => upload.status)
 
 describe("Uploads", () => {
   it.effect("starting an upload appends an Uploading entry and runs UploadFile", () =>

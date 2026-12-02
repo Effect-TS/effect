@@ -1,4 +1,4 @@
-import type { Markdown } from "@effect/ui/html"
+import type { Markdown } from "effect/ui/html"
 import type { IconName } from "../components/Icon.ts"
 
 /** How a list of bullets with icons is laid out. */

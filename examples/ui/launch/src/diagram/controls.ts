@@ -1,6 +1,6 @@
 import { Icon } from "#components/Icon"
-import { Button, RadioGroup } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
+import { Button, RadioGroup } from "effect/ui/kit"
 import type { Name, Scenario } from "./scenarios.ts"
 
 const control = [

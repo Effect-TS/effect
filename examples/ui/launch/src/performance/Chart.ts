@@ -1,8 +1,8 @@
 import { caption, srOnly } from "#components/Classes"
-import { UiSchema } from "@effect/ui"
-import { Collapsible } from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Collapsible } from "effect/ui/kit"
 import {
   columns,
   format,

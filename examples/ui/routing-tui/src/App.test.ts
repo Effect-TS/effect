@@ -1,7 +1,7 @@
-import { RouterStack } from "@effect/ui"
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { RouterStack } from "effect/ui"
 import { App } from "./App.ts"
 import { AppRoute } from "./routes.ts"
 

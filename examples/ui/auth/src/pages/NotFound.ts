@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 
 export const NotFound = <M>(h: Html.H<M>, options: {
   readonly path: string

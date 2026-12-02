@@ -1,7 +1,7 @@
 import { NodeRuntime } from "@effect/platform-node"
-import { RouterStack } from "@effect/ui"
 import { OpenTuiHost } from "@effect/ui-opentui"
 import { Effect } from "effect"
+import { RouterStack } from "effect/ui"
 import { App } from "./App.ts"
 import { AppRoute } from "./routes.ts"
 

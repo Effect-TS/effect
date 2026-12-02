@@ -12,14 +12,12 @@
     "dev": "vite"
   },
   "dependencies": {
-    "@effect/ui": "workspace:*",
-    "@effect/ui-kit": "workspace:*",
-    "effect": "^4.1.6"
+    "effect": "workspace:*"
   },
   "devDependencies": {
-    "@effect/vitest": "^4.1.6",
+    "@effect/vitest": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.3.6"
+    "vite": "^8.4.0"
   }
 }

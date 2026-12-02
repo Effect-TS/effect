@@ -1,5 +1,5 @@
-import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
+import { BrowserHost } from "effect/ui/html"
 import { FilePreview } from "./FilePreview.ts"
 
 const Main = BrowserHost.mount(

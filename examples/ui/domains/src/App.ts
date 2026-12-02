@@ -1,9 +1,4 @@
-import {
-  AvailableDomain,
-  type Domain,
-  type DomainName,
-  domainTlds
-} from "#domain/Domain"
+import { AvailableDomain, type Domain, type DomainName, domainTlds } from "#domain/Domain"
 import {
   AvailabilityFilter,
   catalogRange,
@@ -22,27 +17,16 @@ import {
   topRange
 } from "#domain/Listing"
 import { SearchDomains } from "#queries/SearchDomains"
-import {
-  Command,
-  Component,
-  Head,
-  Router,
-  UiSchema,
-  UiStruct
-} from "@effect/ui"
-import { Dialog, Select, type SelectItem, VirtualList } from "@effect/ui-kit"
-import { Html, HtmlCommand, HtmlHead } from "@effect/ui/html"
 import { Array, Effect, Order, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { Command, Component, Head, Router, UiSchema, UiStruct } from "effect/ui"
+import { Html, HtmlCommand, HtmlHead } from "effect/ui/html"
+import { Dialog, Select, type SelectItem, VirtualList } from "effect/ui/kit"
 import { bootstrapConfig } from "./bootstrap.ts"
 import { Icon, Logo } from "./components/Icon.ts"
 import { NotFoundPage } from "./pages/NotFoundPage.ts"
 import { AppRoute, labelOfRoute, queryOf } from "./routes.ts"
-import {
-  failedSearchMessage,
-  invalidQueryMessage,
-  searchState
-} from "./search.ts"
+import { failedSearchMessage, invalidQueryMessage, searchState } from "./search.ts"
 
 const PREVIEW_RESULT_COUNT = 36
 const VISIBLE_MARGIN = 12
@@ -188,8 +172,7 @@ const mobileSortOrders: ReadonlyArray<SortOrder> = [
   "Alphabetical"
 ]
 
-const tldFilterLabel = (value: TldFilter): string =>
-  value === "All" ? "All TLDs" : "." + value
+const tldFilterLabel = (value: TldFilter): string => value === "All" ? "All TLDs" : "." + value
 
 const tldFilters: ReadonlyArray<TldFilter> = [
   "All",
@@ -198,9 +181,7 @@ const tldFilters: ReadonlyArray<TldFilter> = [
 
 const visibleTldFilters = (search: string): ReadonlyArray<TldFilter> => {
   const needle = search.trim().toLowerCase().replace(/^\./, "")
-  return tldFilters.filter((value) =>
-    tldFilterLabel(value).toLowerCase().includes(needle)
-  )
+  return tldFilters.filter((value) => tldFilterLabel(value).toLowerCase().includes(needle))
 }
 
 const itemsOf = <A extends string>(
@@ -483,10 +464,8 @@ const FilterSelect = AppDef.fragment(
         collisionPadding: 8
       },
       onEmit: {
-        RequestedOpen: () =>
-          AppMessage.RequestedOpenPopup({ popup: options.popup }),
-        RequestedClose: () =>
-          AppMessage.RequestedClosePopup({ popup: options.popup }),
+        RequestedOpen: () => AppMessage.RequestedOpenPopup({ popup: options.popup }),
+        RequestedClose: () => AppMessage.RequestedClosePopup({ popup: options.popup }),
         Picked: ({ value }) => options.picked(String(value)),
         Settled: () => undefined
       },
@@ -555,10 +534,8 @@ const TldDialog = AppDef.fragment((h, model: AppModel) =>
     key: "tld",
     props: { open: model.popup === "TldDialog" },
     onEmit: {
-      RequestedOpen: () =>
-        AppMessage.RequestedOpenPopup({ popup: "TldDialog" }),
-      RequestedClose: () =>
-        AppMessage.RequestedClosePopup({ popup: "TldDialog" }),
+      RequestedOpen: () => AppMessage.RequestedOpenPopup({ popup: "TldDialog" }),
+      RequestedClose: () => AppMessage.RequestedClosePopup({ popup: "TldDialog" }),
       Settled: () => undefined
     },
     view: (dialog) => {
@@ -630,8 +607,7 @@ const FiltersDialog = AppDef.fragment((h, model: AppModel) =>
     props: { open: model.popup === "Filters" },
     onEmit: {
       RequestedOpen: () => AppMessage.RequestedOpenPopup({ popup: "Filters" }),
-      RequestedClose: () =>
-        AppMessage.RequestedClosePopup({ popup: "Filters" }),
+      RequestedClose: () => AppMessage.RequestedClosePopup({ popup: "Filters" }),
       Settled: () => undefined
     },
     view: (dialog) =>
@@ -730,8 +706,7 @@ const Filters = AppDef.fragment((h, model: AppModel) =>
         label: "Sort results",
         value: model.sort,
         items: sortItems,
-        picked: (value) =>
-          isSortOrder(value) ? AppMessage.PickedSortOrder({ value }) : undefined
+        picked: (value) => isSortOrder(value) ? AppMessage.PickedSortOrder({ value }) : undefined
       })
     ),
     FiltersDialog(h, model)
@@ -753,8 +728,7 @@ const ResultsList = AppDef.fragment((
         dataset: labelOfRoute(model.route) ?? ""
       },
       onEmit: {
-        Scrolled: ({ first, last }) =>
-          AppMessage.ScrolledResults({ first, last })
+        Scrolled: ({ first, last }) => AppMessage.ScrolledResults({ first, last })
       },
       view: (virtualList) =>
         virtualList.list(
@@ -918,7 +892,7 @@ const SearchPage = AppDef.fragment((h, model: AppModel) =>
       h.span("Sample data · Demo cart"),
       h.a.attr(
         "href",
-        "https://github.com/Effect-TS/ui/tree/main/examples/domains"
+        "https://github.com/Effect-TS/effect/tree/main/examples/ui/domains"
       ).children(
         "View source",
         Icon(h, "arrow-up-right")
@@ -985,8 +959,7 @@ export const AppNoDeps = AppDef.make({
 
     ClickedDomainsHome: ($) => $.run(focusSearchInput),
 
-    ScrolledResults: ($, visible) =>
-      withVisiblePages(UiStruct.evolve($.model, { visible })),
+    ScrolledResults: ($, visible) => withVisiblePages(UiStruct.evolve($.model, { visible })),
 
     RequestedOpenPopup: ($, { popup }) =>
       $.evolve({
@@ -994,8 +967,7 @@ export const AppNoDeps = AppDef.make({
         tldSearch: (tldSearch) => popup === "TldDialog" ? "" : tldSearch
       }),
 
-    RequestedClosePopup: ($, { popup }) =>
-      $.evolve({ popup: (open) => open === popup ? null : open }),
+    RequestedClosePopup: ($, { popup }) => $.evolve({ popup: (open) => open === popup ? null : open }),
 
     PickedTldFilter: ($, { value }) =>
       withVisiblePages(
@@ -1007,8 +979,7 @@ export const AppNoDeps = AppDef.make({
         UiStruct.evolve($.model, { availability: value, popup: null })
       ),
 
-    PickedSortOrder: ($, { value }) =>
-      withVisiblePages(UiStruct.evolve($.model, { sort: value, popup: null })),
+    PickedSortOrder: ($, { value }) => withVisiblePages(UiStruct.evolve($.model, { sort: value, popup: null })),
 
     UpdatedTldSearch: ($, { value }) => $.evolve({ tldSearch: value }),
 
@@ -1020,8 +991,7 @@ export const AppNoDeps = AppDef.make({
             : [...cart, domain]
       }),
 
-    ClickedRemoveDomain: ($, { name }) =>
-      $.evolve({ cart: (cart) => cart.filter((item) => item.name !== name) }),
+    ClickedRemoveDomain: ($, { name }) => $.evolve({ cart: (cart) => cart.filter((item) => item.name !== name) }),
 
     ClickedRemoveCartDomain: ($, { name }) =>
       $.evolve({ cart: (cart) => cart.filter((item) => item.name !== name) })
@@ -1050,8 +1020,7 @@ export const AppNoDeps = AppDef.make({
     HtmlHead.meta({ name: "theme-color", content: "#09090b" }),
     HtmlHead.meta({
       name: "description",
-      content:
-        "Search sample domain names, compare prices and availability, and build a demo cart."
+      content: "Search sample domain names, compare prices and availability, and build a demo cart."
     })
   ],
   view: (h, model) =>

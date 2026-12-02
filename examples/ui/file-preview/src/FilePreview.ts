@@ -1,6 +1,6 @@
-import { Command, Head, UiSchema } from "@effect/ui"
-import { Html, HtmlFiles } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
+import { Command, Head, UiSchema } from "effect/ui"
+import { Html, HtmlFiles } from "effect/ui/html"
 
 const HEAD_LINES = 10
 
@@ -43,8 +43,7 @@ export const ReadFile = Command.make(
     )
 )
 
-const BUTTON_CLASS =
-  "px-4 py-2 rounded-md font-medium transition cursor-pointer"
+const BUTTON_CLASS = "px-4 py-2 rounded-md font-medium transition cursor-pointer"
 
 const FilePreviewDef = Html.component({
   name: "FilePreview",
@@ -82,8 +81,7 @@ const Status = FilePreviewDef.fragment((h, preview: Preview) =>
       h.p.class("text-center text-gray-500").children(
         `Cancelled reading ${name}.`
       ),
-    Failed: ({ name }) =>
-      h.p.class("text-center text-red-600").children(`Couldn't read ${name}.`)
+    Failed: ({ name }) => h.p.class("text-center text-red-600").children(`Couldn't read ${name}.`)
   })
 )
 
@@ -102,8 +100,7 @@ export const FilePreview = FilePreviewDef.make({
           Command.interrupt(ReadFile)
         )
         : $.model,
-    CompletedReadFile: (_, { head, lines, name }) =>
-      Preview.Read({ name, lines, head }),
+    CompletedReadFile: (_, { head, lines, name }) => Preview.Read({ name, lines, head }),
     FailedReadFile: (_, { name }) => Preview.Failed({ name })
   },
   head: () => [Head.title("Effect UI File Preview Example")],

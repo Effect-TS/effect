@@ -1,7 +1,7 @@
-import { UiSchema } from "@effect/ui"
-import { VirtualList } from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { VirtualList } from "effect/ui/kit"
 
 const AbsoluteMessage = UiSchema.TaggedEnum({
   ToggledLayout: {},
@@ -46,8 +46,7 @@ export const AbsoluteDemo = Html.component({
         props: {
           count: 10_000,
           itemSize: 47,
-          sizes: Array.from({ length: 10_000 }, (_, index) =>
-            heightOf(index, model.grown)),
+          sizes: Array.from({ length: 10_000 }, (_, index) => heightOf(index, model.grown)),
           layout: model.absolute ? "absolute" : "flow"
         },
         view: (virtualList) =>

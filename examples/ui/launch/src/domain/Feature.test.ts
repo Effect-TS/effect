@@ -1,6 +1,6 @@
-import { type Markdown, MarkdownParser } from "@effect/ui/html"
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Order } from "effect"
+import { type Markdown, MarkdownParser } from "effect/ui/html"
 import { readFileSync } from "node:fs"
 import { fromItem, labels } from "./Feature.ts"
 import { Frontmatter, Islands } from "./Island.ts"

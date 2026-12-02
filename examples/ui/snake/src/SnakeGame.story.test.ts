@@ -1,15 +1,10 @@
 import * as Snake from "#domain/snake"
-import { Head } from "@effect/ui"
-import { Story } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Head } from "effect/ui"
+import { Story } from "effect/ui/testing"
 import { SnakeGame } from "./SnakeGame.ts"
-import {
-  GenerateApplePosition,
-  SnakeGameLogic,
-  SnakeGameMessage,
-  type SnakeGameModel
-} from "./SnakeGameLogic.ts"
+import { GenerateApplePosition, SnakeGameLogic, SnakeGameMessage, type SnakeGameModel } from "./SnakeGameLogic.ts"
 
 const initialSnake = Snake.create({ x: 10, y: 10 })
 
@@ -28,7 +23,7 @@ const notStartedModel: SnakeGameModel = {
   gameState: "NotStarted"
 }
 
-const keyboard = "@effect/ui/html/document:\"keydown\""
+const keyboard = "effect/ui/html/document:\"keydown\""
 const gameClock = "gameClock:150"
 
 describe("SnakeGame", () => {

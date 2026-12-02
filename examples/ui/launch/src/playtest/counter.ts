@@ -1,7 +1,7 @@
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing"
-import { TestHost } from "@effect/ui/testing"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
+import { TestHost } from "effect/ui/testing"
 import { Counter } from "../autocounter/Counter.ts"
 import { formatMs, type Frame, record, type Step } from "./trace.ts"
 

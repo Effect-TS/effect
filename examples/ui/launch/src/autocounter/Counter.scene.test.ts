@@ -1,6 +1,6 @@
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Counter, CounterMessage, DelayReset } from "./Counter.ts"
 
 const count = HtmlLocator.role("status")

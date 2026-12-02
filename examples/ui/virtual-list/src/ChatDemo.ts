@@ -1,7 +1,7 @@
-import { Command, Component, UiSchema } from "@effect/ui"
-import { VirtualList, VirtualListScrollTarget } from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
 import { Duration, Effect, Schema } from "effect"
+import { Command, Component, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { VirtualList, VirtualListScrollTarget } from "effect/ui/kit"
 import { textOf } from "./shared.ts"
 
 const total = 500
@@ -81,8 +81,7 @@ const ChatDemoNoDeps = Html.component({
           scrollTo: { target: VirtualListScrollTarget.End() }
         },
         onEmit: {
-          Scrolled: ({ first }) =>
-            first < 20 ? ChatMessage.ApproachedStart() : undefined
+          Scrolled: ({ first }) => first < 20 ? ChatMessage.ApproachedStart() : undefined
         },
         view: (virtualList) =>
           virtualList.viewport(

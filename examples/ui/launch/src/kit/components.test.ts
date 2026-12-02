@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { modules } from "./components.ts"
 
 const kit = new URL(
-  "../../../../packages/ui-kit/src/",
+  "../../../../../packages/effect/src/ui/kit/",
   import.meta.url
 )
 

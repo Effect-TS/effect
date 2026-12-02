@@ -1,5 +1,5 @@
-import { BrowserHost } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
+import { BrowserHost } from "effect/ui/html"
 import { AbsoluteDemo } from "./AbsoluteDemo.ts"
 import { BigDemo } from "./BigDemo.ts"
 import { ChatDemo } from "./ChatDemo.ts"
@@ -62,9 +62,7 @@ const demo = demos[demoName()]
 
 if (demo === undefined) {
   root.innerHTML = "<main class=\"index\"><h1>VirtualList</h1><ul>" +
-    Object.entries(demos).map(([name, [title]]) =>
-      `<li><a href="?demo=${name}">${title}</a></li>`
-    ).join("") +
+    Object.entries(demos).map(([name, [title]]) => `<li><a href="?demo=${name}">${title}</a></li>`).join("") +
     "</ul></main>"
 } else {
   document.title = demo[0] + " · VirtualList"

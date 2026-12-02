@@ -1,7 +1,7 @@
-import { UiSchema } from "@effect/ui"
-import { Button } from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Button } from "effect/ui/kit"
 
 export const CounterModel = Schema.Struct({
   count: Schema.Number

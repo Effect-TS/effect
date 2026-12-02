@@ -1,9 +1,9 @@
 import { bodies } from "#domain/Fold"
-import { Collapsible, CollapsibleEvents } from "@effect/ui-kit"
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Collapsible, CollapsibleEvents } from "effect/ui/kit"
+import { Locator } from "effect/ui/testing"
 import { CodeWindow } from "./Code.ts"
 
 const code = `const init = Def.init(() => ({

@@ -1,6 +1,6 @@
 import type { Session } from "#domain/Session"
-import { Button } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
+import { Button } from "effect/ui/kit"
 
 const InfoRow = <M>(h: Html.H<M>, label: string, value: string) =>
   h.div.class("flex justify-between items-center py-2 border-b border-gray-100")

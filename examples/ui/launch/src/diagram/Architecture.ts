@@ -1,6 +1,6 @@
 import { srOnly } from "#components/Classes"
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { panel } from "./controls.ts"
 import { architectureDescription } from "./scenarios.ts"
 

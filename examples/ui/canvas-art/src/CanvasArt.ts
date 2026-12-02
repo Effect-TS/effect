@@ -1,7 +1,7 @@
-import { Command, Head, UiSchema } from "@effect/ui"
-import { Button } from "@effect/ui-kit"
-import { Canvas, Html, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Random, Schema } from "effect"
+import { Command, Head, UiSchema } from "effect/ui"
+import { Canvas, Html, HtmlSubscription } from "effect/ui/html"
+import { Button } from "effect/ui/kit"
 
 export const CANVAS_WIDTH = 600
 export const CANVAS_HEIGHT = 400
@@ -101,9 +101,7 @@ const background = Canvas.Rect({
 
 const sceneOf = (model: CanvasArtModel): ReadonlyArray<Canvas.Shape> => [
   background,
-  ...model.balls.map(({ color, radius, x, y }) =>
-    Canvas.Circle({ x, y, radius, fill: color })
-  )
+  ...model.balls.map(({ color, radius, x, y }) => Canvas.Circle({ x, y, radius, fill: color }))
 ]
 
 const BUTTON_CLASS = "min-w-20 px-4 py-2 text-white rounded"
@@ -117,8 +115,7 @@ export const CanvasArt = Html.component({
   update: {
     TickedFrame: ($, { delta }) =>
       $.evolve({
-        balls: (balls) =>
-          balls.map(advance(Math.min(delta, MAX_FRAME_MS) / 1000))
+        balls: (balls) => balls.map(advance(Math.min(delta, MAX_FRAME_MS) / 1000))
       }),
     ClickedCanvas: ($, { x, y }) => $.run(GenerateBall.make({ x, y })),
     CompletedGenerateBall: ($, { _tag, ...ball }) =>
@@ -131,9 +128,7 @@ export const CanvasArt = Html.component({
   },
   subscriptions: ({ model }) => [
     model.running &&
-    HtmlSubscription.onAnimationFrame((delta) =>
-      CanvasArtMessage.TickedFrame({ delta })
-    )
+    HtmlSubscription.onAnimationFrame((delta) => CanvasArtMessage.TickedFrame({ delta }))
   ],
   head: ({ model }) => [Head.title(`Canvas Art (${model.balls.length} balls)`)],
   view: (h, model) =>

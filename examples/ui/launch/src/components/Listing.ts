@@ -2,8 +2,8 @@ import { caption } from "#components/Classes"
 import { Code } from "#components/Code"
 import * as Preview from "#domain/Preview"
 import { type Snippet, textOf } from "#domain/Snippet"
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 
 const listing = [
   "mx-auto max-w-(--column)",

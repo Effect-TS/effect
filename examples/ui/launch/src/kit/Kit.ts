@@ -1,6 +1,6 @@
-import { Command, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
+import { Command, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { type Module, modules } from "./components.ts"
 import { tile } from "./tiles.ts"
 

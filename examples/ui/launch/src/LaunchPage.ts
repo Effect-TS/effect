@@ -1,4 +1,4 @@
-/// <reference types="@effect/ui/html/MarkdownContent" />
+/// <reference types="effect/ui/html/MarkdownContent" />
 import { caption } from "#components/Classes"
 import { Code } from "#components/Code"
 import { Icon } from "#components/Icon"
@@ -10,9 +10,9 @@ import { byline, Frontmatter, Islands } from "#domain/Island"
 import * as Prompt from "#domain/Prompt"
 import { fromDocument, fromHeading } from "#domain/Section"
 import { Snippets } from "#domain/Snippet"
-import { Head, Subscription, type View } from "@effect/ui"
-import { Html, Markdown } from "@effect/ui/html"
 import { Effect, Option, Schema, Stream } from "effect"
+import { Head, Subscription, type View } from "effect/ui"
+import { Html, Markdown } from "effect/ui/html"
 import source, { frontmatter } from "./article.md"
 import { Counter } from "./autocounter/Counter.ts"
 import { Page } from "./counter/effect/Page.ts"
@@ -205,7 +205,7 @@ export const LaunchPage = Html.component({
           h.div.class("article-links").children(
             h.a.attr("href", "https://effect.website/docs/v4")
               .children("Effect docs"),
-            h.a.attr("href", "https://github.com/Effect-TS/ui")
+            h.a.attr("href", "https://github.com/Effect-TS/effect")
               .class("inline-flex items-center gap-0.5").children(
                 "GitHub",
                 Icon(h, "external", { class: "size-3.5" })

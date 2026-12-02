@@ -1,5 +1,5 @@
-import { Subscription } from "@effect/ui"
 import { type Duration, Schema, Stream } from "effect"
+import { Subscription } from "effect/ui"
 
 // Where a variant is in its steps. `step` is -1 before anything is
 // sent, then the index of the step on screen; playback stops on the

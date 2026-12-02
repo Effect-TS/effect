@@ -1,4 +1,4 @@
-import { Case } from "@effect/ui/testing"
+import { Case } from "effect/ui/testing"
 import { Counter, CounterMessage } from "./Counter.ts"
 
 // Each case is at /__workbench/Counter/<key> while `vite` runs.

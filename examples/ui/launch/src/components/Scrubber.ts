@@ -1,5 +1,5 @@
-import { Slider } from "@effect/ui-kit"
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
+import { Slider } from "effect/ui/kit"
 
 // Shorter than the row, so the cursor on it stands out.
 const divider = [

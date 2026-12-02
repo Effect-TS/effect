@@ -1,7 +1,7 @@
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing"
-import { TestHost } from "@effect/ui/testing"
 import { it } from "@effect/vitest"
 import { Effect } from "effect"
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
+import { TestHost } from "effect/ui/testing"
 import { Shop } from "./Shop.ts"
 
 it.layer(TestHost.layer(), { buildPerTest: true })("Shop", (it) => {

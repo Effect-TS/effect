@@ -1,6 +1,6 @@
-import { MarkdownParser } from "@effect/ui/html"
 import { assert, describe, it } from "@effect/vitest"
 import { DateTime, Option, Schema } from "effect"
+import { MarkdownParser } from "effect/ui/html"
 import { readFileSync } from "node:fs"
 import { toMarkdown } from "./domain/ArticleText.ts"
 import { Frontmatter, Islands } from "./domain/Island.ts"

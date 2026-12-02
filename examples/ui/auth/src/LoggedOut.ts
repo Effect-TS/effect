@@ -1,7 +1,7 @@
 import { Session } from "#domain/Session"
-import { UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { HomePage } from "./pages/HomePage.ts"
 import { LoginPage } from "./pages/login/LoginPage.ts"
 import { NotFound } from "./pages/NotFound.ts"
@@ -33,8 +33,7 @@ export const LoggedOut = Html.component({
         Login: () =>
           LoginPage(h, {
             onEmit: {
-              SignedIn: ({ session }) =>
-                LoggedOutMessage.SignedInLogin({ session })
+              SignedIn: ({ session }) => LoggedOutMessage.SignedInLogin({ session })
             }
           }),
         NotFound: (route) =>

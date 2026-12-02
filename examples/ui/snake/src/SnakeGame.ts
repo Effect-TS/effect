@@ -1,13 +1,8 @@
 import * as Position from "#domain/position"
 import * as Snake from "#domain/snake"
-import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Array } from "effect"
-import {
-  GAME_STATE_TEXT,
-  keyTable,
-  SnakeGameLogic,
-  type SnakeGameModel
-} from "./SnakeGameLogic.ts"
+import { Html, HtmlSubscription } from "effect/ui/html"
+import { GAME_STATE_TEXT, keyTable, SnakeGameLogic, type SnakeGameModel } from "./SnakeGameLogic.ts"
 
 const KEYS = keyTable({
   Up: "ArrowUp",

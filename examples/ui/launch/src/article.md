@@ -6,7 +6,7 @@ updated: 2026-11-27
 
 Effect UI is a frontend library built on Effect and the Elm Architecture. Build web, terminal and native apps from self-contained Components with explicit state transitions and side effects as values, plus DevTools built for humans and agents.
 
-Effect UI is in public preview. We built this page with it, and you can [read its source](https://github.com/Effect-TS/ui/tree/main/examples/launch) on GitHub.
+Effect UI is in public preview. We built this page with it, and you can [read its source](https://github.com/Effect-TS/effect/tree/main/examples/ui/launch) on GitHub.
 
 ## Explore with an AI agent
 
@@ -85,7 +85,7 @@ A test can also supply test values for everything around the Component: a Query'
 
 ## Effect UI Kit
 
-**`@effect/ui-kit` ships 55 modules**, so you don't have to build accessible UI from scratch. Each handles keyboard, focus and ARIA while you write the markup and styles, and you can build your own headless Components the same way.
+**`effect/ui/kit` ships 55 modules**, so you don't have to build accessible UI from scratch. Each handles keyboard, focus and ARIA while you write the markup and styles, and you can build your own headless Components the same way.
 
 Of those, 48 are headless components and 6 are lower-level primitives: `Dismissal`, `ListNavigation`, `Positioning`, `Swipe`, `Typeahead` and `VirtualKeyboard`. The kit covers every component in [Base UI](https://base-ui.com/), plus `Calendar`, `RangeCalendar`, `DateField`, `DatePicker`, `TimeField`, `FileDrop`, `SortableList`, `NavigationLinks`, `VirtualList`, `VirtualGrid` and `DirectionProvider`.
 
@@ -141,29 +141,27 @@ In [js-framework-benchmark](https://github.com/krausest/js-framework-benchmark),
 - **Full-stack SSR and prerendering:** `HtmlServerVite.plugin` renders pages on the server in `vite dev`, prerenders static routes in `vite build` and can emit a production web handler. This page uses it.
 - **Incremental adoption:** Mount any Component into an existing DOM node, publish it as a custom element with `BrowserHost.defineElement`, or consume third-party Web Components with `Html.customElement`.
 
-## Try a snapshot build
+## Install
 
-Effect UI isn't on npm yet. Every commit to `main` is published as a snapshot build on [pkg.pr.new](https://pkg.pr.new/~/Effect-TS/ui). To install the latest one:
+Effect UI ships in the `effect` package, from version 4.2.0:
 
 ```sh
-pnpm add effect \
-  @effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@main \
-  @effect/ui-kit@https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@main
+pnpm add effect
 ```
 
-To stay on one build, replace `main` with a commit's short SHA. Snapshots of `@effect/ui-devtools`, `@effect/ui-opentui` and `@effect/ui-native` are published the same way, with install commands under [Snapshots](https://github.com/Effect-TS/ui#snapshots) in the README. You can ignore pnpm's unmet `@effect/ui` peer warning: the packages still use the snapshots you installed.
+Import the core from `effect/ui`, the browser host from `effect/ui/html` and the components from `effect/ui/kit`. The DevTools, the terminal host and the native host are separate packages: `@effect/ui-devtools`, `@effect/ui-opentui` and `@effect/ui-native`. Every commit to `main` is also published as a snapshot build on [pkg.pr.new](https://pkg.pr.new/~/Effect-TS/effect).
 
-To start a new app from Vite's `vanilla-ts` template, follow [Start a new app](https://github.com/Effect-TS/ui#start-a-new-app). `@effect/ui` ships its guide as `node_modules/@effect/ui/AGENTS.md`, so point your coding agent's instructions at that file.
+`effect` ships its guide as `node_modules/effect/AGENTS.md`, with the Effect UI chapters under `node_modules/effect/ai-docs/src/90_ui`, so point your coding agent's instructions at that file.
 
-The [examples](https://github.com/Effect-TS/ui/tree/main/examples) in the repository are complete apps you can read and run, including [`domains`](https://github.com/Effect-TS/ui/tree/main/examples/domains) (a server-rendered domain search app with a shared `HttpApi`) and [`native`](https://github.com/Effect-TS/ui/tree/main/examples/native) (an Expo app running on `@effect/ui-native`).
+The [examples](https://github.com/Effect-TS/effect/tree/main/examples/ui) in the Effect repository are complete apps you can read and run, including [`domains`](https://github.com/Effect-TS/effect/tree/main/examples/ui/domains) (a server-rendered domain search app with a shared `HttpApi`) and [`native`](https://github.com/Effect-TS/effect/tree/main/examples/ui/native) (an Expo app running on `@effect/ui-native`).
 
 ## What happens next
 
-- **Public preview:** Effect UI is still experimental, and we're sharing it early so you can try the APIs and help shape them. Open issues and PRs in [Effect-TS/ui](https://github.com/Effect-TS/ui).
+- **Public preview:** Effect UI is still experimental, and we're sharing it early so you can try the APIs and help shape them. Open issues and PRs in [Effect-TS/effect](https://github.com/Effect-TS/effect).
 - **Toward full-stack Effect:** We're building toward a full-stack Effect framework on the same zero-dependency core, where your database, HTTP and RPC APIs, auth, background work, observability and UI share one programming model. Server rendering and prerendering with a shared `HttpApi` already work today.
-- **Moving into the Effect monorepo:** Effect UI lives in its own repository while the APIs settle. Once it's ready, we plan to move it into the main Effect monorepo and version and release it in lockstep with Effect.
-- **Coming from Foldkit 0.x?** [Foldkit 0.x](https://foldkit.dev) will keep getting critical bug fixes until Effect UI ships with an upgrade guide, and the migration will be an upgrade, not a rewrite. Relevant issues and PRs will move to `Effect-TS/ui` ([read the announcement](https://foldkit.dev/blog/foldkit-joins-effect)).
+- **Part of the Effect monorepo:** Effect UI now lives in the Effect monorepo and is versioned and released in lockstep with Effect.
+- **Coming from Foldkit 0.x?** [Foldkit 0.x](https://foldkit.dev) will keep getting critical bug fixes until Effect UI ships with an upgrade guide, and the migration will be an upgrade, not a rewrite. Relevant issues and PRs will move to `Effect-TS/effect` ([read the announcement](https://foldkit.dev/blog/foldkit-joins-effect)).
 
 :::Footer
-We built this page with Effect UI. [Read the source](https://github.com/Effect-TS/ui/tree/main/examples/launch) in `examples/launch` in Effect-TS/ui.
+We built this page with Effect UI. [Read the source](https://github.com/Effect-TS/effect/tree/main/examples/ui/launch) in `examples/ui/launch` in Effect-TS/effect.
 :::

@@ -1,15 +1,15 @@
-import { Router } from "@effect/ui"
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing"
-import { Locator, TestHost } from "@effect/ui/testing"
 import { App, appProps } from "auth/src/App.ts"
 import { SessionStore } from "auth/src/auth/services/SessionStore.ts"
 import { AppRoute } from "auth/src/routes.ts"
 import { Effect, Equal, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { TestClock } from "effect/testing"
+import { Router } from "effect/ui"
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
 import { formatMs, type Frame, record, type Step } from "./trace.ts"
 
-// The values and helpers of examples/auth/src/App.play.test.ts.
+// The values and helpers of examples/ui/auth/src/App.play.test.ts.
 const alice = {
   userId: "1",
   email: "alice@example.com",

@@ -1,7 +1,7 @@
-import { UiSchema } from "@effect/ui"
-import { VirtualList, VirtualListEvents } from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
 import { Schema, Struct } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { VirtualList, VirtualListEvents } from "effect/ui/kit"
 import { textOf } from "./shared.ts"
 
 const scrolledFields = Struct.omit(VirtualListEvents.cases.Scrolled.fields, [
@@ -41,8 +41,7 @@ export const ProgressDemo = Html.component({
     stops: 0
   }),
   update: {
-    ToggledTracking: ($) =>
-      $.evolve({ track: (track) => !track, scrolled: 0, moves: 0, stops: 0 }),
+    ToggledTracking: ($) => $.evolve({ track: (track) => !track, scrolled: 0, moves: 0, stops: 0 }),
     Scrolled: ($, { _tag, ...at }) => ({
       ...$.model,
       ...at,

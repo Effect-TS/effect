@@ -1,6 +1,6 @@
-import { Command, Component, Head, UiSchema, UiStruct } from "@effect/ui"
-import { Html } from "@effect/ui/html"
 import { Duration, Effect, Schema } from "effect"
+import { Command, Component, Head, UiSchema, UiStruct } from "effect/ui"
+import { Html } from "effect/ui/html"
 
 export const UploadStatus = Schema.Literals(["Uploading", "Done", "Cancelled"])
 export type UploadStatus = typeof UploadStatus.Type
@@ -23,12 +23,8 @@ const isUploading = (upload: Upload): boolean => upload.status === "Uploading"
 
 // Sets the status of one upload. `UiStruct.evolve` changes one row, and
 // returning a function lets `$.evolve` pass it the current uploads.
-const withStatus =
-  (uploadId: number, status: UploadStatus) =>
-  (uploads: ReadonlyArray<Upload>) =>
-    uploads.map((upload) =>
-      upload.id === uploadId ? UiStruct.evolve(upload, { status }) : upload
-    )
+const withStatus = (uploadId: number, status: UploadStatus) => (uploads: ReadonlyArray<Upload>) =>
+  uploads.map((upload) => upload.id === uploadId ? UiStruct.evolve(upload, { status }) : upload)
 
 export const UploadsMessage = UiSchema.TaggedEnum({
   ClickedStartUpload: {},
@@ -76,8 +72,7 @@ const BADGE_CLASS: Record<UploadStatus, string> = {
   Cancelled: "bg-gray-200 text-gray-600"
 }
 
-const ACTION_BUTTON_CLASS =
-  "px-3 py-1 text-sm font-medium rounded-md border transition"
+const ACTION_BUTTON_CLASS = "px-3 py-1 text-sm font-medium rounded-md border transition"
 
 const UploadsDef = Html.component({
   name: "Uploads",
@@ -164,9 +159,7 @@ export const UploadsNoDeps = UploadsDef.make({
     },
 
     ClickedCancelUpload: ($, { uploadId }) =>
-      $.model.uploads.some((upload) =>
-          upload.id === uploadId && isUploading(upload)
-        )
+      $.model.uploads.some((upload) => upload.id === uploadId && isUploading(upload))
         ? $.evolve({ uploads: withStatus(uploadId, "Cancelled") }).run(
           Command.interrupt(UploadFile, { uploadId })
         )
@@ -183,9 +176,7 @@ export const UploadsNoDeps = UploadsDef.make({
       }).run(Command.interrupt(UploadFile)),
 
     ClickedRestartUpload: ($, { uploadId }) => {
-      const upload = $.model.uploads.find((upload) =>
-        upload.id === uploadId && upload.status === "Cancelled"
-      )
+      const upload = $.model.uploads.find((upload) => upload.id === uploadId && upload.status === "Cancelled")
       return upload === undefined
         ? $.model
         : $.evolve({ uploads: withStatus(uploadId, "Uploading") }).run(
@@ -193,8 +184,7 @@ export const UploadsNoDeps = UploadsDef.make({
         )
     },
 
-    CompletedUploadFile: ($, { uploadId }) =>
-      $.evolve({ uploads: withStatus(uploadId, "Done") })
+    CompletedUploadFile: ($, { uploadId }) => $.evolve({ uploads: withStatus(uploadId, "Done") })
   },
   head: () => [Head.title("Effect UI Interrupting Commands Example")],
   view: (h, model) =>

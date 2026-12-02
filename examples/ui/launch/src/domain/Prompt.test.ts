@@ -1,5 +1,5 @@
-import { MarkdownParser } from "@effect/ui/html"
 import { assert, describe, it } from "@effect/vitest"
+import { MarkdownParser } from "effect/ui/html"
 import { readFileSync } from "node:fs"
 import { Frontmatter, Islands } from "./Island.ts"
 import { fromDocument } from "./Prompt.ts"

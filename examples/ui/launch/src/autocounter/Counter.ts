@@ -1,7 +1,7 @@
-import { Command, Subscription, UiSchema } from "@effect/ui"
-import { Button } from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
+import { Command, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Button } from "effect/ui/kit"
 
 // A Schema union with a constructor for each Message. A Message's
 // fields are its payload: ClickedAdd carries the amount to add.

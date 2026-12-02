@@ -14,7 +14,7 @@ describe("Preview", () => {
       "import {",
       "  Html,",
       "  HtmlCommand",
-      "} from \"@effect/ui/html\"",
+      "} from \"effect/ui/html\"",
       "import \"./styles.css\"",
       "",
       "// The first line of code.",

@@ -1,6 +1,6 @@
-import { Router } from "@effect/ui"
-import { BrowserHost, BrowserRouter } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
+import { Router } from "effect/ui"
+import { BrowserHost, BrowserRouter } from "effect/ui/html"
 import { App } from "./App.ts"
 import { AppRoute } from "./routes.ts"
 

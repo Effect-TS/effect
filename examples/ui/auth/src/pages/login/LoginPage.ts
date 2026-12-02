@@ -1,15 +1,8 @@
 import { Session } from "#domain/Session"
-import { Command, Component, UiSchema, Validation } from "@effect/ui"
-import {
-  Button,
-  Field,
-  fieldValidationProps,
-  Form,
-  FormFocusInvalid,
-  Input
-} from "@effect/ui-kit"
-import { Html } from "@effect/ui/html"
 import { Duration, Effect, Option, Redacted, Schema } from "effect"
+import { Command, Component, UiSchema, Validation } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Button, Field, fieldValidationProps, Form, FormFocusInvalid, Input } from "effect/ui/kit"
 import { LoggedOutRoute } from "../../routes.ts"
 
 const Rule = Validation.Rule
@@ -144,8 +137,7 @@ export const LoginPageNoDeps = Html.component({
       })
     },
 
-    SucceededSimulateAuthRequest: ($, { session }) =>
-      $.emit(LoginPageEvents.SignedIn({ session })),
+    SucceededSimulateAuthRequest: ($, { session }) => $.emit(LoginPageEvents.SignedIn({ session })),
 
     FailedSimulateAuthRequest: ($, { error }) =>
       $.evolve({

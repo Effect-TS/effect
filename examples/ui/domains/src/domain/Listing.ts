@@ -41,8 +41,7 @@ export const isCompleteCatalogRequired = (
   availability === "Available" || sort === "PriceAscending" ||
   sort === "PriceDescending"
 
-export const pageOfTld = (tld: string): number =>
-  Math.floor(Math.max(0, domainTlds.indexOf(tld)) / DOMAIN_PAGE_SIZE)
+export const pageOfTld = (tld: string): number => Math.floor(Math.max(0, domainTlds.indexOf(tld)) / DOMAIN_PAGE_SIZE)
 
 export const rangeOfPage = (page: number): DomainRange => {
   if (page === 0) {
@@ -77,8 +76,7 @@ const lengthOrder = Order.combine(
 )
 const availabilityOrder = Order.mapInput(
   Order.Number,
-  ({ domain }: DomainListing) =>
-    domain === undefined ? 2 : domain._tag === "Unavailable" ? 1 : 0
+  ({ domain }: DomainListing) => domain === undefined ? 2 : domain._tag === "Unavailable" ? 1 : 0
 )
 const priceOrder = Order.mapInput(
   Order.Number,
@@ -120,6 +118,4 @@ export const formatRegistrationPrice = (domain: AvailableDomain): string =>
     : `${formatPrice(domain.price)} / ${domain.years} years`
 
 export const formatRenewalPrice = (domain: AvailableDomain): string =>
-  `Renews at ${formatPrice(domain.renewalPrice)} for ${
-    domain.years === 1 ? "1 year" : `${domain.years} years`
-  }`
+  `Renews at ${formatPrice(domain.renewalPrice)} for ${domain.years === 1 ? "1 year" : `${domain.years} years`}`
