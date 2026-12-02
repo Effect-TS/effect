@@ -1,6 +1,6 @@
 /**
  * A native button on macOS and iOS with an SF Symbol, a label, or both, on a
- * glass bezel or none. It sizes itself to its content.
+ * glass or plain bezel. It sizes itself to its content.
  *
  * **Example** (An icon button that adds a task)
  *
@@ -98,14 +98,13 @@ const buttonBase = Native.defineView(
 )
 
 /**
- * A native button: `NSButton` on macOS and `UIButton` on iOS. A click on
- * an inactive macOS window activates it at once, as `NSButton` does.
+ * A native button: `NSButton` on macOS and `UIButton` on iOS. On macOS,
+ * the button follows AppKit's first-click behaviour.
  *
  * **Details**
  *
- * Android has no SF Symbols, so there the element is a plain view around
- * `fallback`, which handles presses itself. macOS and iOS keep `fallback`
- * in the element tree but make no native view for it.
+ * On Android, a plain view renders `fallback`, which handles its own
+ * presses and disabled state. macOS and iOS do not mount the fallback.
  *
  * On window glass, a `tint` of `"rgba(115, 115, 115, 0.4)"` keeps the
  * bezel visible.

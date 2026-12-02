@@ -4,7 +4,6 @@ import AppKit
 import UIKit
 #endif
 
-// A segment is a label, or a dictionary with `label` and `symbol`.
 private func segmentParts(_ item: Any) -> (label: String, symbol: String?) {
   if let label = item as? String { return (label, nil) }
   let item = item as? [String: Any]
@@ -73,7 +72,6 @@ final class EffectUISegmentedView: NSView, EffectUIHostedView {
   }
 
   func command(_ name: String, _ args: [Any]) {
-    // Restores the selection after the app rejects a change.
     guard name == "setValue" else { return }
     selected = (args.first as? NSNumber)?.intValue
     showSelected()
@@ -98,7 +96,6 @@ final class EffectUISegmentedView: NSView, EffectUIHostedView {
   private func place() {
     let height = min(control.intrinsicContentSize.height, bounds.height)
     container.frame = kitCentered(height, in: bounds)
-    // Before macOS 26 the control is the container.
     guard container !== control else { return }
     control.frame = container.bounds
     #if compiler(>=6.2)
@@ -155,7 +152,6 @@ final class EffectUISegmentedView: UIView, EffectUIHostedView {
   }
 
   func command(_ name: String, _ args: [Any]) {
-    // Restores the selection after the app rejects a change.
     guard name == "setValue" else { return }
     selected = (args.first as? NSNumber)?.intValue
     showSelected()

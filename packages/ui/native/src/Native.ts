@@ -1462,10 +1462,9 @@ export interface ViewKind {
   /** Whether raw text may sit directly inside this view (nesting uses virtual text). */
   readonly text?: boolean | undefined
   /**
-   * Whether native renders the node's children, `true` by default. With
-   * `false` they stay in the element tree but no native view is made for
-   * them, and they count as unmounted, so animations don't bind to them. A
-   * fallback only Android shows uses it.
+   * Whether to mount native views for the node's children; defaults to `true`.
+   * Returning `false` keeps children in the element tree but treats them as
+   * unmounted, preventing animation bindings. Use this for platform fallbacks.
    */
   readonly children?: ((host: ViewHost) => boolean) | undefined
   /** Inner content container created automatically for children, as in `scroll`. */

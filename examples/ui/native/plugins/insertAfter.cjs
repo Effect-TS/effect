@@ -1,5 +1,3 @@
-// Inserts `line` after the first match of `anchor` in `file`, unless it is
-// already there.
 module.exports = (contents, anchor, line, file) => {
   if (contents.includes(line)) return contents
   const match = contents.match(anchor)

@@ -44,9 +44,9 @@ const dragArea = Native.defineView(
 
 /**
  * A view that moves its macOS window when pressed where none of its children
- * are. A double click there does what the user chose for a title bar in
- * System Settings: zoom, minimise, or nothing. It takes the click that
- * activates the window, as a title bar does.
+ * are. A double click follows the title bar setting in System Settings:
+ * zoom, minimise, or nothing. The Fill setting falls back to zoom. The
+ * view accepts the click that activates the window.
  *
  * **Details**
  *

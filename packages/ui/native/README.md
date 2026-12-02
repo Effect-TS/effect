@@ -10,7 +10,7 @@ React Native vocabulary and Fabric host for `effect/ui`. Apps render native view
 ## Modules
 
 - `Native`: `Native.component`, `Native.H`, the element vocabulary (`view`, `text`, `scroll`, `input`), style, prop and event types, `Native.Host`, `Native.Device`, `Native.clear`, `Native.setSelection`, `Native.defineView` for custom native views, and `Native.hostedView` for views the app registers in Swift
-- `@effect/ui-native/kit`: native controls and APIs beyond the vocabulary, bundled only when imported. `Css` parses CSS strings into the style forms native reads, `Image` and `ImageBackground` render images, `RefreshControl` adds pull to refresh, and `Modal`, `SafeArea`, `Drawer` and `InputAccessory` are screen containers. `Pressable` adds press states, a pressed style and the Android ripple; `Pan` handles drags after a configurable movement threshold. `Animation` animates `opacity` and `transform` on React Native's native driver, and `LayoutAnimation` animates a step's layout changes. `KeyboardAvoidingView` keeps content above the keyboard. `Glass`, `SFSymbol`, `Segmented`, `Button`, `Progress` and `WindowDragArea` are native macOS and iOS controls with Android fallbacks, and `Switch` takes a macOS checkbox appearance. `Stack` draws a `NativeRouter` stack of screens, `StackTransition` and `StackSwipe` add its push and pop transition and iOS swipe-back, and `Link` navigates on press. The device APIs come as namespaces (`AccessibilityInfo`, `Alert`, `AppState`, `Appearance`, `BackHandler`, `Dimensions`, `I18nManager`, `Keyboard`, `Linking`, `PermissionsAndroid`, `PlatformColor`, `Share`, `StatusBar`, `Vibration`)
+- `@effect/ui-native/kit`: native controls and APIs beyond the vocabulary, bundled only when imported. `Css` parses CSS strings into the style forms native reads, `Image` and `ImageBackground` render images, `RefreshControl` adds pull to refresh, and `Modal`, `SafeArea`, `Drawer` and `InputAccessory` are screen containers. `Pressable` adds press states, a pressed style and the Android ripple; `Pan` handles drags after a configurable movement threshold. `Animation` animates `opacity` and `transform` on React Native's native driver, and `LayoutAnimation` animates a step's layout changes. `KeyboardAvoidingView` keeps content above the keyboard. `Glass`, `SFSymbol`, `Segmented`, `Button` and `Progress` provide macOS and iOS controls with Android fallbacks. On macOS, `WindowDragArea` moves the window and `Switch` supports a checkbox appearance. `Stack` draws a `NativeRouter` stack of screens, `StackTransition` and `StackSwipe` add its push and pop transition and iOS swipe-back, and `Link` navigates on press. The device APIs come as namespaces (`AccessibilityInfo`, `Alert`, `AppState`, `Appearance`, `BackHandler`, `Dimensions`, `I18nManager`, `Keyboard`, `Linking`, `PermissionsAndroid`, `PlatformColor`, `Share`, `StatusBar`, `Vibration`)
 - `@effect/ui-native/assets`: ambient TypeScript declarations for static image imports (`import logo from "./logo.png"`)
 - `NativeHost`: `make`, the `Renderer.Host` that builds Fabric shadow trees and commits them to a surface
 - `NativeApp`: `mount`, `mountEffect`, and `register`, which runs an app on every surface native starts; the `Surface` service, whose `props` follow the surface's props as native updates them
@@ -178,7 +178,7 @@ The builder also accepts view styles, props and events. Custom event names canno
 
 ### Run commands from JS
 
-`Native.Host`'s `command(node, name, args)` calls the view's `command(_:_:)`, which does nothing by default. A controlled view uses it to put its state back when the app rejects a change: Fabric sees no prop change then, so the view would keep the user's edit.
+`Native.Host`'s `command(node, name, args)` calls the view's `command(_:_:)`, which does nothing by default. A controlled view can use a command to restore its value when the app rejects an edit. With no prop change, Fabric would otherwise leave the edit visible.
 
 ### Register a SwiftUI view
 
@@ -192,7 +192,7 @@ For React content, set `acceptsFirstMouse` on the pressable view to accept the a
 
 ## Native controls
 
-The kit's macOS and iOS controls are hosted views that `EffectUINative` registers itself, so an app only imports them. Each sizes itself through the host on axes its style leaves `auto`.
+The `EffectUINative` pod registers these controls automatically. Import them from `@effect/ui-native/kit`; no app-side registration is needed. The host uses each native control's intrinsic size on axes left `auto`.
 
 | Component         | macOS                                                | iOS                                     | Android                   |
 | ----------------- | ---------------------------------------------------- | --------------------------------------- | ------------------------- |
@@ -204,9 +204,11 @@ The kit's macOS and iOS controls are hosted views that `EffectUINative` register
 | `Switch` checkbox | AppKit checkbox                                      | Switch                                  | Switch                    |
 | `WindowDragArea`  | Drags the window, double click as the title bar does | Plain view                              | Plain view                |
 
-`Button` and `Segmented` send `activate`, never `press`, which the host keeps for touch gestures. `Segmented` sends `change` for a tab and snaps back when the app does not take it, as `Switch` does.
+`Button` sends `activate`. `Segmented` sends `activate` in momentary mode and `change` for a tab selection. If the app leaves `selected` unchanged, the control restores that selection. The host reserves `press` for touch gestures.
 
-Glass on window glass, such as `effectUIWindow(backdrop: .glass)`, needs a tint to read. `tint` is unset by default; these values suit controls on window glass:
+On Android, `Segmented` renders an empty view. Use a row of `Pressable` elements when Android needs a tab selector.
+
+A tint can make controls easier to distinguish from window glass, such as an `effectUIWindow(backdrop: .glass)` backdrop. `tint` is unset by default. For example:
 
 ```ts
 import { Button, Segmented } from "@effect/ui-native/kit"

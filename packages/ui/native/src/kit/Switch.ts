@@ -58,8 +58,8 @@ import type { NativeNode } from "../NativeHost.ts"
  * - `iosBackgroundColor`: iOS background colour when off or disabled; sets a
  *   `borderRadius` of `16` unless overridden by `.style(...)`, and is ignored
  *   on Android.
- * - `appearance`: see {@link SwitchAppearance}. A macOS checkbox ignores the
- *   colours.
+ * - `appearance`: see {@link SwitchAppearance}. A macOS checkbox ignores
+ *   `thumbColor`, `trackColor` and `iosBackgroundColor`.
  *
  * @stability experimental
  * @category models
@@ -192,7 +192,6 @@ const switchKind = {
   },
   events: {
     topChange: change,
-    // A macOS checkbox is a hosted view, which reports a toggle with `ctx.emit`.
     topHostedEvent: (n, event, host) => change(n, event.payload, host)
   }
 } satisfies Native.ViewKind

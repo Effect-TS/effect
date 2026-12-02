@@ -19,8 +19,8 @@ export const rootOf = (n: NativeNode): NativeNode => {
 }
 
 /**
- * Whether the node has a native view: it is in a surface's tree, and no
- * ancestor keeps its children out of native, as `ViewKind.children` does.
+ * Whether the node belongs to a surface and no ancestor suppresses its
+ * native children through `ViewKind.children`.
  *
  * @internal
  */

@@ -64,9 +64,9 @@ export type ControlSize = "small" | "regular" | "large"
  * **Details**
  *
  * - `segments`: the segments, in order.
- * - `selected`: the selected segment's index. A change the app does not
- *   take snaps back.
- * - `momentary`: makes the segments buttons that send `onActivate` and
+ * - `selected`: the selected segment's index. If the app leaves it unchanged
+ *   after `onChange`, the control restores that selection.
+ * - `momentary`: makes the segments buttons that call `onActivate` and
  *   keep no selection.
  * - `tint`: on macOS 26, the colour of the glass behind the control, unset
  *   by default; on iOS, the control's background.

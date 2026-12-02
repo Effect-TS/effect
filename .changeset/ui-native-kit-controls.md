@@ -2,4 +2,4 @@
 "@effect/ui-native": patch
 ---
 
-Add native macOS and iOS kit controls `Glass`, `SFSymbol`, `Segmented`, `Button`, `Progress` and `WindowDragArea`, with Android fallbacks, and a macOS checkbox appearance for `Switch`.
+Add `Glass`, `SFSymbol`, `Segmented`, `Button` and `Progress` for macOS and iOS, with Android fallbacks. Add macOS window dragging with `WindowDragArea` and a checkbox appearance for `Switch`.

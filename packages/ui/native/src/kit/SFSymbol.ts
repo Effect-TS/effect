@@ -95,8 +95,8 @@ const symbolBase = Native.defineView(
  *
  * **Details**
  *
- * On Android the element is a plain view around `fallback`. macOS and iOS
- * keep `fallback` in the element tree but make no native view for it.
+ * On Android, a plain view renders `fallback`. macOS and iOS do not
+ * mount the fallback.
  *
  * @stability experimental
  * @category components
