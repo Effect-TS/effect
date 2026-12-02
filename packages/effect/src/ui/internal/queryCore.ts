@@ -165,10 +165,6 @@ export const CacheKey: Context.Key<Query.Cache, Query.Cache["Service"]> = Contex
 // Host signals
 // -----------------------------------------------------------------------------
 
-interface SettableSignal extends Query.Signal {
-  readonly set: (value: boolean) => void
-}
-
 /** Adds a listener to a set. Returns its removal. */
 export const addListener = <A>(listeners: Set<A>, listener: A): () => void => {
   listeners.add(listener)
@@ -247,12 +243,11 @@ export const makeSourceSignal = (
   }
 }
 
-/**
- * A settable signal, for tests. `set` rethrows a listener's error.
- *
- * @internal
- */
-export const makeSignal = (initial = true): SettableSignal => {
+/** A settable signal; `report` as in `makeSourceSignal`. */
+const makeSettableSignal = (
+  initial: boolean,
+  report?: (error: unknown) => void
+): Query.SettableSignal => {
   let value = initial
   let on: (() => void) | undefined
   const signal = makeSourceSignal(
@@ -262,9 +257,7 @@ export const makeSignal = (initial = true): SettableSignal => {
     },
     ["set"],
     () => value,
-    (error) => {
-      throw error
-    }
+    report
   )
   return {
     ...signal,
@@ -274,6 +267,19 @@ export const makeSignal = (initial = true): SettableSignal => {
     }
   }
 }
+
+/** @internal */
+export const makeSignal = (initial = true): Query.SettableSignal => makeSettableSignal(initial)
+
+/**
+ * A test-harness signal whose `set` rethrows listener errors synchronously.
+ *
+ * @internal
+ */
+export const makeTestSignal = (initial = true): Query.SettableSignal =>
+  makeSettableSignal(initial, (error) => {
+    throw error
+  })
 
 const alwaysTrue: Query.Signal = { get: () => true, subscribe: () => () => {} }
 
