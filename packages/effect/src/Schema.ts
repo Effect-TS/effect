@@ -3681,6 +3681,10 @@ function mapRootPointerKeys(
 ): SchemaIssue.Issue {
   switch (issue._tag) {
     case "Pointer": {
+      if (issue.path.length === 0) {
+        const inner = mapRootPointerKeys(issue.issue, mapping)
+        return inner === issue.issue ? issue : new SchemaIssue.Pointer(issue.path, inner)
+      }
       const key = issue.path[0]
       if (!Object.hasOwn(mapping, key) || mapping[key] === key) return issue
       return new SchemaIssue.Pointer([mapping[key], ...issue.path.slice(1)], issue.issue)
@@ -3692,12 +3696,26 @@ function mapRootPointerKeys(
         ? new SchemaIssue.Composite(issue.ast, issues, issue.input, reportInputOptions)
         : new SchemaIssue.Composite(issue.ast, issues)
     }
+    case "Encoding": {
+      const inner = mapRootPointerKeys(issue.issue, mapping)
+      if (inner === issue.issue) return issue
+      return SchemaIssue.hasInput(issue)
+        ? new SchemaIssue.Encoding(issue.ast, inner, issue.input, reportInputOptions)
+        : new SchemaIssue.Encoding(issue.ast, inner)
+    }
     case "Filter": {
       const inner = mapRootPointerKeys(issue.issue, mapping)
       if (inner === issue.issue) return issue
       return SchemaIssue.hasInput(issue)
         ? new SchemaIssue.Filter(issue.filter, inner, issue.input, reportInputOptions)
         : new SchemaIssue.Filter(issue.filter, inner)
+    }
+    case "AnyOf": {
+      const issues = SchemaAST.mapOrSame(issue.issues, (child) => mapRootPointerKeys(child, mapping))
+      if (issues === issue.issues) return issue
+      return SchemaIssue.hasInput(issue)
+        ? new SchemaIssue.AnyOf(issue.ast, issues, issue.input, reportInputOptions)
+        : new SchemaIssue.AnyOf(issue.ast, issues)
     }
     default:
       return issue

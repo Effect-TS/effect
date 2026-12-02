@@ -229,7 +229,7 @@ export function compile(
   for (let i = links.length - 1; i >= 0; i--) {
     mappers[i] = mapper
     const transformation = links[i].transformation
-    if (transformation instanceof SchemaTransformation.IssueMappedTransformation) {
+    if (SchemaTransformation.isIssueMappedTransformation(transformation)) {
       const prev = mapper
       const next = transformation.mapDecodeIssue
       mapper = prev === undefined ? next : (issue) => prev(next(issue))

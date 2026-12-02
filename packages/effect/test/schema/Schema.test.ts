@@ -9591,6 +9591,32 @@ Expected a finite number
       deepStrictEqual(Schema.encodeSync(schema)({ limit: Infinity }), { page_size: "0" })
     })
 
+    it("remaps pointers through Encoding, AnyOf, and empty-path Pointer wrappers from struct filters", async () => {
+      const base = Schema.Struct({ limit: Schema.Number, undefined: Schema.String })
+      const pointer = new SchemaIssue.Pointer(["limit"], new SchemaIssue.InvalidValue({ message: "bad" }))
+      const unionAst = new SchemaAST.Union([SchemaAST.string])
+      const schema = base.check(
+        Schema.makeFilter((value) => {
+          if (value.limit === 1) return new SchemaIssue.Encoding(base.ast, pointer)
+          if (value.limit === 2) return new SchemaIssue.AnyOf(unionAst, [pointer])
+          if (value.limit === 3) return new SchemaIssue.Pointer([], pointer)
+          if (value.limit === 4) return new SchemaIssue.Pointer([], new SchemaIssue.InvalidValue({ message: "root" }))
+          return undefined
+        })
+      ).pipe(Schema.encodeKeys({ limit: "page_size", undefined: "wire" }))
+      const asserts = new TestSchema.Asserts(schema)
+
+      const decoding = asserts.decoding()
+      for (const page_size of [1, 2, 3]) {
+        await decoding.fail(
+          { page_size, wire: "ok" },
+          `bad
+  at ["page_size"]`
+        )
+      }
+      await decoding.fail({ page_size: 4, wire: "ok" }, "root")
+    })
+
     it("renames only enumerable own string and symbol field definitions", () => {
       const field = Symbol("field")
       const schema = Schema.Struct(withIgnoredProperties({

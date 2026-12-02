@@ -220,6 +220,8 @@ export const Transformation: new<T, E, RD = never, RE = never>(
 /** @internal */
 export type IssueMapper = (issue: SchemaIssue.Issue) => SchemaIssue.Issue
 
+const IssueMappedTypeId = "~effect/SchemaTransformation/IssueMappedTransformation"
+
 /**
  * A transformation whose downstream decoding issues are rewritten before they
  * are reported, e.g. to map paths back to the keys of the encoded input.
@@ -227,6 +229,7 @@ export type IssueMapper = (issue: SchemaIssue.Issue) => SchemaIssue.Issue
  * @internal
  */
 export class IssueMappedTransformation<T, E, RD, RE> extends Transformation<T, E, RD, RE> {
+  readonly [IssueMappedTypeId] = IssueMappedTypeId
   readonly mapDecodeIssue: IssueMapper
   readonly mapEncodeIssue: IssueMapper
 
@@ -244,6 +247,13 @@ export class IssueMappedTransformation<T, E, RD, RE> extends Transformation<T, E
   override flip(): Transformation<E, T, RE, RD> {
     return new IssueMappedTransformation(this.encode, this.decode, this.mapEncodeIssue, this.mapDecodeIssue)
   }
+}
+
+/** @internal */
+export function isIssueMappedTransformation(
+  u: unknown
+): u is IssueMappedTransformation<any, any, unknown, unknown> {
+  return Predicate.hasProperty(u, IssueMappedTypeId) && u[IssueMappedTypeId] === IssueMappedTypeId
 }
 
 /**
