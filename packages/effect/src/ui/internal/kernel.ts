@@ -1284,7 +1284,7 @@ export const close = (inst: Instance): void => {
 
 const released = undefined as unknown as Instance
 
-// A released bound child's nodes may stay in their old parent until they move or the flush ends.
+// Counts released bound placements: a host's `clear` would detach nodes another placement still moves.
 let boundReleases = 0
 
 /** @internal */
@@ -1364,13 +1364,20 @@ const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
   for (const node of nodesOf(rec, [])) inst.tree.host.remove(parent, node)
 }
 
-// A bulk clear would detach bound nodes that their records have left for another placement.
+// Bulk clear is safe only when no released record belongs to a bound placement.
 const removeAll = (inst: Instance, parent: unknown, olds: ReadonlyArray<Rec>): void => {
   const host = inst.tree.host
   const from = boundReleases
-  for (const old of olds) release(inst, old)
-  if (host.clear !== undefined && boundReleases === from) host.clear(parent)
-  else for (const old of olds) unplace(host, parent, old)
+  for (let index = 0; index < olds.length; index++) {
+    release(inst, olds[index]!)
+  }
+  if (host.clear !== undefined && boundReleases === from) {
+    host.clear(parent)
+  } else {
+    for (let index = 0; index < olds.length; index++) {
+      unplace(host, parent, olds[index]!)
+    }
+  }
 }
 
 /** @internal */

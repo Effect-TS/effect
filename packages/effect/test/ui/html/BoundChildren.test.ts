@@ -117,6 +117,7 @@ describe("bound children in the browser", { concurrent: false }, () => {
       yield* tick
       assert.strictEqual(app.querySelector("div > form > input"), input)
       assert.strictEqual(app.querySelector("aside")!.childNodes.length, 0)
+      assert.strictEqual(input.value, "typed")
       assert.strictEqual(document.activeElement, input)
     }).pipe(Effect.scoped))
 

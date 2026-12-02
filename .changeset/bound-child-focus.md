@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Keep focus in a bound UI child when it moves to an earlier position and its old container becomes empty.
+Keep focus when a bound UI child moves to an earlier slot and its previous container empties.
