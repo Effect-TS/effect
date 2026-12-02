@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import {
   Cause,
   Effect,
@@ -20,7 +20,6 @@ import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Query, QueryPersistence } from "effect/ui"
 import { TestHost, TestQuery } from "effect/ui/testing"
-import { vi } from "vitest"
 
 const User = Schema.Struct({ id: Schema.String, name: Schema.String })
 type User = typeof User.Type
