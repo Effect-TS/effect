@@ -307,34 +307,39 @@ export const focusFinal = (
     focusWith(back, safeRing(back, ringFor(method, from)))
     // A modal dialog opened in the same render already made the page inert.
     if (from !== null && from !== back && activeOf(root) === from) {
-      const blocked = blockedReturns.get(from) ?? []
-      blocked.push({ back, at: ++blockedCount })
-      blockedReturns.set(from, blocked)
+      const blocked = blockedReturns.get(from)
+      if (blocked?.opening === openings) blocked.backs.push(back)
+      else blockedReturns.set(from, { opening: openings, backs: [back] })
     }
   }
 }
 
-// Where `focusFinal` sent focus from an element but couldn't move it. A pick
-// in a submenu closes every menu above it, so each records its own target.
-const blockedReturns = new WeakMap<Element, Array<{ back: HTMLElement; at: number }>>()
-let blockedCount = 0
+// Where `focusFinal` sent focus from an element but couldn't move it, during
+// the latest dialog opening. A pick in a submenu closes every menu above it,
+// so one opening can record several targets. A later opening replaces them.
+const blockedReturns = new WeakMap<
+  Element,
+  { readonly opening: number; readonly backs: Array<HTMLElement> }
+>()
+let openings = 0
 
-/** Marks a dialog opening, for `blockedReturnOf`. */
-export const blockedSince = (): number => blockedCount
+/** Marks a dialog opening, for `blockedReturnsOf`. */
+export const blockedSince = (): number => ++openings
 
 /**
- * Where closing popups meant to return focus from `element` after `since`,
- * when a modal dialog opened in the same render kept it there. The dialog
- * returns focus to the first it can on close instead. Reading leaves the
- * entries for other dialogs of that opening; `since` keeps later openings
- * from using them.
+ * Where closing popups meant to return focus from `element` since the dialog
+ * opening `since` marked, when a modal dialog opened in the same render kept
+ * it there. The dialog returns focus to the first it can on close instead.
+ * Reading leaves the targets for other dialogs of that opening; `since` keeps
+ * earlier records from later openings.
  */
 export const blockedReturnsOf = (
   element: Element | null,
   since: number
-): Array<HTMLElement> =>
-  (element === null ? undefined : blockedReturns.get(element))
-    ?.filter(({ at }) => at > since).map(({ back }) => back) ?? []
+): ReadonlyArray<HTMLElement> => {
+  const blocked = element === null ? undefined : blockedReturns.get(element)
+  return blocked !== undefined && blocked.opening >= since ? blocked.backs : []
+}
 
 type StyleName = Exclude<
   {
