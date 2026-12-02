@@ -884,9 +884,9 @@ export const tag = (...tags: ReadonlyArray<string>): Aspect => (self) => annotat
 export const seed = (seed: number): Aspect => (self) => provide(self, TestRandom.layer({ seed }))
 
 /**
- * Sets environment variables for each test beneath (`TestSystem`), over
- * those of its suite, its run and the process, one variable at a time.
- * `TestSystem.putEnv` changes them further.
+ * Sets environment variables for each test beneath, which it reads through
+ * `Config`, over those of its suite, its run and the process, one variable at
+ * a time. `null` unsets a variable.
  *
  * **Example** (Variables for a suite)
  *
@@ -903,7 +903,7 @@ export const seed = (seed: number): Aspect => (self) => provide(self, TestRandom
  * @category aspects
  * @since 4.1.8
  */
-export const env = (variables: Record<string, string>): Aspect =>
+export const env = (variables: Record<string, string | null>): Aspect =>
   setting((settings) => ({ ...settings, env: { ...settings.env, ...variables } }))
 
 /**

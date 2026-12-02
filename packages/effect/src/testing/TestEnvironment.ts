@@ -30,14 +30,16 @@
  * @since 4.1.8
  */
 import * as Clock from "../Clock.ts"
+import * as ConfigProvider from "../ConfigProvider.ts"
 import * as Console from "../Console.ts"
+import * as Effect from "../Effect.ts"
 import * as Layer from "../Layer.ts"
 import * as Random from "../Random.ts"
 import * as TestClock from "./TestClock.ts"
 import * as TestConsole from "./TestConsole.ts"
 import * as TestLogger from "./TestLogger.ts"
 import * as TestRandom from "./TestRandom.ts"
-import * as TestSystem from "./TestSystem.ts"
+import * as TestSettings from "./TestSettings.ts"
 
 /**
  * The services of a test environment.
@@ -48,10 +50,54 @@ import * as TestSystem from "./TestSystem.ts"
  */
 export type TestEnvironment = TestClock.TestClock | TestConsole.TestConsole
 
+// The variables of a test's settings, as a provider: those set, and those
+// unset (`null`), which hide the provider in place
+interface EnvProvider {
+  readonly provider: ConfigProvider.ConfigProvider
+  readonly unset: ReadonlySet<string>
+}
+const envProviders = new WeakMap<TestSettings.Settings["env"], EnvProvider>()
+const envProviderOf = (env: TestSettings.Settings["env"]): EnvProvider => {
+  let cached = envProviders.get(env)
+  if (cached === undefined) {
+    const set: Record<string, string> = {}
+    const unset = new Set<string>()
+    for (const [name, value] of Object.entries(env)) {
+      if (value === null) unset.add(name)
+      else set[name] = value
+    }
+    cached = { provider: ConfigProvider.fromEnvRecord(set), unset }
+    envProviders.set(env, cached)
+  }
+  return cached
+}
+
+// A provider that reads the environment variables of the settings of the test
+// reading them, then the provider in place where it is built
+const settingsEnv: Layer.Layer<never> = Layer.effect(
+  ConfigProvider.ConfigProvider,
+  Effect.map(
+    Effect.service(ConfigProvider.ConfigProvider),
+    (fallback) =>
+      ConfigProvider.make((path) =>
+        Effect.flatMap(Effect.service(TestSettings.CurrentSettings), (settings) => {
+          const { provider, unset } = envProviderOf(settings.env)
+          return Effect.flatMap(
+            provider.load(path),
+            (node) =>
+              node !== undefined || unset.has(path.map(String).join("_")) ? Effect.succeed(node) : fallback.load(path)
+          )
+        })
+      )
+  )
+)
+
 /**
- * A test environment: a `TestClock`, `TestConsole`, `TestLogger`, `TestRandom`
- * and `TestSystem`. Logs are recorded on the test as its output, while what it
- * writes to its `TestConsole` stays there for the test to check.
+ * A test environment: a `TestClock`, `TestConsole`, `TestLogger` and
+ * `TestRandom`, and a `ConfigProvider` that reads the environment variables
+ * of the test's settings (`TestSettings`) before the process's. Logs are
+ * recorded on the test as its output, while what it writes to its
+ * `TestConsole` stays there for the test to check.
  *
  * @stability unstable
  * @category layers
@@ -62,15 +108,14 @@ export const layer: Layer.Layer<TestEnvironment> = Layer.mergeAll(
   TestConsole.layer,
   TestLogger.layer,
   TestRandom.layer(),
-  TestSystem.layer()
+  settingsEnv
 )
 
 /**
  * The live clock, console and random generator, which replace those of a
  * test environment where provided (`Test.live`, `Test.provide`). Logs are
- * still recorded by the `TestLogger` of the environment beneath, and
- * environment variables are read through its `TestSystem`, which reads those
- * of the process unless a test changes them.
+ * still recorded by the `TestLogger` of the environment beneath, and the
+ * environment variables of a test's settings are still read first.
  *
  * @stability unstable
  * @category layers

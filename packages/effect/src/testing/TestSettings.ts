@@ -24,9 +24,9 @@ import * as Struct from "../Struct.ts"
  * - `runs`, `shrinks` and `size`: how many values a property check tries,
  *   how many times it shrinks a failing one, and how large the values it
  *   draws grow (`TestProperty.check`).
- * - `env`: environment variables the test reads (`TestSystem`), over those
- *   of the process. Unlike the other settings, which a nearer one replaces,
- *   `env` is overridden one variable at a time.
+ * - `env`: environment variables the test reads through `Config`, over those
+ *   of the process; `null` unsets one. Unlike the other settings, which a
+ *   nearer one replaces, `env` is overridden one variable at a time.
  *
  * @stability unstable
  * @category models
@@ -39,7 +39,7 @@ export const Settings = Schema.Struct({
   runs: Schema.Number,
   shrinks: Schema.Number,
   size: Schema.Number,
-  env: Schema.Record(Schema.String, Schema.String)
+  env: Schema.Record(Schema.String, Schema.NullOr(Schema.String))
 })
 
 /**
