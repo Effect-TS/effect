@@ -346,6 +346,23 @@ export const renderSharing = (story: State<any, any, any, any>): boolean => {
 }
 
 /**
+ * `pruneKeyed`, skipped while a query's args read an owner with no value yet: another `shared` step may give it.
+ *
+ * @internal
+ */
+export const pruneSharing = (
+  story: State<any, any, any, any>,
+  module: string
+): State<any, any, any, any> => {
+  try {
+    return pruneKeyed(story, module)
+  } catch (error) {
+    if (!(error instanceof MissingShared)) throw error
+    return story
+  }
+}
+
+/**
  * The values `story` was given, with `entries` set over them.
  *
  * @internal
@@ -912,9 +929,9 @@ export const stableRootShared = (
 
 const boundOf = componentQueries.boundOf
 
-/** `$.reads` of the story's component: the given values, else the defaults. */
+/** `$.reads` of the story's component: the given values, else the defaults, looked up as they are read. */
 const readsOf = (component: Component.Any, given: Owners | undefined) =>
-  sharedReads.record(component, rootShared(given))
+  sharedReads.lazyRecord(component, rootShared(given))
 
 const readsAt = (story: State<any, any, any, any>) => readsOf(story.component, sharedGiven.get(story))
 

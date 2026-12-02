@@ -148,20 +148,51 @@ export const record = (
     : values(component.definition.name, reads, lookup)
 }
 
+// Records whose values resolve as they are read. Reading one can throw, so they compare by identity.
+const deferred = new WeakSet<object>()
+
+const deferredRecord = (
+  reads: ReadonlyArray<Read>,
+  get: (read: Read) => unknown
+): Component.SharedRecord => {
+  const out = {}
+  for (const read of reads) {
+    Object.defineProperty(out, read.name, { enumerable: true, get: () => get(read) })
+  }
+  if (reads.length > 0) deferred.add(out)
+  return Object.freeze(out)
+}
+
 /** @internal */
 export const unsupplied = (
   name: string,
   reads: ReadonlyArray<Read>
-): Component.SharedRecord => {
-  const out: { [name: string]: unknown } = {}
-  for (const read of reads) {
-    if (read.optional) out[read.name] = undefined
-    else {Object.defineProperty(out, read.name, {
-        enumerable: true,
-        get: () => missing(name, read)
-      })}
-  }
-  return Object.freeze(out)
+): Component.SharedRecord => deferredRecord(reads, (read) => read.optional ? undefined : missing(name, read))
+
+/**
+ * `record`, with each value looked up only when it is read.
+ *
+ * @internal
+ */
+export const lazyRecord = (
+  component: Component.Any,
+  lookup: Component.SharedLookup
+): Component.SharedRecord | undefined => {
+  const reads = readsOf(component.definition)
+  return reads.length === 0 ? undefined : deferredRecord(reads, (read) => lookup(read.owner, read.optional))
+}
+
+/**
+ * Whether two records hold the same values. An owner keeps its value while it is `sharedEqual`, so
+ * identity tells a change.
+ *
+ * @internal
+ */
+export const sameRecord = (a: Component.SharedRecord, b: Component.SharedRecord): boolean => {
+  if (a === b) return true
+  if (deferred.has(a) || deferred.has(b)) return false
+  for (const name in b) if (a[name] !== b[name]) return false
+  return true
 }
 
 /**

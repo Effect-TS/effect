@@ -18,6 +18,7 @@ import type * as Component from "../Component.ts"
 import type * as Query from "../Query.ts"
 import * as Subscription from "../Subscription.ts"
 import * as queryCore from "./queryCore.ts"
+import { sameRecord } from "./shared.ts"
 
 // `Query` binds a component's queries through `queryCore.loaded`, so it's loaded whenever this runs.
 const queryModule = (): queryCore.Loaded => queryCore.loaded!
@@ -376,13 +377,6 @@ export interface Bound {
 
 const noReads: Component.SharedRecord = {}
 
-// An owner keeps its value while it is `sharedEqual`, so identity tells a change.
-const sameReads = (a: Component.SharedRecord, b: Component.SharedRecord): boolean => {
-  if (a === b) return true
-  for (const name in b) if (a[name] !== b[name]) return false
-  return true
-}
-
 interface State {
   $: Args
   readonly results: Results
@@ -597,7 +591,7 @@ export const bind = (
       const found = contexts.get(results)
       if (
         found !== undefined && found.model === model && found.props === props &&
-        sameReads(found.reads, reads)
+        sameRecord(found.reads, reads)
       ) return found.context
       const context = make(model, props, results, reads)
       contexts.set(results, { model, props, reads, context })

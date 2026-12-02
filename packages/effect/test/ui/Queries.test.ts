@@ -995,4 +995,47 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
       })
     )
   })
+
+  it.effect("follows the owner in a story, and its default in Story.head", () => {
+    class GetInbox extends Query.Service<GetInbox>()("reads/GetInboxes", {
+      args: { scope: Schema.String },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: "1 minute"
+    }) {}
+    const Scopes = Component.define({
+      name: "Scopes",
+      model: Schema.Array(Schema.String),
+      message: Schema.Never,
+      shares: ({ model }) => model
+    }).make({ init: () => ["d"], update: ($) => $.model })
+    const Message = UiSchema.TaggedEnum({ Changed: { scopes: Schema.Array(Schema.String) } })
+    const Inboxes = Component.define({
+      name: "Inboxes",
+      model: Schema.Array(Schema.String),
+      message: Message,
+      reads: { scopes: Scopes },
+      queries: {
+        inboxes: {
+          queryMany: GetInbox,
+          args: ($) => $.reads.scopes.map((scope) => ({ scope })),
+          onChange: (_, changes) => Message.Changed({ scopes: changes.map((change) => change.args.scope) })
+        }
+      }
+    }).make({
+      init: () => [],
+      update: ($, { scopes }) => [...$.model, scopes.join(",")],
+      head: ({ queries }) => [Head.title(`${queries.inboxes.length}`)],
+      view: (h) => h.el("p")
+    })
+    // The owner's default, from its `init`.
+    assert.deepStrictEqual(Story.head(Inboxes, []), [Head.title("1")])
+    return Effect.gen(function*() {
+      const story = yield* Story.make(Inboxes, {})
+      story.shared(Scopes, ["a"]).loaded("inboxes", { scope: "a" }, "A")
+      // The key the owner no longer gives is pruned, with no changes.
+      story.shared(Scopes, [])
+      assert.deepStrictEqual(story.model, ["a", ""])
+    })
+  })
 })
