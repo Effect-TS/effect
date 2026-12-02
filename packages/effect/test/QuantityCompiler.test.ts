@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
-import { assertTrue, strictEqual, throws } from "@effect/vitest/utils"
-import { BigDecimal, Dimension, Quantity, Result } from "effect"
+import { assertTrue, strictEqual } from "@effect/vitest/utils"
+import { BigDecimal, Dimension, Quantity, QuantityCompiler, Result } from "effect"
 import * as fc from "fast-check"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -43,7 +43,7 @@ describe("Quantity compiled profiles", () => {
       fc.property(options, fc.array(quantity, { minLength: 1, maxLength: 8 }), (o, qs) => {
         const interpreted = Quantity.profile(V, o as any)
         const compiled = Quantity.profile(V, o as any)
-        Quantity.compile(compiled)
+        QuantityCompiler.compile(compiled)
         for (const q of qs) strictEqual(write(q, compiled), write(q, interpreted))
       }),
       runs
@@ -61,7 +61,7 @@ describe("Quantity compiled profiles", () => {
       Quantity.profile(V, { unit: "compact" }),
       Quantity.profile(V, Quantity.notations.en)
     ]
-    const source = Quantity.compileModule(profiles)
+    const source = QuantityCompiler.compileModule(profiles)
     assertTrue(!source.includes("eval") && !source.includes("Function("), "no dynamic code in the module")
     const directory = mkdtempSync(fileURLToPath(new URL("../.quantity-aot-test-", import.meta.url)))
     try {
@@ -78,14 +78,15 @@ describe("Quantity compiled profiles", () => {
   })
 
   it("refuses an install that does not match the module", () => {
-    const source = Quantity.compileModule([Quantity.profile(V, Quantity.notations.de)])
+    const source = QuantityCompiler.compileModule([Quantity.profile(V, Quantity.notations.de)])
     assertTrue(source.length > 0)
-    throws(() => Quantity.installCompiled([], [undefined]))
+    // never throws: the wrong number of profiles is a failure
+    assertTrue(Result.isFailure(QuantityCompiler.installCompiled([], [undefined])))
   })
 
   it("keeps Indian grouping interpreted", () => {
     const p = Quantity.profile(V, Quantity.notations.in)
-    Quantity.compile(p)
+    QuantityCompiler.compile(p)
     strictEqual(write(Quantity.parseUnsafe("1234567.5 €", V), p), "12,34,567.5 €")
   })
 
@@ -96,7 +97,7 @@ describe("Quantity compiled profiles", () => {
       ;(globalThis as any).Function = function() {
         throw new EvalError("refused by policy")
       }
-      Quantity.compile(p)
+      QuantityCompiler.compile(p)
     } finally {
       ;(globalThis as any).Function = original
     }

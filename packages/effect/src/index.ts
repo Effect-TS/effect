@@ -561,6 +561,12 @@ export * as Pull from "./Pull.ts"
 export * as Quantity from "./Quantity.ts"
 
 /**
+ * @stability unstable
+ * @since 4.2.1
+ */
+export * as QuantityCompiler from "./QuantityCompiler.ts"
+
+/**
  * @stability stable
  * @since 3.8.0
  */

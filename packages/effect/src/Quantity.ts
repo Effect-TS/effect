@@ -795,6 +795,11 @@ type Conflicts<A, B> = string extends keyof A ? never : string extends keyof B ?
 /**
  * Unites two vocabularies, or profiles, never resolving a conflict silently.
  *
+ * **When to use**
+ *
+ * Use to compose vocabularies defined apart, such as a finance one and a
+ * physics one.
+ *
  * **Details**
  *
  * The result reads and writes the tokens of both. A symbol defined by both
@@ -802,11 +807,6 @@ type Conflicts<A, B> = string extends keyof A ? never : string extends keyof B ?
  * otherwise `merge` fails, naming the conflict. A profile's notation is kept;
  * two profiles with different notations conflict. Merging is commutative,
  * associative, and idempotent, and the empty vocabulary is its identity.
- *
- * **When to use**
- *
- * Use to compose vocabularies defined apart, such as a finance one and a
- * physics one.
  *
  * **Gotchas**
  *
@@ -1086,7 +1086,8 @@ export const notations = {
   in: { decimal: ".", group: ",", grouping: "indian" }
 } as const satisfies { readonly [name: string]: ProfileOptions }
 
-interface Notation {
+/** @internal */
+export interface Notation {
   readonly decimal: "." | ","
   readonly group: string
   readonly grouping: "thousands" | "indian"
@@ -3548,7 +3549,7 @@ export const formatWith: {
 )
 
 // ---------------------------------------------------------------------------
-// Compiling profile writers
+// Compiling profile writers: the parts the compiler module reaches
 // ---------------------------------------------------------------------------
 
 // What compiled writers call: the parts that do not depend on the profile's options
@@ -3561,183 +3562,23 @@ const compilerRuntime = {
   fallback: (lexicon: Lexicon, self: QuantityImpl): string => interpretedWriter(lexicon)(self)
 }
 
-type CompiledWriter = (runtime: typeof compilerRuntime, lexicon: Lexicon) => (self: QuantityImpl) => string
-
-// The source of a writer specialized to a notation, or undefined where only the interpreter applies.
-// Only validated constants are inlined: separators and modes come from fixed lists, tokens stay at runtime.
-const writerSource = (notation: Notation): string | undefined => {
-  const precision = notation.precision
-  if (notation.unit === "compact" || notation.grouping === "indian") return undefined
-  if (notation.position === "before" || notation.negative === "parentheses") return undefined
-  if (precision !== undefined && !isPrecision(precision)) return undefined
-  if (precision !== undefined && precision.scale < 0) return undefined
-  const literal = JSON.stringify
-  const chosen = notation.unit === "as-is"
-    ? "self.unit"
-    : notation.unit === "base"
-    ? "R.base(self.unit)"
-    : `R.preferred(lexicon, ${literal(notation.unit)}, self.unit)`
-  const rounding = precision === undefined
-    ? `let c = d, f = 0
-      if (x > 0) { if (x > 15) return R.fallback(lexicon, self); c = d * R.powersOfTen[x]; if (!Number.isSafeInteger(c)) return R.fallback(lexicon, self) }
-      else f = -x
-      while (f > 0 && c % 10 === 0) { c /= 10; f-- }`
-    : `const k = x + ${precision.scale}
-      let c, f = ${precision.scale}
-      if (k >= 0) { if (k > 15) return R.fallback(lexicon, self); c = d * R.powersOfTen[k]; if (!Number.isSafeInteger(c)) return R.fallback(lexicon, self) }
-      else { if (k < -15) return R.fallback(lexicon, self); c = R.divide(d, R.powersOfTen[-k], ${
-      literal(precision.mode)
-    }) }
-      ${
-      precision.minimum !== undefined && precision.minimum < precision.scale
-        ? `while (f > ${precision.minimum} && c % 10 === 0) { c /= 10; f-- }`
-        : ""
-    }`
-  const group = notation.group
-  const integer = group === ""
-    ? `out += f === 0 ? t : t.slice(0, w)`
-    : `let i = w % 3 || 3
-      out += t.slice(0, i)
-      for (; i < w; i += 3) out += ${literal(group)} + t.slice(i, i + 3)`
-  return `const resolved = new Map()
-  return function write(self) {
-    const chosen = ${chosen}
-    let e = resolved.get(chosen)
-    if (e === undefined) { e = R.resolve(lexicon, chosen); if (resolved.size < 1024) resolved.set(chosen, e) }
-    const d = self.digits
-    if (typeof d !== "number") return R.fallback(lexicon, self)
-    const x = self.exponent + self.unit.scale - e[0].scale
-    ${rounding}
-    const negative = c < 0
-    let t = String(negative ? -c : c)
-    if (f > 0 && t.length <= f) t = "0".repeat(f - t.length + 1) + t
-    const w = t.length - f
-    let out = negative ? "-" : ""
-    ${integer}
-    if (f > 0) out += ${literal(notation.decimal)} + t.slice(w)
-    return e[1] === undefined ? out : out + ${literal(notation.space)} + e[1]
-  }`
-}
-
-let compilable: boolean | undefined = undefined
+/** @internal */
+export type CompiledWriter = (runtime: typeof compilerRuntime, lexicon: Lexicon) => (self: QuantityImpl) => string
 
 /**
- * Compiles a profile's writer at runtime: the same text, written by code
- * specialized to the profile's options.
+ * What the compiler module needs of a profile: its notation, and where its writer goes.
  *
- * **Details**
- *
- * Opt-in, as `SchemaJITCompiler.enable` is for schemas. Where dynamic code is
- * refused, as by a Content Security Policy, and for options the compiler
- * does not cover (`unit: "compact"`, a precision per dimension or of
- * negative scale), the profile keeps its interpreted writer. Amounts beyond
- * plain numbers are written by the interpreter in either case.
- *
- * **When to use**
- *
- * Use to write many quantities with one profile, where the writer is hot;
- * where dynamic code is not allowed, generate a module with
- * {@link compileModule} instead.
- *
- * **Example** (Compiling a profile)
- *
- * ```ts import.meta.vitest
- * import { BigDecimal, Quantity, Result } from "effect"
- *
- * const Billing = Quantity.vocabulary({ EUR: { "€": 0 } })
- * const invoice = Quantity.profile(Billing, { ...Quantity.notations.de, precision: { scale: 2, mode: "half-even" } })
- * Quantity.compile(invoice)
- *
- * const total = Quantity.make(BigDecimal.fromStringUnsafe("1234.5"), Billing.units["€"])
- * Quantity.formatWith(total, invoice) // => Result.succeed("1.234,50 €")
- * ```
- *
- * @stability unstable
- * @category compilation
- * @since 4.2.1
+ * @internal
  */
-export const compile = (profile: Vocabulary): void => {
+export const compilerAccess = (profile: Vocabulary): {
+  readonly notation: Notation
+  readonly install: (writer: CompiledWriter) => void
+} => {
   const lexicon = lexiconOf(profile)
-  const source = writerSource(lexicon.notation)
-  if (source === undefined) return
-  if (compilable === undefined) {
-    try {
-      compilable = globalThis.Function("return true")() === true
-    } catch {
-      compilable = false
+  return {
+    notation: lexicon.notation,
+    install: (writer) => {
+      lexicon.writer = writer(compilerRuntime, lexicon)
     }
-  }
-  if (!compilable) return
-  try {
-    const writer = globalThis.Function("R", "lexicon", source) as CompiledWriter
-    lexicon.writer = writer(compilerRuntime, lexicon)
-  } catch {
-    // Refused at this point too: the interpreted writer stays
-  }
-}
-
-/**
- * Generates the source of a JavaScript module that installs compiled writers
- * for profiles, with no dynamic code at runtime.
- *
- * **Details**
- *
- * The module exports `install(profiles)`: call it with the same profiles, in
- * the same order, before writing with them. Profiles whose options the
- * compiler does not cover keep their interpreted writer, as with
- * {@link compile}. Regenerate the module when the profiles or the Effect
- * version change.
- *
- * **When to use**
- *
- * Use when building for environments that refuse dynamic code, as
- * `SchemaAOTCompiler.compile` is used for schemas.
- *
- * @see {@link installCompiled} for what the module calls
- * @stability unstable
- * @category compilation
- * @since 4.2.1
- */
-export const compileModule = (profiles: ReadonlyArray<Vocabulary>): string => {
-  const writers = profiles.map((profile) => {
-    const source = writerSource(lexiconOf(profile).notation)
-    return source === undefined ? "undefined" : `(R, lexicon) => {\n  ${source}\n}`
-  })
-  return `// Generated by Quantity.compileModule: regenerate when the profiles or the Effect version change
-import { installCompiled } from "effect/Quantity"
-
-const writers = [
-${writers.join(",\n")}
-]
-
-export const install = (profiles) => installCompiled(profiles, writers)
-`
-}
-
-/**
- * Installs writers generated by {@link compileModule}; called by the
- * generated module's `install`.
- *
- * **Gotchas**
- *
- * The profiles must be those the module was generated for, in the same
- * order: throws `QuantityError` when their number differs.
- *
- * @stability unstable
- * @category compilation
- * @since 4.2.1
- */
-export const installCompiled = (
-  profiles: ReadonlyArray<Vocabulary>,
-  writers: ReadonlyArray<CompiledWriter | undefined>
-): void => {
-  if (profiles.length !== writers.length) {
-    invalid(`the module compiled ${writers.length} profiles, received ${profiles.length}`)
-  }
-  for (let i = 0; i < profiles.length; i++) {
-    const writer = writers[i]
-    if (writer === undefined) continue
-    const lexicon = lexiconOf(profiles[i])
-    lexicon.writer = writer(compilerRuntime, lexicon)
   }
 }
