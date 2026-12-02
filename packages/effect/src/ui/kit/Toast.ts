@@ -60,10 +60,12 @@
  * - `title`, `description`, `action`, `close`: `data-type`
  *
  * The stack is expanded while the pointer is on the viewport or keyboard
- * focus is in it. With two or more toasts within `limit`, a tap on one
- * also expands it, until a touch outside the viewport or one toast is left.
- * A tap on a button, link, form control or `data-swipe-ignore` element
- * doesn't.
+ * focus is in it. Tapping a toast also expands the stack when at least two
+ * non-closing toasts fit within `limit`. Touching outside the viewport or
+ * dropping below two ends tap expansion; hover or keyboard focus can
+ * still hold the stack open. Buttons, links, form controls and elements
+ * marked `data-swipe-ignore` (including the toast root) do not expand it.
+ *
  * `data-behind` marks the content of every toast but the front one.
  * `data-limited` marks a toast past the provider's `limit`, which is also
  * `inert`.
@@ -384,11 +386,8 @@ const Entry = Schema.Struct({
 
 type Entry = typeof Entry.Type
 
-// Newest first. `hovering`: the pointer is on the viewport. `focused`:
-// keyboard focus is in it. `tapped`: a finger tapped a stack of two or
-// more. `windowFocused`: the window has focus. `visible`: the page isn't
-// hidden. `swiping`: the toasts being dragged. The timers run only while
-// all six allow it.
+// Toasts are newest first. `focused` tracks keyboard focus in the viewport;
+// `tapped` holds tap expansion; `swiping` contains IDs of toasts being dragged.
 const ToastProviderModel = Schema.Struct({
   toasts: Schema.Array(Entry),
   hovering: Schema.Boolean,
@@ -553,11 +552,8 @@ type ViewportFact =
 // Distinguishes this provider's toast roots from nested dialogs and other providers.
 const rootAttr = "data-toast-root"
 
-// What the viewport needs from its document: F6 into the viewport and back,
-// keyboard focus inside it, a pointer that left while the toast under it was
-// removed, and focus that a closing toast left with nowhere to stay. `empty`:
-// no toast shows, so F6 is the page's. `hovering` and `tapped`: what the
-// Model believes about the pointer and the last tap.
+// Tracks viewport focus, hover and taps across document and shadow trees.
+// Also restores focus after a toast closes and handles F6 navigation.
 const TrackViewport = Mount.makeStream(
   "TrackViewport",
   {
@@ -574,8 +570,8 @@ const TrackViewport = Mount.makeStream(
       Effect.gen(function*() {
         const document = node.ownerDocument
         let { empty, hovering, tapped, topLayer } = args
-        // A touch press that hasn't moved far enough to start a swipe.
-        // WebKit gives a tap's click no pointerType, so the press says.
+        // WebKit's click lacks pointerType. Keep the touch press until movement
+        // reaches the swipe threshold.
         let press: PointerEvent | undefined
         let unkeep = () => {}
         let focused = false
@@ -684,8 +680,8 @@ const TrackViewport = Mount.makeStream(
             Queue.offerUnsafe(queue, "LeftViewport")
           }
         }
-        // Seen from the viewport's own tree, where a closed shadow root
-        // doesn't hide it.
+        // listenTrees includes the viewport's tree, so a closed shadow root
+        // cannot hide an inside touch.
         const onPointerDown = (event: PointerEvent) => {
           press = event.pointerType === "touch" ? event : undefined
           if (press && tapped && !event.composedPath().includes(node)) {
@@ -693,9 +689,8 @@ const TrackViewport = Mount.makeStream(
             Queue.offerUnsafe(queue, "TouchedOutside")
           }
         }
-        // Controls only do their own job, so dismissing several toasts in a
-        // row doesn't move the next one under the finger. The path, since
-        // the target hides a control in a shadow root.
+        // Inspect the path because event.target can hide a shadow-hosted control.
+        // Excluding controls keeps dismissals from expanding the stack.
         const onClick = (event: MouseEvent) => {
           const path = event.composedPath()
           if (
@@ -775,8 +770,6 @@ const attention = [
   HtmlSubscription.onVisibility((visible) => ToastProviderMessage.ChangedVisibility({ visible }))
 ]
 
-// The stack is expanded while the pointer is on it, keyboard focus is in it
-// or a tap holds it open.
 const expandedBy = (model: ToastProviderModel): boolean => model.hovering || model.focused || model.tapped
 
 const pausedBy = (model: ToastProviderModel): boolean =>
@@ -836,7 +829,6 @@ type ProviderUpdate = Component.Update<
 
 const without = (ids: ReadonlyArray<string>, id: string) => ids.filter((other) => other !== id)
 
-// More than one toast shows under the limit, so a tap has a stack to open.
 const stacked = (props: ToastProviderProps, toasts: ReadonlyArray<Entry>) =>
   Math.min(toasts.filter((toast) => toast.transition !== "ending").length, props.limit ?? 3) > 1
 
@@ -856,8 +848,8 @@ const timer = ($: ProviderUpdate, entry: Entry) =>
     ? (pausedBy($.model) ? [] : [wait(entry, $.props)])
     : [stop(entry.id)]
 
-// Move to `model`, pausing every timer or starting them again when the pause
-// changes. A tap holds only a stack.
+// Clear tap expansion when fewer than two non-closing toasts fit within limit,
+// then pause or restart timers when the combined pause state changes.
 const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
   const next = model.tapped && !stacked($.props, model.toasts) ? UiStruct.evolve(model, { tapped: false }) : model
   const step = $.set(next)

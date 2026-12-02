@@ -159,8 +159,7 @@ const drag = (target: Element, to: number, steps: number) => {
 
 const release = (target: Element, x: number) => pointer(target, "pointerup", x, 0)
 
-// WebKit gives a tap's click no pointerType, so only the pointerdown says it
-// was a finger.
+// Match WebKit: identify touch through pointerdown, not click.
 const tap = (target: HTMLElement) => {
   pointer(target, "pointerdown", 0)
   pointer(target, "pointerup", 0, 0)
@@ -505,9 +504,8 @@ describe("ToastProvider", { concurrent: false }, () => {
       post.click()
       yield* tick
 
-      // A control only does its own job, even in a custom element's shadow
-      // root. A browser shows the host as the click's target outside it;
-      // happy-dom doesn't.
+      // Emulate browser retargeting across a shadow root; happy-dom keeps
+      // the button as event.target.
       const custom = byId("t2")!.appendChild(document.createElement("div"))
       const action = custom.attachShadow({ mode: "open" }).appendChild(document.createElement("button"))
       let acted = 0
@@ -569,7 +567,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       byId("complete")!.click()
       byId("post")!.click()
       yield* tick
-      // 7px starts a swipe too short to dismiss, and a click still follows.
+      // Inject a click after a short swipe to verify it cannot expand the stack.
       const t2 = byId("t2")!
       drag(t2, 7, 1)
       release(t2, 7)
