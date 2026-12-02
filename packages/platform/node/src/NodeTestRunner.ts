@@ -4,15 +4,8 @@
  *
  * **Details**
  *
- * - A worker serves `TestRpc.layerWorker`: it imports files its loader
- *   answers `External` for with `import()`, so as any module Node can
- *   import, and evaluates `Code`, asking the host for what it imports. A run
- *   is given the workers most files run on; a project or a job can name other
- *   ones.
- * - What a worker writes to its stdout and stderr is not written out: the
- *   host's output is its reporters'. The last of it is kept, and when a file
- *   fails because its worker did, such as when it exits, it is added to the
- *   error, to tell why.
+ * What a worker writes to stdout and stderr is not written out. The last of it
+ * is kept, and added to the error when a file fails because its worker did.
  *
  * **Example** (Running test files on worker threads, and some in child processes)
  *
@@ -22,8 +15,8 @@
  * import { TestRunner } from "effect/testing"
  *
  * const program = TestRunner.run([
- *   { file: "/path/to/math.test.ts" },
- *   { file: "/path/to/server.test.ts", workers: NodeTestRunner.layerProcesses }
+ *   { id: "/path/to/math.test.ts" },
+ *   { id: "/path/to/server.test.ts", workers: NodeTestRunner.layerProcesses }
  * ]).pipe(
  *   Effect.provide(NodeTestRunner.layerThreads)
  * )

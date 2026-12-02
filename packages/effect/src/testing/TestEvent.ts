@@ -1,24 +1,10 @@
 /**
- * What happens while tests run, at two levels: the specs of a file
- * ({@link Event}), and the files of a run ({@link RunEvent}).
+ * What happens while tests run, as Schemas: the events of the specs of a file
+ * ({@link Event}), and of the files of a run ({@link RunEvent}). Every event has
+ * a `timestamp` on the live clock.
  *
- * **Details**
- *
- * - Every event has a `timestamp`: when it happened, in milliseconds since
- *   the epoch, on the live clock of the process that reported it, whatever
- *   clock the tests run with. A {@link FileEvent} keeps the timestamp of the
- *   event it carries.
- * - `TestExecutor` reports {@link Event}s as it runs specs, starting with
- *   the tree of their suites and tests ({@link Discovered}).
- * - `TestRunner` reports {@link RunEvent}s as it runs files on workers: the
- *   run starts with the jobs it will run ({@link RunStarted}), each file
- *   starts, reports the events of its specs as they crossed from its worker
- *   ({@link FileEvent}), may fail ({@link FileFailed}), and ends, and the run
- *   ends ({@link RunEnded}).
- * - An event holds its annotations as an `AnnotationMap` where it happened,
- *   and crosses a process boundary as a {@link PartialEvent}, its annotations
- *   serialized with the codec of the transport ({@link serializeEvent}), as
- *   cluster carries a request payload.
+ * Events cross process boundaries as {@link PartialEvent}s, with their
+ * annotations serialized ({@link serializeEvent}).
  *
  * @stability unstable
  * @since 4.1.8
@@ -133,25 +119,15 @@ export const Discovered = Schema.TaggedStruct("Discovered", {
 })
 
 /**
- * The tree of suites and tests of the specs of a run, and which of them the
- * run selected (`TestExecutor.Selection`), before any of them starts.
+ * The tree of suites and tests of a run, and which of them the run selected,
+ * before any of them starts.
  *
  * **Details**
  *
- * - It is the first event of a run, so a view can show every test from the
- *   start. `root` is the group of a file's specs, or the spec a run was given.
- * - A dynamic suite (`Test.dynamic`) is discovered without children
- *   ({@link SuiteNode}). When the run reaches it and it makes them, another
- *   `Discovered` follows, whose `root` replaces the node of the same `id`.
- * - Each node has the `id` and `labels` its events carry: ids are positions
- *   in the whole spec.
- * - A test is `selected` when the selection picks it, and a suite when it
- *   picks a test beneath. Nothing that is not selected starts.
- * - A selected test may not start: when setup above it fails, it ends without
- *   starting, and when the run bails or is interrupted before reaching it, it
- *   neither starts nor ends.
- * - `A` is how the annotations of its tests are held, as for
- *   {@link TestStarted}.
+ * It is the first event of a run. Node ids are the ids the other events carry.
+ * A test is `selected` when the selection picks it, and a suite when it picks a
+ * test beneath. A dynamic suite (`Test.dynamic`) has no children until a later
+ * `Discovered` replaces the node of the same `id`.
  *
  * @stability unstable
  * @category events
@@ -324,9 +300,8 @@ export type Event<A = TestAnnotation.AnnotationMap> =
   | TestEnded<A>
 
 /**
- * The schema of an event as it crosses a process boundary: its annotations
- * serialized ({@link serializeEvent}), as cluster's `Envelope.PartialRequest`
- * carries a request payload.
+ * The schema of an event as it crosses a process boundary, with its annotations
+ * serialized ({@link serializeEvent}).
  *
  * @stability unstable
  * @category events
@@ -352,8 +327,7 @@ export type PartialEvent = Event<TestAnnotation.Encoded>
 
 /**
  * Serializes the annotations of an event with `codecFor`, the codec of the
- * transport it will cross (`TestAnnotation.serialize`), as cluster serializes
- * a request (`Message.serialize`).
+ * transport it will cross.
  *
  * @stability unstable
  * @category events
@@ -472,17 +446,15 @@ export const FileStarted = Schema.TaggedStruct("FileStarted", {
 export interface FileStarted extends Schema.Schema.Type<typeof FileStarted> {}
 
 /**
- * What a file reported while it ran, as it crossed from the worker running it:
- * `event` with its annotations serialized, and `codecFor`, the codec of the
- * transport it crossed, which reads them (`TestAnnotation.decode`), as cluster
- * keeps the codec of an incoming request (`IncomingRequest.codecFor`).
+ * What a file reported while it ran, as it crossed from its worker: `event`
+ * with its annotations serialized, and `codecFor`, the codec that reads them
+ * (`TestAnnotation.decode`).
  *
  * **Details**
  *
- * - `job` is the position of its job in the run ({@link RunStarted}), and
- *   `id` the id of its entry. Ids in `event` are positions in the file, so
- *   `job` and an id in `event` together name a suite or a test.
- * - It is the one event of a run without a schema: `codecFor` is a function.
+ * `job` is the position of its job in the run ({@link RunStarted}), and `id`
+ * the id of its entry. It is the one event without a schema, as `codecFor` is
+ * a function.
  *
  * @stability unstable
  * @category events

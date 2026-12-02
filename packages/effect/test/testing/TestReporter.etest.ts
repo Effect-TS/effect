@@ -189,7 +189,7 @@ export const testReporter = Test.suite("TestReporter", [
         fails: Test.test("fails", Effect.andThen(Effect.log("about to fail"), Effect.fail("nope")))
       }
     }
-    // a TestConsole of its own for every run (the layer would be shared under it.effect)
+    // a TestConsole of its own for every run
     const run = Effect.fnUntraced(function*(output: "failed" | "all" | "none") {
       const reporter = yield* TestReporter.console({ root: "/repo", output })
       yield* TestReporter.run([job("/repo/logs.test.ts")], [reporter])

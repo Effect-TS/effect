@@ -1,19 +1,8 @@
 /**
- * A random generator for tests, as ZIO's `TestRandom`: seeded, so the same
- * seed draws the same values, and fed, so a test can say which values it
- * draws next.
- *
- * **Details**
- *
- * - {@link layer} provides one as `Random.Random`. Every test and every setup
- *   gets one of its own (`TestEnvironment.layer`), with a new seed for each
- *   run, unless `Test.seed` sets it.
- * - The first time a test draws a value from its seed, the seed is recorded on
- *   it as `TestAnnotation.seed`, and the runner reports it with a failure: run
- *   the test with `Test.seed(seed)` to draw the same values again. Property
- *   tests (`Test.check`) draw their own seed from it, so they replay too.
- * - {@link feedInts} and {@link feedDoubles} queue values, which are drawn
- *   before any from the seed.
+ * A seeded random generator for tests. Every test gets one with a new seed for
+ * each run, recorded on the test the first time it draws a value, so
+ * `Test.seed` can replay a failure. {@link feedInts} and {@link feedDoubles}
+ * queue the values a test draws next.
  *
  * **Example** (Feeding the values a test draws)
  *

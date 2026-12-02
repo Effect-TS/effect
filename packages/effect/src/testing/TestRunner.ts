@@ -1,25 +1,8 @@
 /**
  * Runs test files as jobs on workers, and merges what they report into one
- * stream.
- *
- * **Details**
- *
- * - A {@link Job} is a file to run and what it needs: the {@link Workers} it
- *   runs on (a worker thread, a child process, …), whether it needs a worker
- *   of its own (`isolate`), and the loader that answers how the worker gets
- *   the file (`TestLoader.Loader`). Jobs usually come from the projects of a
- *   `TestConfig`.
- * - {@link Workers} spawns workers. The platform provides it, such as
- *   `NodeTestRunner.layerThreads`; a job may name a layer of its own.
- * - {@link stream} schedules jobs on workers, at most `maxWorkers` at a time:
- *   an isolated job gets a fresh worker that is closed after it, and other
- *   jobs reuse an idle worker with the same {@link Workers} and loader. The
- *   layers of a run share one memo map: a layer is built when a file first
- *   needs it, once however many jobs use it, and stays open until the run
- *   ends. Each file's events come in a `TestEvent.FileEvent`, between a
- *   `TestEvent.FileStarted` and a `TestEvent.FileEnded`. A file that can't be loaded,
- *   times out, or whose worker fails reports a `TestEvent.FileFailed`.
- * - {@link run} returns the `TestState.Summary` of a run.
+ * stream. A {@link Job} says what a file needs, the platform spawns workers
+ * ({@link Workers}), and {@link stream} schedules jobs on them, at most
+ * `maxWorkers` at a time.
  *
  * **Example** (Running files on the workers provided)
  *
@@ -88,20 +71,12 @@ export class Workers extends Context.Service<Workers, {
  *
  * **Details**
  *
- * - `id`: what the loader loads, such as the path of a test file, and
- *   `file`, the file it comes from, when there is one: its entry
- *   (`TestDiscovery.Entry`).
- * - `project`: the project the file belongs to, reported with it.
- * - `workers`: the layer of the {@link Workers} it runs on. The
- *   {@link Workers} provided to the run without one.
- * - `isolate`: the file gets a fresh worker, closed after it, so nothing one
- *   file does to its worker reaches another. On by default; without it, files
- *   with the same workers and loader share workers.
- * - `loader`: the layer of the loader that answers how the worker gets the
- *   file (`TestLoader.Loader`). `TestLoader.native` without one.
- * - `run`: the options the file runs with (`TestExecutor.RunOptions`).
- * - `timeout`: the longest the file may take. When it passes, the file fails
- *   and its worker is closed.
+ * - `id` and `file`: its entry (`TestDiscovery.Entry`); the loader loads `id`.
+ * - `project`: reported with the file.
+ * - `workers` and `loader`: the layers of the {@link Workers} it runs on and of
+ *   its loader; those of the run, and `TestLoader.native`, by default.
+ * - `isolate`: the file gets a fresh worker of its own. On by default.
+ * - `run` and `timeout`: the options it runs with, and how long it may take.
  *
  * @stability unstable
  * @category jobs

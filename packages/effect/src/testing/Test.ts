@@ -1,32 +1,10 @@
 /**
- * Tests as a tree of specs, configured with aspects.
+ * Declares tests as a tree of specs. Suites group tests, and aspects such as
+ * `timeout`, `retries` or `provide` configure everything beneath them.
+ * `TestExecutor` runs the tree.
  *
- * **Details**
- *
- * - A {@link Spec} is a tree of a few cases: {@link Labeled} names a subtree,
- *   {@link Multiple} groups children, {@link Exec} sets how many children run
- *   at once, {@link Around} wraps a subtree in setup that runs once in a
- *   `Scope`, {@link Dynamic} makes its children when it runs, and
- *   {@link Case} is a test.
- * - The tree is known as soon as it is built: every test in it exists before
- *   anything runs, but those of a {@link dynamic} suite, which exist once it
- *   has made them.
- * - A test is an `Effect` that succeeds with a `TestResult.Success` or fails with
- *   a `TestResult.Failure`. {@link test} builds one from a body, and
- *   {@link suite} groups specs under a label.
- * - Options are {@link Aspect}s: `Spec -> Spec` functions applied with `pipe`.
- *   Most rewrite every test beneath them, so the order they are applied in is
- *   their meaning. {@link timeout}, {@link retries} and {@link repeats} are
- *   settings instead: the setting nearest to a test wins, so a test can raise a
- *   limit set on its suite.
- * - {@link provide} gives each test its own instance of a layer, and
- *   {@link provideShared} builds a layer once for everything beneath it.
- * - `TestExecutor` executes specs. A test can also run on its own: its `Effect`
- *   needs only a `Scope`.
- * - A test file's specs are its exports (`TestLoader.fromModule`). Nothing
- *   checks that an export provides the services its tests need, so write
- *   `satisfies Test.Spec<never>` on each: an export that still needs a service
- *   is then a type error, not a failure when it runs.
+ * A test file's specs are its exports. Writing `satisfies Test.Spec<never>` on
+ * each makes an export that still needs a service a type error.
  *
  * **Example** (Declaring specs)
  *
@@ -531,23 +509,12 @@ const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<TestRes
   })
 
 /**
- * Creates a test.
+ * Creates a test from an `Effect` or a generator function.
  *
  * **Details**
  *
- * - The test runs the body once. The runner runs it again for its
- *   {@link retries} and {@link repeats}, each time with a `Scope` and an
- *   environment of its own.
- * - Each run of the body happens on a fiber of its own: fibers it forks with
- *   `Effect.forkChild` are interrupted when the run ends.
- * - The test reads its {@link timeout} when it runs. A timeout fails the run
- *   at once, with a `TimeoutError`, and finishes interrupting the body in the
- *   background.
- * - The body is an `Effect`, or a generator function as `Effect.gen` takes.
- *   What it produces is discarded.
- * - A body that fails, dies or interrupts itself fails the test with a
- *   `TestResult.Failure`.
- * - The test needs a `Scope`, which whoever runs it provides.
+ * Each run gets its own `Scope`, environment and fiber, so fibers the body
+ * forks end with it. A body that fails, dies or is interrupted fails the test.
  *
  * **Example** (Tests with each kind of body)
  *
@@ -582,17 +549,8 @@ export const test: {
 ): Spec<any> => labeled(label, makeCase(runBody(Effect.asVoid(typeof body === "function" ? Effect.gen(body) : body))))
 
 /**
- * Creates a test whose body is a plain or `async` function, as vitest's `it`
- * takes: the test calls it, and waits for the Promise it returns.
- *
- * **Details**
- *
- * - It runs as a {@link test} does, with the same retries, repeats, timeout
- *   and environment.
- * - What the function produces is discarded. A function that throws, and a
- *   Promise that rejects, fail the test with a defect.
- * - A function returning an `Effect` is rejected: give the `Effect`, or a
- *   generator function, to {@link test}.
+ * Creates a test from a plain or `async` function, and waits for the Promise
+ * it returns. A function that throws or rejects fails the test.
  *
  * **Example** (Plain and async tests)
  *
@@ -656,23 +614,15 @@ export const suite = <const S extends ReadonlyArray<Spec.Any>>(
 ): Spec<Spec.Services<S[number]>> => labeled(label, multiple(children))
 
 /**
- * Groups specs under a label, made when the run reaches them by `specs`: an
- * `Effect`, or a generator function as `Effect.gen` takes, as ZIO's suites
- * of an effect.
+ * Groups specs that are made when the run reaches the suite, by an `Effect` or
+ * a generator function.
  *
  * **Details**
  *
- * - `specs` runs once, when the run reaches the suite, with an environment
- *   of its own, as setup does, in a `Scope` that stays open until every spec
- *   it made has run. Use it for tests that come from data only known then,
- *   such as files or a service.
- * - Until then the suite has no known tests: the run discovers them when they
- *   are made (`TestEvent.Discovered`, for the suite). Selecting tests by tag
- *   or name makes every dynamic suite that could hold them run `specs`.
- * - When `specs` fails, the suite fails (`TestEvent.SuiteFailed`), and no
- *   test runs.
- * - Aspects apply to the specs it makes, as to any beneath. {@link ignore}
- *   does not run `specs`: an ignored dynamic suite has no tests.
+ * `specs` runs once, with its own environment, in a `Scope` that stays open
+ * until its specs have run. Its tests are discovered then
+ * (`TestEvent.Discovered`). When it fails, the suite fails. Aspects apply to
+ * the specs it makes, and {@link ignore} keeps it from running.
  *
  * **Example** (A test for each fixture)
  *
@@ -746,15 +696,13 @@ export type ArbitraryValues<Arbs extends Arbitraries> = {
 }
 
 /**
- * A property {@link check} found does not hold: the result of the check
- * (`Arbitrary.CheckResult`), which is falsified, with the input it shrank to
- * and the replay to reach it again, exhausted, or a replay that did not
- * match.
+ * A property checked with {@link check} does not hold.
  *
  * **Details**
  *
- * When the property failed or threw for the input it shrank to, as a failed
- * assertion does, its `cause` is that failure.
+ * `result` is the outcome of the check: falsified, with the input it shrank to
+ * and a replay, exhausted, or a replay that did not match. When the property
+ * failed or threw, `cause` is that failure.
  *
  * @stability unstable
  * @category properties
@@ -800,25 +748,15 @@ const evaluate = <A>(
   )
 
 /**
- * Checks that a property holds for values drawn from `arbitraries`, and
- * shrinks the first values it does not hold for, as ZIO's `check` does, with
- * `Arbitrary.checkEffect`.
+ * Checks that a property holds for values drawn from `arbitraries`, and shrinks
+ * the first values it does not hold for.
  *
  * **Details**
  *
- * - The property is a function of the values, as a tuple or a record of the
- *   shape of `arbitraries`. It holds when it returns `true` or nothing, or an
- *   `Effect` or a generator function that produces either. It does not hold
- *   when it returns `false`, fails, or throws, as a failed assertion does.
- * - When it does not hold, the check fails with a {@link CheckError}, whose
- *   message has the values it shrank to and how to replay it
- *   (`options.replay`).
- * - The values are drawn from a seed drawn from the current random
- *   generator, so in a test they come from the test's seed (`TestRandom`):
- *   {@link seed} replays them. `options` sets the number of runs, shrinks and
- *   the seed (`Arbitrary.CheckOptions`).
- * - The property runs again for each value, in the same environment: it
- *   should not depend on what its earlier runs changed.
+ * The property holds when it returns `true` or nothing, as an `Effect` or a
+ * generator function may too. Returning `false`, failing or throwing falsifies
+ * it, and the check fails with a {@link CheckError}. Values are drawn from the
+ * current random generator, so {@link seed} replays them.
  *
  * **Example** (Checking a property in a test)
  *
@@ -875,8 +813,7 @@ export const check: {
   })
 
 /**
- * Creates a test that checks a property ({@link check}), as `it.prop` does
- * in `@effect/vitest`.
+ * Creates a test that checks a property with {@link check}.
  *
  * **Example** (A property test)
  *
@@ -1052,18 +989,13 @@ export const timeout = (duration: Duration.Input): Aspect => {
 }
 
 /**
- * Sets how many more times the runner runs each test beneath after it fails.
+ * Sets how many more times each test beneath runs after it fails.
  *
  * **Details**
  *
- * - The setting nearest to a test wins, wherever the aspect is placed among
- *   others.
- * - Each run starts afresh: with a `Scope` and an environment of its own, and
- *   with what {@link provide} and {@link beforeEach} give it built again.
- *   What a suite shares ({@link provideShared}) stays shared.
- * - The result keeps what the run that decided it recorded, such as its
- *   output (`TestAnnotation.output`).
- * - Retries are counted in the `TestAnnotation.retried` annotation.
+ * The setting nearest to a test wins. Each run starts with a fresh `Scope` and
+ * environment, and the result keeps what the deciding run recorded. Retries are
+ * counted in `TestAnnotation.retried`.
  *
  * @stability unstable
  * @category aspects
@@ -1082,17 +1014,12 @@ export const retries = (count: number): Aspect => {
 }
 
 /**
- * Sets how many times in a row the runner runs each test beneath, which has to
- * pass every time.
+ * Sets how many times in a row each test beneath has to pass.
  *
  * **Details**
  *
- * - The test stops at the first run that fails (after its {@link retries}).
- * - The setting nearest to a test wins, wherever the aspect is placed among
- *   others.
- * - Each run starts afresh, as each retry does, and the result keeps what the
- *   run that decided it recorded.
- * - Extra runs are counted in the `TestAnnotation.repeated` annotation.
+ * The setting nearest to a test wins. Each run starts afresh, as a retry does,
+ * and extra runs are counted in `TestAnnotation.repeated`.
  *
  * @stability unstable
  * @category aspects
@@ -1111,15 +1038,8 @@ export const repeats = (count: number): Aspect => {
 }
 
 /**
- * Runs each test beneath again after it fails, until it passes, as ZIO's
- * `TestAspect.eventually`: {@link retries} without a limit.
- *
- * **Details**
- *
- * Each run starts afresh, as each retry does, and is counted in the
- * `TestAnnotation.retried` annotation. A test that never passes runs until
- * the run is interrupted, so give it a reason to pass: a {@link timeout}
- * limits each run, not all of them.
+ * Runs each test beneath again until it passes: {@link retries} without a
+ * limit. A {@link timeout} limits each run, not all of them.
  *
  * @stability unstable
  * @category aspects
@@ -1128,17 +1048,13 @@ export const repeats = (count: number): Aspect => {
 export const eventually: Aspect = (self) => retries(Infinity)(self)
 
 /**
- * Runs each test beneath only when `condition` holds, and ignores it
- * otherwise (`TestResult.Ignored`), as ZIO's `TestAspect.ifEnv` and
- * `TestAspect.os` do.
+ * Runs each test beneath only when `condition` holds, and ignores it otherwise.
  *
  * **Details**
  *
- * - A boolean decides when the spec is built: `when(false)` is {@link ignore}.
- * - An `Effect` decides as each test runs, before its body, with the live
- *   clock, console and random generator (`TestEnvironment.live`), and reads
- *   the environment variables of the process (`Config`). When it fails, the
- *   test fails.
+ * A boolean decides when the spec is built. An `Effect` decides before each
+ * test runs, with the live environment (`TestEnvironment.live`); when it fails,
+ * the test fails.
  *
  * **Example** (Running tests on CI only)
  *
@@ -1166,15 +1082,8 @@ export const when = <E = never, R = never>(condition: boolean | Effect.Effect<bo
     )
 
 /**
- * Checks `condition` after each test beneath passes, as ZIO's
- * `TestAspect.verify`: when it fails or dies, as an assertion does, the test
- * fails.
- *
- * **Details**
- *
- * It runs in the test's `Scope` and environment, so it can check what the
- * test left there, such as what it wrote to its `TestConsole`. A test that
- * failed or was ignored is not checked.
+ * Checks `condition` after each test beneath passes, in the test's `Scope` and
+ * environment. When it fails or dies, the test fails.
  *
  * **Example** (Checking that every test logged nothing)
  *
@@ -1204,14 +1113,8 @@ export const verify = <R0>(condition: Effect.Effect<unknown, unknown, R0>): Aspe
   )
 
 /**
- * Writes what each test beneath logs, and writes to its console, to the live
- * console as well, as it runs, as ZIO's `TestAspect.debug` does.
- *
- * **Details**
- *
- * The test still records its logs (`TestAnnotation.output`), and its
- * `TestConsole` still keeps what it writes. The setting nearest to a test
- * wins: {@link silent} turns it off beneath.
+ * Writes what each test beneath logs or writes to its console to the live
+ * console too. The setting nearest to a test wins.
  *
  * @stability unstable
  * @category aspects
@@ -1220,9 +1123,8 @@ export const verify = <R0>(condition: Effect.Effect<unknown, unknown, R0>): Aspe
 export const debug: Aspect = each((test) => Effect.provideService(test, DebugSetting, true))
 
 /**
- * Keeps what each test beneath logs and writes to its console to the test,
- * as tests do unless {@link debug} says otherwise, as ZIO's
- * `TestAspect.silent` does. The setting nearest to a test wins.
+ * Keeps what each test beneath logs or writes to its console to the test, as
+ * by default. The setting nearest to a test wins over {@link debug}.
  *
  * @stability unstable
  * @category aspects
@@ -1231,19 +1133,14 @@ export const debug: Aspect = each((test) => Effect.provideService(test, DebugSet
 export const silent: Aspect = each((test) => Effect.provideService(test, DebugSetting, false))
 
 /**
- * Records what the fibers of each test beneath are doing when a run of it
- * takes longer than `after`, in real time, as ZIO's `TestAspect.diagnose`
- * dumps them.
+ * Records what the fibers of each test beneath are doing when a run takes
+ * longer than `after`, in real time.
  *
  * **Details**
  *
- * - The dump lists every fiber the test started that is still running: what
- *   it waits on, such as a `Deferred`, a `Queue` or another fiber, and its
- *   stack frames (`Effect.fn`).
- * - It is recorded on the test as its output (`TestAnnotation.output`), at
- *   level `Warn`, so it is reported with the test when it fails, as when a
- *   {@link timeout} ends it. A run that ends sooner records nothing.
- * - The setting nearest to a test wins, as for {@link timeout}.
+ * The dump lists each running fiber, what it waits on and its stack frames.
+ * It is recorded as the test's output (`TestAnnotation.output`), so it is
+ * reported with the test when it fails. The setting nearest to a test wins.
  *
  * **Example** (Seeing where a test hangs)
  *
@@ -1317,15 +1214,8 @@ export const ignore: Aspect = (self) =>
 export const tag = (...tags: ReadonlyArray<string>): Aspect => (self) => annotate(self, TestAnnotation.tagged, tags)
 
 /**
- * Seeds the random generator of each test and setup beneath with `seed`
- * (`TestRandom`), so they draw the same values in every run, as ZIO's
- * `TestAspect.setSeed`.
- *
- * **Details**
- *
- * A test that draws random values records the seed it drew them from
- * (`TestAnnotation.seed`), and the runner reports it with a failure: this
- * aspect replays it. The setting nearest to a test wins.
+ * Seeds the random generator of each test and setup beneath (`TestRandom`), so
+ * they draw the same values in every run. The setting nearest to a test wins.
  *
  * **Example** (Replaying a failure)
  *
@@ -1431,7 +1321,7 @@ export const afterAll = <R0>(effect: Effect.Effect<unknown, never, R0>): Aspect<
 // -----------------------------------------------------------------------------
 
 // Builds a new instance of `layer`, even when the run happens inside a memo
-// map that already built one, such as under `it.effect`
+// map that already built one
 const buildLayer = <ROut, E, RIn>(
   layer: Layer.Layer<ROut, E, RIn>
 ): Effect.Effect<Context.Context<ROut>, TestResult.Failure, RIn | Scope.Scope> =>
@@ -1475,9 +1365,8 @@ export const provideShared: {
 } = dual(2, (self: Spec<any>, layer: Layer.Layer<any, any, any>): Spec<any> => setup(buildLayer(layer), self))
 
 /**
- * Runs every test and setup beneath with the live clock and
- * console instead of those of its test environment, as `it.live` does in
- * `@effect/vitest`: `provide(TestEnvironment.live)`.
+ * Runs every test and setup beneath with the live clock, console and random
+ * generator: `provide(TestEnvironment.live)`.
  *
  * **Example** (Waiting for real)
  *

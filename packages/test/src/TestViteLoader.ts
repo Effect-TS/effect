@@ -1,21 +1,13 @@
 /**
- * A `TestLoader.Loader` that loads test files with Vite: they and what they
- * import go through Vite's plugins and transforms, as in a Vite app's server
- * rendering, and the modules Vite externalizes load natively.
+ * A `TestLoader.Loader` that loads test files, and what they import, through
+ * Vite's plugins and transforms. Modules Vite externalizes load natively, and
+ * `effect` always does.
  *
  * **Details**
  *
- * {@link layer} starts a Vite dev server, without HTTP or watching, when a
- * file of the run first needs it, and closes it with the run. Projects with
- * the same layer share the server. Each module a worker
- * needs is answered as Vite's module runner fetches it from its `ssr`
- * environment: `code` it evaluates, or a module to import natively.
- *
- * `effect` is always external, so test files share `effect` and
- * `effect/testing` with the worker that runs them. Other dependencies follow
- * Vite's `ssr.external` and `ssr.noExternal`.
- *
- * Vite is an optional peer dependency, imported when the loader starts.
+ * {@link layer} starts a Vite server, without HTTP or watching, when a file
+ * first needs it, and closes it with the run. Vite is an optional peer
+ * dependency.
  *
  * **Example** (A project loaded with Vite)
  *
@@ -26,10 +18,7 @@
  * const vite = TestViteLoader.layer({ root: "apps/web" })
  *
  * export default TestConfig.make({
- *   projects: [
- *     { name: "web-unit", files: "apps/web/src/**\/*.etest.ts", loader: vite },
- *     { name: "web-e2e", files: "apps/web/e2e/**\/*.etest.ts", loader: vite, worker: { kind: "process" } }
- *   ]
+ *   projects: [{ name: "web", files: "apps/web/src/**\/*.etest.ts", loader: vite }]
  * })
  * ```
  *

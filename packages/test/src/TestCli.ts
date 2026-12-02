@@ -1,26 +1,14 @@
 /**
- * The command line of the test runner: finds the configuration, discovers the
- * files of its projects, and runs them.
+ * The command line of the test runner. It loads the first `test.config.ts`
+ * found upwards, or the file given with `--config`, discovers the files of its
+ * projects and runs them, writing results with `TestReporter.console`.
  *
  * **Details**
  *
- * - The configuration is the default export of the first `test.config.ts`
- *   (or `.mts`, `.js`, `.mjs`) found from the working directory upwards, or
- *   the file given with `--config`. Its directory is the root its projects
- *   select files below. Without one, {@link defaultConfig} runs every
- *   `*.test.ts` file below the working directory, outside `node_modules` and
- *   `.git`.
- * - Arguments keep the files whose path, relative to the root, contains one of
- *   them. `--project` keeps the files of the projects named, and `--name`,
- *   `--tag` and `--exclude-tag` select the tests that run
- *   (`TestExecutor.Selection`).
- * - Results are written with `TestReporter.console`, with the configuration's
- *   `annotations`. The exit code is 0 when
- *   nothing failed, 1 when a test, suite or file failed ({@link TestsFailed}),
- *   and 2 when the configuration or arguments are wrong ({@link UsageError}).
- * - {@link run} is the command as a function, and {@link command} is the
- *   command, built with `effect/cli`. Both need the `TestRunner.Workers` that
- *   spawn the workers, such as `NodeTestRunner.layerThreads`.
+ * Arguments keep the files whose path contains one of them, and `--project`,
+ * `--name`, `--tag` and `--exclude-tag` narrow the run. The exit code is 0 when
+ * nothing failed, 1 when something failed ({@link TestsFailed}), and 2 for a
+ * wrong configuration or arguments ({@link UsageError}).
  *
  * @stability unstable
  * @since 4.1.8

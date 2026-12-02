@@ -1,15 +1,7 @@
 /**
- * Environment variables for tests, as ZIO's `TestSystem`: a test sets and
- * clears them for itself alone, without changing those of the process.
- *
- * **Details**
- *
- * - {@link layer} provides a `ConfigProvider` that reads the variables a test
- *   set ({@link putEnv}) and cleared ({@link clearEnv}), and every other
- *   variable from the `ConfigProvider` in place where it is built: the
- *   environment of the process, or one a project provides. So `Config` reads
- *   what it reads outside tests, and what a test changes stays with it.
- * - Every test and every setup gets one of its own (`TestEnvironment.layer`).
+ * Environment variables for tests. A test sets ({@link putEnv}) and clears
+ * ({@link clearEnv}) them for itself alone; other variables are read as
+ * outside tests.
  *
  * **Example** (Setting a variable for one test)
  *

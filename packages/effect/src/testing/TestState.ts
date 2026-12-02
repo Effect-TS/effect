@@ -1,18 +1,8 @@
 /**
- * The state of a run of test files, as its events build it: each file, and
- * the suites and tests in it, with their status, result and timing.
- *
- * **Details**
- *
- * - {@link update} adds a `TestEvent.RunEvent` to a {@link State}; folding
- *   the events of a run from {@link empty} gives its state at any point, for
- *   any view to show: what will run, what has run, what is running, and since
- *   when. It is a pure function of the events, which carry when they
- *   happened, so a run replays to the same state.
- * - A state is immutable: an update copies the file the event is about, and
- *   shares the rest.
- * - Ids are positions in a file, so the suites around a test are the suites
- *   whose ids its id starts with.
+ * The state of a run of test files, as its events build it: each file, and the
+ * suites and tests in it, with their status, result and timing. {@link update}
+ * is a pure function of the events, so any view can fold them, and a run
+ * replays to the same state.
  *
  * **Example** (The state of a run as it goes)
  *
@@ -40,15 +30,10 @@ import type * as TestResult from "./TestResult.ts"
  *
  * **Details**
  *
- * - `status` is `"pending"` from when it is discovered (`TestEvent.Discovered`)
- *   until it starts, `"running"` until it ends, then how it ended. A test the
- *   run did not select is `"excluded"`, and a selected test still pending
- *   when its file ends was `"skipped"`: the run bailed or stopped before
- *   reaching it.
- * - `annotations` are those of its latest event, read with `codecFor`, the
- *   codec they crossed with (`TestAnnotation.decode`).
- * - `startedAt` is undefined for a test that ended without running, because
- *   setup above it failed.
+ * `status` is `"pending"` once discovered, `"running"` once started, then how
+ * it ended. A test the run did not select is `"excluded"`, and one still
+ * pending when its file ends is `"skipped"`. `annotations` are read with
+ * `codecFor`, the codec they crossed with.
  *
  * @stability unstable
  * @category models
@@ -91,19 +76,11 @@ export interface Suite {
  *
  * **Details**
  *
- * - `status` is `"queued"` from when the run lists it (`TestEvent.RunStarted`)
- *   until it starts, `"running"` until it ends, then `"failed"` when a test
- *   or suite in it failed or the file itself did, and `"passed"` otherwise. A
- *   file still queued when the run ends was `"skipped"`: the run bailed
- *   before starting it.
- * - `job` is the position of its job in the run (`TestEvent.RunStarted`): a
- *   run may run the same entry more than once. `id` and `file` are its entry
- *   (`TestDiscovery.Entry`).
- * - `failure` is the cause the file failed with (`TestEvent.FileFailed`).
- * - `root` is the tree of its suites and tests (`TestEvent.Discovered`),
- *   once its run reported it, for a view to nest them; `suites` and `tests`
- *   hold how each of them is going, by id, in the order of the tree. A
- *   dynamic suite (`Test.dynamic`) has no tests until the run discovers them.
+ * `status` is `"queued"` until the file starts, `"running"` until it ends, then
+ * `"failed"` or `"passed"`; a file the run never started is `"skipped"`. `job`
+ * is the position of its job in the run, and `id` and `file` its entry. `root`
+ * is the tree of its suites and tests once discovered, and `suites` and `tests`
+ * hold how each is going, by id, in the order of the tree.
  *
  * @stability unstable
  * @category models

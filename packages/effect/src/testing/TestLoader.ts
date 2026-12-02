@@ -1,25 +1,9 @@
 /**
- * Loads the modules of test files, on the host: the {@link Loader} service
- * answers, for each module a worker needs, how the worker gets it.
- *
- * **Details**
- *
- * - An {@link Answer} is {@link External} or {@link Code}. For `External`, the
- *   worker imports the URL with its own module loader, and everything that
- *   module imports loads the same way, without asking the host again. For
- *   `Code`, the worker evaluates the code, and asks the host for each module
- *   it imports.
- * - The host answers for a test file before its worker runs it, so a file
- *   that loads natively ({@link native}, the default) costs nothing more than
- *   `import()`.
- * - Loaders run on the host, and come from layers: a project says which
- *   (`TestConfig`), or a job does (`TestRunner.Job`). The layers of a run share
- *   one memo map, so a layer used by several projects is built once, when a
- *   file first needs it, and stays open until the run ends. On a worker, the
- *   {@link Loader} asks the host (`TestRpc.HostRpcs`).
- * - A worker gets a test file with an {@link Importer}, as its loader
- *   answered: {@link layerImport} imports `External` answers and evaluates
- *   `Code`. A test file's specs are its exports ({@link fromModule}).
+ * Loads the modules of test files. On the host, the {@link Loader} answers how
+ * a worker gets each module: by importing it ({@link External}) or by
+ * evaluating code ({@link Code}). On a worker, an {@link Importer} gets each
+ * test file as its loader answered, and a file's specs are its exports
+ * ({@link fromModule}).
  *
  * **Example** (A loader that serves a module from memory)
  *

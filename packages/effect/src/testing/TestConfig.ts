@@ -1,23 +1,7 @@
 /**
- * The configuration of a test run: projects, each a selection of test files
- * with what its files need, and the limits of the run.
- *
- * **Details**
- *
- * - A {@link Project} selects files below its `root` with a `PathFilter`
- *   input (`files`), or discovers what it runs some other way
- *   (`discover`, a `TestDiscovery.Discovery`), and says what its jobs need:
- *   the layer of the workers they run on (`TestRunner.Workers`), whether each
- *   needs a worker of its own, the layer of the loader of their modules
- *   (`TestLoader.Loader`), the options they run with, and how long one may
- *   take. Compose `files` with `PathFilter`, such as restricting it with
- *   {@link ignored} to leave out `node_modules` and `.git`.
- * - {@link jobs} discovers the entries of every project as
- *   `TestRunner.Job`s. An entry may belong to one project only. Run them with
- *   `TestRunner.run`, within the limits of the configuration (`maxWorkers`,
- *   `bail`).
- * - A configuration is data, validated with the {@link Config} schema, so it
- *   can come from a module ({@link load}), a file or a command line.
+ * The configuration of a test run: its projects, each a selection of test files
+ * and what they need, and the limits of the run. {@link jobs} discovers what
+ * every project runs, as `TestRunner.Job`s.
  *
  * **Example** (A configuration with two projects)
  *
@@ -97,32 +81,16 @@ const WorkersLayer = Schema.declare(
  *
  * **Details**
  *
- * - `name`: names the project in what it reports. Names are unique.
- * - `root`: the directory files are selected below, relative to the root of
- *   the configuration. The root of the configuration by default.
- * - `files`: the files of the project, relative to `root`, as any
- *   `PathFilter.Input`: a pattern such as `"**\/*.test.ts"`, a list of
- *   patterns and rules (`"!"` excludes), or a `PathFilter`. Nothing is
- *   excluded unless it says so; restrict it with {@link ignored} to leave out
- *   `node_modules` and `.git`. The same as `discover:
- *   TestDiscovery.files(files)`.
- * - `discover`: how the project discovers what it runs, below `root`, when
- *   it is not files (`TestDiscovery.Discovery`). A project has either
- *   `files` or `discover`.
- * - `workers`: the layer of the workers its files run on
- *   (`TestRunner.Workers`), such as `NodeTestRunner.layerProcesses`. The
- *   configuration's `workers` by default, else the workers the run is
- *   given. Shared as layers are, like `loader`.
- * - `isolate`: each file gets a worker of its own. On by default; turn it off
- *   to let files share workers.
- * - `loader`: the layer of the loader that answers how workers get its files
- *   and the modules they import (`TestLoader.Loader`). The configuration's
- *   `loader` by default, else `TestLoader.native`. Layers are built on the
- *   host, when a file first needs them, and shared as layers are: projects
- *   with the same layer share one loader for the whole run (`Layer.fresh`
- *   opts out).
- * - `run`: the options its files run with (`TestExecutor.RunOptions`).
- * - `timeout`: the longest one of its files may take, such as `"30 seconds"`.
+ * - `name`: unique; shown in reports.
+ * - `root`: the directory files are selected below, relative to the
+ *   configuration.
+ * - `files` or `discover`: what the project runs, as a `PathFilter` input or a
+ *   `TestDiscovery.Discovery`.
+ * - `workers` and `loader`: the layers of the workers files run on and of the
+ *   loader of their modules, the configuration's by default.
+ * - `isolate`: each file gets a worker of its own. On by default.
+ * - `run` and `timeout`: the options its files run with, and how long one may
+ *   take.
  *
  * @stability unstable
  * @category models
@@ -159,18 +127,11 @@ export interface Project extends Schema.Schema.Type<typeof Project> {}
  * **Details**
  *
  * - `projects`: the projects whose files run.
- * - `workers`: the layer of the workers of projects that don't say which
- *   (`TestRunner.Workers`). The workers the run is given without one.
- * - `loader`: the layer of the loader of projects that don't say which
- *   (`TestLoader.Loader`). `TestLoader.native` without one.
- * - `maxWorkers` and `bail`: the limits of the run (`TestRunner.RunOptions`).
- * - `failOnNoTests`: a file that defines no tests fails
- *   (`TestExecutor.RunOptions`). On by default; a project's `run` options can
- *   set it for its own files.
- * - `annotations`: the annotations of the tests that reporters read and show
- *   (`TestReporter.console`), besides the built-in ones. A test's
- *   annotations cross from its worker as ids and encoded values, so the
- *   host reads only those it is given here.
+ * - `workers` and `loader`: the layers for projects that don't name their own.
+ * - `maxWorkers` and `bail`: the limits of the run.
+ * - `failOnNoTests`: a file that defines no tests fails. On by default.
+ * - `annotations`: the annotations reporters show, besides the built-in ones.
+ *   Only annotations listed here can be read on the host.
  *
  * @stability unstable
  * @category models

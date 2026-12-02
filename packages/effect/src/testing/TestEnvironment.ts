@@ -1,18 +1,8 @@
 /**
- * The environment tests run in: the layers of the simulated world a test or
- * setup gets by default ({@link layer}), and of the live one ({@link live}),
- * as ZIO's `testEnvironment` and `liveEnvironment` are.
- *
- * **Details**
- *
- * - Every test and every setup (`Test.provideShared`, `Test.aroundAll`) gets
- *   an environment of its own, built from {@link layer} for it alone: a
- *   shared service gets a clock of its own, apart from its tests' clocks.
- * - What a spec provides wins over it. Sharing an environment, or running
- *   live, is said by providing these layers: provide {@link live} to run with
- *   the live clock (`Test.live` is the shortcut), and provide {@link layer}
- *   with `Test.provideShared` to share one environment between a suite's
- *   setup and its tests.
+ * The environment tests run in. Every test and every setup gets its own
+ * instance of {@link layer}, and what a spec provides wins over it: provide
+ * {@link live} to run live, or {@link layer} with `Test.provideShared` to share
+ * one environment between a suite's setup and its tests.
  *
  * **Example** (Choosing the environment of a suite)
  *
@@ -24,21 +14,10 @@
  * declare const Cache: { readonly layer: Layer.Layer<never> }
  * declare const tests: ReadonlyArray<Test.Spec<never>>
  *
- * // setup and each test get an environment of their own
- * export const own = Test.suite("cache", tests).pipe(
- *   Test.provideShared(Cache.layer)
- * ) satisfies Test.Spec<never>
- *
  * // the cache and the tests share one environment: a test's TestClock.adjust drives the cache
  * export const shared = Test.suite("cache", tests).pipe(
  *   Test.provideShared(Cache.layer.pipe(Layer.provideMerge(TestEnvironment.layer))),
  *   Test.sequential
- * ) satisfies Test.Spec<never>
- *
- * // everything beneath runs live
- * export const live = Test.suite("cache", tests).pipe(
- *   Test.provideShared(Cache.layer),
- *   Test.live
  * ) satisfies Test.Spec<never>
  *
  * // only the cache runs live; the tests get test environments of their own
@@ -70,16 +49,9 @@ import * as TestSystem from "./TestSystem.ts"
 export type TestEnvironment = TestClock.TestClock | TestConsole.TestConsole
 
 /**
- * A test environment: a `TestClock`, a `TestConsole`, a `TestLogger`, a
- * `TestRandom` and a `TestSystem`, as ZIO's `testEnvironment`.
- *
- * **Details**
- *
- * Every test and every setup gets one of its own by default. What a test or
- * setup logs is recorded on it as `TestAnnotation.output`, also when tests
- * share an environment; the logs of setup go with the tests it fails when it
- * fails. What it writes to its `TestConsole` stays there, for the test to
- * check (`TestConsole.logLines`), and is not recorded.
+ * A test environment: a `TestClock`, `TestConsole`, `TestLogger`, `TestRandom`
+ * and `TestSystem`. Logs are recorded on the test as its output, while what it
+ * writes to its `TestConsole` stays there for the test to check.
  *
  * @stability unstable
  * @category layers

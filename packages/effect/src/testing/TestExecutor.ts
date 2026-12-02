@@ -1,16 +1,8 @@
 /**
- * Executes specs in one process: which tests it selects, and the execution
- * itself. A test runner runs this on its workers (`TestRpc`).
- *
- * **Details**
- *
- * - {@link run} walks specs and returns a {@link Summary}; {@link stream}
- *   walks them as a stream of `TestEvent.Event`s. Ids are positions in the
- *   spec, so they are the same in every run of the same specs.
- * - A {@link Selection} picks which tests run.
- * - Selections and options are Schemas, and events cross as
- *   `TestEvent.PartialEvent`s, so a host and a worker can exchange them
- *   (`TestRpc`).
+ * Runs specs in one process, as a {@link stream} of events or to a
+ * {@link Summary} ({@link run}). A {@link Selection} picks the tests that run.
+ * Selections, options and events are Schemas, so a host can send them to a
+ * worker and back (`TestRpc`).
  *
  * **Example** (Running specs)
  *
@@ -210,23 +202,13 @@ export const RunOptions = Schema.Struct({
 export interface RunOptions extends Schema.Schema.Type<typeof RunOptions> {}
 
 /**
- * The environment each test and each setup of a run gets, built for it alone:
- * `environment`, `TestEnvironment.layer` by default (`TestClock`,
- * `TestConsole`, `TestLogger`).
+ * The environment each test and setup of a run gets, built for it alone:
+ * `TestEnvironment.layer` by default.
  *
  * **Details**
  *
- * What a spec provides wins over it, whether to one test
- * ({@link Test.provide}) or shared by the tests of a suite
- * ({@link Test.provideShared}): the environment a run gives is the default
- * beneath.
- *
- * It can't fail to build. Services that can, such as a database, are
- * provided to specs with {@link Test.provide} or {@link Test.provideShared}.
- *
- * It is not part of {@link RunOptions}, which cross process boundaries: a
- * worker runs files with the default, and a spec changes what its tests get
- * by providing layers, such as `TestEnvironment.live` with {@link Test.live}.
+ * What a spec provides wins over it. It is not part of {@link RunOptions},
+ * which cross process boundaries, so a worker runs files with the default.
  *
  * @stability unstable
  * @category running
@@ -656,28 +638,11 @@ export const summarize = <A>(summary: Summary<A>, event: TestEvent.Event<A>): Su
  *
  * **Details**
  *
- * - The children of a group run one at a time, unless {@link RunOptions} or an
- *   aspect such as {@link Test.concurrent} says otherwise; the setting nearest to a
- *   group wins.
- * - Each test runs in its own `Scope`, with its own environment
- *   ({@link EnvironmentOptions}: `TestEnvironment.layer` by default), beneath
- *   what the spec provides, such as `TestEnvironment.live` with
- *   {@link Test.live}. What it records
- *   while it runs (`TestAnnotation.record`), such as its output, is added to
- *   its result.
- * - Setup ({@link Test.setup}, {@link Test.provideShared}, {@link Test.aroundAll}) runs once,
- *   when the run reaches it, with its own environment ({@link EnvironmentOptions}),
- *   and its `Scope` closes as soon as everything beneath has run. When it
- *   fails, nothing beneath runs and every test beneath fails with its cause
- *   and with what it recorded.
- * - A dynamic suite ({@link Test.dynamic}) makes its specs when the run
- *   reaches it, as setup runs, and the run discovers them then
- *   (`TestEvent.Discovered`). When it fails to make them, the suite fails.
- * - `onEvent` sees every `TestEvent.Event` as it happens, starting with the
- *   tree of suites and tests of the specs, and which of them the run selected
- *   (`TestEvent.Discovered`); events from groups running at once interleave.
- *   Every `TestEvent.TestStarted` and `TestEvent.SuiteStarted` is followed by
- *   its end, even when the run is interrupted.
+ * Each test runs in its own `Scope` and environment, beneath what its spec
+ * provides. Setup runs once, when the run reaches it; when it fails, every test
+ * beneath fails with its cause. `onEvent` sees every event as it happens,
+ * starting with `TestEvent.Discovered`, and every start is followed by its end,
+ * even when the run is interrupted.
  *
  * **Example** (Running a suite)
  *

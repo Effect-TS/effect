@@ -1,19 +1,8 @@
 /**
- * Discovers what a project runs, on the host, before the run starts: its
- * {@link Entry}s, each the module of a job.
- *
- * **Details**
- *
- * - A {@link Discovery} lists entries below the root of a project. {@link files}
- *   lists the files a `PathFilter` selects, and {@link make} lists whatever
- *   an `Effect` finds, such as the examples in Markdown files or the
- *   operations of an API description.
- * - An entry's `id` is what the project's loader loads for its job
- *   (`TestLoader.Loader`): the path of a test file, or anything the loader
- *   understands. `file` is the file it comes from, when there is one, which
- *   filters and reporters show.
- * - Discovery pairs with a loader: entries that are not modules a worker can
- *   import need a loader that answers them (`TestLoader.Code`).
+ * Discovers what a project runs, before the run starts. {@link files} lists the
+ * files a `PathFilter` selects, and {@link make} lists whatever an `Effect`
+ * finds. Each {@link Entry} is the module of a job, which the project's loader
+ * loads.
  *
  * **Example** (A project of the examples of Markdown files)
  *

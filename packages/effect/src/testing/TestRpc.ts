@@ -1,28 +1,9 @@
 /**
- * The protocol between a test host and the workers that run test files.
- *
- * **Details**
- *
- * - Each group is named after the side that serves it. {@link WorkerRpcs},
- *   served by a worker: `Run` runs a test file as a stream of
- *   `TestEvent.PartialEvent`s, the file given as the host's loader answered for
- *   it (`TestLoader.Answer`). {@link HostRpcs}, served by the host:
- *   `FetchModule` answers for a module that evaluated code imports. Requests, events and errors are Schemas, so they cross any RPC
- *   transport.
- * - A worker gets files with a `TestLoader.Importer`. On a worker, its
- *   `TestLoader.Loader` asks the host ({@link HostRpcs}).
- * - {@link layerWorker} is a worker's entry point: it serves {@link WorkerRpcs}
- *   to its host and asks it {@link HostRpcs}, both over the one channel of a
- *   worker (`WorkerRunnerPlatform`). {@link layerClientWorker} is the host's
- *   side of it.
- * - A host uses a {@link Client}: {@link layerClientWorker} for a worker, or
- *   {@link layerClient} over any other `RpcClient.Protocol`, for files that
- *   load natively. A worker served with {@link layerServer} over any
- *   `RpcServer.Protocol` serves the same contract.
- * - Annotations cross as cluster request payloads do: the worker serializes
- *   them with the codec of its transport (`TestEvent.serializeEvent`), and
- *   the host reads them with that codec, the {@link Client}'s `codecFor`
- *   (`TestAnnotation.decode`).
+ * The protocol between a test host and its workers. A worker serves
+ * {@link WorkerRpcs}, whose `Run` runs a test file as a stream of events, and
+ * the host serves {@link HostRpcs}, whose `FetchModule` answers for the modules
+ * evaluated code imports. {@link layerWorker} and {@link layerClientWorker} are
+ * the two sides of a worker's channel.
  *
  * @stability unstable
  * @since 4.1.8
@@ -98,13 +79,9 @@ export class HostRpcs extends RpcGroup.make(
 ) {}
 
 /**
- * The handlers of {@link WorkerRpcs}, which run files got by the `TestLoader.Importer`.
- *
- * **Details**
- *
- * The handlers serialize annotations with the codec of the `RpcServer.Protocol`
- * provided to them (`TestAnnotation.serialize`), as a cluster runner
- * serializes request payloads.
+ * The handlers of {@link WorkerRpcs}, which run the files the
+ * `TestLoader.Importer` gets, and serialize annotations with the codec of the
+ * `RpcServer.Protocol` provided to them.
  *
  * @stability unstable
  * @category layers
@@ -269,14 +246,9 @@ export const layerWorker: Layer.Layer<never, WorkerError, WorkerRunner.WorkerRun
 )
 
 /**
- * A host's client for {@link WorkerRpcs}: runs the files of a worker.
- *
- * **Details**
- *
- * `Run` streams the events of a file as they crossed from the worker
- * (`TestEvent.PartialEvent`), and `codecFor` is the codec of the transport
- * they crossed, which reads their annotations (`TestAnnotation.decode`), as
- * cluster keeps the codec of an incoming request (`IncomingRequest.codecFor`).
+ * A host's client for {@link WorkerRpcs}. `Run` streams the events of a file as
+ * they crossed from the worker, and `codecFor` is the codec that reads their
+ * annotations (`TestAnnotation.decode`).
  *
  * @stability unstable
  * @category services

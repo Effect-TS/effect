@@ -1,23 +1,8 @@
 /**
- * Values recorded on a test, such as its tags or how many times it was retried,
- * keyed by the annotation that records them.
- *
- * **Details**
- *
- * - A {@link TestAnnotation} is the key: it has an `id` that names it across
- *   processes, the `Schema` of its value, an initial value, and how two values
- *   combine. Values are recorded and read through it ({@link add},
- *   {@link get}).
- * - An {@link AnnotationMap} holds the values of one test. They cross process
- *   boundaries as cluster request payloads do: {@link serialize} encodes each
- *   value with the codec of the transport into an {@link Encoded} record,
- *   carried as it is, and {@link decode} reads a value from it with that codec
- *   on the other side, when it is needed.
- * - While a test runs, it and its services record values with {@link record},
- *   into the {@link Recorder} the runner gives it, and the runner adds them to
- *   its result.
- * - An annotation can say how it reads in a report (`render`), and reporters
- *   given it show it with its test ({@link render}).
+ * Values recorded on a test, such as its tags or how many times it was retried.
+ * A {@link TestAnnotation} is the key a value is recorded and read with. An
+ * {@link AnnotationMap} holds the values of one test, and {@link serialize} and
+ * {@link decode} carry them across process boundaries.
  *
  * @stability unstable
  * @since 4.1.8
@@ -32,20 +17,17 @@ import * as Schema from "../Schema.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
 
 /**
- * A value recorded on a test. The annotation itself is the key: values are
- * recorded and read through it ({@link add}, {@link get}).
+ * A value recorded on a test, and the key it is recorded and read with
+ * ({@link add}, {@link get}).
  *
  * **Details**
  *
- * - `id` names the annotation when its values cross a process boundary. It must
- *   be unique, so namespace it, as `Context.Service` keys are.
- * - `schema` serializes the value ({@link serialize}), and decodes
- *   it again when it is read on the other side.
- * - `initial` is the value before anything is recorded, and `combine` merges
- *   a recorded value with the one already there.
- * - `render` is how a value reads in a report, as one short line, or
- *   `undefined` to leave it out, as for the initial value. Without it,
- *   reporters show nothing for the annotation.
+ * - `id`: names the annotation across processes, so namespace it.
+ * - `schema`: serializes the value across processes.
+ * - `initial` and `combine`: the value before anything is recorded, and how a
+ *   recorded value merges with the one there.
+ * - `render`: how a value reads in a report, as one line, or `undefined` to
+ *   leave it out.
  *
  * @stability unstable
  * @category annotations
@@ -190,8 +172,7 @@ export const merge = (self: AnnotationMap, that: AnnotationMap): AnnotationMap =
   that.values.size === 0 ? self : makeMap(new Map([...self.values, ...that.values]))
 
 // An annotation value as a codec serialized it, carried as it is: unchanged by
-// JSON and string tree codecs, and as bytes by binary ones, as cluster's
-// `Envelope.OpaqueHole`
+// JSON and string tree codecs, and as bytes by binary ones
 const OpaqueHole: Schema.declare<any> = Schema.declare((_: unknown): _ is any => true, {
   expected: "an already-encoded value",
   toCodecJson: () => undefined,
@@ -200,10 +181,9 @@ const OpaqueHole: Schema.declare<any> = Schema.declare((_: unknown): _ is any =>
 })
 
 /**
- * The values of an {@link AnnotationMap} as they cross a process boundary:
- * each value under the `id` of its annotation, as the codec of the transport
- * encoded it ({@link serialize}), carried as it is, as cluster carries a
- * request payload (`Envelope.PartialRequest`).
+ * The values of an {@link AnnotationMap} as they cross a process boundary: each
+ * value, encoded with the codec of the transport, under the `id` of its
+ * annotation.
  *
  * @stability unstable
  * @category serialization
@@ -222,8 +202,7 @@ export interface Encoded extends Schema.Schema.Type<typeof Encoded> {}
 
 /**
  * Encodes every value of a map with `codecFor`, the codec of the transport it
- * will cross, and the schema of its annotation, as cluster serializes a
- * request payload (`Message.serializeRequest`).
+ * will cross.
  *
  * @stability unstable
  * @category serialization
@@ -243,15 +222,9 @@ export const serialize = (
   )
 
 /**
- * Reads an annotation from an {@link Encoded} record, decoding its value with
- * `codecFor`, the codec it was serialized with, or its initial value when it
- * was never recorded, as cluster decodes a request payload where its schema is
- * known (`Message.deserializeLocal`).
- *
- * **Details**
- *
- * Only the annotation read is decoded, so values whose annotation is unknown
- * on this side stay as they are.
+ * Reads an annotation from an {@link Encoded} record with `codecFor`, the codec
+ * it was serialized with, or returns its initial value when it was never
+ * recorded. Values of other annotations are left as they are.
  *
  * @stability unstable
  * @category serialization

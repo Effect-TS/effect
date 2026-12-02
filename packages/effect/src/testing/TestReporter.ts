@@ -134,23 +134,16 @@ export const renderOutput = (output: ReadonlyArray<TestAnnotation.OutputEntry>):
 
 /**
  * A {@link Reporter} that writes plain text to the `Console`: each file's
- * results when the file ends, with the cause of each failure, and the counts
- * of the run at the end.
+ * results when the file ends, and the counts of the run at the end.
  *
  * **Details**
  *
- * Files run at once, so a file is written as a whole when it ends rather
- * than as its events come. Files are written relative to `root` when they
- * are below it. `output` says whose captured output (`TestAnnotation.output`)
- * is written: of failed tests (the default), of all tests, or of none.
- *
- * A test is written with what its annotations render
- * (`TestAnnotation.render`), after its name: those of `annotations`, and the
- * built-in `TestAnnotation.retried`, `repeated`, `tagged` and `seed`, as in
- * `✗ payments › refunds  (retried 2×, seed 1234)`. Its annotations are read
- * on this side by the annotations given, so a reporter shows only those it
- * has: give it the annotations of the tests it reports (`TestConfig`'s
- * `annotations`).
+ * - `root`: files below it are written relative to it.
+ * - `output`: whose captured output is written: of failed tests (the default),
+ *   of all tests, or of none.
+ * - `annotations`: annotations written after a test's name, as they render
+ *   (`TestAnnotation.render`), after the built-in `retried`, `repeated`,
+ *   `tagged` and `seed`. Only the annotations given can be read.
  *
  * @stability unstable
  * @category reporters

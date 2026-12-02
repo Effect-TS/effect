@@ -1,15 +1,7 @@
 /**
- * A logger for tests: it keeps what a test logs, instead of writing it out,
- * as ZIO's `ZTestLogger` does.
- *
- * **Details**
- *
- * {@link layer} replaces the loggers of what it is provided to with one that
- * keeps every log as a `TestAnnotation.OutputEntry`. A test reads them with
- * {@link entries}, and each is also recorded on the test as
- * `TestAnnotation.output` ({@link TestAnnotation.record}), so the runner
- * reports them with its result. Every test and every setup gets one of its
- * own (`TestEnvironment.layer`).
+ * A logger for tests, which keeps what a test logs instead of writing it out.
+ * The logs are recorded on the test as its output (`TestAnnotation.output`),
+ * and {@link entries} reads them.
  *
  * **Example** (Checking what a test logged)
  *
