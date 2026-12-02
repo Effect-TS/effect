@@ -356,7 +356,6 @@ export interface Bound {
    * list's exact `more`, which `update` can read and page state drops.
    */
   readonly logSchema: ResultsSchema
-  /** `reads` is `$.reads` in `args`: `undefined` for a component that reads no owner. */
   readonly context: (
     model: unknown,
     props: unknown,
@@ -570,7 +569,7 @@ export const bind = (
       }
     }
   }
-  // One context per (model, props, results, reads), shared by the watches and the view of it.
+  // Watches and views share a context while model, props, results and shared values match.
   const contexts = new WeakMap<
     object,
     {

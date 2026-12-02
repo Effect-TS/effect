@@ -163,9 +163,7 @@ export abstract class Cursor {
     const messages = engine.sharedMessages(this.state, owner, value)
     if (messages.length === 0) {
       const state = given(this.state)
-      // A keyed query whose args read the owner drops the keys it no longer returns, as the runtime does.
       const pruned = engine.pruneSharing(state, this.module)
-      // Else only what readers see changes: nothing to settle or check.
       if (pruned === state) {
         return this.replace(this.givenShared(engine.endKeptSharing(state), step))
       }

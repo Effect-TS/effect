@@ -330,7 +330,7 @@ export const rootShared = (given: Owners | undefined): Component.SharedLookup =>
 // A reader's owner has no value in the story: a render that a `shared` step could still fix may miss it.
 class MissingShared extends Error {}
 
-// Runs `f`, or gives `orElse` while it reads an owner with no value yet: another `shared` step may give it.
+// A later `shared` step may supply the missing owner.
 const orMissing = <A, B>(f: () => A, orElse: B): A | B => {
   try {
     return f()
@@ -341,7 +341,7 @@ const orMissing = <A, B>(f: () => A, orElse: B): A | B => {
 }
 
 /**
- * Renders `story`, letting a missing shared value through.
+ * Renders the story, returning false if a shared value is missing.
  *
  * @internal
  */
@@ -356,13 +356,13 @@ export const pruneSharing = (story: State<any, any, any, any>, module: string): 
   orMissing(() => pruneKeyed(story, module), story)
 
 /**
- * The `keepPending` marks still on: a query's mark ends once its entry holds a result or its args moved on.
+ * Keeps `keepPending` marks only for queries still pending under the same args.
  *
  * @internal
  */
 export const keptQueriesOf = (story: State<any, any, any, any>): Ack<any>["keptQueries"] => {
   const kept = story.ack.keptQueries
-  // Read only when a mark could end: reading the queries runs each one's args.
+  // Avoid evaluating query args when there are no marks to clear.
   if (kept.length === 0) return kept
   const missing = unloaded(story)
   return kept.filter((mark) => missing.some((entry) => entry.name === mark.name && entry.argsKey === mark.argsKey))
@@ -940,7 +940,7 @@ export const stableRootShared = (
 const boundOf = componentQueries.boundOf
 
 /**
- * `$.reads` of the story's component: the given values, else the defaults, looked up as they are read.
+ * Resolves the story's shared values lazily, falling back to owner defaults.
  *
  * @internal
  */

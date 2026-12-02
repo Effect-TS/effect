@@ -1432,7 +1432,7 @@ export declare namespace Mountable {
         model: any,
         props: Props,
         queries?: Results | undefined,
-        /** Answers the `reads` of the queries' `args`. */
+        /** Shared values for query arguments. */
         shared?: SharedRecord | SharedLookup | undefined
       ) => ReadonlyArray<Subscription.Subscription<any, R>>)
       | undefined
@@ -2579,7 +2579,6 @@ const Proto = Object.assign(Object.create(Function.prototype), {
   pipe() {
     return Pipeable.pipeArguments(this, arguments)
   },
-  // Once the props are final.
   "~render"(this: Any, inst: unknown) {
     if (this.layerKeys !== undefined) layerRun.reselect(inst as never)
     sharedRun.rendered(inst as never)
@@ -3636,8 +3635,8 @@ export interface DefineOptions<
   readonly message: Schema.Codec<Msg, any>
   readonly events?: Schema.Codec<Events, any> | undefined
   /**
-   * The queries the component shows, by name. `args` also gets `$.reads`, and runs again
-   * when an owner's value changes.
+   * The queries the component shows, by name. `args` can access `$.reads` and reruns
+   * when an owner's shared value changes.
    */
   readonly queries?:
     | (
@@ -4563,7 +4562,6 @@ const finish = (
   }
 ): Any => {
   const bound = bindQueries(definition.name, definition.queries)
-  // `reads` as `$.reads` has them: `unsupplied` throws for a required owner only once it is read.
   const readsOf = (shared: SharedRecord | SharedLookup | undefined): SharedRecord =>
     shared === undefined
       ? unsupplied

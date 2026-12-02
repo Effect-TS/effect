@@ -226,7 +226,7 @@ export const replayLog = <
     }
   }
   const reads = sharedReads.readsOf(component.definition)
-  // The owners' values before the first Update, which the log doesn't hold: reading one says so.
+  // Defer the error until a query reads a value missing from the log.
   const unlogged = reads.length === 0 ? undefined : sharedReads.lazyValues(
     component.definition.name,
     reads,
@@ -346,7 +346,7 @@ export const replayLog = <
     model: Model
     props: unknown
     results: Component.Results | undefined
-    // The owners' values the last Update read: a reader's entries log them only there.
+    // Shared values are logged only on the reader's Updates.
     shared: Component.SharedRecord | undefined
     // The provider whose Layer entries the instance's feature slots read, from its latest entry that says.
     boundary: number | undefined

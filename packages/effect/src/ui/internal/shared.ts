@@ -149,11 +149,11 @@ export const record = (
     : values(component.definition.name, reads, lookup)
 }
 
-// Records whose values resolve as they are first read. Reading one can throw, so they compare by identity.
+// Compare lazy records by identity to avoid invoking getters that may throw.
 const deferred = new WeakSet<object>()
 
 /**
- * `values`, each looked up when it is first read and kept after.
+ * Looks up each shared value on first access and caches it.
  *
  * @internal
  */
@@ -182,7 +182,7 @@ export const lazyValues = (
 }
 
 /**
- * `record`, with each value looked up only when it is read.
+ * Creates a shared record with lazy, cached lookups.
  *
  * @internal
  */
@@ -195,8 +195,8 @@ export const lazyRecord = (
 }
 
 /**
- * Whether two records hold the same values. An owner keeps its value while it is `sharedEqual`, so
- * identity tells a change.
+ * Compares shared values by identity; owners retain values while `sharedEqual` holds.
+ * Lazy records match only by record identity, without invoking their getters.
  *
  * @internal
  */

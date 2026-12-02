@@ -1011,7 +1011,7 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
       message: Schema.Never,
       shares: ({ model }) => model
     }).make({ init: () => ["d"], update: ($) => $.model })
-    // No default, as its props are required, and nothing here reads it.
+    // An unread owner with required props must not need a default.
     const Tenant = Component.define({
       name: "Tenant",
       props: Schema.Struct({ id: Schema.String }),
@@ -1038,15 +1038,14 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
       head: ({ queries }) => [Head.title(`${queries.inboxes.length}`)],
       view: (h) => h.el("p")
     })
-    // The owner's default, from its `init`.
     assert.deepStrictEqual(Story.head(Inboxes, []), [Head.title("1")])
     return Effect.gen(function*() {
       const story = yield* Story.make(Inboxes, {})
       story.shared(Scopes, ["a"]).loaded("inboxes", { scope: "a" }, "A")
-      // The key the owner no longer gives is pruned, with no changes.
+      // Pruning the last key still calls onChange with an empty change list.
       story.shared(Scopes, [])
       assert.deepStrictEqual(story.model, ["a", ""])
-      // A keep mark ends once the owner moves the args away, even when they come back.
+      // Returning to an old key must not restore its keepPending mark.
       story.shared(Scopes, ["b"]).keepPending("inboxes").shared(Scopes, ["c"]).shared(Scopes, ["b"])
       assert.throws(() => story.send(Message.Changed({ scopes: [] })), /"inboxes" has no result/)
       story.loaded("inboxes", { scope: "b" }, "B")

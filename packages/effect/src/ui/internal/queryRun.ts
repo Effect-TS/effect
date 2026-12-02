@@ -317,8 +317,7 @@ const readsOf = (inst: Kernel.Instance) =>
   inst.look === undefined ? undefined : sharedRecord(inst.component as never, inst.look)
 
 /**
- * Runs a reader's queries again when an owner changed since they last ran, since their args may read it. At
- * render, once its props are final.
+ * Reruns queries after shared values change, once the reader's props are final.
  *
  * @internal
  */
