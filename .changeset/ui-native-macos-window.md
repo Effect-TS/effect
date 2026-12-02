@@ -2,4 +2,4 @@
 "@effect/ui-native": patch
 ---
 
-Add the opt-in `EffectUIWindow` Swift helper to the macOS `EffectUINative` pod for configuring window backdrops (`.glass`, `.material(...)`, `.none`), `.unifiedInset` toolbars, transparent root views, and blurring focused text fields on outside click or Escape.
+Add `EffectUIWindow` so macOS apps can configure glass or material backdrops, unified toolbars, and transparent React Native roots in Swift. Apps can also opt into blurring text fields on outside click or Escape.

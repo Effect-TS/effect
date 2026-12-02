@@ -1,31 +1,29 @@
 import AppKit
 import SwiftUI
 
-/// Opt-in macOS window configuration helpers for `@effect/ui-native` apps.
+/// Configures macOS window appearance and text-field blur for `@effect/ui-native` apps.
 ///
-/// Nothing runs when the `EffectUINative` pod loads; each app opts in by calling
-/// `EffectUIWindow.configure(_:backdrop:toolbar:blurOnOutsideClick:)` or using
-/// the SwiftUI `.effectUIWindow(...)` modifier, and calling
-/// `EffectUIWindow.transparentRoot(_:)` from `customize(_:)`.
+/// Call `configure` or use the SwiftUI `.effectUIWindow(...)` modifier to opt in.
+/// Call `transparentRoot(_:)` from `customize(_:)` to reveal the backdrop.
 @MainActor
 public enum EffectUIWindow {
   /// Window backdrop rendered behind uncovered React Native content.
   public enum Backdrop: Hashable, Sendable {
-    /// Liquid Glass (`NSGlassEffectView`) on macOS 26+, falling back to an
-    /// `NSVisualEffectView` with `.hudWindow` and `.behindWindow` before it.
+    /// Liquid Glass on macOS 26+ when built with Swift 6.2+; otherwise an
+    /// `NSVisualEffectView` with `.hudWindow` material and `.behindWindow` blending.
     case glass
     /// An `NSVisualEffectView` with the given material and `.behindWindow` blending.
     case material(NSVisualEffectView.Material)
-    /// No backdrop; leaves window opacity and background color untouched.
+    /// Removes the backdrop and restores any opacity and background color saved by this helper.
     case none
   }
 
   /// Title bar and toolbar style.
   public enum Toolbar: Hashable, Sendable {
-    /// Adds an empty unified `NSToolbar` and hides the title so the traffic
-    /// lights align with a 52pt top row.
+    /// Hides the title and uses a unified toolbar to align traffic lights with a 52pt top row.
+    /// Adds an empty toolbar if the window has none.
     case unifiedInset
-    /// Leaves the title bar alone.
+    /// Restores title bar settings changed by this helper and removes any toolbar it added.
     case none
   }
 
@@ -38,6 +36,7 @@ public enum EffectUIWindow {
   /// When `backdrop` is not `.none`, the window is made non-opaque with a clear
   /// background and the backdrop view is placed behind `window.contentView`'s
   /// subviews. Pair with `EffectUIWindow.transparentRoot(_:)` in `customize(_:)`.
+  /// By default, outside clicks and unmodified Escape end text editing.
   public static func configure(
     _ window: NSWindow,
     backdrop: Backdrop = .none,
@@ -96,7 +95,6 @@ public enum EffectUIWindow {
     setBlurOnOutsideClick(settings.blurOnOutsideClick, state: state)
   }
 
-  // One shared local monitor while any window opts in; removed once none remain.
   private static func setBlurOnOutsideClick(_ enabled: Bool, state: WindowState) {
     if enabled {
       guard !state.blurRegistered else { return }
@@ -146,7 +144,6 @@ public enum EffectUIWindow {
     blurHooks = nil
   }
 
-  /// Undoes a modifier's window effects, unless another owner has taken over.
   fileprivate static func release(_ window: NSWindow, owner: ObjectIdentifier) {
     guard existingWindowState(for: window)?.owner == owner else { return }
     configureWindow(window, owner: nil, WindowSettings())
@@ -211,14 +208,12 @@ public enum EffectUIWindow {
     }
   }
 
-  // AppKit keeps a text field focused through clicks on views that cannot take
-  // focus, including React views. Resigning first responder makes React Native
-  // emit `topBlur`, keeping `@effect/ui-native`'s focus tracking in sync.
-  // Returns whether to consume the event.
+  // AppKit keeps text fields focused through clicks on non-focusable React views.
+  // Resigning first responder lets React Native emit `topBlur` and update ui-native's focus state.
+  // Consume Escape only when the editor resigns; always pass clicks through.
   private static func endEditing(_ window: NSWindow, for event: NSEvent) -> Bool {
     if event.type == .keyDown {
-      // 53 is kVK_Escape. Leave Escape to IME composition and to editors that
-      // refuse to resign.
+      // 53 is kVK_Escape. Preserve Escape during IME composition.
       guard event.keyCode == 53,
         event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
         window.firstResponder is NSText,
@@ -290,11 +285,11 @@ private final class WindowState {
 }
 
 public extension View {
-  /// Configures the hosting macOS window with an optional backdrop, unified
-  /// inset toolbar, and text-field blur on outside click or Escape.
+  /// Sets the hosting window's backdrop and toolbar, with text-field blur on
+  /// outside click or unmodified Escape enabled by default.
   ///
-  /// Window effects installed by this modifier are restored when the view
-  /// detaches from its window.
+  /// Detaching restores saved window settings and disables blur unless another
+  /// modifier or `configure` call has taken over the window.
   func effectUIWindow(
     backdrop: EffectUIWindow.Backdrop = .none,
     toolbar: EffectUIWindow.Toolbar = .none,
