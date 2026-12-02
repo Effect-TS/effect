@@ -292,3 +292,21 @@ describe("it.layer timeout finalizers", { concurrent: false, retry: 0, repeats: 
     ])
   })
 })
+
+describe("it.layer release timeout", { concurrent: false }, () => {
+  const events: Array<string> = []
+
+  describe("block", () => {
+    // Vitest reads the default when the release is registered, at run time.
+    beforeAll(() => vi.setConfig({ hookTimeout: 100 }))
+    afterAll(() => vi.resetConfig())
+
+    it.layer(Layer.effectDiscard(resource(events, "layer")), { timeout: 1000 })((it) => {
+      it.effect("uses the layer", () => Effect.void)
+    })
+  })
+
+  it("releases within the layer's timeout", () => {
+    assert.deepStrictEqual(events, ["layer:acquired", "layer:release:start", "layer:release:end"])
+  })
+})

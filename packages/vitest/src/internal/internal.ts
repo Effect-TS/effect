@@ -320,7 +320,9 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
     readonly timeout?: Duration.Input
     readonly excludeTestServices?: boolean
     readonly buildPerTest?: boolean
-  }
+  },
+  // Builds the enclosing block's services, so nested blocks reuse them from the memo map.
+  parent?: Effect.Effect<unknown>
 ): {
   (f: (it: Vitest.Vitest.MethodsNonLive<R, ExtraContext>) => void): void
   (
@@ -347,7 +349,8 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
   const suiteOptions = options?.concurrent === undefined ? {} : { concurrent: options.concurrent }
 
   const makeBlockMethods = (
-    provide: <A, E>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E>
+    provide: <A, E>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E>,
+    contextEffect?: Effect.Effect<unknown>
   ): Vitest.Vitest.MethodsNonLive<R, ExtraContext> =>
     makeItProxy(it, {
       effect: makeTester<R | Scope.Scope, ExtraContext>((effect) => provide(Effect.scoped(effect)), it),
@@ -365,7 +368,7 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
           // The services of a per-test block only exist during a test, so
           // blocks nested in it are built per test as well.
           buildPerTest: buildPerTest || nestedOptions?.buildPerTest === true
-        })
+        }, contextEffect)
       }
     })
 
@@ -387,8 +390,8 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
   }
 
   const scope = Effect.runSync(Scope.make())
-  const contextEffect = Layer.buildWithMemoMap(withTestEnv, memoMap, scope).pipe(
-    Effect.orDie,
+  const build = Effect.orDie(Layer.buildWithMemoMap(withTestEnv, memoMap, scope))
+  const contextEffect = (parent === undefined ? build : Effect.andThen(parent, build)).pipe(
     Effect.cached,
     Effect.runSync
   )
@@ -402,8 +405,9 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
     return runPromise(Scope.close(scope, Exit.void))
   }
 
-  const methods = makeBlockMethods((effect) =>
-    Effect.flatMap(contextEffect, (context) => Effect.provide(effect, context))
+  const methods = makeBlockMethods(
+    (effect) => Effect.flatMap(contextEffect, (context) => Effect.provide(effect, context)),
+    contextEffect
   )
 
   if (args.length === 1) {
@@ -412,24 +416,36 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
 
     args[0](methods)
 
-    const blockTasks = collectTasks(
-      currentSuite.tasks.filter((task) => !previousTasks.has(task)) as ReadonlyArray<CollectedTask>
-    )
-    if (blockTasks.length === 0) {
+    const added = currentSuite.tasks.filter((task) => !previousTasks.has(task))
+    if (added.length === 0) {
       V.afterAll(() => closeScope(), hookTimeout(options?.timeout))
       return
     }
 
-    const blockTaskSet = new Set(blockTasks)
+    // Nested suites are still collectors here and are collected after this
+    // block returns, so their tests are matched through their suites.
+    const blockTasks = new Set<V.TestContext["task"]["suite"] | V.TestContext["task"]>(
+      added.map((task) => task.type === "collector" ? task.suite : task)
+    )
+    const inBlock = (task: V.TestContext["task"]) => {
+      for (let current = task.suite; current !== undefined; current = current.suite) {
+        if (blockTasks.has(current)) {
+          return true
+        }
+      }
+      return blockTasks.has(task)
+    }
+    const tests = collectTasks(added as ReadonlyArray<CollectedTask>)
     // Vitest runs hooks once per retry and repeat attempt, so a test's last
-    // attempt cannot be counted. Blocks with such tests are released by `afterAll`.
-    const releaseAfterLastTest = !blockTasks.some(runsMoreThanOnce)
-    let remaining = blockTasks.length
+    // attempt cannot be counted, and nested suites release their own blocks
+    // after the last test. Such blocks are released by `afterAll`.
+    const releaseAfterLastTest = added.every((task) => task.type === "test") && !tests.some(runsMoreThanOnce)
+    let remaining = tests.length
 
     V.beforeEach(
       // Destructured so Vitest can parse the hook once the suite defines fixtures.
       ({ onTestFinished, signal, task }) => {
-        if (!blockTaskSet.has(task)) {
+        if (!inBlock(task)) {
           return
         }
         if (releaseAfterLastTest) {
@@ -438,7 +454,7 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
             if (remaining === 0) {
               return closeScope()
             }
-          })
+          }, hookTimeout(options?.timeout))
         }
         return runPromise(Effect.asVoid(contextEffect), { signal })
       },
