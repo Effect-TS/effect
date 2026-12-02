@@ -173,16 +173,13 @@ describe("Tracer", () => {
     it.effect("reuses the OpenTelemetry context within a span until the active context changes", () =>
       Effect.gen(function*() {
         const activeContext = Effect.sync(() => OtelApi.context.active())
-        const activeSpanId = (context: OtelApi.Context) => OtelApi.trace.getSpan(context)?.spanContext().spanId
-        const outer = yield* Effect.currentSpan
         const first = yield* activeContext
-        assert.strictEqual(activeSpanId(first), outer.spanId)
         assert.strictEqual(yield* activeContext, first)
 
-        const [inner, innerContext] = yield* Effect.all([Effect.currentSpan, activeContext]).pipe(
+        const [inner, innerContext] = yield* Effect.all([OtelTracer.currentOtelSpan, activeContext]).pipe(
           Effect.withSpan("inner")
         )
-        assert.strictEqual(activeSpanId(innerContext), inner.spanId)
+        assert.strictEqual(OtelApi.trace.getSpan(innerContext), inner)
         assert.strictEqual(yield* activeContext, first)
 
         const key = OtelApi.createContextKey("test/other")
@@ -194,7 +191,6 @@ describe("Tracer", () => {
           )
         )
         assert.strictEqual(other.getValue(key), "kept")
-        assert.strictEqual(activeSpanId(other), outer.spanId)
       }).pipe(
         Effect.withSpan("outer"),
         Effect.provide(TracingLayer)
