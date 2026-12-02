@@ -57,6 +57,7 @@ import * as Channel from "../Channel.ts"
 import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
+import * as Deferred from "../Deferred.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Equal from "../Equal.ts"
@@ -3149,13 +3150,15 @@ interface CacheInternals {
     parent?: queryCore.SpanContext | undefined
   ) => Effect.Effect<any, any>
   /**
-   * Fetches the entry when it is stale. Returns what completes once the fetch
-   * it started or joined settles, or `undefined` when it fetched nothing.
+   * Fetches the entry when it is stale. With `awaited`, returns what completes
+   * once the entry first goes quiet after the fetch it started or joined, or
+   * `undefined` when it fetched nothing.
    */
   readonly prefetch: (
     def: QueryDef,
     args: unknown,
-    fetcher: Fetcher
+    fetcher: Fetcher,
+    awaited?: boolean | undefined
   ) => Effect.Effect<void> | undefined
   /**
    * A list's load more. `resume` gets the pages and whether there is more
@@ -5126,8 +5129,8 @@ const buildCache = (
   const sharedFetches = new Set<Shared>()
   // The awaited sets still waiting on an entry.
   const awaits = new Set<Await>()
-  // Who hears when an entry's prefetch settles.
-  const prefetchAwaits = new Map<Entry, Set<() => void>>()
+  // Done when an awaited prefetch's entry first goes quiet.
+  const prefetchAwaits = new Map<Entry, Deferred.Deferred<void>>()
   // Hydrated entries whose query hasn't registered yet.
   let raw = new Map<string, Map<string, RawTuple>>()
   let hydratedAt = 0
@@ -5350,10 +5353,10 @@ const buildCache = (
   /** An entry that may have gone quiet leaves the awaited sets, and a set it empties is heard. */
   const checkAwaits = (entry: Entry): void => {
     if ((awaits.size === 0 && prefetchAwaits.size === 0) || owesRefetch(entry)) return
-    const listeners = prefetchAwaits.get(entry)
-    if (listeners !== undefined) {
+    const quiet = prefetchAwaits.get(entry)
+    if (quiet !== undefined) {
       prefetchAwaits.delete(entry)
-      for (const listener of listeners) listener()
+      Deferred.doneUnsafe(quiet, Exit.void)
     }
     if (awaits.size === 0) return
     for (const rec of Array.from(awaits)) {
@@ -6401,7 +6404,7 @@ const buildCache = (
       return getStored(entry, build)
     })
 
-  const prefetch: CacheInternals["prefetch"] = (def, args, fetcher) => {
+  const prefetch: CacheInternals["prefetch"] = (def, args, fetcher, awaited) => {
     if (disposed) return undefined
     const entry = ensureEntry(register(def), args)
     // Nothing under a live patch.
@@ -6420,16 +6423,10 @@ const buildCache = (
     resetIdle(entry)
     ensureFetch(entry, "prefetch", buildOf(fetcher))
     afterQuiet(entry)
-    if (!owesRefetch(entry)) return undefined
-    return Effect.callback<void>((resume) => {
-      if (disposed || !owesRefetch(entry)) return resume(Effect.void)
-      const listener = () => resume(Effect.void)
-      const listeners = prefetchAwaits.get(entry) ?? new Set()
-      prefetchAwaits.set(entry, listeners.add(listener))
-      return Effect.sync(() => {
-        listeners.delete(listener)
-      })
-    })
+    if (awaited !== true || !owesRefetch(entry)) return undefined
+    let quiet = prefetchAwaits.get(entry)
+    if (quiet === undefined) prefetchAwaits.set(entry, quiet = Deferred.makeUnsafe())
+    return Deferred.await(quiet)
   }
 
   const loadMore: CacheInternals["loadMore"] = (
@@ -7338,9 +7335,7 @@ const buildCache = (
     timers.clear()
     // A run's wait outlives no cache: its owner is closing too. A prefetch's waiters are let go.
     awaits.clear()
-    for (const listeners of prefetchAwaits.values()) {
-      for (const listener of listeners) listener()
-    }
+    for (const quiet of prefetchAwaits.values()) Deferred.doneUnsafe(quiet, Exit.void)
     prefetchAwaits.clear()
     // Disposal ends when every fetch has finished its cleanup.
     return Fiber.interruptAll(fetchFibers)

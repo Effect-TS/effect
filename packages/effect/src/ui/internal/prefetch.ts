@@ -139,7 +139,7 @@ export const declare = (
   }
   const unregister = register({
     routes: () => declared.declaration.routes,
-    run: (route, intent, waits) => {
+    run: (route, intent) => {
       if (!live()) return undefined
       const now = runtime.now()
       for (const [key, at] of ran) {
@@ -148,12 +148,12 @@ export const declare = (
       const printed = declared.declaration.routes.print(route)
       if (intent && ran.has(printed)) return undefined
       ran.set(printed, now)
-      if (waits === undefined) {
-        return runDeclaration(problems, runtime, inst, declared.declaration, route, intent, later, undefined)
+      if (intent) {
+        runDeclaration(problems, runtime, inst, declared.declaration, route, true, later, undefined)
+        return undefined
       }
-      const { check, wait } = walk(route, intent)
-      waits.push(wait)
-      return check
+      const { check, wait } = walk(route, false)
+      return check && { ...check, wait }
     },
     await: (route) => live() ? walk(route, true).wait : Effect.void
   })
@@ -200,7 +200,7 @@ const runDeclaration = (
   intent: boolean,
   later: Later,
   waits: Array<Effect.Effect<void>> | undefined
-): services.PrefetchCheck | undefined => {
+): Omit<services.PrefetchCheck, "wait"> | undefined => {
   // A declarer whose own Layer is still building, or failed, sees none of its queries yet.
   const envCtx = inst.env.ctx
   if (envCtx === undefined) return undefined
@@ -319,7 +319,8 @@ const walkPage = (
           const wait = cache.prefetch(
             def,
             entry.args,
-            fetcher.value as (args: any) => Effect.Effect<any, any>
+            fetcher.value as (args: any) => Effect.Effect<any, any>,
+            waits !== undefined
           )
           if (wait !== undefined) waits?.push(wait)
           walked.entries.set(runtime.entryKey(def.name, entry.argsKey), {

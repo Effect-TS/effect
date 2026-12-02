@@ -291,9 +291,10 @@ export interface Router {
   readonly intent: (href: string) => Effect.Effect<void>
   /**
    * Waits for the queries every mounted `Router.prefetch` declaration covering
-   * `route` fetched to settle, and its lazy components to load and walk. Joins
-   * the walk of the navigation to `route` while it is current; otherwise walks
-   * as an intent would, joining fetches and module loads already in flight. A
+   * `route` fetched to settle, and its lazy components to load and walk. While
+   * the navigation to `route` is current, a declaration it walked joins that
+   * walk; any other walks as an intent would, joining fetches and module loads
+   * already in flight. A
    * removed declaration adds no further wait. Interrupting the waiter leaves
    * the prefetches running.
    */
@@ -769,10 +770,11 @@ export class AwaitPrefetch extends Command.Service<AwaitPrefetch>()(
  *
  * **Details**
  *
- * Joins the walk of the navigation to `route` while it is current, so following
- * a push starts no duplicate fetches. Otherwise walks the declarations as an
- * intent would, joining fetches and module loads already in flight, which
- * covers Back and Forward, which run no declarations. Completes
+ * While the navigation to `route` is current, a declaration it walked joins
+ * that walk, so following a push starts no duplicate fetches. Any other
+ * declaration walks as an intent would, joining fetches and module loads
+ * already in flight, which covers Back and Forward and declarations mounted
+ * after the push. Completes
  * with `"ready"` when every participating query has settled (including
  * failures) and deferred lazy pages and children have walked; queries skipped
  * because their args wait on loaded data add no wait. Returns `"timedOut"` if
@@ -2198,20 +2200,11 @@ const build = (
       }
       return out
     }
-    /**
-     * Runs every declaration covering the location's route, and returns a navigation's checks.
-     * `waits` collects what completes once the walks' fetches and deferred walks settle.
-     */
-    const runDeclarations = (
-      location: {
-        readonly route: { readonly _tag: string }
-        readonly url: string
-      },
-      intent: boolean,
-      waits?: Array<Effect.Effect<void>>
-    ): Array<services.PrefetchCheck> => eachDeclarer(location, (declarer, route) => declarer.run(route, intent, waits))
-    // The wait of the last navigation that ran the declarations, which `awaitPrefetch` joins while it is current.
-    let walked: { readonly seq: number; readonly wait: Effect.Effect<void> } | undefined
+    // The waits of the last navigation that ran the declarations, by declarer, which `awaitPrefetch` joins
+    // while it is current.
+    let walked:
+      | { readonly seq: number; readonly waits: Map<services.Declarer, Effect.Effect<void>> }
+      | undefined
     /** Ends the checks of a navigation that won't settle: superseded, or the Router closed. */
     const dropChecks = () => {
       if (pending === undefined) return
@@ -2356,9 +2349,15 @@ const build = (
       for (const root of roots) root.navigated()
       const runs = next.action === "push" ||
         (next.action === "replace" && !mode.quiet)
-      const waits: Array<Effect.Effect<void>> = []
-      const checks = runs ? runDeclarations(next, false, waits) : []
-      if (runs) walked = { seq: next.seq, wait: Effect.all(waits, { discard: true }) }
+      const waits = new Map<services.Declarer, Effect.Effect<void>>()
+      const checks = runs
+        ? eachDeclarer(next, (declarer, route) => {
+          const check = declarer.run(route, false)
+          if (check !== undefined) waits.set(declarer, check.wait)
+          return check
+        })
+        : []
+      if (runs) walked = { seq: next.seq, waits }
       const from = pathnameOf(current.url)
       current = next
       const previous = pending
@@ -2777,16 +2776,17 @@ const build = (
           // value are one route. The current route is already mounted.
           const printed = routes.print(found.value.route)
           if (printed === routes.print(current.route)) return
-          runDeclarations({ route: found.value.route, url: printed }, true)
+          eachDeclarer({ route: found.value.route, url: printed }, (declarer, route) => declarer.run(route, true))
         }),
       awaitPrefetch: (route) =>
         Effect.suspend(() => {
           const url = routes.print(route)
-          // Walking the current navigation's route again would refetch what it just fetched.
-          if (walked?.seq === current.seq && url === routes.print(current.route)) return walked.wait
-          return Effect.all(eachDeclarer({ route, url }, (declarer, route) => declarer.await(route)), {
-            discard: true
-          })
+          // A declarer that walked the current navigation isn't walked again: it would refetch what it just fetched.
+          const joined = walked?.seq === current.seq && url === routes.print(current.route) ? walked.waits : undefined
+          return Effect.all(
+            eachDeclarer({ route, url }, (declarer, route) => joined?.get(declarer) ?? declarer.await(route)),
+            { discard: true }
+          )
         })
     }
     engines.set(router, {
