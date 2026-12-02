@@ -104,3 +104,22 @@ describe("Quantity compiled profiles", () => {
     strictEqual(write(Quantity.decodeUnsafe("1234.5 €", V), p), "1 234,5 €")
   })
 })
+
+describe("Quantity compiled writers, installed", () => {
+  // A generated writer is named `write`: a source that does not compile would leave the interpreted one silently
+  it("installs generated code for the options it covers", () => {
+    for (
+      const options of [
+        {},
+        { decimal: ",", group: "." },
+        { ...Quantity.notations.fr, precision: { scale: 2, mode: "half-even" } },
+        { group: ",", precision: { scale: 3, minimum: 1, mode: "floor" } },
+        { unit: "base" }
+      ] as const
+    ) {
+      const codec = Quantity.codec(V, options as any)
+      QuantityCompiler.compile(codec)
+      strictEqual((codec as any).writer?.name, "write", JSON.stringify(options))
+    }
+  })
+})

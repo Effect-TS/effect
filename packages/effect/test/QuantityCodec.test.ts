@@ -500,3 +500,46 @@ describe("encoders and decoders", () => {
     assertTrue(Result.isSuccess(Quantity.makeCodec(Billing, JSON.parse(`{ "decimal": "," }`))))
   })
 })
+
+describe("writing plain amounts", () => {
+  it("writes every safe integer at every exponent as BigDecimal does", () => {
+    const plain = Quantity.vocabulary({ EUR: { "€": 0 } })
+    fc.assert(
+      fc.property(
+        fc.oneof(fc.maxSafeInteger(), fc.integer({ min: -1_000_000, max: 1_000_000 })),
+        fc.integer({ min: -15, max: 0 }),
+        (digits, exponent) => {
+          const amount = BigDecimal.make(BigInt(digits), -exponent)
+          const text = write(Quantity.make(amount, plain.units["€"]), plain)
+          strictEqual(text, `${BigDecimal.format(BigDecimal.normalize(amount))} €`)
+        }
+      ),
+      { numRuns: 20_000 }
+    )
+  })
+})
+
+describe("writing grouped amounts", () => {
+  it("reads back every safe integer at every exponent, in every grouping", () => {
+    const plain = Quantity.vocabulary({ EUR: { "€": 0 } })
+    const codecs = [
+      Quantity.codec(plain, Quantity.notations.fr),
+      Quantity.codec(plain, Quantity.notations.de),
+      Quantity.codec(plain, Quantity.notations.in)
+    ]
+    fc.assert(
+      fc.property(
+        fc.oneof(fc.maxSafeInteger(), fc.integer({ min: -10_000_000, max: 10_000_000 })),
+        fc.integer({ min: -15, max: 0 }),
+        fc.constantFrom(...codecs),
+        (digits, exponent, codec) => {
+          const q = Quantity.make(BigDecimal.make(BigInt(digits), -exponent), plain.units["€"])
+          const text = write(q, codec)
+          const back = Quantity.decode(text, codec)
+          assertTrue(Result.isSuccess(back) && Equal.equals(back.success, q), text)
+        }
+      ),
+      { numRuns: 20_000 }
+    )
+  })
+})

@@ -2,7 +2,7 @@
  * Compiles the writers of `Quantity` encoders: the same text, written by code
  * specialized to each encoder's options.
  *
- * Encoders are interpreted by default. `compile` generates a encoder's writer
+ * Encoders are interpreted by default. `compile` generates an encoder's writer
  * at runtime, falling back to the interpreter where dynamic code is refused;
  * `compileModule` generates the source of a module that installs compiled
  * writers with no dynamic code, for environments that refuse it. Code that
@@ -51,7 +51,7 @@ const writerSource = (notation: Quantity.Notation): string | undefined => {
     }`
   const group = notation.group
   const integer = group === ""
-    ? `out += f === 0 ? t : t.slice(0, w)`
+    ? `out += t`
     : `let i = w % 3 || 3
       out += t.slice(0, i)
       for (; i < w; i += 3) out += ${literal(group)} + t.slice(i, i + 3)`
@@ -59,26 +59,42 @@ const writerSource = (notation: Quantity.Notation): string | undefined => {
   return function write(self) {
     const chosen = ${chosen}
     let e = resolved.get(chosen)
-    if (e === undefined) { e = R.resolve(lexicon, chosen); if (resolved.size < 1024) resolved.set(chosen, e) }
+    if (e === undefined) {
+      const r = R.resolve(lexicon, chosen)
+      // What follows the amount, joined once
+      e = [r[0], r[1] === undefined ? "" : ${literal(notation.space)} + r[1]]
+      if (resolved.size < 1024) resolved.set(chosen, e)
+    }
     const d = self.digits
     if (typeof d !== "number") return R.fallback(lexicon, self)
     const x = self.exponent + self.unit.scale - e[0].scale
     ${rounding}
     const negative = c < 0
-    let t = String(negative ? -c : c)
-    if (f > 0 && t.length <= f) t = "0".repeat(f - t.length + 1) + t
-    const w = t.length - f
+    const m = negative ? -c : c
+    // Whole and fractional parts by exact integer arithmetic: no digit string to slice
+    let whole = m, fraction = 0
+    if (f > 0) {
+      if (f > 15) return R.fallback(lexicon, self)
+      const p = R.powersOfTen[f]
+      whole = Math.trunc(m / p)
+      fraction = m - whole * p
+      if (fraction < 0) { whole -= 1; fraction += p } else if (fraction >= p) { whole += 1; fraction -= p }
+    }
+    const t = \`\${whole}\`
+    const w = t.length
     let out = negative ? "-" : ""
     ${integer}
-    if (f > 0) out += ${literal(notation.decimal)} + t.slice(w)
-    return e[1] === undefined ? out : out + ${literal(notation.space)} + e[1]
+    if (f > 0) out += ${
+    literal(notation.decimal)
+  } + (fraction >= R.powersOfTen[f - 1] ? \`\${fraction}\` : \`\${fraction}\`.padStart(f, "0"))
+    return out + e[1]
   }`
 }
 
 let compilable: boolean | undefined = undefined
 
 /**
- * Compiles a encoder's writer at runtime: the same text, written by code
+ * Compiles an encoder's writer at runtime: the same text, written by code
  * specialized to the encoder's options.
  *
  * **When to use**
@@ -95,7 +111,7 @@ let compilable: boolean | undefined = undefined
  * negative scale), the encoder keeps its interpreted writer. Amounts beyond
  * plain numbers are written by the interpreter in either case.
  *
- * **Example** (Compiling a encoder)
+ * **Example** (Compiling an encoder)
  *
  * ```ts import.meta.vitest
  * import { BigDecimal, Quantity, QuantityCompiler, Result } from "effect"

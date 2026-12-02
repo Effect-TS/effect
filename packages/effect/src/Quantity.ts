@@ -3668,7 +3668,47 @@ export const sumByDimension = (quantities: Iterable<Quantity>): Array<Quantity> 
 
 // Writes `digits × 10^exponent` with the notation's separators
 // Writes `digits × 10^exponent` with the notation's separators, building only the result
+// Integer digits in the notation's groups: of three, or Indian (two, then the last three)
+const groupDigits = (integer: string, notation: Notation): string => {
+  const group = notation.group
+  const size = integer.length
+  if (group === "" || size <= 3) return integer
+  let out: string
+  if (notation.grouping === "indian") {
+    const head = size - 3
+    let end = head % 2 || 2
+    out = integer.slice(0, end)
+    for (; end < head; end += 2) out += group + integer.slice(end, end + 2)
+    return out + group + integer.slice(head)
+  }
+  let end = size % 3 || 3
+  out = integer.slice(0, end)
+  for (; end < size; end += 3) out += group + integer.slice(end, end + 3)
+  return out
+}
+
 const writeAmount = (digits: Digits, exponent: number, notation: Notation): string => {
+  if (typeof digits === "number" && exponent < 0 && exponent >= -15) {
+    // Whole and fractional parts by exact integer arithmetic: only the whole part is sliced, into groups
+    const magnitude = digits < 0 ? -digits : digits
+    const p = powersOfTen[-exponent]
+    let whole = Math.trunc(magnitude / p)
+    let fraction = magnitude - whole * p
+    if (fraction < 0) {
+      whole -= 1
+      fraction += p
+    } else if (fraction >= p) {
+      whole += 1
+      fraction -= p
+    }
+    const integer = groupDigits(`${whole}`, notation)
+    const fractionText = fraction >= powersOfTen[-exponent - 1]
+      ? `${fraction}`
+      : `${fraction}`.padStart(-exponent, "0")
+    return digits < 0
+      ? `-${integer}${notation.decimal}${fractionText}`
+      : `${integer}${notation.decimal}${fractionText}`
+  }
   const negative = digits < 0
   const text = String(negative ? -digits : digits)
   const length = text.length
@@ -3683,23 +3723,7 @@ const writeAmount = (digits: Digits, exponent: number, notation: Notation): stri
   } else {
     // The integer digits, padded with the exponent's zeros, in chunks of three after the first
     const integer = exponent > 0 ? text + "0".repeat(exponent) : whole === length ? text : text.slice(0, whole)
-    if (group === "") {
-      out += integer
-    } else {
-      const size = integer.length
-      if (notation.grouping === "indian" && size > 3) {
-        // Groups of two, then the last three digits
-        const head = size - 3
-        let end = head % 2 || 2
-        out += integer.slice(0, end)
-        for (; end < head; end += 2) out += group + integer.slice(end, end + 2)
-        out += group + integer.slice(head)
-      } else {
-        let end = size % 3 || 3
-        out += integer.slice(0, end)
-        for (; end < size; end += 3) out += group + integer.slice(end, end + 3)
-      }
-    }
+    out += groupDigits(integer, notation)
   }
   if (exponent < 0) {
     out += notation.decimal
@@ -3775,6 +3799,25 @@ const resolveUnit = (lexicon: Lexicon, unit: Unit): readonly [Unit, string | und
 // Digits without separators: the common case, with no grouping work at all
 const plainAmount = (decimal: string) => (digits: Digits, exponent: number): string => {
   if (exponent === 0) return String(digits)
+  if (typeof digits === "number" && exponent < 0 && exponent >= -15) {
+    // Whole and fractional parts by exact integer arithmetic: no digit string to slice
+    const magnitude = digits < 0 ? -digits : digits
+    const p = powersOfTen[-exponent]
+    // The quotient rounded by the division is corrected: products of safe integers stay exact
+    let whole = Math.trunc(magnitude / p)
+    let fraction = magnitude - whole * p
+    if (fraction < 0) {
+      whole -= 1
+      fraction += p
+    } else if (fraction >= p) {
+      whole += 1
+      fraction -= p
+    }
+    const fractionText = fraction >= powersOfTen[-exponent - 1]
+      ? `${fraction}`
+      : `${fraction}`.padStart(-exponent, "0")
+    return digits < 0 ? `-${whole}${decimal}${fractionText}` : `${whole}${decimal}${fractionText}`
+  }
   const negative = digits < 0
   const text = String(negative ? -digits : digits)
   const sign = negative ? "-" : ""
@@ -3829,7 +3872,7 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
     ? (self) => compactUnit(lexicon, self) ?? uncheckedUnit(self.unit.dimension, 0)
     : (self) => preferredUnit(lexicon, choice, self.unit)
   // Per unit written: the unit, its token, and its dimension's precision, found once
-  const resolved = new Map<Unit, readonly [Unit, string | undefined, Precision | undefined]>()
+  const resolved = new Map<Unit, readonly [Unit, string | undefined, Precision | undefined, string]>()
   const space = notation.space
   const before = notation.position === "before"
   const parentheses = notation.negative === "parentheses"
@@ -3852,12 +3895,14 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
       const [unit, token] = resolveUnit(lexicon, chosen)
       // The symbol a codec chose for the dimension, rather than the first alias of its unit
       const named = typeof choice === "object" && unit === chosen ? chosenToken(choice, unit) : undefined
-      entry = [unit, named ?? token, precisionFor(notation, unit.dimension)]
+      const written = named ?? token
+      // What follows the amount, joined once: one concatenation per quantity written
+      entry = [unit, written, precisionFor(notation, unit.dimension), written === undefined ? "" : space + written]
       if (resolved.size < parsedLimit) resolved.set(chosen, entry)
     }
     const amount = amountOf(self.digits, exponentIn(self, entry[0]), entry[2])
     if (!usual) return layout(amount, entry[1])
-    return entry[1] === undefined ? amount : amount + space + entry[1]
+    return entry[1] === undefined ? amount : amount + entry[3]
   }
 }
 
