@@ -3424,13 +3424,18 @@ type ToolkitOptions<Tools extends Record<string, Tool.Any>, Names extends keyof 
  * client for input with an `input_required` result. Protocols without client
  * input reject it, as they do for `addTool`.
  *
+ * Tools whose success JSON Schema has a top-level `type: "string"` omit
+ * `outputSchema` and `structuredContent`, returning one plain-text block by
+ * default. Other schema roots, including `anyOf`, retain their protocol's
+ * output behavior. Wrap strings in a `Schema.Struct` for typed results.
+ *
  * A tool's `toModelOutput` supplies the `content` of successful calls while
- * `structuredContent` keeps the encoded result; parts an older protocol
- * revision cannot carry are sent as text. A `content` mapper takes precedence
- * over `toModelOutput`, converting the decoded success value to native MCP
- * blocks. Mapped tools omit `outputSchema` and successful calls omit
- * `structuredContent`. Failures bypass both. Use only block types supported by
- * the negotiated protocol revision in a `content` mapper.
+ * `structuredContent` keeps the encoded result of other tools; parts an
+ * older protocol revision cannot carry are sent as text. A `content` mapper
+ * takes precedence over `toModelOutput`, converting the decoded success value
+ * to native MCP blocks. Mapped tools omit `outputSchema` and successful calls
+ * omit `structuredContent`. Failures bypass both. Use only block types
+ * supported by the negotiated protocol revision in a `content` mapper.
  *
  * **Example** (Registering an image tool)
  *
@@ -3558,6 +3563,8 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
     const content = options?.content
     const mapper = content && Object.hasOwn(content, tool.name) ? content[tool.name as Names] : undefined
     const absentResult = isAbsentAst(SchemaAST.toEncoded(tool.successSchema.ast))
+    const successJsonSchema = mapper || absentResult ? undefined : toolJsonSchema(tool.successSchema, false)
+    const textResult = successJsonSchema?.type === "string"
     // Decoding copies a caller-owned raw schema, so later mutation does not change the descriptor.
     const inputSchema = rawJsonSchema === undefined
       ? toolJsonSchema(tool.parametersSchema, strict)
@@ -3573,7 +3580,7 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
       title,
       description: Tool.getDescription(tool),
       inputSchema: inputSchema as McpSchema.ToolJson,
-      outputSchema: mapper || absentResult ? undefined : toolJsonSchema(tool.successSchema, false),
+      outputSchema: textResult ? undefined : successJsonSchema,
       annotations: {
         ...(title !== undefined ? { title } : undefined),
         readOnlyHint,
@@ -3630,7 +3637,7 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
                   new CallToolResult({
                     isError: false,
                     // Revisions that drop string structuredContent would also unquote a matching text block.
-                    structuredContent: encoded === undefined ||
+                    structuredContent: textResult || encoded === undefined ||
                         (typeof encoded === "string" && protocolVersion < "2026-07-28")
                       ? undefined
                       : encoded,
@@ -3641,6 +3648,8 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
               return Effect.succeed(
                 encoded === undefined
                   ? new CallToolResult({ isError: false, content: [] })
+                  : textResult && typeof encoded === "string"
+                  ? new CallToolResult({ isError: false, content: [{ type: "text", text: encoded }] })
                   : successResult(encoded)
               )
             }
@@ -3754,13 +3763,18 @@ const toolJsonSchema = (schema: Schema.Constraint, strict: boolean): JsonSchema.
  * client for input with an `input_required` result. Protocols without client
  * input reject it, as they do for `addTool`.
  *
+ * Tools whose success JSON Schema has a top-level `type: "string"` omit
+ * `outputSchema` and `structuredContent`, returning one plain-text block by
+ * default. Other schema roots, including `anyOf`, retain their protocol's
+ * output behavior. Wrap strings in a `Schema.Struct` for typed results.
+ *
  * A tool's `toModelOutput` supplies the `content` of successful calls while
- * `structuredContent` keeps the encoded result; parts an older protocol
- * revision cannot carry are sent as text. A `content` mapper takes precedence
- * over `toModelOutput`, converting the decoded success value to native MCP
- * blocks. Mapped tools omit `outputSchema` and successful calls omit
- * `structuredContent`. Failures bypass both. Use only block types supported by
- * the negotiated protocol revision in a `content` mapper.
+ * `structuredContent` keeps the encoded result of other tools; parts an
+ * older protocol revision cannot carry are sent as text. A `content` mapper
+ * takes precedence over `toModelOutput`, converting the decoded success value
+ * to native MCP blocks. Mapped tools omit `outputSchema` and successful calls
+ * omit `structuredContent`. Failures bypass both. Use only block types
+ * supported by the negotiated protocol revision in a `content` mapper.
  *
  * **Example** (Providing an image tool as a layer)
  *

@@ -252,17 +252,38 @@ The toolkit is then transformed into a layer defining the interface of the tools
 each tool definition to its concrete logic. Finally, the completed toolkit layer can be merged with
 other registrations and passed to the server.
 
-A tool result is sent to the client in its JSON encoding, the same encoding its advertised
-`outputSchema` describes. For example, a `Schema.Date` field is sent as an ISO string and a
-`Schema.Void` field as `null`. Declared failures are sent as text in the JSON encoding of their
-`failure` schema. In the default `"error"` failure mode, a declared `Error` with a non-empty
-`message` is sent as that message instead, while `McpSchema.InvalidParams` follows the same
-invalid-input path as `McpServer.addTool` and parameter validation whether or not the tool
-declares it.
+A tool result is sent to the client in its JSON encoding. For example, a `Schema.Date` field
+is sent as an ISO string and a `Schema.Void` field as `null`. Tools with a string schema root have a
+[plain-text output contract](#migrate-clients-of-string-tools).
+
+Declared failures are sent as text in the JSON encoding of their `failure` schema. In the default
+`"error"` failure mode, a declared `Error` with a non-empty `message` is sent as that message
+instead. `McpSchema.InvalidParams` follows the same invalid-input path as `McpServer.addTool`
+and parameter validation whether or not the tool declares it.
 
 In `tools/list`, an explicit `Tool.Destructive` value takes precedence. Otherwise,
 `destructiveHint` is `false` when `Tool.Readonly` is `true`, and `true` when `Tool.Readonly`
 is `false` or unset.
+
+### Migrate clients of string tools
+
+A Toolkit tool whose success JSON Schema has a top-level `type: "string"`, such as
+`Schema.String`, advertises no `outputSchema` and returns one plain-text block without
+`structuredContent` by default on every protocol revision. Markdown and prose reach the model unescaped.
+Other schema roots, including `anyOf` unions of strings, retain their protocol's output behavior.
+
+On revision 2026-07-28, clients that previously read these strings from `structuredContent`
+must migrate:
+
+- Omit `schema` when calling `McpClient.callTool`. Passing `Schema.String` now causes a
+  `ValidationError` because `structuredContent` is absent.
+- Check `isError` before reading a successful result's text from `content[0].text`.
+- With `toModelOutput`, inspect the returned `content` blocks instead of assuming one text block.
+  They may contain several blocks, non-text blocks, or text that differs from the encoded result.
+
+If clients need the original typed value, wrap the tool's success schema in a `Schema.Struct`
+and return the corresponding object. Clients can then pass that struct as `schema` to
+`McpClient.callTool`.
 
 ### Tools known per request
 

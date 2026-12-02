@@ -1654,7 +1654,7 @@ describe("McpServer", () => {
             Effect.provideService(RegistrationLabel, "invocation")
           )
           assert.strictEqual(result.isError, false)
-          assert.strictEqual(result.structuredContent, expectedOwner)
+          assert.deepStrictEqual(result.content, [{ type: "text", text: expectedOwner }])
         }))
     })
 
@@ -1947,7 +1947,7 @@ describe("McpServer", () => {
           arguments: { value: "ok", typo: true }
         }).pipe(Effect.provideService(McpSchema.McpServerClient, directClient))
 
-        assert.strictEqual(result.structuredContent, "ok")
+        assert.deepStrictEqual(result.content, [{ type: "text", text: "ok" }])
       }))
 
     it.effect("reports all non-strict parameter errors while ignoring unknown keys", () =>
@@ -2868,7 +2868,7 @@ describe("McpServer", () => {
     it.effect("uses toModelOutput parts as tool result content while preserving structuredContent", () =>
       Effect.gen(function*() {
         const client = yield* McpTest.makeClient(modelOutputLayer, {
-          protocols: [McpProtocol.v2025_06_18]
+          protocols: [McpProtocol.v2026_07_28]
         })
 
         const result = yield* client.callTool({ name: "ModelOutputTool", arguments: {} })
@@ -2889,6 +2889,7 @@ describe("McpServer", () => {
         ])
 
         const quoted = yield* client.callTool({ name: "QuotedModelOutputTool", arguments: {} })
+        assert.isUndefined(quoted.structuredContent)
         assert.deepStrictEqual(quoted.content, [{ type: "text", text: "\"hello\"" }])
       }))
 
