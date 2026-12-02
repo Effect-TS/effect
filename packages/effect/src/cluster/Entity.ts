@@ -35,6 +35,7 @@ import * as RpcServer from "../rpc/RpcServer.ts"
 import type * as Schedule from "../Schedule.ts"
 import { Scope } from "../Scope.ts"
 import * as Stream from "../Stream.ts"
+import * as Tracer from "../Tracer.ts"
 import type {
   AlreadyProcessingMessage,
   EntityNotAssignedToRunner,
@@ -401,16 +402,20 @@ const Proto = {
       const queue = yield* Queue.make<Envelope.Request<Rpcs>>()
 
       // create the rpc handlers for the entity
+      const spans = new WeakMap<Envelope.Request<any>, Tracer.AnySpan>()
       const handler = (envelope: any) =>
-        Effect.callback<any, any>((resume) => {
-          Queue.offerUnsafe(queue, envelope)
-          resumes.set(envelope, resume)
+        Effect.withFiber((fiber) => {
+          const span = Context.getOrUndefined(fiber.context, Tracer.ParentSpan)
+          if (span !== undefined) {
+            spans.set(envelope, span)
+          }
+          return Effect.callback<any, any>((resume) => {
+            Queue.offerUnsafe(queue, envelope)
+            resumes.set(envelope, resume)
+          })
         })
       const streamHandler = (envelope: any) =>
-        Effect.callback<any, any>((resume) => {
-          Queue.offerUnsafe(queue, envelope)
-          resumes.set(envelope, resume)
-        }).pipe(
+        handler(envelope).pipe(
           Effect.map((streamOrQueue) =>
             Stream.isStream(streamOrQueue) ? streamOrQueue : Stream.fromQueue(streamOrQueue)
           ),
@@ -436,7 +441,11 @@ const Proto = {
         succeed: (request, value) => complete(request, Exit.succeed(value)),
         fail: (request, error) => complete(request, Exit.fail(error)),
         failCause: (request, cause) => complete(request, Exit.failCause(cause)),
-        complete
+        complete,
+        withParentSpan: (request) => {
+          const span = spans.get(request)
+          return span ? Effect.withParentSpan(span, { captureStackTrace: false }) : identity
+        }
       }
 
       // fork the behaviour into the layer scope
@@ -591,6 +600,20 @@ export interface Replier<Rpcs extends Rpc.Any> {
     request: Envelope.Request<R>,
     exit: Exit.Exit<Replier.Success<R>, Rpc.Error<R>>
   ) => Effect.Effect<void>
+
+  /**
+   * Runs an effect with the request's RPC server span as its parent span.
+   *
+   * **Details**
+   *
+   * Returns the effect unchanged when the request has no captured span (for
+   * example when tracing is disabled). For unary requests, work run after
+   * replying still uses that span even though it has already ended; for
+   * streaming `Dequeue` replies, the span stays open until the stream ends.
+   */
+  readonly withParentSpan: <R extends Rpcs>(
+    request: Envelope.Request<R>
+  ) => <A, E, ER>(effect: Effect.Effect<A, E, ER>) => Effect.Effect<A, E, ER>
 }
 
 /**

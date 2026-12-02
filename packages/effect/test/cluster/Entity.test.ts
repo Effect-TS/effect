@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
-import { type Cause, Deferred, Effect, Exit, Fiber, Option, Queue, Schema, Scope, Stream } from "effect"
-import { Entity, ShardingConfig } from "effect/cluster"
+import { type Cause, Deferred, Effect, Exit, Fiber, Option, Queue, Schema, Scope, Stream, Tracer } from "effect"
+import { Entity, type Envelope, ShardingConfig } from "effect/cluster"
 import { CurrentActivationScope } from "effect/cluster/internal/entityActivation"
 import { Rpc } from "effect/rpc"
 import { CallerId, ContextBleedEntity, ContextBleedLayer, TestEntity, TestEntityLayer, User } from "./TestEntity.ts"
@@ -183,6 +183,115 @@ describe.concurrent("Entity", () => {
         )
         assert.deepEqual(results, [1, 2, 3])
       }).pipe(Effect.provide(TestShardingConfig)))
+
+    it.effect("propagates the request server span via replier.withParentSpan", () => {
+      const spans: Array<Tracer.NativeSpan> = []
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options)
+          spans.push(span)
+          return span
+        }
+      })
+      return Effect.gen(function*() {
+        const AddItem = Rpc.make("AddItem", { success: Schema.String })
+        const Watch = Rpc.make("Watch", { success: Schema.Number, stream: true })
+        const TracedEntity = Entity.make("TracedEntity", [AddItem, Watch])
+
+        const layer = TracedEntity.toLayerQueue((mailbox, replier) =>
+          Effect.gen(function*() {
+            while (true) {
+              const req = yield* Queue.take(mailbox)
+              if (req.tag === "AddItem") {
+                const addReq = req as Envelope.Request<typeof AddItem>
+                yield* Effect.withSpan(Effect.void, "check stock").pipe(
+                  replier.withParentSpan(addReq)
+                )
+                yield* replier.succeed(addReq, "ok")
+              } else {
+                const watchReq = req as Envelope.Request<typeof Watch>
+                const q = yield* Queue.make<number, Cause.Done>()
+                yield* replier.succeed(watchReq, q)
+                yield* Effect.withSpan(Queue.offer(q, 1), "emit chunk").pipe(
+                  replier.withParentSpan(watchReq)
+                )
+                yield* Queue.end(q)
+              }
+            }
+          }) as Effect.Effect<never>
+        )
+
+        const makeClient = yield* Entity.makeTestClient(TracedEntity, layer).pipe(
+          Effect.withSpan("build")
+        )
+        const client = yield* makeClient("cart-1")
+
+        const reply = yield* client.AddItem().pipe(Effect.withSpan("caller-unary"))
+        assert.strictEqual(reply, "ok")
+
+        const chunks: Array<number> = []
+        yield* client.Watch().pipe(
+          Stream.runForEach((n) => Effect.sync(() => chunks.push(n))),
+          Effect.withSpan("caller-stream")
+        )
+        assert.deepEqual(chunks, [1])
+
+        const addServerSpan = spans.find((s) => s.name === "AddItem" && s.kind === "server")
+        const checkStockSpan = spans.find((s) => s.name === "check stock")
+        assert.isDefined(addServerSpan)
+        assert.isDefined(checkStockSpan)
+        assert.strictEqual(Option.getOrUndefined(checkStockSpan.parent)?.spanId, addServerSpan.spanId)
+
+        const watchServerSpan = spans.find((s) => s.name === "Watch" && s.kind === "server")
+        const emitChunkSpan = spans.find((s) => s.name === "emit chunk")
+        assert.isDefined(watchServerSpan)
+        assert.isDefined(emitChunkSpan)
+        assert.strictEqual(Option.getOrUndefined(emitChunkSpan.parent)?.spanId, watchServerSpan.spanId)
+      }).pipe(
+        Effect.withTracer(tracer),
+        Effect.provide(TestShardingConfig)
+      )
+    })
+
+    it.effect("leaves the effect unchanged when request tracing is disabled", () => {
+      const spans: Array<Tracer.NativeSpan> = []
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options)
+          spans.push(span)
+          return span
+        }
+      })
+      return Effect.gen(function*() {
+        const Untraced = Rpc.make("Untraced", { success: Schema.String }).annotate(Rpc.TracingEnabled, "none")
+        const UntracedEntity = Entity.make("UntracedEntity", [Untraced])
+
+        const layer = UntracedEntity.toLayerQueue((mailbox, replier) =>
+          Effect.gen(function*() {
+            while (true) {
+              const req = yield* Queue.take(mailbox)
+              yield* Effect.withSpan(Effect.void, "untraced work").pipe(
+                replier.withParentSpan(req)
+              )
+              yield* replier.succeed(req, "done")
+            }
+          }) as Effect.Effect<never>
+        )
+
+        const makeClient = yield* Entity.makeTestClient(UntracedEntity, layer)
+        const client = yield* makeClient("entity-1")
+        const reply = yield* client.Untraced()
+        assert.strictEqual(reply, "done")
+
+        assert.isUndefined(spans.find((s) => s.name === "Untraced"))
+        const workSpan = spans.find((s) => s.name === "untraced work")
+        assert.isDefined(workSpan)
+        assert.isTrue(Option.isNone(workSpan.parent))
+      }).pipe(
+        Effect.withTracer(tracer),
+        Effect.provide(TestShardingConfig)
+      )
+    })
   })
 })
 
