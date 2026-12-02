@@ -50,11 +50,15 @@ const asList = Test.suite("math", [
 
 const asBlock = Test.suite("math", function*() {
   yield* Test.test("adds", Effect.void)
+
   for (const n of inputs) yield* Test.test(`doubles ${n}`, Effect.void)
+
   yield* Test.suite("division", function*() {
     yield* Test.test("by zero", Effect.void).pipe(Test.tag("edge"))
   })
+
   yield* Test.prop("commutes", [Schema.Int, Schema.Int], ([a, b]) => a + b === b + a)
+
   yield* existing
 }).pipe(Test.tag("math"), Test.timeout("5 seconds"))
 
@@ -79,6 +83,7 @@ export const suiteBlocks = Test.suite("Test.suite with a block", function*() {
     let runs = 0
     const spec = Test.suite("s", function*() {
       runs++
+
       yield* Test.test("a", Effect.void)
     })
     assert.strictEqual(runs, 1)
@@ -94,6 +99,7 @@ export const suiteBlocks = Test.suite("Test.suite with a block", function*() {
       })
     const spec = Test.suite("s", function*() {
       yield* read("a")
+
       yield* Test.suite("nested", function*() {
         yield* read("b")
       })

@@ -37,6 +37,7 @@ const withDynamic = (log: Array<string>) =>
       yield* Effect.addFinalizer(() => Effect.sync(() => log.push("closed")))
       return Test.suite(function*() {
         yield* Test.test("x", Effect.sync(() => log.push("x")))
+
         yield* Test.test("y", Effect.sync(() => log.push("y"))).pipe(Test.tag("slow"))
       })
     })
