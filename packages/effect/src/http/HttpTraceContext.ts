@@ -1,14 +1,19 @@
 /**
- * HTTP propagation helpers for Effect tracing context.
+ * HTTP propagation helpers for trace context and W3C baggage.
  *
  * This module converts Effect `Tracer.Span` values into outbound trace headers
  * and decodes inbound propagation headers into `Tracer.ExternalSpan` parents.
  * HTTP clients use it to continue the current span across outgoing requests, and
  * server middleware uses it to parent request spans from upstream services.
  *
+ * It also encodes and decodes the W3C `baggage` header, and holds the current
+ * baggage in `CurrentBaggage`. `HttpMiddleware.baggage` reads it from
+ * requests and `HttpClient.withBaggage` forwards it.
+ *
  * @stability unstable
  * @since 4.0.0
  */
+import * as Context from "../Context.ts"
 import * as Option from "../Option.ts"
 import * as Tracer from "../Tracer.ts"
 import * as Headers from "./Headers.ts"
@@ -178,3 +183,148 @@ export const w3c: FromHeaders = (headers) => {
     }
   }
 }
+
+/**
+ * One W3C baggage member, keyed by its name in a `Baggage` map.
+ *
+ * **Details**
+ *
+ * `value` is percent-decoded. `properties` is the raw text after the first
+ * `;`, such as `ttl=30`, and is forwarded unchanged.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export interface BaggageEntry {
+  readonly value: string
+  readonly properties?: string | undefined
+}
+
+/**
+ * W3C baggage entries keyed by member name.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export type Baggage = ReadonlyMap<string, BaggageEntry>
+
+/**
+ * Context reference for the baggage of the current request.
+ *
+ * **When to use**
+ *
+ * Use to read propagated values, such as a tenant id, in handlers and business
+ * logic without adding a service requirement.
+ *
+ * **Details**
+ *
+ * Defaults to an empty map. `HttpMiddleware.baggage` sets it from the incoming
+ * `baggage` header, and `HttpClient.withBaggage` sends it with outgoing
+ * requests.
+ *
+ * **Gotchas**
+ *
+ * Baggage is supplied by the caller and is not authenticated. Do not use its
+ * values for authorization decisions without checking them separately.
+ *
+ * **Example** (Reading baggage in a handler)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { HttpServerResponse, HttpTraceContext } from "effect/http"
+ *
+ * const handler = Effect.gen(function*() {
+ *   const baggage = yield* HttpTraceContext.CurrentBaggage
+ *   return HttpServerResponse.text(baggage.get("tenant")?.value ?? "unknown")
+ * })
+ * ```
+ *
+ * @see {@link baggageFromHeader} to decode a `baggage` header
+ * @stability unstable
+ * @category references
+ * @since 4.1.8
+ */
+export const CurrentBaggage = Context.Reference<Baggage>("effect/http/HttpTraceContext/CurrentBaggage", {
+  defaultValue: () => new Map()
+})
+
+/**
+ * Decodes a W3C `baggage` header into baggage entries.
+ *
+ * **Details**
+ *
+ * Decoding never fails. Members without `=` or whose key is not a valid
+ * token are skipped. Values are split on the first `=` and percent-decoded as
+ * UTF-8, with invalid sequences replaced by U+FFFD and a stray `%` kept
+ * literally. When a key repeats, the last value wins.
+ *
+ * **Example** (Decoding a baggage header)
+ *
+ * ```ts import.meta.vitest
+ * import { HttpTraceContext } from "effect/http"
+ *
+ * HttpTraceContext.baggageFromHeader("tenant=acme%20corp;ttl=30").get("tenant") // => { value: "acme corp", properties: "ttl=30" }
+ * ```
+ *
+ * @see {@link baggageToHeader} for the inverse
+ * @stability unstable
+ * @category decoding
+ * @since 4.1.8
+ */
+export const baggageFromHeader = (header: string): Baggage => {
+  const baggage = new Map<string, BaggageEntry>()
+  for (const member of header.split(",")) {
+    const semicolon = member.indexOf(";")
+    const pair = semicolon === -1 ? member : member.slice(0, semicolon)
+    const equals = pair.indexOf("=")
+    if (equals === -1) continue
+    const key = pair.slice(0, equals).trim()
+    if (!token.test(key)) continue
+    const value = decodeValue(pair.slice(equals + 1).trim())
+    const properties = semicolon === -1 ? "" : member.slice(semicolon + 1).trim()
+    baggage.set(key, properties === "" ? { value } : { value, properties })
+  }
+  return baggage
+}
+
+/**
+ * Encodes baggage entries as a W3C `baggage` header value.
+ *
+ * **Details**
+ *
+ * Values are percent-encoded and properties are written unchanged. Entries
+ * whose key is not a valid token are skipped. Returns an empty string when no
+ * entries remain.
+ *
+ * @see {@link baggageFromHeader} for the inverse
+ * @stability unstable
+ * @category encoding
+ * @since 4.1.8
+ */
+export const baggageToHeader = (self: Baggage): string => {
+  let header = ""
+  for (const [key, { properties, value }] of self) {
+    if (!token.test(key)) continue
+    if (header !== "") header += ","
+    header += `${key}=${encodeURIComponent(value)}`
+    if (properties) header += `;${properties}`
+  }
+  return header
+}
+
+// RFC 7230 token
+const token = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
+const percentEncoded = /(?:%[0-9A-Fa-f]{2})+/g
+const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true })
+
+// Each run of escapes is decoded as UTF-8 with U+FFFD for invalid bytes, which
+// `decodeURIComponent` would throw on.
+const decodeValue = (value: string): string =>
+  value.includes("%")
+    ? value.replace(
+      percentEncoded,
+      (run) => utf8Decoder.decode(Uint8Array.from(run.slice(1).split("%"), (byte) => parseInt(byte, 16)))
+    )
+    : value

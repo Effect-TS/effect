@@ -2128,6 +2128,50 @@ export const withScope = <E, R>(
   transformResponse(self, Effect.provideServiceEffect(RequestScope, Effect.scope))
 
 /**
+ * Adds `HttpTraceContext.CurrentBaggage` to outgoing requests as a W3C `baggage` header.
+ *
+ * **When to use**
+ *
+ * Use with clients that call your own services, so values such as a tenant id
+ * received by `HttpMiddleware.baggage` reach the next hop.
+ *
+ * **Details**
+ *
+ * No header is added when the current baggage is empty. A `baggage` header
+ * already set on the request is kept.
+ *
+ * **Gotchas**
+ *
+ * Baggage can carry application data. Apply this only to clients that stay
+ * inside your trust boundary, not to third-party APIs.
+ *
+ * **Example** (Forwarding baggage to an internal service)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { HttpClient } from "effect/http"
+ *
+ * const program = Effect.gen(function*() {
+ *   const client = (yield* HttpClient.HttpClient).pipe(HttpClient.withBaggage)
+ *   return yield* client.get("http://orders.internal/orders")
+ * })
+ * ```
+ *
+ * @see {@link TraceContext.CurrentBaggage} for the baggage that is sent
+ * @stability unstable
+ * @category tracing
+ * @since 4.1.8
+ */
+export const withBaggage = <E, R>(self: HttpClient.With<E, R>): HttpClient.With<E, R> =>
+  mapRequestEffect(self, (request) =>
+    request.headers.baggage !== undefined
+      ? Effect.succeed(request)
+      : Effect.map(TraceContext.CurrentBaggage, (baggage) => {
+        const header = TraceContext.baggageToHeader(baggage)
+        return header === "" ? request : HttpClientRequest.setHeader(request, "baggage", header)
+      }))
+
+/**
  * Enables following HTTP redirects up to a specified number of times.
  *
  * **Details**
