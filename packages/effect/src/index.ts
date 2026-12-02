@@ -195,6 +195,12 @@ export * as Deferred from "./Deferred.ts"
 export * as Differ from "./Differ.ts"
 
 /**
+ * @stability unstable
+ * @since 4.2.1
+ */
+export * as Dimension from "./Dimension.ts"
+
+/**
  * @stability stable
  * @since 2.0.0
  */
@@ -547,6 +553,12 @@ export * as PubSub from "./PubSub.ts"
  * @since 4.0.0
  */
 export * as Pull from "./Pull.ts"
+
+/**
+ * @stability unstable
+ * @since 4.2.1
+ */
+export * as Quantity from "./Quantity.ts"
 
 /**
  * @stability stable
