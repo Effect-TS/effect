@@ -313,11 +313,15 @@ export const focusFinal = (
   const back = marked ?? fallback
   if (back !== null && (marked !== null || lost)) {
     const from = activeOf(root)
-    focusWith(back, safeRing(back, ringFor(method, from)))
+    const ring = safeRing(back, ringFor(method, from))
+    focusWith(back, ring)
     // A modal dialog opened in the same render already made the page inert.
     if (from !== null && from !== back && activeOf(root) === from) {
       for (const collector of collectors) {
-        if (collector.from === from) collector.backs.push(back)
+        if (collector.from === from) {
+          collector.backs.push(back)
+          collector.rings.push(ring)
+        }
       }
     }
   }
@@ -326,10 +330,13 @@ export const focusFinal = (
 const collectors = new Set<{
   readonly from: Element
   readonly backs: Array<HTMLElement>
+  readonly rings: Array<boolean | undefined>
 }>()
 
 export interface BlockedReturns {
   readonly backs: ReadonlyArray<HTMLElement>
+  // The ring each blocked return meant to give, in order.
+  readonly rings: ReadonlyArray<boolean | undefined>
   readonly stop: () => void
 }
 
@@ -339,9 +346,13 @@ export interface BlockedReturns {
  * stop collecting; the collected targets remain available in `backs`.
  */
 export const collectBlockedReturns = (from: Element): BlockedReturns => {
-  const collector = { from, backs: [] }
+  const collector = { from, backs: [], rings: [] }
   collectors.add(collector)
-  return { backs: collector.backs, stop: () => collectors.delete(collector) }
+  return {
+    backs: collector.backs,
+    rings: collector.rings,
+    stop: () => collectors.delete(collector)
+  }
 }
 
 type StyleName = Exclude<

@@ -942,8 +942,12 @@ const TrackDialog = Mount.makeStream(
       ) =>
         frame(() => {
           const moved = moves > since && showsIn(popup(), focusedNow())
+          // A popup a key closed (a menu item picked with Enter) meant to give
+          // focus back with a ring, but this dialog had already made the page
+          // inert: the ring the key asked for is the dialog's to give.
+          const meant = returns?.rings.at(-1)
           if (current.open && topmost("focus") && !moved) {
-            focusFirst(from, ring)
+            focusFirst(from, meant === true ? true : ring)
           }
           const focused = focusedNow()
           focusInside = node.contains(focused)

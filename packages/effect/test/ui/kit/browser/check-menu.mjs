@@ -74,6 +74,20 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     keyboard
   )
 
+  // A key's pick after a pointer open: the menu meant to ring its trigger as
+  // the key closed it, but the dialog had already made the page inert, so
+  // the dialog's own focus rings, as the browser rings a key's focus move.
+  const mixed = await focusRings(page, url + "menu.html", [
+    () => page.locator("#menu").click(),
+    () => banana().hover(),
+    () => page.keyboard.press("Enter")
+  ])
+  expect(
+    ringed(mixed, true).includes("#first"),
+    "A pointer open and hover, then Enter, ring the focus of the dialog the pick opens",
+    mixed
+  )
+
   // An autofocus element starts with the browser's ring, which has to be
   // dropped. A text field keeps its ring however focus reached it.
   const apple = () => page.getByRole("menuitem", { name: "Apple" })
