@@ -3512,9 +3512,8 @@ export const requiresOwnProperty = (key: PropertyKey): boolean =>
   objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key)
 
 /**
- * Whether a property signature's key is present: own keys always, inherited
- * keys unless {@link requiresOwnProperty}. Own keys are checked first so the
- * name rule only runs for inherited keys.
+ * Checks whether a key is present, requiring an own property for names in
+ * `Object.prototype`.
  *
  * @internal
  */

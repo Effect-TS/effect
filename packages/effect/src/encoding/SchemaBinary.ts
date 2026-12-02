@@ -2128,8 +2128,7 @@ interface UnionLayout {
   readonly byKind: Map<number, Layout>
   // Canonical order used by fingerprint mode.
   readonly byPos: Array<UnionPosition>
-  // The member the schema pass encoded each value with, when it can differ
-  // from the first member the binary layer would accept.
+  // Preserves the schema pass's choice when binary layouts overlap.
   chosen: WeakMap<object, UnionCandidate> | undefined
 }
 
@@ -4136,8 +4135,6 @@ function matchDiscriminator(discriminator: Discriminator, value: unknown): Varia
   return variant !== undefined && hasSentinels(variant, record) ? variant : undefined
 }
 
-// The member after `prev` whose shape matches `value`: variants first, then
-// the other members.
 function nextCandidate(
   layout: UnionLayout,
   value: unknown,
@@ -4175,7 +4172,6 @@ function encodeUnion(ctx: EncodeContext, layout: UnionLayout, value: unknown, w:
   encodeAmbiguous(ctx, layout, value, w, candidate)
 }
 
-// Tries each matching member in order, undoing a failed attempt's writes.
 function encodeAmbiguous(
   ctx: EncodeContext,
   layout: UnionLayout,
@@ -5504,8 +5500,8 @@ function isObjectLikeEncoded(ast: SchemaAST.AST): boolean {
   }
 }
 
-// Record which member the schema pass encoded each value with, so checks and
-// transformations that erase the distinction on the wire still pick that member.
+// Preserve member selection when checks or transformations distinguish members
+// whose encoded values match the same binary layout.
 function trackUnionMembers(root: SchemaAST.AST, tracked: ReadonlyMap<SchemaAST.AST, UnionLayout>): SchemaAST.AST {
   const wrapMember = (member: SchemaAST.AST, union: UnionLayout): SchemaAST.AST => {
     const enc = resolveSuspend(SchemaAST.toEncoded(member))
