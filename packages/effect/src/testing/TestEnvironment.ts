@@ -58,6 +58,7 @@ import * as TestClock from "./TestClock.ts"
 import * as TestConsole from "./TestConsole.ts"
 import * as TestLogger from "./TestLogger.ts"
 import * as TestRandom from "./TestRandom.ts"
+import * as TestSystem from "./TestSystem.ts"
 
 /**
  * The services of a test environment.
@@ -69,8 +70,8 @@ import * as TestRandom from "./TestRandom.ts"
 export type TestEnvironment = TestClock.TestClock | TestConsole.TestConsole
 
 /**
- * A test environment: a `TestClock`, a `TestConsole`, a `TestLogger` and a
- * `TestRandom`, as ZIO's `testEnvironment`.
+ * A test environment: a `TestClock`, a `TestConsole`, a `TestLogger`, a
+ * `TestRandom` and a `TestSystem`, as ZIO's `testEnvironment`.
  *
  * **Details**
  *
@@ -88,13 +89,16 @@ export const layer: Layer.Layer<TestEnvironment> = Layer.mergeAll(
   TestClock.layer(),
   TestConsole.layer,
   TestLogger.layer,
-  TestRandom.layer()
+  TestRandom.layer(),
+  TestSystem.layer()
 )
 
 /**
  * The live clock, console and random generator, which replace those of a
  * test environment where provided (`Test.live`, `Test.provide`). Logs are
- * still recorded by the `TestLogger` of the environment beneath.
+ * still recorded by the `TestLogger` of the environment beneath, and
+ * environment variables are read through its `TestSystem`, which reads those
+ * of the process unless a test changes them.
  *
  * @stability unstable
  * @category layers
