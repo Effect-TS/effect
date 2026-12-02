@@ -117,11 +117,19 @@ export const make: Effect.Effect<Tracer.Tracer, never, OtelTracer> = Effect.map(
           return primitive["~effect/Effect/evaluate"](fiber)
         }
 
-        const context = populateContext(Otel.context.active(), currentSpan)
-        return Otel.context.with(
-          context.setValue(EffectSpanKey, Otel.trace.getSpan(context)),
-          () => primitive["~effect/Effect/evaluate"](fiber)
-        )
+        // Runs for every fiber step inside a span, so reuse the derived context
+        // while the active context it was derived from is unchanged.
+        const active = Otel.context.active()
+        let installed = installedContexts.get(currentSpan)
+        if (installed?.context === active) {
+          return primitive["~effect/Effect/evaluate"](fiber)
+        }
+        if (installed?.active !== active) {
+          const context = populateContext(active, currentSpan)
+          installed = { active, context: context.setValue(EffectSpanKey, Otel.trace.getSpan(context)) }
+          installedContexts.set(currentSpan, installed)
+        }
+        return Otel.context.with(installed.context, () => primitive["~effect/Effect/evaluate"](fiber))
       }
     })
 )
@@ -546,6 +554,11 @@ class OtelParentSpanContext extends Context.Service<
   OtelParentSpanContext,
   Otel.SpanContext
 >()("@effect/opentelemetry/Tracer/OtelParentSpanContext") {}
+
+const installedContexts = new WeakMap<
+  Tracer.AnySpan,
+  { readonly active: Otel.Context; readonly context: Otel.Context }
+>()
 
 // Prevents re-entry from inheriting Effect-installed spans.
 const EffectSpanKey = Otel.createContextKey("@effect/opentelemetry/OtelTracer/EffectSpan")
