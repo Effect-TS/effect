@@ -370,7 +370,6 @@ describe("Drawer in a document", { concurrent: false }, () => {
           doc.getElementById("handle")!.setAttribute("data-swipe-ignore", "")
           drag(doc.getElementById("handle")!, [10, 10], [10, 150])
           pointer(doc, "pointerup", 10, 150, 0)
-          // Nor from a control or an ignored element in an open shadow root.
           const shadow = popup(doc).appendChild(doc.createElement("div"))
             .attachShadow({ mode: "open" })
           const shadowed = shadow.appendChild(doc.createElement("button"))

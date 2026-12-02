@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-`Toast`, `Drawer` and `Swipe` now ignore a drag that starts on a control or `data-swipe-ignore` element inside an open shadow root, as they already do for one in the light DOM.
+Prevent drags from controls or `data-swipe-ignore` elements inside open shadow roots from starting swipes in `Toast`, `Swipe` and mouse-driven `Drawer` gestures. `Drawer` touch gestures still allow drags from controls, but now respect `data-swipe-ignore`, scroll containers and text selection in fields inside open shadow roots.

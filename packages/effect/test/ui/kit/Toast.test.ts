@@ -512,8 +512,8 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(t1.style.getPropertyValue("transition"), "")
       assert.strictEqual(dismissed(), "")
 
-      // Far enough, but from a button, even one in an open shadow root,
-      // against the allowed direction, or cancelled.
+      // Far enough, but from a button, against the allowed direction, or
+      // cancelled.
       const close = byId("close-t1")!
       drag(close, 60, 20)
       release(close, 60)
@@ -533,8 +533,7 @@ describe("ToastProvider", { concurrent: false }, () => {
         t1.style.getPropertyValue("--toast-swipe-movement-x"),
         ""
       )
-      // The shadow root's other content swipes, even inside an ignored
-      // element, which only stops a swipe outside the toast.
+      // An ignored ancestor outside the toast must not block its swipe.
       const text = shadow.appendChild(document.createElement("span"))
       t1.parentElement!.setAttribute("data-swipe-ignore", "")
       drag(text, 30, 20)

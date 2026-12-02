@@ -34,8 +34,7 @@ export const container = Effect.acquireRelease(
 export const byId = (id: string, doc = document) => doc.getElementById(id)!
 
 /**
- * Outside an open shadow root, a browser shows its host as the target of an
- * event dispatched on `target` inside it. happy-dom doesn't, so this does.
+ * Emulate browser shadow-root event retargeting, which happy-dom omits.
  */
 export const retarget = (event: Event, target: Node): void => {
   const root = target.getRootNode() as Partial<ShadowRoot>

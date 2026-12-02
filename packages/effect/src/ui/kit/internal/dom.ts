@@ -90,9 +90,7 @@ export const isHTMLElement = (node: unknown): node is HTMLElement => {
 export const elementOf = (target: EventTarget | null): Element | null =>
   isElement(target) ? target : (target as Node | null)?.parentElement ?? null
 
-// The elements the event passed through, from its target up to and including
-// `node`. Unlike walking up from `target`, it sees into open shadow roots,
-// whose events show the host.
+// Includes `node` and elements inside open shadow roots.
 export const pathTo = (event: Event, node: Node): Array<Element> => {
   const path = event.composedPath()
   return path.slice(0, path.indexOf(node) + 1).filter(isElement)
