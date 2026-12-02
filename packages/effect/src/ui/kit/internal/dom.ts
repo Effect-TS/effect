@@ -90,6 +90,11 @@ export const isHTMLElement = (node: unknown): node is HTMLElement => {
 export const elementOf = (target: EventTarget | null): Element | null =>
   isElement(target) ? target : (target as Node | null)?.parentElement ?? null
 
+// Whether an element the event passed through matches `selector`. Unlike
+// `target.closest`, it sees into open shadow roots, whose events show the host.
+export const onPath = (event: Event, selector: string): boolean =>
+  event.composedPath().some((target) => isElement(target) && target.matches(selector))
+
 export const perDocument = <A>(
   make: (document: Document) => A
 ): (document: Document) => A => {

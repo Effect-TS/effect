@@ -7,7 +7,7 @@ import { BrowserHost, Html } from "effect/ui/html"
 import { TestGlobalEvents } from "effect/ui/html/testing"
 import { Dialog, ToastProvider, ToastProviderProps } from "effect/ui/kit"
 import { Locator, TestHost } from "effect/ui/testing"
-import { holdExits, popovers, resizeObservers } from "./utils/document.ts"
+import { holdExits, popovers, resizeObservers, retarget } from "./utils/document.ts"
 
 // The first post is a loading toast; Complete turns it into a timed success.
 const PosterMessage = UiSchema.TaggedEnum({
@@ -145,6 +145,7 @@ const pointer = (target: EventTarget, type: string, x: number, buttons = 1) => {
     composed: true
   })
   Object.defineProperty(event, "timeStamp", { value: time })
+  retarget(event, target as Node)
   target.dispatchEvent(event)
 }
 
@@ -511,11 +512,16 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(t1.style.getPropertyValue("transition"), "")
       assert.strictEqual(dismissed(), "")
 
-      // Far enough, but from a button, against the allowed direction, or
-      // cancelled.
+      // Far enough, but from a button, even one in an open shadow root,
+      // against the allowed direction, or cancelled.
       const close = byId("close-t1")!
       drag(close, 60, 20)
       release(close, 60)
+      const shadow = t1.appendChild(document.createElement("div"))
+        .attachShadow({ mode: "open" })
+      const shadowed = shadow.appendChild(document.createElement("button"))
+      drag(shadowed, 60, 20)
+      release(shadowed, 60)
       drag(t1, -60, 20)
       release(t1, -60)
       drag(t1, 60, 20)
@@ -527,6 +533,13 @@ describe("ToastProvider", { concurrent: false }, () => {
         t1.style.getPropertyValue("--toast-swipe-movement-x"),
         ""
       )
+      // The shadow root's other content swipes.
+      const text = shadow.appendChild(document.createElement("span"))
+      drag(text, 30, 20)
+      yield* tick
+      assert.strictEqual(t1.getAttribute("data-swiping"), "")
+      release(text, 30)
+      shadow.host.remove()
 
       // A 30px flick after a pause: the speed is the release's.
       pointer(t1, "pointerdown", 0)

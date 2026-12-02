@@ -1,6 +1,6 @@
 // Swipe pieces shared by Drawer, Toast and Swipe.
 import * as Schema from "../../../Schema.ts"
-import { followPointer } from "./dom.ts"
+import { followPointer, onPath } from "./dom.ts"
 
 export const SwipeDirection = Schema.Literals(["up", "down", "left", "right"])
 
@@ -151,7 +151,7 @@ export const swipe = (
   const onPointerDown = (down: PointerEvent) => {
     if (
       stop !== undefined || down.button !== 0 ||
-      (down.target as Element).closest(noSwipe) !== null
+      onPath(down, noSwipe)
     ) return
     const samples = velocity()
     record(samples, { x: 0, y: 0 }, down.timeStamp)

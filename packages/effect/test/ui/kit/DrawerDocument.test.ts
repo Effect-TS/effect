@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Drawer, DrawerProvider } from "effect/ui/kit"
-import { container, holdExits, inIframe, popovers, tick, visualViewport } from "./utils/document.ts"
+import { container, holdExits, inIframe, popovers, retarget, tick, visualViewport } from "./utils/document.ts"
 
 const Config = Schema.Struct({
   open: Schema.Boolean,
@@ -164,6 +164,7 @@ const pointer = (
     composed: true
   })
   Object.defineProperty(event, "timeStamp", { value: time })
+  retarget(event, target as Node)
   target.dispatchEvent(event)
 }
 
@@ -207,6 +208,7 @@ const touch = (target: Element, type: string, x: number, y: number) => {
     : [{ clientX: x, clientY: y, identifier: 1, target }]
   Object.defineProperty(event, "touches", { value: points })
   Object.defineProperty(event, "timeStamp", { value: time })
+  retarget(event, target)
   target.dispatchEvent(event)
   return event
 }
@@ -368,6 +370,17 @@ describe("Drawer in a document", { concurrent: false }, () => {
           doc.getElementById("handle")!.setAttribute("data-swipe-ignore", "")
           drag(doc.getElementById("handle")!, [10, 10], [10, 150])
           pointer(doc, "pointerup", 10, 150, 0)
+          // Nor from a control or an ignored element in an open shadow root.
+          const shadow = popup(doc).appendChild(doc.createElement("div"))
+            .attachShadow({ mode: "open" })
+          const shadowed = shadow.appendChild(doc.createElement("button"))
+          drag(shadowed, [10, 10], [10, 150])
+          pointer(doc, "pointerup", 10, 150, 0)
+          const ignored = shadow.appendChild(doc.createElement("span"))
+          ignored.setAttribute("data-swipe-ignore", "")
+          swipeTouch(ignored, [10, 10], [10, 150])
+          touch(ignored, "touchend", 10, 150)
+          shadow.host.remove()
           yield* tick
           assert.isTrue(root.model()!.open)
           assert.notInclude(root.model()!.events, "RequestedClose:swipe")

@@ -201,7 +201,15 @@ import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
 import { Dialog, DialogDismissReason, DialogProps } from "./Dialog.ts"
 import { flag, idOf, withStyle } from "./internal/attributes.ts"
-import { byAttribute, elementOf, followPointer, isHTMLElement, onRange, registerProperties } from "./internal/dom.ts"
+import {
+  byAttribute,
+  elementOf,
+  followPointer,
+  isHTMLElement,
+  onPath,
+  onRange,
+  registerProperties
+} from "./internal/dom.ts"
 import { popupAttribute, trackKeyboard, TrackKeyboardArgs } from "./internal/drawerKeyboard.ts"
 import { modalOf } from "./internal/modal.ts"
 import { clamp } from "./internal/range.ts"
@@ -758,25 +766,24 @@ const scrollable = (element: HTMLElement, horizontal: boolean): boolean => {
     scrollMetrics(element, horizontal).max > 0
 }
 
+// From the composed path, so a scroller in an open shadow root counts.
 const scrollableAncestor = (
-  target: Element,
+  event: Event,
   root: HTMLElement,
   horizontal: boolean
 ): HTMLElement | null => {
-  let node: Element | null = target
-  while (node !== null && node !== root) {
-    if (isHTMLElement(node) && scrollable(node, horizontal)) return node
-    node = node.parentElement
-  }
-  return null
+  const path = event.composedPath()
+  return path.slice(0, path.indexOf(root)).find(
+    (node): node is HTMLElement => isHTMLElement(node) && scrollable(node, horizontal)
+  ) ?? null
 }
 
 const scrollTargetOf = (
-  target: Element,
+  event: Event,
   root: HTMLElement,
   horizontal: boolean
 ): HTMLElement | null =>
-  scrollableAncestor(target, root, horizontal) ??
+  scrollableAncestor(event, root, horizontal) ??
     (scrollable(root, horizontal) ? root : null)
 
 const fromStartEdge = (direction: DrawerSwipeDirection): boolean => direction === "down" || direction === "right"
@@ -1184,12 +1191,10 @@ const TrackSwipe = Mount.makeStream(
             event.pointerType === "touch" || event.button !== 0 ||
             event.defaultPrevented
           ) return
-          const target = canStart(event.target)
-          if (target === null) return
           if (
-            target.closest(noSwipe + ",[" + contentAttribute + "]") !==
-              null ||
-            scrollableAncestor(target, node, isHorizontal(args.direction)) !==
+            canStart(event.target) === null ||
+            onPath(event, noSwipe + ",[" + contentAttribute + "]") ||
+            scrollableAncestor(event, node, isHorizontal(args.direction)) !==
               null
           ) return
           const g = begin(
@@ -1215,24 +1220,26 @@ const TrackSwipe = Mount.makeStream(
             return
           }
           const first = event.touches[0]
-          const target = first === undefined ? null : canStart(event.target)
-          if (first === undefined || target === null || onRange(event)) return
+          if (
+            first === undefined || canStart(event.target) === null ||
+            onRange(event)
+          ) return
           const horizontal = isHorizontal(args.direction)
           const cross = "[" + ignoreAttribute + "=\"" +
             (horizontal ? "y" : "x") + "\"]"
           if (
-            target.closest("[" + ignoreAttribute + "]:not(" + cross + ")") !==
-              null || selectedIn(document, node)
+            onPath(event, "[" + ignoreAttribute + "]:not(" + cross + ")") ||
+            selectedIn(document, node)
           ) return
-          const scrollTarget = scrollTargetOf(target, node, horizontal)
+          const scrollTarget = scrollTargetOf(event, node, horizontal)
           touch = {
             startX: first.clientX,
             startY: first.clientY,
             lastX: first.clientX,
             lastY: first.clientY,
             scrollTarget,
-            cross: scrollTargetOf(target, node, !horizontal) !== null ||
-              target.closest(cross) !== null,
+            cross: scrollTargetOf(event, node, !horizontal) !== null ||
+              onPath(event, cross),
             allowSwipe: scrollTarget !== null &&
                 !atSwipeEdge(scrollTarget, args.direction)
               ? false
