@@ -9582,6 +9582,15 @@ Expected a finite number
       )
     })
 
+    it("preserves catchEncoding fallback on renamed structs", () => {
+      const schema = Schema.Struct({ limit: Schema.FiniteFromString }).pipe(
+        Schema.encodeKeys({ limit: "page_size" }),
+        Schema.catchEncoding(() => Effect.succeed(Option.some({ page_size: "0" })))
+      )
+
+      deepStrictEqual(Schema.encodeSync(schema)({ limit: Infinity }), { page_size: "0" })
+    })
+
     it("renames only enumerable own string and symbol field definitions", () => {
       const field = Symbol("field")
       const schema = Schema.Struct(withIgnoredProperties({
