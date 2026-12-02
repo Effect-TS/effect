@@ -81,7 +81,7 @@ export const testProperty = Test.suite("TestProperty", [
     const counting = Test.prop("p", [Schema.Int], () => {
       runs++
     })
-    const counted = Effect.fnUntraced(function*(spec: Test.Spec<never>, settings?: TestSettings.Settings) {
+    const counted = Effect.fnUntraced(function*(spec: Test.Spec<never>, settings?: TestSettings.Overrides) {
       runs = 0
       yield* Stream.runDrain(TestExecutor.stream(spec, { settings }))
       return runs

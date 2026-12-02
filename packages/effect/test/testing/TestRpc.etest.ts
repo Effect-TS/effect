@@ -35,6 +35,7 @@ const files: Record<string, {
     // the settings of its run, as they crossed to the worker
     reads: Test.test("reads its settings", function*() {
       assert.deepStrictEqual(yield* Effect.service(TestSettings.CurrentSettings), {
+        ...TestSettings.defaults,
         timeout: Duration.seconds(5),
         runs: 200
       })

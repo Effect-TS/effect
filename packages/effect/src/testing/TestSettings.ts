@@ -1,18 +1,20 @@
 /**
  * The settings a test runs with: its timeout, retries and repeats, and how
- * many values its property checks try. A run gives every test its defaults
- * (`TestExecutor.RunOptions`), and aspects such as `Test.timeout` change them
- * for the tests beneath; the setting nearest to a test wins.
+ * many values its property checks try. Every test starts with
+ * {@link defaults}, overridden by its run (`TestExecutor.RunOptions`), and
+ * aspects such as `Test.timeout` change them for the tests beneath; the
+ * setting nearest to a test wins.
  *
  * @stability unstable
  * @since 4.1.8
  */
 import * as Context from "../Context.ts"
+import * as Duration from "../Duration.ts"
 import * as Schema from "../Schema.ts"
+import * as Struct from "../Struct.ts"
 
 /**
- * The settings a test runs with, as data, so a host can send a run's defaults
- * to its workers.
+ * The settings a test runs with.
  *
  * **Details**
  *
@@ -28,12 +30,12 @@ import * as Schema from "../Schema.ts"
  * @since 4.1.8
  */
 export const Settings = Schema.Struct({
-  timeout: Schema.optional(Schema.DurationFromString),
-  retries: Schema.optional(Schema.Number),
-  repeats: Schema.optional(Schema.Number),
-  runs: Schema.optional(Schema.Number),
-  shrinks: Schema.optional(Schema.Number),
-  size: Schema.optional(Schema.Number)
+  timeout: Schema.DurationFromString,
+  retries: Schema.Number,
+  repeats: Schema.Number,
+  runs: Schema.Number,
+  shrinks: Schema.Number,
+  size: Schema.Number
 })
 
 /**
@@ -46,8 +48,46 @@ export const Settings = Schema.Struct({
 export interface Settings extends Schema.Schema.Type<typeof Settings> {}
 
 /**
- * The settings of the test running: those of its run, with what the aspects
- * around it changed. A test reads them as it runs.
+ * The settings every test starts with: no timeout, no retries, one run, and
+ * property checks of 100 values, shrinking up to 100 times, of size 10.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export const defaults: Settings = {
+  timeout: Duration.infinity,
+  retries: 0,
+  repeats: 1,
+  runs: 100,
+  shrinks: 100,
+  size: 10
+}
+
+/**
+ * Settings that override others: {@link Settings} with every setting
+ * optional, so a configuration or a run can send some of them to its
+ * workers. Those left out keep their value.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export const Overrides = Settings.mapFields(Struct.map(Schema.optionalKey))
+
+/**
+ * Settings that override others.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export interface Overrides extends Schema.Schema.Type<typeof Overrides> {}
+
+/**
+ * The settings of the test running: the {@link defaults}, with the overrides
+ * of its run and what the aspects around it changed. A test reads them as it
+ * runs.
  *
  * @stability unstable
  * @category references
@@ -55,5 +95,5 @@ export interface Settings extends Schema.Schema.Type<typeof Settings> {}
  */
 export const CurrentSettings: Context.Reference<Settings> = Context.Reference<Settings>(
   "effect/testing/TestSettings/CurrentSettings",
-  { defaultValue: () => ({}) }
+  { defaultValue: () => defaults }
 )

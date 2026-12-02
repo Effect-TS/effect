@@ -181,8 +181,9 @@ const rootEntries = (specs: Specs): ReadonlyArray<readonly [string, Test.Spec<an
  * - `failOnNoTests`: specs that define no tests, such as a test file that
  *   exports none, fail with a {@link NoTestsError}. On by default. Specs whose
  *   tests are all left out by `select` do not fail: they define tests.
- * - `settings`: the settings every test starts with (`TestSettings`), which
- *   aspects such as {@link Test.timeout} change.
+ * - `settings`: overrides of the settings every test starts with
+ *   (`TestSettings.defaults`), which aspects such as {@link Test.timeout}
+ *   change.
  *
  * @stability unstable
  * @category running
@@ -193,7 +194,7 @@ export const RunOptions = Schema.Struct({
   select: Schema.optional(Selection),
   bail: Schema.optional(Schema.Number),
   failOnNoTests: Schema.optional(Schema.Boolean),
-  settings: Schema.optional(TestSettings.Settings)
+  settings: Schema.optional(TestSettings.Overrides)
 })
 
 /**
@@ -312,8 +313,8 @@ const runAttempts = (
   runs: Runs
 ): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.gen(function*() {
-    const retries = Math.max(0, Math.floor(testCase.retries ?? at.run.settings.retries ?? 0))
-    const repeats = Math.max(1, Math.floor(testCase.repeats ?? at.run.settings.repeats ?? 1))
+    const retries = Math.max(0, Math.floor(testCase.retries ?? at.run.settings.retries))
+    const repeats = Math.max(1, Math.floor(testCase.repeats ?? at.run.settings.repeats))
     let last: TestResult.Success = TestResult.succeeded
     for (let run = 0; run < repeats; run++) {
       runs.repeated = run
@@ -563,7 +564,7 @@ const walkSpecs = (
     environment: options?.environment ?? TestEnvironment.layer,
     selection: options?.select,
     bail: options?.bail,
-    settings: options?.settings ?? {},
+    settings: { ...TestSettings.defaults, ...options?.settings },
     failures: 0,
     emit: (event) =>
       Effect.suspend(() => {

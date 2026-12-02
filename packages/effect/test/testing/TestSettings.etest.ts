@@ -5,7 +5,7 @@ import { Cause, Duration, Effect, Schema, Stream } from "effect"
 import { Test, TestAnnotation, type TestEvent, TestExecutor, type TestResult, TestSettings } from "effect/testing"
 
 // Runs specs with the given settings, and returns how each test ended
-const endedOf = (spec: Test.Spec<never>, settings: TestSettings.Settings) =>
+const endedOf = (spec: Test.Spec<never>, settings: TestSettings.Overrides) =>
   Effect.map(
     Stream.runCollect(TestExecutor.stream(spec, { settings })),
     (events) => events.filter((event): event is TestEvent.TestEnded => event._tag === "TestEnded")
@@ -49,6 +49,19 @@ export const testSettings = Test.suite("TestSettings", [
     assert.strictEqual(TestAnnotation.get(lowered.annotations, TestAnnotation.retried), 0)
     assert.strictEqual(retried.result._tag, "Succeeded")
   }),
+  Test.test("a test without overrides runs with the defaults", function*() {
+    let read: TestSettings.Settings | undefined
+    yield* endedOf(
+      Test.test(
+        "reads",
+        Effect.map(Effect.service(TestSettings.CurrentSettings), (settings) => {
+          read = settings
+        })
+      ),
+      {}
+    )
+    assert.deepStrictEqual(read, TestSettings.defaults)
+  }),
   Test.test("a test reads its settings as it runs", function*() {
     let read: TestSettings.Settings | undefined
     yield* endedOf(
@@ -60,7 +73,7 @@ export const testSettings = Test.suite("TestSettings", [
       ).pipe(Test.timeout("1 second")),
       { runs: 50, shrinks: 5 }
     )
-    assert.deepStrictEqual(read, { runs: 50, shrinks: 5, timeout: Duration.seconds(1) })
+    assert.deepStrictEqual(read, { ...TestSettings.defaults, runs: 50, shrinks: 5, timeout: Duration.seconds(1) })
   }),
   Test.test("settings cross to workers as data", function*() {
     const codec = Schema.toCodecJson(TestExecutor.RunOptions)

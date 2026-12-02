@@ -110,7 +110,7 @@ export const Project = Schema.Struct({
   loader: Schema.optional(LoaderLayer),
   run: Schema.optional(TestExecutor.RunOptions.mapFields(Struct.omit(["settings"]))),
   timeout: Schema.optional(Schema.DurationFromString),
-  settings: Schema.optional(TestSettings.Settings)
+  settings: Schema.optional(TestSettings.Overrides)
 }).check(Schema.makeFilter((project) =>
   (project.files === undefined) === (project.discover === undefined)
     ? `the project "${project.name}" needs either files or discover`
@@ -158,7 +158,7 @@ export const Config = Schema.Struct({
   maxWorkers: Schema.optional(Schema.Union([Schema.Number, Schema.Literal("unbounded")])),
   bail: Schema.optional(Schema.Number),
   failOnNoTests: Schema.optional(Schema.Boolean),
-  settings: Schema.optional(TestSettings.Settings),
+  settings: Schema.optional(TestSettings.Overrides),
   annotations: Schema.optional(Schema.Array(Annotation))
 })
 
