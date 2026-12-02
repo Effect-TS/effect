@@ -81,7 +81,10 @@ describe("Quantity: linear operations are natural for conversions", () => {
           Quantity.subtract(ca.value, cb.value)
         )
       )
-      same(Option.getOrThrow(Quantity.convert(Quantity.times(a, k), u)), Quantity.times(ca.value, k))
+      same(
+        Option.getOrThrow(Quantity.convert(Quantity.timesBigInt(a, BigInt(k)), u)),
+        Quantity.timesBigInt(ca.value, BigInt(k))
+      )
       strictEqual(Quantity.Order(a, b), Quantity.Order(ca.value, cb.value))
     }))
   })
