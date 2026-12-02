@@ -93,21 +93,26 @@ class HostShadowNode final : public HostBase {
     if (!getState()) {
       return;
     }
+    using facebook::yoga::Dimension;
     const auto &intrinsic = getStateData();
     const auto &declared = getConcreteProps().yogaStyle;
-    auto style = yogaNode_.style();
-    for (auto [axis, size] : {std::pair{facebook::yoga::Dimension::Width, intrinsic.width},
-                              std::pair{facebook::yoga::Dimension::Height, intrinsic.height}}) {
+    auto length = [&](Dimension axis, Float size) {
       auto value = declared.dimension(axis);
-      if (size >= 0 && (value.isAuto() || value.isUndefined())) {
-        value = facebook::yoga::StyleSizeLength::points(size);
-      }
-      style.setDimension(axis, value);
+      return size >= 0 && (value.isAuto() || value.isUndefined()) ? facebook::yoga::StyleSizeLength::points(size)
+                                                                   : value;
+    };
+    auto width = length(Dimension::Width, intrinsic.width);
+    auto height = length(Dimension::Height, intrinsic.height);
+    // Runs on every clone, so it copies the style only to change it.
+    const auto &current = yogaNode_.style();
+    if (current.dimension(Dimension::Width) == width && current.dimension(Dimension::Height) == height) {
+      return;
     }
-    if (style != yogaNode_.style()) {
-      yogaNode_.setStyle(style);
-      yogaNode_.setDirty(true);
-    }
+    auto style = current;
+    style.setDimension(Dimension::Width, width);
+    style.setDimension(Dimension::Height, height);
+    yogaNode_.setStyle(style);
+    yogaNode_.setDirty(true);
   }
 };
 
@@ -117,6 +122,9 @@ template <typename Raw>
 folly::dynamic hostedPatch(const Raw &rawProps, const HostFlavor &flavor)
 {
   folly::dynamic patch = folly::dynamic::object();
+  if (flavor.props.empty()) {
+    return patch;
+  }
   if constexpr (requires { rawProps.forEachItem([](std::string_view, const RawValue &) {}); }) {
     rawProps.forEachItem([&](std::string_view name, const RawValue &value) {
       std::string key{name};
@@ -156,10 +164,7 @@ class HostDescriptor final : public ConcreteComponentDescriptor<HostShadowNode> 
     auto cloned = ConcreteComponentDescriptor::cloneProps(context, props, std::move(rawProps));
     // A non-empty patch means `cloned` is new, not the shared default.
     if (!patch.empty()) {
-      auto &hosted = const_cast<HostProps &>(static_cast<const HostProps &>(*cloned)).hosted;
-      for (const auto &[name, value] : patch.items()) {
-        hosted[name] = value;
-      }
+      const_cast<HostProps &>(static_cast<const HostProps &>(*cloned)).hosted.update(patch);
     }
     return cloned;
   }
@@ -171,16 +176,11 @@ class HostDescriptor final : public ConcreteComponentDescriptor<HostShadowNode> 
   }
 };
 
-// Matches the names the JS host processes as colours.
-BOOL isColorName(NSString *name)
-{
-  return [name isEqualToString:@"color"] || [name hasSuffix:@"Color"];
-}
-
 id hostedValue(NSString *name, const folly::dynamic &value)
 {
   id json = convertFollyDynamicToId(value);
-  if (value.isNull() || !isColorName(name)) {
+  // The names the JS host processes as colours.
+  if (value.isNull() || !([name isEqualToString:@"color"] || [name hasSuffix:@"Color"])) {
     return json;
   }
   return [RCTConvert UIColor:json] ?: (id)kCFNull;
@@ -299,21 +299,18 @@ static char EffectUIHostFlavorKey;
     _needsMeasure = YES;
     EffectUIHostFlavor *box = objc_getAssociatedObject(self.class, &EffectUIHostFlavorKey);
     __weak EffectUIHostComponentView *weakSelf = self;
-    _slot = box == nil ? nil
-                       : [[EffectUIHostSlot alloc] initWithName:@(box->flavor->name.c_str())
-                             emit:^(NSString *event, NSDictionary<NSString *, id> *payload) {
-                               [weakSelf emit:event payload:payload];
-                             }
-                             invalidateSize:^{
-                               [weakSelf measure];
-                             }];
-    if (_slot != nil) {
-      [self addSubview:_slot.view];
-      _children = _slot.contentView;
-      if (_children == nil) {
-        _children = [[EffectUIHostChildren alloc] initWithFrame:self.bounds];
-        [self addSubview:_children];
-      }
+    _slot = [[EffectUIHostSlot alloc] initWithName:@(box->flavor->name.c_str())
+        emit:^(NSString *event, NSDictionary<NSString *, id> *payload) {
+          [weakSelf emit:event payload:payload];
+        }
+        invalidateSize:^{
+          [weakSelf measure];
+        }];
+    [self addSubview:_slot.view];
+    _children = _slot.contentView;
+    if (_children == nil) {
+      _children = [[EffectUIHostChildren alloc] initWithFrame:self.bounds];
+      [self addSubview:_children];
     }
   }
   return self;
@@ -350,7 +347,7 @@ static char EffectUIHostFlavorKey;
 {
   [super updateLayoutMetrics:layoutMetrics oldLayoutMetrics:oldLayoutMetrics];
   _slot.view.frame = self.bounds;
-  if (_children != _slot.contentView) {
+  if (_children.superview == self) {
     _children.frame = self.bounds;
   }
 }
@@ -365,12 +362,12 @@ static char EffectUIHostFlavorKey;
 
 - (void)measure
 {
-  if (_slot == nil || _state == nullptr) {
+  if (_state == nullptr) {
     _needsMeasure = YES;
     return;
   }
   _needsMeasure = NO;
-  CGSize size = _slot.intrinsicSize;
+  CGSize size = _slot.view.intrinsicContentSize;
   if (CGSizeEqualToSize(size, _reported)) {
     return;
   }
@@ -384,25 +381,17 @@ static char EffectUIHostFlavorKey;
     return;
   }
   std::static_pointer_cast<const HostEventEmitter>(_eventEmitter)
-      ->onHostedEvent(name.UTF8String, convertIdToFollyDynamic(payload ?: @{}));
+      ->onHostedEvent(name.UTF8String, convertIdToFollyDynamic(payload));
 }
 
 - (void)mountChildComponentView:(ChildView *)childComponentView index:(NSInteger)index
 {
-  if (_children == nil) {
-    [super mountChildComponentView:childComponentView index:index];
-    return;
-  }
   RCTAssert(childComponentView.superview == nil, @"EffectUIHost: mounting a mounted view");
   insertSubview(_children, childComponentView, index);
 }
 
 - (void)unmountChildComponentView:(ChildView *)childComponentView index:(NSInteger)index
 {
-  if (_children == nil) {
-    [super unmountChildComponentView:childComponentView index:index];
-    return;
-  }
   RCTAssert(childComponentView.superview == _children, @"EffectUIHost: unmounting a view mounted elsewhere");
   [childComponentView removeFromSuperview];
 }

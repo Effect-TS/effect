@@ -134,8 +134,6 @@ final class CheckboxView: NSButton, EffectUIHostedView {
     if let label = changed["label"] as? String { title = label }
   }
 
-  var contentView: NSView? { nil }
-
   @objc private func toggled() {
     ctx.emit("change", ["checked": state == .on])
   }
@@ -161,11 +159,11 @@ The element is a `view` as well, so it takes view styles and props. Event names 
 
 - `update(_:)` gets only the props that changed, on the main thread. A removed prop arrives as `NSNull`. A prop named `color` or ending in `Color` arrives as an `NSColor` or `UIColor`.
 - The view fills its element. Each axis the style leaves `auto` takes the view's `intrinsicContentSize`, and an explicit `width` or `height` wins. The host reads the size after every `update(_:)`. Call `ctx.invalidateSize()` when it changes at another time.
-- React children of the element mount in `contentView`, which should fill the view. On macOS it must be flipped. With `nil`, children are drawn above the view.
+- React children of the element mount in `contentView`, which should fill the view. On macOS it must be flipped. It defaults to `nil`, which draws children above the view.
 - `EffectUI.register(name, props:) { props, ctx in ... }` registers a SwiftUI view instead. Its closure runs again with all the current props whenever one changes, and the view is sized to SwiftUI's ideal size.
 - Names starting with `RCT` are rejected, as Fabric strips that prefix. Hosted views exist on iOS and macOS only.
 
-On macOS, a click on an inactive window activates it, and AppKit asks the view under the pointer (`acceptsFirstMouse(for:)`) whether the click should also reach that view. A hosted view gives AppKit's own answer. An `NSButton` says yes, so a hosted checkbox toggles on the click that activates the window. Override `acceptsFirstMouse(for:)` to change that. A React view says yes only when it or an enclosing React view sets the `acceptsFirstMouse` prop, which defaults to `false`. The view under the pointer is often a text inside the pressable view, so set the prop on the pressable view, not on the text.
+On macOS, a click on an inactive window activates it, and AppKit asks the view under the pointer (`acceptsFirstMouse(for:)`) whether the click should also reach that view. A hosted view gives AppKit's own answer. An `NSButton` says yes, so a hosted checkbox toggles on the click that activates the window. Override `acceptsFirstMouse(for:)` to change that. A React view says yes when it or an enclosing React view sets the `acceptsFirstMouse` prop, which defaults to `false`. The view under the pointer is often a text inside the pressable view, so set the prop on the pressable view, not on the text.
 
 ## Device APIs
 

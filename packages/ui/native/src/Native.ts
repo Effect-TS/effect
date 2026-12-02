@@ -1538,18 +1538,6 @@ export const defineView = /* @__NO_SIDE_EFFECTS__ */ <
   return builder
 }
 
-/**
- * Event names a {@link hostedView} can't declare: those of {@link ViewEvents}
- * and those the host reserves for touch gestures (`pressIn`, `pan`).
- *
- * @stability experimental
- * @category models
- * @since 4.2.0
- */
-export type HostedEvents = {
-  readonly [K in keyof ViewEvents | "press" | "pressIn" | "pan"]?: never
-}
-
 // Native sends every event of a hosted view as one `topHostedEvent`.
 const hostedEvents: ViewKind["events"] = {
   topHostedEvent: (node, event: { name: string; payload: unknown }, host) => host.fire(node, event.name, event.payload)
@@ -1566,7 +1554,7 @@ const hostedEvents: ViewKind["events"] = {
  * takes view styles, props and events. Native sends the view's events through
  * one `topHostedEvent`, and the host fires the handler bound to each event's
  * name. `Events` can't use a {@link ViewEvents} name or a name the host
- * reserves: see {@link HostedEvents}.
+ * reserves for touch gestures (`pressIn`, `pan`).
  *
  * Each axis the style leaves `auto` takes the native view's intrinsic size,
  * and an explicit size wins. Children mount in the view's `contentView`.
@@ -1600,7 +1588,7 @@ const hostedEvents: ViewKind["events"] = {
 export const hostedView = /* @__NO_SIDE_EFFECTS__ */ <
   Props extends object = {},
   // `object` keeps a list of only other names from failing as a weak type.
-  Events extends object & HostedEvents = {}
+  Events extends object & { readonly [K in keyof ViewEvents | "pressIn" | "pan"]?: never } = {}
 >(
   name: string
 ): <Msg>(

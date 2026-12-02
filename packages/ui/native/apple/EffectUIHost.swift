@@ -29,27 +29,29 @@ public protocol EffectUIHostedView: EffectUIPlatformView {
   /// `NSString`, arrays and dictionaries).
   func update(_ changed: [String: Any])
 
-  /// The view the element's React children mount in, or `nil` for a view
-  /// without children.
+  /// The view the element's React children mount in. Defaults to `nil`,
+  /// which draws them above the hosted view.
   ///
   /// It should hold only those children, as the host inserts each at its
   /// index among the subviews. React lays them out from the element's
-  /// top-left corner, so the view should fill the hosted view. On macOS it must be flipped
-  /// (`isFlipped` returns `true`). When it is `nil`, children are drawn
-  /// above the hosted view.
+  /// top-left corner, so the view should fill the hosted view. On macOS it
+  /// must be flipped (`isFlipped` returns `true`).
   var contentView: EffectUIPlatformView? { get }
+}
+
+public extension EffectUIHostedView {
+  var contentView: EffectUIPlatformView? {
+    nil
+  }
 }
 
 /// What a hosted view uses to talk to its element.
 @MainActor
 public final class EffectUIContext {
-  /// The name the view is registered under.
-  public let name: String
   private let send: (String, [String: Any]) -> Void
   private let resize: () -> Void
 
-  init(name: String, emit: @escaping (String, [String: Any]) -> Void, invalidateSize: @escaping () -> Void) {
-    self.name = name
+  init(emit: @escaping (String, [String: Any]) -> Void, invalidateSize: @escaping () -> Void) {
     send = emit
     resize = invalidateSize
   }
@@ -164,10 +166,6 @@ final class EffectUISwiftUIView<Content: View>: EffectUIPlatformView, EffectUIHo
     hosting.rootView = content(props, context)
   }
 
-  var contentView: EffectUIPlatformView? {
-    nil
-  }
-
   override var intrinsicContentSize: CGSize {
     #if os(macOS)
     return hosting.intrinsicContentSize
@@ -194,13 +192,13 @@ public protocol _EffectUIHostInstaller {
 public final class _EffectUIHostSlot: NSObject {
   private let hosted: any EffectUIHostedView
 
-  @objc public init?(
+  // The host's subclass for `name` exists only once `register` added it.
+  @objc public init(
     name: String,
     emit: @escaping (String, [String: Any]) -> Void,
     invalidateSize: @escaping () -> Void
   ) {
-    guard let make = EffectUI.views[name] else { return nil }
-    hosted = make(EffectUIContext(name: name, emit: emit, invalidateSize: invalidateSize))
+    hosted = EffectUI.views[name]!(EffectUIContext(emit: emit, invalidateSize: invalidateSize))
     super.init()
   }
 
@@ -210,10 +208,6 @@ public final class _EffectUIHostSlot: NSObject {
 
   @objc public var contentView: EffectUIPlatformView? {
     hosted.contentView
-  }
-
-  @objc public var intrinsicSize: CGSize {
-    hosted.intrinsicContentSize
   }
 
   @objc public func update(_ changed: [String: Any]) {

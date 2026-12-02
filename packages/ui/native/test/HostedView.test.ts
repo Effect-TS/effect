@@ -5,11 +5,11 @@ import * as UiSchema from "effect/ui/UiSchema"
 import { assert, describe, it } from "vitest"
 import * as FakeFabric from "./utils/FakeFabric.ts"
 
+// Named like a built-in element, which it mustn't replace.
 const Checkbox = Native.hostedView<
   { readonly checked: boolean },
   { readonly change: { readonly checked: boolean } }
-> // Named like a built-in element, which it mustn't replace.
-("text")
+>("text")
 
 const Message = UiSchema.TaggedEnum({ Changed: { checked: Schema.Boolean } })
 
