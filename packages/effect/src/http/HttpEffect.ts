@@ -68,7 +68,6 @@ export const toHandled = <E, R, EH, RH>(
       const fiber = Fiber.getCurrent()!
       reportServerCauseUnsafe(fiber, cause)
       const handler = frame.preResponseHandler
-      frame.preResponseHandler = undefined
       const cont = cause.reasons.length === 0 ? Effect.succeed(response) : Effect.failCause(cause)
       if (handler === undefined) {
         ;(request as any)[handledSymbol] = true
@@ -77,6 +76,7 @@ export const toHandled = <E, R, EH, RH>(
           () => cont
         )
       }
+      frame.preResponseHandler = undefined
 
       return Effect.flatMapEager(
         Effect.flatMapEager(handler(request, response), (response) => {
@@ -96,7 +96,6 @@ export const toHandled = <E, R, EH, RH>(
   ): Effect.Effect<HttpServerResponse, EH | HttpServerError, RH> => {
     const request = frame.request
     const handler = frame.preResponseHandler
-    frame.preResponseHandler = undefined
     if (handler === undefined) {
       ;(request as any)[handledSymbol] = true
       return Effect.mapEager(
@@ -104,6 +103,8 @@ export const toHandled = <E, R, EH, RH>(
         (sent) => Response.isHttpServerResponse(sent) ? sent : response
       )
     }
+    // Cleared before it runs, so a failed handler is not run again on the error response.
+    frame.preResponseHandler = undefined
     return Effect.flatMapEager(handler(request, response), (sentResponse) => {
       ;(request as any)[handledSymbol] = true
       return Effect.mapEager(
@@ -126,33 +127,33 @@ export const toHandled = <E, R, EH, RH>(
     return middleware === undefined ?
       responded :
       Effect.matchCauseEffect(tracer(middleware(responded)), {
-        onFailure(cause): Effect.Effect<unknown, EH, RH> {
+        onFailure(cause) {
           reportServerCauseUnsafe(Fiber.getCurrent()!, cause)
           return handledSymbol in request ? Effect.void : sendCause(frame, cause)
         },
-        onSuccess(response): Effect.Effect<unknown, EH, RH> {
+        onSuccess(response) {
           return handledSymbol in request ? Effect.void : sendUnhandled(frame, response)
         }
       })
   }
 
   // Sends a response the app did not send, such as one returned by middleware
-  // that skipped the app. Every send path clears the handler before running it,
-  // so a failed handler does not run again on the error response.
-  const sendUnhandled = (frame: RequestFrame, response: HttpServerResponse): Effect.Effect<unknown, EH, RH> => {
-    const handler = frame.preResponseHandler
-    if (handler === undefined) return handleResponse(frame.request, response)
-    frame.preResponseHandler = undefined
-    return Effect.matchCauseEffect(Effect.suspend(() => handler(frame.request, response)), {
-      onFailure(cause) {
-        reportServerCauseUnsafe(Fiber.getCurrent()!, cause)
-        return sendCause(frame, cause)
-      },
-      onSuccess: (response) => handleResponse(frame.request, response)
+  // that skipped the app. A failing pre-response handler falls back to an error
+  // response.
+  const sendUnhandled = (
+    frame: RequestFrame,
+    response: HttpServerResponse
+  ): Effect.Effect<unknown, EH | HttpServerError, RH> =>
+    Effect.catchCause(Effect.suspend(() => sendResponse(frame, response)), (cause) => {
+      if (handledSymbol in frame.request) return Effect.failCause(cause)
+      reportServerCauseUnsafe(Fiber.getCurrent()!, cause)
+      return sendCause(frame, cause)
     })
-  }
 
-  const sendCause = (frame: RequestFrame, cause: Cause.Cause<unknown>): Effect.Effect<unknown, EH, RH> =>
+  const sendCause = (
+    frame: RequestFrame,
+    cause: Cause.Cause<unknown>
+  ): Effect.Effect<unknown, EH | HttpServerError, RH> =>
     Effect.matchCauseEffectEager(causeResponse(cause), {
       onFailure: () => handleResponse(frame.request, Response.empty({ status: 500 })),
       onSuccess: ([response]) => sendUnhandled(frame, response)

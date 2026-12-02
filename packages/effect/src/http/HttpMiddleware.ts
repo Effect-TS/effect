@@ -742,73 +742,59 @@ export const rateLimit = <E2 = never, R2 = never, E3 = never, R3 = never>(option
   R | R2 | R3 | HttpServerRequest
 > => {
   const exceededResponse = options.exceededResponse ?? (() => Response.empty({ status: 429 }))
-  const consumeOptions = {
-    algorithm: options.algorithm,
-    window: options.window,
-    limit: options.limit,
-    tokens: options.tokens,
-    onExceeded: "fail" as const
-  }
-  return <E, R>(
-    httpApp: Effect.Effect<HttpServerResponse, E, R>
-  ): Effect.Effect<
-    HttpServerResponse,
-    E | E2 | E3 | RateLimiter.RateLimiterError,
-    R | R2 | R3 | HttpServerRequest
-  > =>
+  const window = Duration.fromInputUnsafe(options.window)
+  return (httpApp) =>
     Effect.withFiber((fiber) => {
       const request = Context.getUnsafe(fiber.context, HttpServerRequest)
       const consume = (key: string) =>
-        Effect.matchEffect(options.limiter.consume({ ...consumeOptions, key }), {
-          onFailure: (error): Effect.Effect<HttpServerResponse, E3 | RateLimiter.RateLimiterError, R3> => {
-            if (error.reason._tag !== "RateLimitExceeded") return Effect.fail(error)
-            const retryAfter = durationSeconds(error.reason.retryAfter)
-            appendPreResponseHandlerUnsafe(
-              fiber.context,
-              rateLimitHeaders(error.reason.limit, 0, retryAfter, retryAfter)
-            )
-            const response = exceededResponse(error.reason, request)
-            return Effect.isEffect(response) ? response : Effect.succeed(response)
-          },
-          onSuccess: (result) => {
-            appendPreResponseHandlerUnsafe(
-              fiber.context,
-              rateLimitHeaders(
-                result.limit,
-                Math.max(0, Math.floor(result.remaining)),
-                durationSeconds(result.resetAfter),
-                undefined
+        Effect.matchEffect(
+          options.limiter.consume({
+            algorithm: options.algorithm,
+            window,
+            limit: options.limit,
+            tokens: options.tokens,
+            key,
+            onExceeded: "fail"
+          }),
+          {
+            onFailure: (error): Effect.Effect<HttpServerResponse, E3 | RateLimiter.RateLimiterError, R3> => {
+              if (error.reason._tag !== "RateLimitExceeded") return Effect.fail(error)
+              appendPreResponseHandlerUnsafe(
+                fiber.context,
+                rateLimitHeaders(error.reason.limit, 0, error.reason.retryAfter, true)
               )
-            )
-            return httpApp
+              const response = exceededResponse(error.reason, request)
+              return Effect.isEffect(response) ? response : Effect.succeed(response)
+            },
+            onSuccess: (result) => {
+              appendPreResponseHandlerUnsafe(
+                fiber.context,
+                rateLimitHeaders(result.limit, Math.max(0, Math.floor(result.remaining)), result.resetAfter, false)
+              )
+              return httpApp
+            }
           }
-        })
+        )
       const key = options.key(request)
       return typeof key === "string" ? consume(key) : Effect.flatMap(key, consume)
     })
 }
 
-const durationSeconds = (duration: Duration.Duration): string =>
-  Math.ceil(Duration.toMillis(duration) / 1000).toString()
-
-const rateLimitHeaders = (
-  limit: number,
-  remaining: number,
-  reset: string,
-  retryAfter: string | undefined
-) =>
-(_request: HttpServerRequest, response: HttpServerResponse) => {
-  // When rate limits are stacked, keep the headers of the most restrictive one.
-  const current = response.headers["ratelimit-remaining"]
-  if (current !== undefined && Number(current) < remaining) return Effect.succeed(response)
-  const headers: Record<string, string> = {
-    "ratelimit-limit": limit.toString(),
-    "ratelimit-remaining": remaining.toString(),
-    "ratelimit-reset": reset
+const rateLimitHeaders =
+  (limit: number, remaining: number, reset: Duration.Duration, exceeded: boolean) =>
+  (_request: HttpServerRequest, response: HttpServerResponse) => {
+    // When rate limits are stacked, keep the headers of the most restrictive one.
+    const current = response.headers["ratelimit-remaining"]
+    if (current !== undefined && Number(current) < remaining) return Effect.succeed(response)
+    const seconds = Math.ceil(Duration.toSeconds(reset)).toString()
+    const headers: Record<string, string> = {
+      "ratelimit-limit": limit.toString(),
+      "ratelimit-remaining": remaining.toString(),
+      "ratelimit-reset": seconds
+    }
+    if (exceeded) headers["retry-after"] = seconds
+    return Effect.succeed(Response.setHeaders(response, headers))
   }
-  if (retryAfter !== undefined) headers["retry-after"] = retryAfter
-  return Effect.succeed(Response.setHeaders(response, headers))
-}
 
 /**
  * Middleware that compresses HTTP response bodies based on the request's
