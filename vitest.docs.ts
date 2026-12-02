@@ -9,6 +9,11 @@ export default defineConfig({
     tsconfigPaths: true
   },
   test: {
+    // One reused worker evaluates the module graph once instead of once per file.
+    // Keep a single worker: with more, Vitest re-evaluates a source file when its
+    // own doctests run, which leaves two copies of that module in the worker.
+    isolate: false,
+    maxWorkers: 1,
     passWithNoTests: true,
     testTimeout: 10_000,
     include: [],

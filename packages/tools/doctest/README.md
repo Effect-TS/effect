@@ -94,6 +94,21 @@ export default defineConfig({
 })
 ```
 
+Each documentation file runs in a fresh worker by default, so every file re-imports its dependencies. Large suites run much faster with `isolate: false`, which reuses one worker, but it must be paired with `maxWorkers: 1`. With more workers, Vitest re-evaluates a source file when its own examples run, leaving two copies of that module in the worker:
+
+```ts
+export default defineConfig({
+  plugins: [Doctest.plugin()],
+  test: {
+    isolate: false,
+    maxWorkers: 1,
+    includeSource: ["src/**/*.ts"]
+  }
+})
+```
+
+Examples then share loaded modules across files. Put any example that needs a clean module graph in a separate isolated project.
+
 Source files selected by `includeSource` are collected through generated doctest collectors and are not executed. Native in-source tests using `import.meta.vitest` are therefore not supported by this plugin. Regular test files included through `test.include` continue to run normally.
 
 The plugin configures `@effect/doctest/Runner` when no test runner is specified. If `test.runner` is already configured, the plugin leaves it unchanged; that runner is then responsible for integrating doctest collection when required.
