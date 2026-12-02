@@ -1,5 +1,5 @@
 import { describe, it } from "@effect/vitest"
-import { assertNone, assertTrue, strictEqual } from "@effect/vitest/utils"
+import { assertNone, assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { BigDecimal, Duration, Equal, Option, Quantity, QuantityPoint, QuantitySI, Result } from "effect"
 import * as fc from "fast-check"
 
@@ -123,5 +123,30 @@ describe("QuantitySI compacting", () => {
       ),
       "5280 ft"
     )
+  })
+})
+
+describe("Quantity.decompose", () => {
+  const { h, min, s, ft } = u
+  const inch = u.in
+  it("splits into whole parts and an exact rest that sum back to the quantity, each with its sign", () => {
+    const decimal = fc.tuple(fc.bigInt({ min: -(10n ** 9n), max: 10n ** 9n }), fc.integer({ min: 0, max: 4 }))
+      .map(([digits, scale]) => BigDecimal.make(digits, scale))
+    fc.assert(fc.property(decimal, (amount) => {
+      const q = Quantity.make(amount, s)
+      const parts = Option.getOrThrow(Quantity.decompose(q, [h, min, s]))
+      assertTrue(Equal.equals(Quantity.sumAll(parts), q))
+      for (const [i, part] of parts.entries()) {
+        const sign = Quantity.sign(part)
+        assertTrue(sign === 0 || sign === Quantity.sign(q))
+        if (i < parts.length - 1) assertTrue(BigDecimal.isInteger(part.amount))
+      }
+    }))
+  })
+  it("reads feet and inches, refuses units that do not decrease or an inexact rest", () => {
+    const parts = Option.getOrThrow(Quantity.decompose(Quantity.make(BigDecimal.fromBigInt(70n), inch), [ft, inch]))
+    deepStrictEqual(parts.map((p) => Result.getOrThrow(Quantity.encode(p, QuantitySI.vocabulary))), ["5 ft", "10 in"])
+    assertTrue(Option.isNone(Quantity.decompose(Quantity.make(BigDecimal.fromBigInt(70n), inch), [inch, ft])))
+    assertTrue(Option.isNone(Quantity.decompose(Quantity.make(BigDecimal.fromBigInt(1n), u.m), [ft, inch]))) // 1 m is 3 ft and 428/127 in
   })
 })

@@ -3929,8 +3929,8 @@ export const ratioRounded: {
  *
  * The quotient is truncated toward zero, so `self = quotient × that +
  * remainder`, the remainder is smaller than `that` and has the sign of
- * `self`, and it is written in `self`'s unit. Returns `None` when `that` is
- * zero.
+ * `self`, and it is written in the unit a sum of the two would be (`self`'s
+ * when `that` converts into it exactly). Returns `None` when `that` is zero.
  *
  * **Example** (How many 5 € vouchers in 23 €)
  *
@@ -3960,6 +3960,65 @@ export const divideAndRemainder: Binary<"quotient"> = dual(2, (self: QuantityImp
   return Option.some(
     [toBigInt(q), unchecked(alignedUnit, addDigits(x, negateDigits(multiplyDigits(q, y))), e)] as const
   )
+})
+
+/**
+ * Splits a quantity into whole amounts of decreasing units and an exact
+ * rest in the last: `90 min` in hours and minutes is `1 h` and `30 min`,
+ * `70 in` in feet and inches `5 ft` and `10 in`. `None` when the units do
+ * not decrease, or when the rest has no finite decimal in the last unit.
+ *
+ * **Details**
+ *
+ * Every part has the sign of the quantity, and the parts sum back to it
+ * exactly. A codec reading `compound` amounts reads the parts written one
+ * after the other.
+ *
+ * **Example** (A duration in hours and minutes)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Option, Quantity, QuantitySI } from "effect"
+ *
+ * const { h, min, s } = QuantitySI.units
+ * const time = Quantity.make(BigDecimal.fromBigInt(5430n), s)
+ *
+ * const parts = Quantity.decompose(time, [h, min, s])
+ * Option.map(parts, (ps) => ps.map((p) => p.amount.value)) // => Option.some([1n, 30n, 30n])
+ * ```
+ *
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const decompose: {
+  <B extends Exponents>(
+    units: readonly [Unit<B>, ...Array<Unit<B>>]
+  ): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Option.Option<[Quantity<A>, ...Array<Quantity<A>>]>
+  <A extends Exponents, B extends Exponents>(
+    self: Quantity<A> & SameAs<B, A>,
+    units: readonly [Unit<B>, ...Array<Unit<B>>]
+  ): Option.Option<[Quantity<A>, ...Array<Quantity<A>>]>
+} = dual(2, (self: QuantityImpl, units: ReadonlyArray<Unit>): Option.Option<Array<Quantity>> => {
+  const parts: Array<Quantity> = []
+  let rest: QuantityImpl = self
+  for (let i = 0; i < units.length; i++) {
+    const unit = units[i]
+    assertSameDimension(self.unit, unit)
+    const oneOf = unchecked(unit, 1, 0) as QuantityImpl
+    if (i > 0 && compareValues(unchecked(units[i - 1], 1, 0) as QuantityImpl, oneOf) <= 0) return Option.none()
+    if (i === units.length - 1) {
+      const e = convertDigits(rest.digits, rest.exponent, rest.unit as UnitImpl, unit as UnitImpl)
+      if (e === undefined) return Option.none()
+      parts.push(unchecked(unit, convertedDigits, e))
+    } else {
+      const e = alignIn(rest, oneOf)
+      const whole = divideDigits(alignedX, alignedY, "to-zero")
+      const restUnit = alignedUnit
+      parts.push(unchecked(unit, whole, 0))
+      rest = unchecked(restUnit, addDigits(alignedX, negateDigits(multiplyDigits(whole, alignedY))), e) as QuantityImpl
+    }
+  }
+  return Option.some(parts)
 })
 
 /**
