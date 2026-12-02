@@ -12,6 +12,8 @@ type Notation = {
   group: string
   grouping: "thousands" | "indian"
   space: string
+  position: "after" | "before"
+  negative: "minus" | "parentheses"
   read: typeof Quantity.readings.lenient
 }
 const spaces = [" ", " ", " ", " "]
@@ -19,11 +21,73 @@ const whitespace = [...spaces, "\t"]
 const superscripts = "⁰¹²³⁴⁵⁶⁷⁸⁹"
 const isDigit = (c: string | undefined) => c !== undefined && c >= "0" && c <= "9"
 
-const reference = (
+const isSign = (c: string | undefined) => c === "-" || c === "+" || c === "−"
+const isBlank = (c: string | undefined) => c !== undefined && whitespace.includes(c)
+const amountAt = (s: string, i: number) => isDigit(s[i]) || ((s[i] === "." || s[i] === ",") && isDigit(s[i + 1]))
+
+// The documented forms with parentheses or a unit before the amount, in the usual form; else the text itself
+const rearrange = (input: string, n: Notation): string => {
+  const { read } = n
+  let s = input
+  if (read.extraSpace) {
+    while (isBlank(s[0])) s = s.slice(1)
+    while (isBlank(s[s.length - 1])) s = s.slice(0, -1)
+  }
+  let negative = false
+  if (read.parentheses || n.negative === "parentheses") {
+    const opens = [...s].flatMap((c, i) => c === "(" ? [i] : [])
+    const closes = [...s].flatMap((c, i) => c === ")" ? [i] : [])
+    if (opens.length > 0) {
+      if (opens.length !== 1 || closes.length !== 1 || closes[0] < opens[0]) return input
+      const [open, close] = [opens[0], closes[0]]
+      const inner = s.slice(open + 1, close)
+      const whole = open === 0 && close === s.length - 1
+      const end = inner[inner.length - 1]
+      if (!whole && !(amountAt(inner, 0) && (isDigit(end) || superscripts.includes(end ?? "x")))) return input
+      if (isSign(inner[0])) return input
+      s = s.slice(0, open) + inner + s.slice(close + 1)
+      negative = true
+    }
+  }
+  if (read.unitBefore || n.position === "before") {
+    const from = isSign(s[0]) ? 1 : 0
+    if (from < s.length && !amountAt(s, from) && !isBlank(s[from])) {
+      let unit = ""
+      let k = from
+      let exponent = false
+      while (k < s.length && !isBlank(s[k])) {
+        const c = s[k]
+        if (c === "(" || c === ")") return input
+        if (c === "^") exponent = true
+        else if (exponent && (isDigit(c) || (c === "-" && isDigit(s[k + 1])))) {
+          // still the exponent
+        } else {
+          exponent = false
+          if (amountAt(s, k) || (isSign(c) && amountAt(s, k + 1))) break
+        }
+        unit += c
+        k++
+      }
+      let gap = ""
+      while (isBlank(s[k])) gap += s[k++]
+      const rest = s.slice(k)
+      if (!amountAt(rest, isSign(rest[0]) ? 1 : 0)) return input
+      if (!(gap === n.space || read.extraSpace || (gap === "" && read.attachedUnit))) return input
+      s = s.slice(0, from) + rest + n.space + unit
+    }
+  }
+  if (!negative) return s
+  return isSign(s[0]) ? input : "-" + s
+}
+
+const reference = (input: string, n: Notation): Quantity.Quantity | undefined =>
+  input.length > n.read.maximumLength ? undefined : core(rearrange(input, n), n)
+
+const core = (
   input: string,
   { decimal, group, grouping, read, space }: Notation
 ): Quantity.Quantity | undefined => {
-  if (input.length > read.maximumLength) return undefined
+  // The length bound applies to the text as given, in `reference`
   let s = input
   if (read.extraSpace) {
     let a = 0
@@ -179,6 +243,8 @@ const notation = fc.record({
   group: fc.constantFrom("", " ", " ", ".", ",", "'", "’"),
   grouping: fc.constantFrom("thousands", "thousands", "indian"),
   space: fc.constantFrom(" ", "", " "),
+  position: fc.constantFrom("after", "after", "before"),
+  negative: fc.constantFrom("minus", "minus", "parentheses"),
   read: fc.record({
     scientific: often,
     timesTen: often,
@@ -192,6 +258,8 @@ const notation = fc.record({
     lookalikes: often,
     ungrouped: often,
     unitless: often,
+    unitBefore: often,
+    parentheses: fc.boolean(),
     maximumExponent: fc.constantFrom(0, 3, 1000, 1000, 1000),
     maximumLength: fc.constantFrom(8, 1000, 1000, 1000)
   })
@@ -262,8 +330,41 @@ const cleanText = (n: Notation) =>
       : n.grouping === "indian"
       ? digits.replace(/\B(?=\d{3}$)/, n.group).replace(/\B(?=(\d{2})+\D)/g, n.group)
       : digits.replace(/\B(?=(\d{3})+$)/g, n.group)
-    return sign + grouped + (fraction === "" ? "" : n.decimal + fraction) + exponent +
-      (unit === "" ? "" : n.space + unit)
+    const magnitude = grouped + (fraction === "" ? "" : n.decimal + fraction) + exponent
+    const text = unit === ""
+      ? magnitude
+      : n.position === "before"
+      ? unit + n.space + magnitude
+      : magnitude + n.space + unit
+    return sign === "" ? text : n.negative === "parentheses" ? "(" + text + ")" : sign + text
+  })
+// The unit before the amount and parentheses, in their variants and near misses
+const layoutText = (n: Notation) =>
+  fc.tuple(
+    fc.constantFrom("", "", "-", "−", "+"),
+    fc.constantFrom("€", "k€", "%", "m", "m/s", "m^2", "m^-1", "x", "", "€€"),
+    fc.constantFrom("", n.space, n.space, " ", "  ", "\t"),
+    fc.constantFrom("", "", "-", "+"),
+    fc.constantFrom("12", "1" + n.group + "234", "0" + n.decimal + "5", n.decimal + "5", "5e3", "5×10³", "12x"),
+    fc.constantFrom("none", "none", "whole", "amount", "open", "close", "twice", "unit")
+  ).map(([sign, unit, gap, inner, amount, parens]) => {
+    const a = inner + amount
+    switch (parens) {
+      case "whole":
+        return "(" + sign + unit + gap + a + ")"
+      case "amount":
+        return sign + unit + gap + "(" + a + ")"
+      case "open":
+        return "(" + sign + unit + gap + a
+      case "close":
+        return sign + unit + gap + a + ")"
+      case "twice":
+        return "((" + unit + gap + a + "))"
+      case "unit":
+        return a + gap + "(" + unit + ")"
+      default:
+        return sign + unit + gap + a
+    }
   })
 
 // For each switch, the form it governs, so that every switch is tried both ways on its own form
@@ -296,6 +397,7 @@ const case_ = notation.chain((n) =>
   fc.tuple(
     fc.oneof(
       { weight: 3, arbitrary: cleanText(n) },
+      { weight: 2, arbitrary: layoutText(n) },
       { weight: 2, arbitrary: switchText(n) },
       { weight: 2, arbitrary: amountText(n) },
       { weight: 1, arbitrary: corrupted(n) }
@@ -313,6 +415,8 @@ describe("Quantity reading, against an independent reader", () => {
           group: n.group as any,
           grouping: n.grouping,
           space: n.space as any,
+          position: n.position,
+          negative: n.negative,
           read: n.read
         })
         // Units read before, as in use: reading then takes its fast path where it can

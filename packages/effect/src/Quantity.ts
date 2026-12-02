@@ -748,6 +748,7 @@ const definitionOf = (lexicon: Lexicon): { [dimension: string]: { [symbol: strin
 const sameNotation = (x: Notation, y: Notation): boolean =>
   x === y || (
     x.decimal === y.decimal && x.group === y.group && x.grouping === y.grouping && x.space === y.space &&
+    x.position === y.position && x.negative === y.negative &&
     (x.precision === y.precision || JSON.stringify(x.precision) === JSON.stringify(y.precision)) &&
     (x.unit === y.unit || JSON.stringify(x.unit) === JSON.stringify(y.unit)) &&
     (x.read === y.read || JSON.stringify(x.read) === JSON.stringify(y.read))
@@ -870,6 +871,11 @@ const roundingModes: ReadonlyArray<BigDecimal.RoundingMode> = [
  *   `"indian"`, three digits then groups of two (`12,34,567`). Reading accepts
  *   any space for a space, and `'` or `’` for an apostrophe.
  * - `space`: what separates the amount from its unit, `" "` by default.
+ * - `position`: where the unit goes, `"after"` the amount (the default) or
+ *   `"before"` it (`€12.50`, `-€12.50`). With no space, a unit ending with a
+ *   digit (`m^2`) cannot be written before: `formatWith` fails.
+ * - `negative`: how negative amounts are written: `"minus"` (the default) or
+ *   `"parentheses"`, as accountants do (`(12.50 €)`).
  * - `precision`: when set, writing rounds to `scale` decimal places by
  *   `mode`, then keeps at least `minimum` of them (all, by default); one
  *   precision for every dimension, or one per dimension, keyed as in `unit`.
@@ -887,6 +893,8 @@ export interface ProfileOptions<Units = { readonly [token: string]: Unit }> {
   readonly group?: typeof groupSeparators[number] | undefined
   readonly grouping?: "thousands" | "indian" | undefined
   readonly space?: typeof unitSeparators[number] | undefined
+  readonly position?: "after" | "before" | undefined
+  readonly negative?: "minus" | "parentheses" | undefined
   readonly precision?: Precision | { readonly [dimension: string]: Precision } | undefined
   readonly unit?: "as-is" | "compact" | "base" | { readonly [dimension: string]: keyof Units & string } | undefined
   readonly read?: ReadOptions | undefined
@@ -914,6 +922,11 @@ export interface ProfileOptions<Units = { readonly [token: string]: Unit }> {
  * - `ungrouped`: integer digits without group separators when the profile
  *   groups them.
  * - `unitless`: an amount alone, read as dimensionless.
+ * - `unitBefore`: a unit before the amount, `€12.50`, `€ 12.50`, `-€12.50`,
+ *   besides after it; always read when the profile writes it there.
+ * - `parentheses`: a negative amount in parentheses, around the amount or the
+ *   whole text, `(12.50) €`, `(€12.50)`; always read when the profile writes
+ *   negatives so. Off in both predefined readings, since it changes the sign.
  * - `excessDecimals`: what to do with more decimals than the profile's
  *   precision writes for the dimension, in the unit written: `"keep"` them
  *   (exact, the default), `"reject"` the text, or `"round"` them by the
@@ -940,6 +953,8 @@ export interface ReadOptions {
   readonly lookalikes?: boolean | undefined
   readonly ungrouped?: boolean | undefined
   readonly unitless?: boolean | undefined
+  readonly unitBefore?: boolean | undefined
+  readonly parentheses?: boolean | undefined
   readonly maximumExponent?: number | undefined
   readonly maximumLength?: number | undefined
 }
@@ -997,6 +1012,8 @@ export const readings: { readonly lenient: Reading; readonly strict: Reading } =
     lookalikes: true,
     ungrouped: true,
     unitless: true,
+    unitBefore: true,
+    parentheses: false,
     maximumExponent: 1000,
     maximumLength: 1000
   },
@@ -1014,6 +1031,8 @@ export const readings: { readonly lenient: Reading; readonly strict: Reading } =
     lookalikes: false,
     ungrouped: false,
     unitless: true,
+    unitBefore: false,
+    parentheses: false,
     maximumExponent: 1000,
     maximumLength: 1000
   }
@@ -1062,6 +1081,8 @@ interface Notation {
   readonly group: string
   readonly grouping: "thousands" | "indian"
   readonly space: string
+  readonly position: "after" | "before"
+  readonly negative: "minus" | "parentheses"
   readonly precision: Precision | { readonly [dimension: string]: Precision } | undefined
   readonly unit: "as-is" | "compact" | "base" | { readonly [dimension: string]: string }
   readonly read: Reading
@@ -1072,6 +1093,8 @@ const plain: Notation = {
   group: "",
   grouping: "thousands",
   space: " ",
+  position: "after",
+  negative: "minus",
   precision: undefined,
   unit: "as-is",
   read: readings.lenient
@@ -1102,6 +1125,8 @@ const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
     group: options.group ?? plain.group,
     grouping: options.grouping ?? plain.grouping,
     space: options.space ?? plain.space,
+    position: options.position ?? plain.position,
+    negative: options.negative ?? plain.negative,
     precision: options.precision,
     unit: options.unit ?? plain.unit,
     read: { ...readings.lenient, ...definedOf(options.read ?? {}) } as Reading
@@ -1127,6 +1152,12 @@ const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
   }
   if (notation.grouping !== "thousands" && notation.grouping !== "indian") {
     fail(`invalid grouping ${JSON.stringify(notation.grouping)}`)
+  }
+  if (notation.position !== "after" && notation.position !== "before") {
+    fail(`invalid position ${JSON.stringify(notation.position)}`)
+  }
+  if (notation.negative !== "minus" && notation.negative !== "parentheses") {
+    fail(`invalid negative ${JSON.stringify(notation.negative)}`)
   }
   if (notation.group === notation.decimal) {
     fail(`the group and decimal separators are both ${JSON.stringify(notation.decimal)}`)
@@ -1392,6 +1423,76 @@ const readSimple = (lexicon: Lexicon, input: string): Quantity | undefined => {
   return withinPrecision(lexicon, unchecked(cached.success, signed, -fraction || 0) as QuantityImpl)
 }
 
+const isSignCode = (c: number): boolean => c === 45 || c === 43 || c === 0x2212
+const isSuperscriptCode = (c: number): boolean => c === 0xB9 || c === 0xB2 || c === 0xB3 || (c >= 0x2070 && c <= 0x2079)
+// Where an amount starts: a digit, or a decimal separator before one
+const startsAmount = (text: string, i: number): boolean => {
+  const c = text.charCodeAt(i)
+  return isDigitCode(c) || ((c === 46 || c === 44) && isDigitCode(text.charCodeAt(i + 1)))
+}
+
+// Accounting parentheses and a unit written before the amount, rearranged into the usual form: sign,
+// amount, the notation's space, unit. A text in neither form, or not quite in one, is returned as it is,
+// to fail as it would have.
+const rearranged = (notation: Notation, input: string): string => {
+  const read = notation.read
+  let text = input
+  if (read.extraSpace) {
+    // The spaces the pattern allows around the text, not all of Unicode's
+    let a = 0
+    let b = text.length
+    while (a < b && (isSpaceCode(text.charCodeAt(a)) || text.charCodeAt(a) === 9)) a++
+    while (b > a && (isSpaceCode(text.charCodeAt(b - 1)) || text.charCodeAt(b - 1) === 9)) b--
+    text = text.slice(a, b)
+  }
+  let negative = false
+  if (read.parentheses || notation.negative === "parentheses") {
+    const open = text.indexOf("(")
+    const close = text.indexOf(")")
+    if (open !== -1) {
+      if (close < open || text.indexOf("(", open + 1) !== -1 || text.indexOf(")", close + 1) !== -1) return input
+      const inner = text.slice(open + 1, close)
+      const last = inner.charCodeAt(inner.length - 1)
+      // Around the whole text, or around the amount alone
+      const whole = open === 0 && close === text.length - 1
+      if (!whole && !(startsAmount(inner, 0) && (isDigitCode(last) || isSuperscriptCode(last)))) return input
+      text = text.slice(0, open) + inner + text.slice(close + 1)
+      negative = true
+    }
+  }
+  if (read.unitBefore || notation.position === "before") {
+    const signed = isSignCode(text.charCodeAt(0)) ? 1 : 0
+    const first = text.charCodeAt(signed)
+    if (signed < text.length && !startsAmount(text, signed) && !isSpaceCode(first) && first !== 9) {
+      // The unit runs to a space, a digit (but an exponent's: m^2, m^-1) or a sign before one
+      let end = signed
+      let exponent = false
+      for (; end < text.length; end++) {
+        const c = text.charCodeAt(end)
+        if (isSpaceCode(c) || c === 9) break
+        // Parentheses are not part of a unit: left for the pattern to refuse
+        if (c === 40 || c === 41) return input
+        if (c === 94) exponent = true
+        else if (exponent && (isDigitCode(c) || (c === 45 && isDigitCode(text.charCodeAt(end + 1))))) continue
+        else {
+          exponent = false
+          if (startsAmount(text, end)) break
+          if (isSignCode(c) && startsAmount(text, end + 1)) break
+        }
+      }
+      let at = end
+      while (at < text.length && (isSpaceCode(text.charCodeAt(at)) || text.charCodeAt(at) === 9)) at++
+      const gap = text.slice(end, at)
+      const rest = text.slice(at)
+      if (!(gap === notation.space || read.extraSpace || (gap === "" && read.attachedUnit))) return input
+      text = text.slice(0, signed) + rest + notation.space + text.slice(signed, end)
+    }
+  }
+  if (!negative) return text
+  // A sign inside the parentheses too: refused
+  return isSignCode(text.charCodeAt(0)) ? input : "-" + text
+}
+
 const readAmount = (lexicon: Lexicon, input: string): Quantity => {
   const read = lexicon.notation.read
   if (input.length > read.maximumLength) {
@@ -1399,11 +1500,23 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
   }
   const simple = readSimple(lexicon, input)
   if (simple !== undefined) return simple
+  const notation = lexicon.notation
+  // Only profiles that read these forms pay for looking for them
+  if (read.unitBefore || read.parentheses || notation.position === "before" || notation.negative === "parentheses") {
+    const text = rearranged(notation, input)
+    if (text !== input) return readMatched(lexicon, text, input)
+  }
+  return readMatched(lexicon, input, input)
+}
+
+// Reads `input` with the profile's pattern; `shown` is the text as given, for messages
+const readMatched = (lexicon: Lexicon, input: string, shown: string): Quantity => {
+  const read = lexicon.notation.read
   const match = (lexicon.pattern ??= amountPattern(lexicon.notation)).exec(input)
-  if (match === null) return invalid(`invalid amount ${JSON.stringify(input)}`)
+  if (match === null) return invalid(`invalid amount ${JSON.stringify(shown)}`)
   const [, sign, integer = "", fraction = "", e, power, superscript, rest] = match
   const digits = (lexicon.notation.group === "" ? integer : integer.replace(/\D/g, "")) + fraction
-  if (digits === "") return invalid(`invalid amount ${JSON.stringify(input)}`)
+  if (digits === "") return invalid(`invalid amount ${JSON.stringify(shown)}`)
   const exponent = e !== undefined
     ? readExponentText(e, read.maximumExponent)
     : power !== undefined
@@ -1421,7 +1534,7 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
   if (rest === undefined) {
     return read.unitless
       ? withinPrecision(lexicon, unchecked(one, value, at) as QuantityImpl)
-      : invalid(`expected a unit after the amount in ${JSON.stringify(input)}`)
+      : invalid(`expected a unit after the amount in ${JSON.stringify(shown)}`)
   }
   // Units repeat far more than amounts: the unit's text is looked up in the unit cache first
   const cached = unitsCache(lexicon).get(rest)
@@ -1437,7 +1550,7 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
   // What looks like more of the amount is reported as such, not as an unknown unit
   if (/^[\d.,'’]/.test(rest)) {
     const hint = /^\d/.test(rest) && lexicon.notation.group === "" ? ": digit groups need a profile with grouping" : ""
-    return invalid(`invalid amount ${JSON.stringify(input)}${hint}`)
+    return invalid(`invalid amount ${JSON.stringify(shown)}${hint}`)
   }
   throw unit.failure
 }
@@ -3306,6 +3419,20 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
   // Per unit written: the unit, its token, and its dimension's precision, found once
   const resolved = new Map<Unit, readonly [Unit, string | undefined, Precision | undefined]>()
   const space = notation.space
+  const before = notation.position === "before"
+  const parentheses = notation.negative === "parentheses"
+  // A unit before the amount, or negatives in parentheses: the sign moves out of the amount
+  const layout = (amount: string, token: string | undefined): string => {
+    const negative = amount.charCodeAt(0) === 45
+    const magnitude = negative ? amount.slice(1) : amount
+    // Its digits would run into the amount's
+    if (before && space === "" && token !== undefined && isDigitCode(token.charCodeAt(token.length - 1))) {
+      return invalid(`the unit ${token} ends with a digit: it cannot be written before the amount without a space`)
+    }
+    const text = token === undefined ? magnitude : before ? token + space + magnitude : magnitude + space + token
+    return !negative ? text : parentheses ? "(" + text + ")" : "-" + text
+  }
+  const usual = !before && !parentheses
   return (self) => {
     const chosen = unitOf(self)
     let entry = resolved.get(chosen)
@@ -3315,6 +3442,7 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
       if (resolved.size < parsedLimit) resolved.set(chosen, entry)
     }
     const amount = amountOf(self.digits, exponentIn(self, entry[0]), entry[2])
+    if (!usual) return layout(amount, entry[1])
     return entry[1] === undefined ? amount : amount + space + entry[1]
   }
 }
@@ -3379,6 +3507,7 @@ type CompiledWriter = (runtime: typeof compilerRuntime, lexicon: Lexicon) => (se
 const writerSource = (notation: Notation): string | undefined => {
   const precision = notation.precision
   if (notation.unit === "compact" || notation.grouping === "indian") return undefined
+  if (notation.position === "before" || notation.negative === "parentheses") return undefined
   if (precision !== undefined && !isPrecision(precision)) return undefined
   if (precision !== undefined && precision.scale < 0) return undefined
   const literal = JSON.stringify

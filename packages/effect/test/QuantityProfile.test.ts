@@ -27,6 +27,8 @@ const reads = (input: string, vocabulary: Quantity.Vocabulary, expected: Quantit
 }
 const rejects = (input: string, vocabulary: Quantity.Vocabulary) =>
   assertTrue(Result.isFailure(Quantity.parse(input, vocabulary)), JSON.stringify(input))
+const failure = (result: Result.Result<unknown, Quantity.QuantityError>): string =>
+  Result.isFailure(result) ? result.failure.message : "succeeded"
 const isQuantityError = (error: unknown): undefined => {
   assertTrue(Quantity.isQuantityError(error))
 }
@@ -308,6 +310,82 @@ describe("Quantity profiles", () => {
       throws(() => Quantity.profile(V, { precision: { scale: 1.5, mode: "half-even" } }), isQuantityError)
       throws(() => Quantity.profile(V, { precision: { "m s": { scale: 2, mode: "half-even" } } }), isQuantityError)
       throws(() => Quantity.profile(V, { read: { excessDecimals: "drop" } } as any), isQuantityError)
+    })
+  })
+
+  describe("unit position and accounting negatives", () => {
+    const dollarStyle = Quantity.profile(Billing, { ...Quantity.notations.en, space: "", position: "before" })
+    const accounts = Quantity.profile(Billing, { ...Quantity.notations.fr, negative: "parentheses" })
+    const both = Quantity.profile(Billing, { ...Quantity.notations.en, position: "before", negative: "parentheses" })
+    const strict = Quantity.profile(Billing, { ...Quantity.notations.en, read: Quantity.readings.strict })
+    it("writes the unit before, the sign before the unit", () => {
+      strictEqual(write(euros("1234.5"), dollarStyle), "€1,234.5")
+      strictEqual(write(euros("-1234.5"), dollarStyle), "-€1,234.5")
+      strictEqual(write(euros("0"), dollarStyle), "€0")
+    })
+    it("writes negatives in parentheses, around the whole text", () => {
+      strictEqual(write(euros("-1234.5"), accounts), "(1\u202F234,5 €)")
+      strictEqual(write(euros("1234.5"), accounts), "1\u202F234,5 €")
+      strictEqual(write(euros("-12"), both), "(€ 12)")
+    })
+    it("reads what it writes, and the other places of the sign", () => {
+      reads("-€1,234.5", dollarStyle, euros("-1234.5"))
+      reads("€-12", dollarStyle, euros("-12"))
+      reads("1,234.5 €", dollarStyle, euros("1234.5"))
+      reads("(12,5) €", accounts, euros("-12.5"))
+      reads("(12,5 €)", accounts, euros("-12.5"))
+      reads("(€ 12)", both, euros("-12"))
+      reads("€(12)", both, euros("-12"))
+    })
+    it("refuses parentheses that are not around an amount, or around a signed one", () => {
+      for (const input of ["12 (€)", "(-12) €", "((12)) €", "(12 €", "12) €", "(12) (€)", "-(12) €"]) {
+        rejects(input, accounts)
+      }
+      // reported as an amount, not as a strange unit
+      for (const input of ["(12)) €", "(12) (€)"]) {
+        strictEqual(
+          failure(Quantity.parse(input, accounts)),
+          `Invalid Quantity ${JSON.stringify(input)}: invalid amount ${JSON.stringify(input)}`
+        )
+      }
+      const lenient = Quantity.profile(Billing, Quantity.notations.en)
+      strictEqual(failure(Quantity.parse("€(12)", lenient)), `Invalid Quantity "€(12)": invalid amount "€(12)"`)
+    })
+    it("reads a unit before only when asked, or when the profile writes one there", () => {
+      reads("€12", Quantity.profile(Billing, Quantity.notations.en), euros("12"))
+      rejects("€12", strict)
+      rejects("€12", Quantity.profile(Billing, { read: { unitBefore: false } }))
+      reads(
+        "€12",
+        Quantity.profile(Billing, { position: "before", space: "", read: Quantity.readings.strict }),
+        euros("12")
+      )
+      rejects("(12) €", Quantity.profile(Billing, Quantity.notations.en))
+      reads("(12) €", Quantity.profile(Billing, { read: { parentheses: true } }), euros("-12"))
+    })
+    it("keeps the space rules before the amount", () => {
+      rejects("€ 12", Quantity.profile(Billing, { space: "", position: "before", read: Quantity.readings.strict }))
+      rejects("€12", Quantity.profile(Billing, { position: "before", read: Quantity.readings.strict }))
+      reads("€  12", Quantity.profile(Billing, { position: "before" }), euros("12"))
+    })
+    it("round-trips", () => {
+      fc.assert(fc.property(
+        fc.bigInt({ min: -(10n ** 15n), max: 10n ** 15n }),
+        fc.integer({ min: 0, max: 4 }),
+        fc.constantFrom(dollarStyle, accounts, both),
+        fc.constantFrom("€", "k€", "seat^2", "seat/€", "%"),
+        (d, k, profile, unit) => {
+          const x = Quantity.make(BigDecimal.make(d, k), Quantity.parseUnitUnsafe(unit, Billing))
+          const text = Quantity.formatWith(x, profile)
+          // Its digits would run into the amount's: refused rather than written unreadable
+          if (profile === dollarStyle && unit === "seat^2") return assertTrue(Result.isFailure(text))
+          reads(Result.getOrThrow(text), profile, x)
+        }
+      ))
+    })
+    it("refuses invalid choices", () => {
+      throws(() => Quantity.profile(Billing, { position: "middle" } as any), isQuantityError)
+      throws(() => Quantity.profile(Billing, { negative: "red" } as any), isQuantityError)
     })
   })
 
