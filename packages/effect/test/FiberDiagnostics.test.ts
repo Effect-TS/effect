@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Fiber, FiberDiagnostics, Result } from "effect"
+import { setImmediate } from "effect/Scheduler"
 
 describe("FiberDiagnostics", () => {
   it.effect("snapshot lists live fibers in start order with parent and state", () =>
@@ -99,13 +100,12 @@ describe("FiberDiagnostics", () => {
   it.effect("settle waits for a fiber that is still finishing", () =>
     Effect.gen(function*() {
       const diagnostics = FiberDiagnostics.makeUnsafe()
-      yield* Effect.withSupervisor(
-        Effect.forkDetach(
-          Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
-        ),
+      const fiber = yield* Effect.withSupervisor(
+        Effect.forkDetach(Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))),
         diagnostics
       )
       yield* FiberDiagnostics.settle(diagnostics)
+      assert.strictEqual(fiber.pollUnsafe()?._tag, "Success")
       assert.deepStrictEqual(yield* FiberDiagnostics.snapshot(diagnostics), [])
     }))
 

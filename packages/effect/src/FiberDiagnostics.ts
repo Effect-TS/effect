@@ -533,7 +533,8 @@ const allBlocked = (live: Map<AnyFiber, LiveRecord>): boolean => {
  * It waits a macrotask at a time while a fiber it sees is {@link Running} or
  * {@link Pending}, or something changed during the last one, at most 10
  * times. For example, an interrupted request's fiber may still wait for its
- * socket to close.
+ * socket to close. On hosts that refuse to set timers, such as Cloudflare
+ * Workers at module load, each wait is a microtask instead.
  *
  * @stability experimental
  * @category waiting
