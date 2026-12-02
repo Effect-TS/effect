@@ -3672,6 +3672,60 @@ export interface encodeKeys<
 
 const canonicalPropertyKey = (key: PropertyKey): string | symbol =>
   typeof key === "symbol" ? key : globalThis.String(key)
+
+const reportInputOptions: SchemaAST.ParseOptions = { reportInput: true }
+
+function mapRootPointerKeys(
+  issue: SchemaIssue.Issue,
+  mapping: Readonly<Record<PropertyKey, PropertyKey>>
+): SchemaIssue.Issue {
+  switch (issue._tag) {
+    case "Pointer": {
+      if (issue.path.length === 0) {
+        const inner = mapRootPointerKeys(issue.issue, mapping)
+        return inner === issue.issue ? issue : new SchemaIssue.Pointer(issue.path, inner)
+      }
+      const key = issue.path[0]
+      if (!Object.hasOwn(mapping, key)) return issue
+      const mapped = mapping[key]
+      if (mapped === key) return issue
+      return new SchemaIssue.Pointer(
+        issue.path.length === 1 ? [mapped] : [mapped, ...issue.path.slice(1)],
+        issue.issue
+      )
+    }
+    case "Composite": {
+      const issues = SchemaAST.mapOrSame(issue.issues, (child) => mapRootPointerKeys(child, mapping))
+      if (issues === issue.issues) return issue
+      return SchemaIssue.hasInput(issue)
+        ? new SchemaIssue.Composite(issue.ast, issues, issue.input, reportInputOptions)
+        : new SchemaIssue.Composite(issue.ast, issues)
+    }
+    case "Encoding": {
+      const inner = mapRootPointerKeys(issue.issue, mapping)
+      if (inner === issue.issue) return issue
+      return SchemaIssue.hasInput(issue)
+        ? new SchemaIssue.Encoding(issue.ast, inner, issue.input, reportInputOptions)
+        : new SchemaIssue.Encoding(issue.ast, inner)
+    }
+    case "Filter": {
+      const inner = mapRootPointerKeys(issue.issue, mapping)
+      if (inner === issue.issue) return issue
+      return SchemaIssue.hasInput(issue)
+        ? new SchemaIssue.Filter(issue.filter, inner, issue.input, reportInputOptions)
+        : new SchemaIssue.Filter(issue.filter, inner)
+    }
+    case "AnyOf": {
+      const issues = SchemaAST.mapOrSame(issue.issues, (child) => mapRootPointerKeys(child, mapping))
+      if (issues === issue.issues) return issue
+      return SchemaIssue.hasInput(issue)
+        ? new SchemaIssue.AnyOf(issue.ast, issues, issue.input, reportInputOptions)
+        : new SchemaIssue.AnyOf(issue.ast, issues)
+    }
+    default:
+      return issue
+  }
+}
 /**
  * Renames struct keys in the encoded form without changing the decoded type.
  *
@@ -3712,6 +3766,7 @@ export function encodeKeys<
     const appliedMapping: any = Object.create(null)
     const reverseMapping: any = Object.create(null)
     const seenEncodedKeys = new Set<string | symbol>()
+    let hasRename = false
     for (const k of InternalRecord.ownEnumerableKeys(self.fields)) {
       const encoded = toEncoded(self.fields[k])
       const hasMapping = Object.hasOwn(mapping, k)
@@ -3723,16 +3778,23 @@ export function encodeKeys<
       seenEncodedKeys.add(canonical)
       InternalRecord.assignProperty(fields, encodedKey, encoded)
       if (hasMapping) {
-        appliedMapping[k] = encodedKey
-        reverseMapping[encodedKey] = k
+        appliedMapping[k] = canonical
+        reverseMapping[canonical] = k
+        if (canonical !== k) hasRename = true
       }
     }
+    const transformation = SchemaTransformation.transform<any, any>({
+      decode: Struct_.renameKeys(reverseMapping),
+      encode: Struct_.renameKeys(appliedMapping)
+    })
     return Struct(fields).pipe(decodeTo(
       self,
-      SchemaTransformation.transform<any, any>({
-        decode: Struct_.renameKeys(reverseMapping),
-        encode: Struct_.renameKeys(appliedMapping)
-      })
+      hasRename
+        ? SchemaTransformation.withIssueMapper(transformation, {
+          decode: (issue) => mapRootPointerKeys(issue, appliedMapping),
+          encode: (issue) => mapRootPointerKeys(issue, reverseMapping)
+        })
+        : transformation
     )) as any
   }
 }

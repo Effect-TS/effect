@@ -217,6 +217,65 @@ export const Transformation: new<T, E, RD = never, RE = never>(
   }
 }
 
+/** @internal */
+export type IssueMapper = (issue: SchemaIssue.Issue) => SchemaIssue.Issue
+
+const IssueMapperSymbol = Symbol.for("~effect/SchemaTransformation/issueMapper")
+
+class MappedTransformation<T, E, RD, RE> extends Transformation<T, E, RD, RE> {
+  readonly [IssueMapperSymbol]: {
+    readonly decode: IssueMapper | undefined
+    readonly encode: IssueMapper | undefined
+  }
+
+  constructor(
+    decode: SchemaGetter.Getter<T, E, RD>,
+    encode: SchemaGetter.Getter<E, T, RE>,
+    mapDecodeIssue: IssueMapper | undefined,
+    mapEncodeIssue: IssueMapper | undefined
+  ) {
+    super(decode, encode)
+    this[IssueMapperSymbol] = {
+      decode: mapDecodeIssue,
+      encode: mapEncodeIssue
+    }
+  }
+
+  override flip(): Transformation<E, T, RE, RD> {
+    return new MappedTransformation(
+      this.encode,
+      this.decode,
+      this[IssueMapperSymbol].encode,
+      this[IssueMapperSymbol].decode
+    )
+  }
+}
+
+/** @internal */
+export function withIssueMapper<T, E, RD, RE>(
+  transformation: Transformation<T, E, RD, RE>,
+  options: {
+    readonly decode?: IssueMapper | undefined
+    readonly encode?: IssueMapper | undefined
+  }
+): Transformation<T, E, RD, RE> {
+  return new MappedTransformation(
+    transformation.decode,
+    transformation.encode,
+    options.decode,
+    options.encode
+  )
+}
+
+/** @internal */
+export function getDecodeIssueMapper(
+  transformation: Transformation<any, any, any, any> | Middleware<any, any, any, any, any, any>
+): IssueMapper | undefined {
+  return IssueMapperSymbol in transformation
+    ? (transformation as MappedTransformation<any, any, any, any>)[IssueMapperSymbol].decode
+    : undefined
+}
+
 /**
  * Composes two schema transformations into a single bidirectional conversion.
  *

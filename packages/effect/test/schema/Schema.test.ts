@@ -9504,9 +9504,82 @@ Expected a value between -2147483648 and 2147483647`
 
       const decoding = asserts.decoding()
       await decoding.succeed({ c: "1", b: "b" }, new A({ a: 1, b: "b" }))
+      await decoding.fail(
+        { c: "many", b: "b" },
+        `Expected a finite number
+  at ["c"]`
+      )
 
       const encoding = asserts.encoding()
       await encoding.succeed(new A({ a: 1, b: "b" }), { c: "1", b: "b" })
+    })
+
+    it("reports decoding failures at the encoded key and preserves nested paths", async () => {
+      const schema = Schema.Struct({
+        limit: Schema.FiniteFromString,
+        paging: Schema.Struct({
+          limit: Schema.FiniteFromString
+        })
+      }).check(
+        Schema.makeFilter((value) => value.limit > 0 ? undefined : { path: ["limit"], issue: "must be positive" })
+      ).pipe(Schema.encodeKeys({ limit: "page_size", paging: "page_info" }))
+      const asserts = new TestSchema.Asserts(schema)
+
+      const decoding = asserts.decoding()
+      await decoding.fail(
+        { page_size: 5, page_info: { limit: "1" } },
+        `Expected string
+  at ["page_size"]`
+      )
+      await decoding.fail(
+        { page_size: "many", page_info: { limit: "1" } },
+        `Expected a finite number
+  at ["page_size"]`
+      )
+      await decoding.fail(
+        { page_info: { limit: "1" } },
+        `Missing key
+  at ["page_size"]`
+      )
+      await decoding.fail(
+        { page_size: "1", page_info: { limit: "many" } },
+        `Expected a finite number
+  at ["page_info"]["limit"]`
+      )
+      await decoding.fail(
+        { page_size: "0", page_info: { limit: "1" } },
+        `must be positive
+  at ["page_size"]`
+      )
+
+      const decodingAll = asserts.decoding({ parseOptions: { errors: "all" } })
+      await decodingAll.fail(
+        { page_size: "many", page_info: { limit: "bad" } },
+        `Expected a finite number
+  at ["page_size"]
+Expected a finite number
+  at ["page_info"]["limit"]`
+      )
+    })
+
+    it("does not remap encoded-side failures when keys are swapped", async () => {
+      const schema = Schema.Struct({
+        a: Schema.FiniteFromString,
+        b: Schema.String
+      }).pipe(Schema.encodeKeys({ a: "b", b: "a" }))
+      const asserts = new TestSchema.Asserts(schema)
+
+      const decoding = asserts.decoding()
+      await decoding.fail(
+        { b: 5, a: "ok" },
+        `Expected string
+  at ["b"]`
+      )
+      await decoding.fail(
+        { b: "many", a: "ok" },
+        `Expected a finite number
+  at ["b"]`
+      )
     })
 
     it("renames only enumerable own string and symbol field definitions", () => {
