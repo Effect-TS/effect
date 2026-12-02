@@ -116,7 +116,7 @@ class HostShadowNode final : public HostBase {
 template <typename Raw>
 folly::dynamic hostedPatch(const Raw &rawProps, const HostFlavor &flavor)
 {
-  auto patch = folly::dynamic::object();
+  folly::dynamic patch = folly::dynamic::object();
   if constexpr (requires { rawProps.forEachItem([](std::string_view, const RawValue &) {}); }) {
     rawProps.forEachItem([&](std::string_view name, const RawValue &value) {
       std::string key{name};
