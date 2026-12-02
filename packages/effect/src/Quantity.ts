@@ -287,42 +287,43 @@ export interface Vocabulary {
 }
 
 interface Lexicon {
-  readonly dimensions: ReadonlySet<string>
   readonly symbols: ReadonlyMap<string, Unit>
 }
 
 const makeLexicon = (vocabulary: Vocabulary): Lexicon => {
-  const dimensions = new Set<string>()
+  const symbols = new Map<string, Unit>()
   for (const name of vocabulary.dimensions) {
     if (!Dimension.isValidName(name)) invalid(`invalid dimension name ${JSON.stringify(name)}`)
-    dimensions.add(name)
+    symbols.set(name, uncheckedUnit(Dimension.make(name), 0))
   }
-  const symbols = new Map<string, Unit>()
   for (const [symbol, unit] of Object.entries(vocabulary.symbols ?? {})) {
     if (!Dimension.isValidName(symbol)) invalid(`invalid symbol ${JSON.stringify(symbol)}`)
     symbols.set(symbol, unit)
   }
-  return { dimensions, symbols }
+  return { symbols }
 }
 
 const readToken = (lexicon: Lexicon, token: string): Unit => {
   const symbol = lexicon.symbols.get(token)
   if (symbol !== undefined) return symbol
-  if (lexicon.dimensions.has(token)) return uncheckedUnit(Dimension.make(token), 0)
   return invalid(`unknown unit ${JSON.stringify(token)}`)
 }
 
 // Trailing superscript digits are an exponent: `m²`, `m⁻¹`, `m¹⁰`
-const trailingSuperscripts = /[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+$/u
-
 const readFactor = (lexicon: Lexicon, factor: string): Unit => {
   const parts = factor.split("^")
   if (parts.length === 2) return powUnit(readToken(lexicon, parts[0]), Dimension.parseExponent(parts[1]))
   if (parts.length > 2) return invalid(`invalid factor ${JSON.stringify(factor)}`)
-  const match = trailingSuperscripts.exec(factor)
-  if (match === null) return readToken(lexicon, factor)
-  const exponent = Array.from(match[0], (c) => Dimension.superscripts.get(c)!).join("")
-  return powUnit(readToken(lexicon, factor.slice(0, match.index)), Dimension.parseExponent(exponent))
+  let start = factor.length
+  let exponent = ""
+  while (start > 0) {
+    const digit = Dimension.superscripts.get(factor[start - 1])
+    if (digit === undefined) break
+    exponent = digit + exponent
+    start--
+  }
+  if (start === factor.length) return readToken(lexicon, factor)
+  return powUnit(readToken(lexicon, factor.slice(0, start)), Dimension.parseExponent(exponent))
 }
 
 const readProduct = (lexicon: Lexicon, input: string): Unit =>
@@ -390,14 +391,20 @@ const parseUnitOrThrow = (lexicon: Lexicon, input: string): Unit => {
 export const parseUnit: {
   (vocabulary: Vocabulary): (input: string) => Result.Result<Unit, QuantityError>
   (input: string, vocabulary: Vocabulary): Result.Result<Unit, QuantityError>
-} = dual(
-  2,
-  (input: string, vocabulary: Vocabulary): Result.Result<Unit, QuantityError> =>
-    Result.mapError(
-      attempt(() => parseUnitOrThrow(makeLexicon(vocabulary), input)),
-      (error) => new QuantityError({ message: `Invalid Unit ${JSON.stringify(input)}: ${error.message}`, input })
-    )
-)
+} = function() {
+  if (arguments.length >= 2) return parseWith(attempt(() => makeLexicon(arguments[1])), arguments[0])
+  const lexicon = attempt(() => makeLexicon(arguments[0]))
+  return (input: string) => parseWith(lexicon, input)
+} as any
+
+const parseWith = (
+  lexicon: Result.Result<Lexicon, QuantityError>,
+  input: string
+): Result.Result<Unit, QuantityError> =>
+  Result.mapError(
+    Result.flatMap(lexicon, (lexicon) => attempt(() => parseUnitOrThrow(lexicon, input))),
+    (error) => new QuantityError({ message: `Invalid Unit ${JSON.stringify(input)}: ${error.message}`, input })
+  )
 
 /**
  * Reads a unit from text through a declared vocabulary and throws
@@ -411,7 +418,11 @@ export const parseUnit: {
 export const parseUnitUnsafe: {
   (vocabulary: Vocabulary): (input: string) => Unit
   (input: string, vocabulary: Vocabulary): Unit
-} = dual(2, (input: string, vocabulary: Vocabulary): Unit => Result.getOrThrow(parseUnit(input, vocabulary)))
+} = function() {
+  if (arguments.length >= 2) return Result.getOrThrow(parseUnit(arguments[0], arguments[1]))
+  const parse = parseUnit(arguments[0])
+  return (input: string) => Result.getOrThrow(parse(input))
+} as any
 
 // ---------------------------------------------------------------------------
 // Quantities

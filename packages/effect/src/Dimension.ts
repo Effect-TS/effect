@@ -95,7 +95,9 @@ const DimensionProto: Omit<Dimension, "exponents"> = {
     return isDimension(that) && Equivalence(this, that)
   },
   [Hash.symbol](this: Dimension): number {
-    return Hash.string(format(this))
+    let h = 0
+    for (const [name, e] of this.exponents) h = Hash.combine(Hash.combine(h, Hash.string(name)), e)
+    return Hash.optimize(h)
   },
   toString(this: Dimension) {
     return `Dimension(${format(this)})`
