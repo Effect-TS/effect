@@ -297,9 +297,9 @@ export const baggageFromHeader = (header: string): Baggage => {
  *
  * Values are percent-encoded, with unpaired surrogates replaced by U+FFFD.
  * Properties are written unchanged unless they contain a `,` or a character
- * that is not printable ASCII, in which case they are dropped and the value is
- * kept. Entries whose key is not a valid token are skipped. Returns an empty string when no
- * entries remain.
+ * other than a tab or printable ASCII, in which case they are dropped and the
+ * value is kept. Entries whose key is not a valid token are skipped. Returns an
+ * empty string when no entries remain.
  *
  * @see {@link baggageFromHeader} for the inverse
  * @stability unstable
@@ -327,9 +327,7 @@ const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true })
 // Each run of escapes is decoded as UTF-8 with U+FFFD for invalid bytes, which
 // `decodeURIComponent` would throw on.
 const decodeValue = (value: string): string =>
-  value.includes("%")
-    ? value.replace(
-      percentEncoded,
-      (run) => utf8Decoder.decode(Uint8Array.from(run.slice(1).split("%"), (byte) => parseInt(byte, 16)))
-    )
-    : value
+  value.replace(
+    percentEncoded,
+    (run) => utf8Decoder.decode(Uint8Array.from(run.slice(1).split("%"), (byte) => parseInt(byte, 16)))
+  )

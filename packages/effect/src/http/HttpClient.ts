@@ -2174,6 +2174,8 @@ export const withBaggage = <E, R>(self: HttpClient.With<E, R>): HttpClient.With<
         return header === "" ? request : HttpClientRequest.setHeader(request, "baggage", header)
       }))
 
+const crossOriginHeaders = ["authorization", "proxy-authorization", "cookie", "baggage"]
+
 /**
  * Enables following HTTP redirects up to a specified number of times.
  *
@@ -2258,12 +2260,6 @@ export const followRedirects: {
                 nextRequest = HttpClientRequest.removeHeader(nextRequest, "content-language")
                 nextRequest = HttpClientRequest.removeHeader(nextRequest, "content-location")
               }
-              if (url.origin !== new URL(response.request.url).origin) {
-                nextRequest = HttpClientRequest.removeHeader(nextRequest, "authorization")
-                nextRequest = HttpClientRequest.removeHeader(nextRequest, "proxy-authorization")
-                nextRequest = HttpClientRequest.removeHeader(nextRequest, "cookie")
-                nextRequest = HttpClientRequest.removeHeader(nextRequest, "baggage")
-              }
               // Request the Location as sent: setUrl with a URL object would re-encode its query
               const hash = url.hash === "" ? Option.none() : Option.some(url.hash.slice(1))
               url.hash = ""
@@ -2272,7 +2268,9 @@ export const followRedirects: {
                 url.href,
                 UrlParams.empty,
                 hash,
-                nextRequest.headers,
+                url.origin === new URL(response.request.url).origin
+                  ? nextRequest.headers
+                  : Headers.removeMany(nextRequest.headers, crossOriginHeaders),
                 nextRequest.body
               )
               // Abort the discarded response to release its connection without reading the body
