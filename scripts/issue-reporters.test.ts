@@ -28,7 +28,7 @@ describe("addReporterSection", () => {
 
 ### Patch Changes
 
-${line(10972, "effect-bot")}
+${line(10972, "effect-bot").replace("Change.", "Follows up on [#5](https://github.com/Effect-TS/effect/pull/5).")}
 ${line(10939, "RhysSullivan")}
 ${line(10982, "effect-bot")}
 ${line(10962, "effect-bot")}
@@ -38,17 +38,24 @@ ${line(10961, "effect-bot")}
 
 ### Patch Changes
 `
-    // closingIssuesReferences as returned by GitHub for these pull requests
+    // closingIssuesReferences as returned by GitHub, plus reporters that must be skipped:
+    // maintainers, the PR author, external PRs, other repositories, and PRs only linked from a description
     const result = addReporterSection(
       changelog,
       "4.1.7",
       pullRequests(
-        [10972, "effect-bot", "MEMBER", [issue(10964, "RhysSullivan")]],
-        [10939, "RhysSullivan", "CONTRIBUTOR", [issue(10938, "RhysSullivan")]],
+        [10972, "effect-bot", "MEMBER", [
+          issue(10964, "RhysSullivan"),
+          issue(2, "tim-smart", "MEMBER"),
+          issue(3, "effect-bot"),
+          issue(4, "someone", "CONTRIBUTOR", "Effect-TS/language-service")
+        ]],
+        [10939, "RhysSullivan", "CONTRIBUTOR", [issue(10938, "RhysSullivan"), issue(7, "someone")]],
         [10982, "effect-bot", "MEMBER", [issue(10958, "RhysSullivan")]],
         [10962, "effect-bot", "MEMBER", [issue(10948, "RhysSullivan")]],
         [10967, "gcanti", "MEMBER", [issue(10915, "dmmulroy")]],
-        [10961, "effect-bot", "MEMBER", [issue(10950, "RhysSullivan")]]
+        [10961, "effect-bot", "MEMBER", [issue(10950, "RhysSullivan")]],
+        [5, "effect-bot", "MEMBER", [issue(6, "someone")]]
       )
     )
 
@@ -66,22 +73,6 @@ ${line(10961, "effect-bot")}
       )
     )
     assert.strictEqual(addReporterSection(result, "4.1.7", new Map()), result)
-  })
-
-  it("skips maintainer reporters, the pull request author, other repositories, and pull requests a description links to", () => {
-    const changelog = `# effect\n\n## 4.2.0\n\n### Patch Changes\n\n${
-      line(1, "effect-bot").replace("Change.", "Follows up on [#5](https://github.com/Effect-TS/effect/pull/5).")
-    }`
-    const result = addReporterSection(
-      changelog,
-      "4.2.0",
-      pullRequests([1, "effect-bot", "MEMBER", [
-        issue(2, "tim-smart", "MEMBER"),
-        issue(3, "effect-bot"),
-        issue(4, "someone", "CONTRIBUTOR", "Effect-TS/language-service")
-      ]], [5, "effect-bot", "MEMBER", [issue(6, "someone")]])
-    )
-    assert.strictEqual(result, changelog)
   })
 })
 
