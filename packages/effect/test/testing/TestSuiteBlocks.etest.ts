@@ -1,0 +1,117 @@
+import { assert } from "@effect/vitest"
+
+import { Context, Effect, Inspectable, Layer, Schema, Stream } from "effect"
+
+import { Test, TestAnnotation, type TestEvent, TestExecutor } from "effect/testing"
+
+class Counter extends Context.Service<Counter, {
+  readonly id: number
+}>()("Counter") {
+}
+
+// Runs specs and returns the tree they were discovered as, and how each test ended
+const runOf = (spec: Test.Spec<never>) =>
+  Effect.map(Stream.runCollect(TestExecutor.stream(spec)), (events) => ({
+    root: events.flatMap((event) => event._tag === "Discovered" ? [event.root] : [])[0],
+    ended: events.flatMap((event) => event._tag === "TestEnded" ? [event] : [])
+  }))
+
+// A discovered node by its id, labels and tags, and its children
+type Shape = readonly [string, string, ReadonlyArray<string> | undefined, ReadonlyArray<Shape>]
+const nodeShape = (node: TestEvent.Node): Shape => [
+  node.id,
+  node.labels.join(" › "),
+  node._tag === "Test" ? TestAnnotation.get(node.annotations, TestAnnotation.tagged) : undefined,
+  node._tag === "Suite" ? node.children.map(nodeShape) : []
+]
+
+// What a run of specs is known by, its timestamps left out
+const shapeOf = (spec: Test.Spec<never>) =>
+  Effect.map(runOf(spec), ({ ended, root }) => ({
+    root: nodeShape(root),
+    ended: ended.map(({ id, labels, result }) => ({ id, labels, result: result._tag }))
+  }))
+
+const inputs = [1, 2, 3]
+
+const existing = Test.test("existing", Effect.void)
+
+// Inside a list, the services of Test.prop are inferred as any
+const commutes = Test.prop("commutes", [Schema.Int, Schema.Int], ([a, b]) => a + b === b + a)
+
+// The same suite twice, as a list and as a block
+const asList = Test.suite("math", [
+  Test.test("adds", Effect.void),
+  ...inputs.map((n) => Test.test(`doubles ${n}`, Effect.void)),
+  Test.suite("division", [Test.test("by zero", Effect.void).pipe(Test.tag("edge"))]),
+  commutes,
+  existing
+]).pipe(Test.tag("math"), Test.timeout("5 seconds"))
+
+const asBlock = Test.suite("math", function*() {
+  yield* Test.test("adds", Effect.void)
+  for (const n of inputs) yield* Test.test(`doubles ${n}`, Effect.void)
+  yield* Test.suite("division", function*() {
+    yield* Test.test("by zero", Effect.void).pipe(Test.tag("edge"))
+  })
+  yield* Test.prop("commutes", [Schema.Int, Schema.Int], ([a, b]) => a + b === b + a)
+  yield* existing
+}).pipe(Test.tag("math"), Test.timeout("5 seconds"))
+
+export const suiteBlocks = Test.suite("Test.suite with a block", function*() {
+  yield* Test.test("builds the same tree, ids, labels and annotations as the list form", function*() {
+    const list = yield* shapeOf(asList)
+    const block = yield* shapeOf(asBlock)
+    assert.deepStrictEqual(block, list)
+    assert.deepStrictEqual(Inspectable.toJson(asBlock), Inspectable.toJson(asList))
+    assert.deepStrictEqual(block.ended.map(({ id, labels }) => [id, labels.join(" › ")]), [
+      ["0", "math › adds"],
+      ["1", "math › doubles 1"],
+      ["2", "math › doubles 2"],
+      ["3", "math › doubles 3"],
+      ["4/0", "math › division › by zero"],
+      ["5", "math › commutes"],
+      ["6", "math › existing"]
+    ])
+  })
+
+  yield* Test.test("runs the block once, when the suite is built", function*() {
+    let runs = 0
+    const spec = Test.suite("s", function*() {
+      runs++
+      yield* Test.test("a", Effect.void)
+    })
+    assert.strictEqual(runs, 1)
+    yield* runOf(spec)
+    yield* runOf(spec)
+    assert.strictEqual(runs, 1)
+  })
+
+  yield* Test.test("keeps the services the specs it yields need, for the suite to be provided with", function*() {
+    const read = (label: string) =>
+      Test.test(label, function*() {
+        assert.strictEqual((yield* Counter).id, 1)
+      })
+    const spec = Test.suite("s", function*() {
+      yield* read("a")
+      yield* Test.suite("nested", function*() {
+        yield* read("b")
+      })
+    })
+    const { ended } = yield* runOf(spec.pipe(Test.provide(Layer.succeed(Counter, { id: 1 }))))
+    assert.deepStrictEqual(ended.map((event) => event.result._tag), ["Succeeded", "Succeeded"])
+  })
+
+  yield* Test.test("throws when the block yields something other than a spec", function*() {
+    assert.throws(
+      () =>
+        Test.suite(
+          "s",
+          function*() {
+            yield* Effect.void
+          } as any
+        ),
+      /a block yields specs only/
+    )
+  })
+}) satisfies Test.Spec<never>

@@ -95,12 +95,61 @@ describe("Test.suite", () => {
     >()
   })
 
-  it("takes only a list of specs", () => {
+  it("takes a list of specs or a block, nothing else", () => {
     expect(Test.suite).type.not.toBeCallableWith("s", function*() {
       return [Test.test("a", Effect.void)]
     })
     expect(Test.suite).type.not.toBeCallableWith("s", Effect.succeed([Test.test("a", Effect.void)]))
     expect(Test.suite).type.not.toBeCallableWith("s", () => [Test.test("a", Effect.void)])
+  })
+})
+
+describe("Test.suite with a block", () => {
+  it("needs the services of the specs it yields", () => {
+    expect(Test.suite("s", function*() {
+      yield* Test.test("a", Effect.service(A))
+      for (const n of [1, 2]) yield* Test.test(`b ${n}`, B.useSync((b) => b.b + n))
+      yield* Test.suite("nested", function*() {
+        yield* Test.test("c", Effect.service(C))
+      })
+    })).type.toBe<Test.Spec<A | B | C>>()
+    expect(Test.suite("s", function*() {
+      yield* Test.test("a", Effect.void)
+      yield* Test.prop("p", [Schema.Int], ([n]) => n === n)
+      yield* Test.suite("list", [Test.test("b", Effect.void)])
+    })).type.toBe<Test.Spec<never>>()
+    expect(Test.suite("empty", function*() {})).type.toBe<Test.Spec<never>>()
+  })
+
+  it("takes aspects piped on the suite and on the specs it yields", () => {
+    const layer = Layer.effect(A, B.useSync((b) => ({ a: b.b })))
+    expect(Test.suite("s", function*() {
+      yield* Test.test("a", Effect.service(A)).pipe(Test.beforeEach(Effect.service(C)))
+    })).type.toBe<Test.Spec<A | C>>()
+    expect(
+      Test.suite("s", function*() {
+        yield* Test.test("a", Effect.service(A))
+      }).pipe(Test.timeout("1 second"), Test.provide(layer))
+    ).type.toBe<Test.Spec<B>>()
+  })
+
+  it("rejects a block that yields an Effect or returns specs", () => {
+    expect(Test.suite).type.not.toBeCallableWith("s", function*() {
+      yield* Effect.void
+    })
+    expect(Test.suite).type.not.toBeCallableWith("s", function*() {
+      yield* Test.test("a", Effect.void)
+      yield* Effect.service(A)
+    })
+    expect(Test.suite).type.not.toBeCallableWith("s", function*() {
+      yield* Test.test("a", Effect.void)
+      return [Test.test("b", Effect.void)]
+    })
+  })
+
+  it("keeps the services of the list form", () => {
+    expect(Test.suite("s", [Test.test("a", Effect.service(A))])).type.toBe<Test.Spec<A>>()
+    expect(Test.suite("empty", [])).type.toBe<Test.Spec<never>>()
   })
 })
 

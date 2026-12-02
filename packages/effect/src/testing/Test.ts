@@ -40,6 +40,7 @@ import * as Pipeable from "../Pipeable.ts"
 import * as Predicate from "../Predicate.ts"
 import type * as Scope from "../Scope.ts"
 import type * as Types from "../Types.ts"
+import { SingleShotGen } from "../Utils.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestProperty from "./TestProperty.ts"
 import * as TestRandom from "./TestRandom.ts"
@@ -164,8 +165,9 @@ export interface Case<out R = never> extends Spec.Proto<R> {
  */
 export declare namespace Spec {
   /**
-   * What every case of a {@link Spec} shares: the services it needs, and
-   * being pipeable and inspectable.
+   * What every case of a {@link Spec} shares: the services it needs, being
+   * pipeable and inspectable, and yielding itself once, so that a block of
+   * {@link suite} can yield it.
    *
    * @stability unstable
    * @category models
@@ -173,6 +175,7 @@ export declare namespace Spec {
    */
   export interface Proto<out R> extends Pipeable.Pipeable, Inspectable.Inspectable {
     readonly [TypeId]: { readonly _R: Types.Covariant<R> }
+    [Symbol.iterator](): Iterator<Spec<R>, void>
   }
 
   /**
@@ -207,6 +210,9 @@ const SpecProto = {
   ...Pipeable.Prototype,
   ...Inspectable.BaseProto,
   [TypeId]: { _R: identity },
+  [Symbol.iterator](this: Spec<unknown>) {
+    return new SingleShotGen(this)
+  },
   toJSON(this: Spec<unknown>) {
     switch (this._tag) {
       case "Labeled":
@@ -426,14 +432,18 @@ const toFailure = <A, R>(effect: Effect.Effect<A, unknown, R>): Effect.Effect<A,
   Effect.catchCause(effect, (cause) => Effect.fail(TestResult.failed(cause)))
 
 /**
- * Groups specs under a label.
+ * Groups specs under a label, from a list or from a block.
  *
  * **Details**
  *
- * A suite is a list of specs, known when it is built. To share values between
- * its tests, declare them before it.
+ * A block is a generator function that yields the suite's specs, in order.
+ * It runs once, when the suite is built, so the suite is known then, as a
+ * list is: values its tests share are its locals, and loops yield a test for
+ * each input. Its services are those of the specs it yields. It cannot yield
+ * an `Effect`: a suite that needs one to make its tests is a {@link dynamic}
+ * suite. Aspects go on the suite or on the specs yielded, with `pipe`.
  *
- * **Example** (Declaring a suite)
+ * **Example** (A suite as a list)
  *
  * ```ts
  * import { Effect } from "effect"
@@ -445,18 +455,54 @@ const toFailure = <A, R>(effect: Effect.Effect<A, unknown, R>): Effect.Effect<A,
  *   Test.test("adds", Effect.void),
  *   Test.suite("division", [Test.test("by zero", Effect.void)]),
  *   ...inputs.map((input) => Test.test(`doubles ${input}`, Effect.void))
- * ])
+ * ]).pipe(Test.timeout("5 seconds"))
+ * ```
+ *
+ * **Example** (The same suite as a block)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Test } from "effect/testing"
+ *
+ * Test.suite("math", function*() {
+ *   const inputs = [1, 2, 3]
+ *   yield* Test.test("adds", Effect.void)
+ *   yield* Test.suite("division", function*() {
+ *     yield* Test.test("by zero", Effect.void)
+ *   })
+ *   for (const input of inputs) yield* Test.test(`doubles ${input}`, Effect.void)
+ * }).pipe(Test.timeout("5 seconds"))
  * ```
  *
  * @stability unstable
  * @category constructors
  * @since 4.1.8
  */
-export const suite = <const S extends ReadonlyArray<Spec.Any>>(
+export const suite: {
+  <const S extends ReadonlyArray<Spec.Any>>(label: string, children: S): Spec<Spec.Services<S[number]>>
+  <Y extends Spec.Any>(label: string, block: () => Generator<Y, void, never>): Spec<Spec.Services<Y>>
+} = (
   label: string,
-  children: S
-): Spec<Spec.Services<S[number]>> => labeled(label, multiple(children))
+  children: ReadonlyArray<Spec.Any> | (() => Generator<Spec.Any, void, never>)
+): Spec<any> => labeled(label, multiple(typeof children === "function" ? runBlock(label, children) : children))
 
+// Runs a block of `suite` to its end, and returns the specs it yielded
+const runBlock = (label: string, block: () => Generator<Spec.Any, void, never>): ReadonlyArray<Spec.Any> => {
+  const specs: Array<Spec.Any> = []
+  const iterator = block()
+  let state = iterator.next()
+  while (!state.done) {
+    const value: unknown = state.value
+    if (!isSpec(value)) {
+      throw new TypeError(
+        `Test.suite("${label}"): a block yields specs only, but it yielded ${Inspectable.toStringUnknown(value)}`
+      )
+    }
+    specs.push(value)
+    state = iterator.next()
+  }
+  return specs
+}
 /**
  * Groups specs that are made when the run reaches the suite, by an `Effect` or
  * a generator function.
