@@ -172,6 +172,10 @@ export default defineConfig({
       ...project("@effect/ui-opentui", "packages/ui/opentui", isNode && uiTestsEnabled, {
         test: { execArgv: ["--experimental-ffi"] }
       }),
+      ...project("examples/ui/native-macos", "examples/ui/native-macos", isNode && uiTestsEnabled, {
+        root: "examples/ui/native-macos",
+        plugins: [NativeVitest.plugin({ platform: "macos" })]
+      }),
       ...project("@effect/platform-browser", "packages/platform/browser", true, {
         test: {
           environment: "happy-dom",
