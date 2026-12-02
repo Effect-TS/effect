@@ -11,6 +11,7 @@ packages:
   - packages/tools/*
   - packages/ui/*
   - examples/*
+  - examples/ui/*
 
 verifyDepsBeforeRun: error
 enableGlobalVirtualStore: false
