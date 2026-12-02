@@ -63,8 +63,9 @@
  * focus is in it. Tapping a toast also expands the stack when at least two
  * non-closing toasts fit within `limit`. Touching outside the viewport or
  * dropping below two ends tap expansion; hover or keyboard focus can
- * still hold the stack open. Buttons, links, form controls and elements
- * marked `data-swipe-ignore` (including the toast root) do not expand it.
+ * still hold the stack open. Tapping a button, link, form control or
+ * element marked `data-swipe-ignore` doesn't expand it, nor does tapping a
+ * toast whose root is marked.
  *
  * `data-behind` marks the content of every toast but the front one.
  * `data-limited` marks a toast past the provider's `limit`, which is also
