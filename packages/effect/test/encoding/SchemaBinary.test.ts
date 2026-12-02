@@ -2874,47 +2874,38 @@ describe("SchemaBinary", () => {
       assert.deepStrictEqual(decoded.bytes, value.bytes)
       parser.endSync()
     })
-  })
-
-  describe("union member selection", () => {
-    // #11240: sentinel matching narrows the candidates, but the payload decides
-    // like the schema pass's ordered member trial.
-    const Overlapping = Schema.Union([
-      Schema.Struct({ tag: Schema.Literal("x"), n: Schema.Number }),
-      Schema.Struct({ tag: Schema.Literal("x"), version: Schema.Literal("v"), n: Schema.String })
-    ])
-    const numberMember = { tag: "x", n: 1 } as const
-    const stringMember = { tag: "x", version: "v", n: "text" } as const
-
-    for (const options of [undefined, { fingerprint: true }]) {
-      const mode = options?.fingerprint === true ? "fingerprint" : "default"
-
-      it(`round-trips overlapping sentinel sets in ${mode} mode`, () => {
-        const codec = SchemaBinary.toCodec(Overlapping, options)
-        assert.deepStrictEqual(Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(numberMember)), {
-          tag: "x",
-          n: 1
+    it("selects the union member that accepts the payload when sentinels overlap", () => {
+      const Exact = Schema.Union([
+        Schema.Struct({ tag: Schema.Literal("x"), n: Schema.Number }),
+        Schema.Struct({ tag: Schema.Literal("x"), version: Schema.Literal("v"), n: Schema.String })
+      ])
+      const Checked = Schema.Union([
+        Schema.Struct({ tag: Schema.Literal("x"), n: Schema.Number }),
+        Schema.Struct({
+          tag: Schema.Literal("x"),
+          version: Schema.Literal("v"),
+          n: Schema.String.check(Schema.isMinLength(1))
         })
-        assert.deepStrictEqual(
-          Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(stringMember)),
-          { tag: "x", version: "v", n: "text" }
-        )
-      })
+      ])
+      const numberMember = { tag: "x", n: 1 } as const
+      const stringMember = { tag: "x", version: "v", n: "text" } as const
+      const invalid = { tag: "x", n: "text" } as any
 
-      it(`keeps the connection dictionary in step across a retried ${mode} member`, () => {
-        const stateful = SchemaBinary.encoder(Overlapping, { ...options, dictionary: true })
-        const parser = SchemaBinary.parser(Overlapping, { ...options, dictionary: true })
-        assert.deepStrictEqual(parser.feedSync(stateful.encode(stringMember)), [stringMember])
-        assert.deepStrictEqual(parser.feedSync(stateful.encode(numberMember)), [numberMember])
-        parser.endSync()
-      })
-    }
-
-    it("rejects a value no member accepts after every candidate fails", () => {
-      const codec = SchemaBinary.toCodec(Overlapping)
-      assert.isDefined(
-        schemaError(() => Schema.encodeUnknownSync(codec)({ tag: "x", n: "text" } as any))
-      )
+      for (const schema of [Exact, Checked]) {
+        for (const options of [undefined, { fingerprint: true }]) {
+          for (const codec of [SchemaBinary.toCodec(schema, options), SchemaBinary.toCodecDirect(schema, options)]) {
+            assert.deepStrictEqual(
+              Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(numberMember)),
+              numberMember
+            )
+            assert.deepStrictEqual(
+              Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(stringMember)),
+              stringMember
+            )
+            assert.isDefined(schemaError(() => Schema.encodeUnknownSync(codec)(invalid)))
+          }
+        }
+      }
     })
   })
 
@@ -3013,19 +3004,42 @@ describe("SchemaBinary", () => {
       )
     })
 
-    it("accepts an inherited discriminator, like the schema pass", () => {
-      const schema = Schema.Union([
+    it("matches schema property lookup for inherited union sentinels", () => {
+      const Tagged = Schema.Union([
         Schema.Struct({ _tag: Schema.Literal("A"), value: Schema.Number }),
         Schema.Struct({ _tag: Schema.Literal("B"), value: Schema.String })
       ])
-      const inherited = Object.assign(Object.create({ _tag: "A" }), { value: 1 })
+      const CheckedTagged = Schema.Union([
+        Schema.Struct({ _tag: Schema.Literal("A"), value: Schema.Number.check(Schema.isGreaterThan(0)) }),
+        Schema.Struct({ _tag: Schema.Literal("B"), value: Schema.String })
+      ])
+      const ProtoKey = Schema.Union([
+        Schema.Struct({ toString: Schema.Literal("A"), value: Schema.Number }),
+        Schema.Struct({ toString: Schema.Literal("B"), value: Schema.String })
+      ])
+      const inheritedTag = Object.assign(Object.create({ _tag: "A" }), { value: 1 })
+      const inheritedAll = Object.create({ _tag: "A", value: 1 })
+      const inheritedProtoKey = Object.assign(Object.create({ toString: "A" }), { value: 1 })
+      const ownProtoKey = { toString: "A" as const, value: 1 }
+
       for (const options of [undefined, { fingerprint: true }]) {
-        const codec = SchemaBinary.toCodec(schema, options)
-        const bytes = Schema.encodeUnknownSync(codec)(inherited)
-        assert.deepStrictEqual(Schema.decodeUnknownSync(codec)(bytes), { _tag: "A", value: 1 })
-        const direct = SchemaBinary.toCodecDirect(schema, options)
-        const directBytes = Schema.encodeUnknownSync(direct)(inherited)
-        assert.deepStrictEqual(Schema.decodeUnknownSync(direct)(directBytes), { _tag: "A", value: 1 })
+        for (const schema of [Tagged, CheckedTagged]) {
+          for (const codec of [SchemaBinary.toCodec(schema, options), SchemaBinary.toCodecDirect(schema, options)]) {
+            for (const input of [inheritedTag, inheritedAll]) {
+              assert.deepStrictEqual(
+                Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(input)),
+                { _tag: "A", value: 1 }
+              )
+            }
+          }
+        }
+        for (const codec of [SchemaBinary.toCodec(ProtoKey, options), SchemaBinary.toCodecDirect(ProtoKey, options)]) {
+          assert.isDefined(schemaError(() => Schema.encodeUnknownSync(codec)(inheritedProtoKey)))
+          assert.deepStrictEqual(
+            Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(ownProtoKey)),
+            ownProtoKey
+          )
+        }
       }
     })
 
@@ -3260,6 +3274,36 @@ describe("SchemaBinary", () => {
       const next = message(4)
       decoded.push(...parser.feedSync(encoder.encode(next)))
       assert.deepStrictEqual(decoded, [first, next])
+    })
+
+    it("keeps the reader in step when a union retries candidates", () => {
+      const Overlapping = Schema.Array(
+        Schema.Union([
+          Schema.Struct({ tag: Schema.Literal("x"), name: Schema.String, n: Schema.Number }),
+          Schema.Struct({
+            tag: Schema.Literal("x"),
+            version: Schema.Literal("v"),
+            name: Schema.String,
+            n: Schema.String
+          })
+        ])
+      )
+      const frames = [
+        [
+          { tag: "x" as const, name: "shared", n: 1 },
+          { tag: "x" as const, version: "v" as const, name: "retried", n: "text" }
+        ],
+        [{ tag: "x" as const, name: "shared", n: 2 }],
+        [{ tag: "x" as const, name: "retried", n: 3 }]
+      ]
+      for (const fingerprint of [false, true]) {
+        const options = { dictionary: true, fingerprint } as const
+        const encoder = SchemaBinary.encoder(Overlapping, options)
+        const parser = SchemaBinary.parser(Overlapping, options)
+        const decoded = frames.flatMap((frame) => parser.feedSync(encoder.encode(frame)))
+        assert.deepStrictEqual(decoded, frames)
+        parser.endSync()
+      }
     })
 
     it("reports excess properties before advancing the dictionary", () => {

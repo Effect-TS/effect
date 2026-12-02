@@ -2017,6 +2017,7 @@ interface Field {
   readonly tagBytes: Uint8Array
   index: number
   readonly optional: boolean
+  readonly ownOnly: boolean
   readonly annotations: Schema.Annotations.Key<unknown> | undefined
   layout: Layout
   wireMask: number
@@ -2510,6 +2511,7 @@ function compileLayout(root: SchemaAST.AST): CompiledLayout {
         tagBytes: uvarintBytes(id * FIELD_WIRE_FACTOR + FIELD_WIRE_SIZED),
         index: 0,
         optional: ps.type.context?.isOptional === true,
+        ownOnly: SchemaAST.requiresOwnProperty(name),
         annotations,
         layout: undefined as unknown as Layout,
         wireMask: 0,
@@ -3493,9 +3495,15 @@ function encodeStructField(ctx: EncodeContext, field: Field, value: unknown, w: 
   encodeWirePayload(ctx, field.layout, value, wire, w)
 }
 
+function hasField(obj: object, field: Field): boolean {
+  return field.ownOnly ? Object.hasOwn(obj, field.name) : field.name in obj
+}
+
 function runPresenceMask(plan: RunPlan, obj: Record<string, unknown>): number | undefined {
   const byName = plan.byName
   if (byName === undefined) return undefined
+  const proto = Object.getPrototypeOf(obj)
+  if (proto !== Object.prototype && proto !== null) return undefined
   const keys = Object.getOwnPropertyNames(obj)
   let mask = 0
   for (let i = 0; i < keys.length; i++) {
@@ -3534,7 +3542,7 @@ function encodeStructFields(ctx: EncodeContext, layout: StructLayout, value: obj
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i]
     const name = field.name
-    if (!Object.hasOwn(obj, name)) {
+    if (!hasField(obj, field)) {
       if (field.optional) continue
       issuePath[issuePathLen++] = name
       throw issueError(new SchemaIssue.MissingKey(field.annotations))
@@ -3563,7 +3571,7 @@ function encodeStructPositional(ctx: EncodeContext, layout: StructLayout, value:
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i]
     const name = field.name
-    const present = Object.hasOwn(obj, name)
+    const present = hasField(obj, field)
     if (field.optional) {
       // Resolve the bitmap address again after any arena growth.
       if (present) w.buf[w.start + bitmap + (optionalIndex >> 3)] |= 1 << (optionalIndex & 7)
@@ -3763,22 +3771,31 @@ function dictMark(dict: DictWrite, slot: DictSlot) {
   dict.marks.push({ slot, length: slot.values.length, state: slot.state })
 }
 
+function dictSave(dict: DictWrite): number {
+  dict.frame++
+  return dict.marks.length
+}
+
 function dictCommit(dict: DictWrite) {
   dict.marks.length = 0
   dict.frame++
 }
 
-function dictRollback(dict: DictWrite) {
+function dictRollbackTo(dict: DictWrite, mark: number) {
   const marks = dict.marks
-  for (let i = marks.length - 1; i >= 0; i--) {
+  for (let i = marks.length - 1; i >= mark; i--) {
     const { length, slot, state } = marks[i]
     const values = slot.values
     for (let j = length; j < values.length; j++) slot.refs.delete(values[j])
     values.length = length
     slot.state = state
   }
-  marks.length = 0
+  marks.length = mark
   dict.frame++
+}
+
+function dictRollback(dict: DictWrite) {
+  dictRollbackTo(dict, 0)
 }
 
 // A referencing leaf writes either a reference or a zero marker and the string.
@@ -3879,7 +3896,7 @@ function encodeRunRow(
   } else {
     for (let i = 0; i < fields.length; i++) {
       const field = fields[i]
-      if (Object.hasOwn(obj, field.name)) {
+      if (hasField(obj, field)) {
         if (!wide) mask |= 1 << i
       } else if (!field.optional) {
         issuePath[issuePathLen++] = field.name
@@ -3913,7 +3930,7 @@ function encodeRunRow(
   }
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i]
-    if (wide ? !Object.hasOwn(obj, field.name) : (mask & (1 << i)) === 0) continue
+    if (wide ? !hasField(obj, field) : (mask & (1 << i)) === 0) continue
     if (declare && !positionalShape) w.uvarint(field.id)
     issuePath[issuePathLen++] = field.name
     const kind = plan.intern[i]
@@ -4059,16 +4076,17 @@ function findDiscriminator(variants: ReadonlyArray<VariantRow>): Discriminator |
   return undefined
 }
 
-// Sentinel keys follow the schema pass: inherited properties select a variant,
-// except names that collide with `Object.prototype`, which must be own.
+// Follow the schema pass: inherited keys match unless the name belongs to
+// `Object.prototype`.
+function hasProperty(value: object, key: PropertyKey): boolean {
+  return Object.hasOwn(value, key) || (key in value && !SchemaAST.requiresOwnProperty(key))
+}
+
 function hasSentinels(variant: VariantRow, value: Record<PropertyKey, unknown>): boolean {
   const sentinels = variant.sentinels
   for (let i = 0; i < sentinels.length; i++) {
     const { key, literal } = sentinels[i]
-    if (value[key] !== literal) return false
-    if (!Object.hasOwn(value, key) && (!(key in value) || SchemaAST.requiresOwnProperty(key))) {
-      return false
-    }
+    if (!hasProperty(value, key) || value[key] !== literal) return false
   }
   return true
 }
@@ -4090,135 +4108,133 @@ function encodeVariant(ctx: EncodeContext, variant: VariantRow, value: unknown, 
   encodeValue(ctx, variant.payload, value, w)
 }
 
-// Sentinel matching only narrows the candidates: overlapping sentinel sets can
-// leave several variants eligible, and the payload decides like the schema
-// pass's ordered member trial does.
-function unionCandidates(layout: UnionLayout, value: unknown): {
-  readonly variants: Array<VariantRow>
-  readonly others: Array<UnionMember>
-} {
-  const variants: Array<VariantRow> = []
-  const discriminator = layout.discriminator
-  if (discriminator !== undefined) {
-    // A miss rules out every variant, because each one pins this key to a
-    // literal no other variant uses.
-    if (Predicate.isObject(value) && !Array.isArray(value)) {
-      const record = value as Record<PropertyKey, unknown>
-      const variant = discriminator.rows.get(record[discriminator.key])
-      if (variant !== undefined && hasSentinels(variant, record)) {
-        variants.push(variant)
-      }
-    }
-  } else {
-    for (const variant of layout.variants) {
-      if (matchesVariant(variant, value)) variants.push(variant)
-    }
-  }
-  const others: Array<UnionMember> = []
-  for (const member of layout.others) {
-    if (matchesLayout(member.layout, value)) others.push(member)
-  }
-  return { variants, others }
-}
-
-// A failed attempt must leave the writer, the context's hand-off slots, the
-// issue path, and the connection dictionary exactly as they were, so the next
-// candidate encodes against a clean frame prefix.
-interface EncodeAttempt {
-  readonly len: number
-  readonly deferred: number
-  readonly intern: InternWrite | undefined
-  readonly extraShape: ExtraShape | undefined
-  readonly pathLen: number
-  readonly dictMarks: number
-  readonly dictSlots: Array<DictSlotSnapshot> | undefined
-}
-
-interface DictSlotSnapshot {
-  readonly slot: DictSlot
-  readonly length: number
-  readonly state: number
-}
-
-function beginEncodeAttempt(ctx: EncodeContext, w: Writer): EncodeAttempt {
-  const dict = ctx.dict
-  let dictSlots: Array<DictSlotSnapshot> | undefined
-  if (dict !== undefined) {
-    dictSlots = []
-    for (const slot of dict.slots) {
-      if (slot !== undefined) dictSlots.push({ slot, length: slot.values.length, state: slot.state })
-    }
-  }
-  return {
-    len: w.len,
-    deferred: w.deferred.length,
-    intern: ctx.intern,
-    extraShape: ctx.extraShape,
-    pathLen: issuePathLen,
-    dictMarks: dict?.marks.length ?? 0,
-    dictSlots
-  }
-}
-
-function rollbackEncodeAttempt(ctx: EncodeContext, w: Writer, attempt: EncodeAttempt) {
-  w.len = attempt.len
-  w.deferred.length = attempt.deferred
-  ctx.intern = attempt.intern
-  ctx.extraShape = attempt.extraShape
-  issuePathLen = attempt.pathLen
-  const dict = ctx.dict
-  if (dict !== undefined && attempt.dictSlots !== undefined) {
-    for (const { slot, length, state } of attempt.dictSlots) {
-      const values = slot.values
-      for (let j = values.length - 1; j >= length; j--) slot.refs.delete(values[j])
-      values.length = length
-      slot.state = state
-    }
-    dict.marks.length = attempt.dictMarks
-  }
-}
-
 function encodeUnionMember(ctx: EncodeContext, member: UnionMember, value: unknown, w: Writer) {
   if (ctx.positional) w.uvarint(member.position)
   else w.byte(member.kind)
   encodeValue(ctx, member.layout, value, w)
 }
 
-function encodeUnion(ctx: EncodeContext, layout: UnionLayout, value: unknown, w: Writer) {
-  const { variants, others } = unionCandidates(layout, value)
-  const total = variants.length + others.length
-  if (total === 0) {
-    throw issueError(new SchemaIssue.InvalidType(layout.ast, value, ctx.options))
+function matchDiscriminator(discriminator: Discriminator, value: unknown): VariantRow | undefined {
+  if (!Predicate.isObject(value) || Array.isArray(value)) return undefined
+  const record = value as Record<PropertyKey, unknown>
+  if (!hasProperty(record, discriminator.key)) return undefined
+  const variant = discriminator.rows.get(record[discriminator.key])
+  return variant !== undefined && hasSentinels(variant, record) ? variant : undefined
+}
+
+function findVariant(variants: ReadonlyArray<VariantRow>, from: number, value: unknown): number {
+  for (let i = from; i < variants.length; i++) {
+    if (matchesVariant(variants[i], value)) return i
   }
-  if (total === 1) {
-    if (variants.length === 1) encodeVariant(ctx, variants[0], value, w)
-    else encodeUnionMember(ctx, others[0], value, w)
-    return
+  return -1
+}
+
+function findOther(others: ReadonlyArray<UnionMember>, from: number, value: unknown): number {
+  for (let i = from; i < others.length; i++) {
+    if (matchesLayout(others[i].layout, value)) return i
   }
+  return -1
+}
+
+function encodeUnionMulti(
+  ctx: EncodeContext,
+  layout: UnionLayout,
+  value: unknown,
+  w: Writer,
+  firstVariant: VariantRow | undefined,
+  firstOther: UnionMember | undefined,
+  secondVariantIndex: number,
+  secondOtherIndex: number
+) {
+  const len = w.len
+  const deferred = w.deferred.length
+  const pathLen = issuePathLen
+  const intern = ctx.intern
+  const dict = ctx.dict
+  const dictMark = dict === undefined ? -1 : dictSave(dict)
   let firstError: IssueError | undefined
-  for (const variant of variants) {
-    const attempt = beginEncodeAttempt(ctx, w)
+
+  const attempt = (variant: VariantRow | undefined, member: UnionMember | undefined): boolean => {
     try {
+      if (variant !== undefined) encodeVariant(ctx, variant, value, w)
+      else encodeUnionMember(ctx, member!, value, w)
+      return true
+    } catch (e) {
+      if (!(e instanceof IssueError)) throw e
+      if (firstError === undefined) firstError = e
+      w.len = len
+      w.deferred.length = deferred
+      issuePathLen = pathLen
+      ctx.intern = intern
+      if (dict !== undefined) dictRollbackTo(dict, dictMark)
+      return false
+    }
+  }
+
+  if (attempt(firstVariant, firstOther)) return
+  let otherStart = secondOtherIndex
+  if (secondVariantIndex >= 0) {
+    const variants = layout.variants
+    for (let i = secondVariantIndex; i < variants.length; i++) {
+      const variant = variants[i]
+      if ((i === secondVariantIndex || matchesVariant(variant, value)) && attempt(variant, undefined)) return
+    }
+    otherStart = 0
+  }
+  const others = layout.others
+  for (let i = otherStart; i < others.length; i++) {
+    const member = others[i]
+    if ((i === secondOtherIndex || matchesLayout(member.layout, value)) && attempt(undefined, member)) return
+  }
+  throw firstError!
+}
+
+function encodeUnion(ctx: EncodeContext, layout: UnionLayout, value: unknown, w: Writer) {
+  const discriminator = layout.discriminator
+  const variants = layout.variants
+  const others = layout.others
+
+  if (discriminator !== undefined && others.length === 0) {
+    const variant = matchDiscriminator(discriminator, value)
+    if (variant !== undefined) {
       encodeVariant(ctx, variant, value, w)
       return
-    } catch (e) {
-      if (!(e instanceof IssueError)) throw e
-      rollbackEncodeAttempt(ctx, w, attempt)
-      firstError ??= e
+    }
+    throw issueError(new SchemaIssue.InvalidType(layout.ast, value, ctx.options))
+  }
+
+  let firstVariant: VariantRow | undefined
+  let firstOther: UnionMember | undefined
+  let nextVariant = variants.length
+  let nextOther = 0
+
+  if (discriminator !== undefined) {
+    firstVariant = matchDiscriminator(discriminator, value)
+  } else {
+    const i = findVariant(variants, 0, value)
+    if (i >= 0) {
+      firstVariant = variants[i]
+      nextVariant = i + 1
     }
   }
-  for (const member of others) {
-    const attempt = beginEncodeAttempt(ctx, w)
-    try {
-      encodeUnionMember(ctx, member, value, w)
-      return
-    } catch (e) {
-      if (!(e instanceof IssueError)) throw e
-      rollbackEncodeAttempt(ctx, w, attempt)
-      firstError ??= e
-    }
+
+  if (firstVariant === undefined) {
+    const i = findOther(others, 0, value)
+    if (i < 0) throw issueError(new SchemaIssue.InvalidType(layout.ast, value, ctx.options))
+    firstOther = others[i]
+    nextOther = i + 1
   }
-  throw firstError ?? issueError(new SchemaIssue.InvalidType(layout.ast, value, ctx.options))
+
+  const secondVariant = findVariant(variants, nextVariant, value)
+  const secondOther = secondVariant >= 0 ? -1 : findOther(others, nextOther, value)
+
+  if (secondVariant < 0 && secondOther < 0) {
+    if (firstVariant !== undefined) encodeVariant(ctx, firstVariant, value, w)
+    else encodeUnionMember(ctx, firstOther!, value, w)
+    return
+  }
+
+  encodeUnionMulti(ctx, layout, value, w, firstVariant, firstOther, secondVariant, secondOther)
 }
 
 function encodeValue(ctx: EncodeContext, layout: Layout, value: unknown, w: Writer): void {
