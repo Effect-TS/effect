@@ -271,7 +271,8 @@ describe.concurrent("Entity", () => {
             while (true) {
               const req = yield* Queue.take(mailbox)
               yield* Effect.withSpan(Effect.void, "untraced work").pipe(
-                replier.withParentSpan(req)
+                replier.withParentSpan(req),
+                Effect.withSpan("mailbox")
               )
               yield* replier.succeed(req, "done")
             }
@@ -284,9 +285,11 @@ describe.concurrent("Entity", () => {
         assert.strictEqual(reply, "done")
 
         assert.isUndefined(spans.find((s) => s.name === "Untraced"))
+        const mailboxSpan = spans.find((s) => s.name === "mailbox")
         const workSpan = spans.find((s) => s.name === "untraced work")
+        assert.isDefined(mailboxSpan)
         assert.isDefined(workSpan)
-        assert.isTrue(Option.isNone(workSpan.parent))
+        assert.strictEqual(Option.getOrUndefined(workSpan.parent)?.spanId, mailboxSpan.spanId)
       }).pipe(
         Effect.withTracer(tracer),
         Effect.provide(TestShardingConfig)

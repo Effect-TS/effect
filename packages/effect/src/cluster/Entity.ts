@@ -602,14 +602,16 @@ export interface Replier<Rpcs extends Rpc.Any> {
   ) => Effect.Effect<void>
 
   /**
-   * Runs an effect with the request's RPC server span as its parent span.
+   * Runs an effect with the request's captured parent span, usually its RPC
+   * server span.
    *
    * **Details**
    *
-   * Returns the effect unchanged when the request has no captured span (for
-   * example when tracing is disabled). For unary requests, work run after
-   * replying still uses that span even though it has already ended; for
-   * streaming `Dequeue` replies, the span stays open until the stream ends.
+   * Captures the handler fiber's `Tracer.ParentSpan` when the request arrives.
+   * When the handler fiber has no parent span, the effect keeps its own parent
+   * span unchanged. For unary requests, work run after replying may run under a
+   * span that has already ended; for streaming `Dequeue` replies, the span
+   * stays open until the stream ends.
    */
   readonly withParentSpan: <R extends Rpcs>(
     request: Envelope.Request<R>
