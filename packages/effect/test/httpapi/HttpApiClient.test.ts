@@ -1443,6 +1443,44 @@ describe("HttpApiClient", () => {
         strictEqual(capture.span.attributes.get("url.path"), "/REDACTED")
       }))
 
+    it.effect("keeps an outer endpoint's path redaction for an endpoint called from its middleware", () =>
+      Effect.gen(function*() {
+        class Auth extends HttpApiMiddleware.Service<Auth>()("Auth") {}
+        const Api = HttpApi.make("Api").add(
+          HttpApiGroup.make("test").add(
+            HttpApiEndpoint.get("secret", "/secret/:token", {
+              params: { token: Schema.RedactedFromValue(Schema.String) }
+            })
+          ).middleware(Auth)
+        )
+        const InnerApi = HttpApi.make("InnerApi").add(
+          HttpApiGroup.make("test").add(
+            HttpApiEndpoint.get("lookup", "/lookup/:id", { params: { id: Schema.String } })
+          )
+        )
+        const capture = captureRequest()
+        const inner = yield* HttpApiClient.makeWith(InnerApi, {
+          httpClient: capture.httpClient,
+          baseUrl: "http://test"
+        })
+        let innerPath: unknown
+        const authLayer = HttpApiMiddleware.layerClient(
+          Auth,
+          ({ next, request }) =>
+            Effect.flatMap(inner.test.lookup({ params: { id: "s3cret" }, responseMode: "response-only" }), () => {
+              innerPath = capture.span.attributes.get("url.path")
+              return next(request)
+            })
+        )
+        const client = yield* HttpApiClient.makeWith(Api, { httpClient: capture.httpClient, baseUrl: "http://test" })
+          .pipe(
+            Effect.provide(authLayer)
+          )
+
+        yield* capture.trace(client.test.secret({ params: { token: Redacted.make("s3cret") } }))
+        strictEqual(innerPath, "/REDACTED")
+      }))
+
     it.effect("redacts Redacted path params in client error messages and JSON while keeping plain params visible", () =>
       Effect.gen(function*() {
         const Api = HttpApi.make("Api").add(

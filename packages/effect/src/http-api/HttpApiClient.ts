@@ -447,11 +447,12 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
       index: number
     ): Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError> {
       if (index === -1) {
-        // Only the endpoint request gets the template, not requests sent by middleware
-        return Effect.provideService(
+        // Only the endpoint request gets the template, not requests sent by middleware.
+        // Without its own redaction, it keeps the redaction of an enclosing endpoint.
+        return Effect.updateService(
           httpClient.execute(request),
           CurrentClientPath,
-          clientPath
+          (inherited) => clientPath.redacted === undefined ? { ...inherited, ...clientPath } : clientPath
         ) as unknown as Effect.Effect<
           HttpClientResponse.HttpClientResponse,
           HttpClientError.HttpClientError
