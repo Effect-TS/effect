@@ -392,6 +392,30 @@ it.layer(TestServices)("HttpApiBuilder.handler", (it) => {
       assert.deepStrictEqual(yield* client.test.get({ params: { "a$b": "value" } }), {})
     }))
 
+  it.effect("preserves omitted params for raw HttpRouter.RouteContext handlers", () =>
+    Effect.gen(function*() {
+      const Api = HttpApi.make("Api").add(
+        HttpApiGroup.make("users").add(
+          HttpApiEndpoint.get("get", "/users/:id", {
+            success: Schema.String
+          })
+        )
+      )
+      const GroupLayer = HttpApiBuilder.group(Api, "users", (handlers) =>
+        handlers.handle("get", () =>
+          Effect.map(HttpRouter.RouteContext, (ctx) => ctx.params.id ?? "")))
+      const { handler } = HttpRouter.toWebHandler(
+        HttpApiBuilder.layer(Api).pipe(
+          Layer.provide(GroupLayer),
+          Layer.provideMerge(TestServices)
+        )
+      )
+      const response = yield* Effect.promise(() =>
+        handler(new Request("http://localhost/users/42"))
+      )
+      assert.strictEqual(yield* Effect.promise(() => response.text()), "\"42\"")
+    }))
+
   it.effect("returns the callback unchanged and supports registration in a group", () =>
     Effect.gen(function*() {
       const Api = HttpApi.make("Api").add(
