@@ -148,6 +148,12 @@ describe("DateTime", () => {
     strictEqual(DateTime.formatIso(DateTime.startOf(havanaNoon, "day")), "2025-11-02T04:00:00.000Z")
     const santiagoNoon = DateTime.makeZonedUnsafe("2025-04-05T15:00:00.000Z", { timeZone: "America/Santiago" })
     strictEqual(DateTime.formatIso(DateTime.endOf(santiagoNoon, "day")), "2025-04-06T03:59:59.999Z")
+    const torontoNoon = DateTime.makeZonedUnsafe("1919-03-30T17:00:00.000Z", { timeZone: "America/Toronto" })
+    strictEqual(DateTime.formatIso(DateTime.endOf(torontoNoon, "day")), "1919-03-31T04:29:59.999Z")
+    const torontoLastHour = DateTime.makeZonedUnsafe("1919-03-31T04:15:00.000Z", { timeZone: "America/Toronto" })
+    strictEqual(DateTime.formatIso(DateTime.endOf(torontoLastHour, "hour")), "1919-03-31T04:29:59.999Z")
+    const stJohnsNoon = DateTime.makeZonedUnsafe("1919-05-05T17:00:00.000Z", { timeZone: "America/St_Johns" })
+    strictEqual(DateTime.formatIso(DateTime.endOf(stJohnsNoon, "day")), "1919-05-06T02:30:51.999Z")
   })
 
   describe("endOf", () => {
