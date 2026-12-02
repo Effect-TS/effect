@@ -5504,8 +5504,13 @@ export type Hosting<C, Ps extends ReadonlyArray<unknown>> = C extends Component<
   infer V,
   infer L,
   infer Sl
-> ? Component<N, P, M, Msg, E, Exclude<Requirements<C>, ProvidedBy<Ps>> | HostedRequirements<Ps>, V, L, Sl>
-  : Mountable<Props<C>, Events<C>, Exclude<Requirements<C>, ProvidedBy<Ps>> | HostedRequirements<Ps>, Slots<C>>
+> ? Component<N, P, M, Msg, E, Remaining<Requirements<C>, Ps>, V, L, Sl>
+  : Mountable<Props<C>, Events<C>, Remaining<Requirements<C>, Ps>, Slots<C>>
+
+// A union of lists is one list or another: what each leaves, together.
+type Remaining<R, Ps extends ReadonlyArray<unknown>> = Ps extends unknown
+  ? Exclude<R, ProvidedBy<Ps>> | HostedRequirements<Ps>
+  : never
 
 // An entry typed as a union of owners provides only what every one of them shares.
 type Sure<P> = Exclude<Shared.Of<P>, Unshared<P, Shared.Of<P>>>

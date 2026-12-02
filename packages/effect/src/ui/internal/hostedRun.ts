@@ -76,23 +76,25 @@ interface Host extends Kernel.Runnable {
 
 /**
  * A host's `~decode`: decodes what `from` saved of its providers at `path`, so none of them starts from `init` while
- * its state decodes.
+ * its state decodes. Hydration adopts every provider; `history` skips one with `restore: false`.
  *
  * @internal
  */
 export const decode = function(
   this: Kernel.Runnable,
   path: string,
-  from: Readonly<Record<string, any>>
-): Effect.Effect<Hosted> {
+  from: Readonly<Record<string, any>>,
+  history?: boolean
+): Effect.Effect<Hosted> | undefined {
   // Read now: a router forgets what it restored while the host's own state decodes.
   const pages: Array<readonly [string, Effect.Effect<Decoded, unknown>]> = []
   for (const provider of this.hosts! as unknown as ReadonlyArray<Component.Any>) {
     const at = path + "/" + hostedSegment(provider.definition.name)
-    if (provider.definition.restore !== false && Object.hasOwn(from, at)) {
+    if (!(history && provider.definition.restore === false) && Object.hasOwn(from, at)) {
       pages.push([at, decodePage(provider, from[at], from["~reported"]?.[at])])
     }
   }
+  if (pages.length === 0) return undefined
   return Effect.forEach(pages, ([at, page]) => Effect.map(Effect.exit(page), (exit) => [at, exit] as const))
 }
 
@@ -108,8 +110,7 @@ export const restore = function<A, E, R>(
 ): Effect.Effect<A, E, R> {
   return Effect.contextWith((ctx: Context.Context<never>) => {
     const from = Context.getOrUndefined(ctx, services.RootHooks)?.entry()
-    return from === undefined
-      ? go(undefined)
-      : Effect.flatMap(decode.call(this, path, from), (hosted) => go(undefined, hosted))
+    const hosted = from && decode.call(this, path, from, true)
+    return hosted === undefined ? go(undefined) : Effect.flatMap(hosted, (hosted) => go(undefined, hosted))
   })
 }

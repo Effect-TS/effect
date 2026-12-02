@@ -83,18 +83,55 @@ describe("Component.withProviders", () => {
   })
 
   it("provides only what every owner of a union entry shares", () => {
-    const Other = Component.define({
-      name: "Sidebar",
-      model: Schema.Struct({ collapsed: Schema.Boolean }),
-      message: SidebarMessage,
-      shares: { value: ({ model }) => model, receives: ["Toggled"] }
-    }).make({ init: () => ({ collapsed: true }), update: ($) => $.model })
     const either = (flag: boolean) => Shell.pipe(Component.withProviders([flag ? Sidebar : Theme]))
     expect<Component.Requirements<ReturnType<typeof either>>>().type.toBe<
       Component.Shared<"Sidebar"> | Component.Shared<"Theme">
     >()
-    const same = (flag: boolean) => Shell.pipe(Component.withProviders([flag ? Sidebar : Other, Theme]))
+    // Readers find an owner by its key, so two owners with the same key are interchangeable.
+    const Collapsed = Schema.Struct({ collapsed: Schema.Boolean })
+    const SidebarKey = Component.sharedKey({
+      name: "Sidebar",
+      schema: Collapsed,
+      message: SidebarMessage,
+      receives: ["Toggled"]
+    })
+    const keyed = (collapsed: boolean) =>
+      Component.define({
+        name: "Sidebar",
+        model: Collapsed,
+        message: SidebarMessage,
+        shares: { key: SidebarKey, value: ({ model }) => model, schema: Collapsed, receives: ["Toggled"] }
+      }).make({ init: () => ({ collapsed }), update: ($) => $.model })
+    const Wide = keyed(false)
+    const Narrow = keyed(true)
+    const KeyedShell = Html.component({
+      name: "Shell",
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: { sidebar: SidebarKey }
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.div(String(h.reads.sidebar.collapsed))
+    })
+    const same = (flag: boolean) => KeyedShell.pipe(Component.withProviders([flag ? Wide : Narrow]))
     expect<Component.Requirements<ReturnType<typeof same>>>().type.toBe<never>()
+  })
+
+  it("leaves what either list of a conditional list doesn't provide", () => {
+    const either = (flag: boolean) => {
+      const providers = flag ? [Sidebar] as const : [Theme] as const
+      return Shell.pipe(Component.withProviders(providers))
+    }
+    expect<Component.Requirements<ReturnType<typeof either>>>().type.toBe<
+      Component.Shared<"Sidebar"> | Component.Shared<"Theme">
+    >()
+    // Theme reads Sidebar, so listed first it needs Sidebar from above.
+    const ordered = (flag: boolean) => {
+      const providers = flag ? [Sidebar, Theme] as const : [Theme, Sidebar] as const
+      return Shell.pipe(Component.withProviders(providers))
+    }
+    expect<Component.Requirements<ReturnType<typeof ordered>>>().type.toBe<Component.Shared<"Sidebar">>()
   })
 
   it("rejects a duplicate, required props, and a component that isn't an owner", () => {

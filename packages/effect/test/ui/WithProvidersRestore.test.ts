@@ -130,9 +130,9 @@ describe("restore of a hosted provider", () => {
       assert.strictEqual(reloaded, "Homekept 1 fresh 0")
     }).pipe(Effect.provide(TestHost.layer())))
 
-  it.effect.each(["root", "child"] as const)(
-    "a reload restores the provider of a %s host whose Model decodes later, before the host reads it",
-    (place) =>
+  it.effect.each([["root", undefined], ["child", undefined], ["root", false], ["child", false]] as const)(
+    "a reload restores the provider of a %s host with restore %s whose Model decodes later, before the host reads it",
+    ([place, restore]) =>
       Effect.gen(function*() {
         const { schema, state } = gated(Schema.Number)
         const Count = Component.define({
@@ -145,6 +145,7 @@ describe("restore of a hosted provider", () => {
           name: "Host",
           model: Schema.Null,
           message: Bump,
+          restore,
           reads: { count: Count }
         }).make({
           init: () => null,
