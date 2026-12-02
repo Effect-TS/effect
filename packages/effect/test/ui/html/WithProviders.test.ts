@@ -18,13 +18,14 @@ const click = (root: { readonly get: (locator: Locator.Locator) => unknown }, te
 const SidebarMessage = UiSchema.TaggedEnum({ Toggled: {}, Boom: {} })
 
 /** A sidebar provider, a reader of it two levels below the host, and the host. */
-const make = (model: Schema.Codec<boolean, any> = Schema.Boolean) => {
+const make = (model: Schema.Codec<boolean, any> = Schema.Boolean, restore?: false) => {
   let inits = 0
   const renders = { app: 0, plain: 0, reader: 0 }
   const Sidebar = Component.define({
     name: "Sidebar",
     model,
     message: SidebarMessage,
+    restore,
     shares: { value: ({ model }) => model, receives: ["Toggled", "Boom"] }
   }).make({
     init: () => inits++ === 0,
@@ -218,53 +219,60 @@ describe("Component.withProviders", () => {
       assert.strictEqual(app.querySelector("span")!.textContent, "sidebar:false")
     }).pipe(Effect.scoped))
 
-  it.effect("a root host waits for a provider's Model to decode before it mounts", () =>
-    Effect.gen(function*() {
-      const { schema, state } = gated()
-      const { App } = make(schema)
-      const rendered = yield* HtmlServer.renderToHtml(App, {})
-      const app = yield* container
-      app.innerHTML = rendered.html
-      const span = app.querySelector("span")
-      const latch = yield* Deferred.make<void>()
-      state.gate = Deferred.await(latch)
-      const fiber = yield* Effect.forkScoped(HtmlHydrate.hydrateEffect(App, {}, app, rendered.state))
-      yield* tick
-      assert.strictEqual(span!.textContent, "sidebar:true")
-      yield* Deferred.succeed(latch, undefined)
-      const root = yield* Fiber.join(fiber)
-      yield* root.adopted
-      assert.strictEqual(app.querySelector("span"), span)
-      assert.strictEqual(span!.textContent, "sidebar:true")
-    }).pipe(Effect.scoped))
+  // Hydration adopts the server's Model whether or not history restores it.
+  it.effect.each([undefined, false] as const)(
+    "a root host waits for a provider's Model to decode before it mounts, restore %s",
+    (restore) =>
+      Effect.gen(function*() {
+        const { schema, state } = gated()
+        const { App } = make(schema, restore)
+        const rendered = yield* HtmlServer.renderToHtml(App, {})
+        const app = yield* container
+        app.innerHTML = rendered.html
+        const span = app.querySelector("span")
+        const latch = yield* Deferred.make<void>()
+        state.gate = Deferred.await(latch)
+        const fiber = yield* Effect.forkScoped(HtmlHydrate.hydrateEffect(App, {}, app, rendered.state))
+        yield* tick
+        assert.strictEqual(span!.textContent, "sidebar:true")
+        yield* Deferred.succeed(latch, undefined)
+        const root = yield* Fiber.join(fiber)
+        yield* root.adopted
+        assert.strictEqual(app.querySelector("span"), span)
+        assert.strictEqual(span!.textContent, "sidebar:true")
+      }).pipe(Effect.scoped)
+  )
 
-  it.effect("a child host keeps the server's nodes while a provider's Model decodes", () =>
-    Effect.gen(function*() {
-      const { schema, state } = gated()
-      const { App } = make(schema)
-      const Outer = Html.component({ name: "Outer", model: Schema.Null, message: Schema.Never }).make({
-        init: () => null,
-        update: ($) => $.model,
-        view: (h) => h.article(App(h, {}))
-      })
-      const rendered = yield* HtmlServer.renderToHtml(Outer, {})
-      const app = yield* container
-      app.innerHTML = rendered.html
-      const span = app.querySelector("span")
-      const latch = yield* Deferred.make<void>()
-      state.gate = Deferred.await(latch)
-      const root = yield* HtmlHydrate.hydrateEffect(Outer, {}, app, rendered.state)
-      yield* tick
-      assert.strictEqual(app.querySelector("span"), span)
-      assert.strictEqual(span!.textContent, "sidebar:true")
-      yield* Deferred.succeed(latch, undefined)
-      yield* root.adopted
-      assert.strictEqual(app.querySelector("span"), span)
-      assert.strictEqual(span!.textContent, "sidebar:true")
-      app.querySelector("button")!.click()
-      yield* tick
-      assert.strictEqual(app.querySelector("span")!.textContent, "sidebar:false")
-    }).pipe(Effect.scoped))
+  it.effect.each([undefined, false] as const)(
+    "a child host keeps the server's nodes while a provider's Model decodes, restore %s",
+    (restore) =>
+      Effect.gen(function*() {
+        const { schema, state } = gated()
+        const { App } = make(schema, restore)
+        const Outer = Html.component({ name: "Outer", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.article(App(h, {}))
+        })
+        const rendered = yield* HtmlServer.renderToHtml(Outer, {})
+        const app = yield* container
+        app.innerHTML = rendered.html
+        const span = app.querySelector("span")
+        const latch = yield* Deferred.make<void>()
+        state.gate = Deferred.await(latch)
+        const root = yield* HtmlHydrate.hydrateEffect(Outer, {}, app, rendered.state)
+        yield* tick
+        assert.strictEqual(app.querySelector("span"), span)
+        assert.strictEqual(span!.textContent, "sidebar:true")
+        yield* Deferred.succeed(latch, undefined)
+        yield* root.adopted
+        assert.strictEqual(app.querySelector("span"), span)
+        assert.strictEqual(span!.textContent, "sidebar:true")
+        app.querySelector("button")!.click()
+        yield* tick
+        assert.strictEqual(app.querySelector("span")!.textContent, "sidebar:false")
+      }).pipe(Effect.scoped)
+  )
 
   it.effect("provide in either order gives a provider the host's services, and the host reads its own", () =>
     provideHost(Effect.gen(function*() {

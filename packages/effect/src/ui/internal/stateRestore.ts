@@ -291,9 +291,7 @@ export const make = (options: Options): StateRestore => {
   const hold: StateRestore["hold"] = (owner, rec, at, resolved) => {
     const view = rec.v as View.Child<any, any>
     const component = resolved as unknown as Component.Any
-    if (lazy.isLazy(component) || component.definition?.restore === false) {
-      return false
-    }
+    if (lazy.isLazy(component)) return false
     const path = (at || owner.path) + "/" + segment(view)
     return later(owner, rec, path, at, component, () => Kernel.settle(owner, rec, at)) !== undefined
   }
@@ -308,26 +306,35 @@ export const make = (options: Options): StateRestore => {
     go: () => void
   ): (() => void) | undefined => {
     if (taken.has(path)) return undefined
-    const found = restoreAt(path)
-    if (found === undefined) return undefined
+    // A host with `restore: false` starts fresh, but still waits for its providers' saved state.
+    const found = component.definition.restore === false ? undefined : restoreAt(path)
     const current = entry()
-    const own = decodePage(component, found.state, found.reported)
-    const hosted = current && (component as unknown as Kernel.Runnable)["~decode"]?.(path, current)
-    const decoded = runCodec(
-      hosted ? Effect.zipWith(own, hosted, (decoded, hosted) => ({ ...decoded, hosted })) : own
-    )
+    const hosted = current && (component as unknown as Kernel.Runnable)["~decode"]?.(path, current, true)
+    if (found === undefined && hosted === undefined) return undefined
+    const decoded = runCodec(Effect.zip(
+      found === undefined ? Effect.undefined : Effect.exit(decodePage(component, found.state, found.reported)),
+      hosted ?? Effect.undefined
+    ))
+    const keep = (
+      exit: Exit.Exit<readonly [Exit.Exit<Decoded, SchemaIssue.Issue> | undefined, Hosted | undefined]>
+    ) => {
+      if (Exit.isFailure(exit)) return
+      const [own, hosted] = exit.value
+      if (own !== undefined) taken.set(path, own)
+      take(hosted)
+    }
     if (Exit.isExit(decoded)) {
-      taken.set(path, decoded)
-      if (Exit.isSuccess(decoded)) take(decoded.value.hosted)
+      keep(decoded)
       return undefined
     }
-    const saved: Saved = { [path]: found.state }
+    const saved: Saved = {}
     for (const key in current) {
       if (key.startsWith(path + "/")) saved[key] = current[key]
     }
-    saved["~reported"] = {
-      ...current?.["~reported"] as Saved | undefined,
-      [path]: found.reported
+    saved["~reported"] = { ...current?.["~reported"] as Saved | undefined }
+    if (found !== undefined) {
+      saved[path] = found.state
+      ;(saved["~reported"] as Saved)[path] = found.reported
     }
     waitingFor.set(rec, { owner, rec, path, under: at, saved, component })
     let live = true
@@ -337,8 +344,7 @@ export const make = (options: Options): StateRestore => {
         if (!live) return
         live = false
         waitingFor.delete(rec)
-        taken.set(path, exit)
-        if (Exit.isSuccess(exit)) take(exit.value.hosted)
+        keep(exit)
         go()
         taken.delete(path)
         Kernel.flush(tree)
@@ -402,7 +408,7 @@ export const make = (options: Options): StateRestore => {
       tree.defer = (owner, rec, path, resolved, go) => {
         const component = resolved as unknown as Component.Any
         const outer = defer?.(owner, rec, path, resolved, go)
-        if (outer !== undefined || lazy.isLazy(component) || component.definition.restore === false) return outer
+        if (outer !== undefined || lazy.isLazy(component)) return outer
         return later(owner, rec, path, undefined, component, go)
       }
     }

@@ -123,8 +123,13 @@ export interface Runnable {
   readonly layer?: unknown
   /** The providers it hosts: each starts with it, at a path beside its children. */
   readonly hosts?: ReadonlyArray<Runnable> | undefined
-  /** Set with `hosts`: decodes what `from` saved of the providers of the host at `path`. */
-  readonly "~decode"?: ((path: string, from: Readonly<Record<string, unknown>>) => Effect.Effect<Hosted>) | undefined
+  /**
+   * Set with `hosts`: decodes what `from` saved of the providers of the host at `path`, or `undefined` when it
+   * saved none. With `history`, skips a provider with `restore: false`.
+   */
+  readonly "~decode"?:
+    | ((path: string, from: Readonly<Record<string, unknown>>, history?: boolean) => Effect.Effect<Hosted> | undefined)
+    | undefined
   /** Set with `hosts`: before the host mounts as a root, decodes what history saved of its providers. */
   readonly "~restore"?:
     | (<A, E, R>(
