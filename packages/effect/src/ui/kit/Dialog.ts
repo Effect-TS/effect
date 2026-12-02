@@ -268,9 +268,10 @@ import { type Attributed, attrOf, flag, idOf, noSelect, withStyle, withTokens } 
 import { blockers } from "./internal/blocker.ts"
 import {
   activeOf,
-  blockedReturnOf,
+  blockedReturnsOf,
   blockedSince,
   byAttribute,
+  deepest,
   focusable,
   focusedOf,
   isElement,
@@ -627,9 +628,13 @@ const TrackDialog = Mount.makeStream(
       let lastFocused: HTMLElement | null = focusInside
         ? active as HTMLElement
         : null
-      let before: HTMLElement | null = isHTMLElement(active) && !focusInside
-        ? active
-        : null
+      // The element inside an open shadow root, not its host, since a popup
+      // there records its blocked return from that element.
+      const beforeOf = (focused: Element | null): HTMLElement | null => {
+        const inner = deepest(focused)
+        return isHTMLElement(inner) && !node.contains(focused) ? inner : null
+      }
+      let before = focusInside ? null : beforeOf(active)
       let openedAt = blockedSince()
       const visited: Array<HTMLElement> = []
       let moves = 0
@@ -974,8 +979,8 @@ const TrackDialog = Mount.makeStream(
         if (away) return
         // A menu item that opened this dialog couldn't return focus to its
         // menu's trigger, because this dialog made the page inert first.
-        const blocked = blockedReturnOf(before, openedAt)
-        const back = [trigger, before, blocked, ...[...visited].reverse()].find((
+        const blocked = blockedReturnsOf(before, openedAt)
+        const back = [trigger, before, ...blocked, ...[...visited].reverse()].find((
           element
         ) => element != null && !node.contains(element) && focusable(element))
         handOff(back, visible)
@@ -1040,9 +1045,7 @@ const TrackDialog = Mount.makeStream(
           page.takeRecords()
           added = new WeakSet()
           const focused = focusedNow()
-          if (isHTMLElement(focused) && !node.contains(focused)) {
-            before = focused
-          }
+          before = beforeOf(focused) ?? before
           openedAt = blockedSince()
           opening(focused, ringFor(current.openMethod, focused))
         }

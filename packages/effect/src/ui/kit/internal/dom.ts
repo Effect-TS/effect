@@ -146,7 +146,7 @@ export const focusWith = (
 export const focusableSelector =
   "a[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]:not([contenteditable=\"false\"])"
 
-const deepest = (active: Element | null): Element | null => {
+export const deepest = (active: Element | null): Element | null => {
   while (active?.shadowRoot?.activeElement != null) {
     active = active.shadowRoot.activeElement
   }
@@ -307,31 +307,34 @@ export const focusFinal = (
     focusWith(back, safeRing(back, ringFor(method, from)))
     // A modal dialog opened in the same render already made the page inert.
     if (from !== null && from !== back && activeOf(root) === from) {
-      blockedReturns.set(from, { back, at: ++blockedCount })
+      const blocked = blockedReturns.get(from) ?? []
+      blocked.push({ back, at: ++blockedCount })
+      blockedReturns.set(from, blocked)
     }
   }
 }
 
-// Where `focusFinal` sent focus from an element but couldn't move it.
-const blockedReturns = new WeakMap<Element, { back: HTMLElement; at: number }>()
+// Where `focusFinal` sent focus from an element but couldn't move it. A pick
+// in a submenu closes every menu above it, so each records its own target.
+const blockedReturns = new WeakMap<Element, Array<{ back: HTMLElement; at: number }>>()
 let blockedCount = 0
 
 /** Marks a dialog opening, for `blockedReturnOf`. */
 export const blockedSince = (): number => blockedCount
 
 /**
- * Where a closing popup meant to return focus from `element` after `since`,
+ * Where closing popups meant to return focus from `element` after `since`,
  * when a modal dialog opened in the same render kept it there. The dialog
- * returns focus there on close instead. Reading leaves the entry for other
- * dialogs of that opening; `since` keeps later openings from using it.
+ * returns focus to the first it can on close instead. Reading leaves the
+ * entries for other dialogs of that opening; `since` keeps later openings
+ * from using them.
  */
-export const blockedReturnOf = (
+export const blockedReturnsOf = (
   element: Element | null,
   since: number
-): HTMLElement | null => {
-  const blocked = element === null ? undefined : blockedReturns.get(element)
-  return blocked !== undefined && blocked.at > since ? blocked.back : null
-}
+): Array<HTMLElement> =>
+  (element === null ? undefined : blockedReturns.get(element))
+    ?.filter(({ at }) => at > since).map(({ back }) => back) ?? []
 
 type StyleName = Exclude<
   {

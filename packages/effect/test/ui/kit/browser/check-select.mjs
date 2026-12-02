@@ -74,4 +74,14 @@ await run("select", async ({ browser, expect, failures, url }) => {
     "A keyboard open and move after a declined pointer open draw a focus ring",
     consumer
   )
+
+  // A pick in a shadow root that opens a dialog on the page gets focus back
+  // on the trigger inside the shadow root.
+  await page.goto(url + "select.html?shadow&dialog")
+  await page.locator("#trigger").click()
+  await page.getByRole("option", { name: "Banana" }).click()
+  await page.locator("#close").click()
+  await page.waitForTimeout(100)
+  const returned = await page.evaluate(() => document.getElementById("root").shadowRoot.activeElement?.id ?? null)
+  expect(returned === "trigger", "A shadow root pick's dialog on the page gives focus back to the trigger", returned)
 }, { root: import.meta.dirname })
