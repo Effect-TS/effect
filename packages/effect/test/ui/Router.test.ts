@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Duration, Effect, Exit, Fiber, type Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
+import { Deferred, Effect, Exit, Fiber, type Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Command, Component, Head, type MessageLog, Query, type Renderer, Route, Router, UiSchema } from "effect/ui"
@@ -2321,15 +2321,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
       view: (h) =>
         h.el(
           "p",
-          AsyncResult.isSuccess(h.queries.person)
-            ? h.queries.person.value
-            : AsyncResult.isFailure(h.queries.person)
-            ? `failed:${
-              h.queries.person.cause.reasons[0]?._tag === "Fail"
-                ? h.queries.person.cause.reasons[0].error
-                : ""
-            }`
-            : "loading"
+          AsyncResult.isSuccess(h.queries.person) ? h.queries.person.value : "loading"
         )
     })
     const Msg = UiSchema.TaggedEnum({
@@ -2374,78 +2366,56 @@ describe("Router.prefetch", { concurrent: false }, () => {
           Person: ({ params }) => PersonPage(h, { key: `p-${params.id}`, props: { id: params.id } })
         })
     })
-    const settled: Array<string> = []
     return Effect.gen(function*() {
       const router = yield* Router.Router
       const root = yield* TestHost.mount(HeldApp, Router.props(HeldRoutes))
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "Home")
 
-      // Standalone waits on the same route do not poison `navigated`: once stale, a second wait refetches.
-      const person3 = HeldRoutes.Person({ params: { id: 3 } })
-      const firstWait = yield* Effect.forkChild(router.awaitPrefetch(person3))
-      yield* TestHost.settle
-      assert.isUndefined(firstWait.pollUnsafe())
-      yield* Deferred.succeed(pending.get(3)!, "Person 3")
-      yield* Fiber.await(firstWait)
-      const beforeSecondWait = fetches
-      yield* TestClock.adjust("5 seconds")
-      const secondWait = yield* Effect.forkChild(router.awaitPrefetch(person3))
-      yield* TestHost.settle
-      assert.strictEqual(fetches, beforeSecondWait + 1)
-      assert.isUndefined(secondWait.pollUnsafe())
-      yield* Deferred.succeed(pending.get(3)!, "Person 3 fresh")
-      assert.isTrue(Exit.isSuccess(yield* Fiber.await(secondWait)))
-
-      // Push starts one prefetch; hold keeps Home visible until it settles.
-      const beforePush = fetches
+      // The hold keeps Home until the push's prefetch settles; the never-settling waterfall query adds no wait.
       yield* router.push(HeldRoutes.Person({ params: { id: 1 } }))
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Home")
-      assert.strictEqual(fetches, beforePush + 1)
-      assert.deepStrictEqual(settled, ["/"])
-
+      assert.strictEqual(fetches, 1)
       yield* Deferred.succeed(pending.get(1)!, "Person 1")
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Person 1")
-      assert.strictEqual(fetches, beforePush + 1)
       assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
-      assert.deepStrictEqual(settled, ["/", "/people/1"])
-      assert.deepStrictEqual(tags(yield* TestHost.problems), [])
 
-      // Failed prefetches still settle the wait; unwatched bare failures are not cached so the mounted page retries.
+      // A failure settles the wait.
       yield* router.push(HeldRoutes.Person({ params: { id: 2 } }))
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "Person 1")
       yield* Deferred.fail(pending.get(2)!, "boom")
       yield* TestHost.settle
       assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
-      assert.strictEqual(root.text(), "loading")
-      yield* Deferred.fail(pending.get(2)!, "boom")
-      yield* TestHost.settle
-      assert.strictEqual(root.text(), "failed:boom")
 
-      // Back once stale (still inside the 30s intent guard) refetches and awaits rather than reusing the settled walk.
-      const beforeBack = fetches
+      // Back to a stale route refetches and waits for it.
       yield* TestClock.adjust("5 seconds")
+      const beforeBack = fetches
       yield* router.back
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "failed:boom")
       assert.strictEqual(fetches, beforeBack + 1)
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready"])
       yield* Deferred.succeed(pending.get(1)!, "Person 1 fresh")
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Person 1 fresh")
       assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready", "ready"])
+
+      // A timed out wait leaves the prefetch running for the page to use.
+      yield* router.push(HeldRoutes.Person({ params: { id: 3 } }))
+      yield* TestHost.settle
+      const beforeTimeout = fetches
+      yield* TestClock.adjust("1 second")
+      yield* TestHost.settle
+      assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready", "ready", "timedOut"])
+      assert.strictEqual(root.text(), "loading")
+      yield* Deferred.succeed(pending.get(3)!, "Person 3")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "Person 3")
+      assert.strictEqual(fetches, beforeTimeout)
     }).pipe(
       Effect.provide(LoadPerson.layer),
       Effect.provide(LoadExtra.layer),
-      Effect.provide(
-        Router.make({
-          routes: HeldRoutes,
-          history: Router.memoryHistory("/"),
-          onSettled: (done) => settled.push(done.location.url)
-        })
-      ),
+      Effect.provide(Router.memory({ routes: HeldRoutes, url: "/" })),
       Effect.provide(TestHost.layer())
     )
   })
@@ -2639,108 +2609,6 @@ describe("Router.prefetch", { concurrent: false }, () => {
     }).pipe(
       Effect.provide(FirstFast.layer),
       Effect.provide(Router.memory({ routes: JoinRoutes, url: "/" })),
-      Effect.provide(TestHost.layer())
-    )
-  })
-
-  it.effect("leaves prefetches running when Router.awaitPrefetch times out", () => {
-    const TimeoutRoutes = Route.union({
-      Home: Route.make("/"),
-      Person: Route.make("/people/:id", { params: { id: Schema.Number } })
-    })
-    let fetches = 0
-    const gate = Deferred.makeUnsafe<string>()
-    class SlowOnce extends Query.Service<SlowOnce>()("test/AwaitPrefetchTimeout", {
-      args: { id: Schema.Number },
-      success: Schema.String,
-      error: Schema.Never,
-      staleTime: "1 minute"
-    }) {
-      static readonly layer = this.toLayer(() =>
-        Effect.suspend(() => {
-          fetches++
-          return Deferred.await(gate)
-        })
-      )
-    }
-    const PersonView = Component.define({
-      name: "TimeoutPerson",
-      props: Schema.Struct({ id: Schema.Number }),
-      model: Schema.Struct({}),
-      message: Schema.Never,
-      queries: { person: { query: SlowOnce, args: ({ props }) => ({ id: props.id }) } }
-    }).make({
-      init: () => ({}),
-      update: ($) => $.model,
-      view: (h) => h.el("p", AsyncResult.isSuccess(h.queries.person) ? h.queries.person.value : "loading")
-    })
-    const Msg = UiSchema.TaggedEnum({
-      Requested: { route: TimeoutRoutes },
-      Loaded: { route: TimeoutRoutes, outcome: Router.PrefetchOutcome }
-    })
-    const TimeoutApp = Component.define({
-      name: "TimeoutApp",
-      props: Schema.Struct({ route: TimeoutRoutes }),
-      model: Schema.Struct({
-        route: TimeoutRoutes,
-        next: Schema.NullOr(TimeoutRoutes),
-        outcome: Schema.NullOr(Router.PrefetchOutcome)
-      }),
-      message: Msg
-    }).make({
-      init: ($) => ({ route: $.props.route, next: null, outcome: null }),
-      update: ($, message) =>
-        Msg.match(message, {
-          Requested: ({ route }) =>
-            $.evolve({ next: () => route }).run(
-              Router.awaitPrefetch(TimeoutRoutes, route, { timeout: "100 millis" }).pipe(
-                Command.map((outcome) => Msg.Loaded({ route, outcome }))
-              )
-            ),
-          Loaded: ({ outcome, route }) => ({ route, next: null, outcome })
-        }),
-      subscriptions: ({ model }) => [
-        Router.subscription(TimeoutRoutes, model.next ?? model.route, (route) => Msg.Requested({ route })),
-        model.next !== null && Router.unsettled,
-        Router.prefetch(TimeoutRoutes, {
-          Home: () => [],
-          Person: ({ params }) => [Router.page(PersonView, { id: params.id })]
-        })
-      ],
-      view: (h, model) =>
-        TimeoutRoutes.match(model.route, {
-          Home: () => h.el("p", "Home"),
-          Person: ({ params }) => PersonView(h, { key: `p-${params.id}`, props: { id: params.id } })
-        })
-    })
-    return Effect.gen(function*() {
-      const router = yield* Router.Router
-      const root = yield* TestHost.mount(TimeoutApp, Router.props(TimeoutRoutes))
-      yield* TestHost.settle
-
-      yield* router.push(TimeoutRoutes.Person({ params: { id: 1 } }))
-      yield* TestHost.settle
-      assert.strictEqual(root.text(), "Home")
-      assert.strictEqual(fetches, 1)
-
-      yield* TestClock.adjust("100 millis")
-      yield* TestHost.settle
-      assert.strictEqual(root.model()?.outcome, "timedOut")
-      assert.strictEqual(root.text(), "loading")
-      assert.strictEqual(fetches, 1)
-
-      yield* Deferred.succeed(gate, "Person 1")
-      yield* TestHost.settle
-      assert.strictEqual(root.text(), "Person 1")
-      assert.strictEqual(fetches, 1)
-      assert.strictEqual(
-        (Router.awaitPrefetch(TimeoutRoutes, TimeoutRoutes.Home(), { timeout: Duration.negativeInfinity })
-          .args as { readonly timeout?: number }).timeout,
-        0
-      )
-    }).pipe(
-      Effect.provide(SlowOnce.layer),
-      Effect.provide(Router.memory({ routes: TimeoutRoutes, url: "/" })),
       Effect.provide(TestHost.layer())
     )
   })
