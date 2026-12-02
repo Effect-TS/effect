@@ -100,8 +100,10 @@ import type * as Fiber from "./Fiber.ts"
 import { dual } from "./Function.ts"
 import type * as Inspectable from "./Inspectable.ts"
 import { PipeInspectableProto } from "./internal/core.ts"
+import { monotonicNowNanos } from "./internal/effect.ts"
 import type { Pipeable } from "./Pipeable.ts"
 import * as Predicate from "./Predicate.ts"
+import { setImmediate } from "./Scheduler.ts"
 import type * as Scope from "./Scope.ts"
 import type * as Supervisor from "./Supervisor.ts"
 
@@ -163,8 +165,7 @@ export interface Running {
  *
  * `blockedOn` is what it waits on, as the `Supervisor` module describes: a
  * fiber, a collection of fibers, a Queue, a Deferred, `Effect.never` and so
- * on. A callback outside the fibers can still complete primitives like a
- * Queue or Deferred.
+ * on.
  *
  * @stability experimental
  * @category models
@@ -201,9 +202,7 @@ export interface Pending {
  *   is the same as before, nothing happened in between.
  * - `running`: live {@link Running} fibers.
  * - `blocked`: live {@link Blocked} fibers. When it is the only nonzero
- *   count, every observed fiber is waiting on a known primitive — no fiber is
- *   currently running, though an already-scheduled wake-up (for example from a
- *   Queue or Semaphore) or an external callback may still unblock one.
+ *   count, see **Reading a stall** in the module documentation.
  * - `pending`: live {@link Pending} fibers.
  *
  * @stability experimental
@@ -251,9 +250,8 @@ export const isFiberDiagnostics = (u: unknown): u is FiberDiagnostics => Predica
 type AnyFiber = Fiber.Fiber<unknown, unknown>
 
 interface LiveRecord {
-  readonly fiber: AnyFiber
   readonly parent: AnyFiber | undefined
-  tag: "Running" | "Blocked" | "Pending"
+  _tag: FiberState["_tag"]
   blockedOn: object | undefined
 }
 
@@ -290,7 +288,7 @@ const Proto = {
   onStart(this: FiberDiagnosticsImpl, fiber: AnyFiber, parent: AnyFiber | undefined) {
     // a fiber forks while it runs: a forker it sees is live
     const seen = parent !== undefined && this.live.has(parent)
-    this.live.set(fiber, { fiber, parent: seen ? parent : undefined, tag: "Running", blockedOn: undefined })
+    this.live.set(fiber, { parent: seen ? parent : undefined, _tag: "Running", blockedOn: undefined })
     this.started++
     this.changes++
   },
@@ -304,19 +302,14 @@ const Proto = {
   onBlock(this: FiberDiagnosticsImpl, fiber: AnyFiber, blockedOn: object | undefined) {
     const record = this.live.get(fiber)
     if (record === undefined) return
-    if (blockedOn === undefined) {
-      record.tag = "Pending"
-      record.blockedOn = undefined
-    } else {
-      record.tag = "Blocked"
-      record.blockedOn = blockedOn
-    }
+    record._tag = blockedOn === undefined ? "Pending" : "Blocked"
+    record.blockedOn = blockedOn
     this.changes++
   },
   onUnblock(this: FiberDiagnosticsImpl, fiber: AnyFiber) {
     const record = this.live.get(fiber)
-    if (record === undefined || record.tag === "Running") return
-    record.tag = "Running"
+    if (record === undefined || record._tag === "Running") return
+    record._tag = "Running"
     record.blockedOn = undefined
     this.changes++
   }
@@ -388,18 +381,8 @@ const impl = (self: FiberDiagnostics): FiberDiagnosticsImpl => self as FiberDiag
  */
 export const snapshotUnsafe = (self: FiberDiagnostics): ReadonlyArray<FiberState> => {
   const states: Array<FiberState> = []
-  for (const record of impl(self).live.values()) {
-    switch (record.tag) {
-      case "Running":
-        states.push({ _tag: "Running", fiber: record.fiber, parent: record.parent })
-        break
-      case "Blocked":
-        states.push({ _tag: "Blocked", fiber: record.fiber, parent: record.parent, blockedOn: record.blockedOn! })
-        break
-      case "Pending":
-        states.push({ _tag: "Pending", fiber: record.fiber, parent: record.parent })
-        break
-    }
+  for (const [fiber, { _tag, blockedOn, parent }] of impl(self).live) {
+    states.push(_tag === "Blocked" ? { _tag, fiber, parent, blockedOn: blockedOn! } : { _tag, fiber, parent })
   }
   return states
 }
@@ -441,23 +424,9 @@ export const snapshot = (self: FiberDiagnostics): Effect.Effect<ReadonlyArray<Fi
  */
 export const statsUnsafe = (self: FiberDiagnostics): Stats => {
   const { changes, live, started } = impl(self)
-  let running = 0
-  let blocked = 0
-  let pending = 0
-  for (const record of live.values()) {
-    switch (record.tag) {
-      case "Running":
-        running++
-        break
-      case "Blocked":
-        blocked++
-        break
-      case "Pending":
-        pending++
-        break
-    }
-  }
-  return { started, changes, running, blocked, pending }
+  const counts = { Running: 0, Blocked: 0, Pending: 0 }
+  for (const record of live.values()) counts[record._tag]++
+  return { started, changes, running: counts.Running, blocked: counts.Blocked, pending: counts.Pending }
 }
 
 /**
@@ -501,13 +470,9 @@ export const unjoinedDefectsUnsafe: {
   if (options?.except === undefined) return defects.slice()
   const held = new Set<unknown>()
   for (const reason of options.except.reasons) if (Cause.isDieReason(reason)) held.add(reason.defect)
-  if (held.size === 0) return defects.slice()
-  return defects.filter((entry) => {
-    for (const reason of entry.cause.reasons) {
-      if (Cause.isDieReason(reason) && !held.has(reason.defect)) return true
-    }
-    return false
-  })
+  return defects.filter((entry) =>
+    entry.cause.reasons.some((reason) => Cause.isDieReason(reason) && !held.has(reason.defect))
+  )
 })
 
 /**
@@ -551,15 +516,13 @@ export const unjoinedDefects: {
 // waiting
 // -------------------------------------------------------------------------------------
 
-// a macrotask: `setImmediate` where there is one, as `setTimeout` waits at least 1 ms on Node
-const nextTurn = Effect.callback<void>((resume) => {
-  if (typeof setImmediate === "function") {
-    const handle = setImmediate(() => resume(Effect.void))
-    return Effect.sync(() => clearImmediate(handle))
-  }
-  const handle = setTimeout(() => resume(Effect.void), 0)
-  return Effect.sync(() => clearTimeout(handle))
-})
+// a macrotask, on the same queue the default scheduler uses
+const nextTurn = Effect.callback<void>((resume) => Effect.sync(setImmediate(() => resume(Effect.void))))
+
+const allBlocked = (live: Map<AnyFiber, LiveRecord>): boolean => {
+  for (const record of live.values()) if (record._tag !== "Blocked") return false
+  return true
+}
 
 /**
  * Waits for fibers that are still finishing, so they aren't taken for
@@ -582,16 +545,12 @@ export const settle: (self: FiberDiagnostics) => Effect.Effect<void> = Effect.fn
     for (let turn = 0; turn < 10 && tracker.live.size > 0; turn++) {
       const changes = tracker.changes
       yield* nextTurn
-      const { pending, running } = statsUnsafe(self)
-      if (tracker.changes === changes && running === 0 && pending === 0) return
+      if (tracker.changes === changes && allBlocked(tracker.live)) return
     }
   }
 )
 
-const monotonicNow = (): number =>
-  typeof performance !== "undefined" && typeof performance.now === "function"
-    ? performance.now()
-    : Date.now()
+const monotonicNow = (): number => Number(monotonicNowNanos()) / 1_000_000
 
 /**
  * Calls `onStall` with a {@link snapshot} once nothing has happened for

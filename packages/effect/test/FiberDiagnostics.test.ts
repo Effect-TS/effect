@@ -101,12 +101,7 @@ describe("FiberDiagnostics", () => {
       const diagnostics = FiberDiagnostics.makeUnsafe()
       yield* Effect.withSupervisor(
         Effect.forkDetach(
-          Effect.promise(() =>
-            new Promise<void>((resolve) => {
-              if (typeof setImmediate === "function") setImmediate(resolve)
-              else setTimeout(resolve, 0)
-            })
-          )
+          Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)))
         ),
         diagnostics
       )

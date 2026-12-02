@@ -154,9 +154,15 @@ const setTimer: (f: () => void) => () => void =
       return (): void => clearTimeout(timer)
     }
 
-// Some runtimes (e.g. Cloudflare Workers) throw when a timer is set in global
-// scope. Fall back to a microtask so effects can still yield at module load.
-const setImmediate = (f: () => void) => {
+/**
+ * Runs `f` on the next macrotask and returns a function that cancels it.
+ *
+ * Some runtimes (e.g. Cloudflare Workers) throw when a timer is set in global
+ * scope. Falls back to a microtask so effects can still yield at module load.
+ *
+ * @internal
+ */
+export const setImmediate = (f: () => void): () => void => {
   try {
     return setTimer(f)
   } catch {
