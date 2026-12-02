@@ -29,6 +29,14 @@
  * else in a unit dividing both: the choice depends on the units only, never
  * on the amounts, and the result is always exact.
  *
+ * **Money**
+ *
+ * Currencies are dimensions, not units of one another: exchange rates change,
+ * so a rate is a quantity (`1.0825 USD/EUR`), and `EUR × USD/EUR` is `USD`,
+ * checked by the types. Amounts are rounded to the cent only by `round`,
+ * `allocate` splits a total into parts that sum back to it exactly, and
+ * `prorate` takes a share of one.
+ *
  * **Types**
  *
  * Units and quantities carry their dimension's exponents as a type parameter,

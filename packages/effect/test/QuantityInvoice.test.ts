@@ -3,7 +3,7 @@
  * checked at compile time, rounded once, split over months, and written for a French reader.
  */
 import { describe, it } from "@effect/vitest"
-import { deepStrictEqual, strictEqual } from "@effect/vitest/utils"
+import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { BigDecimal, Dimension, Option, Quantity, Result, Schema } from "effect"
 
 // What the application talks about: euros, seats, and rates in percent
@@ -53,5 +53,23 @@ describe("an invoice, end to end", () => {
 
     // @ts-expect-error euros per seat are not euros
     void (() => Quantity.sum(line.price, due))
+  })
+})
+
+describe("Quantity: exchange rates are quantities, not unit factors", () => {
+  it("converts currencies through a dated rate, checked by dimension", () => {
+    const EUR = Quantity.makeUnit(Dimension.make("EUR"))
+    const USD = Quantity.makeUnit(Dimension.make("USD"))
+    const rate = Quantity.make(BigDecimal.fromStringUnsafe("1.0825"), Quantity.divideUnit(USD, EUR))
+    const price = Quantity.make(BigDecimal.fromStringUnsafe("200"), EUR)
+    const dollars = Quantity.multiply(price, rate) // EUR × USD/EUR: Quantity<{ USD: 1 }>
+    assertTrue(Quantity.equals(dollars, Quantity.make(BigDecimal.fromStringUnsafe("216.5"), USD)))
+    // back through the inverse rate, exactly when it has a finite decimal, explicitly rounded otherwise
+    const back = Quantity.divide(dollars, rate)
+    assertTrue(Option.isSome(back) && Quantity.equals(back.value, price))
+    // @ts-expect-error a currency is not a unit of another: no rate, no conversion
+    void (() => Quantity.convert(price, USD))
+    // @ts-expect-error euros and dollars do not add
+    void (() => Quantity.sum(price, dollars))
   })
 })

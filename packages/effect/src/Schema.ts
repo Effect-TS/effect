@@ -17353,6 +17353,50 @@ const quantityFromParts = SchemaTransformation.transform<Quantity_.Quantity, typ
     return { ...parts, scale: 0, factor: `${p / a}/${q / a}` }
   }
 })
+// The dimensions are checked by the schema's declaration: generic code converts unchecked
+const convertQuantity = Quantity_.convert as unknown as (
+  self: Quantity_.Quantity,
+  unit: Quantity_.Unit
+) => Option_.Option<Quantity_.Quantity>
+
+// Quantities within a check's bounds, generated in the bounds' unit rather than filtered from random ones;
+// the bounds' dimension fixes the dimension. Bounds not exact in that unit are rounded inwards.
+const boundedQuantityArbitrary = (
+  constraint: Annotations.ToArbitrary.GenerationConstraint<Quantity_.Quantity>,
+  fixed?: Quantity_.Unit
+) => {
+  const unit = fixed ?? (constraint.minimum ?? constraint.maximum)!.unit
+  const inUnit = (bound: Quantity_.Quantity, mode: "ceil" | "floor") => {
+    const exact = convertQuantity(bound, unit)
+    return Option_.isSome(exact)
+      ? exact.value.amount
+      : convertQuantityRounded(bound, unit, { scale: 12, mode }).amount
+  }
+  const checks: Array<SchemaAST.Check<BigDecimal_.BigDecimal>> = []
+  if (constraint.minimum !== undefined) {
+    const minimum = inUnit(constraint.minimum, "ceil")
+    checks.push(
+      constraint.exclusiveMinimum ? isGreaterThanBigDecimal(minimum) : isGreaterThanOrEqualToBigDecimal(minimum)
+    )
+  }
+  if (constraint.maximum !== undefined) {
+    const maximum = inUnit(constraint.maximum, "floor")
+    checks.push(constraint.exclusiveMaximum ? isLessThanBigDecimal(maximum) : isLessThanOrEqualToBigDecimal(maximum))
+  }
+  const amount = checks.length === 0
+    ? BigDecimal
+    : BigDecimal.check(...(checks as [SchemaAST.Check<BigDecimal_.BigDecimal>]))
+  return linkDecoding<Quantity_.Quantity>()(
+    amount,
+    SchemaGetter.transform((a: BigDecimal_.BigDecimal) => Quantity_.make(a, unit))
+  )
+}
+const convertQuantityRounded = Quantity_.convertRounded as unknown as (
+  self: Quantity_.Quantity,
+  unit: Quantity_.Unit,
+  rounding: { readonly scale: number; readonly mode: BigDecimal_.RoundingMode }
+) => Quantity_.Quantity
+
 /**
  * Type-level representation of {@link Quantity}.
  *
@@ -17397,18 +17441,20 @@ export const Quantity: Quantity = declare(
       payload: null
     },
     expected: "Quantity",
-    toCodecArbitrary: () =>
-      linkDecoding<Quantity_.Quantity>()(
-        Struct({
-          ...QuantityParts.fields,
-          scale: Int.check(isBetween({ minimum: -6, maximum: 6 })),
-          // Factors every amount of which has a finite decimal in the base unit, so text codecs can write it
-          factor: optionalKey(Literals(["6", "36", "1609344", "3048"]))
-        }),
-        SchemaGetter.transform((parts) =>
-          Quantity_.make(parts.amount, unitFromParts(parts.dimension, parts.scale, parts.factor))
-        )
-      ),
+    toCodecArbitrary: ({ constraint }) =>
+      constraint?.minimum !== undefined || constraint?.maximum !== undefined
+        ? boundedQuantityArbitrary(constraint)
+        : linkDecoding<Quantity_.Quantity>()(
+          Struct({
+            ...QuantityParts.fields,
+            scale: Int.check(isBetween({ minimum: -6, maximum: 6 })),
+            // Factors every amount of which has a finite decimal in the base unit, so text codecs can write it
+            factor: optionalKey(Literals(["6", "36", "1609344", "3048"]))
+          }),
+          SchemaGetter.transform((parts) =>
+            Quantity_.make(parts.amount, unitFromParts(parts.dimension, parts.scale, parts.factor))
+          )
+        ),
     toCodecJson: () => link<Quantity_.Quantity>()(QuantityParts, quantityFromParts),
     toFormatter: () => Quantity_.format
   }
@@ -17535,12 +17581,6 @@ export const isNonNegativeQuantity = (annotations?: Annotations.Filter): SchemaA
     expected: "a non-negative quantity",
     ...annotations
   })
-// The dimensions are checked by the schema's declaration: generic code converts unchecked
-const convertQuantity = Quantity_.convert as unknown as (
-  self: Quantity_.Quantity,
-  unit: Quantity_.Unit
-) => Option_.Option<Quantity_.Quantity>
-
 /**
  * Type-level representation of {@link QuantityFromAmount}.
  *
@@ -17586,7 +17626,9 @@ export const QuantityFromAmount = <D extends Dimension_.Exponents>(
     decodeTo(
       declare((u: unknown): u is Quantity_.Quantity<D> =>
         Quantity_.isQuantity(u) && Dimension_.equals(u.unit.dimension, unit.dimension), {
-        expected: `a Quantity of ${Dimension_.format(unit.dimension)}`
+        expected: `a Quantity of ${Dimension_.format(unit.dimension)}`,
+        toCodecArbitrary: ({ constraint }) =>
+          boundedQuantityArbitrary(constraint ?? {}, unit)
       }),
       SchemaTransformation.transformEffect<Quantity_.Quantity<D>, string>({
         decode: (text, options) => {

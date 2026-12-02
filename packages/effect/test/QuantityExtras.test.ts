@@ -1,6 +1,7 @@
 import { describe, it } from "@effect/vitest"
 import { assertFalse, assertTrue, strictEqual } from "@effect/vitest/utils"
-import { BigDecimal, Dimension, Quantity, Result, Schema } from "effect"
+import { BigDecimal, Dimension, Option, Quantity, Result, Schema } from "effect"
+import { TestSchema } from "effect/testing"
 import * as fc from "fast-check"
 
 const m = Dimension.make("m")
@@ -66,5 +67,24 @@ describe("Quantity schema extras", () => {
     assertTrue(Quantity.equals(read, euros("12.5")))
     strictEqual(Schema.encodeSync(Price)(Quantity.make(BigDecimal.fromStringUnsafe("1.5"), kEUR)), "1500")
     assertFalse(Result.isSuccess(Schema.decodeUnknownResult(Price)("12,50")))
+  })
+
+  it("generates values for every schema, within the bounds of its checks", async () => {
+    const m = Quantity.makeUnit(Dimension.make("m"))
+    const ft = Option.getOrThrow(Quantity.defineUnit(Quantity.make(BigDecimal.fromStringUnsafe("0.3048"), m)))
+    const metres = (amount: string) => Quantity.make(BigDecimal.fromStringUnsafe(amount), m)
+    await new TestSchema.Asserts(Schema.QuantityFromAmount(EUR)).arbitrary().verifyGeneration()
+    await new TestSchema.Asserts(Schema.QuantityFromAmount(EUR).check(Schema.isPositiveQuantity())).arbitrary()
+      .verifyGeneration()
+    await new TestSchema.Asserts(Schema.Quantity.check(Schema.isPositiveQuantity())).arbitrary().verifyGeneration()
+    // bounds in two units, one of them inexact in the other: generated in feet, rounded inwards
+    await new TestSchema.Asserts(
+      Schema.Quantity.check(
+        Schema.isBetweenQuantity({ minimum: Quantity.make(BigDecimal.fromBigInt(1n), ft), maximum: metres("1") })
+      )
+    ).arbitrary().verifyGeneration()
+    await new TestSchema.Asserts(
+      Schema.Quantity.check(Schema.isGreaterThanQuantity(metres("5")), Schema.isLessThanQuantity(metres("5.001")))
+    ).arbitrary().verifyGeneration()
   })
 })
