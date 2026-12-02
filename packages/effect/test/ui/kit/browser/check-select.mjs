@@ -75,8 +75,6 @@ await run("select", async ({ browser, expect, failures, url }) => {
     consumer
   )
 
-  // A pick in a shadow root that opens a dialog on the page gets focus back
-  // on the trigger inside the shadow root.
   await page.goto(url + "select.html?shadow&dialog")
   await page.locator("#trigger").click()
   await page.getByRole("option", { name: "Banana" }).click()

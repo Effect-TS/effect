@@ -325,10 +325,9 @@ export interface BlockedReturns {
 }
 
 /**
- * Collects into `backs` where popups closing in the same commit meant to
- * return focus from `from`, when a modal dialog opening with it made the page
- * inert first. The dialog returns focus there on close instead. Collection
- * runs until `stop` is called.
+ * Collects popup focus targets blocked by an opening modal dialog making the
+ * page inert. The dialog uses these targets when it closes. Call `stop` to
+ * stop collecting; the collected targets remain available in `backs`.
  */
 export const collectBlockedReturns = (from: Element): BlockedReturns => {
   const collector = { from, backs: [] }

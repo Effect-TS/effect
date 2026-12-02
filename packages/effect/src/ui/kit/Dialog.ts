@@ -635,8 +635,9 @@ const TrackDialog = Mount.makeStream(
         return isHTMLElement(inner) && !node.contains(focused) ? inner : null
       }
       let before = focusInside ? null : beforeOf(active)
-      // Blocked returns from `before`, collected for one frame. A reopen or
-      // disposal stops it early, as a removed iframe may skip the frame.
+      // Collect until the next frame because a menubar may restore focus in a
+      // later microtask. Stop on reopen to exclude stale targets, and on disposal
+      // because a removed iframe may never run the frame callback.
       let returns: BlockedReturns | undefined
       const collectBlocked = () => {
         returns?.stop()

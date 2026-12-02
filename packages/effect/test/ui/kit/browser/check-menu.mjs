@@ -90,7 +90,6 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     initial
   )
 
-  // A submenu pick closes every menu, so focus goes back to the root trigger.
   await page.goto(url + "menu.html")
   await page.locator("#menu").click()
   await page.getByRole("menuitem", { name: "More" }).click()
