@@ -173,7 +173,7 @@ const replaceNode = (
 const onFileEvent = (file: File, { codecFor, event }: TestEvent.FileEvent): File => {
   switch (event._tag) {
     case "Discovered": {
-      // the first is the whole tree; a later one, a dynamic suite with its children
+      // the first is the whole tree; a later one, what a dynamic suite made, in its place
       const root = file.root === undefined ? event.root : replaceNode(file.root, event.root)
       const suites = new Map<string, Suite>()
       const tests = new Map<string, Test>()

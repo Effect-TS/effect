@@ -40,21 +40,38 @@ describe("Test.fn", () => {
 })
 
 describe("Test.dynamic", () => {
-  it("needs the services of the Effect or generator function and of the specs it makes", () => {
-    expect(Test.dynamic("effect", A.useSync(() => [Test.test("b", B.useSync((b) => b.b))]))).type.toBe<
+  it("needs the services of the Effect or generator function and of the spec it makes", () => {
+    expect(Test.dynamic("effect", A.useSync(() => Test.test("b", B.useSync((b) => b.b))))).type.toBe<
       Test.Spec<A | B>
     >()
     expect(Test.dynamic("generator", function*() {
       yield* A
       yield* Effect.addFinalizer(() => Effect.void)
-      return [Test.test("c", C.useSync((c) => c.c)), Test.test("none", Effect.void)]
+      return Test.suite(function*() {
+        yield* Test.test("c", C.useSync((c) => c.c))
+        yield* Test.test("none", Effect.void)
+      })
     })).type.toBe<Test.Spec<A | C>>()
-    expect(Test.dynamic("nothing", Effect.succeed([Test.test("t", Effect.void)]))).type.toBe<Test.Spec<never>>()
+    expect(Test.dynamic("nothing", Effect.succeed(Test.test("t", Effect.void)))).type.toBe<Test.Spec<never>>()
+    expect(Test.dynamic("failing", Effect.fail("no fixtures"))).type.toBe<Test.Spec<never>>()
   })
 
-  it("rejects what does not make a list of specs", () => {
+  it("takes the same without a label", () => {
+    expect(Test.dynamic(A.useSync(() => Test.test("b", B.useSync((b) => b.b))))).type.toBe<Test.Spec<A | B>>()
+    expect(Test.dynamic(function*() {
+      yield* A
+      return Test.suite([Test.test("c", C.useSync((c) => c.c))])
+    })).type.toBe<Test.Spec<A | C>>()
+  })
+
+  it("rejects what does not make a spec", () => {
     expect(Test.dynamic).type.not.toBeCallableWith("d", Effect.succeed(1))
-    expect(Test.dynamic).type.not.toBeCallableWith("d", [Test.test("t", Effect.void)])
+    expect(Test.dynamic).type.not.toBeCallableWith("d", Effect.succeed([Test.test("t", Effect.void)]))
+    expect(Test.dynamic).type.not.toBeCallableWith("d", Test.test("t", Effect.void))
+    expect(Test.dynamic).type.not.toBeCallableWith(function*() {
+      yield* Test.test("t", Effect.void)
+      return Test.test("u", Effect.void)
+    })
   })
 })
 
@@ -144,6 +161,16 @@ describe("Test.suite with a block", () => {
     expect(Test.suite).type.not.toBeCallableWith("s", function*() {
       yield* Test.test("a", Effect.void)
       return [Test.test("b", Effect.void)]
+    })
+  })
+
+  it("takes the same without a label", () => {
+    expect(Test.suite([Test.test("a", Effect.service(A))])).type.toBe<Test.Spec<A>>()
+    expect(Test.suite(function*() {
+      yield* Test.test("a", Effect.service(A))
+    })).type.toBe<Test.Spec<A>>()
+    expect(Test.suite).type.not.toBeCallableWith(function*() {
+      yield* Effect.void
     })
   })
 

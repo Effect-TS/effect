@@ -417,7 +417,7 @@ const walkGroup = (
   })
 }
 
-// A dynamic suite that could not make its specs: discovered without tests,
+// A dynamic suite that could not make its spec: discovered without tests,
 // and failed with `cause`
 const failDynamic = (at: Position, cause: Cause.Cause<unknown>): Effect.Effect<void> => {
   const { id, labels, run } = at
@@ -457,14 +457,13 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
       if (at.setupFailure !== undefined) return failDynamic(at, at.setupFailure)
       return Effect.suspend(() => {
         if (hasBailed(run)) return Effect.void
-        return Effect.scoped(Effect.matchCauseEffect(withServices(spec.specs, at, TestAnnotation.makeRecorder()), {
+        return Effect.scoped(Effect.matchCauseEffect(withServices(spec.spec, at, TestAnnotation.makeRecorder()), {
           onFailure: (cause) => failDynamic(at, causeOf(cause)),
-          onSuccess: (specs) => {
-            const entries = specs.map((child, index) => [String(index), child] as const)
-            return run.emit({ _tag: "Discovered", root: discoverGroup(entries, id, labels, run.selection) }).pipe(
-              Effect.andThen(walkGroup(entries, at))
+          // what it made takes its place, at its id
+          onSuccess: (made) =>
+            run.emit({ _tag: "Discovered", root: discover(made, id, labels, run.selection) }).pipe(
+              Effect.andThen(walkSelected(made, at))
             )
-          }
         }))
       })
     case "Case":

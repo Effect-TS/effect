@@ -28,19 +28,22 @@ const describeEvent = (event: TestEvent.Event) =>
 const eventsOf = (spec: Test.Spec<never>, options?: TestExecutor.RunOptions) =>
   Stream.runCollect(TestExecutor.stream(spec, options))
 
-// ids: "0" a; "1" the dynamic suite, which makes "1/0" x and "1/1" y
+// ids: "0" a; "1" the dynamic suite, which makes a suite of "1/0" x and "1/1" y in its place
 const withDynamic = (log: Array<string>) =>
   Test.suite("s", [
     Test.test("a", Effect.void),
     Test.dynamic("fixtures", function*() {
       log.push("made")
       yield* Effect.addFinalizer(() => Effect.sync(() => log.push("closed")))
-      return [
-        Test.test("x", Effect.sync(() => log.push("x"))),
-        Test.test("y", Effect.sync(() => log.push("y"))).pipe(Test.tag("slow"))
-      ]
+      return Test.suite(function*() {
+        yield* Test.test("x", Effect.sync(() => log.push("x")))
+        yield* Test.test("y", Effect.sync(() => log.push("y"))).pipe(Test.tag("slow"))
+      })
     })
   ])
+
+// The events of a run of specs, as `describeEvent` gives them
+const traceOf = (spec: Test.Spec<never>) => Effect.map(eventsOf(spec), (events) => events.map(describeEvent))
 
 export const testDynamic = Test.suite("Test.dynamic", [
   Test.test("makes its specs when the run reaches it, and discovers them then", function*() {
@@ -134,12 +137,68 @@ export const testDynamic = Test.suite("Test.dynamic", [
     assert.deepStrictEqual(log, [])
     assert.strictEqual(renderNode((events[0] as TestEvent.Discovered).root), "{ 0 {1}}")
   }),
-  Test.test("provide gives it the services it makes its specs with", function*() {
+  Test.test("provide gives it the services it makes its spec with", function*() {
     const spec = Test.dynamic("fixtures", function*() {
       const { names } = yield* Fixtures
-      return names.map((name) => Test.test(name, Effect.void))
+      return Test.suite(names.map((name) => Test.test(name, Effect.void)))
     }).pipe(Test.provide(Layer.succeed(Fixtures, { names: ["one", "two"] })))
     const summary = yield* TestExecutor.run(spec)
     assert.strictEqual(summary.passed, 2)
+  }),
+  Test.test("what it makes takes its place, under both labels", function*() {
+    const trace = yield* traceOf(Test.suite("s", [
+      Test.dynamic("fixtures", Effect.succeed(Test.suite("files", [Test.test("x", Effect.void)])))
+    ]))
+    assert.deepStrictEqual(trace, [
+      "Discovered { {0 …}}",
+      "SuiteStarted ",
+      "Discovered {0 0/0}",
+      "SuiteStarted 0",
+      "TestStarted 0/0",
+      "TestEnded 0/0 Succeeded",
+      "SuiteEnded 0",
+      "SuiteEnded "
+    ])
+    const top = Test.dynamic("fixtures", Effect.succeed(Test.suite("files", [Test.test("x", Effect.void)])))
+    const ended = (yield* eventsOf(top)).find((event) => event._tag === "TestEnded")
+    assert.deepStrictEqual((ended as TestEvent.TestEnded).labels, ["fixtures", "files", "x"])
+  }),
+  Test.test("a test it makes replaces the suite it was discovered as", function*() {
+    const events = yield* eventsOf(Test.suite("s", [
+      Test.dynamic("once", Effect.succeed(Test.test("only", Effect.void)))
+    ]))
+    assert.deepStrictEqual(events.map(describeEvent), [
+      "Discovered { {0 …}}",
+      "SuiteStarted ",
+      "Discovered 0",
+      "TestStarted 0",
+      "TestEnded 0 Succeeded",
+      "SuiteEnded "
+    ])
+    const run = events.map((event): TestEvent.RunEvent => ({
+      _tag: "FileEvent",
+      job: 0,
+      id: "a.ts",
+      event,
+      codecFor: RpcSerialization.json.codecFor
+    }))
+    const file = run.reduce(TestState.update, TestState.empty).files.get(0)!
+    assert.deepStrictEqual([...file.suites.keys()], [""])
+    assert.deepStrictEqual([...file.tests.values()].map((test) => [test.labels, test.status]), [
+      [["s", "once", "only"], "passed"]
+    ])
+  }),
+  Test.test("without a label, adds none", function*() {
+    const events = yield* eventsOf(Test.suite("s", [
+      Test.dynamic(Effect.succeed(Test.suite("files", [Test.test("x", Effect.void)]))),
+      Test.dynamic(function*() {
+        return Test.suite([Test.test("y", Effect.void)])
+      })
+    ]))
+    const ended = events.filter((event): event is TestEvent.TestEnded => event._tag === "TestEnded")
+    assert.deepStrictEqual(ended.map(({ id, labels }) => [id, labels]), [
+      ["0/0", ["s", "files", "x"]],
+      ["1/0", ["s", "y"]]
+    ])
   })
 ]) satisfies Test.Spec<never>

@@ -122,8 +122,9 @@ export interface Around<out R = never> extends Spec.Proto<R> {
 }
 
 /**
- * A group whose children are made when the run reaches it, by an `Effect`
- * that runs once, in a `Scope` that stays open until they have all run.
+ * A spec made when the run reaches it, by an `Effect` that runs once, in a
+ * `Scope` that stays open until what it made has run. What it makes takes its
+ * place in the tree.
  *
  * @stability unstable
  * @category models
@@ -131,7 +132,7 @@ export interface Around<out R = never> extends Spec.Proto<R> {
  */
 export interface Dynamic<out R = never> extends Spec.Proto<R> {
   readonly _tag: "Dynamic"
-  readonly specs: Effect.Effect<ReadonlyArray<Spec<any>>, TestResult.Failure, R | Scope.Scope>
+  readonly spec: Effect.Effect<Spec<any>, TestResult.Failure, R | Scope.Scope>
 }
 
 /**
@@ -284,10 +285,10 @@ export const setup = <ROut, R2, R>(
 ): Spec<Exclude<R2, Scope.Scope> | Exclude<R, ROut>> =>
   make<Around<any>>({ _tag: "Around", setup: effect as Around<any>["setup"], spec })
 
-// A group of the specs `specs` makes when it runs
+// The spec `spec` makes when it runs
 const makeDynamic = <R>(
-  specs: Effect.Effect<ReadonlyArray<Spec<any>>, TestResult.Failure, R>
-): Spec<Exclude<R, Scope.Scope>> => make<Dynamic<any>>({ _tag: "Dynamic", specs })
+  spec: Effect.Effect<Spec<any>, TestResult.Failure, R>
+): Spec<Exclude<R, Scope.Scope>> => make<Dynamic<any>>({ _tag: "Dynamic", spec })
 
 // A test case from an `Effect` that already reports a `Success` or a
 // `Failure`.
@@ -432,7 +433,7 @@ const toFailure = <A, R>(effect: Effect.Effect<A, unknown, R>): Effect.Effect<A,
   Effect.catchCause(effect, (cause) => Effect.fail(TestResult.failed(cause)))
 
 /**
- * Groups specs under a label, from a list or from a block.
+ * Groups specs, from a list or from a block, under a label when given one.
  *
  * **Details**
  *
@@ -440,8 +441,8 @@ const toFailure = <A, R>(effect: Effect.Effect<A, unknown, R>): Effect.Effect<A,
  * It runs once, when the suite is built, so the suite is known then, as a
  * list is: values its tests share are its locals, and loops yield a test for
  * each input. Its services are those of the specs it yields. It cannot yield
- * an `Effect`: a suite that needs one to make its tests is a {@link dynamic}
- * suite. Aspects go on the suite or on the specs yielded, with `pipe`.
+ * an `Effect`: a suite that needs one to make its tests is {@link dynamic}.
+ * Aspects go on the suite or on the specs yielded, with `pipe`.
  *
  * **Example** (A suite as a list)
  *
@@ -479,15 +480,23 @@ const toFailure = <A, R>(effect: Effect.Effect<A, unknown, R>): Effect.Effect<A,
  * @since 4.1.8
  */
 export const suite: {
+  <const S extends ReadonlyArray<Spec.Any>>(children: S): Spec<Spec.Services<S[number]>>
+  <Y extends Spec.Any>(block: () => Generator<Y, void, never>): Spec<Spec.Services<Y>>
   <const S extends ReadonlyArray<Spec.Any>>(label: string, children: S): Spec<Spec.Services<S[number]>>
   <Y extends Spec.Any>(label: string, block: () => Generator<Y, void, never>): Spec<Spec.Services<Y>>
-} = (
-  label: string,
-  children: ReadonlyArray<Spec.Any> | (() => Generator<Spec.Any, void, never>)
-): Spec<any> => labeled(label, multiple(typeof children === "function" ? runBlock(label, children) : children))
+} = (...args: [Children] | [string, Children]): Spec<any> => {
+  const [label, children] = args.length === 1 ? [undefined, args[0]] : args
+  const group = multiple(typeof children === "function" ? runBlock(label, children) : children)
+  return label === undefined ? group : labeled(label, group)
+}
+
+type Children = ReadonlyArray<Spec.Any> | (() => Generator<Spec.Any, void, never>)
 
 // Runs a block of `suite` to its end, and returns the specs it yielded
-const runBlock = (label: string, block: () => Generator<Spec.Any, void, never>): ReadonlyArray<Spec.Any> => {
+const runBlock = (
+  label: string | undefined,
+  block: () => Generator<Spec.Any, void, never>
+): ReadonlyArray<Spec.Any> => {
   const specs: Array<Spec.Any> = []
   const iterator = block()
   let state = iterator.next()
@@ -495,7 +504,9 @@ const runBlock = (label: string, block: () => Generator<Spec.Any, void, never>):
     const value: unknown = state.value
     if (!isSpec(value)) {
       throw new TypeError(
-        `Test.suite("${label}"): a block yields specs only, but it yielded ${Inspectable.toStringUnknown(value)}`
+        `Test.suite${label === undefined ? "" : `("${label}")`}: a block yields specs only, but it yielded ${
+          Inspectable.toStringUnknown(value)
+        }`
       )
     }
     specs.push(value)
@@ -503,16 +514,18 @@ const runBlock = (label: string, block: () => Generator<Spec.Any, void, never>):
   }
   return specs
 }
+
 /**
- * Groups specs that are made when the run reaches the suite, by an `Effect` or
- * a generator function.
+ * Creates a spec that an `Effect` or a generator function makes when the run
+ * reaches it, under a label when given one.
  *
  * **Details**
  *
- * `specs` runs once, with its own services, in a `Scope` that stays open
- * until its specs have run. Its tests are discovered then
- * (`TestEvent.Discovered`). When it fails, the suite fails. Aspects apply to
- * the specs it makes, and {@link ignore} keeps it from running.
+ * It runs once, with its own services, in a `Scope` that stays open until
+ * what it made has run. What it makes takes its place in the tree, and its
+ * tests are discovered then (`TestEvent.Discovered`). When it fails, the
+ * suite fails. Aspects apply to what it makes, and {@link ignore} keeps it
+ * from running.
  *
  * **Example** (A test for each fixture)
  *
@@ -524,7 +537,9 @@ const runBlock = (label: string, block: () => Generator<Spec.Any, void, never>):
  *
  * export const fixtures = Test.dynamic("fixtures", function*() {
  *   const names = yield* listFixtures
- *   return names.map((name) => Test.test(name, Effect.void))
+ *   return Test.suite(function*() {
+ *     for (const name of names) yield* Test.test(name, Effect.void)
+ *   })
  * }) satisfies Test.Spec<never>
  * ```
  *
@@ -533,26 +548,32 @@ const runBlock = (label: string, block: () => Generator<Spec.Any, void, never>):
  * @since 4.1.8
  */
 export const dynamic: {
-  <const S extends ReadonlyArray<Spec.Any>, E, R>(
+  <S extends Spec.Any, E, R>(spec: Effect.Effect<S, E, R>): Spec<Exclude<R, Scope.Scope> | Spec.Services<S>>
+  <Eff extends Effect.Effect<any, any, any>, S extends Spec.Any>(
+    spec: () => Generator<Eff, S, never>
+  ): Spec<Exclude<YieldedServices<Eff>, Scope.Scope> | Spec.Services<S>>
+  <S extends Spec.Any, E, R>(
     label: string,
-    specs: Effect.Effect<S, E, R>
-  ): Spec<Exclude<R, Scope.Scope> | Spec.Services<S[number]>>
-  <Eff extends Effect.Effect<any, any, any>, const S extends ReadonlyArray<Spec.Any>>(
+    spec: Effect.Effect<S, E, R>
+  ): Spec<Exclude<R, Scope.Scope> | Spec.Services<S>>
+  <Eff extends Effect.Effect<any, any, any>, S extends Spec.Any>(
     label: string,
-    specs: () => Generator<Eff, S, never>
-  ): Spec<
-    | Exclude<
-      [Eff] extends [never] ? never : [Eff] extends [Effect.Effect<infer _A, infer _E, infer R>] ? R : never,
-      Scope.Scope
-    >
-    | Spec.Services<S[number]>
-  >
-} = (
-  label: string,
-  specs:
-    | Effect.Effect<ReadonlyArray<Spec.Any>, unknown, any>
-    | (() => Generator<Effect.Effect<any, any, any>, ReadonlyArray<Spec.Any>, never>)
-): Spec<any> => labeled(label, makeDynamic(toFailure(typeof specs === "function" ? Effect.gen(specs) : specs)))
+    spec: () => Generator<Eff, S, never>
+  ): Spec<Exclude<YieldedServices<Eff>, Scope.Scope> | Spec.Services<S>>
+} = (...args: [Maker] | [string, Maker]): Spec<any> => {
+  const [label, maker] = args.length === 1 ? [undefined, args[0]] : args
+  const spec = makeDynamic(toFailure(typeof maker === "function" ? Effect.gen(maker) : maker))
+  return label === undefined ? spec : labeled(label, spec)
+}
+
+type Maker =
+  | Effect.Effect<Spec.Any, unknown, any>
+  | (() => Generator<Effect.Effect<any, any, any>, Spec.Any, never>)
+
+// The services of the effects a generator function yields
+type YieldedServices<Eff> = [Eff] extends [never] ? never
+  : [Eff] extends [Effect.Effect<infer _A, infer _E, infer R>] ? R
+  : never
 
 // -----------------------------------------------------------------------------
 // Properties
@@ -653,11 +674,7 @@ const transform = (
     }
     case "Dynamic": {
       // what it makes is transformed when it makes it
-      const spec = makeDynamic(
-        Effect.map(self.specs, (specs) => specs.map((spec) => transform(spec, cases)))
-      ) as Dynamic<
-        any
-      >
+      const spec = makeDynamic(Effect.map(self.spec, (spec) => transform(spec, cases))) as Dynamic<any>
       return cases.dynamic ? cases.dynamic(spec) : spec
     }
     case "Case":
@@ -1088,7 +1105,7 @@ export const provide: {
   return transform(self, {
     test: (testCase) => updateCase(testCase, withLayer(testCase.test)),
     around: (self, spec) => setup(withLayer(self.setup), spec),
-    dynamic: (self) => makeDynamic(withLayer(self.specs))
+    dynamic: (self) => makeDynamic(withLayer(self.spec))
   })
 })
 

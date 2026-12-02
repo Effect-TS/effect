@@ -72,9 +72,10 @@ export const SuiteNode = Schema.TaggedStruct("Suite", {
  *
  * **Details**
  *
- * A suite is `dynamic` while its children are still to be made
- * (`Test.dynamic`): it has none, and is `selected` when the selection could
- * pick a test it makes. A later {@link Discovered} gives it with its children.
+ * A suite is `dynamic` while what it stands for is still to be made
+ * (`Test.dynamic`): it has no children, and is `selected` when the selection
+ * could pick a test it makes. A later {@link Discovered} gives what was made
+ * in its place, a suite or a test of the same `id`.
  *
  * @stability unstable
  * @category events
@@ -127,7 +128,7 @@ export const Discovered = Schema.TaggedStruct("Discovered", {
  * It is the first event of a run. Node ids are the ids the other events carry.
  * A test is `selected` when the selection picks it, and a suite when it picks a
  * test beneath. A dynamic suite (`Test.dynamic`) has no children until a later
- * `Discovered` replaces the node of the same `id`.
+ * `Discovered` replaces the node of the same `id` with what was made.
  *
  * @stability unstable
  * @category events
