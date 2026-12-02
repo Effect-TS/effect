@@ -268,6 +268,8 @@ import { type Attributed, attrOf, flag, idOf, noSelect, withStyle, withTokens } 
 import { blockers } from "./internal/blocker.ts"
 import {
   activeOf,
+  blockedReturnOf,
+  blockedSince,
   byAttribute,
   focusable,
   focusedOf,
@@ -628,6 +630,7 @@ const TrackDialog = Mount.makeStream(
       let before: HTMLElement | null = isHTMLElement(active) && !focusInside
         ? active
         : null
+      let openedAt = blockedSince()
       const visited: Array<HTMLElement> = []
       let moves = 0
       let handoff = false
@@ -969,7 +972,10 @@ const TrackDialog = Mount.makeStream(
           : byAttribute(rootOf(node), "data-final-focus", popupId)
         if (marked != null && focusable(marked)) return handOff(marked, visible)
         if (away) return
-        const back = [trigger, before, ...[...visited].reverse()].find((
+        // A menu item that opened this dialog couldn't return focus to its
+        // menu's trigger, because this dialog made the page inert first.
+        const blocked = blockedReturnOf(before, openedAt)
+        const back = [trigger, before, blocked, ...[...visited].reverse()].find((
           element
         ) => element != null && !node.contains(element) && focusable(element))
         handOff(back, visible)
@@ -1037,6 +1043,7 @@ const TrackDialog = Mount.makeStream(
           if (isHTMLElement(focused) && !node.contains(focused)) {
             before = focused
           }
+          openedAt = blockedSince()
           opening(focused, ringFor(current.openMethod, focused))
         }
         transition.follow(previous, next)
