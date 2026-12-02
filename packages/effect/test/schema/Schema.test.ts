@@ -7598,7 +7598,7 @@ Expected a value between -2147483648 and 2147483647`
         a: Schema.String,
         b: Schema.String
       }) {
-        get b(): string {
+        override get b(): string {
           throw new Error("should not be read")
         }
       }
