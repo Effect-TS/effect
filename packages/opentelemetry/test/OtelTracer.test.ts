@@ -170,6 +170,36 @@ describe("Tracer", () => {
         Effect.provide(TracingLayer)
       ))
 
+    it.effect("reuses the OpenTelemetry context within a span until the active context changes", () =>
+      Effect.gen(function*() {
+        const activeContext = Effect.sync(() => OtelApi.context.active())
+        const activeSpanId = (context: OtelApi.Context) => OtelApi.trace.getSpan(context)?.spanContext().spanId
+        const outer = yield* Effect.currentSpan
+        const first = yield* activeContext
+        assert.strictEqual(activeSpanId(first), outer.spanId)
+        assert.strictEqual(yield* activeContext, first)
+
+        const [inner, innerContext] = yield* Effect.all([Effect.currentSpan, activeContext]).pipe(
+          Effect.withSpan("inner")
+        )
+        assert.strictEqual(activeSpanId(innerContext), inner.spanId)
+        assert.strictEqual(yield* activeContext, first)
+
+        const key = OtelApi.createContextKey("test/other")
+        const services = yield* Effect.context<never>()
+        const other = yield* Effect.promise(() =>
+          OtelApi.context.with(
+            OtelApi.ROOT_CONTEXT.setValue(key, "kept"),
+            () => Effect.runPromiseWith(services)(activeContext)
+          )
+        )
+        assert.strictEqual(other.getValue(key), "kept")
+        assert.strictEqual(activeSpanId(other), outer.spanId)
+      }).pipe(
+        Effect.withSpan("outer"),
+        Effect.provide(TracingLayer)
+      ))
+
     it.effect("inherits an OpenTelemetry span started inside an Effect span", () =>
       Effect.gen(function*() {
         const services = yield* Effect.context<never>()
