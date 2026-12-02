@@ -323,6 +323,7 @@ describe("Codegen.Module.addSchemas", () => {
     ["includes", Schema.isIncluding("a"), ["bab"], ["bb"]],
     ["GUID", Schema.isGUID({ message: "message" }), ["00000000-0000-0000-0000-000000000000"], ["a"]],
     ["ASCII", Schema.isAscii(), ["abc"], ["é"]],
+    ["non blank", Schema.isNonBlank(), [" a "], ["", "  "]],
     ["pattern and flags", Schema.isPattern(/^a+$/i), ["AAA"], ["b"]]
   ]
   const Int = Brand.check<number & Brand.Brand<"Int">>(Schema.isInt())
