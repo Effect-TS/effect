@@ -81,12 +81,15 @@
  *
  * With `swipeDirections` on the provider, a toast follows a drag from a
  * finger, a pen or the primary mouse button, locked to the axis it first
- * moves 6px along. Released in an allowed direction, it dismisses once it
- * has moved `swipeDistance` px (40 by default), or 10px while still moving
- * at `swipeVelocity` px/ms (0.5 by default). Any other release, or a
- * cancelled drag, puts it back. Buttons, links, form controls and anything
- * with `data-swipe-ignore`, the root included, never start a drag. A drag
- * pauses the timers, as hovering does.
+ * moves `swipeLock` px along (6 by default). Movement against the allowed
+ * directions resists with the square root, or with `swipeResistance` when
+ * set. Released in an allowed direction, it dismisses once it has moved
+ * `swipeDistance` px (40 by default), or at `swipeVelocity` px/ms (0.5 by
+ * default) — measured at release after 10px by default, or as the
+ * press-to-release average when `swipeVelocityType` is `"average"`. Any
+ * other release, or a cancelled drag, puts it back. Buttons, links, form
+ * controls and anything with `data-swipe-ignore`, the root included, never
+ * start a drag. A drag pauses the timers, as hovering does.
  *
  * While dragging, the root has `data-swiping`, inline `transition: none`,
  * and `--toast-swipe-movement-x` or `--toast-swipe-movement-y` in px, for
@@ -223,7 +226,16 @@ import { attrSelector, flag, visuallyHidden, withStyle } from "./internal/attrib
 import { activeOf, focusVisible, isElement, listenTrees } from "./internal/dom.ts"
 import { isHover, onHover } from "./internal/interaction.ts"
 import { sleep } from "./internal/sleep.ts"
-import { axisLockSlop, isHorizontal, noSwipe, swipe, SwipeDirection } from "./internal/swipe.ts"
+import {
+  axisLockSlop,
+  isHorizontal,
+  noSwipe,
+  swipe,
+  SwipeDirection,
+  type SwipeOptions,
+  SwipeResistance,
+  SwipeVelocityType
+} from "./internal/swipe.ts"
 import { keepOnTop, layered } from "./internal/topLayer.ts"
 import { frameOf, whenFinished } from "./internal/transition.ts"
 
@@ -302,8 +314,16 @@ export interface ToastItem extends ToastData {
  * - `swipeDirections`: the directions a swipe dismisses a toast in, as the
  *   module's **Swiping** describes. Left out or empty, toasts don't swipe.
  * - `swipeDistance`: dismissal distance in px, 40 by default.
- * - `swipeVelocity`: release speed threshold in px/ms (default 0.5).
- *   Dismisses below `swipeDistance` after at least 10px of movement.
+ * - `swipeVelocity`: speed threshold in px/ms (default 0.5). Measured at
+ *   release after 10px by default, or as the drag average when
+ *   `swipeVelocityType` is `"average"`.
+ * - `swipeLock`: px a drag moves before locking its axis, 6 by default.
+ * - `swipeVelocityType`: how `swipeVelocity` is measured — `"release"`
+ *   (default, release speed after 10px) or `"average"` (distance over
+ *   duration since the press, floored at 50ms, at any distance).
+ * - `swipeResistance`: `{ stiffness, limit }` rubber-band curve
+ *   `d / (stiffness + |d| / limit)` for movement against allowed directions.
+ *   Omitted, it uses square-root damping.
  *
  * @stability unstable
  * @category schemas
@@ -315,7 +335,10 @@ export const ToastProviderProps = Schema.Struct({
   topLayer: Schema.optional(Schema.Boolean),
   swipeDirections: Schema.optional(Schema.Array(SwipeDirection)),
   swipeDistance: Schema.optional(Schema.Number),
-  swipeVelocity: Schema.optional(Schema.Number)
+  swipeVelocity: Schema.optional(Schema.Number),
+  swipeLock: Schema.optional(Schema.Number),
+  swipeVelocityType: Schema.optional(SwipeVelocityType),
+  swipeResistance: Schema.optional(SwipeResistance)
 })
 
 /**
@@ -488,8 +511,7 @@ const movementY = "--toast-swipe-movement-y"
 const follow = (
   node: HTMLElement,
   directions: ReadonlyArray<SwipeDirection>,
-  distance?: number,
-  velocity?: number
+  options: SwipeOptions
 ) =>
   Stream.callback<Tracked>((queue) =>
     Effect.acquireRelease(
@@ -508,8 +530,7 @@ const follow = (
           movementX,
           movementY,
           report,
-          distance,
-          velocity
+          options
         )
         return () => {
           unmeasure()
@@ -532,14 +553,33 @@ const TrackToast = Mount.makeStream(
       ending: Schema.Boolean,
       swipeDirections: Schema.Array(SwipeDirection),
       swipeDistance: Schema.optional(Schema.Number),
-      swipeVelocity: Schema.optional(Schema.Number)
+      swipeVelocity: Schema.optional(Schema.Number),
+      swipeLock: Schema.optional(Schema.Number),
+      swipeVelocityType: Schema.optional(SwipeVelocityType),
+      swipeResistance: Schema.optional(SwipeResistance)
     }
   },
   (node: HTMLElement, _args, changes) =>
     Stream.switchMap(
       changes,
-      ({ ending, swipeDirections, swipeDistance, swipeVelocity }) =>
-        ending ? exited(node) : follow(node, swipeDirections, swipeDistance, swipeVelocity)
+      ({
+        ending,
+        swipeDirections,
+        swipeDistance,
+        swipeLock,
+        swipeResistance,
+        swipeVelocity,
+        swipeVelocityType
+      }) =>
+        ending
+          ? exited(node)
+          : follow(node, swipeDirections, {
+            distance: swipeDistance,
+            velocity: swipeVelocity,
+            lock: swipeLock,
+            velocityType: swipeVelocityType,
+            resistance: swipeResistance
+          })
     )
 )
 
@@ -1173,7 +1213,10 @@ export const ToastProvider = Html.component({
             ending,
             swipeDirections,
             swipeDistance: p.props.swipeDistance,
-            swipeVelocity: p.props.swipeVelocity
+            swipeVelocity: p.props.swipeVelocity,
+            swipeLock: p.props.swipeLock,
+            swipeVelocityType: p.props.swipeVelocityType,
+            swipeResistance: p.props.swipeResistance
           }).pipe(
             Mount.map((tracked): ToastProviderMessage => ({
               ...tracked,

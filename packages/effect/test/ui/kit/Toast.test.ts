@@ -717,6 +717,60 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       assert.strictEqual(dismissed(), "t2")
     }))
+
+  it.effect("swipeLock, swipeVelocityType and swipeResistance configure lock, speed and resistance", () =>
+    Effect.gen(function*() {
+      const { byId } = yield* mountPage(0, {
+        swipeDirections: ["right"],
+        swipeDistance: 45,
+        swipeVelocity: 0.11,
+        swipeLock: 1,
+        swipeVelocityType: "average",
+        swipeResistance: { stiffness: 1.5, limit: 20 }
+      })
+      const dismissed = () => document.querySelector("output")!.textContent
+      const post = byId("post")!
+      post.click()
+      yield* tick
+      const t1 = byId("t1")!
+
+      // 2px right: locks and follows past the 1px lock, snaps back on release.
+      drag(t1, 2, 1)
+      yield* tick
+      assert.strictEqual(t1.style.getPropertyValue("--toast-swipe-movement-x"), "2px")
+      release(t1, 2)
+      yield* tick
+      assert.strictEqual(dismissed(), "")
+
+      // 40px left: follows -40 / (1.5 + 40 / 20) = -11.42857...px against the direction.
+      drag(t1, -40, 2)
+      yield* tick
+      assert.closeTo(
+        Number.parseFloat(t1.style.getPropertyValue("--toast-swipe-movement-x")),
+        -40 / 3.5,
+        0.01
+      )
+      release(t1, -40)
+      yield* tick
+      assert.strictEqual(dismissed(), "")
+
+      // 35px right quickly, held 100ms, then released: 0px/ms at release,
+      // but ~0.24px/ms average across the drag dismisses.
+      drag(t1, 35, 2)
+      time += 100
+      release(t1, 35)
+      yield* tick
+      assert.strictEqual(dismissed(), "t1")
+
+      // 8px flick in 48ms: below 10px, floored to 50ms -> 0.16px/ms average dismisses.
+      post.click()
+      yield* tick
+      const t2 = byId("t2")!
+      drag(t2, 8, 2)
+      release(t2, 8)
+      yield* tick
+      assert.strictEqual(dismissed(), "t2")
+    }))
 })
 
 const AboveMessage = UiSchema.TaggedEnum({
