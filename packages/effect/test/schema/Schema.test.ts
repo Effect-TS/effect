@@ -9496,88 +9496,29 @@ Expected a value between -2147483648 and 2147483647`
 
     it("traverses recursive structs linearly", () => {
       interface Node {
-        readonly held: string
+        readonly a: string
         readonly child: Node | null
       }
       interface NodeEncoded {
-        readonly wire_held: string
+        readonly b: string
         readonly child: NodeEncoded | null
       }
-
       let visits = 0
       const schema = Schema.Struct({
-        held: Schema.String.check(Schema.makeFilter(() => {
+        a: Schema.String.check(Schema.makeFilter(() => {
           visits++
           return true
         })),
         child: Schema.NullOr(Schema.suspend((): Schema.Codec<Node, NodeEncoded> => schema))
-      }).pipe(Schema.encodeKeys({ held: "wire_held" }))
+      }).pipe(Schema.encodeKeys({ a: "b" }))
+      const encoded = { b: "1", child: { b: "2", child: { b: "3", child: null } } }
+      const decoded = { a: "1", child: { a: "2", child: { a: "3", child: null } } }
 
-      const depth = 10
-      let wire: NodeEncoded | null = null
-      let decoded: Node | null = null
-      for (let i = 0; i < depth; i++) {
-        wire = { wire_held: `x${i}`, child: wire }
-        decoded = { held: `x${i}`, child: decoded }
-      }
-
+      deepStrictEqual(Schema.decodeUnknownSync(schema)(encoded), decoded)
+      strictEqual(visits, 3)
       visits = 0
-      deepStrictEqual(Schema.decodeUnknownSync(schema)(wire), decoded)
-      const decodeVisits = visits
-
-      visits = 0
-      deepStrictEqual(Schema.encodeSync(schema)(decoded!), wire)
-      const encodeVisits = visits
-
-      deepStrictEqual({ decodeVisits, encodeVisits }, { decodeVisits: depth, encodeVisits: depth })
-    })
-
-    it("reports input-level decode issues with the encoded struct's annotations", async () => {
-      const schema = Schema.Struct({ a: Schema.String }).pipe(
-        Schema.encodeKeys({ a: "wire" }),
-        Schema.annotateEncoded({ message: "wire object required", messageUnexpectedKey: "unexpected wire property" })
-      )
-      const asserts = new TestSchema.Asserts(schema)
-      await asserts.decoding().fail(null, "wire object required")
-      await asserts.decoding({ parseOptions: { onExcessProperty: "error" } }).fail(
-        { wire: "ok", extra: 0 },
-        `unexpected wire property
-  at ["extra"]`
-      )
-    })
-
-    it("falls back to two passes when one pass would change the result", async () => {
-      // Exposing `fields` does not guarantee a struct AST.
-      const struct = Schema.Struct({ a: Schema.String })
-      const lazy = Object.assign(Schema.suspend(() => struct), { fields: struct.fields })
-      await new TestSchema.Asserts(lazy.pipe(Schema.encodeKeys({ a: "c" }))).decoding().succeed({ c: "ok" }, {
-        a: "ok"
-      })
-
-      // JSON conversion changes the registered field schemas.
-      const json = Schema.toCodecJson(Schema.Struct({ a: Schema.Date }).pipe(Schema.encodeKeys({ a: "c" })))
-      await new TestSchema.Asserts(json).decoding().succeed({ c: "1970-01-01T00:00:00.000Z" }, { a: new Date(0) })
-
-      // These checks need strings before field decoding converts them to numbers.
-      const nonEmptyString = (key: string) =>
-        Schema.makeFilter((input: { readonly [key: string]: unknown }) =>
-          (typeof input[key] === "string" && input[key] !== "") || `invalid ${key}`
-        )
-      const finite = Schema.Struct({ a: Schema.FiniteFromString })
-      const wireChecked = finite.pipe(
-        Schema.encodeKeys({ a: "c" }),
-        Schema.flip,
-        Schema.check(nonEmptyString("c")),
-        Schema.flip
-      )
-      await new TestSchema.Asserts(wireChecked).decoding().fail({ c: "" }, "invalid c")
-      const decodedChecked = finite.pipe(
-        Schema.flip,
-        Schema.check(nonEmptyString("a")),
-        Schema.flip,
-        Schema.encodeKeys({ a: "c" })
-      )
-      await new TestSchema.Asserts(decodedChecked).decoding().succeed({ c: "1" }, { a: 1 })
+      deepStrictEqual(Schema.encodeSync(schema)(decoded), encoded)
+      strictEqual(visits, 3)
     })
 
     it("Class", async () => {

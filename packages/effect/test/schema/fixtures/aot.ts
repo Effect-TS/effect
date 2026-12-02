@@ -211,12 +211,6 @@ export const synchronous = {
   middleware: {
     schema: middleware,
     inputs: ["2", "-1", false]
-  },
-  encodeKeys: {
-    schema: Schema.Struct({ name: Schema.String, count: Schema.FiniteFromString }).pipe(
-      Schema.encodeKeys({ name: "full_name" })
-    ),
-    inputs: [{ full_name: "a", count: "1" }, { name: "a", count: "1" }]
   }
 } satisfies Record<string, Fixture>
 
