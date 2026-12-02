@@ -2,4 +2,4 @@
 "effect": minor
 ---
 
-Add `Replier.withParentSpan` for `Entity.toLayerQueue` handlers so work performed for a dequeued request can run under that request's RPC server span.
+Add `Replier.withParentSpan` so `Entity.toLayerQueue` handlers can run work under a dequeued request's RPC server span.

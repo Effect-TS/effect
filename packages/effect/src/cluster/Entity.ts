@@ -403,7 +403,6 @@ const Proto = {
       const behaviour = Effect.isEffect(build) ? yield* build : build
       const queue = yield* Queue.make<Envelope.Request<Rpcs>>()
 
-      // create the rpc handlers for the entity
       const spans = new WeakMap<Envelope.Request<any>, Tracer.AnySpan>()
       const handler = (envelope: any) =>
         Effect.withFiber((fiber) => {
@@ -429,7 +428,6 @@ const Proto = {
         handlers[rpc._tag] = RpcSchema.isStreamSchema(rpc.successSchema) ? streamHandler : handler
       }
 
-      // make the Replier for the behaviour
       const resumes = new Map<Envelope.Request<any>, (exit: Exit.Exit<any, any>) => void>()
       const complete = (request: Envelope.Request<any>, exit: Exit.Exit<any, any>) =>
         Effect.sync(() => {
@@ -604,16 +602,16 @@ export interface Replier<Rpcs extends Rpc.Any> {
   ) => Effect.Effect<void>
 
   /**
-   * Runs an effect with the request's captured parent span, usually its RPC
-   * server span.
+   * Sets an effect's parent span to the request's captured parent span, usually
+   * its RPC server span.
    *
    * **Details**
    *
-   * Captures the handler fiber's `Tracer.ParentSpan` when the request arrives.
-   * When the handler fiber has no parent span, the effect keeps its own parent
-   * span unchanged. For unary requests, work run after replying may run under a
-   * span that has already ended; for streaming `Dequeue` replies, the span
-   * stays open until the stream ends.
+   * The queue adapter captures the handler fiber's `Tracer.ParentSpan`. If none
+   * is present, the effect keeps its own parent span.
+   *
+   * For unary requests, work run after replying may use a span that has ended.
+   * For streaming `Dequeue` replies, the span stays open until the stream ends.
    */
   readonly withParentSpan: <R extends Rpcs>(
     request: Envelope.Request<R>
