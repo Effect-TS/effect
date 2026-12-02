@@ -52,7 +52,7 @@ export const readExponent = (input: string): number | undefined => {
 export const unitsSlot: unique symbol = Symbol.for("effect/Dimension/units")
 
 // Characters a name cannot hold: whitespace, and those of the dimension syntax
-/** @internal */
+// Not marked internal: public declarations of Dimension and Quantity refer to it
 export type Reserved =
   | " "
   | "\t"
@@ -98,7 +98,7 @@ export type Reserved =
   | "⁻"
 
 // 16 digits or more: past what a safe integer always holds
-/** @internal */
+// Not marked internal: public declarations of Dimension and Quantity refer to it
 export type TooLong<S extends string> = S extends `-${infer R}` ? TooLong<R>
   : S extends
     `${infer _0}${infer _1}${infer _2}${infer _3}${infer _4}${infer _5}${infer _6}${infer _7}${infer _8}${infer _9}${infer _10}${infer _11}${infer _12}${infer _13}${infer _14}${infer _15}${infer _Rest}` ?
