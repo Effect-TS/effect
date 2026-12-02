@@ -156,9 +156,8 @@ export const suiteWith = (
       }).pipe(TestClock.withLive), { timeout: 30000 })
   })
 
-  // Each test uses its own table and a private TestClock, which stays paused
-  // so the store only refreshes locks when a test advances it. Locks are
-  // expired by backdating them, so no outcome depends on how long a step takes.
+  // Each test isolates its table and TestClock. Backdating expires locks;
+  // advancing TestClock triggers refreshes.
   testApi.layer(Layer.empty, {
     concurrent: options?.concurrentClaims ?? true,
     timeout: "90 seconds"
@@ -200,12 +199,10 @@ export const suiteWith = (
             yield* aRelease.open
             yield* Fiber.await(aFiber)
 
-            // The stale settlement must leave the replacement's lock in place,
-            // since a row with no lock time is claimable whatever its owner.
+            // A cleared acquired_at would allow another take despite acquired_by.
             assert.strictEqual((yield* liveLocks).length, 1)
 
-            // Nor unregister its refresh: only a refresh moves the backdated
-            // lock forward again.
+            // Refreshing the backdated lock proves the replacement is still registered.
             yield* expireLock
             let rounds = 0
             while ((yield* liveLocks).length === 0) {
@@ -214,8 +211,7 @@ export const suiteWith = (
               yield* Effect.sleep("50 millis").pipe(TestClock.withLive)
             }
 
-            // Nor release it: the replacement still owns the claim, so its
-            // interruption hands the element back without spending an attempt.
+            // Interrupting the replacement must return the job without consuming an attempt.
             yield* Fiber.interrupt(replacement)
             const redelivered = yield* queue.take((value, metadata) => Effect.succeed({ value, ...metadata })).pipe(
               Effect.timeout("5 seconds"),
