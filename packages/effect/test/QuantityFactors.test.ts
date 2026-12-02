@@ -300,3 +300,43 @@ describe("Quantity fractions in text", () => {
     assertTrue(Result.isFailure(Quantity.decode("1/2/3 h", inHours)))
   })
 })
+
+describe("Quantity vocabularies with derived dimensions", () => {
+  const Physics = Quantity.vocabulary({
+    m: { km: 3 },
+    kg: { g: -3 },
+    s: { h: "3600" },
+    "m^3": { L: -3, mL: -6 },
+    "kg·m·s^-2": { N: 0, kN: 3 },
+    "m·s^-1": { kmh: "5/18" }
+  })
+  const read = (text: string) => Quantity.decodeUnsafe(text, Physics)
+
+  it("reads symbols of derived dimensions as units of those dimensions", () => {
+    assertTrue(Quantity.equals(read("2 L"), read("0.002 m^3")))
+    assertTrue(Quantity.equals(read("1.5 kN"), read("1500 kg·m/s^2")))
+    assertTrue(Quantity.equals(read("36 kmh"), read("10 m/s")))
+    assertTrue(Quantity.equals(read("90 km/h"), read("25 m/s")))
+    strictEqual(Result.getOrThrow(Quantity.encode(read("2.5 L"), Physics)), "2.5 L")
+    // typed by the dimension parsed from the key
+    const force: Quantity.Unit<Dimension.Divide<{ readonly kg: 1; readonly m: 1 }, { readonly s: 2 }>> = Physics.units.N
+    const volume: Quantity.Unit<{ readonly m: 3 }> = Physics.units.L
+    assertTrue(
+      Quantity.UnitEquivalence(
+        force,
+        Quantity.divideUnit(
+          Quantity.multiplyUnit(Physics.units.kg, Physics.units.m),
+          Quantity.powUnit(Physics.units.s, 2)
+        )
+      )
+    )
+    assertTrue(Quantity.UnitEquivalence(volume, Quantity.makeUnit(Dimension.pow(Dimension.make("m"), 3), -3)))
+  })
+
+  it("refuses derived keys not in normal form or with undeclared names", () => {
+    assertTrue(Result.isFailure(Quantity.makeVocabulary({ m: {}, kg: {}, "m·kg": { x: 0 } })))
+    assertTrue(Result.isFailure(Quantity.makeVocabulary({ m: {}, "m·s^-1": { x: 0 } })))
+    // @ts-expect-error a derived dimension using an undeclared dimension
+    void (() => Quantity.vocabulary({ m: {}, "m·s^-1": { x: 0 } }))
+  })
+})

@@ -917,6 +917,26 @@ const vocabularyFactor = (dimension: Dimension.Dimension, text: string): Unit | 
   return n > BigInt(0) ? factoredUnit(dimension, -decimals.length, n, bigOne) : undefined
 }
 
+// A key naming a derived dimension in normal form, `m^3` or `kg·m·s^-2`, rather than a base dimension
+const isDerivedKey = (name: string): boolean => name.includes("·") || name.includes("^")
+
+const derivedDimension = (
+  name: string,
+  dimensions: ReadonlyArray<string>,
+  fail: (message: string) => never
+): Dimension.Dimension => {
+  const parsed = Dimension.parse(name)
+  if (Result.isFailure(parsed) || Dimension.format(parsed.success) !== name) {
+    return fail(`the derived dimension ${JSON.stringify(name)} must be written in normal form`)
+  }
+  for (const [base] of parsed.success.exponents) {
+    if (!dimensions.includes(base)) {
+      fail(`the derived dimension ${JSON.stringify(name)} uses ${JSON.stringify(base)}, not a declared dimension`)
+    }
+  }
+  return parsed.success
+}
+
 const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
   const fail = (message: string): never => invalid(`Invalid Vocabulary: ${message}`)
   if (typeof definition !== "object" || definition === null) fail("expected a record of dimensions")
@@ -924,7 +944,7 @@ const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
   const dimensions: Array<string> = []
   const tokens = new Map<string, Unit>()
   for (const [name] of entries) {
-    if (name === dimensionlessKey) continue
+    if (name === dimensionlessKey || isDerivedKey(name)) continue
     if (!isToken(name)) fail(`invalid dimension name ${JSON.stringify(name)}`)
     dimensions.push(name)
     tokens.set(name, uncheckedUnit(dimensionNamed(name), 0))
@@ -934,7 +954,11 @@ const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
     if (typeof symbols !== "object" || symbols === null) {
       fail(`dimension ${JSON.stringify(name)} must map its symbols to powers of ten or factors`)
     }
-    const dimension = name === dimensionlessKey ? Dimension.dimensionless : dimensionNamed(name)
+    const dimension = name === dimensionlessKey
+      ? Dimension.dimensionless
+      : isDerivedKey(name)
+      ? derivedDimension(name, dimensions, fail)
+      : dimensionNamed(name)
     for (const [symbol, scale] of Object.entries(symbols)) {
       const quoted = JSON.stringify(symbol)
       if (!isToken(symbol)) fail(`invalid symbol ${quoted}`)
@@ -1037,6 +1061,29 @@ type TooLong<S extends string> = S extends `-${infer R}` ? TooLong<R>
     true
   : false
 
+// A key naming a derived dimension in normal form, and its dimension, read at compile time
+type DerivedKey<K> = K extends `${string}${"·" | "^"}${string}` ? K : never
+
+type ParseFactor<S extends string> = S extends `${infer N}^${infer E extends number}` ? { readonly [_ in N]: E }
+  : { readonly [_ in S]: 1 }
+
+type ParseDimension<S extends string> = S extends `${infer H}·${infer R}` ?
+  Dimension.Multiply<ParseFactor<H>, ParseDimension<R>>
+  : ParseFactor<S>
+
+type FactorNames<S extends string> = S extends `${infer H}·${infer R}` ? FactorName<H> | FactorNames<R> : FactorName<S>
+
+type FactorName<S extends string> = S extends `${infer N}^${string}` ? N : S
+
+type BaseKeys<V> = Exclude<keyof V, typeof dimensionlessKey | DerivedKey<keyof V>> & string
+
+type DimensionOfKey<K> = K extends typeof dimensionlessKey ? {}
+  : K extends DerivedKey<K> ? ParseDimension<K & string>
+  : { readonly [_ in K & string]: 1 }
+
+// Base names used by derived keys but not declared
+type Undeclared<V> = Exclude<FactorNames<DerivedKey<keyof V> & string>, BaseKeys<V>>
+
 type Symbols<V> = { [K in keyof V]: keyof V[K] & string }[keyof V]
 
 type Owners<V, S> = { [K in keyof V]: S extends keyof V[K] ? K : never }[keyof V]
@@ -1078,7 +1125,8 @@ type Problem<K extends string, V> = [V] extends [never] ? unknown : { readonly [
  * @since 4.2.1
  */
 export type VocabularyCheck<V> =
-  & Problem<"invalid dimension name", InvalidName<Exclude<keyof V, typeof dimensionlessKey>>>
+  & Problem<"invalid dimension name", InvalidName<Exclude<keyof V, typeof dimensionlessKey | DerivedKey<keyof V>>>>
+  & Problem<"derived dimension using an undeclared dimension", Undeclared<V>>
   & Problem<"invalid symbol", InvalidName<Symbols<V>>>
   & Problem<"symbol defined twice", Repeated<V>>
   & Problem<"symbol is also a dimension name", Symbols<V> & keyof V>
@@ -1095,11 +1143,9 @@ export type VocabularyCheck<V> =
  */
 export type VocabularyUnits<V> =
   & {
-    readonly [S in Symbols<V>]: Unit<
-      Owners<V, S> extends typeof dimensionlessKey ? {} : { readonly [_ in Owners<V, S> & string]: 1 }
-    >
+    readonly [S in Symbols<V>]: Unit<DimensionOfKey<Owners<V, S>>>
   }
-  & { readonly [K in Exclude<keyof V, typeof dimensionlessKey> & string]: Unit<{ readonly [_ in K]: 1 }> }
+  & { readonly [K in BaseKeys<V>]: Unit<{ readonly [_ in K]: 1 }> }
 
 /**
  * Checks whether a value is a `Vocabulary`.
@@ -1122,6 +1168,11 @@ export const isVocabulary = (u: unknown): u is Vocabulary => hasProperty(u, Voca
  * equal to a dimension name, or a power of ten that is not an integer. A
  * definition known only at runtime is checked when the vocabulary is made, by
  * `makeVocabulary`.
+ *
+ * A key is a base dimension, `"1"` for dimensionless symbols, or a derived
+ * dimension in normal form whose names are declared base dimensions:
+ * `"m^3": { L: "0.001" }`, `"kg·m·s^-2": { N: 0 }`, `"m·s^-1": { kmh: "5/18" }`.
+ * Its symbols are units of that dimension, typed as such.
  *
  * A symbol maps to a power of ten of the base unit (`"k€": 3`), or to an
  * exact factor written as text, a positive decimal or fraction:
