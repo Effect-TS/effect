@@ -470,6 +470,7 @@ const TrackVirtualList = Mount.makeStream(
         let reduced: MediaQueryList | undefined
         const observed = new Set<Element>()
         const watched = new Set<Element>()
+        const framed = new Set<Element>()
 
         const itemsOf = () =>
           Array.from(
@@ -733,9 +734,19 @@ const TrackVirtualList = Mount.makeStream(
           )
         }
 
+        let resizing = false
+        let rebind: ReturnType<typeof setTimeout> | undefined
+
         const resizeObserver = typeof ResizeObserver === "undefined"
           ? null
-          : new ResizeObserver(() => sync())
+          : new ResizeObserver(() => {
+            resizing = true
+            try {
+              sync()
+            } finally {
+              resizing = false
+            }
+          })
         const mutationObserver = typeof MutationObserver === "undefined"
           ? null
           : new MutationObserver(() => sync())
@@ -758,7 +769,16 @@ const TrackVirtualList = Mount.makeStream(
             }
           }
           for (const element of next) {
-            if (!current.has(element)) {
+            if (current.has(element)) continue
+            // Defer new observations to avoid skipped targets and a browser loop error.
+            if (resizing) {
+              rebind ??= setTimeout(() => {
+                rebind = undefined
+                if (disposed) return
+                bind()
+                watchOutside()
+              }, 0)
+            } else {
               resizeObserver?.observe(element, options)
               current.add(element)
             }
@@ -910,9 +930,6 @@ const TrackVirtualList = Mount.makeStream(
           const next = resolveViewport()
           if (listening === undefined || next !== viewport) {
             listening?.abort()
-            if (viewport !== null && viewport !== list) {
-              resizeObserver?.unobserve(viewport)
-            }
             viewport = next
             look()
             listening = new AbortController()
@@ -933,12 +950,15 @@ const TrackVirtualList = Mount.makeStream(
               window.addEventListener("resize", () => sync(), options)
             } else {
               viewport.addEventListener("scroll", onScroll, options)
-              if (viewport !== list) resizeObserver?.observe(viewport)
             }
             watchOutside()
           } else if (ownViewport !== prevOwn) {
             watchOutside()
           }
+          observeOnly(
+            framed,
+            new Set(viewport === null || viewport === list ? [] : [viewport])
+          )
           observeOnly(observed, new Set(args.measure ? itemsOf() : []), {
             box: "border-box"
           })
@@ -1082,6 +1102,7 @@ const TrackVirtualList = Mount.makeStream(
           clearTimeout(focusTimer)
           focusTimer = setTimeout(onFocus, 0)
         }, { signal: own.signal })
+        bind()
         resizeObserver?.observe(list, { box: "border-box" })
         mutationObserver?.observe(list, {
           childList: true,
@@ -1095,6 +1116,7 @@ const TrackVirtualList = Mount.makeStream(
             halt()
             clearTimeout(focusTimer)
             clearTimeout(endTimer)
+            clearTimeout(rebind)
             resizeObserver?.disconnect()
             mutationObserver?.disconnect()
             structureObserver?.disconnect()
