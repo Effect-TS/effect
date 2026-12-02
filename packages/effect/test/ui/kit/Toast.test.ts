@@ -131,11 +131,11 @@ const press = (target: EventTarget, key: string) => {
 }
 
 let time = 100
-const pointer = (target: EventTarget, type: string, x: number, buttons = 1) => {
+const pointer = (target: EventTarget, type: string, x: number, buttons = 1, y = 0) => {
   time += 16
   const event = new PointerEvent(type, {
     clientX: x,
-    clientY: 0,
+    clientY: y,
     pointerId: 1,
     button: 0,
     buttons,
@@ -716,6 +716,60 @@ describe("ToastProvider", { concurrent: false }, () => {
       release(t2, 45)
       yield* tick
       assert.strictEqual(dismissed(), "t2")
+    }))
+
+  it.effect("swipeLock, swipeVelocityType and swipeResistance configure lock, speed and resistance", () =>
+    Effect.gen(function*() {
+      const { byId, root } = yield* mountPage(0, {
+        swipeDirections: ["right"],
+        swipeDistance: 45,
+        swipeVelocity: 0.11,
+        swipeLock: 1,
+        swipeVelocityType: "average",
+        swipeResistance: { stiffness: 1.5, limit: 20 }
+      })
+      const dismissed = () => document.querySelector("output")!.textContent
+      const post = byId("post")!
+      post.click()
+      yield* tick
+      const t1 = byId("t1")!
+
+      drag(t1, 2, 1)
+      assert.strictEqual(t1.style.getPropertyValue("--toast-swipe-movement-x"), "2px")
+      release(t1, 2)
+      drag(t1, -40, 2)
+      assert.closeTo(Number.parseFloat(t1.style.getPropertyValue("--toast-swipe-movement-x")), -11.43, 0.01)
+      release(t1, -40)
+      yield* tick
+      assert.strictEqual(dismissed(), "")
+
+      // Hold drops release speed to 0; average speed still dismisses.
+      drag(t1, 35, 2)
+      time += 100
+      release(t1, 35)
+      yield* tick
+      assert.strictEqual(dismissed(), "t1")
+
+      // Below the 10px release-speed minimum.
+      post.click()
+      yield* tick
+      const t2 = byId("t2")!
+      drag(t2, 8, 2)
+      release(t2, 8)
+      yield* tick
+      assert.strictEqual(dismissed(), "t2")
+
+      // Stationary move before a vertical drag with swipeLock: 0.
+      root.setProps({ timeout: 0, swipeDirections: ["up"], swipeLock: 0 })
+      post.click()
+      yield* tick
+      const t3 = byId("t3")!
+      pointer(t3, "pointerdown", 0)
+      pointer(t3, "pointermove", 0)
+      pointer(t3, "pointermove", 0, 1, -45)
+      pointer(t3, "pointerup", 0, 0, -45)
+      yield* tick
+      assert.strictEqual(dismissed(), "t3")
     }))
 })
 
