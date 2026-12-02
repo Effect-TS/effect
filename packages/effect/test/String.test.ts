@@ -364,6 +364,10 @@ describe("String", () => {
       assertSome(S.indexOf("abbbc", "b"), 1)
     })
 
+    it("starts searching at position", () => {
+      assertSome(pipe("ababa", S.indexOf("a", 1)), 2)
+    })
+
     it("returns none when not found", () => {
       assertNone(pipe("abbbc", S.indexOf("z")))
     })
@@ -373,6 +377,10 @@ describe("String", () => {
     it("returns index of last occurrence", () => {
       assertSome(pipe("abbbc", S.lastIndexOf("b")), 3)
       assertSome(S.lastIndexOf("abbbc", "b"), 3)
+    })
+
+    it("searches backwards from position", () => {
+      assertSome(pipe("ababa", S.lastIndexOf("a", 3)), 2)
     })
 
     it("returns none when not found", () => {
