@@ -1209,7 +1209,7 @@ const definitionOf = (lexicon: Lexicon): { [dimension: string]: { [symbol: strin
 const sameNotation = (x: Notation, y: Notation): boolean =>
   x === y || (
     x.decimal === y.decimal && x.group === y.group && x.grouping === y.grouping && x.space === y.space &&
-    x.position === y.position && x.negative === y.negative &&
+    x.position === y.position && x.negative === y.negative && x.fractions === y.fractions &&
     sameOptions(x.precision, y.precision) && sameOptions(x.unit, y.unit) && sameOptions(x.read, y.read)
   )
 
@@ -1400,6 +1400,22 @@ const roundingModes: ReadonlyArray<BigDecimal.RoundingMode> = [
  * - `unit`: which unit to write in: `"as-is"` (the default), `"compact"`
  *   (as `toCompact`), `"base"` (the dimension's base unit), or a symbol to
  *   prefer per dimension, such as `{ EUR: "k€" }`.
+ * - `fractions`: an amount with no finite decimal in the unit written, and
+ *   no precision to round it, is written as an exact fraction of integers
+ *   (`1/60 h`, `-5/18 m/s`) rather than failing; the codec reads such
+ *   fractions back. Off by default: writing then fails rather than round.
+ *
+ * **Example** (Minutes written in hours, exactly)
+ *
+ * ```ts import.meta.vitest
+ * import { Quantity, Result } from "effect"
+ *
+ * const Time = Quantity.vocabulary({ s: { min: "60", h: "3600" } })
+ * const minute = Quantity.decodeUnsafe("1 min", Time)
+ *
+ * Result.isFailure(Quantity.encode(minute, Quantity.codec(Time, { unit: { s: "h" } }))) // => true
+ * Quantity.encode(minute, Quantity.codec(Time, { unit: { s: "h" }, fractions: true })) // => Result.succeed("1/60 h")
+ * ```
  *
  * @stability unstable
  * @category models
@@ -1414,6 +1430,7 @@ export interface CodecOptions<Units = UnitTable> {
   readonly negative?: "minus" | "parentheses" | undefined
   readonly precision?: Precision | { readonly [dimension: string]: Precision } | undefined
   readonly unit?: "as-is" | "compact" | "base" | { readonly [dimension: string]: keyof Units & string } | undefined
+  readonly fractions?: boolean | undefined
   readonly read?: ReadOptions | undefined
 }
 
@@ -1470,6 +1487,9 @@ export type DecoderOptions = Pick<CodecOptions, keyof Marks | "read">
  * - `compound`: an amount in parts of one dimension, units decreasing,
  *   `1 km 200 m`, read as their exact sum in the last unit; a sign only before
  *   the first part. Off in both predefined readings.
+ * - `fractions`: an amount written as a fraction of integers, `1/60 h`,
+ *   read exactly as `1` of the unit divided by `60`; always read when the
+ *   codec writes fractions. Off in both predefined readings.
  * - `excessDecimals`: what to do with more decimals than the codec's
  *   precision writes for the dimension, in the unit written: `"keep"` them
  *   (exact, the default), `"reject"` the text, or `"round"` them by the
@@ -1500,6 +1520,7 @@ export interface ReadOptions {
   readonly parentheses?: boolean | undefined
   readonly anyCase?: boolean | undefined
   readonly compound?: boolean | undefined
+  readonly fractions?: boolean | undefined
   readonly maximumExponent?: number | undefined
   readonly maximumLength?: number | undefined
 }
@@ -1564,6 +1585,7 @@ export const readings: {
     parentheses: false,
     anyCase: false,
     compound: false,
+    fractions: false,
     maximumExponent: 1000,
     maximumLength: 1000
   },
@@ -1585,6 +1607,7 @@ export const readings: {
     parentheses: false,
     anyCase: false,
     compound: false,
+    fractions: false,
     maximumExponent: 1000,
     maximumLength: 1000
   }
@@ -1638,6 +1661,7 @@ export interface Notation {
   readonly negative: "minus" | "parentheses"
   readonly precision: Precision | { readonly [dimension: string]: Precision } | undefined
   readonly unit: "as-is" | "compact" | "base" | { readonly [dimension: string]: string }
+  readonly fractions: boolean
   readonly read: Reading
 }
 
@@ -1650,6 +1674,7 @@ const plain: Notation = {
   negative: "minus",
   precision: undefined,
   unit: "as-is",
+  fractions: false,
   read: readings.lenient
 }
 
@@ -1684,8 +1709,10 @@ const buildCodec = (lexicon: Lexicon, options: CodecOptions): Lexicon => {
     negative: options.negative ?? base.negative,
     precision: options.precision ?? base.precision,
     unit: options.unit ?? base.unit,
+    fractions: options.fractions ?? base.fractions,
     read: { ...base.read, ...definedOf(options.read ?? {}) } as Reading
   }
+  if (typeof notation.fractions !== "boolean") fail(`invalid fractions ${JSON.stringify(notation.fractions)}`)
   for (const [key, value] of Object.entries(notation.read)) {
     const bound = key === "maximumExponent" || key === "maximumLength"
     if (!(key in readings.lenient)) fail(`unknown reading option ${JSON.stringify(key)}`)
@@ -2355,12 +2382,28 @@ const negateImpl = (self: QuantityImpl): QuantityImpl =>
 const readSingle = (lexicon: Lexicon, input: string): Quantity => {
   const notation = lexicon.notation
   const read = notation.read
+  if (read.fractions || notation.fractions) {
+    const fraction = readFraction(lexicon, input)
+    if (fraction !== undefined) return fraction
+  }
   // Only codecs that read these forms pay for looking for them
   if (read.unitBefore || read.parentheses || notation.position === "before" || notation.negative === "parentheses") {
     const text = rearranged(notation, input)
     if (text !== input) return readMatched(lexicon, text, input)
   }
   return readMatched(lexicon, input, input)
+}
+
+// `n/d unit`: `n` of the unit divided by `d`, exactly; undefined when the text is not a fraction
+const readFraction = (lexicon: Lexicon, input: string): Quantity | undefined => {
+  const match = /^(\s*[-−+]?)(\d+)\/(\d+)(?![\d/])(.*)$/s.exec(input)
+  if (match === null) return undefined
+  const [, sign, numerator, denominator, rest] = match
+  const d = BigInt(denominator)
+  if (d === BigInt(0)) return invalid(`a zero denominator in ${JSON.stringify(input)}`)
+  const q = readSingle(lexicon, sign + numerator + rest) as QuantityImpl
+  const unit = q.unit as UnitImpl
+  return unchecked(factoredUnit(unit.dimension, unit.scale, unit.numerator, unit.denominator * d), q.digits, q.exponent)
 }
 
 // Reads `input` with the codec's pattern; `shown` is the text as given, for messages
@@ -3289,6 +3332,18 @@ export const convertRounded: {
     return unchecked(unit, roundedIn(self, unit as UnitImpl, rounding.scale, rounding.mode), -rounding.scale || 0)
   }
 )
+
+// `self` in `unit` as an exact, reduced fraction of integers, `n/d`
+const fractionOf = (self: QuantityImpl, unit: UnitImpl): string => {
+  const from = self.unit as UnitImpl
+  const e = self.exponent + from.scale - unit.scale
+  let n = toBigInt(self.digits) * from.numerator * unit.denominator
+  let d = from.denominator * unit.numerator
+  if (e >= 0) n *= bigTen ** BigInt(e)
+  else d *= bigTen ** BigInt(-e)
+  const g = gcd(n, d)
+  return `${n / g}/${d / g}`
+}
 
 // The digits of `self` in `unit`, rounded to `scale` decimals
 const roundedIn = (self: QuantityImpl, unit: UnitImpl, scale: number, mode: BigDecimal.RoundingMode): Digits => {
@@ -5027,8 +5082,14 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
       if (e !== undefined) amount = amountOf(convertedDigits, e, entry[2])
       else if (entry[2] !== undefined) {
         amount = amountOf(roundedIn(self, target, entry[2].scale, entry[2].mode), -entry[2].scale, entry[2])
+      } else if (notation.fractions) {
+        amount = fractionOf(self, target)
       } else {
-        return invalid(`${format(self)} has no finite decimal in ${formatUnit(target)}: give a precision to round it`)
+        return invalid(
+          `${format(self)} has no finite decimal in ${
+            formatUnit(target)
+          }: give a precision to round it, or write fractions`
+        )
       }
     }
     if (!usual) return layout(amount, entry[1])

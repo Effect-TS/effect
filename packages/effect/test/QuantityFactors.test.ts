@@ -266,3 +266,37 @@ describe("Quantity vocabularies with factors", () => {
     void (() => Quantity.vocabulary({ m: { x: "1e3" } }))
   })
 })
+
+describe("Quantity fractions in text", () => {
+  const Travel = Quantity.vocabulary({ m: { km: 3, mi: "1609.344" }, s: { min: "60", h: "3600" } })
+  const inHours = Quantity.codec(Travel, { unit: { s: "h", m: "mi" }, fractions: true })
+  const exact = Quantity.codec(Travel, { unit: { s: "h", m: "mi" } })
+  const token = fc.constantFrom("m", "km", "mi", "s", "min", "h")
+  const read = (text: string) => Quantity.decodeUnsafe(text, Travel)
+
+  it("writes any value exactly, as a fraction when it has no finite decimal, and reads it back", () => {
+    fc.assert(fc.property(decimal, token, (amount, unit) => {
+      const q = read(`${BigDecimal.format(amount)} ${unit}`)
+      const written = Quantity.encode(q, inHours)
+      assertTrue(Result.isSuccess(written))
+      if (Result.isSuccess(written)) {
+        assertTrue(Quantity.equals(Quantity.decodeUnsafe(written.success, inHours), q))
+        // a fraction exactly when the decimal writer has to fail
+        strictEqual(written.success.includes("/"), Result.isFailure(Quantity.encode(q, exact)))
+      }
+    }))
+    strictEqual(Result.getOrThrow(Quantity.encode(read("1 min"), inHours)), "1/60 h")
+    strictEqual(Result.getOrThrow(Quantity.encode(read("-10 min"), inHours)), "-1/6 h")
+    strictEqual(Result.getOrThrow(Quantity.encode(read("90 min"), inHours)), "1.5 h")
+  })
+
+  it("reads fractions only when asked, and exactly", () => {
+    assertTrue(Quantity.equals(Quantity.decodeUnsafe("1/60 h", inHours), read("1 min")))
+    assertTrue(Quantity.equals(Quantity.decodeUnsafe("5/2 km", inHours), read("2500 m")))
+    const reader = Quantity.codec(Travel, { read: { fractions: true } })
+    assertTrue(Quantity.equals(Quantity.decodeUnsafe("1/3 h", reader), read("20 min")))
+    assertTrue(Result.isFailure(Quantity.decode("1/60 h", Quantity.codec(Travel, {}))))
+    assertTrue(Result.isFailure(Quantity.decode("1/0 h", inHours)))
+    assertTrue(Result.isFailure(Quantity.decode("1/2/3 h", inHours)))
+  })
+})
