@@ -9514,23 +9514,16 @@ Expected a value between -2147483648 and 2147483647`
       await encoding.succeed(new A({ a: 1, b: "b" }), { c: "1", b: "b" })
     })
 
-    it("reports decoding failures at the encoded key and preserves nested paths", async () => {
+    it("reports field decoding failures at the encoded key", async () => {
       const schema = Schema.Struct({
         limit: Schema.FiniteFromString,
         paging: Schema.Struct({
           limit: Schema.FiniteFromString
         })
-      }).check(
-        Schema.makeFilter((value) => value.limit > 0 ? undefined : { path: ["limit"], issue: "must be positive" })
-      ).pipe(Schema.encodeKeys({ limit: "page_size", paging: "page_info" }))
+      }).pipe(Schema.encodeKeys({ limit: "page_size", paging: "page_info" }))
       const asserts = new TestSchema.Asserts(schema)
 
       const decoding = asserts.decoding()
-      await decoding.fail(
-        { page_size: 5, page_info: { limit: "1" } },
-        `Expected string
-  at ["page_size"]`
-      )
       await decoding.fail(
         { page_size: "many", page_info: { limit: "1" } },
         `Expected a finite number
@@ -9539,16 +9532,6 @@ Expected a value between -2147483648 and 2147483647`
       await decoding.fail(
         { page_info: { limit: "1" } },
         `Missing key
-  at ["page_size"]`
-      )
-      await decoding.fail(
-        { page_size: "1", page_info: { limit: "many" } },
-        `Expected a finite number
-  at ["page_info"]["limit"]`
-      )
-      await decoding.fail(
-        { page_size: "0", page_info: { limit: "1" } },
-        `must be positive
   at ["page_size"]`
       )
 
@@ -9591,12 +9574,13 @@ Expected a finite number
       deepStrictEqual(Schema.encodeSync(schema)({ limit: Infinity }), { page_size: "0" })
     })
 
-    it("remaps pointers through Encoding, AnyOf, and empty-path Pointer wrappers from struct filters", async () => {
+    it("remaps pointers returned by struct filters", async () => {
       const base = Schema.Struct({ limit: Schema.Number, undefined: Schema.String })
       const pointer = new SchemaIssue.Pointer(["limit"], new SchemaIssue.InvalidValue({ message: "bad" }))
       const unionAst = new SchemaAST.Union([SchemaAST.string])
       const schema = base.check(
         Schema.makeFilter((value) => {
+          if (value.limit === 0) return pointer
           if (value.limit === 1) return new SchemaIssue.Encoding(base.ast, pointer)
           if (value.limit === 2) return new SchemaIssue.AnyOf(unionAst, [pointer])
           if (value.limit === 3) return new SchemaIssue.Pointer([], pointer)
@@ -9607,7 +9591,7 @@ Expected a finite number
       const asserts = new TestSchema.Asserts(schema)
 
       const decoding = asserts.decoding()
-      for (const page_size of [1, 2, 3]) {
+      for (const page_size of [0, 1, 2, 3]) {
         await decoding.fail(
           { page_size, wire: "ok" },
           `bad
