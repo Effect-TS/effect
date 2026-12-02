@@ -52,7 +52,8 @@ const verifySchemaCatalog = Effect.fnUntraced(function*(entries: ReadonlyArray<S
   }
 })
 
-describe("Arbitrary", () => {
+// The suite is CPU-bound, so concurrency only stretches each test's wall-clock time
+describe("Arbitrary", { concurrent: false }, () => {
   describe("mixed causes", () => {
     const annotations = Context.make(Context.Service<string>("test/Arbitrary/Diagnostic"), "original diagnostic")
     const causes = [
