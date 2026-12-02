@@ -262,6 +262,10 @@ importers:
       react-native:
         specifier: 0.88.1
         version: 0.88.1(@babel/core@8.1.4)(@react-native-community/cli@20.2.0(supports-color@10.2.2)(typescript@7.0.2))(@types/react@19.3.3)(react@19.3.0)(supports-color@10.2.2)
+    devDependencies:
+      '@types/react':
+        specifier: ~19.3.0
+        version: 19.3.3
 
   examples/ui/native-macos:
     dependencies:
