@@ -1008,7 +1008,7 @@ export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Redu
     // Accumulates in locals: one quantity is allocated for the whole collection
     (collection) => {
       const values = Array.isArray(collection) ? collection : Array.from(collection)
-      // Fast path: plain-number digits at one exponent, added in a float register
+      // Fast path: plain-number digits, aligned by powers of ten while they stay safe integers
       let digits: Digits = 0
       let exponent = 0
       let i = 0
@@ -1019,9 +1019,25 @@ export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Redu
         let acc = 0
         for (; i < values.length; i++) {
           const q = values[i] as unknown as QuantityImpl
-          const d = q.digits
-          if (typeof d !== "number" || q.unit.scale + q.exponent - unit.scale !== exponent) break
-          if (q.unit !== unit && q.unit.dimension !== unit.dimension) break
+          let d = q.digits
+          if (typeof d !== "number") break
+          let e: number
+          if (q.unit === unit) e = q.exponent
+          else if (q.unit.dimension === unit.dimension) e = q.exponent + q.unit.scale - unit.scale
+          else break
+          if (e !== exponent) {
+            if (e > exponent) {
+              if (e - exponent > 15) break
+              d = d * powersOfTen[e - exponent]
+              if (!Number.isSafeInteger(d)) break
+            } else {
+              if (exponent - e > 15) break
+              const scaled = acc * powersOfTen[exponent - e]
+              if (!Number.isSafeInteger(scaled)) break
+              acc = scaled
+              exponent = e
+            }
+          }
           const r = acc + d
           if (!Number.isSafeInteger(r)) break
           acc = r
