@@ -7,6 +7,7 @@
  *
  * The component tracks the move and provides announcement data. A drop by
  * handle focuses the moved row's handle. A pointer drop leaves focus unchanged.
+ * To move rows between lists, use `SortableGroup`.
  *
  * Anatomy:
  *
@@ -15,9 +16,10 @@
  * | `list`   | any element, usually a `<ul>` or `<ol>`       |
  * | `item`   | any element, one per entry in `items`        |
  * | `handle` | `<button>`, one in each item                 |
+ * | `preview` | any element, drawn during a pointer drag    |
  * | `status` | any element, a polite live region            |
  *
- * `list` and `status` take the consumer's builder. `item` and `handle`
+ * `list`, `preview` and `status` take the consumer's builder. `item` and `handle`
  * take `{ element, id }`, with the `id` of one entry in `items`; an `id`
  * that isn't there fails the render. `item` keys its element with `id`, so
  * rows keep their DOM nodes when the order changes. No part adds markup.
@@ -27,10 +29,35 @@
  * Present with an empty value or absent, except `data-orientation` and
  * `data-drop-position`:
  *
- * - `list`: `data-orientation`, `data-moving` and `data-disabled`
- * - `item`: `data-moving` on the row being moved, and `data-drop-position`,
- *   `"before"` or `"after"`, on the row the moved one would land next to
+ * - `list`: `data-orientation`, `data-moving`, `data-dragging` during a
+ *   pointer drag, `data-drop-target` while a move would change the order,
+ *   and `data-disabled`
+ * - `item`: `data-moving` and `data-dragging` on the row being moved, and
+ *   `data-drop-position`, `"before"` or `"after"`, on the row the moved one
+ *   would land next to
  * - `handle`: `data-moving` and `data-disabled`
+ *
+ * Dragging:
+ *
+ * A press on a handle, by finger, pen or mouse, becomes a drag once it moves
+ * 4px. The handle has `touch-action: none`, so a finger on it drags and a
+ * finger anywhere else scrolls. A mouse also drags from the rest of the row,
+ * unless the press starts on a button, a link or a form control. A press
+ * that doesn't move stays a click, and the click that ends a drag is
+ * swallowed.
+ *
+ * The landing place comes from the pointer's position against the other
+ * rows' midpoints, anywhere over the list, padding and gaps included. A
+ * release outside the list, Escape, a cancelled pointer or the window losing
+ * focus cancels. Near an edge of a scrolling ancestor or the viewport, the
+ * pointer scrolls it.
+ *
+ * The dragged row gets `--sortable-drag-x` and `--sortable-drag-y`, how far
+ * it has moved, so `translate: var(--sortable-drag-x) var(--sortable-drag-y)`
+ * makes it follow the pointer. Where an ancestor would clip it, draw
+ * `preview` instead: a manual popover with `position: fixed` at the row's
+ * starting box, moved with the pointer by the same variables. A browser
+ * gives a popover a border, padding and a background, so reset those on it.
  *
  * Keyboard:
  *
@@ -125,20 +152,11 @@
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
-import * as Stream from "../../Stream.ts"
-import * as Command from "../Command.ts"
-import type * as Component from "../Component.ts"
 import * as Html from "../html/Html.ts"
-import * as HtmlCommand from "../html/HtmlCommand.ts"
-import * as HtmlSubscription from "../html/HtmlSubscription.ts"
-import * as Mount from "../Mount.ts"
-import * as Renderer from "../Renderer.ts"
-import * as Subscription from "../Subscription.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
 import { DirectionProvider } from "./DirectionProvider.ts"
-import { flag, type Keyed } from "./internal/attributes.ts"
-import { type Directed, rightToLeft, TrackDirection } from "./internal/direction.ts"
+import * as Sortable from "./internal/sortable.ts"
 import * as ListNavigation from "./ListNavigation.ts"
 
 /**
@@ -223,215 +241,15 @@ export interface SortableListAnnouncement {
   readonly count: number
 }
 
-const SortableListMessage = UiSchema.TaggedEnum({
-  ClickedHandle: { id: Schema.String },
-  PressedHandle: {},
-  ReleasedPointer: {},
-  PressedKey: { key: Schema.String },
-  LeftList: {},
-  StartedDrag: { id: Schema.String },
-  DraggedOver: { id: Schema.String, after: Schema.Boolean },
-  LeftDropTarget: {},
-  EnteredList: {},
-  DroppedOnItem: { id: Schema.String, after: Schema.Boolean },
-  DroppedOnList: {},
-  EndedDrag: {},
-  ChangedProps: {},
-  FoundDirection: { rtl: Schema.Boolean }
-})
-
-type SortableListMessage = typeof SortableListMessage.Type
-
-// `pressed` prevents Safari/iOS blur on mousedown from cancelling a move
-// before the tapped handle receives its click.
-const SortableListModel = Schema.Struct({
-  moving: Schema.NullOr(Schema.Struct({
-    id: Schema.String,
-    to: Schema.Number,
-    stepped: Schema.Boolean,
-    dragging: Schema.Boolean,
-    over: Schema.Boolean
-  })),
-  ended: Schema.NullOr(Schema.Struct({
-    dropped: Schema.Boolean,
-    id: Schema.String,
-    from: Schema.Number,
-    to: Schema.Number,
-    count: Schema.Number
-  })),
-  pressed: Schema.Boolean,
-  rtl: Schema.Boolean
-})
-
-type SortableListModel = typeof SortableListModel.Type
-
-type SortableListUpdate =
-  & Component.Update<
-    SortableListModel,
-    SortableListMessage,
-    SortableListEvents,
-    SortableListProps
-  >
-  & Directed
-
-const Handle = Html.ref("SortableListHandle", "button")
-const Item = Renderer.ref<globalThis.Element>("SortableListItem")
-
-const fromOf = ($: SortableListUpdate) => $.model.moving === null ? -1 : $.props.items.indexOf($.model.moving.id)
-
-const dragFrom = ($: SortableListUpdate): number =>
-  $.props.disabled !== true && $.model.moving?.dragging === true
-    ? fromOf($)
-    : -1
-
-const pickUp = (
-  $: SortableListUpdate,
-  id: string,
-  at: number,
-  dragging: boolean
-) =>
-  $.evolve({
-    moving: { id, to: at, stepped: false, dragging, over: !dragging },
-    ended: null,
-    pressed: false
-  })
-
-const commit = ($: SortableListUpdate, target: number, focus: boolean) => {
-  const { id } = $.model.moving!
-  const from = fromOf($)
-  const count = $.props.items.length
-  // Rows may have been removed since the landing place was chosen.
-  const to = Math.min(target, count - 1)
-  const next = $.evolve({
-    moving: null,
-    pressed: false,
-    ended: { dropped: true, id, from, to, count }
-  })
-  const emitted = to === from
-    ? next
-    : next.emit(SortableListEvents.Reordered({ from, to }))
-  return focus
-    ? emitted.run(
-      HtmlCommand.Focus.make({ ref: Handle.at(id) }).pipe(Command.asNoop)
-    )
-    : emitted
-}
-
-const cancel = ($: SortableListUpdate) => {
-  const moving = $.model.moving
-  if (moving === null) return $.model
-  const from = fromOf($)
-  return $.evolve({
-    moving: null,
-    pressed: false,
-    ended: moving.dragging || from < 0 ? null : {
-      dropped: false,
-      id: moving.id,
-      from,
-      to: from,
-      count: $.props.items.length
-    }
-  })
-}
-
-const dragTo = (
-  $: SortableListUpdate,
-  id: string,
-  after: boolean
-): number | undefined => {
-  const from = dragFrom($)
-  const over = $.props.items.indexOf(id)
-  if (from < 0 || over < 0) return undefined
-  // Removing the source shifts every later insertion slot back by one.
-  const slot = after ? over + 1 : over
-  return slot > from ? slot - 1 : slot
-}
-
-const hover = ($: SortableListUpdate, over: boolean, to?: number) => {
-  if (dragFrom($) < 0) return $.model
-  const moving = $.model.moving!
-  const next = to ?? moving.to
-  return moving.over === over && next === moving.to
-    ? $.model
-    : $.evolve({ moving: { ...moving, to: next, over } })
-}
-
-const step = ($: SortableListUpdate, key: string) => {
-  const moving = $.model.moving!
-  if (key === "Escape") return cancel($)
-  const last = $.props.items.length - 1
-  const to = ListNavigation.target(key, {
-    at: Math.min(moving.to, last),
-    last,
-    orientation: $.props.orientation ?? "vertical",
-    rtl: rightToLeft($.reads.provider, $.model.rtl),
-    loop: "none"
-  })
-  if (to === undefined || to === moving.to) return $.model
-  return $.evolve({ moving: { ...moving, to, stepped: true } }).run(
-    HtmlCommand.ScrollIntoView.make({
-      ref: Item.at($.props.items[to]!),
-      options: { block: "nearest", inline: "nearest" }
-    }).pipe(Command.asNoop)
-  )
-}
-
-// Accept either position: the consumer may decline the reorder.
-const endedAt = (
-  ended: NonNullable<SortableListModel["ended"]>,
-  items: ReadonlyArray<string>
-): number => {
-  const at = items.indexOf(ended.id)
-  return ended.count === items.length &&
-      (at === ended.to || at === ended.from)
-    ? at
-    : -1
-}
-
-const released = SortableListMessage.ReleasedPointer()
-const releasedPointer = [
-  HtmlSubscription.onDocument("mouseup", released),
-  HtmlSubscription.onDocument("pointercancel", released),
-  HtmlSubscription.onWindow("blur", released)
-]
-
-const outdated = (
-  { ended, moving }: SortableListModel,
-  { disabled, items }: SortableListProps
-): boolean =>
-  moving !== null
-    ? disabled === true || !items.includes(moving.id)
-    : ended !== null && endedAt(ended, items) < 0
-
-const changedProps = Subscription.make(
-  "changedProps",
-  Stream.make(SortableListMessage.ChangedProps())
+const engine = Sortable.make(
+  "SortableList",
+  (props: SortableListProps): Sortable.Board => ({
+    lists: [{ id: "", items: props.items }],
+    disabled: props.disabled === true,
+    orientation: props.orientation ?? "vertical"
+  }),
+  ({ from, to }) => SortableListEvents.Reordered({ from: from.index, to: to.index })
 )
-
-const announcementOf = (
-  model: SortableListModel,
-  items: ReadonlyArray<string>,
-  move: SortableListMove | undefined
-): SortableListAnnouncement | undefined => {
-  const count = items.length
-  if (move !== undefined) {
-    return model.moving!.dragging ? undefined : {
-      _tag: model.moving!.stepped ? "Moved" : "PickedUp",
-      id: move.id,
-      position: move.to + 1,
-      count
-    }
-  }
-  const ended = model.ended
-  if (ended === null) return undefined
-  const at = endedAt(ended, items)
-  return at < 0 ? undefined : {
-    _tag: ended.dropped ? "Dropped" : "Cancelled",
-    id: ended.id,
-    position: at + 1,
-    count
-  }
-}
 
 /**
  * A headless sortable list. Call it with the consumer's `h`, the `props`,
@@ -443,27 +261,32 @@ const announcementOf = (
  *
  * The parts also return `moving`, the `SortableListMove` in progress or
  * `undefined`, `announcement`, a `SortableListAnnouncement` or `undefined`,
- * `disabled` and `orientation`.
+ * `dragging`, `disabled` and `orientation`. `preview` returns `undefined`
+ * unless a pointer drag is running, so write
+ * `sortableList.preview(h.div)?.children(...)`.
  *
  * Part attributes override those already set on the builder, including
  * attributes the part removes:
  *
- * - `list`: `data-orientation`, `data-moving` and `data-disabled`
- * - `item`: `draggable`, `data-moving` and `data-drop-position`
+ * - `list`: the data attributes above and `data-sortable-list`
+ * - `item`: the data attributes above and `data-sortable-item`
  * - `handle`: `type="button"`, `disabled`, `aria-disabled` (removed),
- *   `aria-pressed` (`"true"` only on the row being moved by handle), `data-moving`
- *   and `data-disabled`
+ *   `aria-pressed` (`"true"` only on the row being moved by handle),
+ *   `data-moving`, `data-disabled` and `data-sortable-handle`, and
+ *   `touch-action: none` and `user-select: none` after the consumer's `style`
+ * - `preview`: `popover="manual"`, `aria-hidden="true"`, and after the
+ *   consumer's `style` its position, size, `margin: 0`,
+ *   `pointer-events: none` and `translate`
  * - `status`: `role="status"`, `aria-live="polite"` and `aria-atomic="true"`
  *
- * `list` handles `focusout`, `dragenter`, `dragleave` and `drop`; `item`
- * handles `dragstart`, `dragover`, `dragleave`, `drop` and `dragend`;
- * `handle` handles `click`, `mousedown` and `keydown`. Each is on a layer of
- * its own, so the consumer's handlers still run. `focusout`, `mousedown`
- * and `keydown` are handled only during a move by handle, so otherwise
- * they reach the consumer's handlers on enclosing elements. Drops accept only
- * rows from the same list. A drop between rows uses the last hovered position.
- * The list follows the nearest `DirectionProvider`
- * or, without one, the list's CSS `direction`.
+ * The `data-sortable-*` attributes are how the pointer finds the rows. A
+ * mount on `list` follows pointer drags and clicks. `list` handles
+ * `focusout` and `mousedown`, and `handle` handles `click` and `keydown`.
+ * Each is on a layer of its own, so the consumer's handlers still run.
+ * `focusout`, `mousedown` and `keydown` are handled only during a move by
+ * handle, so otherwise they reach the consumer's handlers on enclosing
+ * elements. A drop on another list cancels. The list follows the nearest
+ * `DirectionProvider` or, without one, the list's CSS `direction`.
  *
  * @stability unstable
  * @category components
@@ -472,212 +295,35 @@ const announcementOf = (
 export const SortableList = Html.component({
   name: "SortableList",
   props: SortableListProps,
-  model: SortableListModel,
-  message: SortableListMessage,
+  model: Sortable.Model,
+  message: Sortable.Message,
   events: SortableListEvents,
   restore: false,
   reads: {
     provider: { owner: DirectionProvider, optional: true }
   }
 }).make({
-  init: () => ({ moving: null, ended: null, pressed: false, rtl: false }),
-  update: {
-    ClickedHandle: ($, { id }) => {
-      const at = $.props.items.indexOf(id)
-      if ($.props.disabled === true || at < 0) return $.model
-      const moving = $.model.moving
-      return moving === null || moving.dragging || fromOf($) < 0
-        ? pickUp($, id, at, false)
-        : commit($, id === moving.id ? moving.to : at, true)
-    },
-    PressedKey: ($, { key }) =>
-      $.model.moving === null || $.model.moving.dragging || fromOf($) < 0
-        ? $.model
-        : step($, key),
-    PressedHandle: ($) => $.evolve({ pressed: true }),
-    ReleasedPointer: ($) => $.evolve({ pressed: false }),
-    LeftList: ($) => $.model.pressed ? $.model : cancel($),
-    StartedDrag: ($, { id }) => {
-      const at = $.props.items.indexOf(id)
-      return $.props.disabled === true || at < 0
-        ? $.model
-        : pickUp($, id, at, true)
-    },
-    DraggedOver: ($, { after, id }) => {
-      const to = dragTo($, id, after)
-      return to === undefined ? $.model : hover($, true, to)
-    },
-    LeftDropTarget: ($) => hover($, false),
-    EnteredList: ($) => hover($, true),
-    DroppedOnItem: ($, { after, id }) => {
-      const to = dragTo($, id, after)
-      return to === undefined ? $.model : commit($, to, false)
-    },
-    DroppedOnList: ($) => dragFrom($) < 0 ? $.model : commit($, $.model.moving!.to, false),
-    EndedDrag: ($) => $.model.moving?.dragging === true ? cancel($) : $.model,
-    // Clear stale state so later props cannot revive a move or announcement.
-    ChangedProps: ($) =>
-      !outdated($.model, $.props)
-        ? $.model
-        : $.model.moving === null
-        ? $.evolve({ ended: null })
-        : cancel($),
-    FoundDirection: ($, { rtl }) => $.evolve({ rtl })
-  },
-  subscriptions: ({ model, props }) => [
-    ...(model.pressed ? releasedPointer : []),
-    outdated(model, props) && changedProps
-  ],
+  init: Sortable.init,
+  update: engine.update,
+  subscriptions: engine.subscriptions,
   parts: (p, model) => {
-    const { items } = p.props
-    const disabled = p.props.disabled === true
-    const orientation = p.props.orientation ?? "vertical"
-    const horizontal = orientation === "horizontal"
-    const rtl = rightToLeft(p.reads.provider, model.rtl)
-    const ids = new Set(items)
-    if (ids.size !== items.length) {
-      throw new Error(
-        "SortableList: two items have the id " +
-          JSON.stringify(items.find((id, at) => items.indexOf(id) !== at))
-      )
+    const { announcement, list, move, root: _, ...parts } = engine.parts(p, model)
+    const moving: SortableListMove | undefined = move === undefined
+      ? undefined
+      : { id: move.id, from: move.from.index, to: move.to.index }
+    const announced: SortableListAnnouncement | undefined = announcement === undefined ? undefined : {
+      _tag: announcement._tag,
+      id: announcement.id,
+      position: announcement.position,
+      count: announcement.count
     }
-    const known = (id: string): void => {
-      if (!ids.has(id)) {
-        throw new Error(
-          "SortableList: no item with id " + JSON.stringify(id) + " in items"
-        )
-      }
-    }
-
-    const from = model.moving === null ? -1 : items.indexOf(model.moving.id)
-    const move: SortableListMove | undefined = disabled || from < 0 ?
-      undefined :
-      {
-        id: model.moving!.id,
-        from,
-        to: Math.min(model.moving!.to, items.length - 1)
-      }
-    const indicated = move !== undefined && move.to !== move.from && model.moving!.over
-      ? items[move.to]
-      : undefined
-    const keyboard = move !== undefined && !model.moving!.dragging
-
-    // Browsers lowercase drag types, so escape capitals to keep ids apart.
-    const dragType = "application/x-sortable-list-" +
-      p.id("drag").replace(/[A-Z_]/g, (c) => "_" + c.toLowerCase())
-    const dropTarget: Html.DropTargetOptions = {
-      accepts: [dragType],
-      dropEffect: "move",
-      preventDefault: "always"
-    }
-    const after = (payload: unknown): boolean => {
-      const { height, width, x, y } = payload as Html.DragOverPayload
-      return horizontal ? x >= width / 2 !== rtl : y >= height / 2
-    }
-
-    const itemPart = p.part((b, id: string) => {
-      known(id)
-      const own = b.attrs({
-        draggable: disabled ? undefined : "true",
-        "data-moving": flag(move?.id === id),
-        "data-drop-position": indicated === id
-          ? (move!.to > move!.from ? "after" : "before")
-          : undefined
-      }).ref(Item.at(id) as never)
-      if (disabled) return own
-      const source: Html.DragSourceOptions = {
-        data: { [dragType]: id },
-        effectAllowed: "move"
-      }
-      return own
-        .on("dragstart", SortableListMessage.StartedDrag({ id }), source)
-        .on(
-          "dragover",
-          (payload) => SortableListMessage.DraggedOver({ id, after: after(payload) })
-        )
-        .on("dragleave", SortableListMessage.LeftDropTarget())
-        .on(
-          "drop",
-          (payload) => SortableListMessage.DroppedOnItem({ id, after: after(payload) }),
-          dropTarget
-        )
-        .on("dragend", SortableListMessage.EndedDrag())
-    })
-
-    const handlePart = p.part("button", (b, id: string) => {
-      known(id)
-      const own = b
-        .attrs({
-          type: "button",
-          "aria-disabled": undefined,
-          "aria-pressed": `${keyboard && move.id === id}`,
-          "data-moving": flag(move?.id === id),
-          "data-disabled": flag(disabled)
-        })
-        .disabled(disabled)
-        .ref(Handle.at(id))
-        .on("click", SortableListMessage.ClickedHandle({ id }))
-      return !keyboard ? own : own
-        .on("mousedown", SortableListMessage.PressedHandle())
-        .on(
-          "keydown",
-          (key) =>
-            !key.composing &&
-              (key.key === "Escape" || ListNavigation.isKey(key, orientation))
-              ? SortableListMessage.PressedKey({ key: key.key })
-              : undefined,
-          { preventDefault: true }
-        )
-    })
-
     return {
-      moving: move,
-      announcement: announcementOf(model, items, move),
-      disabled,
-      orientation,
-      list: p.part((b) => {
-        const attrs = b.attrs({
-          "data-orientation": orientation,
-          "data-moving": flag(move !== undefined),
-          "data-disabled": flag(disabled)
-        })
-        const own = !keyboard ? attrs : attrs.on(
-          "focusout",
-          (payload) =>
-            (payload as Html.FocusOutPayload).within
-              ? undefined
-              : SortableListMessage.LeftList()
-        )
-        const dropping = disabled ? own : own
-          .on("dragenter", SortableListMessage.EnteredList())
-          .on("dragleave", SortableListMessage.LeftDropTarget())
-          .on("drop", SortableListMessage.DroppedOnList(), dropTarget)
-        return !horizontal || p.reads.provider !== undefined
-          ? dropping
-          : dropping.onMount(
-            TrackDirection().pipe(
-              Mount.map((rtl) => SortableListMessage.FoundDirection({ rtl }))
-            )
-          )
-      }),
-      item: View.wrapPart(
-        itemPart,
-        <B extends Keyed<string>>(
-          { element, id }: { readonly element: B; readonly id: string }
-        ): ReturnType<B["attr"]> => itemPart(element.key(id), id)
-      ),
-      handle: View.wrapPart(
-        handlePart,
-        <B extends View.PartTarget<"button">>(
-          { element, id }: { readonly element: B; readonly id: string }
-        ): ReturnType<B["attr"]> => handlePart(element, id)
-      ),
-      status: p.part((b) =>
-        b.attrs({
-          role: "status",
-          "aria-live": "polite",
-          "aria-atomic": "true"
-        })
+      ...parts,
+      moving,
+      announcement: announced,
+      list: View.wrapPart(
+        list,
+        <B extends View.PartTarget<string>>(element: B): ReturnType<B["attr"]> => list(element, "", true)
       )
     }
   }
