@@ -1,5 +1,5 @@
 /** URL scheme rules shared by `Markdown` and the HTML renderers. */
-import { isCustomTag } from "./elements.ts"
+import { asciiLower, isCustomTag } from "./elements.ts"
 
 // oxlint-disable-next-line no-control-regex
 const ignored = /[\u0000-\u0020]/g
@@ -44,10 +44,10 @@ const properties: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Whether `value` is blocked for attribute `name` of `tag`, matched
- * case-insensitively: SVG names keep their case, but the HTML parser folds it.
- * Animation checks do not depend on `attributeName`, which can change
- * independently of the value.
+ * Whether `value` is blocked for attribute `name` of `tag`, matched ASCII
+ * case-insensitively: SVG names keep their case, while the HTML parser folds
+ * ASCII letters. Animation checks do not depend on `attributeName`, which can
+ * change independently of the value.
  *
  * @internal
  */
@@ -56,7 +56,7 @@ export const blockedAttribute = (
   name: string,
   value: string
 ): boolean => {
-  const lower = name.toLowerCase()
+  const lower = asciiLower(name)
   return attributes.has(lower)
     ? isScript(value)
     : lower === "values"

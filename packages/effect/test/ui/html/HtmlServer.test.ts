@@ -251,7 +251,8 @@ describe("HtmlServer", { concurrent: false }, () => {
             h.el("object").attr("data", url),
             h.el("svg").children(
               h.el("a").attr("href", url).attr("xlink:href", url),
-              h.el("use").attr("HREF", url).attr("XLINK:HREF", url),
+              // U+212A (Kelvin sign) folds to "k" under Unicode toLowerCase(), not ASCII folding.
+              h.el("use").attr("xlin\u212A:href", url).attr("HREF", url).attr("XLINK:HREF", url),
               // Include a property to exercise the non-plain server attribute path.
               h.el("image").attr("Href", url).prop("scrollTop", 0)
             )
@@ -261,7 +262,7 @@ describe("HtmlServer", { concurrent: false }, () => {
       const rendered = yield* HtmlServer.renderToHtml(Page, { url: blocked })
       expect(rendered.html).toBe(
         "<!--[/Urls--><div><a></a><form><button></button></form><img><object></object>" +
-          "<svg><a></a><use></use><image></image></svg></div><!--]/Urls-->"
+          "<svg><a></a><use xlin\u212A:href=\" Java\tScript:\"></use><image></image></svg></div><!--]/Urls-->"
       )
       const relative = yield* HtmlServer.renderToHtml(Page, {
         url: "/relative"
@@ -270,12 +271,23 @@ describe("HtmlServer", { concurrent: false }, () => {
         "<!--[/Urls--><div><a href=\"/relative\"></a><form action=\"/relative\"><button formaction=\"/relative\"></button></form>" +
           "<img src=\"/relative\"><object data=\"/relative\"></object>" +
           "<svg><a href=\"/relative\" xlink:href=\"/relative\"></a>" +
-          "<use HREF=\"/relative\" XLINK:HREF=\"/relative\"></use>" +
+          "<use xlin\u212A:href=\"/relative\" HREF=\"/relative\" XLINK:HREF=\"/relative\"></use>" +
           "<image Href=\"/relative\"></image></svg></div><!--]/Urls-->"
       )
       const written = (url: string) =>
-        ["href", "action", "formaction", "src", "data", "href", "xlink:href", "HREF", "XLINK:HREF", "Href"]
-          .map((name) => `${name}=${url}`)
+        [
+          "href",
+          "action",
+          "formaction",
+          "src",
+          "data",
+          "href",
+          "xlink:href",
+          "xlin\u212A:href",
+          "HREF",
+          "XLINK:HREF",
+          "Href"
+        ].map((name) => `${name}=${url}`)
       for (const hydrate of [false, true]) {
         const app = yield* container(hydrate ? rendered.html : "")
         const before = app.firstElementChild
@@ -294,11 +306,11 @@ describe("HtmlServer", { concurrent: false }, () => {
             app.querySelectorAll("*"),
             (element) => Array.from(element.attributes, (attribute) => `${attribute.name}=${attribute.value}`)
           ).flat()
-        expect(urls()).toEqual([])
+        expect(urls()).toEqual([`xlin\u212A:href=${blocked}`])
         for (
           const [url, expected] of [
             ["/relative", written("/relative")],
-            ["VBSCRIPT:", []],
+            ["VBSCRIPT:", ["xlin\u212A:href=VBSCRIPT:"]],
             ["mailto:a@b.c", written("mailto:a@b.c")]
           ] as const
         ) {

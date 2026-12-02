@@ -7,6 +7,15 @@ const asciiUpper = /[A-Z]/g
 const toLowerCase = (char: string): string => char.toLowerCase()
 
 /**
+ * Fold only ASCII uppercase letters, matching the HTML parser's attribute
+ * normalization without collapsing Unicode lookalikes such as U+212A.
+ *
+ * @internal
+ */
+export const asciiLower = (name: string): string =>
+  name.search(asciiUpper) === -1 ? name : name.replace(asciiUpper, toLowerCase)
+
+/**
  * Names are written without quoting in HTML. Drop empty names, delimiters and
  * controls rather than letting a name become markup. Fold only ASCII letters,
  * as the DOM does for HTML elements; SVG attribute names are case-sensitive.
@@ -22,9 +31,9 @@ export const attributeName = (
   if (known !== undefined) return known === null ? undefined : known
   const out = name.length === 0 || unsafeName.test(name)
     ? undefined
-    : svg || name.search(asciiUpper) === -1
+    : svg
     ? name
-    : name.replace(asciiUpper, toLowerCase)
+    : asciiLower(name)
   remember(svg ? svgNames : htmlNames, name, out)
   return out
 }
