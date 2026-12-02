@@ -267,6 +267,26 @@ describe("layer", () => {
       })
     })
 
+    describe("released after nested blocks", () => {
+      const { layer, resources } = makeResource()
+      const openOnRelease: Array<boolean> = []
+      afterAll(() => {
+        expect(openOnRelease).toEqual([true])
+        expect(resources.map((resource) => resource.open)).toEqual([false])
+      })
+
+      it.layer(layer)((it) => {
+        it.layer(Layer.effectDiscard(
+          Effect.flatMap(
+            Resource,
+            (resource) => Effect.addFinalizer(() => Effect.sync(() => openOnRelease.push(resource.open)))
+          )
+        ))((it) => {
+          it.effect("uses both layers", () => Effect.void)
+        })
+      })
+    })
+
     describe("built before a nested test", () => {
       const { layer, resources } = makeResource()
 
