@@ -72,3 +72,65 @@ export const reservedParameter = (
   parameters: ReadonlyArray<readonly [string, unknown]>,
   reserved: ReadonlyArray<string>
 ): string | undefined => parameters.find(([key]) => reserved.includes(key))?.[0]
+
+const isLoopback = (hostname: string) => hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]"
+
+/** @internal */
+export const parseEndpoint = (value: unknown): URL | undefined => {
+  if (typeof value !== "string") return undefined
+  try {
+    const url = new URL(value)
+    return url.username === "" && url.password === "" &&
+        (url.protocol === "https:" || (url.protocol === "http:" && isLoopback(url.hostname)))
+      ? url
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// RFC 9449 section 8: `1*NQCHAR`, capped to a reasonable header length.
+const dpopNoncePattern = /^[\x21\x23-\x5B\x5D-\x7E]{1,512}$/
+
+/** @internal */
+export const isValidDpopNonce = (value: string): boolean => dpopNoncePattern.test(value)
+
+/** @internal */
+export const dpopNonce = (headers: Readonly<Record<string, string | undefined>>): string | undefined => {
+  const value = headers["dpop-nonce"]
+  return value !== undefined && isValidDpopNonce(value) ? value : undefined
+}
+
+const challengeTokenPattern =
+  /([!#$%&'*+\-.^_`|~0-9A-Za-z]+)(?:\s*=\s*(?:"((?:\\.|[^"\\])*)"|([!#$%&'*+\-.^_`|~0-9A-Za-z]+)))?/g
+
+/** @internal */
+export const hasDpopNonceChallenge = (header: string | undefined): boolean => {
+  if (header === undefined) return false
+  let scheme = ""
+  for (const [, name, quoted, unquoted] of header.matchAll(challengeTokenPattern)) {
+    if (quoted === undefined && unquoted === undefined) {
+      scheme = name.toLowerCase()
+    } else if (scheme === "dpop" && name.toLowerCase() === "error") {
+      const value = quoted !== undefined ? quoted.replace(/\\(.)/g, "$1") : unquoted
+      if (value === "use_dpop_nonce") return true
+    }
+  }
+  return false
+}
+
+/** @internal */
+export const nonceCache = (limit = 64) => {
+  const entries = new Map<string, string>()
+  return {
+    get: (thumbprint: string): string | undefined => entries.get(thumbprint),
+    set: (thumbprint: string, nonce: string): void => {
+      entries.delete(thumbprint)
+      entries.set(thumbprint, nonce)
+      if (entries.size > limit) {
+        const oldest = entries.keys().next().value
+        if (oldest !== undefined) entries.delete(oldest)
+      }
+    }
+  }
+}

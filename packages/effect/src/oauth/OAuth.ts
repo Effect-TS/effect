@@ -56,14 +56,18 @@ import * as Layer from "../Layer.ts"
 import * as Redacted from "../Redacted.ts"
 import * as Schema from "../Schema.ts"
 import * as ClientAuth from "./ClientAuth.ts"
+import type * as Dpop from "./Dpop.ts"
 import { fromConfig } from "./internal/config.ts"
 import {
   cacheSuccess,
+  dpopNonce,
   fail,
   httpFailure,
   isRecord,
   matchesIssuer,
+  nonceCache,
   optionalString,
+  parseEndpoint,
   readJson,
   requestFailed,
   reservedParameter,
@@ -88,6 +92,7 @@ export interface AuthorizationServer {
   readonly jwks_uri?: string | undefined
   readonly authorization_response_iss_parameter_supported?: boolean | undefined
   readonly require_pushed_authorization_requests?: boolean | undefined
+  readonly dpop_signing_alg_values_supported?: ReadonlyArray<string> | undefined
   readonly [key: string]: unknown
 }
 
@@ -98,9 +103,10 @@ export interface AuthorizationServer {
  * **Details**
  *
  * `issuer` and `clientId` identify the client that created the transaction;
- * `callback` rejects a transaction from another client. `requestedAt` is the
- * time of the request in milliseconds. `nonce` and `maxAge` (in seconds) are
- * set by OpenID Connect clients.
+ * `callback` rejects a transaction from another client. `dpopJkt` binds the
+ * code to a `Dpop.Signer` when DPoP is used. `requestedAt` is the time of the
+ * request in milliseconds. `nonce` and `maxAge` (in seconds) are set by OpenID
+ * Connect clients.
  *
  * **Gotchas**
  *
@@ -119,6 +125,7 @@ export const Transaction = Schema.Struct({
   codeVerifier: Schema.String,
   redirectUri: Schema.String,
   requestedAt: Schema.Finite,
+  dpopJkt: Schema.optionalKey(Schema.String),
   nonce: Schema.optionalKey(Schema.String),
   maxAge: Schema.optionalKey(Schema.Finite)
 })
@@ -152,6 +159,7 @@ export interface Tokens {
   readonly refreshToken?: Redacted.Redacted<string> | undefined
   readonly idToken?: Redacted.Redacted<string> | undefined
   readonly scope?: string | undefined
+  readonly dpopNonce?: string | undefined
   readonly extra: Readonly<Record<string, unknown>>
 }
 
@@ -186,13 +194,18 @@ export class Client extends Context.Service<Client, {
   readonly authorize: (options: {
     readonly redirectUri: string
     readonly scopes?: ReadonlyArray<string> | undefined
+    readonly dpop?: Dpop.Signer | undefined
     readonly parameters?: UrlParams.Input | undefined
   }) => Effect.Effect<{ readonly url: URL; readonly transaction: Transaction }, OAuthError.OAuthError>
   /**
    * Checks the callback against the transaction and the server, then redeems
    * the code. A rejected callback sends no token request.
    */
-  readonly callback: (transaction: Transaction, params: CallbackInput) => Effect.Effect<Tokens, OAuthError.OAuthError>
+  readonly callback: (
+    transaction: Transaction,
+    params: CallbackInput,
+    options?: { readonly dpop?: Dpop.Signer | undefined }
+  ) => Effect.Effect<Tokens, OAuthError.OAuthError>
   /**
    * Redeems an authorization code obtained without a transaction from this
    * client, for example by a mobile app. Like every token request, it needs
@@ -202,6 +215,7 @@ export class Client extends Context.Service<Client, {
     readonly code: string
     readonly codeVerifier: string
     readonly redirectUri: string
+    readonly dpop?: Dpop.Signer | undefined
     readonly parameters?: UrlParams.Input | undefined
   }) => Effect.Effect<Tokens, OAuthError.OAuthError>
   /**
@@ -212,18 +226,23 @@ export class Client extends Context.Service<Client, {
     refreshToken: string | Redacted.Redacted<string>,
     options?: {
       readonly scopes?: ReadonlyArray<string> | undefined
+      readonly dpop?: Dpop.Signer | undefined
       readonly parameters?: UrlParams.Input | undefined
     }
   ) => Effect.Effect<Tokens, OAuthError.OAuthError>
   readonly clientCredentials: (options?: {
     readonly scopes?: ReadonlyArray<string> | undefined
+    readonly dpop?: Dpop.Signer | undefined
     readonly parameters?: UrlParams.Input | undefined
   }) => Effect.Effect<Tokens, OAuthError.OAuthError>
   /**
    * Sends an authenticated token request with the given parameters,
    * including `grant_type`, for extension grants.
    */
-  readonly tokenRequest: (parameters: UrlParams.Input) => Effect.Effect<Tokens, OAuthError.OAuthError>
+  readonly tokenRequest: (
+    parameters: UrlParams.Input,
+    options?: { readonly dpop?: Dpop.Signer | undefined }
+  ) => Effect.Effect<Tokens, OAuthError.OAuthError>
   /**
    * Revokes a token (RFC 7009).
    */
@@ -239,9 +258,11 @@ export class Client extends Context.Service<Client, {
  *
  * **Details**
  *
- * `clientAuth` defaults to `ClientAuth.none`. `isIssuer` replaces the exact
- * issuer comparison applied to the discovery document, the callback `iss`
- * parameter, and ID tokens, for multi-tenant providers whose issuer varies.
+ * `clientAuth` defaults to `ClientAuth.none`. `dpop` attaches RFC 9449 proofs
+ * to authorization and token requests unless overridden per call. `isIssuer`
+ * replaces the exact issuer comparison applied to the discovery document, the
+ * callback `iss` parameter, and ID tokens, for multi-tenant providers whose
+ * issuer varies.
  *
  * The issuer, authorization, token, revocation, and UserInfo URLs must use
  * HTTPS, or HTTP on a loopback host for local development. OIDC remote key
@@ -255,6 +276,7 @@ export type Options<R = never> =
   & {
     readonly clientId: string
     readonly clientAuth?: ClientAuth.ClientAuth<R> | undefined
+    readonly dpop?: Dpop.Signer | undefined
     readonly isIssuer?: ((issuer: string) => boolean) | undefined
     readonly transformClient?: ((client: HttpClient.HttpClient) => HttpClient.HttpClient) | undefined
   }
@@ -269,7 +291,8 @@ const scope = (scopes: ReadonlyArray<string> | undefined) =>
 const errorResponse = (
   endpoint: "token" | "revocation",
   body: unknown,
-  status: number
+  status: number,
+  dpopNonce?: string
 ): Effect.Effect<never, OAuthError.OAuthError> =>
   isRecord(body) && typeof body.error === "string"
     ? fail(
@@ -277,7 +300,8 @@ const errorResponse = (
         endpoint,
         code: body.error,
         description: typeof body.error_description === "string" ? body.error_description : undefined,
-        status
+        status,
+        ...(dpopNonce === undefined ? {} : { dpopNonce })
       })
     )
     : requestFailed(endpoint, "The response is not a valid token or error response", status)
@@ -335,18 +359,6 @@ const discoverWith = Effect.fnUntraced(function*(
   return yield* requestFailed("discovery", "The discovery document was not found", status)
 })
 
-const isLoopback = (hostname: string) => hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]"
-
-const parseEndpoint = (value: unknown): URL | undefined => {
-  if (typeof value !== "string") return undefined
-  try {
-    const url = new URL(value)
-    return url.protocol === "https:" || (url.protocol === "http:" && isLoopback(url.hostname)) ? url : undefined
-  } catch {
-    return undefined
-  }
-}
-
 const requiredEndpoints = ["issuer", "token_endpoint"]
 const optionalEndpoints = ["authorization_endpoint", "revocation_endpoint", "userinfo_endpoint"]
 
@@ -355,6 +367,10 @@ const invalidEndpoint = (server: Readonly<Record<string, unknown>>): string | un
     .find((key) => parseEndpoint(server[key]) === undefined)
   return key === undefined ? undefined : `The ${key} is not an HTTPS URL`
 }
+
+const supportsDpopAlgorithm = (metadata: AuthorizationServer, signer: Dpop.Signer): boolean =>
+  !Array.isArray(metadata.dpop_signing_alg_values_supported) ||
+  metadata.dpop_signing_alg_values_supported.includes(signer.algorithm)
 
 // Extension parameters must not override generated values or expose the verifier.
 const reservedParameters = [
@@ -365,7 +381,8 @@ const reservedParameters = [
   "state",
   "code_challenge",
   "code_challenge_method",
-  "code_verifier"
+  "code_verifier",
+  "dpop_jkt"
 ]
 
 // A redirect must not re-send client credentials.
@@ -409,8 +426,10 @@ export const make = Effect.fnUntraced(function*<R = never>(
   const digest = yield* Digest.Digest
   const authContext = yield* Effect.context<R>()
   const clientAuth: ClientAuth.ClientAuth<R> = options.clientAuth ?? ClientAuth.none
+  const defaultDpop = options.dpop
   const clientId = options.clientId
   const isIssuer = options.isIssuer
+  const tokenNonces = nonceCache()
 
   const invalid = options.server === undefined ? undefined : invalidEndpoint(options.server)
   const server: Effect.Effect<AuthorizationServer, OAuthError.OAuthError> = options.server !== undefined
@@ -419,12 +438,20 @@ export const make = Effect.fnUntraced(function*<R = never>(
 
   const post = Effect.fnUntraced(function*(
     endpoint: "token" | "revocation",
-    parameters: UrlParams.Input
+    parameters: UrlParams.Input,
+    dpopSigner?: Dpop.Signer,
+    nonce?: string
   ) {
     const metadata = yield* server
     const url = endpoint === "token" ? metadata.token_endpoint : metadata.revocation_endpoint
     if (url === undefined) {
       return yield* requestFailed(endpoint, `The authorization server has no ${endpoint} endpoint`)
+    }
+    if (dpopSigner !== undefined && !supportsDpopAlgorithm(metadata, dpopSigner)) {
+      return yield* requestFailed(
+        endpoint,
+        `The authorization server does not support DPoP algorithm ${dpopSigner.algorithm}`
+      )
     }
     const credentials = yield* clientAuth({ clientId, issuer: metadata.issuer, endpoint: url }).pipe(
       // The caller's clock applies even when it is the default, which has no
@@ -433,9 +460,15 @@ export const make = Effect.fnUntraced(function*<R = never>(
         Context.add(Context.merge(authContext, context), Clock.Clock, Context.get(context, Clock.Clock))
       )
     )
+    let headers: Record<string, string> = { ...credentials.headers }
+    if (dpopSigner !== undefined) {
+      const proof = yield* dpopSigner.proof({ method: "POST", url, nonce })
+      headers = { ...headers, dpop: Redacted.value(proof) }
+      Redacted.wipeUnsafe(proof)
+    }
     const request = HttpClientRequest.post(url, {
       acceptJson: true,
-      headers: credentials.headers ?? {}
+      headers
     }).pipe(
       HttpClientRequest.bodyUrlParams([
         ...UrlParams.fromInput(parameters).params,
@@ -443,14 +476,31 @@ export const make = Effect.fnUntraced(function*<R = never>(
       ])
     )
     const response = yield* noRedirect(httpClient.execute(request)).pipe(Effect.mapError(httpFailure(endpoint)))
-    return { status: response.status, body: yield* readJson(response) }
+    const nextNonce = dpopSigner === undefined ? undefined : dpopNonce(response.headers)
+    if (dpopSigner !== undefined && nextNonce !== undefined) {
+      tokenNonces.set(dpopSigner.thumbprint, nextNonce)
+    }
+    return { status: response.status, body: yield* readJson(response), dpopNonce: nextNonce }
   })
 
-  const tokenRequest = Effect.fnUntraced(function*(parameters: UrlParams.Input) {
-    const { body, status } = yield* post("token", parameters)
+  const tokenRequest: Client["Service"]["tokenRequest"] = Effect.fnUntraced(function*(parameters, requestOptions) {
+    const signer = requestOptions?.dpop ?? defaultDpop
+    const sentNonce = signer === undefined ? undefined : tokenNonces.get(signer.thumbprint)
+    let result = yield* post("token", parameters, signer, sentNonce)
+    if (
+      signer !== undefined &&
+      result.status === 400 &&
+      isRecord(result.body) &&
+      result.body.error === "use_dpop_nonce" &&
+      result.dpopNonce !== undefined &&
+      result.dpopNonce !== sentNonce
+    ) {
+      result = yield* post("token", parameters, signer, result.dpopNonce)
+    }
+    const { body, dpopNonce: responseNonce, status } = result
     // Some servers send an error with status 200.
     if (status < 200 || status >= 300 || !isRecord(body) || body.error !== undefined) {
-      return yield* errorResponse("token", body, status)
+      return yield* errorResponse("token", body, status, responseNonce)
     }
     const { access_token, token_type, expires_in, refresh_token, id_token, scope, ...extra } = body
     const expiresIn = typeof expires_in === "string" ? Number(expires_in) : expires_in
@@ -461,6 +511,9 @@ export const make = Effect.fnUntraced(function*<R = never>(
     ) {
       return yield* requestFailed("token", "The token response is invalid", status)
     }
+    if (signer !== undefined && token_type.toLowerCase() !== "dpop") {
+      return yield* requestFailed("token", `Expected a DPoP token_type, got ${token_type}`, status)
+    }
     return {
       accessToken: Redacted.make(access_token),
       tokenType: token_type,
@@ -468,18 +521,22 @@ export const make = Effect.fnUntraced(function*<R = never>(
       refreshToken: refresh_token === undefined ? undefined : Redacted.make(refresh_token),
       idToken: id_token === undefined ? undefined : Redacted.make(id_token),
       scope,
+      ...(responseNonce === undefined ? {} : { dpopNonce: responseNonce }),
       extra
     } satisfies Tokens
   })
 
   const exchangeCode: Client["Service"]["exchangeCode"] = (options) =>
-    tokenRequest([
-      ["grant_type", "authorization_code"],
-      ["code", options.code],
-      ["redirect_uri", options.redirectUri],
-      ["code_verifier", options.codeVerifier],
-      ...UrlParams.fromInput(options.parameters ?? []).params
-    ])
+    tokenRequest(
+      [
+        ["grant_type", "authorization_code"],
+        ["code", options.code],
+        ["redirect_uri", options.redirectUri],
+        ["code_verifier", options.codeVerifier],
+        ...UrlParams.fromInput(options.parameters ?? []).params
+      ],
+      { dpop: options.dpop }
+    )
 
   return Client.of({
     server,
@@ -490,6 +547,13 @@ export const make = Effect.fnUntraced(function*<R = never>(
       }
       if (metadata.require_pushed_authorization_requests === true) {
         return yield* requestFailed("authorization", "The authorization server requires pushed authorization requests")
+      }
+      const signer = authorizeOptions.dpop ?? defaultDpop
+      if (signer !== undefined && !supportsDpopAlgorithm(metadata, signer)) {
+        return yield* requestFailed(
+          "authorization",
+          `The authorization server does not support DPoP algorithm ${signer.algorithm}`
+        )
       }
       const parameters = UrlParams.fromInput(authorizeOptions.parameters ?? []).params
       const reserved = reservedParameter(parameters, reservedParameters)
@@ -509,6 +573,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
           ["state", state],
           ["code_challenge", Base64Url.encode(challenge)],
           ["code_challenge_method", "S256"],
+          ...(signer === undefined ? [] : [["dpop_jkt", signer.thumbprint] as const]),
           ...parameters
         ] as const
       ) {
@@ -522,11 +587,12 @@ export const make = Effect.fnUntraced(function*<R = never>(
           state,
           codeVerifier,
           redirectUri: authorizeOptions.redirectUri,
-          requestedAt: yield* Clock.currentTimeMillis
+          requestedAt: yield* Clock.currentTimeMillis,
+          ...(signer === undefined ? {} : { dpopJkt: signer.thumbprint })
         }
       }
     }),
-    callback: Effect.fnUntraced(function*(transaction, input) {
+    callback: Effect.fnUntraced(function*(transaction, input, callbackOptions) {
       const params = callbackParams(input)
       if (params === undefined) return yield* fail(new OAuthError.CallbackRejected({ reason: "invalidUrl" }))
       const values = new Map<string, string>()
@@ -538,8 +604,13 @@ export const make = Effect.fnUntraced(function*<R = never>(
         return yield* fail(new OAuthError.CallbackRejected({ reason: "stateMismatch" }))
       }
       const metadata = yield* server
-      // Bind the transaction to this registration before sending its code and verifier.
-      if (transaction.issuer !== metadata.issuer || transaction.clientId !== clientId) {
+      const signer = callbackOptions?.dpop ?? defaultDpop
+      // Bind the transaction to this registration and DPoP key before sending its code and verifier.
+      if (
+        transaction.issuer !== metadata.issuer ||
+        transaction.clientId !== clientId ||
+        (transaction.dpopJkt !== undefined && transaction.dpopJkt !== signer?.thumbprint)
+      ) {
         return yield* fail(new OAuthError.CallbackRejected({ reason: "transactionMismatch" }))
       }
       const iss = values.get("iss")
@@ -562,17 +633,25 @@ export const make = Effect.fnUntraced(function*<R = never>(
       }
       const code = values.get("code")
       if (code === undefined) return yield* fail(new OAuthError.CallbackRejected({ reason: "missingCode" }))
-      return yield* exchangeCode({ code, codeVerifier: transaction.codeVerifier, redirectUri: transaction.redirectUri })
+      return yield* exchangeCode({
+        code,
+        codeVerifier: transaction.codeVerifier,
+        redirectUri: transaction.redirectUri,
+        dpop: signer
+      })
     }),
     exchangeCode,
     refresh: (refreshToken, refreshOptions) =>
       Effect.map(
-        tokenRequest([
-          ["grant_type", "refresh_token"],
-          ["refresh_token", refreshToken],
-          ...scope(refreshOptions?.scopes),
-          ...UrlParams.fromInput(refreshOptions?.parameters ?? []).params
-        ]),
+        tokenRequest(
+          [
+            ["grant_type", "refresh_token"],
+            ["refresh_token", refreshToken],
+            ...scope(refreshOptions?.scopes),
+            ...UrlParams.fromInput(refreshOptions?.parameters ?? []).params
+          ],
+          { dpop: refreshOptions?.dpop }
+        ),
         (tokens) =>
           tokens.refreshToken === undefined
             ? {
@@ -582,11 +661,14 @@ export const make = Effect.fnUntraced(function*<R = never>(
             : tokens
       ),
     clientCredentials: (credentialsOptions) =>
-      tokenRequest([
-        ["grant_type", "client_credentials"],
-        ...scope(credentialsOptions?.scopes),
-        ...UrlParams.fromInput(credentialsOptions?.parameters ?? []).params
-      ]),
+      tokenRequest(
+        [
+          ["grant_type", "client_credentials"],
+          ...scope(credentialsOptions?.scopes),
+          ...UrlParams.fromInput(credentialsOptions?.parameters ?? []).params
+        ],
+        { dpop: credentialsOptions?.dpop }
+      ),
     tokenRequest,
     revoke: Effect.fnUntraced(function*(token, revokeOptions) {
       const { body, status } = yield* post("revocation", [

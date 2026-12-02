@@ -91,7 +91,7 @@ See [third-party notices](THIRD_PARTY_NOTICES.md) for test attribution.
 
 ## OAuth and OpenID Connect
 
-`effect/oauth` provides unstable OAuth 2.1 and OpenID Connect clients, built on `effect/http`, `effect/crypto`, and `effect/jose`. `OAuth.Client` builds authorization requests with PKCE, checks callbacks, and sends token and revocation requests. `Oidc.Client` adds ID token verification and UserInfo. `ClientAuth` authenticates the client, and every failure is an `OAuthError`.
+`effect/oauth` provides unstable OAuth 2.1 and OpenID Connect clients, built on `effect/http`, `effect/crypto`, and `effect/jose`. `OAuth.Client` builds authorization requests with PKCE, checks callbacks, and sends token and revocation requests. `Oidc.Client` adds ID token verification and UserInfo. `ClientAuth` authenticates the client, `Dpop` signs RFC 9449 sender-constrained token proofs, and every failure is an `OAuthError`.
 
 Applications own callback routes, transaction and token storage, and sessions. Server metadata is discovered from the `issuer` on first use, or passed as `server`. For several providers, build one client per provider with `OAuth.make` or `Oidc.make`.
 
