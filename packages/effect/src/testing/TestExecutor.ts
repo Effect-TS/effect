@@ -151,10 +151,18 @@ const hasSelected = (
       return hasSelected(spec.spec, id, labels, selection)
     case "Multiple":
       return spec.specs.some((child, index) => hasSelected(child, childId(id, index), labels, selection))
+    case "Dynamic":
+      return mayBeSelected(selection, id)
     case "Case":
       return isTestSelected(selection, id, labels, spec.annotations)
   }
 }
+
+// Whether the selection could pick a test a dynamic suite at `id` makes: by
+// ids only when one is within it or above it; by tags or name, always, as its
+// tests are not known yet
+const mayBeSelected = (selection: Selection, id: string): boolean =>
+  !isNonEmpty(selection.ids) || selection.ids.some((selected) => isWithin(id, selected) || isWithin(selected, id))
 
 const childId = (parent: string, key: string | number) => parent === "" ? `${key}` : `${parent}/${key}`
 
@@ -350,6 +358,15 @@ const discover = (
       return discover(spec.spec, id, labels, selection)
     case "Multiple":
       return discoverGroup(spec.specs.map((child, index) => [String(index), child] as const), id, labels, selection)
+    case "Dynamic":
+      return {
+        _tag: "Suite",
+        id,
+        labels,
+        selected: selection === undefined || mayBeSelected(selection, id),
+        dynamic: true,
+        children: []
+      }
     case "Case":
       return {
         _tag: "Test",
@@ -408,6 +425,22 @@ const walkGroup = (
   })
 }
 
+// A dynamic suite that could not make its specs: discovered without tests,
+// and failed with `cause`
+const failDynamic = (at: Position, cause: Cause.Cause<unknown>): Effect.Effect<void> => {
+  const { id, labels, run } = at
+  return Effect.forEach(
+    [
+      { _tag: "Discovered", root: { _tag: "Suite", id, labels, selected: true, children: [] } },
+      { _tag: "SuiteStarted", id, labels },
+      { _tag: "SuiteFailed", id, labels, cause },
+      { _tag: "SuiteEnded", id, labels }
+    ] as const,
+    run.emit,
+    { discard: true }
+  )
+}
+
 const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, any> => {
   const { id, labels, run } = at
   switch (spec._tag) {
@@ -426,6 +459,20 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
           onFailure: (cause) =>
             walk(spec.spec, { ...at, setupFailure: causeOf(cause), setupAnnotations: recorder.annotations() }),
           onSuccess: (context) => walk(spec.spec, { ...at, provided: Context.merge(at.provided, context) })
+        }))
+      })
+    case "Dynamic":
+      if (at.setupFailure !== undefined) return failDynamic(at, at.setupFailure)
+      return Effect.suspend(() => {
+        if (hasBailed(run)) return Effect.void
+        return Effect.scoped(Effect.matchCauseEffect(withEnvironment(spec.specs, at, TestAnnotation.makeRecorder()), {
+          onFailure: (cause) => failDynamic(at, causeOf(cause)),
+          onSuccess: (specs) => {
+            const entries = specs.map((child, index) => [String(index), child] as const)
+            return run.emit({ _tag: "Discovered", root: discoverGroup(entries, id, labels, run.selection) }).pipe(
+              Effect.andThen(walkGroup(entries, at))
+            )
+          }
         }))
       })
     case "Case":
@@ -496,6 +543,7 @@ const definesTests = (spec: Test.Spec<any>): boolean => {
       return definesTests(spec.spec)
     case "Multiple":
       return spec.specs.some(definesTests)
+    case "Dynamic":
     case "Case":
       return true
   }
@@ -622,6 +670,9 @@ export const summarize = <A>(summary: Summary<A>, event: TestEvent.Event<A>): Su
  *   and its `Scope` closes as soon as everything beneath has run. When it
  *   fails, nothing beneath runs and every test beneath fails with its cause
  *   and with what it recorded.
+ * - A dynamic suite ({@link Test.dynamic}) makes its specs when the run
+ *   reaches it, as setup runs, and the run discovers them then
+ *   (`TestEvent.Discovered`). When it fails to make them, the suite fails.
  * - `onEvent` sees every `TestEvent.Event` as it happens, starting with the
  *   tree of suites and tests of the specs, and which of them the run selected
  *   (`TestEvent.Discovered`); events from groups running at once interleave.
@@ -632,7 +683,7 @@ export const summarize = <A>(summary: Summary<A>, event: TestEvent.Event<A>): Su
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Test } from "effect/testing"
+ * import { Test, TestExecutor } from "effect/testing"
  *
  * const spec = Test.suite("math", [
  *   Test.test("adds", function*() {
@@ -641,7 +692,7 @@ export const summarize = <A>(summary: Summary<A>, event: TestEvent.Event<A>): Su
  * ])
  *
  * const program = Effect.gen(function*() {
- *   const summary = yield* Test.run(spec)
+ *   const summary = yield* TestExecutor.run(spec)
  *   summary.passed // => 1
  * })
  * ```

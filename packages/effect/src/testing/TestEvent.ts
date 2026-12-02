@@ -75,6 +75,7 @@ export const SuiteNode = Schema.TaggedStruct("Suite", {
   id: Schema.String,
   labels: Schema.Array(Schema.String),
   selected: Schema.Boolean,
+  dynamic: Schema.optional(Schema.Boolean),
   children: Schema.Array(Schema.suspend((): Schema.Codec<Node<TestAnnotation.Encoded>> => Node))
 })
 
@@ -82,6 +83,12 @@ export const SuiteNode = Schema.TaggedStruct("Suite", {
  * A suite of the tree of a run ({@link Discovered}): its `id` and `labels`,
  * as its events carry them, whether the run selected it, and its children in
  * order.
+ *
+ * **Details**
+ *
+ * A suite is `dynamic` while its children are still to be made
+ * (`Test.dynamic`): it has none, and is `selected` when the selection could
+ * pick a test it makes. A later {@link Discovered} gives it with its children.
  *
  * @stability unstable
  * @category events
@@ -133,6 +140,9 @@ export const Discovered = Schema.TaggedStruct("Discovered", {
  *
  * - It is the first event of a run, so a view can show every test from the
  *   start. `root` is the group of a file's specs, or the spec a run was given.
+ * - A dynamic suite (`Test.dynamic`) is discovered without children
+ *   ({@link SuiteNode}). When the run reaches it and it makes them, another
+ *   `Discovered` follows, whose `root` replaces the node of the same `id`.
  * - Each node has the `id` and `labels` its events carry: ids are positions
  *   in the whole spec.
  * - A test is `selected` when the selection picks it, and a suite when it

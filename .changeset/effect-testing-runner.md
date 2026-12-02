@@ -5,7 +5,7 @@
 
 Add a test runner to `effect/testing`, built from library modules:
 
-- `Test`: specs as a tree of static suites and tests, built with `Test.suite`, `Test.test` and `Test.fn`, and configured with aspects (`timeout`, `retries`, `repeats`, `eventually`, `failing`, `ignore`, `when`, `verify`, `debug`, `silent`, `diagnose`, `tag`, `seed`, `concurrent`, `aroundEach`, `aroundAll`, `provide`, `provideShared`, `live`, …).
+- `Test`: specs as a tree of suites and tests, built with `Test.suite`, `Test.test` and `Test.fn`, and suites made when the run reaches them (`Test.dynamic`), and configured with aspects (`timeout`, `retries`, `repeats`, `eventually`, `failing`, `ignore`, `when`, `verify`, `debug`, `silent`, `diagnose`, `tag`, `seed`, `concurrent`, `aroundEach`, `aroundAll`, `provide`, `provideShared`, `live`, …).
 - Property tests: `Test.check` checks that a property holds for values drawn from Schemas or `Arbitrary` values, shrinking the first it does not hold for (`Test.CheckError`), and `Test.prop` is a test of one property; values come from the test's seed, so `Test.seed` replays them.
 - `TestEnvironment`: the environment every test and setup gets afresh (`layer`: `TestClock`, `TestConsole`, `TestLogger`, `TestRandom`, `TestSystem`), and the live one (`live`), shared or made live by providing them.
 - `TestRandom`: a seeded random generator, a new seed for every run unless `Test.seed` sets it; a test that draws records its seed, and a failure is reported with it. Values can be fed (`feedInts`, `feedDoubles`).
@@ -13,7 +13,7 @@ Add a test runner to `effect/testing`, built from library modules:
 - `TestResult`: how a test ends, as Schemas: `Succeeded`, `Ignored`, or `Failed` with its cause.
 - `TestAnnotation`: values recorded on a test, keyed by the annotation, serialized with the codec of the transport they cross and read one at a time; a test and its services record more while it runs (`TestAnnotation.record`), such as its output.
 - `TestLogger`: a logger for tests, which records what a test logs as its output.
-- `TestEvent`: what happens while tests run, as Schemas, each with a timestamp: the tree of a run's suites and tests with what it selected (`Discovered`), suites and tests starting and ending, and the jobs of a run of files.
+- `TestEvent`: what happens while tests run, as Schemas, each with a timestamp: the tree of a run's suites and tests with what it selected (`Discovered`, again for each dynamic suite as it makes its tests), suites and tests starting and ending, and the jobs of a run of files.
 - `TestState`: the state of a run as its events build it, for any view: every file, suite and test with its status, result and timing, and its summary (`TestState.summarize`).
 - `TestExecutor`: executes specs in one process, as a stream of events, with selection, bail, and retries and repeats that run each attempt afresh.
 - `TestLoader`: the `Loader` service, on the host, which answers how a worker gets a module: imported natively (`External`) or evaluated from code (`Code`, in the format of Vite's module runner). On a worker, an `Importer` gets each test file as its loader answered, and a file's specs are its exports (`fromModule`).

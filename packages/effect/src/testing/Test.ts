@@ -6,9 +6,11 @@
  * - A {@link Spec} is a tree of a few cases: {@link Labeled} names a subtree,
  *   {@link Multiple} groups children, {@link Exec} sets how many children run
  *   at once, {@link Around} wraps a subtree in setup that runs once in a
- *   `Scope`, and {@link Case} is a test.
+ *   `Scope`, {@link Dynamic} makes its children when it runs, and
+ *   {@link Case} is a test.
  * - The tree is known as soon as it is built: every test in it exists before
- *   anything runs.
+ *   anything runs, but those of a {@link dynamic} suite, which exist once it
+ *   has made them.
  * - A test is an `Effect` that succeeds with a `TestResult.Success` or fails with
  *   a `TestResult.Failure`. {@link test} builds one from a body, and
  *   {@link suite} groups specs under a label.
@@ -95,7 +97,7 @@ const TypeId = "~effect/testing/Test/Spec"
  * @category models
  * @since 4.1.8
  */
-export type Spec<R = never> = Labeled<R> | Multiple<R> | Exec<R> | Around<R> | Case<R>
+export type Spec<R = never> = Labeled<R> | Multiple<R> | Exec<R> | Around<R> | Dynamic<R> | Case<R>
 
 /**
  * A named subtree.
@@ -148,6 +150,19 @@ export interface Around<out R = never> extends Spec.Proto<R> {
   readonly _tag: "Around"
   readonly setup: Effect.Effect<Context.Context<never>, TestResult.Failure, R | Scope.Scope>
   readonly spec: Spec<any>
+}
+
+/**
+ * A group whose children are made when the run reaches it, by an `Effect`
+ * that runs once, in a `Scope` that stays open until they have all run.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export interface Dynamic<out R = never> extends Spec.Proto<R> {
+  readonly _tag: "Dynamic"
+  readonly specs: Effect.Effect<ReadonlyArray<Spec<any>>, TestResult.Failure, R | Scope.Scope>
 }
 
 /**
@@ -234,6 +249,8 @@ const SpecProto = {
         return { _id: "Spec", _tag: this._tag, concurrency: this.concurrency, spec: Inspectable.toJson(this.spec) }
       case "Around":
         return { _id: "Spec", _tag: this._tag, spec: Inspectable.toJson(this.spec) }
+      case "Dynamic":
+        return { _id: "Spec", _tag: this._tag }
       case "Case":
         return {
           _id: "Spec",
@@ -292,6 +309,11 @@ export const setup = <ROut, R2, R>(
   spec: Spec<R>
 ): Spec<Exclude<R2, Scope.Scope> | Exclude<R, ROut>> =>
   make<Around<any>>({ _tag: "Around", setup: effect as Around<any>["setup"], spec })
+
+// A group of the specs `specs` makes when it runs
+const makeDynamic = <R>(
+  specs: Effect.Effect<ReadonlyArray<Spec<any>>, TestResult.Failure, R>
+): Spec<Exclude<R, Scope.Scope>> => make<Dynamic<any>>({ _tag: "Dynamic", specs })
 
 // A test case from an `Effect` that already reports a `Success` or a
 // `Failure`.
@@ -633,6 +655,65 @@ export const suite = <const S extends ReadonlyArray<Spec.Any>>(
   children: S
 ): Spec<Spec.Services<S[number]>> => labeled(label, multiple(children))
 
+/**
+ * Groups specs under a label, made when the run reaches them by `specs`: an
+ * `Effect`, or a generator function as `Effect.gen` takes, as ZIO's suites
+ * of an effect.
+ *
+ * **Details**
+ *
+ * - `specs` runs once, when the run reaches the suite, with an environment
+ *   of its own, as setup does, in a `Scope` that stays open until every spec
+ *   it made has run. Use it for tests that come from data only known then,
+ *   such as files or a service.
+ * - Until then the suite has no known tests: the run discovers them when they
+ *   are made (`TestEvent.Discovered`, for the suite). Selecting tests by tag
+ *   or name makes every dynamic suite that could hold them run `specs`.
+ * - When `specs` fails, the suite fails (`TestEvent.SuiteFailed`), and no
+ *   test runs.
+ * - Aspects apply to the specs it makes, as to any beneath. {@link ignore}
+ *   does not run `specs`: an ignored dynamic suite has no tests.
+ *
+ * **Example** (A test for each fixture)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Test } from "effect/testing"
+ *
+ * declare const listFixtures: Effect.Effect<ReadonlyArray<string>>
+ *
+ * export const fixtures = Test.dynamic("fixtures", function*() {
+ *   const names = yield* listFixtures
+ *   return names.map((name) => Test.test(name, Effect.void))
+ * }) satisfies Test.Spec<never>
+ * ```
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.1.8
+ */
+export const dynamic: {
+  <const S extends ReadonlyArray<Spec.Any>, E, R>(
+    label: string,
+    specs: Effect.Effect<S, E, R>
+  ): Spec<Exclude<R, Scope.Scope> | Spec.Services<S[number]>>
+  <Eff extends Effect.Effect<any, any, any>, const S extends ReadonlyArray<Spec.Any>>(
+    label: string,
+    specs: () => Generator<Eff, S, never>
+  ): Spec<
+    | Exclude<
+      [Eff] extends [never] ? never : [Eff] extends [Effect.Effect<infer _A, infer _E, infer R>] ? R : never,
+      Scope.Scope
+    >
+    | Spec.Services<S[number]>
+  >
+} = (
+  label: string,
+  specs:
+    | Effect.Effect<ReadonlyArray<Spec.Any>, unknown, any>
+    | (() => Generator<Effect.Effect<any, any, any>, ReadonlyArray<Spec.Any>, never>)
+): Spec<any> => labeled(label, makeDynamic(toFailure(typeof specs === "function" ? Effect.gen(specs) : specs)))
+
 // -----------------------------------------------------------------------------
 // Properties
 // -----------------------------------------------------------------------------
@@ -873,6 +954,7 @@ const transform = (
   cases: {
     readonly test: (self: Case<any>) => Spec<any>
     readonly around?: (self: Around<any>, spec: Spec<any>) => Spec<any>
+    readonly dynamic?: (self: Dynamic<any>) => Spec<any>
   }
 ): Spec<any> => {
   switch (self._tag) {
@@ -885,6 +967,15 @@ const transform = (
     case "Around": {
       const spec = transform(self.spec, cases)
       return cases.around ? cases.around(self, spec) : setup(self.setup, spec)
+    }
+    case "Dynamic": {
+      // what it makes is transformed when it makes it
+      const spec = makeDynamic(
+        Effect.map(self.specs, (specs) => specs.map((spec) => transform(spec, cases)))
+      ) as Dynamic<
+        any
+      >
+      return cases.dynamic ? cases.dynamic(spec) : spec
     }
     case "Case":
       return cases.test(self)
@@ -1203,7 +1294,7 @@ export const failing = (predicate: (failure: TestResult.Failure) => boolean = ()
 /**
  * Ignores every test beneath: none of them runs, and each reports
  * `TestResult.Ignored`. Setup beneath (`provideShared`, `aroundAll`) does not
- * run.
+ * run, and a {@link dynamic} suite beneath makes no tests.
  *
  * @stability unstable
  * @category aspects
@@ -1212,7 +1303,8 @@ export const failing = (predicate: (failure: TestResult.Failure) => boolean = ()
 export const ignore: Aspect = (self) =>
   transform(self, {
     test: (testCase) => updateCase(testCase, Effect.succeed(TestResult.ignored)),
-    around: (_, spec) => spec
+    around: (_, spec) => spec,
+    dynamic: () => multiple([])
   })
 
 /**
@@ -1348,7 +1440,8 @@ const buildLayer = <ROut, E, RIn>(
 /**
  * Gives each test beneath its own instance of `layer`, built in the test's
  * `Scope`. A failure to build it fails the test. Setup beneath
- * (`provideShared`, `aroundAll`) gets its own instance too.
+ * (`provideShared`, `aroundAll`) and {@link dynamic} suites get their own
+ * instance too.
  *
  * @stability unstable
  * @category layers
@@ -1362,7 +1455,8 @@ export const provide: {
     Effect.flatMap(buildLayer(layer), (context) => Effect.provide(effect, context))
   return transform(self, {
     test: (testCase) => updateCase(testCase, withLayer(testCase.test)),
-    around: (self, spec) => setup(withLayer(self.setup), spec)
+    around: (self, spec) => setup(withLayer(self.setup), spec),
+    dynamic: (self) => makeDynamic(withLayer(self.specs))
   })
 })
 

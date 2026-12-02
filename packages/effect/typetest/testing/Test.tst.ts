@@ -39,6 +39,23 @@ describe("Test.fn", () => {
   })
 })
 
+describe("Test.dynamic", () => {
+  it("needs the services of the Effect or generator function and of the specs it makes", () => {
+    expect(Test.dynamic("effect", A.useSync(() => [Test.test("b", B.useSync((b) => b.b))]))).type.toBe<Test.Spec<A | B>>()
+    expect(Test.dynamic("generator", function*() {
+      yield* A
+      yield* Effect.addFinalizer(() => Effect.void)
+      return [Test.test("c", C.useSync((c) => c.c)), Test.test("none", Effect.void)]
+    })).type.toBe<Test.Spec<A | C>>()
+    expect(Test.dynamic("nothing", Effect.succeed([Test.test("t", Effect.void)]))).type.toBe<Test.Spec<never>>()
+  })
+
+  it("rejects what does not make a list of specs", () => {
+    expect(Test.dynamic).type.not.toBeCallableWith("d", Effect.succeed(1))
+    expect(Test.dynamic).type.not.toBeCallableWith("d", [Test.test("t", Effect.void)])
+  })
+})
+
 describe("Test.check and Test.prop", () => {
   it("draws values of the shape of the arbitraries", () => {
     Test.check([Schema.Int, Arbitrary.schema(Schema.String)], (values) => {

@@ -102,7 +102,8 @@ export interface Suite {
  * - `failure` is the cause the file failed with (`TestEvent.FileFailed`).
  * - `root` is the tree of its suites and tests (`TestEvent.Discovered`),
  *   once its run reported it, for a view to nest them; `suites` and `tests`
- *   hold how each of them is going, by id, in the order of the tree.
+ *   hold how each of them is going, by id, in the order of the tree. A
+ *   dynamic suite (`Test.dynamic`) has no tests until the run discovers them.
  *
  * @stability unstable
  * @category models
@@ -181,39 +182,61 @@ const updateSuite = (file: File, suite: Suite): File => ({ ...file, suites: new 
 
 const updateTest = (file: File, test: Test): File => ({ ...file, tests: new Map(file.tests).set(test.id, test) })
 
+// `node` with the node of the same id as `replacement` replaced by it
+const replaceNode = (
+  node: TestEvent.Node<TestAnnotation.Encoded>,
+  replacement: TestEvent.Node<TestAnnotation.Encoded>
+): TestEvent.Node<TestAnnotation.Encoded> => {
+  if (node.id === replacement.id) return replacement
+  if (node._tag === "Test") return node
+  const isAbove = node.id === "" || replacement.id.startsWith(`${node.id}/`)
+  return isAbove ? { ...node, children: node.children.map((child) => replaceNode(child, replacement)) } : node
+}
+
 const onFileEvent = (file: File, { codecFor, event }: TestEvent.FileEvent): File => {
   switch (event._tag) {
     case "Discovered": {
-      const suites = new Map(file.suites)
-      const tests = new Map(file.tests)
-      const add = (node: TestEvent.Node<TestAnnotation.Encoded>): void => {
+      // the first is the whole tree; a later one, a dynamic suite with its children
+      const root = file.root === undefined ? event.root : replaceNode(file.root, event.root)
+      const suites = new Map<string, Suite>()
+      const tests = new Map<string, Test>()
+      // in the order of the tree, keeping how each suite and test outside the new nodes is going
+      const add = (node: TestEvent.Node<TestAnnotation.Encoded>, isNew: boolean): void => {
         const status = node.selected ? "pending" : "excluded"
         if (node._tag === "Test") {
-          tests.set(node.id, {
+          const test = isNew ? undefined : file.tests.get(node.id)
+          tests.set(
+            node.id,
+            test ?? {
+              id: node.id,
+              labels: node.labels,
+              status,
+              result: undefined,
+              annotations: node.annotations,
+              codecFor,
+              startedAt: undefined,
+              endedAt: undefined,
+              duration: undefined
+            }
+          )
+          return
+        }
+        const suite = isNew ? undefined : file.suites.get(node.id)
+        suites.set(
+          node.id,
+          suite ?? {
             id: node.id,
             labels: node.labels,
             status,
-            result: undefined,
-            annotations: node.annotations,
-            codecFor,
+            failure: undefined,
             startedAt: undefined,
-            endedAt: undefined,
-            duration: undefined
-          })
-          return
-        }
-        suites.set(node.id, {
-          id: node.id,
-          labels: node.labels,
-          status,
-          failure: undefined,
-          startedAt: undefined,
-          endedAt: undefined
-        })
-        node.children.forEach(add)
+            endedAt: undefined
+          }
+        )
+        for (const child of node.children) add(child, isNew || child === event.root)
       }
-      add(event.root)
-      return { ...file, root: event.root, suites, tests }
+      add(root, root === event.root)
+      return { ...file, root, suites, tests }
     }
     case "SuiteStarted":
       return updateSuite(file, {
