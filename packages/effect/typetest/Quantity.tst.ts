@@ -431,3 +431,15 @@ describe("Quantity.merge of codecs", () => {
     expect(Quantity.merge).type.toBeCallableWith(fr, Physics)
   })
 })
+
+describe("Quantity reading in any case", () => {
+  const Prefixes = Quantity.vocabulary({ length: { m: 0, M: 6 } })
+  const Plain = Quantity.vocabulary({ length: { m: 0, km: 3 } })
+  it("does not compile for symbols that differ only by case", () => {
+    expect(Quantity.codec).type.not.toBeCallableWith(Prefixes, { read: { anyCase: true } })
+    expect(Quantity.decoder).type.not.toBeCallableWith(Prefixes, { read: { anyCase: true } })
+    expect(Quantity.codec).type.toBeCallableWith(Prefixes, { read: { anyCase: false } })
+    expect(Quantity.codec).type.toBeCallableWith(Plain, { read: { anyCase: true } })
+    expect(Quantity.makeCodec).type.toBeCallableWith(Prefixes, { read: { anyCase: true } })
+  })
+})

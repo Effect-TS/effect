@@ -546,3 +546,63 @@ describe("writing grouped amounts", () => {
     )
   })
 })
+
+describe("Quantity reading options anyCase and compound", () => {
+  const Lengths = Quantity.vocabulary({ length: { mm: -3, cm: -2, m: 0, km: 3 }, money: { EUR: 0, "k€": 3 } })
+  const read = (options: Quantity.ReadOptions, vocabulary: Quantity.Vocabulary<any> = Lengths) =>
+    Result.getOrThrow(Quantity.makeCodec(vocabulary, { read: options }))
+  const text = (input: string, codec: Quantity.Codec<any>) =>
+    Result.match(Result.flatMap(Quantity.decode(input, codec), (q) => Quantity.encode(q, codec)), {
+      onSuccess: (written) => written,
+      onFailure: (e) => e.message
+    })
+
+  it("reads units in any case when asked", () => {
+    const codec = read({ anyCase: true })
+    strictEqual(text("12 eur", codec), "12 EUR")
+    strictEqual(text("3 KM", codec), "3 km")
+    strictEqual(text("3 K€", codec), "3 k€")
+    assertTrue(Result.isFailure(Quantity.decode("12 eur", read({}))))
+  })
+
+  it("refuses any case for a vocabulary with units differing only by case", () => {
+    const Prefixes = Quantity.vocabulary({ length: { m: 0, M: 6 } })
+    const codec = Quantity.makeCodec(Prefixes, { read: { anyCase: true } })
+    assertTrue(Result.isFailure(codec))
+    assertTrue(Result.isSuccess(Quantity.makeCodec(Prefixes, { read: { anyCase: false } })))
+    // two symbols of one unit may differ by case
+    assertTrue(
+      Result.isSuccess(
+        Quantity.makeCodec(Quantity.vocabulary({ volume: { L: -3, l: -3 } }), { read: { anyCase: true } })
+      )
+    )
+  })
+
+  it("reads a compound amount as the exact sum of its parts in the last unit", () => {
+    const codec = read({ compound: true })
+    strictEqual(text("1 km 200 m", codec), "1200 m")
+    strictEqual(text("1 km 2 m 5 cm", codec), "100205 cm")
+    strictEqual(text("-1 km 200 m", codec), "-1200 m")
+    strictEqual(text("-0 km 200 m", codec), "-200 m")
+    strictEqual(text("1.5 km 20 m", codec), "1520 m")
+    strictEqual(text("12 km", codec), "12 km")
+    for (const bad of ["200 m 1 km", "1 m 2 m", "1 km 2 EUR", "1 km 200"]) {
+      assertTrue(Result.isFailure(Quantity.decode(bad, codec)), bad)
+    }
+    assertTrue(Result.isFailure(Quantity.decode("1 km 200 m", read({}))))
+  })
+
+  it("agrees with sums of the parts", () => {
+    const codec = read({ compound: true })
+    const km = fc.integer({ min: -1000, max: 1000 })
+    const m = fc.integer({ min: 0, max: 999 })
+    fc.assert(
+      fc.property(km, m, (a, b) => {
+        const read = Result.getOrThrow(Quantity.decode(`${a} km ${b} m`, codec))
+        const sign = a < 0 ? -1 : 1
+        const expected = Quantity.decodeUnsafe(`${a * 1000 + sign * b} m`, Lengths)
+        assertTrue(Equal.equals(read, expected))
+      })
+    )
+  })
+})

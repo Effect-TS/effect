@@ -662,6 +662,8 @@ class Lexicon extends internal.Value {
   // Parse results by input, bounded, made on the first read: units and quantities are immutable, so they are shared
   parsedUnits: Map<string, Result.Result<Unit, QuantityError>> | undefined = undefined
   parsedQuantities: Map<string, Result.Result<Quantity, QuantityError>> | undefined = undefined
+  // Tokens by their lower case, for codecs reading units in any case; made on first use
+  folded: Map<string, Unit> | undefined = undefined
   // How numbers are written and read, and its pattern for amounts
   readonly notation: Notation
   readonly largestScale: number
@@ -941,6 +943,20 @@ const sameNotation = (x: Notation, y: Notation): boolean =>
     (x.read === y.read || JSON.stringify(x.read) === JSON.stringify(y.read))
   )
 
+// Tokens of different units that differ only by letter case: a codec reading in any case cannot tell them apart
+const caseCollision = (tokens: ReadonlyMap<string, Unit>): string | undefined => {
+  const seen = new Map<string, readonly [string, Unit]>()
+  for (const [token, unit] of tokens) {
+    const key = token.toLowerCase()
+    const other = seen.get(key)
+    if (other !== undefined && other[1] !== unit && !UnitEquivalence(other[1], unit)) {
+      return `${JSON.stringify(other[0])} and ${JSON.stringify(token)} differ only by case`
+    }
+    if (other === undefined) seen.set(key, [token, unit])
+  }
+  return undefined
+}
+
 const mergeLexicons = (self: Lexicon, that: Lexicon): Lexicon => {
   const fail = (message: string): never => invalid(`Invalid Vocabulary: ${message}`)
   // The one conflict rebuilding would hide: a symbol naming two units
@@ -974,6 +990,8 @@ const mergeLexicons = (self: Lexicon, that: Lexicon): Lexicon => {
   }
   // Every other rule (aliases, symbols named as dimensions) is checked as for any definition
   const merged = buildVocabulary(definition)
+  const collision = notation.read.anyCase ? caseCollision(merged.tokens) : undefined
+  if (collision !== undefined) fail(`units are read in any case, but ${collision}`)
   return notation === plain ? merged : new Lexicon(merged.dimensions, merged.tokens, merged.names, notation, merged)
 }
 
@@ -1158,6 +1176,14 @@ export type DecoderOptions = Pick<CodecOptions, keyof Marks | "read">
  * - `parentheses`: a negative amount in parentheses, around the amount or the
  *   whole text, `(12.50) €`, `(€12.50)`; always read when the codec writes
  *   negatives so. Off in both predefined readings, since it changes the sign.
+ * - `anyCase`: units in any letter case, `12 eur` for `12 EUR`. A vocabulary
+ *   where two units differ only by case, as `m` and `M`, cannot have it:
+ *   `makeCodec` fails. Built by `codec` or `decoder`, a codec of a vocabulary
+ *   with any two symbols differing only by case does not compile, even of one
+ *   unit, as `L` and `l`: types cannot tell. Off in both predefined readings.
+ * - `compound`: an amount in parts of one dimension, units decreasing,
+ *   `1 km 200 m`, read as their exact sum in the last unit; a sign only before
+ *   the first part. Off in both predefined readings.
  * - `excessDecimals`: what to do with more decimals than the codec's
  *   precision writes for the dimension, in the unit written: `"keep"` them
  *   (exact, the default), `"reject"` the text, or `"round"` them by the
@@ -1186,6 +1212,8 @@ export interface ReadOptions {
   readonly unitless?: boolean | undefined
   readonly unitBefore?: boolean | undefined
   readonly parentheses?: boolean | undefined
+  readonly anyCase?: boolean | undefined
+  readonly compound?: boolean | undefined
   readonly maximumExponent?: number | undefined
   readonly maximumLength?: number | undefined
 }
@@ -1248,6 +1276,8 @@ export const readings: {
     unitless: true,
     unitBefore: true,
     parentheses: false,
+    anyCase: false,
+    compound: false,
     maximumExponent: 1000,
     maximumLength: 1000
   },
@@ -1267,6 +1297,8 @@ export const readings: {
     unitless: true,
     unitBefore: false,
     parentheses: false,
+    anyCase: false,
+    compound: false,
     maximumExponent: 1000,
     maximumLength: 1000
   }
@@ -1436,6 +1468,8 @@ const buildCodec = (lexicon: Lexicon, options: CodecOptions): Lexicon => {
   } else if (unit !== "as-is" && unit !== "compact" && unit !== "base") {
     fail(`invalid unit choice ${JSON.stringify(unit)}`)
   }
+  const collision = notation.read.anyCase ? caseCollision(lexicon.tokens) : undefined
+  if (collision !== undefined) fail(`units are read in any case, but ${collision}`)
   return new Lexicon(lexicon.dimensions, lexicon.tokens, lexicon.names, notation, lexicon)
 }
 
@@ -1475,7 +1509,20 @@ type AtMost<M extends number, S extends number> = `${S}` extends `-${string}` ? 
   : false
 
 // What `precision` and `unit` say of dimensions must be about the vocabulary's: checked against its units
+// Symbols that differ only by letter case: a codec reading units in any case could not tell them apart
+type CaseCollisions<Units> = {
+  [K in keyof Units & string]: {
+    [J in Exclude<keyof Units & string, K>]: Lowercase<J> extends Lowercase<K> ? K : never
+  }[
+    Exclude<keyof Units & string, K>
+  ]
+}[keyof Units & string]
+
 type UnitsCheck<Units, O> =
+  & Problem<
+    "symbols differ only by case: build a codec reading units in any case with makeCodec",
+    O extends { readonly read: { readonly anyCase: true } } ? CaseCollisions<Units> : never
+  >
   & Problem<
     "preferred unit of another dimension",
     O extends { readonly unit: infer P } ? P extends string ? never : MismatchedPreferences<Units, P> : never
@@ -1695,7 +1742,7 @@ export const decoder: {
   ): <Units extends UnitTable, M extends Marks>(base: Codec<Units, M>) => Decoder<Units, MarksOf<M, O>>
   <Units extends UnitTable, M extends Marks, const O extends DecoderOptions>(
     base: Codec<Units, M>,
-    options: O & CodecCheck<UnitTable, O>
+    options: O & CodecCheck<Units, O>
   ): Decoder<Units, MarksOf<M, O>>
 } = dual(
   (args) => isVocabulary(args[0]),
@@ -1937,7 +1984,52 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
   }
   const simple = readSimple(lexicon, input)
   if (simple !== undefined) return simple
+  if (read.compound) {
+    const parts = compoundParts(input)
+    if (parts !== undefined) return readCompound(lexicon, parts, input)
+  }
+  return readSingle(lexicon, input)
+}
+
+// A compound amount: parts split where a unit is followed by spaces then a digit, `1 km 200 m`
+const compoundParts = (input: string): Array<string> | undefined => {
+  const parts = input.trim().split(/(?<=[^\d\s.,'’])\s+(?=\d)/u)
+  return parts.length > 1 ? parts : undefined
+}
+
+// Parts of one dimension, units decreasing, summed exactly in the last unit; the first part's sign is the whole's
+const readCompound = (lexicon: Lexicon, parts: ReadonlyArray<string>, shown: string): Quantity => {
+  const values = parts.map((part) => readMatched(lexicon, part, part) as QuantityImpl)
+  const first = values[0]
+  // From the text, so that `-0 km 200 m` is negative
+  const head = parts[0].charCodeAt(0)
+  const negative = head === 45 || head === 0x2212
+  let total = values[values.length - 1]
+  for (let i = values.length - 1; i > 0; i--) {
+    const smaller = values[i]
+    const larger = values[i - 1]
+    if (Dimension.isDimensionless(larger.unit.dimension) || Dimension.isDimensionless(smaller.unit.dimension)) {
+      return invalid(`each part of ${JSON.stringify(shown)} needs a unit`)
+    }
+    if (!Dimension.Equivalence(larger.unit.dimension, smaller.unit.dimension)) {
+      return invalid(`the parts of ${JSON.stringify(shown)} are of different dimensions`)
+    }
+    if (!(larger.unit.scale > smaller.unit.scale)) {
+      return invalid(`the units of ${JSON.stringify(shown)} must decrease`)
+    }
+  }
+  // The parts after the first carry no sign: they add to its magnitude
+  for (let i = values.length - 2; i > 0; i--) total = add(total, values[i], false) as QuantityImpl
+  return add(negative ? negateImpl(total) : total, first, false)
+}
+
+const negateImpl = (self: QuantityImpl): QuantityImpl =>
+  unchecked(self.unit, negateDigits(self.digits), self.exponent) as QuantityImpl
+
+// One amount: rearranged when the codec reads a unit before it or parentheses, then matched
+const readSingle = (lexicon: Lexicon, input: string): Quantity => {
   const notation = lexicon.notation
+  const read = notation.read
   // Only codecs that read these forms pay for looking for them
   if (read.unitBefore || read.parentheses || notation.position === "before" || notation.negative === "parentheses") {
     const text = rearranged(notation, input)
@@ -1993,7 +2085,19 @@ const readMatched = (lexicon: Lexicon, input: string, shown: string): Quantity =
 }
 
 const readToken = (lexicon: Lexicon, token: string): Unit =>
-  lexicon.tokens.get(token) ?? invalid(`unknown unit ${JSON.stringify(token)}`)
+  lexicon.tokens.get(token) ??
+    (lexicon.notation.read.anyCase ? foldedTokens(lexicon).get(token.toLowerCase()) : undefined) ??
+    invalid(`unknown unit ${JSON.stringify(token)}`)
+
+const foldedTokens = (lexicon: Lexicon): Map<string, Unit> => {
+  if (lexicon.folded !== undefined) return lexicon.folded
+  const folded = new Map<string, Unit>()
+  for (const [token, unit] of lexicon.tokens) {
+    const key = token.toLowerCase()
+    if (!folded.has(key)) folded.set(key, unit)
+  }
+  return lexicon.folded = folded
+}
 
 const readExponent = (input: string): number =>
   internal.readExponent(input) ?? invalid(`invalid exponent ${JSON.stringify(input)}`)
