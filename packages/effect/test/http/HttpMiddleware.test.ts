@@ -714,23 +714,25 @@ describe("HttpMiddleware", () => {
           const app = Effect.sync(() => {
             handled++
             return HttpServerResponse.text("ok")
-          }).pipe(HttpMiddleware.rateLimit({
+          })
+          // Passed as server middleware, so a rejection skips the app entirely.
+          const middleware = HttpMiddleware.rateLimit({
             limiter,
             algorithm,
             limit: 20,
             window: "1 minute",
             key: (request) => Effect.succeed(`login:${Option.getOrElse(request.peerAddress, () => "unknown")}`),
             exceededResponse: () => HttpServerResponse.text("slow down", { status: 429 })
-          }))
+          })
 
           const allowed = []
           for (let i = 0; i < 20; i++) {
-            allowed.push(yield* serve(app, "203.0.113.9"))
+            allowed.push(yield* serve(app, "203.0.113.9", middleware))
           }
           // Retry-After and RateLimit-Reset round up to whole seconds.
           yield* TestClock.adjust("500 millis")
-          const rejected = yield* serve(app, "203.0.113.9")
-          const otherPeer = yield* serve(app, "198.51.100.7")
+          const rejected = yield* serve(app, "203.0.113.9", middleware)
+          const otherPeer = yield* serve(app, "198.51.100.7", middleware)
 
           assert.strictEqual(handled, 21)
           assert.deepStrictEqual(
@@ -757,27 +759,6 @@ describe("HttpMiddleware", () => {
           assert.strictEqual(otherPeer.status, 200)
         }).pipe(Effect.provide(RateLimiter.layerStoreMemory))
     )
-
-    it.effect("adds headers to a rejection when passed as server middleware", () =>
-      Effect.gen(function*() {
-        const limiter = yield* RateLimiter.make
-        const middleware = HttpMiddleware.rateLimit({ limiter, limit: 1, window: "1 minute", key: () => "login" })
-        const app = Effect.succeed(HttpServerResponse.text("ok"))
-
-        yield* serve(app, "203.0.113.9", middleware)
-        const rejected = yield* serve(app, "203.0.113.9", middleware)
-
-        assert.deepStrictEqual(
-          [
-            rejected.status,
-            rejected.headers["ratelimit-limit"],
-            rejected.headers["ratelimit-remaining"],
-            rejected.headers["ratelimit-reset"],
-            rejected.headers["retry-after"]
-          ],
-          [429, "1", "0", "60", "60"]
-        )
-      }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("omits time headers when the window never resets", () =>
       Effect.gen(function*() {
