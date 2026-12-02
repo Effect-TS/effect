@@ -18,6 +18,7 @@ import * as Duration from "./Duration.ts"
 import type { Effect } from "./Effect.ts"
 import type { Exit } from "./Exit.ts"
 import { constUndefined, constVoid, dual, identity } from "./Function.ts"
+import { withFiberSucceed } from "./internal/core.ts"
 import * as InternalEffect from "./internal/effect.ts"
 import { FiberRuntimeMetricsKey as InternalFiberRuntimeMetricsKey } from "./internal/fiberCachedKeys.ts"
 import * as InternalRecord from "./internal/record.ts"
@@ -2693,11 +2694,7 @@ export const timer = (name: string, options?: {
  */
 export const value = <Input, State>(
   self: Metric<Input, State>
-): Effect<State> =>
-  InternalEffect.flatMap(
-    InternalEffect.context(),
-    (context) => InternalEffect.sync(() => self.valueUnsafe(context))
-  )
+): Effect<State> => withFiberSucceed((fiber) => self.valueUnsafe(fiber.context))
 
 /**
  * Modifies the metric with the specified input.
@@ -2748,11 +2745,7 @@ export const modify: {
 } = dual<
   <Input>(input: Input) => <State>(self: Metric<Input, State>) => Effect<void>,
   <Input, State>(self: Metric<Input, State>, input: Input) => Effect<void>
->(2, (self, input) =>
-  InternalEffect.flatMap(
-    InternalEffect.context(),
-    (context) => InternalEffect.sync(() => self.modifyUnsafe(input, context))
-  ))
+>(2, (self, input) => withFiberSucceed((fiber) => self.modifyUnsafe(input, fiber.context)))
 
 /**
  * Updates the metric with the specified input.
@@ -2813,8 +2806,7 @@ export const update: {
   <Input, State>(self: Metric<Input, State>, input: Input) => Effect<void>
 >(
   2,
-  (self, input) =>
-    InternalEffect.contextWith((services) => InternalEffect.sync(() => self.updateUnsafe(input, services)))
+  (self, input) => withFiberSucceed((fiber) => self.updateUnsafe(input, fiber.context))
 )
 
 /**
@@ -2881,7 +2873,7 @@ export interface Registration {
  * @since 4.0.6
  */
 export const remove = <Input, State>(self: Metric<Input, State>): Effect<void> =>
-  InternalEffect.contextWith((context) => InternalEffect.sync(() => removeUnsafe(self, context)))
+  withFiberSucceed((fiber) => removeUnsafe(self, fiber.context))
 
 /**
  * Removes the series of a metric for the attributes in the provided `Context`
@@ -3176,9 +3168,8 @@ export const withAttributes: {
  * @category snapshotting
  * @since 2.0.0
  */
-export const snapshot: Effect<ReadonlyArray<Metric.Snapshot>> = InternalEffect.map(
-  InternalEffect.context(),
-  (context) => snapshotUnsafe(context)
+export const snapshot: Effect<ReadonlyArray<Metric.Snapshot>> = withFiberSucceed((fiber) =>
+  snapshotUnsafe(fiber.context)
 )
 
 /**
@@ -3236,8 +3227,8 @@ export const snapshot: Effect<ReadonlyArray<Metric.Snapshot>> = InternalEffect.m
  * @category formatting
  * @since 4.0.0
  */
-export const dump: Effect<string> = InternalEffect.flatMap(InternalEffect.context(), (context) => {
-  const metrics = snapshotUnsafe(context)
+export const dump: Effect<string> = withFiberSucceed((fiber) => {
+  const metrics = snapshotUnsafe(fiber.context)
   if (metrics.length > 0) {
     const maxNameLength = metrics.reduce((max, metric) => {
       const length = metric.id.length
@@ -3266,9 +3257,9 @@ export const dump: Effect<string> = InternalEffect.flatMap(InternalEffect.contex
         renderState(metric)
       ).join("\n")
     ).join("\n")
-    return InternalEffect.succeed(rendered)
+    return rendered
   }
-  return InternalEffect.succeed("")
+  return ""
 })
 
 /**
