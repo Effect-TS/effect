@@ -120,28 +120,6 @@ export const override = (self: Settings, overrides: Overrides | undefined): Sett
     ? self
     : { ...self, ...overrides, env: overrides.env === undefined ? self.env : { ...self.env, ...overrides.env } }
 
-// The variables of a test's settings, as a provider: those set, and those
-// unset (`null`), which hide the provider in place
-interface EnvProvider {
-  readonly provider: ConfigProvider.ConfigProvider
-  readonly unset: ReadonlySet<string>
-}
-const envProviders = new WeakMap<Settings["env"], EnvProvider>()
-const envProviderOf = (env: Settings["env"]): EnvProvider => {
-  let cached = envProviders.get(env)
-  if (cached === undefined) {
-    const set: Record<string, string> = {}
-    const unset = new Set<string>()
-    for (const [name, value] of Object.entries(env)) {
-      if (value === null) unset.add(name)
-      else set[name] = value
-    }
-    cached = { provider: ConfigProvider.fromEnvRecord(set), unset }
-    envProviders.set(env, cached)
-  }
-  return cached
-}
-
 /**
  * Provides a `ConfigProvider` that reads the environment variables of the
  * settings of the test reading them (`env`), then the `ConfigProvider` in
@@ -158,12 +136,15 @@ export const layerConfigProvider: Layer.Layer<never> = Layer.effect(
     Effect.service(ConfigProvider.ConfigProvider),
     (fallback) =>
       ConfigProvider.make((path) =>
-        Effect.flatMap(Effect.service(CurrentSettings), (settings) => {
-          const { provider, unset } = envProviderOf(settings.env)
+        Effect.flatMap(Effect.service(CurrentSettings), ({ env }) => {
+          // a variable set to `null` is missing, rather than read from `fallback`
+          if (env[path.map(String).join("_")] === null) return Effect.undefined
+          const set = Object.fromEntries(
+            Object.entries(env).flatMap(([name, value]) => value === null ? [] : [[name, value] as const])
+          )
           return Effect.flatMap(
-            provider.load(path),
-            (node) =>
-              node !== undefined || unset.has(path.map(String).join("_")) ? Effect.succeed(node) : fallback.load(path)
+            ConfigProvider.fromEnvRecord(set).load(path),
+            (node) => node === undefined ? fallback.load(path) : Effect.succeed(node)
           )
         })
       )
