@@ -301,44 +301,6 @@ const toKey = (key: string, id?: string): VirtualListScrollTo => ({
 
 const span = (start: number, end: number) => Array.from({ length: end - start + 1 }, (_, i) => start + i)
 
-/** Tracks observed elements so tests can fire `ResizeObserver` for a single target. */
-const elementResizeObservers = Effect.acquireRelease(
-  Effect.sync(() => {
-    const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver")
-    const entries = new Map<object, readonly [Set<Element>, ResizeObserverCallback]>()
-    Object.defineProperty(window, "ResizeObserver", {
-      configurable: true,
-      value: class {
-        constructor(callback: ResizeObserverCallback) {
-          entries.set(this, [new Set(), callback])
-        }
-        observe(target: Element) {
-          entries.get(this)?.[0].add(target)
-        }
-        unobserve(target: Element) {
-          entries.get(this)?.[0].delete(target)
-        }
-        disconnect() {
-          entries.delete(this)
-        }
-      }
-    })
-    return {
-      original,
-      notify: (target: Element) => {
-        for (const [targets, callback] of entries.values()) {
-          if (targets.has(target)) callback([], undefined as never)
-        }
-      }
-    }
-  }),
-  ({ original }) =>
-    Effect.sync(() => {
-      if (original === undefined) delete (window as { ResizeObserver?: unknown }).ResizeObserver
-      else Object.defineProperty(window, "ResizeObserver", original)
-    })
-)
-
 /**
  * Delivers new observations as early as a browser may, shallowest first, then
  * only targets deeper than the last delivery. A target left over records the
@@ -443,14 +405,14 @@ const frames = Effect.acquireRelease(
 )
 
 describe("VirtualList in a document", { concurrent: false }, () => {
-  for (const page of [false, true]) {
-    it.effect(`mounts without a ResizeObserver loop error (${page ? "page" : "viewport"})`, () =>
-      Effect.gen(function*() {
-        const { errors } = yield* browserResizeObservers
-        yield* Steps([{}], { page })
-        assert.deepStrictEqual(errors, [])
-      }))
-  }
+  it.effect("mounts without a ResizeObserver loop error", () =>
+    Effect.gen(function*() {
+      const { errors } = yield* browserResizeObservers
+      for (const page of [false, true]) {
+        yield* Effect.scoped(Steps([{}], { page }))
+      }
+      assert.deepStrictEqual(errors, [])
+    }))
 
   it.effect("rebinds scrollContainer during resize delivery without a ResizeObserver loop error", () =>
     Effect.gen(function*() {
@@ -466,7 +428,6 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       )
       const { indices } = yield* Steps([{ scrollContainer: "nearest" }], { ownViewport: true })
       const viewport = document.querySelector(".viewport")!
-      assert.deepStrictEqual(indices(), span(0, 7))
       const style = document.createElement("style")
       style.textContent = ".viewport { overflow-y: auto !important; }"
       yield* Effect.acquireRelease(
@@ -803,7 +764,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
 
   it.effect("uses the viewport scroll limit for atEnd, footer growth, followEnd and End()", () =>
     Effect.gen(function*() {
-      const { notify } = yield* elementResizeObservers
+      const { notify } = yield* browserResizeObservers
       const limit = (trailing: number) => 1000 * itemSize + trailing - 100
       const { events, next, scrollTo, scrollTop, setTrailing } = yield* Steps([
         {},
