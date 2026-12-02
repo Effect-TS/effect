@@ -5,7 +5,8 @@
  * `OAuth` provides the client service for authorization requests with PKCE,
  * callbacks, token requests, and revocation. `Oidc` extends it with ID token
  * verification and UserInfo. `ClientAuth` authenticates the client to the
- * token and revocation endpoints, and every failure is an `OAuthError`.
+ * token and revocation endpoints, `Dpop` signs RFC 9449 proof-of-possession
+ * headers, and every failure is an `OAuthError`.
  *
  * @stability unstable
  * @since 4.2.0
@@ -18,6 +19,12 @@
  * @since 4.2.0
  */
 export * as ClientAuth from "./ClientAuth.ts"
+
+/**
+ * @stability unstable
+ * @since 4.2.0
+ */
+export * as Dpop from "./Dpop.ts"
 
 /**
  * @stability unstable

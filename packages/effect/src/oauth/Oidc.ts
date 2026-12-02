@@ -56,12 +56,16 @@ import * as Layer from "../Layer.ts"
 import type * as Redacted from "../Redacted.ts"
 import * as Schema from "../Schema.ts"
 import * as Scope from "../Scope.ts"
+import type * as Dpop from "./Dpop.ts"
 import { fromConfig } from "./internal/config.ts"
 import {
   cacheSuccess,
+  dpopNonce,
+  hasDpopNonceChallenge,
   httpFailure,
   isRecord,
   matchesIssuer,
+  nonceCache,
   readJson,
   requestFailed,
   reservedParameter,
@@ -168,6 +172,7 @@ export class Client extends Context.Service<
       readonly redirectUri: string
       readonly scopes?: ReadonlyArray<string> | undefined
       readonly maxAge?: Duration.Input | undefined
+      readonly dpop?: Dpop.Signer | undefined
       readonly parameters?: UrlParams.Input | undefined
     }) => Effect.Effect<{ readonly url: URL; readonly transaction: OAuth.Transaction }, OAuthError.OAuthError>
     /**
@@ -176,7 +181,8 @@ export class Client extends Context.Service<
      */
     readonly callback: (
       transaction: OAuth.Transaction,
-      params: OAuth.CallbackInput
+      params: OAuth.CallbackInput,
+      options?: { readonly dpop?: Dpop.Signer | undefined }
     ) => Effect.Effect<OAuth.Tokens & { readonly claims: IdTokenClaims }, OAuthError.OAuthError>
     /**
      * Refreshes tokens and verifies any returned ID token for this client.
@@ -186,6 +192,7 @@ export class Client extends Context.Service<
       refreshToken: string | Redacted.Redacted<string>,
       options?: {
         readonly scopes?: ReadonlyArray<string> | undefined
+        readonly dpop?: Dpop.Signer | undefined
         readonly parameters?: UrlParams.Input | undefined
       }
     ) => Effect.Effect<OAuth.Tokens & { readonly claims?: IdTokenClaims | undefined }, OAuthError.OAuthError>
@@ -211,7 +218,10 @@ export class Client extends Context.Service<
      */
     readonly userInfo: (
       accessToken: string | Redacted.Redacted<string>,
-      options?: { readonly subject?: string | undefined }
+      options?: {
+        readonly subject?: string | undefined
+        readonly dpop?: Dpop.Signer | undefined
+      }
     ) => Effect.Effect<UserInfo, OAuthError.OAuthError>
   }
 >()("effect/oauth/Oidc/Client") {}
@@ -268,7 +278,9 @@ export const make = Effect.fnUntraced(function*<R = never>(
   const scope = yield* Effect.scope
   const audiences = [options.clientId, ...(options.audiences ?? [])]
   const clockTolerance = Duration.toMillis(options.clockTolerance ?? "30 seconds")
+  const defaultDpop = options.dpop
   const isIssuer = options.isIssuer
+  const userInfoNonces = nonceCache()
 
   const keySet: Effect.Effect<Jwks.Jwks["Service"], OAuthError.OAuthError> = options.jwks !== undefined
     ? Effect.succeed(options.jwks)
@@ -364,6 +376,7 @@ export const make = Effect.fnUntraced(function*<R = never>(
       const { transaction, url } = yield* oauth.authorize({
         redirectUri: authorizeOptions.redirectUri,
         scopes: ["openid", ...(authorizeOptions.scopes ?? []).filter((scope) => scope !== "openid")],
+        dpop: authorizeOptions.dpop,
         parameters: [
           ["nonce", nonce],
           ...(maxAge === undefined ? [] : [["max_age", String(maxAge)] as const]),
@@ -372,8 +385,8 @@ export const make = Effect.fnUntraced(function*<R = never>(
       })
       return { url, transaction: maxAge === undefined ? { ...transaction, nonce } : { ...transaction, nonce, maxAge } }
     }),
-    callback: Effect.fnUntraced(function*(transaction, params) {
-      const tokens = yield* oauth.callback(transaction, params)
+    callback: Effect.fnUntraced(function*(transaction, params, callbackOptions) {
+      const tokens = yield* oauth.callback(transaction, params, callbackOptions)
       if (tokens.idToken === undefined) return yield* verificationFailed("The token response has no ID token")
       const claims = yield* verify(tokens.idToken, {
         nonce: transaction.nonce,
@@ -397,11 +410,30 @@ export const make = Effect.fnUntraced(function*<R = never>(
       if (server.userinfo_endpoint === undefined) {
         return yield* requestFailed("userinfo", "The authorization server has no UserInfo endpoint")
       }
-      const response = yield* httpClient.execute(
-        HttpClientRequest.get(server.userinfo_endpoint, { acceptJson: true }).pipe(
-          HttpClientRequest.bearerToken(accessToken)
-        )
-      ).pipe(Effect.mapError(httpFailure("userinfo")))
+      const signer = userInfoOptions?.dpop ?? defaultDpop
+      const baseRequest = HttpClientRequest.get(server.userinfo_endpoint, { acceptJson: true })
+      const send = Effect.fnUntraced(function*(nonce: string | undefined) {
+        const request = signer === undefined
+          ? HttpClientRequest.bearerToken(baseRequest, accessToken)
+          : yield* signer.authorize(baseRequest, accessToken, { nonce })
+        const response = yield* httpClient.execute(request).pipe(Effect.mapError(httpFailure("userinfo")))
+        const nextNonce = signer === undefined ? undefined : dpopNonce(response.headers)
+        if (signer !== undefined && nextNonce !== undefined) {
+          userInfoNonces.set(signer.thumbprint, nextNonce)
+        }
+        return { response, nextNonce }
+      })
+      const sentNonce = signer === undefined ? undefined : userInfoNonces.get(signer.thumbprint)
+      let { nextNonce, response } = yield* send(sentNonce)
+      if (
+        signer !== undefined &&
+        response.status === 401 &&
+        hasDpopNonceChallenge(response.headers["www-authenticate"]) &&
+        nextNonce !== undefined &&
+        nextNonce !== sentNonce
+      ) {
+        ;({ response } = yield* send(nextNonce))
+      }
       if (response.status !== 200) {
         return yield* requestFailed("userinfo", "The UserInfo request was not successful", response.status)
       }

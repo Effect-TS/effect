@@ -1,9 +1,10 @@
 import { assert, describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Jwk from "effect/jose/Jwk"
+import * as Jws from "effect/jose/Jws"
 import * as Jwt from "effect/jose/Jwt"
 import * as Layer from "effect/Layer"
-import { OAuth, Oidc } from "effect/oauth"
+import { Dpop, OAuth, Oidc } from "effect/oauth"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
 import * as TestClock from "effect/testing/TestClock"
@@ -137,6 +138,85 @@ it.effect("userInfo sends the access token and checks the subject", () =>
     )
     assert.deepInclude(yield* failureReason(client.userInfo("expired")), { _tag: "RequestFailed", status: 401 })
   }))
+
+it.effect("supports DPoP across authorize, callback, and userInfo with WWW-Authenticate nonce challenge", () =>
+  Effect.gen(function*() {
+    yield* TestClock.setTime(now * 1000)
+    const idpPair = yield* Jwk.generateKeyPair({ algorithm: "ES256", kid: "idp-1" })
+    const idpKey = yield* Jwk.importPrivate(idpPair.privateKey, "ES256")
+    const dpop = yield* Dpop.generate("ES256")
+    const dpopPublic = yield* Jwk.importPublic(dpop.publicJwk, "ES256")
+    let idToken = ""
+
+    const http = stubHttp((request) => {
+      switch (request.url) {
+        case server.jwks_uri:
+          return Response.json({ keys: [idpPair.publicKey] })
+        case server.token_endpoint: {
+          assert.isString(request.headers.dpop)
+          return Response.json({ access_token: "dpop-access", token_type: "DPoP", id_token: idToken })
+        }
+        default: {
+          assert.strictEqual(request.headers.authorization, "DPoP dpop-access")
+          const payload = JSON.parse(Buffer.from(request.headers.dpop!.split(".")[1], "base64url").toString("utf8"))
+          if (payload.nonce === undefined) {
+            return new Response(null, {
+              status: 401,
+              headers: {
+                "WWW-Authenticate": "Bearer realm=\"idp, DPoP\", DPoP error=\"use_dpop_nonce\", algs=\"ES256\"",
+                "DPoP-Nonce": "rs-n1"
+              }
+            })
+          }
+          assert.strictEqual(payload.nonce, "rs-n1")
+          return Response.json({ sub: "user", email: "user@example.com" })
+        }
+      }
+    })
+
+    const client = yield* Oidc.make({ server, clientId: "client", dpop }).pipe(
+      Effect.provide(Layer.merge(cryptoLayer, http.layer))
+    )
+
+    const { transaction, url } = yield* client.authorize({ redirectUri })
+    assert.strictEqual(url.searchParams.get("dpop_jkt"), dpop.thumbprint)
+    assert.strictEqual(transaction.dpopJkt, dpop.thumbprint)
+
+    idToken = Redacted.value(
+      yield* Jwt.sign(
+        Schema.Record(Schema.String, Schema.Unknown),
+        {
+          iss: issuer,
+          sub: "user",
+          aud: "client",
+          iat: now,
+          exp: now + 60,
+          nonce: transaction.nonce,
+          at_hash: yield* Effect.promise(() => atHash("dpop-access"))
+        },
+        idpKey
+      )
+    )
+
+    const exchanged = yield* client.callback(transaction, { code: "code", state: transaction.state })
+    assert.strictEqual(exchanged.tokenType, "DPoP")
+    assert.strictEqual(exchanged.claims.sub, "user")
+
+    const profile = yield* client.userInfo(exchanged.accessToken, { subject: "user" })
+    assert.deepStrictEqual(profile, { sub: "user", email: "user@example.com" })
+
+    const userInfoCalls = http.requests.filter((r) => r.url === server.userinfo_endpoint)
+    assert.strictEqual(userInfoCalls.length, 2)
+    const verifiedProof = yield* Jws.verify(userInfoCalls[1].headers.dpop!, dpopPublic)
+    const proofClaims = JSON.parse(new TextDecoder().decode(verifiedProof.payload))
+    assert.strictEqual(proofClaims.htm, "GET")
+    assert.strictEqual(proofClaims.htu, server.userinfo_endpoint)
+    assert.strictEqual(proofClaims.nonce, "rs-n1")
+
+    // Cached `rs-n1` is reused on the next UserInfo request without a 401 challenge.
+    yield* client.userInfo(exchanged.accessToken, { subject: "user" })
+    assert.strictEqual(http.requests.filter((r) => r.url === server.userinfo_endpoint).length, 3)
+  }).pipe(Effect.provide(cryptoLayer)))
 
 it.effect("layer provides the client as OAuth.Client", () =>
   Effect.gen(function*() {

@@ -57,6 +57,7 @@ export class ErrorResponse extends Data.TaggedError("ErrorResponse")<{
   readonly code: string
   readonly description?: string | undefined
   readonly status?: number | undefined
+  readonly dpopNonce?: string | undefined
 }> {
   override get message(): string {
     return this.description === undefined
@@ -105,8 +106,8 @@ export class VerificationFailed extends Data.TaggedError("VerificationFailed")<{
 }
 
 /**
- * Reason for a client authentication method that could not produce
- * credentials.
+ * Reason for a client authentication method or DPoP signer that could not
+ * produce credentials or a proof.
  *
  * @stability unstable
  * @category errors

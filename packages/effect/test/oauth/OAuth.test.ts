@@ -4,8 +4,9 @@ import * as Effect from "effect/Effect"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
 import * as Jwk from "effect/jose/Jwk"
+import * as Jws from "effect/jose/Jws"
 import * as Layer from "effect/Layer"
-import { ClientAuth, OAuth } from "effect/oauth"
+import { ClientAuth, Dpop, OAuth } from "effect/oauth"
 import * as Redacted from "effect/Redacted"
 import * as TestClock from "effect/testing/TestClock"
 import { cryptoLayer, failureReason, form, issuer, server, stubHttp } from "./utils.ts"
@@ -323,3 +324,115 @@ it.effect("revoke posts the token and reports failures", () =>
       code: "unsupported_token_type"
     })
   }))
+
+describe("DPoP", () => {
+  it.effect("binds dpop_jkt, retries a fresh use_dpop_nonce challenge once, and caches the server nonce", () =>
+    Effect.gen(function*() {
+      const dpop = yield* Dpop.generate("ES256")
+      const otherDpop = yield* Dpop.generate("ES256")
+      const publicKey = yield* Jwk.importPublic(dpop.publicJwk, "ES256")
+
+      const incompatible = yield* makeClient(() => Response.json(tokenBody), {
+        dpop,
+        server: { ...server, dpop_signing_alg_values_supported: ["RS256"] }
+      })
+      assert.strictEqual(
+        (yield* failureReason(incompatible.client.authorize({ redirectUri: "https://app.example/callback" })))._tag,
+        "RequestFailed"
+      )
+      assert.strictEqual((yield* failureReason(incompatible.client.clientCredentials()))._tag, "RequestFailed")
+      assert.strictEqual(incompatible.requests.length, 0)
+
+      let returnBearer = false
+      let alwaysChallenge = false
+      const { client, requests } = yield* makeClient(
+        (request) => {
+          const rawProof = request.headers.dpop
+          assert.isString(rawProof)
+          const payload = JSON.parse(Buffer.from(rawProof!.split(".")[1], "base64url").toString("utf8"))
+          if (payload.nonce === undefined || alwaysChallenge) {
+            const nextNonce = payload.nonce === "n1" ? "n2" : "n1"
+            return Response.json(
+              { error: "use_dpop_nonce", error_description: "Provide DPoP nonce" },
+              { status: 400, headers: { "DPoP-Nonce": nextNonce } }
+            )
+          }
+          return Response.json(
+            {
+              access_token: "dpop-access",
+              token_type: returnBearer ? "Bearer" : "DPoP",
+              refresh_token: "dpop-refresh",
+              expires_in: 60
+            },
+            { headers: { "DPoP-Nonce": "n2" } }
+          )
+        },
+        { server: { ...server, dpop_signing_alg_values_supported: ["ES256"] } }
+      )
+
+      assert.strictEqual(
+        (yield* failureReason(
+          client.authorize({ redirectUri: "https://app.example/callback", parameters: { dpop_jkt: "x" } })
+        ))._tag,
+        "RequestFailed"
+      )
+
+      const { transaction: dpopTx, url } = yield* client.authorize({
+        redirectUri: "https://app.example/callback",
+        dpop
+      })
+      assert.strictEqual(url.searchParams.get("dpop_jkt"), dpop.thumbprint)
+      assert.strictEqual(dpopTx.dpopJkt, dpop.thumbprint)
+
+      // Callback rejects missing or mismatched DPoP signers before sending any token request.
+      for (const badSigner of [undefined, otherDpop]) {
+        assert.deepInclude(
+          yield* failureReason(client.callback(dpopTx, { code: "code", state: dpopTx.state }, { dpop: badSigner })),
+          { _tag: "CallbackRejected", reason: "transactionMismatch" }
+        )
+      }
+      assert.strictEqual(requests.length, 0)
+
+      // Callback challenges once (`n1`), retries with a fresh proof, and caches `n2`.
+      const tokens = yield* client.callback(dpopTx, { code: "code", state: dpopTx.state }, { dpop })
+      assert.strictEqual(requests.length, 2)
+      assert.strictEqual(tokens.tokenType, "DPoP")
+      assert.strictEqual(tokens.dpopNonce, "n2")
+      assert.strictEqual(Redacted.value(tokens.accessToken), "dpop-access")
+
+      const firstProof = JSON.parse(Buffer.from(requests[0].headers.dpop!.split(".")[1], "base64url").toString("utf8"))
+      const secondVerified = yield* Jws.verify(requests[1].headers.dpop!, publicKey)
+      const secondProof = JSON.parse(new TextDecoder().decode(secondVerified.payload))
+      assert.isUndefined(firstProof.nonce)
+      assert.strictEqual(secondProof.nonce, "n1")
+      assert.notStrictEqual(firstProof.jti, secondProof.jti)
+      assert.strictEqual(secondProof.htm, "POST")
+      assert.strictEqual(secondProof.htu, server.token_endpoint)
+
+      // Subsequent refresh reuses cached `n2` in a single request.
+      const refreshed = yield* client.refresh(tokens.refreshToken!, { dpop })
+      assert.strictEqual(requests.length, 3)
+      const thirdProof = JSON.parse(Buffer.from(requests[2].headers.dpop!.split(".")[1], "base64url").toString("utf8"))
+      assert.strictEqual(thirdProof.nonce, "n2")
+      assert.strictEqual(refreshed.tokenType, "DPoP")
+
+      // Rejects downgrade to Bearer when DPoP is active.
+      returnBearer = true
+      assert.deepInclude(yield* failureReason(client.clientCredentials({ dpop })), {
+        _tag: "RequestFailed",
+        endpoint: "token"
+      })
+      returnBearer = false
+
+      // Stops after at most one challenge retry when the server keeps challenging.
+      const before = requests.length
+      alwaysChallenge = true
+      assert.deepInclude(yield* failureReason(client.clientCredentials({ dpop: otherDpop })), {
+        _tag: "ErrorResponse",
+        endpoint: "token",
+        code: "use_dpop_nonce",
+        dpopNonce: "n2"
+      })
+      assert.strictEqual(requests.length - before, 2)
+    }).pipe(Effect.provide(cryptoLayer)))
+})
