@@ -758,8 +758,9 @@ export function isPropertyKey(u: unknown): u is PropertyKey {
  * **Gotchas**
  *
  * - Guarding an `unknown` value narrows it to the global `Function` type, so
- *   calling it directly returns `any` and triggers type-aware lint rules such
- *   as `no-unsafe-call` and `no-unsafe-assignment`.
+ *   calling it directly returns `any`; under type-aware lint rules, the call
+ *   triggers `no-unsafe-call` and assigning the result triggers
+ *   `no-unsafe-assignment`.
  * - ES class constructors also pass this guard because `typeof` returns
  *   `"function"`, and throw a `TypeError` when called without `new`.
  *
