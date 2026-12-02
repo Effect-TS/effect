@@ -153,6 +153,17 @@ describe("SchemaRepresentation built-in string revivers", () => {
     })
   })
 
+  it("revives isWellFormed", () => {
+    assertFilterReviver({
+      schema: Schema.String.check(Schema.isWellFormed()),
+      id: "effect/schema/isWellFormed",
+      payload: null,
+      reviver: SchemaRepresentation.isWellFormedReviver,
+      valid: "😀",
+      invalid: "\uD800"
+    })
+  })
+
   it("revives isPattern", () => {
     assertFilterReviver({
       schema: Schema.String.check(Schema.isPattern(/^a+$/i)),
