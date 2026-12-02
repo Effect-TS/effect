@@ -94,7 +94,7 @@ export default defineConfig({
 })
 ```
 
-Each documentation file runs in a fresh worker by default, so every file re-imports its dependencies. Large suites run much faster with `isolate: false`, which reuses one worker, but it must be paired with `maxWorkers: 1`. With more workers, Vitest re-evaluates a source file when its own examples run, leaving two copies of that module in the worker:
+To reuse loaded modules across files, pair `isolate: false` with `maxWorkers: 1`. The single-worker limit avoids duplicate module instances when Vitest runs a source file's own examples:
 
 ```ts
 export default defineConfig({
@@ -107,7 +107,7 @@ export default defineConfig({
 })
 ```
 
-Examples then share loaded modules across files. Put any example that needs a clean module graph in a separate isolated project.
+Put examples that need fresh module state in a separate Vitest project with `isolate: true`.
 
 Source files selected by `includeSource` are collected through generated doctest collectors and are not executed. Native in-source tests using `import.meta.vitest` are therefore not supported by this plugin. Regular test files included through `test.include` continue to run normally.
 
