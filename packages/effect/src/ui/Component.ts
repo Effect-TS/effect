@@ -5491,15 +5491,21 @@ export type HostedRequirements<Ps extends ReadonlyArray<unknown>, Above = never,
  */
 export type Hostable<Ps extends ReadonlyArray<unknown>, Above = never> = Ps extends
   readonly [infer Head, ...infer Tail] ? readonly [
-    [Shared.Of<Head>] extends [never] ? "A provider is an owner: it has shares"
+    [Unhostable<Head>] extends [never]
       // A name widened to `string` can't be told apart: the runtime throws for a duplicate.
-      : {} extends Props<Head> ? Shared<string> extends Shared.Of<Head> ? Head
-        : Shared.Of<Head> extends Above ? "Two providers have this name"
-        : Head
-      : "A provider's props are all optional",
+      ? Shared<string> extends Shared.Of<Head> ? Head
+      : Shared.Of<Head> extends Above ? "Two providers have this name"
+      : Head
+      : Unhostable<Head>,
     ...Hostable<Tail, Above | Sure<Head>>
   ]
   : readonly []
+
+// Checked per member, so an entry typed as a union fails when any of its owners would.
+type Unhostable<P> = P extends unknown ? [Shared.Of<P>] extends [never] ? "A provider is an owner: it has shares"
+  : {} extends Props<P> ? never
+  : "A provider's props are all optional"
+  : never
 
 /**
  * Hosts owners on a component, so every component under it can read and send to them without the view

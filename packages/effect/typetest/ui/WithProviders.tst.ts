@@ -141,6 +141,13 @@ describe("Component.withProviders", () => {
     expect(Component.withProviders).type.toBeCallableWith([Sidebar, Theme])
   })
 
+  it("rejects a union entry with any member that can't be a provider", () => {
+    const flag = Math.random() > 0.5
+    expect(Component.withProviders).type.not.toBeCallableWith([flag ? Sidebar : Plain])
+    expect(Component.withProviders).type.not.toBeCallableWith([flag ? Sidebar : Required])
+    expect(Component.withProviders).type.toBeCallableWith([flag ? Sidebar : Theme])
+  })
+
   it("takes two providers whose names are widened to string", () => {
     const named = (name: string) =>
       Component.define({ name, model: Schema.Null, message: Schema.Never, shares: () => 1 })
