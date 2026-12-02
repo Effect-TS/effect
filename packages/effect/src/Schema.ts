@@ -452,15 +452,21 @@ export interface BottomLazy<
  * @category constructors
  * @since 4.0.0
  */
-export interface declareConstructor<T, E, TypeParameters extends ReadonlyArray<Constraint>, Iso = T> extends
+export interface declareConstructor<
+  T,
+  E,
+  TypeParameters extends ReadonlyArray<Constraint>,
+  Iso = T,
+  MakeIn = T
+> extends
   Bottom<
     T,
     E,
     TypeParameters[number]["DecodingServices"],
     TypeParameters[number]["EncodingServices"],
     SchemaAST.Declaration,
-    declareConstructor<T, E, TypeParameters, Iso>,
-    T,
+    declareConstructor<T, E, TypeParameters, Iso, MakeIn>,
+    MakeIn,
     Iso,
     TypeParameters
   >
@@ -477,8 +483,9 @@ export interface declareConstructor<T, E, TypeParameters extends ReadonlyArray<C
  *
  * **Details**
  *
- * The outer call `declareConstructor<T, E, Iso>()` fixes the decoded type `T`,
- * the encoded type `E`, and the optional iso type. The inner call receives:
+ * The outer call `declareConstructor<T, E, Iso, MakeIn>()` fixes the decoded
+ * type `T`, the encoded type `E`, the optional iso type `Iso`, and the optional
+ * constructor input type `MakeIn`. The inner call receives:
  * - `typeParameters` — the concrete schemas for each type variable
  * - `run` — a factory that, given resolved codecs for each type parameter,
  *   returns a parsing function `(u, ast, options) => Effect<T, Issue>`
@@ -521,7 +528,7 @@ export interface declareConstructor<T, E, TypeParameters extends ReadonlyArray<C
  * @category constructors
  * @since 4.0.0
  */
-export function declareConstructor<T, E = T, Iso = T>() {
+export function declareConstructor<T, E = T, Iso = T, MakeIn = T>() {
   return <const TypeParameters extends ReadonlyArray<Constraint>>(
     typeParameters: TypeParameters,
     run: (
@@ -534,7 +541,7 @@ export function declareConstructor<T, E = T, Iso = T>() {
       options: SchemaAST.ParseOptions
     ) => Effect.Effect<T, SchemaIssue.Issue>,
     annotations?: Annotations.Declaration<T, TypeParameters>
-  ): declareConstructor<T, E, TypeParameters, Iso> => {
+  ): declareConstructor<T, E, TypeParameters, Iso, MakeIn> => {
     return make(
       new SchemaAST.Declaration(
         typeParameters.map(SchemaAST.getAST),
@@ -9385,7 +9392,8 @@ export interface $ReadonlyMap<Key extends Constraint, Value extends Constraint> 
     globalThis.ReadonlyMap<Key["Type"], Value["Type"]>,
     globalThis.ReadonlyMap<Key["Encoded"], Value["Encoded"]>,
     readonly [Key, Value],
-    ReadonlyMapIso<Key, Value>
+    ReadonlyMapIso<Key, Value>,
+    globalThis.ReadonlyMap<Key["~type.make"], Value["~type.make"]>
   >
 {
   readonly "Rebuild": $ReadonlyMap<Key, Value>
@@ -9466,7 +9474,8 @@ export interface $ReadonlySet<Value extends Constraint> extends
     globalThis.ReadonlySet<Value["Type"]>,
     globalThis.ReadonlySet<Value["Encoded"]>,
     readonly [Value],
-    ReadonlySetIso<Value>
+    ReadonlySetIso<Value>,
+    globalThis.ReadonlySet<Value["~type.make"]>
   >
 {
   readonly "Rebuild": $ReadonlySet<Value>
@@ -11164,7 +11173,8 @@ export interface CauseReason<E extends Constraint, D extends Constraint> extends
     Cause_.Reason<E["Type"]>,
     Cause_.Reason<E["Encoded"]>,
     readonly [E, D],
-    CauseReasonIso<E, D>
+    CauseReasonIso<E, D>,
+    Cause_.Reason<E["~type.make"]>
   >
 {
   readonly "Rebuild": CauseReason<E, D>
@@ -11304,7 +11314,8 @@ export interface Cause<E extends Constraint, D extends Constraint> extends
     Cause_.Cause<E["Type"]>,
     Cause_.Cause<E["Encoded"]>,
     readonly [E, D],
-    CauseIso<E, D>
+    CauseIso<E, D>,
+    Cause_.Cause<E["~type.make"]>
   >
 {
   readonly "Rebuild": Cause<E, D>
@@ -11409,7 +11420,8 @@ export interface Chunk<Value extends Constraint> extends
     Chunk_.Chunk<Value["Type"]>,
     Chunk_.Chunk<Value["Encoded"]>,
     readonly [Value],
-    ChunkIso<Value>
+    ChunkIso<Value>,
+    Chunk_.Chunk<Value["~type.make"]>
   >
 {
   readonly "Rebuild": Chunk<Value>
@@ -15424,7 +15436,8 @@ export interface Exit<A extends Constraint, E extends Constraint, D extends Cons
     Exit_.Exit<A["Type"], E["Type"]>,
     Exit_.Exit<A["Encoded"], E["Encoded"]>,
     readonly [A, E, D],
-    ExitIso<A, E, D>
+    ExitIso<A, E, D>,
+    Exit_.Exit<A["~type.make"], E["~type.make"]>
   >
 {
   readonly "Rebuild": Exit<A, E, D>
@@ -15571,7 +15584,8 @@ export interface Graph<T extends Graph_.Kind, Node extends Constraint, Edge exte
       Graph_.Graph<Node["Type"], Edge["Type"], T>,
       Graph_.Graph<Node["Encoded"], Edge["Encoded"], T>,
       readonly [Node, Edge],
-      GraphIso<T, Node, Edge>
+      GraphIso<T, Node, Edge>,
+      Graph_.Graph<Node["~type.make"], Edge["~type.make"], T>
     >
 {
   readonly "Rebuild": Graph<T, Node, Edge>
@@ -15828,7 +15842,8 @@ export interface HashMap<Key extends Constraint, Value extends Constraint> exten
     HashMap_.HashMap<Key["Type"], Value["Type"]>,
     HashMap_.HashMap<Key["Encoded"], Value["Encoded"]>,
     readonly [Key, Value],
-    HashMapIso<Key, Value>
+    HashMapIso<Key, Value>,
+    HashMap_.HashMap<Key["~type.make"], Value["~type.make"]>
   >
 {
   readonly "Rebuild": HashMap<Key, Value>
@@ -15921,7 +15936,8 @@ export interface HashSet<Value extends Constraint> extends
     HashSet_.HashSet<Value["Type"]>,
     HashSet_.HashSet<Value["Encoded"]>,
     readonly [Value],
-    HashSetIso<Value>
+    HashSetIso<Value>,
+    HashSet_.HashSet<Value["~type.make"]>
   >
 {
   readonly "Rebuild": HashSet<Value>
@@ -16002,7 +16018,8 @@ export interface Option<A extends Constraint> extends
     Option_.Option<A["Type"]>,
     Option_.Option<A["Encoded"]>,
     readonly [A],
-    OptionIso<A>
+    OptionIso<A>,
+    Option_.Option<A["~type.make"]>
   >
 {
   readonly "Rebuild": Option<A>
@@ -16779,7 +16796,9 @@ export interface Redacted<S extends Constraint> extends
   declareConstructor<
     Redacted_.Redacted<S["Type"]>,
     Redacted_.Redacted<S["Encoded"]>,
-    readonly [S]
+    readonly [S],
+    Redacted_.Redacted<S["Type"]>,
+    Redacted_.Redacted<S["~type.make"]>
   >
 {
   readonly "Rebuild": Redacted<S>
@@ -16941,7 +16960,8 @@ export interface Result<A extends Constraint, E extends Constraint> extends
     Result_.Result<A["Type"], E["Type"]>,
     Result_.Result<A["Encoded"], E["Encoded"]>,
     readonly [A, E],
-    ResultIso<A, E>
+    ResultIso<A, E>,
+    Result_.Result<A["~type.make"], E["~type.make"]>
   >
 {
   readonly "Rebuild": Result<A, E>

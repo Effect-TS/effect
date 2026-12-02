@@ -7401,6 +7401,33 @@ Expected a value between -2147483648 and 2147483647`
       assertTrue(union.make({ a: { a: "a" } }).a instanceof A)
     })
 
+    it("make constructs nested Class instances and applies constructor defaults in declarations", () => {
+      class Counted extends Schema.Class<Counted>("Counted")({ n: Schema.Number }) {}
+      const Defaulted = Schema.Struct({
+        a: Schema.optionalKey(Schema.String).pipe(
+          Schema.withConstructorDefault(Effect.succeed("d"))
+        )
+      })
+
+      const optionClass = Effect.runSync(Schema.Option(Counted).makeEffect(Option.some({ n: 5 })))
+      assertTrue(Option.isSome(optionClass) && optionClass.value instanceof Counted)
+      strictEqual(optionClass.value.n, 5)
+
+      const optionFromNullOr = Effect.runSync(Schema.OptionFromNullOr(Counted).makeEffect(Option.some({ n: 5 })))
+      assertTrue(Option.isSome(optionFromNullOr) && optionFromNullOr.value instanceof Counted)
+      strictEqual(optionFromNullOr.value.n, 5)
+
+      deepStrictEqual(
+        Effect.runSync(Schema.Option(Defaulted).makeEffect(Option.some({}))),
+        Option.some({ a: "d" })
+      )
+
+      deepStrictEqual(
+        Schema.ReadonlyMap(Schema.String, Defaulted).make(new Map([["a", {}]])),
+        new Map([["a", { a: "d" }]])
+      )
+    })
+
     it("make selects the first TaggedClass Union member when the tag is defaulted", () => {
       class A extends Schema.TaggedClass<A>()("A", { a: Schema.String }) {}
       class B extends Schema.TaggedClass<B>()("B", { a: Schema.String }) {}

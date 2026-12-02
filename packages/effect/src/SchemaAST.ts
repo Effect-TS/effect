@@ -762,7 +762,7 @@ export interface Declaration extends ASTNode {
   readonly encodingRun: DeclarationRun | undefined
   /** @internal */
 
-  getParser(): SchemaParser.Parser
+  getParser(compile: SchemaParser.Compiler, compileField?: SchemaParser.Compiler): SchemaParser.Parser
   /** @internal */
 
   recur(recur: (ast: AST) => AST): Declaration
@@ -818,12 +818,38 @@ export const Declaration: new(
     this.encodingRun = encodingRun
   }
   /** @internal */
-  getParser(): SchemaParser.Parser {
+  getParser(compile: SchemaParser.Compiler, compileField?: SchemaParser.Compiler): SchemaParser.Parser {
     let run: ReturnType<typeof this.run>
     return (input, options) => {
       if (input === InternalParser.missing) return InternalParser.missingExit
       // Keep this declaration's initialization errors outside its callback catch.
-      run ??= this.run(this.typeParameters)
+      run ??= this.run(
+        compileField === undefined
+          ? this.typeParameters
+          : this.typeParameters.map((parameter) => {
+            // Leaves cannot contain classes or constructor defaults; keep them
+            // untouched so array fast paths and issue ASTs stay intact.
+            switch (parameter._tag) {
+              case "Declaration":
+              case "Arrays":
+              case "Objects":
+              case "Union":
+              case "Suspend":
+                break
+              default:
+                return parameter
+            }
+            const parser = compile(parameter)
+            return new Declaration(
+              [],
+              () => (input, _, options) => parser(input, options) as Effect.Effect<unknown, SchemaIssue.Issue>,
+              undefined,
+              undefined,
+              undefined,
+              parameter.context
+            )
+          })
+      )
       try {
         return run(input, this, options)
       } catch (error) {
