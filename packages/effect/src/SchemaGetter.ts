@@ -1990,23 +1990,27 @@ export function decodeFormData(): Getter<Schema.TreeRecord<string | Blob>, FormD
   return transform((input) => makeTreeRecord(Array.from(input.entries())))
 }
 
-const isFormDataLeaf = (value: unknown): value is string | Blob =>
+const collectFormDataEntries = collectBracketPathEntries((value): value is string | Blob =>
   typeof value === "string" || (typeof Blob !== "undefined" && value instanceof Blob)
+)
 
-type CycleError = {
-  readonly path: ReadonlyArray<PropertyKey>
-  readonly value: object
-}
-
-function makeCircularIssue(cycle: CycleError, options: SchemaAST.ParseOptions): SchemaIssue.Pointer {
-  return new SchemaIssue.Pointer(
-    cycle.path,
-    new SchemaIssue.InvalidValue(
-      { expected: "a non-circular value" },
-      cycle.value,
-      options
-    )
-  )
+function encodeBracketPathEntries<A, Out>(
+  collect: (input: object) => Array<[string, A]>,
+  make: (entries: Array<[string, A]>) => Out
+): Getter<Out, unknown> {
+  return transformEffect((input, options) => {
+    try {
+      return Effect.succeed(make(typeof input === "object" && input !== null ? collect(input) : []))
+    } catch (e) {
+      if (!(e instanceof CircularReferenceError)) throw e
+      return Effect.fail(
+        new SchemaIssue.Pointer(
+          e.path,
+          new SchemaIssue.InvalidValue({ expected: "a non-circular value" }, e.value, options)
+        )
+      )
+    }
+  })
 }
 
 /**
@@ -2043,18 +2047,12 @@ function makeCircularIssue(cycle: CycleError, options: SchemaAST.ParseOptions): 
  * @since 4.0.0
  */
 export function encodeFormData(): Getter<FormData, unknown> {
-  return transformEffect((input, options) => {
+  return encodeBracketPathEntries(collectFormDataEntries, (entries) => {
     const out = new FormData()
-    if (typeof input === "object" && input !== null) {
-      const result = collectBracketPathEntriesResult(isFormDataLeaf, input)
-      if (Result.isFailure(result)) {
-        return Effect.fail(makeCircularIssue(result.failure, options))
-      }
-      for (const [key, value] of result.success) {
-        out.append(key, value)
-      }
-    }
-    return Effect.succeed(out)
+    entries.forEach(([key, value]) => {
+      out.append(key, value)
+    })
+    return out
   })
 }
 
@@ -2095,6 +2093,8 @@ export function decodeURLSearchParams(): Getter<Schema.TreeRecord<string>, URLSe
   return transform((input) => makeTreeRecord(Array.from(input.entries())))
 }
 
+const collectURLSearchParamsEntries = collectBracketPathEntries(Predicate.isString)
+
 /**
  * Encodes a nested object into a `URLSearchParams` instance using bracket-path notation.
  *
@@ -2129,16 +2129,7 @@ export function decodeURLSearchParams(): Getter<Schema.TreeRecord<string>, URLSe
  * @since 4.0.0
  */
 export function encodeURLSearchParams(): Getter<URLSearchParams, unknown> {
-  return transformEffect((input, options) => {
-    if (typeof input === "object" && input !== null) {
-      const result = collectBracketPathEntriesResult(Predicate.isString, input)
-      if (Result.isFailure(result)) {
-        return Effect.fail(makeCircularIssue(result.failure, options))
-      }
-      return Effect.succeed(new URLSearchParams(result.success))
-    }
-    return Effect.succeed(new URLSearchParams())
-  })
+  return encodeBracketPathEntries(collectURLSearchParamsEntries, (entries) => new URLSearchParams(entries))
 }
 
 function bracketPathToTokens(bracketPath: string): Array<string | number> {
@@ -2324,71 +2315,57 @@ export function makeTreeRecord<A>(
  */
 export function collectBracketPathEntries<A>(isLeaf: (value: unknown) => value is A) {
   return (input: object): Array<[bracketPath: string, value: A]> => {
-    const result = collectBracketPathEntriesResult(isLeaf, input)
-    if (Result.isFailure(result)) {
-      throw new TypeError(`Circular reference detected at ${formatPath(result.failure.path)}`)
+    const bracketPathEntries: Array<[string, A]> = []
+    const ancestors = new Set<object>([input])
+    const path: Array<PropertyKey> = []
+
+    function appendChild(key: string, pathKey: PropertyKey, value: unknown): void {
+      path.push(pathKey)
+      append(key, value)
+      path.pop()
     }
-    return result.success
-  }
-}
 
-function collectBracketPathEntriesResult<A>(
-  isLeaf: (value: unknown) => value is A,
-  input: object
-): Result.Result<Array<[bracketPath: string, value: A]>, CycleError> {
-  const bracketPathEntries: Array<[string, A]> = []
-  const ancestors = new WeakSet<object>([input])
-  const path: Array<PropertyKey> = []
-
-  function append(key: string, value: unknown): CycleError | undefined {
-    if (isLeaf(value)) {
-      bracketPathEntries.push([key, value])
-    } else if (Array.isArray(value)) {
-      if (ancestors.has(value)) {
-        return { path: path.slice(), value }
-      }
-      // If all values are leaves, encode as multiple entries with the same key
-      const allLeaves = value.every(isLeaf)
-      if (allLeaves) {
+    function append(key: string, value: unknown): void {
+      if (isLeaf(value)) {
+        bracketPathEntries.push([key, value])
+      } else if (Array.isArray(value) && value.every(isLeaf)) {
+        // If all values are leaves, encode as multiple entries with the same key
         value.forEach((v) => {
           bracketPathEntries.push([key, v])
         })
-      } else {
+      } else if (typeof value === "object" && value !== null) {
+        if (ancestors.has(value)) {
+          throw new CircularReferenceError(path, value)
+        }
         ancestors.add(value)
-        for (let i = 0, len = value.length; i < len; i++) {
-          if (!(i in value)) continue
-          path.push(i)
-          const cycle = append(`${key}[${i}]`, value[i])
-          path.pop()
-          if (cycle !== undefined) return cycle
+        if (Array.isArray(value)) {
+          value.forEach((v, i) => {
+            appendChild(`${key}[${i}]`, i, v)
+          })
+        } else {
+          for (const [k, v] of Object.entries(value)) {
+            appendChild(`${key}[${k}]`, k, v)
+          }
         }
         ancestors.delete(value)
       }
-    } else if (typeof value === "object" && value !== null) {
-      if (ancestors.has(value)) {
-        return { path: path.slice(), value }
-      }
-      ancestors.add(value)
-      for (const [k, v] of Object.entries(value)) {
-        path.push(k)
-        const cycle = append(`${key}[${k}]`, v)
-        path.pop()
-        if (cycle !== undefined) return cycle
-      }
-      ancestors.delete(value)
     }
-    return undefined
-  }
 
-  const isRootArray = Array.isArray(input)
-  for (const [key, value] of Object.entries(input)) {
-    path.push(isRootArray && Arr.isCanonicalArrayIndex(key) ? globalThis.Number(key) : key)
-    const cycle = append(key, value)
-    path.pop()
-    if (cycle !== undefined) {
-      return Result.fail(cycle)
+    const isRootArray = Array.isArray(input)
+    for (const [key, value] of Object.entries(input)) {
+      appendChild(key, isRootArray && Arr.isCanonicalArrayIndex(key) ? globalThis.Number(key) : key, value)
     }
-  }
 
-  return Result.succeed(bracketPathEntries)
+    return bracketPathEntries
+  }
+}
+
+class CircularReferenceError extends TypeError {
+  readonly path: ReadonlyArray<PropertyKey>
+  readonly value: object
+  constructor(path: ReadonlyArray<PropertyKey>, value: object) {
+    super(`Circular reference detected at ${formatPath(path)}`)
+    this.path = path
+    this.value = value
+  }
 }
