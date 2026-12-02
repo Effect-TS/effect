@@ -64,7 +64,6 @@ import * as InternalToJsonSchemaDocument from "./internal/schema/toJsonSchemaDoc
 import * as InternalToRepresentation from "./internal/schema/toRepresentation.ts"
 import { isSchemaError as isSchemaErrorInternal, SchemaErrorTypeId } from "./internal/schemaError.ts"
 import { getStackTraceLimit, setStackTraceLimit } from "./internal/stackTraceLimit.ts"
-import { nonWhitespaceRegExp } from "./internal/string.ts"
 import type * as JsonPatch from "./JsonPatch.ts"
 import type * as JsonSchema from "./JsonSchema.ts"
 import * as Dns_ from "./net/Dns.ts"
@@ -6942,7 +6941,7 @@ export function isTrimmed(annotations?: Annotations.Filter) {
  * @since 4.3.0
  */
 export function isNonBlank(annotations?: Annotations.Filter) {
-  return isPattern(nonWhitespaceRegExp, {
+  return isPattern(Str.NON_WHITESPACE_REGEXP, {
     expected: "a string with at least one non-whitespace character",
     representation: {
       id: "effect/schema/isNonBlank",
