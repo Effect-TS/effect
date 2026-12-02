@@ -759,6 +759,8 @@ export interface Root<out Model, in Msg, out Events, in Props = never> {
   readonly send: (message: Msg) => void
   /** Gives the root new props without remounting. */
   readonly setProps: (props: Props) => void
+  /** Looks up a mounted component by its logged instance number for inspection or dispatch. See `Renderer.instance`. */
+  readonly instance: (instance: number) => Renderer.ControlledInstance | undefined
   /** The events the root delivered, in order, as a parent's `onEmit` gets them. */
   readonly emitted: ReadonlyArray<Events>
   /** This mount's log entries, oldest first. */
@@ -951,6 +953,7 @@ export const register = (
       model: root.model,
       send: root.send,
       setProps: root.setProps,
+      instance: (instance) => Renderer.instance(root, instance),
       emitted,
       log: entries,
       pending,

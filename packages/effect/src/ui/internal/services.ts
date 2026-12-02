@@ -18,6 +18,59 @@ export const Renderer = Context.Service<RendererShape, RendererShape>(
   "effect/ui/Renderer"
 )
 
+/** `BrowserHost.Controllables`, without its DOM root type. @internal */
+export interface Registry<in Root> {
+  readonly register: (root: Root) => () => void
+}
+
+const unregistered = () => {}
+
+/** @internal */
+export const noControllables: Registry<unknown> = { register: () => unregistered }
+
+/** The key of `BrowserHost.Controllables`, here so `MessageLog.fanout` can combine it. @internal */
+export const Controllables: Context.Reference<Registry<any>> = Context.Reference<Registry<any>>(
+  "effect/ui/html/BrowserHost/Controllables",
+  { defaultValue: () => noControllables }
+)
+
+// Attempt every cleanup, preserving the registration error if one was supplied.
+const unregisterAll = (
+  unregisters: ReadonlyArray<() => void>,
+  failure?: { readonly error: unknown }
+): void => {
+  for (let i = unregisters.length - 1; i >= 0; i--) {
+    try {
+      unregisters[i]()
+    } catch (error) {
+      failure ??= { error }
+    }
+  }
+  if (failure !== undefined) throw failure.error
+}
+
+/**
+ * Registers each root once per registry object and unregisters in reverse order.
+ * If registration throws, rolls back earlier registrations and rethrows the
+ * original error, even if cleanup also throws.
+ *
+ * @internal
+ */
+export const controllablesAll = <Root>(all: ReadonlyArray<Registry<Root>>): Registry<Root> => {
+  const active = [...new Set(all)].filter((each) => each !== noControllables)
+  return active.length <= 1 ? active[0] ?? noControllables : {
+    register: (root) => {
+      const unregisters: Array<() => void> = []
+      try {
+        for (const each of active) unregisters.push(each.register(root))
+      } catch (error) {
+        unregisterAll(unregisters, { error })
+      }
+      return () => unregisterAll(unregisters)
+    }
+  }
+}
+
 /** @internal */
 export const Refs = Context.Service<RefsShape, RefsShape>(
   "effect/ui/Renderer/Refs"

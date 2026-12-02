@@ -6532,6 +6532,15 @@ describe("Runtime", () => {
       assert.isUndefined(Renderer.instanceAt(root, row))
     })))
 
+  it.effect("TestHost.Root.instance sends a message to a child by its number", () =>
+    provideHost(Effect.gen(function*() {
+      const root = yield* TestHost.mount(List, { ids: ["a", "b"] })
+      const mounted = root.log().find((entry) => entry._tag === "Mounted" && entry.path === "/List/Row[b]")
+      yield* root.instance((mounted as MessageLog.InstanceBase).instance)!.dispatch(RowMessage.Bump())
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "a:0b:1")
+    })))
+
   it.effect("a LayerMap shares one build per key between unrelated components", () =>
     provideHost(Effect.gen(function*() {
       class Greeter extends Context.Service<Greeter, { readonly room: string }>()(

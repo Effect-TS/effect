@@ -812,6 +812,76 @@ export const instanceAt = (
 }
 
 /**
+ * Looks up a mounted component within `root` by the `instance` number in its
+ * `MessageLog` entries. Returns a handle for inspection and dispatch, or
+ * `undefined` if no mounted instance has that number.
+ *
+ * **Details**
+ *
+ * Without an enabled `MessageLog`, instances are unnumbered, so this returns
+ * `undefined`.
+ *
+ * @stability unstable
+ * @category inspection
+ * @since 4.2.0
+ */
+export const instance = (
+  root: Root<unknown, never, never>,
+  number: number
+): ControlledInstance | undefined => {
+  const live = root as unknown as runtime.Root
+  return runtime.controlledInstance(live, live.find(number))
+}
+
+/**
+ * A mounted component's metadata, message schema, and dispatch function.
+ *
+ * **Details**
+ *
+ * Running the effect returned by `dispatch` sends a message to this component
+ * in its own step, waiting for a view transition that blocks the component.
+ * The logged `Update` has source `{ _tag: "Dispatch" }`, as with the root's
+ * `send`. The effect returns the outcome described by `Dispatched`.
+ *
+ * Dispatch does not decode the message. Tools accepting JSON must decode it
+ * with the `message` schema first.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface ControlledInstance extends Instance {
+  /** The component's `message` Schema. */
+  readonly message: Schema.Top
+  /** Returns an effect that sends a message and reports the outcome. */
+  readonly dispatch: (message: unknown) => Effect.Effect<Dispatched>
+}
+
+/**
+ * The outcome of running a `ControlledInstance.dispatch` effect.
+ *
+ * **Details**
+ *
+ * `Updated` carries the `seq` of the logged `Update` entry. `Failed` carries
+ * the `seq` of the `Failed` entry logged when `update` threw.
+ *
+ * `Ignored` gives a reason: `closed`, `waiting` to adopt server nodes, or
+ * `frozen` means `update` did not run. `unchanged` means `update` ran but
+ * returned `undefined`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export type Dispatched =
+  | { readonly _tag: "Updated"; readonly seq: number }
+  | { readonly _tag: "Failed"; readonly seq: number }
+  | {
+    readonly _tag: "Ignored"
+    readonly reason: "closed" | "waiting" | "frozen" | "unchanged"
+  }
+
+/**
  * What `mount` requires for a root with vocabulary `V`: the vocabulary's host
  * marker, or nothing for a host-neutral root.
  *

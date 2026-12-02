@@ -18,6 +18,17 @@ export const MessageLog: Context.Reference<Log.MessageLog> = Context.Reference<
   { defaultValue: () => noop }
 )
 
+/** @internal */
+export const fanoutAll = (logs: ReadonlyArray<Log.MessageLog>): Log.MessageLog => {
+  const enabled = logs.filter((log) => log.enabled)
+  return enabled.length <= 1 ? enabled[0] ?? noop : {
+    enabled: true,
+    record: (entry) => {
+      for (const log of enabled) log.record(entry)
+    }
+  }
+}
+
 const run = <A>(f: () => A): A => f()
 
 /** @internal */

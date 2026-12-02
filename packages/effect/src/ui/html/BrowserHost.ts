@@ -148,6 +148,7 @@ import * as Kernel from "../internal/kernel.ts"
 import * as messageLog from "../internal/messageLog.ts"
 import * as owners from "../internal/owners.ts"
 import * as runtime from "../internal/runtime.ts"
+import * as services from "../internal/services.ts"
 import * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import * as Html from "./Html.ts"
@@ -597,11 +598,14 @@ export const mountRoot = (
     const [{ raw, make, hold }, context] = shared ??
       (yield* documentOf(container.ownerDocument))
     const outer = yield* Effect.context<Scope.Scope>()
-    const attached = hot.devTools(container)
-    const mountContext = attached !== undefined &&
-        Context.get(outer, messageLog.MessageLog) === messageLog.noop
-      ? Context.add(context, messageLog.MessageLog, attached.messageLog)
-      : context
+    const attached = hot.devTools(
+      container,
+      Context.get(outer, messageLog.MessageLog),
+      Context.get(outer, Controllables)
+    )
+    const mountContext = attached === undefined
+      ? context
+      : Context.add(context, messageLog.MessageLog, attached.messageLog)
     // Props resolve before a hot snapshot clears the container, so a failure
     // leaves its HTML.
     const resolved = Effect.isEffect(props)
@@ -644,17 +648,8 @@ export const mountRoot = (
       () => hold(container, false)
     )
     mounted.set(controlled, root)
-    const currentControllables = Context.get(outer, Controllables)
-    const activeControllables = attached !== undefined && currentControllables === defaultControllables
-      ? attached.controllables
-      : currentControllables
-    const unregister = activeControllables.register(controlled)
-    yield* Effect.addFinalizer(() =>
-      Effect.andThen(
-        Effect.sync(unregister),
-        controlled.resume
-      )
-    )
+    const unregister = (attached?.controllables ?? Context.get(outer, Controllables)).register(controlled)
+    yield* Effect.addFinalizer(() => Effect.ensuring(Effect.sync(unregister), controlled.resume))
     return root
   })
 
@@ -1054,49 +1049,24 @@ export interface Controllable {
 }
 
 /**
- * An instance of a `Controllable` root, which a tool can send a message to.
- *
- * **Details**
- *
- * `dispatch` sends the message as the root's `send` does: the `Update` it
- * logs has the source `{ _tag: "Dispatch" }`. It runs in a step of its
- * own, after a pending view transition when there is one, and completes
- * with what happened once it ran. See `Dispatched`. The message isn't
- * decoded: a tool that takes it as JSON decodes it with `message` first.
+ * A component within a `Controllable` root, with metadata and dispatch support.
+ * See `Renderer.ControlledInstance`.
  *
  * @stability unstable
  * @category models
  * @since 4.2.0
  */
-export interface ControlledInstance extends Renderer.Instance {
-  /** The component's `message` Schema. */
-  readonly message: Schema.Top
-  /** Sends a message to the instance as a dispatch, and tells what happened. */
-  readonly dispatch: (message: unknown) => Effect.Effect<Dispatched>
-}
+export type ControlledInstance = Renderer.ControlledInstance
 
 /**
- * What `ControlledInstance.dispatch` did.
- *
- * **Details**
- *
- * `Updated` has the seq of the `Update` entry it logged, and `Failed` the
- * seq of the `Failed` entry, when `update` threw. `Ignored` ran no
- * `update`, because the instance had closed, was waiting to adopt the
- * server's nodes or the root was frozen, or it ran one that returned
- * nothing, which is `unchanged`.
+ * The outcome of running a `ControlledInstance.dispatch` effect.
+ * See `Renderer.Dispatched`.
  *
  * @stability unstable
  * @category models
  * @since 4.2.0
  */
-export type Dispatched =
-  | { readonly _tag: "Updated"; readonly seq: number }
-  | { readonly _tag: "Failed"; readonly seq: number }
-  | {
-    readonly _tag: "Ignored"
-    readonly reason: "closed" | "waiting" | "frozen" | "unchanged"
-  }
+export type Dispatched = Renderer.Dispatched
 
 /**
  * What `Controllable.pause` painted that differs from the page at that state.
@@ -1143,10 +1113,6 @@ export interface Controllables {
   readonly register: (root: Controllable) => () => void
 }
 
-const unregistered = () => {}
-
-const defaultControllables: Controllables = { register: () => unregistered }
-
 /**
  * The `Controllables` service, read by `mount`, `mountEffect` and
  * `HtmlHydrate.hydrate`.
@@ -1155,11 +1121,7 @@ const defaultControllables: Controllables = { register: () => unregistered }
  * @category services
  * @since 4.2.0
  */
-export const Controllables: Context.Reference<Controllables> = Context
-  .Reference<Controllables>(
-    "effect/ui/html/BrowserHost/Controllables",
-    { defaultValue: () => defaultControllables }
-  )
+export const Controllables: Context.Reference<Controllables> = services.Controllables
 
 // `showModal()` makes everything outside the dialog inert, DevTools included, while the copy's inertness
 // leaves the dialog unusable, and an auto popover shown in the copy would close the live page's. Both are
@@ -1305,21 +1267,7 @@ const controllable = (
         return result
       })),
     resume,
-    instance: (born) => controlledInstance(root, root.find(born))
-  }
-}
-
-const controlledInstance = (
-  root: runtime.Root,
-  inst: runtime.Instance | undefined
-): ControlledInstance | undefined => {
-  const instance = inst && root.numberOf(inst)
-  return instance === undefined ? undefined : {
-    instance,
-    path: inst!.path,
-    component: inst!.component.definition.name,
-    message: inst!.component.definition.message,
-    dispatch: (message) => root.dispatch(inst!, message)
+    instance: (born) => runtime.controlledInstance(root, root.find(born))
   }
 }
 
@@ -1359,7 +1307,7 @@ export const instancesAt = (
     owners.lookup(live, (node) => copies.has(node as globalThis.Node))
   return Array.from(
     nodes,
-    (node) => ownerOf && controlledInstance(live!, ownerOf(node))
+    (node) => ownerOf && runtime.controlledInstance(live!, ownerOf(node))
   )
 }
 

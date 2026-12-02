@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it } from "@effect/vitest"
-import { Effect, Exit, Schema } from "effect"
+import { Effect, Exit, Layer, Schema, Scope } from "effect"
 import { Component, Feature, MessageLog, Mount, UiSchema, View } from "effect/ui"
 import { BrowserHost, Canvas, Html } from "effect/ui/html"
 
@@ -31,13 +31,87 @@ const Counter = Html.component({
 
 const copies = "[style*=not-allowed]"
 
+const controls = (roots: Array<BrowserHost.Controllable>): BrowserHost.Controllables => ({
+  register: (root) => {
+    roots.push(root)
+    return () => roots.splice(roots.indexOf(root), 1)
+  }
+})
+
 const register = (roots: Array<BrowserHost.Controllable>) =>
-  Effect.provideService(BrowserHost.Controllables, {
-    register: (root) => {
-      roots.push(root)
-      return () => roots.splice(roots.indexOf(root), 1)
-    }
-  })
+  Effect.provideService(BrowserHost.Controllables, controls(roots))
+
+it.effect("MessageLog.fanout offers each root once to every distinct Controllables, or leaves the outer one", () =>
+  Effect.gen(function*() {
+    const { app, page } = yield* place()
+    const calls: Array<string> = []
+    let offered: BrowserHost.Controllable | undefined
+    const registry = (name: string, throws?: "register" | "unregister"): BrowserHost.Controllables => ({
+      register: (root) => {
+        if (throws === "register") throw new Error(name)
+        calls.push(`register ${name}`)
+        offered = root
+        return () => {
+          calls.push(`unregister ${name}`)
+          if (throws === "unregister") throw new Error(name)
+        }
+      }
+    })
+    const fanout = (...registries: Array<BrowserHost.Controllables>) =>
+      MessageLog.fanout(registries.map((each) => Layer.succeed(BrowserHost.Controllables, each)))
+    const a = registry("A")
+
+    const scope = yield* Scope.make()
+    yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
+      Effect.provide(fanout(a, registry("X", "unregister"), registry("B"), a)),
+      Scope.provide(scope)
+    )
+    yield* offered!.pause(() => undefined)
+    expect(Exit.isFailure(yield* Effect.exit(Scope.close(scope, Exit.void)))).toBe(true)
+    expect(calls).toEqual(["register A", "register X", "register B", "unregister B", "unregister X", "unregister A"])
+    expect(page.querySelectorAll(copies).length).toBe(0)
+    expect(app.style.getPropertyValue("display")).toBe("")
+
+    calls.length = 0
+    const failed = yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
+      Effect.provide(fanout(a, registry("Y", "register"))),
+      Effect.scoped,
+      Effect.exit
+    )
+    expect(Exit.isFailure(failed)).toBe(true)
+    expect(calls).toEqual(["register A", "unregister A"])
+
+    calls.length = 0
+    yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
+      Effect.provide(MessageLog.fanout([Layer.succeed(MessageLog.MessageLog, MessageLog.makeMemory())])),
+      Effect.provideService(BrowserHost.Controllables, a)
+    )
+    expect(calls).toEqual(["register A"])
+  }).pipe(Effect.scoped))
+
+it.effect("an attached DevTools gets the roots and entries beside the app's own log and controls", () =>
+  Effect.gen(function*() {
+    const { app } = yield* place()
+    const hooks = window as unknown as Record<symbol, unknown>
+    const key = Symbol.for("effect/ui/devtools")
+    const devRoots: Array<BrowserHost.Controllable> = []
+    const devLog = MessageLog.makeMemory()
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        hooks[key] = { messageLog: devLog, controllables: controls(devRoots) }
+      }),
+      () => Effect.sync(() => delete hooks[key])
+    )
+    const appRoots: Array<BrowserHost.Controllable> = []
+    const appLog = MessageLog.makeMemory()
+    yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
+      register(appRoots),
+      Effect.provideService(MessageLog.MessageLog, appLog)
+    )
+    expect([devRoots.length, appRoots.length]).toEqual([1, 1])
+    expect(appLog.entries().length).toBeGreaterThan(0)
+    expect(devLog.entries()).toEqual(appLog.entries())
+  }).pipe(Effect.scoped))
 
 it.effect("pause paints a frozen copy beside the hidden container, and resume shows the live tree again", () =>
   Effect.gen(function*() {
