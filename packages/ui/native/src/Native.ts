@@ -1539,6 +1539,81 @@ export const defineView = /* @__NO_SIDE_EFFECTS__ */ <
 }
 
 /**
+ * Event names a {@link hostedView} can't declare: those of {@link ViewEvents}
+ * and those the host reserves for touch gestures (`pressIn`, `pan`).
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export type HostedEvents = {
+  readonly [K in keyof ViewEvents | "press" | "pressIn" | "pan"]?: never
+}
+
+// Native sends every event of a hosted view as one `topHostedEvent`.
+const hostedEvents: ViewKind["events"] = {
+  topHostedEvent: (node, event: { name: string; payload: unknown }, host) => host.fire(node, event.name, event.payload)
+}
+
+/**
+ * Renders a native view that the app registered in Swift with
+ * `EffectUI.register`, on iOS and macOS. `Props` types its props for
+ * `prop` and `props`, and `Events` the events it sends with `ctx.emit`.
+ *
+ * **Details**
+ *
+ * The element is a `view` whose Fabric view name is `name`, so it also
+ * takes view styles, props and events. Native sends the view's events through
+ * one `topHostedEvent`, and the host fires the handler bound to each event's
+ * name. `Events` can't use a {@link ViewEvents} name or a name the host
+ * reserves: see {@link HostedEvents}.
+ *
+ * Each axis the style leaves `auto` takes the native view's intrinsic size,
+ * and an explicit size wins. Children mount in the view's `contentView`.
+ *
+ * Call it once per name, at module level. An unused one tree-shakes away.
+ *
+ * **Example** (A native checkbox)
+ *
+ * ```ts
+ * import { Native } from "@effect/ui-native"
+ *
+ * const Checkbox = Native.hostedView<
+ *   { readonly checked: boolean; readonly label: string },
+ *   { readonly change: { readonly checked: boolean } }
+ * >("AppCheckbox")
+ *
+ * const done = <Msg>(
+ *   h: Native.H<Msg>,
+ *   checked: boolean,
+ *   onChange: (checked: boolean) => Msg
+ * ) =>
+ *   Checkbox(h)
+ *     .props({ checked, label: "Done" })
+ *     .on("change", (event) => onChange(event.checked))
+ * ```
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 4.2.0
+ */
+export const hostedView = /* @__NO_SIDE_EFFECTS__ */ <
+  Props extends object = {},
+  // `object` keeps a list of only other names from failing as a weak type.
+  Events extends object & HostedEvents = {}
+>(
+  name: string
+): <Msg>(
+  h: H<Msg>
+) => ViewElement<Msg, never, ViewEvents & Events, string, ViewProps & Props> => {
+  const element = defineView(() => new ViewElement(name), {
+    viewName: name,
+    events: hostedEvents
+  })
+  return () => element as any
+}
+
+/**
  * Any child of a `view` or a `scroll`. Text must be inside a `text`.
  *
  * @stability experimental
