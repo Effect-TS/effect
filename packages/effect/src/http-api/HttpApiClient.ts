@@ -32,7 +32,6 @@ import * as MediaType from "../http/internal/mediaType.ts"
 import * as internalUrlParams from "../http/internal/urlParams.ts"
 import * as UrlParams from "../http/UrlParams.ts"
 import * as InternalRecord from "../internal/record.ts"
-import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
 import * as SchemaAST from "../SchemaAST.ts"
@@ -523,6 +522,8 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
         const redactsPath = redactedParams.all ||
           redactedParams.names.some((name) => endpoint.path.includes(`:${name}`))
 
+        const declaredPath: ClientPath = { template: endpoint.path, path: endpoint.path }
+
         const endpointFn = Effect.fnUntraced(function*(
           request: {
             readonly params: Record<string, string> | undefined
@@ -533,29 +534,25 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
             readonly sseOptions?: Sse.DecodeOptions | undefined
           } | undefined
         ) {
-          let url = endpoint.path
-          let redactedPath: ClientPath | undefined
-          if (request !== undefined && encodeParams !== undefined) {
-            const params = (yield* encodeParams(request.params)) as Record<string, string>
-            url = makeUrl(params)
-            if (redactsPath) {
-              redactedPath = {
-                sent: fullPath(url),
-                redacted: fullPath(makeUrl(params, redactedParams.all ? "*" : redactedParams.names))
-              }
-            }
-          }
-          let httpRequest = HttpClientRequest.makeWith(
-            endpoint.method,
-            url,
-            UrlParams.empty,
-            Option.none(),
-            Headers.empty,
-            HttpBody.empty,
-            endpoint.path
-          )
+          let httpRequest = HttpClientRequest.make(endpoint.method)(endpoint.path)
+          let clientPath = declaredPath
 
           if (request !== undefined) {
+            // params
+            if (encodeParams !== undefined) {
+              const params = (yield* encodeParams(request.params)) as Record<string, string>
+              const path = makeUrl(params)
+              httpRequest = HttpClientRequest.setUrl(httpRequest, path)
+              clientPath = redactsPath
+                ? {
+                  template: endpoint.path,
+                  path,
+                  sent: fullPath(path),
+                  redacted: fullPath(makeUrl(params, redactedParams.all ? "*" : redactedParams.names))
+                }
+                : { template: endpoint.path, path }
+            }
+
             // payload
             if (streamPayloadEncoder !== undefined && Stream.isStream(request.payload)) {
               const context = yield* Effect.context<never>()
@@ -612,9 +609,7 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
             middlewareKeys.length - 1
           )
           const named = redactedNames === undefined ? execute : withRedactedNames(execute, redactedNames)
-          const response = yield* (redactedPath === undefined
-            ? named
-            : Effect.provideService(named, CurrentClientPath, redactedPath))
+          const response = yield* Effect.provideService(named, CurrentClientPath, clientPath)
 
           if (request?.responseMode === "response-only") {
             return response

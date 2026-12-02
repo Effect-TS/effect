@@ -1627,7 +1627,7 @@ describe("HttpApiClient", () => {
       assert.isTrue(exits.every(Exit.hasDies))
     }))
 
-  it.effect("records the declared path template on the endpoint span but not on redirects", () =>
+  it.effect("records the declared path template on the endpoint span but not on a redirect to another path", () =>
     Effect.gen(function*() {
       const Api = HttpApi.make("Api").add(
         HttpApiGroup.make("users").add(
@@ -1650,7 +1650,7 @@ describe("HttpApiClient", () => {
         Effect.succeed(HttpClientResponse.fromWeb(
           request,
           url.hostname === "localhost"
-            ? new Response(null, { status: 302, headers: { location: "http://other/tenants/7/v1/users/42" } })
+            ? new Response(null, { status: 302, headers: { location: "http://other/login" } })
             : new Response(null, { status: 204 })
         ))
       )

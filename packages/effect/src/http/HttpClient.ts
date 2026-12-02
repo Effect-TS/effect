@@ -46,7 +46,7 @@ import * as HttpClientResponse from "./HttpClientResponse.ts"
 import * as HttpIncomingMessage from "./HttpIncomingMessage.ts"
 import * as HttpMethod from "./HttpMethod.ts"
 import * as TraceContext from "./HttpTraceContext.ts"
-import { type ClientPath, CurrentClientPath } from "./internal/clientPath.ts"
+import { type ClientPath, CurrentClientPath, urlTemplate } from "./internal/clientPath.ts"
 import * as tracing from "./internal/tracing.ts"
 import { getWebSource, WebSourceSymbol } from "./internal/webResponse.ts"
 import * as Url from "./Url.ts"
@@ -759,13 +759,14 @@ export const make = (
         if (tracerDisabled) {
           return exchange(request)
         }
+        const template = urlTemplate(request.url, redactedPath)
         return Effect.useSpan(
-          fiber.getRef(SpanNameGenerator)(request),
+          fiber.getRef(SpanNameGenerator)(request, template),
           { kind: "client" },
           (span) => {
             span.attribute("http.request.method", request.method)
-            if (request.urlTemplate !== undefined) {
-              span.attribute("url.template", request.urlTemplate)
+            if (template !== undefined) {
+              span.attribute("url.template", template)
             }
             const redactedHeaderNames = fiber.getRef(Headers.CurrentRedactedNames)
             tracing.addUrlAttributes(
@@ -2288,23 +2289,24 @@ export const TracerPropagationEnabled = Context.Reference<boolean>("effect/http/
 })
 
 /**
- * Generates names for outgoing HTTP client spans.
+ * Context reference for generating the span name used for outgoing client request spans.
  *
  * **Details**
  *
- * Defaults to the method plus `urlTemplate`, such as `GET /users/:id`, or just
- * the method when no template is set. Provide `(request) => request.method`
- * to use method-only names.
+ * The second argument is the declared path of an `HttpApiClient` endpoint
+ * request, such as `/users/:id`. The default returns the method plus that
+ * path, or just the method for other requests. Provide
+ * `(request) => request.method` to use method-only names.
  *
  * @stability unstable
  * @category services
  * @since 4.0.0
  */
 export const SpanNameGenerator = Context.Reference<
-  (request: HttpClientRequest.HttpClientRequest) => string
+  (request: HttpClientRequest.HttpClientRequest, urlTemplate?: string) => string
 >("effect/http/HttpClient/SpanNameGenerator", {
-  defaultValue: () => (request) =>
-    request.urlTemplate === undefined ? request.method : `${request.method} ${request.urlTemplate}`
+  defaultValue: () => (request, urlTemplate) =>
+    urlTemplate === undefined ? request.method : `${request.method} ${urlTemplate}`
 })
 
 /**

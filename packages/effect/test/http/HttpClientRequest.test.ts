@@ -333,25 +333,6 @@ describe("HttpClientRequest", () => {
     })
   })
 
-  describe("urlTemplate", () => {
-    it("is kept by prependUrl and non-URL combinators and cleared when rewriting the URL", () => {
-      const request = HttpClientRequest.get("/users/42").pipe(
-        HttpClientRequest.setUrlTemplate("/users/:id")
-      )
-
-      strictEqual(
-        request.pipe(
-          HttpClientRequest.prependUrl("https://api.example.com/v1"),
-          HttpClientRequest.setHeader("x-test", "1")
-        ).urlTemplate,
-        "/users/:id"
-      )
-      strictEqual(HttpClientRequest.setUrl(request, "/other").urlTemplate, undefined)
-      strictEqual(HttpClientRequest.appendUrl(request, "/extra").urlTemplate, undefined)
-      strictEqual(HttpClientRequest.updateUrl(request, (url) => `${url}/extra`).urlTemplate, undefined)
-    })
-  })
-
   describe("hash", () => {
     it("stores hash as Option", () => {
       const request = HttpClientRequest.get(new URL("http://example.com/path?x=1#section"))
