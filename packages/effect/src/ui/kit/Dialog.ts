@@ -826,6 +826,23 @@ const TrackDialog = Mount.makeStream(
           pressed = event.pointerType
         }
       }
+      // A press's mousedown focuses the nearest focusable element around its
+      // target. In the portal outside the popup (the backdrop, the viewport,
+      // the modal layer) that is one around the portal, or the body when
+      // none is, which the reclaim doesn't take back, as focus can rest
+      // there: focus would leave the open modal. A touch's compatibility
+      // mousedown, after a dialog its long press opened, lands there too. A
+      // scrollbar press still scrolls.
+      const onMouseDown = (event: MouseEvent) => {
+        if (!current.open || current.modal === false || event.defaultPrevented) {
+          return
+        }
+        const target = event.target as Node | null
+        if (
+          isElement(target) && target.closest(dialogPortal) === node &&
+          !popup().contains(target) && !onScrollbar(target, event)
+        ) event.preventDefault()
+      }
       const onPointerEnd = (event: PointerEvent) => {
         touches.delete(event.pointerId)
         if (event.pointerId === dismissing) dismissing = undefined
@@ -1078,6 +1095,7 @@ const TrackDialog = Mount.makeStream(
           listenTrees(node, "keydown", onKeyDown, { signal })
           const captured = { capture: true, signal }
           listenTrees(node, "pointerdown", onPointerDown, captured)
+          listenTrees(node, "mousedown", onMouseDown, captured)
           listenTrees(node, "pointerup", onPointerEnd, captured)
           listenTrees(node, "pointercancel", onPointerEnd, captured)
           listenTrees(node, "click", onClick, captured)

@@ -30,16 +30,27 @@ const Page = Html.component({
         Settled: () => undefined
       },
       view: (dialog) =>
-        h.div(
-          dialog.portal(h.div)?.children(
-            dialog.popup(h.div).children(
-              h.input,
-              // Preserve the check's iframes across renders in a shadow root.
-              h.div,
-              h.button.on("click", Message.MadeModal())
+        search.has("backdrop")
+          // A full-page backdrop and viewport, with nothing focusable around
+          // the portal: a press outside the popup would focus the body.
+          ? h.div(
+            dialog.portal(h.div)?.children(
+              dialog.backdrop(h.div.attr("style", "position:fixed;inset:0")),
+              dialog.viewport(
+                h.div.attr("style", "position:fixed;inset:0;display:grid;place-items:center")
+              ).children(dialog.popup(h.div.attr("style", "width:200px")).children(h.input))
             )
           )
-        )
+          : h.div(
+            dialog.portal(h.div)?.children(
+              dialog.popup(h.div).children(
+                h.input,
+                // Preserve the check's iframes across renders in a shadow root.
+                h.div,
+                h.button.on("click", Message.MadeModal())
+              )
+            )
+          )
     })
 })
 

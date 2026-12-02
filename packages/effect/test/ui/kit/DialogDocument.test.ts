@@ -1432,6 +1432,42 @@ describe("Dialog in a document", { concurrent: false }, () => {
       ])
     }))
 
+  it.effect("a modal keeps focus when a press lands in its portal outside the popup", () =>
+    Effect.gen(function*() {
+      yield* mountPage({ viewport: true, backdrop: true })
+      // A press's mousedown focuses the nearest focusable element around its
+      // target, or the body: from the viewport or the backdrop, out of the
+      // open modal. A touch's compatibility mousedown, after a dialog its
+      // long press opened, lands there too.
+      const mousedown = (target: Element) => {
+        const event = new MouseEvent("mousedown", {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          button: 0
+        })
+        target.dispatchEvent(event)
+        return event.defaultPrevented
+      }
+      assert.isTrue(mousedown(byId("viewport")))
+      assert.isTrue(mousedown(byId("backdrop")))
+      // Inside the popup, and on the page, a press focuses as usual.
+      assert.isFalse(mousedown(byId("second")))
+      assert.isFalse(mousedown(byId("page")))
+    }))
+
+  it.effect("a non-modal dialog leaves a press in its portal to the browser", () =>
+    Effect.gen(function*() {
+      yield* mountPage({ modal: false, viewport: true })
+      const event = new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0
+      })
+      byId("viewport").dispatchEvent(event)
+      assert.isFalse(event.defaultPrevented)
+    }))
+
   it.effect("switching modes while open keeps the popup, takes and gives back the scroll lock and the inert page, locking without a layout probe and moving focus in", () =>
     Effect.gen(function*() {
       yield* mountPage({ refuse: true })

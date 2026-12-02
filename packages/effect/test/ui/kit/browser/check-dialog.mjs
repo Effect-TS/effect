@@ -29,6 +29,21 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
       (shadow ?? document).querySelector("[data-dialog-portal]") === null
     )
 
+  // A press in the portal outside the popup, with nothing focusable around
+  // it, keeps focus in the open modal rather than on the body.
+  await opened("?backdrop")
+  await page.mouse.move(20, 20)
+  await page.mouse.down()
+  const keptInside = await page.evaluate(() =>
+    document.activeElement?.closest("[data-dialog-portal]") !== null
+  )
+  await page.mouse.up()
+  expect(
+    keptInside,
+    "A press in a modal's portal outside its popup keeps focus inside",
+    await page.evaluate(() => document.activeElement?.localName)
+  )
+
   await page.goto(url + "dialog.html")
   const visible = await page.getByRole("dialog").waitFor({
     state: "visible",
