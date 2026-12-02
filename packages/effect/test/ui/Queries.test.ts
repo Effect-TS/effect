@@ -1038,4 +1038,41 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
       assert.deepStrictEqual(story.model, ["a", ""])
     })
   })
+
+  it("reads an owner in a story only where it is read, and ends a keep mark once the owner moves the args", () => {
+    class GetInbox extends Query.Service<GetInbox>()("reads/GetScoped", {
+      args: { scope: Schema.String },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: "1 minute"
+    }) {}
+    // No default: its props are required.
+    const Tenant = Component.define({
+      name: "Tenant",
+      props: Schema.Struct({ id: Schema.String }),
+      model: Schema.String,
+      message: Schema.Never,
+      shares: ({ model }) => model
+    }).make({ init: ($) => $.props.id, update: ($) => $.model })
+    const Message = UiSchema.TaggedEnum({ Noop: {} })
+    const Inbox = Component.define({
+      name: "Inbox",
+      model: Schema.Null,
+      message: Message,
+      reads: { tenant: Tenant },
+      queries: { inbox: { query: GetInbox, args: ($) => ({ scope: $.reads.tenant }) } }
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      head: () => [Head.title("Inbox")],
+      view: (h) => h.el("p")
+    })
+    assert.deepStrictEqual(Story.head(Inbox, null), [Head.title("Inbox")])
+    const story = Story.start(Inbox, {})
+      .shared(Tenant, "a")
+      .keepPending("inbox")
+      .shared(Tenant, "b")
+      .shared(Tenant, "a")
+    assert.throws(() => story.send(Message.Noop()), /"inbox" has no result/)
+  })
 })

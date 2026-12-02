@@ -105,16 +105,11 @@ export abstract class Cursor {
       ? next
       : engine.pruneKeyed(next, this.module)
     const ack = pruned.ack
-    // Read only when a mark could end: reading the queries runs each one's args.
-    const missing = ack.keptQueries.length === 0 ? [] : engine.unloaded(pruned)
     const settled = engine.update(pruned, {
       defaultPrevented,
       ack: {
         ...ack,
-        // A query's mark ends once its entry holds a result or its args moved on.
-        keptQueries: ack.keptQueries.filter((kept) =>
-          missing.some((entry) => entry.name === kept.name && entry.argsKey === kept.argsKey)
-        ),
+        keptQueries: engine.keptQueriesOf(pruned),
         kept: ack.kept.filter((entry) => pruned.pending.includes(entry)),
         interaction,
         ignored: interaction === "ignored",
@@ -171,7 +166,9 @@ export abstract class Cursor {
       // A keyed query whose args read the owner drops the keys it no longer returns, as the runtime does.
       const pruned = engine.pruneSharing(state, this.module)
       // Else only what readers see changes: nothing to settle or check.
-      if (pruned === state) return this.replace(this.givenShared(state, step))
+      if (pruned === state) {
+        return this.replace(this.givenShared(engine.endKeptSharing(state), step))
+      }
       return this.act("shared", "message", () => pruned)
     }
     return this.act(

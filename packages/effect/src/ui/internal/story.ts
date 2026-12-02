@@ -345,22 +345,45 @@ export const renderSharing = (story: State<any, any, any, any>): boolean => {
   }
 }
 
-/**
- * `pruneKeyed`, skipped while a query's args read an owner with no value yet: another `shared` step may give it.
- *
- * @internal
- */
-export const pruneSharing = (
+// Runs `f`, or gives `story` back while a query's args read an owner with no value yet: another `shared`
+// step may give it.
+const sharing = (
   story: State<any, any, any, any>,
-  module: string
+  f: () => State<any, any, any, any>
 ): State<any, any, any, any> => {
   try {
-    return pruneKeyed(story, module)
+    return f()
   } catch (error) {
     if (!(error instanceof MissingShared)) throw error
     return story
   }
 }
+
+/** @internal */
+export const pruneSharing = (story: State<any, any, any, any>, module: string): State<any, any, any, any> =>
+  sharing(story, () => pruneKeyed(story, module))
+
+/**
+ * The `keepPending` marks still on: a query's mark ends once its entry holds a result or its args moved on.
+ *
+ * @internal
+ */
+export const keptQueriesOf = (story: State<any, any, any, any>): Ack<any>["keptQueries"] => {
+  const kept = story.ack.keptQueries
+  // Read only when a mark could end: reading the queries runs each one's args.
+  if (kept.length === 0) return kept
+  const missing = unloaded(story)
+  return kept.filter((mark) => missing.some((entry) => entry.name === mark.name && entry.argsKey === mark.argsKey))
+}
+
+/** @internal */
+export const endKeptSharing = (story: State<any, any, any, any>): State<any, any, any, any> =>
+  sharing(story, () => {
+    const kept = keptQueriesOf(story)
+    return kept.length === story.ack.keptQueries.length
+      ? story
+      : update(story, { ack: { ...story.ack, keptQueries: kept } })
+  })
 
 /**
  * The values `story` was given, with `entries` set over them.
@@ -745,7 +768,7 @@ export const record = <Props, Model, Msg, Events>(
         fields.model,
         fields.props,
         fields.results,
-        rootShared(fields.shared)
+        readsOf(fields.component, fields.shared)
       ) ?? []
     ) {
       // The runtime fails the instance for it, so a test that reads the keys fails too.
@@ -929,11 +952,16 @@ export const stableRootShared = (
 
 const boundOf = componentQueries.boundOf
 
-/** `$.reads` of the story's component: the given values, else the defaults, looked up as they are read. */
-const readsOf = (component: Component.Any, given: Owners | undefined) =>
+/**
+ * `$.reads` of the story's component: the given values, else the defaults, looked up as they are read.
+ *
+ * @internal
+ */
+export const readsOf = (component: Component.Any, given: Owners | undefined) =>
   sharedReads.lazyRecord(component, rootShared(given))
 
-const readsAt = (story: State<any, any, any, any>) => readsOf(story.component, sharedGiven.get(story))
+/** @internal */
+export const readsAt = (story: State<any, any, any, any>) => readsOf(story.component, sharedGiven.get(story))
 
 /** @internal */
 export const isKeyed = (

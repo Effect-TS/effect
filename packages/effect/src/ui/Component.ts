@@ -1433,7 +1433,7 @@ export declare namespace Mountable {
         props: Props,
         queries?: Results | undefined,
         /** Answers the `reads` of the queries' `args`. */
-        shared?: SharedLookup | undefined
+        shared?: SharedRecord | SharedLookup | undefined
       ) => ReadonlyArray<Subscription.Subscription<any, R>>)
       | undefined
     /** The instance's head entries, a pure function of its Model, props and queries. */
@@ -1442,7 +1442,7 @@ export declare namespace Mountable {
         model: any,
         props: Props,
         queries?: Results | undefined,
-        shared?: SharedLookup | undefined
+        shared?: SharedRecord | SharedLookup | undefined
       ) => ReadonlyArray<unknown>)
       | undefined
     /** The component's vocabulary, if one was supplied. */
@@ -1634,7 +1634,7 @@ export interface Members<
       model: Model,
       props: Props,
       queries?: Results | undefined,
-      shared?: SharedLookup | undefined
+      shared?: SharedRecord | SharedLookup | undefined
     ) => ReadonlyArray<Subscription.Subscription<Msg, R>>)
     | undefined
   readonly head:
@@ -1642,7 +1642,7 @@ export interface Members<
       model: Model,
       props: Props,
       queries?: Results | undefined,
-      shared?: SharedLookup | undefined
+      shared?: SharedRecord | SharedLookup | undefined
     ) => ReadonlyArray<View.HeadEntry<V>>)
     | undefined
   readonly layerFailure:
@@ -1810,7 +1810,7 @@ export interface Headless<
       model: any,
       props: Props,
       queries?: Results | undefined,
-      shared?: SharedLookup | undefined
+      shared?: SharedRecord | SharedLookup | undefined
     ) => ReadonlyArray<Subscription.Subscription<any, R>>)
     | undefined
   readonly head:
@@ -1818,7 +1818,7 @@ export interface Headless<
       model: any,
       props: Props,
       queries?: Results | undefined,
-      shared?: SharedLookup | undefined
+      shared?: SharedRecord | SharedLookup | undefined
     ) => ReadonlyArray<unknown>)
     | undefined
   readonly elements: View.Vocabulary<any> | undefined
@@ -4719,12 +4719,12 @@ const finish = (
         },
       subscriptions: subscriptions === undefined
         ? undefined
-        : (model: unknown, props: unknown, results?: Results, shared?: SharedLookup) =>
+        : (model: unknown, props: unknown, results?: Results, shared?: SharedRecord | SharedLookup) =>
           subscriptions({ model, props, queries: open(model, props, results, shared) })
             .filter((entry) => !!entry),
       head: head === undefined
         ? undefined
-        : (model: unknown, props: unknown, results?: Results, shared?: SharedLookup) =>
+        : (model: unknown, props: unknown, results?: Results, shared?: SharedRecord | SharedLookup) =>
           head({ model, props, queries: open(model, props, results, shared) }),
       elements,
       layer: undefined,

@@ -851,7 +851,7 @@ export const head: {
   props?: unknown
 ) => {
   if (!("pending" in self)) {
-    return self.head?.(model, props ?? {}, undefined, engine.rootShared(undefined)) ?? []
+    return self.head?.(model, props ?? {}, undefined, engine.readsOf(self as never, undefined)) ?? []
   }
   const state = cursor.stateOf.get(self)
   if (state === undefined) {
@@ -863,7 +863,7 @@ export const head: {
     state.model,
     state.props,
     state.results,
-    engine.rootShared(engine.sharedGiven.get(state))
+    engine.readsAt(state)
   ) ?? []
 }
 
