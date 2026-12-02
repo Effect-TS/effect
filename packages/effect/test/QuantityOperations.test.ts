@@ -636,3 +636,30 @@ describe("Quantity names of the numeric modules", () => {
     )
   })
 })
+
+describe("Quantity.makeAccumulator", () => {
+  it("sums in place as sum does, in its unit", () => {
+    fc.assert(
+      fc.property(fc.array(fc.tuple(quantity, fc.boolean()), { maxLength: 30 }), (steps) => {
+        const unit = Quantity.makeUnit(EUR, 1)
+        const acc = Quantity.makeAccumulator(unit)
+        let expected = Quantity.make(BigDecimal.fromBigInt(0n), unit)
+        for (const [q, minus] of steps) {
+          assertTrue(acc.add(q) === acc)
+          if (minus) acc.subtract(q).subtract(q)
+          expected = minus ? Quantity.subtract(expected, q) : Quantity.sum(expected, q)
+        }
+        const result = acc.result()
+        assertTrue(result.unit === unit)
+        assertTrue(Equal.equals(result, expected))
+        assertTrue(Equal.equals(acc.reset().result(), Quantity.make(BigDecimal.fromBigInt(0n), unit)))
+      }),
+      runs
+    )
+  })
+
+  it("refuses another dimension from untyped code, a defect", () => {
+    const acc = Quantity.makeAccumulator(Quantity.makeUnit(EUR))
+    throws(() => acc.add(Quantity.make(BigDecimal.fromBigInt(1n), Quantity.makeUnit(Dimension.make("m"))) as any))
+  })
+})

@@ -443,3 +443,13 @@ describe("Quantity reading in any case", () => {
     expect(Quantity.makeCodec).type.toBeCallableWith(Prefixes, { read: { anyCase: true } })
   })
 })
+
+describe("Quantity.makeAccumulator", () => {
+  const acc = Quantity.makeAccumulator(EUR)
+  it("adds quantities of its dimension only", () => {
+    expect(acc.add(euros)).type.toBe<Quantity.Accumulator<{ readonly EUR: 1 }>>()
+    expect(acc.add).type.not.toBeCallableWith(metres)
+    expect(acc.subtract).type.not.toBeCallableWith(parsed)
+    expect(acc.result()).type.toBe<Quantity.Quantity<{ readonly EUR: 1 }>>()
+  })
+})
