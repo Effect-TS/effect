@@ -80,6 +80,13 @@ const missing = (name: string, read: Read): never => {
   )
 }
 
+const valueOf = (name: string, read: Read, lookup: Component.SharedLookup | undefined): unknown =>
+  lookup !== undefined
+    ? lookup(read.owner, read.optional)
+    : read.optional
+    ? undefined
+    : missing(name, read)
+
 /** @internal */
 export const values = (
   name: string,
@@ -87,13 +94,7 @@ export const values = (
   lookup: Component.SharedLookup | undefined
 ): Component.SharedRecord => {
   const out: { [name: string]: unknown } = {}
-  for (const read of reads) {
-    out[read.name] = lookup !== undefined
-      ? lookup(read.owner, read.optional)
-      : read.optional
-      ? undefined
-      : missing(name, read)
-  }
+  for (const read of reads) out[read.name] = valueOf(name, read, lookup)
   return out
 }
 
@@ -151,19 +152,27 @@ export const record = (
 // Records whose values resolve as they are first read. Reading one can throw, so they compare by identity.
 const deferred = new WeakSet<object>()
 
-const deferredRecord = (
+/**
+ * `values`, each looked up when it is first read and kept after.
+ *
+ * @internal
+ */
+export const lazyValues = (
+  name: string,
   reads: ReadonlyArray<Read>,
-  get: (read: Read) => unknown
+  lookup: Component.SharedLookup | undefined
 ): Component.SharedRecord => {
   const out = {}
-  const resolved = new Map<string, unknown>()
   for (const read of reads) {
+    let resolved = false
+    let value: unknown
     Object.defineProperty(out, read.name, {
       enumerable: true,
       get: () => {
-        if (resolved.has(read.name)) return resolved.get(read.name)
-        const value = get(read)
-        resolved.set(read.name, value)
+        if (!resolved) {
+          value = valueOf(name, read, lookup)
+          resolved = true
+        }
         return value
       }
     })
@@ -171,12 +180,6 @@ const deferredRecord = (
   if (reads.length > 0) deferred.add(out)
   return Object.freeze(out)
 }
-
-/** @internal */
-export const unsupplied = (
-  name: string,
-  reads: ReadonlyArray<Read>
-): Component.SharedRecord => deferredRecord(reads, (read) => read.optional ? undefined : missing(name, read))
 
 /**
  * `record`, with each value looked up only when it is read.
@@ -188,7 +191,7 @@ export const lazyRecord = (
   lookup: Component.SharedLookup
 ): Component.SharedRecord | undefined => {
   const reads = readsOf(component.definition)
-  return reads.length === 0 ? undefined : deferredRecord(reads, (read) => lookup(read.owner, read.optional))
+  return reads.length === 0 ? undefined : lazyValues(component.definition.name, reads, lookup)
 }
 
 /**

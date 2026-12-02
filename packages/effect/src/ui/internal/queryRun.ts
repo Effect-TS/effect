@@ -11,7 +11,7 @@ import { follow, fork, servicesOf } from "./fork.ts"
 import * as Kernel from "./kernel.ts"
 import type * as componentQueries from "./queries.ts"
 import * as queryCore from "./queryCore.ts"
-import { record as sharedRecord } from "./shared.ts"
+import { record as sharedRecord, sameRecord } from "./shared.ts"
 import * as subscriptionCore from "./subscriptions.ts"
 
 type Cache = queryCore.Cache
@@ -49,6 +49,8 @@ interface State {
   queued: boolean
   synced: boolean
   mounting: boolean
+  /** The owners' values the queries last ran with. */
+  reads: Component.SharedRecord | undefined
 }
 
 interface RunCommand {
@@ -163,7 +165,8 @@ const stateOf = (inst: Kernel.Instance): State => {
       seeds: undefined,
       queued: false,
       synced: false,
-      mounting: false
+      mounting: false,
+      reads: undefined
     }
     states.set(inst, made)
     ;(inst.closers ??= []).push(() => releaseAll(made))
@@ -313,6 +316,18 @@ export const first = (inst: Kernel.Instance): void => {
 const readsOf = (inst: Kernel.Instance) =>
   inst.look === undefined ? undefined : sharedRecord(inst.component as never, inst.look)
 
+/**
+ * Runs a reader's queries again when an owner changed since they last ran, since their args may read it. At
+ * render, once its props are final.
+ *
+ * @internal
+ */
+// oxlint-disable-next-line effect/no-unused-internal
+export const rendered = (inst: Kernel.Instance): void => {
+  const ran = states.get(inst)?.reads
+  if (ran !== undefined && !sameRecord(ran, readsOf(inst)!)) sync(inst)
+}
+
 const watch = (
   inst: Kernel.Instance,
   state: State
@@ -325,7 +340,7 @@ const watch = (
       inst.model,
       inst.props,
       inst.results as componentQueries.Results | undefined,
-      readsOf(inst)
+      state.reads = readsOf(inst)
     ).watches()
   } catch (error) {
     failWith(inst, error)

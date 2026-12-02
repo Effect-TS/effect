@@ -16,8 +16,6 @@ export interface Owning extends Kernel.Owned {
 }
 
 interface Reading {
-  /** An owner changed or was replaced since the reader's queries last ran. */
-  stale: boolean
   readonly owners: Map<Component.SharedKey.Any, Inst>
   readonly seen: Map<Inst, unknown>
 }
@@ -136,7 +134,6 @@ const bindAll = (inst: Inst): boolean => {
     const owner = owned["~owner"]?.(inst) ?? nearest(inst, owned)
     if (owner === was && (owner !== undefined || read.optional)) continue
     Kernel.markDirty(inst)
-    reading.stale = true
     if (was !== undefined) {
       reading.owners.delete(owned)
       reading.seen.delete(was)
@@ -177,11 +174,9 @@ export const first = (inst: Inst): void => {
   const definition = definitionOf(inst)
   const reads = readsOf(definition)
   if (reads.length > 0) {
-    const reading: Reading = { stale: false, owners: new Map(), seen: new Map() }
+    const reading: Reading = { owners: new Map(), seen: new Map() }
     inst.reading = reading
     if (!bindAll(inst)) return leave(inst)
-    // Its queries first run after this, with these owners.
-    reading.stale = false
     sharedOf(inst.tree).readers.add(inst)
     inst.look = (owner) => (reading.owners.get(keyOf(owner))?.owning as Owning | undefined)?.value
   }
@@ -237,8 +232,6 @@ export const sync = (
   next: Kernel.Next | undefined,
   seq: number | undefined | void
 ): void => {
-  // The queries ran just before, with the owners' current values.
-  if (inst.reading !== undefined) (inst.reading as Reading).stale = false
   inst.reselect?.()
   if (inst.owning !== undefined && !refresh(inst, seq)) return
   report(inst)
@@ -268,9 +261,7 @@ const refresh = (inst: Inst, seq: number | undefined | void): boolean => {
   for (const reader of owning.readers) {
     if (reader.closed) continue
     Kernel.markDirty(reader)
-    const reading = reader.reading as Reading
-    reading.stale = true
-    if (reading.seen.has(inst)) listened = true
+    if ((reader.reading as Reading).seen.has(inst)) listened = true
   }
   if (listened && !owning.round) {
     owning.round = true
@@ -283,16 +274,12 @@ const refresh = (inst: Inst, seq: number | undefined | void): boolean => {
  * @internal
  *
  * An owner that reads others refreshes as it renders, once its props are final. Refreshing when an owner above
- * changes would give its readers' `onChange` a value made from old props. Whether an owner changed since the
- * reader's queries last ran, for the same reason.
+ * changes would give its readers' `onChange` a value made from old props.
  */
-export const rendered = (inst: Inst): boolean => {
-  const reading = inst.reading as Reading | undefined
-  if (reading === undefined) return false
-  if (inst.owning !== undefined) refresh(inst, undefined)
-  const stale = reading.stale
-  reading.stale = false
-  return stale
+export const rendered = (inst: Inst): void => {
+  if (inst.owning !== undefined && inst.reading !== undefined) {
+    refresh(inst, undefined)
+  }
 }
 
 const report = (inst: Inst): void => {

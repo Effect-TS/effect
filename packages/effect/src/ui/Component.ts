@@ -2579,11 +2579,11 @@ const Proto = Object.assign(Object.create(Function.prototype), {
   pipe() {
     return Pipeable.pipeArguments(this, arguments)
   },
-  // A reader whose owner changed re-runs its queries once its props are final, since their args may read it.
+  // Once the props are final.
   "~render"(this: Any, inst: unknown) {
-    if (sharedRun.rendered(inst as never) && this["~queries"] !== undefined) {
-      queryCore.loaded!.run.sync(inst as never)
-    }
+    if (this.layerKeys !== undefined) layerRun.reselect(inst as never)
+    sharedRun.rendered(inst as never)
+    if (this["~queries"] !== undefined) queryCore.loaded!.run.rendered(inst as never)
   },
   "~sync"(this: Any, inst: unknown, next: unknown, seq: unknown) {
     if (this["~queries"] !== undefined) {
@@ -4615,14 +4615,15 @@ const finish = (
         results?: Results,
         shared?: SharedRecord | SharedLookup,
         collected?: ReadonlyArray<unknown>
-      ) =>
-        toNext(
+      ) => {
+        const record = readsOf(shared)
+        return toNext(
           updateFn(
             makeUpdate(
               model,
               props,
-              open(model, props, results, shared = readsOf(shared)),
-              shared,
+              open(model, props, results, record),
+              record,
               msg,
               component,
               definition.collects === undefined
@@ -4631,7 +4632,8 @@ const finish = (
             ),
             msg
           )
-        ),
+        )
+      },
       view: view === undefined
         ? undefined
         : View.readsPathLazily((
@@ -4736,7 +4738,7 @@ const finish = (
     }
   )
   reads = sharedReads.readsOf(definition, component)
-  unsupplied = sharedReads.unsupplied(definition.name, reads)
+  unsupplied = sharedReads.lazyValues(definition.name, reads, undefined)
   return component
 }
 
@@ -5328,11 +5330,7 @@ export const provide: {
       sharedLayer,
       // Nested provides are built as one Layer, so one opt-out keeps all of them off the server.
       layerOnServer: component.layerOnServer && options?.server !== false,
-      boot: layerRun.boot,
-      "~render": layerKeys === undefined ? Proto["~render"] : function(this: Any, inst: Kernel.Instance) {
-        layerRun.reselect(inst)
-        Proto["~render"].call(this, inst)
-      }
+      boot: layerRun.boot
     })
   }
   // A component is an object with the type id; a Layer, an array, a function or a keyed selection means the curried form.
