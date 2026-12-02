@@ -49,7 +49,7 @@ const LoaderTest = Layer.succeed(
   TestLoader.Importer.of({
     import: ({ url: file }) =>
       Object.hasOwn(files, file)
-        ? Effect.mapError(files[file].build, (cause) => new TestLoader.LoadError({ specifier: file, cause }))
+        ? Effect.succeed(files[file])
         : Effect.fail(new TestLoader.LoadError({ specifier: file, cause: new Error("no such file") }))
   })
 )

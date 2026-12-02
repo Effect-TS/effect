@@ -56,8 +56,6 @@ const TypeId = "~effect/testing/Test/Spec"
 
 const RegisteredTypeId = "~effect/testing/Test/Registered"
 
-const AspectTypeId = "~effect/testing/Test/Aspect"
-
 // -----------------------------------------------------------------------------
 // Spec
 // -----------------------------------------------------------------------------
@@ -176,7 +174,7 @@ export declare namespace Spec {
   /**
    * What every case of a {@link Spec} shares: the services it needs, being
    * pipeable and inspectable, and yielding itself once, so that a block of
-   * {@link suite} can yield it, and getting it back.
+   * {@link suite} can yield it.
    *
    * @stability unstable
    * @category models
@@ -184,7 +182,7 @@ export declare namespace Spec {
    */
   export interface Proto<out R> extends Pipeable.Pipeable, Inspectable.Inspectable {
     readonly [TypeId]: { readonly _R: Types.Covariant<R> }
-    [Symbol.iterator](): Iterator<Spec<R>, Spec<R>>
+    [Symbol.iterator](): Iterator<Spec<R>, void>
   }
 
   /**
@@ -324,7 +322,7 @@ const updateCase = <R>(
 // An aspect that changes the settings of each test beneath, which the test
 // reads when it runs. The aspect nearest to a test changes them last, so it wins.
 const setting = (f: (settings: TestSettings.Settings) => TestSettings.Settings): Aspect =>
-  each<never>((test) => Effect.updateService(test, TestSettings.CurrentSettings, f))
+  each((test) => Effect.updateService(test, TestSettings.CurrentSettings, f))
 
 // -----------------------------------------------------------------------------
 // Tests
@@ -441,23 +439,16 @@ const toFailure = <A, R>(effect: Effect.Effect<A, unknown, R>): Effect.Effect<A,
   Effect.catchCause(effect, (cause) => Effect.fail(TestResult.failed(cause)))
 
 /**
- * Groups specs under a label when given one: a list of specs, or an `Effect`
- * that builds the suite from a block.
+ * Groups specs, from a list or from a block, under a label when given one.
  *
  * **Details**
  *
- * A block is a generator function that yields specs and effects, in order.
- * Building the suite runs it once: a spec it yields is added to the suite, and
- * an effect it yields runs, and when its result is a spec, that is added too.
- * A nested suite is such an effect, so `yield* Test.suite(...)` adds it. The
- * block gets back what it yielded, a spec or the effect's result, so it can
- * read what it needs to make its tests, such as rows of a database.
- *
- * The suite is built before any test runs, and its tests are known then.
- * What building needs is the effect's services, provided with
- * `Effect.provide`; what its tests need is the services of the spec it
- * builds, provided with {@link provide}. Aspects apply to the spec it
- * builds, with `pipe`.
+ * A block is a generator function that yields the suite's specs, in order.
+ * It runs once, when the suite is built, so the suite is known then, as a
+ * list is: values its tests share are its locals, and loops yield a test for
+ * each input. Its services are those of the specs it yields. It cannot yield
+ * an `Effect`: a suite that needs one to make its tests is {@link dynamic}.
+ * Aspects go on the suite or on the specs yielded, with `pipe`.
  *
  * **Example** (A suite as a list)
  *
@@ -474,23 +465,18 @@ const toFailure = <A, R>(effect: Effect.Effect<A, unknown, R>): Effect.Effect<A,
  * ]).pipe(Test.timeout("5 seconds"))
  * ```
  *
- * **Example** (A suite built from a block)
+ * **Example** (The same suite as a block)
  *
  * ```ts
  * import { Effect } from "effect"
  * import { Test } from "effect/testing"
  *
- * declare const loadInputs: Effect.Effect<ReadonlyArray<number>>
- *
  * Test.suite("math", function*() {
- *   const inputs = yield* loadInputs
- *
+ *   const inputs = [1, 2, 3]
  *   yield* Test.test("adds", Effect.void)
- *
  *   yield* Test.suite("division", function*() {
  *     yield* Test.test("by zero", Effect.void)
  *   })
- *
  *   for (const input of inputs) yield* Test.test(`doubles ${input}`, Effect.void)
  * }).pipe(Test.timeout("5 seconds"))
  * ```
@@ -501,120 +487,52 @@ const toFailure = <A, R>(effect: Effect.Effect<A, unknown, R>): Effect.Effect<A,
  */
 export const suite: {
   <const S extends ReadonlyArray<Spec.Any>>(children: S): Spec<Spec.Services<S[number]>>
-  <Y extends Block.Yieldable>(
-    block: () => Generator<Y, void, never>
-  ): Effect.Effect<Spec<Block.Tests<Y>>, Block.Error<Y>, Block.Services<Y>>
+  <Y extends Spec.Any>(block: () => Generator<Y, void, never>): Spec<Spec.Services<Y>>
   <const S extends ReadonlyArray<Spec.Any>>(label: string, children: S): Spec<Spec.Services<S[number]>>
-  <Y extends Block.Yieldable>(
-    label: string,
-    block: () => Generator<Y, void, never>
-  ): Effect.Effect<Spec<Block.Tests<Y>>, Block.Error<Y>, Block.Services<Y>>
-} = (...args: [Children] | [string, Children]): any => {
+  <Y extends Spec.Any>(label: string, block: () => Generator<Y, void, never>): Spec<Spec.Services<Y>>
+} = (...args: [Children] | [string, Children]): Spec<any> => {
   const [label, children] = args.length === 1 ? [undefined, args[0]] : args
-  const group = (specs: ReadonlyArray<Spec.Any>) =>
-    label === undefined ? multiple(specs) : labeled(label, multiple(specs))
-  return typeof children === "function"
-    ? Effect.map(buildBlock(label === undefined ? "Test.suite" : `Test.suite("${label}")`, children), group)
-    : group(children)
+  const group = multiple(
+    typeof children === "function"
+      ? runBlock(label === undefined ? "Test.suite" : `Test.suite("${label}")`, children)
+      : children
+  )
+  return label === undefined ? group : labeled(label, group)
 }
 
-type Children = ReadonlyArray<Spec.Any> | (() => Generator<Block.Yieldable, void, never>)
-
-/**
- * Companion namespace for the blocks of {@link suite} and {@link register}.
- *
- * @stability unstable
- * @since 4.1.8
- */
-export declare namespace Block {
-  /**
-   * What a block can yield: a spec, or an effect.
-   *
-   * @stability unstable
-   * @category utility types
-   * @since 4.1.8
-   */
-  export type Yieldable = Spec.Any | Effect.Effect<any, any, any>
-
-  /**
-   * The services the tests of a block need: those of the specs it yields, and
-   * of the specs the effects it yields build.
-   *
-   * @stability unstable
-   * @category utility types
-   * @since 4.1.8
-   */
-  export type Tests<Y> = Y extends Spec.Any ? Spec.Services<Y>
-    : Y extends Effect.Effect<infer A, infer _E, infer _R> ? SpecServices<A>
-    : never
-
-  /**
-   * The services building a block needs: those of the effects it yields.
-   *
-   * @stability unstable
-   * @category utility types
-   * @since 4.1.8
-   */
-  export type Services<Y> = Y extends Effect.Effect<infer _A, infer _E, infer R> ? R : never
-
-  /**
-   * How building a block can fail: as the effects it yields can.
-   *
-   * @stability unstable
-   * @category utility types
-   * @since 4.1.8
-   */
-  export type Error<Y> = Y extends Effect.Effect<infer _A, infer E, infer _R> ? E : never
-}
-
-// The services of `A` when it is a spec
-type SpecServices<A> = A extends Spec.Any ? Spec.Services<A> : never
+type Children = ReadonlyArray<Spec.Any> | (() => Generator<Spec.Any, void, never>)
 
 // Runs a block of `suite` or `register`, named `caller` in errors, to its end,
-// and succeeds with the specs it yielded or that the effects it yielded built
-const buildBlock = (
+// and returns the specs it yielded
+const runBlock = (
   caller: string,
-  block: () => Generator<Block.Yieldable, void, never>
-): Effect.Effect<ReadonlyArray<Spec.Any>, unknown, unknown> =>
-  Effect.suspend(() => {
-    const specs: Array<Spec.Any> = []
-    const iterator = block() as Iterator<unknown, void, unknown>
-    const step = (input: unknown): Effect.Effect<ReadonlyArray<Spec.Any>, unknown, unknown> => {
-      let state = iterator.next(input)
-      while (!state.done) {
-        const value = state.value
-        if (isSpec(value)) {
-          specs.push(value)
-          state = iterator.next(value)
-        } else if (Effect.isEffect(value)) {
-          return Effect.flatMap(value, (result) => {
-            if (isSpec(result)) specs.push(result)
-            return step(result)
-          })
-        } else {
-          return Effect.die(
-            new TypeError(
-              `${caller}: a block yields specs and effects only, but it yielded ${Inspectable.toStringUnknown(value)}`
-            )
-          )
-        }
-      }
-      return Effect.succeed(specs)
+  block: () => Generator<Spec.Any, void, never>
+): ReadonlyArray<Spec.Any> => {
+  const specs: Array<Spec.Any> = []
+  const iterator = block()
+  let state = iterator.next()
+  while (!state.done) {
+    const value: unknown = state.value
+    if (!isSpec(value)) {
+      throw new TypeError(
+        `${caller}: a block yields specs only, but it yielded ${Inspectable.toStringUnknown(value)}`
+      )
     }
-    return step(undefined)
-  })
+    specs.push(value)
+    state = iterator.next()
+  }
+  return specs
+}
 
 /**
- * The specs of a test file, as {@link register} makes them: the `Effect` that
- * builds them when the file is loaded.
+ * The specs of a test file, as {@link register} makes them.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface Registered {
+export interface Registered extends Multiple<never> {
   readonly [RegisteredTypeId]: typeof RegisteredTypeId
-  readonly build: Effect.Effect<Spec<never>, unknown>
 }
 
 /**
@@ -622,17 +540,16 @@ export interface Registered {
  *
  * **Details**
  *
- * The block yields the file's specs and effects, as a block of {@link suite}
- * does, and is built when the file is loaded: a failure to build fails the
- * file. Building must need no services, and the tests it builds must provide
- * every service they need: what is still missing is a type error that names
- * it. The runner reads a file's default export only (`TestLoader.fromModule`),
+ * The block yields the file's specs, in order, as a block of {@link suite}
+ * does, and runs once, when the file is loaded. Each spec it yields must
+ * provide every service it needs: one that still needs a service is a type
+ * error. The runner reads a file's default export only (`TestLoader.fromModule`),
  * so a file can export anything else.
  *
  * **Example** (A test file)
  *
  * ```ts
- * import { Effect } from "effect"
+ * import { Effect, Layer } from "effect"
  * import { Test } from "effect/testing"
  *
  * export default Test.register(function*() {
@@ -648,23 +565,12 @@ export interface Registered {
  * @category constructors
  * @since 4.1.8
  */
-export const register = <Y extends Block.Yieldable>(
-  block: () => Generator<Y, Missing<Block.Services<Y>, Block.Tests<Y>>, never>
-): Registered => ({
-  [RegisteredTypeId]: RegisteredTypeId,
-  build: Effect.map(
-    buildBlock("Test.register", block as () => Generator<Block.Yieldable, void, never>),
-    multiple
-  ) as Effect.Effect<Spec<never>, unknown>
-})
-
-// What a block of `register` returns: nothing when no service is missing,
-// and otherwise the services missing to build and to run its tests, which it
-// cannot return
-type Missing<Build, Tests> = [Build | Tests] extends [never] ? void : {
-  readonly "Test.register: services not provided to build": Build
-  readonly "Test.register: services not provided to the tests": Tests
-}
+export const register = <Y extends Spec<never>>(block: () => Generator<Y, void, never>): Registered =>
+  make<Registered>({
+    _tag: "Multiple",
+    specs: runBlock("Test.register", block) as ReadonlyArray<Spec<never>>,
+    [RegisteredTypeId]: RegisteredTypeId
+  })
 
 /**
  * Checks whether a value is the specs of a test file ({@link register}).
@@ -685,8 +591,7 @@ export const isRegistered = (u: unknown): u is Registered => Predicate.hasProper
  * what it made has run. What it makes takes its place in the tree, and its
  * tests are discovered then (`TestEvent.Discovered`). When it fails, the
  * suite fails. Aspects apply to what it makes, and {@link ignore} keeps it
- * from running. A suite built from a block ({@link suite}) is built before the
- * run instead, when its file is loaded.
+ * from running.
  *
  * **Example** (A test for each fixture)
  *
@@ -699,7 +604,7 @@ export const isRegistered = (u: unknown): u is Registered => Predicate.hasProper
  * export default Test.register(function*() {
  *   yield* Test.dynamic("fixtures", function*() {
  *     const names = yield* listFixtures
- *     return yield* Test.suite(function*() {
+ *     return Test.suite(function*() {
  *       for (const name of names) yield* Test.test(name, Effect.void)
  *     })
  *   })
@@ -865,9 +770,8 @@ export const annotate: {
 // -----------------------------------------------------------------------------
 
 /**
- * A function applied with `pipe` to a spec, or to an `Effect` that builds one
- * (a suite built from a block), which it applies to the spec built. `RReq` is
- * the services the aspect itself needs.
+ * A `Spec -> Spec` function applied with `pipe`. `RReq` is the services the
+ * aspect itself needs.
  *
  * **Details**
  *
@@ -879,38 +783,8 @@ export const annotate: {
  * @since 4.1.8
  */
 export interface Aspect<out RReq = never> {
-  <S extends Spec.Any | Effect.Effect<Spec.Any, any, any>>(self: S): Aspect.Apply<S, RReq>
-  readonly [AspectTypeId]?: { readonly _RReq: Types.Covariant<RReq> }
+  <R>(self: Spec<R>): Spec<R | RReq>
 }
-
-/**
- * Companion namespace for {@link Aspect}.
- *
- * @stability unstable
- * @since 4.1.8
- */
-export declare namespace Aspect {
-  /**
-   * What an aspect that needs `RReq` makes of `S`: a spec that needs them
-   * too, or an `Effect` that builds one.
-   *
-   * @stability unstable
-   * @category utility types
-   * @since 4.1.8
-   */
-  export type Apply<S, RReq> = S extends Effect.Effect<infer A, infer E, infer R>
-    ? Effect.Effect<Spec<Spec.Services<A> | RReq>, E, R>
-    : Spec<Spec.Services<S> | RReq>
-}
-
-// Applies `f` to a spec, or to the spec an `Effect` builds
-const onSpec = (
-  self: Spec<any> | Effect.Effect<Spec<any>, any, any>,
-  f: (spec: Spec<any>) => Spec<any>
-): any => Effect.isEffect(self) ? Effect.map(self, f) : f(self)
-
-// An aspect from what it does to a spec, typed where it is declared
-const aspect = (f: (self: Spec<any>) => Spec<any>): any => (self: any) => onSpec(self, f)
 
 /**
  * Creates an aspect that rewrites every test beneath.
@@ -923,7 +797,8 @@ export const each = <RReq = never>(
   f: <R>(
     test: Effect.Effect<TestResult.Success, TestResult.Failure, R>
   ) => Effect.Effect<TestResult.Success, TestResult.Failure, R | RReq>
-): Aspect<RReq> => aspect((self) => map(self, f))
+): Aspect<RReq> =>
+(self) => map(self, f)
 
 /**
  * Sets the longest a single run of each test beneath may take, in real time.
@@ -960,7 +835,7 @@ export const timeout = (duration: Duration.Input): Aspect => {
  */
 export const retries = (count: number): Aspect => {
   const value = Math.max(0, Math.floor(count))
-  return aspect((self) =>
+  return (self) =>
     transform(self, {
       test: (testCase) =>
         testCase.retries !== undefined ? testCase : makeCase(testCase.test, testCase.annotations, {
@@ -968,7 +843,6 @@ export const retries = (count: number): Aspect => {
           repeats: testCase.repeats
         })
     })
-  )
 }
 
 /**
@@ -986,7 +860,7 @@ export const retries = (count: number): Aspect => {
  */
 export const repeats = (count: number): Aspect => {
   const value = Math.max(1, Math.floor(count))
-  return aspect((self) =>
+  return (self) =>
     transform(self, {
       test: (testCase) =>
         testCase.repeats !== undefined ? testCase : makeCase(testCase.test, testCase.annotations, {
@@ -994,7 +868,6 @@ export const repeats = (count: number): Aspect => {
           repeats: value
         })
     })
-  )
 }
 
 /**
@@ -1005,7 +878,7 @@ export const repeats = (count: number): Aspect => {
  * @category aspects
  * @since 4.1.8
  */
-export const eventually: Aspect = retries(Infinity)
+export const eventually: Aspect = (self) => retries(Infinity)(self)
 
 /**
  * Runs each test beneath only when `condition` holds, and ignores it otherwise.
@@ -1033,7 +906,7 @@ export const eventually: Aspect = retries(Infinity)
  */
 export const when = <E = never, R = never>(condition: boolean | Effect.Effect<boolean, E, R>): Aspect<R> =>
   typeof condition === "boolean"
-    ? aspect((self) => condition ? self : ignore(self))
+    ? (self) => condition ? self : ignore(self)
     : each<R>((test) =>
       Effect.flatMap(
         toFailure(Effect.provide(condition, TestServices.live)),
@@ -1087,7 +960,7 @@ export const verify = <R0>(condition: Effect.Effect<unknown, unknown, R0>): Aspe
  * @since 4.1.8
  */
 export const failing = (predicate: (failure: TestResult.Failure) => boolean = () => true): Aspect =>
-  each<never>((test) =>
+  each((test) =>
     Effect.matchEffect(test, {
       onFailure: (failure) => predicate(failure) ? Effect.succeed(TestResult.succeeded) : Effect.fail(failure),
       onSuccess: (success) =>
@@ -1106,13 +979,12 @@ export const failing = (predicate: (failure: TestResult.Failure) => boolean = ()
  * @category aspects
  * @since 4.1.8
  */
-export const ignore: Aspect = aspect((self) =>
+export const ignore: Aspect = (self) =>
   transform(self, {
     test: (testCase) => updateCase(testCase, Effect.succeed(TestResult.ignored)),
     around: (_, spec) => spec,
     dynamic: () => multiple([])
   })
-)
 
 /**
  * Tags every test beneath, in the `TestAnnotation.tagged` annotation.
@@ -1121,8 +993,7 @@ export const ignore: Aspect = aspect((self) =>
  * @category aspects
  * @since 4.1.8
  */
-export const tag = (...tags: ReadonlyArray<string>): Aspect =>
-  aspect((self) => annotate(self, TestAnnotation.tagged, tags))
+export const tag = (...tags: ReadonlyArray<string>): Aspect => (self) => annotate(self, TestAnnotation.tagged, tags)
 
 /**
  * Seeds the random generator of each test and setup beneath (`TestRandom`), so
@@ -1141,7 +1012,7 @@ export const tag = (...tags: ReadonlyArray<string>): Aspect =>
  * @category aspects
  * @since 4.1.8
  */
-export const seed = (seed: number): Aspect => aspect((self) => provideSpec(self, TestRandom.layer({ seed })))
+export const seed = (seed: number): Aspect => (self) => provide(self, TestRandom.layer({ seed }))
 
 /**
  * Sets environment variables for each test beneath, which it reads through
@@ -1195,7 +1066,7 @@ export const shrinks = (count: number): Aspect => setting((settings) => ({ ...se
  * @category aspects
  * @since 4.1.8
  */
-export const sequential: Aspect = aspect((self) => exec(1, self))
+export const sequential: Aspect = (self) => exec(1, self)
 
 /**
  * Runs up to `concurrency` children of each group beneath at once, all of them
@@ -1205,8 +1076,7 @@ export const sequential: Aspect = aspect((self) => exec(1, self))
  * @category aspects
  * @since 4.1.8
  */
-export const concurrent = (concurrency: number | "unbounded" = "unbounded"): Aspect =>
-  aspect((self) => exec(concurrency, self))
+export const concurrent = (concurrency: number | "unbounded" = "unbounded"): Aspect => (self) => exec(concurrency, self)
 
 /**
  * Runs `before` before each test beneath and `after` once it ends, however it
@@ -1253,7 +1123,7 @@ export const aroundAll = <R0>(
   before: Effect.Effect<unknown, unknown, R0>,
   after: Effect.Effect<unknown, never, R0>
 ): Aspect<R0> =>
-  aspect((self) => setup(Effect.as(Effect.acquireRelease(toFailure(before), () => after), Context.empty()), self))
+(self) => setup(Effect.as(Effect.acquireRelease(toFailure(before), () => after), Context.empty()), self)
 
 /**
  * Runs `effect` once before everything beneath.
@@ -1295,20 +1165,9 @@ const buildLayer = <ROut, E, RIn>(
  * @since 4.1.8
  */
 export const provide: {
-  <ROut, E, RIn>(
-    layer: Layer.Layer<ROut, E, RIn>
-  ): <S extends Spec.Any | Effect.Effect<Spec.Any, any, any>>(self: S) => Provided<S, ROut, RIn>
-  <S extends Spec.Any | Effect.Effect<Spec.Any, any, any>, ROut, E, RIn>(
-    self: S,
-    layer: Layer.Layer<ROut, E, RIn>
-  ): Provided<S, ROut, RIn>
-} = dual(
-  2,
-  (self: Spec<any> | Effect.Effect<Spec<any>, any, any>, layer: Layer.Layer<any, any, any>) =>
-    onSpec(self, (spec) => provideSpec(spec, layer))
-)
-
-const provideSpec = <ROut, E, RIn>(self: Spec<any>, layer: Layer.Layer<ROut, E, RIn>): Spec<any> => {
+  <ROut, E, RIn>(layer: Layer.Layer<ROut, E, RIn>): <R>(self: Spec<R>) => Spec<Exclude<R, ROut> | RIn>
+  <R, ROut, E, RIn>(self: Spec<R>, layer: Layer.Layer<ROut, E, RIn>): Spec<Exclude<R, ROut> | RIn>
+} = dual(2, (self: Spec<any>, layer: Layer.Layer<any, any, any>): Spec<any> => {
   const withLayer = <A>(effect: Effect.Effect<A, TestResult.Failure, any>) =>
     Effect.flatMap(buildLayer(layer), (context) => Effect.provide(effect, context))
   return transform(self, {
@@ -1316,13 +1175,7 @@ const provideSpec = <ROut, E, RIn>(self: Spec<any>, layer: Layer.Layer<ROut, E, 
     around: (self, spec) => setup(withLayer(self.setup), spec),
     dynamic: (self) => makeDynamic(withLayer(self.spec))
   })
-}
-
-// What providing a layer makes of `S`: a spec that needs what the layer
-// needs instead of what it provides, or an `Effect` that builds one
-type Provided<S, ROut, RIn> = S extends Effect.Effect<infer A, infer E, infer R>
-  ? Effect.Effect<Spec<Exclude<Spec.Services<A>, ROut> | RIn>, E, R>
-  : Spec<Exclude<Spec.Services<S>, ROut> | RIn>
+})
 
 /**
  * Builds `layer` once for everything beneath, in a `Scope` that stays open
@@ -1334,18 +1187,9 @@ type Provided<S, ROut, RIn> = S extends Effect.Effect<infer A, infer E, infer R>
  * @since 4.1.8
  */
 export const provideShared: {
-  <ROut, E, RIn>(
-    layer: Layer.Layer<ROut, E, RIn>
-  ): <S extends Spec.Any | Effect.Effect<Spec.Any, any, any>>(self: S) => Provided<S, ROut, RIn>
-  <S extends Spec.Any | Effect.Effect<Spec.Any, any, any>, ROut, E, RIn>(
-    self: S,
-    layer: Layer.Layer<ROut, E, RIn>
-  ): Provided<S, ROut, RIn>
-} = dual(
-  2,
-  (self: Spec<any> | Effect.Effect<Spec<any>, any, any>, layer: Layer.Layer<any, any, any>) =>
-    onSpec(self, (spec) => setup(buildLayer(layer), spec))
-)
+  <ROut, E, RIn>(layer: Layer.Layer<ROut, E, RIn>): <R>(self: Spec<R>) => Spec<Exclude<R, ROut> | RIn>
+  <R, ROut, E, RIn>(self: Spec<R>, layer: Layer.Layer<ROut, E, RIn>): Spec<Exclude<R, ROut> | RIn>
+} = dual(2, (self: Spec<any>, layer: Layer.Layer<any, any, any>): Spec<any> => setup(buildLayer(layer), self))
 
 /**
  * Runs every test and setup beneath with the live clock, console and random
@@ -1364,4 +1208,4 @@ export const provideShared: {
  * @category aspects
  * @since 4.1.8
  */
-export const live: Aspect = aspect((self) => provideSpec(self, TestServices.live))
+export const live: Aspect = (self) => provide(self, TestServices.live)

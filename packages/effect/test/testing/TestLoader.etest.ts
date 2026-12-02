@@ -57,27 +57,18 @@ const { asked, layer } = loaderOf(modules)
 
 export default Test.register(function*() {
   yield* Test.suite("TestLoader", [
-    Test.test("fromModule builds what the default export registers, whatever else the file exports", function*() {
+    Test.test("fromModule keeps what the default export registers, whatever else the file exports", function*() {
       const a = Test.test("a", Effect.void)
       const specs = Test.register(function*() {
-        yield* Test.test("registered", Effect.void)
+        yield* a
       })
-      const built = yield* TestLoader.fromModule({ a, helper: () => {}, value: 1, default: specs })
-      const summary = yield* TestExecutor.run(built)
-      assert.strictEqual(summary.passed, 1)
+      assert.strictEqual(TestLoader.fromModule({ a, helper: () => {}, value: 1, default: specs }), specs)
     }),
-    Test.test("fromModule fails when the default export is missing or not registered", function*() {
+    Test.test("fromModule throws when the default export is missing or not registered", function*() {
       const a = Test.test("a", Effect.void)
       for (const module of [{ a }, { default: a }, { default: Test.suite([a]) }]) {
-        const error = yield* Effect.flip(TestLoader.fromModule(module))
-        assert.match(String(error), /must be made by Test.register/)
+        assert.throws(() => TestLoader.fromModule(module), /must be made by Test.register/)
       }
-    }),
-    Test.test("fromModule fails as building the specs fails", function*() {
-      const specs = Test.register(function*() {
-        yield* Effect.fail("no fixtures")
-      })
-      assert.strictEqual(yield* Effect.flip(TestLoader.fromModule({ default: specs })), "no fixtures")
     }),
     Test.suite("layerImport", [
       Test.test("imports an External module and keeps the specs it registers", function*() {
