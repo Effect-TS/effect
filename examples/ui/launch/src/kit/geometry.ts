@@ -21,10 +21,8 @@ const options = Positioning.resolveOptions(
 const boundary = { x: 0, y: 0, ...stage }
 
 /**
- * Where the Positioning tile draws its anchor and the box placed against
- * it. At rest the anchor sits near the top and the box fits below it.
- * Playing, the anchor moves near the bottom edge, and `place` flips the box
- * above it.
+ * Anchor and popup positions. Playing moves the anchor toward the
+ * bottom edge, so `place` flips the popup above it.
  */
 export const floating = (on: boolean) => {
   const anchor = {
@@ -61,10 +59,8 @@ const phone: VirtualKeyboard.Sample = {
 }
 
 /**
- * The share of the screen the software keyboard covers, from 0 to 1, as
- * `VirtualKeyboard.step` works it out from a phone's viewport sizes. At
- * rest no keyboard is up. Playing, the visual viewport shrinks by a
- * keyboard's height.
+ * The fraction of the screen covered by the software keyboard.
+ * Playing shrinks the visual viewport to simulate an open keyboard.
  */
 export const keyboardCover = (on: boolean): number => {
   const sample = on ? { ...phone, visualHeight: 470 } : phone

@@ -89,7 +89,6 @@ const Lane = (
         !step.nodes.includes(name),
       still: done
     }),
-    // One segment per step, across the full width.
     h.div.class("flex gap-[3px]").attr("aria-hidden", "true")
       .children(
         steps.map((_, index) =>

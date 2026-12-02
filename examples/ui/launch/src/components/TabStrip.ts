@@ -1,7 +1,5 @@
-// The classes of a strip of tabs along the top of a card, for the
-// parts of the kit's Tabs. The active tab has the panel's background
-// and covers the line under the strip, so the tab and its panel read
-// as one sheet.
+// The active tab shares the panel's background and covers the border
+// between them, making the tab and panel look connected.
 
 export const strip = [
   "flex items-stretch justify-between gap-3 border-b border-border",

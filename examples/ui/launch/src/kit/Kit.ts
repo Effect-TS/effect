@@ -44,13 +44,11 @@ type KitMessage = typeof KitMessage.Type
 
 const KitModel = Schema.Struct({
   step: Schema.Number,
-  // Tiles the pointer set playing, each for as long as a tile the
-  // timer starts.
+  // Pointer-triggered tiles play for the same duration as timed tiles.
   hovered: Schema.Array(ModuleName)
 })
 type KitModel = typeof KitModel.Type
 
-/** Ends a tile's play that the pointer started. */
 export const FinishHoverPlay = Command.make(
   "FinishHoverPlay",
   { args: { name: ModuleName } },
@@ -76,8 +74,7 @@ const Tile = (
     "click",
     KitMessage.EnteredTile({ name })
   ).children(
-    // The pictures are for looking at: the name below each one is
-    // what a screen reader reads, and nothing inside takes focus.
+    // Screen readers use the name below; previews cannot take focus.
     h.div.class("kit-card").attr("aria-hidden", "true").attr(
       "inert",
       ""
@@ -89,10 +86,7 @@ const Tile = (
   )
 }
 
-/**
- * Every module of the UI kit, each drawn with the kit itself and set
- * moving a few at a time.
- */
+/** Animated previews of every UI kit module. */
 export const Kit = Html.component({
   name: "Kit",
   model: KitModel,

@@ -57,8 +57,7 @@ const Text = <M>(h: Html.H<M>, { about, prompt }: Prompt) => [
 ]
 
 /**
- * The article's prompts for an AI agent, as tabs: one prompt shows at a
- * time, and the button copies the one that shows.
+ * Tabbed agent prompts with a button to copy the selected prompt.
  */
 export const AgentPrompts = Html.component({
   name: "AgentPrompts",
@@ -181,9 +180,8 @@ export const AgentPrompts = Html.component({
             })
           ),
           h.div.class("grid").children(
-            // Every prompt takes up room in the same cell, unseen, so
-            // the card is as tall as its longest prompt and the page
-            // below stays put when the tab changes.
+            // Hidden prompts share one grid cell so switching tabs
+            // preserves the card's height.
             prompts.map((prompt) =>
               h.div.key(`room-${prompt.label}`).class(
                 cell,

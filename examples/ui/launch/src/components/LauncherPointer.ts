@@ -10,11 +10,8 @@ const drawing = {
 } satisfies Html.Attributes
 
 /**
- * A part of the article with an arrow from its first lines to the
- * DevTools button, in marker on the page. The arrow's tail is at a
- * place on the page and its tip is at the button, which is fixed to
- * the corner of the window, so the arrow stretches as the page
- * scrolls. styles.css moves the tail with the scroll position.
+ * An arrow from the article to the fixed DevTools button.
+ * styles.css moves its tail as the page scrolls, stretching the arrow.
  */
 export const LauncherPointer = <M>(
   h: Html.H<M>,
@@ -26,9 +23,8 @@ export const LauncherPointer = <M>(
       h.div.class("launcher-tail").children(
         h.div.class("launcher-pointer").children(
           h.div.class("launcher-pointer-ink").children(
-            // Fills the box from the tail to the tip, whatever its
-            // shape. It ends going straight down, so the head, which
-            // keeps its shape, always fits the end of the line.
+            // Stretch the line but keep its end vertical so it meets
+            // the fixed-size arrowhead.
             h.svg.attrs({
               ...drawing,
               class: "launcher-pointer-line",

@@ -73,28 +73,14 @@ import {
   typeaheadMatch
 } from "./geometry.ts"
 
-// The small picture in each tile of the kit wall. `on` is true while
-// the tile plays. Most pictures are the kit's own component, with `on`
-// passed in its props, and its data attributes drive the CSS.
+// Kit previews play while `on` is true; data attributes drive their CSS.
+// Popups use `topLayer: false` to stay inside their tiles without
+// blocking the article. Dialogs leave focus alone; previews are inert.
 //
-// The popups (Dialog, Drawer, Popover, Tooltip, PreviewCard, Menu,
-// Menubar, ContextMenu, NavigationMenu, Select, Combobox, Autocomplete
-// and the Toast viewport) take `topLayer: false`, so they open in place inside their
-// tile, which is their containing block, and never as modals: they
-// lock no scroll, hide nothing from screen readers and block no
-// presses. The dialogs also leave focus where it is as they open and
-// close. The picture is `inert`, so nothing in it takes focus.
-//
-// Positioning, VirtualKeyboard, ListNavigation, Typeahead, Dismissal and
-// Swipe draw nothing themselves: the first four draw what the kit's pure
-// functions compute (see geometry.ts), Dismissal shows a topmost layer
-// closing while the layer beneath it stays open, and Swipe a row swiping
-// away.
-//
-// AlertDialog isn't drawn with the kit either: it is always modal and
-// always in the top layer, so it would block the article. Its picture is
-// plain elements in the shape of its parts, and `data-playing` on the
-// tile drives them.
+// Modules without views use custom illustrations. See geometry.ts for
+// Positioning, VirtualKeyboard, ListNavigation and Typeahead.
+// AlertDialog also uses plain elements: its modal top layer would
+// block the article.
 
 type Picture = <M>(h: Html.H<M>, on: boolean) => View.Content<M>
 
@@ -181,10 +167,8 @@ const calendarPicture = <M>(
   )
 }
 
-// A popup drawn in place, with the side and the alignment the picture
-// gives it. In place, the collision boundary is the part of the page in
-// view, so a tile near the window's edge would flip its popup out of the
-// tile. It never flips.
+// Disable collision avoidance so popups near the viewport edge
+// keep their intended position inside the tile.
 const inTile = {
   topLayer: false,
   collisionAvoidance: {
@@ -211,9 +195,8 @@ const prefersReducedMotion = () =>
     .matches ??
     false
 
-// ScrollArea has no controlled scroll position, so this mount scrolls
-// its viewport, and the kit's own mount moves the thumb to follow.
-// Scrolling an element never scrolls the page.
+// ScrollArea has no controlled scroll position. This mount scrolls
+// its viewport; the kit's mount updates the thumb.
 const ScrollTo = Mount.make(
   "ScrollTo",
   {
@@ -237,10 +220,8 @@ const ToastPosterMessage = UiSchema.TaggedEnum({
   ChangedOn: { on: Schema.Boolean }
 })
 
-// Toasts are posted to the provider from below it, so this posts one
-// while the tile plays and closes it after. Nothing is dispatched when
-// a prop changes, so a Subscription keyed on `on` sends the change. It
-// also draws the page the toast shows over.
+// Prop changes do not dispatch Messages. A Subscription keyed on
+// `on` tells the provider to open or close the toast.
 const ToastPoster = Html.component({
   name: "ToastPoster",
   props: Schema.Struct({ on: Schema.Boolean }),

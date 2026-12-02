@@ -162,10 +162,8 @@ const Draw = <M>(h: Html.H<M>, { kind, node }: Item, key: string) => {
 }
 
 /**
- * The tree a test host holds, drawn in this page's own styles: its
- * headings, text, fields, buttons and links, in order. The host keeps
- * no styles and no layout, so this is a sketch of the app, with the
- * element a step acted on outlined.
+ * Sketches the test host's tree, outlining the element a step acted on.
+ * The host stores no styles or layout, so this uses the article's styles.
  */
 export const Wireframe = <M>(
   h: Html.H<M>,
