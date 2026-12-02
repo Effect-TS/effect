@@ -1478,7 +1478,8 @@ export const makeEncoder = (options?: {
       encoders.set(schema, encode)
     }
     try {
-      return encode(value) as Schema.Json
+      // A Schema such as `Schema.Any` passes a value through, so the result goes through `structural` too.
+      return structural(encode(value))
     } catch (error) {
       warn(id, String(error))
       return failed
@@ -2161,7 +2162,7 @@ export const redactSchema = (schema: Schema.Top): Schema.Top =>
  */
 export const structural = (
   value: unknown,
-  seen: Set<unknown> = new Set()
+  seen?: Set<unknown> | undefined
 ): Schema.Json => {
   switch (typeof value) {
     case "string":
@@ -2178,7 +2179,7 @@ export const structural = (
   }
   if (value === null) return null
   if (Redacted.isRedacted(value)) return { "~redacted": true }
-  if (seen.has(value)) return { "~unserialisable": "cycle" }
+  if (seen !== undefined && seen.has(value)) return { "~unserialisable": "cycle" }
   if (value instanceof Date) {
     return Number.isNaN(value.getTime())
       ? { "~unserialisable": "Date" }
@@ -2187,13 +2188,14 @@ export const structural = (
   if (value instanceof Error) {
     return { name: value.name, message: value.message }
   }
-  seen.add(value)
+  const visited = seen ?? new Set()
+  visited.add(value)
   try {
-    if (Array.isArray(value)) return value.map((item) => structural(item, seen))
+    if (Array.isArray(value)) return value.map((item) => structural(item, visited))
     const proto = Object.getPrototypeOf(value as object)
     if (proto !== Object.prototype && proto !== null) {
       if (typeof (value as any).toJSON === "function") {
-        return structural((value as any).toJSON(), seen)
+        return structural((value as any).toJSON(), visited)
       }
       if (
         value instanceof Map || value instanceof Set ||
@@ -2204,11 +2206,13 @@ export const structural = (
     }
     const out: Record<string, Schema.Json> = {}
     for (const key of Object.keys(value as object)) {
-      out[key] = structural((value as any)[key], seen)
+      out[key] = guarded(() => structural((value as any)[key], visited))
     }
     return out
+  } catch {
+    return failed
   } finally {
-    seen.delete(value)
+    visited.delete(value)
   }
 }
 
