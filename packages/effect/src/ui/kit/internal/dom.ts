@@ -307,21 +307,32 @@ export const focusFinal = (
     focusWith(back, safeRing(back, ringFor(method, from)))
     // A modal dialog opened in the same render already made the page inert.
     if (from !== null && from !== back && activeOf(root) === from) {
-      blockedReturns.set(from, back)
+      blockedReturns.set(from, { back, at: ++blockedCount })
     }
   }
 }
 
 // Where `focusFinal` sent focus from an element but couldn't move it.
-const blockedReturns = new WeakMap<Element, HTMLElement>()
+const blockedReturns = new WeakMap<Element, { back: HTMLElement; at: number }>()
+let blockedCount = 0
+
+/** Marks a dialog opening, for `takeBlockedReturn`. */
+export const blockedSince = (): number => blockedCount
 
 /**
- * Where a closing popup meant to return focus from `element`, when a modal
- * dialog opened in the same render kept it there. The dialog returns focus
- * there on close instead.
+ * Where a closing popup meant to return focus from `element` after `since`,
+ * when a modal dialog opened in the same render kept it there. The dialog
+ * returns focus there on close instead. Taking it clears it.
  */
-export const blockedReturnOf = (element: Element | null): HTMLElement | null =>
-  element === null ? null : blockedReturns.get(element) ?? null
+export const takeBlockedReturn = (
+  element: Element | null,
+  since: number
+): HTMLElement | null => {
+  const blocked = element === null ? undefined : blockedReturns.get(element)
+  if (blocked === undefined) return null
+  blockedReturns.delete(element!)
+  return blocked.at > since ? blocked.back : null
+}
 
 type StyleName = Exclude<
   {
