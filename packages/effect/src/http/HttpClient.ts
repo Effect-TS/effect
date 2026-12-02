@@ -985,7 +985,7 @@ export const retry: {
  * A `Retry-After` header on a transient response, or on the response of a
  * status code error, sets the minimum delay before the next attempt. `times`
  * does not bound that wait; add `Schedule.while(retryAfterAtMost(max))` to the
- * `schedule` to stop instead of sleeping past `max`.
+ * `schedule` to stop when the server requests a delay greater than `max`.
  *
  * @see {@link retryAfterAtMost} for limiting the `Retry-After` wait
  * @stability unstable
@@ -2570,9 +2570,9 @@ const retryAfterOf = (input: unknown, nowMillis: number): Duration.Duration | un
  *
  * **Gotchas**
  *
- * Only `retryTransient` waits for `Retry-After`. With `retry` or
- * `Effect.retry` the predicate still stops on a long header, but a short one
- * is not honored.
+ * The predicate decides whether to continue. `retryTransient` honors the
+ * header's delay automatically. With `retry` or `Effect.retry`, the schedule
+ * supplies the delay.
  *
  * **Example** (Giving up on a long Retry-After)
  *
