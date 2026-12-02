@@ -3319,11 +3319,17 @@ export function structWithRest(ast: Objects, records: ReadonlyArray<Objects>): O
   let propertySignatures = ast.propertySignatures
   let indexSignatures = ast.indexSignatures
   let checks = ast.checks
+  const seen = new Set<string | symbol>()
+  for (const propertySignature of propertySignatures) {
+    seen.add(InternalRecord.canonicalPropertyKey(propertySignature.name))
+  }
   for (const record of records) {
     for (const propertySignature of record.propertySignatures) {
-      if (propertySignatures.some((ps) => ps.name === propertySignature.name)) {
-        throw new Error(`Duplicate identifier: ${JSON.stringify(propertySignature.name)}. ts(2300)`)
+      const key = InternalRecord.canonicalPropertyKey(propertySignature.name)
+      if (seen.has(key)) {
+        throw new Error(`Duplicate identifier: ${formatPropertyKey(propertySignature.name)}. ts(2300)`)
       }
+      seen.add(key)
     }
     propertySignatures = propertySignatures.concat(record.propertySignatures)
     indexSignatures = indexSignatures.concat(record.indexSignatures)
@@ -4602,8 +4608,11 @@ function parseParameter(ast: AST): {
 } {
   const literals: Array<PropertyKey> = []
   const parameters: Array<AST> = []
+  const seen = new Set<string | symbol>()
   function addLiteral(literal: PropertyKey) {
-    if (!literals.includes(literal)) {
+    const key = InternalRecord.canonicalPropertyKey(literal)
+    if (!seen.has(key)) {
+      seen.add(key)
       literals.push(literal)
     }
   }

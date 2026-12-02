@@ -4341,8 +4341,8 @@ Expected a value between -2147483648 and 2147483647`
 
     describe("Literals keys", () => {
       it("deduplicates repeated literal keys", () => {
-        const schema = Schema.Record(Schema.Literals(["a", "a", "b"]), Schema.Number)
-        deepStrictEqual(schema.ast.propertySignatures.map((propertySignature) => propertySignature.name), ["a", "b"])
+        const schema = Schema.Record(Schema.Literals(["a", "a", "b", 1, "1"]), Schema.Number)
+        deepStrictEqual(schema.ast.propertySignatures.map((propertySignature) => propertySignature.name), ["a", "b", 1])
       })
 
       it("Record(Literals, Number)", async () => {
@@ -5202,6 +5202,40 @@ Expected a value between -2147483648 and 2147483647`
           ),
         new Error(`Duplicate identifier: "a". ts(2300)`)
       )
+    })
+
+    it("should reject duplicate numeric and string keys while preserving symbol identity", () => {
+      throws(
+        () =>
+          Schema.StructWithRest(
+            Schema.Record(Schema.Literal(1), Schema.String),
+            [Schema.Record(Schema.Literal("1"), Schema.Number)]
+          ),
+        new Error(`Duplicate identifier: "1". ts(2300)`)
+      )
+      throws(
+        () =>
+          Schema.StructWithRest(
+            Schema.Record(Schema.Literal("1"), Schema.Number),
+            [Schema.Record(Schema.Literal(1), Schema.String)]
+          ),
+        new Error(`Duplicate identifier: 1. ts(2300)`)
+      )
+      const s1 = Symbol("a")
+      const s2 = Symbol("a")
+      throws(
+        () =>
+          Schema.StructWithRest(
+            Schema.Record(Schema.UniqueSymbol(s1), Schema.String),
+            [Schema.Record(Schema.UniqueSymbol(s1), Schema.Number)]
+          ),
+        new Error(`Duplicate identifier: Symbol(a). ts(2300)`)
+      )
+      const schema = Schema.StructWithRest(
+        Schema.Record(Schema.UniqueSymbol(s1), Schema.String),
+        [Schema.Record(Schema.UniqueSymbol(s2), Schema.Number)]
+      )
+      deepStrictEqual(Schema.decodeUnknownSync(schema)({ [s1]: "x", [s2]: 1 }), { [s1]: "x", [s2]: 1 })
     })
 
     it("should throw an error if there are encodings", () => {
