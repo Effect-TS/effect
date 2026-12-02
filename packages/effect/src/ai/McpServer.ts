@@ -2886,13 +2886,13 @@ const mcpStdioSerialization = (
  * holding a session id can end that session, so authenticate requests in the
  * surrounding router.
  *
- * `maxSessions` bounds the number of stateful HTTP sessions kept in memory
- * (default `10_000`; pass `"unbounded"` to disable). When an `initialize`
- * request arrives at or above the limit, the least recently used idle sessions
- * are evicted and later requests with their ids receive `404`. Sessions with an
- * in-flight POST (including open SSE streams) are not evicted; if all sessions
- * are busy, new sessions are admitted and the surplus is trimmed on later
- * `initialize` calls once idle. Non-positive or non-integer values fail layer
+ * `maxSessions` limits stateful HTTP sessions in memory (default `10_000`;
+ * `"unbounded"` disables eviction). At capacity, `initialize` evicts the least
+ * recently used idle sessions to make room. Requests with evicted ids receive `404`.
+ * Active POSTs protect their sessions until the response stream ends, including
+ * initialize responses. If no idle sessions remain, initialization can exceed
+ * the limit. Later `initialize` calls trim the surplus as sessions become idle.
+ * Numeric limits must be positive safe integers; other numbers fail layer
  * construction with `IllegalArgumentError`.
  *
  * Set `allowSubscriptions: false` to disable `v2026_07_28` subscriptions.

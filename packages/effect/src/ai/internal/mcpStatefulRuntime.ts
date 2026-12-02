@@ -101,6 +101,7 @@ const makeSession = (registration: Registration): Session => ({
  * @internal
  */
 export const make = (maxSessions: number): StatefulRuntime => {
+  // Idle sessions are ordered by their last completed POST, oldest first.
   const bySessionId = new Map<string, Session>()
   const byClientId = new Map<number, Session>()
   const initializedClientIds = new Set<number>()
@@ -123,7 +124,6 @@ export const make = (maxSessions: number): StatefulRuntime => {
 
   return {
     registerHttp: (sessionId, registration, held = false) => {
-      // Map iteration order is least recently used first.
       for (const [id, existing] of bySessionId) {
         if (bySessionId.size < maxSessions) break
         if (existing.inFlight === 0) {
@@ -148,7 +148,6 @@ export const make = (maxSessions: number): StatefulRuntime => {
     },
     releaseHttpSession: (sessionId) => {
       const session = bySessionId.get(sessionId)
-      // Re-insert idle sessions to mark them most recently used, unless a DELETE removed them.
       if (session !== undefined && --session.inFlight === 0) {
         bySessionId.delete(sessionId)
         bySessionId.set(sessionId, session)

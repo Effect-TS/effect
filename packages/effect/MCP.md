@@ -87,17 +87,19 @@ than arbitrary version strings. This release supports `McpProtocol.v2024_11_05`,
 The `v2024_11_05` adapter implements that revision's RPC schemas and stdio framing, including its
 batch policy. It does not implement the historical two-endpoint HTTP+SSE transport.
 `McpServer.layerHttp` instead offers the 2024 RPC schema through the same single-endpoint HTTP
-compatibility transport used by the newer adapters. For stateful HTTP revisions (all adapters before
-`v2026_07_28`), `layerHttp` caps in-memory sessions with `maxSessions` (default `10_000`; pass
-`"unbounded"` to disable). Reaching the limit on `initialize` evicts the least recently used idle
-sessions so their next request receives `404`; sessions with an in-flight POST (including open SSE
-streams) are protected until the request completes, and any temporary surplus is trimmed on later
-`initialize` calls once idle. Because of
+compatibility transport used by the newer adapters. Because of
 the layer architecture the server implementation can be easily exchanged with this HTTP-based
 implementation. Finally, a logging layer is added with
 `Layer.succeed(Logger.LogToStderr, true)`, ensuring logs are written to `stderr`.
 This is essential when using stdio, as any output to `stdout` would interfere with the protocol
 communication.
+
+For stateful HTTP revisions (the 2024 and 2025 adapters), `layerHttp` limits sessions in memory
+with `maxSessions` (default `10_000`; `"unbounded"` disables eviction). At capacity, `initialize` evicts
+the least recently used idle sessions to make room; requests with evicted ids receive `404`.
+Active POSTs protect their sessions until the response stream ends, including initialize responses.
+If no idle sessions remain, initialization can exceed the limit. Later `initialize` calls trim the
+surplus as sessions become idle.
 
 ## Resources
 
