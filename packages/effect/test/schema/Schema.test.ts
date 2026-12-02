@@ -9547,18 +9547,18 @@ Expected a value between -2147483648 and 2147483647`
     })
 
     it("falls back to two passes when one pass would change the result", async () => {
-      // A wrapper that exposes `fields` without being a struct
+      // Exposing `fields` does not guarantee a struct AST.
       const struct = Schema.Struct({ a: Schema.String })
       const lazy = Object.assign(Schema.suspend(() => struct), { fields: struct.fields })
       await new TestSchema.Asserts(lazy.pipe(Schema.encodeKeys({ a: "c" }))).decoding().succeed({ c: "ok" }, {
         a: "ok"
       })
 
-      // A wire struct rewritten by a walker
+      // JSON conversion changes the registered field schemas.
       const json = Schema.toCodecJson(Schema.Struct({ a: Schema.Date }).pipe(Schema.encodeKeys({ a: "c" })))
       await new TestSchema.Asserts(json).decoding().succeed({ c: "1970-01-01T00:00:00.000Z" }, { a: new Date(0) })
 
-      // Checks on encoded values
+      // These checks need strings before field decoding converts them to numbers.
       const nonEmptyString = (key: string) =>
         Schema.makeFilter((input: { readonly [key: string]: unknown }) =>
           (typeof input[key] === "string" && input[key] !== "") || `invalid ${key}`

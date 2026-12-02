@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-`Schema.encodeKeys` now parses each struct once, so nested and recursive renamed structs decode and encode in linear time. Decoding still parses both structs when a check observes the encoded struct; otherwise decoding issues under a renamed key use the encoded key, and `errors: "all"` reports encoded and decoded failures together.
+`Schema.encodeKeys` avoids repeated field traversal in nested and recursive structs, while retaining two-pass parsing for rewritten schemas, wrappers without a struct AST, and checks that need encoded values. With single-pass decoding, issues under renamed keys use the encoded keys, and `errors: "all"` reports encoded and decoded field failures together.

@@ -74,8 +74,7 @@ function compileTransformationUnsafe(transformation: SchemaAST.Link["transformat
   }
 }
 
-// The near struct of a key rename only needs its checks: the far side of the
-// link has already parsed every field.
+// The far side already parsed the fields; only the near side's checks remain.
 const skip: Parser = (input) => input === InternalParser.missing ? InternalParser.missingExit : InternalParser.sameExit
 
 const fromOptionalEffect = (
@@ -232,7 +231,6 @@ export function compile(
     options: SchemaAST.ParseOptions
   ) => {
     const parsers = encodingParsers ??= links.map((link, i) => {
-      // `link.to` is the far side of link `i` and the near side of link `i + 1`
       const near = i === 0 ? ast : links[i - 1].to
       const rename = renames![i]
       return rename?.decoding

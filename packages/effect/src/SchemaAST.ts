@@ -4857,7 +4857,6 @@ export interface KeyRename {
   readonly keys: { readonly [name: PropertyKey]: PropertyKey }
   /** Whether the link decodes, reading the encoded keys. */
   readonly decoding: boolean
-  /** The property signatures of the near and far structs of the link. */
   readonly sides: readonly [near: ReadonlyArray<PropertySignature>, far: ReadonlyArray<PropertySignature>]
 }
 
@@ -4874,12 +4873,10 @@ function findKeyRename(near: AST, link: Link): KeyRename | undefined {
 }
 
 /**
- * Returns the key rename of a link while it still connects the structs it was
- * created for. `near` is the side of the link closest to the node.
+ * Returns a key rename eligible for single-pass parsing. `near` is the side
+ * closest to the node.
  *
- * Decoding parses the near struct's fields under the far struct's keys (see
- * {@link renamedStruct}), so the link is not a rename when checks would see
- * those decoded values in place of encoded ones.
+ * Rewritten structs and checks that need encoded values require both passes.
  *
  * @internal
  */

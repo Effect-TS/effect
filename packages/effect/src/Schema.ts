@@ -3723,7 +3723,6 @@ export function encodeKeys<
       seenEncodedKeys.add(canonical)
       InternalRecord.assignProperty(fields, encodedKey, encoded)
       if (hasMapping) {
-        // Canonical keys match the property names of the encoded struct.
         appliedMapping[k] = canonical
         reverseMapping[encodedKey] = k
       }
@@ -3734,8 +3733,7 @@ export function encodeKeys<
       encode: Struct_.renameKeys(appliedMapping)
     })
     const near = self.ast.encoding?.at(-1)!.to ?? self.ast
-    // Wrappers such as `suspend` expose `fields` without being a struct, so
-    // they keep the two-pass parse.
+    // Wrappers can expose `fields` without a struct AST and need both passes.
     if (SchemaAST.isObjects(near)) {
       SchemaAST.keyRenames.set(transformation, {
         keys: appliedMapping,
