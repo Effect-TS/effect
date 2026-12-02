@@ -68,6 +68,37 @@ describe("HttpEffect", () => {
     )
   })
 
+  it.effect.each(["app fails", "middleware skips the app"] as const)(
+    "runs a failing pre-response handler once and sends a 500 when the %s",
+    (outcome) => {
+      const request = HttpServerRequest.fromWeb(new Request("http://localhost:3000/"))
+      let calls = 0
+      const sent: Array<number> = []
+      const hook = HttpEffect.appendPreResponseHandler(() => {
+        calls++
+        throw new Error("hook failed")
+      })
+      return Effect.gen(function*() {
+        yield* HttpEffect.toHandled(
+          outcome === "app fails"
+            ? Effect.andThen(hook, Effect.fail("app failed"))
+            : Effect.succeed(HttpServerResponse.empty()),
+          (_request, response) =>
+            Effect.sync(() => {
+              sent.push(response.status)
+            }),
+          outcome === "middleware skips the app"
+            ? () => Effect.as(hook, HttpServerResponse.empty({ status: 429 }))
+            : identity
+        )
+        deepStrictEqual([calls, sent], [1, [500]])
+      }).pipe(
+        Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+        Effect.provideService(References.TracerEnabled, false)
+      )
+    }
+  )
+
   it.effect.each(["plain", "failure", "stream"] as const)(
     "a disabled, untransferred request scope stays open until the host closes it: %s",
     (responseKind) =>

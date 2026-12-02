@@ -39,7 +39,8 @@ import * as requestState from "./internal/requestState.ts"
  * with the body's exit once both the request and the body have finished.
  * If the send handler returns an `HttpServerResponse`, such as the `101`
  * response of an upgraded request, middleware observes it in place of the
- * handler's response.
+ * handler's response. Pre-response handlers also run on a response that
+ * middleware returns without running `self`.
  *
  * **Gotchas**
  *
@@ -75,6 +76,7 @@ export const toHandled = <E, R, EH, RH>(
           () => cont
         )
       }
+      frame.preResponseHandler = undefined
 
       return Effect.flatMapEager(
         Effect.flatMapEager(handler(request, response), (response) => {
@@ -86,8 +88,6 @@ export const toHandled = <E, R, EH, RH>(
     })
   }
 
-  // Writes the response, applying any registered pre-response handler first.
-  // Returns an `Exit` when the write completes synchronously.
   const sendResponse = (
     frame: RequestFrame,
     response: HttpServerResponse
@@ -101,6 +101,8 @@ export const toHandled = <E, R, EH, RH>(
         (sent) => Response.isHttpServerResponse(sent) ? sent : response
       )
     }
+    // Clear before calling the hook so recovery cannot run it again, even if it throws.
+    frame.preResponseHandler = undefined
     return Effect.flatMapEager(handler(request, response), (sentResponse) => {
       ;(request as any)[handledSymbol] = true
       return Effect.mapEager(
@@ -123,23 +125,35 @@ export const toHandled = <E, R, EH, RH>(
     return middleware === undefined ?
       responded :
       Effect.matchCauseEffect(tracer(middleware(responded)), {
-        onFailure(cause): Effect.Effect<void, EH, RH> {
+        onFailure(cause) {
           reportServerCauseUnsafe(Fiber.getCurrent()!, cause)
-          if (handledSymbol in request) return Effect.void
-          return Effect.matchCauseEffectEager(causeResponse(cause), {
-            onFailure(_) {
-              return handleResponse(request, Response.empty({ status: 500 }))
-            },
-            onSuccess([response]) {
-              return handleResponse(request, response)
-            }
-          })
+          return handledSymbol in request ? Effect.void : sendCause(frame, cause)
         },
-        onSuccess(response): Effect.Effect<void, EH, RH> {
-          return handledSymbol in request ? Effect.void : handleResponse(request, response)
+        onSuccess(response) {
+          return handledSymbol in request ? Effect.void : sendUnhandled(frame, response)
         }
       })
   }
+
+  // Recover hook failures with an error response, but never retry a response write.
+  const sendUnhandled = (
+    frame: RequestFrame,
+    response: HttpServerResponse
+  ): Effect.Effect<unknown, EH | HttpServerError, RH> =>
+    Effect.catchCause(Effect.suspend(() => sendResponse(frame, response)), (cause) => {
+      if (handledSymbol in frame.request) return Effect.failCause(cause)
+      reportServerCauseUnsafe(Fiber.getCurrent()!, cause)
+      return sendCause(frame, cause)
+    })
+
+  const sendCause = (
+    frame: RequestFrame,
+    cause: Cause.Cause<unknown>
+  ): Effect.Effect<unknown, EH | HttpServerError, RH> =>
+    Effect.matchCauseEffectEager(causeResponse(cause), {
+      onFailure: () => handleResponse(frame.request, Response.empty({ status: 500 })),
+      onSuccess: ([response]) => sendUnhandled(frame, response)
+    })
 
   // Apply tracing lazily so disabled requests can use the single-frame path.
   const traced = (frame: RequestFrame) =>
