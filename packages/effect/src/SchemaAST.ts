@@ -3319,18 +3319,21 @@ export function structWithRest(ast: Objects, records: ReadonlyArray<Objects>): O
   let propertySignatures = ast.propertySignatures
   let indexSignatures = ast.indexSignatures
   let checks = ast.checks
+  const seen = new Set<string | symbol>()
+  for (const propertySignature of propertySignatures) {
+    seen.add(InternalRecord.canonicalPropertyKey(propertySignature.name))
+  }
   for (const record of records) {
+    for (const propertySignature of record.propertySignatures) {
+      const key = InternalRecord.canonicalPropertyKey(propertySignature.name)
+      if (seen.has(key)) {
+        throw new Error(`Duplicate identifier: ${formatPropertyKey(propertySignature.name)}. ts(2300)`)
+      }
+      seen.add(key)
+    }
     propertySignatures = propertySignatures.concat(record.propertySignatures)
     indexSignatures = indexSignatures.concat(record.indexSignatures)
     checks = combineChecks(checks, record.checks)
-  }
-  const seen = new Set<string | symbol>()
-  for (const propertySignature of propertySignatures) {
-    const key = InternalRecord.canonicalPropertyKey(propertySignature.name)
-    if (seen.has(key)) {
-      throw new Error(`Duplicate identifier: ${formatPropertyKey(propertySignature.name)}. ts(2300)`)
-    }
-    seen.add(key)
   }
   return new Objects(propertySignatures, indexSignatures, undefined, checks)
 }
