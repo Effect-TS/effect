@@ -193,9 +193,17 @@ describe("Quantity", () => {
         )
         assertTrue(Equal.equals(x, z))
         strictEqual(Hash.hash(x), Hash.hash(z))
+        strictEqual(Quantity.hash(x), Quantity.hash(z))
+        strictEqual(Quantity.hash(x), Hash.hash(x))
       }),
       { numRuns: 200 }
     )
+    const reducer = Quantity.makeReducerSum(Quantity.makeUnit(EUR, 0) as Quantity.Unit)
+    fc.assert(fc.property(fc.array(arb, { maxLength: 12 }), (xs) => {
+      assertTrue(Equal.equals(reducer.combineAll(xs), xs.reduce(Quantity.sum, reducer.initialValue)))
+      const set = new Set(xs)
+      assertTrue(Equal.equals(reducer.combineAll(set), [...set].reduce(Quantity.sum, reducer.initialValue)))
+    }))
   })
 
   it("reduces by product and by sum in a unit", () => {

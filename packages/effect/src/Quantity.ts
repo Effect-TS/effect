@@ -634,26 +634,7 @@ const QuantityProto: Omit<Quantity, "amount" | "unit"> = {
     return isQuantity(that) && Equivalence(this, that)
   },
   [Hash.symbol](this: QuantityImpl): number {
-    // Hash the value in the base unit, with trailing zeros removed, so equal values hash equally
-    let d = this.digits
-    let e = this.exponent + this.unit.scale
-    if (typeof d === "bigint") {
-      while (d !== BigInt(0) && d % BigInt(10) === BigInt(0)) {
-        d = d / BigInt(10)
-        e++
-      }
-      d = demote(d)
-    }
-    if (typeof d === "number") {
-      while (d !== 0 && d % 10 === 0) {
-        d = d / 10
-        e++
-      }
-    }
-    if (d === 0) e = 0
-    const h = typeof d === "number" ? Hash.number(d) : Hash.string(d.toString())
-    // An interned dimension carries its hash: no trip through `Hash.hash` and its cache
-    return Hash.combine((this.unit.dimension as unknown as { readonly hash: number }).hash, Hash.combine(h, e))
+    return hash(this)
   },
   toString(this: Quantity) {
     return `Quantity(${format(this)})`
@@ -1026,10 +1007,29 @@ export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Redu
     unchecked(unit, 0, 0),
     // Accumulates in locals: one quantity is allocated for the whole collection
     (collection) => {
+      const values = Array.isArray(collection) ? collection : Array.from(collection)
+      // Fast path: plain-number digits at one exponent, added in a float register
       let digits: Digits = 0
       let exponent = 0
-      const values = Array.isArray(collection) ? collection : Array.from(collection)
-      for (let i = 0; i < values.length; i++) {
+      let i = 0
+      if (values.length > 0) {
+        const first = values[0] as unknown as QuantityImpl
+        if (first.unit !== unit) assertSameDimension(unit, first.unit)
+        exponent = exponentIn(first, unit)
+        let acc = 0
+        for (; i < values.length; i++) {
+          const q = values[i] as unknown as QuantityImpl
+          const d = q.digits
+          if (typeof d !== "number" || q.unit.scale + q.exponent - unit.scale !== exponent) break
+          if (q.unit !== unit && q.unit.dimension !== unit.dimension) break
+          const r = acc + d
+          if (!Number.isSafeInteger(r)) break
+          acc = r
+        }
+        digits = acc
+      }
+      // General path: align exponents, widen to bigint when needed
+      for (; i < values.length; i++) {
         const q = values[i] as unknown as QuantityImpl
         if (q.unit !== unit) assertSameDimension(unit, q.unit)
         const e = exponentIn(q, unit)
@@ -1040,6 +1040,60 @@ export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Redu
       return unchecked(unit, digits, exponent)
     }
   )
+
+/**
+ * Computes the structural hash of a quantity, consistent with `Equivalence`:
+ * equal values hash equally, whatever unit or digits they are written with.
+ *
+ * **When to use**
+ *
+ * Use when you index many freshly computed quantities yourself, for example in
+ * a `Map<number, …>` of buckets. `Hash.hash` gives the same number but also
+ * records every object it sees in a weak cache, which costs time and garbage
+ * collector work for short-lived values; this function does neither.
+ *
+ * **Example** (Hashing a quantity directly)
+ *
+ * ```ts
+ * import { BigDecimal, Dimension, Hash, Quantity } from "effect"
+ *
+ * const EUR = Dimension.make("EUR")
+ * const a = Quantity.make(BigDecimal.fromStringUnsafe("1.5"), Quantity.makeUnit(EUR, 3))
+ * const b = Quantity.make(BigDecimal.fromStringUnsafe("1500"), Quantity.makeUnit(EUR))
+ *
+ * console.log(Quantity.hash(a) === Quantity.hash(b)) // true
+ * console.log(Quantity.hash(a) === Hash.hash(a)) // true
+ * ```
+ *
+ * @stability unstable
+ * @category instances
+ * @since 4.2.1
+ */
+export const hash = (self: Quantity): number => {
+  // Hash the value in the base unit, with trailing zeros removed, so equal values hash equally
+  let d = (self as QuantityImpl).digits
+  let e = (self as QuantityImpl).exponent + (self as QuantityImpl).unit.scale
+  if (typeof d === "bigint") {
+    while (d !== BigInt(0) && d % BigInt(10) === BigInt(0)) {
+      d = d / BigInt(10)
+      e++
+    }
+    d = demote(d)
+  }
+  if (typeof d === "number") {
+    while (d !== 0 && d % 10 === 0) {
+      d = d / 10
+      e++
+    }
+  }
+  if (d === 0) e = 0
+  const h = typeof d === "number" ? Hash.number(d) : Hash.string(d.toString())
+  // An interned dimension carries its hash: no trip through `Hash.hash` and its cache
+  return Hash.combine(
+    ((self as QuantityImpl).unit.dimension as unknown as { readonly hash: number }).hash,
+    Hash.combine(h, e)
+  )
+}
 
 /**
  * Provides equivalence by denoted value: same dimension and equal amounts
