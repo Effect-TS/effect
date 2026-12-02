@@ -3,7 +3,6 @@ import { addReporterSection, fetchPullRequests, type Issue, type PullRequest } f
 
 const issue = (number: number, login: string, authorAssociation = "CONTRIBUTOR", repo = "Effect-TS/effect"): Issue => ({
   number,
-  url: `https://github.com/${repo}/issues/${number}`,
   author: { login },
   authorAssociation,
   repository: { nameWithOwner: repo }
@@ -13,10 +12,9 @@ const pullRequests = (
   ...prs: ReadonlyArray<readonly [number, string, string, ReadonlyArray<Issue>]>
 ): Map<number, PullRequest> =>
   new Map(prs.map(([number, login, authorAssociation, issues]) => [number, {
-    number,
     author: { login },
     authorAssociation,
-    closingIssuesReferences: { nodes: issues }
+    issues
   }]))
 
 const line = (number: number, login: string) =>
@@ -89,34 +87,30 @@ ${line(10961, "effect-bot")}
 
 describe("fetchPullRequests", () => {
   it("fetches later pages of closing issues", async () => {
-    const page = (nodes: ReadonlyArray<Issue>, endCursor: string | null) => ({
-      nodes,
-      pageInfo: { hasNextPage: endCursor !== null, endCursor }
-    })
-    const queries: Array<unknown> = []
-    const result = await fetchPullRequests([1, 2], async (_query, variables) => {
-      queries.push(variables)
-      return variables === undefined
-        ? {
-          repository: {
-            pr1: {
-              number: 1,
-              author: { login: "effect-bot" },
-              authorAssociation: "MEMBER",
-              closingIssuesReferences: page([issue(10, "first")], "cursor")
-            },
-            pr2: {
-              number: 2,
-              author: { login: "effect-bot" },
-              authorAssociation: "MEMBER",
-              closingIssuesReferences: page([issue(20, "other")], null)
+    const pages: Record<string, ReadonlyArray<Issue>> = {
+      "1:null": [issue(10, "first")],
+      "1:cursor": [issue(11, "second")],
+      "2:null": [issue(20, "other")]
+    }
+    const requests: Array<string> = []
+    const result = await fetchPullRequests([1, 2], async (_query, { after, number }) => {
+      requests.push(`${number}:${after}`)
+      const hasNextPage = number === 1 && after === null
+      return {
+        repository: {
+          pullRequest: {
+            author: { login: "effect-bot" },
+            authorAssociation: "MEMBER",
+            closingIssuesReferences: {
+              nodes: pages[`${number}:${after}`],
+              pageInfo: { hasNextPage, endCursor: hasNextPage ? "cursor" : null }
             }
           }
         }
-        : { repository: { pullRequest: { closingIssuesReferences: page([issue(11, "second")], null) } } }
+      }
     })
-    assert.deepStrictEqual(result.get(1)?.closingIssuesReferences.nodes, [issue(10, "first"), issue(11, "second")])
-    assert.deepStrictEqual(result.get(2)?.closingIssuesReferences.nodes, [issue(20, "other")])
-    assert.deepStrictEqual(queries, [undefined, { number: 1, after: "cursor" }])
+    assert.deepStrictEqual(result.get(1)?.issues, [issue(10, "first"), issue(11, "second")])
+    assert.deepStrictEqual(result.get(2)?.issues, [issue(20, "other")])
+    assert.deepStrictEqual(requests.sort(), ["1:cursor", "1:null", "2:null"])
   })
 })

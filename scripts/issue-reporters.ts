@@ -20,17 +20,15 @@ export interface Actor {
 
 export interface Issue {
   readonly number: number
-  readonly url: string
   readonly author: Actor | null
   readonly authorAssociation: string
   readonly repository: { readonly nameWithOwner: string }
 }
 
 export interface PullRequest {
-  readonly number: number
   readonly author: Actor | null
   readonly authorAssociation: string
-  readonly closingIssuesReferences: { readonly nodes: ReadonlyArray<Issue> }
+  readonly issues: ReadonlyArray<Issue>
 }
 
 // The association depends on the token: a token without org access reports
@@ -69,11 +67,11 @@ export const addReporterSection = (
   const entry = changelog.slice(range.start, range.end)
   if (entry.includes(`\n${heading}\n`)) return changelog
 
-  const reporters = new Map<string, Map<number, string>>()
+  const reporters = new Map<string, Set<number>>()
   for (const number of pullRequestNumbers(changelog, version)) {
     const pr = pullRequests.get(number)
     if (pr === undefined || !isMaintainer(pr.authorAssociation)) continue
-    for (const issue of pr.closingIssuesReferences.nodes) {
+    for (const issue of pr.issues) {
       const login = issue.author?.login
       if (
         login === undefined ||
@@ -82,14 +80,16 @@ export const addReporterSection = (
         isMaintainer(issue.authorAssociation)
       ) continue
       let issues = reporters.get(login)
-      if (issues === undefined) reporters.set(login, issues = new Map())
-      issues.set(issue.number, issue.url)
+      if (issues === undefined) reporters.set(login, issues = new Set())
+      issues.add(issue.number)
     }
   }
   if (reporters.size === 0) return changelog
 
   const lines = Array.from(reporters, ([login, issues]) => {
-    const links = Array.from(issues).sort(([a], [b]) => a - b).map(([number, url]) => `[#${number}](${url})`)
+    const links = Array.from(issues).sort((a, b) => a - b).map((number) =>
+      `[#${number}](https://github.com/${repo}/issues/${number})`
+    )
     return `- @${login} for ${links.join(", ")}`
   })
   const section = `${heading}\n\n${lines.join("\n")}\n`
@@ -98,52 +98,51 @@ export const addReporterSection = (
 }
 
 /** Runs a GitHub GraphQL query and returns its `data`. */
-export type Graphql = (query: string, variables?: Record<string, unknown>) => Promise<any>
+export type Graphql = (query: string, variables: Record<string, unknown>) => Promise<any>
 
-interface IssuePage {
-  readonly nodes: ReadonlyArray<Issue>
-  readonly pageInfo: { readonly hasNextPage: boolean; readonly endCursor: string | null }
+interface PullRequestPage {
+  readonly author: Actor | null
+  readonly authorAssociation: string
+  readonly closingIssuesReferences: {
+    readonly nodes: ReadonlyArray<Issue>
+    readonly pageInfo: { readonly hasNextPage: boolean; readonly endCursor: string | null }
+  }
 }
 
-/**
- * Fetches the pull requests in one query, then requests further pages of
- * closing issues only for pull requests that have them.
- */
+const [owner, name] = repo.split("/")
+const pullRequestQuery = `query($number: Int!, $after: String) {
+  repository(owner: "${owner}", name: "${name}") {
+    pullRequest(number: $number) {
+      author { login }
+      authorAssociation
+      closingIssuesReferences(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { number author { login } authorAssociation repository { nameWithOwner } }
+      }
+    }
+  }
+}`
+
+/** Fetches each pull request with all pages of its closing issues. */
 export const fetchPullRequests = async (
   numbers: ReadonlyArray<number>,
   graphql: Graphql
-): Promise<Map<number, PullRequest>> => {
-  const [owner, name] = repo.split("/")
-  const issues = (args: string) =>
-    `closingIssuesReferences(first: 100${args}) { pageInfo { hasNextPage endCursor } ` +
-    `nodes { number url author { login } authorAssociation repository { nameWithOwner } } }`
-  const data = await graphql(
-    `query { repository(owner: "${owner}", name: "${name}") { ${
-      numbers.map((number) =>
-        `pr${number}: pullRequest(number: ${number}) { number author { login } authorAssociation ${issues("")} }`
-      ).join(" ")
-    } } }`
+): Promise<Map<number, PullRequest>> =>
+  new Map(
+    await Promise.all(numbers.map(async (number) => {
+      const issues: Array<Issue> = []
+      let after: string | null = null
+      while (true) {
+        const { author, authorAssociation, closingIssuesReferences }: PullRequestPage =
+          (await graphql(pullRequestQuery, { number, after })).repository.pullRequest
+        issues.push(...closingIssuesReferences.nodes)
+        if (!closingIssuesReferences.pageInfo.hasNextPage) {
+          return [number, { author, authorAssociation, issues }] as const
+        }
+        after = closingIssuesReferences.pageInfo.endCursor
+      }
+    }))
   )
-  const pullRequests = new Map<number, PullRequest>()
-  for (
-    const pr of Object.values(data.repository) as Array<(PullRequest & { closingIssuesReferences: IssuePage }) | null>
-  ) {
-    if (pr === null) continue
-    const nodes = [...pr.closingIssuesReferences.nodes]
-    let { endCursor, hasNextPage } = pr.closingIssuesReferences.pageInfo
-    while (hasNextPage) {
-      const next: IssuePage = (await graphql(
-        `query($number: Int!, $after: String!) { repository(owner: "${owner}", name: "${name}") { ` +
-          `pullRequest(number: $number) { ${issues(", after: $after")} } } }`,
-        { number: pr.number, after: endCursor }
-      )).repository.pullRequest.closingIssuesReferences
-      nodes.push(...next.nodes)
-      ;({ endCursor, hasNextPage } = next.pageInfo)
-    }
-    pullRequests.set(pr.number, { ...pr, closingIssuesReferences: { nodes } })
-  }
-  return pullRequests
-}
 
 const github = (token: string): Graphql => async (query, variables) => {
   const response = await fetch("https://api.github.com/graphql", {
