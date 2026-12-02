@@ -249,6 +249,12 @@ export * as Exit from "./Exit.ts"
 export * as Fiber from "./Fiber.ts"
 
 /**
+ * @stability experimental
+ * @since 4.2.1
+ */
+export * as FiberDiagnostics from "./FiberDiagnostics.ts"
+
+/**
  * @stability stable
  * @since 2.0.0
  */
@@ -784,7 +790,7 @@ export * as SubscriptionRef from "./SubscriptionRef.ts"
 
 /**
  * @stability experimental
- * @since 4.1.2
+ * @since 4.2.1
  */
 export * as Supervisor from "./Supervisor.ts"
 
