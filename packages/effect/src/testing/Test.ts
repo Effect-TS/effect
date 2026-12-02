@@ -594,6 +594,23 @@ export const isRegistered = (u: unknown): u is Registered => Predicate.hasProper
  * suite fails. Aspects apply to what it makes, and {@link ignore} keeps it
  * from running.
  *
+ * How long a service it uses lives depends on how it gets it:
+ *
+ * - `Effect.provide` or `Effect.scoped` on the `Effect`: until the `Effect`
+ *   has made its specs, before any of them runs.
+ * - Acquired in the `Effect` itself, such as with `Layer.build` or
+ *   `Effect.acquireRelease`: in its `Scope`, until what it made has run.
+ * - {@link provideShared} on the dynamic spec: one instance for the `Effect`
+ *   and the tests it made, until they have run.
+ * - {@link provide} on the dynamic spec: an instance of its own for the
+ *   `Effect` and for each test it made.
+ *
+ * **Gotchas**
+ *
+ * A test that captures a service the `Effect` got from `Effect.provide`, by
+ * closing over it, uses it after it was released. Give tests their services
+ * with {@link provide} or {@link provideShared} instead, so they need them.
+ *
  * **Example** (A test for each fixture)
  *
  * ```ts
@@ -607,6 +624,27 @@ export const isRegistered = (u: unknown): u is Registered => Predicate.hasProper
  *     const names = yield* listFixtures
  *     return names.map((name) => Test.test(name, Effect.void))
  *   })
+ * })
+ * ```
+ *
+ * **Example** (One database for loading the fixtures and for their tests)
+ *
+ * ```ts
+ * import { Context, Effect, Layer } from "effect"
+ * import { Test } from "effect/testing"
+ *
+ * class Db extends Context.Service<Db, {
+ *   readonly names: Effect.Effect<ReadonlyArray<string>>
+ *   readonly read: (name: string) => Effect.Effect<string>
+ * }>()("Db") {}
+ *
+ * declare const layer: Layer.Layer<Db>
+ *
+ * export default Test.register(function*() {
+ *   yield* Test.dynamic("fixtures", function*() {
+ *     const names = yield* Db.use((db) => db.names)
+ *     return names.map((name) => Test.test(name, Db.use((db) => db.read(name))))
+ *   }).pipe(Test.provideShared(layer))
  * })
  * ```
  *
