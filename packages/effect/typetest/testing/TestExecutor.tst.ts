@@ -17,7 +17,9 @@ describe("running", () => {
     const specs = { a: Test.test("a", Effect.service(A)), b: Test.suite("b", [Test.test("b", Effect.service(B))]) }
     expect(TestExecutor.run(specs)).type.toBe<Effect.Effect<TestExecutor.Summary, never, A | B>>()
     expect(TestExecutor.stream(specs)).type.toBe<Stream.Stream<TestEvent.Event, never, A | B>>()
-    expect(TestExecutor.run(TestLoader.fromModule({}))).type.toBe<Effect.Effect<TestExecutor.Summary>>()
+    expect(Effect.flatMap(TestLoader.fromModule({}), (specs) => TestExecutor.run(specs))).type.toBe<
+      Effect.Effect<TestExecutor.Summary, unknown>
+    >()
   })
 
   it("the services of tests and setup are any layer that can't fail and needs nothing", () => {

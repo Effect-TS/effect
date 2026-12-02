@@ -31,6 +31,7 @@ import * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
+import { identity } from "../Function.ts"
 import * as ModuleRunner from "../internal/moduleRunner.ts"
 import * as Layer from "../Layer.ts"
 import * as Schema from "../Schema.ts"
@@ -154,13 +155,14 @@ export const native: Loader["Service"] = Loader.of({
 export const layerNative: Layer.Layer<Loader> = Layer.succeed(Loader, native)
 
 /**
- * The specs of a test file: its default export, which `Test.register` made.
+ * Builds the specs of a test file: what its default export, which
+ * `Test.register` made, registers.
  *
  * **Details**
  *
- * Its other exports are not specs of the file, whatever they are. Throws a
- * `TypeError` when the default export is missing or was not made by
- * `Test.register`.
+ * Its other exports are not specs of the file, whatever they are. Fails as
+ * building them fails, and with a `TypeError` when the default export is
+ * missing or was not made by `Test.register`.
  *
  * **Example** (Running a test file)
  *
@@ -169,7 +171,7 @@ export const layerNative: Layer.Layer<Loader> = Layer.succeed(Loader, native)
  * import { TestExecutor, TestLoader } from "effect/testing"
  *
  * const program = Effect.gen(function*() {
- *   const specs = TestLoader.fromModule(yield* Effect.promise(() => import("./math.test.ts")))
+ *   const specs = yield* TestLoader.fromModule(yield* Effect.promise(() => import("./math.test.ts")))
  *   return yield* TestExecutor.run(specs)
  * })
  * ```
@@ -178,10 +180,11 @@ export const layerNative: Layer.Layer<Loader> = Layer.succeed(Loader, native)
  * @category files
  * @since 4.1.8
  */
-export const fromModule = (module: object): Test.Registered => {
-  const specs: unknown = (module as { readonly default?: unknown }).default
-  if (Test.isRegistered(specs)) return specs
-  throw new TypeError("The default export of a test file must be made by Test.register")
+export const fromModule = (module: object): Effect.Effect<Test.Spec<never>, unknown> => {
+  const registered: unknown = (module as { readonly default?: unknown }).default
+  return Test.isRegistered(registered)
+    ? registered.build
+    : Effect.fail(new TypeError("The default export of a test file must be made by Test.register"))
 }
 
 /**
@@ -193,7 +196,7 @@ export const fromModule = (module: object): Test.Registered => {
  * @since 4.1.8
  */
 export class Importer extends Context.Service<Importer, {
-  readonly import: (module: Answer) => Effect.Effect<Test.Registered, LoadError>
+  readonly import: (module: Answer) => Effect.Effect<Test.Spec<never>, LoadError>
 }>()("effect/testing/TestLoader/Importer") {}
 
 const toLoadError = (specifier: string, cause: unknown): LoadError =>
@@ -201,8 +204,8 @@ const toLoadError = (specifier: string, cause: unknown): LoadError =>
 
 /**
  * Makes an {@link Importer} that gets a file as its loader answered, and keeps
- * the specs it registers ({@link fromModule}). A file that registers none
- * fails to load.
+ * the specs it registers, built ({@link fromModule}). A file that registers
+ * none, or fails to build them, fails to load.
  *
  * **Details**
  *
@@ -227,10 +230,10 @@ export const makeImporter: Effect.Effect<Importer["Service"], never, Loader> = E
   })
   return Importer.of({
     import: (module) =>
-      Effect.tryPromise({
-        try: async () => fromModule(await runner.import(module)),
-        catch: (cause) => toLoadError(module.url, cause)
-      })
+      Effect.tryPromise({ try: () => runner.import(module), catch: identity }).pipe(
+        Effect.flatMap(fromModule),
+        Effect.catchCause((cause) => Effect.fail(toLoadError(module.url, Cause.squash(cause))))
+      )
   })
 })
 
