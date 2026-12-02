@@ -1034,6 +1034,23 @@ export interface Part<
 }
 
 /**
+ * A part that returns `undefined` while its element isn't drawn, such as a
+ * dialog's `portal`. A {@link Part} is one too.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface OptionalPart<
+  in out Tag extends string,
+  in Args extends ReadonlyArray<any>,
+  out R = never
+> {
+  <B extends PartTarget<Tag>>(builder: B, ...args: Args): ReturnType<B["attr"]> | undefined
+  readonly "~R"?: (_: never) => R
+}
+
+/**
  * What a part accepts: a builder whose declared tag is one of `Tag`, either
  * a tag's callable root or its chain type.
  *

@@ -64,7 +64,8 @@ export const TagPicker = Html.component({
         // Listbox part. It keeps the part's signature, tag check and
         // arguments, and anything `decorate` adds, handlers included,
         // belongs to the TagPicker.
-        trigger: p.part(listbox.trigger, (b) => b.disabled(offered.length === 0)),
+        // Only add a restriction: `disabled(false)` would undo a caller's own.
+        trigger: p.part(listbox.trigger, (b) => offered.length === 0 ? b.disabled(true) : b),
         tags: p.props.options.filter((option) => picked.has(option.id)),
         announced: model.announced,
         remove: p.part(

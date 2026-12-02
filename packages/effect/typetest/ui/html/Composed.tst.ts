@@ -227,10 +227,16 @@ describe("p.part over a base part", () => {
                   expect(item).type.toBe<Item>()
                   return b.class(item.disabled === true ? "off" : "on")
                 })
-                expect(popup).type.toBe<typeof dialog.popup>()
-                expect(portal).type.toBe<typeof dialog.portal>()
-                expect(title).type.toBe<typeof dialog.title>()
-                expect(item).type.toBe<typeof menu.item>()
+                expect(popup).type.toBe<View.Part<"div", [], never>>()
+                expect(portal(h.div)).type.toBe<
+                  Html.Element<AppMsg, never, Html.EventsOf<"div">, HTMLDivElement, "div"> | undefined
+                >()
+                expect(title).type.toBe<View.Part<"h1" | "h2" | "h3" | "h4" | "h5" | "h6", [], never>>()
+                expect(item).type.toBe<View.Part<"li", [Item], never>>()
+                expect(p.part).type.not.toBeCallableWith(
+                  (_: View.PartTarget<"div">) => 42,
+                  (b: any) => b
+                )
                 return { ...dialog, popup, portal, title, item }
               }
             })
@@ -273,9 +279,12 @@ describe("p.part over a base part", () => {
       update: ($) => $.model,
       parts: (p) =>
         p.child(Timed, {
-          parts: (timed) => ({
-            clock: p.part(timed.clock, (b) => b.onMount(MarkSeen().pipe(Mount.map(() => Component.noop))))
-          })
+          parts: (timed) => {
+            const clock = p.part(timed.clock, (b) => b.onMount(MarkSeen().pipe(Mount.map(() => Component.noop))))
+            // The decorated part can't pass for the base and drop what its own layer requires.
+            expect(clock).type.not.toBeAssignableTo<typeof timed.clock>()
+            return { clock }
+          }
         })
     })
     expect<Component.Headless.Requirements<typeof Combo>>().type.toBe<Clock | Tracker>()

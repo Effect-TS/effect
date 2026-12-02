@@ -1959,13 +1959,13 @@ export interface PartsHelper<Msg, Props, V extends View.Elements> {
    * builder, which `base` gets too. When `base` returns `undefined`, so
    * does the part, and `decorate` doesn't run.
    */
-  part<P extends BasePart, R2 = never>(
+  part<P extends View.OptionalPart<any, any, any>, R2 = never>(
     base: P,
     decorate: (
-      builder: BasePartBuilder<View.Tags<V, Msg>, Msg, PartTag<Parameters<P>[0]>>,
-      ...args: BasePartArgs<P>
+      builder: BasePartBuilder<View.Tags<V, Msg>, Msg, BaseTag<P>>,
+      ...args: BaseArgs<P>
     ) => View.ElementBuilder<Msg, R2, any, any, any>
-  ): [R2] extends [never] ? P : P & { readonly "~R"?: (_: never) => View.PartRequirements<P> | R2 }
+  ): Decorated<P, R2>
   /**
    * Declares a headless child that this component owns, and turns the
    * child's parts into the ones the consumer gets. `parts` returns it in
@@ -2117,15 +2117,23 @@ export declare namespace Composed {
     : never
 }
 
-/** A part `p.part` can decorate: a function that takes a builder first. */
-type BasePart = (builder: any, ...args: Array<any>) => unknown
+/** The tag a decorated part takes. */
+type BaseTag<P> = P extends (builder: infer B, ...args: any) => any ? PartTag<B> : never
+
+/** What a decorated part takes after the builder. */
+type BaseArgs<P> = P extends (builder: any, ...args: infer Args) => any ? Args : never
+
+/**
+ * A decorated part: `P`'s signature, with the requirements of both layers.
+ * Rebuilt rather than intersected with `P`, which it could then pass for.
+ */
+type Decorated<P, R2> = [P] extends [View.Part<any, any, any>]
+  ? View.Part<BaseTag<P>, BaseArgs<P>, View.PartRequirements<P> | R2>
+  : View.OptionalPart<BaseTag<P>, BaseArgs<P>, View.PartRequirements<P> | R2>
 
 /** The builder of a decorated part's tag, or the host-neutral one when the tag isn't in the vocabulary. */
 type BasePartBuilder<T, Msg, Tag extends string> = [Tag] extends [keyof T] ? PartBuilder<T[Tag]>
   : View.ContainerBuilder<Msg>
-
-/** What a decorated part takes after the builder. */
-type BasePartArgs<P extends BasePart> = Parameters<P> extends [any, ...infer Args] ? Args : never
 
 /**
  * The chain type of a tag's root builder: what a part's `decorate` gets.
