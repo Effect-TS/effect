@@ -3180,6 +3180,87 @@ describe("McpServer", () => {
       assert.isFalse(remaining.some((message) => message.id === "authorize-tool"))
     }))
 
+  it.effect("evicts the least recently used idle HTTP session when maxSessions is reached", () =>
+    Effect.gen(function*() {
+      const harness = yield* makeHttpHarness(makeServerLayer({
+        name: "SessionLimit",
+        protocols: [McpProtocol.v2025_11_25],
+        maxSessions: 2
+      }))
+      const first = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+      const second = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, first)).status, 200)
+      const third = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, second)).status, 404)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 3, method: "ping" }, first)).status, 200)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 4, method: "ping" }, third)).status, 200)
+    }))
+
+  it.effect("keeps an HTTP session with an in-flight stream alive past maxSessions until the stream completes", () =>
+    Effect.gen(function*() {
+      const registration = Layer.effectDiscard(Effect.gen(function*() {
+        const server = yield* McpServer.McpServer
+        yield* server.addTool({
+          tool: new McpSchema.Tool({ name: "Authorize", inputSchema: { type: "object" } }),
+          annotations: Context.empty(),
+          handle: Effect.fnUntraced(
+            function*() {
+              const client = yield* Effect.serviceOption(McpSchema.McpServerClient).pipe(
+                Effect.flatMap(Effect.fromOption)
+              )
+              const reverseClient = yield* client.getClient
+              yield* reverseClient.elicit(
+                Schema.decodeUnknownSync(McpSchema.Elicit.payloadSchema)({
+                  mode: "url",
+                  message: "Authorize access",
+                  url: "https://example.com/authorize",
+                  elicitationId: "authorization-1"
+                })
+              )
+              return new McpSchema.CallToolResult({ content: [{ type: "text", text: "authorized" }] })
+            },
+            (_) => Effect.scoped(_),
+            (_) => Effect.orDie(_)
+          )
+        })
+      }))
+      const harness = yield* makeHttpHarness(registration.pipe(Layer.provideMerge(
+        makeServerLayer({
+          name: "SessionLimit",
+          protocols: [McpProtocol.v2025_11_25],
+          maxSessions: 1
+        })
+      )))
+      const active = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25, { elicitation: { url: {} } })
+      const response = yield* harness.post({
+        jsonrpc: "2.0",
+        id: "authorize-tool",
+        method: "tools/call",
+        params: { name: "Authorize", arguments: {} }
+      }, active)
+      const stream = makeMcpSseReader(response)
+      yield* Effect.addFinalizer(() => stream.cancel)
+      const elicitation = yield* stream.take()
+      strictEqual(elicitation.method, "elicitation/create")
+      assert.isDefined(elicitation.id)
+
+      const other = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+      const reply = yield* harness.post({
+        jsonrpc: "2.0",
+        id: elicitation.id,
+        result: { action: "accept" }
+      }, active)
+      strictEqual(reply.status, 202)
+      const remaining = yield* stream.drain()
+      const completion = remaining.find((message) => message.id === "authorize-tool")
+      assert.deepStrictEqual(completion?.result, { content: [{ type: "text", text: "authorized" }] })
+
+      const later = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, active)).status, 404)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 3, method: "ping" }, other)).status, 404)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 4, method: "ping" }, later)).status, 200)
+    }))
+
   it.effect("returns an empty 202 for notifications and responses and remains successful for request POSTs", () =>
     Effect.gen(function*() {
       const { client, httpClient } = yield* makeRouterTestClient(HttpRouter.cors())
