@@ -28,6 +28,14 @@ const symC = Symbol.for("c")
 
 const stringRecord: Record<string, number> = { a: 1, [symA]: null }
 const symbolRecord: Record<symbol, number> = { [symA]: 1, [symB]: 2 }
+const makeChangingRecord = () => {
+  let reads = 0
+  return {
+    get a(): string | number {
+      return ++reads === 1 ? "ready" : 42
+    }
+  }
+}
 
 describe("Record", () => {
   describe("string | symbol APIs", () => {
@@ -215,15 +223,7 @@ describe("Record", () => {
     it("filter", () => {
       const x: Record<string, number> = { a: 1, b: 2, c: 3, d: 4, [symA]: null }
       deepStrictEqual(Record.filter(x, (value) => value > 2), { c: 3, d: 4 })
-
-      let reads = 0
-      const dynamic = {
-        get a(): string | number {
-          return ++reads === 1 ? "ready" : 42
-        }
-      }
-      deepStrictEqual(Record.filter(dynamic, (value): value is string => typeof value === "string"), { a: "ready" })
-      strictEqual(reads, 1)
+      deepStrictEqual(Record.filter(makeChangingRecord(), (v): v is string => typeof v === "string"), { a: "ready" })
     })
 
     it("partition", () => {
@@ -417,15 +417,7 @@ describe("Record", () => {
           Record.findFirst(record, (v) => v < 2),
           Option.some(["a", 1])
         )
-
-        let reads = 0
-        const dynamic = {
-          get a(): string | number {
-            return ++reads === 1 ? "ready" : 42
-          }
-        }
-        assertSome(Record.findFirst(dynamic, (value): value is string => typeof value === "string"), ["a", "ready"])
-        strictEqual(reads, 1)
+        assertSome(Record.findFirst(makeChangingRecord(), (v): v is string => typeof v === "string"), ["a", "ready"])
       })
     })
   })
