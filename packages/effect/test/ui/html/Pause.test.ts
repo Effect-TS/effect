@@ -50,16 +50,26 @@ const tool = (roots: Array<BrowserHost.Controllable>, log = MessageLog.makeMemor
 it.effect("MessageLog.fanout offers each root to every Layer's Controllables, or the outer one when none has one", () =>
   Effect.gen(function*() {
     const { app } = yield* place()
-    const first: Array<BrowserHost.Controllable> = []
-    const second: Array<BrowserHost.Controllable> = []
+    const calls: Array<string> = []
+    const logged = (name: string): BrowserHost.Controllables => ({
+      register: () => {
+        calls.push(`register ${name}`)
+        return () => calls.push(`unregister ${name}`)
+      }
+    })
+    const a = logged("A")
     const scope = yield* Scope.make()
+    // The same registry from two Layers takes the root once.
     yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
-      Effect.provide(MessageLog.fanout([tool(first), tool(second)])),
+      Effect.provide(MessageLog.fanout([
+        Layer.succeed(BrowserHost.Controllables, a),
+        Layer.succeed(BrowserHost.Controllables, logged("B")),
+        Layer.succeed(BrowserHost.Controllables, a)
+      ])),
       Scope.provide(scope)
     )
-    expect([first.length, second.length]).toEqual([1, 1])
     yield* Scope.close(scope, Exit.void)
-    expect([first.length, second.length]).toEqual([0, 0])
+    expect(calls).toEqual(["register A", "register B", "unregister B", "unregister A"])
 
     const outer: Array<BrowserHost.Controllable> = []
     yield* BrowserHost.mountEffect(Counter, {}, app).pipe(

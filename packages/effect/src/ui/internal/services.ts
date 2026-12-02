@@ -50,13 +50,13 @@ const unregisterAll = (
 }
 
 /**
- * Offers each root to every one of `all`, and unregisters it in reverse order. A `register` that
- * throws unregisters the root from the ones before it.
+ * Offers each root once to every distinct one of `all`, and unregisters it in reverse order. A
+ * `register` that throws unregisters the root from the ones before it.
  *
  * @internal
  */
 export const controllablesAll = <Root>(all: ReadonlyArray<Registry<Root>>): Registry<Root> => {
-  const active = all.filter((each) => each !== noControllables)
+  const active = [...new Set(all)].filter((each) => each !== noControllables)
   return active.length <= 1 ? active[0] ?? noControllables : {
     register: (root) => {
       const unregisters: Array<() => void> = []
