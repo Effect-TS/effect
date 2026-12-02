@@ -11,6 +11,7 @@ import * as HttpMiddleware from "effect/http/HttpMiddleware"
 import * as HttpServerError from "effect/http/HttpServerError"
 import * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
+import * as HttpTraceContext from "effect/http/HttpTraceContext"
 import * as UrlParams from "effect/http/UrlParams"
 import * as Logger from "effect/Logger"
 import * as IpNetwork from "effect/net/IpNetwork"
@@ -778,6 +779,27 @@ describe("HttpMiddleware", () => {
         )
 
         assert.strictEqual(error, storeError)
+      }))
+  })
+
+  describe("baggage", () => {
+    const tenant = (headers: Record<string, string>) =>
+      HttpMiddleware.baggage(Effect.gen(function*() {
+        const baggage = yield* HttpTraceContext.CurrentBaggage
+        return HttpServerResponse.text(baggage.get("tenant")?.value ?? "none")
+      })).pipe(
+        Effect.provideService(
+          HttpServerRequest.HttpServerRequest,
+          HttpServerRequest.fromWeb(new Request("http://app.test/", { headers }))
+        ),
+        Effect.provideService(HttpTraceContext.CurrentBaggage, HttpTraceContext.baggageFromHeader("tenant=outer")),
+        Effect.flatMap((response) => Effect.promise(() => HttpServerResponse.toWeb(response).text()))
+      )
+
+    it.effect("exposes the request baggage to the handler", () =>
+      Effect.gen(function*() {
+        assert.strictEqual(yield* tenant({ baggage: "tenant=acme" }), "acme")
+        assert.strictEqual(yield* tenant({}), "outer")
       }))
   })
 })

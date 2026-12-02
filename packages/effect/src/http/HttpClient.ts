@@ -2128,6 +2128,49 @@ export const withScope = <E, R>(
   transformResponse(self, Effect.provideServiceEffect(RequestScope, Effect.scope))
 
 /**
+ * Adds `HttpTraceContext.CurrentBaggage` to outgoing requests as a W3C `baggage` header.
+ *
+ * **Details**
+ *
+ * Keeps an existing `baggage` header and adds none when the current baggage is empty.
+ *
+ * **Gotchas**
+ *
+ * Baggage can carry application data. Apply this only within your trust boundary.
+ * `followRedirects` strips baggage on cross-origin redirects; Fetch's automatic
+ * redirects can forward it. With `FetchHttpClient`, provide
+ * `FetchHttpClient.RequestInit` with `{ redirect: "manual" }` and use
+ * `followRedirects`, or disable redirects with `{ redirect: "error" }`.
+ *
+ * **Example** (Forwarding baggage to an internal service)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { HttpClient } from "effect/http"
+ *
+ * const program = Effect.gen(function*() {
+ *   const client = (yield* HttpClient.HttpClient).pipe(HttpClient.withBaggage)
+ *   return yield* client.get("http://orders.internal/orders")
+ * })
+ * ```
+ *
+ * @see {@link TraceContext.CurrentBaggage} for the baggage that is sent
+ * @stability unstable
+ * @category tracing
+ * @since 4.1.8
+ */
+export const withBaggage = <E, R>(self: HttpClient.With<E, R>): HttpClient.With<E, R> =>
+  mapRequestEffect(self, (request) =>
+    request.headers.baggage !== undefined
+      ? Effect.succeed(request)
+      : Effect.map(TraceContext.CurrentBaggage, (baggage) => {
+        const header = TraceContext.baggageToHeader(baggage)
+        return header === "" ? request : HttpClientRequest.setHeader(request, "baggage", header)
+      }))
+
+const crossOriginHeaders = ["authorization", "proxy-authorization", "cookie", "baggage"]
+
+/**
  * Enables following HTTP redirects up to a specified number of times.
  *
  * **Details**
@@ -2135,6 +2178,8 @@ export const withScope = <E, R>(
  * Follows `3xx` responses that include a `Location` header, up to
  * `maxRedirects` (default `10`) times. When the limit is reached or the
  * `Location` header is not a valid URL, the last redirect response is returned.
+ * Redirects to another origin drop the `authorization`,
+ * `proxy-authorization`, `cookie` and `baggage` headers.
  *
  * **Gotchas**
  *
@@ -2209,11 +2254,6 @@ export const followRedirects: {
                 nextRequest = HttpClientRequest.removeHeader(nextRequest, "content-language")
                 nextRequest = HttpClientRequest.removeHeader(nextRequest, "content-location")
               }
-              if (url.origin !== new URL(response.request.url).origin) {
-                nextRequest = HttpClientRequest.removeHeader(nextRequest, "authorization")
-                nextRequest = HttpClientRequest.removeHeader(nextRequest, "proxy-authorization")
-                nextRequest = HttpClientRequest.removeHeader(nextRequest, "cookie")
-              }
               // Request the Location as sent: setUrl with a URL object would re-encode its query
               const hash = url.hash === "" ? Option.none() : Option.some(url.hash.slice(1))
               url.hash = ""
@@ -2222,7 +2262,9 @@ export const followRedirects: {
                 url.href,
                 UrlParams.empty,
                 hash,
-                nextRequest.headers,
+                url.origin === new URL(response.request.url).origin
+                  ? nextRequest.headers
+                  : Headers.removeMany(nextRequest.headers, crossOriginHeaders),
                 nextRequest.body
               )
               // Abort the discarded response to release its connection without reading the body

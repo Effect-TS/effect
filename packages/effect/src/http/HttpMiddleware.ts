@@ -383,6 +383,55 @@ export const tracer: <E, R>(
 )
 
 /**
+ * Middleware that sets `HttpTraceContext.CurrentBaggage` from the request's W3C `baggage` header.
+ *
+ * **Details**
+ *
+ * Preserves the current value when the header is absent. Parsing follows
+ * `HttpTraceContext.baggageFromHeader`. Use `HttpClient.withBaggage` to forward baggage.
+ *
+ * **Gotchas**
+ *
+ * Baggage is untrusted caller input. Validate it independently before using it
+ * for authorization.
+ *
+ * **Example** (Reading the tenant from request baggage)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { HttpMiddleware, HttpServerRequest, HttpServerResponse, HttpTraceContext } from "effect/http"
+ *
+ * const app = Effect.gen(function*() {
+ *   const baggage = yield* HttpTraceContext.CurrentBaggage
+ *   return HttpServerResponse.text(baggage.get("tenant")?.value ?? "unknown")
+ * }).pipe(HttpMiddleware.baggage)
+ *
+ * const request = HttpServerRequest.fromWeb(
+ *   new Request("http://app.test/", { headers: { baggage: "tenant=acme" } })
+ * )
+ *
+ * const response = await Effect.runPromise(
+ *   Effect.provideService(app, HttpServerRequest.HttpServerRequest, request)
+ * )
+ * await HttpServerResponse.toWeb(response).text() // => "acme"
+ * ```
+ *
+ * @stability unstable
+ * @category tracing
+ * @since 4.1.8
+ */
+export const baggage: <E, R>(
+  httpApp: Effect.Effect<HttpServerResponse, E, HttpServerRequest | R>
+) => Effect.Effect<HttpServerResponse, E, HttpServerRequest | R> = make((httpApp) =>
+  Effect.withFiber((fiber) => {
+    const header = Context.getUnsafe(fiber.context, HttpServerRequest).headers.baggage
+    return header === undefined
+      ? httpApp
+      : Effect.provideService(httpApp, TraceContext.CurrentBaggage, TraceContext.baggageFromHeader(header))
+  })
+)
+
+/**
  * Options for `xForwardedHeaders`.
  *
  * **Details**
