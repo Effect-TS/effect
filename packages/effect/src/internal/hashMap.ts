@@ -950,6 +950,7 @@ class HashMapImpl<K, V> implements HashMap<K, V> {
 
 /** @internal */
 const emptyNode = new EmptyNode<any, any>()
+const emptyMap = new HashMapImpl<any, any>(undefined, emptyNode, 0)
 
 /** @internal */
 export const isHashMap: {
@@ -970,11 +971,21 @@ export const make = <Entries extends ReadonlyArray<readonly [any, any]>>(
 
 /** @internal */
 export const fromIterable = <K, V>(entries: Iterable<readonly [K, V]>): HashMap<K, V> => {
-  const self = beginMutation(empty<K, V>())
+  let root: Node<K, V> = emptyNode
+  let size = 0
+  const state = makeWriteState<K, V>(emptyMap)
+
   for (const [key, value] of entries) {
-    setHash(self, key, Hash.hash(key), value)
+    const hash = Hash.hash(key) | 0
+    state.sizeChanged = false
+    state.modified = false
+    root = root.set(state, 0, hash, key, value)
+    if (state.sizeChanged) {
+      size++
+    }
   }
-  return endMutation(self)
+
+  return new HashMapImpl(undefined, root, size)
 }
 
 /** @internal */

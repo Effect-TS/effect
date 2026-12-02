@@ -27,6 +27,30 @@ describe("HashMap", () => {
       expect(HashMap.get(map, "b")).toEqual(Option.some(2))
       expect(HashMap.get(map, "c")).toEqual(Option.some(3))
     })
+
+    it("fromIterable and make replace equal key identity on value update", () => {
+      class Key implements Equal.Equal {
+        constructor(readonly id: string) {}
+
+        [Equal.symbol](that: Equal.Equal): boolean {
+          return that instanceof Key && this.id === that.id
+        }
+
+        [Hash.symbol](): number {
+          return 7
+        }
+      }
+
+      const a = new Key("k")
+      const b = new Key("k")
+
+      for (const map of [HashMap.fromIterable([[a, 1], [b, 2]]), HashMap.make([a, 1], [b, 2])]) {
+        const entries = HashMap.toEntries(map)
+        assert.strictEqual(entries.length, 1)
+        assert.strictEqual(entries[0][0], b)
+        assert.strictEqual(entries[0][1], 2)
+      }
+    })
   })
 
   describe("basic operations", () => {
