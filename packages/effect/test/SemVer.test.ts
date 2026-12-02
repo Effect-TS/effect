@@ -69,7 +69,9 @@ describe("SemVer", () => {
         { major: 0, minor: 0, patch: Number.MAX_SAFE_INTEGER + 1 },
         { major: 0, minor: 0, patch: 0, prerelease: ["01"] },
         { major: 0, minor: 0, patch: 0, prerelease: ["a.b"] },
-        { major: 0, minor: 0, patch: 0, build: [""] }
+        { major: 0, minor: 0, patch: 0, build: [""] },
+        { major: 0, minor: 0, patch: 0, prerelease: new globalThis.Array<string>(1) },
+        { major: 0, minor: 0, patch: 0, build: new globalThis.Array<string>(1) }
       ]
     ) {
       throws(() => SemVer.make(components), (error) => {
@@ -143,6 +145,8 @@ describe("SemVer", () => {
     strictEqual(fmt(SemVer.release($("1.2.3-rc.1+b"))), "1.2.3")
     throws(() => SemVer.withPrerelease($("1.2.3"), ["01"]))
     throws(() => SemVer.withBuild($("1.2.3"), ["a.b"]))
+    throws(() => SemVer.withPrerelease($("1.2.3"), new globalThis.Array<string>(1)))
+    throws(() => SemVer.withBuild($("1.2.3"), new globalThis.Array<string>(1)))
   })
 
   it("bump follows npm semantics", () => {

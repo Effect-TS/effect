@@ -11,6 +11,7 @@
  * @stability unstable
  * @since 4.0.6
  */
+import type { NonEmptyReadonlyArray } from "./Array.ts"
 import * as Data from "./Data.ts"
 import * as Equal from "./Equal.ts"
 import * as Equ from "./Equivalence.ts"
@@ -27,13 +28,19 @@ const TypeId = "~effect/SemVer"
 const SemVerErrorTypeId = "~effect/SemVer/SemVerError"
 
 /**
- * Represents a semantic version.
+ * Represents a semantic version: either a {@link Release} or a
+ * {@link Prerelease}.
  *
  * **Details**
  *
  * Pre-release identifiers are numbers when they consist only of digits and
  * strings otherwise. Build metadata identifiers are always strings because
  * they may contain leading zeros. Both arrays are empty when absent.
+ *
+ * **Gotchas**
+ *
+ * Checking `version.prerelease.length` does not narrow `version`. Use
+ * {@link isRelease} or {@link isPrerelease} instead.
  *
  * **Example** (Reading version components)
  *
@@ -53,12 +60,39 @@ const SemVerErrorTypeId = "~effect/SemVer/SemVerError"
  * @category models
  * @since 4.0.6
  */
-export interface SemVer extends Pipeable, Equal.Equal, Inspectable {
+export type SemVer = Release | Prerelease
+
+/**
+ * A version without pre-release identifiers. It may have build metadata.
+ *
+ * @see {@link isRelease} for narrowing a `SemVer`
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface Release extends Pipeable, Equal.Equal, Inspectable {
   readonly [TypeId]: typeof TypeId
   readonly major: number
   readonly minor: number
   readonly patch: number
-  readonly prerelease: ReadonlyArray<string | number>
+  readonly prerelease: readonly []
+  readonly build: ReadonlyArray<string>
+}
+
+/**
+ * A version with at least one pre-release identifier.
+ *
+ * @see {@link isPrerelease} for narrowing a `SemVer`
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface Prerelease extends Pipeable, Equal.Equal, Inspectable {
+  readonly [TypeId]: typeof TypeId
+  readonly major: number
+  readonly minor: number
+  readonly patch: number
+  readonly prerelease: NonEmptyReadonlyArray<string | number>
   readonly build: ReadonlyArray<string>
 }
 
@@ -133,21 +167,26 @@ export const parseComponent = (value: string, label: string): number => {
 /** @internal */
 export const prereleaseIdentifier = (identifier: string | number): string | number => {
   if (typeof identifier === "number") return checkComponent(identifier, "numeric pre-release identifier")
-  if (!identifierPattern.test(identifier)) {
+  if (typeof identifier !== "string" || !identifierPattern.test(identifier)) {
     return invalid(`pre-release identifier must be non-empty [0-9A-Za-z-], received ${JSON.stringify(identifier)}`)
   }
   return digitsPattern.test(identifier) ? parseComponent(identifier, "numeric pre-release identifier") : identifier
 }
 
 const buildIdentifier = (identifier: string): string => {
-  if (!identifierPattern.test(identifier)) {
+  if (typeof identifier !== "string" || !identifierPattern.test(identifier)) {
     return invalid(`build identifier must be non-empty [0-9A-Za-z-], received ${JSON.stringify(identifier)}`)
   }
   return identifier
 }
 
 /** @internal */
-export type Core = Pick<SemVer, "major" | "minor" | "patch" | "prerelease">
+export interface Core {
+  readonly major: number
+  readonly minor: number
+  readonly patch: number
+  readonly prerelease: ReadonlyArray<string | number>
+}
 
 const comparePrerelease = (
   self: ReadonlyArray<string | number>,
@@ -178,7 +217,7 @@ export const compareCore = (self: Core, that: Core): -1 | 0 | 1 =>
   order.Number(self.patch, that.patch) ||
   comparePrerelease(self.prerelease, that.prerelease)
 
-const SemVerProto: Omit<SemVer, "major" | "minor" | "patch" | "prerelease" | "build"> = {
+const SemVerProto: Omit<Release, "major" | "minor" | "patch" | "prerelease" | "build"> = {
   [TypeId]: TypeId,
   [Equal.symbol](this: SemVer, that: unknown): boolean {
     return isSemVer(that) && Equivalence(this, that)
@@ -200,13 +239,34 @@ const SemVerProto: Omit<SemVer, "major" | "minor" | "patch" | "prerelease" | "bu
   }
 }
 
-const unchecked = (
+function unchecked(
+  major: number,
+  minor: number,
+  patch: number,
+  prerelease: readonly [],
+  build: ReadonlyArray<string>
+): Release
+function unchecked(
+  major: number,
+  minor: number,
+  patch: number,
+  prerelease: NonEmptyReadonlyArray<string | number>,
+  build: ReadonlyArray<string>
+): Prerelease
+function unchecked(
   major: number,
   minor: number,
   patch: number,
   prerelease: ReadonlyArray<string | number>,
   build: ReadonlyArray<string>
-): SemVer => {
+): SemVer
+function unchecked(
+  major: number,
+  minor: number,
+  patch: number,
+  prerelease: ReadonlyArray<string | number>,
+  build: ReadonlyArray<string>
+): SemVer {
   const self = Object.create(SemVerProto)
   self.major = major
   self.minor = minor
@@ -307,14 +367,20 @@ export type Input = SemVer | VersionString | Components
  * @category constructors
  * @since 4.0.6
  */
-export const make = (components: Components): SemVer =>
-  unchecked(
+export function make(components: Components & { readonly prerelease?: readonly [] | undefined }): Release
+export function make(
+  components: Components & { readonly prerelease: NonEmptyReadonlyArray<string | number> }
+): Prerelease
+export function make(components: Components): SemVer
+export function make(components: Components): SemVer {
+  return unchecked(
     checkComponent(components.major, "major"),
     checkComponent(components.minor, "minor"),
     checkComponent(components.patch, "patch"),
-    components.prerelease?.map(prereleaseIdentifier) ?? [],
-    components.build?.map(buildIdentifier) ?? []
+    components.prerelease ? Array.from(components.prerelease, prereleaseIdentifier) : [],
+    components.build ? Array.from(components.build, buildIdentifier) : []
   )
+}
 
 const parseOrThrow = (input: string): SemVer => {
   let rest = input
@@ -443,11 +509,32 @@ export const format = (self: SemVer): string => {
 /**
  * Checks whether a version has pre-release identifiers.
  *
+ * @see {@link isRelease} for the opposite check
  * @stability unstable
- * @category predicates
+ * @category guards
  * @since 4.0.6
  */
-export const isPrerelease = (self: SemVer): boolean => self.prerelease.length > 0
+export const isPrerelease = (self: SemVer): self is Prerelease => self.prerelease.length > 0
+
+/**
+ * Checks whether a version has no pre-release identifiers.
+ *
+ * **Example** (Keeping stable releases)
+ *
+ * ```ts import.meta.vitest
+ * import { SemVer } from "effect"
+ *
+ * const versions = ["1.0.0", "2.0.0-rc.1", "2.0.0+build.5"].map(SemVer.parseUnsafe)
+ *
+ * versions.filter(SemVer.isRelease).map(SemVer.format) // => ["1.0.0", "2.0.0+build.5"]
+ * ```
+ *
+ * @see {@link isPrerelease} for the opposite check
+ * @stability unstable
+ * @category guards
+ * @since 4.3.0
+ */
+export const isRelease = (self: SemVer): self is Release => self.prerelease.length === 0
 
 /**
  * Checks whether a version has build metadata.
@@ -612,8 +699,8 @@ export const between: {
  * @since 4.0.6
  */
 export const min: {
-  (that: SemVer): (self: SemVer) => SemVer
-  (self: SemVer, that: SemVer): SemVer
+  <That extends SemVer>(that: That): <Self extends SemVer>(self: Self) => Self | That
+  <Self extends SemVer, That extends SemVer>(self: Self, that: That): Self | That
 } = order.min(Order)
 
 /**
@@ -624,8 +711,8 @@ export const min: {
  * @since 4.0.6
  */
 export const max: {
-  (that: SemVer): (self: SemVer) => SemVer
-  (self: SemVer, that: SemVer): SemVer
+  <That extends SemVer>(that: That): <Self extends SemVer>(self: Self) => Self | That
+  <Self extends SemVer, That extends SemVer>(self: Self, that: That): Self | That
 } = order.max(Order)
 
 /**
@@ -636,8 +723,13 @@ export const max: {
  * @since 4.0.6
  */
 export const clamp: {
-  (options: { minimum: SemVer; maximum: SemVer }): (self: SemVer) => SemVer
-  (self: SemVer, options: { minimum: SemVer; maximum: SemVer }): SemVer
+  <Min extends SemVer, Max extends SemVer>(
+    options: { readonly minimum: Min; readonly maximum: Max }
+  ): <A extends SemVer>(self: A) => A | Min | Max
+  <A extends SemVer, Min extends SemVer, Max extends SemVer>(
+    self: A,
+    options: { readonly minimum: Min; readonly maximum: Max }
+  ): A | Min | Max
 } = order.clamp(Order)
 
 /**
@@ -654,12 +746,16 @@ export const clamp: {
  * @since 4.0.6
  */
 export const withPrerelease: {
+  (prerelease: readonly []): (self: SemVer) => Release
+  (prerelease: NonEmptyReadonlyArray<string | number>): (self: SemVer) => Prerelease
   (prerelease: ReadonlyArray<string | number>): (self: SemVer) => SemVer
+  (self: SemVer, prerelease: readonly []): Release
+  (self: SemVer, prerelease: NonEmptyReadonlyArray<string | number>): Prerelease
   (self: SemVer, prerelease: ReadonlyArray<string | number>): SemVer
 } = dual(
   2,
   (self: SemVer, prerelease: ReadonlyArray<string | number>): SemVer =>
-    unchecked(self.major, self.minor, self.patch, prerelease.map(prereleaseIdentifier), self.build)
+    unchecked(self.major, self.minor, self.patch, Array.from(prerelease, prereleaseIdentifier), self.build)
 )
 
 /**
@@ -676,12 +772,12 @@ export const withPrerelease: {
  * @since 4.0.6
  */
 export const withBuild: {
-  (build: ReadonlyArray<string>): (self: SemVer) => SemVer
-  (self: SemVer, build: ReadonlyArray<string>): SemVer
+  (build: ReadonlyArray<string>): <A extends SemVer>(self: A) => A extends Release ? Release : Prerelease
+  <A extends SemVer>(self: A, build: ReadonlyArray<string>): A extends Release ? Release : Prerelease
 } = dual(
   2,
   (self: SemVer, build: ReadonlyArray<string>): SemVer =>
-    unchecked(self.major, self.minor, self.patch, self.prerelease, build.map(buildIdentifier))
+    unchecked(self.major, self.minor, self.patch, self.prerelease, Array.from(build, buildIdentifier))
 )
 
 /**
@@ -699,8 +795,8 @@ export const withBuild: {
  * @category transforming
  * @since 4.0.6
  */
-export const release = (self: SemVer): SemVer =>
-  self.prerelease.length === 0 && self.build.length === 0
+export const release = (self: SemVer): Release =>
+  isRelease(self) && self.build.length === 0
     ? self
     : unchecked(self.major, self.minor, self.patch, [], [])
 
@@ -727,7 +823,7 @@ export const release = (self: SemVer): SemVer =>
  * @category transforming
  * @since 4.0.6
  */
-export const bumpMajor = (self: SemVer): SemVer =>
+export const bumpMajor = (self: SemVer): Release =>
   unchecked(
     self.minor === 0 && self.patch === 0 && self.prerelease.length > 0 ? self.major : increment(self.major, "major"),
     0,
@@ -749,7 +845,7 @@ export const bumpMajor = (self: SemVer): SemVer =>
  * @category transforming
  * @since 4.0.6
  */
-export const bumpMinor = (self: SemVer): SemVer =>
+export const bumpMinor = (self: SemVer): Release =>
   unchecked(
     self.major,
     self.patch === 0 && self.prerelease.length > 0 ? self.minor : increment(self.minor, "minor"),
@@ -771,7 +867,7 @@ export const bumpMinor = (self: SemVer): SemVer =>
  * @category transforming
  * @since 4.0.6
  */
-export const bumpPatch = (self: SemVer): SemVer =>
+export const bumpPatch = (self: SemVer): Release =>
   unchecked(
     self.major,
     self.minor,
@@ -780,7 +876,7 @@ export const bumpPatch = (self: SemVer): SemVer =>
     []
   )
 
-const startPrerelease = (identifier: string | undefined): ReadonlyArray<string | number> =>
+const startPrerelease = (identifier: string | undefined): NonEmptyReadonlyArray<string | number> =>
   identifier === undefined ? [0] : [prereleaseIdentifier(identifier), 0]
 
 const isSemVerArgs = (args: IArguments) => isSemVer(args[0])
@@ -798,11 +894,11 @@ const isSemVerArgs = (args: IArguments) => isSemVer(args[0])
  * @since 4.0.6
  */
 export const bumpPremajor: {
-  (identifier?: string): (self: SemVer) => SemVer
-  (self: SemVer, identifier?: string): SemVer
+  (identifier?: string): (self: SemVer) => Prerelease
+  (self: SemVer, identifier?: string): Prerelease
 } = dual(
   isSemVerArgs,
-  (self: SemVer, identifier?: string): SemVer =>
+  (self: SemVer, identifier?: string): Prerelease =>
     unchecked(increment(self.major, "major"), 0, 0, startPrerelease(identifier), [])
 )
 
@@ -819,11 +915,11 @@ export const bumpPremajor: {
  * @since 4.0.6
  */
 export const bumpPreminor: {
-  (identifier?: string): (self: SemVer) => SemVer
-  (self: SemVer, identifier?: string): SemVer
+  (identifier?: string): (self: SemVer) => Prerelease
+  (self: SemVer, identifier?: string): Prerelease
 } = dual(
   isSemVerArgs,
-  (self: SemVer, identifier?: string): SemVer =>
+  (self: SemVer, identifier?: string): Prerelease =>
     unchecked(self.major, increment(self.minor, "minor"), 0, startPrerelease(identifier), [])
 )
 
@@ -840,19 +936,21 @@ export const bumpPreminor: {
  * @since 4.0.6
  */
 export const bumpPrepatch: {
-  (identifier?: string): (self: SemVer) => SemVer
-  (self: SemVer, identifier?: string): SemVer
+  (identifier?: string): (self: SemVer) => Prerelease
+  (self: SemVer, identifier?: string): Prerelease
 } = dual(
   isSemVerArgs,
-  (self: SemVer, identifier?: string): SemVer =>
+  (self: SemVer, identifier?: string): Prerelease =>
     unchecked(self.major, self.minor, increment(self.patch, "patch"), startPrerelease(identifier), [])
 )
 
-const nextPrerelease = (prerelease: ReadonlyArray<string | number>): ReadonlyArray<string | number> => {
+const nextPrerelease = (
+  prerelease: NonEmptyReadonlyArray<string | number>
+): NonEmptyReadonlyArray<string | number> => {
   for (let i = prerelease.length - 1; i >= 0; i--) {
     const identifier = prerelease[i]
     if (typeof identifier === "number") {
-      const next = prerelease.slice()
+      const next: [string | number, ...Array<string | number>] = [...prerelease]
       next[i] = increment(identifier, "pre-release identifier")
       return next
     }
@@ -894,10 +992,10 @@ const nextPrerelease = (prerelease: ReadonlyArray<string | number>): ReadonlyArr
  * @since 4.0.6
  */
 export const bumpPrerelease: {
-  (identifier?: string): (self: SemVer) => SemVer
-  (self: SemVer, identifier?: string): SemVer
-} = dual(isSemVerArgs, (self: SemVer, identifier?: string): SemVer => {
-  if (self.prerelease.length === 0) {
+  (identifier?: string): (self: SemVer) => Prerelease
+  (self: SemVer, identifier?: string): Prerelease
+} = dual(isSemVerArgs, (self: SemVer, identifier?: string): Prerelease => {
+  if (isRelease(self)) {
     return unchecked(self.major, self.minor, increment(self.patch, "patch"), startPrerelease(identifier), [])
   }
   if (identifier !== undefined) {
@@ -969,8 +1067,15 @@ export type ReleaseType = "major" | "premajor" | "minor" | "preminor" | "patch" 
  * @since 4.0.6
  */
 export const bump: {
-  (releaseType: ReleaseType, identifier?: string): (self: SemVer) => SemVer
-  (self: SemVer, releaseType: ReleaseType, identifier?: string): SemVer
+  <T extends ReleaseType>(
+    releaseType: T,
+    identifier?: string
+  ): (self: SemVer) => T extends "major" | "minor" | "patch" ? Release : Prerelease
+  <T extends ReleaseType>(
+    self: SemVer,
+    releaseType: T,
+    identifier?: string
+  ): T extends "major" | "minor" | "patch" ? Release : Prerelease
 } = dual(isSemVerArgs, (self: SemVer, releaseType: ReleaseType, identifier?: string): SemVer => {
   switch (releaseType) {
     case "major":
