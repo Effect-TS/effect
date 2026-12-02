@@ -1538,6 +1538,69 @@ export const defineView = /* @__NO_SIDE_EFFECTS__ */ <
   return builder
 }
 
+const hostedEvents: ViewKind["events"] = {
+  topHostedEvent: (node, event: { name: string; payload: unknown }, host) => host.fire(node, event.name, event.payload)
+}
+
+/**
+ * Returns a builder factory for an iOS or macOS view registered in Swift
+ * with `EffectUI.register(name, props:)`. Pass `h` to the factory to create
+ * an element with view styles, props and events.
+ *
+ * **Details**
+ *
+ * `Props` types the custom props accepted by `prop` and `props`.
+ * `Events` types the payloads sent by `ctx.emit(name, payload)` to the
+ * matching event handlers. Event names cannot overlap with {@link ViewEvents}
+ * or the reserved gesture names `pressIn` and `pan`.
+ *
+ * Each axis the style leaves `auto` takes the native view's intrinsic size,
+ * and an explicit size takes precedence. Children mount in the view's
+ * `contentView`, or above the native view when `contentView` is `nil`.
+ *
+ * Call it once per name, at module level. An unused one tree-shakes away.
+ *
+ * **Example** (A native checkbox)
+ *
+ * ```ts
+ * import { Native } from "@effect/ui-native"
+ *
+ * const Checkbox = Native.hostedView<
+ *   { readonly checked: boolean; readonly label: string },
+ *   { readonly change: { readonly checked: boolean } }
+ * >("AppCheckbox")
+ *
+ * const done = <Msg>(
+ *   h: Native.H<Msg>,
+ *   checked: boolean,
+ *   onChange: (checked: boolean) => Msg
+ * ) =>
+ *   Checkbox(h)
+ *     .props({ checked, label: "Done" })
+ *     .on("change", (event) => onChange(event.checked))
+ * ```
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 4.2.0
+ */
+export const hostedView = /* @__NO_SIDE_EFFECTS__ */ <
+  Props extends object = {},
+  // `object` allows event maps with no keys in common with the reserved names.
+  Events extends object & { readonly [K in keyof ViewEvents | "pressIn" | "pan"]?: never } = {}
+>(
+  name: string
+): <Msg>(
+  h: H<Msg>
+) => ViewElement<Msg, never, ViewEvents & Events, string, ViewProps & Props> => {
+  // Prefix the internal tag so a name like `text` cannot replace a built-in kind.
+  const element = defineView(() => new ViewElement(`hosted:${name}`), {
+    viewName: name,
+    events: hostedEvents
+  })
+  return () => element as any
+}
+
 /**
  * Any child of a `view` or a `scroll`. Text must be inside a `text`.
  *

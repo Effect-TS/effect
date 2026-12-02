@@ -61,6 +61,8 @@
     "src/**/*.ts",
     "android/build.gradle",
     "android/src/**/*.java",
+    "apple/*.mm",
+    "apple/*.swift",
     "ios/*.mm",
     "macos/*.mm",
     "macos/*.swift",
