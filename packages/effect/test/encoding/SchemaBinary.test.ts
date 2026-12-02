@@ -2875,33 +2875,46 @@ describe("SchemaBinary", () => {
       parser.endSync()
     })
     it("selects the union member that accepts the payload when sentinels overlap", () => {
-      const Exact = Schema.Union([
-        Schema.Struct({ tag: Schema.Literal("x"), n: Schema.Number }),
-        Schema.Struct({ tag: Schema.Literal("x"), version: Schema.Literal("v"), n: Schema.String })
-      ])
-      const Checked = Schema.Union([
-        Schema.Struct({ tag: Schema.Literal("x"), n: Schema.Number }),
-        Schema.Struct({
-          tag: Schema.Literal("x"),
-          version: Schema.Literal("v"),
-          n: Schema.String.check(Schema.isMinLength(1))
-        })
-      ])
-      const numberMember = { tag: "x", n: 1 } as const
-      const stringMember = { tag: "x", version: "v", n: "text" } as const
-      const invalid = { tag: "x", n: "text" } as any
+      const cases: ReadonlyArray<readonly [Schema.Top, unknown, unknown, unknown]> = [
+        [
+          Schema.Union([
+            Schema.Struct({ tag: Schema.Literal("x"), n: Schema.Number }),
+            Schema.Struct({ tag: Schema.Literal("x"), version: Schema.Literal("v"), n: Schema.String })
+          ]),
+          { tag: "x", n: 1 },
+          { tag: "x", version: "v", n: "text" },
+          { tag: "x", n: "text" }
+        ],
+        [
+          Schema.Union([
+            Schema.Struct({ tag: Schema.Literal("x"), n: Schema.Number.check(Schema.isGreaterThan(0)) }),
+            Schema.Struct({ tag: Schema.Literal("x"), version: Schema.Literal("v"), n: Schema.Number })
+          ]),
+          { tag: "x", n: 1 },
+          { tag: "x", version: "v", n: -1 },
+          { tag: "x", n: -1 }
+        ],
+        [
+          Schema.Union([
+            Schema.Struct({ tag: Schema.Literal("x"), n: Schema.Array(Schema.Struct({ value: Schema.Number })) }),
+            Schema.Struct({ tag: Schema.Literal("x"), version: Schema.Literal("v"), n: Schema.Array(Schema.Number) })
+          ]),
+          { tag: "x", n: [{ value: 1 }] },
+          { tag: "x", version: "v", n: [1] },
+          { tag: "x", n: [1] }
+        ]
+      ]
 
-      for (const schema of [Exact, Checked]) {
+      for (const [schema, first, second, invalid] of cases) {
         for (const options of [undefined, { fingerprint: true }]) {
-          for (const codec of [SchemaBinary.toCodec(schema, options), SchemaBinary.toCodecDirect(schema, options)]) {
-            assert.deepStrictEqual(
-              Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(numberMember)),
-              numberMember
-            )
-            assert.deepStrictEqual(
-              Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(stringMember)),
-              stringMember
-            )
+          for (
+            const codec of [
+              SchemaBinary.toCodec(schema as Schema.Codec<unknown>, options),
+              SchemaBinary.toCodecDirect(schema as Schema.Codec<unknown>, options)
+            ]
+          ) {
+            assert.deepStrictEqual(Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(first)), first)
+            assert.deepStrictEqual(Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(second)), second)
             assert.isDefined(schemaError(() => Schema.encodeUnknownSync(codec)(invalid)))
           }
         }

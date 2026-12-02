@@ -2087,18 +2087,26 @@ const INTERN_KEYS = 3
 const RUN_MAX_FIELDS = 30
 const RUN_EXTRA_BIT = 1 << RUN_MAX_FIELDS
 
+type MemberValidator = (input: unknown, options: SchemaAST.ParseOptions) => SchemaIssue.Issue | undefined
+
 interface VariantRow {
   readonly tag: number
   readonly sentinels: ReadonlyArray<SchemaAST.Sentinel>
   readonly tuple: boolean
   payload: Layout
   position: number
+  readonly ast: SchemaAST.AST | undefined
+  readonly exact: boolean
+  validate: MemberValidator | undefined
 }
 
 interface UnionMember {
   readonly kind: number
   readonly layout: Layout
   position: number
+  readonly ast: SchemaAST.AST | undefined
+  readonly exact: boolean
+  validate: MemberValidator | undefined
 }
 
 interface UnionPosition {
@@ -2781,17 +2789,26 @@ function compileLayout(root: SchemaAST.AST): CompiledLayout {
         payload = full
         tuple = true
       }
-      const row: VariantRow = { tag, sentinels, tuple, payload, position: 0 }
+      const row: VariantRow = {
+        tag,
+        sentinels,
+        tuple,
+        payload,
+        position: 0,
+        ast: member,
+        exact: isExact(member),
+        validate: undefined
+      }
       layout.variants.push(row)
       layout.byTag.set(tag, row)
     }
     for (const [kind, row] of literalRows) {
-      layout.others.push({ kind, layout: row, position: 0 })
+      layout.others.push({ kind, layout: row, position: 0, ast: undefined, exact: true, validate: undefined })
       layout.byKind.set(kind, row)
     }
     for (const { kind, member } of rowMembers) {
       const row = compile(member)
-      layout.others.push({ kind, layout: row, position: 0 })
+      layout.others.push({ kind, layout: row, position: 0, ast: member, exact: isExact(member), validate: undefined })
       layout.byKind.set(kind, row)
     }
     // Fingerprint positions are independent of declaration order.
@@ -3880,6 +3897,7 @@ function encodeRunRow(
   value: unknown,
   w: Writer
 ) {
+  if (!Predicate.isObject(value) || Array.isArray(value)) encodeFail("an object", value, ctx.options)
   const struct = plan.struct
   const obj = value as Record<string, unknown>
   const fields = struct.fields
@@ -4155,6 +4173,14 @@ function encodeUnionMulti(
   let firstError: IssueError | undefined
 
   const attempt = (variant: VariantRow | undefined, member: UnionMember | undefined): boolean => {
+    const candidate = variant ?? member!
+    if (candidate.ast !== undefined && (!candidate.exact || ctx.options.onExcessProperty === "error")) {
+      const issue = (candidate.validate ??= SchemaParser._issue(candidate.ast))(value, ctx.options)
+      if (issue !== undefined) {
+        if (firstError === undefined) firstError = issueError(issue)
+        return false
+      }
+    }
     try {
       if (variant !== undefined) encodeVariant(ctx, variant, value, w)
       else encodeUnionMember(ctx, member!, value, w)
