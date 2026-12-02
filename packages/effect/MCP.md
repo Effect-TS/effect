@@ -94,6 +94,13 @@ implementation. Finally, a logging layer is added with
 This is essential when using stdio, as any output to `stdout` would interfere with the protocol
 communication.
 
+For stateful HTTP revisions (the 2024 and 2025 adapters), `layerHttp` limits sessions in memory
+with `maxSessions` (default `10_000`; `"unbounded"` disables eviction). At capacity, `initialize` evicts
+the least recently used idle sessions to make room; requests with evicted ids receive `404`.
+Active POSTs protect their sessions until the response stream ends, including initialize responses.
+If no idle sessions remain, initialization can exceed the limit. Later `initialize` calls trim the
+surplus as sessions become idle.
+
 ## Resources
 
 Resources in the MCP server represent files or data that can be accessed by an MCP client. Each

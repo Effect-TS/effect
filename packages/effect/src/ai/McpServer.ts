@@ -2886,6 +2886,15 @@ const mcpStdioSerialization = (
  * holding a session id can end that session, so authenticate requests in the
  * surrounding router.
  *
+ * `maxSessions` limits stateful HTTP sessions in memory (default `10_000`;
+ * `"unbounded"` disables eviction). At capacity, `initialize` evicts the least
+ * recently used idle sessions to make room. Requests with evicted ids receive `404`.
+ * Active POSTs protect their sessions until the response stream ends, including
+ * initialize responses. If no idle sessions remain, initialization can exceed
+ * the limit. Later `initialize` calls trim the surplus as sessions become idle.
+ * Numeric limits must be positive safe integers; other numbers fail layer
+ * construction with `IllegalArgumentError`.
+ *
  * Set `allowSubscriptions: false` to disable `v2026_07_28` subscriptions.
  * Discovery advertises `listChanged: false`, and `subscriptions/listen` returns
  * Method not found. Request-scoped progress and logs, legacy protocols, and
@@ -2905,7 +2914,7 @@ const mcpStdioSerialization = (
  * `layerHttp` always implements the single-endpoint Streamable HTTP topology.
  * Using `v2024_11_05` here is a custom compatibility transport for that
  * revision's schema. It does not implement the historical two-endpoint
- * HTTP+SSE transport, GET SSE, event resumption, or session expiry.
+ * HTTP+SSE transport, GET SSE, event resumption, or time-based session expiry.
  *
  * **Gotchas**
  *
@@ -2937,6 +2946,7 @@ export const layerHttp = <
   readonly cacheHints?: CacheHints | undefined
   readonly allowedOrigins?: ReadonlyArray<string> | undefined
   readonly allowSessionTermination?: boolean | undefined
+  readonly maxSessions?: number | "unbounded" | undefined
   readonly allowSubscriptions?: boolean | undefined
   readonly registrations?: Layer.Layer<RA, RE, RR> | undefined
 }): Layer.Layer<
@@ -2946,7 +2956,7 @@ export const layerHttp = <
   | RegistrationServices<RR>
   | HttpRouter.Request.From<"Requires", RemainingRequestServices<RR, ProvidedServices<Protocols, true>>>
 > => {
-  const runtime = McpRuntime.layer(options.protocols)
+  const runtime = McpRuntime.layer(options.protocols, options.maxSessions)
   return layerWithRuntime(options, "http").pipe(
     Layer.provide(layerMcpProtocolHttp(options)),
     Layer.provide(runtime),
@@ -3148,7 +3158,7 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
         const parsed = yield* Effect.result(
           Effect.flatMap(request.text, Schema.decodeEffect(Schema.UnknownFromJsonString))
         )
-        const admission = runtime.admitHttp(request.headers, parsed)
+        const admission = yield* runtime.admitHttp(request, parsed)
         if (admission._tag === "Rejected") {
           return admission.response
         }
