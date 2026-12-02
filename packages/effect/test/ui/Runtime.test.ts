@@ -4034,7 +4034,7 @@ describe("Runtime", () => {
           model: Schema.Struct({ handle: Schema.Any }),
           message: Schema.Never
         }).make({
-          init: ($, props) => ({ handle: props.handle }),
+          init: ($) => ({ handle: $.props.handle }),
           update: ($) => $.model,
           view: (h) => h.text("editor")
         })
@@ -4044,7 +4044,8 @@ describe("Runtime", () => {
         const log = Context.get(context, MessageLog.MessageLog)
         yield* TestClock.adjust(10)
 
-        const handle: Record<string, unknown> = { kind: "view" }
+        const handle: Record<string, unknown> = { kind: "view", ["__proto__"]: "keep" }
+        handle.error = Object.assign(new Error("x"), { message: handle })
         handle.self = handle
         log.record({
           _tag: "Mounted",
@@ -4071,7 +4072,12 @@ describe("Runtime", () => {
         yield* Effect.yieldNow
         yield* Effect.yieldNow
 
-        const sanitized = { kind: "view", self: { "~unserialisable": "cycle" } }
+        const sanitized = {
+          kind: "view",
+          ["__proto__"]: "keep",
+          error: { name: "Error", message: { "~unserialisable": "cycle" } },
+          self: { "~unserialisable": "cycle" }
+        }
         assert.deepStrictEqual(sent.map((frame) => frame._tag), [
           "Hello",
           "Mounted",

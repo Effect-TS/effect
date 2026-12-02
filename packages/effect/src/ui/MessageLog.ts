@@ -2185,12 +2185,15 @@ export const structural = (
       ? { "~unserialisable": "Date" }
       : value.toISOString()
   }
-  if (value instanceof Error) {
-    return { name: value.name, message: value.message }
-  }
   const visited = seen ?? new Set()
   visited.add(value)
   try {
+    if (value instanceof Error) {
+      return {
+        name: guarded(() => structural(value.name, visited)),
+        message: guarded(() => structural(value.message, visited))
+      }
+    }
     if (Array.isArray(value)) return value.map((item) => structural(item, visited))
     const proto = Object.getPrototypeOf(value as object)
     if (proto !== Object.prototype && proto !== null) {
@@ -2206,7 +2209,17 @@ export const structural = (
     }
     const out: Record<string, Schema.Json> = {}
     for (const key of Object.keys(value as object)) {
-      out[key] = guarded(() => structural((value as any)[key], visited))
+      const entry = guarded(() => structural((value as any)[key], visited))
+      if (key === "__proto__") {
+        Object.defineProperty(out, key, {
+          value: entry,
+          enumerable: true,
+          writable: true,
+          configurable: true
+        })
+      } else {
+        out[key] = entry
+      }
     }
     return out
   } catch {
