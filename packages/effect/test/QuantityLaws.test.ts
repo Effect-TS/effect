@@ -206,3 +206,19 @@ describe("Quantity: the instances generic code relies on obey their laws", () =>
     }))
   })
 })
+
+describe("Quantity combiners", () => {
+  it("max and min are associative, commutative, idempotent, and agree with Order across units", () => {
+    fc.assert(fc.property(length, length, length, (a, b, c) => {
+      for (const C of [Quantity.makeCombinerMax(), Quantity.makeCombinerMin()]) {
+        same(C.combine(C.combine(a, b), c), C.combine(a, C.combine(b, c)))
+        assertTrue(Quantity.equals(C.combine(a, b), C.combine(b, a)))
+        same(C.combine(a, a), a)
+      }
+      const max = Quantity.makeCombinerMax().combine(a, b)
+      assertTrue(Quantity.Order(max, a) >= 0 && Quantity.Order(max, b) >= 0)
+      assertTrue(max === a || max === b)
+    }))
+    strictEqual(Quantity.makeCombinerMax(), Quantity.makeCombinerMax())
+  })
+})

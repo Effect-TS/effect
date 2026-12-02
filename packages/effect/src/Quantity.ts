@@ -57,6 +57,7 @@
  */
 import * as BigDecimal from "./BigDecimal.ts"
 import type * as Brand from "./Brand.ts"
+import * as Combiner from "./Combiner.ts"
 import * as Data from "./Data.ts"
 import * as Dimension from "./Dimension.ts"
 import * as Equal from "./Equal.ts"
@@ -3439,16 +3440,16 @@ export const convert: {
 export const convertRounded: {
   <B extends Exponents>(
     unit: Unit<B>,
-    rounding: { readonly scale: number; readonly mode: BigDecimal.RoundingMode }
+    rounding: Rounding
   ): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Quantity<A>
   <A extends Exponents, B extends Exponents>(
     self: Quantity<A> & SameAs<B, A>,
     unit: Unit<B>,
-    rounding: { readonly scale: number; readonly mode: BigDecimal.RoundingMode }
+    rounding: Rounding
   ): Quantity<A>
 } = dual(
   3,
-  (self: QuantityImpl, unit: Unit, rounding: { readonly scale: number; readonly mode: BigDecimal.RoundingMode }) => {
+  (self: QuantityImpl, unit: Unit, rounding: Rounding) => {
     assertSameDimension(self.unit, unit)
     checkMode(rounding.mode)
     if (!Number.isSafeInteger(rounding.scale)) invalid(`invalid rounding scale ${rounding.scale}`)
@@ -4477,21 +4478,21 @@ export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Redu
     unchecked(unit, 0, 0),
     // Accumulates in locals: one quantity is allocated for the whole collection
     (collection) => {
-      const values = Array.isArray(collection) ? collection : Array.from(collection)
+      const values = (Array.isArray(collection) ? collection : Array.from(collection)) as ReadonlyArray<QuantityImpl>
+      const target = unit as unknown as UnitImpl
       // Fast path: plain-number digits, aligned by powers of ten while they stay safe integers
       let digits: Digits = 0
       let exponent = 0
       let i = 0
       if (
-        values.length > 0 && (unit as unknown as UnitImpl).decimal &&
-        ((values[0] as unknown as QuantityImpl).unit as UnitImpl).decimal
+        values.length > 0 && target.decimal && (values[0].unit as UnitImpl).decimal
       ) {
-        const first = values[0] as unknown as QuantityImpl
+        const first = values[0]
         if (first.unit !== unit) assertSameDimension(unit, first.unit)
         exponent = exponentIn(first, unit)
         let acc = 0
         for (; i < values.length; i++) {
-          const q = values[i] as unknown as QuantityImpl
+          const q = values[i]
           let d = q.digits
           if (typeof d !== "number") break
           let e: number
@@ -4520,12 +4521,12 @@ export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Redu
       }
       // General path: align exponents, widen to bigint when needed
       for (; i < values.length; i++) {
-        const q = values[i] as unknown as QuantityImpl
+        const q = values[i]
         if (q.unit !== unit) assertSameDimension(unit, q.unit)
         // A unit with a factor: the rest summed by `add`, in the common unit
-        if (!((q.unit as UnitImpl).decimal && (unit as unknown as UnitImpl).decimal)) {
+        if (!((q.unit as UnitImpl).decimal && target.decimal)) {
           let acc = unchecked(unit, digits, exponent) as unknown as QuantityImpl
-          for (; i < values.length; i++) acc = add(acc, values[i] as unknown as QuantityImpl, false) as QuantityImpl
+          for (; i < values.length; i++) acc = add(acc, values[i], false) as QuantityImpl
           return acc as unknown as Quantity<D>
         }
         const e = exponentIn(q, unit)
@@ -4683,6 +4684,66 @@ export const equals: {
  */
 export const Order: order.Order<Quantity> = order.make((self, that) =>
   Dimension.Order(self.unit.dimension, that.unit.dimension) || compareValues(self as QuantityImpl, that as QuantityImpl)
+)
+
+// One instance shared by every dimension, typed per dimension: sound for combiners returning one of their arguments
+const ofDimension =
+  (combiner: Combiner.Combiner<Quantity>) => <D extends Exponents>(): Combiner.Combiner<Quantity<D>> =>
+    combiner as unknown as Combiner.Combiner<Quantity<D>>
+
+/**
+ * A combiner keeping the largest of quantities of one dimension, whatever
+ * their units.
+ *
+ * **When to use**
+ *
+ * Use to keep the largest quantity through APIs that consume a `Combiner`.
+ * The dimension stays in the type, so the combiner only takes quantities of
+ * that dimension; each call returns the same instance.
+ *
+ * **Example** (The longest leg of a trip)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Quantity, QuantitySI } from "effect"
+ *
+ * const { km, mi } = QuantitySI.units
+ * const legs = [
+ *   Quantity.make(BigDecimal.fromBigInt(12n), km),
+ *   Quantity.make(BigDecimal.fromBigInt(8n), mi),
+ *   Quantity.make(BigDecimal.fromBigInt(9n), km)
+ * ] as const
+ * const longest = Quantity.makeCombinerMax<{ readonly m: 1 }>().combine
+ *
+ * Quantity.format(legs.reduce(longest)) // => "8 m×1609.344"
+ * ```
+ *
+ * @see {@link max} for comparing two quantities directly
+ * @see {@link makeCombinerMin} for keeping the smallest
+ * @stability unstable
+ * @category instances
+ * @since 4.2.1
+ */
+export const makeCombinerMax: <D extends Exponents>() => Combiner.Combiner<Quantity<D>> = /* @__PURE__ */ ofDimension(
+  /* @__PURE__ */ Combiner.max(Order)
+)
+
+/**
+ * A combiner keeping the smallest of quantities of one dimension, whatever
+ * their units.
+ *
+ * **When to use**
+ *
+ * Use to keep the smallest quantity through APIs that consume a `Combiner`.
+ * The dimension stays in the type; each call returns the same instance.
+ *
+ * @see {@link min} for comparing two quantities directly
+ * @see {@link makeCombinerMax} for keeping the largest
+ * @stability unstable
+ * @category instances
+ * @since 4.2.1
+ */
+export const makeCombinerMin: <D extends Exponents>() => Combiner.Combiner<Quantity<D>> = /* @__PURE__ */ ofDimension(
+  /* @__PURE__ */ Combiner.min(Order)
 )
 
 const compareSame = (self: Quantity, that: Quantity): -1 | 0 | 1 => {

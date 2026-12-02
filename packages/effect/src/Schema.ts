@@ -51,6 +51,7 @@ import { NodeInspectSymbol } from "./Inspectable.ts"
 import * as core from "./internal/core.ts"
 import { effectIsExit } from "./internal/effect.ts"
 import * as InternalGraph from "./internal/graph.ts"
+import * as uncheckedQuantity from "./internal/quantity.ts"
 import * as InternalRecord from "./internal/record.ts"
 import * as InternalAnnotations from "./internal/schema/annotations.ts"
 import * as InternalMake from "./internal/schema/make.ts"
@@ -17353,12 +17354,6 @@ const quantityFromParts = SchemaTransformation.transform<Quantity_.Quantity, typ
     return { ...parts, scale: 0, factor: `${p / a}/${q / a}` }
   }
 })
-// The dimensions are checked by the schema's declaration: generic code converts unchecked
-const convertQuantity = Quantity_.convert as unknown as (
-  self: Quantity_.Quantity,
-  unit: Quantity_.Unit
-) => Option_.Option<Quantity_.Quantity>
-
 // Quantities within a check's bounds, generated in the bounds' unit rather than filtered from random ones;
 // the bounds' dimension fixes the dimension. Bounds not exact in that unit are rounded inwards.
 const boundedQuantityArbitrary = (
@@ -17367,10 +17362,10 @@ const boundedQuantityArbitrary = (
 ) => {
   const unit = fixed ?? (constraint.minimum ?? constraint.maximum)!.unit
   const inUnit = (bound: Quantity_.Quantity, mode: "ceil" | "floor") => {
-    const exact = convertQuantity(bound, unit)
+    const exact = uncheckedQuantity.convert(bound, unit)
     return Option_.isSome(exact)
       ? exact.value.amount
-      : convertQuantityRounded(bound, unit, { scale: 12, mode }).amount
+      : uncheckedQuantity.convertRounded(bound, unit, { scale: 12, mode }).amount
   }
   const checks: Array<SchemaAST.Check<BigDecimal_.BigDecimal>> = []
   if (constraint.minimum !== undefined) {
@@ -17391,11 +17386,6 @@ const boundedQuantityArbitrary = (
     SchemaGetter.transform((a: BigDecimal_.BigDecimal) => Quantity_.make(a, unit))
   )
 }
-const convertQuantityRounded = Quantity_.convertRounded as unknown as (
-  self: Quantity_.Quantity,
-  unit: Quantity_.Unit,
-  rounding: { readonly scale: number; readonly mode: BigDecimal_.RoundingMode }
-) => Quantity_.Quantity
 
 /**
  * Type-level representation of {@link Quantity}.
@@ -17639,7 +17629,7 @@ export const QuantityFromAmount = <D extends Dimension_.Exponents>(
         },
         // Writes the amount exactly, or fails: an amount with no finite decimal in the unit is not rounded
         encode: (quantity, options) => {
-          const converted = convertQuantity(quantity, unit)
+          const converted = uncheckedQuantity.convert(quantity, unit)
           return Option_.isNone(converted)
             ? Effect.fail(
               new SchemaIssue.InvalidValue(

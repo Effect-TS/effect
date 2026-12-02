@@ -32,6 +32,7 @@ import * as Equal from "./Equal.ts"
 import { dual } from "./Function.ts"
 import * as Hash from "./Hash.ts"
 import type { Inspectable } from "./Inspectable.ts"
+import * as unchecked from "./internal/quantity.ts"
 import * as Option from "./Option.ts"
 import * as order from "./Order.ts"
 import type { Pipeable } from "./Pipeable.ts"
@@ -44,17 +45,6 @@ type Exponents = Dimension.Exponents
 const TypeId = "~effect/QuantityPoint"
 
 const ScaleTypeId = "~effect/QuantityPoint/Scale"
-
-// Quantity operations on dimensions already checked equal: generic code calls them unchecked
-type Q = Quantity.Quantity
-const sum = Quantity.sum as unknown as (self: Q, that: Q) => Q
-const subtract = Quantity.subtract as unknown as (self: Q, that: Q) => Q
-const convertQuantity = Quantity.convert as unknown as (self: Q, unit: Quantity.Unit) => Option.Option<Q>
-const convertQuantityRounded = Quantity.convertRounded as unknown as (
-  self: Q,
-  unit: Quantity.Unit,
-  rounding: { readonly scale: number; readonly mode: BigDecimal.RoundingMode }
-) => Q
 
 /**
  * Represents an affine scale: a unit for its degrees, an origin (its zero, as
@@ -205,6 +195,12 @@ export const makeScale = <D extends Exponents>(
   symbol: string
 ): Scale<D> => new ScaleImpl(unit, origin, symbol) as unknown as Scale<D>
 
+// A point on a scale, its offset from the scale's origin given
+const pointOn = (scale: Scale, offset: Quantity.Quantity): Point => new PointImpl(scale, offset) as unknown as Point
+
+// A point's offset from the origin of a scale of its dimension, in its own unit
+const fromOrigin = (self: Point, scale: Scale): Quantity.Quantity => unchecked.subtract(absolute(self), scale.origin)
+
 /**
  * Creates a point from an amount of a scale's degrees.
  *
@@ -213,7 +209,7 @@ export const makeScale = <D extends Exponents>(
  * @since 4.2.1
  */
 export const make = <D extends Exponents>(amount: BigDecimal.BigDecimal, scale: Scale<D>): Point<D> =>
-  new PointImpl(scale, Quantity.make(amount, scale.unit)) as unknown as Point<D>
+  pointOn(scale, Quantity.make(amount, scale.unit)) as Point<D>
 
 /**
  * The point as a quantity from the dimension's zero: `20 °C` is `293.15 K`.
@@ -223,7 +219,7 @@ export const make = <D extends Exponents>(amount: BigDecimal.BigDecimal, scale: 
  * @since 4.2.1
  */
 export const absolute = <D extends Exponents>(self: Point<D>): Quantity.Quantity<D> =>
-  sum(self.offset, self.scale.origin) as Quantity.Quantity<D>
+  unchecked.sum(self.offset, self.scale.origin) as Quantity.Quantity<D>
 
 /**
  * The amount of the scale's degrees the point is at, when it has a finite
@@ -235,7 +231,7 @@ export const absolute = <D extends Exponents>(self: Point<D>): Quantity.Quantity
  * @since 4.2.1
  */
 export const amount = (self: Point): Option.Option<BigDecimal.BigDecimal> =>
-  Option.map(convertQuantity(self.offset, self.scale.unit), (q) => q.amount)
+  Option.map(unchecked.convert(self.offset, self.scale.unit), (q) => q.amount)
 
 /**
  * The difference between two points of one dimension, a quantity: `30 °C`
@@ -255,8 +251,11 @@ export const difference: {
   ): Quantity.Quantity<D>
 } = dual(2, (self: Point, that: Point): Quantity.Quantity => {
   // Same scale: the offsets alone, in the scale's unit
-  if (self.scale === that.scale) return subtract(self.offset, that.offset)
-  return sum(subtract(self.offset, that.offset), subtract(self.scale.origin, that.scale.origin))
+  if (self.scale === that.scale) return unchecked.subtract(self.offset, that.offset)
+  return unchecked.sum(
+    unchecked.subtract(self.offset, that.offset),
+    unchecked.subtract(self.scale.origin, that.scale.origin)
+  )
 })
 
 /**
@@ -277,7 +276,7 @@ export const translate: {
   ): Point<D>
 } = dual(
   2,
-  (self: Point, by: Quantity.Quantity): Point => new PointImpl(self.scale, sum(self.offset, by)) as unknown as Point
+  (self: Point, by: Quantity.Quantity): Point => pointOn(self.scale, unchecked.sum(self.offset, by))
 )
 
 /**
@@ -296,11 +295,11 @@ export const convert: {
     self: Point<D>,
     scale: Scale<E> & Dimension.SameAs<D, E>
   ): Option.Option<Point<D>>
-} = dual(2, (self: Point, scale: Scale): Option.Option<Point> =>
-  Option.map(
-    convertQuantity(subtract(absolute(self), scale.origin), scale.unit),
-    (offset) => new PointImpl(scale, offset) as unknown as Point
-  ))
+} = dual(
+  2,
+  (self: Point, scale: Scale): Option.Option<Point> =>
+    Option.map(unchecked.convert(fromOrigin(self, scale), scale.unit), (offset) => pointOn(scale, offset))
+)
 
 /**
  * Expresses a point on another scale of its dimension, rounded to `scale`
@@ -313,20 +312,17 @@ export const convert: {
 export const convertRounded: {
   <E extends Exponents>(
     scale: Scale<E>,
-    rounding: { readonly scale: number; readonly mode: BigDecimal.RoundingMode }
+    rounding: Quantity.Rounding
   ): <D extends Exponents>(self: Point<D> & Dimension.SameAs<E, D>) => Point<D>
   <D extends Exponents, E extends Exponents>(
     self: Point<D>,
     scale: Scale<E> & Dimension.SameAs<D, E>,
-    rounding: { readonly scale: number; readonly mode: BigDecimal.RoundingMode }
+    rounding: Quantity.Rounding
   ): Point<D>
 } = dual(
   3,
-  (self: Point, scale: Scale, rounding: { readonly scale: number; readonly mode: BigDecimal.RoundingMode }): Point =>
-    new PointImpl(
-      scale,
-      convertQuantityRounded(subtract(absolute(self), scale.origin), scale.unit, rounding)
-    ) as unknown as Point
+  (self: Point, scale: Scale, rounding: Quantity.Rounding): Point =>
+    pointOn(scale, unchecked.convertRounded(fromOrigin(self, scale), scale.unit, rounding))
 )
 
 /**
