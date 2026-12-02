@@ -253,22 +253,19 @@ describe("p.child", () => {
     }).pipe(provideHost))
 })
 
-const StyledMessage = UiSchema.TaggedEnum({ Clicked: {}, Closed: {} })
-
 const Styled = Html.component({
   name: "Styled",
-  model: Schema.Array(Schema.String),
-  message: StyledMessage
+  model: Schema.Null,
+  message: UiSchema.TaggedEnum({ Clicked: {}, Closed: {} })
 }).make({
-  init: () => [],
-  update: ($, message) => [...$.model, message._tag],
-  parts: (p, log) =>
+  init: () => null,
+  update: ($) => $.model,
+  parts: (p) =>
     p.child(Dialog, {
       props: { label: "Styled" },
-      onEmit: () => StyledMessage.Closed(),
+      onEmit: () => ({ _tag: "Closed" as const }),
       parts: (dialog) => ({
-        log,
-        trigger: p.part(dialog.trigger, (b) => b.class("btn").on("click", StyledMessage.Clicked())),
+        trigger: p.part(dialog.trigger, (b) => b.class("btn").on("click", { _tag: "Clicked" })),
         title: p.part(
           <B extends View.PartTarget<"h2">>(element: B) => dialog.open ? dialog.title(element) : undefined,
           (b) => b.class("title")
@@ -289,15 +286,14 @@ describe("p.part over a base part", () => {
               view: (styled) =>
                 h.div(
                   styled.trigger(h.button.class("wide")).children("Open"),
-                  styled.title(h.h2)?.children("Title"),
-                  h.p.children("log " + styled.log.join(","))
+                  styled.title(h.h2)?.children("Title")
                 )
             })
         }),
         {}
       )
       assert.strictEqual(element(root, "Open").attrs.class, "wide btn")
-      assert.strictEqual(root.text(), "Openlog ")
+      assert.strictEqual(root.text(), "Open")
       Locator.fire(element(root, "Open"), "click")
       yield* TestHost.settle
       assert.deepStrictEqual(updates(root), [
