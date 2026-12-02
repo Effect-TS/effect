@@ -165,7 +165,7 @@ The element is a `view` as well, so it takes view styles and props. Event names 
 - `EffectUI.register(name, props:) { props, ctx in ... }` registers a SwiftUI view instead. Its closure runs again with all the current props whenever one changes, and the view is sized to SwiftUI's ideal size.
 - Names starting with `RCT` are rejected, as Fabric strips that prefix. Hosted views exist on iOS and macOS only.
 
-On macOS, AppKit asks the view under the pointer whether a click on an inactive window should also reach it (`acceptsFirstMouse(for:)`). Most AppKit controls answer `false`, so their first click only activates the window. Override `acceptsFirstMouse(for:)` on a hosted view to take that click. React views answer with their `acceptsFirstMouse` prop, which defaults to `false`.
+On macOS, a click on an inactive window activates it, and AppKit asks the view under the pointer (`acceptsFirstMouse(for:)`) whether the click should also reach that view. A hosted view gives AppKit's own answer. An `NSButton` says yes, so a hosted checkbox toggles on the click that activates the window. Override `acceptsFirstMouse(for:)` to change that. A React view says yes only when it or an enclosing React view sets the `acceptsFirstMouse` prop, which defaults to `false`. The view under the pointer is often a text inside the pressable view, so set the prop on the pressable view, not on the text.
 
 ## Device APIs
 

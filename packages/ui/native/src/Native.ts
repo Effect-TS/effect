@@ -1606,7 +1606,8 @@ export const hostedView = /* @__NO_SIDE_EFFECTS__ */ <
 ): <Msg>(
   h: H<Msg>
 ) => ViewElement<Msg, never, ViewEvents & Events, string, ViewProps & Props> => {
-  const element = defineView(() => new ViewElement(name), {
+  // Its own tag, so a name like `text` doesn't replace a built-in kind.
+  const element = defineView(() => new ViewElement(`hosted:${name}`), {
     viewName: name,
     events: hostedEvents
   })

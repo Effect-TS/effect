@@ -8,7 +8,8 @@ import * as FakeFabric from "./utils/FakeFabric.ts"
 const Checkbox = Native.hostedView<
   { readonly checked: boolean },
   { readonly change: { readonly checked: boolean } }
->("TestCheckbox")
+> // Named like a built-in element, which it mustn't replace.
+("text")
 
 const Message = UiSchema.TaggedEnum({ Changed: { checked: Schema.Boolean } })
 
@@ -35,15 +36,15 @@ describe("Native.hostedView", () => {
       (container) => Renderer.mount(Harness, {}, container),
       { os: "ios" }
     )
-    const node = () => find(FakeFabric.byName("TestCheckbox"))
+    const node = () => find(FakeFabric.byName("text"))
     assert.strictEqual(node().props.checked, false)
     assert.strictEqual(node().props.padding, 4)
-    assert.strictEqual(printed(), "<RCTView><TestCheckbox><RCTText>false</></></>")
+    assert.strictEqual(printed(), "<RCTView><text><RCTText>false</></></>")
 
     fabric.emit(node(), "topHostedEvent", { name: "change", payload: { checked: true } })
     await settle()
     assert.strictEqual(node().props.checked, true)
-    assert.strictEqual(printed(), "<RCTView><TestCheckbox><RCTText>true</></></>")
+    assert.strictEqual(printed(), "<RCTView><text><RCTText>true</></></>")
     await close()
   })
 })
