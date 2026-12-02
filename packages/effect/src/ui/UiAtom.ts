@@ -313,6 +313,11 @@ export const family: {
     }
     return at.atom
   }
+  const twice = (reader: string) =>
+    new Error(
+      reader + " reads " + name +
+        " twice. A reader picks one member of a family: share the Atom.family again under another name to read a second"
+    )
   const entriesOf = (definition: Component.Definition.Any) =>
     Object.values(definition.reads!).filter((
       entry
@@ -327,13 +332,7 @@ export const family: {
           (reader.component as unknown as Component.Any).definition
         )
         if (entries.length > 1) {
-          return failed(
-            reader,
-            new Error(
-              reader.path + " reads " + name +
-                " twice. A reader picks one member of a family: share the Atom.family again under another name to read a second"
-            )
-          )
+          return failed(reader, twice(reader.path))
         }
         picks.set(
           reader,
@@ -356,10 +355,7 @@ export const family: {
     (definition, model, props) => {
       const entries = entriesOf(definition)
       if (entries.length > 1) {
-        throw new Error(
-          definition.name + " reads " + name +
-            " twice. A reader picks one member of a family: share the Atom.family again under another name to read a second"
-        )
+        throw twice(definition.name)
       }
       return family((entries[0] as any).select(model, props))
     }

@@ -286,36 +286,29 @@ const walkPage = (
     // Behind a `provide`, a query the declarer can't see may be given below it: the skip is silent.
     const behind = provided || component.layer !== undefined
     const model = component.init(props).model
-    const definition = component.definition
     let skipped = false
-    let cached: Map<Component.SharedKey.Any, { readonly value: unknown } | undefined> | undefined
+    const found = new Map<Component.SharedKey.Any, { readonly value: unknown } | undefined>()
     // A page that reads shared state reads keys outside the tree from the declarer's context and
     // owners in the tree at or above the declarer: the walk doesn't run the closures of headless
     // components in the page, owners among them.
     const shared: Component.SharedLookup = (owner, optional) => {
       if (skipped) return undefined
       const key = keyOf(owner)
-      const external = key["~peek"] !== undefined
-      let found: { readonly value: unknown } | undefined
-      if (cached !== undefined && cached.has(key)) {
-        found = cached.get(key)
-      } else {
-        found = external
-          ? key["~peek"]!(envCtx, definition, model, props)
-          : inst.shared(key)
-        ;(cached ??= new Map()).set(key, found)
+      const peek = key["~peek"]
+      if (!found.has(key)) {
+        found.set(key, peek === undefined ? inst.shared(key) : peek(envCtx, component.definition, model, props))
       }
-      if (found !== undefined) return found.value
+      const at = found.get(key)
+      if (at !== undefined) return at.value
       if (optional === true) return undefined
-      if (external && behind) {
-        skipped = true
-        return undefined
+      if (peek === undefined) {
+        throw new Error(`${key.name} isn't above ${inst.path}, so its shared state can't be read`)
       }
-      throw new Error(
-        external
-          ? `${inst.path} reads ${key.name}, and no AtomRegistry is provided above it`
-          : `${key.name} isn't above ${inst.path}, so its shared state can't be read`
-      )
+      if (!behind) {
+        throw new Error(`${inst.path} reads ${key.name}, and no AtomRegistry is provided above it`)
+      }
+      skipped = true
+      return undefined
     }
     const reads = sharedRecord(component, shared)
     if (skipped) return
