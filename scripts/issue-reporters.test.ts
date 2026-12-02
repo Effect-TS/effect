@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { fetchPullRequests, type Issue, type PullRequest, updateCredits } from "./issue-reporters.ts"
+import { addReporterSection, fetchPullRequests, type Issue, type PullRequest } from "./issue-reporters.ts"
 
 const issue = (number: number, login: string, authorAssociation = "CONTRIBUTOR", repo = "Effect-TS/effect"): Issue => ({
   number,
@@ -17,29 +17,29 @@ const pullRequests = (
     issues
   }]))
 
-const line = (number: number, login: string) =>
-  `- [#${number}](https://github.com/Effect-TS/effect/pull/${number}) [\`abc1234\`](https://github.com/Effect-TS/effect/commit/abc1234) Thanks @${login}! - Change.\n`
+const line = (number: number) =>
+  `- [#${number}](https://github.com/Effect-TS/effect/pull/${number}) [\`abc1234\`](https://github.com/Effect-TS/effect/commit/abc1234) - Change.\n`
 
-describe("updateCredits", () => {
-  it("thanks issue reporters instead of maintainers in effect@4.1.7", () => {
+describe("addReporterSection", () => {
+  it("thanks reporters of issues closed by maintainer pull requests in effect@4.1.7", () => {
     const changelog = `# effect
 
 ## 4.1.7
 
 ### Patch Changes
 
-${line(10972, "effect-bot").replace("Change.", "Follows up on [#5](https://github.com/Effect-TS/effect/pull/5).")}
-${line(10939, "RhysSullivan")}
-${line(10982, "effect-bot")}
-${line(10962, "effect-bot")}
-${line(10967, "gcanti")}
-${line(10961, "effect-bot")}
+${line(10972).replace("Change.", "Follows up on [#5](https://github.com/Effect-TS/effect/pull/5).")}
+${line(10939)}
+${line(10982)}
+${line(10962)}
+${line(10967)}
+${line(10961)}
 ## 4.1.6
 
 ### Patch Changes
 `
     // Real 4.1.7 data, plus issues that must be skipped
-    const result = updateCredits(
+    const result = addReporterSection(
       changelog,
       "4.1.7",
       pullRequests(
@@ -60,7 +60,7 @@ ${line(10961, "effect-bot")}
 
     assert.strictEqual(
       result,
-      changelog.replaceAll(" Thanks @effect-bot!", "").replace(" Thanks @gcanti!", "").replace(
+      changelog.replace(
         "\n## 4.1.6",
         `
 ### Thanks to these issue reporters
@@ -71,7 +71,7 @@ ${line(10961, "effect-bot")}
 ## 4.1.6`
       )
     )
-    assert.strictEqual(updateCredits(result, "4.1.7", new Map()), result)
+    assert.strictEqual(addReporterSection(result, "4.1.7", new Map()), result)
   })
 })
 
