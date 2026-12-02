@@ -2203,7 +2203,7 @@ const build = (
     // The waits of the last navigation that ran the declarations, by declarer, which `awaitPrefetch` joins
     // while it is current.
     let walked:
-      | { readonly seq: number; readonly waits: Map<services.Declarer, Effect.Effect<void>> }
+      | { readonly seq: number; readonly waits: WeakMap<services.Declarer, Effect.Effect<void>> }
       | undefined
     /** Ends the checks of a navigation that won't settle: superseded, or the Router closed. */
     const dropChecks = () => {
@@ -2349,7 +2349,7 @@ const build = (
       for (const root of roots) root.navigated()
       const runs = next.action === "push" ||
         (next.action === "replace" && !mode.quiet)
-      const waits = new Map<services.Declarer, Effect.Effect<void>>()
+      const waits = new WeakMap<services.Declarer, Effect.Effect<void>>()
       const checks = runs
         ? eachDeclarer(next, (declarer, route) => {
           const check = declarer.run(route, false)
