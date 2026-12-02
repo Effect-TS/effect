@@ -27,7 +27,10 @@ PersistedQueueTest.suite(
   { nonDeliveryWait: "250 millis" }
 )
 
-it.layer(PgContainer.layerClient, { timeout: "30 seconds" })((it) => PersistedQueueSqlTest.suiteWith(it))
+it.layer(PgContainer.layerClient, { timeout: "30 seconds" })(
+  "PersistedQueue SQL",
+  (it) => PersistedQueueSqlTest.suiteWith(it)
+)
 
 it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PersistedQueue SQL locks", (it) => {
   it.effect("refreshes locks for acquired elements", () =>

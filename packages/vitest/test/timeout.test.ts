@@ -292,3 +292,37 @@ describe("it.layer timeout finalizers", { concurrent: false, retry: 0, repeats: 
     ])
   })
 })
+
+describe("it.layer release timeout", { concurrent: false }, () => {
+  const events: Array<string> = []
+
+  describe("block", () => {
+    withShortDefaultHookTimeout(() =>
+      it.layer(Layer.effectDiscard(resource(events, "layer")), { timeout: 1000 })((it) => {
+        it.effect("uses the layer", () => Effect.void)
+      })
+    )
+  })
+
+  it("releases within the layer's timeout", () => {
+    assert.deepStrictEqual(events, ["layer:acquired", "layer:release:start", "layer:release:end"])
+  })
+})
+
+describe("it.layer parent acquisition timeout", () => {
+  // Hooks of the same suite start together, so nested blocks must not wait
+  // for the parent within their own timeout.
+  beforeAll(() => vi.setConfig({ sequence: { hooks: "parallel" } }))
+  afterAll(() => vi.resetConfig())
+
+  const slow = Layer.effectDiscard(Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 250))))
+
+  it.layer(slow, { timeout: 1000 })((it) => {
+    it.layer(Layer.empty, { timeout: 100 })("nested layer", (it) => {
+      it.effect("builds the parent within the parent's timeout", () => Effect.void)
+    })
+    it.layer(Layer.empty, { timeout: 100 })((it) => {
+      it.effect("builds the parent before an unnamed block", () => Effect.void)
+    })
+  })
+})
