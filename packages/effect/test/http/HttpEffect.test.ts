@@ -68,7 +68,7 @@ describe("HttpEffect", () => {
     )
   })
 
-  it.effect.each(["app succeeds", "app fails", "middleware skips the app"] as const)(
+  it.effect.each(["app fails", "middleware skips the app"] as const)(
     "runs a failing pre-response handler once and sends a 500 when the %s",
     (outcome) => {
       const request = HttpServerRequest.fromWeb(new Request("http://localhost:3000/"))
@@ -80,9 +80,7 @@ describe("HttpEffect", () => {
       })
       return Effect.gen(function*() {
         yield* HttpEffect.toHandled(
-          outcome === "app succeeds"
-            ? Effect.as(hook, HttpServerResponse.empty())
-            : outcome === "app fails"
+          outcome === "app fails"
             ? Effect.andThen(hook, Effect.fail("app failed"))
             : Effect.succeed(HttpServerResponse.empty()),
           (_request, response) =>

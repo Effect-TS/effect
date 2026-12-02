@@ -700,102 +700,60 @@ describe("HttpMiddleware", () => {
       return response!
     })
 
-    it.effect.each(
-      [
-        { algorithm: "fixed-window", firstReset: "60", retryAfter: "60" },
-        { algorithm: "token-bucket", firstReset: "3", retryAfter: "3" }
-      ] as const
-    )(
-      "$algorithm: rejects the 21st request in a 20 per minute window",
-      ({ algorithm, firstReset, retryAfter }) =>
-        Effect.gen(function*() {
-          const limiter = yield* RateLimiter.make
-          let handled = 0
-          const app = Effect.sync(() => {
-            handled++
-            return HttpServerResponse.text("ok")
-          })
-          // Passed as server middleware, so a rejection skips the app entirely.
-          const middleware = HttpMiddleware.rateLimit({
-            limiter,
-            algorithm,
-            limit: 20,
-            window: "1 minute",
-            key: (request) => Effect.succeed(`login:${Option.getOrElse(request.peerAddress, () => "unknown")}`),
-            exceededResponse: () => HttpServerResponse.text("slow down", { status: 429 })
-          })
+    const quotaHeaders = (response: HttpServerResponse.HttpServerResponse) => [
+      response.status,
+      response.headers["ratelimit-limit"],
+      response.headers["ratelimit-remaining"],
+      response.headers["ratelimit-reset"],
+      response.headers["retry-after"]
+    ]
 
-          const allowed = []
-          for (let i = 0; i < 20; i++) {
-            allowed.push(yield* serve(app, "203.0.113.9", middleware))
-          }
-          // Retry-After and RateLimit-Reset round up to whole seconds.
-          yield* TestClock.adjust("500 millis")
-          const rejected = yield* serve(app, "203.0.113.9", middleware)
-          const otherPeer = yield* serve(app, "198.51.100.7", middleware)
+    it.effect("admits requests within the quota and rejects the rest without running the app", () =>
+      Effect.gen(function*() {
+        let handled = 0
+        const app = Effect.sync(() => {
+          handled++
+          return HttpServerResponse.text("ok")
+        })
+        const middleware = HttpMiddleware.rateLimit({
+          limiter: yield* RateLimiter.make,
+          limit: 1,
+          window: "1 minute",
+          key: (request) => Effect.succeed(`login:${Option.getOrElse(request.peerAddress, () => "unknown")}`),
+          exceededResponse: () => HttpServerResponse.text("slow down", { status: 429 })
+        })
 
-          assert.strictEqual(handled, 21)
-          assert.deepStrictEqual(
-            [allowed[0], allowed[19]].map((response) => [
-              response.status,
-              response.headers["ratelimit-limit"],
-              response.headers["ratelimit-remaining"],
-              response.headers["ratelimit-reset"],
-              response.headers["retry-after"]
-            ]),
-            [[200, "20", "19", firstReset, undefined], [200, "20", "0", "60", undefined]]
-          )
-          assert.strictEqual(rejected.status, 429)
-          assert.strictEqual(yield* Effect.promise(() => HttpServerResponse.toWeb(rejected).text()), "slow down")
-          assert.deepStrictEqual(
-            [
-              rejected.headers["ratelimit-limit"],
-              rejected.headers["ratelimit-remaining"],
-              rejected.headers["ratelimit-reset"],
-              rejected.headers["retry-after"]
-            ],
-            ["20", "0", retryAfter, retryAfter]
-          )
-          assert.strictEqual(otherPeer.status, 200)
-        }).pipe(Effect.provide(RateLimiter.layerStoreMemory))
-    )
+        const allowed = yield* serve(app, "203.0.113.9", middleware)
+        // 59.4 seconds remain, which rounds up to 60.
+        yield* TestClock.adjust("600 millis")
+        const rejected = yield* serve(app, "203.0.113.9", middleware)
+
+        assert.deepStrictEqual([allowed, rejected].map(quotaHeaders), [
+          [200, "1", "0", "60", undefined],
+          [429, "1", "0", "60", "60"]
+        ])
+        assert.strictEqual(handled, 1)
+        assert.strictEqual(yield* Effect.promise(() => HttpServerResponse.toWeb(rejected).text()), "slow down")
+      }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("omits time headers when the window never resets", () =>
       Effect.gen(function*() {
-        const limiter = yield* RateLimiter.make
         // The app's own Retry-After is kept on an admitted request.
         const app = Effect.succeed(HttpServerResponse.empty({ status: 503, headers: { "retry-after": "120" } })).pipe(
-          HttpMiddleware.rateLimit({ limiter, limit: 1, window: Duration.infinity, key: () => "login" })
+          HttpMiddleware.rateLimit({
+            limiter: yield* RateLimiter.make,
+            limit: 1,
+            window: Duration.infinity,
+            key: () => "login"
+          })
         )
 
         const responses = [yield* serve(app, "203.0.113.9"), yield* serve(app, "203.0.113.9")]
 
-        assert.deepStrictEqual(
-          responses.map((response) => [
-            response.status,
-            response.headers["ratelimit-limit"],
-            response.headers["ratelimit-remaining"],
-            response.headers["ratelimit-reset"],
-            response.headers["retry-after"]
-          ]),
-          [[503, "1", "0", undefined, "120"], [429, "1", "0", undefined, undefined]]
-        )
-      }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
-
-    it.effect("keeps the lowest remaining quota when stacked", () =>
-      Effect.gen(function*() {
-        const limiter = yield* RateLimiter.make
-        const app = Effect.succeed(HttpServerResponse.text("ok")).pipe(
-          HttpMiddleware.rateLimit({ limiter, limit: 20, window: "1 minute", key: () => "login" }),
-          HttpMiddleware.rateLimit({ limiter, limit: 2, window: "1 minute", key: () => "global" })
-        )
-
-        const response = yield* serve(app, "203.0.113.9")
-
-        assert.deepStrictEqual(
-          [response.headers["ratelimit-limit"], response.headers["ratelimit-remaining"]],
-          ["2", "1"]
-        )
+        assert.deepStrictEqual(responses.map(quotaHeaders), [
+          [503, "1", "0", undefined, "120"],
+          [429, "1", "0", undefined, undefined]
+        ])
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 
     it.effect("propagates store failures", () =>

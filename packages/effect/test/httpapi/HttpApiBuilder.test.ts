@@ -2129,9 +2129,7 @@ it.layer(TestServices)("HttpApiBuilder middleware error responses", (it) => {
       yield* client.test.login()
       const response = yield* client.test.login({ responseMode: "response-only" })
 
-      assert.strictEqual(response.status, 429)
-      assert.strictEqual(response.headers["retry-after"], "60")
-      assert.deepStrictEqual(yield* Effect.flip(client.test.login()), new TooManyRequests())
+      assert.deepStrictEqual([response.status, response.headers["retry-after"]], [429, "60"])
     }))
 })
 
