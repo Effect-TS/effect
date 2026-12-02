@@ -19,7 +19,7 @@ import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Query, QueryPersistence } from "effect/ui"
-import { TestQuery } from "effect/ui/testing"
+import { TestHost, TestQuery } from "effect/ui/testing"
 
 const User = Schema.Struct({ id: Schema.String, name: Schema.String })
 type User = typeof User.Type
@@ -125,17 +125,35 @@ const triggers = Effect.map(
 )
 
 describe("Query", () => {
-  it("makeSignal's set throws a listener's error to its caller, and the next set still delivers", () => {
-    const signal = Query.makeSignal(true)
+  it("makeSignal's set still delivers past a throwing listener, and rethrows its error in a microtask", () => {
+    const signal: Query.SettableSignal = Query.makeSignal(true)
     const seen: Array<boolean> = []
     signal.subscribe((value) => {
       if (!value) throw new Error("listener failed")
     })
     signal.subscribe((value) => seen.push(value))
-    assert.throws(() => signal.set(false), "listener failed")
-    signal.set(true)
-    assert.deepStrictEqual(seen, [true])
+    // Captured, so the rethrow doesn't reach vitest as an uncaught error.
+    const microtasks: Array<() => void> = []
+    const queueMicrotask = globalThis.queueMicrotask
+    globalThis.queueMicrotask = (task) => void microtasks.push(task)
+    try {
+      signal.set(false)
+    } finally {
+      globalThis.queueMicrotask = queueMicrotask
+    }
+    assert.deepStrictEqual(seen, [false])
+    assert.strictEqual(microtasks.length, 1)
+    assert.throws(microtasks[0], "listener failed")
   })
+
+  it.effect("TestHost.setOnline fails with a connectivity listener's error", () =>
+    Effect.gen(function*() {
+      const { connectivity } = yield* TestHost.TestHost
+      connectivity.subscribe((online) => {
+        if (!online) throw new Error("listener failed")
+      })
+      assert.isTrue(Exit.hasDies(yield* Effect.exit(TestHost.setOnline(false))))
+    }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("only the zero-to-one watcher transition fetches, and watchers share the fetch", () => {
     const { GetUser, db, provide } = makeUsers({ staleTime: "30 seconds" })

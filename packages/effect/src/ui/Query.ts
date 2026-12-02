@@ -1702,7 +1702,7 @@ export interface Signal {
  * When it goes from false to true, and `Connectivity` is true as well, the
  * cache refetches every watched entry that is stale or whose interval elapsed
  * meanwhile. While it's false, intervals don't fire. The cache reads it once,
- * when it's built.
+ * when it's built. A custom host can provide it with `makeSignal`.
  *
  * @stability unstable
  * @category references
@@ -1720,7 +1720,8 @@ export const Visibility: Context.Reference<Signal> = queryCore.Visibility
  * refetches every watched entry that is stale or whose interval elapsed
  * meanwhile. While it's false, intervals don't fire. Being offline never
  * blocks a fetch: the fetcher fails, and the reconnect refetches. The cache
- * reads it once, when it's built.
+ * reads it once, when it's built. A custom host can provide it with
+ * `makeSignal`.
  *
  * @stability unstable
  * @category references
@@ -2424,14 +2425,67 @@ const argsEncoder = (ast: SchemaAST.AST): (args: unknown) => unknown => {
 // Host signals
 // -----------------------------------------------------------------------------
 
-interface SettableSignal extends Signal {
+/**
+ * A `Signal` that holds its value and is changed with `set`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface SettableSignal extends Signal {
+  /** Sets the value. Listeners run only when it changed. */
   readonly set: (value: boolean) => void
 }
 
 /**
- * A settable signal, for tests.
+ * Creates a `SettableSignal` that starts at `initial`, true by default.
  *
- * @internal
+ * **When to use**
+ *
+ * Use to provide `Visibility` or `Connectivity` from a host source that only
+ * pushes changes, such as a network listener. A source with a synchronous
+ * read can implement `Signal` directly instead.
+ *
+ * **Details**
+ *
+ * - `set` with the current value does nothing.
+ * - Listeners run in subscription order.
+ * - A `set` inside a listener is delivered after the current change has
+ *   reached every listener.
+ * - A listener unsubscribed during a change isn't called for it, and one
+ *   subscribed during a change only sees later changes.
+ *
+ * **Gotchas**
+ *
+ * A listener that throws doesn't stop the others, and `set` returns
+ * normally. The error is rethrown in a microtask.
+ *
+ * **Example** (Providing connectivity from a network listener)
+ *
+ * ```ts
+ * import { Effect, Layer } from "effect"
+ * import { Query } from "effect/ui"
+ *
+ * declare const Network: {
+ *   addListener(f: (state: { isConnected: boolean }) => void): { remove(): void }
+ * }
+ *
+ * const ConnectivityLive = Layer.effect(
+ *   Query.Connectivity,
+ *   Effect.gen(function*() {
+ *     const signal = Query.makeSignal(true)
+ *     yield* Effect.acquireRelease(
+ *       Effect.sync(() => Network.addListener((state) => signal.set(state.isConnected))),
+ *       (subscription) => Effect.sync(() => subscription.remove())
+ *     )
+ *     return signal
+ *   })
+ * )
+ * ```
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.0
  */
 export const makeSignal: (initial?: boolean) => SettableSignal = queryCore.makeSignal
 

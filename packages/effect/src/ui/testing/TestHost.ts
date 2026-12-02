@@ -68,6 +68,7 @@ import type * as Head from "../Head.ts"
 import * as controlled from "../internal/controlled.ts"
 import * as Executor from "../internal/executor.ts"
 import * as hostEvents from "../internal/hostEvents.ts"
+import * as queryCore from "../internal/queryCore.ts"
 import * as runtime from "../internal/runtime.ts"
 import * as services from "../internal/services.ts"
 import { keyOf } from "../internal/shared.ts"
@@ -405,11 +406,9 @@ export interface TestHost {
   /** Adds a mounted tree to `pending` and `settle`, until the returned function is called. */
   readonly register: (tree: Tree) => () => void
   /** The settable `Query.Visibility` every mount gets. */
-  readonly visibility: Query.Signal & { readonly set: (value: boolean) => void }
+  readonly visibility: Query.SettableSignal
   /** The settable `Query.Connectivity` every mount gets. */
-  readonly connectivity: Query.Signal & {
-    readonly set: (value: boolean) => void
-  }
+  readonly connectivity: Query.SettableSignal
   /** The problems reported and not yet taken. */
   readonly problems: () => ReadonlyArray<Query.Problem.Any>
   /** Collects a problem. Every mount's cache reports here. */
@@ -677,8 +676,8 @@ export const layer = (options?: {
           trees.delete(tree)
         }
       },
-      visibility: Query.makeSignal(true),
-      connectivity: Query.makeSignal(true),
+      visibility: queryCore.makeTestSignal(),
+      connectivity: queryCore.makeTestSignal(),
       problems: () => problems.slice(),
       report,
       expectProblem: (tag) => {
