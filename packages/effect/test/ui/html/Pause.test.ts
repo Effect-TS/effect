@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it } from "@effect/vitest"
-import { Context, Effect, Exit, Layer, Schema, Scope } from "effect"
+import { Effect, Exit, Layer, Schema, Scope } from "effect"
 import { Component, Feature, MessageLog, Mount, UiSchema, View } from "effect/ui"
 import { BrowserHost, Canvas, Html } from "effect/ui/html"
 
@@ -41,79 +41,53 @@ const controls = (roots: Array<BrowserHost.Controllable>): BrowserHost.Controlla
 const register = (roots: Array<BrowserHost.Controllable>) =>
   Effect.provideService(BrowserHost.Controllables, controls(roots))
 
-// A tool's Layer, as DevTools provides: its own log and controls.
-const tool = (roots: Array<BrowserHost.Controllable>, log = MessageLog.makeMemory()) =>
-  Layer.succeedContext(
-    Context.make(MessageLog.MessageLog, log).pipe(Context.add(BrowserHost.Controllables, controls(roots)))
-  )
-
-it.effect("MessageLog.fanout offers each root to every Layer's Controllables, or the outer one when none has one", () =>
-  Effect.gen(function*() {
-    const { app } = yield* place()
-    const calls: Array<string> = []
-    const logged = (name: string): BrowserHost.Controllables => ({
-      register: () => {
-        calls.push(`register ${name}`)
-        return () => calls.push(`unregister ${name}`)
-      }
-    })
-    const a = logged("A")
-    const scope = yield* Scope.make()
-    // The same registry from two Layers takes the root once.
-    yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
-      Effect.provide(MessageLog.fanout([
-        Layer.succeed(BrowserHost.Controllables, a),
-        Layer.succeed(BrowserHost.Controllables, logged("B")),
-        Layer.succeed(BrowserHost.Controllables, a)
-      ])),
-      Scope.provide(scope)
-    )
-    yield* Scope.close(scope, Exit.void)
-    expect(calls).toEqual(["register A", "register B", "unregister B", "unregister A"])
-
-    const outer: Array<BrowserHost.Controllable> = []
-    yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
-      Effect.provide(MessageLog.fanout([Layer.succeed(MessageLog.MessageLog, MessageLog.makeMemory())])),
-      register(outer)
-    )
-    expect(outer.length).toBe(1)
-  }).pipe(Effect.scoped))
-
-it.effect("a Controllables that throws doesn't leave the others holding the root, or the root paused", () =>
+it.effect("MessageLog.fanout offers each root once to every distinct Controllables, or leaves the outer one", () =>
   Effect.gen(function*() {
     const { app, page } = yield* place()
-    const first: Array<BrowserHost.Controllable> = []
-    const second: Array<BrowserHost.Controllable> = []
-    const throwing = (on: "register" | "unregister") =>
-      Layer.succeed(BrowserHost.Controllables, {
-        register: () => {
-          if (on === "register") throw new Error("register")
-          return () => {
-            throw new Error("unregister")
-          }
+    const calls: Array<string> = []
+    let offered: BrowserHost.Controllable | undefined
+    const registry = (name: string, throws?: "register" | "unregister"): BrowserHost.Controllables => ({
+      register: (root) => {
+        if (throws === "register") throw new Error(name)
+        calls.push(`register ${name}`)
+        offered = root
+        return () => {
+          calls.push(`unregister ${name}`)
+          if (throws === "unregister") throw new Error(name)
         }
-      })
+      }
+    })
+    const fanout = (...registries: Array<BrowserHost.Controllables>) =>
+      MessageLog.fanout(registries.map((each) => Layer.succeed(BrowserHost.Controllables, each)))
+    const a = registry("A")
 
+    // A twice, and X throws as the paused root unmounts.
+    const scope = yield* Scope.make()
+    yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
+      Effect.provide(fanout(a, registry("X", "unregister"), registry("B"), a)),
+      Scope.provide(scope)
+    )
+    yield* offered!.pause(() => undefined)
+    expect(Exit.isFailure(yield* Effect.exit(Scope.close(scope, Exit.void)))).toBe(true)
+    expect(calls).toEqual(["register A", "register X", "register B", "unregister B", "unregister X", "unregister A"])
+    expect(page.querySelectorAll(copies).length).toBe(0)
+    expect(app.style.getPropertyValue("display")).toBe("")
+
+    calls.length = 0
     const failed = yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
-      Effect.provide(MessageLog.fanout([tool(first), throwing("register")])),
+      Effect.provide(fanout(a, registry("Y", "register"))),
       Effect.scoped,
       Effect.exit
     )
     expect(Exit.isFailure(failed)).toBe(true)
-    expect(first.length).toBe(0)
+    expect(calls).toEqual(["register A", "unregister A"])
 
-    const scope = yield* Scope.make()
+    calls.length = 0
     yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
-      Effect.provide(MessageLog.fanout([tool(first), throwing("unregister"), tool(second)])),
-      Scope.provide(scope)
+      Effect.provide(MessageLog.fanout([Layer.succeed(MessageLog.MessageLog, MessageLog.makeMemory())])),
+      Effect.provideService(BrowserHost.Controllables, a)
     )
-    expect([first.length, second.length]).toEqual([1, 1])
-    yield* first[0].pause(() => undefined)
-    const closed = yield* Effect.exit(Scope.close(scope, Exit.void))
-    expect(Exit.isFailure(closed)).toBe(true)
-    expect([first.length, second.length]).toEqual([0, 0])
-    expect(page.querySelectorAll(copies).length).toBe(0)
-    expect(app.style.getPropertyValue("display")).toBe("")
+    expect(calls).toEqual(["register A"])
   }).pipe(Effect.scoped))
 
 it.effect("an attached DevTools gets the roots and entries beside the app's own log and controls", () =>
@@ -131,7 +105,10 @@ it.effect("an attached DevTools gets the roots and entries beside the app's own 
     )
     const appRoots: Array<BrowserHost.Controllable> = []
     const appLog = MessageLog.makeMemory()
-    yield* BrowserHost.mountEffect(Counter, {}, app).pipe(Effect.provide(tool(appRoots, appLog)))
+    yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
+      register(appRoots),
+      Effect.provideService(MessageLog.MessageLog, appLog)
+    )
     expect([devRoots.length, appRoots.length]).toEqual([1, 1])
     expect(appLog.entries().length).toBeGreaterThan(0)
     expect(devLog.entries()).toEqual(appLog.entries())
