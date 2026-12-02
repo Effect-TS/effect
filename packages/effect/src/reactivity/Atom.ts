@@ -2813,8 +2813,7 @@ export const getServerValue: {
   2,
   <A>(self: Atom<A>, registry: Registry.AtomRegistry): A => {
     if (!(ServerValueTypeId in self)) return registry.get(self)
-    const get = ((atom: Atom<any>) => registry.get(atom)) as ServerValueContext
-    ;(get as any).registry = registry
+    const get: ServerValueContext = Object.assign(<A>(atom: Atom<A>) => registry.get(atom), { registry })
     return (self as any)[ServerValueTypeId](get, self)
   }
 )
