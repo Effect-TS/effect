@@ -18,6 +18,35 @@ export const Renderer = Context.Service<RendererShape, RendererShape>(
   "effect/ui/Renderer"
 )
 
+/** `BrowserHost.Controllables`, without its DOM root type. @internal */
+export interface Registry<in Root> {
+  readonly register: (root: Root) => () => void
+}
+
+const unregistered = () => {}
+
+/** @internal */
+export const noControllables: Registry<unknown> = { register: () => unregistered }
+
+/** The key of `BrowserHost.Controllables`, here so `MessageLog.fanout` can combine it. @internal */
+export const Controllables: Context.Reference<Registry<any>> = Context.Reference<Registry<any>>(
+  "effect/ui/html/BrowserHost/Controllables",
+  { defaultValue: () => noControllables }
+)
+
+/** Offers each root to every one of `all`, and unregisters it in reverse order. @internal */
+export const controllablesAll = <Root>(all: ReadonlyArray<Registry<Root>>): Registry<Root> => {
+  const active = all.filter((each, i) => each !== noControllables && all.indexOf(each) === i)
+  return active.length <= 1 ? active[0] ?? noControllables : {
+    register: (root) => {
+      const unregisters = active.map((each) => each.register(root))
+      return () => {
+        for (let i = unregisters.length - 1; i >= 0; i--) unregisters[i]()
+      }
+    }
+  }
+}
+
 /** @internal */
 export const Refs = Context.Service<RefsShape, RefsShape>(
   "effect/ui/Renderer/Refs"

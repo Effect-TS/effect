@@ -45,6 +45,7 @@ import { canonical } from "./internal/queryCore.ts"
 import * as Recorder from "./internal/recorder.ts"
 import { getIndexSignatureKeys } from "./internal/schemaAST.ts"
 import { holdsRedacted, redactAST } from "./internal/schemaRedact.ts"
+import * as services from "./internal/services.ts"
 import * as sharedReads from "./internal/shared.ts"
 import type * as Query from "./Query.ts"
 import type * as Subscription from "./Subscription.ts"
@@ -1012,24 +1013,16 @@ export const memory = (
  * @category combinators
  * @since 4.2.0
  */
-export const fanoutAll = (logs: ReadonlyArray<MessageLog>): MessageLog => {
-  const enabled = logs.filter((log) => log.enabled)
-  return enabled.length === 0 ? noop : {
-    enabled: true,
-    record: (entry) => {
-      for (const log of enabled) log.record(entry)
-    }
-  }
-}
+export const fanoutAll: (logs: ReadonlyArray<MessageLog>) => MessageLog = messageLog.fanoutAll
 
 /**
  * A Layer that sends entries to every log the given Layers provide.
  *
  * **Details**
  *
- * The other services the Layers provide are kept, such as the
- * `BrowserHost.Controllables` that `DevTools.layer` provides. When two Layers
- * provide the same one, the later Layer's wins.
+ * Each mounted root is offered to every Layer's `BrowserHost.Controllables`,
+ * such as the one `DevTools.layer` provides. When two Layers provide another
+ * service, the later Layer's wins.
  *
  * @stability unstable
  * @category layers
@@ -1047,10 +1040,12 @@ export const fanout = <
   Layer.effectContext(
     Effect.forEach(layers, (layer) => Layer.build(layer)).pipe(
       Effect.map((built) =>
-        Context.add(
-          Context.mergeAll(...built),
-          MessageLog,
-          fanoutAll(built.map(Context.get(MessageLog)))
+        Context.mergeAll(...built).pipe(
+          Context.add(MessageLog, fanoutAll(built.map(Context.get(MessageLog)))),
+          Context.add(
+            services.Controllables,
+            services.controllablesAll(built.map(Context.get(services.Controllables)))
+          )
         )
       )
     )

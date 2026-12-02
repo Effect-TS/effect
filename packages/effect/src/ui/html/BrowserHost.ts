@@ -148,6 +148,7 @@ import * as Kernel from "../internal/kernel.ts"
 import * as messageLog from "../internal/messageLog.ts"
 import * as owners from "../internal/owners.ts"
 import * as runtime from "../internal/runtime.ts"
+import * as services from "../internal/services.ts"
 import * as Renderer from "../Renderer.ts"
 import type * as View from "../View.ts"
 import * as Html from "./Html.ts"
@@ -645,7 +646,7 @@ export const mountRoot = (
     )
     mounted.set(controlled, root)
     const currentControllables = Context.get(outer, Controllables)
-    const activeControllables = attached !== undefined && currentControllables === defaultControllables
+    const activeControllables = attached !== undefined && currentControllables === services.noControllables
       ? attached.controllables
       : currentControllables
     const unregister = activeControllables.register(controlled)
@@ -1143,10 +1144,6 @@ export interface Controllables {
   readonly register: (root: Controllable) => () => void
 }
 
-const unregistered = () => {}
-
-const defaultControllables: Controllables = { register: () => unregistered }
-
 /**
  * The `Controllables` service, read by `mount`, `mountEffect` and
  * `HtmlHydrate.hydrate`.
@@ -1155,11 +1152,7 @@ const defaultControllables: Controllables = { register: () => unregistered }
  * @category services
  * @since 4.2.0
  */
-export const Controllables: Context.Reference<Controllables> = Context
-  .Reference<Controllables>(
-    "effect/ui/html/BrowserHost/Controllables",
-    { defaultValue: () => defaultControllables }
-  )
+export const Controllables: Context.Reference<Controllables> = services.Controllables
 
 // `showModal()` makes everything outside the dialog inert, DevTools included, while the copy's inertness
 // leaves the dialog unusable, and an auto popover shown in the copy would close the live page's. Both are
