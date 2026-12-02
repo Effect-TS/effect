@@ -1092,6 +1092,49 @@ Missing key
           strictEqual((yield* Fiber.join(fiber)).status, 200)
         })
     )
+
+    describe("retryAfterAtMost", () => {
+      it.effect.each(["response-only", "errors-only"] as const)(
+        "stops without sleeping when Retry-After exceeds the limit with retryOn %s",
+        (retryOn) =>
+          Effect.gen(function*() {
+            const { attempts, client } = yield* makeSequenceClient([
+              { status: 503, headers: { "retry-after": "60" } },
+              { status: 200 }
+            ])
+            const retryClient = (retryOn === "errors-only" ? HttpClient.filterStatusOk(client) : client).pipe(
+              HttpClient.retryTransient({
+                retryOn,
+                times: 1,
+                schedule: Schedule.forever.pipe(Schedule.while(HttpClient.retryAfterAtMost("30 seconds")))
+              })
+            )
+
+            // A retry sleep would block here because TestClock is not advanced.
+            const request = retryClient.get("http://test/")
+            if (retryOn === "errors-only") {
+              const error = yield* Effect.flip(request)
+              strictEqual(error.reason._tag, "StatusCodeError")
+              strictEqual(error.response?.status, 503)
+            } else {
+              strictEqual((yield* request).status, 503)
+            }
+            strictEqual(yield* Ref.get(attempts), 1)
+          })
+      )
+
+      it("compares the requested delay with a zero limit", () => {
+        const request = HttpClientRequest.get("http://test/")
+        const response = (headers: Record<string, string>) =>
+          HttpClientResponse.fromWeb(request, new Response(null, { status: 503, headers }))
+        const atMostZero = HttpClient.retryAfterAtMost(0)
+        const check = (input: HttpClientResponse.HttpClientResponse, now: number) =>
+          atMostZero({ input, now, attempt: 1, start: 0, elapsed: 0, elapsedSincePrevious: 0 })
+        const dated = response({ "retry-after": "Thu, 01 Jan 1970 00:00:01 GMT" })
+
+        assert.deepStrictEqual([check(dated, 999), check(dated, 1000), check(response({}), 0)], [false, true, true])
+      })
+    })
   })
 
   describe("timeout", () => {

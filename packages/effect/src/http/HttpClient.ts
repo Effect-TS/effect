@@ -983,8 +983,11 @@ export const retry: {
  * transient, and is ignored in "response-only" mode.
  *
  * A `Retry-After` header on a transient response, or on the response of a
- * status code error, sets the minimum delay before the next attempt.
+ * status code error, sets the minimum delay before the next attempt. `times`
+ * does not bound that wait; add `Schedule.while(retryAfterAtMost(max))` to the
+ * `schedule` to stop when the server requests a delay greater than `max`.
  *
+ * @see {@link retryAfterAtMost} for rejecting long server-requested delays
  * @stability unstable
  * @category error handling
  * @since 4.0.0
@@ -1894,9 +1897,7 @@ const parseRateLimitWindow = (
   return parseResetHeader(clock, getHeader(headers, ...headerNames.reset))
 }
 
-// An invalid Retry-After is treated as absent (RFC 9110 §10.2.3); the
-// one millisecond floor keeps a past date or `0` from retrying immediately.
-const parseRetryAfter = (
+const retryAfterDelay = (
   nowMillis: number,
   value: string | undefined
 ): Duration.Duration | undefined => {
@@ -1904,9 +1905,16 @@ const parseRetryAfter = (
     return undefined
   }
   const retryAfter = Headers.parseRetryAfter(value)
-  return Result.isSuccess(retryAfter)
-    ? Duration.max(Headers.retryAfterDelay(retryAfter.success, nowMillis), Duration.millis(1))
-    : undefined
+  return Result.isSuccess(retryAfter) ? Headers.retryAfterDelay(retryAfter.success, nowMillis) : undefined
+}
+
+// The one millisecond floor keeps a past date or `0` from retrying immediately.
+const parseRetryAfter = (
+  nowMillis: number,
+  value: string | undefined
+): Duration.Duration | undefined => {
+  const delay = retryAfterDelay(nowMillis, value)
+  return delay === undefined ? undefined : Duration.max(delay, Duration.millis(1))
 }
 
 const parseResetAfter = (value: string | undefined): Duration.Duration | undefined => {
@@ -2529,13 +2537,74 @@ const isTransientHttpError = (error: unknown) =>
   (error.reason._tag === "TransportError" ||
     (error.reason._tag === "StatusCodeError" && isTransientResponse(error.reason.response)))
 
-const retryAfterOf = (input: unknown, nowMillis: number): Duration.Duration | undefined => {
+const retryAfterHeaderOf = (input: unknown): string | undefined => {
   const response = Error.isHttpClientError(input)
     ? input.response
     : Predicate.hasProperty(input, HttpClientResponse.TypeId)
     ? input as HttpClientResponse.HttpClientResponse
     : undefined
-  return parseRetryAfter(nowMillis, response?.headers["retry-after"])
+  return response?.headers["retry-after"]
+}
+
+const retryAfterOf = (input: unknown, nowMillis: number): Duration.Duration | undefined =>
+  parseRetryAfter(nowMillis, retryAfterHeaderOf(input))
+
+/**
+ * Creates a predicate for `Schedule.while` that returns `false` when the
+ * server requests a `Retry-After` delay greater than `max`.
+ *
+ * **When to use**
+ *
+ * Use with `retryTransient` to stop retries before a long `Retry-After` sleep.
+ *
+ * **Details**
+ *
+ * Reads the header from an `HttpClientResponse` or the response of an
+ * `HttpClientError`. Returns `true` for delays at or below `max` and for inputs
+ * without a valid header, including application errors. HTTP dates are compared
+ * with the schedule's `now`.
+ *
+ * When the predicate returns `false`, `Schedule.while` stops before sleeping.
+ * `retryTransient` then returns the last response or fails with the original error.
+ *
+ * **Gotchas**
+ *
+ * `max` limits the delay requested by the server, not the schedule's delay or
+ * total retry time. `retryTransient` honors the header's delay automatically;
+ * with `HttpClient.retry` or `Effect.retry`, the schedule supplies the delay.
+ *
+ * **Example** (Giving up on a long Retry-After)
+ *
+ * ```ts
+ * import { Effect, Schedule } from "effect"
+ * import { HttpClient } from "effect/http"
+ *
+ * const program = Effect.gen(function*() {
+ *   const client = (yield* HttpClient.HttpClient).pipe(
+ *     HttpClient.retryTransient({
+ *       times: 3,
+ *       schedule: Schedule.exponential("100 millis").pipe(
+ *         Schedule.while(HttpClient.retryAfterAtMost("30 seconds"))
+ *       )
+ *     })
+ *   )
+ *   return yield* client.get("https://example.com")
+ * })
+ * ```
+ *
+ * @see {@link retryTransient} for the retry policy that honors `Retry-After`
+ * @stability unstable
+ * @category predicates
+ * @since 4.1.8
+ */
+export const retryAfterAtMost = (
+  max: Duration.Input
+): <Input>(metadata: Schedule.InputMetadata<Input>) => boolean => {
+  const limit = Duration.fromInputUnsafe(max)
+  return ({ input, now }) => {
+    const delay = retryAfterDelay(now, retryAfterHeaderOf(input))
+    return delay === undefined || Duration.isLessThanOrEqualTo(delay, limit)
+  }
 }
 
 const withRetryAfter = <ES, R1>(
