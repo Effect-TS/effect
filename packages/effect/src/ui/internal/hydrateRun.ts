@@ -7,7 +7,7 @@ import type * as View from "../View.ts"
 import { runCodec } from "./codecRun.ts"
 import * as Kernel from "./kernel.ts"
 import * as lazy from "./lazy.ts"
-import { segment } from "./paths.ts"
+import { hostedSegment, segment } from "./paths.ts"
 import * as queryCore from "./queryCore.ts"
 import { restored } from "./sharedRun.ts"
 import { type Decoded, decodePage } from "./stateCodec.ts"
@@ -99,18 +99,35 @@ const decode = (
   from: Saved,
   path: string,
   shipped?: queryCore.ShippedContext | undefined
-): Exit.Exit<Decoded, unknown> | Fiber.Fiber<Decoded, unknown> =>
-  runCodec(
-    Effect.provideService(
-      decodePage(
-        component as unknown as Component.Any,
-        from[path],
-        from["~reported"]?.[path]
-      ),
-      queryCore.Shipped,
-      shipped
-    )
+): Exit.Exit<Decoded, unknown> | Fiber.Fiber<Decoded, unknown> => {
+  let page: Effect.Effect<Hosting, unknown> = decodePage(
+    component as unknown as Component.Any,
+    from[path],
+    from["~reported"]?.[path]
   )
+  const stores = (component as Kernel.Runnable).hosts
+  if (stores !== undefined) {
+    // A host starts once its stores' state has decoded too, so none of them starts from `init`.
+    const own = page
+    page = Effect.flatMap(
+      Effect.forEach(stores, (store) => {
+        const at = path + "/" + hostedSegment(store.definition.name)
+        return Object.hasOwn(from, at)
+          ? Effect.map(
+            Effect.exit(decodePage(store as unknown as Component.Any, from[at], from["~reported"]?.[at])),
+            (exit) => [at, Exit.isSuccess(exit) ? exit.value : undefined] as const
+          )
+          : Effect.succeed(undefined)
+      }),
+      (stores) => Effect.map(own, (decoded) => ({ ...decoded, stores }))
+    )
+  }
+  return runCodec(Effect.provideService(page, queryCore.Shipped, shipped))
+}
+
+interface Hosting extends Decoded {
+  readonly stores?: ReadonlyArray<readonly [string, Decoded | undefined] | undefined> | undefined
+}
 
 const decodeRoot = (
   component: Kernel.Runnable,
@@ -411,6 +428,7 @@ export const make = (
         if (Exit.isExit(exit) && Exit.isSuccess(exit)) got = exit.value
       }
       if (got === undefined) return undefined
+      for (const store of (got as Hosting).stores ?? []) if (store !== undefined) decoded.set(store[0], store[1])
       adopting.add(inst)
       if (
         inst.component.layer !== undefined ||

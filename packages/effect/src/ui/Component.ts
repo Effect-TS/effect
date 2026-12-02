@@ -76,6 +76,7 @@ import type * as Feature from "./Feature.ts"
 import * as boundRun from "./internal/boundRun.ts"
 import * as childCore from "./internal/child.ts"
 import * as heads from "./internal/heads.ts"
+import * as hostedRun from "./internal/hostedRun.ts"
 import * as Kernel from "./internal/kernel.ts"
 import * as layerRun from "./internal/layerRun.ts"
 import * as internalLazy from "./internal/lazy.ts"
@@ -5435,6 +5436,93 @@ export const provide: {
     ? (component: Any) => go(component, args[0], args[1])
     : go(args[0], args[1], args[2])
 }) as any
+
+/**
+ * SPIKE. `C` hosting `Ps`: what the providers share is no longer required, and what they require is.
+ * A provider reads the ones listed before it.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type Hosting<C, Ps extends ReadonlyArray<unknown>> = C extends Component<
+  infer N,
+  infer P,
+  infer M,
+  infer Msg,
+  infer E,
+  infer _R,
+  infer V,
+  infer L,
+  infer Sl
+> ? Component<N, P, M, Msg, E, Exclude<Requirements<C>, Shared.Of<Ps[number]>> | HostedRequirements<Ps>, V, L, Sl>
+  : Mountable<
+    Props<C>,
+    Events<C>,
+    Exclude<Requirements<C>, Shared.Of<Ps[number]>> | HostedRequirements<Ps>,
+    Slots<C>
+  >
+
+/**
+ * SPIKE. What the providers of a list require, each without what the ones before it share.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type HostedRequirements<Ps extends ReadonlyArray<unknown>, Above = never, R = never> = Ps extends
+  readonly [infer Head, ...infer Tail]
+  ? HostedRequirements<Tail, Above | Shared.Of<Head>, R | Exclude<Headless.Requirements<Head>, Above>>
+  : R
+
+/**
+ * SPIKE. `Ps` when each is an owner whose props are all optional and no two share a name.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type Hostable<Ps extends ReadonlyArray<unknown>, Above = never> = Ps extends
+  readonly [infer Head, ...infer Tail] ? readonly [
+    [Shared.Of<Head>] extends [never] ? "A provider is an owner: it has shares"
+      // A name widened to `string` can't be told apart: the runtime throws for a duplicate.
+      : {} extends Props<Head> ? Shared<string> extends Shared.Of<Head> ? Head
+        : Shared.Of<Head> extends Above ? "Two providers have this name"
+        : Head
+      : "A provider's props are all optional",
+    ...Hostable<Tail, Above | Shared.Of<Head>>
+  ]
+  : readonly []
+
+/**
+ * SPIKE: hosts providers on a component.
+ *
+ * @stability unstable
+ * @category composition
+ * @since 4.2.0
+ */
+export const withProviders: {
+  <const Ps extends ReadonlyArray<Headless.Any>>(
+    providers: Ps & Hostable<Ps>
+  ): <C extends Mountable.Any>(component: C) => Hosting<C, Ps>
+  <C extends Mountable.Any, const Ps extends ReadonlyArray<Headless.Any>>(
+    component: C,
+    providers: Ps & Hostable<Ps>
+  ): Hosting<C, Ps>
+} = ((...args: ReadonlyArray<any>): any => {
+  if (args.length === 1) return (component: Any) => withProviders(component, args[0])
+  const component = args[0] as Any
+  const hosts = args[1] as ReadonlyArray<Headless.Any>
+  const first = (component as any)["~first"] as (inst: unknown) => void
+  return makeComponent(Object.getPrototypeOf(component), {
+    ...component,
+    hosts,
+    "~first"(this: Any, inst: Kernel.Instance) {
+      hostedRun.first(inst, hosts as never)
+      first.call(this, inst)
+    }
+  })
+}) as never
 
 /**
  * Identifies a lazy component.

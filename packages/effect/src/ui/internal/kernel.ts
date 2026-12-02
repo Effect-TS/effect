@@ -120,6 +120,8 @@ export interface Runnable {
   ) => Next | undefined
   readonly view: Function
   readonly layer?: unknown
+  /** The stores it hosts: each starts with it, at a path beside its children. */
+  readonly hosts?: ReadonlyArray<Runnable> | undefined
   readonly boot?: ((inst: Instance) => void) | undefined
   readonly "~sync"?:
     | ((inst: Instance, next?: Next, seq?: number | undefined | void) => void)
@@ -403,6 +405,8 @@ export class Instance {
   declare owning: Owned | undefined
   declare reading: unknown
   declare bound: Bound | undefined
+  /** The stores it hosts: started with it, at paths its children can't take, and drawn nowhere. */
+  declare hosted: Array<Instance> | undefined
   named: string | undefined = undefined
   constructor(
     tree: Tree,
@@ -1088,11 +1092,11 @@ const start = (inst: Instance, parent?: unknown): Rec | undefined => {
 
 /**
  * Starts a child `owner` binds, at `rec`, without drawing it: its path is
- * fixed under `owner`, and it resolves its services from `env`.
+ * fixed under `owner`, or `path` when given, and it resolves its services from `env`.
  *
  * @internal
  */
-export const bindChild = (owner: Instance, rec: Rec, component: Runnable, env: Env): Instance => {
+export const bindChild = (owner: Instance, rec: Rec, component: Runnable, env: Env, path?: string): Instance => {
   const outer = slot
   slot = undefined
   busy++
@@ -1105,6 +1109,7 @@ export const bindChild = (owner: Instance, rec: Rec, component: Runnable, env: E
       (rec.v as View.Child<any, any>).props,
       env
     )
+    child.named = path
     owner.live++
     if (dev) noteMounted(child)
     const booted = boot(child)
@@ -1147,8 +1152,9 @@ const none: ReadonlyArray<never> = []
  */
 export const unplaced = (inst: Instance): ReadonlyArray<Instance> => {
   const bound = inst.bound
-  if (bound === undefined) return none
-  const out: Array<Instance> = []
+  const hosted = inst.hosted
+  if (bound === undefined) return hosted ?? none
+  const out: Array<Instance> = hosted === undefined ? [] : hosted.slice()
   for (const entry of bound.entries.values()) {
     const child = entry.inst
     if (child !== undefined && entry.placed === undefined && !child.closed) out.push(child)

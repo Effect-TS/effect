@@ -95,23 +95,31 @@ const within = (inst: Inst, top: Inst): boolean => {
   return false
 }
 
+// Where an owner's readers are: below it, or below its host and the host itself for a hosted store.
+const scopeOf = (owner: Inst): Inst => owner.parent?.hosted?.includes(owner) ? owner.parent : owner
+
 const above = (
   inst: Inst,
   test: (owner: Inst) => boolean
 ): Inst | undefined => {
   let found: Inst | undefined
+  let depth = 0
   const paths = [inst.path]
   for (let at = inst.parent; at !== undefined; at = at.parent) {
     if (at.under !== undefined) paths.push(at.under + "/")
   }
   if (inst.under !== undefined) paths.push(inst.under + "/")
   for (const owner of sharedOf(inst.tree).owners) {
-    const prefix = owner.path + "/"
+    const scope = scopeOf(owner)
+    const prefix = scope.path + "/"
     if (
-      !owner.closed && paths.some((path) => path.startsWith(prefix)) &&
+      !owner.closed && ((scope === inst && scope !== owner) || paths.some((path) => path.startsWith(prefix))) &&
       test(owner) &&
-      (found === undefined || owner.path.length > found.path.length)
-    ) found = owner
+      (found === undefined || prefix.length > depth)
+    ) {
+      found = owner
+      depth = prefix.length
+    }
   }
   return found
 }
