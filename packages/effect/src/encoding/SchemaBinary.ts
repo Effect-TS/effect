@@ -5507,8 +5507,7 @@ function withExitSuccessDecode(target: Schema.Constraint, trusted: Trusted): Sch
 }
 
 // An exact schema is fully validated by the binary layer in both directions, so
-// this target adds nothing, except under `onExcessProperty: "error"`. It is not
-// a sound `Schema.is` guard, which is why only {@link toCodecDirect} uses it.
+// this target adds nothing, except under `onExcessProperty: "error"`.
 function passThrough(target: Schema.Constraint): Schema.Constraint {
   return bypassPass(target, reportsExcess, reportsExcess)
 }
