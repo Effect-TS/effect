@@ -92,6 +92,8 @@ describe("SemVer", () => {
     assertFalse(SemVer.isSemVer({ major: 1, minor: 2, patch: 3, prerelease: [], build: [] }))
     assertTrue(SemVer.isPrerelease($("1.2.3-0")))
     assertFalse(SemVer.isPrerelease($("1.2.3+build")))
+    assertTrue(SemVer.isRelease($("1.2.3+build")))
+    assertFalse(SemVer.isRelease($("1.2.3-0")))
     assertTrue(SemVer.hasBuild($("1.2.3+build")))
     assertFalse(SemVer.hasBuild($("1.2.3-0")))
     assertTrue(SemVer.isInitialDevelopment($("0.9.9")))
