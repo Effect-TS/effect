@@ -3733,14 +3733,12 @@ export function encodeKeys<
       decode: Struct_.renameKeys(reverseMapping),
       encode: Struct_.renameKeys(appliedMapping)
     })
-    const to = self.ast.encoding?.at(-1)!.to ?? self.ast
-    if (SchemaAST.isObjects(to)) {
-      SchemaAST.keyRenames.set(transformation, {
-        keys: appliedMapping,
-        decoding: true,
-        sides: [from.ast.propertySignatures, to.propertySignatures]
-      })
-    }
+    const near = self.ast.encoding?.at(-1)!.to ?? self.ast
+    SchemaAST.keyRenames.set(transformation, {
+      keys: appliedMapping,
+      decoding: true,
+      sides: [(near as SchemaAST.Objects).propertySignatures, from.ast.propertySignatures]
+    })
     return from.pipe(decodeTo(self, transformation)) as any
   }
 }

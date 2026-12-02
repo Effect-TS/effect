@@ -2856,9 +2856,7 @@ export interface Objects extends ASTNode {
 
   getParser(
     compile: SchemaParser.Compiler,
-    compileField?: SchemaParser.Compiler,
-    rename?: KeyRename,
-    inputAST?: Objects
+    compileField?: SchemaParser.Compiler
   ): SchemaParser.Parser
   /** @internal */
 
@@ -2909,17 +2907,10 @@ export const Objects: new(
   /** @internal */
   getParser(
     compile: SchemaParser.Compiler,
-    compileField: SchemaParser.Compiler = compile,
-    rename?: KeyRename,
-    // Reports input-level issues, so they keep the annotations of the struct
-    // that describes the input
-    inputAST: Objects = this
+    compileField: SchemaParser.Compiler = compile
   ): SchemaParser.Parser {
     // oxlint-disable-next-line @typescript-eslint/no-this-alias
     const ast = this
-    const renamed = (name: PropertyKey): PropertyKey => rename?.keys[name] ?? name
-    const inputKey = rename?.decoding ? renamed : identity
-    const outputKey = rename?.decoding === false ? renamed : identity
     const hasProperties = ast.propertySignatures.length
     const indexCount = ast.indexSignatures.length
     // ---------------------------------------------
@@ -2940,16 +2931,12 @@ export const Objects: new(
     type Index = NonNullable<typeof indexes>[number]
     const compileMembers = (): Array<ParsedProperty> => {
       if (!properties) {
-        properties = ast.propertySignatures.map((ps) => {
-          const key = inputKey(ps.name)
-          return {
-            parser: compileField(ps.type),
-            key,
-            name: outputKey(ps.name),
-            type: ps.type,
-            ownOnly: requiresOwnProperty(key)
-          }
-        })
+        properties = ast.propertySignatures.map((ps) => ({
+          parser: compileField(ps.type),
+          name: ps.name,
+          type: ps.type,
+          ownOnly: requiresOwnProperty(ps.name)
+        }))
         indexes = indexCount
           ? ast.indexSignatures.map((is) => ({
             is,
@@ -2963,10 +2950,7 @@ export const Objects: new(
 
     const makeFallback = (): SchemaParser.Parser => {
       const expectedKeys = new Set<PropertyKey>(
-        ast.propertySignatures.map((ps) => {
-          const key = inputKey(ps.name)
-          return typeof key === "number" ? globalThis.String(key) : key
-        })
+        ast.propertySignatures.map((ps) => typeof ps.name === "number" ? globalThis.String(ps.name) : ps.name)
       )
       const finishIndex = (
         s: ObjectParserState,
@@ -2976,7 +2960,7 @@ export const Objects: new(
         exitValue: Exit.Exit<unknown, SchemaIssue.Issue>
       ): Effect.Effect<void, SchemaIssue.Issue, any> => {
         if (exitValue._tag === "Failure") {
-          return wrapPropertyKeyIssue(s, inputAST, key, exitValue) ?? Exit.void
+          return wrapPropertyKeyIssue(s, ast, key, exitValue) ?? Exit.void
         }
         const value = InternalParser.isSameExit(exitValue)
           ? inputValue
@@ -3004,7 +2988,7 @@ export const Objects: new(
           exitKey = eff
         }
         if (exitKey._tag === "Failure") {
-          return wrapPropertyKeyIssue(s, inputAST, key, exitKey) ?? Exit.void
+          return wrapPropertyKeyIssue(s, ast, key, exitKey) ?? Exit.void
         }
         const k2 = InternalParser.isSameExit(exitKey)
           ? key
@@ -3040,14 +3024,14 @@ export const Objects: new(
 
         // If the input is not a record, return early with an error
         if (!(typeof input === "object" && input !== null && !Array.isArray(input))) {
-          return yield* Effect.fail(new SchemaIssue.InvalidType(inputAST, input, options))
+          return yield* Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
         }
         compileMembers()
 
         const record = input as Record<PropertyKey, unknown>
         const out: Record<PropertyKey, unknown> = {}
         const state = {
-          ast: inputAST,
+          ast,
           input: record,
           out,
           issues: undefined as Arr.NonEmptyArray<SchemaIssue.Issue> | undefined,
@@ -3076,8 +3060,8 @@ export const Objects: new(
             const key = inputKeys[i]
             if (!coveredKeys.has(key)) {
               // key is unexpected
-              const unexpected = new SchemaIssue.UnexpectedKey(inputAST, record[key], options)
-              const failure = addIssue(state, inputAST, new SchemaIssue.Pointer([key], unexpected))
+              const unexpected = new SchemaIssue.UnexpectedKey(ast, record[key], options)
+              const failure = addIssue(state, ast, new SchemaIssue.Pointer([key], unexpected))
               if (failure) return yield* failure
             }
           }
@@ -3126,7 +3110,7 @@ export const Objects: new(
 
         if (state.issues) {
           return yield* Effect.fail(
-            new SchemaIssue.Composite(inputAST, state.issues, input, options)
+            new SchemaIssue.Composite(ast, state.issues, input, options)
           )
         }
         return out
@@ -3168,24 +3152,24 @@ export const Objects: new(
         return (fallback ??= makeFallback())(input, options)
       }
       if (!(typeof input === "object" && input !== null && !Array.isArray(input))) {
-        return Effect.fail(new SchemaIssue.InvalidType(inputAST, input, options))
+        return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
       }
       const props = compileMembers()
       const record = input as Record<PropertyKey, unknown>
       const out: Record<PropertyKey, unknown> = {}
-      const state: ObjectParserState = { ast: inputAST, input: record, out, issues: undefined, options }
+      const state: ObjectParserState = { ast, input: record, out, issues: undefined, options }
       try {
         for (let index = 0; index < props.length; index++) {
           const property = props[index]
-          const key = property.key
-          const hasKey = property.ownOnly ? Object.hasOwn(record, key) : key in record
-          const value = hasKey ? record[key] : InternalParser.missing
+          const name = property.name
+          const hasKey = property.ownOnly ? Object.hasOwn(record, name) : name in record
+          const value = hasKey ? record[name] : InternalParser.missing
           const exit = property.parser(value, options)
           if (!effectIsExit(exit)) {
             return resume(state, index, exit)
           }
           if (InternalParser.isSameExit(exit)) {
-            if (hasKey) InternalRecord.assignProperty(out, property.name, value)
+            if (hasKey) InternalRecord.assignProperty(out, name, value)
             continue
           }
           const terminal = stepProperty(state, property, exit)
@@ -3237,9 +3221,6 @@ type ObjectParserState = {
 
 type ParsedProperty = {
   readonly parser: SchemaParser.Parser
-  /** The key read from the input. */
-  readonly key: PropertyKey
-  /** The key written to the output. */
   readonly name: PropertyKey
   readonly type: AST
   readonly ownOnly: boolean
@@ -3252,7 +3233,7 @@ export function stepProperty(
   exit: Exit.Exit<unknown, SchemaIssue.Issue>
 ): Exit.Exit<void, SchemaIssue.Issue> | void {
   if (exit._tag === "Failure") {
-    return wrapPropertyKeyIssue(s, s.ast, p.key, exit)
+    return wrapPropertyKeyIssue(s, s.ast, p.name, exit)
   }
   if (InternalParser.isSameExit(exit)) return
   const value = (exit as InternalParser.Success<unknown, SchemaIssue.Issue>)[InternalParser.args]
@@ -3265,17 +3246,17 @@ export function stepProperty(
     return addIssue(
       s,
       s.ast,
-      new SchemaIssue.Pointer([p.key], new SchemaIssue.MissingKey(p.type.context?.annotations))
+      new SchemaIssue.Pointer([p.name], new SchemaIssue.MissingKey(p.type.context?.annotations))
     )
   }
 }
 
 const parsePropertiesOptions = {
   onItem(s: ObjectParserState, p: ParsedProperty) {
-    if (!(p.ownOnly ? Object.hasOwn(s.input, p.key) : p.key in s.input)) {
+    if (!(p.ownOnly ? Object.hasOwn(s.input, p.name) : p.name in s.input)) {
       return p.parser(InternalParser.missing, s.options)
     }
-    const value = s.input[p.key]
+    const value = s.input[p.name]
     InternalRecord.assignProperty(s.out, p.name, value)
     return p.parser(value, s.options)
   },
@@ -4874,45 +4855,67 @@ export const toEncoded = (ast: AST): AST => toType(flip(ast))
 export interface KeyRename {
   /** Decoded key to encoded key, in a prototype-free object. */
   readonly keys: { readonly [name: PropertyKey]: PropertyKey }
-  /** Whether the input uses the encoded keys. */
+  /** Whether the link decodes, reading the encoded keys. */
   readonly decoding: boolean
-  /** The property signatures of the encoded and decoded structs. */
-  readonly sides: readonly [encoded: ReadonlyArray<PropertySignature>, decoded: ReadonlyArray<PropertySignature>]
+  /** The property signatures of the near and far structs of the link. */
+  readonly sides: readonly [near: ReadonlyArray<PropertySignature>, far: ReadonlyArray<PropertySignature>]
 }
 
 /** @internal */
 export const keyRenames = new WeakMap<Link["transformation"], KeyRename>()
 
+function findKeyRename(near: AST, link: Link): KeyRename | undefined {
+  const rename = keyRenames.get(link.transformation)
+  if (
+    rename && !link.to.encoding &&
+    (near as Objects).propertySignatures === rename.sides[0] &&
+    (link.to as Objects).propertySignatures === rename.sides[1]
+  ) return rename
+}
+
 /**
- * Returns the key rename of a link while it still connects the two structs it
- * was created for. `near` is the side of the link closest to the node.
+ * Returns the key rename of a link while it still connects the structs it was
+ * created for. `near` is the side of the link closest to the node.
+ *
+ * Decoding parses the near struct's fields under the far struct's keys (see
+ * {@link renamedStruct}), so the link is not a rename when checks would see
+ * those decoded values in place of encoded ones.
  *
  * @internal
  */
 export function getKeyRename(near: AST, link: Link): KeyRename | undefined {
-  const rename = keyRenames.get(link.transformation)
-  if (!rename) return
-  const [encoded, decoded] = rename.decoding ? [link.to, near] : [near, link.to]
+  const rename = findKeyRename(near, link)
   if (
-    isObjects(encoded) && isObjects(decoded) && !link.to.encoding &&
-    encoded.propertySignatures === rename.sides[0] && decoded.propertySignatures === rename.sides[1] &&
-    // Only the decoded struct is parsed. Checks on the encoded struct, or
-    // checks on the decoded struct's encoded value, need both structs parsed.
-    !encoded.checks && !encoded.encodingChecks && !(rename.decoding ? decoded.encodingChecks : decoded.checks)
+    rename &&
+    !(rename.decoding && (link.to.checks || (link.to as Objects).encodingChecks || (near as Objects).encodingChecks))
   ) return rename
+}
+
+/**
+ * The fields of the near struct of a decoding key rename under the encoded
+ * keys, with the annotations of the far struct.
+ *
+ * @internal
+ */
+export function renamedStruct(near: AST, far: AST, rename: KeyRename): Objects {
+  const { indexSignatures, propertySignatures } = near as Objects
+  return new Objects(
+    propertySignatures.map((ps) => new PropertySignature(rename.keys[ps.name] ?? ps.name, ps.type)),
+    indexSignatures,
+    far.annotations
+  )
 }
 
 function flipEncoding(ast: AST, encoding: Encoding): AST {
   let from = replaceEncoding(ast, undefined)
   const reversed = encoding.map((link) => {
     const out = new Link(flip(from), link.transformation.flip())
-    const rename = getKeyRename(from, link)
+    const rename = findKeyRename(from, link)
     if (rename) {
-      const [encoded, decoded] = rename.decoding ? [link.to, from] : [from, link.to]
       keyRenames.set(out.transformation, {
         keys: rename.keys,
         decoding: !rename.decoding,
-        sides: [(flip(encoded) as Objects).propertySignatures, (flip(decoded) as Objects).propertySignatures]
+        sides: [(flip(link.to) as Objects).propertySignatures, (out.to as Objects).propertySignatures]
       })
     }
     from = link.to
