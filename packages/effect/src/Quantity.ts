@@ -226,6 +226,8 @@ class UnitImpl extends internal.Value {
   readonly hash: number
   inverse: UnitImpl | undefined = undefined
   products: Map<UnitImpl, UnitImpl> | undefined = undefined
+  // Its text, written once: units are interned
+  text: string | undefined = undefined
   constructor(dimension: Dimension.Dimension, scale: number) {
     super()
     this.dimension = dimension
@@ -397,8 +399,10 @@ export const UnitEquivalence: Equ.Equivalence<Unit> = Equ.make((self, that) =>
  * @since 4.2.1
  */
 export const formatUnit = (self: Unit): string => {
+  const impl = self as UnitImpl
+  if (impl.text !== undefined) return impl.text
   const dimension = Dimension.format(self.dimension)
-  return self.scale === 0 ? dimension : `${dimension}×10^${self.scale}`
+  return impl.text = self.scale === 0 ? dimension : `${dimension}×10^${self.scale}`
 }
 
 const VocabularyTypeId = "~effect/Quantity/Vocabulary"
@@ -693,6 +697,108 @@ export const vocabulary = <const V extends VocabularyDefinition>(
 export const makeVocabulary = (definition: VocabularyDefinition): Result.Result<Vocabulary, QuantityError> =>
   attempt(() => buildVocabulary(definition) as unknown as Vocabulary)
 
+// The definition a lexicon was built from: its dimensions, then each symbol under its dimension
+const definitionOf = (lexicon: Lexicon): { [dimension: string]: { [symbol: string]: number } } => {
+  const definition: { [dimension: string]: { [symbol: string]: number } } = {}
+  for (const dimension of lexicon.dimensions) definition[dimension] = {}
+  for (const [token, unit] of lexicon.tokens) {
+    if (lexicon.dimensions.includes(token)) continue
+    const dimension = Dimension.isDimensionless(unit.dimension) ? dimensionlessKey : Dimension.format(unit.dimension)
+    ;(definition[dimension] ??= {})[token] = unit.scale
+  }
+  return definition
+}
+
+const sameNotation = (x: Notation, y: Notation): boolean =>
+  x === y || (
+    x.decimal === y.decimal && x.group === y.group && x.space === y.space &&
+    x.precision?.scale === y.precision?.scale && x.precision?.mode === y.precision?.mode &&
+    (x.unit === y.unit || JSON.stringify(x.unit) === JSON.stringify(y.unit))
+  )
+
+const mergeLexicons = (self: Lexicon, that: Lexicon): Lexicon => {
+  const fail = (message: string): never => invalid(`Invalid Vocabulary: ${message}`)
+  // The one conflict rebuilding would hide: a symbol naming two units
+  for (const [token, unit] of that.tokens) {
+    const other = self.tokens.get(token)
+    if (other !== undefined && other !== unit && !UnitEquivalence(other, unit)) {
+      fail(`symbol ${JSON.stringify(token)} names ${formatUnit(other)} and ${formatUnit(unit)}`)
+    }
+  }
+  const notation = sameNotation(self.notation, plain)
+    ? that.notation
+    : sameNotation(that.notation, plain) || sameNotation(self.notation, that.notation)
+    ? self.notation
+    : fail("the two profiles write numbers differently")
+  const definition = definitionOf(self)
+  for (const [dimension, symbols] of Object.entries(definitionOf(that))) {
+    definition[dimension] = { ...definition[dimension], ...symbols }
+  }
+  // Every other rule (aliases, symbols named as dimensions) is checked as for any definition
+  const merged = buildVocabulary(definition)
+  return notation === plain ? merged : new Lexicon(merged.dimensions, merged.tokens, merged.names, notation)
+}
+
+// Symbols both literal vocabularies type, with units of different dimensions; runtime ones are checked at runtime
+type Conflicts<A, B> = string extends keyof A ? never : string extends keyof B ? never : {
+  [K in keyof A & keyof B]: [A[K]] extends [B[K]] ? [B[K]] extends [A[K]] ? never : K : K
+}[keyof A & keyof B]
+
+/**
+ * Unites two vocabularies, or profiles, never resolving a conflict silently.
+ *
+ * **Details**
+ *
+ * The result reads and writes the tokens of both. A symbol defined by both
+ * must name the same unit, and the result must be a consistent vocabulary:
+ * otherwise `merge` fails, naming the conflict. A profile's notation is kept;
+ * two profiles with different notations conflict. Merging is commutative,
+ * associative, and idempotent, and the empty vocabulary is its identity.
+ *
+ * **When to use**
+ *
+ * Use to compose vocabularies defined apart, such as a finance one and a
+ * physics one.
+ *
+ * **Gotchas**
+ *
+ * Spreading two definitions, `{ ...a, ...b }`, is not a merge: the last
+ * dimension's symbols replace the first's, silently.
+ *
+ * **Example** (Composing vocabularies)
+ *
+ * ```ts import.meta.vitest
+ * import { Quantity, Result } from "effect"
+ *
+ * const Finance = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 } })
+ * const Physics = Quantity.vocabulary({ m: { km: 3 } })
+ * const Both = Result.getOrThrow(Quantity.merge(Finance, Physics))
+ * const price = Quantity.parseUnsafe("2 k€/km", Both)
+ *
+ * Quantity.format(price) // => "2 EUR·m^-1"
+ * Result.isFailure(Quantity.merge(Finance, Quantity.vocabulary({ EUR: { "k€": 6 } }))) // => true
+ * ```
+ *
+ * @stability unstable
+ * @category combinators
+ * @since 4.2.1
+ */
+export const merge: {
+  <B extends { readonly [token: string]: Unit }>(
+    that: Vocabulary<B>
+  ): <A extends { readonly [token: string]: Unit }>(
+    self: Vocabulary<A> & Problem<"symbols of other dimensions", Conflicts<A, B>>
+  ) => Result.Result<Vocabulary<A & B>, QuantityError>
+  <A extends { readonly [token: string]: Unit }, B extends { readonly [token: string]: Unit }>(
+    self: Vocabulary<A>,
+    that: Vocabulary<B> & Problem<"symbols of other dimensions", Conflicts<A, B>>
+  ): Result.Result<Vocabulary<A & B>, QuantityError>
+} = dual(
+  2,
+  (self: Vocabulary, that: Vocabulary): Result.Result<Vocabulary, QuantityError> =>
+    attempt(() => mergeLexicons(lexiconOf(self), lexiconOf(that)) as unknown as Vocabulary)
+)
+
 const spaceSeparators = [" ", "\u00A0", "\u202F", "\u2009"] as const
 const groupSeparators = ["", ...spaceSeparators, ".", ",", "'", "’"] as const
 const unitSeparators = ["", " ", "\u00A0", "\u202F"] as const
@@ -825,20 +931,37 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
 }
 
 // Writes `digits × 10^exponent` with the notation's separators
+// Writes `digits × 10^exponent` with the notation's separators, building only the result
 const writeAmount = (digits: Digits, exponent: number, notation: Notation): string => {
   const negative = signDigits(digits) < 0
-  let text = absDigits(digits).toString()
-  let integer: string
-  let fraction = ""
-  if (exponent >= 0) {
-    integer = text + "0".repeat(exponent)
+  const text = (negative ? negateDigits(digits) : digits).toString()
+  const length = text.length
+  // Digits before the decimal point, taken from `text`, then zeros
+  const whole = exponent >= 0 ? length : length + exponent
+  const group = notation.group
+  let out = negative ? "-" : ""
+  if (whole <= 0) {
+    out += "0"
+  } else if (group === "" && exponent <= 0) {
+    out += whole === length ? text : text.slice(0, whole)
   } else {
-    text = text.padStart(1 - exponent, "0")
-    integer = text.slice(0, text.length + exponent)
-    fraction = text.slice(text.length + exponent)
+    // The integer digits, padded with the exponent's zeros, in chunks of three after the first
+    const integer = exponent > 0 ? text + "0".repeat(exponent) : whole === length ? text : text.slice(0, whole)
+    if (group === "") {
+      out += integer
+    } else {
+      const size = integer.length
+      let end = size % 3 || 3
+      out += integer.slice(0, end)
+      for (; end < size; end += 3) out += group + integer.slice(end, end + 3)
+    }
   }
-  if (notation.group !== "") integer = integer.replace(/\B(?=(\d{3})+$)/g, notation.group)
-  return `${negative ? "-" : ""}${integer}${fraction === "" ? "" : notation.decimal + fraction}`
+  if (exponent < 0) {
+    out += notation.decimal
+    for (let i = whole; i < 0; i++) out += "0"
+    out += whole <= 0 ? text : text.slice(whole)
+  }
+  return out
 }
 
 const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
@@ -2489,7 +2612,15 @@ export const between: WithOptions<"range", "boolean"> = dual(
  * @category converting
  * @since 4.2.1
  */
-export const format = (self: Quantity): string => `${BigDecimal.format(self.amount)} ${formatUnit(self.unit)}`
+export const format = (self: Quantity): string => {
+  // Digits as they are, with no BigDecimal built on the way
+  const impl = self as QuantityImpl
+  const exponent = strip(impl.digits, impl.exponent)
+  const amount = exponent > -16 && exponent < 16
+    ? writeAmount(strippedDigits, exponent, plain)
+    : BigDecimal.format(self.amount)
+  return `${amount} ${formatUnit(self.unit)}`
+}
 
 const readQuantity = (lexicon: Lexicon, input: string): Quantity => readAmount(lexicon, input)
 
@@ -2532,12 +2663,21 @@ export const parseUnsafe: {
   (input: string, vocabulary: Vocabulary): Quantity
 } = dual(2, (input: string, vocabulary: Vocabulary): Quantity => Result.getOrThrow(parse(input, vocabulary)))
 
-const writeWith = (lexicon: Lexicon, self: Quantity): Result.Result<string, QuantityError> =>
-  attempt(() => writeQuantity(lexicon, self))
+const writeWith = (lexicon: Lexicon, self: Quantity): Result.Result<string, QuantityError> => {
+  // A direct try: no closure or options object on the way
+  try {
+    return Result.succeed(writeQuantity(lexicon, self))
+  } catch (error) {
+    if (isQuantityError(error)) return Result.fail(error)
+    if (Dimension.isDimensionError(error)) return Result.fail(new QuantityError({ message: error.message }))
+    throw error
+  }
+}
 
 const tokenOf = (lexicon: Lexicon, unit: Unit): string | undefined => {
-  for (const [name, named] of lexicon.names) {
-    if (UnitEquivalence(named, unit)) return name
+  const names = lexicon.names
+  for (let i = 0; i < names.length; i++) {
+    if (UnitEquivalence(names[i][1], unit)) return names[i][0]
   }
   return undefined
 }

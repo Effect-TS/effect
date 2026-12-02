@@ -145,6 +145,13 @@ describe("Quantity profiles", () => {
       }))
     })
 
+    it("format writes what BigDecimal writes, from the digits directly", () => {
+      fc.assert(fc.property(quantity, fc.integer({ min: -20, max: 20 }), (x, shift) => {
+        const y = Quantity.make(BigDecimal.make(x.amount.value, x.amount.scale + shift), x.unit)
+        strictEqual(Quantity.format(y), `${BigDecimal.format(y.amount)} ${Quantity.formatUnit(y.unit)}`)
+      }))
+    })
+
     it("reads back the rounded value when the profile has a precision", () => {
       const rounding = { scale: 2, mode: "half-even" } as const
       const cents = Quantity.profile(Billing, { decimal: ",", group: ".", precision: rounding })

@@ -234,3 +234,22 @@ describe("Quantity.profile", () => {
     expect(Quantity.profile).type.toBeCallableWith(Billing, { decimal: ",", group: ".", unit: { EUR: "k€" } })
   })
 })
+
+describe("Quantity.merge", () => {
+  const Finance = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 } })
+  const Physics = Quantity.vocabulary({ m: { km: 3 } })
+
+  it("types the units of both sides, in either style", () => {
+    const both = Quantity.merge(Finance, Physics)
+    expect(both).type.toBe<
+      Result.Result<Quantity.Vocabulary<typeof Finance.units & typeof Physics.units>, Quantity.QuantityError>
+    >()
+    expect(pipe(Finance, Quantity.merge(Physics))).type.toBe<typeof both>()
+  })
+
+  it("rejects a symbol of two dimensions at compile time", () => {
+    const Distances = Quantity.vocabulary({ m: { "k€": 3 } })
+    expect(Quantity.merge).type.not.toBeCallableWith(Finance, Distances)
+    expect(Quantity.merge).type.toBeCallableWith(Finance, Finance)
+  })
+})

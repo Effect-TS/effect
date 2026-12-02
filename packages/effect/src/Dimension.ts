@@ -228,7 +228,9 @@ class DimensionImpl extends internal.Value {
   readonly exponents: Entries
   readonly hash: number
   inverse: DimensionImpl | undefined = undefined
-  products: Map<DimensionImpl, DimensionImpl> | undefined = undefined;
+  products: Map<DimensionImpl, DimensionImpl> | undefined = undefined
+  // Its text, written once: dimensions are interned
+  text: string | undefined = undefined;
   [internal.unitsSlot]: Map<number, unknown> | undefined = undefined
   constructor(exponents: Entries, hash: number) {
     super()
@@ -634,7 +636,12 @@ export const equals: {
  * @category converting
  * @since 4.2.1
  */
-export const format = (self: Dimension): string =>
+export const format = (self: Dimension): string => {
+  const impl = self as DimensionImpl
+  return impl.text ?? (impl.text = writeDimension(self))
+}
+
+const writeDimension = (self: Dimension): string =>
   self.exponents.length === 0
     ? "1"
     : self.exponents.map(([name, e]) => e === 1 ? name : `${name}^${e}`).join("·")
