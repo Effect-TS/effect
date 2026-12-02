@@ -1458,9 +1458,9 @@ export const mountChild = (owner: Instance, rec: Rec, parent?: unknown): void =>
         waiting: []
       }
     }
-  } else if (
-    loaded === null || owner.tree.host.hold?.(owner, rec, at, component)
-  ) {
+  }
+  // Held after a feature resolves, so its implementation's saved state can decode first.
+  if (held === undefined && (loaded === null || owner.tree.host.hold?.(owner, rec, at, component))) {
     held = create(owner, heldText)
   }
   const child = rec.inst = held === undefined

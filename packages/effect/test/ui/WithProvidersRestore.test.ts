@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Schema, SchemaGetter } from "effect"
-import { Command, Component, type MessageLog, Route, Router, UiSchema, type View } from "effect/ui"
+import { Command, Component, Feature, type MessageLog, Route, Router, UiSchema, type View } from "effect/ui"
 import { Locator, Scene, TestHost } from "effect/ui/testing"
 
 const AppRoute = Route.union({ Home: Route.make("/"), Page: Route.make("/page") })
@@ -130,7 +130,9 @@ describe("restore of a hosted provider", () => {
       assert.strictEqual(reloaded, "Homekept 1 fresh 0")
     }).pipe(Effect.provide(TestHost.layer())))
 
-  it.effect.each([["root", undefined], ["child", undefined], ["root", false], ["child", false]] as const)(
+  it.effect.each(
+    [["root", undefined], ["child", undefined], ["root", false], ["child", false], ["feature", undefined]] as const
+  )(
     "a reload restores the provider of a %s host with restore %s whose Model decodes later, before the host reads it",
     ([place, restore]) =>
       Effect.gen(function*() {
@@ -157,11 +159,21 @@ describe("restore of a hosted provider", () => {
           update: ($) => $.model,
           view: (h) => h.el("main", Host(h, {}))
         })
+        class HostFeature extends Feature.Service<HostFeature>()("Host", { props: Schema.Struct({}) }) {}
+        const Featured = Component.define({ name: "Outer", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.el("main", HostFeature.render(h, { props: {}, fallback: () => h.text("") }))
+        }).pipe(Component.provide(HostFeature.toLayer(Host)))
         const bump = (app: TestHost.TestRoot<unknown, never, unknown>) => {
           click(app, "count 0")
           return TestHost.settle
         }
-        const [text] = yield* (place === "root" ? twice(Host, state, bump) : twice(Outer, state, bump))
+        const [text] = yield* (place === "root"
+          ? twice(Host, state, bump)
+          : place === "child"
+          ? twice(Outer, state, bump)
+          : twice(Featured, state, bump))
         assert.strictEqual(text, "count 1")
       }).pipe(Effect.provide(TestHost.layer()))
   )
