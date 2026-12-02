@@ -277,6 +277,8 @@ export type HandlersFrom<Rpc extends Rpc.Any> = {
  */
 export const isEntity = (u: unknown): u is Any => Predicate.hasProperty(u, TypeId)
 
+const parentSpanOptions = { captureStackTrace: false } as const
+
 const Proto = {
   [TypeId]: TypeId,
   [Hash.symbol](this: Entity<string, any>): number {
@@ -444,7 +446,7 @@ const Proto = {
         complete,
         withParentSpan: (request) => {
           const span = spans.get(request)
-          return span ? Effect.withParentSpan(span, { captureStackTrace: false }) : identity
+          return span ? Effect.withParentSpan(span, parentSpanOptions) : identity
         }
       }
 
