@@ -519,7 +519,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       const wait = TestClock.adjust("200 millis").pipe(Effect.andThen(tick))
       const post = byId("post")!
 
-      // A non-hover pen tap on a lone toast pauses it until a press outside (any pointer type).
+      // A pen without hover can pause a lone toast; a mouse press outside releases it.
       post.click()
       byId("complete")!.click()
       yield* tick
@@ -536,8 +536,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait
       assert.isNull(byId("t1"))
 
-      // Tapping an action that closes its own toast expands and pauses the rest,
-      // and shrinking to one toast stays held until the last toast closes.
+      // Dismissing through an action holds the remaining toasts open, even just one.
       post.click()
       post.click()
       post.click()
@@ -555,7 +554,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isNull(byId("t3"))
       assert.isTrue(expanded())
 
-      // Closing the last toast clears expansion and consumes the tap press.
+      // Closing the last toast must not leave the next toast paused.
       tap(byId("close-t2")!)
       yield* tick
       assert.isNull(byId("t2"))
@@ -567,7 +566,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       assert.isFalse(expanded())
 
-      // A touch tap on a lone toast ends on a touch outside or when limit reaches zero.
+      // An outside touch or a zero limit releases tap expansion.
       tap(byId("t5")!)
       yield* tick
       assert.isTrue(expanded())
@@ -610,7 +609,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       assert.isFalse(expanded())
 
-      // A release that no click follows within 400ms leaves no press behind.
+      // Discard a released press if no click follows within 400 ms.
       pointer(t2, "pointerdown", 0)
       release(t2, 0)
       yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 450)))
@@ -618,7 +617,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       assert.isFalse(expanded())
 
-      // Enter right after such a release activates a button by keyboard, not by tap.
+      // Enter must clear the press before the delayed-click timeout expires.
       pointer(t2, "pointerdown", 0)
       release(t2, 0)
       const undo = byId("undo-t1")!

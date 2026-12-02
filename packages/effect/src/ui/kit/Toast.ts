@@ -60,9 +60,11 @@
  * - `title`, `description`, `action`, `close`: `data-type`
  *
  * The stack is expanded while the pointer is on the viewport or keyboard
- * focus is in it. A tap with a finger or pen anywhere in the viewport, on a
- * lone toast or a button included, holds it expanded until a press outside
- * the viewport or until no toast shows.
+ * focus is in it. A finger or pen tap anywhere in the viewport, including
+ * on a lone toast or a button, also holds the stack expanded and pauses
+ * dismissal timers. This tap expansion ends when any pointer presses outside
+ * the viewport, the last toast closes or `limit` becomes 0. Hover or keyboard
+ * focus can still keep the stack expanded.
  *
  * `data-behind` marks the content of every toast but the front one.
  * `data-limited` marks a toast past the provider's `limit`, which is also
@@ -567,10 +569,7 @@ const TrackViewport = Mount.makeStream(
       Effect.gen(function*() {
         const document = node.ownerDocument
         let { empty, hovering, tapped, topLayer } = args
-        // WebKit's click lacks pointerType, so a finger or pen press inside
-        // is kept for the click that ends it, unless it moves as far as a
-        // swipe, is cancelled, a key goes down or no click follows its
-        // release.
+        // WebKit's click lacks pointerType; remember the press to identify taps.
         let press: PointerEvent | undefined
         let unkeep = () => {}
         let focused = false
@@ -680,8 +679,7 @@ const TrackViewport = Mount.makeStream(
           }
         }
         // listenTrees includes the viewport's tree, so a closed shadow root
-        // cannot hide an inside press. A press outside with any pointer ends
-        // tap expansion.
+        // cannot hide an inside press.
         const onPointerDown = (event: PointerEvent) => {
           const outside = !event.composedPath().includes(node)
           press = outside || event.pointerType === "mouse" ? undefined : event
@@ -697,7 +695,7 @@ const TrackViewport = Mount.makeStream(
         const onPointerCancel = (event: PointerEvent) => {
           if (press?.pointerId === event.pointerId) press = undefined
         }
-        // No event says a click won't follow, so wait for a late one.
+        // Allow a delayed click before discarding the released press.
         const onPointerUp = (event: PointerEvent) => {
           const held = press
           if (held?.pointerId !== event.pointerId) return
@@ -734,8 +732,8 @@ const TrackViewport = Mount.makeStream(
             })
             const controller = new AbortController()
             const { signal } = controller
-            // In capture, before a handler can stop the key whose click
-            // would otherwise read as a tap.
+            // Clear before other handlers can stop propagation, so keyboard clicks
+            // cannot reuse a touch or pen press.
             document.addEventListener("keydown", () => {
               press = undefined
             }, { capture: true, signal })
@@ -750,9 +748,9 @@ const TrackViewport = Mount.makeStream(
             })
             node.addEventListener("pointermove", onPointerMove, { signal })
             node.addEventListener("pointercancel", onPointerCancel, { signal })
-            // On the document, as a press can be released off the viewport.
+            // A press can be released outside the viewport.
             document.addEventListener("pointerup", onPointerUp, { capture: true, signal })
-            // Capture, so an action that stops the click still counts.
+            // Count taps even when an action stops click propagation.
             node.addEventListener("click", onClick, { capture: true, signal })
             node.addEventListener("focusin", onFocusIn, { signal })
             node.addEventListener("focusout", onFocusOut, { signal })
@@ -845,11 +843,10 @@ type ProviderUpdate = Component.Update<
 
 const without = (ids: ReadonlyArray<string>, id: string) => ids.filter((other) => other !== id)
 
-// A toast shows within `limit`, so a tap has something to hold open.
 const showsAny = (model: ToastProviderModel, props: ToastProviderProps) =>
   (props.limit ?? 3) > 0 && model.toasts.some((toast) => toast.transition !== "ending")
 
-// A `limit` of 0 hides every toast, and ends tap expansion.
+// Reconcile tap expansion when a prop change hides all toasts.
 const changedLimit = Subscription.make("changedLimit", Stream.make(ToastProviderMessage.ChangedLimit()))
 
 // The toast `id` while it shows. A closing one only waits for its exit.

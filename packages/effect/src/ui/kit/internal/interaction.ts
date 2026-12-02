@@ -88,8 +88,8 @@ export const onScrollbar = (
   return onY || (scrollsX && event.offsetY > target.clientHeight)
 }
 
-// How long after pointerup the browser may still dispatch a click. No event
-// confirms that no click will follow.
+// Allow 400 ms after pointerup for a delayed click; browsers send no event
+// to confirm that no click will follow.
 export const lateClick = 400
 
 // Wait briefly after pointerup for the press's click.

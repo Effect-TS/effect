@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-`ToastProvider` now holds the toasts expanded and paused after a finger or pen tap anywhere in the viewport, including on a lone toast or a button, until a press outside with any pointer or until no toast shows.
+A finger or pen tap anywhere in the `ToastProvider` viewport now keeps toasts expanded and pauses dismissal timers, including taps on buttons or a lone toast. Tap expansion ends when any pointer presses outside the viewport, the last toast closes or `limit` becomes 0.
