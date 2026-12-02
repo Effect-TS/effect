@@ -9999,17 +9999,20 @@ export interface fromFormData<S extends Constraint> extends decodeTo<S, FormData
  *
  * The decoding process has two steps:
  *
- * 1. Parse `FormData` into a nested tree record, preserving `string` and `Blob`
- *    leaves.
+ * 1. Parse `FormData` into a nested tree record with `string` and `Blob` leaves.
  * 2. Decode the parsed value with the given schema.
  *
  * You can express nested values using bracket notation.
  *
- * For forms whose fields are all submitted as text, use
- * `Schema.toCodecStringTree` to parse non-string values. When mixing text fields
- * with native `File` parts, compose per-field string-parsing schemas (such as
- * `Schema.NumberFromString`) alongside `Schema.File` directly instead of
- * wrapping the struct in `Schema.toCodecStringTree`.
+ * If you want to decode string fields into non-string primitive values, use
+ * `Schema.toCodecStringTree`.
+ *
+ * **Gotchas**
+ *
+ * `Schema.toCodecStringTree` also turns `Schema.File` into text fields, so the
+ * codec rejects native file parts. For forms that mix text fields and files,
+ * parse each text field with a schema such as `Schema.NumberFromString` and use
+ * `Schema.File` directly.
  *
  * **Example** (Decoding a flat structure)
  *
@@ -10083,15 +10086,13 @@ export interface fromFormData<S extends Constraint> extends decodeTo<S, FormData
  *   })
  * )
  *
- * const file = new File(["hello"], "hello.txt", { type: "text/plain" })
  * const formData = new FormData()
  * formData.append("count", "1")
- * formData.append("file", file)
+ * formData.append("file", new File(["hello"], "hello.txt"))
  *
  * const decoded = Schema.decodeUnknownSync(schema)(formData)
  * decoded.count // => 1
  * decoded.file instanceof File // => true
- * decoded.file.name // => "hello.txt"
  *
  * const encoded = Schema.encodeSync(schema)(decoded)
  * encoded.get("count") // => "1"
