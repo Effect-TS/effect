@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, Queue } from "effect"
+import { Deferred, Effect, Exit, Fiber } from "effect"
 import * as Worker from "effect/workers/Worker"
 import { isWorkerError, WorkerError, WorkerReceiveError } from "effect/workers/WorkerError"
 
@@ -91,22 +91,30 @@ describe("Worker", () => {
 
   it.effect("run discards messages buffered for a failed run", () =>
     Effect.gen(function*() {
-      const posted = yield* Queue.unbounded<string>()
+      const posted: Array<string> = []
       let runs = 0
+      let replacementDeferred: Deferred.Deferred<never, WorkerError> | undefined
       const platform = makePlatform(({ deferred, emit }) => {
-        if (runs++ === 0) Deferred.doneUnsafe(deferred, exitError)
-        else emit([0])
+        if (runs++ === 0) {
+          Deferred.doneUnsafe(deferred, exitError)
+        } else {
+          replacementDeferred = deferred
+          emit([0])
+        }
       })
       const worker = yield* platform.spawn<never, string>(0).pipe(
         Effect.provideService(Worker.Spawner, () => ({
-          postMessage: ([, message]: [0, string]) => Queue.offerUnsafe(posted, message)
+          postMessage: ([, message]: [0, string]) => {
+            posted.push(message)
+            Deferred.doneUnsafe(replacementDeferred!, exitError)
+          }
         }))
       )
 
       yield* worker.send("stale")
       yield* Effect.flip(worker.run(() => Effect.void))
       yield* worker.send("retry")
-      yield* Effect.forkChild(worker.run(() => Effect.void))
-      assert.strictEqual(yield* Queue.take(posted), "retry")
+      yield* Effect.flip(worker.run(() => Effect.void))
+      assert.deepStrictEqual(posted, ["retry"])
     }))
 })
