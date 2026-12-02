@@ -290,13 +290,12 @@ export interface Router {
    */
   readonly intent: (href: string) => Effect.Effect<void>
   /**
-   * Waits for the queries every mounted `Router.prefetch` declaration covering
-   * `route` fetched to settle, and its lazy components to load and walk. While
-   * the navigation to `route` is current, a declaration it walked joins that
-   * walk; any other walks as an intent would, joining fetches and module loads
-   * already in flight. A
-   * removed declaration adds no further wait. Interrupting the waiter leaves
-   * the prefetches running.
+   * Waits for mounted `Router.prefetch` declarations covering `route`,
+   * including query failures and lazy page and child walks. Reuses each
+   * declaration's walk when `route` matches the current navigation; otherwise
+   * starts a walk that joins fetches and module loads already in flight.
+   * Removing a declaration ends its wait. Interrupting the waiter leaves
+   * prefetches running.
    */
   readonly awaitPrefetch: (route: { readonly _tag: string }) => Effect.Effect<void>
 }
@@ -727,8 +726,8 @@ export class Retry extends Command.Service<Retry>()(
 
 /**
  * The Command behind `awaitPrefetch`. Use `awaitPrefetch`, which types the
- * route value; the class is what a Layer fake or a story's `resolve` step
- * names. Runs in `"switch"` mode so a newer navigation cancels an older wait
+ * route value. Use the class in Layer fakes and story `resolve` steps.
+ * Uses `"switch"` mode: issuing it again cancels the previous wait
  * without cancelling the prefetches.
  *
  * @stability unstable
@@ -758,35 +757,33 @@ export class AwaitPrefetch extends Command.Service<AwaitPrefetch>()(
 }
 
 /**
- * Waits for every mounted `Router.prefetch` declaration covering `route` to
- * finish its prefetched queries and deferred lazy walks, optionally bounded
- * by `timeout`.
+ * Waits for mounted `Router.prefetch` declarations covering `route` and
+ * returns `"ready"` when their queries settle, including failures, and their
+ * lazy page and child walks finish. Returns `"timedOut"` if `timeout` elapses
+ * first; omitting it waits without a deadline.
  *
  * **When to use**
  *
- * Use with `Router.unsettled` to keep the current page on screen until the
- * destination's declared queries are ready, without duplicating page queries
- * or arguments in a separate Command.
+ * Use with `Router.unsettled` to keep the current page on screen while the
+ * destination's queries load, without repeating their declarations or arguments.
  *
  * **Details**
  *
- * While the navigation to `route` is current, a declaration it walked joins
- * that walk, so following a push starts no duplicate fetches. Any other
- * declaration walks as an intent would, joining fetches and module loads
- * already in flight, which covers Back and Forward and declarations mounted
- * after the push. Completes
- * with `"ready"` when every participating query has settled (including
- * failures) and deferred lazy pages and children have walked; queries skipped
- * because their args wait on loaded data add no wait. Returns `"timedOut"` if
- * `timeout` elapses first. Timing out or interrupting the Command (including
- * via its `"switch"` mode on a newer navigation) only detaches the waiter and
- * leaves the prefetches running.
+ * When `route` matches the current navigation, reuses each declaration's walk,
+ * even if it has already settled. Other declarations start a walk that joins
+ * fetches and module loads already in flight. This includes declarations mounted after
+ * a push and waits issued after Back or Forward.
  *
- * When all participating reads are already ready, completes synchronously
- * before the render commits. Under `Router.static`, `AwaitPrefetch` completes
- * immediately with `"ready"` and `router.awaitPrefetch` is `Effect.void`
- * (server rendering drops issued Commands as usual). The component requires
- * `AwaitPrefetch`, which every Router Layer provides.
+ * Queries whose arguments depend on loaded data are skipped and add no wait.
+ * Removing a declaration ends its wait. Timing out or interrupting the Command
+ * leaves prefetches running. The Command uses `"switch"` mode: issuing it again
+ * cancels the previous wait.
+ *
+ * If no work remains, completes synchronously before render commit. Under
+ * `Router.static`, `AwaitPrefetch` returns `"ready"` immediately and
+ * `router.awaitPrefetch` returns `Effect.void`; server rendering drops issued
+ * Commands as usual. Components issuing this Command require `AwaitPrefetch`,
+ * which every Router Layer provides.
  *
  * @stability unstable
  * @category commands
@@ -2200,8 +2197,7 @@ const build = (
       }
       return out
     }
-    // The waits of the last navigation that ran the declarations, by declarer, which `awaitPrefetch` joins
-    // while it is current.
+    // Reuse each declaration's wait while its navigation is current.
     let walked:
       | { readonly seq: number; readonly waits: WeakMap<services.Declarer, Effect.Effect<void>> }
       | undefined
@@ -2781,7 +2777,7 @@ const build = (
       awaitPrefetch: (route) =>
         Effect.suspend(() => {
           const url = routes.print(route)
-          // A declarer that walked the current navigation isn't walked again: it would refetch what it just fetched.
+          // Reuse the navigation's walk to avoid refetching queries that have already settled.
           const joined = walked?.seq === current.seq && url === routes.print(current.route) ? walked.waits : undefined
           return Effect.all(
             eachDeclarer({ route, url }, (declarer, route) => joined?.get(declarer) ?? declarer.await(route)),

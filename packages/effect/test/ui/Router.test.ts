@@ -2309,7 +2309,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
       message: Schema.Never,
       queries: {
         person: { query: LoadPerson, args: ({ props }) => ({ id: props.id }) },
-        // Waterfall query whose args wait on `person`: skipped by prefetch and adds no wait.
+        // Prefetch skips this query because its args depend on loaded data.
         extra: {
           query: LoadExtra,
           args: ({ queries }) => AsyncResult.isSuccess(queries.person) ? { name: queries.person.value } : undefined
@@ -2371,7 +2371,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
       const root = yield* TestHost.mount(HeldApp, Router.props(HeldRoutes))
       yield* TestHost.settle
 
-      // The hold keeps Home until the push's prefetch settles; the never-settling waterfall query adds no wait.
+      // Hold Home until the declared prefetch settles. The dependent query adds no wait.
       yield* router.push(HeldRoutes.Person({ params: { id: 1 } }))
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Home")
@@ -2400,7 +2400,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
       assert.strictEqual(root.text(), "Person 1 fresh")
       assert.deepStrictEqual(root.model()?.outcomes, ["ready", "ready", "ready"])
 
-      // A timed out wait leaves the prefetch running for the page to use.
+      // A timeout releases the hold while the prefetch continues.
       yield* router.push(HeldRoutes.Person({ params: { id: 3 } }))
       yield* TestHost.settle
       const beforeTimeout = fetches
@@ -2572,11 +2572,11 @@ describe("Router.prefetch", { concurrent: false }, () => {
       const root = yield* TestHost.mount(JoinShell, {})
       yield* TestHost.settle
 
-      // The push's fetch settles before the wait starts: with `staleTime: 0` it is stale, and isn't fetched again.
+      // Settle the navigation's fetch before waiting, even though it is immediately stale.
       yield* router.push(JoinRoutes.Person({ params: { id: 1 } }))
       yield* TestHost.settle
       assert.strictEqual(fetches, 1)
-      // A fetch started since by someone else doesn't make the settled walk pending again.
+      // Mounting a watcher starts a new fetch without reopening the navigation's wait.
       root.send({ declaring: true, watching: true })
       yield* TestHost.settle
       assert.strictEqual(fetches, 2)
@@ -2595,7 +2595,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
       yield* TestHost.settle
       assert.isTrue(Exit.isSuccess(yield* Fiber.await(removed)))
 
-      // A declarer mounted after the navigation missed its walk, so the wait walks it.
+      // Waiting starts a walk for declarations mounted after navigation.
       yield* router.push(JoinRoutes.Person({ params: { id: 3 } }))
       yield* TestHost.settle
       root.send({ declaring: true, watching: false })

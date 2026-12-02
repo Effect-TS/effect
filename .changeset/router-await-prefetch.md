@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add `Router.awaitPrefetch`, `Router.AwaitPrefetch`, `Router.PrefetchOutcome`, and `router.awaitPrefetch` to await completion of declared `Router.prefetch` walks, including deferred lazy pages and children, with an optional timeout.
+Add `Router.awaitPrefetch` and `router.awaitPrefetch` to wait for declared queries and lazy page and child walks without repeating their declarations. The Command returns `"ready"` when queries settle, including failures, or `"timedOut"` when its optional timeout elapses; a timeout leaves prefetches running.

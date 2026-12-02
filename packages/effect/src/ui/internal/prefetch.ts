@@ -101,10 +101,10 @@ export const declare = (
 ): () => void => {
   // The printed routes the declaration ran for, and when.
   const ran = new Map<string, number>()
-  // Done once the declarer is removed: its part of a wait ends, and its fetches and loads keep running.
+  // Removing the declarer releases waiters without cancelling fetches or module loads.
   const released = Deferred.makeUnsafe<void>()
   const live = () => !Deferred.isDoneUnsafe(released) && !inst.closed && inst.failure === undefined
-  // The lazy targets waiting on their module, each with the wait of its walk once loaded.
+  // Pending module loads and the query waits their walks collect.
   const pending: Array<{ readonly target: Target; readonly walked: Promise<Effect.Effect<void>> }> = []
   const later: Later = (target) => {
     const same = pending.find(({ target: at }) =>
@@ -128,7 +128,7 @@ export const declare = (
     pending.push(at)
     return at.walked
   }
-  /** Runs the declaration, and returns what completes once its walk settles, or the declarer is removed. */
+  /** Runs the declaration and returns a wait for completion or removal. */
   const walk = (route: { readonly _tag: string }, intent: boolean) => {
     const waits: Array<Effect.Effect<void>> = []
     const check = runDeclaration(problems, runtime, inst, declared.declaration, route, intent, later, waits)
@@ -174,7 +174,7 @@ interface Target {
   readonly provided?: boolean | undefined
 }
 
-/** Defers a target's walk until its module loads, and returns the wait of that walk. */
+/** Loads a target's module, walks it, and returns an Effect that waits for its queries. */
 type Later = (target: Target) => Promise<Effect.Effect<void>>
 
 interface WalkedPage {
@@ -188,8 +188,7 @@ interface WalkedPage {
 
 /**
  * Runs a declaration for a route in the declarer's context: every page is walked and its queries
- * prefetched. A navigation gets the check to run once it settles. `waits` collects what completes
- * once the walk's fetches and deferred walks settle.
+ * prefetched. Returns a navigation check and collects query and lazy walk completion in `waits`.
  */
 const runDeclaration = (
   problems: Problems,

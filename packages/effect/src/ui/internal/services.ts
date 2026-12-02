@@ -196,10 +196,9 @@ export interface Declarer {
     intent: boolean
   ) => PrefetchCheck | undefined
   /**
-   * Walks the declaration for `route` as an intent does, ignoring the 30 second
-   * guard, and returns what completes once the queries it fetched and its
-   * deferred lazy walks settle, or the declarer is removed. Work already in
-   * flight is joined, not repeated.
+   * Walks the declaration for `route` without the intent throttle, joining
+   * fetches and module loads already in flight. Returns an Effect that completes
+   * when its queries and lazy walks settle or the declaration is removed.
    */
   readonly await: (route: { readonly _tag: string }) => Effect.Effect<void>
 }
@@ -352,7 +351,7 @@ export interface Direct {
  * Whether a Command is a navigation, which the runtime runs in the deferred
  * work of the flush that issued it rather than on the scheduler: `Push`,
  * `Replace`, `PatchSearch`, `Back`, `Forward`, `Load` and `Retry`, whose
- * names share the prefix. `AwaitPrefetch` shares it and isn't one.
+ * names share the prefix. Excludes `AwaitPrefetch`.
  *
  * @internal
  */

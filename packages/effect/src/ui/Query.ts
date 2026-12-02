@@ -3150,9 +3150,9 @@ interface CacheInternals {
     parent?: queryCore.SpanContext | undefined
   ) => Effect.Effect<any, any>
   /**
-   * Fetches the entry when it is stale. With `awaited`, returns what completes
-   * once the entry first goes quiet after the fetch it started or joined, or
-   * `undefined` when it fetched nothing.
+   * Prefetches a stale entry. With `awaited`, returns an Effect that completes
+   * the first time the entry has no pending fetch or refetch. Returns `undefined` if
+   * no wait is needed or `awaited` is false.
    */
   readonly prefetch: (
     def: QueryDef,
@@ -7333,7 +7333,7 @@ const buildCache = (
     }
     for (const fiber of Array.from(timers)) fiber.interruptUnsafe()
     timers.clear()
-    // A run's wait outlives no cache: its owner is closing too. A prefetch's waiters are let go.
+    // Run owners are closing too; release any remaining prefetch waiters.
     awaits.clear()
     for (const quiet of prefetchAwaits.values()) Deferred.doneUnsafe(quiet, Exit.void)
     prefetchAwaits.clear()
