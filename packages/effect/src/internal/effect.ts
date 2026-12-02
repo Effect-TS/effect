@@ -6411,8 +6411,9 @@ export const withSpan: {
 } = function() {
   const dataFirst = typeof arguments[0] !== "string"
   const name = dataFirst ? arguments[1] : arguments[0]
-  const stack = addSpanStackTrace(arguments[2]).captureStackTrace
-  const frame = spanFrame(typeof stack === "function" ? stack : constUndefined)
+  const captured = addSpanStackTrace(arguments[2]).captureStackTrace
+  const stack = typeof captured === "function" ? captured : constUndefined
+  const frame = (parent: StackFrame | undefined, span: Tracer.Span): StackFrame => ({ name: span.name, stack, parent })
   if (dataFirst) {
     return withSpanAndFrame(arguments[0], name, arguments[2], frame)
   }
@@ -6421,13 +6422,6 @@ export const withSpan: {
   return (self: Effect.Effect<any, any, any>, ...args: any) =>
     withSpanAndFrame(self, name, fnArg ? fnArg(...args) : options, frame)
 } as any
-
-const spanFrame =
-  (stack: () => string | undefined) => (parent: StackFrame | undefined, span: Tracer.Span): StackFrame => ({
-    name: span.name,
-    stack,
-    parent
-  })
 
 // Starts a span for `self` and provides it as the parent span together with a
 // new stack frame in one context update, restoring the entry context before
