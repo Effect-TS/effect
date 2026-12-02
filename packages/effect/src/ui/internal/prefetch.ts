@@ -288,9 +288,7 @@ const walkPage = (
     const model = component.init(props).model
     let skipped = false
     const found = new Map<Component.SharedKey.Any, { readonly value: unknown } | undefined>()
-    // A page that reads shared state reads keys outside the tree from the declarer's context and
-    // owners in the tree at or above the declarer: the walk doesn't run the closures of headless
-    // components in the page, owners among them.
+    // The walk doesn't run headless component closures, so it can't create shared owners in the page.
     const shared: Component.SharedLookup = (owner, optional) => {
       if (skipped) return undefined
       const key = keyOf(owner)

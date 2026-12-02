@@ -119,7 +119,7 @@ const above = (
 const nearest = (inst: Inst, key: Component.SharedKey.Any) => above(inst, (owner) => keyOf(definitionOf(owner)) === key)
 
 /**
- * Reads the current value of an owner in the tree at or above `inst`, as a reader mounted at `inst` would.
+ * Reads the nearest shared owner's value at or above `inst`, or returns `undefined` if none exists.
  *
  * @internal
  */

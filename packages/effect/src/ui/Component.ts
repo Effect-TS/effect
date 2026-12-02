@@ -516,8 +516,8 @@ export declare namespace SharedKey {
       | ((reader: Kernel.Instance) => Kernel.Instance | undefined)
       | undefined
     /**
-     * Reads the current value from `context` without mounting a reader, or `undefined` when `context`
-     * lacks the service this key needs.
+     * Reads the current value from `context` without mounting a reader.
+     * Returns `undefined` when a required service is absent.
      *
      * @internal
      */

@@ -2738,8 +2738,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
           Person: () => [Router.page(Detail)]
         })
       ],
-      view: (h, route) =>
-        route._tag === "Person" ? Detail(h, { key: ScopedRoutes.print(route) }) : h.el("p", "home")
+      view: (h, route) => route._tag === "Person" ? Detail(h, { key: ScopedRoutes.print(route) }) : h.el("p", "home")
     })
     return prefetching(
       "/",
