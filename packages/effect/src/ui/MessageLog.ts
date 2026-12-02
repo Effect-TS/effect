@@ -2179,7 +2179,7 @@ export const structural = (
   }
   if (value === null) return null
   if (Redacted.isRedacted(value)) return { "~redacted": true }
-  if (seen !== undefined && seen.has(value)) return { "~unserialisable": "cycle" }
+  if (seen?.has(value)) return { "~unserialisable": "cycle" }
   if (value instanceof Date) {
     return Number.isNaN(value.getTime())
       ? { "~unserialisable": "Date" }
@@ -2190,8 +2190,8 @@ export const structural = (
   try {
     if (value instanceof Error) {
       return {
-        name: guarded(() => structural(value.name, visited)),
-        message: guarded(() => structural(value.message, visited))
+        name: structural(value.name, visited),
+        message: structural(value.message, visited)
       }
     }
     if (Array.isArray(value)) return value.map((item) => structural(item, visited))
@@ -2207,21 +2207,10 @@ export const structural = (
         return { "~unserialisable": value.constructor.name }
       }
     }
-    const out: Record<string, Schema.Json> = {}
-    for (const key of Object.keys(value as object)) {
-      const entry = guarded(() => structural((value as any)[key], visited))
-      if (key === "__proto__") {
-        Object.defineProperty(out, key, {
-          value: entry,
-          enumerable: true,
-          writable: true,
-          configurable: true
-        })
-      } else {
-        out[key] = entry
-      }
-    }
-    return out
+    // `fromEntries` keeps a key such as `__proto__` as an own key.
+    return Object.fromEntries(
+      Object.keys(value as object).map((key) => [key, guarded(() => structural((value as any)[key], visited))])
+    )
   } catch {
     return failed
   } finally {
