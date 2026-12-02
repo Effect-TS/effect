@@ -5,17 +5,19 @@ import { PersistedQueue } from "effect/persistence"
 import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
 
-const makeQueue = Effect.fnUntraced(function*(
-  tableName: string,
-  pollInterval: Duration.Input = "10 millis",
-  retrySchedule?: Schedule.Schedule<any, number>
-) {
-  const store = yield* PersistedQueue.makeStoreSql({ tableName, pollInterval })
-  const factory = yield* PersistedQueue.makeFactory.pipe(
-    Effect.provideService(PersistedQueue.PersistedQueueStore, store)
-  )
-  return yield* factory.make({ name: tableName, schema: Schema.String, retrySchedule })
-})
+const makeQueue = Effect.fnUntraced(
+  function*(tableName: string, { lockRefreshInterval, pollInterval = "10 millis", retrySchedule }: {
+    readonly pollInterval?: Duration.Input
+    readonly lockRefreshInterval?: Duration.Input
+    readonly retrySchedule?: Schedule.Schedule<any, number>
+  } = {}) {
+    const store = yield* PersistedQueue.makeStoreSql({ tableName, pollInterval, lockRefreshInterval })
+    const factory = yield* PersistedQueue.makeFactory.pipe(
+      Effect.provideService(PersistedQueue.PersistedQueueStore, store)
+    )
+    return yield* factory.make({ name: tableName, schema: Schema.String, retrySchedule })
+  }
+)
 
 // waits until mid-way through a wall-clock second, so a whole-second database
 // clock drops about half a second while a slow write still lands in the same
@@ -63,7 +65,7 @@ export const suiteWith = (
 
     it.effect("never retries a failed job early at a second boundary", () =>
       Effect.gen(function*() {
-        const queue = yield* makeQueue("effect_queue_retry_boundary", "10 millis", Schedule.spaced("1 second"))
+        const queue = yield* makeQueue("effect_queue_retry_boundary", { retrySchedule: Schedule.spaced("1 second") })
         yield* queue.offer("job")
 
         // time both handlers, leaving out the acknowledgement writes
@@ -97,7 +99,7 @@ export const suiteWith = (
         const sql = yield* SqlClient.SqlClient
         // no test waits out this poll interval: only the offer's wake-up can
         // deliver the element
-        const queue = yield* makeQueue("effect_queue_commit_wake", "1 hour")
+        const queue = yield* makeQueue("effect_queue_commit_wake", { pollInterval: "1 hour" })
         const taken = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
 
         // the transaction stays open after the offer, long enough for a wake-up
@@ -161,13 +163,8 @@ export const suiteWith = (
     concurrent: options?.concurrentClaims ?? true,
     timeout: "90 seconds"
   })("PersistedQueue SQL claims", (it) => {
-    const makeOwnershipQueue = Effect.fnUntraced(function*(tableName: string) {
-      const store = yield* PersistedQueue.makeStoreSql({ tableName, lockRefreshInterval: "100 millis" })
-      const factory = yield* PersistedQueue.makeFactory.pipe(
-        Effect.provideService(PersistedQueue.PersistedQueueStore, store)
-      )
-      return yield* factory.make({ name: tableName, schema: Schema.String, retrySchedule: Schedule.spaced(0) })
-    })
+    const makeOwnershipQueue = (tableName: string) =>
+      makeQueue(tableName, { lockRefreshInterval: "100 millis", retrySchedule: Schedule.spaced(0) })
 
     for (const [settlement, sameStore] of [["failure", true], ["failure", false], ["success", true]] as const) {
       it.effect(
@@ -180,7 +177,7 @@ export const suiteWith = (
             const stale = yield* makeOwnershipQueue(tableName)
             const queue = sameStore ? stale : yield* makeOwnershipQueue(tableName)
             const expireLock = sql`UPDATE ${table} SET acquired_at = '2000-01-01 00:00:00'`
-            const refreshedLocks = sql`SELECT id FROM ${table} WHERE acquired_at > '2000-01-02 00:00:00'`
+            const liveLocks = sql`SELECT id FROM ${table} WHERE acquired_at > '2000-01-01 00:00:00'`
             yield* stale.offer("job", { id: "job-1" })
 
             const aTaken = Latch.makeUnsafe()
@@ -210,13 +207,13 @@ export const suiteWith = (
 
             // The stale settlement must leave the replacement's lock in place,
             // since a row with no lock time is claimable whatever its owner.
-            assert.strictEqual((yield* refreshedLocks).length, 1)
+            assert.strictEqual((yield* liveLocks).length, 1)
 
             // Nor unregister its refresh: only a refresh moves the backdated
             // lock forward again.
             yield* expireLock
             let rounds = 0
-            while ((yield* refreshedLocks).length === 0) {
+            while ((yield* liveLocks).length === 0) {
               assert.isBelow(rounds++, 100, "the replacement's lock was not refreshed")
               yield* TestClock.adjust("100 millis")
               yield* Effect.sleep("50 millis").pipe(TestClock.withLive)
