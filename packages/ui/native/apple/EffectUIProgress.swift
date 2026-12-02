@@ -6,7 +6,8 @@ import UIKit
 
 /// A determinate progress indicator from 0 to 1: a bar (`NSProgressIndicator`
 /// or `UIProgressView`), or a ring around a pie that fills clockwise from 12
-/// o'clock. Clicks and touches pass through to the element.
+/// o'clock. Clicks and touches pass through to the element. `tintColor` colours
+/// the circle and the iOS bar; AppKit has no tint for `NSProgressIndicator`.
 final class EffectUIProgressView: EffectUIPlatformView, EffectUIHostedView {
   #if os(macOS)
   private let bar = NSProgressIndicator()

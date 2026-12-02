@@ -36,7 +36,8 @@ import * as Native from "../Native.ts"
  * - `shape`: `"bar"` (default) fills its width with the platform's bar.
  *   `"circle"` is a ring around a pie that fills clockwise from 12 o'clock,
  *   16 points across on macOS and 20 on iOS. Android draws a bar for both.
- * - `tint`: the fill colour, the accent colour by default.
+ * - `tint`: the fill colour, the accent colour by default. A macOS bar
+ *   ignores it: `NSProgressIndicator` always draws in the accent colour.
  *
  * @stability experimental
  * @category models

@@ -78,7 +78,10 @@ final class EffectUISegmentedView: NSView, EffectUIHostedView {
     showSelected()
   }
 
+  // AppKit raises for an index past the last segment, so a selection whose
+  // segment is gone is cleared.
   private func showSelected() {
+    if let index = selected, !(0..<control.segmentCount).contains(index) { selected = nil }
     control.selectedSegment = momentary ? -1 : selected ?? -1
   }
 
@@ -94,6 +97,8 @@ final class EffectUISegmentedView: NSView, EffectUIHostedView {
   private func place() {
     let height = min(control.intrinsicContentSize.height, bounds.height)
     container.frame = NSRect(x: 0, y: ((bounds.height - height) / 2).rounded(), width: bounds.width, height: height)
+    // Before macOS 26 the control is the container.
+    guard container !== control else { return }
     control.frame = container.bounds
     #if compiler(>=6.2)
     if #available(macOS 26.0, *), let glass = container as? NSGlassEffectView {
@@ -156,6 +161,7 @@ final class EffectUISegmentedView: UIView, EffectUIHostedView {
   }
 
   private func showSelected() {
+    if let index = selected, !(0..<control.numberOfSegments).contains(index) { selected = nil }
     control.selectedSegmentIndex = control.isMomentary ? UISegmentedControl.noSegment
       : selected ?? UISegmentedControl.noSegment
   }
