@@ -853,9 +853,10 @@ const timer = ($: ProviderUpdate, entry: Entry) =>
     ? (pausedBy($.model) ? [] : [wait(entry, $.props)])
     : [stop(entry.id)]
 
-// Move to `next`, pausing every timer or starting them again when the pause
-// changes.
-const settle = ($: ProviderUpdate, next: ToastProviderModel) => {
+// Move to `model`, pausing every timer or starting them again when the pause
+// changes. A tap holds only a stack.
+const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
+  const next = model.tapped && !stacked($.props, model.toasts) ? UiStruct.evolve(model, { tapped: false }) : model
   const step = $.set(next)
   const paused = pausedBy($.model)
   if (!paused && pausedBy(next)) {
@@ -871,7 +872,7 @@ const settle = ($: ProviderUpdate, next: ToastProviderModel) => {
 
 // A toast that shows starts closing, and its swipe, if any, ends. Once none
 // shows, the pointer is taken to have left, since a viewport that empties
-// sends no pointerleave. Once only one shows, a tap no longer holds the stack.
+// sends no pointerleave.
 const close = ($: ProviderUpdate, id: string, user: boolean) => {
   const entry = shown($.model, id)
   if (entry === undefined) return $.model
@@ -885,7 +886,6 @@ const close = ($: ProviderUpdate, id: string, user: boolean) => {
     UiStruct.evolve($.model, {
       toasts,
       hovering: showing && $.model.hovering,
-      tapped: $.model.tapped && stacked($.props, toasts),
       swiping: without($.model.swiping, id)
     })
   ).run(stop(id))
@@ -1005,11 +1005,9 @@ export const ToastProvider = Html.component({
     LeftViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: false })),
     FocusedViewport: ($) => settle($, UiStruct.evolve($.model, { focused: true })),
     BlurredViewport: ($) => settle($, UiStruct.evolve($.model, { focused: false })),
-    TappedViewport: ($) =>
-      stacked($.props, $.model.toasts) ? settle($, UiStruct.evolve($.model, { tapped: true })) : $.model,
+    TappedViewport: ($) => settle($, UiStruct.evolve($.model, { tapped: true })),
     TouchedOutside: ($) => settle($, UiStruct.evolve($.model, { tapped: false })),
-    ChangedLimit: ($) =>
-      settle($, UiStruct.evolve($.model, { tapped: $.model.tapped && stacked($.props, $.model.toasts) })),
+    ChangedLimit: ($) => settle($, $.model),
     FocusedWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: true })),
     BlurredWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: false })),
     ChangedVisibility: ($, { visible }) => settle($, UiStruct.evolve($.model, { visible })),
