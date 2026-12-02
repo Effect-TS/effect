@@ -44,3 +44,11 @@ export const markDirty = (n: NativeNode | undefined) => {
  * @internal
  */
 export const isColor = /(^c|C)olor(Android)?$/
+
+// React Native 0.83 requires these `experimental_` names; 0.88 still accepts
+// them. Remove this mapping once the minimum peer version is above 0.83.
+/** @internal */
+export const experimentalProps: ReadonlyMap<string, string> = new Map(
+  ["backgroundImage", "backgroundSize", "backgroundPosition", "backgroundRepeat"]
+    .map((name) => [name, "experimental_" + name])
+)

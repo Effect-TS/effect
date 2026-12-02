@@ -26,6 +26,20 @@ describe("Native.Element", () => {
     expect(h.view.props).type.toBeCallableWith({ role: "button", custom: 1 })
     expect(h.view.props).type.toBeCallableWith({} as Native.ViewProps)
     expect(h.view.props).type.not.toBeCallableWith({ role: "pushbutton" })
+    expect(h.view.prop).type.toBeCallableWith("tooltip", "Save")
+    expect(h.view.prop).type.not.toBeCallableWith("tooltip", 123)
+    expect(h.scroll.prop).type.toBeCallableWith(
+      "showsHorizontalScrollIndicator",
+      false
+    )
+    expect(h.scroll.prop).type.not.toBeCallableWith(
+      "showsHorizontalScrollIndicator",
+      "no"
+    )
+    expect(h.scroll.prop).type.toBeCallableWith("indicatorStyle", "white")
+    expect(h.scroll.prop).type.not.toBeCallableWith("indicatorStyle", "blue")
+    expect(h.scroll.prop).type.toBeCallableWith("tooltip", "List")
+    expect(h.scroll.props).type.toBeCallableWith({} as Native.ScrollProps)
   })
 
   it("takes only processed colours inside style values", () => {

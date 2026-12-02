@@ -330,8 +330,8 @@ export const style: {
     style: Style,
     transition?: Transition,
     from?: Style<number>
-  ): <B extends Native.Element<any, any, any, any, any>>(self: B) => B
-  <B extends Native.Element<any, any, any, any, any>>(
+  ): <B extends Native.Element<any, any, any, any, any, any>>(self: B) => B
+  <B extends Native.Element<any, any, any, any, any, any>>(
     self: B,
     style: Style,
     transition?: Transition,
@@ -384,8 +384,8 @@ const hasKey = (o: object): boolean => {
 export const source: {
   (
     name: string
-  ): <B extends Native.ViewElement<any, any, any, "scroll">>(self: B) => B
-  <B extends Native.ViewElement<any, any, any, "scroll">>(
+  ): <B extends Native.ViewElement<any, any, any, "scroll", any>>(self: B) => B
+  <B extends Native.ViewElement<any, any, any, "scroll", any>>(
     self: B,
     name: string
   ): B
@@ -429,8 +429,8 @@ export const stickyHeaders: {
   (
     indices: ReadonlyArray<number>,
     options?: StickyOptions
-  ): <B extends Native.ViewElement<any, any, any, "scroll">>(self: B) => B
-  <B extends Native.ViewElement<any, any, any, "scroll">>(
+  ): <B extends Native.ViewElement<any, any, any, "scroll", any>>(self: B) => B
+  <B extends Native.ViewElement<any, any, any, "scroll", any>>(
     self: B,
     indices: ReadonlyArray<number>,
     options?: StickyOptions
@@ -479,8 +479,11 @@ export interface StickyOptions {
 export const named: {
   (
     name: string
-  ): <B extends Native.Element<any, any, any, any, any>>(self: B) => B
-  <B extends Native.Element<any, any, any, any, any>>(self: B, name: string): B
+  ): <B extends Native.Element<any, any, any, any, any, any>>(self: B) => B
+  <B extends Native.Element<any, any, any, any, any, any>>(
+    self: B,
+    name: string
+  ): B
 } = /* @__PURE__ */ dual(2, (self: Native.Element<unknown>, name: string) => {
   install()
   return self.prop("animationName", name)

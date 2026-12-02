@@ -1,5 +1,5 @@
 import type * as View from "effect/ui/View"
-import { isColor, markDirty, mounted } from "../../internal/node.ts"
+import { experimentalProps, isColor, markDirty, mounted } from "../../internal/node.ts"
 import { fire, pointOf, pressed, type Recognizer, rectOf, under, within } from "../../internal/touch.ts"
 import type { ViewStyle } from "../../Native.ts"
 import type { NativeNode } from "../../NativeHost.ts"
@@ -58,10 +58,11 @@ const paint = (n: NativeNode, style: ViewStyle | undefined, on: boolean) => {
   if (style === undefined || n.shadow === undefined) return
   const pending = n.pending ??= {}
   for (const key in style) {
+    const name = experimentalProps.get(key) ?? key
     const value = style[key as keyof ViewStyle]
-    pending[key] = on
+    pending[name] = on
       ? isColor.test(key) ? n.host.color(value) : value
-      : n.props[key] ?? null
+      : n.props[name] ?? null
   }
   markDirty(n)
 }

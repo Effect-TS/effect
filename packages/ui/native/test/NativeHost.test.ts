@@ -809,4 +809,51 @@ describe("NativeHost", () => {
     ])
     await close()
   })
+
+  it("writes experimental_ background gradient prop names for React Native 0.83 compatibility", () => {
+    const fabric = FakeFabric.make()
+    const { host, root } = NativeHost.make({
+      ui: fabric.ui,
+      rootTag: 1,
+      device: FakeFabric.device({ os: "macos" })
+    })
+    const view = host.createElement("view", {})
+    const image = [{ type: "linear-gradient", direction: { type: "angle", value: 90 }, colorStops: [] }]
+    const size = [{ x: "100%", y: "100%" }]
+    const position = [{ top: 0, left: 0 }]
+    const repeat = [{ x: "no-repeat", y: "no-repeat" }]
+    host.setProp(view, "backgroundImage", image)
+    host.setProp(view, "backgroundSize", size)
+    host.setProp(view, "backgroundPosition", position)
+    host.setProp(view, "backgroundRepeat", repeat)
+    host.insertBefore(root, view, undefined)
+    host.commit!()
+
+    assert.deepStrictEqual(fabric.committed()[0]!.props, {
+      experimental_backgroundImage: image,
+      experimental_backgroundSize: size,
+      experimental_backgroundPosition: position,
+      experimental_backgroundRepeat: repeat
+    })
+
+    for (const key of ["backgroundImage", "backgroundSize", "backgroundPosition", "backgroundRepeat"]) {
+      host.setProp(view, key, undefined)
+    }
+    host.commit!()
+    assert.deepStrictEqual(fabric.committed()[0]!.props, {})
+
+    const scroll = host.createElement("scroll", {})
+    host.setProp(scroll, "contentContainerStyle", { backgroundImage: image })
+    host.insertBefore(root, scroll, undefined)
+    host.commit!()
+    const inner = () => FakeFabric.find(fabric.committed(), FakeFabric.byName("RCTScrollContentView"))!
+    assert.deepStrictEqual(inner().props, {
+      collapsable: false,
+      experimental_backgroundImage: image
+    })
+
+    host.setProp(scroll, "contentContainerStyle", {})
+    host.commit!()
+    assert.deepStrictEqual(inner().props, { collapsable: false })
+  })
 })
