@@ -2,8 +2,10 @@
  * The settings a test runs with: its timeout, retries and repeats, how many
  * values its property checks try, and its environment variables. Every test
  * starts with {@link defaults}, overridden by its run
- * (`TestExecutor.RunOptions`), and aspects such as `Test.timeout` change them
- * for the tests beneath; the setting nearest to a test wins.
+ * (`TestExecutor.RunOptions`) and then by its own overrides, which aspects such
+ * as `Test.timeout` set for the tests beneath, the nearest to a test winning.
+ * A test's overrides are part of its spec (`Test.Case`) and of the tree it is
+ * discovered in, and a test reads its settings as {@link CurrentSettings}.
  *
  * @stability unstable
  * @since 4.1.8
@@ -92,8 +94,9 @@ export interface Overrides extends Schema.Schema.Type<typeof Overrides> {}
 
 /**
  * The settings of the test running: the {@link defaults}, with the overrides
- * of its run and what the aspects around it changed. A test reads them as it
- * runs.
+ * of its run and then those of the test (`Test.Case.settings`, set by
+ * aspects such as `Test.timeout`). A test reads them as it runs, and can
+ * change them for a step with `Effect.updateService`.
  *
  * @stability unstable
  * @category references
@@ -105,14 +108,16 @@ export const CurrentSettings: Context.Reference<Settings> = Context.Reference<Se
 )
 
 /**
- * Settings with `overrides` applied: each override replaces its setting, but
- * for `env`, whose variables are overridden one at a time.
+ * Settings, or overrides, with `overrides` applied: each override replaces its
+ * setting, but for `env`, whose variables are overridden one at a time.
  *
  * @stability unstable
  * @category combinators
  * @since 4.1.8
  */
-export const override = (self: Settings, overrides: Overrides | undefined): Settings =>
-  overrides === undefined
-    ? self
-    : { ...self, ...overrides, env: overrides.env === undefined ? self.env : { ...self.env, ...overrides.env } }
+export const override = <S extends Overrides>(self: S, overrides: Overrides | undefined): S =>
+  overrides === undefined ? self : {
+    ...self,
+    ...overrides,
+    ...(self.env === undefined || overrides.env === undefined ? {} : { env: { ...self.env, ...overrides.env } })
+  }

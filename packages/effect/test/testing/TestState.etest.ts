@@ -78,20 +78,27 @@ export default Test.register(function*() {
         labels: [],
         selected: true,
         children: [
-          { _tag: "Test", id: "0", labels: ["a"], selected: true, annotations: { "effect/testing/Tagged": ["unit"] } },
+          {
+            _tag: "Test",
+            id: "0",
+            labels: ["a"],
+            selected: true,
+            annotations: { "effect/testing/Tagged": ["unit"] },
+            settings: {}
+          },
           {
             _tag: "Suite",
             id: "1",
             labels: ["s"],
             selected: true,
-            children: [{ _tag: "Test", id: "1/0", labels: ["s", "b"], selected: true, annotations: {} }]
+            children: [{ _tag: "Test", id: "1/0", labels: ["s", "b"], selected: true, annotations: {}, settings: {} }]
           },
           {
             _tag: "Suite",
             id: "2",
             labels: ["t"],
             selected: false,
-            children: [{ _tag: "Test", id: "2/0", labels: ["t", "c"], selected: false, annotations: {} }]
+            children: [{ _tag: "Test", id: "2/0", labels: ["t", "c"], selected: false, annotations: {}, settings: {} }]
           }
         ]
       }

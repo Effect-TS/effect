@@ -181,8 +181,8 @@ const rootEntries = (specs: Specs): ReadonlyArray<readonly [string, Test.Spec<an
  *   exports none, fail with a {@link NoTestsError}. On by default. Specs whose
  *   tests are all left out by `select` do not fail: they define tests.
  * - `settings`: overrides of the settings every test starts with
- *   (`TestSettings.defaults`), which aspects such as {@link Test.timeout}
- *   change.
+ *   (`TestSettings.defaults`), which the overrides of each test, set by
+ *   aspects such as {@link Test.timeout}, override in turn.
  *
  * @stability unstable
  * @category running
@@ -286,19 +286,20 @@ const annotationsOf = (testCase: Test.Case<any>, runs: Runs): TestAnnotation.Ann
   )
 
 // Runs `effect` with the services of the run built for it alone, beneath
-// what the setup above provides, recording into `recorder`, with the settings
-// of the run, which the aspects of a test change
+// what the setup above provides, recording into `recorder`, with `settings`:
+// the run's, or a test's
 const withServices = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   at: Position,
-  recorder: TestAnnotation.Recorder
+  recorder: TestAnnotation.Recorder,
+  settings: TestSettings.Settings = at.run.settings
 ): Effect.Effect<A, E, any> =>
   Effect.flatMap(
     Layer.build(Layer.fresh(at.run.services)),
     (context) => Effect.provide(Effect.provide(effect, at.provided), context)
   ).pipe(
     Effect.provideService(TestAnnotation.CurrentRecorder, recorder),
-    Effect.provideService(TestSettings.CurrentSettings, at.run.settings)
+    Effect.provideService(TestSettings.CurrentSettings, settings)
   )
 
 // Runs a test as often as its retries and repeats say. Each run starts afresh,
@@ -312,20 +313,16 @@ const runAttempts = (
   runs: Runs
 ): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.gen(function*() {
-    const retries = Math.max(
-      0,
-      Math.floor(TestAnnotation.get(testCase.annotations, TestAnnotation.retries) ?? at.run.settings.retries)
-    )
-    const repeats = Math.max(
-      1,
-      Math.floor(TestAnnotation.get(testCase.annotations, TestAnnotation.repeats) ?? at.run.settings.repeats)
-    )
+    // the run's settings with the test's own over them
+    const settings = TestSettings.override(at.run.settings, testCase.settings)
+    const retries = Math.max(0, Math.floor(settings.retries))
+    const repeats = Math.max(1, Math.floor(settings.repeats))
     let last: TestResult.Success = TestResult.succeeded
     for (let run = 0; run < repeats; run++) {
       runs.repeated = run
       for (let retry = 0;; retry++) {
         runs.recorder = TestAnnotation.makeRecorder()
-        const exit = yield* Effect.exit(Effect.scoped(withServices(testCase.test, at, runs.recorder)))
+        const exit = yield* Effect.exit(Effect.scoped(withServices(testCase.test, at, runs.recorder, settings)))
         if (Exit.isSuccess(exit)) {
           last = exit.value
           break
@@ -370,7 +367,8 @@ const discover = (
         id,
         labels,
         selected: selection === undefined || isTestSelected(selection, id, labels, spec.annotations),
-        annotations: spec.annotations
+        annotations: spec.annotations,
+        settings: spec.settings
       }
   }
 }

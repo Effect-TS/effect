@@ -350,36 +350,6 @@ export const record = <V>(annotation: TestAnnotation<V>, value: V): Effect.Effec
   })
 
 /**
- * How many more times a test runs after it fails, as `Test.retries` set it
- * before it runs, the setting nearest to the test winning; `undefined` leaves
- * it to the settings of its run (`TestSettings`).
- *
- * @stability unstable
- * @category annotations
- * @since 4.1.8
- */
-export const retries: TestAnnotation<number | undefined> = make("effect/testing/Retries", {
-  schema: Schema.UndefinedOr(Schema.Number),
-  initial: undefined,
-  combine: (self, that) => self ?? that
-})
-
-/**
- * How many times in a row a test has to pass, as `Test.repeats` set it
- * before it runs, the setting nearest to the test winning; `undefined` leaves
- * it to the settings of its run (`TestSettings`).
- *
- * @stability unstable
- * @category annotations
- * @since 4.1.8
- */
-export const repeats: TestAnnotation<number | undefined> = make("effect/testing/Repeats", {
-  schema: Schema.UndefinedOr(Schema.Number),
-  initial: undefined,
-  combine: (self, that) => self ?? that
-})
-
-/**
  * How many times a test was run again after failing (`Test.retries`),
  * rendered as `retried 2×` when it was.
  *

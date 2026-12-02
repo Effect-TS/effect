@@ -14,6 +14,7 @@ import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as Schema from "../Schema.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestResult from "./TestResult.ts"
+import * as TestSettings from "./TestSettings.ts"
 
 /**
  * A test of the tree of a run ({@link Discovered}), as it crosses a process
@@ -27,13 +28,16 @@ export const TestNode = Schema.TaggedStruct("Test", {
   id: Schema.String,
   labels: Schema.Array(Schema.String),
   selected: Schema.Boolean,
-  annotations: TestAnnotation.Encoded
+  annotations: TestAnnotation.Encoded,
+  settings: TestSettings.Overrides
 })
 
 /**
  * A test of the tree of a run ({@link Discovered}): its `id` and `labels`, as
- * its events carry them, whether the run selected it, and its annotations
- * known before it runs, such as its tags, as {@link TestStarted} carries them.
+ * its events carry them, whether the run selected it, its annotations known
+ * before it runs, such as its tags, as {@link TestStarted} carries them, and
+ * the settings it overrides over those of its run (`Test.timeout`,
+ * `Test.retries`, …).
  *
  * **Details**
  *
@@ -62,7 +66,7 @@ export const SuiteNode = Schema.TaggedStruct("Suite", {
   labels: Schema.Array(Schema.String),
   selected: Schema.Boolean,
   dynamic: Schema.optional(Schema.Boolean),
-  children: Schema.Array(Schema.suspend((): Schema.Codec<Node<TestAnnotation.Encoded>> => Node))
+  children: Schema.Array(Schema.suspend((): Schema.Codec<Node<TestAnnotation.Encoded>, unknown> => Node))
 })
 
 /**
@@ -95,7 +99,7 @@ export interface SuiteNode<out A = TestAnnotation.AnnotationMap>
  * @category events
  * @since 4.1.8
  */
-export const Node: Schema.Codec<Node<TestAnnotation.Encoded>> = Schema.Union([SuiteNode, TestNode])
+export const Node: Schema.Codec<Node<TestAnnotation.Encoded>, unknown> = Schema.Union([SuiteNode, TestNode])
 
 /**
  * A suite or a test of the tree of a run ({@link Discovered}).

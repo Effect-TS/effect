@@ -2,7 +2,7 @@ import { assert } from "@effect/vitest"
 
 import { Cause, Duration, Effect, Schema, Stream } from "effect"
 
-import { Test, TestAnnotation, type TestEvent, TestExecutor, type TestResult, TestSettings } from "effect/testing"
+import { Test, TestAnnotation, TestEvent, TestExecutor, type TestResult, TestSettings } from "effect/testing"
 
 // Runs specs with the given settings, and returns how each test ended
 const endedOf = (spec: Test.Spec<never>, settings: TestSettings.Overrides) =>
@@ -75,6 +75,22 @@ export default Test.register(function*() {
         { runs: 50, shrinks: 5 }
       )
       assert.deepStrictEqual(read, { ...TestSettings.defaults, runs: 50, shrinks: 5, timeout: Duration.seconds(1) })
+    }),
+    Test.test("a test's settings are on the tree it is discovered in, and cross a process boundary", function*() {
+      const events = yield* Stream.runCollect(TestExecutor.stream(
+        Test.suite("s", [
+          Test.test("t", Effect.void).pipe(Test.timeout("1 second"), Test.retries(2), Test.env({ A: "inner" }))
+        ]).pipe(Test.retries(5), Test.env({ A: "outer", B: "outer" }))
+      ))
+      const root = (events[0] as TestEvent.Discovered).root as TestEvent.SuiteNode
+      const node = root.children[0] as TestEvent.TestNode
+      const expected = { timeout: Duration.seconds(1), retries: 2, env: { A: "inner", B: "outer" } }
+      assert.deepStrictEqual(node.settings, expected)
+      const codec = Schema.toCodecJson(TestEvent.Node)
+      const crossed = Schema.decodeUnknownSync(codec)(
+        JSON.parse(JSON.stringify(Schema.encodeSync(codec)({ ...node, annotations: {} })))
+      )
+      assert.deepStrictEqual((crossed as TestEvent.TestNode<unknown>).settings, expected)
     }),
     Test.test("settings cross to workers as data", function*() {
       const codec = Schema.toCodecJson(TestExecutor.RunOptions)

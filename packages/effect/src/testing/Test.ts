@@ -143,9 +143,9 @@ export interface Dynamic<out R = never> extends Spec.Proto<R> {
 
 /**
  * A test: an `Effect` that runs it once and succeeds with a `TestResult.Success` or
- * fails with a `TestResult.Failure`, and the annotations known before it runs,
- * such as how often the runner runs it (`TestAnnotation.retries`,
- * `TestAnnotation.repeats`).
+ * fails with a `TestResult.Failure`, the annotations known before it runs, and
+ * the settings it overrides (`TestSettings`), which the aspects around it set
+ * and the runner applies over those of its run before it runs.
  *
  * @stability unstable
  * @category models
@@ -155,6 +155,7 @@ export interface Case<out R = never> extends Spec.Proto<R> {
   readonly _tag: "Case"
   readonly test: Effect.Effect<TestResult.Success, TestResult.Failure, R | Scope.Scope>
   readonly annotations: TestAnnotation.AnnotationMap
+  readonly settings: TestSettings.Overrides
 }
 
 /**
@@ -229,7 +230,8 @@ const SpecProto = {
         return {
           _id: "Spec",
           _tag: this._tag,
-          annotations: this.annotations
+          annotations: this.annotations,
+          settings: this.settings
         }
     }
   }
@@ -291,24 +293,28 @@ const makeDynamic = <R>(
 // `Failure`.
 const makeCase = <R>(
   test: Effect.Effect<TestResult.Success, TestResult.Failure, R>,
-  annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty
-): Spec<Exclude<R, Scope.Scope>> => make<Case<any>>({ _tag: "Case", test, annotations })
+  annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty,
+  settings: TestSettings.Overrides = {}
+): Spec<Exclude<R, Scope.Scope>> => make<Case<any>>({ _tag: "Case", test, annotations, settings })
 
 // The same test case with another `test` and `annotations`
 const updateCase = <R>(
   testCase: Case<any>,
   test: Effect.Effect<TestResult.Success, TestResult.Failure, R>,
   annotations: TestAnnotation.AnnotationMap = testCase.annotations
-): Spec<Exclude<R, Scope.Scope>> => makeCase(test, annotations)
+): Spec<Exclude<R, Scope.Scope>> => makeCase(test, annotations, testCase.settings)
 
 // -----------------------------------------------------------------------------
 // Settings
 // -----------------------------------------------------------------------------
 
-// An aspect that changes the settings of each test beneath, which the test
-// reads when it runs. The aspect nearest to a test changes them last, so it wins.
-const setting = (f: (settings: TestSettings.Settings) => TestSettings.Settings): Aspect =>
-  each((test) => Effect.updateService(test, TestSettings.CurrentSettings, f))
+// An aspect that overrides settings of each test beneath, where the test does
+// not override them already: the aspect nearest to a test wins
+const setting = (overrides: TestSettings.Overrides): Aspect => (self) =>
+  transform(self, {
+    test: (testCase) =>
+      makeCase(testCase.test, testCase.annotations, TestSettings.override(overrides, testCase.settings))
+  })
 
 // -----------------------------------------------------------------------------
 // Tests
@@ -846,10 +852,7 @@ export const each = <RReq = never>(
  * @category aspects
  * @since 4.1.8
  */
-export const timeout = (duration: Duration.Input): Aspect => {
-  const value = Duration.fromInputUnsafe(duration)
-  return setting((settings) => ({ ...settings, timeout: value }))
-}
+export const timeout = (duration: Duration.Input): Aspect => setting({ timeout: Duration.fromInputUnsafe(duration) })
 
 /**
  * Sets how many more times each test beneath runs after it fails.
@@ -858,18 +861,14 @@ export const timeout = (duration: Duration.Input): Aspect => {
  *
  * The setting nearest to a test wins over its suite's and its run's
  * (`TestSettings`). Each run starts with a fresh `Scope` and services, and
- * the result keeps what the deciding run recorded. The setting is the
- * test's `TestAnnotation.retries`, and the retries made are counted in
+ * the result keeps what the deciding run recorded. Retries are counted in
  * `TestAnnotation.retried`.
  *
  * @stability unstable
  * @category aspects
  * @since 4.1.8
  */
-export const retries = (count: number): Aspect => {
-  const value = Math.max(0, Math.floor(count))
-  return (self) => annotate(self, TestAnnotation.retries, value)
-}
+export const retries = (count: number): Aspect => setting({ retries: Math.max(0, Math.floor(count)) })
 
 /**
  * Sets how many times in a row each test beneath has to pass.
@@ -877,18 +876,14 @@ export const retries = (count: number): Aspect => {
  * **Details**
  *
  * The setting nearest to a test wins over its suite's and its run's
- * (`TestSettings`). Each run starts afresh, as a retry does. The setting is
- * the test's `TestAnnotation.repeats`, and the extra runs are counted in
- * `TestAnnotation.repeated`.
+ * (`TestSettings`). Each run starts afresh, as a retry does, and extra runs
+ * are counted in `TestAnnotation.repeated`.
  *
  * @stability unstable
  * @category aspects
  * @since 4.1.8
  */
-export const repeats = (count: number): Aspect => {
-  const value = Math.max(1, Math.floor(count))
-  return (self) => annotate(self, TestAnnotation.repeats, value)
-}
+export const repeats = (count: number): Aspect => setting({ repeats: Math.max(1, Math.floor(count)) })
 
 /**
  * Runs each test beneath again until it passes: {@link retries} without a
@@ -971,9 +966,9 @@ export const verify = <R0>(condition: Effect.Effect<unknown, unknown, R0>): Aspe
  *
  * **Details**
  *
- * It rewrites everything inside it, so `test.pipe(Test.timeout(d),
- * Test.failing())` treats a timeout as the expected failure. An ignored test
- * stays ignored.
+ * It rewrites everything inside it. A timeout of the test is a failure it can
+ * expect, wherever {@link timeout} sets it, as the timeout is a setting of the
+ * test. An ignored test stays ignored.
  *
  * @stability unstable
  * @category aspects
@@ -1054,8 +1049,7 @@ export const seed = (seed: number): Aspect => (self) => provide(self, TestRandom
  * @category aspects
  * @since 4.1.8
  */
-export const env = (variables: Record<string, string | null>): Aspect =>
-  setting((settings) => ({ ...settings, env: { ...settings.env, ...variables } }))
+export const env = (variables: Record<string, string | null>): Aspect => setting({ env: variables })
 
 /**
  * Sets how many values the property checks of each test beneath try
@@ -1066,7 +1060,7 @@ export const env = (variables: Record<string, string | null>): Aspect =>
  * @category aspects
  * @since 4.1.8
  */
-export const runs = (count: number): Aspect => setting((settings) => ({ ...settings, runs: count }))
+export const runs = (count: number): Aspect => setting({ runs: count })
 
 /**
  * Sets how many times the property checks of each test beneath shrink a
@@ -1077,7 +1071,7 @@ export const runs = (count: number): Aspect => setting((settings) => ({ ...setti
  * @category aspects
  * @since 4.1.8
  */
-export const shrinks = (count: number): Aspect => setting((settings) => ({ ...settings, shrinks: count }))
+export const shrinks = (count: number): Aspect => setting({ shrinks: count })
 
 /**
  * Runs the children of each group beneath one at a time.

@@ -181,29 +181,27 @@ export default Test.register(function*() {
 
     yield* Test.suite("timeout", function*() {
       yield* Test.test("fails the run in real time under a TestClock with a TimeoutError", function*() {
-        const failure = failureOf(yield* runCase(Test.test("slow", Effect.never).pipe(Test.timeout(10))))
-        assert.isTrue(Cause.isTimeoutError(Cause.squash(failure.cause)))
+        const { result } = yield* endedOf(Test.test("slow", Effect.never).pipe(Test.timeout(10)))
+        assert.isTrue(Cause.isTimeoutError(Cause.squash((result as TestResult.Failure).cause)))
       })
 
       yield* Test.test("returns without waiting for a body that cannot be interrupted", function*() {
-        const failure = failureOf(
-          yield* runCase(Test.test("stuck", Effect.uninterruptible(Effect.never)).pipe(Test.timeout(10)))
+        const { result } = yield* endedOf(
+          Test.test("stuck", Effect.uninterruptible(Effect.never)).pipe(Test.timeout(10))
         )
-        assert.isTrue(Cause.isTimeoutError(Cause.squash(failure.cause)))
+        assert.isTrue(Cause.isTimeoutError(Cause.squash((result as TestResult.Failure).cause)))
       })
 
       yield* Test.test("the timeout nearest to the test wins", function*() {
-        const slow = (spec: Test.Spec) => testCase(((spec as Test.Labeled).spec as Test.Multiple).specs[0])
-        const raised = Test.suite("s", [Test.test("t", Effect.sleep(30)).pipe(Test.timeout("1 second"))]).pipe(
-          Test.timeout(5)
-        )
+        // sleeps on the live clock, as timeouts run on it
+        const raised = Test.suite("s", [
+          Test.test("t", Effect.sleep(30)).pipe(Test.timeout("1 second"), Test.live)
+        ]).pipe(Test.timeout(5))
         const lowered = Test.suite("s", [Test.test("t", Effect.never).pipe(Test.timeout(5))]).pipe(
           Test.timeout("1 hour")
         )
-        const exitRaised = yield* TestClock.withLive(Effect.scoped(Effect.exit(slow(raised).test)))
-        assert.isTrue(Exit.isSuccess(exitRaised))
-        const exitLowered = yield* Effect.scoped(Effect.exit(slow(lowered).test))
-        assert.isTrue(Exit.isFailure(exitLowered))
+        assert.strictEqual((yield* endedOf(raised)).result._tag, "Succeeded")
+        assert.strictEqual((yield* endedOf(lowered)).result._tag, "Failed")
       })
     })
 
@@ -252,12 +250,9 @@ export default Test.register(function*() {
           Test.retries(5),
           Test.repeats(7)
         )
-        const { annotations } = testCase(((spec as Test.Labeled).spec as Test.Multiple).specs[0])
-        assert.strictEqual(TestAnnotation.get(annotations, TestAnnotation.retries), 1)
-        assert.strictEqual(TestAnnotation.get(annotations, TestAnnotation.repeats), 2)
-        assert.isUndefined(
-          TestAnnotation.get(testCase(Test.test("t", Effect.void)).annotations, TestAnnotation.retries)
-        )
+        const { settings } = testCase(((spec as Test.Labeled).spec as Test.Multiple).specs[0])
+        assert.deepStrictEqual(settings, { retries: 1, repeats: 2 })
+        assert.deepStrictEqual(testCase(Test.test("t", Effect.void)).settings, {})
       })
 
       yield* Test.test("each run starts with a scope and services of its own", function*() {
@@ -317,15 +312,20 @@ export default Test.register(function*() {
           false
         ],
         [
-          "a timeout inside it is the expected failure",
+          "a timeout is an expected failure",
           Test.test("t", Effect.never).pipe(Test.timeout(10), Test.failing()),
+          true
+        ],
+        [
+          "a timeout set around it is an expected failure too",
+          Test.test("t", Effect.never).pipe(Test.failing(), Test.timeout(10)),
           true
         ]
       ]
 
       for (const [label, spec, passes] of cases) {
         yield* Test.test(label, function*() {
-          assert.strictEqual(Exit.isSuccess(yield* runCase(spec)), passes)
+          assert.strictEqual((yield* endedOf(spec)).result._tag === "Succeeded", passes)
         })
       }
 
