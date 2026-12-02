@@ -122,15 +122,10 @@ type BrowserGlobal = {
   readonly importScripts?: unknown
 }
 
-interface ChannelNode {
-  f: (() => void) | undefined
-  next: ChannelNode | undefined
-}
-
 // Browsers clamp nested `setTimeout(f, 0)` calls to 4ms, so a fiber that
-// yields repeatedly would wait that long on every yield. Prefer the Prioritized
-// Task Scheduling API where available, then a shared `MessageChannel` in
-// browser contexts (e.g. WebKit/Safari, which lacks `scheduler.postTask`).
+// yields repeatedly would wait that long on every yield. The Prioritized Task
+// Scheduling API queues an unclamped task, in FIFO order with other tasks of
+// the same priority.
 const postTask = (scheduler: TaskScheduler, f: () => void) => {
   let cancelled = false
   scheduler.postTask(() => {
@@ -151,31 +146,32 @@ const postTask = (scheduler: TaskScheduler, f: () => void) => {
   }
 }
 
-const makeChannel = (Ctor: typeof MessageChannel) => {
-  const channel = new Ctor()
-  let head: ChannelNode | undefined
-  let tail: ChannelNode | undefined
+interface ChannelTask {
+  f: (() => void) | undefined
+  next: ChannelTask | undefined
+}
+
+// One shared `MessageChannel` for browsers without `postTask` (e.g. WebKit):
+// one message per task, run in FIFO order behind a sentinel head.
+const makeChannel = (channel: MessageChannel) => {
+  let head: ChannelTask = { f: undefined, next: undefined }
+  let tail = head
   channel.port1.onmessage = () => {
-    const node = head
-    if (node === undefined) return
-    head = node.next
-    if (head === undefined) tail = undefined
-    const f = node.f
-    node.f = undefined
+    head = head.next!
+    const f = head.f
+    head.f = undefined
     f?.()
   }
   return (f: () => void) => {
     channel.port2.postMessage(undefined)
-    const node: ChannelNode = { f, next: undefined }
-    if (tail === undefined) head = tail = node
-    else tail = tail.next = node
+    const task: ChannelTask = tail = tail.next = { f, next: undefined }
     return (): void => {
-      node.f = undefined
+      task.f = undefined
     }
   }
 }
 
-let channelCtor: typeof MessageChannel | undefined
+// Created on first use, so importing the module opens no port
 let postChannel: ((f: () => void) => () => void) | undefined
 
 const setTimer: (f: () => void) => () => void =
@@ -188,21 +184,15 @@ const setTimer: (f: () => void) => () => void =
     }
     : (f) => {
       const global = globalThis as BrowserGlobal
-      const scheduler = global.scheduler
-      if (typeof scheduler?.postTask === "function") return postTask(scheduler as TaskScheduler, f)
-      const Channel = global.MessageChannel
-      // Gate on browser globals so server runtimes without `setImmediate` (e.g.
-      // Cloudflare Workers) stay on `setTimeout` and keep global-scope fallback
-      // semantics without leaving an open port.
+      if (typeof global.scheduler?.postTask === "function") return postTask(global.scheduler as TaskScheduler, f)
+      // Only browsers take the channel: Cloudflare Workers lack `setImmediate`
+      // too, but their timers are unclamped and throw in global scope, which
+      // `setImmediate` below relies on to fall back to a microtask.
       if (
-        typeof Channel === "function" &&
-        ((typeof global.window === "object" && global.window !== null) || typeof global.importScripts === "function")
+        typeof global.MessageChannel === "function" &&
+        (typeof global.window === "object" || typeof global.importScripts === "function")
       ) {
-        if (channelCtor !== Channel) {
-          postChannel = makeChannel(Channel)
-          channelCtor = Channel
-        }
-        return postChannel!(f)
+        return (postChannel ??= makeChannel(new global.MessageChannel()))(f)
       }
       const timer = setTimeout(f, 0)
       return (): void => clearTimeout(timer)
