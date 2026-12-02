@@ -61,28 +61,38 @@ describe("FiberDiagnostics", () => {
   it.effect("unjoinedDefects reports unawaited defects, skips awaited ones, and filters with except", () =>
     Effect.gen(function*() {
       const diagnostics = FiberDiagnostics.makeUnsafe()
+      const gate = Deferred.makeUnsafe<void>()
       let lost: Fiber.Fiber<never> | undefined
+      let abandoned: Fiber.Fiber<never> | undefined
       const exit = yield* Effect.withSupervisor(
         Effect.gen(function*() {
           const joined = yield* Effect.forkChild(Effect.die("joined"))
           yield* Effect.exit(Fiber.join(joined))
-          lost = yield* Effect.forkDetach(Effect.die("lost"))
-          yield* Effect.yieldNow
+          lost = yield* Effect.forkDetach(Effect.die("lost"), { startImmediately: true })
+          abandoned = yield* Effect.forkDetach(
+            Deferred.await(gate).pipe(Effect.andThen(Effect.die("abandoned"))),
+            { startImmediately: true }
+          )
+          const joiner = yield* Effect.forkChild(Fiber.join(abandoned), { startImmediately: true })
+          yield* Fiber.interrupt(joiner)
           return yield* Effect.die("main")
         }),
         diagnostics
       ).pipe(Effect.exit)
       assert(exit._tag === "Failure")
+      yield* Deferred.succeed(gate, void 0)
+      yield* FiberDiagnostics.settle(diagnostics)
       const defects = yield* FiberDiagnostics.unjoinedDefects(diagnostics)
-      assert.strictEqual(defects.length, 2)
+      assert.strictEqual(defects.length, 3)
       assert.strictEqual(defects[0].fiberId, lost?.id)
+      assert.strictEqual(defects[2].fiberId, abandoned?.id)
       assert.deepStrictEqual(
         defects.map((entry) => Cause.findDefect(entry.cause)),
-        [Result.succeed("lost"), Result.succeed("main")]
+        [Result.succeed("lost"), Result.succeed("main"), Result.succeed("abandoned")]
       )
       assert.deepStrictEqual(
         yield* diagnostics.pipe(FiberDiagnostics.unjoinedDefects({ except: exit.cause })),
-        [defects[0]]
+        [defects[0], defects[2]]
       )
     }))
 
@@ -90,7 +100,14 @@ describe("FiberDiagnostics", () => {
     Effect.gen(function*() {
       const diagnostics = FiberDiagnostics.makeUnsafe()
       yield* Effect.withSupervisor(
-        Effect.forkDetach(Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))),
+        Effect.forkDetach(
+          Effect.promise(() =>
+            new Promise<void>((resolve) => {
+              if (typeof setImmediate === "function") setImmediate(resolve)
+              else setTimeout(resolve, 0)
+            })
+          )
+        ),
         diagnostics
       )
       yield* FiberDiagnostics.settle(diagnostics)

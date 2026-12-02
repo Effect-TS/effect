@@ -35,7 +35,7 @@
  * |:--|:--|:--|
  * | Any fiber `Running` | Busy | A long computation and a loop that only yields look the same. |
  * | None `Running`, some `Pending` | Waiting on I/O, a timer or a promise | Slow and stuck look the same; it may still finish. |
- * | All `Blocked` | No fiber can make progress on its own | A callback outside the fibers (for example `Stream.callback`, `Stream.fromEventListener`, or a `setTimeout` completing a `Deferred`) may still complete a `Queue` or `Deferred`. If none exists, this is a deadlock. Under `TestClock`, check `blockedOn` for a `TestClock` sleep latch. |
+ * | All `Blocked` | No observed fiber is running or pending | Every observed fiber is waiting on a known `blockedOn` primitive; a callback outside the fibers (for example `Stream.callback`, `Stream.fromEventListener`, or a `setTimeout` completing a `Deferred`) or an already-scheduled wake-up (such as from a `Queue` or `Semaphore`) may still unblock one. If none is outstanding, the fibers are deadlocked. Under `TestClock`, check `blockedOn` for a `TestClock` sleep latch. |
  *
  * **Example** (Listing the fibers of a program on a signal)
  *
@@ -96,7 +96,7 @@ import * as Cause from "./Cause.ts"
 import * as Duration from "./Duration.ts"
 import * as Effect from "./Effect.ts"
 import type * as Exit from "./Exit.ts"
-import * as Fiber from "./Fiber.ts"
+import type * as Fiber from "./Fiber.ts"
 import { dual } from "./Function.ts"
 import type * as Inspectable from "./Inspectable.ts"
 import { PipeInspectableProto } from "./internal/core.ts"
@@ -201,8 +201,9 @@ export interface Pending {
  *   is the same as before, nothing happened in between.
  * - `running`: live {@link Running} fibers.
  * - `blocked`: live {@link Blocked} fibers. When it is the only nonzero
- *   count, no fiber can make progress on its own — it is a deadlock unless an
- *   external callback completes one of the awaited primitives.
+ *   count, every observed fiber is waiting on a known primitive — no fiber is
+ *   currently running, though an already-scheduled wake-up (for example from a
+ *   Queue or Semaphore) or an external callback may still unblock one.
  * - `pending`: live {@link Pending} fibers.
  *
  * @stability experimental
@@ -259,7 +260,6 @@ interface LiveRecord {
 interface FiberDiagnosticsImpl extends FiberDiagnostics {
   // in start order
   readonly live: Map<AnyFiber, LiveRecord>
-  readonly awaited: WeakSet<AnyFiber>
   readonly defects: Array<UnjoinedDefect>
   started: number
   changes: number
@@ -267,7 +267,19 @@ interface FiberDiagnosticsImpl extends FiberDiagnostics {
 
 const maxDefects = 100
 
-const isCollection = (u: object): u is Iterable<unknown> => Array.isArray(u) || u instanceof Set
+const isAwaited = (live: Map<AnyFiber, LiveRecord>, fiber: AnyFiber): boolean => {
+  for (const record of live.values()) {
+    const blockedOn = record.blockedOn
+    if (blockedOn === undefined) continue
+    if (blockedOn === fiber) return true
+    if (blockedOn instanceof Set) {
+      if (blockedOn.has(fiber)) return true
+    } else if (Array.isArray(blockedOn) && blockedOn.includes(fiber)) {
+      return true
+    }
+  }
+  return false
+}
 
 const Proto = {
   [TypeId]: TypeId,
@@ -285,7 +297,7 @@ const Proto = {
   onEnd(this: FiberDiagnosticsImpl, fiber: AnyFiber, exit: Exit.Exit<unknown, unknown>) {
     if (!this.live.delete(fiber)) return
     this.changes++
-    if (exit._tag === "Success" || this.awaited.has(fiber) || !Cause.hasDies(exit.cause)) return
+    if (exit._tag === "Success" || !Cause.hasDies(exit.cause) || isAwaited(this.live, fiber)) return
     if (this.defects.length === maxDefects) this.defects.shift()
     this.defects.push({ fiberId: fiber.id, cause: exit.cause })
   },
@@ -298,10 +310,6 @@ const Proto = {
     } else {
       record.tag = "Blocked"
       record.blockedOn = blockedOn
-      if (Fiber.isFiber(blockedOn)) this.awaited.add(blockedOn)
-      else if (isCollection(blockedOn)) {
-        for (const member of blockedOn) if (Fiber.isFiber(member)) this.awaited.add(member)
-      }
     }
     this.changes++
   },
@@ -329,7 +337,6 @@ const Proto = {
 export const makeUnsafe = (): FiberDiagnostics => {
   const self = Object.create(Proto)
   self.live = new Map()
-  self.awaited = new WeakSet()
   self.defects = []
   self.started = 0
   self.changes = 0
@@ -581,6 +588,11 @@ export const settle: (self: FiberDiagnostics) => Effect.Effect<void> = Effect.fn
   }
 )
 
+const monotonicNow = (): number =>
+  typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now()
+
 /**
  * Calls `onStall` with a {@link snapshot} once nothing has happened for
  * `quietFor` while fibers are alive: no fiber started, blocked, resumed or
@@ -639,14 +651,15 @@ export const watch: {
       const tracker = impl(self)
       const quietFor = Duration.toMillis(options.quietFor)
       let seen = tracker.changes
-      let since = Date.now()
+      let since = monotonicNow()
       let stalled = false
       const handle = setInterval(() => {
+        const now = monotonicNow()
         if (tracker.changes !== seen) {
           seen = tracker.changes
-          since = Date.now()
+          since = now
           stalled = false
-        } else if (!stalled && tracker.live.size > 0 && Date.now() - since >= quietFor) {
+        } else if (!stalled && tracker.live.size > 0 && now - since >= quietFor) {
           stalled = true
           options.onStall(snapshotUnsafe(self))
         }
