@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Sanitize `MessageLog` codec output through `MessageLog.structural` so cyclic or otherwise unserializable values under `Schema.Any` become placeholders instead of interrupting batch delivery or failing entry size caps.
+Fix `MessageLog` encoding so cyclic references in `Schema.Any` values appear as placeholders in DevTools. Serializable sibling fields and subsequent batch entries still reach DevTools.

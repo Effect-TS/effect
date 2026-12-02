@@ -1478,7 +1478,7 @@ export const makeEncoder = (options?: {
       encoders.set(schema, encode)
     }
     try {
-      // A Schema such as `Schema.Any` passes a value through, so the result goes through `structural` too.
+      // `Schema.Any` can pass through values that JSON cannot serialize.
       return structural(encode(value))
     } catch (error) {
       warn(id, String(error))
@@ -2207,7 +2207,7 @@ export const structural = (
         return { "~unserialisable": value.constructor.name }
       }
     }
-    // `fromEntries` keeps a key such as `__proto__` as an own key.
+    // Preserve `__proto__` as an own property.
     return Object.fromEntries(
       Object.keys(value as object).map((key) => [key, guarded(() => structural((value as any)[key], visited))])
     )
