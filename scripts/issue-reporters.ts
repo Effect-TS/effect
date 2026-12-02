@@ -123,26 +123,33 @@ const pullRequestQuery = `query($number: Int!, $after: String) {
   }
 }`
 
+const fetchPullRequest = async (number: number, graphql: Graphql): Promise<PullRequest> => {
+  const issues: Array<Issue> = []
+  let after: string | null = null
+  while (true) {
+    const { author, authorAssociation, closingIssuesReferences }: PullRequestPage =
+      (await graphql(pullRequestQuery, { number, after })).repository.pullRequest
+    issues.push(...closingIssuesReferences.nodes)
+    if (!closingIssuesReferences.pageInfo.hasNextPage) return { author, authorAssociation, issues }
+    after = closingIssuesReferences.pageInfo.endCursor
+  }
+}
+
+// GitHub rejects more than 100 concurrent requests (secondary rate limit)
+const concurrency = 10
+
 /** Fetches each pull request with all pages of its closing issues. */
 export const fetchPullRequests = async (
   numbers: ReadonlyArray<number>,
   graphql: Graphql
-): Promise<Map<number, PullRequest>> =>
-  new Map(
-    await Promise.all(numbers.map(async (number) => {
-      const issues: Array<Issue> = []
-      let after: string | null = null
-      while (true) {
-        const { author, authorAssociation, closingIssuesReferences }: PullRequestPage =
-          (await graphql(pullRequestQuery, { number, after })).repository.pullRequest
-        issues.push(...closingIssuesReferences.nodes)
-        if (!closingIssuesReferences.pageInfo.hasNextPage) {
-          return [number, { author, authorAssociation, issues }] as const
-        }
-        after = closingIssuesReferences.pageInfo.endCursor
-      }
-    }))
-  )
+): Promise<Map<number, PullRequest>> => {
+  const pullRequests = new Map<number, PullRequest>()
+  const queue = numbers.values()
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    for (const number of queue) pullRequests.set(number, await fetchPullRequest(number, graphql))
+  }))
+  return pullRequests
+}
 
 const github = (token: string): Graphql => async (query, variables) => {
   const response = await fetch("https://api.github.com/graphql", {

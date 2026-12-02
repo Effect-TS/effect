@@ -86,15 +86,14 @@ ${line(10961, "effect-bot")}
 })
 
 describe("fetchPullRequests", () => {
-  it("fetches later pages of closing issues", async () => {
-    const pages: Record<string, ReadonlyArray<Issue>> = {
-      "1:null": [issue(10, "first")],
-      "1:cursor": [issue(11, "second")],
-      "2:null": [issue(20, "other")]
-    }
-    const requests: Array<string> = []
-    const result = await fetchPullRequests([1, 2], async (_query, { after, number }) => {
-      requests.push(`${number}:${after}`)
+  it("fetches every page of closing issues with bounded concurrency", async () => {
+    const numbers = Array.from({ length: 242 }, (_, i) => i + 1)
+    let active = 0
+    let peak = 0
+    const result = await fetchPullRequests(numbers, async (_query, { after, number }) => {
+      peak = Math.max(peak, ++active)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      active--
       const hasNextPage = number === 1 && after === null
       return {
         repository: {
@@ -102,7 +101,7 @@ describe("fetchPullRequests", () => {
             author: { login: "effect-bot" },
             authorAssociation: "MEMBER",
             closingIssuesReferences: {
-              nodes: pages[`${number}:${after}`],
+              nodes: [issue(after === null ? (number as number) * 10 : 11, after === null ? "first" : "second")],
               pageInfo: { hasNextPage, endCursor: hasNextPage ? "cursor" : null }
             }
           }
@@ -110,7 +109,7 @@ describe("fetchPullRequests", () => {
       }
     })
     assert.deepStrictEqual(result.get(1)?.issues, [issue(10, "first"), issue(11, "second")])
-    assert.deepStrictEqual(result.get(2)?.issues, [issue(20, "other")])
-    assert.deepStrictEqual(requests.sort(), ["1:cursor", "1:null", "2:null"])
+    assert.deepStrictEqual([...result.keys()].sort((a, b) => a - b), numbers)
+    assert.isAtMost(peak, 10)
   })
 })
