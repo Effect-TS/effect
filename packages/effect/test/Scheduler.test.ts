@@ -247,8 +247,12 @@ describe("Scheduler", () => {
       assert.deepStrictEqual(order, ["d1", "d2", "d1-next"])
     })
 
-    it.each([undefined, {}])("falls back to a cancellable setTimeout (scheduler: %o)", (scheduler) => {
-      vi.stubGlobal("scheduler", scheduler)
+    it.each([
+      { scheduler: undefined },
+      { scheduler: {} },
+      { onmessage: null, MessageChannel: undefined }
+    ])("falls back to a cancellable setTimeout (%o)", (globals) => {
+      for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value)
       const setTimeout = vi.spyOn(globalThis, "setTimeout")
       const clearTimeout = vi.spyOn(globalThis, "clearTimeout")
       const dispatcher = new Browser.MixedScheduler().makeDispatcher()

@@ -169,7 +169,9 @@ const setTimer: (f: () => void) => () => void =
       // Pages and dedicated workers have `onmessage`; Cloudflare Workers do not, and
       // stay on timers, which are unclamped there and throw in global scope to
       // trigger the microtask fallback in `setImmediate` below.
-      if ("onmessage" in globalThis) return postTask(channel ??= makeChannel(), f)
+      if ("onmessage" in globalThis && typeof MessageChannel === "function") {
+        return postTask(channel ??= makeChannel(), f)
+      }
       const timer = setTimeout(f, 0)
       return (): void => clearTimeout(timer)
     }
