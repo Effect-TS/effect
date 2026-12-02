@@ -118,11 +118,9 @@ export const focusVisible = (element: Element): boolean => {
   }
 }
 
-// A key rings a focus the pointer made, but Chromium keeps a focus made with
-// `focusVisible: false` ringless, so remember whether the keyboard was used
-// last. A key sets it, ignoring shortcuts like the browser does. A press or a
-// ringless `focusWith` clears it, so the kit's ringless focus must go through
-// `focusWith`.
+// Chromium keeps focus set with `focusVisible: false` ringless after a key press,
+// so track keyboard input separately. Ringless focus must go through `focusWith`
+// to install these listeners and clear keyboard input on hover without a press.
 const lastInput = perDocument((document) => {
   const state = { keyboard: false }
   document.addEventListener("keydown", (event) => {

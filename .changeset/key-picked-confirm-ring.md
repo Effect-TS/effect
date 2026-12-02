@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Show a focus ring on the focus a kit component moves after a key press that follows pointer use, such as a `Dialog` opened by pressing Enter on a hovered menu item.
+Show a focus ring when `effect/ui/kit` components move focus after switching from pointer to keyboard input. For example, pressing Enter on a hovered menu item now shows a focus ring on the button focused in the dialog it opens.

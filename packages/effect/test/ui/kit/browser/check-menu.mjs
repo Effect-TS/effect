@@ -74,7 +74,6 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     keyboard
   )
 
-  // Chromium keeps the hovered item's focus ringless when a key is pressed.
   const mixed = await focusRings(page, url + "menu.html", [
     () => page.locator("#menu").click(),
     () => banana().hover(),
@@ -82,20 +81,20 @@ await run("menu", async ({ browser, expect, failures, url }) => {
   ])
   expect(
     ringed(mixed, true).includes("#first"),
-    "A key's pick from a pointer-opened menu draws a focus ring in the dialog the pick opens",
+    "Pressing Enter on a hovered menu item shows a focus ring in the dialog it opens",
     mixed
   )
 
-  // A hover's ringless focus outlasts the key before it.
   const hovered = await focusRings(page, url + "menu.html", [
     () => page.locator("#menu").click(),
     () => page.keyboard.press("ArrowDown"),
     () => banana().hover(),
+    // A scripted click opens the dialog without a pointerdown that would clear keyboard input.
     () => page.evaluate(() => document.getElementById("pick").click())
   ])
   expect(
     ringed(hovered, false).includes("#first"),
-    "A dialog the app opens after a key and then a hover draws no focus ring",
+    "Hovering after keyboard navigation leaves focus ringless in a dialog opened from state",
     hovered
   )
 
