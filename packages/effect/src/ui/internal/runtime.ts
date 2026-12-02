@@ -86,13 +86,22 @@ export interface Root {
 }
 
 /** @internal */
-export type Dispatched =
-  | { readonly _tag: "Updated"; readonly seq: number }
-  | { readonly _tag: "Failed"; readonly seq: number }
-  | {
-    readonly _tag: "Ignored"
-    readonly reason: "closed" | "waiting" | "frozen" | "unchanged"
+export type Dispatched = Renderer.Dispatched
+
+/** @internal */
+export const controlledInstance = (
+  root: Root,
+  inst: Instance | undefined
+): Renderer.ControlledInstance | undefined => {
+  const instance = inst && root.numberOf(inst)
+  return instance === undefined ? undefined : {
+    instance,
+    path: inst!.path,
+    component: inst!.component.definition.name,
+    message: inst!.component.definition.message,
+    dispatch: (message) => root.dispatch(inst!, message)
   }
+}
 
 /** @internal */
 export interface PaintState {
@@ -130,8 +139,8 @@ const bridge = (
   step: Recorder.Recording["step"],
   ownsHead: boolean
 ): Kernel.Host => ({
-  createElement: (tag, props) => {
-    const node = host.createElement(tag, props)
+  createElement: (tag, props, parent) => {
+    const node = host.createElement(tag, props, parent)
     if (tag.length === 4 && node?.nodeName === "FORM") {
       host.setEvents(node, View.noFields, () => false, View.noFields)
     }
@@ -177,14 +186,13 @@ const bridge = (
   },
   insert: (parent, node, before) => host.insertBefore(parent, node, before ?? undefined),
   remove: (_parent, node) => host.remove(node),
-  createContainer: host.createContainer === undefined
-    ? undefined
-    : () => host.createContainer!(),
   parentOf: (node) => host.parentOf(node),
   nextOf: (node) => host.nextOf(node) ?? null,
   commit: host.commit === undefined ? undefined : () => host.commit!(),
   controlled: host.controlled.size === 0 ? undefined : host.controlled,
   runsMounts: host.runsMounts,
+  visible: host.visible === undefined ? undefined : (node) => host.visible!(node),
+  fits: host.fits === undefined ? undefined : (parent, node) => host.fits!(parent, node),
   head: ownsHead && host.head !== undefined
     ? (head) => host.head!(head)
     : undefined,
@@ -541,9 +549,10 @@ const start = (
   let flushes = 0
   let inFlush = true
   const since = () => inFlush ? flushes : flushes + 1
-  const recording = messageLog.recorder === undefined
+  const recording = !logService.enabled || messageLog.recorder === undefined
     ? messageLog.silent
     : messageLog.recorder(logService, clock, session, component.definition.name)
+  const traced = recording === messageLog.silent ? undefined : recording
   let initCommands: ReadonlyArray<unknown> | undefined
   const hydrate = options?.hydrate
   const hot = options?.hot
@@ -617,6 +626,9 @@ const start = (
     flush: () => flushes,
     since,
     buildsPendingSince: building,
+    wake: () => {
+      if (kernelRoot !== undefined) Kernel.wake(kernelRoot.instance.tree)
+    },
     hydrated: () =>
       kernelRoot !== undefined &&
       hydrating?.adopts(kernelRoot.instance) === true,
@@ -661,10 +673,23 @@ const start = (
   )
   const fallback = options?.fallback
   let frozen = false
-  const queries = makeCell(ctx, options, server, (cache) => {
-    cache.onFetch((event) => {
-      if (!frozen) recording.tree({ _tag: "FetchStarted", ...event })
+  let recorded = traced === undefined
+    ? undefined
+    : new Map<queryCore.Cache, () => void>()
+  const recordFetch = (event: any) => {
+    if (!frozen) recording.tree({ _tag: "FetchStarted", ...event })
+  }
+  const onCache = recorded && ((cache: queryCore.Cache) => {
+    if (recorded === undefined || recorded.has(cache)) return
+    let live = true
+    const off = cache.onFetch(recordFetch, () => {
+      live = false
+      recorded?.delete(cache)
     })
+    if (live) recorded.set(cache, off)
+  })
+  const queries = makeCell(ctx, options, server, (cache) => {
+    onCache?.(cache)
     if (idle !== undefined) cache.onFetchEnd(idle.check)
     hydrating?.onCache(cache)
   })
@@ -720,6 +745,7 @@ const start = (
         log: record,
         slow: Context.get(ctx, services.SlowPhases)?.(ctx),
         onEmit: options?.onEmit,
+        onCache,
         schedule: (task) => {
           const run = recording.follow()
           executor.schedule(() => {
@@ -732,8 +758,10 @@ const start = (
             }
           })
         },
-        follow: recording.follow,
-        apart: recording.apart,
+        follow: traced?.follow,
+        apart: traced?.apart,
+        origin: traced?.origin,
+        under: traced?.under,
         unwired: true,
         report: reportTo(ctx, server?.failures),
         fallback: fallback === undefined ?
@@ -838,6 +866,8 @@ const start = (
         failed = Effect.die(error)
       }
       mounted.close()
+      for (const off of recorded?.values() ?? []) off()
+      recorded = undefined
       return Effect.andThen(awaitOwned, Effect.andThen(queries.dispose, failed))
     })
   }
@@ -854,8 +884,8 @@ const findIn = (
     ? undefined
     : findInRec(inst.rendered, born, numberOf)
   if (found !== undefined) return found
-  for (const entry of inst.kept?.children() ?? []) {
-    const found = findIn(entry.inst, born, numberOf)
+  for (const child of Kernel.unplaced(inst)) {
+    const found = findIn(child, born, numberOf)
     if (found !== undefined) return found
   }
   return undefined
@@ -882,6 +912,25 @@ const findInRec = (
 export const pending = (root: Root): ReadonlyArray<Pending> => pendingOf(root.instance as unknown as Kernel.Instance)
 
 /** @internal */
+export const pendingFetches = (root: Root): ReturnType<queryCore.Cache["pending"]> => {
+  const caches = new Set<queryCore.Cache>([root.cache])
+  const visit = (inst: Kernel.Instance): void => {
+    if (inst.closed) return
+    const cell = inst.env.ctx && Context.getOrUndefined(inst.env.ctx, queryCore.CacheKey)
+    if (cell !== undefined) caches.add(queryCore.loaded!.internals(cell as never))
+    if (inst.rendered !== undefined) visitRec(inst.rendered)
+    // A placed bound child is reached through the view.
+    for (const child of Kernel.unplaced(inst)) visit(child)
+  }
+  const visitRec = (rec: Kernel.Rec): void => {
+    if (rec.kids !== undefined) { for (const kid of rec.kids) visitRec(kid) }
+    else if (rec.v._tag === "Child") visit(rec.inst)
+  }
+  visit(root.instance as unknown as Kernel.Instance)
+  return Array.from(caches, (cache) => cache.pending()).flat()
+}
+
+/** @internal */
 export const loads = (root: Root): ReadonlyArray<Load> => loadsOf(root.instance as unknown as Kernel.Instance)
 
 const pendingOf = (
@@ -895,6 +944,8 @@ const pendingOf = (
     }
   }
   if (inst.rendered !== undefined) pendingIn(inst.rendered, out)
+  // A placed bound child is reached through the view.
+  for (const child of Kernel.unplaced(inst)) pendingOf(child, out)
   return out
 }
 
@@ -909,13 +960,16 @@ const loadsOf = (root: Kernel.Instance): Array<Load> => {
   // Stack entries are (mount path, Rec) pairs.
   const todo: Array<any> = []
   const enter = (inst: Kernel.Instance) => {
-    if (inst.kept !== undefined) {
-      const parked = inst.kept.parked()
-      for (let index = parked.length - 1; index >= 0; index--) {
-        todo.push(inst.path, parked[index])
+    if (inst.rendered !== undefined) todo.push(inst.path, inst.rendered)
+    // A bound child loads whether or not a view places it.
+    for (const entry of inst.bound?.entries.values() ?? []) {
+      const view = entry.home.v as View.Child<any, any>
+      if (lazy.isLazy(view.component) && lazy.stateOf(view.component)._tag === "Loading") {
+        out.push({ path: inst.path + "/" + segment(view), name: childName(view.component) })
+      } else if (entry.inst !== undefined && entry.placed === undefined && !entry.inst.closed) {
+        enter(entry.inst)
       }
     }
-    if (inst.rendered !== undefined) todo.push(inst.path, inst.rendered)
   }
   enter(root)
   while (todo.length > 0) {
@@ -930,11 +984,9 @@ const loadsOf = (root: Kernel.Instance): Array<Load> => {
     if (view._tag === "Outlet") {
       under = rec.inst.path + "/" + slotSegment(view.name)
     } else if (
-      view._tag === "Child" && lazy.isLazy(view.component) &&
+      view._tag === "Child" && view.bound === undefined && lazy.isLazy(view.component) &&
       lazy.stateOf(view.component)._tag === "Loading"
     ) {
-      // A kept child mounts under its holder.
-      if (view.alive !== undefined) under = rec.inst.path
       out.push({
         path: under + "/" + segment(view),
         name: childName(view.component)

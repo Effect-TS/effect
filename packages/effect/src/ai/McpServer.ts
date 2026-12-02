@@ -113,14 +113,18 @@ interface QueuedServerNotification {
   readonly requestLiveness?: { active: boolean } | undefined
 }
 
-const internalState = new WeakMap<object, {
+// An enumerable symbol lets object spread and `Object.create` wrappers share state.
+const stateKey = Symbol()
+interface ServerState {
   readonly core: McpCore.McpCore
   // Registers a skill's own file, skipping the check that reserves it for the skill.
   readonly addSkillFile: McpServer["Service"]["addResource"]
   readonly notifications: Queue.Dequeue<QueuedServerNotification>
   readonly notificationDelivery: { consumers: number; listChangeRevision: number; requestEndpoints: number }
   readonly globalMiddleware: Array<middleware.Fn<any, any, any>>
-}>()
+}
+type WithState = McpServer["Service"] & { [stateKey]: ServerState }
+const serverState = (server: McpServer["Service"]): ServerState => (server as WithState)[stateKey]
 
 // Request-scoped HTTP servers deliver a request's own notifications through
 // that request's server instead of the shared notification queue.
@@ -743,7 +747,7 @@ class MiddlewareImpl {
         yield* Effect.context<never>(),
         contextKey as any
       )!
-      const { globalMiddleware } = internalState.get(yield* McpServer)!
+      const { globalMiddleware } = serverState(yield* McpServer)
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           globalMiddleware.push(...stack)
@@ -1046,6 +1050,10 @@ const toolOutcome = (
  * Handlers use this service to register capabilities and resolve incoming MCP
  * requests.
  *
+ * Wrap this service with object spread or `Object.create` to override `addTool`
+ * or `addToolSource`. Toolkit and tool source registration call these members.
+ * Global middleware, skills, and transports use the wrapped server's shared state.
+ *
  * @stability unstable
  * @category services
  * @since 4.0.0
@@ -1072,6 +1080,11 @@ export class McpServer extends Context.Service<McpServer, {
       McpRequestContext
     >
   }) => Effect.Effect<void>
+  readonly addToolSource: (
+    options: ToolSourceOptions<McpRequestContext, McpRequestContext> & {
+      readonly services?: Context.Context<never> | undefined
+    }
+  ) => Effect.Effect<void>
   readonly callTool: (
     requests: typeof CallTool.payloadSchema.Type
   ) => Effect.Effect<CallToolResult, McpErrorBase | InternalError | InvalidParams, McpServerClient>
@@ -1282,7 +1295,7 @@ export class McpServer extends Context.Service<McpServer, {
         })
         return notifications.client["notifications/resources/list_changed"]({})
       })
-    const service = McpServer.of({
+    const service: WithState = {
       notifications: notifications.client,
       notifyElicitationComplete: ({ clientId, elicitationId }) =>
         withoutSharedConsumer() ? Effect.void : Deferred.make<void>().pipe(
@@ -1322,6 +1335,32 @@ export class McpServer extends Context.Service<McpServer, {
                 payload: call
               }),
               options.tool.name,
+              invocation
+            )
+        })
+        yield* notifications.client["notifications/tools/list_changed"]({})
+      }),
+      addToolSource: Effect.fnUntraced(function*(options) {
+        const { invoke, invokeList, visible } = makeInvoke(options.services, globalMiddleware)
+        yield* internalCore.tools.registerSource({
+          owns: options.owns ?? (() => true),
+          list: (invocation) =>
+            invokeList(options.list, invocation).pipe(
+              Effect.flatMap(Effect.filter((tool) => visible("tools/list", tool.name)(invocation))),
+              Effect.map(Arr.map(withAnnotationTitle))
+            ),
+          handle: (call, invocation) =>
+            toolOutcome(
+              invoke(
+                Effect.catchTag(
+                  Effect.suspend(() => options.call(call.name, call.arguments ?? {})),
+                  "NoSuchElementError",
+                  () => failHidden
+                ),
+                invocation,
+                { method: "tools/call", target: call.name, payload: call }
+              ),
+              call.name,
               invocation
             )
         })
@@ -1508,16 +1547,16 @@ export class McpServer extends Context.Service<McpServer, {
             hasMore: result.hasMore
           }
         }
-      })
-    })
-    internalState.set(service, {
-      core: internalCore,
-      addSkillFile: (options) => addResource(options, false),
-      notifications: notificationsQueue,
-      notificationDelivery,
-      globalMiddleware
-    })
-    return service
+      }),
+      [stateKey]: {
+        core: internalCore,
+        addSkillFile: (options) => addResource(options, false),
+        notifications: notificationsQueue,
+        notificationDelivery,
+        globalMiddleware
+      }
+    }
+    return McpServer.of(service)
   })
 
   /**
@@ -1965,7 +2004,7 @@ const runWithRuntime = Effect.fnUntraced(function*(
   let writeFromClient!: (clientId: number, message: RpcMessage.FromClientEncoded) => Effect.Effect<void>
   // Set when stdio stops, before RpcServer interrupts handlers; their interrupts are then treated as cancellations.
   let stdioStopped = false
-  const { core, notificationDelivery, notifications } = internalState.get(server)!
+  const { core, notificationDelivery, notifications } = serverState(server)
   const handlers = requestScoped?.handlers ?? (yield* runtime.installHandlers({
     core,
     subscribeServerNotifications: PubSub.subscribe(serverNotifications),
@@ -2847,6 +2886,15 @@ const mcpStdioSerialization = (
  * holding a session id can end that session, so authenticate requests in the
  * surrounding router.
  *
+ * `maxSessions` limits stateful HTTP sessions in memory (default `10_000`;
+ * `"unbounded"` disables eviction). At capacity, `initialize` evicts the least
+ * recently used idle sessions to make room. Requests with evicted ids receive `404`.
+ * Active POSTs protect their sessions until the response stream ends, including
+ * initialize responses. If no idle sessions remain, initialization can exceed
+ * the limit. Later `initialize` calls trim the surplus as sessions become idle.
+ * Numeric limits must be positive safe integers; other numbers fail layer
+ * construction with `IllegalArgumentError`.
+ *
  * Set `allowSubscriptions: false` to disable `v2026_07_28` subscriptions.
  * Discovery advertises `listChanged: false`, and `subscriptions/listen` returns
  * Method not found. Request-scoped progress and logs, legacy protocols, and
@@ -2866,7 +2914,7 @@ const mcpStdioSerialization = (
  * `layerHttp` always implements the single-endpoint Streamable HTTP topology.
  * Using `v2024_11_05` here is a custom compatibility transport for that
  * revision's schema. It does not implement the historical two-endpoint
- * HTTP+SSE transport, GET SSE, event resumption, or session expiry.
+ * HTTP+SSE transport, GET SSE, event resumption, or time-based session expiry.
  *
  * **Gotchas**
  *
@@ -2898,6 +2946,7 @@ export const layerHttp = <
   readonly cacheHints?: CacheHints | undefined
   readonly allowedOrigins?: ReadonlyArray<string> | undefined
   readonly allowSessionTermination?: boolean | undefined
+  readonly maxSessions?: number | "unbounded" | undefined
   readonly allowSubscriptions?: boolean | undefined
   readonly registrations?: Layer.Layer<RA, RE, RR> | undefined
 }): Layer.Layer<
@@ -2907,7 +2956,7 @@ export const layerHttp = <
   | RegistrationServices<RR>
   | HttpRouter.Request.From<"Requires", RemainingRequestServices<RR, ProvidedServices<Protocols, true>>>
 > => {
-  const runtime = McpRuntime.layer(options.protocols)
+  const runtime = McpRuntime.layer(options.protocols, options.maxSessions)
   return layerWithRuntime(options, "http").pipe(
     Layer.provide(layerMcpProtocolHttp(options)),
     Layer.provide(runtime),
@@ -2990,7 +3039,7 @@ export const layerHttpRequestScoped = <
     }
     const serverOptions = { ...options, cacheHints: yield* normalizeCacheHints(options.cacheHints) }
     const server = yield* McpServer
-    const { core, notificationDelivery } = internalState.get(server)!
+    const { core, notificationDelivery } = serverState(server)
     // Subscriptions are disabled, so handlers hold no per-request state and
     // read registrations from the shared core on every call. Request services
     // still take precedence over the layer context captured here.
@@ -3109,7 +3158,7 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
         const parsed = yield* Effect.result(
           Effect.flatMap(request.text, Schema.decodeEffect(Schema.UnknownFromJsonString))
         )
-        const admission = runtime.admitHttp(request.headers, parsed)
+        const admission = yield* runtime.admitHttp(request, parsed)
         if (admission._tag === "Rejected") {
           return admission.response
         }
@@ -3302,11 +3351,13 @@ const getJsonRpcProtocolVersion = (message: unknown): string | undefined => {
 
 const INTERNAL_TOOL_ERROR_MESSAGE = "Tool execution failed due to an internal server error."
 
-const toolErrorResult = (message: string): CallToolResult =>
-  new CallToolResult({
-    isError: true,
-    content: [{ type: "text", text: message }]
-  })
+const failureResult = (failure: unknown, content: CallToolResult["content"]): CallToolResult =>
+  McpProtocolInternal.toolErrorResult(
+    content,
+    Predicate.hasProperty(failure, "_tag") && Predicate.isString(failure._tag) && failure._tag !== ""
+      ? { kind: "failure", tag: failure._tag }
+      : { kind: "failure" }
+  )
 
 const toolResultContent = (encoded: unknown): CallToolResult["content"] =>
   encoded === undefined ? [] : [{ type: "text", text: JSON.stringify(encoded) }]
@@ -3385,13 +3436,18 @@ type ToolkitOptions<Tools extends Record<string, Tool.Any>, Names extends keyof 
  * client for input with an `input_required` result. Protocols without client
  * input reject it, as they do for `addTool`.
  *
+ * Tools whose success JSON Schema has a top-level `type: "string"` omit
+ * `outputSchema` and `structuredContent`, returning one plain-text block by
+ * default. Other schema roots, including `anyOf`, retain their protocol's
+ * output behavior. Wrap strings in a `Schema.Struct` for typed results.
+ *
  * A tool's `toModelOutput` supplies the `content` of successful calls while
- * `structuredContent` keeps the encoded result; parts an older protocol
- * revision cannot carry are sent as text. A `content` mapper takes precedence
- * over `toModelOutput`, converting the decoded success value to native MCP
- * blocks. Mapped tools omit `outputSchema` and successful calls omit
- * `structuredContent`. Failures bypass both. Use only block types supported by
- * the negotiated protocol revision in a `content` mapper.
+ * `structuredContent` keeps the encoded result of other tools; parts an
+ * older protocol revision cannot carry are sent as text. A `content` mapper
+ * takes precedence over `toModelOutput`, converting the decoded success value
+ * to native MCP blocks. Mapped tools omit `outputSchema` and successful calls
+ * omit `structuredContent`. Failures bypass both. Use only block types
+ * supported by the negotiated protocol revision in a `content` mapper.
  *
  * **Example** (Registering an image tool)
  *
@@ -3445,7 +3501,11 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
       ? Effect.failCause(failure.failure)
       : Effect.logError(cause).pipe(
         Effect.andThen(ErrorReporter.report(cause)),
-        Effect.as(toolErrorResult(INTERNAL_TOOL_ERROR_MESSAGE))
+        Effect.as(
+          McpProtocolInternal.toolErrorResult([{ type: "text", text: INTERNAL_TOOL_ERROR_MESSAGE }], {
+            kind: "internal"
+          })
+        )
       )
   }
   const registrations: Array<Parameters<typeof registry.addTool>[0]> = []
@@ -3479,12 +3539,10 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
             description: cause.message
           })
         }))
-    const failureResult = (encoded: unknown) =>
-      new CallToolResult({ isError: true, content: toolResultContent(encoded) })
     const declaredFailureResult = (error: unknown) =>
       error instanceof Error && error.message !== ""
-        ? Effect.succeed(toolErrorResult(error.message))
-        : Effect.map(encodeFailure(error), failureResult)
+        ? Effect.succeed(failureResult(error, [{ type: "text", text: error.message }]))
+        : Effect.map(encodeFailure(error), (encoded) => failureResult(error, toolResultContent(encoded)))
     const successResult = (structuredContent: unknown) =>
       new CallToolResult({
         isError: false,
@@ -3518,6 +3576,9 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
     }
     const content = options?.content
     const mapper = content && Object.hasOwn(content, tool.name) ? content[tool.name as Names] : undefined
+    const absentResult = isAbsentAst(SchemaAST.toEncoded(tool.successSchema.ast))
+    const successJsonSchema = mapper || absentResult ? undefined : toolJsonSchema(tool.successSchema, false)
+    const textResult = successJsonSchema?.type === "string"
     // Decoding copies a caller-owned raw schema, so later mutation does not change the descriptor.
     const inputSchema = rawJsonSchema === undefined
       ? toolJsonSchema(tool.parametersSchema, strict)
@@ -3533,7 +3594,7 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
       title,
       description: Tool.getDescription(tool),
       inputSchema: inputSchema as McpSchema.ToolJson,
-      outputSchema: mapper ? undefined : toolJsonSchema(tool.successSchema, false),
+      outputSchema: textResult ? undefined : successJsonSchema,
       annotations: {
         ...(title !== undefined ? { title } : undefined),
         readOnlyHint,
@@ -3583,38 +3644,39 @@ export const registerToolkit: <Tools extends Record<string, Tool.Any>, Names ext
                   })
                 )
               }
+              const encoded = absentResult ? undefined : result.encodedResult
               if (result.modelOutput !== undefined) {
                 const parts = result.modelOutput
                 return McpRequestContext.useSync(({ protocolVersion }) =>
                   new CallToolResult({
                     isError: false,
                     // Revisions that drop string structuredContent would also unquote a matching text block.
-                    structuredContent: result.result === undefined ||
-                        (typeof result.encodedResult === "string" && protocolVersion < "2026-07-28")
+                    structuredContent: textResult || encoded === undefined ||
+                        (typeof encoded === "string" && protocolVersion < "2026-07-28")
                       ? undefined
-                      : result.encodedResult,
+                      : encoded,
                     content: modelOutputContent(parts, protocolVersion)
                   })
                 )
               }
-              // An absent result, such as `Schema.Void`, has no structured form.
               return Effect.succeed(
-                result.result === undefined
+                encoded === undefined
                   ? new CallToolResult({ isError: false, content: [] })
-                  : successResult(result.encodedResult)
+                  : textResult && typeof encoded === "string"
+                  ? new CallToolResult({ isError: false, content: [{ type: "text", text: encoded }] })
+                  : successResult(encoded)
               )
             }
-            // Declared failures return their encoded payload, or request client input;
-            // anything else is classified by origin.
-            if (result.failureOrigin !== "handler") {
+            // The Toolkit also encodes undeclared AiError failures; route them through handleCause for scrubbing.
+            if (result.failureOrigin !== "handler" || !isDeclaredFailure(result.result)) {
               return Effect.failCause(Cause.annotate(
                 Cause.fail(result.result),
                 Context.make(Toolkit.FailureOrigin, result.failureOrigin ?? "result")
               ))
             }
-            return isDeclaredFailure(result.result) && isInputRequired(result.result)
+            return isInputRequired(result.result)
               ? Effect.succeed(result.result)
-              : Effect.succeed(failureResult(result.encodedResult))
+              : Effect.succeed(failureResult(result.result, toolResultContent(result.encodedResult)))
           }),
           Effect.catchCause(handleCause)
         ) as Effect.Effect<CallToolResult | McpSchema.InputRequired, InvalidParams, never>
@@ -3673,6 +3735,19 @@ const isStringArray = (array: ReadonlyArray<unknown>): boolean => {
   return true
 }
 
+const isAbsentAst = (ast: SchemaAST.AST, seen?: Set<SchemaAST.AST>): boolean => {
+  if (SchemaAST.isVoid(ast) || SchemaAST.isUndefined(ast)) return true
+  if (SchemaAST.isSuspend(ast)) {
+    const visited = seen ?? new Set<SchemaAST.AST>()
+    if (visited.has(ast)) return false
+    visited.add(ast)
+    const absent = isAbsentAst(ast.thunk(), visited)
+    visited.delete(ast)
+    return absent
+  }
+  return SchemaAST.isUnion(ast) && ast.types.length > 0 && ast.types.every((member) => isAbsentAst(member, seen))
+}
+
 // MCP requires an object root. A non-recursive root is compiled inline rather
 // than as a definition; a recursive root keeps its definition and the top-level
 // `$ref` is inlined.
@@ -3701,13 +3776,18 @@ const toolJsonSchema = (schema: Schema.Constraint, strict: boolean): JsonSchema.
  * client for input with an `input_required` result. Protocols without client
  * input reject it, as they do for `addTool`.
  *
+ * Tools whose success JSON Schema has a top-level `type: "string"` omit
+ * `outputSchema` and `structuredContent`, returning one plain-text block by
+ * default. Other schema roots, including `anyOf`, retain their protocol's
+ * output behavior. Wrap strings in a `Schema.Struct` for typed results.
+ *
  * A tool's `toModelOutput` supplies the `content` of successful calls while
- * `structuredContent` keeps the encoded result; parts an older protocol
- * revision cannot carry are sent as text. A `content` mapper takes precedence
- * over `toModelOutput`, converting the decoded success value to native MCP
- * blocks. Mapped tools omit `outputSchema` and successful calls omit
- * `structuredContent`. Failures bypass both. Use only block types supported by
- * the negotiated protocol revision in a `content` mapper.
+ * `structuredContent` keeps the encoded result of other tools; parts an
+ * older protocol revision cannot carry are sent as text. A `content` mapper
+ * takes precedence over `toModelOutput`, converting the decoded success value
+ * to native MCP blocks. Mapped tools omit `outputSchema` and successful calls
+ * omit `structuredContent`. Failures bypass both. Use only block types
+ * supported by the negotiated protocol revision in a `content` mapper.
  *
  * **Example** (Providing an image tool as a layer)
  *
@@ -3797,32 +3877,15 @@ export const registerToolSource = <RList = never, RCall = never>(
   options: ToolSourceOptions<RList, RCall>
 ): Effect.Effect<void, never, ToolSourceRequirements<RList | RCall>> =>
   Effect.gen(function*() {
+    const services = yield* Effect.context<never>()
     const registry = yield* McpServer
-    const { core, globalMiddleware } = internalState.get(registry)!
-    const { invoke, invokeList, visible } = makeInvoke(yield* Effect.context<never>(), globalMiddleware)
-    yield* core.tools.registerSource({
-      owns: options.owns ?? (() => true),
-      list: (invocation) =>
-        invokeList(options.list, invocation).pipe(
-          Effect.flatMap(Effect.filter((tool) => visible("tools/list", tool.name)(invocation))),
-          Effect.map(Arr.map(withAnnotationTitle))
-        ),
-      handle: (call, invocation) =>
-        toolOutcome(
-          invoke(
-            Effect.catchTag(
-              Effect.suspend(() => options.call(call.name, call.arguments ?? {})),
-              "NoSuchElementError",
-              () => failHidden
-            ),
-            invocation,
-            { method: "tools/call", target: call.name, payload: call }
-          ),
-          call.name,
-          invocation
-        )
+    // Preserve prototype methods and their original receiver.
+    yield* registry.addToolSource({
+      list: options.list as ToolSourceOptions<any>["list"],
+      call: (name, payload) => options.call(name, payload) as ReturnType<ToolSourceOptions<any, any>["call"]>,
+      owns: options.owns && ((name) => options.owns!(name)),
+      services
     })
-    yield* registry.notifications["notifications/tools/list_changed"]({})
   })
 
 /**
@@ -4281,7 +4344,7 @@ const registerSkillFiles: (options: SkillOptions) => Effect.Effect<void, Cause.I
     )
 
     const registry = yield* McpServer
-    const { addSkillFile, core, globalMiddleware } = internalState.get(registry)!
+    const { addSkillFile, core, globalMiddleware } = serverState(registry)
     const services = yield* Effect.context<never>()
     const annotations = options.annotations ?? Context.empty()
     const { invoke, visible } = makeInvoke(services, globalMiddleware)

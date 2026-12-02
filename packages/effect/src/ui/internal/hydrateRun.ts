@@ -7,7 +7,7 @@ import type * as View from "../View.ts"
 import { runCodec } from "./codecRun.ts"
 import * as Kernel from "./kernel.ts"
 import * as lazy from "./lazy.ts"
-import { segmentOf } from "./paths.ts"
+import { segment } from "./paths.ts"
 import * as queryCore from "./queryCore.ts"
 import { restored } from "./sharedRun.ts"
 import { type Decoded, decodePage } from "./stateCodec.ts"
@@ -138,7 +138,8 @@ export const make = (
     owner: Kernel.Instance,
     rec: Kernel.Rec,
     path: string,
-    found: { readonly state: unknown; readonly reported: unknown }
+    found: { readonly state: unknown; readonly reported: unknown },
+    component: unknown
   ) => () => void,
   shipped: Shipped = shippedOf(state)
 ): Hydration => {
@@ -152,32 +153,16 @@ export const make = (
   const started = new Map<string, Kernel.Instance>()
   const held = new Map<Kernel.Rec, string>()
   const drops = new Map<Kernel.Rec, readonly [Kernel.Instance, () => void]>()
+  // Placements of bound children that keep the server's nodes until the child starts, by its path:
+  // the child is served even when its module loads after the pass.
+  const placing = new Map<string, readonly [Kernel.Instance, Kernel.Rec]>()
   const owners: Array<Kernel.Instance> = []
-  const supplies = new WeakMap<Kernel.Instance, Saved>()
-  const claimed = new Set<string>()
-  const parked = new Set<Kernel.Instance>()
-  const given = new Map<string, Saved>()
-  const supplyOf = (
-    parent: Kernel.Instance,
-    path: string,
-    kept: boolean
-  ): Saved | undefined => {
-    const from = supplies.get(parent)
-    if (!kept) return from
-    if (claimed.has(path)) return undefined
-    claimed.add(path)
-    const base = from ?? (adopting.has(parent) ? state as Saved : undefined)
-    const byChild = base?.["~kept"]?.[parent.path]
-    const notes = byChild?.[path]
-    if (notes !== undefined) return notes
-    return base === state && deferred.has(path) ? undefined : base
-  }
   let hooked = false
   let active = adoption?.root
   let pass = true
   let resuming = false
   const serves = (owner: Kernel.Instance | undefined, path: string) =>
-    (owner === undefined ? pass : adopting.has(owner) && (pass || resuming)) &&
+    (owner === undefined ? pass : adopting.has(owner) && (pass || resuming || placing.has(path))) &&
     (deferred.size === 0 || !deferred.has(path)) &&
     Object.hasOwn(state, path)
   if (active !== undefined) use(host, active.host)
@@ -220,6 +205,28 @@ export const make = (
     shipped.cancelPending(false)
     settled()
   }
+  // Builds the held placement's child with the server's nodes, or drops them when `go` is undefined.
+  const resumePlace = (path: string, rec: Kernel.Rec, go?: () => void) => {
+    const range = adoption?.resume(rec.kids![0]!.node)
+    if (go !== undefined) {
+      const outer = active
+      const wasResuming = resuming
+      active = range
+      if (range !== undefined) use(host, range.host)
+      resuming = true
+      try {
+        go()
+      } finally {
+        resuming = wasResuming
+        active = outer
+        use(host, outer?.host ?? base)
+      }
+    }
+    placing.delete(path)
+    range?.done()
+    held.delete(rec)
+    finish()
+  }
   const fallback = host.hold
   ;(host as { hold: Kernel.Host["hold"] }).hold = (
     owner,
@@ -228,55 +235,28 @@ export const make = (
     component
   ) => {
     const view = rec.v as View.Child<any, any>
-    const path = (view.alive === undefined && at || owner.path) + "/" +
-      segmentOf(view.component, view.key)
+    const path = (at || owner.path) + "/" + segment(view)
     if (resuming && resumed.delete(rec)) return false
     const served = serves(owner, path)
-    if (view.alive === undefined) active?.child(path, served)
+    active?.child(path, served)
     // A served lazy child keeps the server's nodes while its module loads.
     const pending = lazy.isLazy(component)
-    if (pending && (!served || view.alive !== undefined)) return false
-    const from = served
-      ? state as Saved
-      : supplyOf(owner, path, view.alive !== undefined)
-    if (from?.[path] === undefined) {
+    if (pending && !served) return false
+    const from = state as Saved
+    if (!served || from[path] === undefined) {
       return fallback?.(owner, rec, at, component) === true
     }
-    let receiver: Kernel.Instance | undefined
-    for (
-      let above = view.alive === undefined ? undefined : at;
-      above !== undefined && above.length > owner.path.length;
-      above = above.slice(0, above.lastIndexOf("/"))
-    ) {
-      const env = started.get(above)?.env
-      if (
-        env !== undefined && env.ctx === undefined && env.cause === undefined
-      ) {
-        receiver = started.get(above)
-        break
-      }
-    }
-    const env = receiver?.env
-    const behind = receiver !== undefined
-    const away = served && view.alive !== undefined &&
-      active?.has(path) === false
-    const exit = behind || pending
-      ? undefined
-      : decode(component, from, path, shipped()?.lookup)
-    if (exit !== undefined && Exit.isExit(exit) && !away) {
-      if (!served && Exit.isFailure(exit)) {
-        return fallback?.(owner, rec, at, component) === true
-      }
-      if (!served) given.set(path, from)
+    const exit = pending ? undefined : decode(component, from, path, shipped()?.lookup)
+    if (exit !== undefined && Exit.isExit(exit)) {
       decoded.set(path, Exit.isSuccess(exit) ? exit.value : undefined)
       return false
     }
-    if (served && !away) active?.hold(path)
+    active?.hold(path)
     held.set(rec, path)
     const unwait = waits?.(owner, rec, path, {
       state: shipped()?.inline(component, from[path]) ?? from[path],
       reported: from["~reported"]?.[path]
-    })
+    }, component)
     const go = (exit: Exit.Exit<Decoded, unknown>) => {
       const tree = owner.tree
       drops.delete(rec)
@@ -286,7 +266,6 @@ export const make = (
         const range = adoption?.resume(placeholder)
         if (rec.inst === owner && !owner.closed && !tree.closed) {
           decoded.set(path, Exit.isSuccess(exit) ? exit.value : undefined)
-          if (!served) given.set(path, from)
           resumed.add(rec)
           const outer = active
           active = range
@@ -299,7 +278,6 @@ export const make = (
             active = outer
             use(host, outer?.host ?? base)
             decoded.delete(path)
-            given.delete(path)
           }
         }
         range?.done()
@@ -328,21 +306,7 @@ export const make = (
       }
       component.preload().then(loaded)
       drops.set(rec, [owner, loaded])
-    } else if (exit !== undefined) run(exit)
-    else {
-      let waiting = true
-      const wake = () => {
-        if (!waiting) return
-        waiting = false
-        if (rec.inst !== owner || receiver!.closed) return go(Exit.interrupt())
-        const exit = decode(component, from, path, shipped()?.lookup)
-        if (Exit.isExit(exit)) go(exit)
-        else exit.addObserver(go)
-      }
-      env!.waiting.push(() => owner.tree.schedule(wake))
-      ;(receiver!.closers ??= []).push(wake)
-      drops.set(rec, [owner, wake])
-    }
+    } else run(exit!)
     return true
   }
   return {
@@ -356,63 +320,89 @@ export const make = (
             ? (state["~status"] as Record<string, string> | undefined)
               ?.[inst.path] ?? "Ready"
             : undefined
-        const ended = tree.ended
-        tree.ended = (author, at) => {
-          ended?.(author, at)
-          claimed.add(at)
+        // A bound child whose served state decodes later starts once it has.
+        const defer = tree.defer
+        tree.defer = (owner, rec, path, component, go) => {
+          const outer = defer?.(owner, rec, path, component, go)
+          if (outer !== undefined || decoded.has(path) || !serves(owner, path)) return outer
+          const page = lazy.componentOf(component) as Kernel.Runnable | undefined
+          const first = page && decode(page, state, path, shipped()?.lookup)
+          if (first !== undefined && Exit.isExit(first)) {
+            decoded.set(path, Exit.isSuccess(first) ? first.value : undefined)
+            return undefined
+          }
+          let fiber = first
+          const key = {} as Kernel.Rec
+          held.set(key, path)
+          // A push as it decodes saves the server's state for it.
+          const unwait = waits?.(owner, rec, path, {
+            state: shipped()?.inline(component, (state as Saved)[path]) ?? (state as Saved)[path],
+            reported: (state as Saved)["~reported"]?.[path]
+          }, component)
+          const resume = (done: Exit.Exit<Decoded, unknown>) =>
+            tree.schedule(() => {
+              if (!held.delete(key)) return
+              unwait?.()
+              decoded.set(path, Exit.isSuccess(done) ? done.value : undefined)
+              resuming = true
+              try {
+                go()
+              } finally {
+                resuming = false
+                decoded.delete(path)
+              }
+              Kernel.flush(tree)
+              finish()
+            })
+          if (fiber !== undefined) fiber.addObserver(resume)
+          else {
+            // Decodes once its module loads.
+            ;(component as unknown as Component.Lazy.Any).preload().then(() => {
+              const page = lazy.componentOf(component) as Kernel.Runnable | undefined
+              if (page === undefined || !held.has(key)) return resume(Exit.interrupt())
+              const next = decode(page, state, path, shipped()?.lookup)
+              if (Exit.isExit(next)) resume(next)
+              else (fiber = next).addObserver(resume)
+            })
+          }
+          // The binding ends first: hydration no longer waits for it, nor for its decode to stop.
+          return () => {
+            if (!held.delete(key)) return
+            unwait?.()
+            fiber?.interruptUnsafe()
+            tree.schedule(finish)
+          }
+        }
+        tree.holdPlace = (owner, rec, path) => {
+          if (!serves(owner, path)) return false
+          active?.hold(path)
+          placing.set(path, [owner, rec])
+          held.set(rec, path)
+          return true
+        }
+        tree.resumePlace = (rec, go) => {
+          const path = held.get(rec)
+          if (path === undefined || placing.get(path)?.[1] !== rec) return go()
+          resumePlace(path, rec, go)
         }
         const work = tree.work
         tree.work = (idle) => {
           for (const [rec, [owner, drop]] of drops) {
             if (rec.inst !== owner) drop()
           }
+          for (const [path, [owner, rec]] of placing) {
+            if (rec.inst !== owner) resumePlace(path, rec)
+          }
           return work?.(idle) === true
         }
         const drawn = tree.drawn
-        tree.drawn = (kept, on) => {
-          drawn?.(kept, on)
-          const old = kept.rendered
-          const env = kept.env
-          if (
-            on && !pass && old !== undefined && adopting.has(kept) &&
-            env.ctx === undefined && env.cause === undefined
-          ) {
-            const at = tree.host.parentOf(Kernel.nodeOf(old))
-            kept.rendered = Kernel.create(kept, old.v)
-            if (at != null) Kernel.unplace(tree.host, at, old)
-            Kernel.release(kept, old)
-          }
-          if (on) parked.delete(kept)
-          else parked.add(kept)
+        tree.drawn = (inst, on) => {
+          drawn?.(inst, on)
           settled()
         }
       }
       let got: Decoded | undefined
-      if (!serves(inst.parent, path)) {
-        const from = given.get(path)
-        got = decoded.get(path)
-        given.delete(path)
-        decoded.delete(path)
-        if (from === undefined || got === undefined) return undefined
-        supplies.set(inst, from)
-        inst.results = got.results
-        // Not held: it's first shown after hydration, and its readers mount with it.
-        if (got.collected !== undefined) {
-          inst.owning = { collected: got.collected, held: false }
-        }
-        return {
-          model: got.model,
-          commands: first.commands,
-          events: noEvents,
-          lists: first.lists,
-          sends: first.sends
-        }
-      }
-      if (
-        (inst.at?.v as View.Child<any, any> | undefined)?.alive !== undefined
-      ) {
-        claimed.add(path)
-      }
+      if (!serves(inst.parent, path)) return undefined
       if (decoded.has(path)) {
         got = decoded.get(path)
         decoded.delete(path)
@@ -443,16 +433,7 @@ export const make = (
       }
     },
     adopts: (inst) => adopting.has(inst),
-    parked(inst) {
-      const paths = [inst.path + "/"]
-      for (let at: Kernel.Instance | undefined = inst; at; at = at.parent) {
-        if (at.under !== undefined) paths.push(at.under + "/")
-      }
-      for (const kept of parked) {
-        if (paths.some((path) => path.startsWith(kept.path + "/"))) return true
-      }
-      return false
-    },
+    parked: Kernel.away,
     held: () => [...held.values()],
     end() {
       pass = false

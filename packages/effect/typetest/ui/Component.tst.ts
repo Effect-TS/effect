@@ -455,14 +455,19 @@ describe("Component", () => {
     const todo = { id: "", title: "", done: false }
     const LazyTodo = Component.lazy("LazyTodo", () => Promise.resolve(TodoItem))
 
-    it("reads props, events, requirements and fallback result from the loaded component", () => {
+    it("reads props, events, requirements, queries and fallback result from the loaded component", () => {
       expect(LazyTodo).type.toBe<
         Component.Lazy<
           { readonly todo: typeof Todo.Type },
           typeof TodoItemEvents.Type,
-          SaveTodo
+          SaveTodo,
+          never,
+          Component.Queries<typeof TodoItem>
         >
       >()
+      expect<Component.Props<typeof LazyTodo>>().type.toBe<{ readonly todo: typeof Todo.Type }>()
+      expect<Component.Events<typeof LazyTodo>>().type.toBe<typeof TodoItemEvents.Type>()
+      expect<Component.Requirements<typeof LazyTodo>>().type.toBe<SaveTodo>()
       ParentDef.view((h) => {
         expect(
           LazyTodo(h, {
@@ -486,7 +491,7 @@ describe("Component", () => {
       })
     })
 
-    it("takes h, or the s of h.keepAlive with the key it checks", () => {
+    it("takes h", () => {
       const Plain = Component.define({
         name: "Plain",
         model: Schema.Null,
@@ -501,18 +506,18 @@ describe("Component", () => {
         "LazyPlain",
         () => Promise.resolve(Plain)
       )
-      expect(LazyPlain).type.toBe<Component.Lazy<{}, never>>()
+      expect(LazyPlain).type.toBe<
+        Component.Lazy<{}, never, never, never, Component.Queries<typeof Plain>>
+      >()
       ParentDef.view((h) =>
         h.el(
           "div",
           LazyPlain(h, { key: String(1) }),
-          h.keepAlive((s) => {
-            expect(LazyPlain(s, { key: "s", fallback: () => h.el("p") })).type
+          (() => {
+            expect(LazyPlain(h, { key: "s", fallback: () => h.el("p") })).type
               .toBe<View.Child<ParentMessage, never>>()
-            // @ts-expect-error A keep-alive child whose key isn't a literal needs a predicate
-            LazyPlain(s, { key: String(1) })
-            return LazyPlain(s, { key: "s" })
-          })
+            return LazyPlain(h, { key: "s" })
+          })()
         )
       )
     })

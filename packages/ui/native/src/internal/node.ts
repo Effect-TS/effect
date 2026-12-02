@@ -9,13 +9,6 @@ import type { NativeNode } from "../NativeHost.ts"
 export const surface: ViewKind = { viewName: "" }
 
 /**
- * The kind of the node holding a kept child out of the tree.
- *
- * @internal
- */
-export const container: ViewKind = { viewName: "" }
-
-/**
  * The root of the tree the node is in: a surface's root while mounted.
  *
  * @internal
@@ -26,8 +19,7 @@ export const rootOf = (n: NativeNode): NativeNode => {
 }
 
 /**
- * Whether the node is in a surface's tree, not removed or in a kept
- * container.
+ * Whether the node is in a surface's tree, not removed.
  *
  * @internal
  */
@@ -52,3 +44,11 @@ export const markDirty = (n: NativeNode | undefined) => {
  * @internal
  */
 export const isColor = /(^c|C)olor(Android)?$/
+
+// React Native 0.83 requires these `experimental_` names; 0.88 still accepts
+// them. Remove this mapping once the minimum peer version is above 0.83.
+/** @internal */
+export const experimentalProps: ReadonlyMap<string, string> = new Map(
+  ["backgroundImage", "backgroundSize", "backgroundPosition", "backgroundRepeat"]
+    .map((name) => [name, "experimental_" + name])
+)

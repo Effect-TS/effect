@@ -304,8 +304,9 @@ export interface Steps<C extends AnyComponent, Parts = never> extends Scene.Step
     >
   ): this
   /**
-   * Fires `event` on the window, as `fireDocument` does for
-   * `HtmlSubscription.onWindow`'s listeners.
+   * Fires `event` for `HtmlSubscription.onWindow` listeners, using the same
+   * dispatch rules as `fireDocument`. Missing `scroll` and `resize` payload
+   * fields default to `0`.
    */
   fireWindow<K extends keyof HtmlSubscription.WindowEvents>(
     event: K,
@@ -669,7 +670,7 @@ class StepsImpl extends internal.SceneCursor {
       (state) => {
         let out = state
         let heard = false
-        cancelled = fireGlobal.fire(event, given, (capture) => {
+        cancelled = fireGlobal.fire(target, event, given, (capture) => {
           const sub = out.declared().find((sub) => {
             const declared = globalEvents.listenerOf(sub)
             return declared !== undefined && declared.target === target &&

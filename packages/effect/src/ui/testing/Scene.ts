@@ -15,7 +15,9 @@
  * emits, and anything that crosses into one is a `Play`. A headless child's
  * parts render, but its `update` doesn't run, so a click on a part only the
  * child handles throws: test what the component does with the child's events
- * with `childEmit`, and that the part emits them in a `Play`. A child step
+ * with `childEmit`, and that the part emits them in a `Play`. A child the
+ * component binds with `children` takes child steps whether or not the
+ * view places it. A child step
  * names the child by its component, then by its key when it has one:
  * `childEmit(Listbox, event)`, `childEmit(TodoItem, "t1", event)`.
  *
@@ -114,9 +116,13 @@ export type MountedResult<D> = [Mount.Result<D>] extends [Component.Noop] ? []
  * @category models
  * @since 4.2.0
  */
-export interface Scene<Props, Model, Msg, Events, Ka extends boolean = false>
-  extends Shared.Record<Props, Model, Msg, Events, Ka>
-{
+export interface Scene<
+  Props,
+  Model,
+  Msg,
+  Events,
+  C = Shared.Record<Props, Model, Msg, Events>["component"]
+> extends Shared.Record<Props, Model, Msg, Events, C> {
   /**
    * Whether the interaction that made this record cancelled its event's
    * default, as the browser host would: its handler was set with
@@ -186,7 +192,7 @@ type EventsOf<Child> = Child extends Feature.Service<any, any, infer E> ? E
 /** A child a step names: a component, a headless component, a lazy component or a feature. */
 type ChildTarget = Component.Mountable.Any | Component.Headless.Any | Component.Lazy.Any | Feature.Any
 
-// The same union as `Steps.ts`'s, so `Scene.Steps.Any` extends `Steps.Steps.Any`.
+// Headless components use a separate overload that requires a stand-in `view`.
 type AnyComponent =
   | Component.Members<any, any, any, any, any, any, any, any>
   | Component.Members<any, any, any, never, any, any, any, any>
@@ -212,7 +218,7 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
     Component.Model<C>,
     Component.Message<C>,
     Component.Events<C>,
-    Component.KeepAliveOf<C>
+    Shared.RecordComponent<C>
   >
   /** Whether the last interaction cancelled its event's default, as `current.defaultPrevented` reports it. */
   readonly defaultPrevented: boolean
@@ -260,9 +266,11 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
    * **Details**
    *
    * `child` is the component, a provided copy of it, the lazy component or
-   * the feature service the child was rendered from. Throws when the view has no such
-   * child, or several, as two unkeyed children in different headless
-   * closures would be.
+   * the feature service the child was rendered from. A child the component
+   * binds with `children` is found whether or not the view places it, so an
+   * unplaced one emits as the runtime's does. Throws when neither the view
+   * nor `children` has such a child, or when the view has several, as two
+   * unkeyed children in different headless closures would be.
    */
   childEmit<
     Child extends ChildTarget
@@ -286,7 +294,8 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
    * branch of its `fallback`, or nothing without one, as the runtime's does,
    * and the step sends the message the parent's `onFailure` maps the failure
    * to, if any. The failure is passed as an `AsyncResult.Failure`. A message
-   * step.
+   * step. It finds a bound child the view doesn't place, as `childEmit` does,
+   * and a view that places it later shows the failure.
    */
   childFailure(
     child: ChildTarget,
@@ -359,11 +368,25 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
    */
   mounted<D extends MountTarget>(target: D, ...result: MountedResult<D>): this
   /**
+   * Like `mounted(target, ...result)`, restricted to mounts on the element selected
+   * by `locator`. The locator must match exactly one element.
+   */
+  mounted<D extends MountTarget>(
+    locator: Locator.Locator,
+    target: D,
+    ...result: MountedResult<D>
+  ): this
+  /**
    * Asserts that exactly one mount is `mount`: the same definition, with the
    * args the view last rendered equal to its args. It acknowledges the mount
    * as running.
    */
   expectMount(mount: Mount.Any): this
+  /**
+   * Like `expectMount(mount)`, restricted to mounts on the element selected
+   * by `locator`. The locator must match exactly one element.
+   */
+  expectMount(locator: Locator.Locator, mount: Mount.Any): this
 
   /** Asserts on the elements `locator` matches in the current view. */
   expect(locator: Locator.Locator): Expect<this>

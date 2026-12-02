@@ -153,10 +153,10 @@ export interface HostMount<Node> {
  * as given and passes that same value back to `dispatch`, never calling or
  * copying it.
  *
- * `createElement` gets the element's props, for options fixed at
- * construction. It must not change or keep the record. `setProp` still sets
- * each prop after the children are placed, and a changed prop never rebuilds
- * the node: give the element a new `key` to remount it.
+ * `createElement` gets props for construction options and an optional parent
+ * for context such as namespaces. It must not change or keep the props record.
+ * `setProp` sets each prop after the children are placed. Changing a prop
+ * never rebuilds the node; give the element a new `key` to remount it.
  *
  * `elements` lists the vocabularies the host shows, by name, or is `"any"`.
  * `controlled` lists the properties re-applied after every patch, since the
@@ -182,9 +182,15 @@ export interface HostMount<Node> {
  * `hydration` lets the renderer read nodes a server rendered, so a
  * hydrating mount adopts them. A host without it builds every node fresh.
  *
- * `createContainer` makes a node that holds the nodes of a kept child out of
- * the document, such as a `DocumentFragment`. It is never inserted. A host
- * without it fails the author of a child it keeps.
+ * `visible`, if given, says whether the host shows `node`: `false` when it
+ * or an ancestor is hidden, or it's off the host's tree. Key and paste
+ * Subscriptions skip an instance whose first node it hides. A host without
+ * it shows every placed node.
+ *
+ * `fits`, if given, says whether `node`, made under another parent, can move
+ * under `parent` as it is: `false` for an HTML element moving into an SVG
+ * one. A bound child moved where its nodes don't fit is drawn again there,
+ * keeping its Model. A host without it moves every node.
  *
  * `events`, if given, has the host read an element's events from the
  * renderer when an event fires, so the host stores nothing per element and
@@ -226,7 +232,11 @@ export interface HostMount<Node> {
  * @since 4.2.0
  */
 export interface Host<Node> {
-  createElement(tag: string, props: Readonly<Record<string, unknown>>): Node
+  createElement(
+    tag: string,
+    props: Readonly<Record<string, unknown>>,
+    parent?: Node | undefined
+  ): Node
   createText(text: string): Node
   setText(node: Node, text: string): void
   /**
@@ -275,8 +285,9 @@ export interface Host<Node> {
     | undefined
   readonly commit?: (() => void) | undefined
   readonly head?: ((head: any) => void) | undefined
+  readonly visible?: ((node: Node) => boolean) | undefined
+  readonly fits?: ((parent: Node, node: Node) => boolean) | undefined
   readonly hydration?: Hydration<Node> | undefined
-  readonly createContainer?: (() => Node) | undefined
   readonly removeChildren?:
     | ((parent: Node, nodes: ReadonlyArray<Node>) => void)
     | undefined
@@ -784,7 +795,7 @@ export interface Instance {
  * its nearest rendered ancestor, found with `Host.parentOf`.
  *
  * Returns `undefined` for the container, nodes outside it, nodes of a nested
- * root, nodes of parked `keepAlive` children, removed nodes, and every node
+ * root, nodes of unplaced bound children, removed nodes, and every node
  * once the root has closed. Without a `MessageLog`, instances are
  * unnumbered, so it always returns `undefined`.
  *
@@ -805,6 +816,76 @@ export const instanceAt = (
     component: owner!.component.definition.name
   }
 }
+
+/**
+ * Looks up a mounted component within `root` by the `instance` number in its
+ * `MessageLog` entries. Returns a handle for inspection and dispatch, or
+ * `undefined` if no mounted instance has that number.
+ *
+ * **Details**
+ *
+ * Without an enabled `MessageLog`, instances are unnumbered, so this returns
+ * `undefined`.
+ *
+ * @stability unstable
+ * @category inspection
+ * @since 4.2.0
+ */
+export const instance = (
+  root: Root<unknown, never, never>,
+  number: number
+): ControlledInstance | undefined => {
+  const live = root as unknown as runtime.Root
+  return runtime.controlledInstance(live, live.find(number))
+}
+
+/**
+ * A mounted component's metadata, message schema, and dispatch function.
+ *
+ * **Details**
+ *
+ * Running the effect returned by `dispatch` sends a message to this component
+ * in its own step, waiting for a view transition that blocks the component.
+ * The logged `Update` has source `{ _tag: "Dispatch" }`, as with the root's
+ * `send`. The effect returns the outcome described by `Dispatched`.
+ *
+ * Dispatch does not decode the message. Tools accepting JSON must decode it
+ * with the `message` schema first.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface ControlledInstance extends Instance {
+  /** The component's `message` Schema. */
+  readonly message: Schema.Top
+  /** Returns an effect that sends a message and reports the outcome. */
+  readonly dispatch: (message: unknown) => Effect.Effect<Dispatched>
+}
+
+/**
+ * The outcome of running a `ControlledInstance.dispatch` effect.
+ *
+ * **Details**
+ *
+ * `Updated` carries the `seq` of the logged `Update` entry. `Failed` carries
+ * the `seq` of the `Failed` entry logged when `update` threw.
+ *
+ * `Ignored` gives a reason: `closed`, `waiting` to adopt server nodes, or
+ * `frozen` means `update` did not run. `unchanged` means `update` ran but
+ * returned `undefined`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export type Dispatched =
+  | { readonly _tag: "Updated"; readonly seq: number }
+  | { readonly _tag: "Failed"; readonly seq: number }
+  | {
+    readonly _tag: "Ignored"
+    readonly reason: "closed" | "waiting" | "frozen" | "unchanged"
+  }
 
 /**
  * What `mount` requires for a root with vocabulary `V`: the vocabulary's host

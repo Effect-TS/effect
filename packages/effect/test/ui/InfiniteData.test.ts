@@ -150,6 +150,61 @@ describe("Infinite queries", () => {
     )
   })
 
+  it.effect("a load more under a live patch doesn't claim the invalidation refetch it held back", () => {
+    const app = makeApp()
+    const room = { room: "r" }
+    class Edit extends Command.Service<Edit>()("chat/Edit", {
+      args: {},
+      success: Schema.Void,
+      optimistic: () => [app.ListMessages.patch(room, (page) => page)]
+    }) {
+      static readonly layer = this.toLayer(() => Effect.sleep("20 millis"))
+    }
+    class Touch extends Command.Service<Touch>()("chat/Touch", {
+      args: {},
+      success: Schema.Void,
+      invalidates: () => [app.ListMessages.entry(room)]
+    }) {
+      static readonly layer = this.toLayer(() => Effect.void)
+    }
+    const ChatMessage = UiSchema.TaggedEnum({ Edit: {}, Touch: {}, More: {} })
+    const Chat = Html.component({
+      name: "Chat",
+      model: Schema.Struct({}),
+      message: ChatMessage,
+      queries: { messages: { query: app.ListMessages, args: () => room } }
+    }).make({
+      init: () => ({}),
+      update: ($, message) =>
+        ChatMessage.match(message, {
+          Edit: () => $.run(Edit.make({}).pipe(Command.asNoop)),
+          Touch: () => $.run(Touch.make({}).pipe(Command.asNoop)),
+          More: () => $.loadMore("messages")
+        }),
+      view: (h) => h.p(h.queries.messages._tag)
+    })
+    return run(
+      Layer.mergeAll(app.layer, Edit.layer, Touch.layer),
+      Effect.gen(function*() {
+        const root = yield* TestHost.mount(Chat, {})
+        yield* page
+        root.send(ChatMessage.Edit())
+        yield* TestHost.settle
+        // The later loadMore must not claim the pending invalidation.
+        root.send(ChatMessage.Touch())
+        yield* TestHost.settle
+        root.send(ChatMessage.More())
+        yield* TestHost.settle
+        yield* TestClock.adjust("20 millis")
+        yield* page
+        assert.deepStrictEqual(
+          root.fetches().map((fetch) => [fetch.trigger, fetch.page, fetch.watcher]),
+          [["watch", 0, "/Chat"], ["invalidation", 0, undefined], ["invalidation", 1, undefined]]
+        )
+      })
+    )
+  })
+
   it.effect("a list kept for changed args shows more as Loading until the new args' pages are here", () => {
     const app = makeApp()
     const RoomMessage = UiSchema.TaggedEnum({ Moved: { room: Schema.String } })

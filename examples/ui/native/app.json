@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "Effect UI Native",
+    "slug": "effect-ui-native",
+    "scheme": "effect-ui",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "plugins": [
+      "./plugins/withWorkspaceSources.cjs",
+      "./plugins/withPointerEvents.cjs"
+    ],
+    "android": {
+      "package": "dev.effect.ui.example"
+    },
+    "ios": {
+      "bundleIdentifier": "dev.effect.ui.example"
+    }
+  }
+}

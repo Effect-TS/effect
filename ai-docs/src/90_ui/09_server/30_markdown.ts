@@ -68,3 +68,8 @@ export const GuidePage = GuidePageNoDeps.pipe(
 // parser with `MarkdownParser.parseMarkdown(body, { islands: GuideIslands })`
 // on the server or in the browser. It throws a `ParseError`, so wrap it in
 // `Effect.try` where users write the source.
+//
+// To render supported Markdown even when the source contains unsupported syntax,
+// use `MarkdownParser.parseMarkdownLenient(answer, { islands: {} })`. It returns
+// `document`, `frontmatter` and line diagnostics in `problems`, recovering unsupported
+// syntax as text. Invalid option schemas still throw.

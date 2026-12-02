@@ -1,4 +1,4 @@
-import { Effect, type Exit, Layer, Redacted } from "effect"
+import { type Duration, Effect, type Exit, Layer, Redacted, Schedule } from "effect"
 import { HttpClient, type HttpClientError, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import type { CircuitBreaker, RateLimiter } from "effect/persistence"
 import { describe, expect, it } from "tstyche"
@@ -10,6 +10,7 @@ declare const breaker: CircuitBreaker.CircuitBreaker
 declare const classified: Effect.Effect<CircuitBreaker.Outcome, never, "Classifier">
 declare const failingClient: HttpClient.HttpClient.With<"error">
 declare const recoverNumber: (error: "error") => Effect.Effect<number>
+declare const responseSchedule: Schedule.Schedule<Duration.Duration, "error" | HttpClientResponse.HttpClientResponse>
 declare const recoverResponse: (error: "error") => Effect.Effect<HttpClientResponse.HttpClientResponse>
 
 describe("HttpClient", () => {
@@ -133,6 +134,14 @@ describe("HttpClient", () => {
         // @ts-expect-error Type '"both"' is not assignable to type '"errors-only" | "response-only" | "errors-and-responses" | undefined'
         HttpClient.retryTransient({ retryOn: "both" })
       )
+    })
+  })
+
+  describe("retryAfterAtMost", () => {
+    it("should preserve the schedule input type", () => {
+      expect(responseSchedule.pipe(Schedule.while(HttpClient.retryAfterAtMost("30 seconds")))).type.toBe<
+        Schedule.Schedule<Duration.Duration, "error" | HttpClientResponse.HttpClientResponse>
+      >()
     })
   })
 

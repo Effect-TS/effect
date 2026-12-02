@@ -68,6 +68,7 @@ import type * as Head from "../Head.ts"
 import * as controlled from "../internal/controlled.ts"
 import * as Executor from "../internal/executor.ts"
 import * as hostEvents from "../internal/hostEvents.ts"
+import * as queryCore from "../internal/queryCore.ts"
 import * as runtime from "../internal/runtime.ts"
 import * as services from "../internal/services.ts"
 import { keyOf } from "../internal/shared.ts"
@@ -297,10 +298,6 @@ export const makeHost = (): Renderer.Host<TestNode> & {
       operations.push(`create ${JSON.stringify(text)}`)
       return makeText(text, along)
     },
-    createContainer() {
-      operations.push("create container")
-      return makeElement("#container", along)
-    },
     setText(node, text) {
       operations.push(`text ${describe(node)} -> ${JSON.stringify(text)}`)
       ;(node as TestText).text = text
@@ -405,11 +402,9 @@ export interface TestHost {
   /** Adds a mounted tree to `pending` and `settle`, until the returned function is called. */
   readonly register: (tree: Tree) => () => void
   /** The settable `Query.Visibility` every mount gets. */
-  readonly visibility: Query.Signal & { readonly set: (value: boolean) => void }
+  readonly visibility: Query.SettableSignal
   /** The settable `Query.Connectivity` every mount gets. */
-  readonly connectivity: Query.Signal & {
-    readonly set: (value: boolean) => void
-  }
+  readonly connectivity: Query.SettableSignal
   /** The problems reported and not yet taken. */
   readonly problems: () => ReadonlyArray<Query.Problem.Any>
   /** Collects a problem. Every mount's cache reports here. */
@@ -677,8 +672,8 @@ export const layer = (options?: {
           trees.delete(tree)
         }
       },
-      visibility: Query.makeSignal(true),
-      connectivity: Query.makeSignal(true),
+      visibility: queryCore.makeTestSignal(),
+      connectivity: queryCore.makeTestSignal(),
       problems: () => problems.slice(),
       report,
       expectProblem: (tag) => {
@@ -760,6 +755,8 @@ export interface Root<out Model, in Msg, out Events, in Props = never> {
   readonly send: (message: Msg) => void
   /** Gives the root new props without remounting. */
   readonly setProps: (props: Props) => void
+  /** Looks up a mounted component by its logged instance number for inspection or dispatch. See `Renderer.instance`. */
+  readonly instance: (instance: number) => Renderer.ControlledInstance | undefined
   /** The events the root delivered, in order, as a parent's `onEmit` gets them. */
   readonly emitted: ReadonlyArray<Events>
   /** This mount's log entries, oldest first. */
@@ -931,7 +928,7 @@ export const register = (
         _tag: "Command",
         ...run
       })),
-      ...root.cache.pending().map((fetch): Pending => ({
+      ...runtime.pendingFetches(root).map((fetch): Pending => ({
         _tag: "Fetch",
         path: root.path,
         ...fetch
@@ -952,6 +949,7 @@ export const register = (
       model: root.model,
       send: root.send,
       setProps: root.setProps,
+      instance: (instance) => Renderer.instance(root, instance),
       emitted,
       log: entries,
       pending,
@@ -1404,7 +1402,9 @@ const formatEntry = (entry: MessageLog.Entry): string => {
     case "SendDropped":
       return `${head} ${entry.owner}`
     case "FetchStarted":
-      return `${head} ${entry.query} ${entry.logKey} (${entry.trigger}${entry.restart ? ", restart" : ""})`
+      return `${head} ${entry.query} ${entry.logKey} (${entry.trigger}${entry.empty ? ", empty" : ""}${
+        entry.restart ? ", restart" : ""
+      }${entry.watcher === undefined ? "" : `, ${entry.watcher}`})`
     default:
       return head
   }

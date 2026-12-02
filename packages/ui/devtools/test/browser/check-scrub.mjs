@@ -124,4 +124,29 @@ await run("scrub", async ({ browser, expect, failures, url }) => {
     "reversing after that leaves the panel in place, above the popover",
     { before, ...after }
   )
+
+  const shadowOnTop = await page.evaluate(async () => {
+    const host = document.body.appendChild(document.createElement("div"))
+    const shadow = host.attachShadow({ mode: "open" })
+    const source = host.appendChild(document.createElement("button"))
+    const cover = shadow.appendChild(document.createElement("div"))
+    cover.popover = "manual"
+    cover.style.cssText = "inset:0;margin:0;width:auto;height:auto"
+    const toggled = new Promise((resolve) =>
+      cover.addEventListener("toggle", resolve, { once: true })
+    )
+    cover.showPopover({ source })
+    await toggled
+    const frame = document.querySelector("iframe[data-effect-ui-devtools]")
+    const box = frame.getBoundingClientRect()
+    return document.elementFromPoint(
+      box.left + box.width / 2,
+      box.top + box.height / 2
+    ) === frame
+  })
+  expect(
+    shadowOnTop,
+    "the panel stays above a popover opened in a shadow root",
+    null
+  )
 })

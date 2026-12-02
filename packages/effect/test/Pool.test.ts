@@ -1284,8 +1284,10 @@ describe("Pool", () => {
       strictEqual(pool.state.usage, 0)
     }))
 
+  // Full GCs stall every concurrent test in the file, so run these on their own
   describe.skipIf(process.versions.bun !== undefined || process.versions.deno !== undefined)(
     "usage TTL retention",
+    { concurrent: false },
     () => {
       it.effect("releases invalidated resources while at minimum size", () =>
         Effect.gen(function*() {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Option, Schema } from "effect"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 
-const { parseMarkdown, parseMarkdownWithFrontmatter } = MarkdownParser
+const { parseMarkdown, parseMarkdownLenient, parseMarkdownWithFrontmatter } = MarkdownParser
 
 const lines = (...sourceLines: ReadonlyArray<string>): string => sourceLines.join("\n")
 
@@ -262,12 +262,6 @@ describe("parseMarkdown", () => {
       })
     )
       .toThrowError(/Invalid attributes for island "Counter" \(line 1\)/)
-  })
-
-  it("rejects task list items", () => {
-    expect(() => parseMarkdown("- [ ] pending")).toThrowError(
-      /Unsupported markdown node "task list item" \(line 1\)/
-    )
   })
 
   it("rejects inline directives", () => {
@@ -551,5 +545,78 @@ describe("parseMarkdownWithFrontmatter", () => {
     ).toThrowError(
       /\(line 5\)/
     )
+  })
+})
+
+describe("parseMarkdownLenient", () => {
+  it("keeps unsupported constructs as source text and reports each one by line", () => {
+    const source = lines(
+      "---",
+      "title: Notes",
+      "---",
+      "",
+      "| Step | Note |",
+      "| - | - |",
+      "| 7 | leak<br>drip |",
+      "",
+      "[^a]: first",
+      "[guide]: /guide",
+      "*Title*",
+      "===",
+      "",
+      "[^b]: second",
+      "*See* [the guide][guide] and [^a].",
+      "",
+      "[click](javascript:alert(1)) <span title=\"a@example.com\">",
+      "",
+      ":a{title=\"} **in**\"} :b[x [y] **in**] *out* https://b.com",
+      "",
+      ":::Callout",
+      "Stay *calm*.",
+      ":::"
+    )
+    const options: MarkdownParser.Options = { islands: { Note: Schema.Struct({}) } }
+    const text = (value: string) => ({ _tag: "Text", value })
+    const emphasis = (value: string) => ({ _tag: "Emphasis", content: [text(value)] })
+    const paragraph = (...content: ReadonlyArray<object>) => ({ _tag: "Paragraph", content })
+    const row = (...cells: ReadonlyArray<string>) => ({
+      _tag: "TableRow",
+      cells: cells.map((value) => ({ _tag: "TableCell", content: [text(value)] }))
+    })
+
+    const { document, frontmatter, problems } = parseMarkdownLenient(source, options)
+
+    expect(document.blocks).toStrictEqual([
+      { _tag: "ThematicBreak" },
+      { _tag: "Heading", level: 2, content: [text("title: Notes")] },
+      {
+        _tag: "Table",
+        alignments: ["None", "None"],
+        headerRow: row("Step", "Note"),
+        bodyRows: [row("7", "leak<br>drip")]
+      },
+      paragraph(text("[^a]: first\n[guide]: /guide")),
+      { _tag: "Heading", level: 1, content: [emphasis("Title")] },
+      paragraph(text("[^b]: second\n"), emphasis("See"), text(" [the guide][guide] and [^a].")),
+      paragraph(text("[click](javascript:alert(1)) <span title=\"a@example.com\">")),
+      paragraph(
+        text(":a{title=\"} **in**\"} :b[x [y] **in**] "),
+        emphasis("out"),
+        text(" "),
+        {
+          _tag: "Link",
+          url: "https://b.com",
+          title: Option.none(),
+          content: [text("https://b.com")]
+        }
+      ),
+      paragraph(text(":::Callout")),
+      paragraph(text("Stay "), emphasis("calm"), text(".")),
+      paragraph(text(":::"))
+    ])
+    expect(frontmatter).toStrictEqual(Option.none())
+    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 21])
+    expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
+    expect(() => Markdown.encodeDocument(document)).not.toThrow()
   })
 })

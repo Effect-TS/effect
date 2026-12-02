@@ -311,11 +311,11 @@ export function formatJson(input: unknown, options?: {
   readonly space?: number | string | undefined
 }): string {
   const ancestors: Array<object> = []
-  const sources = new WeakMap<object, object>()
+  let sources: WeakMap<object, object> | undefined
   return JSON.stringify(
     input,
     function(this: object, key: string, value: unknown) {
-      const original = Object.getOwnPropertyDescriptor(sources.get(this) ?? this, key)?.value
+      const original = Object.getOwnPropertyDescriptor(sources?.get(this) ?? this, key)?.value
       const redacted = hasProperty(original, symbolRedactable)
         ? redact(original)
         : redact(value)
@@ -343,7 +343,7 @@ export function formatJson(input: unknown, options?: {
         return current
       }
       const view = redactingView(current)
-      sources.set(view, current)
+      ;(sources ??= new WeakMap()).set(view, current)
       ancestors.push(view)
       return view
     },
@@ -351,9 +351,17 @@ export function formatJson(input: unknown, options?: {
   ) ?? "null"
 }
 
+// Annex B `__lookupGetter__` finds a getter without allocating a property
+// descriptor. Engines without it fall back to the descriptor.
+const lookupGetter: ((this: object, key: string) => unknown) | undefined = (Object.prototype as any).__lookupGetter__
+
 function hasGetter(object: object): boolean {
-  for (const key of Object.getOwnPropertyNames(object)) {
-    if (Object.getOwnPropertyDescriptor(object, key)?.get !== undefined) {
+  const keys = Object.getOwnPropertyNames(object)
+  for (let i = 0; i < keys.length; i++) {
+    const getter = lookupGetter !== undefined
+      ? lookupGetter.call(object, keys[i])
+      : Object.getOwnPropertyDescriptor(object, keys[i])?.get
+    if (getter !== undefined) {
       return true
     }
   }

@@ -18,6 +18,12 @@
  * of what the component did. A defect in `init` or `update` makes the step
  * throw, on the line that called it.
  *
+ * A child a story's component binds with `children` is reached without a
+ * view: `childEmit` and `childFailure` stand in for what it emits and how
+ * it fails, and `expectBound` checks what is bound, with what props. A
+ * child step names the child by its component, then by its key when it has
+ * one: `childEmit(Profile, event)`, `childEmit(Row, "a", event)`.
+ *
  * `check` generates messages and settlements, checks Schemas and an optional
  * invariant, and shrinks a failing story for replay.
  *
@@ -63,11 +69,14 @@
  * @since 4.2.0
  */
 import type * as Arbitrary from "../../Arbitrary.ts"
+import type * as Cause from "../../Cause.ts"
 import type * as Effect from "../../Effect.ts"
+import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Schema from "../../Schema.ts"
 import type * as Scope from "../../Scope.ts"
 import type * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
+import type * as Feature from "../Feature.ts"
 import * as search from "../internal/explore.ts"
 import * as replay from "../internal/replay.ts"
 import * as cursor from "../internal/steps.ts"
@@ -86,6 +95,22 @@ export type {
    * @since 4.2.0
    */
   AwaitedQuery,
+  /**
+   * The same type as `Steps.BoundExpected`, which defines it.
+   *
+   * @stability unstable
+   * @category models
+   * @since 4.2.0
+   */
+  BoundExpected,
+  /**
+   * The same type as `Steps.BoundInfo`, which defines it.
+   *
+   * @stability unstable
+   * @category models
+   * @since 4.2.0
+   */
+  BoundInfo,
   /**
    * The same type as `Steps.KeyedLoad`, which defines it.
    *
@@ -142,8 +167,8 @@ export interface Story<
   Msg,
   Events,
   Queries = { readonly [name: string]: unknown },
-  Ka extends boolean = false
-> extends Shared.Record<Props, Model, Msg, Events, Ka> {
+  C = Shared.Record<Props, Model, Msg, Events>["component"]
+> extends Shared.Record<Props, Model, Msg, Events, C> {
   readonly model: Model
   /**
    * The query results, beside the Model: what each query last
@@ -154,11 +179,20 @@ export interface Story<
   readonly queries: () => Queries
 }
 
+/** A child `children` binds: a component with a view, a lazy component or a feature. */
+type BoundTarget = Component.Mountable.Any | Component.Lazy.Any | Feature.Any
+
+/** The events a bound child emits: a component's, a lazy component's or a feature's. */
+type EventsOf<Child> = Child extends Feature.Service<any, any, infer E> ? E
+  : Child extends Component.Lazy.Members<any, infer E, any, never> ? E
+  : Component.Events<Child>
+
 // A component with no messages has `Msg = never`, and its `update` can't take `any`, so it needs its own member.
 // The same union as `Steps.ts`'s, so `Story.Steps.Any` extends `Steps.Steps.Any`.
 type AnyComponent =
   | Component.Members<any, any, any, any, any, any, any, any>
   | Component.Members<any, any, any, never, any, any, any, any>
+  | Component.Headless.Any
 
 /**
  * A cursor over one story. It has the steps every kind of test shares, from
@@ -215,7 +249,7 @@ export interface Steps<C extends AnyComponent> extends Shared.Steps<C> {
         Component.Queries<C>[K]
       >
     },
-    Component.KeepAliveOf<C>
+    Shared.RecordComponent<C>
   >
 
   /**
@@ -227,6 +261,37 @@ export interface Steps<C extends AnyComponent> extends Shared.Steps<C> {
       | Component.Message<C>
       | ((model: Component.Model<C>) => Component.Message<C>)
   ): this
+
+  /**
+   * Sends the message the binding's `onEmit` maps `event` from the bound
+   * child of `child` without a key to, if any. `child` types `event`. A
+   * message step.
+   *
+   * **Details**
+   *
+   * The child is looked up in what `children` binds for the current Model,
+   * props and query results, so a child no view places reaches `update` as
+   * the runtime's does. `child` is the component, the lazy component or the
+   * feature service the child is bound to. Throws when nothing binds such a
+   * child.
+   */
+  childEmit<Child extends BoundTarget>(child: Child, event: EventsOf<Child>): this
+  /**
+   * Sends the message the binding's `onEmit` maps `event` from the bound
+   * child of `child` at `key` to, if any. A message step.
+   */
+  childEmit<Child extends BoundTarget>(child: Child, key: string, event: EventsOf<Child>): this
+  /**
+   * Sends the message the binding's `onFailure` maps a failure of the bound
+   * child of `child` without a key to, if any. The failure is passed as an
+   * `AsyncResult.Failure` of `cause`. A message step.
+   */
+  childFailure(child: BoundTarget, cause: Cause.Cause<unknown>): this
+  /**
+   * Sends the message the binding's `onFailure` maps a failure of the bound
+   * child of `child` at `key` to, if any. A message step.
+   */
+  childFailure(child: BoundTarget, key: string, cause: Cause.Cause<unknown>): this
 
   /** The Model after the last step. */
   readonly model: Component.Model<C>
@@ -274,6 +339,34 @@ class StepsImpl extends cursor.Cursor {
         engine.dispatch(
           state,
           typeof message === "function" ? message(state.model) : message
+        )
+    )
+  }
+  childEmit(child: BoundTarget, ...args: ReadonlyArray<unknown>): this {
+    const [key, event] = args.length === 1 ? [undefined, args[0]] : args as [string, unknown]
+    return this.act(
+      "childEmit",
+      "message",
+      (state) =>
+        engine.dispatch(
+          state,
+          engine.findBound(state, child, key, this.name("childEmit")).child.onEmit(event)
+        )
+    )
+  }
+  childFailure(child: BoundTarget, ...args: ReadonlyArray<unknown>): this {
+    const [key, cause] = args.length === 1
+      ? [undefined, args[0] as Cause.Cause<unknown>]
+      : args as [string, Cause.Cause<unknown>]
+    return this.act(
+      "childFailure",
+      "message",
+      (state) =>
+        engine.dispatch(
+          state,
+          engine.findBound(state, child, key, this.name("childFailure")).child.onFailure?.(
+            AsyncResult.failure(cause)
+          )
         )
     )
   }
@@ -839,16 +932,16 @@ export const head: {
     model: Model,
     ...props: {} extends Props ? [props?: Props] : [props: Props]
   ): ReadonlyArray<View.HeadEntry<V>>
-  <Props, Model, Msg, Events, Ka extends boolean>(
-    record: Shared.Record<Props, Model, Msg, Events, Ka>
+  <Props, Model, Msg, Events>(
+    record: Shared.Record<Props, Model, Msg, Events, unknown>
   ): ReadonlyArray<unknown>
 } = (
-  self: AnyComponent | Shared.Record<any, any, any, any, boolean>,
+  self: AnyComponent | Shared.Record<any, any, any, any, any>,
   model?: unknown,
   props?: unknown
 ) => {
   if (!("pending" in self)) {
-    return self.head?.(model, props ?? {}, undefined) ?? []
+    return self.head?.(model, props ?? {}, undefined, engine.readsRecord(self as never, undefined)) ?? []
   }
   const state = cursor.stateOf.get(self)
   if (state === undefined) {
@@ -856,7 +949,12 @@ export const head: {
       "Story.head: the record didn't come from a Story or a Scene"
     )
   }
-  return state.component.head?.(state.model, state.props, state.results) ?? []
+  return state.component.head?.(
+    state.model,
+    state.props,
+    state.results,
+    engine.readsRecordAt(state)
+  ) ?? []
 }
 
 // ---------------------------------------------------------------------------
@@ -957,19 +1055,19 @@ export interface Replay<
  * such as a truncated Model, can't be decoded, and the error names the entry.
  *
  * A headless component, such as an owner of shared state, replays the same
- * way. Its type doesn't carry its Model or messages, so they're `unknown`.
+ * way, preserving the model and message types inferred by `make`. Annotating
+ * the component as `Component.Headless` without its model and message type
+ * arguments widens those types to `unknown`.
+ *
+ * To replay a mounted instance from a log, pass `entry.component` and
+ * `{ path: entry.path }`. The log does not preserve the component's type
+ * arguments, so the replay's model, messages, events and props are `unknown`.
  *
  * @stability unstable
  * @category replay
  * @since 4.2.0
  */
 export const fromLog: {
-  // First, so `Parameters<typeof Story.fromLog>` reads the full component's.
-  <Props, Events, Rcv>(
-    component: Component.Headless<Props, Events, unknown, unknown, Rcv>,
-    entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
-    options?: { readonly path?: string | undefined }
-  ): Replay<unknown, unknown, Events, {}, Props>
   <C extends AnyComponent>(
     component: C,
     entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
@@ -985,14 +1083,21 @@ export const fromLog: {
     },
     Component.Props<C>
   >
+  // Keep the fallback last to preserve inference for concrete components and
+  // let `Parameters<typeof fromLog>` use the broader signature.
+  (
+    component: Component.Mountable.Any | Component.Headless.Any,
+    entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
+    options?: { readonly path?: string | undefined }
+  ): Replay<unknown, unknown, unknown>
 } = (
-  component: AnyComponent | Component.Headless.Any,
+  component: Component.Mountable.Any | Component.Headless.Any,
   entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
   options?: { readonly path?: string | undefined }
 ) =>
   replay.replayLog(
     "Story.fromLog",
-    component as Component.Component<
+    component as unknown as Component.Component<
       string,
       any,
       any,

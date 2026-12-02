@@ -66,7 +66,7 @@ class Folding {
       let entries: ReadonlyArray<unknown> = none
       if (head !== undefined) {
         try {
-          entries = head(inst.model, inst.props, inst.results as never)
+          entries = head(inst.model, inst.props, inst.results as never, inst.look)
         } catch (error) {
           failed.push(inst, error)
           return undefined

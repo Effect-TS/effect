@@ -123,7 +123,12 @@ export class PgContainer extends Context.Service<PgContainer>()("test/PgContaine
         lifecycle(
           "new",
           "container-start",
-          () => new PostgreSqlContainer("postgres:14-alpine").withWaitStrategy(pgWaitStrategy()).start()
+          () =>
+            new PostgreSqlContainer("postgres:14-alpine")
+              // Tests don't require crash durability; skip fsync waits during table setup.
+              .withCommand(["postgres", "-c", "fsync=off"])
+              .withWaitStrategy(pgWaitStrategy())
+              .start()
         ),
       catch: (cause) => new ContainerError({ cause })
     }).pipe(Effect.tap((container) => marker(container.getId(), "container-started"))),

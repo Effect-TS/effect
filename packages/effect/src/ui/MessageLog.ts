@@ -45,6 +45,7 @@ import { canonical } from "./internal/queryCore.ts"
 import * as Recorder from "./internal/recorder.ts"
 import { getIndexSignatureKeys } from "./internal/schemaAST.ts"
 import { holdsRedacted, redactAST } from "./internal/schemaRedact.ts"
+import * as services from "./internal/services.ts"
 import * as sharedReads from "./internal/shared.ts"
 import type * as Query from "./Query.ts"
 import type * as Subscription from "./Subscription.ts"
@@ -451,35 +452,34 @@ export interface Unmounted extends InstanceBase {
 }
 
 /**
- * A keep-alive child that no view writes now, and that its predicate keeps, took
- * its nodes out of the document. It stays mounted: it takes messages and
- * query results, and its Commands and Subscriptions go on.
+ * A bound child that its parent's view no longer places dropped its nodes,
+ * when the flush that unplaced it ended. It stays mounted: it takes messages,
+ * props and query results, and its Commands and Subscriptions go on.
  *
  * **Details**
  *
- * A kept child shows nothing, contributes no head entries and no reports,
- * and its element mounts are stopped. A ref lookup inside it finds no node.
- * A child moved from one place to another in one render logs nothing.
- * `Drawn` ends the interval.
+ * An unplaced child runs no view, and the view-scoped children under it
+ * unmount with its nodes. A child moved from one place to another in one
+ * flush logs nothing. `Placed` ends the interval.
  *
  * @stability unstable
  * @category models
  * @since 4.2.0
  */
-export interface Kept extends InstanceBase {
-  readonly _tag: "Kept"
+export interface Unplaced extends InstanceBase {
+  readonly _tag: "Unplaced"
 }
 
 /**
- * A kept child was written again, put its nodes back in the document, and
- * started its element mounts again.
+ * A bound child was placed by its parent's view and drew its nodes: the
+ * first time, or after `Unplaced`.
  *
  * @stability unstable
  * @category models
  * @since 4.2.0
  */
-export interface Drawn extends InstanceBase {
-  readonly _tag: "Drawn"
+export interface Placed extends InstanceBase {
+  readonly _tag: "Placed"
 }
 
 /**
@@ -875,8 +875,10 @@ export interface SessionStarted extends Base {
  * `restart` marks a fetch that replaced an interrupted one, under the same
  * trigger. `inWindow` marks a fetch of a hydrated entry while the
  * fetch-free window is open. `stored: false` marks a fetcher call whose
- * result goes to `get` callers only. A caller that joins a fetch in flight
- * logs nothing.
+ * result goes to `get` callers only. `empty` is true when the entry held no
+ * current or previous `Success` when the fetch started. `watcher` is the path
+ * of the instance whose watch or `$.loadMore` started the fetch. A caller that
+ * joins a fetch in flight logs nothing.
  *
  * An infinite query logs each page it requests as its own entry: `page` is the
  * page's index, from 0, and `cursor` the cursor encoded by the list's
@@ -895,6 +897,8 @@ export interface FetchStarted extends Base {
   readonly restart: boolean
   readonly inWindow: boolean
   readonly stored: boolean
+  readonly empty: boolean
+  readonly watcher?: string
   readonly page?: number
   readonly cursor?: Schema.Json
   /** The parent span's trace id, absent when the fetch starts its own trace. */
@@ -921,8 +925,8 @@ export type InstanceEntry =
   | LayerFailed
   | Failed
   | Unmounted
-  | Kept
-  | Drawn
+  | Unplaced
+  | Placed
   | MountStarted
   | MountEnded
   | CommandStarted
@@ -1008,24 +1012,18 @@ export const memory = (
  * @category combinators
  * @since 4.2.0
  */
-export const fanoutAll = (logs: ReadonlyArray<MessageLog>): MessageLog => {
-  const enabled = logs.filter((log) => log.enabled)
-  return enabled.length === 0 ? noop : {
-    enabled: true,
-    record: (entry) => {
-      for (const log of enabled) log.record(entry)
-    }
-  }
-}
+export const fanoutAll: (logs: ReadonlyArray<MessageLog>) => MessageLog = messageLog.fanoutAll
 
 /**
  * A Layer that sends entries to every log the given Layers provide.
  *
  * **Details**
  *
- * The other services the Layers provide are kept, such as the
- * `BrowserHost.Controllables` that `DevTools.layer` provides. When two Layers
- * provide the same one, the later Layer's wins.
+ * Registers each mounted browser root with every distinct
+ * `BrowserHost.Controllables` registry the Layers provide, including the one
+ * from `DevTools.layer`. Registries are deduplicated by object identity.
+ * Other services are kept; when multiple Layers provide the same service,
+ * the later Layer's wins.
  *
  * @stability unstable
  * @category layers
@@ -1042,13 +1040,18 @@ export const fanout = <
 > =>
   Layer.effectContext(
     Effect.forEach(layers, (layer) => Layer.build(layer)).pipe(
-      Effect.map((built) =>
-        Context.add(
+      Effect.map((built) => {
+        const merged = Context.add(
           Context.mergeAll(...built),
           MessageLog,
           fanoutAll(built.map(Context.get(MessageLog)))
         )
-      )
+        // Keep the outer registry when none of these Layers provides one.
+        const controls = built.flatMap((context) => Context.getOrUndefined(context, services.Controllables) ?? [])
+        return controls.length === 0
+          ? merged
+          : Context.add(merged, services.Controllables, services.controllablesAll(controls))
+      })
     )
   ) as any
 
@@ -1063,7 +1066,7 @@ export const fanout = <
  * @category Wire
  * @since 4.2.0
  */
-export const wireVersion = 1
+export const wireVersion = 2
 
 /**
  * Where a log comes from, as `Hello` reports it.
@@ -1213,6 +1216,8 @@ export const Wire = Schema.Union([
     restart: Schema.Boolean,
     inWindow: Schema.Boolean,
     stored: Schema.Boolean,
+    empty: Schema.optionalKey(Schema.Boolean),
+    watcher: Schema.optionalKey(Schema.String),
     page: Schema.optionalKey(Schema.Number),
     cursor: Schema.optionalKey(Schema.Json),
     traceId: Schema.optionalKey(Schema.String),
@@ -1288,8 +1293,8 @@ export const Wire = Schema.Union([
     issued: Schema.optionalKey(IssuedWire)
   }),
   Schema.TaggedStruct("Unmounted", InstanceWire),
-  Schema.TaggedStruct("Kept", InstanceWire),
-  Schema.TaggedStruct("Drawn", InstanceWire),
+  Schema.TaggedStruct("Unplaced", InstanceWire),
+  Schema.TaggedStruct("Placed", InstanceWire),
   Schema.TaggedStruct("MountStarted", {
     ...InstanceWire,
     name: Schema.String,
@@ -1580,6 +1585,10 @@ export const makeEncoder = (options?: {
             restart: entry.restart,
             inWindow: entry.inWindow,
             stored: entry.stored,
+            empty: entry.empty,
+            ...(entry.watcher === undefined
+              ? undefined
+              : { watcher: entry.watcher }),
             ...(entry.page === undefined ? undefined : { page: entry.page }),
             ...(entry.cursor === undefined
               ? undefined
@@ -1668,8 +1677,8 @@ export const makeEncoder = (options?: {
           }
         case "LayerReady":
         case "Unmounted":
-        case "Kept":
-        case "Drawn":
+        case "Unplaced":
+        case "Placed":
           return { _tag: entry._tag, ...instanceBase(entry) }
         case "LayerFailed":
           return {
@@ -2361,7 +2370,7 @@ export const socket = (url: string, options?: {
     MessageLog,
     Effect.gen(function*() {
       const size = Math.max(1, options?.buffer ?? 1_000)
-      const outbox = yield* Queue.unbounded<string>()
+      let outbox: Queue.Enqueue<string> | undefined
       const replay: Array<Sent> = []
       // Frames that left `replay` and still hold live state.
       const sessions = new Map<string, Sent>()
@@ -2445,7 +2454,7 @@ export const socket = (url: string, options?: {
                 frame
               })
               if (replay.length > size) keep(replay.shift()!)
-              Queue.offerUnsafe(outbox, frame)
+              if (outbox !== undefined) Queue.offerUnsafe(outbox, frame)
             }
           }),
         { maxEntryBytes: options?.maxEntryBytes }
@@ -2462,18 +2471,25 @@ export const socket = (url: string, options?: {
         const ws = yield* Socket.makeWebSocket(url)
         const writer = yield* ws.writer
         const reader = yield* ws.reader
-        // What's queued is already in the replay buffer, so it's sent from there.
-        const backlog = yield* Effect.map(Queue.clear(outbox), replayed)
-        yield* Effect.forEach(backlog, (frame) => writer.write(frame), {
+        const queue = yield* Queue.unbounded<string>()
+        // Attach the queue and snapshot replay without yielding. Frames encoded
+        // during replay wait in the queue until replay finishes.
+        outbox = queue
+        yield* Effect.forEach(replayed(), (frame) => writer.write(frame), {
           discard: true
         })
         return yield* Effect.raceFirst(
           Effect.forever(
-            Effect.flatMap(Queue.take(outbox), (frame) => writer.write(frame))
+            Effect.flatMap(Queue.take(queue), (frame) => writer.write(frame))
           ),
           Effect.forever(reader.pull)
         )
-      }).pipe(Effect.scoped)
+      }).pipe(
+        Effect.scoped,
+        Effect.ensuring(Effect.sync(() => {
+          outbox = undefined
+        }))
+      )
 
       let warned = false
       yield* connection.pipe(

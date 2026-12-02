@@ -67,9 +67,9 @@ describe("Html", () => {
       expect(h.props).type.toBe<unknown>()
       return h.button.on("click", message).children("Save")
     }
-    const Field = <M, C extends View.Children<M>>(h: Html.H<M>, options: {
+    const Field = <M, C extends View.Children<M> = []>(h: Html.H<M>, options: {
       readonly label: string
-      readonly children: C
+      readonly children?: C
     }) => h.label.children(options.label, h.div.children(options.children))
     const SaveButton = Html.component({
       name: "SaveButton",
@@ -81,6 +81,8 @@ describe("Html", () => {
       update: ($) => $.model,
       view: (h) => {
         expect(Button<"Save">).type.not.toBeCallableWith(h, "Delete")
+        const empty = Field(h, { label: h.props.id })
+        expect<View.Requirements<typeof empty>>().type.toBe<never>()
         const clock = {} as View.Node<"Save", Clock>
         const logger = {} as View.Node<"Save", Logger>
         return Field(h, {

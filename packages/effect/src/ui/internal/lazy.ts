@@ -102,8 +102,7 @@ const variance = {
 /** @internal */
 export const make = (
   name: string,
-  load: () => Promise<Component.Mountable.Any>,
-  kept: Kernel.Keeper
+  load: () => Promise<Component.Mountable.Any>
 ): Component.Lazy.Any => {
   const preload = (): Promise<void> => {
     const state = self.state
@@ -130,15 +129,14 @@ export const make = (
     self.state = { _tag: "Loading", promise }
     return promise
   }
-  const call = (h: any, options: child.Options) => child.make(self, options, h["~alive"])
+  const call = (_: unknown, options: child.Options) => child.make(self, options)
   const self: Lazy = Object.assign(call, {
     [TypeId]: { ...variance, name },
     state: { _tag: "Idle" } as State,
     listeners: new Set(),
     preload,
     "~load": loaded,
-    "~cause": failure,
-    "~kept": kept
+    "~cause": failure
   }) as any
   return self
 }

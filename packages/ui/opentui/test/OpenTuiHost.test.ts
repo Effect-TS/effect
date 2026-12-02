@@ -1,9 +1,10 @@
-import { OpenTui, OpenTuiCommand, OpenTuiSubscription } from "@effect/ui-opentui"
+import { OpenTui, OpenTuiCommand, OpenTuiHost, OpenTuiSubscription } from "@effect/ui-opentui"
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import * as OT from "@opentui/core"
-import { Deferred, Effect, Option, Schema } from "effect"
-import { Command, Component, Head, Mount, UiSchema } from "effect/ui"
+import { createTestRenderer } from "@opentui/core/testing"
+import { Effect, Option, Schema } from "effect"
+import { Head, UiSchema } from "effect/ui"
 
 const ClipboardMessage = UiSchema.TaggedEnum({
   RequestedWrite: { text: Schema.String },
@@ -447,323 +448,55 @@ describe("OpenTuiHost", () => {
       expect(calls).toBe(5)
     }))
 
-  it.effect("reuses keepAlive children across hide/show and destroys parked nodes on expiry, owner teardown, lazy fallback, and error fallback disposal", () =>
+  it.effect("moves a node still attached elsewhere to another parent within one flush, keeping its focus", () =>
     Effect.gen(function*() {
-      const boxes: Array<OT.BoxRenderable> = []
-      class TrackedBox extends OT.BoxRenderable {
-        constructor(ctx: OT.RenderContext, options: OT.BoxOptions) {
-          super(ctx, options)
-          boxes.push(this)
-        }
-      }
-
-      const TabMsg = UiSchema.TaggedEnum({ Incremented: {} })
-      const Tab = OpenTui.component({
-        name: "Tab",
-        model: Schema.Number,
-        message: TabMsg
-      }).make({
-        init: () => 0,
-        update: { Incremented: ($) => $.model + 1 },
-        view: (h, count) =>
-          h.el("tracked-box").prop("width", 20).prop("height", 3)
-            .on("mousedown", TabMsg.Incremented()).children(
-              h.text(`tab-count=${count}`)
-            )
-      })
-
-      const PendingLazy = Component.lazy(
-        "PendingLazy",
-        () => new Promise<typeof Tab>(() => {})
+      const setup = yield* Effect.acquireRelease(
+        Effect.promise(() => createTestRenderer({ width: 20, height: 6 })),
+        (setup) => Effect.promise(() => setup.dispose())
       )
+      const renderer = setup.renderer
+      const host = OpenTuiHost.makeHost(renderer)
+      const root = renderer.root as unknown as ReturnType<typeof host.createElement>
+      const a = host.createElement("box", {})
+      const b = host.createElement("box", {})
+      const label = host.createElement("text", {})
+      const input = host.createElement("input", {})
+      const word = host.createText("word")
+      host.insertBefore(root, a, undefined)
+      host.insertBefore(root, b, undefined)
+      host.insertBefore(root, label, undefined)
+      host.insertBefore(a, input, undefined)
+      host.insertBefore(label, word, undefined)
+      host.setProp(input, "focused", true)
+      host.commit!()
+      const renderable = input as OT.InputRenderable
+      expect(renderable.focused).toBe(true)
 
-      const gates = [
-        yield* Deferred.make<void>(),
-        yield* Deferred.make<void>(),
-        yield* Deferred.make<void>()
-      ]
-      let nextGate = 0
-      const Boom = Command.make(
-        "Boom",
-        { args: {} },
-        () => {
-          const gate = gates[nextGate++]!
-          return Deferred.await(gate).pipe(Effect.andThen(Effect.die("boom")))
-        }
-      )
-      const Fragile = OpenTui.component({
-        name: "Fragile",
-        model: Schema.Null,
-        message: Schema.Never
-      }).make({
-        init: ($) => $.set(null).run(Boom.make()),
-        update: ($) => $.model,
-        view: (h) =>
-          h.el("tracked-box").prop("width", 20).prop("height", 2)
-            .children(h.text("fragile-ok"))
-      })
+      // No remove first: the kernel inserts it into its new parent directly.
+      host.insertBefore(b, input, undefined)
+      // A text node moving from a text parent to a layout one.
+      host.insertBefore(b, word, input)
+      host.commit!()
+      expect(host.parentOf(input)).toBe(b)
+      expect(host.parentOf(word)).toBe(b)
+      expect(host.nextOf(word)).toBe(input)
+      expect((a as OT.BoxRenderable).getChildren()).toEqual([])
+      expect((label as OT.TextRenderable).getTextChildren()).toEqual([])
+      expect(renderable.isDestroyed).toBe(false)
+      expect(renderable.focused).toBe(true)
 
-      let fallbackActive = 0
-      let fallbackReleases = 0
-      const TrackFallback = Mount.make(
-        "TrackFallback",
-        { args: {} },
-        () =>
-          Effect.acquireRelease(
-            Effect.sync(() => {
-              fallbackActive++
-            }),
-            () =>
-              Effect.sync(() => {
-                fallbackActive--
-                fallbackReleases++
-              })
-          ).pipe(Effect.as(Component.noop))
-      )
+      // Removed, then placed elsewhere before the flush commits.
+      host.remove(input)
+      host.insertBefore(a, input, undefined)
+      host.commit!()
+      expect(host.parentOf(input)).toBe(a)
+      expect(renderable.isDestroyed).toBe(false)
+      expect(renderable.focused).toBe(true)
 
-      const OwnerProps = Schema.Struct({
-        showTab: Schema.Boolean,
-        keepTab: Schema.Boolean,
-        showLazy: Schema.Boolean,
-        keepLazy: Schema.Boolean,
-        showFragile: Schema.Boolean,
-        keepFragile: Schema.Boolean
-      })
-
-      const Owner = OpenTui.component({
-        name: "Owner",
-        props: OwnerProps,
-        model: Schema.Void,
-        message: Schema.Never
-      }).make({
-        init: () => undefined,
-        update: () => undefined,
-        view: (h) =>
-          h.box.style({ flexDirection: "column", width: 24, height: 10 })
-            .children(
-              h.keepAlive(
-                ({ props }) => props.keepTab,
-                (s) =>
-                  h.props.showTab
-                    ? Tab(s, { key: "a" })
-                    : h.text("hidden-tab")
-              ),
-              h.keepAlive(
-                ({ props }) => props.keepLazy,
-                (s) =>
-                  h.props.showLazy
-                    ? PendingLazy(s, {
-                      key: "lazy",
-                      fallback: () =>
-                        h.el("tracked-box").prop("width", 20).prop("height", 2)
-                          .children(h.text("loading-lazy"))
-                    })
-                    : h.text("hidden-lazy")
-              ),
-              h.keepAlive(
-                ({ props }) => props.keepFragile,
-                (s) =>
-                  h.props.showFragile
-                    ? Fragile(s, {
-                      key: "f",
-                      fallback: () =>
-                        h.el("tracked-box").prop("width", 20).prop("height", 2)
-                          .onMount(TrackFallback())
-                          .children(h.text("fragile-down"))
-                    })
-                    : h.text("hidden-fragile")
-              )
-            )
-      })
-
-      const RootMsg = UiSchema.TaggedEnum({
-        Set: {
-          mounted: Schema.optional(Schema.Boolean),
-          showTab: Schema.optional(Schema.Boolean),
-          keepTab: Schema.optional(Schema.Boolean),
-          showLazy: Schema.optional(Schema.Boolean),
-          keepLazy: Schema.optional(Schema.Boolean),
-          showFragile: Schema.optional(Schema.Boolean),
-          keepFragile: Schema.optional(Schema.Boolean)
-        }
-      })
-
-      const Root = OpenTui.component({
-        name: "Root",
-        model: Schema.Struct({
-          mounted: Schema.Boolean,
-          showTab: Schema.Boolean,
-          keepTab: Schema.Boolean,
-          showLazy: Schema.Boolean,
-          keepLazy: Schema.Boolean,
-          showFragile: Schema.Boolean,
-          keepFragile: Schema.Boolean
-        }),
-        message: RootMsg
-      }).make({
-        init: () => ({
-          mounted: true,
-          showTab: true,
-          keepTab: true,
-          showLazy: true,
-          keepLazy: true,
-          showFragile: true,
-          keepFragile: true
-        }),
-        update: {
-          Set: ($, patch) =>
-            $.set({
-              mounted: patch.mounted ?? $.model.mounted,
-              showTab: patch.showTab ?? $.model.showTab,
-              keepTab: patch.keepTab ?? $.model.keepTab,
-              showLazy: patch.showLazy ?? $.model.showLazy,
-              keepLazy: patch.keepLazy ?? $.model.keepLazy,
-              showFragile: patch.showFragile ?? $.model.showFragile,
-              keepFragile: patch.keepFragile ?? $.model.keepFragile
-            })
-        },
-        view: (h, model) =>
-          model.mounted
-            ? Owner(h, {
-              props: {
-                showTab: model.showTab,
-                keepTab: model.keepTab,
-                showLazy: model.showLazy,
-                keepLazy: model.keepLazy,
-                showFragile: model.showFragile,
-                keepFragile: model.keepFragile
-              }
-            })
-            : h.text("unmounted")
-      })
-
-      const app = yield* OpenTuiTest.mount(Root, {}, {
-        width: 28,
-        height: 12,
-        renderables: { "tracked-box": TrackedBox }
-      })
-      expect(boxes).toHaveLength(3)
-      const [firstTabBox, lazyFallbackBox, firstFragileBox] = boxes
-      expect(app.captureFrame()).toContain("tab-count=0")
-      expect(app.captureFrame()).toContain("loading-lazy")
-      expect(app.captureFrame()).toContain("fragile-ok")
-
-      yield* app.click(2, 0)
-      expect(app.captureFrame()).toContain("tab-count=1")
-
-      app.root.send(RootMsg.Set({
-        showTab: false,
-        showLazy: false,
-        showFragile: false
-      }))
-      yield* app.settle
-      expect(app.captureFrame()).toContain("hidden-tab")
-      expect(app.captureFrame()).toContain("hidden-lazy")
-      expect(firstTabBox!.isDestroyed).toBe(false)
-      expect(lazyFallbackBox!.isDestroyed).toBe(false)
-      expect(firstFragileBox!.isDestroyed).toBe(false)
-
-      yield* Deferred.succeed(gates[0]!, undefined)
-      yield* app.settle
-      expect(boxes).toHaveLength(4)
-      const expiredErrorFallbackBox = boxes[3]!
-      expect(expiredErrorFallbackBox.isDestroyed).toBe(false)
-      expect(fallbackActive).toBe(1)
-      expect(fallbackReleases).toBe(0)
-
-      app.root.send(RootMsg.Set({ showTab: true }))
-      yield* app.settle
-      expect(app.captureFrame()).toContain("tab-count=1")
-      expect(firstFragileBox!.isDestroyed).toBe(true)
-      expect(boxes).toHaveLength(4)
-
-      app.root.send(RootMsg.Set({ showTab: false }))
-      yield* app.settle
-      expect(firstTabBox!.isDestroyed).toBe(false)
-
-      app.root.send(RootMsg.Set({
-        keepTab: false,
-        keepLazy: false,
-        keepFragile: false
-      }))
-      yield* app.settle
-      expect(firstTabBox!.isDestroyed).toBe(true)
-      expect(lazyFallbackBox!.isDestroyed).toBe(true)
-      expect(expiredErrorFallbackBox.isDestroyed).toBe(true)
-      expect(fallbackActive).toBe(0)
-      expect(fallbackReleases).toBe(1)
-
-      app.root.send(RootMsg.Set({ showFragile: true, keepFragile: true }))
-      yield* app.settle
-      expect(boxes).toHaveLength(5)
-      app.root.send(RootMsg.Set({ showFragile: false }))
-      yield* app.settle
-      yield* Deferred.succeed(gates[1]!, undefined)
-      yield* app.settle
-      expect(boxes).toHaveLength(6)
-      const reshowParkedFallbackBox = boxes[5]!
-      expect(reshowParkedFallbackBox.isDestroyed).toBe(false)
-      expect(fallbackActive).toBe(1)
-      expect(fallbackReleases).toBe(1)
-
-      app.root.send(RootMsg.Set({ showFragile: true }))
-      yield* app.settle
-      expect(app.captureFrame()).toContain("fragile-down")
-      expect(reshowParkedFallbackBox.isDestroyed).toBe(true)
-      expect(boxes).toHaveLength(7)
-      const reshowLiveFallbackBox = boxes[6]!
-      expect(reshowLiveFallbackBox.isDestroyed).toBe(false)
-      expect(fallbackActive).toBe(1)
-      expect(fallbackReleases).toBe(2)
-
-      app.root.send(RootMsg.Set({ showFragile: false, keepFragile: false }))
-      yield* app.settle
-      expect(reshowLiveFallbackBox.isDestroyed).toBe(true)
-      expect(fallbackActive).toBe(0)
-      expect(fallbackReleases).toBe(3)
-
-      app.root.send(RootMsg.Set({
-        showTab: true,
-        keepTab: true,
-        showLazy: true,
-        keepLazy: true,
-        showFragile: true,
-        keepFragile: true
-      }))
-      yield* app.settle
-      expect(boxes).toHaveLength(10)
-      const teardownTabBox = boxes[7]!
-      const teardownLazyBox = boxes[8]!
-      const teardownFragileBox = boxes[9]!
-      expect(teardownTabBox.isDestroyed).toBe(false)
-      expect(teardownLazyBox.isDestroyed).toBe(false)
-      expect(teardownFragileBox.isDestroyed).toBe(false)
-
-      app.root.send(RootMsg.Set({
-        showTab: false,
-        showLazy: false,
-        showFragile: false
-      }))
-      yield* app.settle
-      yield* Deferred.succeed(gates[2]!, undefined)
-      yield* app.settle
-      expect(teardownTabBox.isDestroyed).toBe(false)
-      expect(teardownLazyBox.isDestroyed).toBe(false)
-      expect(boxes).toHaveLength(11)
-      const teardownErrorFallbackBox = boxes[10]!
-      expect(teardownErrorFallbackBox.isDestroyed).toBe(false)
-      expect(fallbackActive).toBe(1)
-      expect(fallbackReleases).toBe(3)
-
-      app.root.send(RootMsg.Set({ mounted: false }))
-      yield* app.settle
-      expect(app.captureFrame()).toContain("unmounted")
-      expect(teardownTabBox.isDestroyed).toBe(true)
-      expect(teardownLazyBox.isDestroyed).toBe(true)
-      expect(teardownFragileBox.isDestroyed).toBe(true)
-      expect(teardownErrorFallbackBox.isDestroyed).toBe(true)
-      expect(fallbackActive).toBe(0)
-      expect(fallbackReleases).toBe(4)
+      // Removed and not placed again: destroyed on commit.
+      host.remove(input)
+      host.commit!()
+      expect(renderable.isDestroyed).toBe(true)
     }))
 
   it.effect("stops mouse propagation on innermost handler even when returning undefined, and resets removed style props", () =>

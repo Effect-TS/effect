@@ -12,6 +12,7 @@
 import type * as Arr from "effect/Array"
 import * as Cause from "effect/Cause"
 import * as Channel from "effect/Channel"
+import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import type * as Duration from "effect/Duration"
@@ -19,12 +20,14 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Queue from "effect/Queue"
 import type * as Redacted from "effect/Redacted"
+import { TracerTimingEnabled } from "effect/References"
 import * as EffectResult from "effect/Result"
 import * as Scheduler from "effect/Scheduler"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import { AuthenticationError, ConnectionError, SqlError, type SqlErrorReason, UnknownError } from "effect/sql/SqlError"
 import * as Stream from "effect/Stream"
+import * as Tracer from "effect/Tracer"
 import { Buffer } from "node:buffer"
 import { randomBytes } from "node:crypto"
 import * as Net from "node:net"
@@ -32,7 +35,7 @@ import type { Duplex } from "node:stream"
 import * as Tls from "node:tls"
 import type { ConnectionOptions } from "node:tls"
 import { resolveConfig, type ResolvedConfig } from "./internal/config.ts"
-import { type ConnectionInternals, internalsKey } from "./internal/connection.ts"
+import { type ConnectionInternals, internalsKey, rootConnectSpan } from "./internal/connection.ts"
 import * as PasswordInternal from "./internal/password.ts"
 import { classifySqlState, validateChannelName } from "./internal/sqlError.ts"
 import * as PgAuth from "./PgAuth.ts"
@@ -273,10 +276,9 @@ export interface PgConnection {
    *
    * On interruption, the connection drains to `ReadyForQuery` and sends a
    * `CancelRequest` if needed. Unless the backend confirms cancellation with
-   * `57014`, a pool retires the session before its next checkout. A retained
-   * checkout and an unpooled session remain exposed to a late cancel.
-   * `statement_timeout` also reports `57014` and can be mistaken for
-   * confirmation.
+   * `57014`, the session is retired so neither the pool nor the current handle
+   * can send another statement on it. `statement_timeout` also reports `57014`
+   * and can be mistaken for confirmation.
    */
   readonly query: (
     sql: string,
@@ -372,35 +374,94 @@ export const PgConnection = Context.Service<PgConnection>("@effect/sql-pg/PgConn
  * Use `sslmode=require` or explicit `ssl: true` to require encryption.
  * Unix sockets and custom streams should set `ssl.servername` explicitly.
  *
+ * When tracing is enabled, each session attempt emits a `sql.connect` client
+ * span with `error.type` on non-interrupt failures and `db.response.status_code`
+ * when the server supplies a valid SQLSTATE.
+ *
  * @stability unstable
  * @category constructors
  * @since 4.0.0
  */
 export const make = (options: Config): Effect.Effect<PgConnection, SqlError, Scope.Scope> =>
   Effect.flatMap(resolveConfig(options), (config) =>
-    Effect.acquireRelease(
-      Effect.gen(function*() {
-        const password = yield* PasswordInternal.resolve(config.password)
-        const session = yield* connect(config, password)
-        return new PgConnectionImpl(options, config, session, options.types)
-      }),
-      (connection) => Effect.sync(() => connection.closeUnsafe()),
-      { interruptible: true }
-    ).pipe(
-      Effect.timeoutOrElse({
-        duration: config.connectTimeout,
-        orElse: () =>
-          Effect.fail(
-            new SqlError({
-              reason: new ConnectionError({
-                cause: new Error("Connection timed out"),
-                message: "PgConnection: Connection timed out",
-                operation: "connect"
+    Effect.withFiber((fiber) => {
+      const failure: ConnectFailure = {}
+      const attempt = Effect.acquireRelease(
+        Effect.gen(function*() {
+          const password = yield* PasswordInternal.resolve(config.password)
+          const session = yield* connect(config, password, failure)
+          return new PgConnectionImpl(options, config, session, options.types)
+        }),
+        (connection) => Effect.sync(() => connection.closeUnsafe()),
+        { interruptible: true }
+      ).pipe(
+        Effect.timeoutOrElse({
+          duration: config.connectTimeout,
+          orElse: () => {
+            failure.type = "timeout"
+            failure.sqlState = undefined
+            return Effect.fail(
+              new SqlError({
+                reason: new ConnectionError({
+                  cause: new Error("Connection timed out"),
+                  message: "PgConnection: Connection timed out",
+                  operation: "connect"
+                })
               })
+            )
+          }
+        }),
+        // Let nested connections inherit their caller's span.
+        Effect.provideService(rootConnectSpan, false)
+      )
+      if (!fiber.cache.tracerEnabled) return attempt
+
+      const clock = fiber.getRef(Clock.Clock)
+      const timingEnabled = fiber.getRef(TracerTimingEnabled)
+      return Effect.uninterruptibleMask((restore) =>
+        Effect.flatMap(
+          Effect.makeSpan("sql.connect", { kind: "client", root: fiber.getRef(rootConnectSpan) }),
+          (span) => {
+            span.attribute("db.system.name", "postgresql")
+            span.attribute("db.namespace", config.startupParameters.database ?? config.username)
+            if (config.path === undefined && config.stream === undefined) {
+              span.attribute("server.address", config.host)
+              span.attribute("server.port", config.port)
+            }
+            return Effect.onExit(restore(Effect.withParentSpan(attempt, span)), (exit) => {
+              // Keep raw error text out of the span's exit.
+              let spanExit: Exit.Exit<unknown, unknown> = Exit.void
+              if (Exit.isSuccess(exit)) {
+                exit.value[internalsKey].connectSpan = Tracer.externalSpan({
+                  spanId: span.spanId,
+                  traceId: span.traceId,
+                  sampled: span.sampled
+                })
+              } else if (Cause.hasInterruptsOnly(exit.cause)) {
+                spanExit = exit
+              } else {
+                const { type = "other", sqlState } = failure
+                span.attribute("error.type", type)
+                if (sqlState !== undefined) span.attribute("db.response.status_code", sqlState)
+                spanExit = Exit.fail(new Error(`PgConnection: connect failed (${type})`))
+              }
+              span.end(timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0, spanExit)
+              return Effect.void
             })
-          )
-      })
-    ))
+          }
+        )
+      )
+    }))
+
+type ConnectFailureType = "timeout" | "refused" | "auth" | "other"
+
+interface ConnectFailure {
+  type?: ConnectFailureType | undefined
+  sqlState?: string | undefined
+}
+
+const sqlStatePattern = /^[0-9A-Z]{5}$/
+const bigint0 = BigInt(0)
 
 interface Session {
   readonly socket: Duplex
@@ -537,13 +598,16 @@ class PgConnectionImpl implements PgConnection {
       case "ErrorResponse":
         if (message.fields.code === queryCanceledCode) this.cancelPending = false
         break
-      case "ReadyForQuery":
+      case "ReadyForQuery": {
         this.transactionStatus = message.status
-        if (this.cancelPending) {
-          this.cancelPending = false
-          this.retire()
-        }
-        break
+        if (!this.cancelPending) break
+        // Without a 57014 response, a late cancel could interrupt the next statement.
+        // Retire before waking the caller, which may immediately submit another query.
+        const consumer = this.consumer
+        this.consumer = undefined
+        this.fatal(unconfirmedCancelError())
+        return consumer?.onMessage(message)
+      }
       case "NotificationResponse": {
         const queues = this.channels.get(message.channel)
         if (queues !== undefined) {
@@ -576,16 +640,15 @@ class PgConnectionImpl implements PgConnection {
     )
   }
 
-  /** Marks the session dead: optionally destroys the socket, fails the active statement
-   * and every listen queue, and notifies pool hooks unless the session's own
-   * scope is being released. */
   fatal(error: SqlError, destroySocket = true): void {
     if (this.deadWith !== undefined) return
     this.deadWith = error
     if (destroySocket) this.session.socket.destroy()
     const consumer = this.consumer
     this.consumer = undefined
-    this.retire()
+    if (!this.closed) {
+      for (const hook of this.retireHooks) hook()
+    }
     consumer?.onFatal(error)
     const sets = Array.from(this.channels.values())
     this.channels.clear()
@@ -593,11 +656,6 @@ class PgConnectionImpl implements PgConnection {
     for (const set of sets) {
       for (const queue of set) Queue.failCauseUnsafe(queue, cause)
     }
-  }
-
-  private retire(): void {
-    if (this.closed) return
-    for (const hook of this.retireHooks) hook()
   }
 
   closeUnsafe(): void {
@@ -853,8 +911,8 @@ class PgConnectionImpl implements PgConnection {
   /** Sends a `CancelRequest` for this session on a side connection. */
   readonly cancel: Effect.Effect<void> = Effect.suspend(() => {
     if (this.deadWith !== undefined) return Effect.void
-    this.cancelPending = true
-    if (this.consumer === undefined) this.retire()
+    if (this.consumer === undefined) this.fatal(unconfirmedCancelError())
+    else this.cancelPending = true
     return sendCancelRequest(this.resolved, this.session)
   })
 
@@ -1555,6 +1613,12 @@ const connectionQueryError = (cause: unknown, message: string): SqlError =>
 const pinReleasedError = (): SqlError =>
   connectionQueryError(new Error("Pinned connection was released"), "PgConnection: Pinned connection was released")
 
+const unconfirmedCancelError = (): SqlError =>
+  connectionQueryError(
+    new Error("Connection retired after unconfirmed cancellation"),
+    "PgConnection: Connection retired after unconfirmed cancellation"
+  )
+
 const escapeIdentifier = (identifier: string): string => `"${identifier.replaceAll("\"", "\"\"")}"`
 
 type QueryPhase = "close" | "parse" | "bind" | "describe" | "rows" | "complete" | "error" | "drain"
@@ -1705,7 +1769,9 @@ class QueryMachine implements Consumer {
   }
 
   private failDesync(message: string): void {
-    this.conn.fatal(connectionQueryError(new Error(message), `PgConnection: ${message}`))
+    const error = connectionQueryError(new Error(message), `PgConnection: ${message}`)
+    this.conn.fatal(error)
+    this.onFatal(error)
   }
 
   onFatal(error: SqlError): void {
@@ -2360,7 +2426,11 @@ const sendCancelRequest = (config: ResolvedConfig, session: Session): Effect.Eff
     return Effect.sync(finish)
   })
 
-const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): Effect.Effect<Session, SqlError> =>
+const connect = (
+  config: ResolvedConfig,
+  resolvedPassword: string | undefined,
+  failure: ConnectFailure
+): Effect.Effect<Session, SqlError> =>
   Effect.callback<Session, SqlError>((resume) => {
     let done = false
     let socket: Duplex
@@ -2371,20 +2441,35 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
     let processId = 0
     let secretKey = 0
 
-    const fail = (reason: SqlErrorReason): void => {
+    const fail = (reason: SqlErrorReason, type: ConnectFailureType, sqlState?: string): void => {
       if (done) return
       done = true
+      failure.type = type
+      failure.sqlState = sqlState
       socket?.destroy()
       resume(Effect.fail(new SqlError({ reason })))
     }
-    const failConnect = (cause: unknown, message: string): void =>
-      fail(new ConnectionError({ cause, message, operation: "connect" }))
+    const failConnect = (cause: unknown, message: string, type: ConnectFailureType = "other"): void =>
+      fail(new ConnectionError({ cause, message, operation: "connect" }), type)
     const failAuth = (cause: unknown, message: string): void =>
-      fail(new AuthenticationError({ cause, message, operation: "connect" }))
+      fail(new AuthenticationError({ cause, message, operation: "connect" }), "auth")
+    const failErrorResponse = (fields: PgProtocol.ErrorFields, message: string): void => {
+      const reason = classifyFields(fields, message, "connect")
+      const code = fields.code
+      fail(
+        reason,
+        reason._tag === "AuthenticationError" ? "auth" : "refused",
+        code !== undefined && sqlStatePattern.test(code) ? code : undefined
+      )
+    }
 
-    const onError = (cause: Error) => failConnect(cause, "PgConnection: Failed to connect")
+    const onError = (cause: Error) => failConnect(cause, "PgConnection: Failed to connect", "refused")
     const onClose = () =>
-      failConnect(new Error("Connection closed unexpectedly"), "PgConnection: Connection closed during startup")
+      failConnect(
+        new Error("Connection closed unexpectedly"),
+        "PgConnection: Connection closed during startup",
+        "refused"
+      )
 
     const password = (): string | undefined => {
       if (resolvedPassword === undefined) {
@@ -2473,7 +2558,7 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
           secretKey = message.secret
           return
         case "ErrorResponse":
-          return fail(classifyFields(message.fields, "PgConnection: Failed to connect", "connect"))
+          return failErrorResponse(message.fields, "PgConnection: Failed to connect")
         case "ReadyForQuery":
           if (scram !== undefined) {
             return failAuth(
@@ -2534,7 +2619,7 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
             "PgConnection: Invalid SSLRequest response"
           )
         }
-        return fail(classifyFields(message.fields, "PgConnection: Failed to negotiate TLS", "connect"))
+        return failErrorResponse(message.fields, "PgConnection: Failed to negotiate TLS")
       }
       socket.off("data", onSslResponse)
       if (chunk.length !== 1) {
@@ -2549,7 +2634,7 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
       }
       if (response.success === "N") {
         if (config.sslOptional) return startup()
-        return failConnect(new Error("The server does not support TLS"), "PgConnection: Server refused TLS")
+        return failConnect(new Error("The server does not support TLS"), "PgConnection: Server refused TLS", "refused")
       }
       const raw = socket
       raw.off("error", onError)
@@ -2588,11 +2673,7 @@ const connect = (config: ResolvedConfig, resolvedPassword: string | undefined): 
           ...(config.keepAlive !== undefined && { keepAlive: true, keepAliveInitialDelay: config.keepAlive })
         })
     } catch (cause) {
-      resume(Effect.fail(
-        new SqlError({
-          reason: new ConnectionError({ cause, message: "PgConnection: Failed to connect", operation: "connect" })
-        })
-      ))
+      failConnect(cause, "PgConnection: Failed to connect", "refused")
       return
     }
     socket.on("error", onError)

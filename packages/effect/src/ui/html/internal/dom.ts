@@ -3,7 +3,7 @@ import * as transitionRun from "../../internal/transitionRun.ts"
 import type * as View from "../../View.ts"
 import type * as Html from "../Html.ts"
 import * as documentHead from "./documentHead.ts"
-import { attributeName, isCustomTag, svgTagSet } from "./elements.ts"
+import { attributeName, isCustomTag } from "./elements.ts"
 import * as modalHolds from "./modals.ts"
 import { bubblingEvents, ownEvents } from "./ownEvents.ts"
 import { type FieldState, fieldStateOf, noteKey, offsetIn, payloadOf } from "./payload.ts"
@@ -13,6 +13,20 @@ import * as url from "./url.ts"
 
 /** @internal */
 export const SVG = "http://www.w3.org/2000/svg"
+
+/** @internal */
+export const inSvg = (parent: globalThis.Node | undefined): boolean => {
+  if ((parent as globalThis.Element | undefined)?.namespaceURI !== SVG) return false
+  const name = (parent as globalThis.Element).localName
+  return name !== "foreignObject" && name !== "desc" && name !== "title"
+}
+
+// An element fits under `parent` if its namespace is the one `createElement` would give it there.
+/** @internal */
+export const fits = (parent: globalThis.Node, node: globalThis.Node): boolean =>
+  node.nodeType !== 1 ||
+  ((node as globalThis.Element).localName === "svg" || inSvg(parent)) ===
+    ((node as globalThis.Element).namespaceURI === SVG)
 
 /** @internal */
 export const attributeOf = (
@@ -231,6 +245,8 @@ export const makeHost = (
   const showings = new WeakMap<globalThis.Node, Array<Showing>>()
   const modalWanted = new Set<HTMLDialogElement>()
   const shown = new Set<HTMLDialogElement>()
+  // Focus in a node moved into an element not yet inserted, or taken out with a removed one.
+  let refocus: HTMLElement | undefined
   let modalPseudo: boolean | undefined
   const showingsOf = (dialog: globalThis.Node) => {
     let list = showings.get(dialog)
@@ -800,8 +816,8 @@ export const makeHost = (
   }
 
   return {
-    createElement(tag) {
-      if (svgTagSet.has(tag)) return document.createElementNS(SVG, tag)
+    createElement(tag, _props, parent) {
+      if (tag === "svg" || inSvg(parent)) return document.createElementNS(SVG, tag)
       const element = document.createElement(tag)
       if (tag.length === 4 && tag.toLowerCase() === "form") form(element)
       return element
@@ -955,8 +971,19 @@ export const makeHost = (
       if (eventOptions.dragstart !== undefined) listen("dragend")
     },
     insert(parent: Node, node, before) {
-      if (node.parentNode !== parent) parent.insertBefore(node, before)
-      // A form control named `moveBefore` shadows the method.
+      // A connected node moves, within its parent or to another: it keeps its state and focus.
+      if (!node.isConnected || !parent.isConnected) {
+        // One moved into a new element, as one wrapped around it, takes its focus back once that element is in.
+        if (node.isConnected) {
+          const focused = (node.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null
+          if (node.contains(focused)) refocus = focused!
+        }
+        parent.insertBefore(node, before)
+        if (refocus?.isConnected) {
+          if (document.activeElement === document.body) refocus.focus({ preventScroll: true })
+          refocus = undefined
+        }
+      } // A form control named `moveBefore` shadows the method.
       else if (typeof parent.moveBefore === "function") {
         parent.moveBefore(node, before)
       } else {
@@ -973,6 +1000,8 @@ export const makeHost = (
     },
     remove(parent, node) {
       if (shown.size > 0) closeShownIn(node, true)
+      const focused = (node.getRootNode() as Document | ShadowRoot).activeElement
+      if (focused !== null && node.contains(focused)) refocus = focused as HTMLElement
       parent.removeChild(node)
     },
     clear(parent) {
@@ -981,10 +1010,11 @@ export const makeHost = (
     },
     parentOf: (node) => node.parentNode!,
     nextOf: (node) => node.nextSibling,
-    createContainer: () => document.createDocumentFragment(),
+    fits,
     controlled,
     runsMounts: true,
     commit() {
+      refocus = undefined
       for (const dialog of shown) {
         if (dialog.open && dialog.isConnected) continue
         unmodal(dialog)

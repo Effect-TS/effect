@@ -284,7 +284,7 @@ import {
 } from "./internal/attributes.ts"
 import { backdropStyle, blockers, cutPath } from "./internal/blocker.ts"
 import { isRtl, provided, rightToLeft } from "./internal/direction.ts"
-import { focusFinal, isElement, isHTMLElement, keepFocus, override } from "./internal/dom.ts"
+import { focusFinal, focusWith, isElement, isHTMLElement, keepFocus, override, ringFor } from "./internal/dom.ts"
 import { type TextFilter, textFilter } from "./internal/filter.ts"
 import { isHover, methodOf, onHover } from "./internal/interaction.ts"
 import { joinEscape } from "./internal/layers.ts"
@@ -693,6 +693,7 @@ const MenuMessage = UiSchema.TaggedEnum({
     pointerType: Schema.String
   },
   ReleasedTrigger: {},
+  BlurredTrigger: {},
   PressedContextTrigger: {
     key: Schema.String,
     triggerId: Schema.NullOr(Schema.String),
@@ -1369,7 +1370,7 @@ const TrackMenuArgs = {
   started: Schema.Boolean,
   holdExit: Schema.Boolean,
   lock: Schema.Boolean,
-  touch: Schema.Boolean,
+  openMethod: Schema.NullOr(MenuInteraction),
   nested: Schema.Boolean,
   initialFocus: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
@@ -1481,7 +1482,10 @@ const watch = (
       layer.inert = false
     }
 
-    const focusActive = (scroll: boolean) => {
+    const focusActive = (
+      scroll: boolean,
+      visible: boolean | undefined
+    ) => {
       if (!current.open) return
       const item = current.active === null
         ? null
@@ -1499,11 +1503,11 @@ const watch = (
           current.initialFocus && document.activeElement !== popup() &&
           node.contains(document.activeElement)
         ) {
-          popup().focus({ preventScroll: true })
+          focusWith(popup(), visible)
         }
         return
       }
-      if (document.activeElement !== item) item.focus({ preventScroll: true })
+      if (document.activeElement !== item) focusWith(item, visible)
       if (scroll) item.scrollIntoView?.({ block: "nearest" })
     }
 
@@ -1511,7 +1515,7 @@ const watch = (
     const hold = () => {
       release?.()
       release = current.open && current.lock
-        ? holdScroll(node, current.touch)
+        ? holdScroll(node, current.openMethod === "touch")
         : undefined
     }
 
@@ -1544,6 +1548,7 @@ const watch = (
     let tabbing: ReturnType<typeof setTimeout> | undefined
     const opening = () => {
       const focused = document.activeElement
+      const visible = ringFor(current.openMethod, focused)
       before = current.context && isHTMLElement(focused) &&
           !node.contains(focused)
         ? focused
@@ -1561,8 +1566,8 @@ const watch = (
       fit()
       const field = input()
       if (field !== null) field.focus({ preventScroll: true })
-      else if (current.active !== null) focusActive(false)
-      else if (current.initialFocus) popup().focus({ preventScroll: true })
+      else if (current.active !== null) focusActive(false, visible)
+      else if (current.initialFocus) focusWith(popup(), visible)
       if (node.contains(document.activeElement)) keepFocus(anchor)
       if (!current.started) {
         frame(() => frame(() => send(MenuMessage.RenderedFirstFrame())))
@@ -1578,8 +1583,7 @@ const watch = (
         node.contains(focused)
       if (current.finalFocus && (lost || !current.focusLeft)) {
         const target = returnTo()
-        const visible = current.closeMethod === "keyboard"
-        const restore = () => focusFinal(document, current.popupId, target, lost, visible)
+        const restore = () => focusFinal(document, current.popupId, target, lost, current.closeMethod)
         // A sibling menu of the menubar that opens in the same render is patched after this one closes.
         if (current.menubar && !current.nested) {
           queueMicrotask(() => siblingOpened(target) || restore())
@@ -1612,7 +1616,7 @@ const watch = (
         item !== null && node.contains(item) && item.localName !== "a" &&
         !item.hasAttribute("aria-haspopup")
       ) {
-        item.focus({ preventScroll: true })
+        focusWith(item, false)
         item.dispatchEvent(
           new (view ?? globalThis).MouseEvent("click", {
             bubbles: true,
@@ -1932,7 +1936,7 @@ const watch = (
       }
       if (
         next.open !== previous.open || next.lock !== previous.lock ||
-        next.touch !== previous.touch
+        (next.openMethod === "touch") !== (previous.openMethod === "touch")
       ) {
         hold()
       }
@@ -1953,7 +1957,7 @@ const watch = (
         (next.active !== previous.active ||
           (next.scroll && next.trigger !== previous.trigger))
       ) {
-        focusActive(next.scroll)
+        focusActive(next.scroll, next.scroll)
       }
       const switched = next.open && next.trigger !== viewportKey &&
         viewportKey !== null && next.trigger !== null
@@ -2641,6 +2645,16 @@ export const Menu = Html.component({
   update: {
     PressedTrigger: ($, { key, pointerType, triggerId }) => pressTrigger($, methodOf(pointerType), key, triggerId),
     ReleasedTrigger: ($) => $.evolve({ pressing: false }),
+    BlurredTrigger: ($) =>
+      // An exiting popup still shows its highlight, and its exit end reports it.
+      $.props.open || $.model.mounted
+        ? $.model
+        : $.evolve({
+          openMethod: null,
+          active: null,
+          activeByKey: false,
+          pressing: false
+        }),
     PressedContextTrigger: ($, { key, pointerType, triggerId, x, y }) => {
       const point = contextPoint(x, y, pointerType)
       const { justOpened, openMethod, trigger } = $.model
@@ -2787,6 +2801,7 @@ export const Menu = Html.component({
       const closed = $.evolve({
         mounted: false,
         started: false,
+        openMethod: null,
         pressedItem: false,
         active: null,
         transitioning: false,
@@ -3099,6 +3114,7 @@ export const Menu = Html.component({
           (pointerType) => MenuMessage.PressedTrigger({ key, triggerId, pointerType })
         )
           .on("mouseup", MenuMessage.ReleasedTrigger())
+          .on("blur", MenuMessage.BlurredTrigger())
           .on(
             "keydown",
             ({ composing, key: pressed }) => composing ? undefined : triggerKey(pressed, key, triggerId),
@@ -3153,6 +3169,7 @@ export const Menu = Html.component({
         if (disabled) return marked
         return marked
           .forward((node) => defaults(node, { tabindex: "0" }))
+          .on("blur", MenuMessage.BlurredTrigger())
           .on(
             "keydown",
             (payload) =>
@@ -3289,7 +3306,7 @@ export const Menu = Html.component({
           started: model.started,
           holdExit: props.holdExit === true,
           lock: open && modal,
-          touch: openMethod === "touch",
+          openMethod,
           nested,
           initialFocus: !hovered && !(nested && openMethod !== "keyboard"),
           active: highlighted !== null && items.has(highlighted)

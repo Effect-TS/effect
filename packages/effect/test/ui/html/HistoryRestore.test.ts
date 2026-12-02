@@ -2,7 +2,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Context, Deferred, Effect, Layer, Schema, SchemaGetter } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Command, Component, Query, Route, Router, UiSchema, type View } from "effect/ui"
+import { Command, Component, Feature, Query, Route, Router, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 
 const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
@@ -58,15 +58,16 @@ const secret = (
   })
 const vault = (name: string, restore: false | ((model: string) => string)) => {
   const Plain = secret(`${name}Plain`, restore)
-  const Kept = secret(`${name}Kept`, restore)
+  const Bound = secret(`${name}Bound`, restore)
   return Html.component({
     name,
     model: Schema.Null,
-    message: Schema.Never
+    message: Schema.Never,
+    children: () => ({ bound: Component.child(Bound, { key: "k" }) })
   }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => h.div(Plain(h, { key: "p" }), h.keepAlive((s) => Kept(s, { key: "k" })))
+    view: (h) => h.div(Plain(h, { key: "p" }), h.children.bound())
   }).pipe(Component.provide(slow))
 }
 const ExcludedVault = vault("ExcludedVault", false)
@@ -85,7 +86,7 @@ const LateForm = Html.component({
   update: (_, text) => text,
   view: (h, text) => h.input.value(text).on("input", ({ value }) => value)
 })
-const keepAliveForm = (
+const boundForm = (
   name: string,
   restore?: false | ((model: string) => string)
 ) =>
@@ -99,25 +100,26 @@ const keepAliveForm = (
     update: (_, text) => text,
     view: (h, text) => h.input.value(text)
   }).pipe(Component.provide(slow))
-const KeepAliveForm = keepAliveForm("KeepAliveForm")
-const ExcludedKeepAliveForm = keepAliveForm("ExcludedKeepAliveForm", false)
-const FilteredKeepAliveForm = keepAliveForm(
-  "FilteredKeepAliveForm",
+const BoundForm = boundForm("BoundForm")
+const ExcludedBoundForm = boundForm("ExcludedBoundForm", false)
+const FilteredBoundForm = boundForm(
+  "FilteredBoundForm",
   () => "filtered"
 )
-const holder = (child: typeof KeepAliveForm) =>
+const holder = (child: typeof BoundForm) =>
   Html.component({
     name: "Holder",
     model: Schema.Null,
-    message: Schema.Never
+    message: Schema.Never,
+    children: () => ({ form: Component.child(child, { key: "d" }) })
   }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => h.keepAlive((s) => h.div(child(s, { key: "d" })))
+    view: (h) => h.div(h.children.form())
   })
-const Holder = holder(KeepAliveForm)
-const ExcludedHolder = holder(ExcludedKeepAliveForm)
-const FilteredHolder = holder(FilteredKeepAliveForm)
+const Holder = holder(BoundForm)
+const ExcludedHolder = holder(ExcludedBoundForm)
+const FilteredHolder = holder(FilteredBoundForm)
 
 class GetTab extends Query.Service<GetTab>()("GetTab", {
   args: {},
@@ -145,24 +147,22 @@ const lateSettings = (child: typeof Draft) =>
     name: "LateSettings",
     model: Late,
     message: Schema.String,
-    queries: { tab: { query: GetTab, args: () => ({}) } }
+    queries: { tab: { query: GetTab, args: () => ({}) } },
+    children: ($) => ({
+      draft: AsyncResult.isFailure($.queries.tab) ? undefined : Component.child(child, { key: "d" })
+    })
   }).make({
     init: () => "",
     update: (_, shown) => shown,
     view: (h, shown) =>
       h.div(
         h.button.on("click", "shown").children("show"),
-        shown !== "" || !AsyncResult.isSuccess(h.queries.tab)
-          ? h.keepAlive(
-            ({ queries }) => !AsyncResult.isFailure(queries.tab),
-            (s) => child(s, { key: "d" })
-          )
-          : null
+        shown !== "" || !AsyncResult.isSuccess(h.queries.tab) ? h.children.draft() : null
       )
   }).pipe(Component.provide(GetTab.layer))
 const LateSettings = lateSettings(Draft)
 const ExcludedLateSettings = lateSettings(draft(false))
-const lateKeepAlive = (name: string, restore?: (model: string) => string) =>
+const lateBound = (name: string, restore?: (model: string) => string) =>
   Html.component({
     name,
     model: Late,
@@ -173,23 +173,35 @@ const lateKeepAlive = (name: string, restore?: (model: string) => string) =>
     update: ($) => $.model,
     view: (h, text) => h.input.value(text)
   })
-const LateKeepAlive = lateKeepAlive("LateKeepAlive")
-const FilteredLateKeepAlive = lateKeepAlive(
-  "FilteredLateKeepAlive",
+const LateBound = lateBound("LateBound")
+const FilteredLateBound = lateBound(
+  "FilteredLateBound",
   () => "filtered"
 )
-const lateHolder = (child: typeof LateKeepAlive) =>
+const lateHolder = (child: typeof LateBound) =>
   Html.component({
     name: "LateHolder",
     model: Schema.Null,
-    message: Schema.Never
+    message: Schema.Never,
+    children: () => ({ form: Component.child(child, { key: "d" }) })
   }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => h.keepAlive((s) => h.div(child(s, { key: "d" })))
+    view: (h) => h.div(h.children.form())
   })
-const LateHolder = lateHolder(LateKeepAlive)
-const FilteredLateHolder = lateHolder(FilteredLateKeepAlive)
+const LateHolder = lateHolder(LateBound)
+class LateFeature extends Feature.Service<LateFeature>()("LateFeature", { props: Schema.Struct({}) }) {}
+const LateFeatureHolder = Html.component({
+  name: "LateHolder",
+  model: Schema.Null,
+  message: Schema.Never,
+  children: () => ({ form: Component.child(LateFeature, { key: "d" }) })
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) => h.div(h.children.form())
+}).pipe(Component.provide(LateFeature.toLayer(LateBound)))
+const FilteredLateHolder = lateHolder(FilteredLateBound)
 const Field = Html.component({
   name: "Field",
   model: Schema.String,
@@ -202,20 +214,22 @@ const Field = Html.component({
 const Group = Html.component({
   name: "Group",
   model: Schema.Null,
-  message: Schema.Never
+  message: Schema.Never,
+  children: () => ({ field: Component.child(Field, { key: "e" }) })
 }).make({
   init: () => null,
   update: ($) => $.model,
-  view: (h) => h.div(Form(h, { key: "c" }), h.keepAlive((s) => Field(s, { key: "e" })))
+  view: (h) => h.div(Form(h, { key: "c" }), h.children.field())
 })
 const LateCard = Html.component({
   name: "LateCard",
   model: Late,
-  message: Schema.Never
+  message: Schema.Never,
+  children: () => ({ field: Component.child(Field, { key: "p" }) })
 }).make({
   init: () => "client",
   update: ($) => $.model,
-  view: (h) => h.div(h.keepAlive((s) => Field(s, { key: "p" })), Group(h, { key: "g" }))
+  view: (h) => h.div(h.children.field(), Group(h, { key: "g" }))
 })
 const Card = Html.component({
   name: "Card",
@@ -244,7 +258,7 @@ const Counted = Component.define({
   update: ($) => $.model + 1,
   parts: (_, count) => ({ count })
 })
-const lateOwner = (model: typeof Late | typeof Schema.String, kept = false) => {
+const lateOwner = (model: typeof Late | typeof Schema.String) => {
   const Reader = Html.component({
     name: "Reader",
     model,
@@ -262,55 +276,51 @@ const lateOwner = (model: typeof Late | typeof Schema.String, kept = false) => {
   }).make({
     init: () => true,
     update: (_, shown) => shown,
-    view: (h, shown) => {
-      const group = <R>(reader: View.Child<boolean, R> | null) =>
-        Counted(h, {
-          key: "g",
-          view: (group) =>
-            h.div(
-              h.p(`collected ${group.count}`),
-              h.button.on("click", () => false).children("hide"),
-              reader
-            )
-        })
-      // Kept, the reader is the owner's child, placed beneath `Counted`.
-      return kept
-        ? h.keepAlive((s) => group(shown ? Reader(s, { key: "r" }) : null))
-        : group(shown ? Reader(h, { key: "r" }) : null)
-    }
+    view: (h, shown) =>
+      Counted(h, {
+        key: "g",
+        view: (group) =>
+          h.div(
+            h.p(`collected ${group.count}`),
+            h.button.on("click", () => false).children("hide"),
+            shown ? Reader(h, { key: "r" }) : null
+          )
+      })
   })
 }
 const LateOwner = lateOwner(Late)
 const PlainOwner = lateOwner(Schema.String)
-const KeptLateOwner = lateOwner(Late, true)
 
 const CardHolder = Html.component({
   name: "CardHolder",
   model: Schema.Null,
-  message: Schema.Never
+  message: Schema.Never,
+  children: () => ({ card: Component.child(Card, { key: "d" }) })
 }).make({
   init: () => null,
   update: ($) => $.model,
-  view: (h) => h.keepAlive((s) => h.div(Card(s, { key: "d" })))
+  view: (h) => h.div(h.children.card())
 })
 const Outer = Html.component({
   name: "Outer",
   model: Schema.Null,
-  message: Schema.Never
+  message: Schema.Never,
+  children: () => ({ draft: Component.child(Draft, { key: "d" }) })
 })
   .make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => h.keepAlive((s) => h.div(Draft(s, { key: "d" })))
+    view: (h) => h.div(h.children.draft())
   })
 const Nesting = Html.component({
   name: "Nesting",
   model: Schema.Null,
-  message: Schema.Never
+  message: Schema.Never,
+  children: () => ({ outer: Component.child(Outer, { key: "o" }) })
 }).make({
   init: () => null,
   update: ($) => $.model,
-  view: (h) => h.keepAlive((s) => h.div(Outer(s, { key: "o" })))
+  view: (h) => h.div(h.children.outer())
 })
 
 const ran: Array<string> = []
@@ -336,25 +346,25 @@ type Page =
   | "slow form"
   | "slow side"
   | "excluded slow side"
-  | "excluded keep-alive form"
+  | "excluded bound form"
   | "excluded slow form"
   | "excluded vault"
   | "filtered vault"
   | "filtered slow form"
-  | "filtered keep-alive form"
-  | "filtered late keep-alive"
+  | "filtered bound form"
+  | "filtered late bound"
   | "late form"
-  | "keep-alive form"
+  | "bound form"
   | "late settings"
   | "excluded late settings"
   | "nested"
-  | "late keep-alive"
+  | "late bound"
+  | "late bound feature"
   | "late card"
   | "open card"
   | "open contact"
   | "late contact"
   | "late owner"
-  | "kept late owner"
   | "owner beside late form"
   | "init commands"
 const Routes = Route.union({
@@ -418,15 +428,15 @@ const appOf = (page: Page) =>
           ? ExcludedSlowForm(h, { key: "f" })
           : page === "filtered slow form"
           ? FilteredSlowForm(h, { key: "f" })
-          : page === "excluded keep-alive form"
+          : page === "excluded bound form"
           ? ExcludedHolder(h, { key: "f" })
-          : page === "filtered keep-alive form"
+          : page === "filtered bound form"
           ? FilteredHolder(h, { key: "f" })
-          : page === "filtered late keep-alive"
+          : page === "filtered late bound"
           ? FilteredLateHolder(h, { key: "f" })
           : page === "late form"
           ? LateForm(h, { key: "f" })
-          : page === "keep-alive form"
+          : page === "bound form"
           ? Holder(h, { key: "f" })
           : page === "late settings"
           ? LateSettings(h, { key: "f" })
@@ -434,14 +444,14 @@ const appOf = (page: Page) =>
           ? ExcludedLateSettings(h, { key: "f" })
           : page === "nested"
           ? Nesting(h, { key: "f" })
-          : page === "late keep-alive"
+          : page === "late bound"
           ? LateHolder(h, { key: "f" })
+          : page === "late bound feature"
+          ? LateFeatureHolder(h, { key: "f" })
           : page === "late card" || page === "open card"
           ? CardHolder(h, { key: "f" })
           : page === "late owner"
           ? LateOwner(h, { key: "f" })
-          : page === "kept late owner"
-          ? KeptLateOwner(h, { key: "f" })
           : page === "owner beside late form"
           ? h.div(PlainOwner(h, { key: "f" }), LateForm(h, { key: "l" }))
           : page === "init commands"
@@ -457,7 +467,8 @@ const editor = (name: string) =>
     name,
     props: Schema.Struct({ open: Schema.Boolean }),
     model: Schema.NullOr(Schema.String),
-    message: Schema.NullOr(Schema.String)
+    message: Schema.NullOr(Schema.String),
+    children: () => ({ draft: Component.child(Draft, { key: "d" }) })
   }).make({
     init: () => "subject",
     update: (_, subject) => subject,
@@ -467,9 +478,7 @@ const editor = (name: string) =>
           "input",
           ({ value }) => value === "" ? null : value
         ),
-        h.props.open
-          ? h.keepAlive((s) => Draft(s, { key: "d" }))
-          : null
+        h.props.open ? h.children.draft() : null
       )
   })
 const Editor = editor("Editor")
@@ -478,14 +487,12 @@ const SlowNesting = Html.component({
   name: "SlowNesting",
   props: Schema.Struct({ open: Schema.Boolean }),
   model: Schema.Null,
-  message: Schema.Never
+  message: Schema.Never,
+  children: ($) => ({ outer: $.props.open ? Component.child(Outer, { key: "o" }) : undefined })
 }).make({
   init: () => null,
   update: ($) => $.model,
-  view: (h) =>
-    h.section(
-      h.keepAlive(({ props }) => props.open, (s) => Outer(s, { key: "o" }))
-    )
+  view: (h) => h.section(h.children.outer())
 }).pipe(Component.provide(slow))
 const Shown = Schema.Literals(["none", "closed", "open"])
 const DeskMsg = UiSchema.TaggedEnum({
@@ -661,20 +668,20 @@ describe("history restore of a page whose hydration hasn't settled", {
         "filtered"
       ],
       [
-        "excluded keep-alive form",
-        "/App/Holder[f]/ExcludedKeepAliveForm[d]",
+        "excluded bound form",
+        "/App/Holder[f]/ExcludedBoundForm[d]",
         undefined,
         "client"
       ],
       [
-        "filtered keep-alive form",
-        "/App/Holder[f]/FilteredKeepAliveForm[d]",
+        "filtered bound form",
+        "/App/Holder[f]/FilteredBoundForm[d]",
         "filtered",
         "filtered"
       ],
       [
-        "filtered late keep-alive",
-        "/App/LateHolder[f]/FilteredLateKeepAlive[d]",
+        "filtered late bound",
+        "/App/LateHolder[f]/FilteredLateBound[d]",
         undefined,
         "client"
       ]
@@ -772,24 +779,46 @@ describe("history restore of a page whose hydration hasn't settled", {
     )
   })
 
-  it.effect("Back restores the server's Model of a keep-alive child whose state still decodes after that Back", () => {
+  it.effect.each(["late bound", "late bound feature"] as const)(
+    "Back restores the server's Model of a %s child whose state still decodes after that Back",
+    (page) => {
+      const history = Router.memoryHistory("/")
+      return Effect.gen(function*() {
+        const { app, open, root } = yield* visit(page)
+        root.send(Msg.Go())
+        yield* tick
+        history.go(-1)
+        yield* tick
+        yield* open
+        yield* tick
+        assert.strictEqual(app.querySelector("input")!.value, "server")
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(Router.make({ routes: Routes, history }))
+      )
+    }
+  )
+
+  it.effect("a push interrupts the decode of a bound child Back restores", () => {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {
-      const { app, open, root } = yield* visit("late keep-alive")
+      const { root } = yield* visit("late bound", true)
       root.send(Msg.Go())
       yield* tick
+      let interrupted = false
+      gate = Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted = true))
       history.go(-1)
       yield* tick
-      yield* open
+      root.send(Msg.Go())
       yield* tick
-      assert.strictEqual(app.querySelector("input")!.value, "server")
+      assert.isTrue(interrupted)
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
     )
   })
 
-  it.effect("Back restores a keep-alive child drawn by a keep-alive child", () => {
+  it.effect("Back restores a bound child placed by a bound child", () => {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {
       const { app, root } = yield* visit("nested", true)
@@ -805,7 +834,7 @@ describe("history restore of a page whose hydration hasn't settled", {
   })
 
   it.effect.each(
-    ["slow form", "keep-alive form"] as const
+    ["slow form", "bound form"] as const
   )(
     "Back restores the server's Model of a %s a push closed as it waited for its Layer",
     (page) => {
@@ -826,7 +855,7 @@ describe("history restore of a page whose hydration hasn't settled", {
     }
   )
 
-  it.effect("a keep-alive child with restore: false the server kept undrawn starts from the server's Model when first drawn", () => {
+  it.effect("a bound child with restore: false the server left unplaced starts from the server's Model when first placed", () => {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {
       const { app } = yield* visit("excluded late settings", true)
@@ -840,7 +869,7 @@ describe("history restore of a page whose hydration hasn't settled", {
     )
   })
 
-  it.effect("Back runs a keep-alive child the server kept undrawn from init when a push closed its author as its state decoded", () => {
+  it.effect("Back runs a bound child the server left unplaced from init when a push closed its parent as its state decoded", () => {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {
       const { app, open, root } = yield* visit("late settings", false)
@@ -859,7 +888,7 @@ describe("history restore of a page whose hydration hasn't settled", {
     )
   })
 
-  it.effect("a second Back runs a keep-alive child the server kept undrawn from init, after a push closed its author as it waited", () => {
+  it.effect("a second Back restores a bound child the server left unplaced, after a push closed its parent as it waited", () => {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {
       const { app, root } = yield* visit("late settings", true)
@@ -876,7 +905,8 @@ describe("history restore of a page whose hydration hasn't settled", {
       yield* tick
       app.querySelector("button")!.click()
       yield* tick
-      assert.strictEqual(app.querySelector("input")!.value, "client")
+      // The first entry saved the bound child by path, and the push that closed its waiting parent carried it on.
+      assert.strictEqual(app.querySelector("input")!.value, "server")
     }).pipe(
       Effect.scoped,
       Effect.provide(Router.make({ routes: Routes, history }))
@@ -1037,7 +1067,7 @@ describe("history restore of a page whose hydration hasn't settled", {
     }
   )
 
-  it.effect("Back restores none of a keep-alive child a push closed with its waiting author, when its predicate is false at that Back", () => {
+  it.effect("Back restores none of a bound child a push closed with its waiting parent, when its binding has ended at that Back", () => {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {
       const { app, open, root } = yield* sit(true, false, true)
@@ -1057,15 +1087,12 @@ describe("history restore of a page whose hydration hasn't settled", {
     )
   })
 
-  it.effect.each([false, true])(
-    "Back restores an owner's reports and holds them while a reader's state decodes (kept: %s)",
-    (kept) => {
+  it.effect(
+    "Back restores an owner's reports and holds them while a reader's state decodes",
+    () => {
       const history = Router.memoryHistory("/")
       return Effect.gen(function*() {
-        const { app, root } = yield* visit(
-          kept ? "kept late owner" : "late owner",
-          true
-        )
+        const { app, root } = yield* visit("late owner", true)
         const shown = () => app.querySelector("p")?.textContent
         assert.strictEqual(shown(), "collected 1")
         root.send(Msg.Go())
@@ -1154,7 +1181,7 @@ describe("history restore of a page whose hydration hasn't settled", {
     )
   })
 
-  it.effect("Back runs a keep-alive child an author drew as a push closed it waiting from init, drawn again after the Back settles", () => {
+  it.effect("Back runs a bound child a parent placed as a push closed it waiting from init, placed again after the Back settles", () => {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {
       const { draft, open, root } = yield* sit(true)
@@ -1173,7 +1200,7 @@ describe("history restore of a page whose hydration hasn't settled", {
     )
   })
 
-  it.effect("Back restores a keep-alive child a push closed with its waiting author once: an author made again at its key starts it afresh", () => {
+  it.effect("Back restores a bound child a push closed with its waiting parent once: a parent made again at its key starts it afresh", () => {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {
       const { draft, open, root } = yield* sit(true)
@@ -1195,7 +1222,7 @@ describe("history restore of a page whose hydration hasn't settled", {
     )
   })
 
-  it.effect("Back restores a keep-alive child of an author made before the Back settles", () => {
+  it.effect("Back restores a bound child of a parent made before the Back settles", () => {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {
       const { draft, root } = yield* sit(false, true)
@@ -1214,7 +1241,7 @@ describe("history restore of a page whose hydration hasn't settled", {
     )
   })
 
-  it.effect("Back restores no keep-alive child of an author made after it settled, in a root that still hydrates", () => {
+  it.effect("Back restores no bound child of a parent made after it settled, in a root that still hydrates", () => {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {
       const { draft, go, root } = yield* aside("nested")
@@ -1232,7 +1259,7 @@ describe("history restore of a page whose hydration hasn't settled", {
     )
   })
 
-  it.effect("Back restores a keep-alive child once, in a root that still hydrates: an author made again at its key starts it afresh", () => {
+  it.effect("Back restores a bound child once, in a root that still hydrates: a parent made again at its key starts it afresh", () => {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {
       const { draft, go, root } = yield* aside("slow form")
@@ -1335,4 +1362,112 @@ describe("history restore of a page whose hydration hasn't settled", {
       )
     }
   )
+
+  for (const outcome of ["succeeds", "fails"] as const) {
+    it.effect(
+      `Back seeds a restored query only into a component's provided Query.layer() cache (Layer ${outcome})`,
+      () => {
+        const history = Router.memoryHistory("/")
+        let value = "first"
+        const layerGate = Deferred.makeUnsafe<void, string>()
+        const fetchGate = Deferred.makeUnsafe<void>()
+        class GetScoped extends Query.Service<GetScoped>()(
+          `test/RestoreScopedQuery/${outcome}`,
+          { success: Schema.String, error: Schema.Never, staleTime: "1 minute" }
+        ) {
+          static readonly layer = this.toLayer(() =>
+            Effect.andThen(
+              value === "first" ? Effect.void : Deferred.await(fetchGate),
+              Effect.sync(() => value)
+            )
+          )
+        }
+        const Child = Component.provide(
+          Html.component({
+            name: "ScopedRestoreChild",
+            model: Schema.String,
+            message: Schema.String,
+            queries: { item: { query: GetScoped, args: () => ({}) } }
+          }).make({
+            init: () => "ok",
+            update: (_, status) => status,
+            view: (h) => h.p(AsyncResult.isSuccess(h.queries.item) ? h.queries.item.value : "loading")
+          }),
+          Layer.mergeAll(
+            Layer.effectDiscard(
+              Effect.suspend(() => value === "first" ? Effect.void : Deferred.await(layerGate))
+            ).pipe(Layer.provideMerge(Query.layer())),
+            GetScoped.layer
+          ),
+          { local: true, onFailure: () => "layer-failed" }
+        )
+        const Outer = Html.component({
+          name: "ScopedRestoreOuter",
+          model: Schema.Struct({}),
+          message: Schema.Never,
+          queries: { item: { query: GetScoped, args: () => ({}) } }
+        }).make({
+          init: () => ({}),
+          update: ($) => $.model,
+          view: (h) => h.span(AsyncResult.isSuccess(h.queries.item) ? h.queries.item.value : "outer-loading")
+        }).pipe(Component.provide(GetScoped.toLayer(() => Effect.never)))
+        const App = Html.component({
+          name: "ScopedRestoreApp",
+          props: Schema.Struct({ route: Routes }),
+          model: Schema.Struct({ route: Routes, showOuter: Schema.Boolean }),
+          message: Msg
+        }).make({
+          init: ($) => ({ route: $.props.route, showOuter: false }),
+          update: ($, message) =>
+            Msg.match(message, {
+              Changed: (changed) => ({ ...$.model, route: changed.route }),
+              Go: () => $.run(Router.push(Routes, Routes.Away()).pipe(Command.map(() => Msg.Went()))),
+              Next: () => ({ ...$.model, showOuter: true }),
+              Went: () => $.model
+            }),
+          subscriptions: ({ model: { route } }) => [
+            Router.subscription(Routes, route, (changed) => Msg.Changed({ route: changed }))
+          ],
+          view: (h, model) =>
+            h.main(
+              model.route._tag === "Away"
+                ? h.p("away")
+                : h.div(Child(h, { key: "c" }), model.showOuter ? Outer(h, { key: "o" }) : null)
+            )
+        })
+        return Effect.gen(function*() {
+          const app = document.createElement("div")
+          document.body.appendChild(app)
+          yield* Effect.addFinalizer(() => Effect.sync(() => app.remove()))
+          const root = yield* BrowserHost.mountEffect(App, Router.props(Routes), app)
+          yield* tick
+          assert.strictEqual(app.querySelector("p")!.textContent, "first")
+          root.send(Msg.Go())
+          yield* tick
+          value = "second"
+          history.go(-1)
+          yield* tick
+          if (outcome === "succeeds") {
+            yield* Deferred.succeed(layerGate, undefined)
+            yield* tick
+            assert.strictEqual(app.querySelector("p")!.textContent, "first")
+          } else {
+            yield* Deferred.fail(layerGate, "boom")
+            yield* tick
+          }
+          root.send(Msg.Next())
+          yield* tick
+          assert.strictEqual(app.querySelector("span")!.textContent, "outer-loading")
+          if (outcome === "succeeds") {
+            yield* Deferred.succeed(fetchGate, undefined)
+            yield* tick
+            assert.strictEqual(app.querySelector("p")!.textContent, "second")
+          }
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(Router.make({ routes: Routes, history }))
+        )
+      }
+    )
+  }
 })

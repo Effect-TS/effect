@@ -16,7 +16,7 @@ import * as Predicate from "../../Predicate.ts"
 import * as Result from "../../Result.ts"
 import * as RpcGroup from "../../rpc/RpcGroup.ts"
 import type * as RpcMessage from "../../rpc/RpcMessage.ts"
-import type * as Scope from "../../Scope.ts"
+import * as Scope from "../../Scope.ts"
 import type * as Types from "../../Types.ts"
 import type * as PublicMcpProtocol from "../McpProtocol.ts"
 import * as PublicMcpSchema from "../McpSchema.ts"
@@ -27,6 +27,7 @@ import * as McpSkills from "./mcpSkills.ts"
 import * as McpStatefulRuntime from "./mcpStatefulRuntime.ts"
 
 const MCP_SESSION_ID_HEADER = "mcp-session-id"
+const DEFAULT_MAX_SESSIONS = 10_000
 const MCP_PROTOCOL_VERSION_HEADER = "mcp-protocol-version"
 const MCP_METHOD_HEADER = "mcp-method"
 const MCP_NAME_HEADER = "mcp-name"
@@ -179,7 +180,10 @@ export interface ServerRuntimeShape {
     request: RpcMessage.RequestEncoded
   ) => Effect.Effect<PreparedRequest, unknown>
   readonly resolveRequest: (clientId: number, headers: Headers.Headers) => RequestBinding | undefined
-  readonly admitHttp: (headers: Headers.Headers, input: Result.Result<unknown, unknown>) => HttpAdmission
+  readonly admitHttp: (
+    request: HttpServerRequest.HttpServerRequest,
+    input: Result.Result<unknown, unknown>
+  ) => Effect.Effect<HttpAdmission, never, Scope.Scope>
   readonly effectLogLevel: (
     clientId: number,
     headers: Headers.Headers,
@@ -224,10 +228,18 @@ export const selectStatefulProtocol = <Protocol extends PublicMcpProtocol.AnyPro
  * @internal
  */
 export const make = Effect.fnUntraced(function*(
-  protocols: NonEmptyReadonlyArray<PublicMcpProtocol.AnyProtocolAdapter>
+  protocols: NonEmptyReadonlyArray<PublicMcpProtocol.AnyProtocolAdapter>,
+  maxSessionsOption: number | "unbounded" = DEFAULT_MAX_SESSIONS
 ) {
+  const maxSessions = maxSessionsOption === "unbounded"
+    ? Number.POSITIVE_INFINITY
+    : Number.isSafeInteger(maxSessionsOption) && maxSessionsOption >= 1
+    ? maxSessionsOption
+    : yield* new Cause.IllegalArgumentError(
+      `McpServer maxSessions must be a positive safe integer or "unbounded"`
+    )
   const statefulProtocol = protocols.find((protocol) => protocol.runtime._tag === "Stateful")
-  const stateful = statefulProtocol === undefined ? undefined : McpStatefulRuntime.make()
+  const stateful = statefulProtocol === undefined ? undefined : McpStatefulRuntime.make(maxSessions)
   const protocolVersions = protocols.map((protocol) => protocol.protocolVersion)
   let statelessDescriptor: PublicMcpProtocol.StatelessRuntimeDescriptor | undefined
   let statelessProtocol: PublicMcpProtocol.AnyProtocolAdapter | undefined
@@ -245,6 +257,7 @@ export const make = Effect.fnUntraced(function*(
   }
   const registry = yield* McpProtocolRegistry.make(protocols)
   const sessionTerminationListeners = new Set<(binding: RequestBinding) => Effect.Effect<void>>()
+  const initializeHolds = new WeakMap<HttpServerRequest.HttpServerRequest, { sessionId: string | undefined }>()
   const unsupportedProtocolVersion = (requested: string) => ({
     code: PublicMcpSchema.UNSUPPORTED_PROTOCOL_VERSION_ERROR_CODE,
     message: `Unsupported protocol version '${requested}'; supported versions: ${protocolVersions.join(", ")}`,
@@ -406,105 +419,154 @@ export const make = Effect.fnUntraced(function*(
       return { protocol, profile, requestContext }
     }),
     resolveRequest: (clientId, headers) => stateful?.resolve(clientId, headers),
-    admitHttp: (headers, parsed) => {
-      const reject = (status: number, error?: unknown, id: string | number | null = null): HttpAdmission => ({
-        _tag: "Rejected",
-        response: error === undefined
-          ? HttpServerResponse.empty({ status })
-          : jsonRpcError(status, error, id)
-      })
-      if (Result.isFailure(parsed)) {
-        const version = headers[MCP_PROTOCOL_VERSION_HEADER]
-        if (version !== undefined && !protocolVersions.includes(version)) {
-          return reject(400, unsupportedProtocolVersion(version))
-        }
-        // Session and protocol-header errors take precedence over parse errors.
-        const selection = isStatelessVersion(headers) ? undefined : selectHttpSession(headers, false)
-        return selection?._tag === "Rejected"
-          ? reject(selection.status, selection.error)
-          : reject(200, new PublicMcpSchema.ParseError({ message: "Parse error" }))
-      }
-      const input = parsed.success
-      if (Array.isArray(input)) {
-        if (input.length === 0) {
-          return reject(400, new PublicMcpSchema.InvalidRequest({ message: "Invalid Request" }))
-        }
-        const admission = selectHttpSession(headers, false)
-        if (admission._tag === "Rejected") {
-          return reject(admission.status, admission.error)
-        }
-        if (
-          isStatelessVersion(headers) ||
-          input.some(hasRequestProtocolVersion) ||
-          input.some((message) => Predicate.hasProperty(message, "method") && message.method === "initialize") ||
-          admission.binding?.protocol.runtime.transport.jsonRpc.acceptsBatches !== true
-        ) {
-          return reject(
-            400,
-            new PublicMcpSchema.InvalidRequest({
-              message: "JSON-RPC batches are not supported; send each message in its own POST request"
+    admitHttp: (request, parsed) =>
+      Effect.uninterruptible(
+        Effect.withFiber((fiber) => {
+          const headers = request.headers
+          const reject = (
+            status: number,
+            error?: unknown,
+            id: string | number | null = null
+          ): Effect.Effect<HttpAdmission> =>
+            Effect.succeed({
+              _tag: "Rejected",
+              response: error === undefined
+                ? HttpServerResponse.empty({ status })
+                : jsonRpcError(status, error, id)
             })
+          const accept = (
+            acknowledge: boolean,
+            isSubscription: boolean,
+            sessionId?: string | undefined,
+            isStatefulInitialize?: boolean | undefined
+          ): Effect.Effect<HttpAdmission> => {
+            const admission: HttpAdmission = { _tag: "Accepted", acknowledge, isSubscription }
+            if (stateful === undefined || maxSessions === Number.POSITIVE_INFINITY) {
+              return Effect.succeed(admission)
+            }
+            if (sessionId !== undefined) {
+              return stateful.acquireHttpSession(sessionId)
+                ? Effect.as(
+                  Scope.addFinalizer(
+                    Context.getUnsafe(fiber.context, Scope.Scope),
+                    Effect.sync(() => stateful.releaseHttpSession(sessionId))
+                  ),
+                  admission
+                )
+                : Effect.succeed(admission)
+            }
+            if (isStatefulInitialize === true) {
+              const pending: { sessionId: string | undefined } = { sessionId: undefined }
+              initializeHolds.set(request, pending)
+              return Effect.as(
+                Scope.addFinalizer(
+                  Context.getUnsafe(fiber.context, Scope.Scope),
+                  Effect.sync(() => {
+                    initializeHolds.delete(request)
+                    if (pending.sessionId !== undefined) {
+                      stateful.releaseHttpSession(pending.sessionId)
+                    }
+                  })
+                ),
+                admission
+              )
+            }
+            return Effect.succeed(admission)
+          }
+          if (Result.isFailure(parsed)) {
+            const version = headers[MCP_PROTOCOL_VERSION_HEADER]
+            if (version !== undefined && !protocolVersions.includes(version)) {
+              return reject(400, unsupportedProtocolVersion(version))
+            }
+            // Session and protocol-header errors take precedence over parse errors.
+            const selection = isStatelessVersion(headers) ? undefined : selectHttpSession(headers, false)
+            return selection?._tag === "Rejected"
+              ? reject(selection.status, selection.error)
+              : reject(200, new PublicMcpSchema.ParseError({ message: "Parse error" }))
+          }
+          const input = parsed.success
+          if (Array.isArray(input)) {
+            if (input.length === 0) {
+              return reject(400, new PublicMcpSchema.InvalidRequest({ message: "Invalid Request" }))
+            }
+            const admission = selectHttpSession(headers, false)
+            if (admission._tag === "Rejected") {
+              return reject(admission.status, admission.error)
+            }
+            if (
+              isStatelessVersion(headers) ||
+              input.some(hasRequestProtocolVersion) ||
+              input.some((message) => Predicate.hasProperty(message, "method") && message.method === "initialize") ||
+              admission.binding?.protocol.runtime.transport.jsonRpc.acceptsBatches !== true
+            ) {
+              return reject(
+                400,
+                new PublicMcpSchema.InvalidRequest({
+                  message: "JSON-RPC batches are not supported; send each message in its own POST request"
+                })
+              )
+            }
+            return accept(
+              !input.some((message) =>
+                Predicate.hasProperty(message, "method") && Predicate.hasProperty(message, "id")
+              ),
+              false,
+              headers[MCP_SESSION_ID_HEADER]
+            )
+          }
+          const hasId = Predicate.hasProperty(input, "id")
+          const id = hasId && (typeof input.id === "string" || typeof input.id === "number") ? input.id : null
+          const isJsonRpc = Predicate.hasProperty(input, "jsonrpc") && input.jsonrpc === "2.0"
+          const hasValidRequestId = !hasId || typeof input.id === "string" || typeof input.id === "number"
+          const isRequest = isJsonRpc && hasValidRequestId &&
+            Predicate.hasProperty(input, "method") && typeof input.method === "string"
+          const hasValidResponseId = hasId &&
+            (typeof input.id === "string" || typeof input.id === "number" || input.id === null)
+          const hasResult = Predicate.hasProperty(input, "result")
+          const hasError = Predicate.hasProperty(input, "error")
+          const isResponse = isJsonRpc && hasValidResponseId && hasResult !== hasError
+          const admission = selectHttpProtocol(headers, input)
+          if (admission._tag === "Rejected") {
+            return reject(admission.status, admission.error, id)
+          }
+          if (!isRequest && !isResponse) {
+            return reject(200, new PublicMcpSchema.InvalidRequest({ message: "Invalid Request" }), id)
+          }
+          const isInitialize = Predicate.hasProperty(input, "method") && input.method === "initialize"
+          const hasSession = headers[MCP_SESSION_ID_HEADER] !== undefined
+          if (isInitialize && hasSession) {
+            return reject(
+              400,
+              new PublicMcpSchema.InvalidRequest({ message: "initialize must not include an MCP-Session-Id header" }),
+              id
+            )
+          }
+          if (!isInitialize && !hasSession && admission.protocol?.runtime._tag !== "Stateless") {
+            return reject(
+              400,
+              stateful === undefined ? undefined : new PublicMcpSchema.InvalidRequest({
+                message: "MCP-Session-Id header is required; send initialize to start a session"
+              }),
+              id
+            )
+          }
+          if (
+            isRequest && admission.protocol?.runtime._tag === "Stateless" &&
+            !((admission.protocol as unknown as McpProtocol.ProtocolAdapter).handlerRpcs?.requests.has(
+              input.method as string
+            ) ??
+              admission.protocol.clientRpcs.requests.has(input.method as string))
+          ) {
+            return reject(404, new PublicMcpSchema.MethodNotFound({ message: `Method not found: ${input.method}` }), id)
+          }
+          return accept(
+            !isRequest || !hasId,
+            Predicate.hasProperty(input, "method") && input.method === "subscriptions/listen",
+            admission.binding === undefined ? undefined : headers[MCP_SESSION_ID_HEADER],
+            isInitialize && isRequest && hasId && admission.protocol?.runtime._tag !== "Stateless"
           )
-        }
-        return {
-          _tag: "Accepted",
-          acknowledge: !input.some((message) =>
-            Predicate.hasProperty(message, "method") && Predicate.hasProperty(message, "id")
-          ),
-          isSubscription: false
-        }
-      }
-      const hasId = Predicate.hasProperty(input, "id")
-      const id = hasId && (typeof input.id === "string" || typeof input.id === "number") ? input.id : null
-      const isJsonRpc = Predicate.hasProperty(input, "jsonrpc") && input.jsonrpc === "2.0"
-      const hasValidRequestId = !hasId || typeof input.id === "string" || typeof input.id === "number"
-      const isRequest = isJsonRpc && hasValidRequestId &&
-        Predicate.hasProperty(input, "method") && typeof input.method === "string"
-      const hasValidResponseId = hasId &&
-        (typeof input.id === "string" || typeof input.id === "number" || input.id === null)
-      const hasResult = Predicate.hasProperty(input, "result")
-      const hasError = Predicate.hasProperty(input, "error")
-      const isResponse = isJsonRpc && hasValidResponseId && hasResult !== hasError
-      const admission = selectHttpProtocol(headers, input)
-      if (admission._tag === "Rejected") {
-        return reject(admission.status, admission.error, id)
-      }
-      if (!isRequest && !isResponse) {
-        return reject(200, new PublicMcpSchema.InvalidRequest({ message: "Invalid Request" }), id)
-      }
-      const isInitialize = Predicate.hasProperty(input, "method") && input.method === "initialize"
-      const hasSession = headers[MCP_SESSION_ID_HEADER] !== undefined
-      if (isInitialize && hasSession) {
-        return reject(
-          400,
-          new PublicMcpSchema.InvalidRequest({ message: "initialize must not include an MCP-Session-Id header" }),
-          id
-        )
-      }
-      if (!isInitialize && !hasSession && admission.protocol?.runtime._tag !== "Stateless") {
-        return reject(
-          400,
-          stateful === undefined ? undefined : new PublicMcpSchema.InvalidRequest({
-            message: "MCP-Session-Id header is required; send initialize to start a session"
-          }),
-          id
-        )
-      }
-      if (
-        isRequest && admission.protocol?.runtime._tag === "Stateless" &&
-        !((admission.protocol as unknown as McpProtocol.ProtocolAdapter).handlerRpcs?.requests.has(
-          input.method as string
-        ) ??
-          admission.protocol.clientRpcs.requests.has(input.method as string))
-      ) {
-        return reject(404, new PublicMcpSchema.MethodNotFound({ message: `Method not found: ${input.method}` }), id)
-      }
-      return {
-        _tag: "Accepted",
-        acknowledge: !isRequest || !hasId,
-        isSubscription: Predicate.hasProperty(input, "method") && input.method === "subscriptions/listen"
-      }
-    },
+        })
+      ),
     effectLogLevel: (clientId, headers, fallback) => stateful?.effectLogLevel(clientId, headers, fallback) ?? fallback,
     disconnect: (clientId) => stateful?.disconnect(clientId),
     terminateHttpSession: (headers) =>
@@ -597,7 +659,9 @@ export const make = Effect.fnUntraced(function*(
               }
               if (httpRequest !== undefined) {
                 const sessionId = SecureRandom.uuidV4Unsafe()
-                stateful.registerHttp(sessionId, registration)
+                const hold = initializeHolds.get(httpRequest)
+                stateful.registerHttp(sessionId, registration, hold !== undefined)
+                if (hold !== undefined) hold.sessionId = sessionId
                 appendPreResponseHandlerUnsafe(
                   fiber.context,
                   (_request, response) =>
@@ -642,5 +706,6 @@ export const make = Effect.fnUntraced(function*(
  * @internal
  */
 export const layer = (
-  protocols: NonEmptyReadonlyArray<PublicMcpProtocol.AnyProtocolAdapter>
-): Layer.Layer<ServerRuntime, Cause.IllegalArgumentError> => Layer.effect(ServerRuntime)(make(protocols))
+  protocols: NonEmptyReadonlyArray<PublicMcpProtocol.AnyProtocolAdapter>,
+  maxSessions?: number | "unbounded"
+): Layer.Layer<ServerRuntime, Cause.IllegalArgumentError> => Layer.effect(ServerRuntime)(make(protocols, maxSessions))

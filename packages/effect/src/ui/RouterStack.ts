@@ -7,14 +7,14 @@
  * The root holds the entries up to the current one, as a `Stack`: a list of
  * routes with an `id` each. `props` reads it when the root mounts,
  * `subscription` reports each navigation, and `follow` applies it to the
- * list. `Screens` draws the top entry and keeps the covered ones alive, so
- * Back shows a screen as it was left, with its Model, scroll offsets, focus
- * and Commands in flight. Nothing is saved or restored on Back, so `layer`
- * turns the Router's restore off.
+ * list. `Screens` draws a screen for every entry, and the caller hides the
+ * covered ones, so Back shows a screen as it was left, with its Model,
+ * scroll offsets, focus and Commands in flight. Nothing is saved or
+ * restored on Back, so `layer` turns the Router's restore off.
  *
- * A covered screen has no nodes, and gets no head entries. Its
- * Subscriptions keep running, but OpenTUI's key and paste Subscriptions,
- * such as `OpenTuiSubscription.shortcuts`, skip it: keys go to the screen
+ * A covered screen sets no head entries. Its Subscriptions keep running,
+ * but OpenTUI's key and paste Subscriptions, such as
+ * `OpenTuiSubscription.shortcuts`, skip a hidden one: keys go to the screen
  * the user sees. Forward after Back starts the page fresh.
  *
  * **Example** (A terminal issue tracker)
@@ -52,14 +52,16 @@
  *     OpenTuiSubscription.shortcuts([{ key: "escape", message: Message.PressedBack() }])
  *   ],
  *   view: (h, stack) =>
- *     RouterStack.Screens(h, {
+ *     h.box.children(RouterStack.Screens(h, {
  *       entries: stack,
- *       screen: (s, { route }) =>
- *         AppRoute.match(route, {
- *           Issues: () => IssueList(s, { key: "issues" }),
- *           Issue: ({ params }) => IssuePage(s, { key: "issue", props: params })
- *         })
- *     })
+ *       screen: (s, { route }, covered) =>
+ *         s.el("box").prop("visible", !covered).children(
+ *           AppRoute.match(route, {
+ *             Issues: () => IssueList(s, { key: "issues" }),
+ *             Issue: ({ params }) => IssuePage(s, { key: "issue", props: params })
+ *           })
+ *         )
+ *     }))
  * })
  *
  * OpenTuiHost.run(App, RouterStack.props(AppRoute)).pipe(
@@ -75,6 +77,8 @@ import * as Effect from "../Effect.ts"
 import * as Layer from "../Layer.ts"
 import * as Schema from "../Schema.ts"
 import * as Component from "./Component.ts"
+import type * as Head from "./Head.ts"
+import { emptyHtml } from "./internal/heads.ts"
 import type * as Route from "./Route.ts"
 import * as Router from "./Router.ts"
 import type * as Subscription from "./Subscription.ts"
@@ -272,31 +276,27 @@ export const follow = <U extends Router.Routes>(
 
 type Draw = (
   s: View.HelperBase<never, unknown>,
-  entry: Entry<unknown>
-) => View.Node<never, any>
+  entry: Entry<unknown>,
+  covered: boolean
+) => View.Content<never, any>
+
+// Clears what a covered screen folded into the head: an `HtmlHead` under
+// the HTML vocabulary, else the title.
+const hidden: ReadonlyArray<Head.Entry> = [{
+  _tag: "Reduce",
+  apply: (below) => "meta" in below ? emptyHtml as any : { ...below, title: undefined }
+}]
+const none: ReadonlyArray<Head.Entry> = []
 
 // Built on the first `Screens`, so an app that only uses `layer`, such as
-// a native one, doesn't bundle them.
-const makeStacked = () => {
-  const EntrySchema = Entry(Schema.Unknown)
+// a native one, doesn't bundle it.
+const makeScreen = () => {
   const DrawSchema = Schema.declare((u): u is Draw => typeof u === "function")
-
-  const Screen = Component.define({
-    name: "Screen",
-    props: Schema.Struct({ entry: EntrySchema, draw: DrawSchema }),
-    model: Schema.Null,
-    message: Schema.Never,
-    restore: false
-  }).make({
-    init: () => null,
-    update: ($) => $.model,
-    view: (s) => s.props.draw(s, s.props.entry)
-  })
-
   return Component.define({
-    name: "Screens",
+    name: "Screen",
     props: Schema.Struct({
-      entries: Schema.Array(EntrySchema),
+      entry: Entry(Schema.Unknown),
+      covered: Schema.Boolean,
       draw: DrawSchema
     }),
     model: Schema.Null,
@@ -305,21 +305,13 @@ const makeStacked = () => {
   }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => {
-      const { draw, entries } = h.props
-      const top = entries[entries.length - 1]!
-      return h.keepAlive(
-        ({ key, props }) => {
-          const id = Number(key)
-          return props.entries.some((entry) => entry.id === id)
-        },
-        (s) => Screen(s, { key: String(top.id), props: { entry: top, draw } })
-      )
-    }
+    // Only the top screen reaches the head.
+    head: ($) => $.props.covered ? hidden : none,
+    view: (s) => s.props.draw(s, s.props.entry, s.props.covered)
   })
 }
 
-let stacked: ReturnType<typeof makeStacked> | undefined
+let screen: ReturnType<typeof makeScreen> | undefined
 
 /**
  * The options of `Screens`.
@@ -331,13 +323,19 @@ let stacked: ReturnType<typeof makeStacked> | undefined
 export interface ScreensOptions<A, N> {
   /** The entries, the top one last. */
   readonly entries: Stack<A>
-  /** Draws an entry's screen, with the screen's own `h`. */
-  readonly screen: (s: View.HelperBase<never, unknown>, entry: Entry<A>) => N
+  /**
+   * Draws an entry's screen, with the screen's own `h`. `covered` is
+   * `true` for every entry but the top one.
+   */
+  readonly screen: (
+    s: View.HelperBase<never, unknown>,
+    entry: Entry<A>,
+    covered: boolean
+  ) => N
 }
 
 /**
- * Draws the top entry of a stack, and keeps the screens of the entries
- * below it alive until they leave the stack.
+ * Draws a screen for every entry of a stack, the top one last.
  *
  * **Details**
  *
@@ -345,21 +343,32 @@ export interface ScreensOptions<A, N> {
  * route are two screens. `screen` draws an entry with the screen's own
  * `h`, so what it draws sends no messages to the stack's parent: draw a
  * component per route, which navigates with the Router's Commands.
- * `screen` runs whenever the parent renders.
+ * `screen` runs whenever the parent renders. Place the screens in one
+ * element, such as `h.box.children(RouterStack.Screens(h, options))`.
  *
- * A covered screen is parked: its nodes are out of the tree, so it costs
- * nothing to draw, and Back shows it as it was left. In OpenTUI that
- * includes focus, unless the screen changed `.focused` while covered. The
- * host needs `createContainer`, as `h.keepAlive` does.
+ * A covered screen stays mounted until it leaves the stack, so Back shows
+ * it as it was left. Hide it with the host's own means, on an element
+ * drawn with `s.el`: `s.el("box").prop("visible", !covered)` in OpenTUI,
+ * or the `hidden` attribute in HTML. It keeps its host state, such as
+ * scroll offsets, selection and, in OpenTUI, focus. It keeps rendering, and
+ * sets no head entries.
  *
  * @stability unstable
  * @category components
  * @since 4.2.0
  */
-export const Screens = <Msg, A, N extends View.Node<never, unknown>>(
+export const Screens = <Msg, A, N extends View.Content<never, unknown>>(
   h: View.HelperBase<Msg, unknown>,
   options: ScreensOptions<A, N>
-): View.Child<Msg, View.Requirements<N>> =>
-  (stacked ??= makeStacked())(h, {
-    props: { entries: options.entries, draw: options.screen as Draw }
-  }) as View.Child<Msg, View.Requirements<N>>
+): ReadonlyArray<View.Child<Msg, View.Requirements<N>>> => {
+  const Screen = screen ??= makeScreen()
+  const { entries } = options
+  const draw = options.screen as Draw
+  const top = entries.length - 1
+  return entries.map((entry, index) =>
+    Screen(h, {
+      key: String(entry.id),
+      props: { entry, covered: index < top, draw }
+    }) as View.Child<Msg, View.Requirements<N>>
+  )
+}

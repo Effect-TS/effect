@@ -65,7 +65,8 @@ export const NoteListNoDeps = Html.component({
     // `Command.InterruptedByRemount`: the same view remounted the same component
     // and key in one flush, losing Command runs or undelivered results.
     // `TestHost.settle` and Play tests fail unless you consume the problem with
-    // `expectProblem`. Use `h.keepAlive` and call the child with `s` to keep it.
+    // `expectProblem`. Bind the child with `children` on the definition and
+    // place it with `h.children` to keep its instance across placement moves.
     // Remounting in a later flush can still lose work but produces no warning.
     ClickedDuplicate: ($, { note }) =>
       $.run(

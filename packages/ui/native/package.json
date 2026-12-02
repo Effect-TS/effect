@@ -1,7 +1,7 @@
 {
   "name": "@effect/ui-native",
   "type": "module",
-  "version": "4.1.7",
+  "version": "4.2.0",
   "license": "MIT",
   "description": "React Native vocabulary and Fabric host for effect/ui, without React",
   "homepage": "https://effect.website",
@@ -61,8 +61,11 @@
     "src/**/*.ts",
     "android/build.gradle",
     "android/src/**/*.java",
+    "apple/*.mm",
+    "apple/*.swift",
     "ios/*.mm",
     "macos/*.mm",
+    "macos/*.swift",
     "EffectUINative.podspec",
     "dist/**/*.js",
     "dist/**/*.js.map",
@@ -129,11 +132,11 @@
     }
   },
   "devDependencies": {
-    "@types/node": "^26.6.10",
+    "@types/node": "^26.6.11",
     "effect": "workspace:^",
     "flow-remove-types": "^2.343.0",
     "react-native": "^0.88.1",
     "sucrase": "^3.35.1",
-    "vite": "^8.3.6"
+    "vite": "^8.4.0"
   }
 }

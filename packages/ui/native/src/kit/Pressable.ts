@@ -134,7 +134,7 @@ export interface PressableProps {
  * @category models
  * @since 4.2.0
  */
-export type PressableElement<Msg> = Native.Element<Msg, any, any, any, any>
+export type PressableElement<Msg> = Native.Element<Msg, any, any, any, any, any>
 
 // The ripple goes through kit-private props, whose setters process its
 // colour, so the native props given directly stay as written.

@@ -50,14 +50,18 @@ const globalEventsOf = (
   held: () => boolean
 ): HtmlSubscription.GlobalEvents => ({
   listen: (target, name, { capture, custom }, listener) => {
-    const on = target === "document" ? document : document.defaultView
-    if (on === null) return () => {}
     const view = document.defaultView
+    const on = target === "document" ? document : view
+    if (on === null) return () => {}
     const f = (event: Event) =>
       view !== null && held() && isInput(event, view) ? undefined : listener(
         {
           ...(custom === true
             ? { detail: (event as CustomEvent).detail ?? null }
+            : target === "window" && name === "scroll"
+            ? { top: view!.scrollY, left: view!.scrollX }
+            : target === "window" && name === "resize"
+            ? { width: view!.innerWidth, height: view!.innerHeight }
             : payloadOf(
               name,
               event,

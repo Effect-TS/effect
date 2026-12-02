@@ -133,4 +133,41 @@ describe("Pressable", { concurrent: false }, () => {
     await settle()
     assert.deepStrictEqual(root.model()!.log, ["hover in", "hover out"])
   })
+
+  it("applies and restores experimental_ background gradient keys in pressedStyle", async () => {
+    const base: ReadonlyArray<Native.Gradient> = [
+      { type: "linear-gradient", direction: { type: "angle", value: 0 }, colorStops: [] }
+    ]
+    const pressed: ReadonlyArray<Native.Gradient> = [
+      { type: "linear-gradient", direction: { type: "angle", value: 90 }, colorStops: [] }
+    ]
+    const pressedSize = [{ x: "50%", y: "50%" }] as const
+    const Card = Native.component({
+      name: "Card",
+      model: Schema.Struct({}),
+      message: Schema.Never
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) =>
+        Pressable(h, {
+          props: { pressedStyle: { backgroundImage: pressed, backgroundSize: pressedSize } }
+        }).style({ backgroundImage: base }).children(h.text("Card"))
+    })
+    const { close, fabric, find, settle } = await FakeFabric.mount((container) => Renderer.mount(Card, {}, container))
+    const card = () => find(FakeFabric.byName("RCTView"))
+    assert.deepStrictEqual(card().props.experimental_backgroundImage, base)
+
+    fabric.emit(card(), "topTouchStart", at(10, true))
+    await settle()
+    assert.deepStrictEqual(card().props.experimental_backgroundImage, pressed)
+    assert.deepStrictEqual(card().props.experimental_backgroundSize, pressedSize)
+    assert.isUndefined(card().props.backgroundImage)
+
+    fabric.emit(card(), "topTouchCancel", at(10, false))
+    await settle()
+    assert.deepStrictEqual(card().props.experimental_backgroundImage, base)
+    assert.isUndefined(card().props.experimental_backgroundSize)
+    await close()
+  })
 })

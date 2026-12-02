@@ -5,9 +5,9 @@ import { TestClock } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { TestGlobalEvents } from "effect/ui/html/testing"
-import { Dialog, ToastProvider } from "effect/ui/kit"
+import { Dialog, ToastProvider, ToastProviderProps } from "effect/ui/kit"
 import { Locator, TestHost } from "effect/ui/testing"
-import { holdExits, popovers, resizeObservers } from "./utils/document.ts"
+import { holdExits, popovers, resizeObservers, retarget } from "./utils/document.ts"
 
 // The first post is a loading toast; Complete turns it into a timed success.
 const PosterMessage = UiSchema.TaggedEnum({
@@ -60,12 +60,7 @@ const PageMessage = UiSchema.TaggedEnum({ Dismissed: { id: Schema.String } })
 
 const Page = Html.component({
   name: "Page",
-  props: Schema.Struct({
-    timeout: Schema.Number,
-    swipeDirections: Schema.optional(
-      Schema.Array(Schema.Literals(["up", "down", "left", "right"]))
-    )
-  }),
+  props: ToastProviderProps,
   model: Schema.String,
   message: PageMessage
 }).make({
@@ -75,11 +70,7 @@ const Page = Html.component({
   },
   view: (h, dismissed) =>
     ToastProvider(h, {
-      props: {
-        timeout: h.props.timeout,
-        limit: 2,
-        swipeDirections: h.props.swipeDirections
-      },
+      props: { limit: 2, ...h.props },
       onEmit: { Dismissed: ({ id }) => PageMessage.Dismissed({ id }) },
       view: (toastProvider) =>
         h.div(
@@ -106,27 +97,22 @@ const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(reso
 
 const mountPage = Effect.fnUntraced(function*(
   timeout: number,
-  options?: {
-    readonly shadow?: boolean
-    readonly swipeDirections?: ReadonlyArray<"up" | "down" | "left" | "right">
-  }
+  { shadow, ...props }: ToastProviderProps & { readonly shadow?: boolean } = {}
 ) {
   yield* popovers
   const host = yield* Effect.acquireRelease(
     Effect.sync(() => document.body.appendChild(document.createElement("div"))),
     (element) => Effect.sync(() => element.remove())
   )
-  const container = options?.shadow
+  const container = shadow
     ? host.attachShadow({ mode: "closed" }).appendChild(
       document.createElement("div")
     )
     : host
-  yield* BrowserHost.mountEffect(Page, {
-    timeout,
-    swipeDirections: options?.swipeDirections
-  }, container)
+  const root = yield* BrowserHost.mountEffect(Page, { ...props, timeout }, container)
   yield* tick
   return {
+    root,
     host,
     byId: (id: string) => container.querySelector<HTMLElement>("#" + id),
     region: container.querySelector<HTMLElement>("[role=region]")!
@@ -160,6 +146,7 @@ const pointer = (target: EventTarget, type: string, x: number, buttons = 1) => {
     composed: true
   })
   Object.defineProperty(event, "timeStamp", { value: time })
+  retarget(event, target as Node)
   target.dispatchEvent(event)
 }
 
@@ -172,6 +159,13 @@ const drag = (target: Element, to: number, steps: number) => {
 }
 
 const release = (target: Element, x: number) => pointer(target, "pointerup", x, 0)
+
+// Match WebKit: identify touch through pointerdown, not click.
+const tap = (target: HTMLElement) => {
+  pointer(target, "pointerdown", 0)
+  pointer(target, "pointerup", 0, 0)
+  target.click()
+}
 
 describe("ToastProvider", { concurrent: false }, () => {
   it.effect("a loading toast stays until completed, and hovering restarts the full dismissal timeout", () =>
@@ -500,6 +494,114 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isNull(byId("t2"))
     }))
 
+  it.effect("a tap on a toast holds a stack of two or more open and paused until a touch outside, one toast left or a lower limit", () =>
+    Effect.gen(function*() {
+      const { byId, region, root } = yield* mountPage(200)
+      const expanded = () => region.hasAttribute("data-expanded")
+      const wait = TestClock.adjust("200 millis").pipe(Effect.andThen(tick))
+      const post = byId("post")!
+      post.click()
+      byId("complete")!.click()
+      post.click()
+      yield* tick
+
+      // Emulate browser retargeting across a shadow root; happy-dom keeps
+      // the button as event.target.
+      const custom = byId("t2")!.appendChild(document.createElement("div"))
+      const action = custom.attachShadow({ mode: "open" }).appendChild(document.createElement("button"))
+      let acted = 0
+      action.addEventListener("click", () => acted++)
+      pointer(action, "pointerdown", 0)
+      const click = new MouseEvent("click", { bubbles: true, composed: true })
+      Object.defineProperty(click, "target", {
+        get: () => (click.currentTarget as Node | null)?.getRootNode?.() instanceof ShadowRoot ? action : custom
+      })
+      action.dispatchEvent(click)
+      custom.remove()
+      yield* tick
+      assert.strictEqual(acted, 1)
+      assert.isFalse(expanded())
+
+      tap(byId("t2")!)
+      yield* tick
+      assert.isTrue(expanded())
+      yield* wait
+      assert.isNotNull(byId("t1"))
+      pointer(document.body, "pointerdown", 0)
+      yield* tick
+      assert.isFalse(expanded())
+      yield* wait
+      assert.isNull(byId("t1"))
+
+      // A closing toast doesn't count, even before its exit ends.
+      yield* holdExits
+      post.click()
+      post.click()
+      yield* tick
+      tap(byId("t4")!)
+      yield* tick
+      assert.isTrue(expanded())
+      tap(byId("close-t4")!)
+      yield* tick
+      assert.isFalse(expanded())
+
+      post.click()
+      yield* tick
+      tap(byId("t5")!)
+      yield* tick
+      assert.isTrue(expanded())
+      root.setProps({ timeout: 200, limit: 1 })
+      yield* tick
+      assert.isFalse(expanded())
+      yield* wait
+      assert.isTrue(byId("t5")!.hasAttribute("data-ending-style"))
+    }))
+
+  it.effect("a swipe that snaps back isn't a tap, and a press in a closed shadow root's stack stays inside", () =>
+    Effect.gen(function*() {
+      const { byId, host, region } = yield* mountPage(200, {
+        shadow: true,
+        swipeDirections: ["right"]
+      })
+      const expanded = () => region.hasAttribute("data-expanded")
+      byId("post")!.click()
+      byId("complete")!.click()
+      byId("post")!.click()
+      yield* tick
+      // Inject a click after a short swipe to verify it cannot expand the stack.
+      const t2 = byId("t2")!
+      drag(t2, 7, 1)
+      release(t2, 7)
+      t2.click()
+      yield* tick
+      assert.isFalse(expanded())
+
+      tap(t2)
+      yield* tick
+      assert.isTrue(expanded())
+      // Outside a closed shadow root, a browser shows the host as the target
+      // and leaves the shadow tree out of the path. happy-dom doesn't.
+      const t1 = byId("t1")!
+      const down = new PointerEvent("pointerdown", {
+        pointerType: "touch",
+        bubbles: true,
+        composed: true
+      })
+      const inside = () => (down.currentTarget as Node | null)?.getRootNode?.() instanceof ShadowRoot
+      Object.defineProperties(down, {
+        target: { get: () => inside() ? t1 : host },
+        composedPath: {
+          value: () => {
+            const path = Event.prototype.composedPath.call(down)
+            return inside() ? path : path.slice(path.indexOf(host))
+          }
+        }
+      })
+      t1.dispatchEvent(down)
+      yield* tick
+      assert.isTrue(expanded())
+    }))
+
   it.effect("a drag writes its movement and pauses the timers, and a release at 40px or 0.5px/ms in an allowed direction dismisses", () =>
     Effect.gen(function*() {
       yield* holdExits
@@ -531,6 +633,11 @@ describe("ToastProvider", { concurrent: false }, () => {
       const close = byId("close-t1")!
       drag(close, 60, 20)
       release(close, 60)
+      const shadow = t1.appendChild(document.createElement("div"))
+        .attachShadow({ mode: "open" })
+      const shadowed = shadow.appendChild(document.createElement("button"))
+      drag(shadowed, 60, 20)
+      release(shadowed, 60)
       drag(t1, -60, 20)
       release(t1, -60)
       drag(t1, 60, 20)
@@ -542,6 +649,14 @@ describe("ToastProvider", { concurrent: false }, () => {
         t1.style.getPropertyValue("--toast-swipe-movement-x"),
         ""
       )
+      // An ignored ancestor outside the toast must not block its swipe.
+      const text = shadow.appendChild(document.createElement("span"))
+      t1.parentElement!.setAttribute("data-swipe-ignore", "")
+      drag(text, 30, 20)
+      yield* tick
+      assert.strictEqual(t1.getAttribute("data-swiping"), "")
+      release(text, 30)
+      t1.parentElement!.removeAttribute("data-swipe-ignore")
 
       // A 30px flick after a pause: the speed is the release's.
       pointer(t1, "pointerdown", 0)
@@ -564,6 +679,41 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(dismissed(), "t1")
       time += 300
       release(t2, 55)
+      yield* tick
+      assert.strictEqual(dismissed(), "t2")
+    }))
+
+  it.effect("swipeDistance and swipeVelocity override the dismissal thresholds", () =>
+    Effect.gen(function*() {
+      const { byId } = yield* mountPage(0, {
+        swipeDirections: ["right"],
+        swipeDistance: 45,
+        swipeVelocity: 0.11
+      })
+      const dismissed = () => document.querySelector("output")!.textContent
+      const post = byId("post")!
+      post.click()
+      yield* tick
+      const t1 = byId("t1")!
+
+      // 0.0625px/ms: below both thresholds.
+      drag(t1, 42, 42)
+      release(t1, 42)
+      yield* tick
+      assert.strictEqual(dismissed(), "")
+
+      // 0.15625px/ms: exceeds the speed threshold alone.
+      drag(t1, 20, 8)
+      release(t1, 20)
+      yield* tick
+      assert.strictEqual(dismissed(), "t1")
+
+      // 0.0625px/ms: reaches the distance threshold alone.
+      post.click()
+      yield* tick
+      const t2 = byId("t2")!
+      drag(t2, 45, 45)
+      release(t2, 45)
       yield* tick
       assert.strictEqual(dismissed(), "t2")
     }))

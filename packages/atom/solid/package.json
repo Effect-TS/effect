@@ -1,6 +1,6 @@
 {
   "name": "@effect/atom-solid",
-  "version": "4.1.7",
+  "version": "4.2.0",
   "type": "module",
   "license": "MIT",
   "description": "SolidJS bindings for the Effect Atom modules",
@@ -66,6 +66,6 @@
   "devDependencies": {
     "effect": "workspace:^",
     "jsdom": "~30.0.1",
-    "solid-js": "^2.0.0"
+    "solid-js": "^2.0.4"
   }
 }

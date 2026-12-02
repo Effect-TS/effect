@@ -412,8 +412,11 @@ const makeLowLevelFixture = Effect.fnUntraced(function*() {
             properties: {
               anything: true,
               forbidden: false,
-              nested: { type: "object", properties: { unchanged: false } }
-            }
+              nested: { type: "object", properties: { unchanged: false } },
+              referenced: { $ref: "#/$defs/Referenced" }
+            },
+            additionalProperties: false,
+            $defs: { Referenced: { type: "string" } }
           }
         }),
         annotations: Context.empty(),
@@ -1120,7 +1123,7 @@ describe("McpServer protocol adapters", () => {
       )
 
       assert.isNull(modernResponse.headers.get("Mcp-Session-Id"))
-      assert.strictEqual(resultOf(modern).structuredContent, JSON.stringify({ sampling: {} }))
+      assert.strictEqual(textResult(modern), JSON.stringify({ sampling: {} }))
       assert.strictEqual(
         textResult(yield* legacy.request("tools/call", { name: "capability" })),
         JSON.stringify({ roots: {} })
@@ -1238,7 +1241,7 @@ describe("McpServer protocol adapters", () => {
 
         const resumed = yield* call(name, { inputResponses: { roots: { roots: [] } } })
         assert.strictEqual(resumed.resultType, "complete", name)
-        assert.strictEqual(resumed.structuredContent, "resumed", name)
+        assert.deepStrictEqual(resumed.content, [{ type: "text", text: "resumed" }], name)
       }
     }))
 
@@ -1536,9 +1539,10 @@ describe("McpServer protocol adapters", () => {
       assert.strictEqual(sends, 0)
     }))
 
-  // Old wire projections map true to {} and false to { not: {} } without changing nested semantics.
+  // Old wire projections map true to {} and false to { not: {} } without changing nested semantics,
+  // and keep root $defs while dropping other root keywords.
   // https://json-schema.org/draft/2020-12/json-schema-core#section-4.3.2
-  it.effect("should preserve boolean property semantics when projecting old tool descriptors", () =>
+  it.effect("should project old tool input schemas", () =>
     Effect.gen(function*() {
       const fixture = yield* makeLowLevelFixture()
 
@@ -1554,8 +1558,10 @@ describe("McpServer protocol adapters", () => {
           properties: {
             anything: {},
             forbidden: { not: {} },
-            nested: { type: "object", properties: { unchanged: false } }
-          }
+            nested: { type: "object", properties: { unchanged: false } },
+            referenced: { $ref: "#/$defs/Referenced" }
+          },
+          $defs: { Referenced: { type: "string" } }
         })
       }
     }))
@@ -1816,7 +1822,7 @@ describe("McpServer protocol adapters", () => {
       const preview = listResult.find((tool) => tool.name === "preview")
       assert.isDefined(preview)
       assert.notProperty(preview, "outputSchema")
-      assert.deepStrictEqual(listResult.find((tool) => tool.name === "shared")?.outputSchema, { type: "string" })
+      assert.notProperty(listResult.find((tool) => tool.name === "shared"), "outputSchema")
       assert.deepStrictEqual(listResult.find((tool) => tool.name === "json-array")?.outputSchema, {
         type: "array",
         prefixItems: [{ type: "string" }, { type: "null" }],
@@ -1868,8 +1874,8 @@ describe("McpServer protocol adapters", () => {
           Effect.flatMap(decodeJsonRpcResponse)
         )
       )
-      assert.strictEqual(callResult.structuredContent, "shared-result")
-      assert.deepStrictEqual(callResult.content, [{ type: "text", text: JSON.stringify("shared-result") }])
+      assert.notProperty(callResult, "structuredContent")
+      assert.deepStrictEqual(callResult.content, [{ type: "text", text: "shared-result" }])
 
       const arrayCallResponse = yield* fixture.post(
         modernRequest(44, "tools/call", { name: "json-array", arguments: {} }),

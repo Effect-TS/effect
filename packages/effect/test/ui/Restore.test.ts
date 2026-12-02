@@ -182,11 +182,12 @@ const collectedAt = (log: ReadonlyArray<MessageLog.Entry>, path: string) =>
 const Editor = Component.define({
   name: "Editor",
   model: Schema.Null,
-  message: Schema.Never
+  message: Schema.Never,
+  children: () => ({ login: Component.child(Login, { key: "login" }) })
 }).make({
   init: () => null,
   update: ($) => $.model,
-  view: (h) => h.keepAlive((s) => Login(s, { key: "login" }))
+  view: (h) => h.children.login()
 })
 
 const desk = (restore?: false) =>
@@ -194,7 +195,8 @@ const desk = (restore?: false) =>
     name: "Desk",
     model: Schema.Number,
     message: CounterMessage,
-    restore
+    restore,
+    children: () => ({ login: Component.child(Login, { key: "login" }) })
   }).make({
     init: () => 0,
     update: ($) => $.model + 1,
@@ -204,7 +206,7 @@ const desk = (restore?: false) =>
         h.el("button").on("click", CounterMessage.Clicked()).children(
           `desk ${count}`
         ),
-        h.keepAlive((s) => Login(s, { key: "login" }))
+        h.children.login()
       )
   })
 const Desk = desk()
@@ -213,11 +215,12 @@ const office = (child: typeof Desk) =>
     name: "Office",
     model: Schema.Null,
     message: Schema.Never,
-    restore: false
+    restore: false,
+    children: () => ({ desk: Component.child(child, { key: "desk" }) })
   }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => h.keepAlive((s) => child(s, { key: "desk" }))
+    view: (h) => h.children.desk()
   })
 const Office = office(Desk)
 const OptedOffice = office(desk(false))
@@ -353,15 +356,16 @@ describe("restore", () => {
       }).pipe(
         Effect.scoped,
         Effect.provide(
-          Router.make({ routes: AppRoute, history, restore: false })
+          Router.memory({ routes: AppRoute, history, restore: false })
         )
       )
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("restores every root on its first mount after a reload, and none on a remount", () =>
     Effect.gen(function*() {
-      const history = Router.memoryHistory("/page")
+      const history = Router.memoryHistory("/page?utm=1")
       yield* Effect.gen(function*() {
+        const router = yield* Router.Router
         const app = yield* TestHost.mount(App, Router.props(AppRoute))
         const shell = yield* TestHost.mount(Shell, {})
         yield* TestHost.settle
@@ -378,6 +382,8 @@ describe("restore", () => {
         yield* TestHost.settle
         history.go(-1)
         yield* TestHost.settle
+        yield* router.replace(AppRoute.Page())
+        assert.strictEqual(history.current().url, "/page")
       }).pipe(
         Effect.scoped,
         Effect.provide(Router.make({ routes: AppRoute, history }))
@@ -405,7 +411,7 @@ describe("restore", () => {
       assert.deepStrictEqual(again, ["login |", "shell 0", "login |"])
     }).pipe(Effect.provide(TestHost.layer())))
 
-  it.effect("a keep-alive instance with restore: false ignores what an older entry saved of it, and restores its children", () =>
+  it.effect("a bound child with restore: false ignores what an older entry saved of it, and restores its children", () =>
     Effect.gen(function*() {
       const history = yield* leaveOffice
       const office = yield* shown(TestHost.mount(OptedOffice, {})).pipe(
@@ -415,7 +421,7 @@ describe("restore", () => {
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect.each(["Office", "App"] as const)(
-    "after a reload, a root's first mount takes its kept state and leaves another root's (%s first)",
+    "after a reload, a root's first mount takes its bound children's state and leaves another root's (%s first)",
     (first) =>
       Effect.gen(function*() {
         const history = yield* leaveOffice
