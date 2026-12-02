@@ -3723,17 +3723,25 @@ export function encodeKeys<
       seenEncodedKeys.add(canonical)
       InternalRecord.assignProperty(fields, encodedKey, encoded)
       if (hasMapping) {
-        appliedMapping[k] = encodedKey
+        // Canonical keys match the property names of the encoded struct.
+        appliedMapping[k] = canonical
         reverseMapping[encodedKey] = k
       }
     }
-    return Struct(fields).pipe(decodeTo(
-      self,
-      SchemaTransformation.transform<any, any>({
-        decode: Struct_.renameKeys(reverseMapping),
-        encode: Struct_.renameKeys(appliedMapping)
+    const from = Struct(fields)
+    const transformation = SchemaTransformation.transform<any, any>({
+      decode: Struct_.renameKeys(reverseMapping),
+      encode: Struct_.renameKeys(appliedMapping)
+    })
+    const to = self.ast.encoding?.at(-1)!.to ?? self.ast
+    if (SchemaAST.isObjects(to)) {
+      SchemaAST.keyRenames.set(transformation, {
+        keys: appliedMapping,
+        decoding: true,
+        sides: [from.ast.propertySignatures, to.propertySignatures]
       })
-    )) as any
+    }
+    return from.pipe(decodeTo(self, transformation)) as any
   }
 }
 /**

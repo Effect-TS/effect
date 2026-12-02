@@ -9537,6 +9537,28 @@ Expected a value between -2147483648 and 2147483647`
       deepStrictEqual({ decodeVisits, encodeVisits }, { decodeVisits: depth, encodeVisits: depth })
     })
 
+    it("runs encoded-side checks on validated input with their own keys", async () => {
+      const notEmpty = (key: string) =>
+        Schema.makeFilter((input: { readonly [key: string]: unknown }) => input[key] !== "" || `empty ${key}`)
+      const wireChecked = Schema.Struct({ a: Schema.String }).pipe(
+        Schema.encodeKeys({ a: "c" }),
+        Schema.flip,
+        Schema.check(notEmpty("c")),
+        Schema.flip
+      )
+      const wire = new TestSchema.Asserts(wireChecked).decoding()
+      await wire.fail(null, "Expected object")
+      await wire.fail({ c: "" }, "empty c")
+
+      const decodedChecked = Schema.Struct({ a: Schema.String }).pipe(
+        Schema.flip,
+        Schema.check(notEmpty("a")),
+        Schema.flip,
+        Schema.encodeKeys({ a: "c" })
+      )
+      await new TestSchema.Asserts(decodedChecked).decoding().fail({ c: "" }, "empty a")
+    })
+
     it("Class", async () => {
       class A extends Schema.Class<A>("A")({
         a: Schema.FiniteFromString,

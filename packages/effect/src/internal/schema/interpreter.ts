@@ -45,7 +45,7 @@ function compileTransformationUnsafe(transformation: SchemaAST.Link["transformat
   const getter = transformation.decode
   switch (getter._tag) {
     case "Passthrough":
-      return (result, current) => InternalParser.isSameExit(result) ? InternalParser.succeed(current) : result
+      return passthrough
     case "Transform": {
       const transform = (value: unknown) =>
         value === InternalParser.missing
@@ -73,6 +73,22 @@ function compileTransformationUnsafe(transformation: SchemaAST.Link["transformat
         )
   }
 }
+
+const passthrough: ApplyTransformation = (result, current) =>
+  InternalParser.isSameExit(result) ? InternalParser.succeed(current) : result
+
+const skip: Parser = (input) => input === InternalParser.missing ? InternalParser.missingExit : InternalParser.sameExit
+
+// For a key rename, only the decoded struct is parsed, reading the input keys
+// and writing the output keys. The encoded struct only projects the decoded
+// struct's fields, so its parser is skipped.
+const renameSide = (
+  ast: SchemaAST.AST,
+  rename: SchemaAST.KeyRename,
+  near: boolean,
+  compile: Compiler,
+  compileField?: Compiler
+): Parser => rename.decoding === near ? (ast as SchemaAST.Objects).getParser(compile, compileField, rename) : skip
 
 const fromOptionalEffect = (
   effect: Effect.Effect<Option.Option<unknown>, SchemaIssue.Issue, unknown>
@@ -127,6 +143,8 @@ export function compileField(ast: SchemaAST.AST, compile: Compiler): Parser {
   return ast.context?.constructorDefault === undefined ? parser : withDefault(ast, parser)
 }
 
+const compileAST = compile
+
 /** @internal */
 export function compile(
   ast: SchemaAST.AST,
@@ -143,12 +161,19 @@ export function compile(
   // Construction supplies compileField for parent-owned defaults. Its presence
   // also selects the constructor semantics of declarations and Unions.
   const descriptor = compileField ? SchemaAST.getConstructorDescriptor(ast) : undefined
-  const parser = descriptor
-    ? makeConstructorParser(descriptor, compile)
-    : base ?? ast.getParser(compile, compileField)
   const checks = ast.checks
   const links = ast.encoding
-  const transformations = links?.map((link) => compileTransformation(link.transformation))
+  const renames = links?.map((link, i) => SchemaAST.getKeyRename(i === 0 ? ast : links[i - 1].to, link))
+  const rename = renames?.[0]
+  // `base` and `specialize` parse the node's own keys, so a rename ignores them.
+  const parser = descriptor
+    ? makeConstructorParser(descriptor, compile)
+    : rename
+    ? renameSide(ast, rename, true, compile, compileField)
+    : base ?? ast.getParser(compile, compileField)
+  const transformations = links?.map((link, i) =>
+    renames![i] ? passthrough : compileTransformation(link.transformation)
+  )
   const encodingChecks = (ast as any).encodingChecks
   if (!links && !checks && !encodingChecks) {
     return parser
@@ -214,7 +239,7 @@ export function compile(
       return Effect.die(error)
     }
   }
-  const parseLocal = specialize === undefined ? parseChecks : specialize(parseChecks)
+  const parseLocal = specialize === undefined || rename ? parseChecks : specialize(parseChecks)
   if (!links) {
     return parseLocal
   }
@@ -222,7 +247,13 @@ export function compile(
     input: unknown,
     options: SchemaAST.ParseOptions
   ) => {
-    const parsers = encodingParsers ??= links.map((link) => compile(link.to))
+    const parsers = encodingParsers ??= links.map((link, i) => {
+      // `link.to` is the far side of link `i` and the near side of link `i + 1`.
+      const rename = renames![i] ?? renames![i + 1]
+      return rename
+        ? compileAST(link.to, compile, undefined, renameSide(link.to, rename, !renames![i], compile))
+        : compile(link.to)
+    })
     let current = input
     let result = parsers[parsers.length - 1](input, options)
     for (let i = links.length - 1; i >= 0; i--) {

@@ -68,6 +68,7 @@ const makeObjectBase = (
       }
       return {
         parser,
+        key: property.name,
         name: property.name,
         type: property.type,
         ownOnly: SchemaAST.requiresOwnProperty(property.name)
