@@ -806,6 +806,19 @@ export const isTrimmedReviver: FilterReviver<null> = makeReviverFilter(
 )
 
 /**
+ * Reconstructs persisted {@link Schema.isNonBlank} checks.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.3.0
+ */
+export const isNonBlankReviver: FilterReviver<null> = makeReviverFilter(
+  "effect/schema/isNonBlank",
+  Schema.Null,
+  ({ annotations }) => Schema.isNonBlank(annotations)
+)
+
+/**
  * Reviver for persisted `isWellFormed` checks.
  *
  * **When to use**

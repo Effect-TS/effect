@@ -208,6 +208,17 @@ describe("SchemaRepresentation built-in string revivers", () => {
     })
   })
 
+  it("revives isNonBlank", () => {
+    assertFilterReviver({
+      schema: Schema.String.check(Schema.isNonBlank()),
+      id: "effect/schema/isNonBlank",
+      payload: null,
+      reviver: SchemaRepresentation.isNonBlankReviver,
+      valid: " text ",
+      invalid: "   "
+    })
+  })
+
   it("revives isTrimmed", () => {
     assertFilterReviver({
       schema: Schema.String.check(Schema.isTrimmed()),
