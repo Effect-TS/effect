@@ -19,7 +19,15 @@ import {
   Scope,
   Stream
 } from "effect"
-import { Cookies, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse, UrlParams } from "effect/http"
+import {
+  Cookies,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+  HttpTraceContext,
+  UrlParams
+} from "effect/http"
 import { CircuitBreaker, RateLimiter } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import * as Tracer from "effect/Tracer"
@@ -680,6 +688,37 @@ Missing key
         assert.isUndefined(request.headers.traceparent)
         assert(clientSpan !== undefined)
       }))
+  })
+
+  describe("withBaggage", () => {
+    const sentBaggage = (options?: HttpClientRequest.Options.NoUrl) => {
+      let sent: string | undefined
+      const client = HttpClient.make((request) => {
+        sent = request.headers.baggage
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null)))
+      }).pipe(HttpClient.withBaggage)
+      return client.get("http://test/", options).pipe(Effect.map(() => sent))
+    }
+
+    it.effect("forwards CurrentBaggage only when it has entries", () =>
+      Effect.gen(function*() {
+        assert.isUndefined(yield* sentBaggage())
+        assert.strictEqual(
+          yield* sentBaggage().pipe(
+            Effect.provideService(
+              HttpTraceContext.CurrentBaggage,
+              HttpTraceContext.baggageFromHeader("tenant=acme;ttl=30")
+            )
+          ),
+          "tenant=acme;ttl=30"
+        )
+      }))
+
+    it.effect("keeps an explicit baggage header", () =>
+      sentBaggage({ headers: { baggage: "explicit=1" } }).pipe(
+        Effect.provideService(HttpTraceContext.CurrentBaggage, HttpTraceContext.baggageFromHeader("tenant=acme")),
+        Effect.map((sent) => assert.strictEqual(sent, "explicit=1"))
+      ))
   })
 
   describe("HttpClientError", () => {
