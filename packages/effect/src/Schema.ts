@@ -6041,15 +6041,33 @@ function toIssueEffect<A, R>(
   }
   return Effect.catchCause(self, (cause) => Effect.failCauseSync(() => Cause_.map(cause, (error) => error.issue)))
 }
+
+function decodingDefaultKey<S extends Constraint, R>(
+  defaultValue: Effect.Effect<S["Encoded"], SchemaError, R>,
+  options: DecodingDefaultOptions | undefined,
+  defaultOnUndefined: boolean
+): (self: S) => withDecodingDefaultKey<S, R> {
+  const encode = options?.encodingStrategy === "omit" ? SchemaGetter.omit() : SchemaGetter.passthrough()
+  return (self: S): withDecodingDefaultKey<S, R> => {
+    const fallback = toIssueEffect(defaultValue)
+    const decode = defaultOnUndefined
+      ? SchemaGetter.withDefault(fallback)
+      : SchemaGetter.transformOptionalEffect((input: Option_.Option<S["Encoded"]>) =>
+        Option_.isSome(input) ? Effect.succeed(input) : Effect.mapEager(fallback, Option_.some)
+      )
+    return optionalKey(toEncoded(self)).pipe(decodeTo(self, { decode, encode }))
+  }
+}
 /**
  * Makes a struct key optional on the `Encoded` side and provides a default
  * `Encoded` value when the key is missing during decoding.
  *
  * **Details**
  *
- * The key uses `optionalKey` on the encoded side, so it may be absent from the
- * input object but **not** `undefined`. The default value is specified in terms
- * of the `Encoded` type (before any decoding transformations).
+ * The key uses `optionalKey` on the encoded side. A present value, including
+ * `undefined` when the field's encoded schema accepts it, follows the field's
+ * usual decoding. The default value uses the `Encoded` type, before any
+ * decoding transformations.
  *
  * Options:
  *
@@ -6079,13 +6097,7 @@ export function withDecodingDefaultKey<S extends Constraint, R = never>(
   defaultValue: Effect.Effect<S["Encoded"], SchemaError, R>,
   options?: DecodingDefaultOptions
 ): (self: S) => withDecodingDefaultKey<S, R> {
-  const encode = options?.encodingStrategy === "omit" ? SchemaGetter.omit() : SchemaGetter.passthrough()
-  return (self: S): withDecodingDefaultKey<S, R> => {
-    return optionalKey(toEncoded(self)).pipe(decodeTo(self, {
-      decode: SchemaGetter.withDefault(toIssueEffect(defaultValue)),
-      encode
-    }))
-  }
+  return decodingDefaultKey<S, R>(defaultValue, options, false)
 }
 /**
  * Type-level representation returned by {@link withDecodingDefaultTypeKey}.
@@ -6128,7 +6140,7 @@ export function withDecodingDefaultTypeKey<S extends Constraint, R = never>(
 ): (self: S) => withDecodingDefaultTypeKey<S, R> {
   return (self: S): withDecodingDefaultTypeKey<S, R> => {
     return toType(self).pipe(
-      withDecodingDefaultKey<toType<S>, R>(defaultValue, options),
+      decodingDefaultKey<toType<S>, R>(defaultValue, options, true),
       encodeTo(optionalKey(self))
     )
   }
