@@ -2764,8 +2764,8 @@ export interface ServerValueContext {
  *
  * **Details**
  *
- * The callback receives a `ServerValueContext` for reading atoms and inspecting
- * `get.registry`, plus `self` (the atom being read).
+ * The callback receives `get` to read atoms, `get.registry` to inspect the
+ * registry, and `self`, the atom being read.
  *
  * @stability unstable
  * @category transforming

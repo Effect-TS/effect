@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add `AtomRegistry.has` to check whether a registry holds a staged or initialized value for an atom or serialization key without evaluating it. `Atom.withServerValue` callbacks now receive `get.registry` via `ServerValueContext` and `self` as a second argument.
+Add `AtomRegistry.has` to check for a staged or initialized value by atom or serialization key without evaluating the atom. Use `get.registry` and `self` in `Atom.withServerValue` callbacks to check availability before reading.

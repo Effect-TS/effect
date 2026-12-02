@@ -320,8 +320,8 @@ describe("Hydration", () => {
       const hydrated = query("item:1")
       assert.isTrue(render.has("item:1"))
       assert.strictEqual(render.getNodes().size, 0)
-      assert.strictEqual(read(hydrated), "item:1") // staged
-      assert.strictEqual(read(hydrated), "item:1") // materialized
+      assert.strictEqual(read(hydrated), "item:1")
+      assert.strictEqual(read(hydrated), "item:1")
 
       const missing = query("item:2")
       assert.throws(() => Atom.getServerValue(missing, render), "Not hydrated: item:2")

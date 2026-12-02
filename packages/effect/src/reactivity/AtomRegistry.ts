@@ -76,16 +76,15 @@ export interface AtomRegistry {
   readonly ensureNode: <A>(atom: Atom.Atom<A>) => Node<A>
   readonly get: <A>(atom: Atom.Atom<A>) => A
   /**
-   * Returns `true` when the registry holds a staged (`setSerializable` /
-   * `Hydration.hydrate`) or initialized value for the given atom or
-   * serialization key, without creating a node, decoding, or building.
+   * Returns `true` when the registry holds a staged or initialized value for
+   * the atom or serialization key. Does not create nodes, decode staged values,
+   * or evaluate atoms.
    *
    * **Details**
    *
-   * Reports current value availability rather than guaranteeing that a
-   * subsequent `get` will not run an effect (for example, without
-   * `skipInitialRun`, when decoding a staged entry fails, when a node is
-   * invalidated, or after an unobserved non-`keepAlive` node is disposed).
+   * Values staged by `setSerializable` or `Hydration.hydrate` count as available.
+   * A subsequent `get` may still run an effect if `skipInitialRun` is disabled,
+   * decoding fails, or the node is invalidated or disposed.
    *
    * @since 4.2.0
    */
