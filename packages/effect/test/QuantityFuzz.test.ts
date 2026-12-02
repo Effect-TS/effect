@@ -136,7 +136,9 @@ const reference = (input: string, { decimal, group, read, space }: Notation): Qu
   const amount = BigDecimal.make(negative ? -digits : digits, fraction.length - exponent)
   if (rest === "") return read.unitless ? Quantity.make(amount, Quantity.one) : undefined
   const unit = Quantity.parseUnit(rest, Billing)
-  return Result.isSuccess(unit) ? Quantity.make(amount, unit.success) : undefined
+  // A unit's power of ten is bounded like an exponent, though never below the vocabulary's own (k€: 3)
+  if (Result.isFailure(unit) || Math.abs(unit.success.scale) > Math.max(read.maximumExponent, 3)) return undefined
+  return Quantity.make(amount, unit.success)
 }
 
 // Mostly on, so that texts are often accepted and each switch is still seen off

@@ -698,6 +698,7 @@ export const parse = (input: string): Result.Result<Dimension, DimensionError> =
 // Parse results by input, bounded: dimensions are immutable, so they are shared
 const parsed = new Map<string, Result.Result<Dimension, DimensionError>>()
 const parsedLimit = 1024
+const cachedLength = 256
 
 const parseAndCache = (input: string): Result.Result<Dimension, DimensionError> => {
   const result = Result.mapError(
@@ -710,7 +711,8 @@ const parseAndCache = (input: string): Result.Result<Dimension, DimensionError> 
     }),
     (error) => new DimensionError({ message: `Invalid Dimension ${JSON.stringify(input)}: ${error.message}`, input })
   )
-  if (parsed.size < parsedLimit) parsed.set(input, result)
+  // Short inputs only: a cache must not keep large attacker-chosen strings alive
+  if (parsed.size < parsedLimit && input.length <= cachedLength) parsed.set(input, result)
   return result
 }
 

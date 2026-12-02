@@ -17303,10 +17303,17 @@ export interface DimensionFromString extends decodeTo<Dimension, String> {
 export const DimensionFromString: DimensionFromString = DimensionString.pipe(
   decodeTo(Dimension, dimensionFromString)
 )
+// Bounds on decoded quantities, so that untrusted input cannot make arithmetic build huge numbers
+const quantityBound = 1000
 const QuantityParts = Struct({
-  amount: BigDecimal,
+  amount: BigDecimal.check(makeFilter((amount: BigDecimal_.BigDecimal) => {
+    const digits = amount.value.toString()
+    return Math.abs(amount.scale) <= quantityBound && digits.length - (digits[0] === "-" ? 1 : 0) <= quantityBound
+      ? undefined
+      : `an amount of at most ${quantityBound} digits, with an exponent of at most ${quantityBound} in absolute value`
+  })),
   dimension: Dimension,
-  scale: Int
+  scale: Int.check(isBetween({ minimum: -quantityBound, maximum: quantityBound }))
 })
 const quantityFromParts = SchemaTransformation.transform<Quantity_.Quantity, typeof QuantityParts.Type>({
   decode: (parts) => Quantity_.make(parts.amount, Quantity_.makeUnit(parts.dimension, parts.scale)),

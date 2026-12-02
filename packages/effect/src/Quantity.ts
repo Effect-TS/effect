@@ -462,6 +462,7 @@ class Lexicon extends internal.Value {
   // How numbers are written and read, and its pattern for amounts
   readonly notation: Notation
   readonly amount: RegExp
+  readonly largestScale: number
   constructor(
     dimensions: ReadonlyArray<string>,
     tokens: ReadonlyMap<string, Unit>,
@@ -475,6 +476,9 @@ class Lexicon extends internal.Value {
     this.names = names
     this.notation = notation
     this.amount = amountPattern(notation)
+    let largest = 0
+    for (const [, unit] of tokens) largest = Math.max(largest, Math.abs(unit.scale))
+    this.largestScale = largest
   }
   get [VocabularyTypeId](): typeof VocabularyTypeId {
     return VocabularyTypeId
@@ -495,6 +499,7 @@ const lexiconOf = (vocabulary: Vocabulary): Lexicon =>
   vocabulary instanceof Lexicon ? vocabulary : invalid("expected a Vocabulary made by Quantity.vocabulary")
 
 const parsedLimit = 1024
+const cachedLength = 256
 const unitsCache = (lexicon: Lexicon) => lexicon.parsedUnits
 const quantitiesCache = (lexicon: Lexicon) => lexicon.parsedQuantities
 
@@ -1199,7 +1204,8 @@ export type ProfileCheck<Units, O> =
   & Problem<
     "group and decimal separators are the same",
     // Only for single known separators: wide types are checked when the profile is built
-    O extends { readonly group: infer G } ? true extends IsUnion<G> | IsUnion<O extends { readonly decimal: infer D } ? D : "."> ? never
+    O extends { readonly group: infer G } ?
+      true extends IsUnion<G> | IsUnion<O extends { readonly decimal: infer D } ? D : "."> ? never
       : Extract<G, Decimal<O>>
       : never
   >
@@ -1290,7 +1296,18 @@ const readFactor = (lexicon: Lexicon, factor: string): Unit => {
 const readProduct = (lexicon: Lexicon, input: string): Unit =>
   input.split("·").reduce((acc: Unit, factor) => multiplyUnit(acc, readFactor(lexicon, factor)), one)
 
+// A unit read from text, its power of ten bounded as the amount's exponent is
 const readUnit = (lexicon: Lexicon, input: string): Unit => {
+  const unit = readUnitUnbounded(lexicon, input)
+  // The vocabulary's own units always read, whatever the bound
+  const maximum = Math.max(lexicon.notation.read.maximumExponent, lexicon.largestScale)
+  if (!(Math.abs(unit.scale) <= maximum)) {
+    return invalid(`the unit's power of ten exceeds the maximum of ${maximum} in absolute value`)
+  }
+  return unit
+}
+
+const readUnitUnbounded = (lexicon: Lexicon, input: string): Unit => {
   const parts = input.replaceAll("*", "·").split("/")
   switch (parts.length) {
     case 1:
@@ -1339,7 +1356,8 @@ const readAndCache = <A>(
     if (message === undefined) throw error
     result = Result.fail(new QuantityError({ message: `Invalid ${label} ${JSON.stringify(input)}: ${message}`, input }))
   }
-  if (parsed.size < parsedLimit) parsed.set(input, result)
+  // Short inputs only: a cache must not keep large attacker-chosen strings alive
+  if (parsed.size < parsedLimit && input.length <= cachedLength) parsed.set(input, result)
   return result
 }
 
