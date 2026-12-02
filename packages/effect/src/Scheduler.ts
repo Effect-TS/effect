@@ -115,10 +115,22 @@ const setMicrotask = (f: () => void) => {
 
 type TaskScheduler = { readonly postTask: (task: () => void) => unknown }
 
+type BrowserGlobal = {
+  readonly scheduler?: Partial<TaskScheduler>
+  readonly MessageChannel?: typeof MessageChannel
+  readonly window?: unknown
+  readonly importScripts?: unknown
+}
+
+interface ChannelNode {
+  f: (() => void) | undefined
+  next: ChannelNode | undefined
+}
+
 // Browsers clamp nested `setTimeout(f, 0)` calls to 4ms, so a fiber that
-// yields repeatedly would wait that long on every yield. The Prioritized Task
-// Scheduling API queues an unclamped task, in FIFO order with other tasks of
-// the same priority.
+// yields repeatedly would wait that long on every yield. Prefer the Prioritized
+// Task Scheduling API where available, then a shared `MessageChannel` in
+// browser contexts (e.g. WebKit/Safari, which lacks `scheduler.postTask`).
 const postTask = (scheduler: TaskScheduler, f: () => void) => {
   let cancelled = false
   scheduler.postTask(() => {
@@ -139,6 +151,33 @@ const postTask = (scheduler: TaskScheduler, f: () => void) => {
   }
 }
 
+const makeChannel = (Ctor: typeof MessageChannel) => {
+  const channel = new Ctor()
+  let head: ChannelNode | undefined
+  let tail: ChannelNode | undefined
+  channel.port1.onmessage = () => {
+    const node = head
+    if (node === undefined) return
+    head = node.next
+    if (head === undefined) tail = undefined
+    const f = node.f
+    node.f = undefined
+    f?.()
+  }
+  return (f: () => void) => {
+    const node: ChannelNode = { f, next: undefined }
+    if (tail === undefined) head = tail = node
+    else tail = tail.next = node
+    channel.port2.postMessage(undefined)
+    return (): void => {
+      node.f = undefined
+    }
+  }
+}
+
+let channelCtor: typeof MessageChannel | undefined
+let postChannel: ((f: () => void) => () => void) | undefined
+
 const setTimer: (f: () => void) => () => void =
   typeof (globalThis as { setImmediate?: unknown }).setImmediate === "function"
     ? (f) => {
@@ -148,8 +187,23 @@ const setTimer: (f: () => void) => () => void =
       return (): void => globalThis.clearImmediate(timer)
     }
     : (f) => {
-      const scheduler = (globalThis as { scheduler?: Partial<TaskScheduler> }).scheduler
+      const global = globalThis as BrowserGlobal
+      const scheduler = global.scheduler
       if (typeof scheduler?.postTask === "function") return postTask(scheduler as TaskScheduler, f)
+      const Channel = global.MessageChannel
+      // Gate on browser globals so server runtimes without `setImmediate` (e.g.
+      // Cloudflare Workers) stay on `setTimeout` and keep global-scope fallback
+      // semantics without leaving an open port.
+      if (
+        typeof Channel === "function" &&
+        ((typeof global.window === "object" && global.window !== null) || typeof global.importScripts === "function")
+      ) {
+        if (channelCtor !== Channel) {
+          postChannel = makeChannel(Channel)
+          channelCtor = Channel
+        }
+        return postChannel!(f)
+      }
       const timer = setTimeout(f, 0)
       return (): void => clearTimeout(timer)
     }

@@ -210,6 +210,7 @@ describe("Scheduler", () => {
 
     it("yields through scheduler.postTask and cancels a run made redundant by flush", () => {
       const posted: Array<() => void> = []
+      vi.stubGlobal("window", {})
       vi.stubGlobal("scheduler", { postTask: (task: () => void) => posted.push(task) })
       const dispatcher = new Browser.MixedScheduler().makeDispatcher()
       let runs = 0
@@ -217,6 +218,45 @@ describe("Scheduler", () => {
       dispatcher.flush()
       posted[0]()
       assert.strictEqual(runs, 1)
+    })
+
+    it.each([
+      ["window", {}],
+      ["importScripts", () => {}]
+    ])("falls back to MessageChannel in browser contexts (%s)", (globalName, value) => {
+      const messages: Array<() => void> = []
+      class FakeMessageChannel {
+        port1: { onmessage: (() => void) | null } = { onmessage: null }
+        port2 = {
+          postMessage: () => {
+            messages.push(() => this.port1.onmessage?.())
+          }
+        }
+      }
+      vi.stubGlobal("scheduler", undefined)
+      vi.stubGlobal(globalName, value)
+      vi.stubGlobal("MessageChannel", FakeMessageChannel)
+
+      const d1 = new Browser.MixedScheduler().makeDispatcher()
+      const d2 = new Browser.MixedScheduler().makeDispatcher()
+      const d3 = new Browser.MixedScheduler().makeDispatcher()
+      const order: Array<string> = []
+
+      d1.scheduleTask(() => {
+        order.push("d1")
+        throw new Error("boom")
+      }, 0)
+      d2.scheduleTask(() => order.push("d2"), 0)
+      d3.scheduleTask(() => order.push("d3"), 0)
+
+      d2.flush()
+      assert.deepStrictEqual(order, ["d2"])
+      assert.strictEqual(messages.length, 3)
+
+      assert.throws(() => messages[0](), "boom")
+      messages[1]()
+      messages[2]()
+      assert.deepStrictEqual(order, ["d2", "d1", "d3"])
     })
 
     it.each([undefined, {}])("falls back to a cancellable setTimeout (scheduler: %o)", (scheduler) => {
