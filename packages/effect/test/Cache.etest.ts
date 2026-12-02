@@ -63,16 +63,16 @@ const makeCache = (options: {
   )
 
 export default Test.register(function*() {
-  yield* Test.suite("Cache", function*() {
-    yield* Test.suite("get", function*() {
-      yield* Test.test("looks a key up once, then answers from the cache", function*() {
+  yield* Test.suite("Cache")(function*() {
+    yield* Test.suite("get")(function*() {
+      yield* Test.test("looks a key up once, then answers from the cache")(function*() {
         const cache = yield* makeCache()
         assert.strictEqual(yield* Cache.get(cache, 1), "ada")
         assert.strictEqual(yield* Cache.get(cache, 1), "ada")
         assert.strictEqual(yield* lookups, 1)
       })
 
-      yield* Test.test("concurrent gets of a key share one lookup", function*() {
+      yield* Test.test("concurrent gets of a key share one lookup")(function*() {
         const cache = yield* makeCache()
         const names = yield* Effect.all(Array.from({ length: 5 }, () => Cache.get(cache, 2)), {
           concurrency: "unbounded"
@@ -81,7 +81,7 @@ export default Test.register(function*() {
         assert.strictEqual(yield* lookups, 1)
       })
 
-      yield* Test.test("caches a failure as it caches a value", function*() {
+      yield* Test.test("caches a failure as it caches a value")(function*() {
         const cache = yield* makeCache()
         const first = yield* Effect.flip(Cache.get(cache, 404))
         const second = yield* Effect.flip(Cache.get(cache, 404))
@@ -90,7 +90,7 @@ export default Test.register(function*() {
         assert.strictEqual(yield* lookups, 1)
       })
 
-      yield* Test.test("a lookup interrupted by its only caller is not cached", function*() {
+      yield* Test.test("a lookup interrupted by its only caller is not cached")(function*() {
         let calls = 0
         const cache = yield* Cache.make({
           capacity: 10,
@@ -103,7 +103,7 @@ export default Test.register(function*() {
         assert.strictEqual(calls, 2)
       })
 
-      yield* Test.prop("answers what the lookup answers, for any key", { id: Schema.Int }, function*({ id }) {
+      yield* Test.prop("answers what the lookup answers, for any key")({ id: Schema.Int }, function*({ id }) {
         const cache = yield* makeCache()
         const exit = yield* Effect.exit(Cache.get(cache, id))
         const expected = fixtures.get(id)
@@ -113,8 +113,8 @@ export default Test.register(function*() {
       })
     })
 
-    yield* Test.suite("reading and writing without a lookup", function*() {
-      yield* Test.test("getOption answers only what is cached, without looking it up", function*() {
+    yield* Test.suite("reading and writing without a lookup")(function*() {
+      yield* Test.test("getOption answers only what is cached, without looking it up")(function*() {
         const cache = yield* makeCache()
         assert.deepStrictEqual(yield* Cache.getOption(cache, 1), Option.none())
         yield* Cache.get(cache, 1)
@@ -122,7 +122,7 @@ export default Test.register(function*() {
         assert.strictEqual(yield* lookups, 1)
       })
 
-      yield* Test.test("set caches a value the lookup is never asked for", function*() {
+      yield* Test.test("set caches a value the lookup is never asked for")(function*() {
         const cache = yield* makeCache()
         yield* Cache.set(cache, 7, "margaret")
         assert.strictEqual(yield* Cache.get(cache, 7), "margaret")
@@ -131,8 +131,8 @@ export default Test.register(function*() {
       })
     })
 
-    yield* Test.suite("time to live", function*() {
-      yield* Test.test("looks a key up again once its value expires", function*() {
+    yield* Test.suite("time to live")(function*() {
+      yield* Test.test("looks a key up again once its value expires")(function*() {
         const cache = yield* makeCache({ timeToLive: "1 minute" })
         yield* Cache.get(cache, 1)
         yield* TestClock.adjust("59 seconds")
@@ -151,7 +151,7 @@ export default Test.register(function*() {
       ]
 
       for (const example of examples) {
-        yield* Test.test(`a time to live per result: ${example.label}`, function*() {
+        yield* Test.test(`a time to live per result: ${example.label}`)(function*() {
           const cache = yield* Users.use((users) => Cache.makeWith(users.find, { capacity: 100, timeToLive }))
           yield* Effect.exit(Cache.get(cache, example.id))
           yield* Effect.exit(Cache.get(cache, example.id))
@@ -160,7 +160,7 @@ export default Test.register(function*() {
       }
 
       // on the live clock, so it can be late: retried before it fails
-      yield* Test.test("expires in real time too", function*() {
+      yield* Test.test("expires in real time too")(function*() {
         const cache = yield* makeCache({ timeToLive: "20 millis" })
         yield* Cache.get(cache, 1)
         yield* Effect.sleep("40 millis")
@@ -169,7 +169,7 @@ export default Test.register(function*() {
       }).pipe(Test.live, Test.retries(2))
 
       // the cache has no sliding expiration: a get does not extend the time to live
-      yield* Test.test("a get extends the time to live", function*() {
+      yield* Test.test("a get extends the time to live")(function*() {
         const cache = yield* makeCache({ timeToLive: "1 minute" })
         yield* Cache.get(cache, 1)
         yield* TestClock.adjust("50 seconds")
@@ -180,8 +180,8 @@ export default Test.register(function*() {
       }).pipe(Test.failing())
     })
 
-    yield* Test.suite("capacity", function*() {
-      yield* Test.test("evicts the key used least recently", function*() {
+    yield* Test.suite("capacity")(function*() {
+      yield* Test.test("evicts the key used least recently")(function*() {
         const cache = yield* makeCache({ capacity: 2 })
         yield* Cache.get(cache, 1)
         yield* Cache.get(cache, 2)
@@ -191,20 +191,18 @@ export default Test.register(function*() {
       })
 
       yield* Test.prop(
-        "never holds more keys than its capacity",
-        {
-          capacity: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 })),
-          ids: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3 })))
-        },
-        function*({ capacity, ids }) {
-          const cache = yield* makeCache({ capacity })
-          yield* Effect.forEach(ids, (id) => Cache.get(cache, id), { discard: true })
-          return (yield* Cache.size(cache)) <= capacity
-        }
-      ).pipe(Test.runs(50))
+        "never holds more keys than its capacity"
+      )({
+        capacity: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 })),
+        ids: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3 })))
+      }, function*({ capacity, ids }) {
+        const cache = yield* makeCache({ capacity })
+        yield* Effect.forEach(ids, (id) => Cache.get(cache, id), { discard: true })
+        return (yield* Cache.size(cache)) <= capacity
+      }).pipe(Test.runs(50))
 
       // many keys: only when asked for
-      yield* Test.test("keeps the most recent keys under load", function*() {
+      yield* Test.test("keeps the most recent keys under load")(function*() {
         const cache = yield* makeCache({ capacity: 2 })
         for (let round = 0; round < 1_000; round++) {
           yield* Effect.forEach([1, 2, 3], (id) => Cache.get(cache, id), { discard: true })
@@ -216,8 +214,8 @@ export default Test.register(function*() {
       )
     })
 
-    yield* Test.suite("invalidation and refresh", function*() {
-      yield* Test.test("invalidate drops a key, so the next get looks it up again", function*() {
+    yield* Test.suite("invalidation and refresh")(function*() {
+      yield* Test.test("invalidate drops a key, so the next get looks it up again")(function*() {
         const cache = yield* makeCache()
         yield* Cache.get(cache, 1)
         yield* Cache.invalidate(cache, 1)
@@ -232,7 +230,7 @@ export default Test.register(function*() {
       ]
 
       for (const example of conditional) {
-        yield* Test.test(`invalidateWhen ${example.label}`, function*() {
+        yield* Test.test(`invalidateWhen ${example.label}`)(function*() {
           const cache = yield* makeCache()
           yield* Cache.get(cache, 1)
           yield* Cache.invalidateWhen(cache, 1, (name) => example.matches === (name === "ada"))
@@ -240,14 +238,14 @@ export default Test.register(function*() {
         })
       }
 
-      yield* Test.test("invalidateAll empties the cache", function*() {
+      yield* Test.test("invalidateAll empties the cache")(function*() {
         const cache = yield* makeCache()
         yield* Effect.forEach([1, 2, 3], (id) => Cache.get(cache, id))
         yield* Cache.invalidateAll(cache)
         assert.strictEqual(yield* Cache.size(cache), 0)
       })
 
-      yield* Test.test("a cached value goes stale until refreshed", function*() {
+      yield* Test.test("a cached value goes stale until refreshed")(function*() {
         const cache = yield* makeCache()
         yield* Cache.get(cache, 1)
         yield* rename(1, "augusta")

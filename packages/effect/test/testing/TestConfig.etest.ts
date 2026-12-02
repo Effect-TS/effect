@@ -30,18 +30,18 @@ const fileSystem = Layer.mergeAll(
 const decode = (input: TestConfig.Input) => TestConfig.decode(input)
 
 export default Test.register(function*() {
-  yield* Test.suite("TestConfig", [
-    Test.test("decode validates a configuration, with durations written as strings", function*() {
+  yield* Test.suite("TestConfig")([
+    Test.test("decode validates a configuration, with durations written as strings")(function*() {
       const config = yield* decode({ projects: [{ name: "unit", files: "**/*.test.ts", timeout: "30 seconds" }] })
       assert.isTrue(Duration.equals(config.projects[0].timeout!, Duration.seconds(30)))
     }),
-    Test.test("project names are unique", function*() {
+    Test.test("project names are unique")(function*() {
       const error = yield* Effect.flip(decode({
         projects: [{ name: "unit", files: "a" }, { name: "unit", files: "b" }]
       }))
       assert.include(error.message, `the project name "unit" is used more than once`)
     }),
-    Test.test("jobs discovers each project's files below its root, with what they need", function*() {
+    Test.test("jobs discovers each project's files below its root, with what they need")(function*() {
       const config = yield* decode({
         projects: [
           { name: "unit", files: "src/**/*.test.ts" },
@@ -65,7 +65,7 @@ export default Test.register(function*() {
       )
       assert.isTrue(Duration.equals(Duration.fromInputUnsafe(jobs[2].timeout!), Duration.minutes(1)))
     }).pipe(Test.provide(fileSystem)),
-    Test.test("a project's loader layer goes with its jobs, the configuration's by default", function*() {
+    Test.test("a project's loader layer goes with its jobs, the configuration's by default")(function*() {
       const loaderOf = () =>
         Layer.succeed(TestLoader.Loader, {
           load: (specifier) => Effect.succeed(TestLoader.External.make({ url: specifier }))
@@ -82,7 +82,7 @@ export default Test.register(function*() {
       const error = yield* Effect.flip(TestConfig.decode({ projects: [{ name: "unit", files: "a", loader: "vite" }] }))
       assert.include(error.message, "a Layer of TestLoader.Loader")
     }).pipe(Test.provide(fileSystem)),
-    Test.test("a project's workers layer goes with its jobs, the configuration's by default", function*() {
+    Test.test("a project's workers layer goes with its jobs, the configuration's by default")(function*() {
       const workersOf = () => Layer.succeed(TestRunner.Workers, { capacity: 1, spawn: () => Effect.never })
       const own = workersOf()
       const shared = workersOf()
@@ -98,7 +98,7 @@ export default Test.register(function*() {
       )
       assert.include(error.message, "a Layer of TestRunner.Workers")
     }).pipe(Test.provide(fileSystem)),
-    Test.test("files is any PathFilter input, and selects only what it says", function*() {
+    Test.test("files is any PathFilter input, and selects only what it says")(function*() {
       const discover = (files: PathFilter.Input) =>
         Effect.flatMap(
           decode({ projects: [{ name: "all", files }] }),
@@ -118,7 +118,7 @@ export default Test.register(function*() {
       const error = yield* Effect.flip(TestConfig.decode({ projects: [{ name: "all", files: 1 }] }))
       assert.include(error.message, "a PathFilter input")
     }).pipe(Test.provide(fileSystem)),
-    Test.test("discover lists what a project runs below its root, files or not", function*() {
+    Test.test("discover lists what a project runs below its root, files or not")(function*() {
       const roots: Array<string> = []
       const operations = TestDiscovery.make((root) =>
         Effect.sync(() => {
@@ -140,7 +140,7 @@ export default Test.register(function*() {
       assert.instanceOf(error, TestDiscovery.DiscoveryError)
       assert.strictEqual(error.cause, "unreachable")
     }).pipe(Test.provide(fileSystem)),
-    Test.test("a project has either files or discover", function*() {
+    Test.test("a project has either files or discover")(function*() {
       for (
         const project of [{ name: "none" }, { name: "both", files: "*.ts", discover: TestDiscovery.files("*.ts") }]
       ) {
@@ -148,7 +148,7 @@ export default Test.register(function*() {
         assert.include(error.message, `the project "${project.name}" needs either files or discover`)
       }
     }),
-    Test.test("annotations are the TestAnnotations reporters show", function*() {
+    Test.test("annotations are the TestAnnotations reporters show")(function*() {
       const issue = TestAnnotation.make("acme/Issue", { schema: Schema.String, initial: "", combine: (_, b) => b })
       const config = yield* TestConfig.decode({ projects: [{ name: "unit", files: "*.ts" }], annotations: [issue] })
       assert.deepStrictEqual(config.annotations, [issue])
@@ -157,7 +157,7 @@ export default Test.register(function*() {
       )
       assert.include(error.message, "Expected a TestAnnotation")
     }),
-    Test.test("failOnNoTests applies to the files of every project that does not set it", function*() {
+    Test.test("failOnNoTests applies to the files of every project that does not set it")(function*() {
       const config = yield* decode({
         projects: [
           { name: "unit", files: "src/**/*.test.ts" },
@@ -168,7 +168,7 @@ export default Test.register(function*() {
       const jobs = yield* TestConfig.jobs(config, { root: "/repo" })
       assert.deepStrictEqual(jobs.map((job) => job.run?.failOnNoTests), [false, false, true])
     }).pipe(Test.provide(fileSystem)),
-    Test.test("settings apply to the tests of every project, beneath each project's own", function*() {
+    Test.test("settings apply to the tests of every project, beneath each project's own")(function*() {
       const config = yield* decode({
         projects: [
           { name: "unit", files: "src/**/*.test.ts" },
@@ -183,7 +183,7 @@ export default Test.register(function*() {
         { timeout: Duration.minutes(1), runs: 200 }
       ])
     }).pipe(Test.provide(fileSystem)),
-    Test.test("env settings apply to every project, beneath each project's own variables", function*() {
+    Test.test("env settings apply to every project, beneath each project's own variables")(function*() {
       const config = yield* decode({
         projects: [
           { name: "unit", files: "src/**/*.test.ts" },
@@ -200,7 +200,7 @@ export default Test.register(function*() {
         { REGION: "us", CURRENCY: "EUR" }
       ])
     }).pipe(Test.provide(fileSystem)),
-    Test.test("a file selected by two projects is an error", function*() {
+    Test.test("a file selected by two projects is an error")(function*() {
       const config = yield* decode({
         projects: [{ name: "unit", files: "src/**/*.test.ts" }, { name: "all", files: "**/*.test.ts" }]
       })

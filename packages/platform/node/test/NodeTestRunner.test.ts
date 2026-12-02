@@ -23,7 +23,7 @@ describe("NodeTestRunner", () => {
         // files run at once, so their failures come in either order
         const division = summary.failures.find((failure) => failure._tag === "Test")!
         assert.strictEqual(division.file.id, fixture("math"))
-        assert.strictEqual(division._tag === "Test" && division.test.id, "division")
+        assert.strictEqual(division._tag === "Test" && division.test.id, "1")
         const crash = summary.failures.find((failure) => failure._tag === "File")!
         assert.strictEqual(crash.file.id, fixture("crash"))
         // what the worker wrote is not written out, but tells why it failed
@@ -46,9 +46,12 @@ describe("NodeTestRunner", () => {
               code: [
                 `const math = await __vite_ssr_import__("./math.ts")`,
                 `const { Test } = await __vite_ssr_import__("effect/testing")`,
-                `__vite_ssr_exportName__("adds", () => Test.test("adds", function*() {`,
-                `  if (math.add(1, 2) !== 3) throw new Error("1 + 2 is not 3")`,
-                `}))`
+                `const __vite_ssr_export_default__ = Test.register(function*() {`,
+                `  yield* Test.test("adds")(function*() {`,
+                `    if (math.add(1, 2) !== 3) throw new Error("1 + 2 is not 3")`,
+                `  })`,
+                `})`,
+                `__vite_ssr_exportName__("default", () => __vite_ssr_export_default__)`
               ].join("\n")
             }),
             "./math.ts": TestLoader.Code.make({
@@ -83,7 +86,7 @@ describe("NodeTestRunner", () => {
       const seen: Array<ReadonlyArray<string>> = []
       yield* TestRunner.run([job("math")], {
         onEvent: (event) =>
-          event._tag === "FileEvent" && event.event._tag === "TestStarted" && event.event.id === "addition/1"
+          event._tag === "FileEvent" && event.event._tag === "TestStarted" && event.event.id === "0/1"
             ? Effect.map(
               Effect.orDie(TestAnnotation.decode(event.event.annotations, TestAnnotation.tagged, event.codecFor)),
               (tags) => {

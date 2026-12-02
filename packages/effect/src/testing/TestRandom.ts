@@ -10,7 +10,7 @@
  * import { Random } from "effect"
  * import { Test, TestRandom } from "effect/testing"
  *
- * const spec = Test.test("draws what it was fed", function*() {
+ * const spec = Test.test("draws what it was fed")(function*() {
  *   yield* TestRandom.feedDoubles(0.5)
  *   const value = yield* Random.next
  *   if (value !== 0.5) throw new Error(`drew ${value}`)
@@ -24,6 +24,7 @@ import * as Effect from "../Effect.ts"
 import * as Layer from "../Layer.ts"
 import * as Random from "../Random.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
+import * as TestSettings from "./TestSettings.ts"
 
 interface State {
   seed: number
@@ -85,14 +86,18 @@ export const make = (seed?: number): Effect.Effect<Random.Random> =>
 
 /**
  * Provides a test random generator as `Random.Random` ({@link make}): seeded
- * with `seed`, or with a new seed each time it is built.
+ * with `seed`, or with the seed of the test's settings
+ * (`TestSettings.CurrentSettings`), or with a new seed each time it is built.
  *
  * @stability unstable
  * @category layers
  * @since 4.1.8
  */
 export const layer = (options?: { readonly seed?: number | undefined }): Layer.Layer<never> =>
-  Layer.effect(Random.Random, make(options?.seed))
+  Layer.effect(
+    Random.Random,
+    Effect.flatMap(Effect.service(TestSettings.CurrentSettings), (settings) => make(options?.seed ?? settings.seed))
+  )
 
 // Runs `f` with the state of the current random generator, and dies when it
 // is not a test random generator

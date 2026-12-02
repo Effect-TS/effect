@@ -113,7 +113,7 @@ const evaluate = <A>(
  * import { Schema } from "effect"
  * import { Test, TestProperty } from "effect/testing"
  *
- * const spec = Test.test("addition commutes", function*() {
+ * const spec = Test.test("addition commutes")(function*() {
  *   yield* TestProperty.check([Schema.Int, Schema.Int], ([a, b]) => a + b === b + a)
  * })
  * ```

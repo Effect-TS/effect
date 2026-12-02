@@ -1,30 +1,20 @@
 /**
- * The services tests run with. Every test and every setup gets its own
- * instance of {@link layer}, and what a spec provides wins over it: provide
- * {@link live} to run live, or {@link layer} with `Test.provideShared` to share
- * one set of services between a suite's setup and its tests.
+ * The services tests run with. The runner builds them for every run of every
+ * test, so tests that run at once never share a clock, a console or a random
+ * generator; specs do not provide them. A test runs with {@link live} ones
+ * instead when its settings say so (`Test.live`), and a dynamic suite makes
+ * its tests with the live ones.
  *
- * **Example** (Choosing the services of a suite)
+ * **Example** (A suite on the live clock)
  *
  * ```ts
- * import { Layer } from "effect"
- * import { Test, TestServices } from "effect/testing"
- *
- * // a service that expires its entries in the background
- * declare const Cache: { readonly layer: Layer.Layer<never> }
- * declare const tests: ReadonlyArray<Test.Spec<never>>
+ * import { Effect } from "effect"
+ * import { Test } from "effect/testing"
  *
  * export default Test.register(function*() {
- *   // the cache and the tests share one set of services: a test's TestClock.adjust drives the cache
- *   yield* Test.suite("shared", tests).pipe(
- *     Test.provideShared(Cache.layer.pipe(Layer.provideMerge(TestServices.layer))),
- *     Test.sequential
- *   )
- *
- *   // only the cache runs live; the tests get test services of their own
- *   yield* Test.suite("live cache", tests).pipe(
- *     Test.provideShared(Cache.layer.pipe(Layer.provide(TestServices.live)))
- *   )
+ *   yield* Test.suite({ label: "waits for real", live: true })(function*() {
+ *     yield* Test.test("sleeps")(Effect.sleep("10 millis"))
+ *   })
  * })
  * ```
  *
@@ -71,7 +61,7 @@ export const layer: Layer.Layer<TestServices> = Layer.mergeAll(
 
 /**
  * The live clock, console and random generator, which replace those of the
- * test services where provided (`Test.live`, `Test.provide`). Logs are still
+ * test services of a test whose settings say so (`Test.live`). Logs are still
  * recorded by the `TestLogger` beneath, and the environment variables of a
  * test's settings are still read first.
  *

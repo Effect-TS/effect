@@ -46,8 +46,8 @@ const modules: Record<string, TestLoader.Answer> = {
     `const math = await __vite_ssr_import__("./math.ts")`,
     `const testing = await __vite_ssr_import__("effect/testing")`,
     ...registers(
-      `testing.Test.test("adds", function*() { if (math.add(1, 2) !== 3) throw new Error("1 + 2 is not 3") })`,
-      `testing.Test.test(__vite_ssr_import_meta__.filename, function*() {})`
+      `testing.Test.test("adds")(function*() { if (math.add(1, 2) !== 3) throw new Error("1 + 2 is not 3") })`,
+      `testing.Test.test(__vite_ssr_import_meta__.filename)(function*() {})`
     )
   ),
   "./math.ts": code("/virtual/math.ts", `__vite_ssr_exportName__("add", () => (a, b) => a + b)`),
@@ -56,39 +56,39 @@ const modules: Record<string, TestLoader.Answer> = {
 const { asked, layer } = loaderOf(modules)
 
 export default Test.register(function*() {
-  yield* Test.suite("TestLoader", [
-    Test.test("fromModule keeps what the default export registers, whatever else the file exports", function*() {
-      const a = Test.test("a", Effect.void)
+  yield* Test.suite("TestLoader")([
+    Test.test("fromModule keeps what the default export registers, whatever else the file exports")(function*() {
+      const a = Test.test("a")(Effect.void)
       const specs = Test.register(function*() {
         yield* a
       })
       assert.strictEqual(TestLoader.fromModule({ a, helper: () => {}, value: 1, default: specs }), specs)
     }),
-    Test.test("fromModule throws when the default export is missing or not registered", function*() {
-      const a = Test.test("a", Effect.void)
+    Test.test("fromModule throws when the default export is missing or not registered")(function*() {
+      const a = Test.test("a")(Effect.void)
       for (const module of [{ a }, { default: a }, { default: Test.suite([a]) }]) {
         assert.throws(() => TestLoader.fromModule(module), /must be made by Test.register/)
       }
     }),
-    Test.suite("layerImport", [
-      Test.test("imports an External module and keeps the specs it registers", function*() {
+    Test.suite("layerImport")([
+      Test.test("imports an External module and keeps the specs it registers")(function*() {
         const importer = yield* TestLoader.Importer
         const specs = yield* importer.import(TestLoader.External.make({ url: fixture("math-specs.ts") }))
         const summary = yield* TestExecutor.run(specs)
         assert.strictEqual(summary.passed, 1)
         assert.strictEqual(summary.failed, 1)
       }).pipe(Test.provide(loaderOf({}).layer)),
-      Test.test("fails with a LoadError when the import fails", function*() {
+      Test.test("fails with a LoadError when the import fails")(function*() {
         const importer = yield* TestLoader.Importer
         const error = yield* Effect.flip(importer.import(TestLoader.External.make({ url: "./does-not-exist.ts" })))
         assert.strictEqual(error.specifier, "./does-not-exist.ts")
       }).pipe(Test.provide(loaderOf({}).layer)),
-      Test.test("fails with a LoadError when the file registers no specs", function*() {
+      Test.test("fails with a LoadError when the file registers no specs")(function*() {
         const modules: Record<string, TestLoader.Answer> = {
           "/plain.ts": code(
             "/plain.ts",
             `const testing = await __vite_ssr_import__("effect/testing")`,
-            `__vite_ssr_exportName__("adds", () => testing.Test.test("adds", function*() {}))`
+            `__vite_ssr_exportName__("adds", () => testing.Test.test("adds")(function*() {}))`
           ),
           "effect/testing": TestLoader.External.make({ url: testing })
         }
@@ -97,8 +97,8 @@ export default Test.register(function*() {
         assert.strictEqual(error.specifier, "/plain.ts")
         assert.match(String(error.cause), /must be made by Test.register/)
       }),
-      Test.suite("Code", [
-        Test.test("evaluates code, asking the host for each module it imports", function*() {
+      Test.suite("Code")([
+        Test.test("evaluates code, asking the host for each module it imports")(function*() {
           const summary = yield* runCode(modules, "/virtual/entry.ts")
           assert.strictEqual(summary.passed, 2)
           assert.deepStrictEqual(asked, [
@@ -107,7 +107,7 @@ export default Test.register(function*() {
           ])
         }).pipe(Test.provide(layer))
       ]),
-      Test.test("a module is evaluated once, however many modules import it", function*() {
+      Test.test("a module is evaluated once, however many modules import it")(function*() {
         const modules: Record<string, TestLoader.Answer> = {
           "/entry.ts": code(
             "/entry.ts",
@@ -115,7 +115,7 @@ export default Test.register(function*() {
             `const b = await __vite_ssr_import__("/b.ts")`,
             `const testing = await __vite_ssr_import__("effect/testing")`,
             ...registers(
-              `testing.Test.test("shares", function*() { if (a.shared !== b.shared) throw new Error("evaluated twice") })`
+              `testing.Test.test("shares")(function*() { if (a.shared !== b.shared) throw new Error("evaluated twice") })`
             )
           ),
           "/a.ts": code(
@@ -134,14 +134,14 @@ export default Test.register(function*() {
         const summary = yield* runCode(modules, "/entry.ts").pipe(Effect.provide(loaderOf(modules).layer))
         assert.strictEqual(summary.passed, 1)
       }),
-      Test.test("modules that import each other see each other's exports", function*() {
+      Test.test("modules that import each other see each other's exports")(function*() {
         const modules: Record<string, TestLoader.Answer> = {
           "/entry.ts": code(
             "/entry.ts",
             `const a = await __vite_ssr_import__("/a.ts")`,
             `const testing = await __vite_ssr_import__("effect/testing")`,
             ...registers(
-              `testing.Test.test("cycle", function*() { if (a.fromB !== "a") throw new Error(String(a.fromB)) })`
+              `testing.Test.test("cycle")(function*() { if (a.fromB !== "a") throw new Error(String(a.fromB)) })`
             )
           ),
           "/a.ts": code(
@@ -160,13 +160,13 @@ export default Test.register(function*() {
         const summary = yield* runCode(modules, "/entry.ts").pipe(Effect.provide(loaderOf(modules).layer))
         assert.strictEqual(summary.passed, 1)
       }),
-      Test.test("a module the host can't load fails with the host's LoadError", function*() {
+      Test.test("a module the host can't load fails with the host's LoadError")(function*() {
         const modules = { "/entry.ts": code("/entry.ts", `await __vite_ssr_import__("/missing.ts")`) }
         const error = yield* Effect.flip(runCode(modules, "/entry.ts").pipe(Effect.provide(loaderOf(modules).layer)))
         assert.strictEqual(error.specifier, "/missing.ts")
         assert.include(String(error.cause), "no such module")
       }),
-      Test.test("code that throws fails with a LoadError of its module", function*() {
+      Test.test("code that throws fails with a LoadError of its module")(function*() {
         const modules = { "/entry.ts": code("/entry.ts", `throw new Error("broken")`) }
         const error = yield* Effect.flip(runCode(modules, "/entry.ts").pipe(Effect.provide(loaderOf(modules).layer)))
         assert.strictEqual(error.specifier, "/entry.ts")

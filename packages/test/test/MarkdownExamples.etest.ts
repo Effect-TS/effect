@@ -61,9 +61,9 @@ const markdownPlugin = (): Plugin => ({
       return [
         `import { Test } from "effect/testing"`,
         `export default Test.register(function*() {`,
-        `  yield* Test.suite(${JSON.stringify(basename(file))}, [`,
+        `  yield* Test.suite(${JSON.stringify(basename(file))})([`,
         ...examples.map((example, index) =>
-          `    Test.fn(${JSON.stringify(example.name)}, () => import(${JSON.stringify(`${file}?example=${index}`)})),`
+          `    Test.fn(${JSON.stringify(example.name)})(() => import(${JSON.stringify(`${file}?example=${index}`)})),`
         ),
         `  ])`,
         `})`
@@ -75,8 +75,8 @@ const markdownPlugin = (): Plugin => ({
 })
 
 export default Test.register(function*() {
-  yield* Test.suite("Markdown examples", [
-    Test.test("a discovery lists the files with examples, and a loader makes each example a test", function*() {
+  yield* Test.suite("Markdown examples")([
+    Test.test("a discovery lists the files with examples, and a loader makes each example a test")(function*() {
       const config = yield* TestConfig.decode({
         projects: [{
           name: "docs",

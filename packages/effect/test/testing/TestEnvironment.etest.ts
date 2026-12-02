@@ -15,16 +15,16 @@ const resultsOf = (spec: Test.Spec<never>, settings: TestSettings.Overrides, pro
 const read = (name: string) => Config.option(Config.String(name))
 
 export default Test.register(function*() {
-  yield* Test.suite("TestEnvironment", [
-    Test.test("tests read their env through Config, over the process's, the nearest variable winning", function*() {
+  yield* Test.suite("TestEnvironment")([
+    Test.test("tests read their env through Config, over the process's, the nearest variable winning")(function*() {
       const results = yield* resultsOf(
-        Test.suite("s", [
-          Test.test("inner", function*() {
+        Test.suite("s")([
+          Test.test("inner")(function*() {
             assert.deepStrictEqual(yield* read("REGION"), Option.some("us"))
             assert.deepStrictEqual(yield* read("CURRENCY"), Option.some("EUR"))
             assert.deepStrictEqual(yield* read("HOME"), Option.some("/home/test"))
           }).pipe(Test.env({ REGION: "us" })),
-          Test.test("outer", function*() {
+          Test.test("outer")(function*() {
             assert.deepStrictEqual(yield* read("REGION"), Option.some("eu"))
           })
         ]).pipe(Test.env({ REGION: "eu" })),
@@ -33,9 +33,9 @@ export default Test.register(function*() {
       )
       assert.deepStrictEqual(results, [TestResult.succeeded, TestResult.succeeded])
     }),
-    Test.test("null unsets a variable, whether outer or the process's", function*() {
+    Test.test("null unsets a variable, whether outer or the process's")(function*() {
       const results = yield* resultsOf(
-        Test.test("unset", function*() {
+        Test.test("unset")(function*() {
           assert.isTrue(Option.isNone(yield* read("REGION")))
           assert.isTrue(Option.isNone(yield* read("HOME")))
         }).pipe(Test.env({ REGION: null, HOME: null })),
@@ -44,7 +44,7 @@ export default Test.register(function*() {
       )
       assert.deepStrictEqual(results, [TestResult.succeeded])
     }),
-    Test.test("a step of a test changes its env in a scope of its own", function*() {
+    Test.test("a step of a test changes its env in a scope of its own")(function*() {
       const inStep = yield* read("MODE").pipe(
         Effect.updateService(TestSettings.CurrentSettings, (settings) => ({ ...settings, env: { MODE: "step" } }))
       )

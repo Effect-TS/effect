@@ -2,10 +2,10 @@
  * The settings a test runs with: its timeout, retries and repeats, how many
  * values its property checks try, and its environment variables. Every test
  * starts with {@link defaults}, overridden by its run
- * (`TestExecutor.RunOptions`) and then by its own overrides, which aspects such
- * as `Test.timeout` set for the tests beneath, the nearest to a test winning.
- * A test's overrides are part of its spec (`Test.Case`) and of the tree it is
- * discovered in, and a test reads its settings as {@link CurrentSettings}.
+ * (`TestExecutor.RunOptions`) and then by those of the suites and the test it
+ * is in (`Test.timeout`, or the options of `Test.test`), the nearest winning.
+ * They are part of the tree a test is discovered in, and a test reads its
+ * settings as {@link CurrentSettings}.
  *
  * @stability unstable
  * @since 4.1.8
@@ -29,6 +29,9 @@ import * as Struct from "../Struct.ts"
  * - `env`: environment variables the test reads through `Config`, over those
  *   of the process; `null` unsets one. Unlike the other settings, which a
  *   nearer one replaces, `env` is overridden one variable at a time.
+ * - `live`: the test runs with the live clock, console and random generator.
+ * - `seed`: the seed of the test's random generator (`TestRandom`); a new one
+ *   for every run when `undefined`.
  *
  * @stability unstable
  * @category models
@@ -41,7 +44,9 @@ export const Settings = Schema.Struct({
   runs: Schema.Number,
   shrinks: Schema.Number,
   size: Schema.Number,
-  env: Schema.Record(Schema.String, Schema.NullOr(Schema.String))
+  env: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+  live: Schema.Boolean,
+  seed: Schema.UndefinedOr(Schema.Number)
 })
 
 /**
@@ -55,8 +60,9 @@ export interface Settings extends Schema.Schema.Type<typeof Settings> {}
 
 /**
  * The settings every test starts with: no timeout, no retries, one run,
- * property checks of 100 values, shrinking up to 100 times, of size 10, and
- * no environment variables but the process's.
+ * property checks of 100 values, shrinking up to 100 times, of size 10, no
+ * environment variables but the process's, the test services, and a new seed
+ * for every run.
  *
  * @stability unstable
  * @category models
@@ -69,7 +75,9 @@ export const defaults: Settings = {
   runs: 100,
   shrinks: 100,
   size: 10,
-  env: {}
+  env: {},
+  live: false,
+  seed: undefined
 }
 
 /**
@@ -94,9 +102,9 @@ export interface Overrides extends Schema.Schema.Type<typeof Overrides> {}
 
 /**
  * The settings of the test running: the {@link defaults}, with the overrides
- * of its run and then those of the test (`Test.Case.settings`, set by
- * aspects such as `Test.timeout`). A test reads them as it runs, and can
- * change them for a step with `Effect.updateService`.
+ * of its run and then those of the suites and the test it is in (`Test.Config`).
+ * A test reads them as it runs, and can change them for a step with
+ * `Effect.updateService`.
  *
  * @stability unstable
  * @category references

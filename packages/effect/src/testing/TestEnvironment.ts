@@ -9,7 +9,7 @@
  * import { Config } from "effect"
  * import { Test } from "effect/testing"
  *
- * const spec = Test.test("reads the port", function*() {
+ * const spec = Test.test("reads the port")(function*() {
  *   const port = yield* Config.Number("PORT")
  *   if (port !== 8080) throw new Error(`read ${port}`)
  * }).pipe(Test.env({ PORT: "8080" }))

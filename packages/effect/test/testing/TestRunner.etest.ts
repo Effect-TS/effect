@@ -61,9 +61,9 @@ const inMemory = (files: Files) => counting(files).workers("worker")
 const job = (id: string, isolate = false): TestRunner.Job => ({ id, isolate })
 
 const files: Files = {
-  "a.ts": { adds: Test.test("adds", Effect.void) },
+  "a.ts": { adds: Test.test("adds")(Effect.void) },
   "b.ts": {
-    math: Test.suite("math", [Test.test("subtracts", Effect.void), Test.test("divides", Effect.fail(boom))])
+    math: Test.suite("math")([Test.test("subtracts")(Effect.void), Test.test("divides")(Effect.fail(boom))])
   }
 }
 
@@ -95,8 +95,8 @@ const counted = () => {
 }
 
 export default Test.register(function*() {
-  yield* Test.suite("TestRunner", [
-    Test.test("lists the files of a run first, then reports each file's events between its start and end", function*() {
+  yield* Test.suite("TestRunner")([
+    Test.test("lists the files of a run first, then reports each file's events between its start and end")(function*() {
       const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts"), job("b.ts")], { maxWorkers: 1 }))
       assert.deepStrictEqual(events.map(describeEvent), [
         "RunStarted a.ts b.ts",
@@ -121,7 +121,7 @@ export default Test.register(function*() {
         "RunEnded"
       ])
     }).pipe(Test.provide(inMemory(files))),
-    Test.test("run returns the summary, shows each event to onEvent, and reports projects", function*() {
+    Test.test("run returns the summary, shows each event to onEvent, and reports projects")(function*() {
       const started: Array<string | undefined> = []
       const summary = yield* TestRunner.run([{ ...job("a.ts"), project: "unit" }, job("b.ts")], {
         onEvent: (event) =>
@@ -138,7 +138,7 @@ export default Test.register(function*() {
       assert.strictEqual(failure._tag === "Test" && failure.test.id, "math/1")
       assert.sameMembers(started, ["unit", undefined])
     }).pipe(Test.provide(inMemory(files))),
-    Test.test("a file run by two jobs is two files of the run, told apart by job", function*() {
+    Test.test("a file run by two jobs is two files of the run, told apart by job")(function*() {
       const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts"), { ...job("a.ts"), project: "other" }]))
       const state = events.reduce(TestState.update, TestState.empty)
       assert.deepStrictEqual([...state.files.values()].map((file) => [file.job, file.id, file.project, file.status]), [
@@ -147,7 +147,7 @@ export default Test.register(function*() {
       ])
       assert.strictEqual(TestState.summarize(state).passed, 2)
     }).pipe(Test.provide(inMemory(files))),
-    Test.test("a file that can't be loaded fails, and the other files still run", function*() {
+    Test.test("a file that can't be loaded fails, and the other files still run")(function*() {
       const events = yield* Stream.runCollect(TestRunner.stream([job("missing.ts"), job("a.ts")], { maxWorkers: 1 }))
       assert.deepStrictEqual(events.slice(1, 4).map(describeEvent), [
         "FileStarted missing.ts",
@@ -159,14 +159,14 @@ export default Test.register(function*() {
       assert.strictEqual(summary.failed, 1)
       assert.include(Cause.pretty(summary.failures[0].file.failure!), "no such file")
     }).pipe(Test.provide(inMemory(files))),
-    Test.test("the runner stamps the events of files with the live clock", function*() {
+    Test.test("the runner stamps the events of files with the live clock")(function*() {
       const before = Date.now()
       const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts")]))
       const after = Date.now()
       const timestamps = events.map((event) => event._tag === "FileEvent" ? event.event.timestamp : event.timestamp)
       assert.isTrue(timestamps.every((timestamp) => timestamp >= before && timestamp <= after), String(timestamps))
     }).pipe(Test.provide(inMemory(files))),
-    Test.test("when a worker fails, the tests and suites its file started end, then the file fails", function*() {
+    Test.test("when a worker fails, the tests and suites its file started end, then the file fails")(function*() {
       const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts")]))
       assert.deepStrictEqual(events.map(describeEvent), [
         "RunStarted a.ts",
@@ -205,25 +205,25 @@ export default Test.register(function*() {
           }))
       })
     ))),
-    Test.test("a file that takes longer than its timeout fails, and its tests end", function*() {
+    Test.test("a file that takes longer than its timeout fails, and its tests end")(function*() {
       const summary = yield* TestRunner.run([{ ...job("slow.ts"), timeout: "50 millis" }])
       assert.strictEqual(summary.failed, 2)
       const [test, file] = summary.failures
       assert.strictEqual(test._tag, "Test")
       assert.strictEqual(file._tag, "File")
       assert.include(Cause.pretty(file.file.failure!), "slow.ts took longer than 50ms")
-    }).pipe(Test.provide(inMemory({ "slow.ts": { hangs: Test.test("hangs", Effect.never) } }))).pipe(Test.live),
-    Test.test("files run at once, up to the capacity of the workers by default", function*() {
+    }).pipe(Test.provide(inMemory({ "slow.ts": { hangs: Test.test("hangs")(Effect.never) } }))).pipe(Test.live),
+    Test.test("files run at once, up to the capacity of the workers by default")(function*() {
       const bStarted = yield* Deferred.make<void>()
       const summary = yield* TestRunner.run([job("a.ts"), job("b.ts")]).pipe(Effect.provide(inMemory({
         // a waits for b, so it only passes when both run at once
-        "a.ts": { waits: Test.test("waits", Deferred.await(bStarted)) },
-        "b.ts": { starts: Test.test("starts", Deferred.succeed(bStarted, undefined)) }
+        "a.ts": { waits: Test.test("waits")(Deferred.await(bStarted)) },
+        "b.ts": { starts: Test.test("starts")(Deferred.succeed(bStarted, undefined)) }
       })))
       assert.strictEqual(summary.passed, 2)
     }),
-    Test.suite("workers", [
-      Test.test("a job is isolated by default: it gets a fresh worker, closed after it", function*() {
+    Test.suite("workers")([
+      Test.test("a job is isolated by default: it gets a fresh worker, closed after it")(function*() {
         const { stats, workers } = counting(files)
         yield* TestRunner.run([{ id: "a.ts" }, { id: "b.ts" }], { maxWorkers: 1 }).pipe(
           Effect.provide(workers("worker"))
@@ -232,7 +232,7 @@ export default Test.register(function*() {
         assert.strictEqual(stats.peak, 1)
         assert.strictEqual(stats.live, 0)
       }),
-      Test.test("jobs that don't need isolation share workers", function*() {
+      Test.test("jobs that don't need isolation share workers")(function*() {
         const { stats, workers } = counting(files)
         yield* TestRunner.run([job("a.ts"), job("b.ts"), job("a.ts")], { maxWorkers: 1 }).pipe(
           Effect.provide(workers("worker"))
@@ -240,7 +240,7 @@ export default Test.register(function*() {
         assert.deepStrictEqual(stats.spawned, ["worker"])
         assert.strictEqual(stats.live, 0)
       }),
-      Test.test("a job runs on the workers of its own layer, others on the run's", function*() {
+      Test.test("a job runs on the workers of its own layer, others on the run's")(function*() {
         const { stats, workers } = counting(files)
         const processes = workers("process")
         yield* TestRunner.run([
@@ -250,7 +250,7 @@ export default Test.register(function*() {
         ], { maxWorkers: 1 }).pipe(Effect.provide(workers("thread")))
         assert.deepStrictEqual(stats.spawned, ["thread", "process"])
       }),
-      Test.test("at most maxWorkers live: an idle worker of other workers closes to make room", function*() {
+      Test.test("at most maxWorkers live: an idle worker of other workers closes to make room")(function*() {
         const { stats, workers } = counting(files)
         yield* TestRunner.run([
           job("a.ts"),
@@ -261,7 +261,7 @@ export default Test.register(function*() {
         assert.strictEqual(stats.peak, 1)
         assert.strictEqual(stats.live, 0)
       }),
-      Test.test("a worker whose file failed is not reused", function*() {
+      Test.test("a worker whose file failed is not reused")(function*() {
         const { stats, workers } = counting(files)
         yield* TestRunner.run([job("missing.ts"), job("a.ts")], { maxWorkers: 1 }).pipe(
           Effect.provide(workers("worker"))
@@ -269,33 +269,35 @@ export default Test.register(function*() {
         assert.deepStrictEqual(stats.spawned, ["worker", "worker"])
       })
     ]),
-    Test.suite("loaders", [
-      Test.test("a job's loader answers how its worker gets the file", function*() {
+    Test.suite("loaders")([
+      Test.test("a job's loader answers how its worker gets the file")(function*() {
         const redirect = loaderOf((specifier) => external(specifier === "a.ts" ? "b.ts" : specifier))
         const summary = yield* TestRunner.run([{ ...job("a.ts"), loader: redirect }])
         assert.strictEqual(summary.passed, 1)
         assert.strictEqual(summary.failed, 1)
         assert.deepStrictEqual([summary.failures[0]._tag, summary.failures[0].file.id], ["Test", "a.ts"])
       }).pipe(Test.provide(inMemory(files))),
-      Test.test("a loader layer is built once for the jobs that share it, and stays open until the run ends", function*() {
-        const { layer, stats } = counted()
-        const seen: Array<typeof stats> = []
-        const summary = yield* TestRunner.run([
-          { ...job("a.ts"), loader: layer },
-          { ...job("b.ts"), loader: layer },
-          job("a.ts")
-        ], {
-          maxWorkers: 1,
-          onEvent: (event) =>
-            Effect.sync(() => {
-              if (event._tag === "FileEnded") seen.push({ ...stats })
-            })
-        })
-        assert.strictEqual(summary.passed, 3)
-        assert.deepStrictEqual(seen, [{ built: 1, closed: 0 }, { built: 1, closed: 0 }, { built: 1, closed: 0 }])
-        assert.deepStrictEqual(stats, { built: 1, closed: 1 })
-      }).pipe(Test.provide(inMemory(files))),
-      Test.test("Layer.fresh gives a job a loader of its own", function*() {
+      Test.test("a loader layer is built once for the jobs that share it, and stays open until the run ends")(
+        function*() {
+          const { layer, stats } = counted()
+          const seen: Array<typeof stats> = []
+          const summary = yield* TestRunner.run([
+            { ...job("a.ts"), loader: layer },
+            { ...job("b.ts"), loader: layer },
+            job("a.ts")
+          ], {
+            maxWorkers: 1,
+            onEvent: (event) =>
+              Effect.sync(() => {
+                if (event._tag === "FileEnded") seen.push({ ...stats })
+              })
+          })
+          assert.strictEqual(summary.passed, 3)
+          assert.deepStrictEqual(seen, [{ built: 1, closed: 0 }, { built: 1, closed: 0 }, { built: 1, closed: 0 }])
+          assert.deepStrictEqual(stats, { built: 1, closed: 1 })
+        }
+      ).pipe(Test.provide(inMemory(files))),
+      Test.test("Layer.fresh gives a job a loader of its own")(function*() {
         const { layer, stats } = counted()
         yield* TestRunner.run([
           { ...job("a.ts"), loader: layer },
@@ -303,7 +305,7 @@ export default Test.register(function*() {
         ], { maxWorkers: 1 })
         assert.deepStrictEqual(stats, { built: 2, closed: 2 })
       }).pipe(Test.provide(inMemory(files))),
-      Test.test("workers are shared only between jobs with the same loader", function*() {
+      Test.test("workers are shared only between jobs with the same loader")(function*() {
         const { stats, workers } = counting(files)
         const other = loaderOf(external)
         yield* TestRunner.run([
@@ -314,7 +316,7 @@ export default Test.register(function*() {
         ], { maxWorkers: 1 }).pipe(Effect.provide(workers("worker")))
         assert.deepStrictEqual(stats.spawned, ["worker", "worker"])
       }),
-      Test.test("a file whose loader fails to build fails, and the other files still run", function*() {
+      Test.test("a file whose loader fails to build fails, and the other files still run")(function*() {
         const broken = Layer.effect(TestLoader.Loader)(Effect.fail(new Error("the loader did not start")))
         const summary = yield* TestRunner.run([{ ...job("a.ts"), loader: broken }, job("a.ts")], { maxWorkers: 1 })
         assert.strictEqual(summary.passed, 1)
@@ -323,22 +325,26 @@ export default Test.register(function*() {
         assert.include(Cause.pretty(summary.failures[0].file.failure!), "the loader did not start")
       }).pipe(Test.provide(inMemory(files)))
     ]),
-    Test.test("a file that exports no tests fails", function*() {
+    Test.test("a file that exports no tests fails")(function*() {
       const summary = yield* TestRunner.run([job("empty.ts")])
       assert.strictEqual(summary.failed, 1)
       assert.strictEqual(summary.failures[0]._tag, "Suite")
     }).pipe(Test.provide(inMemory({ "empty.ts": {} }))),
-    Test.test("after bail failures, no new file starts, and the files it listed but did not start are skipped", function*() {
-      const events = yield* Stream.runCollect(TestRunner.stream([job("b.ts"), job("a.ts")], { maxWorkers: 1, bail: 1 }))
-      assert.deepStrictEqual(events.filter((event) => event._tag === "FileStarted").map((event) => event.id), [
-        "b.ts"
-      ])
-      const state = events.reduce(TestState.update, TestState.empty)
-      assert.deepStrictEqual([...state.files.values()].map((file) => [file.id, file.status]), [
-        ["b.ts", "failed"],
-        ["a.ts", "skipped"]
-      ])
-      assert.isDefined(state.endedAt)
-    }).pipe(Test.provide(inMemory(files)))
+    Test.test("after bail failures, no new file starts, and the files it listed but did not start are skipped")(
+      function*() {
+        const events = yield* Stream.runCollect(
+          TestRunner.stream([job("b.ts"), job("a.ts")], { maxWorkers: 1, bail: 1 })
+        )
+        assert.deepStrictEqual(events.filter((event) => event._tag === "FileStarted").map((event) => event.id), [
+          "b.ts"
+        ])
+        const state = events.reduce(TestState.update, TestState.empty)
+        assert.deepStrictEqual([...state.files.values()].map((file) => [file.id, file.status]), [
+          ["b.ts", "failed"],
+          ["a.ts", "skipped"]
+        ])
+        assert.isDefined(state.endedAt)
+      }
+    ).pipe(Test.provide(inMemory(files)))
   ])
 })

@@ -35,8 +35,8 @@ const ended = (id: string, result: TestResult.Result, timestamp: number): TestEv
 })
 
 export default Test.register(function*() {
-  yield* Test.suite("TestState", [
-    Test.test("follows a file, its suites and its tests as they start and end, with when they did", function*() {
+  yield* Test.suite("TestState")([
+    Test.test("follows a file, its suites and its tests as they start and end, with when they did")(function*() {
       const events = run(
         { _tag: "SuiteStarted", id: "", labels: [], timestamp: 1 },
         started("0", 2),
@@ -71,7 +71,7 @@ export default Test.register(function*() {
       assert.strictEqual(done.suites.get("")!.status, "ended")
       assert.strictEqual(done.tests.get("1")!.status, "ignored")
     }),
-    Test.test("knows every test of a file once discovered, and skips the selected ones that never ran", function*() {
+    Test.test("knows every test of a file once discovered, and skips the selected ones that never ran")(function*() {
       const root: TestEvent.Node<TestAnnotation.Encoded> = {
         _tag: "Suite",
         id: "",
@@ -131,7 +131,7 @@ export default Test.register(function*() {
       assert.deepStrictEqual([...done.suites.values()].map((suite) => suite.status), ["running", "skipped", "excluded"])
       assert.strictEqual(done.status, "passed")
     }),
-    Test.test("queues the files a run lists, in its order, and skips those it never started", function*() {
+    Test.test("queues the files a run lists, in its order, and skips those it never started")(function*() {
       const queued = [
         { _tag: "RunStarted", jobs: [{ id: "a.ts", project: "unit" }, { id: "b.ts" }], timestamp: 1 },
         { _tag: "FileStarted", job: 1, id: "b.ts", timestamp: 2 }
@@ -153,7 +153,7 @@ export default Test.register(function*() {
         ["b.ts", "passed"]
       ])
     }),
-    Test.test("fails a file when a test, a suite or the file itself fails", function*() {
+    Test.test("fails a file when a test, a suite or the file itself fails")(function*() {
       const failure = Cause.fail("nope")
       const cases: ReadonlyArray<readonly [string, ReadonlyArray<TestEvent.RunEvent>]> = [
         ["a test", run(started("0", 1), ended("0", TestResult.failed(failure), 2))],
@@ -165,13 +165,13 @@ export default Test.register(function*() {
         assert.strictEqual(file.status, "failed", label)
       }
     }),
-    Test.test("a test whose setup failed ends without having started", function*() {
+    Test.test("a test whose setup failed ends without having started")(function*() {
       const file = fold(run(ended("0", TestResult.failed(Cause.fail("setup")), 1))).files.get(0)!
       const test = file.tests.get("0")!
       assert.strictEqual(test.status, "failed")
       assert.isUndefined(test.startedAt)
     }),
-    Test.test("updates leave the state they start from as it was", function*() {
+    Test.test("updates leave the state they start from as it was")(function*() {
       const before = fold(run(started("0", 1)))
       const after = TestState.update(before, {
         _tag: "FileEvent",

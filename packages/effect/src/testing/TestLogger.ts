@@ -9,7 +9,7 @@
  * import { Effect } from "effect"
  * import { Test, TestLogger } from "effect/testing"
  *
- * const spec = Test.test("logs a greeting", function*() {
+ * const spec = Test.test("logs a greeting")(function*() {
  *   yield* Effect.logInfo("hello")
  *   const [entry] = yield* TestLogger.entries
  *   if (entry.message !== "hello") throw new Error(entry.message)

@@ -21,26 +21,26 @@ const endedOf = (spec: Test.Spec<never>) =>
   })
 
 export default Test.register(function*() {
-  yield* Test.suite("TestProperty", [
-    Test.test("a property that holds passes, drawing tuples and records", function*() {
+  yield* Test.suite("TestProperty")([
+    Test.test("a property that holds passes, drawing tuples and records")(function*() {
       const results = yield* Effect.forEach([
-        Test.prop("tuple", [Schema.Int, Schema.Int], ([a, b]) => a + b === b + a),
-        Test.prop("record", { list: Schema.Array(Schema.Int) }, ({ list }) => {
+        Test.prop("tuple")([Schema.Int, Schema.Int], ([a, b]) => a + b === b + a),
+        Test.prop("record")({ list: Schema.Array(Schema.Int) }, ({ list }) => {
           assert.deepStrictEqual([...list].reverse().reverse(), list)
         }),
-        Test.prop("generator", { n: Schema.Int }, function*({ n }) {
+        Test.prop("generator")({ n: Schema.Int }, function*({ n }) {
           return (yield* Effect.succeed(n * 2)) % 2 === 0
         })
       ], (spec) => Effect.map(endedOf(spec), (ended) => ended.result._tag))
       assert.deepStrictEqual(results, ["Succeeded", "Succeeded", "Succeeded"])
     }),
-    Test.test("a property that does not hold fails with the values it shrank to", function*() {
+    Test.test("a property that does not hold fails with the values it shrank to")(function*() {
       const cases = [
-        Test.prop("returns false", [Schema.Int], ([n]) => n < 10),
-        Test.prop("throws", { n: Schema.Int }, ({ n }) => {
+        Test.prop("returns false")([Schema.Int], ([n]) => n < 10),
+        Test.prop("throws")({ n: Schema.Int }, ({ n }) => {
           assert.isBelow(n, 10)
         }),
-        Test.prop("fails", { n: Schema.Int }, ({ n }) => n < 10 ? Effect.void : Effect.fail("too big"))
+        Test.prop("fails")({ n: Schema.Int }, ({ n }) => n < 10 ? Effect.void : Effect.fail("too big"))
       ]
       const shrunk = []
       const causes = []
@@ -60,8 +60,8 @@ export default Test.register(function*() {
       assert.match(String(causes[1]), /^AssertionError: expected 10 to be below 10/)
       assert.strictEqual(causes[2], "too big")
     }),
-    Test.test("the seed of the test replays the values a property drew", function*() {
-      const spec = Test.prop("p", [Schema.Array(Schema.Int)], ([list]) => list.length < 3)
+    Test.test("the seed of the test replays the values a property drew")(function*() {
+      const spec = Test.prop("p")([Schema.Array(Schema.Int)], ([list]) => list.length < 3)
       const first = yield* endedOf(spec)
       const seed = TestAnnotation.get(first.annotations, TestAnnotation.seed)
       assert.isNumber(seed)
@@ -70,16 +70,16 @@ export default Test.register(function*() {
         (Cause.squash((ended.result as TestResult.Failure).cause) as TestProperty.CheckError).result
       assert.deepStrictEqual(resultOf(replayed), resultOf(first))
     }),
-    Test.test("check runs in any test, with the options it is given", function*() {
+    Test.test("check runs in any test, with the options it is given")(function*() {
       let runs = 0
       yield* TestProperty.check([Schema.Int], () => {
         runs++
       }, { runs: 7 })
       assert.strictEqual(runs, 7)
     }),
-    Test.test("the settings of a test say how many values it tries", function*() {
+    Test.test("the settings of a test say how many values it tries")(function*() {
       let runs = 0
-      const counting = Test.prop("p", [Schema.Int], () => {
+      const counting = Test.prop("p")([Schema.Int], () => {
         runs++
       })
       const counted = Effect.fnUntraced(function*(spec: Test.Spec<never>, settings?: TestSettings.Overrides) {
@@ -92,20 +92,19 @@ export default Test.register(function*() {
       assert.strictEqual(yield* counted(counting.pipe(Test.runs(5)), { runs: 20 }), 5)
       // and options given to check win over both
       const given = Test.test(
-        "t",
-        TestProperty.check([Schema.Int], () => {
-          runs++
-        }, { runs: 3 })
-      )
+        "t"
+      )(TestProperty.check([Schema.Int], () => {
+        runs++
+      }, { runs: 3 }))
       assert.strictEqual(yield* counted(given.pipe(Test.runs(5))), 3)
     }),
-    Test.test("the settings of a test say how far it shrinks", function*() {
+    Test.test("the settings of a test say how far it shrinks")(function*() {
       const shrinksOf = Effect.fnUntraced(function*(spec: Test.Spec<never>) {
         const ended = yield* endedOf(spec)
         const error = Cause.squash((ended.result as TestResult.Failure).cause) as TestProperty.CheckError
         return (error.result as Arbitrary.Falsified<unknown, unknown>).shrinks
       })
-      const failing = Test.prop("p", [Schema.Int], ([n]) => n < 10).pipe(Test.seed(1))
+      const failing = Test.prop("p")([Schema.Int], ([n]) => n < 10).pipe(Test.seed(1))
       assert.isAbove(yield* shrinksOf(failing), 0)
       assert.strictEqual(yield* shrinksOf(failing.pipe(Test.shrinks(0))), 0)
     })
