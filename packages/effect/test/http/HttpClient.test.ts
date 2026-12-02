@@ -690,36 +690,23 @@ Missing key
       }))
   })
 
-  describe("withBaggage", () => {
-    const sentBaggage = (options?: HttpClientRequest.Options.NoUrl) => {
-      let sent: string | undefined
-      const client = HttpClient.make((request) => {
-        sent = request.headers.baggage
-        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null)))
-      }).pipe(HttpClient.withBaggage)
-      return client.get("http://test/", options).pipe(Effect.map(() => sent))
-    }
-
-    it.effect("forwards CurrentBaggage only when it has entries", () =>
-      Effect.gen(function*() {
-        assert.isUndefined(yield* sentBaggage())
-        assert.strictEqual(
-          yield* sentBaggage().pipe(
-            Effect.provideService(
-              HttpTraceContext.CurrentBaggage,
-              HttpTraceContext.baggageFromHeader("tenant=acme;ttl=30")
-            )
-          ),
-          "tenant=acme;ttl=30"
-        )
-      }))
-
-    it.effect("keeps an explicit baggage header", () =>
-      sentBaggage({ headers: { baggage: "explicit=1" } }).pipe(
-        Effect.provideService(HttpTraceContext.CurrentBaggage, HttpTraceContext.baggageFromHeader("tenant=acme")),
-        Effect.map((sent) => assert.strictEqual(sent, "explicit=1"))
-      ))
-  })
+  it.effect("withBaggage forwards non-empty CurrentBaggage unless the request sets baggage", () =>
+    Effect.gen(function*() {
+      const sent = (headers?: Record<string, string>) => {
+        let baggage: string | undefined
+        return HttpClient.make((request) => {
+          baggage = request.headers.baggage
+          return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null)))
+        }).pipe(HttpClient.withBaggage).get("http://test/", { headers }).pipe(Effect.map(() => baggage))
+      }
+      assert.isUndefined(yield* sent())
+      const withTenant = Effect.provideService(
+        HttpTraceContext.CurrentBaggage,
+        HttpTraceContext.baggageFromHeader("tenant=acme;ttl=30")
+      )
+      assert.strictEqual(yield* withTenant(sent()), "tenant=acme;ttl=30")
+      assert.strictEqual(yield* withTenant(sent({ baggage: "explicit=1" })), "explicit=1")
+    }))
 
   describe("HttpClientError", () => {
     it.effect("does not expose Redacted query params", () =>

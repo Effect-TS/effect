@@ -112,19 +112,15 @@ describe("HttpTraceContext", () => {
         " tenant = acme , no-equals, =empty, bad key=1, eq=b=c==, u=%C3%BC;ttl=30, bad=%FF, pct=100%, tenant=override, __proto__=x"
       )
       deepStrictEqual(
-        Array.from(baggage).sort(([a], [b]) => a < b ? -1 : 1).map(([key, { properties, value }]) => [
-          key,
-          value,
-          properties
-        ]),
-        [
-          ["__proto__", "x", undefined],
-          ["bad", "\uFFFD", undefined],
-          ["eq", "b=c==", undefined],
-          ["pct", "100%", undefined],
-          ["tenant", "override", undefined],
-          ["u", "ü", "ttl=30"]
-        ]
+        baggage,
+        new Map([
+          ["tenant", { value: "override" }],
+          ["eq", { value: "b=c==" }],
+          ["u", { value: "ü", properties: "ttl=30" }],
+          ["bad", { value: "\uFFFD" }],
+          ["pct", { value: "100%" }],
+          ["__proto__", { value: "x" }]
+        ])
       )
     })
 
