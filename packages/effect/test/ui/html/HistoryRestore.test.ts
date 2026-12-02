@@ -799,6 +799,25 @@ describe("history restore of a page whose hydration hasn't settled", {
     }
   )
 
+  it.effect("a push interrupts the decode of a bound child Back restores", () => {
+    const history = Router.memoryHistory("/")
+    return Effect.gen(function*() {
+      const { root } = yield* visit("late bound", true)
+      root.send(Msg.Go())
+      yield* tick
+      let interrupted = false
+      gate = Effect.onInterrupt(Effect.never, () => Effect.sync(() => interrupted = true))
+      history.go(-1)
+      yield* tick
+      root.send(Msg.Go())
+      yield* tick
+      assert.isTrue(interrupted)
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Router.make({ routes: Routes, history }))
+    )
+  })
+
   it.effect("Back restores a bound child placed by a bound child", () => {
     const history = Router.memoryHistory("/")
     return Effect.gen(function*() {

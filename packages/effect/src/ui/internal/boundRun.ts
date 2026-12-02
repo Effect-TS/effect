@@ -241,9 +241,13 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
     entry.holds = false
     show(owner, placed)
   }
+  const resumed = () => {
+    entry.unwatch = undefined
+    again()
+  }
   // Whether the tree holds it back, as while its served state decodes.
   const defer = (component: any): boolean => {
-    const release = tree.defer?.(owner, entry.home, owner.path + "/" + segment(view), component, again)
+    const release = tree.defer?.(owner, entry.home, owner.path + "/" + segment(view), component, resumed)
     if (release === undefined) return false
     entry.unwatch?.()
     entry.unwatch = release
@@ -253,7 +257,11 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
   if (lazy.isLazy(component)) {
     component = lazy.componentOf(component)
     if (component === undefined) {
-      if (entry.loaded) return
+      if (entry.loaded) {
+        // Failed: a retry in another placement starts it.
+        entry.unwatch ??= lazy.watch(view.component as any, again)
+        return
+      }
       entry.loaded = true
       // Hydration loads it along with its served state.
       if (defer(view.component)) return

@@ -365,11 +365,12 @@ export const make = (
               else (fiber = next).addObserver(resume)
             })
           }
-          // The binding ends first: its child no longer waits.
+          // The binding ends first: hydration no longer waits for it, nor for its decode to stop.
           return () => {
-            if (!held.has(key)) return
-            if (fiber === undefined) resume(Exit.interrupt())
-            else fiber.interruptUnsafe()
+            if (!held.delete(key)) return
+            unwait?.()
+            fiber?.interruptUnsafe()
+            tree.schedule(finish)
           }
         }
         tree.holdPlace = (owner, rec, path) => {

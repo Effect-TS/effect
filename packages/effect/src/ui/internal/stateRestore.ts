@@ -290,9 +290,10 @@ export const make = (options: Options): StateRestore => {
       return false
     }
     const path = (at || owner.path) + "/" + segment(view)
-    return later(owner, rec, path, at, component, () => Kernel.settle(owner, rec, at))
+    return later(owner, rec, path, at, component, () => Kernel.settle(owner, rec, at)) !== undefined
   }
   // Holds the child at `path` while its saved state decodes, then runs `go` with it taken.
+  // Returns what lets it go first, or `undefined` when it doesn't wait.
   const later = (
     owner: Kernel.Instance,
     rec: Kernel.Rec,
@@ -300,16 +301,16 @@ export const make = (options: Options): StateRestore => {
     at: string | undefined,
     component: Component.Any,
     go: () => void
-  ): boolean => {
-    if (taken.has(path)) return false
+  ): (() => void) | undefined => {
+    if (taken.has(path)) return undefined
     const found = restoreAt(path)
-    if (found === undefined) return false
+    if (found === undefined) return undefined
     const decoded = runCodec(
       decodePage(component, found.state, found.reported)
     )
     if (Exit.isExit(decoded)) {
       taken.set(path, [found, decoded])
-      return false
+      return undefined
     }
     const current = entry()
     const saved: Saved = { [path]: found.state }
@@ -321,9 +322,12 @@ export const make = (options: Options): StateRestore => {
       [path]: found.reported
     }
     waitingFor.set(rec, { owner, rec, path, under: at, saved, component })
+    let live = true
     decoded.addObserver((exit) => {
       const tree = owner.tree
       tree.schedule(() => {
+        if (!live) return
+        live = false
         waitingFor.delete(rec)
         taken.set(path, [found, exit])
         go()
@@ -332,7 +336,13 @@ export const make = (options: Options): StateRestore => {
         releaseOwners()
       })
     })
-    return true
+    return () => {
+      if (!live) return
+      live = false
+      waitingFor.delete(rec)
+      releaseOwners()
+      decoded.interruptUnsafe()
+    }
   }
   return {
     snapshot: visit,
@@ -386,12 +396,7 @@ export const make = (options: Options): StateRestore => {
         const component = resolved as unknown as Component.Any
         const outer = defer?.(owner, rec, path, resolved, go)
         if (outer !== undefined || lazy.isLazy(component) || component.definition.restore === false) return outer
-        return later(owner, rec, path, undefined, component, go) ?
-          () => {
-            waitingFor.delete(rec)
-            releaseOwners()
-          } :
-          undefined
+        return later(owner, rec, path, undefined, component, go)
       }
     }
   }

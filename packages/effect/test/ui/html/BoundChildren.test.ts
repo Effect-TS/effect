@@ -291,11 +291,14 @@ describe("bound children whose served state decodes asynchronously", () => {
       const rendered = yield* HtmlServer.renderToHtml(Holder, {})
       const app = yield* container
       app.innerHTML = rendered.html
-      gate = Effect.never
+      // Its interruption takes as long as the test holds it.
+      const closing = yield* Deferred.make<void>()
+      gate = Effect.onInterrupt(Effect.never, () => Deferred.await(closing))
       const root = yield* HtmlHydrate.hydrateEffect(Holder, {}, app, rendered.state)
       yield* tick
       root.send(false)
       yield* root.adopted.pipe(Effect.timeout("1 second"))
+      yield* Deferred.succeed(closing, undefined)
     }).pipe(Effect.scoped))
 })
 
@@ -418,12 +421,18 @@ describe("lazy bound children on hydration", () => {
       app.innerHTML = rendered.html
       let fail!: () => void
       const failing = new Promise<never>((_, reject) => fail = () => reject(new Error("offline")))
-      const root = yield* HtmlHydrate.hydrateEffect(holder(() => failing), {}, app, rendered.state)
+      let loads = 0
+      const Holder = holder(() => loads++ === 0 ? failing : Promise.resolve(Field))
+      const root = yield* HtmlHydrate.hydrateEffect(Holder, {}, app, rendered.state)
       yield* tick
       assert.isNotNull(app.querySelector("input"))
       fail()
       yield* root.adopted
       yield* tick
       assert.strictEqual(app.querySelector("div")!.innerHTML, "<p>failed</p>")
+      // Another root retries the module, and this one shows it too.
+      yield* BrowserHost.mountEffect(Holder, {}, yield* container)
+      yield* tick
+      assert.isNotNull(app.querySelector("input"))
     }).pipe(Effect.scoped))
 })
