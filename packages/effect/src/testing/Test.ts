@@ -46,6 +46,7 @@
  */
 import * as Cause from "../Cause.ts"
 import * as Clock from "../Clock.ts"
+import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
@@ -54,9 +55,11 @@ import * as Fiber from "../Fiber.ts"
 import { dual, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
 import * as Layer from "../Layer.ts"
+import * as Logger from "../Logger.ts"
 import * as Option from "../Option.ts"
 import * as Pipeable from "../Pipeable.ts"
 import * as Predicate from "../Predicate.ts"
+import * as References from "../References.ts"
 import type * as Scope from "../Scope.ts"
 import type * as Types from "../Types.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
@@ -309,6 +312,12 @@ const TimeoutSetting = Context.Reference<Duration.Duration | undefined>("effect/
   defaultValue: () => undefined
 })
 
+// Whether a test writes what it logs and writes to its console to the live
+// console as well, read as the timeout is
+const DebugSetting = Context.Reference<boolean>("effect/testing/Test/DebugSetting", {
+  defaultValue: () => false
+})
+
 // -----------------------------------------------------------------------------
 // Tests
 // -----------------------------------------------------------------------------
@@ -343,10 +352,48 @@ const attempt = (
     })
   )
 
+// The console of a test, which also writes everything to the live console
+const echoConsole = (console: Console.Console): Console.Console => {
+  const live = Console.Console.defaultValue()
+  if (console === live) return console
+  const echoed: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(console)) {
+    echoed[key] = typeof value === "function"
+      ? (...args: ReadonlyArray<unknown>) => {
+        value(...args)
+        ;(live as unknown as Record<string, (...args: ReadonlyArray<unknown>) => void>)[key]?.(...args)
+      }
+      : value
+  }
+  return echoed as unknown as Console.Console
+}
+
+// Writes each log to the live console
+const echoLogger = Logger.make<unknown, void>(({ cause, logLevel, message }) => {
+  const parts = Array.isArray(message) ? message : [message]
+  Console.Console.defaultValue().log(
+    `${logLevel.toUpperCase()}:`,
+    ...parts,
+    ...(cause.reasons.length === 0 ? [] : [Cause.pretty(cause)])
+  )
+})
+
+// The body, writing its logs and console to the live console as well
+const debugging = <A, E, R>(body: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.withFiber((fiber) =>
+    body.pipe(
+      Effect.provideService(Console.Console, echoConsole(fiber.getRef(Console.Console))),
+      Effect.provideService(
+        References.CurrentLoggers,
+        new Set([...fiber.getRef(References.CurrentLoggers), echoLogger])
+      )
+    )
+  )
+
 // One run of the body, within its timeout
 const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.gen(function*() {
-    const exit = yield* attempt(body, yield* TimeoutSetting)
+    const exit = yield* attempt((yield* DebugSetting) ? debugging(body) : body, yield* TimeoutSetting)
     return Exit.isSuccess(exit) ? TestResult.succeeded : yield* Effect.fail(TestResult.failed(exit.cause))
   })
 
@@ -656,6 +703,126 @@ export const repeats = (count: number): Aspect => {
         })
     })
 }
+
+/**
+ * Runs each test beneath again after it fails, until it passes, as ZIO's
+ * `TestAspect.eventually`: {@link retries} without a limit.
+ *
+ * **Details**
+ *
+ * Each run starts afresh, as each retry does, and is counted in the
+ * `TestAnnotation.retried` annotation. A test that never passes runs until
+ * the run is interrupted, so give it a reason to pass: a {@link timeout}
+ * limits each run, not all of them.
+ *
+ * @stability unstable
+ * @category aspects
+ * @since 4.1.8
+ */
+export const eventually: Aspect = (self) => retries(Infinity)(self)
+
+/**
+ * Runs each test beneath only when `condition` holds, and ignores it
+ * otherwise (`TestResult.Ignored`), as ZIO's `TestAspect.ifEnv` and
+ * `TestAspect.os` do.
+ *
+ * **Details**
+ *
+ * - A boolean decides when the spec is built: `when(false)` is {@link ignore}.
+ * - An `Effect` decides as each test runs, before its body, with the live
+ *   clock, console and random generator (`TestEnvironment.live`), and reads
+ *   the environment variables of the process (`Config`). When it fails, the
+ *   test fails.
+ *
+ * **Example** (Running tests on CI only)
+ *
+ * ```ts
+ * import { Config, Effect } from "effect"
+ * import { Test } from "effect/testing"
+ *
+ * export const spec = Test.test("talks to the database", Effect.void).pipe(
+ *   Test.when(Config.Boolean("CI").pipe(Config.withDefault(false)))
+ * )
+ * ```
+ *
+ * @stability unstable
+ * @category aspects
+ * @since 4.1.8
+ */
+export const when = <E = never, R = never>(condition: boolean | Effect.Effect<boolean, E, R>): Aspect<R> =>
+  typeof condition === "boolean"
+    ? (self) => condition ? self : ignore(self)
+    : each<R>((test) =>
+      Effect.flatMap(
+        toFailure(Effect.provide(condition, TestEnvironment.live)),
+        (holds) => holds ? test : Effect.succeed(TestResult.ignored)
+      )
+    )
+
+/**
+ * Checks `condition` after each test beneath passes, as ZIO's
+ * `TestAspect.verify`: when it fails or dies, as an assertion does, the test
+ * fails.
+ *
+ * **Details**
+ *
+ * It runs in the test's `Scope` and environment, so it can check what the
+ * test left there, such as what it wrote to its `TestConsole`. A test that
+ * failed or was ignored is not checked.
+ *
+ * **Example** (Checking that every test logged nothing)
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Test, TestLogger } from "effect/testing"
+ *
+ * const quiet = Test.verify(Effect.gen(function*() {
+ *   const entries = yield* TestLogger.entries
+ *   if (entries.length > 0) throw new Error(`logged ${entries.length} times`)
+ * }))
+ *
+ * const spec = Test.suite("quiet", [Test.test("adds", Effect.void)]).pipe(quiet)
+ * ```
+ *
+ * @stability unstable
+ * @category aspects
+ * @since 4.1.8
+ */
+export const verify = <R0>(condition: Effect.Effect<unknown, unknown, R0>): Aspect<R0> =>
+  each<R0>((test) =>
+    Effect.flatMap(
+      test,
+      (success): Effect.Effect<TestResult.Success, TestResult.Failure, R0> =>
+        success._tag === "Ignored" ? Effect.succeed(success) : Effect.as(toFailure(condition), success)
+    )
+  )
+
+/**
+ * Writes what each test beneath logs, and writes to its console, to the live
+ * console as well, as it runs, as ZIO's `TestAspect.debug` does.
+ *
+ * **Details**
+ *
+ * The test still records its logs (`TestAnnotation.output`), and its
+ * `TestConsole` still keeps what it writes. The setting nearest to a test
+ * wins: {@link silent} turns it off beneath.
+ *
+ * @stability unstable
+ * @category aspects
+ * @since 4.1.8
+ */
+export const debug: Aspect = each((test) => Effect.provideService(test, DebugSetting, true))
+
+/**
+ * Keeps what each test beneath logs and writes to its console to the test,
+ * as tests do unless {@link debug} says otherwise, as ZIO's
+ * `TestAspect.silent` does. The setting nearest to a test wins.
+ *
+ * @stability unstable
+ * @category aspects
+ * @since 4.1.8
+ */
+export const silent: Aspect = each((test) => Effect.provideService(test, DebugSetting, false))
 
 /**
  * Makes each test beneath pass when it fails with a failure `predicate`

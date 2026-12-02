@@ -1,11 +1,12 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Clock, Context, Deferred, Effect, Exit, Layer, Ref, Stream } from "effect"
+import { Cause, Clock, Console, Context, Deferred, Effect, Exit, Layer, Ref, Stream } from "effect"
 
 import {
   Test,
   TestAnnotation,
   TestClock,
+  TestConsole,
   TestEnvironment,
   type TestEvent,
   TestExecutor,
@@ -322,6 +323,87 @@ export const test = Test.suite("Test", [
     Test.test("removes setup beneath", function*() {
       const shared = Test.suite("s", [Test.test("t", Effect.void)]).pipe(Test.beforeAll(Effect.void), Test.ignore)
       assert.strictEqual(shared._tag, "Labeled")
+    })
+  ]),
+  Test.suite("eventually", [
+    Test.test("runs a test until it passes, counting its retries", function*() {
+      const { body, runs } = yield* failingTimes(5)
+      const ended = yield* endedOf(Test.test("t", body).pipe(Test.eventually))
+      assert.strictEqual(ended.result._tag, "Succeeded")
+      assert.strictEqual(yield* Ref.get(runs), 6)
+      assert.strictEqual(TestAnnotation.get(ended.annotations, TestAnnotation.retried), 5)
+    })
+  ]),
+  Test.suite("when", [
+    Test.test("a boolean runs or ignores the tests beneath", function*() {
+      const ran = yield* Ref.make(0)
+      const spec = (holds: boolean) => Test.test("t", Ref.update(ran, (n) => n + 1)).pipe(Test.when(holds))
+      assert.strictEqual(successOf(yield* runCase(spec(true)))._tag, "Succeeded")
+      assert.strictEqual((yield* endedOf(spec(false))).result._tag, "Ignored")
+      assert.strictEqual(yield* Ref.get(ran), 1)
+    }),
+    Test.test("an Effect decides as each test runs, live", function*() {
+      // the clock of a test starts at 0; the live one does not
+      const isLive = Effect.map(Clock.currentTimeMillis, (now) => now > 0)
+      const ran = yield* Ref.make(false)
+      const ended = yield* endedOf(Test.test("t", Ref.set(ran, true)).pipe(Test.when(isLive)))
+      assert.strictEqual(ended.result._tag, "Succeeded")
+      assert.isTrue(yield* Ref.get(ran))
+      const ignored = yield* endedOf(Test.test("t", Effect.void).pipe(Test.when(Effect.map(isLive, (live) => !live))))
+      assert.strictEqual(ignored.result._tag, "Ignored")
+    }),
+    Test.test("a condition that fails fails the test", function*() {
+      const failure = failureOf(yield* runCase(Test.test("t", Effect.void).pipe(Test.when(Effect.fail("nope")))))
+      assert.strictEqual(Cause.squash(failure.cause), "nope")
+    })
+  ]),
+  Test.suite("verify", [
+    Test.test("checks a condition after each test passes, in its environment", function*() {
+      const wrote = Effect.flatMap(
+        TestConsole.logLines,
+        (lines) => lines.length === 1 ? Effect.void : Effect.die(new Error(`wrote ${lines.length} lines`))
+      )
+      const results = yield* Effect.forEach(
+        [Effect.asVoid(Console.log("one")), Effect.void],
+        (body) => Effect.map(endedOf(Test.test("t", body).pipe(Test.verify(wrote))), (ended) => ended.result._tag)
+      )
+      assert.deepStrictEqual(results, ["Succeeded", "Failed"])
+    }),
+    Test.test("does not check a test that failed or was ignored", function*() {
+      const checked = yield* Ref.make(0)
+      const verified = Test.verify(Ref.update(checked, (n) => n + 1))
+      yield* endedOf(Test.test("t", Effect.fail("nope")).pipe(verified))
+      yield* endedOf(Test.test("t", Effect.void).pipe(Test.ignore, verified))
+      assert.strictEqual(yield* Ref.get(checked), 0)
+    })
+  ]),
+  Test.suite("debug and silent", [
+    Test.test("debug writes logs and console output to the live console as well, unless silent is nearer", function*() {
+      const live: Array<string> = []
+      const body = Effect.gen(function*() {
+        yield* Console.log("to the console")
+        yield* Effect.logInfo("logged")
+        // the test console keeps what was written
+        assert.deepStrictEqual(yield* TestConsole.logLines, ["to the console"])
+      })
+      const spec = Test.suite("s", [
+        Test.test("debugged", body),
+        Test.test("silenced", body).pipe(Test.silent)
+      ]).pipe(Test.debug)
+      const original = globalThis.console.log
+      globalThis.console.log = (...args: ReadonlyArray<unknown>) => {
+        live.push(args.join(" "))
+      }
+      const events = yield* Stream.runCollect(TestExecutor.stream(spec)).pipe(
+        Effect.ensuring(Effect.sync(() => {
+          globalThis.console.log = original
+        }))
+      )
+      assert.deepStrictEqual(
+        events.flatMap((event) => event._tag === "TestEnded" ? [event.result._tag] : []),
+        ["Succeeded", "Succeeded"]
+      )
+      assert.deepStrictEqual(live, ["to the console", "INFO: logged"])
     })
   ]),
   Test.suite("aroundEach and aroundAll", [
