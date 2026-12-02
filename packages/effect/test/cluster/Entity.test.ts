@@ -269,7 +269,7 @@ describe.concurrent("Entity", () => {
           const client = yield* (yield* Entity.makeTestClient(UntracedEntity, layer))("entity-1")
           assert.strictEqual(yield* client.Untraced(), "done")
 
-          assert.isUndefined(spans.find((s) => s.name === "UntracedEntity/Untraced"))
+          assert.isUndefined(spans.find((s) => s.kind === "server"))
           assert.strictEqual(parentSpanId(findSpan(spans, "untraced work")), findSpan(spans, "mailbox").spanId)
         })
       ).pipe(Effect.provide(TestShardingConfig)))
