@@ -21,6 +21,7 @@ import * as Fiber from "effect/Fiber"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
+import * as HttpEffect from "effect/http/HttpEffect"
 import * as HttpRouter from "effect/http/HttpRouter"
 import * as Layer from "effect/Layer"
 import * as Logger from "effect/Logger"
@@ -3264,11 +3265,13 @@ describe("McpServer", () => {
   it.effect("validates maxSessions and accepts unbounded", () =>
     Effect.gen(function*() {
       for (const maxSessions of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
-        const error = yield* Layer.build(makeServerLayer({
-          name: "SessionLimit",
-          protocols: [McpProtocol.v2025_11_25],
-          maxSessions
-        }).pipe(Layer.provide(HttpRouter.layer))).pipe(Effect.scoped, Effect.flip)
+        const error = yield* Layer.build(
+          makeServerLayer({
+            name: "SessionLimit",
+            protocols: [McpProtocol.v2025_11_25],
+            maxSessions
+          }).pipe(Layer.provide(HttpRouter.layer))
+        ).pipe(Effect.scoped, Effect.flip)
         strictEqual(error._tag, "IllegalArgumentError")
       }
       const harness = yield* makeHttpHarness(makeServerLayer({
@@ -3280,6 +3283,95 @@ describe("McpServer", () => {
       const second = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
       strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, first)).status, 200)
       strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, second)).status, 200)
+    }))
+
+  it.effect("protects a newly initialized HTTP session until its initialize response completes", () =>
+    Effect.gen(function*() {
+      const paused = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const routerLayer = HttpRouter.middleware(
+        (app) =>
+          Effect.andThen(
+            HttpEffect.appendPreResponseHandler((request, response) =>
+              request.headers["x-pause"] === "1"
+                ? Deferred.succeed(paused, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.as(response)
+                )
+                : Effect.succeed(response)
+            ),
+            app
+          ),
+        { global: true }
+      )
+      const harness = yield* makeHttpHarness(
+        makeServerLayer({
+          name: "SessionLimit",
+          protocols: [McpProtocol.v2025_11_25],
+          maxSessions: 1
+        }),
+        { routerLayer }
+      )
+      const pending = yield* harness.post({
+        jsonrpc: "2.0",
+        id: "init-1",
+        method: "initialize",
+        params: {
+          protocolVersion: McpProtocol.v2025_11_25.protocolVersion,
+          capabilities: {},
+          clientInfo: { name: "test", version: "1.0.0" }
+        }
+      }, { "x-pause": "1" }).pipe(Effect.forkScoped)
+      yield* Deferred.await(paused)
+
+      yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+      yield* Deferred.succeed(release, undefined)
+
+      const firstResponse = yield* Fiber.join(pending)
+      const firstId = firstResponse.headers.get("Mcp-Session-Id")
+      assert.isNotNull(firstId)
+      const firstHeaders = {
+        "Mcp-Session-Id": firstId,
+        "Mcp-Protocol-Version": McpProtocol.v2025_11_25.protocolVersion
+      }
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, firstHeaders)).status, 200)
+
+      yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, firstHeaders)).status, 404)
+    }))
+
+  it.effect("does not pin a legacy HTTP session from a stateless subscription carrying its session header", () =>
+    Effect.gen(function*() {
+      const harness = yield* makeHttpHarness(makeServerLayer({
+        name: "MixedSessionLimit",
+        protocols: [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25],
+        maxSessions: 1
+      }))
+      const legacy = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+      const subscription = makeMcpSseReader(
+        yield* harness.post({
+          jsonrpc: "2.0",
+          id: "sub-1",
+          method: "subscriptions/listen",
+          params: {
+            notifications: { toolsListChanged: true },
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "io.modelcontextprotocol/clientCapabilities": {}
+            }
+          }
+        }, {
+          "Mcp-Session-Id": legacy["Mcp-Session-Id"],
+          "Mcp-Protocol-Version": "2026-07-28",
+          "Mcp-Method": "subscriptions/listen"
+        })
+      )
+      yield* Effect.addFinalizer(() => subscription.cancel)
+      strictEqual((yield* subscription.take()).method, "notifications/subscriptions/acknowledged")
+
+      const replacement = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, legacy)).status, 404)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, replacement)).status, 200)
     }))
 
   it.effect("returns an empty 202 for notifications and responses and remains successful for request POSTs", () =>

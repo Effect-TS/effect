@@ -3158,8 +3158,7 @@ const addMcpHttpRoutes = Effect.fnUntraced(function*(
         const parsed = yield* Effect.result(
           Effect.flatMap(request.text, Schema.decodeEffect(Schema.UnknownFromJsonString))
         )
-        yield* runtime.holdHttpSession(request.headers)
-        const admission = runtime.admitHttp(request.headers, parsed)
+        const admission = yield* runtime.admitHttp(request, parsed)
         if (admission._tag === "Rejected") {
           return admission.response
         }
