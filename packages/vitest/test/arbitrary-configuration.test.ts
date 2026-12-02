@@ -1,55 +1,98 @@
-import { afterAll, assert, beforeAll, beforeEach, describe, inject, it, layer, vi } from "@effect/vitest"
+import {
+  afterAll,
+  assert,
+  beforeAll,
+  beforeEach,
+  describe,
+  inject,
+  it,
+  layer,
+  type TestContext,
+  vi
+} from "@effect/vitest"
 import { Arbitrary, Effect, Layer, Schema } from "effect"
+
+const expectRuns = (expected: number) => {
+  let runs = 0
+  return (ctx: TestContext) => {
+    if (runs++ === 0) ctx.onTestFinished(() => assert.strictEqual(runs, expected))
+  }
+}
 
 // The `@effect/vitest-provide` project sets `provide: { "effect/Arbitrary/CheckDefaults": { runs: 7 } }`.
 describe("check defaults from Vitest's provide option", { concurrent: false }, () => {
-  let plainRuns = 0
-  let effectRuns = 0
-  let overrideRuns = 0
-  let layerRuns = 0
-  let beforeAllRuns = 0
-  let beforeEachRuns = 0
-
   beforeAll(() =>
     Effect.map(Arbitrary.checkEffect(Arbitrary.Constant(true), () => true), (result) => {
-      if (result._tag === "Passed") beforeAllRuns = result.runs
+      assert.deepStrictEqual(result, { _tag: "Passed", runs: 7, discards: 0 })
     })
   )
 
   describe("valid provided defaults", () => {
     beforeEach(() =>
       Effect.map(Arbitrary.checkEffect(Arbitrary.Constant(true), () => true), (result) => {
-        if (result._tag === "Passed") beforeEachRuns = result.runs
+        assert.deepStrictEqual(result, { _tag: "Passed", runs: 7, discards: 0 })
       })
     )
 
-    afterAll(() => {
-      assert.strictEqual(plainRuns, 7)
-      assert.strictEqual(effectRuns, 7)
-      assert.strictEqual(overrideRuns, 2)
-      assert.strictEqual(layerRuns, 7)
-      assert.strictEqual(beforeAllRuns, 7)
-      assert.strictEqual(beforeEachRuns, 7)
+    const countPlain = expectRuns(7)
+    it.prop("applies to plain property tests", [Schema.Boolean], (_, ctx) => {
+      countPlain(ctx)
     })
 
-    it.prop("applies to plain property tests", [Schema.Boolean], () => {
-      plainRuns++
-    })
-
-    it.effect.prop("applies to Effect property tests", [Schema.Boolean], () =>
+    const countEffect = expectRuns(7)
+    it.effect.prop("applies to Effect property tests", [Schema.Boolean], (_, ctx) =>
       Effect.sync(() => {
-        effectRuns++
+        countEffect(ctx)
       }))
 
-    it.prop("lets a property test override them", [Schema.Boolean], () => {
-      overrideRuns++
+    const countOverride = expectRuns(2)
+    it.prop("lets a property test override them", [Schema.Boolean], (_, ctx) => {
+      countOverride(ctx)
     }, { arbitrary: { runs: 2 } })
 
     layer(Layer.empty)("layer blocks", (it) => {
-      it.effect.prop("applies to property tests in a layer", [Schema.Boolean], () =>
+      const countLayer = expectRuns(7)
+      it.effect.prop("inherits provided defaults in a layer", [Schema.Boolean], (_, ctx) =>
         Effect.sync(() => {
-          layerRuns++
+          countLayer(ctx)
         }))
+    })
+
+    layer(Layer.succeed(Arbitrary.CheckDefaults, { runs: 2 }))("layer overrides", (it) => {
+      const countLayerProp = expectRuns(2)
+      it.prop("applies layer defaults to plain property tests", [Schema.Boolean], (_, ctx) => {
+        countLayerProp(ctx)
+      })
+
+      const events: Array<string> = []
+      let scopedRuns = 0
+      it.effect.prop(
+        "applies layer defaults to Effect property tests while scoping each run",
+        [Schema.Boolean],
+        (_, ctx) => {
+          if (scopedRuns++ === 0) {
+            ctx.onTestFinished(() => {
+              assert.strictEqual(scopedRuns, 2)
+              assert.deepStrictEqual(events, ["acquire", "release", "acquire", "release"])
+            })
+          }
+          return Effect.acquireRelease(
+            Effect.sync(() => {
+              events.push("acquire")
+            }),
+            () =>
+              Effect.sync(() => {
+                events.push("release")
+              })
+          )
+        }
+      )
+
+      const countPerCall = expectRuns(4)
+      it.effect.prop("keeps per-call options above layer defaults", [Schema.Boolean], (_, ctx) =>
+        Effect.sync(() => {
+          countPerCall(ctx)
+        }), { arbitrary: { runs: 4 } })
     })
 
     it.effect("applies to checks in Effect tests and lets the test override them", () =>
