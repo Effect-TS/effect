@@ -61,7 +61,6 @@ it.effect("MessageLog.fanout offers each root once to every distinct Controllabl
       MessageLog.fanout(registries.map((each) => Layer.succeed(BrowserHost.Controllables, each)))
     const a = registry("A")
 
-    // A twice, and X throws as the paused root unmounts.
     const scope = yield* Scope.make()
     yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
       Effect.provide(fanout(a, registry("X", "unregister"), registry("B"), a)),

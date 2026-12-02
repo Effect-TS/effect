@@ -598,7 +598,6 @@ export const mountRoot = (
     const [{ raw, make, hold }, context] = shared ??
       (yield* documentOf(container.ownerDocument))
     const outer = yield* Effect.context<Scope.Scope>()
-    // An attached DevTools gets the roots and entries beside the app's own.
     const attached = hot.devTools(
       container,
       Context.get(outer, messageLog.MessageLog),
@@ -1050,7 +1049,8 @@ export interface Controllable {
 }
 
 /**
- * An instance of a `Controllable` root. See `Renderer.ControlledInstance`.
+ * A component within a `Controllable` root, with metadata and dispatch support.
+ * See `Renderer.ControlledInstance`.
  *
  * @stability unstable
  * @category models
@@ -1059,7 +1059,8 @@ export interface Controllable {
 export type ControlledInstance = Renderer.ControlledInstance
 
 /**
- * What `ControlledInstance.dispatch` did. See `Renderer.Dispatched`.
+ * The outcome of running a `ControlledInstance.dispatch` effect.
+ * See `Renderer.Dispatched`.
  *
  * @stability unstable
  * @category models

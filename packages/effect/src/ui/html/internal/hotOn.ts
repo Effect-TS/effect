@@ -26,7 +26,6 @@ export interface DevToolsHook {
   readonly controllables: BrowserHost.Controllables
 }
 
-// The attached DevTools' log and controls, fanned out with the app's own.
 export const devTools = (
   container: globalThis.Element,
   log: MessageLog.MessageLog,

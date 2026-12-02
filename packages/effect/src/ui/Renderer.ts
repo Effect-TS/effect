@@ -812,12 +812,13 @@ export const instanceAt = (
 }
 
 /**
- * The instance of a mounted root with this `instance` number, the number its
- * `MessageLog` entries carry, or `undefined` once it's unmounted.
+ * Looks up a mounted component within `root` by the `instance` number in its
+ * `MessageLog` entries. Returns a handle for inspection and dispatch, or
+ * `undefined` if no mounted instance has that number.
  *
  * **Details**
  *
- * Without a `MessageLog`, instances are unnumbered, so it always returns
+ * Without an enabled `MessageLog`, instances are unnumbered, so this returns
  * `undefined`.
  *
  * @stability unstable
@@ -833,15 +834,17 @@ export const instance = (
 }
 
 /**
- * An instance of a mounted root, which a tool can send a message to.
+ * A mounted component's metadata, message schema, and dispatch function.
  *
  * **Details**
  *
- * `dispatch` sends the message as the root's `send` does: the `Update` it
- * logs has the source `{ _tag: "Dispatch" }`. It runs in a step of its
- * own, after a pending view transition when there is one, and completes
- * with what happened once it ran. See `Dispatched`. The message isn't
- * decoded: a tool that takes it as JSON decodes it with `message` first.
+ * Running the effect returned by `dispatch` sends a message to this component
+ * in its own step, waiting for a view transition that blocks the component.
+ * The logged `Update` has source `{ _tag: "Dispatch" }`, as with the root's
+ * `send`. The effect returns the outcome described by `Dispatched`.
+ *
+ * Dispatch does not decode the message. Tools accepting JSON must decode it
+ * with the `message` schema first.
  *
  * @stability unstable
  * @category models
@@ -850,20 +853,21 @@ export const instance = (
 export interface ControlledInstance extends Instance {
   /** The component's `message` Schema. */
   readonly message: Schema.Top
-  /** Sends a message to the instance as a dispatch, and tells what happened. */
+  /** Returns an effect that sends a message and reports the outcome. */
   readonly dispatch: (message: unknown) => Effect.Effect<Dispatched>
 }
 
 /**
- * What `ControlledInstance.dispatch` did.
+ * The outcome of running a `ControlledInstance.dispatch` effect.
  *
  * **Details**
  *
- * `Updated` has the seq of the `Update` entry it logged, and `Failed` the
- * seq of the `Failed` entry, when `update` threw. `Ignored` ran no
- * `update`, because the instance had closed, was waiting to adopt the
- * server's nodes or the root was frozen, or it ran one that returned
- * nothing, which is `unchanged`.
+ * `Updated` carries the `seq` of the logged `Update` entry. `Failed` carries
+ * the `seq` of the `Failed` entry logged when `update` threw.
+ *
+ * `Ignored` gives a reason: `closed`, `waiting` to adopt server nodes, or
+ * `frozen` means `update` did not run. `unchanged` means `update` ran but
+ * returned `undefined`.
  *
  * @stability unstable
  * @category models

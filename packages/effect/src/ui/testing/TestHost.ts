@@ -760,7 +760,7 @@ export interface Root<out Model, in Msg, out Events, in Props = never> {
   readonly send: (message: Msg) => void
   /** Gives the root new props without remounting. */
   readonly setProps: (props: Props) => void
-  /** The instance with this `instance` number while it's mounted. See `Renderer.instance`. */
+  /** Looks up a mounted component by its logged instance number for inspection or dispatch. See `Renderer.instance`. */
   readonly instance: (instance: number) => Renderer.ControlledInstance | undefined
   /** The events the root delivered, in order, as a parent's `onEmit` gets them. */
   readonly emitted: ReadonlyArray<Events>

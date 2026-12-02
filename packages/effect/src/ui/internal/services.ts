@@ -34,7 +34,7 @@ export const Controllables: Context.Reference<Registry<any>> = Context.Reference
   { defaultValue: () => noControllables }
 )
 
-// Runs every one in reverse order, then throws `failure`, or else the first one that threw.
+// Attempt every cleanup, preserving the registration error if one was supplied.
 const unregisterAll = (
   unregisters: ReadonlyArray<() => void>,
   failure?: { readonly error: unknown }
@@ -50,8 +50,9 @@ const unregisterAll = (
 }
 
 /**
- * Offers each root once to every distinct one of `all`, and unregisters it in reverse order. A
- * `register` that throws unregisters the root from the ones before it.
+ * Registers each root once per registry object and unregisters in reverse order.
+ * If registration throws, rolls back earlier registrations and rethrows the
+ * original error, even if cleanup also throws.
  *
  * @internal
  */

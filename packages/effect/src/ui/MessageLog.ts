@@ -1020,9 +1020,11 @@ export const fanoutAll: (logs: ReadonlyArray<MessageLog>) => MessageLog = messag
  *
  * **Details**
  *
- * Each mounted root is offered to every Layer's `BrowserHost.Controllables`,
- * such as the one `DevTools.layer` provides. When two Layers provide another
- * service, the later Layer's wins.
+ * Registers each mounted browser root with every distinct
+ * `BrowserHost.Controllables` registry the Layers provide, including the one
+ * from `DevTools.layer`. Registries are deduplicated by object identity.
+ * Other services are kept; when multiple Layers provide the same service,
+ * the later Layer's wins.
  *
  * @stability unstable
  * @category layers
@@ -1045,7 +1047,7 @@ export const fanout = <
           MessageLog,
           fanoutAll(built.map(Context.get(MessageLog)))
         )
-        // Only the Layers' own, so a log-only fanout keeps the outer Controllables.
+        // Keep the outer registry when none of these Layers provides one.
         const controls = built.flatMap((context) => Context.getOrUndefined(context, services.Controllables) ?? [])
         return controls.length === 0
           ? merged
