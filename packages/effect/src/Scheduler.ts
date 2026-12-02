@@ -115,13 +115,6 @@ const setMicrotask = (f: () => void) => {
 
 type TaskScheduler = { readonly postTask: (task: () => void) => unknown }
 
-type BrowserGlobal = {
-  readonly scheduler?: Partial<TaskScheduler>
-  readonly MessageChannel?: typeof MessageChannel
-  readonly window?: unknown
-  readonly importScripts?: unknown
-}
-
 // Browsers clamp nested `setTimeout(f, 0)` calls to 4ms, so a fiber that
 // yields repeatedly would wait that long on every yield. The Prioritized Task
 // Scheduling API queues an unclamped task, in FIFO order with other tasks of
@@ -146,30 +139,21 @@ const postTask = (scheduler: TaskScheduler, f: () => void) => {
   }
 }
 
-interface ChannelTask {
-  f: (() => void) | undefined
-  next: ChannelTask | undefined
-}
+// Browsers without `postTask` (e.g. WebKit) get the same unclamped FIFO from
+// one shared `MessageChannel`, opened on first use.
+let channel: TaskScheduler | undefined
 
-const makeChannel = (channel: MessageChannel) => {
-  let head: ChannelTask = { f: undefined, next: undefined }
-  let tail = head
-  channel.port1.onmessage = () => {
-    head = head.next!
-    const f = head.f
-    head.f = undefined
-    f?.()
-  }
-  return (f: () => void) => {
-    channel.port2.postMessage(undefined)
-    const task: ChannelTask = tail = tail.next = { f, next: undefined }
-    return (): void => {
-      task.f = undefined
+const makeChannel = (): TaskScheduler => {
+  const tasks: Array<() => void> = []
+  const { port1, port2 } = new MessageChannel()
+  port1.onmessage = () => tasks.shift()!()
+  return {
+    postTask(task) {
+      port2.postMessage(0)
+      tasks.push(task)
     }
   }
 }
-
-let postChannel: ((f: () => void) => () => void) | undefined
 
 const setTimer: (f: () => void) => () => void =
   typeof (globalThis as { setImmediate?: unknown }).setImmediate === "function"
@@ -180,16 +164,12 @@ const setTimer: (f: () => void) => () => void =
       return (): void => globalThis.clearImmediate(timer)
     }
     : (f) => {
-      const global = globalThis as BrowserGlobal
-      if (typeof global.scheduler?.postTask === "function") return postTask(global.scheduler as TaskScheduler, f)
-      // Keep Cloudflare Workers on timers: they are unclamped there, and their
-      // global-scope errors trigger the microtask fallback in `setImmediate` below.
-      if (
-        typeof global.MessageChannel === "function" &&
-        (typeof global.window === "object" || typeof global.importScripts === "function")
-      ) {
-        return (postChannel ??= makeChannel(new global.MessageChannel()))(f)
-      }
+      const scheduler = (globalThis as { scheduler?: Partial<TaskScheduler> }).scheduler
+      if (typeof scheduler?.postTask === "function") return postTask(scheduler as TaskScheduler, f)
+      // Pages and dedicated workers have `onmessage`; Cloudflare Workers do not, and
+      // stay on timers, which are unclamped there and throw in global scope to
+      // trigger the microtask fallback in `setImmediate` below.
+      if ("onmessage" in globalThis) return postTask(channel ??= makeChannel(), f)
       const timer = setTimeout(f, 0)
       return (): void => clearTimeout(timer)
     }

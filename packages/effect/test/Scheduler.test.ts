@@ -210,7 +210,6 @@ describe("Scheduler", () => {
 
     it("yields through scheduler.postTask and cancels a run made redundant by flush", () => {
       const posted: Array<() => void> = []
-      vi.stubGlobal("window", {})
       vi.stubGlobal("scheduler", { postTask: (task: () => void) => posted.push(task) })
       const dispatcher = new Browser.MixedScheduler().makeDispatcher()
       let runs = 0
@@ -220,16 +219,17 @@ describe("Scheduler", () => {
       assert.strictEqual(runs, 1)
     })
 
-    it.each([
-      ["window", {}],
-      ["importScripts", () => {}]
-    ])("falls back to MessageChannel in browser contexts (%s)", (globalName, value) => {
-      // The module keeps the first channel it opens, so each case reuses it
-      messages.length = 0
+    it("falls back to a shared MessageChannel in browsers without scheduler.postTask", () => {
+      const messages: Array<() => void> = []
       vi.stubGlobal("scheduler", undefined)
-      vi.stubGlobal(globalName, value)
-      vi.stubGlobal("MessageChannel", FakeMessageChannel)
-
+      vi.stubGlobal("onmessage", null)
+      vi.stubGlobal(
+        "MessageChannel",
+        class {
+          port1 = { onmessage: () => {} }
+          port2 = { postMessage: () => messages.push(() => this.port1.onmessage()) }
+        }
+      )
       const d1 = new Browser.MixedScheduler().makeDispatcher()
       const d2 = new Browser.MixedScheduler().makeDispatcher()
       const order: Array<string> = []
@@ -272,16 +272,6 @@ describe("Scheduler", () => {
     })
   })
 })
-
-const messages: Array<() => void> = []
-class FakeMessageChannel {
-  port1: { onmessage: (() => void) | null } = { onmessage: null }
-  port2 = {
-    postMessage: () => {
-      messages.push(() => this.port1.onmessage?.())
-    }
-  }
-}
 
 // The timer function is chosen when the module loads, so load a separate copy
 // of the module while setImmediate is missing.
