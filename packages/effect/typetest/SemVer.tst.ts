@@ -49,11 +49,14 @@ describe("SemVer", () => {
     const components = {} as SemVer.Components
     const dynamicIds: ReadonlyArray<string | number> = []
 
-    const rel = SemVer.make({ major: 1, minor: 2, patch: 3 })
+    const core: Pick<SemVer.Components, "major" | "minor" | "patch"> = { major: 1, minor: 2, patch: 3 }
+    const rel = SemVer.make({ major: 1, minor: 2, patch: 3, prerelease: [] })
     const pre = SemVer.make({ major: 1, minor: 2, patch: 3, prerelease: ["rc", 1] })
 
     expect(rel).type.toBe<SemVer.Release>()
-    expect(SemVer.make({ major: 1, minor: 2, patch: 3, prerelease: [] })).type.toBe<SemVer.Release>()
+    expect(SemVer.make({ major: 1, minor: 2, patch: 3, prerelease: undefined })).type.toBe<SemVer.Release>()
+    // A widened value may still carry `prerelease` at runtime
+    expect(SemVer.make(core)).type.toBe<SemVer.SemVer>()
     expect(pre).type.toBe<SemVer.Prerelease>()
     expect(SemVer.make(components)).type.toBe<SemVer.SemVer>()
     expect(SemVer.make({ ...rel, patch: 4 })).type.toBe<SemVer.Release>()

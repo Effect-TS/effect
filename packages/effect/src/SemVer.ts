@@ -180,6 +180,10 @@ const buildIdentifier = (identifier: string): string => {
   return identifier
 }
 
+// `Array.from` visits sparse holes, so the validators reject them.
+const validateAll = <A>(identifiers: ReadonlyArray<A>, validate: (identifier: A) => A): Array<A> =>
+  Array.isArray(identifiers) ? Array.from(identifiers, validate) : invalid("identifiers must be an array")
+
 /** @internal */
 export interface Core {
   readonly major: number
@@ -354,6 +358,10 @@ export type Input = SemVer | VersionString | Components
  * patch: version.patch + 1 })` derives a validated version from an existing
  * one.
  *
+ * The result is typed `Release` only when `prerelease` is explicitly `[]`
+ * or `undefined`, because a value typed without `prerelease` may still carry
+ * one at runtime.
+ *
  * **Example** (Creating a pre-release version)
  *
  * ```ts import.meta.vitest
@@ -367,7 +375,7 @@ export type Input = SemVer | VersionString | Components
  * @category constructors
  * @since 4.0.6
  */
-export function make(components: Components & { readonly prerelease?: readonly [] | undefined }): Release
+export function make(components: Components & { readonly prerelease: readonly [] | undefined }): Release
 export function make(
   components: Components & { readonly prerelease: NonEmptyReadonlyArray<string | number> }
 ): Prerelease
@@ -377,8 +385,8 @@ export function make(components: Components): SemVer {
     checkComponent(components.major, "major"),
     checkComponent(components.minor, "minor"),
     checkComponent(components.patch, "patch"),
-    components.prerelease ? Array.from(components.prerelease, prereleaseIdentifier) : [],
-    components.build ? Array.from(components.build, buildIdentifier) : []
+    components.prerelease === undefined ? [] : validateAll(components.prerelease, prereleaseIdentifier),
+    components.build === undefined ? [] : validateAll(components.build, buildIdentifier)
   )
 }
 
@@ -755,7 +763,7 @@ export const withPrerelease: {
 } = dual(
   2,
   (self: SemVer, prerelease: ReadonlyArray<string | number>): SemVer =>
-    unchecked(self.major, self.minor, self.patch, Array.from(prerelease, prereleaseIdentifier), self.build)
+    unchecked(self.major, self.minor, self.patch, validateAll(prerelease, prereleaseIdentifier), self.build)
 )
 
 /**
@@ -777,7 +785,7 @@ export const withBuild: {
 } = dual(
   2,
   (self: SemVer, build: ReadonlyArray<string>): SemVer =>
-    unchecked(self.major, self.minor, self.patch, self.prerelease, Array.from(build, buildIdentifier))
+    unchecked(self.major, self.minor, self.patch, self.prerelease, validateAll(build, buildIdentifier))
 )
 
 /**
