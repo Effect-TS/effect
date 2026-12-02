@@ -19,7 +19,7 @@ import type * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import * as Ndjson from "../encoding/Ndjson.ts"
 import * as Sse from "../encoding/Sse.ts"
-import { identity } from "../Function.ts"
+import { dual, identity } from "../Function.ts"
 import * as Headers from "../http/Headers.ts"
 import * as HttpBody from "../http/HttpBody.ts"
 import * as HttpClient from "../http/HttpClient.ts"
@@ -39,14 +39,16 @@ import * as SchemaIssue from "../SchemaIssue.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
 import type * as Socket from "../socket/Socket.ts"
 import * as Stream from "../Stream.ts"
-import type { Simplify } from "../Types.ts"
+import type { Simplify, UnionToIntersection } from "../Types.ts"
 import * as UndefinedOr from "../UndefinedOr.ts"
 import * as HttpApi from "./HttpApi.ts"
 import * as HttpApiEndpoint from "./HttpApiEndpoint.ts"
 import type * as HttpApiGroup from "./HttpApiGroup.ts"
 import type * as HttpApiMiddleware from "./HttpApiMiddleware.ts"
 import * as HttpApiSchema from "./HttpApiSchema.ts"
+import type * as HttpApiSecurity from "./HttpApiSecurity.ts"
 import * as HttpApiPath from "./internal/path.ts"
+import * as internalSecurity from "./internal/securityEncode.ts"
 
 /**
  * The type-safe client shape generated from HTTP API groups, with non-top-level
@@ -1057,6 +1059,72 @@ export const urlBuilder = <Api extends HttpApi.Constraint>(api: Api, options?: {
 
   return builder as UrlBuilder<Api>
 }
+
+/**
+ * Returns a request with the credential encoded according to the security scheme.
+ *
+ * **When to use**
+ *
+ * Use with `HttpApiMiddleware.layerClient` or `HttpClient.mapRequest` when
+ * you need to skip authentication or refresh a token before encoding it.
+ *
+ * **Details**
+ *
+ * - `HttpApiSecurity.basic` sets `Authorization: Basic ...`.
+ * - `HttpApiSecurity.http` and `HttpApiSecurity.bearer` set
+ *   `Authorization: <scheme> <token>`.
+ * - `HttpApiSecurity.apiKey` sets the declared header, query parameter, or
+ *   cookie. Cookie values are URI-encoded; cookies with the same name are
+ *   replaced, preserving the other cookies' order and encoded values.
+ * - When `security` is a union of schemes, `credential` must fit all of them.
+ *
+ * **Gotchas**
+ *
+ * - Browser `fetch` does not allow setting the `Cookie` header. Use browser-managed
+ *   cookies there; this encoder can set cookie credentials in non-browser clients.
+ * - `HttpClient.withCookiesRef` replaces the `cookie` header when its jar has
+ *   matching cookies, overwriting any credential already in that header.
+ * - Add custom API-key header names to `Headers.CurrentRedactedNames` to redact
+ *   them in inspection and tracing. The default names include `x-api-key`.
+ *
+ * **Example** (Skipping the credential when signed out)
+ *
+ * ```ts
+ * import { Effect, Option, Redacted } from "effect"
+ * import { HttpApiClient, HttpApiMiddleware, HttpApiSecurity } from "effect/http-api"
+ *
+ * class Auth extends HttpApiMiddleware.Service<Auth>()("Auth", {
+ *   security: { bearer: HttpApiSecurity.bearer }
+ * }) {}
+ *
+ * declare const currentToken: Effect.Effect<Option.Option<Redacted.Redacted>>
+ *
+ * const AuthClient = HttpApiMiddleware.layerClient(Auth, ({ next, request }) =>
+ *   Effect.flatMap(currentToken, (token) =>
+ *     next(
+ *       Option.isSome(token)
+ *         ? HttpApiClient.securityEncode(request, Auth.security.bearer, token.value)
+ *         : request
+ *     )
+ *   ))
+ * ```
+ *
+ * @see {@link HttpApiMiddleware.layerClientSecurity} for a layer that reads a credential and sets it on every request
+ * @stability unstable
+ * @category security
+ * @since 4.1.8
+ */
+export const securityEncode: {
+  <S extends HttpApiSecurity.HttpApiSecurity>(
+    security: S,
+    credential: UnionToIntersection<HttpApiSecurity.HttpApiSecurity.Type<S>>
+  ): (self: HttpClientRequest.HttpClientRequest) => HttpClientRequest.HttpClientRequest
+  <S extends HttpApiSecurity.HttpApiSecurity>(
+    self: HttpClientRequest.HttpClientRequest,
+    security: S,
+    credential: UnionToIntersection<HttpApiSecurity.HttpApiSecurity.Type<S>>
+  ): HttpClientRequest.HttpClientRequest
+} = dual(3, internalSecurity.securityEncode)
 
 // ----------------------------------------------------------------------------
 
