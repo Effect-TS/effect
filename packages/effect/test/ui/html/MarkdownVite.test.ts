@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Schema } from "effect"
-import { Markdown, type MarkdownParser } from "effect/ui/html"
+import { Markdown, MarkdownParser } from "effect/ui/html"
+import type * as MarkdownVite from "effect/ui/html/MarkdownVite"
 import { markdown } from "effect/ui/html/MarkdownVite"
 
 const lines = (...sourceLines: ReadonlyArray<string>): string => sourceLines.join("\n")
@@ -70,5 +71,67 @@ describe("markdown", () => {
     } as unknown as MarkdownParser.Options
 
     expect(() => markdown(malformed)).toThrowError(/must be a Schema struct/)
+  })
+
+  describe("per-path frontmatter", () => {
+    const Blog = Schema.Struct({ title: Schema.String, date: Schema.String })
+    const Docs = Schema.Struct({ title: Schema.String, sidebar: Schema.optionalKey(Schema.String) })
+
+    const plugin = (frontmatter: MarkdownVite.Options["frontmatter"]) => {
+      const created = markdown({ frontmatter })
+      created.configResolved({ root: "/site" })
+      return created
+    }
+
+    it("checks each file against the first rule that selects its root-relative path", () => {
+      const site = plugin([
+        { files: ["src/content/blog/**", "!**/README.md"], schema: Blog },
+        { files: "**", schema: Docs }
+      ])
+
+      expect(() =>
+        site.transform(
+          lines("---", "title: Example", "sidebar: Getting started", "---", "", "Example post."),
+          "/site/src/content/blog/example.md"
+        )
+      ).toThrowError("Unknown frontmatter field \"sidebar\" (line 3). Allowed fields: title, date.")
+      expect(() => site.transform(lines("---", "title: Example", "---"), "/site/src/content/blog/example.md"))
+        .toThrowError(/Invalid frontmatter \(line 1\)\. Missing key/)
+      expect(
+        site.transform(
+          lines("---", "title: Example", "date: 2026-01-01", "---"),
+          "/site/src/content/blog/example.md"
+        )?.code
+      ).toContain("export const frontmatter = {\"title\":\"Example\",\"date\":\"2026-01-01\"}")
+      expect(
+        site.transform(
+          lines("---", "title: Blog", "sidebar: About", "---"),
+          "/site/src/content/blog/README.md"
+        )?.code
+      ).toContain("export const frontmatter = {\"title\":\"Blog\",\"sidebar\":\"About\"}")
+    })
+
+    it("fails the build only when a file no rule selects has a frontmatter block", () => {
+      const site = plugin([{ files: "src/content/blog/**", schema: Blog }])
+
+      expect(site.transform("# Notes", "/site/src/notes/draft.md")?.code)
+        .toContain("export const frontmatter = undefined")
+      expect(() => site.transform(lines("---", "title: Notes", "---"), "/site/src/notes/draft.md"))
+        .toThrowError(/src\/notes\/draft\.md/)
+      expect(site.transform("# Shared", "/shared/docs/intro.md")?.code)
+        .toContain("export const frontmatter = undefined")
+      expect(() => site.transform(lines("---", "title: Shared", "---"), "/shared/docs/intro.md"))
+        .toThrowError(MarkdownParser.ParseError)
+    })
+
+    it("checks its rules when the plugin is created", () => {
+      expect(() => markdown({ frontmatter: [{ files: "/src/content/blog/**", schema: Blog }] }))
+        .toThrowError(/must be relative/)
+      expect(() =>
+        markdown({
+          frontmatter: [{ files: "**", schema: Schema.String }]
+        } as unknown as MarkdownVite.Options)
+      ).toThrowError(/must be a Schema struct/)
+    })
   })
 })
