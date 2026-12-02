@@ -828,9 +828,8 @@ describe("HttpApi", () => {
         Effect.flatMap((cause) =>
           Effect.sync(() => {
             const defect = Cause.squash(cause)
-            assert.instanceOf(defect, Error)
-            assert.include(defect.message, "Service not found: Server/MissingMiddleware")
-            assert.isFalse(defect.message.includes("is not a function"))
+            assert(Context.isServiceNotFoundError(defect))
+            assert.strictEqual(defect.key, "Server/MissingMiddleware")
           })
         )
       ) as Effect.Effect<void, HttpClientResponse.HttpClientResponse>

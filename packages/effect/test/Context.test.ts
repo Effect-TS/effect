@@ -1,5 +1,5 @@
 import { describe, it, vi } from "@effect/vitest"
-import { assertFalse, assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
+import { assertFalse, assertTrue, deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
@@ -121,6 +121,17 @@ describe("Context", () => {
     deepStrictEqual([...Context.pick(Undefined)(context).mapUnsafe], [[Undefined.key, undefined]])
     deepStrictEqual([...Context.pick(Missing)(context).mapUnsafe], [])
     strictEqual(Context.get(context, Ref), undefined)
+  })
+
+  it("exposes the key of a missing service on the thrown defect", () => {
+    const Database = Context.Service<{ query: (sql: string) => string }>("Database")
+
+    throws(() => Context.getUnsafe(Context.empty(), Database), (error) => {
+      assertTrue(Context.isServiceNotFoundError(error))
+      strictEqual(error.key, "Database")
+      strictEqual(error.message, "Service not found: Database")
+    })
+    assertFalse(Context.isServiceNotFoundError(new Error("Service not found: Database")))
   })
 
   it("reads services and reference defaults from contexts built by another copy of effect", async () => {
