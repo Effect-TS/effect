@@ -121,7 +121,9 @@ const manualRedirectUnsupported = (fetch: typeof globalThis.fetch | undefined): 
   if (typeof impl !== "function") return "fetch is not available"
   if (
     (impl as any).polyfill === true ||
-    (fetch === undefined && typeof navigator !== "undefined" && navigator.product === "ReactNative")
+    (fetch === undefined &&
+      typeof navigator !== "undefined" &&
+      (navigator as { readonly product?: unknown }).product === "ReactNative")
   ) {
     return "This fetch cannot send a request without following redirects; provide one that supports redirect: \"manual\" with FetchHttpClient.Fetch"
   }
