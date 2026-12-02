@@ -1,4 +1,5 @@
 import type * as Schema from "../../Schema.ts"
+import * as Str from "../../String.ts"
 import * as Model from "./model.ts"
 
 type Pattern = Schema.Annotations.ToArbitrary.Pattern
@@ -150,13 +151,16 @@ function concatenation(nodes: ReadonlyArray<Node>): Node {
   }
 }
 
-function alternation(nodes: ReadonlyArray<Node>): Node {
+function alternation(nodes: ReadonlyArray<Node>, wellFormed = false): Node {
   const flattened: Array<Node> = []
   for (const node of nodes) {
     if (node._tag === "Alternation") flattened.push(...node.nodes)
     else flattened.push(node)
   }
-  return flattened.length === 1 ? flattened[0] : { _tag: "Alternation", nodes: flattened }
+  const choices = wellFormed && flattened.length > 1
+    ? flattened.filter((node) => node._tag !== "Literal" || Str.isWellFormed(node.value))
+    : flattened
+  return choices.length === 1 ? choices[0] : { _tag: "Alternation", nodes: choices }
 }
 
 function normalizeIntervals(intervals: ReadonlyArray<Interval>): ReadonlyArray<Interval> {
@@ -250,12 +254,13 @@ function isDecimal(value: string | undefined): boolean {
   return value !== undefined && value >= "0" && value <= "9"
 }
 
-function parse(source: string, flags: string): Node | undefined {
+function parse(source: string, flags: string, wellFormed: boolean): Node | undefined {
   let index = 0
   let supported = true
   const dotAll = flags.includes("s")
-  const alphabetMaximum = flags.includes("u") ? maximumCodePoint : 0xffff
-  const node = parseAlternation()
+  const unicode = flags.includes("u")
+  const alphabetMaximum = unicode ? maximumCodePoint : 0xffff
+  const node = parseAlternation(true)
   return supported && index === source.length ? node : undefined
 
   function characterClass(intervals: ReadonlyArray<Interval>): Character {
@@ -267,13 +272,14 @@ function parse(source: string, flags: string): Node | undefined {
     )
   }
 
-  function parseAlternation(): Node {
+  function parseAlternation(root = false): Node {
     const nodes = [parseConcatenation()]
     while (peek() === "|") {
       index++
       nodes.push(parseConcatenation())
     }
-    return alternation(nodes)
+    // Without the Unicode flag, a surrogate can pair with a literal outside its group.
+    return alternation(nodes, wellFormed && (root || unicode))
   }
 
   function parseConcatenation(): Node {
@@ -784,7 +790,7 @@ function minimumLength(node: Node): number {
     case "Concatenation":
       return node.nodes.reduce((sum, child) => sum + minimumLength(child), 0)
     case "Repetition":
-      return minimumLength(node.node) * node.minimum
+      return node.minimum === 0 ? 0 : minimumLength(node.node) * node.minimum
   }
 }
 
@@ -821,12 +827,12 @@ function addUnanchoredSurroundings(node: Node, source: string, flags: string): N
  * https://github.com/dubzzz/fast-check/blob/v4.9.0/packages/fast-check/src/arbitrary/stringMatching.ts
  */
 /** @internal */
-export function compile(pattern: Pattern): Compiled | undefined {
+export function compile(pattern: Pattern, wellFormed = false): Compiled | undefined {
   const { flags, source } = pattern
   // Case folding, multiline assertions, and Unicode sets require dedicated AST semantics. Falling back preserves the
   // contract that a constructively supported pattern never silently ignores one of its flags.
   if (flags.includes("i") || flags.includes("m") || flags.includes("v")) return undefined
-  const parsed = parse(source, flags)
+  const parsed = parse(source, flags, wellFormed)
   if (parsed === undefined) return undefined
   const node = addUnanchoredSurroundings(parsed, source, flags)
   const regExp = new globalThis.RegExp(source, flags)
@@ -838,6 +844,7 @@ export function compile(pattern: Pattern): Compiled | undefined {
   return {
     minimumLength: minimum,
     generate: (state, minimumLength, maximumLength) => {
+      if (minimum === Number.POSITIVE_INFINITY) return undefined
       const cache = operationCache()
       const lengths = possibleLengths(node, maximumLength, cache)
       const candidates = lengthsInRange(lengths, minimumLength, maximumLength)

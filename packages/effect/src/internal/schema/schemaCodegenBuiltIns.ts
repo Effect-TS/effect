@@ -52,6 +52,7 @@ function between(render: PrintArgument): PrintArgument {
 
 const checkArguments: Record<string, PrintArgument> = {
   isTrimmed: noArguments,
+  isWellFormed: noArguments,
   isPattern: (payload) => {
     if (!isObject(payload) || typeof payload.source !== "string" || typeof payload.flags !== "string") return undefined
     const { source, flags } = payload
