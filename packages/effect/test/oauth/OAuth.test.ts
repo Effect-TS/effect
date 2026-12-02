@@ -7,6 +7,7 @@ import * as Jwk from "effect/jose/Jwk"
 import * as Jws from "effect/jose/Jws"
 import * as Layer from "effect/Layer"
 import { ClientAuth, Dpop, OAuth } from "effect/oauth"
+import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
 import * as TestClock from "effect/testing/TestClock"
 import { cryptoLayer, failureReason, form, issuer, server, stubHttp } from "./utils.ts"
@@ -73,7 +74,17 @@ describe("discover", () => {
 
       const local = "http://localhost:8080"
       const metadata = yield* OAuth.discover(local).pipe(
-        Effect.provide(stubHttp(() => Response.json({ issuer: local, token_endpoint: `${local}/token` })).layer)
+        Effect.provide(
+          stubHttp(() =>
+            Response.json({
+              issuer: local,
+              token_endpoint: `${local}/token`,
+              revocation_endpoint: null,
+              userinfo_endpoint: null,
+              jwks_uri: null
+            })
+          ).layer
+        )
       )
       assert.strictEqual(metadata.issuer, local)
     }))
@@ -142,10 +153,12 @@ it.effect("authorize builds a PKCE S256 request (RFC 7636 appendix B)", () =>
 it.effect("authorize rejects reserved parameters and servers that require PAR", () =>
   Effect.gen(function*() {
     const { client } = yield* makeClient(() => new Response())
-    const reserved = yield* failureReason(
-      client.authorize({ redirectUri: "https://app.example", parameters: { code_verifier: "x" } })
-    )
-    assert.deepInclude(reserved, { _tag: "RequestFailed", endpoint: "authorization" })
+    for (const key of ["code_verifier", "client_secret", "client_assertion", "client_assertion_type"]) {
+      const reserved = yield* failureReason(
+        client.authorize({ redirectUri: "https://app.example", parameters: { [key]: "x" } })
+      )
+      assert.deepInclude(reserved, { _tag: "RequestFailed", endpoint: "authorization" })
+    }
     const par = yield* makeClient(() => new Response(), {
       server: { ...server, require_pushed_authorization_requests: true }
     })
@@ -188,6 +201,7 @@ describe("callback", () => {
       for (
         const [params, expected] of [
           ["http://[", "invalidUrl"],
+          ["code=code&state=state", "invalidUrl"],
           [{ code: "code", state: "other", iss }, "stateMismatch"],
           [[["code", "a"], ["code", "b"], ["state", "state"], ["iss", iss]], "duplicateParameter"],
           [{ code: "code", state: "state", iss: "https://other.example" }, "issuerMismatch"],
@@ -210,8 +224,36 @@ describe("callback", () => {
       const denied = yield* reject({ error: "access_denied", error_description: "No", state: "state", iss })
       assert.deepInclude(denied, { _tag: "ErrorResponse", endpoint: "authorization", code: "access_denied" })
       assert.strictEqual(requests.length, 0)
+
+      // Raw `form_post` bodies are passed as `URLSearchParams`.
+      const formPostTokens = yield* client.callback(
+        transaction,
+        new URLSearchParams(`code=code&state=state&iss=${encodeURIComponent(iss)}`)
+      )
+      assert.strictEqual(Redacted.value(formPostTokens.accessToken), "access")
     }))
 })
+
+it.effect("treats JSON null optional token fields as absent", () =>
+  Effect.gen(function*() {
+    const { client } = yield* makeClient(() =>
+      Response.json({
+        access_token: "access",
+        token_type: "Bearer",
+        refresh_token: null,
+        id_token: null,
+        scope: null,
+        expires_in: null,
+        error: null
+      })
+    )
+    const tokens = yield* client.clientCredentials()
+    assert.strictEqual(Redacted.value(tokens.accessToken), "access")
+    assert.isUndefined(tokens.refreshToken)
+    assert.isUndefined(tokens.idToken)
+    assert.isUndefined(tokens.scope)
+    assert.isUndefined(tokens.expiresAt)
+  }))
 
 it.effect("reports token endpoint errors and malformed responses", () =>
   Effect.gen(function*() {
@@ -289,15 +331,29 @@ it.effect("refresh, client credentials, and extension grants send their paramete
     ])
   }))
 
-it.live("client assertions use the caller's clock, not the one the client was built with", () =>
+it.live("client assertions use the caller's clock and do not inherit the construction parent span", () =>
   Effect.gen(function*() {
     const pair = yield* Jwk.generateKeyPair({ algorithm: "ES256" })
     const key = yield* Jwk.importPrivate(pair.privateKey, "ES256")
+    let seenParentSpan: Option.Option<unknown> = Option.some("unset")
+    const jwtAuth = ClientAuth.jwt(key)
+    const clientAuth: ClientAuth.ClientAuth<any> = (request) =>
+      Effect.currentParentSpan.pipe(
+        Effect.option,
+        Effect.tap((span) =>
+          Effect.sync(() => {
+            seenParentSpan = span
+          })
+        ),
+        Effect.andThen(jwtAuth(request))
+      )
     const http = stubHttp(() => Response.json(tokenBody))
-    const client = yield* OAuth.make({ server, clientId: "client", clientAuth: ClientAuth.jwt(key) }).pipe(
+    const client = yield* OAuth.make({ server, clientId: "client", clientAuth }).pipe(
+      Effect.withSpan("layer-build"),
       Effect.provide(Layer.mergeAll(cryptoLayer, http.layer, TestClock.layer()))
     )
     yield* client.clientCredentials()
+    assert.isTrue(Option.isNone(seenParentSpan))
     const assertion = form(http.requests[0]).client_assertion
     const { iat } = JSON.parse(Buffer.from(assertion.split(".")[1], "base64url").toString())
     assert.isAbove(iat, 1_000_000_000)

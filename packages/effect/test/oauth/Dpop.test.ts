@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest"
+import * as Signature from "effect/crypto/Signature"
 import * as Effect from "effect/Effect"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as Jwk from "effect/jose/Jwk"
@@ -74,4 +75,46 @@ it.live("proofs use the caller's clock, not the one the signer was built with", 
     const proof = yield* signer.proof({ method: "POST", url: "https://issuer.example/token" })
     const { iat } = JSON.parse(Buffer.from(Redacted.value(proof).split(".")[1], "base64url").toString("utf8"))
     assert.isAbove(iat, 1_000_000_000)
+  }).pipe(Effect.provide(cryptoLayer)))
+
+it.effect("supports non-extractable private keys when the matching public key is provided", () =>
+  Effect.gen(function*() {
+    const webPair = yield* Effect.promise(() =>
+      crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])
+    )
+    const nonExtractable: Jwk.PrivateKey = {
+      _tag: "PrivateKey",
+      algorithm: "ES256",
+      kid: undefined,
+      key: yield* Signature.privateKeyFromCryptoKey(Signature.ecdsaP256, webPair.privateKey)
+    }
+    const exportedPublicJwk = (yield* Effect.promise(() =>
+      crypto.subtle.exportKey("jwk", webPair.publicKey)
+    )) as unknown as Jwk.PublicJwk
+
+    assert.strictEqual((yield* failureReason(Dpop.make(nonExtractable)))._tag, "ClientAuthFailed")
+
+    const fromJwk = yield* Dpop.make(nonExtractable, { publicKey: exportedPublicJwk })
+    const importedPublic = yield* Jwk.importPublic(exportedPublicJwk, "ES256")
+    const fromPublicKey = yield* Dpop.make(nonExtractable, { publicKey: importedPublic })
+
+    assert.deepStrictEqual(Object.keys(fromJwk.publicJwk).sort(), ["crv", "kty", "x", "y"])
+    assert.strictEqual(fromJwk.thumbprint, fromPublicKey.thumbprint)
+
+    const proof = yield* fromJwk.proof({ method: "POST", url: "https://issuer.example/token" })
+    const verified = yield* Jws.verify(proof, importedPublic)
+    const payload = JSON.parse(new TextDecoder().decode(verified.payload))
+    assert.strictEqual(payload.htm, "POST")
+    assert.strictEqual(payload.htu, "https://issuer.example/token")
+
+    const otherPair = yield* Jwk.generateKeyPair({ algorithm: "ES384" })
+    assert.strictEqual(
+      (yield* failureReason(Dpop.make(nonExtractable, { publicKey: otherPair.publicKey })))._tag,
+      "ClientAuthFailed"
+    )
+    const otherPublic = yield* Jwk.importPublic(otherPair.publicKey, "ES384")
+    assert.strictEqual(
+      (yield* failureReason(Dpop.make(nonExtractable, { publicKey: otherPublic })))._tag,
+      "ClientAuthFailed"
+    )
   }).pipe(Effect.provide(cryptoLayer)))
