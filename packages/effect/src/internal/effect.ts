@@ -1508,13 +1508,7 @@ const makeFn = (
       }
       frame = makeCallFrame(callError)
     }
-    return updateService(
-      addSpan ?
-        useSpan(name, options!, (span) => provideParentSpan(result, span)) :
-        result,
-      CurrentStackFrame,
-      frame
-    )
+    return addSpan ? withSpanAndFrame(result, name, options, frame) : updateService(result, CurrentStackFrame, frame)
   })
 }
 
@@ -6417,20 +6411,42 @@ export const withSpan: {
 } = function() {
   const dataFirst = typeof arguments[0] !== "string"
   const name = dataFirst ? arguments[1] : arguments[0]
-  const traceOptions = addSpanStackTrace(arguments[2])
+  const captured = addSpanStackTrace(arguments[2]).captureStackTrace
+  const stack = typeof captured === "function" ? captured : constUndefined
+  const frame = (parent: StackFrame | undefined, span: Tracer.Span): StackFrame => ({ name: span.name, stack, parent })
   if (dataFirst) {
-    const self = arguments[0]
-    return useSpan(name, arguments[2], (span) => withParentSpan(self, span, traceOptions))
+    return withSpanAndFrame(arguments[0], name, arguments[2], frame)
   }
   const fnArg = typeof arguments[1] === "function" ? arguments[1] : undefined
   const options = fnArg ? undefined : arguments[1]
   return (self: Effect.Effect<any, any, any>, ...args: any) =>
-    useSpan(
-      name,
-      fnArg ? fnArg(...args) : options,
-      (span) => withParentSpan(self, span, traceOptions)
-    )
+    withSpanAndFrame(self, name, fnArg ? fnArg(...args) : options, frame)
 } as any
+
+const withSpanAndFrame = <A, E, R>(
+  self: Effect.Effect<A, E, R>,
+  name: string,
+  options: Tracer.SpanOptionsNoTrace | undefined,
+  frame: (parent: StackFrame | undefined, span: Tracer.Span) => StackFrame
+): Effect.Effect<A, E, Exclude<R, Tracer.ParentSpan>> =>
+  withFiber((fiber) => {
+    const span = makeSpanUnsafe(fiber, name, options)
+    const clock = fiber.getRef(ClockRef)
+    const timingEnabled = fiber.getRef(TracerTimingEnabled)
+    const context = fiber.context
+    onExitUnsafe(fiber, (exit) => {
+      fiber.setContext(context)
+      // A separate Effect lets the tracer context hook run with the restored context before ending the span.
+      if (fiber.cache.tracerContext) return endSpan(span, exit, clock, timingEnabled)
+      endSpanUnsafe(span, exit, clock, timingEnabled)
+    })
+    fiber.setContext(Context.add(
+      Context.add(context, Tracer.ParentSpan, span),
+      CurrentStackFrame,
+      frame(fiber.cache.stackFrame, span)
+    ))
+    return self as any
+  })
 
 /** @internal */
 export const annotateSpans: {
