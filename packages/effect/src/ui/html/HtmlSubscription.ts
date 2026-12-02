@@ -4,9 +4,9 @@
  * `shortcuts` for a table of keyboard shortcuts, `keySequences` for one with
  * multi-key rows such as `g` then `l`, `onCustomEvent` for a
  * `CustomEvent` dispatched on the document, `onWindow` for the window's
- * focus, `onAnimationFrame` for animation, `onMediaQuery` for CSS media
- * queries, `onVisibility` for tab visibility, and `onConnectivity` for
- * network connectivity.
+ * focus, scroll and resize, `onAnimationFrame` for animation, `onMediaQuery`
+ * for CSS media queries, `onVisibility` for tab visibility, and
+ * `onConnectivity` for network connectivity.
  *
  * **Details**
  *
@@ -67,6 +67,18 @@ export interface DocumentEvents {
 }
 
 /**
+ * The viewport's `innerWidth` and `innerHeight` when a window `resize` fires.
+ *
+ * @stability unstable
+ * @category events
+ * @since 4.2.0
+ */
+export interface ResizePayload {
+  readonly width: number
+  readonly height: number
+}
+
+/**
  * The events `onWindow` listens for, with their payloads.
  *
  * **Details**
@@ -75,6 +87,11 @@ export interface DocumentEvents {
  * only the window's own: the window gaining and losing focus, not an element
  * in it.
  *
+ * Page `scroll` events bubble from the document to the window; element scroll
+ * events don't bubble. With `capture: true`, the listener also receives element
+ * scrolls. In either phase, `top` and `left` are the page's `window.scrollY`
+ * and `window.scrollX` when the event fires.
+ *
  * @stability unstable
  * @category events
  * @since 4.2.0
@@ -82,6 +99,8 @@ export interface DocumentEvents {
 export interface WindowEvents {
   readonly focus: {}
   readonly blur: {}
+  readonly scroll: Html.ScrollPayload
+  readonly resize: ResizePayload
 }
 
 /**
@@ -559,9 +578,12 @@ export const holdModal: (element: Element) => () => void = modals.hold
  *
  * **Details**
  *
- * It works as `onDocument` does, with the key `effect/ui/html/window`.
- * Its events are the window's `focus` and `blur`, such as to pause a timer
- * while the user is in another window.
+ * Accepts the same handler forms and options as `onDocument`, with the key
+ * `effect/ui/html/window`. See `WindowEvents` for the events and payloads.
+ *
+ * `scroll` and `resize` emit only when an event fires, not on mount. To read
+ * initial page offsets or viewport dimensions, use a `Mount` on an element;
+ * this also runs when hydration adopts the element.
  *
  * **Example** (Following the window's focus)
  *

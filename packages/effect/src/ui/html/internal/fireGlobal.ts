@@ -12,6 +12,8 @@ import * as defaults from "./defaults.ts"
 export type Listener = (payload: unknown, preventDefault: () => void) => void
 
 const key = defaults.keyPayload("", undefined)
+const scroll = { top: 0, left: 0 }
+const resize = { width: 0, height: 0 }
 const pointerEvents: ReadonlySet<string> = new Set([
   "click",
   "pointerup",
@@ -19,23 +21,30 @@ const pointerEvents: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Fires `event` at the capture listeners, then at the bubble ones, and
- * returns whether one cancelled the default.
+ * Fires `event` on `target` at the capture listeners, then at the bubble ones,
+ * and returns whether one cancelled the default. Native window events are not
+ * cancelable, so `preventDefault` is a no-op there.
  *
- * `listening` is asked for a phase's listeners as the phase starts, as a
- * browser reads them, so a bubble listener the capture phase added hears the
- * event. Each gets `given` over a key's or a pointer's defaults and a
- * `timeStamp` of `0`, with `defaultPrevented` true when given so or once an
- * earlier listener cancelled.
+ * Reads each phase's listeners when that phase starts, so bubble listeners
+ * added during capture receive the event. `given` overrides the event's
+ * defaults, including `timeStamp: 0`. `defaultPrevented` is true if supplied
+ * in `given` or an earlier listener cancelled the default.
  *
  * @internal
  */
 export const fire = (
+  target: "document" | "window",
   event: string,
   given: object | undefined,
   listening: (capture: boolean) => Iterable<Listener>
 ): boolean => {
-  const defaults = event === "keydown" || event === "keyup"
+  const defaults = target === "window"
+    ? event === "scroll"
+      ? scroll
+      : event === "resize"
+      ? resize
+      : undefined
+    : event === "keydown" || event === "keyup"
     ? key
     : event === "mousedown" || event === "mouseup"
     ? scene.mouse
@@ -46,7 +55,7 @@ export const fire = (
     ?.defaultPrevented === true
   let cancelled = false
   const preventDefault = () => {
-    cancelled = true
+    if (target !== "window") cancelled = true
   }
   for (const capture of [true, false]) {
     for (const listener of listening(capture)) {

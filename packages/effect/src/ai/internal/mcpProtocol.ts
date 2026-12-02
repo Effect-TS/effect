@@ -141,6 +141,30 @@ export const requireCompleteOperation = <A>(
     : Effect.fail(new McpCore.UnsupportedByProtocol({ protocolVersion, feature: "Client input" }))
 
 /**
+ * @internal
+ */
+export const toolErrorResult = (
+  content: PublicMcpSchema.CallToolResult["content"],
+  info: PublicMcpSchema.ToolErrorInfo
+): PublicMcpSchema.CallToolResult =>
+  new PublicMcpSchema.CallToolResult({
+    isError: true,
+    content,
+    _meta: { [PublicMcpSchema.TOOL_ERROR_META_KEY]: info }
+  })
+
+/**
+ * From 2025-11-25, adapters return these failures as tool results instead of
+ * JSON-RPC errors.
+ *
+ * @internal
+ */
+export const toolInvocationErrorResult = (error: McpCore.InvalidToolInput | McpCore.ToolExecutionError) =>
+  toolErrorResult([{ type: "text", text: error.message }], {
+    kind: error._tag === "InvalidToolInput" ? "invalidInput" : "internal"
+  })
+
+/**
  * Projects boolean property schemas to equivalent objects for pre-June adapters.
  * Their dated tool descriptors require object-valued direct property schemas.
  *

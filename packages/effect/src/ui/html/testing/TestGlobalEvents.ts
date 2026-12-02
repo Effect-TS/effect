@@ -131,13 +131,13 @@ interface Entry {
 export const make = (): HtmlSubscription.GlobalEvents & TestGlobalEvents => {
   const entries = new Set<Entry>()
   const fire = (
-    target: string,
+    target: "document" | "window",
     event: string,
     payload: object | undefined,
     atTarget?: () => boolean
   ) =>
     globalEvents.dispatch((heard) =>
-      fireGlobal.fire(event, payload, function*(capture) {
+      fireGlobal.fire(target, event, payload, function*(capture) {
         if (!capture && atTarget !== undefined) {
           yield (_, preventDefault) => {
             if (atTarget()) preventDefault()
