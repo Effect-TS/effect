@@ -83,7 +83,8 @@ final class EffectUIButtonView: UIButton, EffectUIHostedView {
     var configuration: UIButton.Configuration
     if props["bezel"] as? String == "plain" {
       configuration = .plain()
-      configuration.baseForegroundColor = tint
+      configuration.baseForegroundColor = tint ?? .secondaryLabel
+      tintColor = nil
     } else {
       configuration = tint == nil ? .gray() : .filled()
       #if compiler(>=6.2)

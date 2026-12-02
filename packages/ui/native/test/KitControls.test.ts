@@ -1,3 +1,4 @@
+import * as Animation from "@effect/ui-native/kit/Animation"
 import { Button } from "@effect/ui-native/kit/Button"
 import { Glass } from "@effect/ui-native/kit/Glass"
 import { Progress } from "@effect/ui-native/kit/Progress"
@@ -6,10 +7,12 @@ import { SFSymbol } from "@effect/ui-native/kit/SFSymbol"
 import { Switch } from "@effect/ui-native/kit/Switch"
 import { WindowDragArea } from "@effect/ui-native/kit/WindowDragArea"
 import * as Native from "@effect/ui-native/Native"
+import { pipe } from "effect/Function"
 import * as Schema from "effect/Schema"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
 import { assert, describe, it } from "vitest"
+import * as FakeAnimated from "./utils/FakeAnimated.ts"
 import * as FakeFabric from "./utils/FakeFabric.ts"
 
 const color = (value: unknown) => `processed ${String(value)}`
@@ -68,7 +71,7 @@ const Harness = Native.component({
       }),
       Progress(h, { props: { value: 1.5, shape: "circle", tint: "blue" } }),
       Switch(h, {
-        props: { checked: model.checked, appearance: "checkbox" },
+        props: { checked: model.checked, appearance: "checkbox", iosBackgroundColor: "red" },
         onToggle: ({ checked }) => model.accept ? Message.Toggled({ checked }) : undefined
       }),
       h.text.children(model.log)
@@ -209,5 +212,41 @@ describe("@effect/ui-native/kit controls", () => {
     assert.include(ios.printed(), "<RCTView><EffectUIGlass>")
     assert.include(ios.printed(), "<RCTSwitch></>")
     await ios.close()
+  })
+
+  it("binds animations in a Button's fallback only on Android", async () => {
+    const FadedButton = Native.component({
+      name: "FadedButton",
+      model: Schema.Struct({}),
+      message: UiSchema.TaggedEnum({ Noop: {} })
+    }).make({
+      init: () => ({}),
+      update: { Noop: ($) => $ },
+      view: (h) =>
+        Button(h, {
+          props: { symbol: "plus", accessibilityLabel: "Add" },
+          fallback: pipe(h.view, Animation.style({ opacity: 0.5 }))
+        })
+    })
+    const bound = async (os: string) => {
+      const animated = FakeAnimated.make()
+      const views: Array<number> = []
+      const module = {
+        ...animated.module,
+        connectAnimatedNodeToView: (node: number, view: number) => {
+          views.push(view)
+          animated.module.connectAnimatedNodeToView(node, view)
+        }
+      }
+      const { close, settle } = await FakeFabric.mount(
+        (container) => Renderer.mount(FadedButton, {}, container),
+        { os, module: (name) => name.startsWith("NativeAnimated") ? module : undefined }
+      )
+      await settle()
+      await close()
+      return views.length
+    }
+    assert.strictEqual(await bound("android"), 1)
+    assert.strictEqual(await bound("ios"), 0)
   })
 })

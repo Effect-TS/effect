@@ -19,11 +19,17 @@ export const rootOf = (n: NativeNode): NativeNode => {
 }
 
 /**
- * Whether the node is in a surface's tree, not removed.
+ * Whether the node has a native view: it is in a surface's tree, and no
+ * ancestor keeps its children out of native, as `ViewKind.children` does.
  *
  * @internal
  */
-export const mounted = (n: NativeNode): boolean => rootOf(n).kind === surface
+export const mounted = (n: NativeNode): boolean => {
+  for (; n.parent !== undefined; n = n.parent) {
+    if (n.parent.kind.children?.(n.host) === false) return false
+  }
+  return n.kind === surface
+}
 
 /**
  * Marks the node and the nodes around it for the next commit.

@@ -209,7 +209,14 @@ const checkboxBase = Native.defineView(
   {
     ...switchKind,
     viewName: (n, host) => host.os === "macos" ? "EffectUICheckbox" : switchKind.viewName(n, host),
-    defaults: (host) => host.os === "macos" ? checkboxDefaults : switchKind.defaults(host)
+    defaults: (host) => host.os === "macos" ? checkboxDefaults : switchKind.defaults(host),
+    props: {
+      ...switchKind.props,
+      // A macOS checkbox has no track to back with a colour.
+      iosBackgroundColor(n, value, host) {
+        if (host.os !== "macos") switchKind.props.iosBackgroundColor(n, value, host)
+      }
+    }
   }
 )
 
