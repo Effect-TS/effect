@@ -62,6 +62,8 @@ describe("SemVer", () => {
     deepStrictEqual(version.prerelease, ["beta", 2])
     assertTrue(Equal.equals(version, $("1.0.0-beta.2+001")))
     strictEqual(fmt(SemVer.make({ ...version, patch: 1, prerelease: [] })), "1.0.1+001")
+    const emptyIterator = Object.assign(["rc"], { [Symbol.iterator]: () => [].values() })
+    deepStrictEqual(SemVer.make({ major: 1, minor: 0, patch: 0, prerelease: emptyIterator }).prerelease, ["rc"])
     for (
       const components of [
         { major: -1, minor: 0, patch: 0 },

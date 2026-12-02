@@ -180,9 +180,15 @@ const buildIdentifier = (identifier: string): string => {
   return identifier
 }
 
-// `Array.from` visits sparse holes, so the validators reject them.
-const validateAll = <A>(identifiers: ReadonlyArray<A>, validate: (identifier: A) => A): Array<A> =>
-  Array.isArray(identifiers) ? Array.from(identifiers, validate) : invalid("identifiers must be an array")
+// Indexed so the copy matches the array's length and visits sparse holes,
+// whatever its iterator yields.
+const validateAll = <A>(identifiers: ReadonlyArray<A>, validate: (identifier: A) => A): Array<A> => {
+  if (!Array.isArray(identifiers)) return invalid("identifiers must be an array")
+  const length = identifiers.length
+  const out = new Array<A>(length)
+  for (let i = 0; i < length; i++) out[i] = validate(identifiers[i])
+  return out
+}
 
 /** @internal */
 export interface Core {
