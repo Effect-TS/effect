@@ -95,6 +95,8 @@ const WorkersLayer = Schema.declare(
  *   take.
  * - `settings`: the settings its tests start with (`TestSettings`), over the
  *   configuration's, setting by setting.
+ * - `env`: environment variables its tests read (`TestSystem`), over the
+ *   configuration's, variable by variable.
  *
  * @stability unstable
  * @category models
@@ -108,9 +110,10 @@ export const Project = Schema.Struct({
   workers: Schema.optional(WorkersLayer),
   isolate: Schema.optional(Schema.Boolean),
   loader: Schema.optional(LoaderLayer),
-  run: Schema.optional(TestExecutor.RunOptions.mapFields(Struct.omit(["settings"]))),
+  run: Schema.optional(TestExecutor.RunOptions.mapFields(Struct.omit(["settings", "env"]))),
   timeout: Schema.optional(Schema.DurationFromString),
-  settings: Schema.optional(TestSettings.Overrides)
+  settings: Schema.optional(TestSettings.Overrides),
+  env: Schema.optional(Schema.Record(Schema.String, Schema.String))
 }).check(Schema.makeFilter((project) =>
   (project.files === undefined) === (project.discover === undefined)
     ? `the project "${project.name}" needs either files or discover`
@@ -137,6 +140,8 @@ export interface Project extends Schema.Schema.Type<typeof Project> {}
  * - `failOnNoTests`: a file that defines no tests fails. On by default.
  * - `settings`: the settings every test starts with (`TestSettings`). A
  *   project's `settings` win over them, setting by setting.
+ * - `env`: environment variables every test reads, over those of the
+ *   process (`TestSystem`). A project's `env` wins over them.
  * - `annotations`: the annotations reporters show, besides the built-in ones.
  *   Only annotations listed here can be read on the host.
  *
@@ -159,6 +164,7 @@ export const Config = Schema.Struct({
   bail: Schema.optional(Schema.Number),
   failOnNoTests: Schema.optional(Schema.Boolean),
   settings: Schema.optional(TestSettings.Overrides),
+  env: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   annotations: Schema.optional(Schema.Array(Annotation))
 })
 
@@ -291,11 +297,15 @@ const runOptionsOf = (config: Config, project: Project): TestExecutor.RunOptions
   const settings = config.settings === undefined && project.settings === undefined
     ? undefined
     : { ...config.settings, ...project.settings }
-  if (run === undefined && failOnNoTests === undefined && settings === undefined) return undefined
+  const env = config.env === undefined && project.env === undefined ? undefined : { ...config.env, ...project.env }
+  if (run === undefined && failOnNoTests === undefined && settings === undefined && env === undefined) {
+    return undefined
+  }
   return {
     ...run,
     ...(failOnNoTests === undefined ? {} : { failOnNoTests }),
-    ...(settings === undefined ? {} : { settings })
+    ...(settings === undefined ? {} : { settings }),
+    ...(env === undefined ? {} : { env })
   }
 }
 

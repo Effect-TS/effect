@@ -182,6 +182,21 @@ export const testConfig = Test.suite("TestConfig", [
       { timeout: Duration.minutes(1), runs: 200 }
     ])
   }).pipe(Test.provide(fileSystem)),
+  Test.test("env applies to the tests of every project, beneath each project's own", function*() {
+    const config = yield* decode({
+      projects: [
+        { name: "unit", files: "src/**/*.test.ts" },
+        { name: "slow", root: "test", files: "*.test.ts", env: { REGION: "us" } }
+      ],
+      env: { REGION: "eu", CURRENCY: "EUR" }
+    })
+    const jobs = yield* TestConfig.jobs(config, { root: "/repo" })
+    assert.deepStrictEqual(jobs.map((job) => job.run?.env), [
+      { REGION: "eu", CURRENCY: "EUR" },
+      { REGION: "eu", CURRENCY: "EUR" },
+      { REGION: "us", CURRENCY: "EUR" }
+    ])
+  }).pipe(Test.provide(fileSystem)),
   Test.test("a file selected by two projects is an error", function*() {
     const config = yield* decode({
       projects: [{ name: "unit", files: "src/**/*.test.ts" }, { name: "all", files: "**/*.test.ts" }]

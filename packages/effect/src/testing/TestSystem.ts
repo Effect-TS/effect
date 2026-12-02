@@ -1,7 +1,8 @@
 /**
  * Environment variables for tests. A test sets ({@link putEnv}) and clears
  * ({@link clearEnv}) them for itself alone; other variables are read as
- * outside tests.
+ * outside tests, with those of its run (`TestConfig`'s `env`) and of
+ * `Test.env` first.
  *
  * **Example** (Setting a variable for one test)
  *

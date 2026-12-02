@@ -46,6 +46,7 @@ import * as TestProperty from "./TestProperty.ts"
 import * as TestRandom from "./TestRandom.ts"
 import * as TestResult from "./TestResult.ts"
 import * as TestSettings from "./TestSettings.ts"
+import * as TestSystem from "./TestSystem.ts"
 
 const TypeId = "~effect/testing/Test/Spec"
 
@@ -882,6 +883,29 @@ export const tag = (...tags: ReadonlyArray<string>): Aspect => (self) => annotat
  * @since 4.1.8
  */
 export const seed = (seed: number): Aspect => (self) => provide(self, TestRandom.layer({ seed }))
+
+/**
+ * Sets environment variables for each test and setup beneath (`TestSystem`),
+ * over those of its run and of the process. The variable nearest to a test
+ * wins, and `TestSystem.putEnv` changes them further.
+ *
+ * **Example** (Variables for a suite)
+ *
+ * ```ts
+ * import { Config } from "effect"
+ * import { Test } from "effect/testing"
+ *
+ * const spec = Test.test("reads its region", function*() {
+ *   if ((yield* Config.String("REGION")) !== "eu") throw new Error("wrong region")
+ * }).pipe(Test.env({ REGION: "eu" }))
+ * ```
+ *
+ * @stability unstable
+ * @category aspects
+ * @since 4.1.8
+ */
+export const env = (variables: Record<string, string>): Aspect => (self) =>
+  provide(self, TestSystem.layer({ env: variables }))
 
 /**
  * Sets how many values the property checks of each test beneath try
