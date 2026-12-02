@@ -3734,11 +3734,15 @@ export function encodeKeys<
       encode: Struct_.renameKeys(appliedMapping)
     })
     const near = self.ast.encoding?.at(-1)!.to ?? self.ast
-    SchemaAST.keyRenames.set(transformation, {
-      keys: appliedMapping,
-      decoding: true,
-      sides: [(near as SchemaAST.Objects).propertySignatures, from.ast.propertySignatures]
-    })
+    // Wrappers such as `suspend` expose `fields` without being a struct, so
+    // they keep the two-pass parse.
+    if (SchemaAST.isObjects(near)) {
+      SchemaAST.keyRenames.set(transformation, {
+        keys: appliedMapping,
+        decoding: true,
+        sides: [near.propertySignatures, from.ast.propertySignatures]
+      })
+    }
     return from.pipe(decodeTo(self, transformation)) as any
   }
 }

@@ -9551,6 +9551,13 @@ Expected a value between -2147483648 and 2147483647`
       )
     })
 
+    it("decodes renamed wrappers whose AST is not a struct", async () => {
+      const struct = Schema.Struct({ a: Schema.String })
+      const lazy = Object.assign(Schema.suspend(() => struct), { fields: struct.fields })
+      const schema = lazy.pipe(Schema.encodeKeys({ a: "wire" }))
+      await new TestSchema.Asserts(schema).decoding().succeed({ wire: "ok" }, { a: "ok" })
+    })
+
     it("runs encoded-side checks on validated input with their own keys", async () => {
       const notEmpty = (key: string) =>
         Schema.makeFilter((input: { readonly [key: string]: unknown }) => input[key] !== "" || `empty ${key}`)
