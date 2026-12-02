@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 import type * as MarkdownVite from "effect/ui/html/MarkdownVite"
 import { markdown } from "effect/ui/html/MarkdownVite"
+import * as path from "node:path"
 
 const lines = (...sourceLines: ReadonlyArray<string>): string => sourceLines.join("\n")
 
@@ -118,8 +119,11 @@ describe("markdown", () => {
         .toContain("export const frontmatter = undefined")
       expect(() => site.transform(lines("---", "title: Notes", "---"), "/site/src/notes/draft.md"))
         .toThrowError(/src\/notes\/draft\.md/)
-      expect(() => site.transform(lines("---", "title: Post", "---"), "/site/src/content\\blog\\post.md"))
-        .toThrowError(/No `frontmatter` rule selects/)
+      // On POSIX a `\` is part of the file name, not a separator.
+      if (path.sep === "/") {
+        expect(() => site.transform(lines("---", "title: Post", "---"), "/site/src/content\\blog\\post.md"))
+          .toThrowError(/No `frontmatter` rule selects/)
+      }
       expect(site.transform("# Shared", "/shared/docs/intro.md")?.code)
         .toContain("export const frontmatter = undefined")
       expect(() => site.transform(lines("---", "title: Shared", "---"), "/shared/docs/intro.md"))
