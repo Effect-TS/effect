@@ -17337,12 +17337,7 @@ function makeClass<
   annotations: Annotations.Declaration<Self, readonly [S]> | undefined,
   proto: ((identifier: string) => object) | undefined
 ): any {
-  const getClassSchema = getClassSchemaFactory(
-    struct,
-    struct.ast.propertySignatures,
-    identifier,
-    annotations
-  )
+  const getClassSchema = getClassSchemaFactory(struct, identifier, annotations)
   const ClassTypeId = getClassTypeId(identifier) // HMR support
 
   const out = class extends Inherited {
@@ -17475,8 +17470,7 @@ function getClassTypeId(identifier: string) {
 }
 
 function getClassSchemaFactory<S extends Constraint>(
-  from: S,
-  propertySignatures: ReadonlyArray<SchemaAST.PropertySignature>,
+  from: S & { readonly ast: SchemaAST.Objects },
   identifier: string,
   annotations: Annotations.Declaration<any, readonly [S]> | undefined
 ) {
@@ -17490,7 +17484,7 @@ function getClassSchemaFactory<S extends Constraint>(
     const ClassTypeId = getClassTypeId(identifier)
     const isClassValue: Predicate.Predicate<unknown> = (input) =>
       input instanceof self || Predicate.hasProperty(input, ClassTypeId)
-    const transformation = getClassTransformation(self, propertySignatures)
+    const transformation = getClassTransformation(self, from.ast.propertySignatures)
     const to = make<declareConstructor<Self, S["Encoded"], readonly [S]>>(
       new SchemaAST.Declaration(
         [from.ast],
