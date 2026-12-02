@@ -372,10 +372,16 @@ describe("Hydration", () => {
       Atom.serializable({ key: "swr-item", schema, skipInitialRun: true })
     )
     const swrAtom = swrSource.pipe(Atom.swr({ staleTime: "1 minute" }))
-    const wrappedSerializable = Atom.make(Effect.succeed("wrapped")).pipe(
-      Atom.withRefresh("1 hour"),
-      Atom.serializable({ key: "wrapped-item", schema, skipInitialRun: true })
-    )
+    let wrappedRuns = 0
+    const makeWrappedSerializable = () =>
+      Atom.make(Effect.sync(() => {
+        wrappedRuns++
+        return "wrapped"
+      })).pipe(
+        Atom.withRefresh("1 hour"),
+        Atom.serializable({ key: "wrapped-item", schema, skipInitialRun: true })
+      )
+    const wrappedSerializable = makeWrappedSerializable()
 
     const server = AtomRegistry.make()
     const render = AtomRegistry.make({
@@ -404,8 +410,15 @@ describe("Hydration", () => {
 
       assert.isTrue(render.has(swrAtom))
       render.ensureNode(wrappedSerializable)
+      const secondWrapped = makeWrappedSerializable()
       assert.isTrue(render.has(wrappedSerializable))
+      assert.isTrue(render.has(secondWrapped))
       assert.isTrue(render.has("wrapped-item"))
+
+      const wrappedResult = render.get(secondWrapped)
+      assert(AsyncResult.isSuccess(wrappedResult))
+      assert.strictEqual(wrappedResult.value, "wrapped")
+      assert.strictEqual(wrappedRuns, 1)
 
       const swrResult = render.get(swrAtom)
       assert(AsyncResult.isSuccess(swrResult))

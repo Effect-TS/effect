@@ -425,12 +425,14 @@ class RegistryImpl implements AtomRegistry {
 
   has(atom: Atom.Atom<any> | string): boolean {
     let current: Atom.Atom<any> | undefined
+    let seen: Set<NodeImpl<any>> | undefined
     if (typeof atom === "string") {
       if (this.preloadedSerializable.has(atom)) return true
       const node = this.nodes.get(atom)
       if (node === undefined) return false
       if ((node.state & NodeFlags.initialized) !== 0) return true
       current = node.atom.initialValueTarget
+      if (current !== undefined) seen = new Set([node])
     } else {
       current = atom
     }
@@ -442,10 +444,10 @@ class RegistryImpl implements AtomRegistry {
       const node = this.nodes.get(key)
       if (node !== undefined) {
         if ((node.state & NodeFlags.initialized) !== 0) return true
-        if (current.initialValueTarget === undefined && node.atom !== current) {
-          current = node.atom.initialValueTarget
-          continue
-        }
+        if (seen !== undefined && seen.has(node)) return false
+        current = node.atom.initialValueTarget
+        if (current !== undefined) (seen ??= new Set()).add(node)
+        continue
       }
       current = current.initialValueTarget
     }
