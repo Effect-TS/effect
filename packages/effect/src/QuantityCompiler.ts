@@ -206,7 +206,8 @@ export const install = (encoders) => installCompiled(encoders, writers)
  */
 export const installCompiled = (
   encoders: ReadonlyArray<Quantity.Encoder>,
-  writers: ReadonlyArray<Quantity.CompiledWriter | undefined>
+  // The generated module's functions: their parameters are internal to Quantity
+  writers: ReadonlyArray<((runtime: never, lexicon: never) => unknown) | undefined>
 ): Result.Result<void, Quantity.QuantityError> => {
   if (encoders.length !== writers.length) {
     return Result.fail(
@@ -217,7 +218,7 @@ export const installCompiled = (
   }
   for (let i = 0; i < encoders.length; i++) {
     const writer = writers[i]
-    if (writer !== undefined) Quantity.compilerAccess(encoders[i]).install(writer)
+    if (writer !== undefined) Quantity.compilerAccess(encoders[i]).install(writer as Quantity.CompiledWriter)
   }
   return Result.void
 }
