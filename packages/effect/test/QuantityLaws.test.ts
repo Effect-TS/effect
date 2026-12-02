@@ -168,3 +168,41 @@ describe("QuantityPoint: affine operations are natural for affine conversions", 
     }))
   })
 })
+
+describe("Quantity: the instances generic code relies on obey their laws", () => {
+  const scalar = fc.tuple(fc.bigInt({ min: -(10n ** 6n), max: 10n ** 6n }), fc.integer({ min: 0, max: 3 }))
+    .map(([digits, scale]) => BigDecimal.make(digits, scale))
+  const eq = (x: Quantity.Quantity, y: Quantity.Quantity) => assertTrue(Quantity.equals(x, y))
+
+  it("sums form a commutative group within a dimension (makeReducerSum is its monoid)", () => {
+    fc.assert(fc.property(length, length, length, lengthUnit, (a, b, c, u) => {
+      const R = Quantity.makeReducerSum(u)
+      eq(R.combine(R.combine(a, b), c), R.combine(a, R.combine(b, c)))
+      eq(R.combine(a, b), R.combine(b, a))
+      eq(R.combine(a, R.initialValue), a)
+      eq(R.combine(R.initialValue, a), a)
+      eq(Quantity.sum(a, Quantity.negate(a)), R.initialValue)
+      eq(R.combineAll([a, b, c]), Quantity.sum(Quantity.sum(a, b), c))
+    }))
+  })
+
+  it("plain numbers act on quantities as on a vector space (a module over the decimals)", () => {
+    fc.assert(fc.property(length, length, scalar, scalar, (a, b, k, l) => {
+      const t = Quantity.timesBigDecimal
+      eq(t(Quantity.sum(a, b), k), Quantity.sum(t(a, k), t(b, k)))
+      eq(t(a, BigDecimal.sum(k, l)), Quantity.sum(t(a, k), t(a, l)))
+      eq(t(a, BigDecimal.multiply(k, l)), t(t(a, l), k))
+      same(t(a, BigDecimal.fromBigInt(1n)), a)
+    }))
+  })
+
+  it("the order is total and compatible with sums", () => {
+    fc.assert(fc.property(length, length, length, (a, b, c) => {
+      const o = Quantity.Order
+      strictEqual(o(a, b), -o(b, a) || 0)
+      if (o(a, b) <= 0 && o(b, c) <= 0) assertTrue(o(a, c) <= 0)
+      // translation invariance: a ≤ b ⇒ a + c ≤ b + c
+      if (o(a, b) <= 0) assertTrue(o(Quantity.sum(a, c), Quantity.sum(b, c)) <= 0)
+    }))
+  })
+})
