@@ -63,7 +63,7 @@ const runPromise = <E, A>(
     // raised by finalizers.
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function*() {
-        const exit = yield* Effect.exit(restore(provideCheckDefaults(effect)))
+        const exit = yield* Effect.exit(restore(effect))
         if (Exit.isFailure(exit)) {
           const errors = Cause.prettyErrors(exit.cause)
           for (let i = 0; i < errors.length; i++) {
@@ -91,7 +91,7 @@ const settleOnAbort = <A>(ctx: Vitest.TestContext, promise: Promise<A>) => {
 
 /** @internal */
 const runTest = (ctx?: Vitest.TestContext) => <E, A>(effect: Effect.Effect<A, E>) => {
-  const promise = runPromise(effect, ctx)
+  const promise = runPromise(provideCheckDefaults(effect), ctx)
   return ctx ? settleOnAbort(ctx, promise) : promise
 }
 
@@ -437,7 +437,7 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
   }
 
   const scope = Effect.runSync(Scope.make())
-  const contextEffect = Layer.buildWithMemoMap(blockLayer, memoMap, scope).pipe(
+  const contextEffect = provideCheckDefaults(Layer.buildWithMemoMap(blockLayer, memoMap, scope)).pipe(
     Effect.orDie,
     Effect.cached,
     Effect.runSync

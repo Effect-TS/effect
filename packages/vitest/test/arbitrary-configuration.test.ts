@@ -161,6 +161,29 @@ describe("check defaults from Vitest's provide option", { concurrent: false }, (
 
         it.effect.fails("rejects non-positive runs", () => Effect.void)
       })
+
+      describe("teardown with invalidated defaults", () => {
+        let released = false
+
+        beforeEach(() =>
+          Effect.acquireRelease(
+            Effect.void,
+            () =>
+              Effect.sync(() => {
+                released = true
+              })
+          )
+        )
+
+        afterAll(() => {
+          provided.runs = 7
+          assert.isTrue(released)
+        })
+
+        it("runs hook cleanup even if provided defaults become invalid during the test", () => {
+          provided.runs = 0
+        })
+      })
     })
   })
 })
