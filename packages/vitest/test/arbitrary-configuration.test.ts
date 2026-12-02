@@ -19,20 +19,16 @@ const expectRuns = (expected: number) => {
   }
 }
 
+const passedProvidedRuns = Effect.map(Arbitrary.checkEffect(Arbitrary.Constant(true), () => true), (result) => {
+  assert.deepStrictEqual(result, { _tag: "Passed", runs: 7, discards: 0 })
+})
+
 // The `@effect/vitest-provide` project sets `provide: { "effect/Arbitrary/CheckDefaults": { runs: 7 } }`.
 describe("check defaults from Vitest's provide option", { concurrent: false }, () => {
-  beforeAll(() =>
-    Effect.map(Arbitrary.checkEffect(Arbitrary.Constant(true), () => true), (result) => {
-      assert.deepStrictEqual(result, { _tag: "Passed", runs: 7, discards: 0 })
-    })
-  )
+  beforeAll(() => passedProvidedRuns)
 
   describe("valid provided defaults", () => {
-    beforeEach(() =>
-      Effect.map(Arbitrary.checkEffect(Arbitrary.Constant(true), () => true), (result) => {
-        assert.deepStrictEqual(result, { _tag: "Passed", runs: 7, discards: 0 })
-      })
-    )
+    beforeEach(() => passedProvidedRuns)
 
     const countPlain = expectRuns(7)
     it.prop("applies to plain property tests", [Schema.Boolean], (_, ctx) => {
@@ -98,8 +94,7 @@ describe("check defaults from Vitest's provide option", { concurrent: false }, (
     it.effect("applies to checks in Effect tests and lets the test override them", () =>
       Effect.gen(function*() {
         assert.deepStrictEqual(yield* Arbitrary.CheckDefaults, { runs: 7 })
-        const inherited = yield* Arbitrary.checkEffect(Arbitrary.Constant(true), () => true)
-        assert.deepStrictEqual(inherited, { _tag: "Passed", runs: 7, discards: 0 })
+        yield* passedProvidedRuns
         const overridden = yield* Arbitrary.checkEffect(Arbitrary.Constant(true), () => true).pipe(
           Effect.provideService(Arbitrary.CheckDefaults, { runs: 3 })
         )
@@ -118,11 +113,7 @@ describe("check defaults from Vitest's provide option", { concurrent: false }, (
         delete provided.size
       })
 
-      it.effect("accepts explicit undefined fields", () =>
-        Effect.gen(function*() {
-          const result = yield* Arbitrary.checkEffect(Arbitrary.Constant(true), () => true)
-          assert.deepStrictEqual(result, { _tag: "Passed", runs: 7, discards: 0 })
-        }))
+      it.effect("accepts explicit undefined fields", () => passedProvidedRuns)
     })
 
     describe("invalid provided options", () => {

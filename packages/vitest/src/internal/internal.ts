@@ -20,6 +20,39 @@ import type * as Vitest from "../index.ts"
 
 const getCurrentSuite = V.TestRunner.getCurrentSuite
 
+const checkDefaultsKey = "effect/Arbitrary/CheckDefaults"
+
+const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+
+const ProvidedCheckDefaults = Schema.Struct({
+  runs: Schema.optional(PositiveInt),
+  concurrency: Schema.optional(PositiveInt),
+  size: Schema.optional(Schema.Natural),
+  maxDiscards: Schema.optional(Schema.Natural),
+  maxShrinks: Schema.optional(Schema.Natural),
+  seed: Schema.optional(Schema.Union([Schema.String, Schema.Number]))
+})
+
+// Excess keys and invalid values are rejected so misconfigured defaults fail the tests instead of being ignored.
+const decodeProvidedCheckDefaults = Schema.decodeUnknownEffect(ProvidedCheckDefaults, { onExcessProperty: "error" })
+
+// Applies the check defaults from Vitest's `provide` option. Whatever the test
+// provides itself, such as a layer or `Effect.provideService`, takes priority.
+const provideCheckDefaults = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+  Effect.suspend(() => {
+    const provided = V.inject(checkDefaultsKey)
+    return provided === undefined ? effect : Effect.provideServiceEffect(
+      effect,
+      Arbitrary.CheckDefaults,
+      decodeProvidedCheckDefaults(provided).pipe(
+        Effect.mapError((error) =>
+          new Error(`Invalid "${checkDefaultsKey}" in the Vitest provide option: ${error.message}`)
+        ),
+        Effect.orDie
+      )
+    )
+  })
+
 const runPromise = <E, A>(
   effect: Effect.Effect<A, E>,
   ctx?: Pick<V.TestContext, "signal">
@@ -30,7 +63,7 @@ const runPromise = <E, A>(
     // raised by finalizers.
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function*() {
-        const exit = yield* Effect.exit(restore(effect))
+        const exit = yield* Effect.exit(restore(provideCheckDefaults(effect)))
         if (Exit.isFailure(exit)) {
           const errors = Cause.prettyErrors(exit.cause)
           for (let i = 0; i < errors.length; i++) {
@@ -56,39 +89,9 @@ const settleOnAbort = <A>(ctx: Vitest.TestContext, promise: Promise<A>) => {
   return promise
 }
 
-const checkDefaultsKey = "effect/Arbitrary/CheckDefaults"
-
-const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
-
-const ProvidedCheckDefaults = Schema.Struct({
-  runs: Schema.optional(PositiveInt),
-  concurrency: Schema.optional(PositiveInt),
-  size: Schema.optional(Schema.Natural),
-  maxDiscards: Schema.optional(Schema.Natural),
-  maxShrinks: Schema.optional(Schema.Natural),
-  seed: Schema.optional(Schema.Union([Schema.String, Schema.Number]))
-})
-
-// Excess keys and invalid values are rejected so misconfigured defaults fail the tests instead of being ignored.
-const decodeProvidedCheckDefaults = Schema.decodeUnknownEffect(ProvidedCheckDefaults, { onExcessProperty: "error" })
-
-// Applies the check defaults from Vitest's `provide` option. Whatever the test
-// provides itself, such as a layer or `Effect.provideService`, takes priority.
-const withProvidedCheckDefaults = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
-  const provided = V.inject(checkDefaultsKey)
-  if (provided === undefined) return effect
-  return Effect.flatMap(
-    Effect.mapError(
-      decodeProvidedCheckDefaults(provided),
-      (error) => new Error(`Invalid "${checkDefaultsKey}" in the Vitest provide option: ${error.message}`)
-    ).pipe(Effect.orDie),
-    (defaults) => Effect.provideService(effect, Arbitrary.CheckDefaults, defaults)
-  )
-}
-
 /** @internal */
 const runTest = (ctx?: Vitest.TestContext) => <E, A>(effect: Effect.Effect<A, E>) => {
-  const promise = runPromise(withProvidedCheckDefaults(effect), ctx)
+  const promise = runPromise(effect, ctx)
   return ctx ? settleOnAbort(ctx, promise) : promise
 }
 
@@ -135,36 +138,16 @@ const makeArbitrary = (arbitraries: Arbitraries): Arbitrary.Arbitrary<any> =>
       : Object.fromEntries(Object.entries(arbitraries).map(([key, input]) => [key, compileArbitraryInput(input)]))
   )
 
-const normalizeProperty = <A, E, R>(
-  property: (value: A) => boolean | Effect.Effect<boolean, E, R>,
-  value: A
+const normalizeProperty = <E, R>(
+  evaluate: () => boolean | Effect.Effect<boolean, E, R>
 ): Effect.Effect<boolean, E | Cause.Cause<E>, R> =>
   Effect.catchCause(
     Effect.suspend(() => {
-      const output = property(value)
+      const output = evaluate()
       return Effect.isEffect(output) ? output : Effect.succeed(output)
     }),
     (cause): Effect.Effect<never, E | Cause.Cause<E>> =>
       Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.fail(cause)
-  )
-
-const runCheck = <A, E, R>(
-  ctx: V.TestContext,
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E, R>,
-  options: Arbitrary.CheckOptions | undefined,
-  provide: <B, E2>(effect: Effect.Effect<B, E2, R>) => Effect.Effect<B, E2>
-): Promise<void> =>
-  runTest(ctx)(
-    provide(
-      Effect.flatMapEager(
-        Arbitrary.checkEffect(arbitrary, (value) => normalizeProperty(property, value), options),
-        (result) => {
-          const failure = Arbitrary.formatCheckFailure(result)
-          return failure === undefined ? Effect.void : Effect.die(new Error(failure))
-        }
-      )
-    )
   )
 
 // Vitest decides which fixtures to set up by parsing the source of a test
@@ -210,7 +193,7 @@ export const beforeAll: typeof V.beforeAll = (fn, timeout) => {
   V.beforeAll(() => () => dispose(), timeout)
   V.beforeAll(
     runHook(fn, (_, effect, scope) => {
-      const fiber = Effect.runFork(withProvidedCheckDefaults(effect))
+      const fiber = Effect.runFork(provideCheckDefaults(effect))
       // Interrupting a setup that Vitest stopped waiting for awaits its release.
       dispose = () => runPromise(Effect.andThen(Fiber.interrupt(fiber), Scope.close(scope, Exit.void)))
       return runPromise(Fiber.join(fiber))
@@ -278,6 +261,7 @@ const registerProp = <ExtraContext, A, R>(
   provide: <B, E>(effect: Effect.Effect<B, E, R>) => Effect.Effect<B, E>
 ) => {
   const arbitrary = makeArbitrary(arbitraries)
+  const options = checkOptions(timeout)
   // Property callbacks receive only the base context; the empty source requests no fixtures.
   it(
     name,
@@ -285,7 +269,15 @@ const registerProp = <ExtraContext, A, R>(
     withFixturesOf(
       () => {},
       (ctx: V.TestContext) =>
-        runCheck(ctx, arbitrary, (values) => property(values, ctx), checkOptions(timeout), provide)
+        pipe(
+          Arbitrary.checkEffect(arbitrary, (values) => normalizeProperty(() => property(values, ctx)), options),
+          Effect.flatMapEager((result) => {
+            const failure = Arbitrary.formatCheckFailure(result)
+            return failure === undefined ? Effect.void : Effect.die(new Error(failure))
+          }),
+          provide,
+          runTest(ctx)
+        )
     )
   )
 }
@@ -445,9 +437,7 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
   }
 
   const scope = Effect.runSync(Scope.make())
-  const contextEffect = Effect.suspend(() =>
-    withProvidedCheckDefaults(Layer.buildWithMemoMap(blockLayer, memoMap, scope))
-  ).pipe(
+  const contextEffect = Layer.buildWithMemoMap(blockLayer, memoMap, scope).pipe(
     Effect.orDie,
     Effect.cached,
     Effect.runSync
