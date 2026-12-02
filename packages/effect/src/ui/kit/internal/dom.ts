@@ -308,33 +308,32 @@ export const focusFinal = (
     // A modal dialog opened in the same render already made the page inert.
     if (from !== null && from !== back && activeOf(root) === from) {
       for (const collector of collectors) {
-        if (collector.from === from && !collector.backs.includes(back)) {
-          collector.backs.push(back)
-        }
+        if (collector.from === from) collector.backs.push(back)
       }
     }
   }
 }
 
-// Dialogs opening in the current commit, with the element each found focused.
 const collectors = new Set<{
   readonly from: Element
   readonly backs: Array<HTMLElement>
 }>()
 
+export interface BlockedReturns {
+  readonly backs: ReadonlyArray<HTMLElement>
+  readonly stop: () => void
+}
+
 /**
  * Collects into `backs` where popups closing in the same commit meant to
  * return focus from `from`, when a modal dialog opening with it made the page
  * inert first. The dialog returns focus there on close instead. Collection
- * runs until the returned function is called.
+ * runs until `stop` is called.
  */
-export const collectBlockedReturns = (
-  from: Element,
-  backs: Array<HTMLElement>
-): () => void => {
-  const collector = { from, backs }
+export const collectBlockedReturns = (from: Element): BlockedReturns => {
+  const collector = { from, backs: [] }
   collectors.add(collector)
-  return () => collectors.delete(collector)
+  return { backs: collector.backs, stop: () => collectors.delete(collector) }
 }
 
 type StyleName = Exclude<

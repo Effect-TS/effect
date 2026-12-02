@@ -268,6 +268,7 @@ import { type Attributed, attrOf, flag, idOf, noSelect, withStyle, withTokens } 
 import { blockers } from "./internal/blocker.ts"
 import {
   activeOf,
+  type BlockedReturns,
   byAttribute,
   collectBlockedReturns,
   deepest,
@@ -634,17 +635,13 @@ const TrackDialog = Mount.makeStream(
         return isHTMLElement(inner) && !node.contains(focused) ? inner : null
       }
       let before = focusInside ? null : beforeOf(active)
-      // Where a popup closing as this dialog opens meant to return focus from
-      // `before`, collected until the next frame, after the opening commit,
-      // or until a reopen or disposal, as a removed iframe may skip the frame.
-      let blockedBacks: Array<HTMLElement> = []
-      let stopCollecting = (): void => {}
+      // Blocked returns from `before`, collected for one frame. A reopen or
+      // disposal stops it early, as a removed iframe may skip the frame.
+      let returns: BlockedReturns | undefined
       const collectBlocked = () => {
-        stopCollecting()
-        blockedBacks = []
-        if (before === null) return
-        stopCollecting = collectBlockedReturns(before, blockedBacks)
-        frame(stopCollecting)
+        returns?.stop()
+        returns = before === null ? undefined : collectBlockedReturns(before)
+        if (returns !== undefined) frame(returns.stop)
       }
       collectBlocked()
       const visited: Array<HTMLElement> = []
@@ -988,9 +985,9 @@ const TrackDialog = Mount.makeStream(
           : byAttribute(rootOf(node), "data-final-focus", popupId)
         if (marked != null && focusable(marked)) return handOff(marked, visible)
         if (away) return
-        // A menu item that opened this dialog couldn't return focus to its
-        // menu's trigger, because this dialog made the page inert first.
-        const back = [trigger, before, ...blockedBacks, ...[...visited].reverse()].find((
+        // A popup item that opened this dialog couldn't return focus to its
+        // trigger, because this dialog made the page inert first.
+        const back = [trigger, before, ...returns?.backs ?? [], ...[...visited].reverse()].find((
           element
         ) => element != null && !node.contains(element) && focusable(element))
         handOff(back, visible)
@@ -1110,7 +1107,7 @@ const TrackDialog = Mount.makeStream(
         () =>
           Effect.sync(() => {
             controller.abort()
-            stopCollecting()
+            returns?.stop()
             observer.disconnect()
             page.disconnect()
             release?.()
