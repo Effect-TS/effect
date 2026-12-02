@@ -45,6 +45,22 @@ describe("Dimension", () => {
     }))
   })
 
+  it("orders dimensions consistently with equality", () => {
+    fc.assert(fc.property(arb, arb, (a, b) => {
+      strictEqual(Dimension.Order(a, b) === 0, Equal.equals(a, b))
+      strictEqual(Dimension.Order(a, b), -Dimension.Order(b, a) || 0)
+    }))
+    strictEqual(Dimension.Order($("a"), $("a·b")), -1)
+    strictEqual(Dimension.Order($("a^-1"), $("a")), -1)
+    strictEqual(Dimension.Order($("a·c"), $("b")), -1)
+  })
+
+  it("reduces by product", () => {
+    const factors = ["EUR", "seat^-1", "month^-1", "month"].map($)
+    assertTrue(Equal.equals(Dimension.ReducerMultiply.combineAll(factors), $("EUR·seat^-1")))
+    assertTrue(Equal.equals(Dimension.ReducerMultiply.combineAll([]), Dimension.dimensionless))
+  })
+
   it("parses its own format back", () => {
     fc.assert(fc.property(arb, (a) => {
       assertTrue(Equal.equals($(Dimension.format(a)), a))

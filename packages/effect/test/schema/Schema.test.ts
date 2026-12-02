@@ -8,6 +8,7 @@ import {
   Context,
   DateTime,
   Deferred,
+  Dimension,
   Duration,
   Effect,
   Equal,
@@ -20,6 +21,7 @@ import {
   Order,
   pipe,
   Predicate,
+  Quantity,
   Rational,
   Redacted,
   Result,
@@ -6078,6 +6080,64 @@ Expected a value between -2147483648 and 2147483647`
       `Invalid SemVer range "^v1": major must be a non-negative integer without leading zeros, received "v1"`
     )
     await asserts.encoding().succeed(SemVerRange.parseUnsafe("1.2.3 - 2.x"), "1.2.3 - 2")
+  })
+
+  it("Dimension", async () => {
+    const asserts = new TestSchema.Asserts(Schema.Dimension)
+    if (verifyGeneration) asserts.arbitrary().verifyGeneration()
+    await asserts.decoding().fail("m", "Expected Dimension")
+
+    const json = new TestSchema.Asserts(Schema.toCodecJson(Schema.Dimension))
+    await json.decoding().succeed("EUR·seat^-1", Dimension.parseUnsafe("EUR·seat^-1"))
+    await json.encoding().succeed(Dimension.fromExponents({ s: -2, m: 1 }), "m·s^-2")
+  })
+
+  it("DimensionFromString", async () => {
+    const asserts = new TestSchema.Asserts(Schema.DimensionFromString)
+    await asserts.verifyRoundTrip()
+    await asserts.decoding().succeed("m·m", Dimension.parseUnsafe("m^2"))
+    await asserts.decoding().fail("m · s", `Invalid Dimension "m · s": invalid base dimension name "m "`)
+    await asserts.encoding().succeed(Dimension.dimensionless, "1")
+  })
+
+  it("Quantity", async () => {
+    const asserts = new TestSchema.Asserts(Schema.Quantity)
+    if (verifyGeneration) asserts.arbitrary().verifyGeneration()
+    await asserts.decoding().fail("1 m", "Expected Quantity")
+
+    const EUR = Dimension.make("EUR")
+    const price = () => Quantity.make(BigDecimal.fromStringUnsafe("1.5"), Quantity.makeUnit(EUR, 3))
+    const json = new TestSchema.Asserts(Schema.toCodecJson(Schema.Quantity))
+    await json.decoding().succeed({ amount: "1.5", dimension: "EUR", scale: 3 }, price())
+    await json.encoding().succeed(price(), { amount: "1.5", dimension: "EUR", scale: 3 })
+
+    const euros = new TestSchema.Asserts(Schema.Quantity.pipe(Schema.refine(Quantity.hasDimension(EUR))))
+    await euros.decoding().succeed(price())
+    await euros.decoding().fail(
+      Quantity.make(BigDecimal.fromBigInt(1n), Quantity.makeUnit(Dimension.make("m"))),
+      "Expected <filter>"
+    )
+  })
+
+  it("QuantityFromString", async () => {
+    const EUR = Dimension.make("EUR")
+    // the arbitrary draws the base dimensions A, kg, m, s, and EUR
+    const vocabulary: Quantity.Vocabulary = {
+      dimensions: ["A", "kg", "m", "s", "EUR", "seat"],
+      symbols: { "k€": Quantity.makeUnit(EUR, 3) }
+    }
+    const asserts = new TestSchema.Asserts(Schema.QuantityFromString(vocabulary))
+    await asserts.verifyRoundTrip()
+    await asserts.decoding().succeed(
+      "1.5 k€/seat",
+      Quantity.make(BigDecimal.fromStringUnsafe("1.5"), Quantity.parseUnitUnsafe("k€/seat", vocabulary))
+    )
+    await asserts.decoding().fail("1.5 k$", `Invalid Quantity "1.5 k$": unknown unit "k$"`)
+    await asserts.encoding().succeed(Quantity.parseUnsafe("2 k€", vocabulary), "2 k€")
+    await asserts.encoding().fail(
+      Quantity.make(BigDecimal.fromBigInt(1n), Quantity.makeUnit(Dimension.make("l"))),
+      "the vocabulary cannot write the unit l"
+    )
   })
 
   it("BigDecimal", async () => {

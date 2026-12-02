@@ -30,6 +30,7 @@ import * as Signature_ from "./crypto/Signature.ts"
 import * as Data from "./Data.ts"
 import * as DateTime from "./DateTime.ts"
 import type { Differ } from "./Differ.ts"
+import * as Dimension_ from "./Dimension.ts"
 import * as Duration_ from "./Duration.ts"
 import * as Effect from "./Effect.ts"
 import * as Base64 from "./encoding/Base64.ts"
@@ -77,6 +78,7 @@ import * as Option_ from "./Option.ts"
 import * as Order from "./Order.ts"
 import * as Pipeable from "./Pipeable.ts"
 import * as Predicate from "./Predicate.ts"
+import * as Quantity_ from "./Quantity.ts"
 import * as Rational_ from "./Rational.ts"
 import * as Redacted_ from "./Redacted.ts"
 import * as RegExp_ from "./RegExp.ts"
@@ -17208,6 +17210,191 @@ export interface SemVerRangeFromString extends decodeTo<SemVerRange, String> {
 export const SemVerRangeFromString: SemVerRangeFromString = SemVerRangeString.pipe(
   decodeTo(SemVerRange, semVerRangeFromString)
 )
+
+// -----------------------------------------------------------------------------
+// Dimension and Quantity schemas
+// -----------------------------------------------------------------------------
+
+const resultStringTransformation = <A>(
+  parse: (input: string) => Result_.Result<A, { readonly message: string }>,
+  format: (value: A) => Result_.Result<string, { readonly message: string }>
+): SchemaTransformation.Transformation<A, string> =>
+  SchemaTransformation.transformEffect({
+    decode: (input, options) =>
+      Effect.mapErrorEager(
+        Effect.fromResult(parse(input)),
+        (error) => new SchemaIssue.InvalidValue({ message: error.message }, input, options)
+      ),
+    encode: (value, options) =>
+      Effect.mapErrorEager(
+        Effect.fromResult(format(value)),
+        (error) => new SchemaIssue.InvalidValue({ message: error.message }, value, options)
+      )
+  })
+const dimensionFromString = resultStringTransformation(
+  Dimension_.parse,
+  (dimension: Dimension_.Dimension) => Result_.succeed(Dimension_.format(dimension))
+)
+const DimensionString = String.annotate({ expected: "a string that will be decoded as a Dimension" })
+const DimensionArbitrary = Record(
+  Literals(["A", "kg", "m", "s", "EUR"]),
+  Int.check(isBetween({ minimum: -3, maximum: 3 }))
+)
+/**
+ * Type-level representation of {@link Dimension}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface Dimension extends declare<Dimension_.Dimension> {
+  readonly "Rebuild": Dimension
+}
+/**
+ * Schema for `Dimension` values.
+ *
+ * **Details**
+ *
+ * The JSON and StringTree codecs encode a dimension as its normal form
+ * (`"EUR·seat^-1"`).
+ *
+ * @see {@link DimensionFromString} for parsing dimension strings
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.1
+ */
+export const Dimension: Dimension = declare(
+  Dimension_.isDimension,
+  {
+    representation: {
+      id: "effect/schema/Dimension",
+      payload: null
+    },
+    expected: "Dimension",
+    toCodecArbitrary: () =>
+      linkDecoding<Dimension_.Dimension>()(DimensionArbitrary, SchemaGetter.transform(Dimension_.fromExponents)),
+    toCodecJson: () => link<Dimension_.Dimension>()(DimensionString, dimensionFromString),
+    toFormatter: () => Dimension_.format
+  }
+)
+/**
+ * Type-level representation of {@link DimensionFromString}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface DimensionFromString extends decodeTo<Dimension, String> {
+  readonly "Rebuild": DimensionFromString
+}
+/**
+ * Schema that parses the normal form of a dimension (`"kg·m·s^-2"`) into a
+ * `Dimension`.
+ *
+ * **Details**
+ *
+ * Decodes with `Dimension.parse` and encodes with `Dimension.format`.
+ *
+ * @see {@link Dimension} for validating values that are already dimensions
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.1
+ */
+export const DimensionFromString: DimensionFromString = DimensionString.pipe(
+  decodeTo(Dimension, dimensionFromString)
+)
+const QuantityParts = Struct({
+  amount: BigDecimal,
+  dimension: Dimension,
+  scale: Int
+})
+const quantityFromParts = SchemaTransformation.transform<Quantity_.Quantity, typeof QuantityParts.Type>({
+  decode: (parts) => Quantity_.make(parts.amount, Quantity_.makeUnit(parts.dimension, parts.scale)),
+  encode: (quantity) => ({ amount: quantity.amount, dimension: quantity.unit.dimension, scale: quantity.unit.scale })
+})
+/**
+ * Type-level representation of {@link Quantity}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface Quantity extends declare<Quantity_.Quantity> {
+  readonly "Rebuild": Quantity
+}
+/**
+ * Schema for `Quantity` values of any dimension.
+ *
+ * **Details**
+ *
+ * The JSON codec encodes a quantity as its amount, its dimension's normal
+ * form, and its unit's scale, so no vocabulary is needed:
+ * `{ "amount": "1.5", "dimension": "EUR", "scale": 3 }`.
+ *
+ * **Example** (Quantities of one dimension)
+ *
+ * ```ts import.meta.vitest
+ * import { Dimension, Quantity, Schema } from "effect"
+ *
+ * const Price = Schema.Quantity.pipe(Schema.refine(Quantity.hasDimension(Dimension.make("EUR"))))
+ * ```
+ *
+ * @see {@link QuantityFromString} for parsing text through a vocabulary
+ * @see {@link Quantity_.hasDimension} for restricting the dimension
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.1
+ */
+export const Quantity: Quantity = declare(
+  Quantity_.isQuantity,
+  {
+    representation: {
+      id: "effect/schema/Quantity",
+      payload: null
+    },
+    expected: "Quantity",
+    toCodecArbitrary: () =>
+      linkDecoding<Quantity_.Quantity>()(
+        Struct({ ...QuantityParts.fields, scale: Int.check(isBetween({ minimum: -6, maximum: 6 })) }),
+        SchemaGetter.transform((parts) =>
+          Quantity_.make(parts.amount, Quantity_.makeUnit(parts.dimension, parts.scale))
+        )
+      ),
+    toCodecJson: () => link<Quantity_.Quantity>()(QuantityParts, quantityFromParts),
+    toFormatter: () => Quantity_.format
+  }
+)
+/**
+ * Type-level representation of {@link QuantityFromString}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface QuantityFromString extends decodeTo<Quantity, String> {
+  readonly "Rebuild": QuantityFromString
+}
+/**
+ * Creates a schema that reads a quantity from text through a vocabulary
+ * (`"12.5 k€/seat"`) and writes it back with `Quantity.formatWith`.
+ *
+ * **Details**
+ *
+ * Decoding fails for an invalid amount, unit, or vocabulary; encoding fails
+ * when the vocabulary cannot name the unit.
+ *
+ * @see {@link Quantity} for a codec that needs no vocabulary
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.1
+ */
+export const QuantityFromString = (vocabulary: Quantity_.Vocabulary): QuantityFromString =>
+  String.annotate({ expected: "a string that will be decoded as a Quantity" }).pipe(
+    decodeTo(
+      Quantity,
+      resultStringTransformation(Quantity_.parse(vocabulary), Quantity_.formatWith(vocabulary))
+    )
+  )
 
 /**
  * Type-level representation returned by {@link Class}.

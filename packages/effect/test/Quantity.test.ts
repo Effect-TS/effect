@@ -1,10 +1,11 @@
 import { describe, it } from "@effect/vitest"
-import { assertNone, assertTrue, strictEqual, throws } from "@effect/vitest/utils"
-import { BigDecimal, Dimension, Equal, Hash, Quantity, Result } from "effect"
+import { assertFalse, assertNone, assertTrue, strictEqual, throws } from "@effect/vitest/utils"
+import { Array, BigDecimal, Dimension, Equal, Hash, Quantity, Result } from "effect"
+import * as fc from "fast-check"
 
 const EUR = Dimension.make("EUR")
 const finance: Quantity.Vocabulary = {
-  dimensions: ["m", "l", "s", "seat"],
+  dimensions: ["EUR", "m", "l", "s", "seat"],
   symbols: {
     "€": Quantity.makeUnit(EUR),
     "k€": Quantity.makeUnit(EUR, 3),
@@ -14,7 +15,13 @@ const finance: Quantity.Vocabulary = {
 }
 const unit = Quantity.parseUnitUnsafe(finance)
 const fmt = (input: string) => Quantity.formatUnit(unit(input))
-const q = (amount: string, u: string) => Quantity.make(BigDecimal.fromStringUnsafe(amount), unit(u))
+// Untyped quantities, as read from text
+const q = (input: string) => Quantity.parseUnsafe(input, finance)
+const euros = (amount: string, scale = 0) =>
+  Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, scale))
+const isMismatch = (error: unknown): undefined => {
+  assertTrue(Quantity.isQuantityError(error))
+}
 
 describe("Quantity", () => {
   it("reads units through the vocabulary", () => {
@@ -31,6 +38,7 @@ describe("Quantity", () => {
     // `€/m²` times `m²` is `€`
     assertTrue(Equal.equals(Quantity.multiplyUnit(unit("€/m²"), unit("m²")), unit("€")))
     assertTrue(Equal.equals(Quantity.powUnit(unit("k€"), 0), Quantity.one))
+    assertTrue(Equal.equals(Quantity.invertUnit(unit("k€")), unit("1/k€")))
   })
 
   it("refuses unknown tokens, ambiguous division, and invalid vocabularies", () => {
@@ -46,44 +54,125 @@ describe("Quantity", () => {
     strictEqual(result.failure.message, `Invalid Unit "mm": unknown unit "mm"`)
     assertTrue(Result.isFailure(Quantity.parseUnit("m³", { dimensions: [], symbols: { "m³": unit("l") } })))
     assertTrue(Result.isFailure(Quantity.parseUnit("a b", { dimensions: ["a b"] })))
-    throws(() => Quantity.makeUnit(EUR, 0.5), (error) => {
-      assertTrue(Quantity.isQuantityError(error))
-    })
+    throws(() => Quantity.makeUnit(EUR, 0.5), isMismatch)
+  })
+
+  it("reads and writes quantities as text", () => {
+    assertTrue(Equal.equals(q("1.5 k€"), euros("1500")))
+    assertTrue(Equal.equals(q("3"), Quantity.make(BigDecimal.fromBigInt(3n), Quantity.one)))
+    for (const input of ["", "1.5  k€", "k€", "1.5 k€ x", "x k€"]) {
+      assertTrue(Result.isFailure(Quantity.parse(input, finance)), input)
+    }
+    const write = Quantity.formatWith(finance)
+    strictEqual(Result.getOrThrow(write(q("2 k€"))), "2 k€")
+    strictEqual(Result.getOrThrow(write(q("1.5 k€/seat"))), "1500 EUR·seat^-1")
+    strictEqual(Result.getOrThrow(write(q("25 bp"))), "25 bp")
+    strictEqual(
+      Result.getOrThrow(write(Quantity.make(BigDecimal.fromBigInt(5n), Quantity.makeUnit(EUR, 6)))),
+      "5000000 EUR"
+    )
+    strictEqual(Result.getOrThrow(write(Quantity.make(BigDecimal.fromBigInt(7n), Quantity.one))), "7")
+    assertTrue(
+      Result.isFailure(write(Quantity.make(BigDecimal.fromBigInt(1n), Quantity.makeUnit(Dimension.make("kg")))))
+    )
+  })
+
+  it("writes text that reads back as an equal quantity", () => {
+    const arb = fc.record({
+      amount: fc.bigInt({ min: -(10n ** 12n), max: 10n ** 12n }),
+      decimals: fc.integer({ min: 0, max: 4 }),
+      exponents: fc.dictionary(fc.constantFrom("EUR", "m", "seat"), fc.integer({ min: -2, max: 2 })),
+      scale: fc.integer({ min: -4, max: 4 })
+    }).map(({ amount, decimals, exponents, scale }) =>
+      Quantity.make(BigDecimal.make(amount, decimals), Quantity.makeUnit(Dimension.fromExponents(exponents), scale))
+    )
+    fc.assert(fc.property(arb, (quantity) => {
+      const text = Result.getOrThrow(Quantity.formatWith(quantity, finance))
+      assertTrue(Equal.equals(Quantity.parseUnsafe(text, finance), quantity), text)
+    }))
   })
 
   it("compares quantities by denoted value", () => {
-    const a = q("1.5", "k€")
-    const b = q("1500", "€")
+    const a = euros("1.5", 3)
+    const b = euros("1500")
     assertTrue(Equal.equals(a, b))
     strictEqual(Hash.hash(a), Hash.hash(b))
-    assertTrue(!Equal.equals(q("1", "m"), q("1", "l")))
-    assertTrue(!Equal.equals(q("1", "€"), q("2", "€")))
+    assertFalse(Equal.equals(q("1 m"), q("1 l")))
+    assertFalse(Quantity.equals(euros("1"), euros("2")))
     strictEqual(Quantity.format(a), "1.5 EUR×10^3")
   })
 
+  it("refines quantities known only at runtime", () => {
+    const price = q("12 k€")
+    assertTrue(Result.isSuccess(Quantity.refine(price, EUR)))
+    const failure = Quantity.refine(price, Dimension.make("m"))
+    assertTrue(Result.isFailure(failure))
+    strictEqual(failure.failure.message, "dimension mismatch: EUR and m")
+    assertTrue(Quantity.hasDimension(EUR)(price))
+    assertFalse(Quantity.hasDimension(EUR)(q("1 m")))
+  })
+
   it("converts exactly between units of one dimension", () => {
-    const euros = Result.getOrThrow(Quantity.convert(q("1.25", "k€"), unit("€")))
-    strictEqual(BigDecimal.format(euros.amount), "1250")
-    const rate = Result.getOrThrow(Quantity.convert(q("0.25", "%"), unit("bp")))
-    strictEqual(BigDecimal.format(rate.amount), "25")
-    assertTrue(Result.isFailure(Quantity.convert(q("1", "€"), unit("m"))))
+    strictEqual(BigDecimal.format(Quantity.convert(euros("1.25", 3), Quantity.makeUnit(EUR)).amount), "1250")
+    strictEqual(BigDecimal.format(Quantity.convert(q("0.25 %"), unit("bp")).amount), "25")
+    throws(() => Quantity.convert(q("1 €"), unit("m")), isMismatch)
   })
 
   it("adds and subtracts in the first operand's unit", () => {
-    const total = Result.getOrThrow(Quantity.sum(q("1", "k€"), q("250", "€")))
-    strictEqual(Quantity.format(total), "1.25 EUR×10^3")
-    const rest = Result.getOrThrow(Quantity.subtract(q("1", "k€"), q("250", "€")))
-    strictEqual(Quantity.format(rest), "0.75 EUR×10^3")
-    const mismatch = Quantity.sum(q("1", "€"), q("1", "m"))
-    assertTrue(Result.isFailure(mismatch))
-    strictEqual(mismatch.failure.message, "dimension mismatch: EUR and m")
-    assertTrue(Equal.equals(Quantity.negate(q("2", "€")), q("-2", "€")))
+    strictEqual(Quantity.format(Quantity.sum(euros("1", 3), euros("250"))), "1.25 EUR×10^3")
+    strictEqual(Quantity.format(Quantity.subtract(euros("1", 3), euros("250"))), "0.75 EUR×10^3")
+    throws(() => Quantity.sum(q("1 €"), q("1 m")), (error) => {
+      assertTrue(Quantity.isQuantityError(error))
+      strictEqual(error.message, "dimension mismatch: EUR and m")
+    })
+    throws(() => Quantity.subtract(q("1 €"), q("1 m")), isMismatch)
+    assertTrue(Equal.equals(Quantity.negate(euros("2")), euros("-2")))
   })
 
   it("multiplies and divides amounts with their units", () => {
-    strictEqual(Quantity.format(Quantity.multiply(q("40", "€/seat"), q("12", "seat"))), "480 EUR")
-    const perSeat = Quantity.divide(q("480", "€"), q("12", "seat"))
-    assertTrue(perSeat._tag === "Some" && Equal.equals(perSeat.value, q("40", "€/seat")))
-    assertNone(Quantity.divide(q("1", "€"), q("0", "seat")))
+    strictEqual(Quantity.format(Quantity.multiply(q("40 €/seat"), q("12 seat"))), "480 EUR")
+    const perSeat = Quantity.divide(q("480 €"), q("12 seat"))
+    assertTrue(perSeat._tag === "Some" && Equal.equals(perSeat.value, q("40 €/seat")))
+    assertNone(Quantity.divide(q("1 €"), q("0 seat")))
+  })
+
+  it("orders quantities by dimension, then by value", () => {
+    const sorted = Array.sort([q("1 k€"), q("2 m"), q("999 €"), q("1 m"), q("1000 €")], Quantity.Order)
+    strictEqual(sorted.map(Quantity.format).join(", "), "999 EUR, 1 EUR×10^3, 1000 EUR, 1 m, 2 m")
+    strictEqual(Quantity.Order(euros("1", 3), euros("1000")), 0)
+    fc.assert(fc.property(fc.integer(), fc.integer(), (x, y) => {
+      const a = euros(String(x), 1)
+      const b = euros(String(y))
+      strictEqual(Quantity.Order(a, b), Math.sign(x * 10 - y))
+    }))
+  })
+
+  it("compares quantities of one dimension", () => {
+    const small = euros("999")
+    const large = euros("1", 3)
+    assertTrue(Quantity.isLessThan(small, large))
+    assertTrue(Quantity.isLessThanOrEqualTo(large, euros("1000")))
+    assertTrue(Quantity.isGreaterThan(large, small))
+    assertTrue(Quantity.isGreaterThanOrEqualTo(large, euros("1000")))
+    assertFalse(Quantity.isGreaterThan(small, large))
+    strictEqual(Quantity.min(small, large), small)
+    strictEqual(Quantity.max(small, large), large)
+    strictEqual(Quantity.min(large, euros("1000")), large)
+    const range = { minimum: euros("10"), maximum: euros("20") }
+    strictEqual(Quantity.clamp(euros("5"), range), range.minimum)
+    strictEqual(Quantity.clamp(euros("25"), range), range.maximum)
+    assertTrue(Equal.equals(Quantity.clamp(euros("0.015", 3), range), euros("15")))
+    assertTrue(Quantity.between(euros("10"), range))
+    assertFalse(Quantity.between(euros("0.021", 3), range))
+    throws(() => Quantity.isLessThan(q("1 €"), q("1 m")), isMismatch)
+  })
+
+  it("reduces by product and by sum in a unit", () => {
+    const product = Quantity.ReducerMultiply.combineAll([q("40 €/seat"), q("12 seat"), q("50 %")])
+    assertTrue(Equal.equals(product, q("240 €")))
+    assertTrue(Equal.equals(Quantity.ReducerMultiply.combineAll([]), q("1")))
+    const total = Quantity.makeReducerSum(Quantity.makeUnit(EUR, 3)).combineAll([euros("250"), euros("1", 3)])
+    strictEqual(Quantity.format(total), "1.25 EUR×10^3")
+    strictEqual(Quantity.format(Quantity.makeReducerSum(Quantity.makeUnit(EUR)).combineAll([])), "0 EUR")
   })
 })

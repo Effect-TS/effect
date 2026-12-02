@@ -21,9 +21,13 @@ import * as Equ from "./Equivalence.ts"
 import { dual } from "./Function.ts"
 import * as Hash from "./Hash.ts"
 import { type Inspectable, NodeInspectSymbol } from "./Inspectable.ts"
+import * as internal from "./internal/dimension.ts"
+import * as order from "./Order.ts"
 import { type Pipeable, pipeArguments } from "./Pipeable.ts"
 import { hasProperty } from "./Predicate.ts"
+import * as Reducer from "./Reducer.ts"
 import * as Result from "./Result.ts"
+import type * as Types from "./Types.ts"
 
 const TypeId = "~effect/Dimension"
 const DimensionErrorTypeId = "~effect/Dimension/DimensionError"
@@ -54,10 +58,127 @@ const DimensionErrorTypeId = "~effect/Dimension/DimensionError"
  * @category models
  * @since 4.2.1
  */
-export interface Dimension extends Pipeable, Equal.Equal, Inspectable {
-  readonly [TypeId]: typeof TypeId
+export interface Dimension<out D extends Exponents = Exponents> extends Pipeable, Equal.Equal, Inspectable {
+  readonly [TypeId]: { readonly _D: Types.Covariant<D> }
   readonly exponents: ReadonlyArray<readonly [name: string, exponent: number]>
 }
+
+/**
+ * Exponents by base dimension name: the type parameter of `Dimension`.
+ *
+ * **Details**
+ *
+ * A literal type such as `{ readonly EUR: 1; readonly seat: -1 }` tracks a
+ * dimension at compile time. `Exponents` itself stands for a dimension known
+ * only at runtime, such as one parsed from text.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.1
+ */
+export type Exponents = { readonly [name: string]: number }
+
+// Exact integer arithmetic on literal exponents, by tuple length; magnitudes
+// above 64 and non-literal exponents widen to `number`.
+type Tuple<N extends number, T extends Array<0> = []> = T["length"] extends N ? T
+  : T["length"] extends 64 ? Array<0>
+  : Tuple<N, [...T, 0]>
+type IsNegative<N extends number> = `${N}` extends `-${string}` ? true : false
+type Abs<N extends number> = `${N}` extends `-${infer P extends number}` ? P : N
+type Negate<N extends number> = number extends N ? number
+  : N extends 0 ? 0
+  : `${N}` extends `-${infer P extends number}` ? P
+  : `-${N}` extends `${infer M extends number}` ? M
+  : number
+type AsNumber<T> = T extends number ? T : number
+type AsExponents<T> = T extends Exponents ? T : Exponents
+type AddNatural<A extends number, B extends number> = AsNumber<[...Tuple<A>, ...Tuple<B>]["length"]>
+type SubtractNatural<A extends number, B extends number> = Tuple<A> extends [...Tuple<B>, ...infer R] ? R["length"]
+  : Tuple<B> extends [...Tuple<A>, ...infer R] ? Negate<R["length"]>
+  : number
+type Add<A extends number, B extends number> = number extends A ? number
+  : number extends B ? number
+  : IsNegative<A> extends true ? IsNegative<B> extends true ? Negate<AddNatural<Abs<A>, Abs<B>>>
+    : SubtractNatural<B, Abs<A>>
+  : IsNegative<B> extends true ? SubtractNatural<A, Abs<B>>
+  : AddNatural<A, B>
+type Get<A extends Exponents, K> = K extends keyof A ? AsNumber<A[K]> : 0
+type IsWide<A extends Exponents> = string extends keyof A ? true : false
+
+/**
+ * The exponents of a product of two dimensions: exponents add and zeros
+ * drop out.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.1
+ */
+export type Multiply<A extends Exponents, B extends Exponents> = IsWide<A> extends true ? Exponents
+  : IsWide<B> extends true ? Exponents
+  : AsExponents<
+    {
+      readonly [K in keyof A | keyof B as Add<Get<A, K>, Get<B, K>> extends 0 ? never : K]: Add<Get<A, K>, Get<B, K>>
+    }
+  >
+
+/**
+ * The exponents of an inverted dimension: every exponent negated.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.1
+ */
+export type Invert<A extends Exponents> = IsWide<A> extends true ? Exponents
+  : { readonly [K in keyof A]: Negate<A[K]> }
+
+/**
+ * The exponents of a quotient of two dimensions.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.1
+ */
+export type Divide<A extends Exponents, B extends Exponents> = Multiply<A, Invert<B>>
+
+type PowNatural<A extends Exponents, N extends number, Acc extends Exponents = {}, C extends Array<0> = []> =
+  C["length"] extends N ? Acc
+    : C["length"] extends 16 ? Exponents
+    : PowNatural<A, N, AsExponents<Multiply<Acc, A>>, [...C, 0]>
+
+/**
+ * The exponents of a dimension raised to a literal integer power; powers
+ * above 16 in magnitude or not literal widen to `Exponents`.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.1
+ */
+export type Pow<A extends Exponents, N extends number> = number extends N ? Exponents
+  : IsNegative<N> extends true ? Invert<AsExponents<PowNatural<A, Abs<N>>>>
+  : AsExponents<PowNatural<A, N>>
+
+/**
+ * Whether two exponent types denote the same dimension: the same names with
+ * the same exponents.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.1
+ */
+export type IsSame<A extends Exponents, B extends Exponents> = [A] extends [B]
+  ? [B] extends [A] ? [keyof A] extends [keyof B] ? [keyof B] extends [keyof A] ? true : false : false : false
+  : false
+
+/**
+ * Constrains an argument to the dimension `A`, reporting a mismatch at
+ * compile time.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.1
+ */
+export type SameAs<A extends Exponents, B extends Exponents> = IsSame<A, B> extends true ? unknown
+  : { readonly "dimension mismatch": { readonly expected: A; readonly received: B } }
 
 /**
  * Error raised for invalid dimension names, exponents, or text.
@@ -89,8 +210,10 @@ const invalid = (message: string): never => {
 
 type Entries = ReadonlyArray<readonly [string, number]>
 
+const variance = { _D: (_: never) => _ }
+
 const DimensionProto: Omit<Dimension, "exponents"> = {
-  [TypeId]: TypeId,
+  [TypeId]: variance,
   [Equal.symbol](this: Dimension, that: unknown): boolean {
     return isDimension(that) && Equivalence(this, that)
   },
@@ -114,7 +237,7 @@ const DimensionProto: Omit<Dimension, "exponents"> = {
 }
 
 // `exponents` must already be canonical
-const unchecked = (exponents: Entries): Dimension => {
+const unchecked = <D extends Exponents>(exponents: Entries): Dimension<D> => {
   const self = Object.create(DimensionProto)
   self.exponents = exponents
   return self
@@ -122,21 +245,6 @@ const unchecked = (exponents: Entries): Dimension => {
 
 const checkExponent = (exponent: number): number =>
   Number.isSafeInteger(exponent) ? exponent : invalid(`exponent must be a safe integer, received ${exponent}`)
-
-/** @internal */
-export const superscripts: ReadonlyMap<string, string> = new Map([
-  ["⁰", "0"],
-  ["¹", "1"],
-  ["²", "2"],
-  ["³", "3"],
-  ["⁴", "4"],
-  ["⁵", "5"],
-  ["⁶", "6"],
-  ["⁷", "7"],
-  ["⁸", "8"],
-  ["⁹", "9"],
-  ["⁻", "-"]
-])
 
 const reservedName = /[\s·*/^()⁰¹²³⁴⁵⁶⁷⁸⁹⁻]/u
 
@@ -175,7 +283,7 @@ export const isDimension = (u: unknown): u is Dimension => hasProperty(u, TypeId
  * @category constants
  * @since 4.2.1
  */
-export const dimensionless: Dimension = unchecked([])
+export const dimensionless: Dimension<{}> = unchecked([])
 
 /**
  * Creates a base dimension and throws `DimensionError` for an invalid name.
@@ -194,7 +302,8 @@ export const dimensionless: Dimension = unchecked([])
  * @category constructors
  * @since 4.2.1
  */
-export const make = (name: string): Dimension => unchecked([[checkName(name), 1]])
+export const make = <const N extends string>(name: N): Dimension<{ readonly [K in N]: 1 }> =>
+  unchecked([[checkName(name), 1]])
 
 /**
  * Creates a dimension from exponents by name and throws `DimensionError` for
@@ -217,8 +326,10 @@ export const make = (name: string): Dimension => unchecked([[checkName(name), 1]
  * @category constructors
  * @since 4.2.1
  */
-export const fromExponents = (exponents: Readonly<Record<string, number>>): Dimension =>
-  fromEntries(Object.entries(exponents))
+export const fromExponents = <const E extends Exponents>(
+  exponents: E
+): Dimension<{ readonly [K in keyof E as E[K] extends 0 ? never : K]: E[K] }> =>
+  fromEntries(Object.entries(exponents)) as any
 
 // Sums the exponents of repeated names, so `m·m` and `m^2` agree
 const fromEntries = (entries: Entries): Dimension => {
@@ -285,8 +396,8 @@ export const isDimensionless = (self: Dimension): boolean => self.exponents.leng
  * @since 4.2.1
  */
 export const multiply: {
-  (that: Dimension): (self: Dimension) => Dimension
-  (self: Dimension, that: Dimension): Dimension
+  <B extends Exponents>(that: Dimension<B>): <A extends Exponents>(self: Dimension<A>) => Dimension<Multiply<A, B>>
+  <A extends Exponents, B extends Exponents>(self: Dimension<A>, that: Dimension<B>): Dimension<Multiply<A, B>>
 } = dual(2, (self: Dimension, that: Dimension): Dimension => {
   const xs = self.exponents
   const ys = that.exponents
@@ -329,8 +440,8 @@ export const multiply: {
  * @since 4.2.1
  */
 export const pow: {
-  (n: number): (self: Dimension) => Dimension
-  (self: Dimension, n: number): Dimension
+  <const N extends number>(n: N): <A extends Exponents>(self: Dimension<A>) => Dimension<Pow<A, N>>
+  <A extends Exponents, const N extends number>(self: Dimension<A>, n: N): Dimension<Pow<A, N>>
 } = dual(2, (self: Dimension, n: number): Dimension => {
   checkExponent(n)
   if (n === 0) return dimensionless
@@ -345,7 +456,7 @@ export const pow: {
  * @category math
  * @since 4.2.1
  */
-export const invert = (self: Dimension): Dimension => pow(self, -1)
+export const invert = <A extends Exponents>(self: Dimension<A>): Dimension<Invert<A>> => pow(self, -1) as any
 
 /**
  * Divides one dimension by another, subtracting exponents.
@@ -355,8 +466,8 @@ export const invert = (self: Dimension): Dimension => pow(self, -1)
  * @since 4.2.1
  */
 export const divide: {
-  (that: Dimension): (self: Dimension) => Dimension
-  (self: Dimension, that: Dimension): Dimension
+  <B extends Exponents>(that: Dimension<B>): <A extends Exponents>(self: Dimension<A>) => Dimension<Divide<A, B>>
+  <A extends Exponents, B extends Exponents>(self: Dimension<A>, that: Dimension<B>): Dimension<Divide<A, B>>
 } = dual(2, (self: Dimension, that: Dimension): Dimension => multiply(self, invert(that)))
 
 /**
@@ -376,6 +487,54 @@ export const Equivalence: Equ.Equivalence<Dimension> = Equ.make((self, that) => 
   }
   return true
 })
+
+/**
+ * Orders dimensions by their exponents, comparing entries name by name, so
+ * dimensions can be sorted or used as ordered keys.
+ *
+ * **Details**
+ *
+ * The order is total and agrees with `Equivalence`, but it carries no
+ * physical meaning: it only makes sorting deterministic.
+ *
+ * @stability unstable
+ * @category instances
+ * @since 4.2.1
+ */
+export const Order: order.Order<Dimension> = order.make((self, that) => {
+  const xs = self.exponents
+  const ys = that.exponents
+  const length = Math.min(xs.length, ys.length)
+  for (let i = 0; i < length; i++) {
+    const [name, e] = xs[i]
+    const [thatName, thatE] = ys[i]
+    if (name !== thatName) return name < thatName ? -1 : 1
+    if (e !== thatE) return e < thatE ? -1 : 1
+  }
+  return xs.length === ys.length ? 0 : xs.length < ys.length ? -1 : 1
+})
+
+/**
+ * Reducer that multiplies dimensions, starting from `dimensionless`.
+ *
+ * **Example** (The dimension of a product of factors)
+ *
+ * ```ts import.meta.vitest
+ * import { Dimension } from "effect"
+ *
+ * const factors = ["EUR", "seat^-1", "month^-1", "month"].map(Dimension.parseUnsafe)
+ *
+ * Dimension.format(Dimension.ReducerMultiply.combineAll(factors)) // => "EUR·seat^-1"
+ * ```
+ *
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const ReducerMultiply: Reducer.Reducer<Dimension> = Reducer.make<Dimension>(
+  (self, that) => multiply(self, that),
+  dimensionless
+)
 
 /**
  * Checks whether two dimensions have the same exponents.
@@ -412,9 +571,8 @@ export const format = (self: Dimension): string =>
     ? "1"
     : self.exponents.map(([name, e]) => e === 1 ? name : `${name}^${e}`).join("·")
 
-/** @internal */
-export const parseExponent = (input: string): number =>
-  /^-?\d+$/.test(input) ? checkExponent(Number(input)) : invalid(`invalid exponent ${JSON.stringify(input)}`)
+const parseExponent = (input: string): number =>
+  internal.readExponent(input) ?? invalid(`invalid exponent ${JSON.stringify(input)}`)
 
 const parseEntry = (input: string): readonly [string, number] => {
   const parts = input.split("^")
