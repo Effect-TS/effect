@@ -267,16 +267,8 @@ export const trackSwipe = (
       swiping = false
     }
     const start = () => {
-      const { directions, distance, lock, resistance, velocity, velocityType } = current
-      style.touchAction = touchActionOf(directions) ?? touchAction
-      unswipe = swipe(
-        node,
-        directions,
-        movementX,
-        movementY,
-        onSwipe,
-        { distance, velocity, lock, velocityType, resistance }
-      )
+      style.touchAction = touchActionOf(current.directions) ?? touchAction
+      unswipe = swipe(node, current.directions, movementX, movementY, onSwipe, current)
     }
     return Effect.acquireRelease(
       Effect.sync(start).pipe(

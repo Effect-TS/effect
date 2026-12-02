@@ -206,7 +206,8 @@ export const swipe = (
       }
       record(samples, point, moved.timeStamp)
       if (horizontal === undefined) {
-        if (Math.max(Math.abs(point.x), Math.abs(point.y)) < lock) {
+        const travel = Math.max(Math.abs(point.x), Math.abs(point.y))
+        if (travel === 0 || travel < lock) {
           return
         }
         horizontal = Math.abs(point.x) >= Math.abs(point.y)

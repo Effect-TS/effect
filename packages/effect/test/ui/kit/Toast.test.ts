@@ -131,11 +131,11 @@ const press = (target: EventTarget, key: string) => {
 }
 
 let time = 100
-const pointer = (target: EventTarget, type: string, x: number, buttons = 1) => {
+const pointer = (target: EventTarget, type: string, x: number, buttons = 1, y = 0) => {
   time += 16
   const event = new PointerEvent(type, {
     clientX: x,
-    clientY: 0,
+    clientY: y,
     pointerId: 1,
     button: 0,
     buttons,
@@ -720,7 +720,7 @@ describe("ToastProvider", { concurrent: false }, () => {
 
   it.effect("swipeLock, swipeVelocityType and swipeResistance configure lock, speed and resistance", () =>
     Effect.gen(function*() {
-      const { byId } = yield* mountPage(0, {
+      const { byId, root } = yield* mountPage(0, {
         swipeDirections: ["right"],
         swipeDistance: 45,
         swipeVelocity: 0.11,
@@ -770,6 +770,20 @@ describe("ToastProvider", { concurrent: false }, () => {
       release(t2, 8)
       yield* tick
       assert.strictEqual(dismissed(), "t2")
+
+      // swipeLock: 0 with a vertical direction ignores a stationary move before locking.
+      root.setProps({ timeout: 0, swipeDirections: ["up"], swipeLock: 0 })
+      post.click()
+      yield* tick
+      const t3 = byId("t3")!
+      pointer(t3, "pointerdown", 0)
+      pointer(t3, "pointermove", 0)
+      pointer(t3, "pointermove", 0, 1, -45)
+      yield* tick
+      assert.strictEqual(t3.style.getPropertyValue("--toast-swipe-movement-y"), "-45px")
+      pointer(t3, "pointerup", 0, 0, -45)
+      yield* tick
+      assert.strictEqual(dismissed(), "t3")
     }))
 })
 
