@@ -340,3 +340,98 @@ describe("Quantity vocabularies with derived dimensions", () => {
     void (() => Quantity.vocabulary({ m: {}, "m·s^-1": { x: 0 } }))
   })
 })
+
+describe("Quantity compound amounts with factors", () => {
+  const Imperial = Quantity.vocabulary({
+    m: { km: 3, yd: "0.9144", ft: "0.3048", in: "0.0254" },
+    s: { h: "3600", min: "60" }
+  })
+  const compound = Quantity.codec(Imperial, { read: { compound: true } })
+  const read = (text: string) => Quantity.decodeUnsafe(text, Imperial)
+  const units = ["km", "m", "yd", "ft", "in"] as const
+  const value: Record<string, number> = { km: 1000, m: 1, yd: 0.9144, ft: 0.3048, in: 0.0254 }
+
+  it("reads parts in decreasing units, ordered by their factors, as their exact sum", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...units), fc.constantFrom(...units), fc.nat(1000), fc.nat(1000), (a, b, x, y) => {
+        const result = Quantity.decode(`${x} ${a} ${y} ${b}`, compound)
+        strictEqual(Result.isSuccess(result), value[a] > value[b])
+        if (Result.isSuccess(result)) {
+          const length = (text: string) => Result.getOrThrow(Quantity.refine(read(text), Dimension.make("m")))
+          assertTrue(Quantity.equals(result.success, Quantity.sum(length(`${x} ${a}`), length(`${y} ${b}`))))
+        }
+      })
+    )
+    assertTrue(Quantity.equals(Quantity.decodeUnsafe("5 ft 10 in", compound), read("70 in")))
+    strictEqual(
+      Quantity.formatUnit(Quantity.decodeUnsafe("5 ft 10 in", compound).unit),
+      Quantity.formatUnit(Imperial.units.in)
+    )
+    assertTrue(Quantity.equals(Quantity.decodeUnsafe("-1 h 30 min", compound), read("-90 min")))
+  })
+})
+
+describe("Quantity reads what people write, and nothing ambiguous", () => {
+  const V = Quantity.vocabulary({
+    m: { km: 3, "µm": -6 },
+    s: { min: "60", h: "3600" },
+    kg: {},
+    "kg·m^2·s^-3": { W: 0, kW: 3 }
+  })
+  const lenient = Quantity.codec(V, {})
+  const strict = Quantity.codec(V, { read: Quantity.readings.strict })
+  const fractions = Quantity.codec(V, { fractions: true })
+  const products = Quantity.codec(V, { read: { spaceProduct: true } })
+  const ok = (text: string, codec: Quantity.Decoder) => Result.isSuccess(Quantity.decode(text, codec))
+  const same = (a: string, b: string, codec: Quantity.Decoder = fractions) =>
+    assertTrue(Quantity.equals(Quantity.decodeUnsafe(a, codec), Quantity.decodeUnsafe(b, codec)))
+
+  it("reads mixed numbers and fraction characters as exact fractions", () => {
+    const characters: ReadonlyArray<readonly [string, number, number]> = [["½", 1, 2], ["⅓", 1, 3], ["¾", 3, 4], [
+      "⅛",
+      1,
+      8
+    ]]
+    fc.assert(
+      fc.property(
+        fc.nat(1000),
+        fc.integer({ min: 1, max: 99 }),
+        fc.integer({ min: 2, max: 99 }),
+        fc.constantFrom(...characters),
+        (w, n, d, [c, cn, cd]) => {
+          same(`${w} ${n}/${d} h`, `${w * d + n}/${d} h`)
+          same(`${w}${c} h`, `${w * cd + cn}/${cd} h`)
+          same(`-${w}${c} h`, `-${w * cd + cn}/${cd} h`)
+        }
+      )
+    )
+    same("½ h", "30 min")
+    // not read unless fractions are
+    assertFalse(ok("1 1/2 h", lenient))
+    assertFalse(ok("½ h", lenient))
+    // `5 1/m` stays five per metre, not a mixed number
+    same("5 1/m", "5 m^-1")
+  })
+
+  it("reads a space between units as their product, when asked", () => {
+    const units = ["m", "km", "s", "h", "kg", "kW"] as const
+    fc.assert(fc.property(fc.constantFrom(...units), fc.constantFrom(...units), fc.nat(1000), (a, b, x) => {
+      fc.pre(a !== b)
+      same(`${x} ${a} ${b}`, `${x} ${a}·${b}`, products)
+      assertFalse(ok(`${x} ${a} ${b}`, lenient))
+      assertFalse(ok(`${x} ${a} ${b}`, strict))
+    }))
+    same("9.81 m s^-2", "9.81 m/s^2", products)
+    same("5 kW h", "18000 kW·s", products)
+    // never a compound amount, nor a prefix apart from its unit
+    assertFalse(ok("1 km 200 m", products))
+    assertFalse(ok("1.5 k m", products))
+  })
+
+  it("reads the micro sign and the Greek mu alike, and an en dash as a minus", () => {
+    same("5 μm", "5 µm", lenient)
+    strictEqual(Result.getOrThrow(Quantity.encode(Quantity.decodeUnsafe("5 μm", lenient), V)), "5 µm")
+    same("–5 m", "-5 m", lenient)
+    assertFalse(ok("–5 m", strict))
+  })
+})

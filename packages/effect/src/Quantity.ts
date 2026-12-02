@@ -992,6 +992,11 @@ const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
     }
   }
   for (const name of dimensions) names.push([name, tokens.get(name)!])
+  // The micro sign and the Greek mu are one prefix to readers: each spelling reads, the declared one is written
+  for (const [symbol, unit] of names) {
+    const other = symbol.includes("µ") ? symbol.replaceAll("µ", "μ") : symbol.replaceAll("μ", "µ")
+    if (other !== symbol && !tokens.has(other)) tokens.set(other, unit)
+  }
   return new Lexicon(dimensions, tokens, names, plain)
 }
 
@@ -1103,12 +1108,18 @@ type NotInteger<V> = {
 }[keyof V]
 
 // A factor written as text: a positive decimal or fraction of digits
+type IsFactor<S extends string> = S extends `${infer N}/${infer D}` ?
+  [AllDigits<N>, AllDigits<D>] extends [true, true] ?
+    D extends `${"0"}${string}` ? false : N extends `${"0"}${string}` ? false : true
+  : false
+  : S extends `${infer I}.${infer F}` ? [AllDigits<I>, AllDigits<F>] extends [true, true] ? true : false
+  : AllDigits<S> extends true ? S extends `${"0"}${string}` ? false : true
+  : false
+
 type NotFactor<V> = {
   [K in keyof V]: {
     [S in keyof V[K]]: V[K][S] extends string ? string extends V[K][S] ? never
-      : V[K][S] extends `${string}${"-" | "+" | "e" | "E" | " " | "_" | "n"}${string}` ? S & string
-      : V[K][S] extends "0" | `0/${string}` | `${string}/0` | `${string}.` | `.${string}` ? S & string
-      : V[K][S] extends `${bigint}/${bigint}` | `${bigint}.${bigint}` | `${bigint}` ? never
+      : IsFactor<V[K][S]> extends true ? never
       : S & string
       : never
   }[keyof V[K]]
@@ -1521,7 +1532,7 @@ export type DecoderOptions = Pick<CodecOptions, keyof Marks | "read">
  * - `attachedUnit`: a unit with no space before it, `5€`, when the codec
  *   writes one.
  * - `lookalikes`: any space for a space group separator, `’` for `'`, and
- *   the reverse.
+ *   the reverse; an en dash `–` for a minus sign.
  * - `ungrouped`: integer digits without group separators when the codec
  *   groups them.
  * - `unitless`: an amount alone, read as dimensionless.
@@ -1536,11 +1547,17 @@ export type DecoderOptions = Pick<CodecOptions, keyof Marks | "read">
  *   with any two symbols differing only by case does not compile, even of one
  *   unit, as `L` and `l`: types cannot tell. Off in both predefined readings.
  * - `compound`: an amount in parts of one dimension, units decreasing,
- *   `1 km 200 m`, read as their exact sum in the last unit; a sign only before
- *   the first part. Off in both predefined readings.
+ *   `1 km 200 m`, `5 ft 10 in`, read as their exact sum, in the last unit when
+ *   the other parts convert into it exactly (else in one that holds the sum
+ *   exactly); a sign only before the first part. Off in both predefined
+ *   readings.
  * - `fractions`: an amount written as a fraction of integers, `1/60 h`,
- *   read exactly as `1` of the unit divided by `60`; always read when the
- *   codec writes fractions. Off in both predefined readings.
+ *   read exactly as `1` of the unit divided by `60`, also as a mixed number
+ *   (`1 1/2 h`) or with a fraction character (`½ h`, `1½ h`); always read
+ *   when the codec writes fractions. Off in both predefined readings.
+ * - `spaceProduct`: a space between units as their product, as the SI
+ *   allows: `9.81 m s^-2`, `5 kW h`. Off in both predefined readings, since
+ *   it also reads a repeated symbol (`5 € €`) as a product.
  * - `excessDecimals`: what to do with more decimals than the codec's
  *   precision writes for the dimension, in the unit written: `"keep"` them
  *   (exact, the default), `"reject"` the text, or `"round"` them by the
@@ -1572,6 +1589,7 @@ export interface ReadOptions {
   readonly anyCase?: boolean | undefined
   readonly compound?: boolean | undefined
   readonly fractions?: boolean | undefined
+  readonly spaceProduct?: boolean | undefined
   readonly maximumExponent?: number | undefined
   readonly maximumLength?: number | undefined
 }
@@ -1637,6 +1655,7 @@ export const readings: {
     anyCase: false,
     compound: false,
     fractions: false,
+    spaceProduct: false,
     maximumExponent: 1000,
     maximumLength: 1000
   },
@@ -1659,6 +1678,7 @@ export const readings: {
     anyCase: false,
     compound: false,
     fractions: false,
+    spaceProduct: false,
     maximumExponent: 1000,
     maximumLength: 1000
   }
@@ -1676,6 +1696,14 @@ export const readings: {
  * - `ch`: `1'234'567.5`
  * - `si`: `1 234 567.5`, grouped with a thin space, as the SI recommends
  * - `in`: `12,34,567.5`, Indian grouping
+ *
+ * **Gotchas**
+ *
+ * The same text can mean different amounts in different notations: `5,000`
+ * is five thousand in `en` and five in `fr` or `de`; `5.000` is five in `en`
+ * and five thousand in `de`. A codec reads its own notation, so read text
+ * with the notation it was written in; when that is unknown, the text is
+ * ambiguous and no reader can settle it.
  *
  * **Example** (French amounts, to the cent)
  *
@@ -2155,7 +2183,7 @@ const spaceClass = "[ \\t\\u00A0\\u202F\\u2009]"
 
 // The amount's pattern for a notation: sign, integer digits, fraction, exponent, then the unit's text
 const amountPattern = ({ decimal, group, grouping, read, space: unitSpace }: Notation): RegExp => {
-  const signs = "\\-" + (read.plus ? "+" : "") + (read.unicodeMinus ? "−" : "")
+  const signs = "\\-" + (read.plus ? "+" : "") + (read.unicodeMinus ? "−" : "") + (read.lookalikes ? "–" : "")
   const separator = group === ""
     ? undefined
     : read.lookalikes && (spaceSeparators as ReadonlyArray<string>).includes(group)
@@ -2279,7 +2307,7 @@ const readSimple = (lexicon: Lexicon, input: string): Quantity | undefined => {
   return withinPrecision(lexicon, unchecked(cached.success, signed, -fraction || 0) as QuantityImpl)
 }
 
-const isSignCode = (c: number): boolean => c === 45 || c === 43 || c === 0x2212
+const isSignCode = (c: number): boolean => c === 45 || c === 43 || c === 0x2212 || c === 0x2013
 const isSuperscriptCode = (c: number): boolean => c === 0xB9 || c === 0xB2 || c === 0xB3 || (c >= 0x2070 && c <= 0x2079)
 // Where an amount starts: a digit, or a decimal separator before one
 const startsAmount = (text: string, i: number): boolean => {
@@ -2406,7 +2434,7 @@ const readCompound = (lexicon: Lexicon, parts: ReadonlyArray<string>, shown: str
   const first = values[0]
   // From the text, so that `-0 km 200 m` is negative
   const head = parts[0].charCodeAt(0)
-  const negative = head === 45 || head === 0x2212
+  const negative = head === 45 || head === 0x2212 || head === 0x2013
   let total = values[values.length - 1]
   for (let i = values.length - 1; i > 0; i--) {
     const smaller = values[i]
@@ -2417,7 +2445,10 @@ const readCompound = (lexicon: Lexicon, parts: ReadonlyArray<string>, shown: str
     if (!Dimension.Equivalence(larger.unit.dimension, smaller.unit.dimension)) {
       return invalid(`the parts of ${JSON.stringify(shown)} are of different dimensions`)
     }
-    if (!(larger.unit.scale > smaller.unit.scale)) {
+    // By their factors, not their scales: a foot and an inch share a scale
+    if (
+      !(compareValues(unchecked(larger.unit, 1, 0) as QuantityImpl, unchecked(smaller.unit, 1, 0) as QuantityImpl) > 0)
+    ) {
       return invalid(`the units of ${JSON.stringify(shown)} must decrease`)
     }
   }
@@ -2446,12 +2477,38 @@ const readSingle = (lexicon: Lexicon, input: string): Quantity => {
 }
 
 // `n/d unit`: `n` of the unit divided by `d`, exactly; undefined when the text is not a fraction
+const vulgarFractions: ReadonlyMap<string, readonly [number, number]> = new Map([
+  ["½", [1, 2]],
+  ["⅓", [1, 3]],
+  ["⅔", [2, 3]],
+  ["¼", [1, 4]],
+  ["¾", [3, 4]],
+  ["⅕", [1, 5]],
+  ["⅖", [2, 5]],
+  ["⅗", [3, 5]],
+  ["⅘", [4, 5]],
+  ["⅙", [1, 6]],
+  ["⅚", [5, 6]],
+  ["⅐", [1, 7]],
+  ["⅛", [1, 8]],
+  ["⅜", [3, 8]],
+  ["⅝", [5, 8]],
+  ["⅞", [7, 8]],
+  ["⅑", [1, 9]],
+  ["⅒", [1, 10]]
+])
+
 const readFraction = (lexicon: Lexicon, input: string): Quantity | undefined => {
-  const match = /^(\s*[-−+]?)(\d+)\/(\d+)(?![\d/])(.*)$/s.exec(input)
+  // A sign, an optional whole part, then `n/d` or a fraction character: `1/3 h`, `1 1/2 h`, `1½ h`, `½ h`
+  const match =
+    /^(\s*[-−–+]?)(?:(\d+)(?:[ \u00A0\u202F](?=\d+\/)|(?=[½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒])))?(?:(\d+)\/(\d+)|([½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒]))(?![\d/])(.*)$/s
+      .exec(input)
   if (match === null) return undefined
-  const [, sign, numerator, denominator, rest] = match
-  const d = BigInt(denominator)
+  const [, sign, whole, n, denominatorText, character, rest] = match
+  const vulgar = character === undefined ? undefined : vulgarFractions.get(character)!
+  const d = BigInt(vulgar === undefined ? denominatorText : vulgar[1])
   if (d === BigInt(0)) return invalid(`a zero denominator in ${JSON.stringify(input)}`)
+  const numerator = BigInt(whole ?? 0) * d + BigInt(vulgar === undefined ? n : vulgar[0])
   const q = readSingle(lexicon, sign + numerator + rest) as QuantityImpl
   const unit = q.unit as UnitImpl
   return unchecked(factoredUnit(unit.dimension, unit.scale, unit.numerator, unit.denominator * d), q.digits, q.exponent)
@@ -2477,7 +2534,7 @@ const readMatched = (lexicon: Lexicon, input: string, shown: string): Quantity =
     : 0
   // Digits straight from the text: a number while it is exact, no BigDecimal on the way
   const magnitude = digits.length <= 15 ? Number(digits) : demote(BigInt(digits))
-  const value = (sign === "-" || sign === "−") && magnitude !== 0 ? negateDigits(magnitude) : magnitude
+  const value = (sign === "-" || sign === "−" || sign === "–") && magnitude !== 0 ? negateDigits(magnitude) : magnitude
   const at = exponent - fraction.length || 0
   if (rest === undefined) {
     return read.unitless
@@ -2553,7 +2610,11 @@ const readUnit = (lexicon: Lexicon, input: string): Unit => {
 }
 
 const readUnitUnbounded = (lexicon: Lexicon, input: string): Unit => {
-  const parts = input.replaceAll("*", "·").split("/")
+  // Spaces between units are products, when the codec reads them so
+  const text = lexicon.notation.read.spaceProduct && /\S\s+\S/.test(input)
+    ? input.trim().replace(/\s+/g, "·")
+    : input
+  const parts = text.replaceAll("*", "·").split("/")
   switch (parts.length) {
     case 1:
       return readProduct(lexicon, parts[0])
