@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect"
+import { Arbitrary, Context, Effect, Layer, Schema } from "effect"
 import { Test } from "effect/testing"
 import { describe, expect, it } from "tstyche"
 
@@ -36,6 +36,36 @@ describe("Test.fn", () => {
     expect(Test.fn).type.not.toBeCallableWith("t", function*() {
       yield* Effect.void
     })
+  })
+})
+
+describe("Test.check and Test.prop", () => {
+  it("draws values of the shape of the arbitraries", () => {
+    Test.check([Schema.Int, Arbitrary.schema(Schema.String)], (values) => {
+      expect(values).type.toBe<[number, string]>()
+    })
+    Test.check({ n: Schema.Int, s: Arbitrary.schema(Schema.String) }, (values) => {
+      expect(values).type.toBe<{ n: number; s: string }>()
+    })
+  })
+
+  it("infers the services of an Effect or generator function property", () => {
+    expect(Test.check([Schema.Int], ([n]) => A.useSync((a) => a.a === n))).type.toBe<
+      Effect.Effect<void, Test.CheckError, A>
+    >()
+    expect(Test.check([Schema.Int], function*([n]) {
+      const a = yield* A
+      return a.a === n
+    })).type.toBe<Effect.Effect<void, Test.CheckError, A>>()
+    expect(Test.prop("p", [Schema.Int], ([n]) => n > 0)).type.toBe<Test.Spec<never>>()
+    expect(Test.prop("p", { n: Schema.Int }, function*({ n }) {
+      yield* B
+      return n > 0
+    })).type.toBe<Test.Spec<B>>()
+  })
+
+  it("rejects a property returning something other than a boolean or nothing", () => {
+    expect(Test.check).type.not.toBeCallableWith([Schema.Int], () => 1)
   })
 })
 

@@ -1,6 +1,19 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Clock, Console, Context, Deferred, Effect, Exit, Layer, Ref, Stream } from "effect"
+import {
+  type Arbitrary,
+  Cause,
+  Clock,
+  Console,
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Layer,
+  Ref,
+  Schema,
+  Stream
+} from "effect"
 
 import {
   Test,
@@ -323,6 +336,63 @@ export const test = Test.suite("Test", [
     Test.test("removes setup beneath", function*() {
       const shared = Test.suite("s", [Test.test("t", Effect.void)]).pipe(Test.beforeAll(Effect.void), Test.ignore)
       assert.strictEqual(shared._tag, "Labeled")
+    })
+  ]),
+  Test.suite("properties", [
+    Test.test("a property that holds passes, drawing tuples and records", function*() {
+      const results = yield* Effect.forEach([
+        Test.prop("tuple", [Schema.Int, Schema.Int], ([a, b]) => a + b === b + a),
+        Test.prop("record", { list: Schema.Array(Schema.Int) }, ({ list }) => {
+          assert.deepStrictEqual([...list].reverse().reverse(), list)
+        }),
+        Test.prop("generator", { n: Schema.Int }, function*({ n }) {
+          return (yield* Effect.succeed(n * 2)) % 2 === 0
+        })
+      ], (spec) => Effect.map(endedOf(spec), (ended) => ended.result._tag))
+      assert.deepStrictEqual(results, ["Succeeded", "Succeeded", "Succeeded"])
+    }),
+    Test.test("a property that does not hold fails with the values it shrank to", function*() {
+      const cases = [
+        Test.prop("returns false", [Schema.Int], ([n]) => n < 10),
+        Test.prop("throws", { n: Schema.Int }, ({ n }) => {
+          assert.isBelow(n, 10)
+        }),
+        Test.prop("fails", { n: Schema.Int }, ({ n }) => n < 10 ? Effect.void : Effect.fail("too big"))
+      ]
+      const shrunk = []
+      const causes = []
+      for (const spec of cases) {
+        const ended = yield* endedOf(spec)
+        assert.strictEqual(ended.result._tag, "Failed")
+        const error = Cause.squash((ended.result as TestResult.Failure).cause)
+        assert.instanceOf(error, Test.CheckError)
+        assert.strictEqual(error.result._tag, "Falsified")
+        assert.match(error.message, /^Property falsified after \d+ run\(s\) and \d+ shrink\(s\)\n/)
+        shrunk.push((error.result as Arbitrary.Falsified<unknown, unknown>).shrunkInput)
+        causes.push(error.cause)
+      }
+      assert.deepStrictEqual(shrunk, [[10], { n: 10 }, { n: 10 }])
+      // what the property failed with, for the input it shrank to
+      assert.isUndefined(causes[0])
+      assert.match(String(causes[1]), /^AssertionError: expected 10 to be below 10/)
+      assert.strictEqual(causes[2], "too big")
+    }),
+    Test.test("the seed of the test replays the values a property drew", function*() {
+      const spec = Test.prop("p", [Schema.Array(Schema.Int)], ([list]) => list.length < 3)
+      const first = yield* endedOf(spec)
+      const seed = TestAnnotation.get(first.annotations, TestAnnotation.seed)
+      assert.isNumber(seed)
+      const replayed = yield* endedOf(spec.pipe(Test.seed(seed!)))
+      const resultOf = (ended: TestEvent.TestEnded) =>
+        (Cause.squash((ended.result as TestResult.Failure).cause) as Test.CheckError).result
+      assert.deepStrictEqual(resultOf(replayed), resultOf(first))
+    }),
+    Test.test("check runs in any test, with the options it is given", function*() {
+      let runs = 0
+      yield* Test.check([Schema.Int], () => {
+        runs++
+      }, { runs: 7 })
+      assert.strictEqual(runs, 7)
     })
   ]),
   Test.suite("eventually", [

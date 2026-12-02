@@ -44,15 +44,18 @@
  * @stability unstable
  * @since 4.1.8
  */
+import * as Arbitrary from "../Arbitrary.ts"
 import * as Cause from "../Cause.ts"
 import * as Clock from "../Clock.ts"
 import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
+import * as Data from "../Data.ts"
 import * as Deferred from "../Deferred.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
 import * as Fiber from "../Fiber.ts"
+import * as Formatter from "../Formatter.ts"
 import { dual, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
 import * as Latch from "../Latch.ts"
@@ -64,6 +67,7 @@ import * as Predicate from "../Predicate.ts"
 import * as PubSub from "../PubSub.ts"
 import * as Queue from "../Queue.ts"
 import * as References from "../References.ts"
+import type * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
 import * as Semaphore from "../Semaphore.ts"
 import * as Supervisor from "../Supervisor.ts"
@@ -628,6 +632,210 @@ export const suite = <const S extends ReadonlyArray<Spec.Any>>(
   label: string,
   children: S
 ): Spec<Spec.Services<S[number]>> => labeled(label, multiple(children))
+
+// -----------------------------------------------------------------------------
+// Properties
+// -----------------------------------------------------------------------------
+
+/**
+ * What a property draws its values from: Schemas, whose `Arbitrary` is
+ * derived (`Arbitrary.schema`), or `Arbitrary` values, in a tuple or a
+ * record.
+ *
+ * @stability unstable
+ * @category properties
+ * @since 4.1.8
+ */
+export type Arbitraries =
+  | ReadonlyArray<Schema.Schema<any> | Arbitrary.Arbitrary<any>>
+  | { readonly [name: string]: Schema.Schema<any> | Arbitrary.Arbitrary<any> }
+
+/**
+ * The values a property draws from {@link Arbitraries}: a tuple or a record
+ * of the same shape.
+ *
+ * @stability unstable
+ * @category properties
+ * @since 4.1.8
+ */
+export type ArbitraryValues<Arbs extends Arbitraries> = {
+  -readonly [K in keyof Arbs]: Arbs[K] extends Schema.Schema<infer A> ? A
+    : Arbs[K] extends Arbitrary.Arbitrary<infer A> ? A
+    : never
+}
+
+/**
+ * A property {@link check} found does not hold: the result of the check
+ * (`Arbitrary.CheckResult`), which is falsified, with the input it shrank to
+ * and the replay to reach it again, exhausted, or a replay that did not
+ * match.
+ *
+ * **Details**
+ *
+ * When the property failed or threw for the input it shrank to, as a failed
+ * assertion does, its `cause` is that failure.
+ *
+ * @stability unstable
+ * @category properties
+ * @since 4.1.8
+ */
+export class CheckError extends Data.TaggedError("CheckError")<{
+  readonly result: Exclude<Arbitrary.CheckResult<unknown, unknown>, Arbitrary.Passed>
+  readonly cause?: unknown
+}> {
+  override get message(): string {
+    const result = this.result
+    if (result._tag !== "Falsified") return Arbitrary.formatCheckFailure(result) ?? result._tag
+    return [
+      `Property falsified after ${result.runs} run(s) and ${result.shrinks} shrink(s)`,
+      `Shrunk input: ${Formatter.format(result.shrunkInput, { space: 2 })}`,
+      ...(result.failure._tag === "ReturnedFalse" ? ["It returned false"] : []),
+      `Replay: ${result.replay}`
+    ].join("\n")
+  }
+}
+
+const toArbitrary = (input: Schema.Schema<any> | Arbitrary.Arbitrary<any>): Arbitrary.Arbitrary<any> =>
+  Arbitrary.isArbitrary(input) ? input : Arbitrary.schema(input as Schema.Schema<any>)
+
+// A property's outcome for some values: it holds when it returns or produces
+// `true` or nothing, and it is falsified by `false`, a failure, a defect such
+// as a failed assertion, or a generator function that throws
+const evaluate = <A>(
+  property: (values: A) => unknown,
+  values: A
+): Effect.Effect<boolean, unknown, any> =>
+  Effect.catchCause(
+    Effect.suspend(() => {
+      const output = property(values)
+      const effect: Effect.Effect<unknown, unknown, any> = Effect.isEffect(output)
+        ? output
+        : Predicate.isIterator(output)
+        ? Effect.gen(() => output as Generator<Effect.Effect<unknown, unknown, any>, unknown, never>)
+        : Effect.succeed(output)
+      return Effect.map(effect, (result) => result !== false)
+    }),
+    (cause) => Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.fail(cause)
+  )
+
+/**
+ * Checks that a property holds for values drawn from `arbitraries`, and
+ * shrinks the first values it does not hold for, as ZIO's `check` does, with
+ * `Arbitrary.checkEffect`.
+ *
+ * **Details**
+ *
+ * - The property is a function of the values, as a tuple or a record of the
+ *   shape of `arbitraries`. It holds when it returns `true` or nothing, or an
+ *   `Effect` or a generator function that produces either. It does not hold
+ *   when it returns `false`, fails, or throws, as a failed assertion does.
+ * - When it does not hold, the check fails with a {@link CheckError}, whose
+ *   message has the values it shrank to and how to replay it
+ *   (`options.replay`).
+ * - The values are drawn from a seed drawn from the current random
+ *   generator, so in a test they come from the test's seed (`TestRandom`):
+ *   {@link seed} replays them. `options` sets the number of runs, shrinks and
+ *   the seed (`Arbitrary.CheckOptions`).
+ * - The property runs again for each value, in the same environment: it
+ *   should not depend on what its earlier runs changed.
+ *
+ * **Example** (Checking a property in a test)
+ *
+ * ```ts
+ * import { Schema } from "effect"
+ * import { Test } from "effect/testing"
+ *
+ * const spec = Test.test("addition commutes", function*() {
+ *   yield* Test.check([Schema.Int, Schema.Int], ([a, b]) => a + b === b + a)
+ * })
+ * ```
+ *
+ * @stability unstable
+ * @category properties
+ * @since 4.1.8
+ */
+export const check: {
+  <const Arbs extends Arbitraries, Eff extends Effect.Effect<any, any, any>>(
+    arbitraries: Arbs,
+    property: (values: ArbitraryValues<Arbs>) => Generator<Eff, boolean | void, never>,
+    options?: Arbitrary.CheckOptions
+  ): Effect.Effect<
+    void,
+    CheckError,
+    [Eff] extends [never] ? never : [Eff] extends [Effect.Effect<infer _A, infer _E, infer R>] ? R : never
+  >
+  <const Arbs extends Arbitraries, E = never, R = never>(
+    arbitraries: Arbs,
+    property: (values: ArbitraryValues<Arbs>) => boolean | void | Effect.Effect<boolean | void, E, R>,
+    options?: Arbitrary.CheckOptions
+  ): Effect.Effect<void, CheckError, R>
+} = (
+  arbitraries: Arbitraries,
+  property: (values: any) => unknown,
+  options?: Arbitrary.CheckOptions
+): Effect.Effect<void, CheckError, any> =>
+  Effect.suspend(() => {
+    const arbitrary = Arbitrary.all(
+      Array.isArray(arbitraries)
+        ? arbitraries.map(toArbitrary)
+        : Object.fromEntries(Object.entries(arbitraries).map(([key, input]) => [key, toArbitrary(input)]))
+    )
+    return Effect.flatMap(
+      Arbitrary.checkEffect(arbitrary, (values) => evaluate(property, values), options),
+      (result) =>
+        result._tag === "Passed"
+          ? Effect.void
+          : Effect.fail(
+            result._tag === "Falsified" && result.failure._tag === "PropertyError"
+              ? new CheckError({ result, cause: Cause.squash(result.failure.error as Cause.Cause<unknown>) })
+              : new CheckError({ result })
+          )
+    )
+  })
+
+/**
+ * Creates a test that checks a property ({@link check}), as `it.prop` does
+ * in `@effect/vitest`.
+ *
+ * **Example** (A property test)
+ *
+ * ```ts
+ * import { Schema } from "effect"
+ * import { Test } from "effect/testing"
+ *
+ * const spec = Test.prop("reversing twice is the same", { list: Schema.Array(Schema.Int) }, ({ list }) => {
+ *   if ([...list].reverse().reverse().join() !== list.join()) throw new Error("not the same")
+ * })
+ * ```
+ *
+ * @stability unstable
+ * @category properties
+ * @since 4.1.8
+ */
+export const prop: {
+  <const Arbs extends Arbitraries, Eff extends Effect.Effect<any, any, any>>(
+    label: string,
+    arbitraries: Arbs,
+    property: (values: ArbitraryValues<Arbs>) => Generator<Eff, boolean | void, never>,
+    options?: Arbitrary.CheckOptions
+  ): Spec<
+    Exclude<
+      [Eff] extends [never] ? never : [Eff] extends [Effect.Effect<infer _A, infer _E, infer R>] ? R : never,
+      Scope.Scope
+    >
+  >
+  <const Arbs extends Arbitraries, E = never, R = never>(
+    label: string,
+    arbitraries: Arbs,
+    property: (values: ArbitraryValues<Arbs>) => boolean | void | Effect.Effect<boolean | void, E, R>,
+    options?: Arbitrary.CheckOptions
+  ): Spec<Exclude<R, Scope.Scope>>
+} = (
+  label: string,
+  arbitraries: Arbitraries,
+  property: (values: any) => any,
+  options?: Arbitrary.CheckOptions
+): Spec<any> => test(label, check(arbitraries, property, options))
 
 // -----------------------------------------------------------------------------
 // Transformations
