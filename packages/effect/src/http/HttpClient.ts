@@ -46,7 +46,7 @@ import * as HttpClientResponse from "./HttpClientResponse.ts"
 import * as HttpIncomingMessage from "./HttpIncomingMessage.ts"
 import * as HttpMethod from "./HttpMethod.ts"
 import * as TraceContext from "./HttpTraceContext.ts"
-import { type ClientPath, CurrentClientPath, urlTemplate } from "./internal/clientPath.ts"
+import { type ClientPath, CurrentClientPath, urlTemplate, withoutTemplate } from "./internal/clientPath.ts"
 import * as tracing from "./internal/tracing.ts"
 import { getWebSource, WebSourceSymbol } from "./internal/webResponse.ts"
 import * as Url from "./Url.ts"
@@ -2224,7 +2224,12 @@ export const followRedirects: {
               // Abort the discarded response to release its connection without reading the body
               return Effect.andThen(
                 Effect.sync(() => responseControllers.get(response)?.abort()),
-                loop(Effect.succeed(nextRequest), redirects + 1)
+                // A redirect hop is a new request, so it does not get the endpoint's url.template
+                Effect.updateService(
+                  loop(Effect.succeed(nextRequest), redirects + 1),
+                  CurrentClientPath,
+                  withoutTemplate
+                )
               )
             }
           )

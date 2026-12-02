@@ -27,7 +27,7 @@ import * as HttpClientError from "../http/HttpClientError.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
 import type * as HttpClientResponse from "../http/HttpClientResponse.ts"
 import * as HttpMethod from "../http/HttpMethod.ts"
-import { type ClientPath, CurrentClientPath } from "../http/internal/clientPath.ts"
+import { type ClientPath, CurrentClientPath, withoutTemplate } from "../http/internal/clientPath.ts"
 import * as MediaType from "../http/internal/mediaType.ts"
 import * as internalUrlParams from "../http/internal/urlParams.ts"
 import * as UrlParams from "../http/UrlParams.ts"
@@ -442,11 +442,17 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
       group: HttpApiGroup.Top,
       endpoint: HttpApiEndpoint.Top,
       request: HttpClientRequest.HttpClientRequest,
+      clientPath: ClientPath,
       middlewareKeys: ReadonlyArray<string>,
       index: number
     ): Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError> {
       if (index === -1) {
-        return httpClient.execute(request) as unknown as Effect.Effect<
+        // Only the endpoint request gets the template, not requests sent by middleware
+        return Effect.provideService(
+          httpClient.execute(request),
+          CurrentClientPath,
+          clientPath
+        ) as unknown as Effect.Effect<
           HttpClientResponse.HttpClientResponse,
           HttpClientError.HttpClientError
         >
@@ -455,14 +461,14 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
         | HttpApiMiddleware.HttpApiMiddlewareClient<any, any, any>
         | undefined
       if (middleware === undefined) {
-        return executeMiddleware(group, endpoint, request, middlewareKeys, index - 1)
+        return executeMiddleware(group, endpoint, request, clientPath, middlewareKeys, index - 1)
       }
       return middleware({
         endpoint,
         group,
         request,
         next(request) {
-          return executeMiddleware(group, endpoint, request, middlewareKeys, index - 1)
+          return executeMiddleware(group, endpoint, request, clientPath, middlewareKeys, index - 1)
         }
       }) as Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>
     }
@@ -605,11 +611,14 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
             group,
             endpoint,
             httpRequest,
+            clientPath,
             middlewareKeys,
             middlewareKeys.length - 1
           )
           const named = redactedNames === undefined ? execute : withRedactedNames(execute, redactedNames)
-          const response = yield* Effect.provideService(named, CurrentClientPath, clientPath)
+          const response = yield* (clientPath.redacted === undefined
+            ? named
+            : Effect.provideService(named, CurrentClientPath, withoutTemplate(clientPath)))
 
           if (request?.responseMode === "response-only") {
             return response

@@ -3,17 +3,18 @@ import * as Redactable from "../../Redactable.ts"
 import { stripSearchAndHash } from "./urlParams.ts"
 
 /**
- * The path of the request a client executes: as declared, with its params
- * filled in, and when it has redacted params, as sent and as recorded in
- * spans and errors.
+ * The path of the request a client executes. `sent` and `redacted` are set
+ * when it has redacted params. `template` and `path`, the declared path and
+ * that path with its params filled in, are set only for the endpoint request
+ * itself.
  *
  * @internal
  */
 export interface ClientPath {
-  readonly template: string
-  readonly path: string
   readonly sent?: string | undefined
   readonly redacted?: string | undefined
+  readonly template?: string | undefined
+  readonly path?: string | undefined
 }
 
 /** @internal */
@@ -49,4 +50,8 @@ export const redactClientPath = (url: string, path: ClientPath): string => {
  * @internal
  */
 export const urlTemplate = (url: string, path: ClientPath | undefined): string | undefined =>
-  path !== undefined && stripSearchAndHash(url).endsWith(path.path) ? path.template : undefined
+  path?.template !== undefined && stripSearchAndHash(url).endsWith(path.path!) ? path.template : undefined
+
+/** @internal */
+export const withoutTemplate = (path: ClientPath | undefined): ClientPath | undefined =>
+  path?.template === undefined ? path : { sent: path.sent, redacted: path.redacted }

@@ -1627,14 +1627,16 @@ describe("HttpApiClient", () => {
       assert.isTrue(exits.every(Exit.hasDies))
     }))
 
-  it.effect("records the declared path template on the endpoint span but not on a redirect to another path", () =>
+  it.effect("records the declared path template only on the endpoint request", () =>
     Effect.gen(function*() {
+      class Auth extends HttpApiMiddleware.Service<Auth>()("Auth") {}
+
       const Api = HttpApi.make("Api").add(
         HttpApiGroup.make("users").add(
           HttpApiEndpoint.get("get", "/users/:id", {
             params: { id: Schema.String }
           })
-        ).prefix("/v1")
+        ).prefix("/v1").middleware(Auth)
       )
 
       const spans: Array<Tracer.NativeSpan> = []
@@ -1650,15 +1652,22 @@ describe("HttpApiClient", () => {
         Effect.succeed(HttpClientResponse.fromWeb(
           request,
           url.hostname === "localhost"
-            ? new Response(null, { status: 302, headers: { location: "http://other/login" } })
+            ? new Response(null, { status: 302, headers: { location: "http://other/tenants/7/v1/users/42" } })
             : new Response(null, { status: 204 })
         ))
       )
 
+      // A helper request whose path ends with the endpoint's path
+      const authLayer = HttpApiMiddleware.layerClient(Auth, ({ next, request }) =>
+        Effect.flatMap(
+          transport.execute(HttpClientRequest.post("http://acl/v1/users/42")),
+          () => next(request)
+        ))
+
       const client = yield* HttpApiClient.makeWith(Api, {
         httpClient: HttpClient.followRedirects(transport),
         baseUrl: "http://localhost/tenants/7"
-      })
+      }).pipe(Effect.provide(authLayer))
 
       yield* client.users.get({ params: { id: "42" }, responseMode: "response-only" }).pipe(
         Effect.provideService(Tracer.Tracer, tracer)
@@ -1670,6 +1679,7 @@ describe("HttpApiClient", () => {
           template: span.attributes.get("url.template")
         })),
         [
+          { name: "POST", template: undefined },
           { name: "GET /v1/users/:id", template: "/v1/users/:id" },
           { name: "GET", template: undefined }
         ]
