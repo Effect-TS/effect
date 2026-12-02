@@ -1200,7 +1200,7 @@ export const Popover = Html.component({
             )
             : viewport
         })
-        const popup = p.part(dialog.popup, (b) => {
+        const popupPart = p.part(dialog.popup, (b) => {
           const popup = placed(b).attr("data-instant", instant)
           return dialog.mounted
             ? popup.onMount(
@@ -1259,7 +1259,7 @@ export const Popover = Html.component({
                 instant
               )
           ),
-          popup,
+          popup: popupPart,
           arrow,
           viewport: viewportPart,
           title: dialog.title,
