@@ -254,6 +254,57 @@ describe("Quantity profiles", () => {
     })
   })
 
+  describe("precision", () => {
+    const meters = (amount: string) =>
+      Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(Dimension.make("m")))
+    const V = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, m: {}, "1": { "%": -2 } })
+
+    it("sets a precision per dimension, writing the others exactly", () => {
+      const p = Quantity.profile(V, {
+        precision: { EUR: { scale: 2, mode: "half-even" }, m: { scale: 3, mode: "floor" } }
+      })
+      strictEqual(write(euros("2.345"), p), "2.34 €")
+      strictEqual(write(meters("1.23456"), p), "1.234 m")
+      strictEqual(write(Quantity.parseUnsafe("12.345 %", V), p), "12.345 %")
+    })
+
+    it("keeps between a minimum and a maximum of decimals", () => {
+      const p = Quantity.profile(V, { precision: { scale: 4, minimum: 2, mode: "half-even" } })
+      strictEqual(write(euros("2"), p), "2.00 €")
+      strictEqual(write(euros("2.5"), p), "2.50 €")
+      strictEqual(write(euros("2.125"), p), "2.125 €")
+      strictEqual(write(euros("2.123456"), p), "2.1235 €")
+      strictEqual(write(euros("-0.00004"), p), "0.00 €")
+      strictEqual(
+        write(euros("1200", 0), Quantity.profile(V, { precision: { scale: 2, minimum: 0, mode: "half-even" } })),
+        "1200 €"
+      )
+    })
+
+    it("reads excess decimals as told: keep, reject, or round", () => {
+      const precision = { EUR: { scale: 2, mode: "half-even" } } as const
+      const keep = Quantity.profile(V, { precision })
+      const reject = Quantity.profile(V, { precision, read: { excessDecimals: "reject" } })
+      const round = Quantity.profile(V, { precision, read: { excessDecimals: "round" } })
+      reads("2.345 €", keep, euros("2.345"))
+      rejects("2.345 €", reject)
+      reads("2.34 €", reject, euros("2.34"))
+      reads("2.345 €", round, euros("2.34"))
+      reads("2.355 €", round, euros("2.36"))
+      // in the unit written: k€ to the cent of a k€
+      reads("1.234 k€", round, euros("1.23", 3))
+      // dimensions without a precision are read exactly
+      reads("1.23456 m", reject, meters("1.23456"))
+    })
+
+    it("refuses inconsistent precisions", () => {
+      throws(() => Quantity.profile(V, { precision: { scale: 2, minimum: 3, mode: "half-even" } }), isQuantityError)
+      throws(() => Quantity.profile(V, { precision: { scale: 1.5, mode: "half-even" } }), isQuantityError)
+      throws(() => Quantity.profile(V, { precision: { "m s": { scale: 2, mode: "half-even" } } }), isQuantityError)
+      throws(() => Quantity.profile(V, { read: { excessDecimals: "drop" } } as any), isQuantityError)
+    })
+  })
+
   describe("consistency", () => {
     it("refuses a profile whose separators collide", () => {
       throws(() => Quantity.profile(Billing, { decimal: ",", group: "," } as any), isQuantityError)

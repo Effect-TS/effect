@@ -718,7 +718,7 @@ const definitionOf = (lexicon: Lexicon): { [dimension: string]: { [symbol: strin
 const sameNotation = (x: Notation, y: Notation): boolean =>
   x === y || (
     x.decimal === y.decimal && x.group === y.group && x.space === y.space &&
-    x.precision?.scale === y.precision?.scale && x.precision?.mode === y.precision?.mode &&
+    (x.precision === y.precision || JSON.stringify(x.precision) === JSON.stringify(y.precision)) &&
     (x.unit === y.unit || JSON.stringify(x.unit) === JSON.stringify(y.unit)) &&
     (x.read === y.read || JSON.stringify(x.read) === JSON.stringify(y.read))
   )
@@ -832,7 +832,9 @@ const roundingModes: ReadonlyArray<BigDecimal.RoundingMode> = [
  *   any space for a space, and `'` or `’` for an apostrophe.
  * - `space`: what separates the amount from its unit, `" "` by default.
  * - `precision`: when set, writing rounds to `scale` decimal places by
- *   `mode` and pads to them; otherwise amounts are written exactly.
+ *   `mode`, then keeps at least `minimum` of them (all, by default); one
+ *   precision for every dimension, or one per dimension, keyed as in `unit`.
+ *   Dimensions without one are written exactly.
  * - `unit`: which unit to write in: `"as-is"` (the default), `"compact"`
  *   (as `toCompact`), `"base"` (the dimension's base unit), or a symbol to
  *   prefer per dimension, such as `{ EUR: "k€" }`.
@@ -845,7 +847,7 @@ export interface ProfileOptions<Units = { readonly [token: string]: Unit }> {
   readonly decimal?: "." | "," | undefined
   readonly group?: typeof groupSeparators[number] | undefined
   readonly space?: typeof unitSeparators[number] | undefined
-  readonly precision?: Rounding | undefined
+  readonly precision?: Precision | { readonly [dimension: string]: Precision } | undefined
   readonly unit?: "as-is" | "compact" | "base" | { readonly [dimension: string]: keyof Units & string } | undefined
   readonly read?: ReadOptions | undefined
 }
@@ -872,6 +874,10 @@ export interface ProfileOptions<Units = { readonly [token: string]: Unit }> {
  * - `ungrouped`: integer digits without group separators when the profile
  *   groups them.
  * - `unitless`: an amount alone, read as dimensionless.
+ * - `excessDecimals`: what to do with more decimals than the profile's
+ *   precision writes for the dimension, in the unit written: `"keep"` them
+ *   (exact, the default), `"reject"` the text, or `"round"` them by the
+ *   precision's mode.
  * - `maximumExponent`: the largest exponent, in absolute value, read in
  *   `e` or `×10` form; larger ones fail rather than build huge numbers.
  * - `maximumLength`: the longest text read, in characters.
@@ -881,6 +887,7 @@ export interface ProfileOptions<Units = { readonly [token: string]: Unit }> {
  * @since 4.2.1
  */
 export interface ReadOptions {
+  readonly excessDecimals?: "keep" | "reject" | "round" | undefined
   readonly scientific?: boolean | undefined
   readonly timesTen?: boolean | undefined
   readonly plus?: boolean | undefined
@@ -897,11 +904,25 @@ export interface ReadOptions {
   readonly maximumLength?: number | undefined
 }
 
+/**
+ * How many decimals a profile writes: rounded to `scale` places by `mode`,
+ * then trailing zeros dropped down to `minimum` places (none dropped by
+ * default).
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface Precision extends Rounding {
+  readonly minimum?: number | undefined
+}
+
 type Reading = { readonly [K in keyof ReadOptions]-?: Exclude<ReadOptions[K], undefined> }
 
 /**
  * Predefined reading options: `lenient`, the default, reads what people
- * type; `strict` reads only what the profile writes. Both bound exponents to
+ * type; `strict` reads only what the profile writes, refusing excess
+ * decimals. Both bound exponents to
  * 1000 and texts to 1000 characters.
  *
  * **Example** (Reading only the written form)
@@ -923,6 +944,7 @@ type Reading = { readonly [K in keyof ReadOptions]-?: Exclude<ReadOptions[K], un
  */
 export const readings: { readonly lenient: Reading; readonly strict: Reading } = {
   lenient: {
+    excessDecimals: "keep",
     scientific: true,
     timesTen: true,
     plus: true,
@@ -939,6 +961,7 @@ export const readings: { readonly lenient: Reading; readonly strict: Reading } =
     maximumLength: 1000
   },
   strict: {
+    excessDecimals: "reject",
     scientific: false,
     timesTen: false,
     plus: false,
@@ -996,7 +1019,7 @@ interface Notation {
   readonly decimal: "." | ","
   readonly group: string
   readonly space: string
-  readonly precision: Rounding | undefined
+  readonly precision: Precision | { readonly [dimension: string]: Precision } | undefined
   readonly unit: "as-is" | "compact" | "base" | { readonly [dimension: string]: string }
   readonly read: Reading
 }
@@ -1008,6 +1031,20 @@ const plain: Notation = {
   precision: undefined,
   unit: "as-is",
   read: readings.lenient
+}
+
+const isPrecision = (value: unknown): value is Precision =>
+  typeof value === "object" && value !== null && typeof (value as Precision).mode === "string"
+
+const dimensionKey = (dimension: Dimension.Dimension): string =>
+  Dimension.isDimensionless(dimension) ? dimensionlessKey : Dimension.format(dimension)
+
+// The precision a notation writes a dimension with, if any
+const precisionFor = (notation: Notation, dimension: Dimension.Dimension): Precision | undefined => {
+  const precision = notation.precision
+  if (precision === undefined || isPrecision(precision)) return precision
+  const key = dimensionKey(dimension)
+  return Object.hasOwn(precision, key) ? precision[key] : undefined
 }
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -1055,6 +1092,17 @@ const readExponentText = (text: string, maximum: number): number => {
   return exponent
 }
 
+// Applies the reading option for decimals beyond the precision, in the unit written
+const withinPrecision = (lexicon: Lexicon, self: QuantityImpl): Quantity => {
+  const excess = lexicon.notation.read.excessDecimals
+  if (excess === "keep") return self
+  const precision = precisionFor(lexicon.notation, self.unit.dimension)
+  if (precision === undefined || strip(self.digits, self.exponent) >= -precision.scale) return self
+  if (excess === "reject") return invalid(`more than ${precision.scale} decimals`)
+  const digits = divideShifted(self.digits, self.exponent + precision.scale, 1, precision.mode)
+  return unchecked(self.unit, digits, -precision.scale)
+}
+
 const readAmount = (lexicon: Lexicon, input: string): Quantity => {
   const read = lexicon.notation.read
   if (input.length > read.maximumLength) {
@@ -1081,11 +1129,11 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
   const at = exponent - fraction.length || 0
   if (rest === undefined) {
     return read.unitless
-      ? unchecked(one, value, at)
+      ? withinPrecision(lexicon, unchecked(one, value, at) as QuantityImpl)
       : invalid(`expected a unit after the amount in ${JSON.stringify(input)}`)
   }
   const unit = attempt(() => readUnit(lexicon, rest))
-  if (Result.isSuccess(unit)) return unchecked(unit.success, value, at)
+  if (Result.isSuccess(unit)) return withinPrecision(lexicon, unchecked(unit.success, value, at) as QuantityImpl)
   // What looks like more of the amount is reported as such, not as an unknown unit
   if (/^[\d.,'’]/.test(rest)) {
     const hint = /^\d/.test(rest) && lexicon.notation.group === "" ? ": digit groups need a profile with grouping" : ""
@@ -1145,7 +1193,13 @@ const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
   for (const [key, value] of Object.entries(notation.read)) {
     const bound = key === "maximumExponent" || key === "maximumLength"
     if (!(key in readings.lenient)) fail(`unknown reading option ${JSON.stringify(key)}`)
-    if (bound ? !(Number.isSafeInteger(value) && (value as number) >= 0) : typeof value !== "boolean") {
+    if (
+      key === "excessDecimals"
+        ? value !== "keep" && value !== "reject" && value !== "round"
+        : bound
+        ? !(Number.isSafeInteger(value) && (value as number) >= 0)
+        : typeof value !== "boolean"
+    ) {
       fail(`invalid reading option ${key}: ${JSON.stringify(value)}`)
     }
   }
@@ -1161,10 +1215,25 @@ const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
   if (!(unitSeparators as ReadonlyArray<string>).includes(notation.space)) {
     fail(`invalid space ${JSON.stringify(notation.space)}`)
   }
-  if (notation.precision !== undefined) {
-    if (!Number.isSafeInteger(notation.precision.scale)) fail(`invalid precision scale ${notation.precision.scale}`)
-    if (!roundingModes.includes(notation.precision.mode)) {
-      fail(`invalid rounding mode ${JSON.stringify(notation.precision.mode)}`)
+  const checkPrecision = (precision: Precision): void => {
+    if (!Number.isSafeInteger(precision.scale)) fail(`invalid precision scale ${precision.scale}`)
+    if (!roundingModes.includes(precision.mode)) fail(`invalid rounding mode ${JSON.stringify(precision.mode)}`)
+    const minimum = precision.minimum
+    if (minimum !== undefined && !(Number.isSafeInteger(minimum) && minimum <= precision.scale)) {
+      fail(`the minimum number of decimals ${minimum} must be an integer of at most ${precision.scale}`)
+    }
+  }
+  const precision = notation.precision
+  if (isPrecision(precision)) checkPrecision(precision)
+  else if (precision !== undefined) {
+    for (const [key, value] of Object.entries(precision)) {
+      // Keys are written as dimensions are, so that writing finds them
+      const parsed = key === dimensionlessKey ? undefined : Dimension.parse(key)
+      if (parsed !== undefined && (Result.isFailure(parsed) || Dimension.format(parsed.success) !== key)) {
+        fail(`invalid dimension ${JSON.stringify(key)} in precision`)
+      }
+      if (!isPrecision(value)) fail(`invalid precision for ${JSON.stringify(key)}`)
+      checkPrecision(value)
     }
   }
   const unit = notation.unit
@@ -2936,22 +3005,23 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
   const digitsOf = notation.group === ""
     ? plainAmount(notation.decimal)
     : (digits: Digits, exponent: number) => writeAmount(digits, exponent, notation)
-  const precision = notation.precision
-  const amountOf = precision === undefined
-    ? (digits: Digits, exponent: number) => {
+  const amountOf = (digits: Digits, exponent: number, precision: Precision | undefined): string => {
+    if (precision === undefined) {
       // `strip` fills the register first; reading it in the same argument list would see the old value
       const e = strip(digits, exponent)
       return digitsOf(strippedDigits, e)
     }
-    : (digits: Digits, exponent: number) => {
-      const k = exponent + precision.scale
-      // Plain-number digits padded by a power of ten need no division
-      const padded = typeof digits === "number" && k >= 0 && k < 16 ? digits * powersOfTen[k] : NaN
-      return digitsOf(
-        Number.isSafeInteger(padded) ? padded : divideShifted(digits, k, 1, precision.mode),
-        -precision.scale
-      )
-    }
+    const scale = precision.scale
+    const k = exponent + scale
+    // Plain-number digits padded by a power of ten need no division
+    const padded = typeof digits === "number" && k >= 0 && k < 16 ? digits * powersOfTen[k] : NaN
+    const rounded = Number.isSafeInteger(padded) ? padded : divideShifted(digits, k, 1, precision.mode)
+    const minimum = precision.minimum
+    if (minimum === undefined || minimum >= scale) return digitsOf(rounded, -scale)
+    // Trailing zeros dropped down to the minimum number of decimals
+    const e = strip(rounded, -scale)
+    return e > -minimum ? digitsOf(shift(strippedDigits, e + minimum), -minimum) : digitsOf(strippedDigits, e)
+  }
   const choice = notation.unit
   const unitOf: (self: QuantityImpl) => Unit = choice === "as-is"
     ? (self) => self.unit
@@ -2965,16 +3035,18 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
       // Own properties only: a dimension may be named like a prototype property
       return Object.hasOwn(choice, key) ? lexicon.tokens.get(choice[key])! : self.unit
     }
-  const resolved = new Map<Unit, readonly [Unit, string | undefined]>()
+  // Per unit written: the unit, its token, and its dimension's precision, found once
+  const resolved = new Map<Unit, readonly [Unit, string | undefined, Precision | undefined]>()
   const space = notation.space
   return (self) => {
     const chosen = unitOf(self)
     let entry = resolved.get(chosen)
     if (entry === undefined) {
-      entry = resolveUnit(lexicon, chosen)
+      const [unit, token] = resolveUnit(lexicon, chosen)
+      entry = [unit, token, precisionFor(notation, unit.dimension)]
       if (resolved.size < parsedLimit) resolved.set(chosen, entry)
     }
-    const amount = amountOf(self.digits, exponentIn(self, entry[0]))
+    const amount = amountOf(self.digits, exponentIn(self, entry[0]), entry[2])
     return entry[1] === undefined ? amount : amount + space + entry[1]
   }
 }
