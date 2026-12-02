@@ -1055,49 +1055,22 @@ export interface Controllable {
 }
 
 /**
- * An instance of a `Controllable` root, which a tool can send a message to.
- *
- * **Details**
- *
- * `dispatch` sends the message as the root's `send` does: the `Update` it
- * logs has the source `{ _tag: "Dispatch" }`. It runs in a step of its
- * own, after a pending view transition when there is one, and completes
- * with what happened once it ran. See `Dispatched`. The message isn't
- * decoded: a tool that takes it as JSON decodes it with `message` first.
+ * An instance of a `Controllable` root. See `Renderer.ControlledInstance`.
  *
  * @stability unstable
  * @category models
  * @since 4.2.0
  */
-export interface ControlledInstance extends Renderer.Instance {
-  /** The component's `message` Schema. */
-  readonly message: Schema.Top
-  /** Sends a message to the instance as a dispatch, and tells what happened. */
-  readonly dispatch: (message: unknown) => Effect.Effect<Dispatched>
-}
+export type ControlledInstance = Renderer.ControlledInstance
 
 /**
- * What `ControlledInstance.dispatch` did.
- *
- * **Details**
- *
- * `Updated` has the seq of the `Update` entry it logged, and `Failed` the
- * seq of the `Failed` entry, when `update` threw. `Ignored` ran no
- * `update`, because the instance had closed, was waiting to adopt the
- * server's nodes or the root was frozen, or it ran one that returned
- * nothing, which is `unchanged`.
+ * What `ControlledInstance.dispatch` did. See `Renderer.Dispatched`.
  *
  * @stability unstable
  * @category models
  * @since 4.2.0
  */
-export type Dispatched =
-  | { readonly _tag: "Updated"; readonly seq: number }
-  | { readonly _tag: "Failed"; readonly seq: number }
-  | {
-    readonly _tag: "Ignored"
-    readonly reason: "closed" | "waiting" | "frozen" | "unchanged"
-  }
+export type Dispatched = Renderer.Dispatched
 
 /**
  * What `Controllable.pause` painted that differs from the page at that state.
@@ -1298,21 +1271,7 @@ const controllable = (
         return result
       })),
     resume,
-    instance: (born) => controlledInstance(root, root.find(born))
-  }
-}
-
-const controlledInstance = (
-  root: runtime.Root,
-  inst: runtime.Instance | undefined
-): ControlledInstance | undefined => {
-  const instance = inst && root.numberOf(inst)
-  return instance === undefined ? undefined : {
-    instance,
-    path: inst!.path,
-    component: inst!.component.definition.name,
-    message: inst!.component.definition.message,
-    dispatch: (message) => root.dispatch(inst!, message)
+    instance: (born) => runtime.controlledInstance(root, root.find(born))
   }
 }
 
@@ -1352,7 +1311,7 @@ export const instancesAt = (
     owners.lookup(live, (node) => copies.has(node as globalThis.Node))
   return Array.from(
     nodes,
-    (node) => ownerOf && controlledInstance(live!, ownerOf(node))
+    (node) => ownerOf && runtime.controlledInstance(live!, ownerOf(node))
   )
 }
 

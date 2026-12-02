@@ -812,6 +812,72 @@ export const instanceAt = (
 }
 
 /**
+ * The instance of a mounted root with this `instance` number, the number its
+ * `MessageLog` entries carry, or `undefined` once it's unmounted.
+ *
+ * **Details**
+ *
+ * Without a `MessageLog`, instances are unnumbered, so it always returns
+ * `undefined`.
+ *
+ * @stability unstable
+ * @category inspection
+ * @since 4.2.0
+ */
+export const instance = (
+  root: Root<unknown, never, never>,
+  number: number
+): ControlledInstance | undefined => {
+  const live = root as unknown as runtime.Root
+  return runtime.controlledInstance(live, live.find(number))
+}
+
+/**
+ * An instance of a mounted root, which a tool can send a message to.
+ *
+ * **Details**
+ *
+ * `dispatch` sends the message as the root's `send` does: the `Update` it
+ * logs has the source `{ _tag: "Dispatch" }`. It runs in a step of its
+ * own, after a pending view transition when there is one, and completes
+ * with what happened once it ran. See `Dispatched`. The message isn't
+ * decoded: a tool that takes it as JSON decodes it with `message` first.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface ControlledInstance extends Instance {
+  /** The component's `message` Schema. */
+  readonly message: Schema.Top
+  /** Sends a message to the instance as a dispatch, and tells what happened. */
+  readonly dispatch: (message: unknown) => Effect.Effect<Dispatched>
+}
+
+/**
+ * What `ControlledInstance.dispatch` did.
+ *
+ * **Details**
+ *
+ * `Updated` has the seq of the `Update` entry it logged, and `Failed` the
+ * seq of the `Failed` entry, when `update` threw. `Ignored` ran no
+ * `update`, because the instance had closed, was waiting to adopt the
+ * server's nodes or the root was frozen, or it ran one that returned
+ * nothing, which is `unchanged`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export type Dispatched =
+  | { readonly _tag: "Updated"; readonly seq: number }
+  | { readonly _tag: "Failed"; readonly seq: number }
+  | {
+    readonly _tag: "Ignored"
+    readonly reason: "closed" | "waiting" | "frozen" | "unchanged"
+  }
+
+/**
  * What `mount` requires for a root with vocabulary `V`: the vocabulary's host
  * marker, or nothing for a host-neutral root.
  *

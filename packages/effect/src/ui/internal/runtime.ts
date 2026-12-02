@@ -86,13 +86,22 @@ export interface Root {
 }
 
 /** @internal */
-export type Dispatched =
-  | { readonly _tag: "Updated"; readonly seq: number }
-  | { readonly _tag: "Failed"; readonly seq: number }
-  | {
-    readonly _tag: "Ignored"
-    readonly reason: "closed" | "waiting" | "frozen" | "unchanged"
+export type Dispatched = Renderer.Dispatched
+
+/** @internal */
+export const controlledInstance = (
+  root: Root,
+  inst: Instance | undefined
+): Renderer.ControlledInstance | undefined => {
+  const instance = inst && root.numberOf(inst)
+  return instance === undefined ? undefined : {
+    instance,
+    path: inst!.path,
+    component: inst!.component.definition.name,
+    message: inst!.component.definition.message,
+    dispatch: (message) => root.dispatch(inst!, message)
   }
+}
 
 /** @internal */
 export interface PaintState {
