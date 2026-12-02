@@ -119,42 +119,21 @@ const hashMapSeed = Hash.string("HashMap")
 const MAX_WRITE_RETRIES = 32
 
 interface WriteState<K, V> {
-  owner: HashMapImpl<K, V> | undefined
-  startEdit: EditToken
-  startVersion: number
+  readonly map: HashMapImpl<K, V>
+  readonly version: number
   sizeChanged: boolean
   modified: boolean
-  retry: boolean
 }
 
-const makeWriteState = <K, V>(): WriteState<K, V> => ({
-  owner: undefined,
-  startEdit: undefined,
-  startVersion: 0,
+const makeWriteState = <K, V>(map: HashMapImpl<K, V>): WriteState<K, V> => ({
+  map,
+  version: map._version,
   sizeChanged: false,
-  modified: false,
-  retry: false
+  modified: false
 })
 
-const resetWriteState = <K, V>(state: WriteState<K, V>, impl: HashMapImpl<K, V>): void => {
-  const edit = impl._edit
-  state.owner = edit !== undefined ? impl : undefined
-  state.startEdit = edit
-  state.startVersion = impl._version
-  state.sizeChanged = false
-  state.modified = false
-  state.retry = false
-}
-
-const isStale = <K, V>(state: WriteState<K, V>): boolean => {
-  if (state.owner !== undefined && state.owner._version !== state.startVersion) {
-    state.retry = true
-    return true
-  }
-  return false
-}
-
-const nodeEdit = <K, V>(state: WriteState<K, V>): EditToken => state.owner !== undefined ? state.owner._edit : undefined
+// Key equality can write to the map. A write that observes this restarts.
+const isStale = <K, V>(state: WriteState<K, V>): boolean => state.map._version !== state.version
 
 const entryHash = (key: unknown, value: unknown): number => Hash.combine(Hash.hash(key), Hash.hash(value))
 
@@ -189,9 +168,9 @@ abstract class Node<K, V> {
     key: K
   ): Node<K, V> | undefined
 
+  // Key equality runs before any node is edited, so the map's live token decides ownership.
   canEdit(state: WriteState<K, V>): boolean {
-    const owner = state.owner
-    return owner !== undefined && owner._edit === state.startEdit && this.edit === state.startEdit
+    return this.edit !== undefined && this.edit === state.map._edit
   }
 
   /** Cached XOR of this subtree's entry hashes. Cleared by in-place edits. */
@@ -240,7 +219,7 @@ class EmptyNode<K, V> extends Node<K, V> {
   ): Node<K, V> {
     state.sizeChanged = true
     state.modified = true
-    return new LeafNode(nodeEdit(state), hash, key, value)
+    return new LeafNode(state.map._edit, hash, key, value)
   }
 
   remove(
@@ -250,10 +229,6 @@ class EmptyNode<K, V> extends Node<K, V> {
     _key: K
   ): Node<K, V> | undefined {
     return this
-  }
-
-  override canEdit(_state: WriteState<K, V>): boolean {
-    return false
   }
 
   computeHash(): number {
@@ -320,17 +295,17 @@ class LeafNode<K, V> extends Node<K, V> {
           this.value = value
           return this
         }
-        return new LeafNode(nodeEdit(state), hash, key, value)
+        return new LeafNode(state.map._edit, hash, key, value)
       }
 
       state.sizeChanged = true
       state.modified = true
-      return new CollisionNode(nodeEdit(state), hash, [[this.key, this.value], [key, value]])
+      return new CollisionNode(state.map._edit, hash, [[this.key, this.value], [key, value]])
     }
 
     state.sizeChanged = true
     state.modified = true
-    const edit = nodeEdit(state)
+    const edit = state.map._edit
     return mergeLeaves(
       edit,
       shift,
@@ -426,7 +401,7 @@ class CollisionNode<K, V> extends Node<K, V> {
     if (this.hash !== hash) {
       state.sizeChanged = true
       state.modified = true
-      const edit = nodeEdit(state)
+      const edit = state.map._edit
       // Need to merge this collision node with new leaf
       return mergeLeaves(
         edit,
@@ -456,7 +431,7 @@ class CollisionNode<K, V> extends Node<K, V> {
         }
         const newEntries = this.entries.slice()
         newEntries[i] = [key, value]
-        return new CollisionNode(nodeEdit(state), this.hash, newEntries)
+        return new CollisionNode(state.map._edit, this.hash, newEntries)
       }
     }
 
@@ -467,7 +442,7 @@ class CollisionNode<K, V> extends Node<K, V> {
       this.entries.push([key, value])
       return this
     }
-    return new CollisionNode(nodeEdit(state), this.hash, [...this.entries, [key, value]])
+    return new CollisionNode(state.map._edit, this.hash, [...this.entries, [key, value]])
   }
 
   remove(
@@ -504,7 +479,7 @@ class CollisionNode<K, V> extends Node<K, V> {
 
     if (this.entries.length === 2) {
       const remaining = this.entries[idx === 0 ? 1 : 0]
-      return new LeafNode(nodeEdit(state), this.hash, remaining[0], remaining[1])
+      return new LeafNode(state.map._edit, this.hash, remaining[0], remaining[1])
     }
 
     if (this.canEdit(state)) {
@@ -513,7 +488,7 @@ class CollisionNode<K, V> extends Node<K, V> {
       return this
     }
 
-    return new CollisionNode(nodeEdit(state), this.hash, removeAt(this.entries, idx))
+    return new CollisionNode(state.map._edit, this.hash, removeAt(this.entries, idx))
   }
 
   computeHash(): number {
@@ -585,7 +560,7 @@ class IndexedNode<K, V> extends Node<K, V> {
       // Existing child - update it
       const child = this.children[idx]
       const newChild = child.set(state, shift + SHIFT, hash, key, value)
-      if (state.retry || !state.modified) {
+      if (isStale(state) || !state.modified) {
         return this
       }
 
@@ -594,24 +569,18 @@ class IndexedNode<K, V> extends Node<K, V> {
         if (state.sizeChanged) {
           this._size = undefined
         }
-        if (child !== newChild) {
-          this.children[idx] = newChild
-        }
-        return this
-      }
-
-      if (child === newChild) {
+        this.children[idx] = newChild
         return this
       }
 
       const newChildren = this.children.slice()
       newChildren[idx] = newChild
-      return new IndexedNode(nodeEdit(state), this.bitmap, newChildren)
+      return new IndexedNode(state.map._edit, this.bitmap, newChildren)
     } else {
       // New child - insert
       state.sizeChanged = true
       state.modified = true
-      const edit = nodeEdit(state)
+      const edit = state.map._edit
       const newChild = new LeafNode(edit, hash, key, value)
       const newBitmap = this.bitmap | bit
 
@@ -652,7 +621,7 @@ class IndexedNode<K, V> extends Node<K, V> {
     const child = this.children[idx]
     const newChild = child.remove(state, shift + SHIFT, hash, key)
 
-    if (state.retry || !state.modified) {
+    if (isStale(state) || !state.modified) {
       return this
     }
 
@@ -677,25 +646,19 @@ class IndexedNode<K, V> extends Node<K, V> {
         return this
       }
 
-      return new IndexedNode(nodeEdit(state), newBitmap, removeAt(this.children, idx))
+      return new IndexedNode(state.map._edit, newBitmap, removeAt(this.children, idx))
     }
 
     if (this.canEdit(state)) {
       this._hash = undefined
       this._size = undefined
-      if (child !== newChild) {
-        this.children[idx] = newChild
-      }
-      return this
-    }
-
-    if (child === newChild) {
+      this.children[idx] = newChild
       return this
     }
 
     const newChildren = this.children.slice()
     newChildren[idx] = newChild
-    return new IndexedNode(nodeEdit(state), this.bitmap, newChildren)
+    return new IndexedNode(state.map._edit, this.bitmap, newChildren)
   }
 
   private expand(edit: EditToken, bitmap: number, children: Array<Node<K, V>>): ArrayNode<K, V> {
@@ -765,7 +728,7 @@ class ArrayNode<K, V> extends Node<K, V> {
 
     if (child) {
       const newChild = child.set(state, shift + SHIFT, hash, key, value)
-      if (state.retry || !state.modified) {
+      if (isStale(state) || !state.modified) {
         return this
       }
 
@@ -774,23 +737,17 @@ class ArrayNode<K, V> extends Node<K, V> {
         if (state.sizeChanged) {
           this._size = undefined
         }
-        if (child !== newChild) {
-          this.children[idx] = newChild
-        }
-        return this
-      }
-
-      if (child === newChild) {
+        this.children[idx] = newChild
         return this
       }
 
       const newChildren = this.children.slice()
       newChildren[idx] = newChild
-      return new ArrayNode(nodeEdit(state), this.count, newChildren)
+      return new ArrayNode(state.map._edit, this.count, newChildren)
     } else {
       state.sizeChanged = true
       state.modified = true
-      const edit = nodeEdit(state)
+      const edit = state.map._edit
       const newChild = new LeafNode(edit, hash, key, value)
 
       if (this.canEdit(state)) {
@@ -822,35 +779,27 @@ class ArrayNode<K, V> extends Node<K, V> {
 
     const newChild = child.remove(state, shift + SHIFT, hash, key)
 
-    if (state.retry || !state.modified) {
+    if (isStale(state) || !state.modified) {
       return this
     }
 
     const newCount = this.count - (newChild ? 0 : 1)
 
     if (newCount < MIN_ARRAY_NODE) {
-      return this.pack(nodeEdit(state), idx, newChild)
+      return this.pack(state.map._edit, idx, newChild)
     }
 
     if (this.canEdit(state)) {
       this._hash = undefined
       this._size = undefined
-      if (child !== newChild) {
-        this.children[idx] = newChild
-        if (!newChild) {
-          this.count = newCount
-        }
-      }
-      return this
-    }
-
-    if (child === newChild) {
+      this.children[idx] = newChild
+      this.count = newCount
       return this
     }
 
     const newChildren = this.children.slice()
     newChildren[idx] = newChild
-    return new ArrayNode(nodeEdit(state), newCount, newChildren)
+    return new ArrayNode(state.map._edit, newCount, newChildren)
   }
 
   private pack(
@@ -1021,21 +970,11 @@ export const make = <Entries extends ReadonlyArray<readonly [any, any]>>(
 
 /** @internal */
 export const fromIterable = <K, V>(entries: Iterable<readonly [K, V]>): HashMap<K, V> => {
-  let root: Node<K, V> = emptyNode
-  let size = 0
-  const state = makeWriteState<K, V>()
-
+  const self = beginMutation(empty<K, V>())
   for (const [key, value] of entries) {
-    const hash = Hash.hash(key) | 0
-    state.sizeChanged = false
-    state.modified = false
-    root = root.set(state, 0, hash, key, value)
-    if (state.sizeChanged) {
-      size++
-    }
+    setHash(self, key, Hash.hash(key), value)
   }
-
-  return new HashMapImpl(undefined, root, size)
+  return endMutation(self)
 }
 
 /** @internal */
@@ -1104,14 +1043,10 @@ export const hasBy = dual<
 
 const setHash = <K, V>(self: HashMap<K, V>, key: K, hash: number, value: V): HashMap<K, V> => {
   const impl = self as HashMapImpl<K, V>
-  const coercedHash = hash | 0
-  const state = makeWriteState<K, V>()
-
   for (let attempt = 0; attempt <= MAX_WRITE_RETRIES; attempt++) {
-    resetWriteState(state, impl)
-
-    const newRoot = impl._root.set(state, 0, coercedHash, key, value)
-    if (state.retry) {
+    const state = makeWriteState(impl)
+    const newRoot = impl._root.set(state, 0, hash | 0, key, value)
+    if (isStale(state)) {
       continue
     }
 
@@ -1235,14 +1170,10 @@ export const union = dual<
 
 const removeHash = <K, V>(self: HashMap<K, V>, key: K, hash: number): HashMap<K, V> => {
   const impl = self as HashMapImpl<K, V>
-  const coercedHash = hash | 0
-  const state = makeWriteState<K, V>()
-
   for (let attempt = 0; attempt <= MAX_WRITE_RETRIES; attempt++) {
-    resetWriteState(state, impl)
-
-    const newRoot = impl._root.remove(state, 0, coercedHash, key)
-    if (state.retry) {
+    const state = makeWriteState(impl)
+    const newRoot = impl._root.remove(state, 0, hash | 0, key)
+    if (isStale(state)) {
       continue
     }
 
