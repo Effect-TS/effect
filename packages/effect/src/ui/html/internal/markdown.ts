@@ -1,5 +1,4 @@
 import * as Option from "../../../Option.ts"
-import * as Result from "../../../Result.ts"
 import type * as Markdown from "../Markdown.ts"
 import { isAllowedUrl, unsupportedUrl } from "../Markdown.ts"
 import { entities } from "./markdownEntities.ts"
@@ -33,7 +32,6 @@ const guidance = {
   definition: "Reference-style link definitions are not supported. Use inline links (`[text](url)`).",
   footnoteReference: "Footnotes are not supported.",
   footnoteDefinition: "Footnotes are not supported.",
-  "task list item": "Task list items are not supported.",
   "leaf directive label":
     "Leaf directive labels (`::Name[label]`) are not supported. Pass information through attributes (`::Name{label=\"...\"}`) instead."
 }
@@ -60,16 +58,26 @@ const reHtmlBlock =
   /^<(?:(?:script|pre|textarea|style)(?:\s|>|$)|!--|[?]|![A-Za-z]|!\[CDATA\[|\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$))/i
 const reThematicBreak = /^(?:\*[ \t]*){3,}$|^(?:_[ \t]*){3,}$|^(?:-[ \t]*){3,}$/
 const NAME = "[^\\s\\p{P}\\p{S}](?:[^\\s\\p{P}\\p{S}]|[-_](?=[-_]*[^\\s\\p{P}\\p{S}]))*"
+// A label's text with one level of nested brackets, and an attribute block
+// whose quoted values may hold `}`. Neither spans lines.
+const LABEL = "(?:[^[\\]\\n]|\\[[^[\\]\\n]*\\])*"
+const ATTRIBUTES = "\\{(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^}\"'\\n])*\\}"
 const reDirective = new RegExp(
-  "^(:{2,})(" + NAME +
-    ")(?:\\[((?:[^[\\]]|\\[[^[\\]]*\\])*)\\])?(\\{(?:\"[^\"]*\"|'[^']*'|[^}\"'])*\\})?[ \\t]*$",
+  "^(:{2,})(" + NAME + ")(?:\\[(" + LABEL + ")\\])?(" + ATTRIBUTES + ")?[ \\t]*$",
   "u"
 )
 const reTextDirective = new RegExp(
   "^:" + NAME + "(?:\\[[^\\]\\n]*\\]|\\{[^}\\n]*\\})",
   "u"
 )
+const reTextDirectiveSource = new RegExp(
+  "^:" + NAME + "(?:\\[" + LABEL + "\\])?(?:" + ATTRIBUTES + ")?",
+  "u"
+)
 const reLoneTextDirective = new RegExp("^:" + NAME + "[ \\t]*(?:\\n|$)", "u")
+const reFootnoteDefinition = /^\[\^([^\]\s]+)\]:[^\n]*(?:\n|$)/
+const reDefinition =
+  /^\[((?:[^\\[\]]|\\[\s\S]){1,999})\]:[ \t]*\n?[ \t]*(?:<((?:[^<>\n\\]|\\.)*)>|([^\s<][^\s]*))(?:(?:[ \t]+|[ \t]*\n[ \t]*)("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\))[ \t]*(?:\n|$)|[ \t]*(?:\n|$))/
 const reDelimiterRow = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
 const reEmailAutolink =
   /^<([a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>/
@@ -198,6 +206,12 @@ interface BlockNode {
   attributes: Record<string, string>
   header: Array<string>
   alignments: Array<Markdown.Alignment>
+  /** The leading reference and footnote definitions, kept as literal text. */
+  definitions: string
+  /** Opening directive line, retained for recovery. */
+  source: string
+  closing: string | undefined
+  problem: string | undefined
 }
 
 interface ListMarker {
@@ -207,7 +221,8 @@ interface ListMarker {
   readonly width: number
 }
 
-type RawText = { readonly _tag: "Text"; value: string }
+// `literal` marks recovered source, which email autolinking skips.
+type RawText = { readonly _tag: "Text"; value: string; readonly literal?: true }
 type RawInline =
   | RawText
   | { readonly _tag: "InlineCode"; readonly value: string }
@@ -266,18 +281,19 @@ const textOf = (node: RawInline): string => {
 
 const plainText = (nodes: ReadonlyArray<RawInline>): string => nodes.map(textOf).join("")
 
-const tidy = (nodes: ReadonlyArray<RawInline>): Array<RawInline> => {
+// Keep recovered text separate until email autolinking has finished.
+const tidy = (nodes: ReadonlyArray<RawInline>, keepLiteral = false): Array<RawInline> => {
   const out: Array<RawInline> = []
   for (const node of nodes) {
     const last = out.at(-1)
     if (node._tag !== "Text") {
       out.push(
-        "content" in node ? { ...node, content: tidy(node.content) } : node
+        "content" in node ? { ...node, content: tidy(node.content, keepLiteral) } : node
       )
-    } else if (last?._tag === "Text") {
+    } else if (last?._tag === "Text" && (!keepLiteral || last.literal === node.literal)) {
       last.value += node.value
     } else if (node.value !== "") {
-      out.push({ ...node })
+      out.push(keepLiteral ? { ...node } : { _tag: "Text", value: node.value })
     }
   }
   return out
@@ -290,7 +306,7 @@ const emails = (node: RawInline): Array<RawInline> => {
   ) {
     return [{ ...node, content: node.content.flatMap(emails) }]
   }
-  if (node._tag !== "Text") {
+  if (node._tag !== "Text" || node.literal) {
     return [node]
   }
   const out: Array<RawInline> = []
@@ -328,11 +344,16 @@ const nonEmpty = Option.liftPredicate((text: string) => text !== "")
 // Lowering then raising the case folds a label as CommonMark matches it, so "ẞ" matches "SS".
 const normalizeLabel = (label: string): string => label.trim().replace(/[ \t\n]+/g, " ").toLowerCase().toUpperCase()
 
-/** @internal */
+/**
+ * Parses the whole source, keeping every unsupported construct as text, and
+ * returns the document with its problems sorted by position.
+ *
+ * @internal
+ */
 export const parse = (
   input: string,
   options: Options = {}
-): Result.Result<Markdown.Document, Problem> => {
+): { readonly document: Markdown.Document; readonly problems: ReadonlyArray<Problem> } => {
   const problems: Array<Problem> = []
   const report = (type: keyof typeof guidance, line: number, column = 0) =>
     problems.push({ line, column, message: unsupported(type, line) })
@@ -370,7 +391,11 @@ export const parse = (
     label: undefined,
     attributes: {},
     header: [],
-    alignments: []
+    alignments: [],
+    definitions: "",
+    source: "",
+    closing: undefined,
+    problem: undefined
   })
   const document = makeBlock("document", undefined, 1)
   let tip: BlockNode | undefined = document
@@ -451,38 +476,40 @@ export const parse = (
       ? type === "item"
       : isContainer(parent.type) && !parent.leaf && type !== "item"
   const acceptsLines = (type: BlockType) => type === "paragraph" || type === "code" || type === "table"
+
   const remove = (block: BlockNode) => {
     const siblings = block.parent?.children ?? []
     siblings.splice(siblings.indexOf(block), 1)
   }
 
+  const stripDefinition = (block: BlockNode, consumed: string) => {
+    block.definitions += consumed
+    block.line += consumed.split("\n").length - 1
+    block.text = block.text.slice(consumed.length)
+  }
   const stripDefinitions = (block: BlockNode) => {
     for (;;) {
-      const footnote = /^\[\^([^\]\s]+)\]:/.exec(block.text)
+      const footnote = reFootnoteDefinition.exec(block.text)
       if (footnote !== null) {
         footnotes.add(normalizeLabel(footnote[1]))
         report("footnoteDefinition", block.line)
-        block.text = ""
-        return
+        stripDefinition(block, footnote[0])
+        continue
       }
-      const definition =
-        /^\[((?:[^\\[\]]|\\[\s\S]){1,999})\]:[ \t]*\n?[ \t]*(?:<((?:[^<>\n\\]|\\.)*)>|([^\s<][^\s]*))(?:(?:[ \t]+|[ \t]*\n[ \t]*)("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\))[ \t]*(?:\n|$)|[ \t]*(?:\n|$))/
-          .exec(block.text)
+      const definition = reDefinition.exec(block.text)
       if (definition === null || definition[1].trim() === "") {
         return
       }
       definitions.add(normalizeLabel(definition[1]))
       report("definition", block.line)
-      const consumed = definition[0]
-      block.line += consumed.split("\n").length - 1
-      block.text = block.text.slice(consumed.length)
+      stripDefinition(block, definition[0])
     }
   }
   const finalize = (block: BlockNode) => {
     block.open = false
     if (block.type === "paragraph") {
       stripDefinitions(block)
-      if (block.text.trim() === "") {
+      if (block.text.trim() === "" && block.definitions === "") {
         remove(block)
       }
     } else if (block.type === "code" && block.fenced) {
@@ -595,6 +622,7 @@ export const parse = (
         for (let open = tip; open !== undefined && open !== block; open = tip) {
           finalize(open)
         }
+        block.closing = rest().trimEnd()
         finalize(block)
         return CONSUMED
       }
@@ -753,21 +781,18 @@ export const parse = (
       closeUnmatched()
       const leaf = match[1].length === 2
       const attributes = parseAttributes(match[4])
-      if (attributes === undefined) {
-        problems.push({
-          line: lineNumber,
-          column: 0,
-          message: `Malformed attributes ${match[4]} on island "${
-            match[2]
-          }" (line ${lineNumber}). Write each attribute as name="value", separated by spaces.`
-        })
-      }
       addChild("directive", {
         leaf,
         fenceLength: match[1].length,
         name: match[2],
         label: leaf && match[3] === "" ? undefined : match[3],
-        attributes: attributes ?? {}
+        attributes: attributes ?? {},
+        source: rest().trimEnd(),
+        problem: attributes === undefined
+          ? `Malformed attributes ${match[4]} on island "${
+            match[2]
+          }" (line ${lineNumber}). Write each attribute as name="value", separated by spaces.`
+          : undefined
       })
       advanceToEnd()
       return leaf ? LEAF : CONTAINER
@@ -914,19 +939,18 @@ export const parse = (
     let brackets: Bracket | null = null
     let hardBreak = false
     const lineAt = (index: number) => startLine + subject.slice(0, index).split("\n").length - 1
-    const safeUrl = (url: string, index: number): string => {
-      if (!isAllowedUrl(url)) {
-        const line = lineAt(index)
-        problems.push({
-          line,
-          column: index,
-          message: unsupportedUrl(url, line)
-        })
+    const disallowed = (url: string, index: number): boolean => {
+      if (isAllowedUrl(url)) {
+        return false
       }
-      return url
+      const line = lineAt(index)
+      problems.push({ line, column: index, message: unsupportedUrl(url, line) })
+      return true
     }
-    const text = (value: string): RawText => {
-      const node: RawText = { _tag: "Text", value }
+    let hasLiteral = false
+    const text = (value: string, literal = false): RawText => {
+      const node: RawText = literal ? { _tag: "Text", value, literal } : { _tag: "Text", value }
+      hasLiteral ||= literal
       nodes.push(node)
       return node
     }
@@ -1146,7 +1170,9 @@ export const parse = (
         return
       }
       const afterBracket = pos
-      let target = subject[pos] === "(" ? inlineLink() : null
+      const target = subject[pos] === "(" ? inlineLink() : null
+      // A reference or a disallowed URL keeps its brackets and destination as text.
+      let recovered = target !== null && disallowed(target.url, opener.index)
       if (target === null) {
         const label = match(/^\[(?:[^\\[\]]|\\[\s\S]){0,999}\]/)
         const reference = label !== null && label[0].length > 2
@@ -1159,7 +1185,7 @@ export const parse = (
           footnotes.has(normalizeLabel(reference.slice(1)))
         ) {
           report("footnoteReference", lineAt(opener.index), opener.index)
-          target = { url: "", title: null }
+          recovered = true
         } else if (
           reference !== null && definitions.has(normalizeLabel(reference))
         ) {
@@ -1168,39 +1194,40 @@ export const parse = (
             lineAt(opener.index),
             opener.index
           )
-          target = { url: "", title: null }
+          recovered = true
         } else {
           pos = afterBracket
         }
       }
-      if (target === null) {
+      if (!recovered && target === null) {
         text("]")
         return
       }
       const from = nodes.lastIndexOf(opener.node)
       processEmphasis(opener.previousDelimiter)
-      const content = nodes.splice(from + 1)
-      nodes.pop()
-      const url = safeUrl(target.url, opener.index)
-      if (opener.image) {
+      if (recovered || target === null) {
+        text(subject.slice(afterBracket - 1, pos), true)
+      } else if (opener.image) {
+        const content = nodes.splice(from + 1)
+        nodes.pop()
         nodes.push({
           _tag: "Image",
-          url,
+          url: target.url,
           alt: plainText(content),
           title: Option.fromNullOr(target.title)
         })
       } else {
+        const content = nodes.splice(from + 1)
+        nodes.pop()
         nodes.push({
           _tag: "Link",
-          url,
+          url: target.url,
           title: Option.fromNullOr(target.title),
           content: withoutLiteralLinks(content)
         })
-        for (
-          let bracket = brackets;
-          bracket !== null;
-          bracket = bracket.previous
-        ) {
+      }
+      if (!opener.image) {
+        for (let bracket = brackets; bracket !== null; bracket = bracket.previous) {
           if (!bracket.image) {
             bracket.active = false
           }
@@ -1261,10 +1288,14 @@ export const parse = (
       }
       const start = pos
       const uri = match(reUriAutolink)
+      if (uri !== null && disallowed(uri[1], start)) {
+        text(uri[0], true)
+        return
+      }
       if (uri !== null) {
         nodes.push({
           _tag: "Link",
-          url: safeUrl(uri[1], start),
+          url: uri[1],
           title: Option.none(),
           content: [{ _tag: "Text", value: uri[1] }]
         })
@@ -1273,7 +1304,7 @@ export const parse = (
       const html = match(reHtmlTag)
       if (html !== null) {
         report("html", lineAt(start), start)
-        text(html[0])
+        text(html[0], true)
         return
       }
       pos++
@@ -1397,15 +1428,19 @@ export const parse = (
             (paragraph && lineStart && reLoneTextDirective.test(after)))
         ) {
           report("textDirective", lineAt(pos), pos)
+          const source = reTextDirectiveSource.exec(after)![0]
+          pos += source.length
+          text(source, true)
+        } else {
+          pos++
+          text(char)
         }
-        pos++
-        text(char)
       } else {
         string()
       }
     }
     processEmphasis(null)
-    return tidy(nodes).flatMap(emails)
+    return hasLiteral ? tidy(tidy(nodes, true).flatMap(emails)) : tidy(nodes).flatMap(emails)
   }
 
   const content = (block: BlockNode, paragraph = false) => {
@@ -1428,21 +1463,33 @@ export const parse = (
   })
   const toListItem = (item: BlockNode): Markdown.ListItem => {
     const first = item.children[0]
-    if (
-      first?.type === "paragraph" && /^\[[ \txX]\][ \t\n]+\S/.test(first.text)
-    ) {
-      report("task list item", item.line)
+    const marker = first?.type === "paragraph" && first.definitions === ""
+      ? /^\[([ \txX])\][ \t\n]+(?=\S)/.exec(first.text)
+      : null
+    if (marker !== null) {
+      first.line += marker[0].split("\n").length - 1
+      first.text = first.text.slice(marker[0].length)
     }
-    return { _tag: "ListItem", blocks: item.children.map(toBlock) }
+    return {
+      _tag: "ListItem",
+      checked: marker === null ? Option.none() : Option.some(marker[1].toLowerCase() === "x"),
+      blocks: item.children.flatMap(toBlock)
+    }
   }
-  const toBlock = (block: BlockNode): Markdown.Block => {
+  const literalParagraph = (value: string): Markdown.Block => ({
+    _tag: "Paragraph",
+    content: [{ _tag: "Text", value }]
+  })
+  const toBlock = (block: BlockNode): Markdown.Block | Array<Markdown.Block> => {
     switch (block.type) {
-      case "heading":
-        return { _tag: "Heading", level: block.level, content: content(block) }
+      case "heading": {
+        const heading: Markdown.Block = { _tag: "Heading", level: block.level, content: content(block) }
+        return block.definitions === "" ? heading : [literalParagraph(block.definitions.trimEnd()), heading]
+      }
       case "thematicBreak":
         return { _tag: "ThematicBreak" }
       case "blockquote":
-        return { _tag: "Blockquote", blocks: block.children.map(toBlock) }
+        return { _tag: "Blockquote", blocks: block.children.flatMap(toBlock) }
       case "code": {
         const info = /^(\S*)\s*([\s\S]*)$/.exec(block.info)
         const language = info?.[1] ?? ""
@@ -1473,16 +1520,17 @@ export const parse = (
           )
         }
       case "directive": {
-        if (block.leaf && block.label !== undefined) {
-          report("leaf directive label", block.line)
-        }
-        const problem = options.island?.(
-          block.name,
-          block.attributes,
-          block.line
-        )
+        const problem = block.problem ??
+          (block.leaf && block.label !== undefined
+            ? unsupported("leaf directive label", block.line)
+            : options.island?.(block.name, block.attributes, block.line))
         if (problem !== undefined) {
           problems.push({ line: block.line, column: 0, message: problem })
+          return [
+            literalParagraph(block.source),
+            ...block.children.flatMap(toBlock),
+            ...(block.closing === undefined ? [] : [literalParagraph(block.closing)])
+          ]
         }
         const label: Array<Markdown.Block> = block.label === undefined
           ? []
@@ -1494,26 +1542,30 @@ export const parse = (
           _tag: "Island",
           name: block.name,
           attributes: block.attributes,
-          blocks: [...label, ...block.children.map(toBlock)]
+          blocks: [...label, ...block.children.flatMap(toBlock)]
         }
       }
-      default:
-        return { _tag: "Paragraph", content: content(block, true) }
+      default: {
+        const inlines = content(block, true)
+        if (block.definitions === "") {
+          return { _tag: "Paragraph", content: inlines }
+        }
+        if (inlines.length === 0) {
+          return literalParagraph(block.definitions.trimEnd())
+        }
+        return { _tag: "Paragraph", content: tidy([{ _tag: "Text", value: block.definitions }, ...inlines]) }
+      }
     }
   }
-  const blocks = document.children.map(toBlock)
-  const [problem, ...others] = problems
-  if (problem === undefined) {
-    return Result.succeed({ blocks })
-  }
-  return Result.fail(
-    others.reduce(
-      (first, next) =>
-        next.line < first.line ||
-          (next.line === first.line && next.column < first.column)
-          ? next
-          : first,
-      problem
-    )
-  )
+  const blocks = document.children.flatMap(toBlock)
+  // One construct can be reported twice, such as an HTML block and its tags.
+  const messages = new Set<string>()
+  const unique = problems
+    .sort((a, b) => a.line - b.line || a.column - b.column)
+    .filter(({ message }) => {
+      const seen = messages.has(message)
+      messages.add(message)
+      return !seen
+    })
+  return { document: { blocks }, problems: unique }
 }

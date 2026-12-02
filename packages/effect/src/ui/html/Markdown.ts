@@ -2,12 +2,13 @@
  * Markdown documents as data, and the fold that renders them with `h`.
  *
  * A `Document` is the block tree of one Markdown source: CommonMark without
- * raw HTML, plus GFM tables and strikethrough, and island directives that
- * render your own views. `MarkdownParser.parseMarkdown` builds one, and the
- * Vite plugin in `effect/ui/html/MarkdownVite` compiles `.md` imports
- * into its JSON form at build time, so no parser ships to the browser.
- * `decodeDocument` turns that JSON back into a `Document`, and `view`
- * renders it, with an override for any node and a view for each island.
+ * raw HTML, plus GFM tables, strikethrough and task lists, and island
+ * directives that render your own views. `MarkdownParser.parseMarkdown`
+ * builds one, and the Vite plugin in `effect/ui/html/MarkdownVite` compiles
+ * `.md` imports into its JSON form at build time, so no parser ships to the
+ * browser. `decodeDocument` turns that JSON back into a `Document`, and
+ * `view` renders it, with an override for any node and a view for each
+ * island.
  *
  * **Example** (Rendering a compiled post)
  *
@@ -263,7 +264,9 @@ export interface CodeBlock {
 }
 
 /**
- * One item of a list.
+ * One item of a list. `checked` is `Some(false)` for `- [ ]`,
+ * `Some(true)` for `- [x]`, and `None` for an ordinary item. The default
+ * view renders task items with disabled checkboxes.
  *
  * @stability unstable
  * @category models
@@ -271,6 +274,7 @@ export interface CodeBlock {
  */
 export interface ListItem {
   readonly _tag: "ListItem"
+  readonly checked: Option.Option<boolean>
   readonly blocks: ReadonlyArray<Block>
 }
 
@@ -469,7 +473,10 @@ export const Block: Schema.Codec<Block, BlockEncoded> = Schema.suspend(() =>
       isOrdered: Schema.Boolean,
       startNumber: Schema.OptionFromNullOr(Schema.Number),
       items: Schema.NonEmptyArray(
-        Schema.TaggedStruct("ListItem", { blocks: Schema.Array(Block) })
+        Schema.TaggedStruct("ListItem", {
+          checked: Schema.OptionFromNullOr(Schema.Boolean),
+          blocks: Schema.Array(Block)
+        })
       )
     }),
     Schema.TaggedStruct("Blockquote", { blocks: Schema.Array(Block) }),
@@ -772,7 +779,12 @@ export const defaultViews: DefaultViews = {
         Option.getOrUndefined(Option.map(startNumber, String))
       ).children(items)
       : h.ul.children(items),
-  ListItem: (h, _listItem, blocks) => h.li.children(blocks),
+  ListItem: (h, { checked }, blocks) =>
+    h.li.children(
+      Option.isSome(checked)
+        ? [h.input.attr("type", "checkbox").disabled(true).checked(checked.value), ...blocks]
+        : blocks
+    ),
   Blockquote: (h, _blockquote, blocks) => h.blockquote.children(blocks),
   ThematicBreak: (h) => h.hr,
   Table: (h, _table, headerRow, bodyRows) => h.table.children(h.thead.children(headerRow), h.tbody.children(bodyRows)),
