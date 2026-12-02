@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it } from "@effect/vitest"
-import { Effect, Exit, Schema } from "effect"
+import { Context, Effect, Exit, Layer, Schema, Scope } from "effect"
 import { Component, Feature, MessageLog, Mount, UiSchema, View } from "effect/ui"
 import { BrowserHost, Canvas, Html } from "effect/ui/html"
 
@@ -31,13 +31,57 @@ const Counter = Html.component({
 
 const copies = "[style*=not-allowed]"
 
+const controls = (roots: Array<BrowserHost.Controllable>): BrowserHost.Controllables => ({
+  register: (root) => {
+    roots.push(root)
+    return () => roots.splice(roots.indexOf(root), 1)
+  }
+})
+
 const register = (roots: Array<BrowserHost.Controllable>) =>
-  Effect.provideService(BrowserHost.Controllables, {
-    register: (root) => {
-      roots.push(root)
-      return () => roots.splice(roots.indexOf(root), 1)
-    }
-  })
+  Effect.provideService(BrowserHost.Controllables, controls(roots))
+
+// A tool's Layer, as DevTools provides: its own log and controls.
+const tool = (roots: Array<BrowserHost.Controllable>, log = MessageLog.makeMemory()) =>
+  Layer.succeedContext(
+    Context.make(MessageLog.MessageLog, log).pipe(Context.add(BrowserHost.Controllables, controls(roots)))
+  )
+
+it.effect("MessageLog.fanout offers each root to every Layer's Controllables, until it unmounts", () =>
+  Effect.gen(function*() {
+    const { app } = yield* place()
+    const first: Array<BrowserHost.Controllable> = []
+    const second: Array<BrowserHost.Controllable> = []
+    const scope = yield* Scope.make()
+    yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
+      Effect.provide(MessageLog.fanout([tool(first), tool(second)])),
+      Scope.provide(scope)
+    )
+    expect([first.length, second.length]).toEqual([1, 1])
+    yield* Scope.close(scope, Exit.void)
+    expect([first.length, second.length]).toEqual([0, 0])
+  }).pipe(Effect.scoped))
+
+it.effect("an attached DevTools gets the roots and entries beside the app's own log and controls", () =>
+  Effect.gen(function*() {
+    const { app } = yield* place()
+    const hooks = window as unknown as Record<symbol, unknown>
+    const key = Symbol.for("effect/ui/devtools")
+    const devRoots: Array<BrowserHost.Controllable> = []
+    const devLog = MessageLog.makeMemory()
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        hooks[key] = { messageLog: devLog, controllables: controls(devRoots) }
+      }),
+      () => Effect.sync(() => delete hooks[key])
+    )
+    const appRoots: Array<BrowserHost.Controllable> = []
+    const appLog = MessageLog.makeMemory()
+    yield* BrowserHost.mountEffect(Counter, {}, app).pipe(Effect.provide(tool(appRoots, appLog)))
+    expect([devRoots.length, appRoots.length]).toEqual([1, 1])
+    expect(appLog.entries().length).toBeGreaterThan(0)
+    expect(devLog.entries()).toEqual(appLog.entries())
+  }).pipe(Effect.scoped))
 
 it.effect("pause paints a frozen copy beside the hidden container, and resume shows the live tree again", () =>
   Effect.gen(function*() {
