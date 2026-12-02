@@ -898,7 +898,7 @@ const timer = ($: ProviderUpdate, entry: Entry) =>
     ? (pausedBy($.model) ? [] : [wait(entry, $.props)])
     : [stop(entry.id)]
 
-// With `tapExpands: "any"`, a tap on a lone toast holds it open until a touch
+// With `tapExpands: "any"`, a tap on a lone toast holds it open until a tap
 // outside or it closes. A stack dropping to one still ends tap expansion, as
 // does a tap whose own report comes after the close it led to, that toast
 // still leaving.
