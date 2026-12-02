@@ -1,0 +1,21 @@
+{
+  "name": "interrupting-commands",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "scripts": {
+    "dev": "vite",
+    "check-devtools": "node check-devtools.mjs"
+  },
+  "dependencies": {
+    "@effect/ui": "workspace:*",
+    "@effect/ui-devtools": "workspace:*",
+    "effect": "^4.1.6"
+  },
+  "devDependencies": {
+    "@effect/vitest": "^4.1.6",
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.3.6"
+  }
+}

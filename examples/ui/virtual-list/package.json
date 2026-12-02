@@ -1,0 +1,18 @@
+{
+  "name": "virtual-list",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "scripts": {
+    "dev": "vite",
+    "check-history": "node check-history.mjs"
+  },
+  "dependencies": {
+    "@effect/ui": "workspace:*",
+    "@effect/ui-kit": "workspace:*",
+    "effect": "^4.1.6"
+  },
+  "devDependencies": {
+    "vite": "^8.3.6"
+  }
+}

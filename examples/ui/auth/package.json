@@ -1,0 +1,23 @@
+{
+  "name": "auth",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "imports": {
+    "#domain/*": "./src/domain/*.ts"
+  },
+  "scripts": {
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@effect/ui": "workspace:*",
+    "@effect/ui-kit": "workspace:*",
+    "effect": "^4.1.6"
+  },
+  "devDependencies": {
+    "@effect/vitest": "^4.1.6",
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.3.6"
+  }
+}
