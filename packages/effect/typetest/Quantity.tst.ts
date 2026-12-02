@@ -183,13 +183,19 @@ describe("Quantity.vocabulary", () => {
       Result.Result<Quantity.Vocabulary, Quantity.QuantityError>
     >()
   })
+  it("accepts aliases: several symbols for one unit", () => {
+    const Money = Quantity.vocabulary({ USD: { "$": 0, "US$": 0 } })
+    expect(Money.units["$"]).type.toBe<Quantity.Unit<{ readonly USD: 1 }>>()
+    expect(Money.units["US$"]).type.toBe<Quantity.Unit<{ readonly USD: 1 }>>()
+    expect(Quantity.profile(Money, { unit: { USD: "US$" } })).type.toBeAssignableTo<Quantity.Vocabulary>()
+  })
+
   it("rejects inconsistent literal definitions at compile time", () => {
     expect(Quantity.vocabulary).type.not.toBeCallableWith({ "a b": {} })
     expect(Quantity.vocabulary).type.not.toBeCallableWith({ "m²": {} })
     expect(Quantity.vocabulary).type.not.toBeCallableWith({ EUR: { "k €": 3 } })
     expect(Quantity.vocabulary).type.not.toBeCallableWith({ EUR: { x: 0 }, USD: { x: 0 } })
     expect(Quantity.vocabulary).type.not.toBeCallableWith({ EUR: {}, seat: { EUR: 2 } })
-    expect(Quantity.vocabulary).type.not.toBeCallableWith({ EUR: { "€": 0, eur: 0 } })
     expect(Quantity.vocabulary).type.not.toBeCallableWith({ EUR: { "k€": 1.5 } })
     // and accepts their consistent neighbours
     expect(Quantity.vocabulary).type.toBeCallableWith({ EUR: { x: 0 }, USD: { y: 0 } })

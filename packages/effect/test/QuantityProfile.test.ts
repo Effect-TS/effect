@@ -429,3 +429,25 @@ describe("Quantity profiles", () => {
     })
   })
 })
+
+describe("unit aliases", () => {
+  const Money = Quantity.vocabulary({ USD: { "$": 0, "US$": 0, "¢": -2 }, EUR: { "€": 0, "EUR€": 0 } })
+  const dollars = (amount: string) => Quantity.make(BigDecimal.fromStringUnsafe(amount), Money.units["$"])
+  it("reads every alias as the one unit, and writes the first", () => {
+    for (const text of ["12.5 $", "12.5 US$", "1250 ¢", "12.5 USD"]) reads(text, Money, dollars("12.5"))
+    strictEqual(write(dollars("12.5"), Money), "12.5 $")
+    assertTrue(Money.units["$"] === Money.units["US$"])
+  })
+  it("writes the alias a profile chooses", () => {
+    const iso = Quantity.profile(Money, { unit: { USD: "US$" } })
+    strictEqual(write(dollars("12.5"), iso), "12.5 US$")
+    // a chosen alias of another power of ten converts
+    strictEqual(write(dollars("12.5"), Quantity.profile(Money, { unit: { USD: "¢" } })), "1250 ¢")
+    strictEqual(write(dollars("12.5"), Quantity.profile(Money, { unit: { USD: "USD" } })), "12.5 USD")
+  })
+  it("accepts aliases at runtime too", () => {
+    const runtime = Result.getOrThrow(Quantity.makeVocabulary({ EUR: { "€": 0, "eur": 0 } }))
+    reads("3 eur", runtime, euros("3"))
+    strictEqual(write(euros("3"), runtime), "3 €")
+  })
+})

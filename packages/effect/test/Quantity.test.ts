@@ -72,7 +72,6 @@ describe("Quantity", () => {
     rejects({ EUR: { "k €": 3 } }, `invalid symbol "k €"`)
     rejects({ EUR: { "x": 0 }, USD: { "x": 0 } }, `symbol "x" is defined twice`)
     rejects({ EUR: {}, seat: { "EUR": 2 } }, `symbol "EUR" is also a dimension name`)
-    rejects({ EUR: { "€": 0, "eur": 0 } }, `symbols "€" and "eur" name the same unit`)
     rejects({ EUR: { "k€": 1.5 } }, `the power of ten of "k€" must be a safe integer, received 1.5`)
     rejects({ EUR: 3 }, `dimension "EUR" must map its symbols to powers of ten`)
     rejects(null, "expected a record of dimensions")

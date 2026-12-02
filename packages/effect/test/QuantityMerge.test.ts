@@ -40,11 +40,13 @@ describe("Quantity.merge", () => {
       failure(Quantity.merge(Finance, Other)),
       "Invalid Vocabulary: symbol \"k€\" names EUR×10^3 and EUR×10^6"
     )
+    // each side would write euros its own way: the result would depend on the order
     const Alias = Quantity.vocabulary({ EUR: { eur: 0 } })
-    strictEqual(
-      failure(Quantity.merge(Finance, Alias)),
-      "Invalid Vocabulary: symbols \"€\" and \"eur\" name the same unit"
-    )
+    strictEqual(failure(Quantity.merge(Finance, Alias)), "Invalid Vocabulary: \"€\" and \"eur\" both write EUR")
+    strictEqual(failure(Quantity.merge(Alias, Finance)), "Invalid Vocabulary: \"eur\" and \"€\" both write EUR")
+    // an alias that does not change how euros are written merges
+    const Extra = Quantity.vocabulary({ EUR: { "€": 0, eur: 0 } })
+    assertTrue(Result.isSuccess(Quantity.merge(Finance, Extra)))
     const Clash = Quantity.makeVocabulary({ GBP: { EUR: 0 } }).pipe(Result.getOrThrow)
     strictEqual(failure(Quantity.merge(Finance, Clash)), "Invalid Vocabulary: symbol \"EUR\" names EUR and GBP")
   })

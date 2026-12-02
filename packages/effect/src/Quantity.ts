@@ -565,10 +565,8 @@ const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
         )
       }
       if (!Number.isSafeInteger(scale)) fail(`the power of ten of ${quoted} must be a safe integer, received ${scale}`)
+      // Several symbols may name one unit: all are read, the first is written
       const unit = uncheckedUnit(dimension, scale)
-      for (const [other, named] of names) {
-        if (named === unit) fail(`symbols ${JSON.stringify(other)} and ${quoted} name the same unit`)
-      }
       names.push([symbol, unit])
       tokens.set(symbol, unit)
     }
@@ -613,14 +611,6 @@ type IsUnion<T, U = T> = T extends unknown ? [U] extends [T] ? false : true : ne
 
 type Repeated<V> = { [S in Symbols<V>]: true extends IsUnion<Owners<V, S>> ? S : never }[Symbols<V>]
 
-type SameScale<V> = {
-  [K in keyof V]: {
-    [S in keyof V[K]]: number extends V[K][S] ? never
-      : V[K][S] extends V[K][Exclude<keyof V[K], S>] ? S & string
-      : never
-  }[keyof V[K]]
-}[keyof V]
-
 type NotInteger<V> = {
   [K in keyof V]: {
     [S in keyof V[K]]: V[K][S] extends number
@@ -644,7 +634,6 @@ export type VocabularyCheck<V> =
   & Problem<"invalid symbol", InvalidName<Symbols<V>>>
   & Problem<"symbol defined twice", Repeated<V>>
   & Problem<"symbol is also a dimension name", Symbols<V> & keyof V>
-  & Problem<"symbols naming the same unit", SameScale<V>>
   & Problem<"power of ten that is not an integer", NotInteger<V>>
 
 /**
@@ -681,9 +670,13 @@ export const isVocabulary = (u: unknown): u is Vocabulary => hasProperty(u, Voca
  * A symbol sits under its dimension, so it cannot use an undeclared one, and
  * dimension names cannot repeat. For a literal definition, the remaining
  * inconsistencies do not compile: an invalid name, a symbol defined twice or
- * equal to a dimension name, two symbols at the same power of ten, or a power
- * of ten that is not an integer. A definition known only at runtime is
- * checked when the vocabulary is made, by `makeVocabulary`.
+ * equal to a dimension name, or a power of ten that is not an integer. A
+ * definition known only at runtime is checked when the vocabulary is made, by
+ * `makeVocabulary`.
+ *
+ * Several symbols at one power of ten are aliases of one unit (`$` and
+ * `US$`): all are read, and the first is written, unless a profile's `unit`
+ * choice names another.
  *
  * **Example** (A billing vocabulary)
  *
@@ -717,15 +710,14 @@ export const vocabulary = <const V extends VocabularyDefinition>(
  * **Details**
  *
  * Runs the checks `vocabulary` makes at compile time: valid names, no symbol
- * defined twice or equal to a dimension name, no two symbols at the same
- * power of ten, and integer powers of ten.
+ * defined twice or equal to a dimension name, and integer powers of ten.
  *
  * **Example** (A vocabulary read from configuration)
  *
  * ```ts import.meta.vitest
  * import { Quantity, Result } from "effect"
  *
- * const definition: Quantity.VocabularyDefinition = JSON.parse(`{ "EUR": { "€": 0, "eur": 0 } }`)
+ * const definition: Quantity.VocabularyDefinition = JSON.parse(`{ "EUR": { "€": 0, "k€": 1.5 } }`)
  * const result = Quantity.makeVocabulary(definition)
  * Result.isFailure(result) // => true
  * ```
@@ -766,6 +758,19 @@ const mergeLexicons = (self: Lexicon, that: Lexicon): Lexicon => {
     const other = self.tokens.get(token)
     if (other !== undefined && other !== unit && !UnitEquivalence(other, unit)) {
       fail(`symbol ${JSON.stringify(token)} names ${formatUnit(other)} and ${formatUnit(unit)}`)
+    }
+  }
+  // Both write a unit: with the same symbol, else the result would depend on the order of the merge
+  const written = (lexicon: Lexicon): Map<Unit, string> => {
+    const firsts = new Map<Unit, string>()
+    for (const [name, unit] of lexicon.names) if (!firsts.has(unit)) firsts.set(unit, name)
+    return firsts
+  }
+  const ours = written(self)
+  for (const [unit, name] of written(that)) {
+    const own = ours.get(unit)
+    if (own !== undefined && own !== name) {
+      fail(`${JSON.stringify(own)} and ${JSON.stringify(name)} both write ${formatUnit(unit)}`)
     }
   }
   const notation = sameNotation(self.notation, plain)
@@ -3432,6 +3437,11 @@ const preferredUnit = (lexicon: Lexicon, choice: { readonly [dimension: string]:
   return Object.hasOwn(choice, key) ? lexicon.tokens.get(choice[key])! : unit
 }
 
+const chosenToken = (choice: { readonly [dimension: string]: string }, unit: Unit): string | undefined => {
+  const key = dimensionKey(unit.dimension)
+  return Object.hasOwn(choice, key) ? choice[key] : undefined
+}
+
 // A writer assembled once per profile from the pieces its options need
 const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
   const notation = lexicon.notation
@@ -3485,7 +3495,9 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
     let entry = resolved.get(chosen)
     if (entry === undefined) {
       const [unit, token] = resolveUnit(lexicon, chosen)
-      entry = [unit, token, precisionFor(notation, unit.dimension)]
+      // The symbol a profile chose for the dimension, rather than the first alias of its unit
+      const named = typeof choice === "object" && unit === chosen ? chosenToken(choice, unit) : undefined
+      entry = [unit, named ?? token, precisionFor(notation, unit.dimension)]
       if (resolved.size < parsedLimit) resolved.set(chosen, entry)
     }
     const amount = amountOf(self.digits, exponentIn(self, entry[0]), entry[2])
