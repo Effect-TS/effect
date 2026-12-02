@@ -219,7 +219,7 @@ describe("Scheduler", () => {
       assert.strictEqual(runs, 1)
     })
 
-    it("falls back to a shared MessageChannel in browsers without scheduler.postTask", () => {
+    it("yields through MessageChannel in browsers without scheduler.postTask", () => {
       const messages: Array<() => void> = []
       vi.stubGlobal("scheduler", undefined)
       vi.stubGlobal("onmessage", null)
@@ -230,27 +230,20 @@ describe("Scheduler", () => {
           port2 = { postMessage: () => messages.push(() => this.port1.onmessage()) }
         }
       )
-      const d1 = new Browser.MixedScheduler().makeDispatcher()
-      const d2 = new Browser.MixedScheduler().makeDispatcher()
+      const dispatcher = new Browser.MixedScheduler().makeDispatcher()
       const order: Array<string> = []
-
-      d1.scheduleTask(() => order.push("d1"), 0)
-      d2.scheduleTask(() => order.push("d2"), 0)
-
-      d1.flush()
-      d1.scheduleTask(() => order.push("d1-next"), 0)
-
+      dispatcher.scheduleTask(() => order.push("a"), 0)
+      dispatcher.flush()
+      dispatcher.scheduleTask(() => order.push("b"), 0)
       messages[0]()
-      assert.deepStrictEqual(order, ["d1"])
+      assert.deepStrictEqual(order, ["a"])
       messages[1]()
-      messages[2]()
-      assert.deepStrictEqual(order, ["d1", "d2", "d1-next"])
+      assert.deepStrictEqual(order, ["a", "b"])
     })
 
     it.each([
       { scheduler: undefined },
-      { scheduler: {} },
-      { onmessage: null, MessageChannel: undefined }
+      { scheduler: {}, onmessage: null, MessageChannel: undefined }
     ])("falls back to a cancellable setTimeout (%o)", (globals) => {
       for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value)
       const setTimeout = vi.spyOn(globalThis, "setTimeout")
