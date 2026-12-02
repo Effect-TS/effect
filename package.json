@@ -13,6 +13,7 @@
     "bundle-analyze": "bash scripts/bundle-analyze.sh",
     "bundle-compare": "bash scripts/bundle-compare.sh",
     "bundle-compare-selected": "bash scripts/bundle-compare-selected.sh",
+    "bundle-size-ui": "node packages/effect/benchmark/ui/bundle-size/run.mjs",
     "circular": "node scripts/circular.mjs",
     "test": "vitest",
     "test-cluster": "vitest run --project cluster-integration",

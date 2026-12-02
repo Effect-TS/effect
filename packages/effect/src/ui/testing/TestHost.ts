@@ -931,7 +931,7 @@ export const register = (
         _tag: "Command",
         ...run
       })),
-      ...root.cache.pending().map((fetch): Pending => ({
+      ...runtime.pendingFetches(root).map((fetch): Pending => ({
         _tag: "Fetch",
         path: root.path,
         ...fetch
@@ -1404,7 +1404,9 @@ const formatEntry = (entry: MessageLog.Entry): string => {
     case "SendDropped":
       return `${head} ${entry.owner}`
     case "FetchStarted":
-      return `${head} ${entry.query} ${entry.logKey} (${entry.trigger}${entry.restart ? ", restart" : ""})`
+      return `${head} ${entry.query} ${entry.logKey} (${entry.trigger}${entry.empty ? ", empty" : ""}${
+        entry.restart ? ", restart" : ""
+      }${entry.watcher === undefined ? "" : `, ${entry.watcher}`})`
     default:
       return head
   }

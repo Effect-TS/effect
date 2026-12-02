@@ -2325,6 +2325,53 @@ describe("McpServer", () => {
         assert.isFalse("outputSchema" in annotatedVoidTool)
       }))
 
+    it.effect("omits outputSchema on 2026-07-28 for absent results while preserving null and structured schemas", () =>
+      Effect.gen(function*() {
+        const tools = Toolkit.make(
+          Tool.make("VoidTool"),
+          Tool.make("UndefinedTool", { success: Schema.Undefined }),
+          Tool.make("SuspendedVoidTool", { success: Schema.suspend(() => Schema.Void) }),
+          Tool.make("AbsentUnionTool", { success: Schema.Union([Schema.Void, Schema.Undefined]) }),
+          Tool.make("NullTool", { success: Schema.Null }),
+          Tool.make("UndefinedOrTool", { success: Schema.UndefinedOr(Schema.String) }),
+          Tool.make("ObjectTool", { success: Schema.Struct({ ok: Schema.Boolean }) })
+        )
+        const client = yield* McpTest.makeClient(
+          McpServer.toolkit(tools).pipe(Layer.provide(tools.toLayer({
+            VoidTool: () => Effect.void,
+            UndefinedTool: () => Effect.undefined,
+            SuspendedVoidTool: () => Effect.void,
+            AbsentUnionTool: () => Effect.void,
+            NullTool: () => Effect.succeed(null),
+            UndefinedOrTool: () => Effect.undefined,
+            ObjectTool: () => Effect.succeed({ ok: true })
+          }))),
+          { protocols: [McpProtocol.v2026_07_28] }
+        )
+
+        const listed = yield* client.listTools({})
+        for (const name of ["VoidTool", "UndefinedTool", "SuspendedVoidTool", "AbsentUnionTool"]) {
+          const tool = listed.tools.find((tool) => tool.name === name)
+          assertTrue(tool !== undefined)
+          assert.isFalse("outputSchema" in tool, name)
+          const result = yield* client.callTool({ name, arguments: {} })
+          assert.isNotTrue(result.isError)
+          assert.deepStrictEqual(result.content, [])
+          assert.isUndefined(result.structuredContent)
+        }
+        assert.deepStrictEqual(listed.tools.find((tool) => tool.name === "NullTool")?.outputSchema, { type: "null" })
+        assert.isNull((yield* client.callTool({ name: "NullTool", arguments: {} })).structuredContent)
+        assert.deepStrictEqual(listed.tools.find((tool) => tool.name === "UndefinedOrTool")?.outputSchema, {
+          anyOf: [{ type: "string" }, { type: "null" }]
+        })
+        assert.isNull((yield* client.callTool({ name: "UndefinedOrTool", arguments: {} })).structuredContent)
+        assert.strictEqual(listed.tools.find((tool) => tool.name === "ObjectTool")?.outputSchema?.type, "object")
+        assert.deepStrictEqual(
+          (yield* client.callTool({ name: "ObjectTool", arguments: {} })).structuredContent,
+          { ok: true }
+        )
+      }))
+
     it.effect("lists a dynamic tool as registered when its schema and metadata are mutated later", () =>
       Effect.gen(function*() {
         const parameters = { type: "object", properties: { id: { type: "string" } } }
@@ -4459,6 +4506,18 @@ describe("McpServer", () => {
         const Observe = McpServer.middleware()((effect) =>
           Effect.tapError(effect, (error) => Effect.sync(() => failureCodes.push(error.code)))
         )
+        // A class instance checks that registration keeps prototype methods.
+        class FirstSource implements McpServer.ToolSourceOptions {
+          readonly list = Effect.suspend(() => Effect.as(duringList, dynamicNames.map(descriptor)))
+          owns(name: string) {
+            return name !== "Logs"
+          }
+          call(name: string, args: unknown) {
+            return name === "Unknown"
+              ? Effect.fail(new Cause.NoSuchElementError())
+              : Effect.succeed(textResult(`first:${name}:${JSON.stringify(args)}`))
+          }
+        }
         const registrations = Layer.mergeAll(
           McpServer.toolkit(StaticVisible).pipe(
             Layer.provide(StaticVisible.toLayer({ Search: () => Effect.succeed("static") }))
@@ -4467,14 +4526,7 @@ describe("McpServer", () => {
             Layer.provide(McpServer.visibility(() => Effect.succeed(false)).layer),
             Layer.provide(StaticHidden.toLayer({ HiddenStatic: () => Effect.succeed("hidden") }))
           ),
-          Layer.effectDiscard(McpServer.registerToolSource({
-            owns: (name) => name !== "Logs",
-            list: Effect.suspend(() => Effect.as(duringList, dynamicNames.map(descriptor))),
-            call: (name, args) =>
-              name === "Unknown"
-                ? Effect.fail(new Cause.NoSuchElementError())
-                : Effect.succeed(textResult(`first:${name}:${JSON.stringify(args)}`))
-          })).pipe(Layer.provide(Observe.layer)),
+          Layer.effectDiscard(McpServer.registerToolSource(new FirstSource())).pipe(Layer.provide(Observe.layer)),
           McpServer.toolSource({
             list: Effect.succeed(["Status", "Logs"].map(descriptor)),
             call: (name, args) => Effect.succeed(textResult(`second:${name}:${JSON.stringify(args)}`))
@@ -4593,4 +4645,27 @@ describe("McpServer", () => {
         )
       }))
   })
+
+  it.effect("wrapped services share server state and intercept tool sources", () =>
+    Effect.gen(function*() {
+      const server = yield* McpServer.McpServer.make
+      let intercepted = 0
+      const addToolSource: McpServer.McpServer["Service"]["addToolSource"] = (options) => {
+        intercepted++
+        return server.addToolSource(options)
+      }
+      const registrations = Layer.mergeAll(
+        McpServer.middleware()((effect) => effect).layerGlobal,
+        McpServer.toolSource({ list: Effect.succeed([]), call: () => Effect.die("unused") })
+      )
+      for (
+        const wrapped of [
+          { ...server, addToolSource },
+          Object.create(server, { addToolSource: { value: addToolSource } })
+        ]
+      ) {
+        yield* Layer.build(registrations).pipe(Effect.provideService(McpServer.McpServer, wrapped))
+      }
+      assert.strictEqual(intercepted, 2)
+    }))
 })

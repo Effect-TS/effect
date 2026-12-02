@@ -223,9 +223,9 @@ const build = (
   const host: Renderer.Host<globalThis.Node> & {
     readonly dispose: () => void
   } = {
-    createElement: (tag, props) => direct().createElement(tag, props),
+    createElement: (tag, props, parent) => direct().createElement(tag, props, parent),
     createText: (text) => document.createTextNode(text),
-    createContainer: () => document.createDocumentFragment(),
+    createContainer: (parent) => direct().createContainer!(parent),
     setText: (node, text) => direct().setText(node, text),
     normalizeAttrs: (node, attrs) => direct().normalizeAttrs!(node, attrs),
     setAttr: (node, name, value, previous) => direct().setAttr(node, name, value, previous),
@@ -1110,6 +1110,9 @@ export type Dispatched =
  * the path of each instance whose view puts an element mount on the copy
  * that has no `paint`, or whose `paint` threw, so its node may be blank.
  * All three may show something the page never showed at that state.
+ * `topLayer` is `true` when the copy shows a dialog or popover. They open in
+ * the top layer above what was already there, so a tool that keeps its own UI
+ * in the top layer shows it again after such a paint.
  *
  * @stability unstable
  * @category models
@@ -1119,6 +1122,7 @@ export interface Painted {
   readonly fellBack: ReadonlyArray<string>
   readonly fallbacks: ReadonlyArray<string>
   readonly skipped: ReadonlyArray<string>
+  readonly topLayer: boolean
 }
 
 /**
@@ -1184,14 +1188,17 @@ const painting = <
 const interactive = /^on|^(tabindex|contenteditable|accesskey|draggable|autofocus)$/
 
 // An inert element cannot supply the cursor. Keep only the content inert so the copy can be hit-tested.
-const freeze = (copy: HTMLElement) => {
+const freeze = (copy: HTMLElement): boolean => {
   const document = copy.ownerDocument
+  const open = Array.from(copy.querySelectorAll<HTMLElement>("[popover]")).filter((popover) =>
+    dom.matches(popover, ":popover-open")
+  )
   const slot = document.createElement("slot")
   let shadow: ShadowRoot
   try {
     shadow = copy.attachShadow({ mode: "open", slotAssignment: "manual" })
   } catch {
-    return
+    return open.length > 0
   }
   slot.inert = true
   shadow.append(slot)
@@ -1203,14 +1210,14 @@ const freeze = (copy: HTMLElement) => {
   copy.inert = false
   copy.style.setProperty("cursor", "not-allowed", "important")
   // Top-layer content needs its own hit target, even outside the copy's box.
-  for (const popover of copy.querySelectorAll<HTMLElement>("[popover]")) {
-    if (!dom.matches(popover, ":popover-open")) continue
+  for (const popover of open) {
     const cover = shadow.appendChild(document.createElement("div"))
     cover.popover = "manual"
     // `all:initial` keeps the page's popover styles off the cover, and leaves it 0×0 without `anchor()`.
     cover.style.cssText = "all:initial;position:fixed;position-anchor:auto;inset:anchor(inside);cursor:not-allowed"
     cover.showPopover({ source: popover })
   }
+  return open.length > 0
 }
 
 const controllable = (
@@ -1283,7 +1290,7 @@ const controllable = (
           [Html.name],
           root.path
         ).pipe(
-          Effect.tap(() => Effect.sync(() => freeze(copy))),
+          Effect.map((painted): Painted => ({ ...painted, topLayer: freeze(copy) })),
           Effect.provideContext(Context.add(context, Scope.Scope, scope)),
           Effect.onError(() =>
             Effect.andThen(

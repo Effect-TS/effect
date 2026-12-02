@@ -875,8 +875,10 @@ export interface SessionStarted extends Base {
  * `restart` marks a fetch that replaced an interrupted one, under the same
  * trigger. `inWindow` marks a fetch of a hydrated entry while the
  * fetch-free window is open. `stored: false` marks a fetcher call whose
- * result goes to `get` callers only. A caller that joins a fetch in flight
- * logs nothing.
+ * result goes to `get` callers only. `empty` is true when the entry held no
+ * current or previous `Success` when the fetch started. `watcher` is the path
+ * of the instance whose watch or `$.loadMore` started the fetch. A caller that
+ * joins a fetch in flight logs nothing.
  *
  * An infinite query logs each page it requests as its own entry: `page` is the
  * page's index, from 0, and `cursor` the cursor encoded by the list's
@@ -895,6 +897,8 @@ export interface FetchStarted extends Base {
   readonly restart: boolean
   readonly inWindow: boolean
   readonly stored: boolean
+  readonly empty: boolean
+  readonly watcher?: string
   readonly page?: number
   readonly cursor?: Schema.Json
   /** The parent span's trace id, absent when the fetch starts its own trace. */
@@ -1063,7 +1067,7 @@ export const fanout = <
  * @category Wire
  * @since 4.2.0
  */
-export const wireVersion = 1
+export const wireVersion = 2
 
 /**
  * Where a log comes from, as `Hello` reports it.
@@ -1213,6 +1217,8 @@ export const Wire = Schema.Union([
     restart: Schema.Boolean,
     inWindow: Schema.Boolean,
     stored: Schema.Boolean,
+    empty: Schema.optionalKey(Schema.Boolean),
+    watcher: Schema.optionalKey(Schema.String),
     page: Schema.optionalKey(Schema.Number),
     cursor: Schema.optionalKey(Schema.Json),
     traceId: Schema.optionalKey(Schema.String),
@@ -1580,6 +1586,10 @@ export const makeEncoder = (options?: {
             restart: entry.restart,
             inWindow: entry.inWindow,
             stored: entry.stored,
+            empty: entry.empty,
+            ...(entry.watcher === undefined
+              ? undefined
+              : { watcher: entry.watcher }),
             ...(entry.page === undefined ? undefined : { page: entry.page }),
             ...(entry.cursor === undefined
               ? undefined
@@ -2361,7 +2371,7 @@ export const socket = (url: string, options?: {
     MessageLog,
     Effect.gen(function*() {
       const size = Math.max(1, options?.buffer ?? 1_000)
-      const outbox = yield* Queue.unbounded<string>()
+      let outbox: Queue.Enqueue<string> | undefined
       const replay: Array<Sent> = []
       // Frames that left `replay` and still hold live state.
       const sessions = new Map<string, Sent>()
@@ -2445,7 +2455,7 @@ export const socket = (url: string, options?: {
                 frame
               })
               if (replay.length > size) keep(replay.shift()!)
-              Queue.offerUnsafe(outbox, frame)
+              if (outbox !== undefined) Queue.offerUnsafe(outbox, frame)
             }
           }),
         { maxEntryBytes: options?.maxEntryBytes }
@@ -2462,18 +2472,25 @@ export const socket = (url: string, options?: {
         const ws = yield* Socket.makeWebSocket(url)
         const writer = yield* ws.writer
         const reader = yield* ws.reader
-        // What's queued is already in the replay buffer, so it's sent from there.
-        const backlog = yield* Effect.map(Queue.clear(outbox), replayed)
-        yield* Effect.forEach(backlog, (frame) => writer.write(frame), {
+        const queue = yield* Queue.unbounded<string>()
+        // Attach the queue and snapshot replay without yielding. Frames encoded
+        // during replay wait in the queue until replay finishes.
+        outbox = queue
+        yield* Effect.forEach(replayed(), (frame) => writer.write(frame), {
           discard: true
         })
         return yield* Effect.raceFirst(
           Effect.forever(
-            Effect.flatMap(Queue.take(outbox), (frame) => writer.write(frame))
+            Effect.flatMap(Queue.take(queue), (frame) => writer.write(frame))
           ),
           Effect.forever(reader.pull)
         )
-      }).pipe(Effect.scoped)
+      }).pipe(
+        Effect.scoped,
+        Effect.ensuring(Effect.sync(() => {
+          outbox = undefined
+        }))
+      )
 
       let warned = false
       yield* connection.pipe(

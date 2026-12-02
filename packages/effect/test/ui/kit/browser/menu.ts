@@ -1,7 +1,7 @@
 import { Effect, Layer, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlScheduler } from "effect/ui/html"
-import { Combobox, Menu } from "effect/ui/kit"
+import { Combobox, Dialog, Menu } from "effect/ui/kit"
 
 const items = [
   { value: "apple", label: "Apple" },
@@ -12,23 +12,33 @@ const Message = UiSchema.TaggedEnum({
   Toggled: {
     which: Schema.Literals(["menu", "combobox"]),
     open: Schema.Boolean
-  }
+  },
+  Picked: { value: Schema.NullOr(Schema.String) },
+  Highlighted: { value: Schema.NullOr(Schema.String) }
 })
 const toggle = (which: "menu" | "combobox") => ({
   RequestedOpen: () => Message.Toggled({ which, open: true }),
   RequestedClose: () => Message.Toggled({ which, open: false })
 })
 const ignored = () => undefined
+const search = new URLSearchParams(location.search)
 
 const Page = Html.component({
   name: "Page",
   props: Schema.Struct({ decline: Schema.Boolean }),
-  model: Schema.Struct({ menu: Schema.Boolean, combobox: Schema.Boolean }),
+  model: Schema.Struct({
+    menu: Schema.Boolean,
+    combobox: Schema.Boolean,
+    picked: Schema.NullOr(Schema.String),
+    highlighted: Schema.NullOr(Schema.String)
+  }),
   message: Message
 }).make({
-  init: () => ({ menu: false, combobox: false }),
+  init: () => ({ menu: false, combobox: false, picked: null, highlighted: null }),
   update: {
-    Toggled: ($, { open, which }) => $.evolve({ [which]: open && !$.props.decline })
+    Toggled: ($, { open, which }) => $.evolve({ [which]: open && !$.props.decline }),
+    Picked: ($, { value }) => $.evolve({ picked: value }),
+    Highlighted: ($, { value }) => $.evolve({ highlighted: value })
   },
   view: (h, model) =>
     h.div(
@@ -36,8 +46,9 @@ const Page = Html.component({
         props: { open: model.menu, items },
         onEmit: {
           ...toggle("menu"),
-          Picked: ignored,
-          Highlighted: ignored,
+          // A pick opens a dialog, as an item such as "Rename…" does.
+          Picked: ({ value }) => Message.Picked({ value }),
+          Highlighted: ({ value }) => Message.Highlighted({ value }),
           RequestedQuery: ignored,
           Settled: ignored
         },
@@ -53,6 +64,28 @@ const Page = Html.component({
             )
           )
       }),
+      Dialog(h, {
+        props: { open: model.picked !== null },
+        onEmit: {
+          RequestedOpen: ignored,
+          RequestedClose: () => Message.Picked({ value: null }),
+          Settled: ignored
+        },
+        view: (dialog) =>
+          h.div(
+            dialog.portal(h.div)?.children(
+              dialog.popup(h.div).children(
+                model.picked === "apple"
+                  ? h.input.attr("id", "name")
+                  : search.has("check")
+                  ? dialog.initialFocus(h.input.attrs({ type: "checkbox", id: "first" }))
+                  : h.button.attr("id", "first").children("First"),
+                dialog.close(h.button.attr("id", "close")).children("Close")
+              )
+            )
+          )
+      }),
+      h.output.attr("id", "highlighted").children(String(model.highlighted)),
       Combobox(h, {
         props: {
           open: model.combobox,
@@ -88,7 +121,7 @@ const Page = Html.component({
 
 BrowserHost.mount(
   Page,
-  { decline: new URLSearchParams(location.search).has("decline") },
+  { decline: search.has("decline") },
   document.getElementById("root")!
 ).pipe(
   // Mount during mousedown, before the browser's default focus action.

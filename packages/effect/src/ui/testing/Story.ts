@@ -142,8 +142,9 @@ export interface Story<
   Msg,
   Events,
   Queries = { readonly [name: string]: unknown },
-  Ka extends boolean = false
-> extends Shared.Record<Props, Model, Msg, Events, Ka> {
+  Ka extends boolean = false,
+  C = Shared.Record<Props, Model, Msg, Events, Ka>["component"]
+> extends Shared.Record<Props, Model, Msg, Events, Ka, C> {
   readonly model: Model
   /**
    * The query results, beside the Model: what each query last
@@ -159,6 +160,7 @@ export interface Story<
 type AnyComponent =
   | Component.Members<any, any, any, any, any, any, any, any>
   | Component.Members<any, any, any, never, any, any, any, any>
+  | Component.Headless.Any
 
 /**
  * A cursor over one story. It has the steps every kind of test shares, from
@@ -215,7 +217,8 @@ export interface Steps<C extends AnyComponent> extends Shared.Steps<C> {
         Component.Queries<C>[K]
       >
     },
-    Component.KeepAliveOf<C>
+    Component.KeepAliveOf<C>,
+    Shared.RecordComponent<C>
   >
 
   /**
@@ -840,10 +843,10 @@ export const head: {
     ...props: {} extends Props ? [props?: Props] : [props: Props]
   ): ReadonlyArray<View.HeadEntry<V>>
   <Props, Model, Msg, Events, Ka extends boolean>(
-    record: Shared.Record<Props, Model, Msg, Events, Ka>
+    record: Shared.Record<Props, Model, Msg, Events, Ka, unknown>
   ): ReadonlyArray<unknown>
 } = (
-  self: AnyComponent | Shared.Record<any, any, any, any, boolean>,
+  self: AnyComponent | Shared.Record<any, any, any, any, boolean, any>,
   model?: unknown,
   props?: unknown
 ) => {
@@ -957,19 +960,19 @@ export interface Replay<
  * such as a truncated Model, can't be decoded, and the error names the entry.
  *
  * A headless component, such as an owner of shared state, replays the same
- * way. Its type doesn't carry its Model or messages, so they're `unknown`.
+ * way, preserving the model and message types inferred by `make`. Annotating
+ * the component as `Component.Headless` without its model and message type
+ * arguments widens those types to `unknown`.
+ *
+ * To replay a mounted instance from a log, pass `entry.component` and
+ * `{ path: entry.path }`. The log does not preserve the component's type
+ * arguments, so the replay's model, messages, events and props are `unknown`.
  *
  * @stability unstable
  * @category replay
  * @since 4.2.0
  */
 export const fromLog: {
-  // First, so `Parameters<typeof Story.fromLog>` reads the full component's.
-  <Props, Events, Rcv>(
-    component: Component.Headless<Props, Events, unknown, unknown, Rcv>,
-    entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
-    options?: { readonly path?: string | undefined }
-  ): Replay<unknown, unknown, Events, {}, Props>
   <C extends AnyComponent>(
     component: C,
     entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
@@ -985,14 +988,21 @@ export const fromLog: {
     },
     Component.Props<C>
   >
+  // Keep the fallback last to preserve inference for concrete components and
+  // let `Parameters<typeof fromLog>` use the broader signature.
+  (
+    component: Component.Mountable.Any | Component.Headless.Any,
+    entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
+    options?: { readonly path?: string | undefined }
+  ): Replay<unknown, unknown, unknown>
 } = (
-  component: AnyComponent | Component.Headless.Any,
+  component: Component.Mountable.Any | Component.Headless.Any,
   entries: ReadonlyArray<MessageLog.Entry | MessageLog.Wire>,
   options?: { readonly path?: string | undefined }
 ) =>
   replay.replayLog(
     "Story.fromLog",
-    component as Component.Component<
+    component as unknown as Component.Component<
       string,
       any,
       any,

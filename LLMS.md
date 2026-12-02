@@ -447,7 +447,7 @@ examples. Read the basics guide first, then the guide for the task at hand.
 - **[Effect UI components: the basics](./ai-docs/src/90_ui/01_basics/LLMS.md)**: Imports and setup, the shape of a component, naming, Model updates, Commands and view functions.
 - **[Composing Effect UI components](./ai-docs/src/90_ui/02_composition/LLMS.md)**: Children and their events, providing Layers, slots, keep-alive, code splitting and project structure.
 - **[Headless Effect UI components](./ai-docs/src/90_ui/03_headless/LLMS.md)**: Components that own behaviour and ARIA but no markup, and how to draw and compose them.
-- **[Loading data in Effect UI components](./ai-docs/src/90_ui/04_data/LLMS.md)**: Queries, stream queries and optimistic writes.
+- **[Loading data in Effect UI components](./ai-docs/src/90_ui/04_data/LLMS.md)**: Queries, list-to-detail previews, stream queries and optimistic writes.
 - **[Owning and sharing state in Effect UI](./ai-docs/src/90_ui/05_state/LLMS.md)**: Props or the Model, state shared with descendants, Atoms, and what Back and forward restore.
 - **[Forms and files in Effect UI](./ai-docs/src/90_ui/06_forms/LLMS.md)**: Validation, server checks, secret fields, and reading and downloading files.
 - **[Browser APIs in Effect UI](./ai-docs/src/90_ui/07_browser/LLMS.md)**: Mounts for third-party widgets, page-wide keys, canvas, SVG and web components.

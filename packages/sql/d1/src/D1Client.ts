@@ -223,10 +223,10 @@ export const make = (
     const transformRows = options.transformResultNames ?
       Statement.defaultTransforms(options.transformResultNames).array :
       undefined
-    const spanAttributes: Array<readonly [string, unknown]> = [
-      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-      [ATTR_DB_SYSTEM_NAME, "sqlite"]
-    ]
+    const spanAttributes = Object.entries({
+      [ATTR_DB_SYSTEM_NAME]: "sqlite",
+      ...options.spanAttributes
+    })
 
     const makeConnection = Effect.gen(function*() {
       const db = options.db

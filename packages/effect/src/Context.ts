@@ -548,6 +548,24 @@ const applyOverlays = (map: Map<string, any>, overlay: Overlay | undefined): voi
   map.set(overlay.key, overlay.value)
 }
 
+// Preserve the key's position to keep `mapUnsafe` iteration order.
+const replaceOverlay = (overlay: Overlay | undefined, key: string, value: unknown): Overlay | undefined => {
+  let target = overlay
+  while (target !== undefined && target.key !== key) target = target.parent
+  if (target === undefined) return undefined
+  const replaced: Overlay = { key, value, parent: target.parent }
+  // Copy only the nodes above `target`; the nodes below it are shared
+  let head: Types.Mutable<Overlay> | undefined
+  let tail: Types.Mutable<Overlay> | undefined
+  for (let node = overlay!; node !== target; node = node.parent!) {
+    const copy = { key: node.key, value: node.value, parent: replaced }
+    if (tail === undefined) head = copy
+    else tail.parent = copy
+    tail = copy
+  }
+  return head ?? replaced
+}
+
 const flatten = (self: ContextImpl<any>): ReadonlyMap<string, any> => {
   if (self._flat) return self._flat
   if (!self.overlay) return self._flat = self.base
@@ -609,9 +627,10 @@ const overlayLookup = (self: ContextImpl<any>, key: string): unknown => {
  *
  * **Details**
  *
- * `options.maxDepth` sets how many services added with `add` or `merge` are
- * kept as overlays before the context is rebased into a flat map (default
- * `8`). Lower values make lookups cheaper, higher values make additions to a
+ * `options.maxDepth` sets how many distinct services `add` or `merge` keep as
+ * overlays before the context is rebased into a flat map (default `8`).
+ * Re-adding an overlaid service replaces it and does not count toward the
+ * limit. Lower values make lookups cheaper, higher values make additions to a
  * large base cheaper. Invalid values fall back to the default.
  *
  * Contexts derived with `add`, `pick`, `omit`, and `merge` keep the setting
@@ -887,6 +906,10 @@ export const addUnsafe = <Services, I, S>(
 ): Context<Services | I> => {
   const impl = self as ContextImpl<Services>
   const cacheRoot = fiberCachedKeys.has(key) ? undefined : impl.cacheRoot
+  const overlay = replaceOverlay(impl.overlay, key, service)
+  if (overlay !== undefined) {
+    return makeOverlay(cacheRoot, impl.base, overlay, impl.depth, impl.maxDepth)
+  }
   if (impl.depth >= impl.maxDepth) {
     const map = copyMap(impl)
     map.set(key, service)

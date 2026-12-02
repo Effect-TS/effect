@@ -250,6 +250,16 @@ describe("Route", () => {
         invalid: []
       }
     )
+    // A malformed path escape falls back to the catch-all with the raw segment.
+    assert.deepStrictEqual(
+      Option.getOrThrow(routes.resolve("/people/a%ZZ")),
+      {
+        route: { _tag: "NotFound", params: { "*": "people/a%ZZ" }, search: {} },
+        redirected: false,
+        notFound: true,
+        invalid: []
+      }
+    )
     const noCatchAll = Route.union({ Home: Route.make("/") })
     assert.isFalse(Option.getOrThrow(noCatchAll.resolve("/")).notFound)
     assert.isTrue(Option.isNone(noCatchAll.resolve("/missing")))

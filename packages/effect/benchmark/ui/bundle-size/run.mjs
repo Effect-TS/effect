@@ -8,32 +8,32 @@ import { parseArgs } from "node:util"
 import { gzipSync } from "node:zlib"
 import { build, version as vite } from "vite"
 
-const { values: { app: only, base, development, json } } = parseArgs({
+const {
+  values: { app: only, base, development, json, output, package: packageDir }
+} = parseArgs({
   options: {
     app: { type: "string", multiple: true },
     development: { type: "boolean", default: false },
     base: { type: "string" },
-    json: { type: "string" }
+    json: { type: "string" },
+    output: { type: "string" },
+    package: { type: "string" }
   }
 })
 process.env.NODE_ENV = development ? "development" : "production"
-const repo = path.resolve(import.meta.dirname, "../../../..")
-const ui = path.join(repo, "packages/ui")
-const uiKit = path.join(repo, "packages/ui-kit")
-const effectDir = path.join(ui, "node_modules/effect")
-const effect =
-  JSON.parse(fs.readFileSync(path.join(effectDir, "package.json"), "utf8"))
-    .version
+const effectDir = path.resolve(packageDir ?? path.join(import.meta.dirname, "../../.."))
+const effect = JSON.parse(
+  fs.readFileSync(path.join(effectDir, "package.json"), "utf8")
+).version
 const target = "es2023"
 const origin = "http://localhost:8080"
 
-async function inWindow(run, settings) {
+async function inWindow(run) {
   const window = new Window({
     url: origin + "/",
     settings: {
       enableJavaScriptEvaluation: true,
-      suppressInsecureJavaScriptEnvironmentWarning: true,
-      ...settings
+      suppressInsecureJavaScriptEnvironmentWarning: true
     }
   })
   try {
@@ -138,64 +138,6 @@ async function checkMenu(chunks) {
   })
 }
 
-async function checkRouting(chunks, entry) {
-  const directory = fs.mkdtempSync(
-    path.join(tmpdir(), "ui-bundle-size-routing-")
-  )
-  try {
-    for (const chunk of chunks) {
-      const file = path.join(directory, chunk.fileName)
-      fs.mkdirSync(path.dirname(file), { recursive: true })
-      // happy-dom compiles modules as scripts, where `import.meta` is a syntax error.
-      fs.writeFileSync(
-        file,
-        chunk.code.replaceAll(
-          "import.meta",
-          `({ url: ${JSON.stringify(origin + "/" + chunk.fileName)} })`
-        )
-      )
-    }
-    await inWindow(async (window, document) => {
-      document.body.innerHTML = "<div id=\"root\"></div>"
-      const script = document.createElement("script")
-      script.type = "module"
-      script.src = origin + "/" + entry
-      document.body.appendChild(script)
-      await window.happyDOM.waitUntilComplete()
-      const heading = () => document.querySelector("#root h1")?.textContent
-      assert.equal(
-        heading(),
-        "Welcome Home",
-        "routing did not mount the home page"
-      )
-      assert.equal(document.title, "Routing", "routing did not set the title")
-      const link = (name) =>
-        [...document.querySelectorAll("#root nav a")].find((a) =>
-          a.textContent === name
-        )
-      link("Nested").click()
-      await window.happyDOM.waitUntilComplete()
-      assert.equal(
-        window.location.pathname,
-        "/nested/route/is/very/nested",
-        "routing did not navigate"
-      )
-      assert.equal(
-        heading(),
-        "Very Nested Route!",
-        "routing did not render the nested page"
-      )
-      assert.equal(
-        document.title,
-        "Nested | Routing",
-        "routing did not update the title"
-      )
-    }, { fetch: { virtualServers: [{ url: origin, directory }] } })
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true })
-  }
-}
-
 async function bundle(root, input, check) {
   // `mode` and `format` are Vite's defaults, pinned because the report states them.
   const { output } = await build({
@@ -211,7 +153,7 @@ async function bundle(root, input, check) {
   })
   const chunks = output.filter((file) => file.type === "chunk")
   assert.equal(chunks.length, output.length, "expected JavaScript chunks only")
-  await check(chunks, chunks.find((chunk) => chunk.isEntry).fileName)
+  await check(chunks)
   return {
     chunks: chunks.length,
     raw: chunks.reduce((sum, chunk) => sum + Buffer.byteLength(chunk.code), 0),
@@ -258,23 +200,6 @@ const apps = [
     variant: "",
     check: checkMenu,
     prepare: single("menu.ts")
-  },
-  {
-    name: "routing",
-    variant: "",
-    check: checkRouting,
-    prepare: (root) => {
-      const example = path.join(repo, "examples/routing")
-      const app = path.join(root, "routing")
-      fs.cpSync(path.join(example, "src"), path.join(app, "src"), {
-        recursive: true
-      })
-      fs.copyFileSync(
-        path.join(example, "package.json"),
-        path.join(app, "package.json")
-      )
-      return { root: app, input: path.join(app, "src/main.ts") }
-    }
   }
 ].filter((app) => only === undefined || only.includes(app.name))
 for (const name of only ?? []) {
@@ -285,17 +210,13 @@ for (const name of only ?? []) {
 }
 
 async function measure() {
-  for (const directory of [ui, uiKit]) {
-    assert.ok(
-      fs.existsSync(path.join(directory, "dist/index.js")),
-      "Missing " + directory + "/dist. Run pnpm build first."
-    )
-  }
+  assert.ok(
+    fs.existsSync(path.join(effectDir, "dist/index.js")),
+    "Missing " + effectDir + "/dist. Run pnpm build first."
+  )
   const root = fs.mkdtempSync(path.join(tmpdir(), "ui-bundle-size-"))
   try {
-    install(root, pack(ui, root), "effect/ui")
-    install(root, pack(uiKit, root), "effect/ui/kit")
-    fs.symlinkSync(effectDir, path.join(root, "node_modules/effect"))
+    install(root, pack(effectDir, root), "effect")
     const baselineInput = path.join(root, "effect-only.ts")
     fs.copyFileSync(benchmark("effect-only.ts"), baselineInput)
     const baseline = await bundle(root, baselineInput, checkBaseline)
@@ -342,8 +263,17 @@ const headers = ["App", "Chunks", "Raw bytes", "Gzip bytes", "Added gzip B"]
 const rows = result.apps.map((
   app
 ) => [label(app), app.chunks, app.raw, app.gzip, app.addedGzip])
-if (base) {
+let baseNote = ""
+if (base && !fs.existsSync(base)) {
+  baseNote = ". Base measurement unavailable"
+} else if (base) {
   const previous = previousApps(JSON.parse(fs.readFileSync(base, "utf8")))
+  if (
+    previous.development === development &&
+    Number.isSafeInteger(previous.baselineGzip)
+  ) {
+    baseNote = ` (Δ ${signed(result.baselineGzip - previous.baselineGzip)} B vs base)`
+  }
   headers.push("Δ raw bytes", "Δ gzip bytes")
   result.apps.forEach((app, index) => {
     const before = previous.development === development &&
@@ -359,19 +289,19 @@ if (base) {
     )
   })
 }
-const report = [
-  "### Bundle size",
-  "",
+const body = [
   `Vite ${vite}/Rolldown, production${
     development ? " without the production condition" : ""
-  }, default Oxc minification, ${target}, ES modules, gzip level 9 per chunk. effect ${effect}, Node ${process.version}. Effect-only client: ${result.baselineGzip} B gzip.`,
+  }, default Oxc minification, ${target}, ES modules, gzip level 9 per chunk. effect ${effect}, Node ${process.version}. Effect-only client: ${result.baselineGzip} B gzip${baseNote}.`,
   "",
   ...[headers, headers.map(() => "---"), ...rows].map((cells) =>
     "| " + cells.join(" | ") + " |"
   ),
   ""
 ].join("\n")
+const report = "### UI Bundle Size\n\n" + body
 console.log(report)
+if (output) fs.writeFileSync(output, body)
 if (json) fs.writeFileSync(json, JSON.stringify(result) + "\n")
 if (process.env.GITHUB_STEP_SUMMARY) {
   fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report)

@@ -12,6 +12,7 @@ import type * as Component from "../Component.ts"
 import * as Feature from "../Feature.ts"
 import type * as Router from "../Router.ts"
 import * as View from "../View.ts"
+import { propsEqual } from "./equal.ts"
 import * as lazy from "./lazy.ts"
 import type * as componentQueries from "./queries.ts"
 import * as queryCore from "./queryCore.ts"
@@ -49,7 +50,7 @@ export interface Runtime {
   readonly report: (
     problem: { readonly _tag: string; readonly message: string }
   ) => void
-  readonly cache: () => queryCore.Cache
+  readonly cache: (ctx: Context.Context<any>) => queryCore.Cache
   /** The key `watched` holds for an entry. */
   readonly entryKey: (query: string, argsKey: string) => string
   readonly root: () => Instance
@@ -98,10 +99,29 @@ export const declare = (
 ): () => void => {
   // The printed routes the declaration ran for, and when.
   const ran = new Map<string, number>()
-  return register({
+  let released = false
+  const live = () => !released && !inst.closed && inst.failure === undefined
+  const pending: Array<Target> = []
+  const later = (target: Target): void => {
+    const same = pending.some((at) =>
+      at.component === target.component && at.page === target.page && at.provided === target.provided &&
+      propsEqual(at.props, target.props)
+    )
+    if (same) return
+    pending.push(target)
+    const component = target.component as Component.Lazy.Any
+    void component.preload().then(() => {
+      pending.splice(pending.indexOf(target), 1)
+      // The declarer's context may have changed while the module loaded.
+      const envCtx = inst.env.ctx
+      if (lazy.componentOf(component) === undefined || envCtx === undefined || !live()) return
+      walkPage(problems, runtime, inst, envCtx, later, target)
+    })
+  }
+  const unregister = register({
     routes: () => declared.declaration.routes,
     run: (route, intent) => {
-      if (inst.closed || inst.failure !== undefined) return undefined
+      if (!live()) return undefined
       const now = runtime.now()
       for (const [key, at] of ran) {
         if (now - at >= intentGuardMillis) ran.delete(key)
@@ -115,11 +135,29 @@ export const declare = (
         inst,
         declared.declaration,
         route,
-        intent
+        intent,
+        later
       )
     }
   })
+  return () => {
+    released = true
+    unregister()
+  }
 }
+
+/**
+ * A page or lazy child. `page` and `provided` preserve the child's enclosing page name
+ * and whether it is below a `Component.provide`.
+ */
+interface Target {
+  readonly component: unknown
+  readonly props: unknown
+  readonly page?: string | undefined
+  readonly provided?: boolean | undefined
+}
+
+type Later = (target: Target) => void
 
 interface WalkedPage {
   readonly name: string
@@ -140,7 +178,8 @@ const runDeclaration = (
   inst: Instance,
   declaration: services.Prefetch,
   route: { readonly _tag: string },
-  intent: boolean
+  intent: boolean,
+  later: Later
 ): services.PrefetchCheck | undefined => {
   // A declarer whose own Layer is still building, or failed, sees none of its queries yet.
   const envCtx = inst.env.ctx
@@ -157,11 +196,16 @@ const runDeclaration = (
     return undefined
   }
   if (intent) {
-    for (const page of pages) walkPage(problems, runtime, inst, envCtx, page)
+    for (const page of pages) walkPage(problems, runtime, inst, envCtx, later, page)
     return undefined
   }
   const since = runtime.since()
-  const walked = pages.map((page) => walkPage(problems, runtime, inst, envCtx, page))
+  // A lazy page that hasn't loaded has no name to check it by: it is left out.
+  const walked: Array<WalkedPage> = []
+  for (const page of pages) {
+    const done = walkPage(problems, runtime, inst, envCtx, later, page)
+    if (done !== undefined) walked.push(done)
+  }
   // Records the watches of the instances created from here until the check ends.
   const end = runtime.record()
   return {
@@ -192,20 +236,24 @@ const prefetchThrew = (
 /**
  * Walks one page with no instance: `init` with its props, its Commands discarded, then what its
  * queries would watch first, then its initial view, recursing into component children. A throw stops
- * the page's walk. The declarer is unaffected.
+ * the page's walk without affecting the declarer. Returns `undefined` when the walk is deferred
+ * until a lazy component loads.
  */
 const walkPage = (
   problems: Problems,
   runtime: Runtime,
   inst: Instance,
   envCtx: Context.Context<any>,
-  page: services.Page
-): WalkedPage => {
-  const component = page.component as Component.Any
-  const walked: WalkedPage = {
-    name: component.definition.name,
-    entries: new Map()
+  later: Later,
+  target: Target
+): WalkedPage | undefined => {
+  const component = lazy.componentOf(target.component)
+  if (component === undefined) {
+    later(target)
+    return undefined
   }
+  const name = target.page ?? component.definition.name
+  const walked: WalkedPage = { name, entries: new Map() }
   const visit = (
     component: Component.Any,
     props: unknown,
@@ -241,8 +289,9 @@ const walkPage = (
           }
           continue
         }
+        const cache = runtime.cache(envCtx)
         for (const entry of entries) {
-          runtime.cache().prefetch(
+          cache.prefetch(
             def,
             entry.args,
             fetcher.value as (args: any) => Effect.Effect<any, any>
@@ -270,9 +319,9 @@ const walkPage = (
           // A headless child's view is a closure over its parts, which this walk doesn't run.
           if (node.view !== undefined) return
           const resolved = lazy.componentOf(node.component)
-          return resolved === undefined
-            ? undefined
-            : visit(resolved, node.props, behind)
+          if (resolved !== undefined) return visit(resolved, node.props, behind)
+          // Keep deferred entries out of the navigation check; the child may not mount before it runs.
+          return later({ component: node.component, props: node.props, page: name, provided: behind })
       }
     }
     visitNode(
@@ -296,11 +345,9 @@ const walkPage = (
     )
   }
   try {
-    visit(component, page.props, false)
+    visit(component, target.props, target.provided === true)
   } catch (error) {
-    runtime.report(
-      prefetchThrew(problems, inst, component.definition.name, error)
-    )
+    runtime.report(prefetchThrew(problems, inst, name, error))
   }
   return walked
 }

@@ -12,3 +12,6 @@ and caches them. Fetched data stays in the query results, never in the Model.
 - **[Writing to rows of a stream query](./30_stream-writes.ts)**:
   Optimistic writes to rows of a stream query, a version overlay and queued
   renames.
+- **[Showing a preview from a list while a detail query loads](./40_preview-from-list.ts)**:
+  Show a clicked note's title while its detail query loads. A shared
+  `UiAtom` holds the preview outside the detail query's cache.

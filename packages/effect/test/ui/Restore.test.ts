@@ -353,15 +353,16 @@ describe("restore", () => {
       }).pipe(
         Effect.scoped,
         Effect.provide(
-          Router.make({ routes: AppRoute, history, restore: false })
+          Router.memory({ routes: AppRoute, history, restore: false })
         )
       )
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("restores every root on its first mount after a reload, and none on a remount", () =>
     Effect.gen(function*() {
-      const history = Router.memoryHistory("/page")
+      const history = Router.memoryHistory("/page?utm=1")
       yield* Effect.gen(function*() {
+        const router = yield* Router.Router
         const app = yield* TestHost.mount(App, Router.props(AppRoute))
         const shell = yield* TestHost.mount(Shell, {})
         yield* TestHost.settle
@@ -378,6 +379,8 @@ describe("restore", () => {
         yield* TestHost.settle
         history.go(-1)
         yield* TestHost.settle
+        yield* router.replace(AppRoute.Page())
+        assert.strictEqual(history.current().url, "/page")
       }).pipe(
         Effect.scoped,
         Effect.provide(Router.make({ routes: AppRoute, history }))

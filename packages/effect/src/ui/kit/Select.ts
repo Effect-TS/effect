@@ -231,11 +231,13 @@ import { backdropStyle, blockers, cutPath, dismissAttrs, dismissSpan } from "./i
 import {
   focusedOf,
   focusFinal,
+  focusWith,
   isElement,
   isHTMLElement,
   keepFocus,
   listenTrees,
   override,
+  ringFor,
   rootOf
 } from "./internal/dom.ts"
 import { autofillMatch, filledOf, formInputs, toggled, valueSchema, valuesOf } from "./internal/formInputs.ts"
@@ -530,7 +532,8 @@ const SelectMessage = UiSchema.TaggedEnum({
   ChangedScrollArrows: { up: Schema.Boolean, down: Schema.Boolean },
   ScrolledByArrow: {},
   AllowedRelease: {},
-  DraggedPointer: {}
+  DraggedPointer: {},
+  BlurredTrigger: {}
 })
 
 type SelectMessage = typeof SelectMessage.Type
@@ -800,7 +803,7 @@ const TrackSelectArgs = {
   aligned: Schema.Boolean,
   lock: Schema.Boolean,
   modal: Schema.Boolean,
-  touch: Schema.Boolean,
+  openMethod: Schema.NullOr(SelectInteraction),
   active: Schema.NullOr(Schema.String),
   scroll: Schema.Boolean,
   pressing: Schema.Boolean,
@@ -1048,20 +1051,19 @@ const watch = (
       if (rounded >= available - tolerance) reachedMax = true
     }
 
-    const focusActive = (scroll: boolean) => {
+    const focusActive = (
+      scroll: boolean,
+      visible: boolean | undefined
+    ) => {
       if (!current.open) return
       const item = current.active === null
         ? null
         : root.getElementById(current.active)
       if (item === null) {
-        if (focusedOf(node) !== popup()) {
-          popup().focus({
-            preventScroll: true
-          })
-        }
+        if (focusedOf(node) !== popup()) focusWith(popup(), visible)
         return
       }
-      if (focusedOf(node) !== item) item.focus({ preventScroll: true })
+      if (focusedOf(node) !== item) focusWith(item, visible)
       if (scroll) item.scrollIntoView({ block: "nearest" })
     }
 
@@ -1081,7 +1083,7 @@ const watch = (
       release = current.open
         ? holdLayer(node, order, {
           scroll: current.lock,
-          touch: current.touch,
+          touch: current.openMethod === "touch",
           hide: current.modal
             ? [trigger()].filter((anchor) => anchor !== null)
             : undefined
@@ -1091,6 +1093,7 @@ const watch = (
 
     let timer: ReturnType<typeof setTimeout> | undefined
     const opening = () => {
+      const visible = ringFor(current.openMethod, focusedOf(node))
       send(SelectMessage.ShowedPopup())
       node.inert = false
       clear()
@@ -1099,7 +1102,7 @@ const watch = (
       cut()
       align()
       arrows()
-      focusActive(false)
+      focusActive(false, visible)
       if (current.pressing) keepFocus(trigger())
       if (!current.aligned) reveal()
       if (!current.started) {
@@ -1119,7 +1122,7 @@ const watch = (
           current.popupId,
           trigger(),
           lost,
-          current.closeMethod === "keyboard"
+          current.closeMethod
         )
       } else if (isHTMLElement(focused) && node.contains(focused)) {
         focused.blur()
@@ -1236,7 +1239,8 @@ const watch = (
       current = next
       if (
         next.open !== previous.open || next.lock !== previous.lock ||
-        next.modal !== previous.modal || next.touch !== previous.touch
+        next.modal !== previous.modal ||
+        (next.openMethod === "touch") !== (previous.openMethod === "touch")
       ) hold()
       if (previous.aligned && !next.aligned) {
         clear()
@@ -1248,9 +1252,7 @@ const watch = (
         dragged = false
         opening()
       } else if (next.open && next.active !== previous.active) {
-        focusActive(
-          next.scroll
-        )
+        focusActive(next.scroll, next.scroll)
       }
       transition.follow(previous, next)
     }
@@ -1419,6 +1421,16 @@ export const makeSelect = <V extends string>(
     update: {
       PressedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
       ReleasedTrigger: ($) => $.evolve({ pressing: false }),
+      BlurredTrigger: ($) =>
+        // An exiting popup still shows its highlight, and its exit end reports it.
+        $.props.open || $.model.mounted
+          ? $.model
+          : $.evolve({
+            openMethod: null,
+            active: null,
+            activeByKey: false,
+            pressing: false
+          }),
       ClickedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
       PressedTriggerKey: ($, { key }) => {
         const props = $.props
@@ -1517,6 +1529,7 @@ export const makeSelect = <V extends string>(
           ? $.evolve({
             mounted: false,
             started: false,
+            openMethod: null,
             fellBack: false,
             scrollUp: false,
             scrollDown: false,
@@ -1663,6 +1676,7 @@ export const makeSelect = <V extends string>(
               ? SelectMessage.PressedTrigger({ pointerType })
               : undefined)
           .on("mouseup", SelectMessage.ReleasedTrigger())
+          .on("blur", SelectMessage.BlurredTrigger())
           .on("click", ({ pointerType }) =>
             pointerType === "" || pointerType === "touch"
               ? SelectMessage.ClickedTrigger({ pointerType })
@@ -1763,7 +1777,7 @@ export const makeSelect = <V extends string>(
             aligned,
             lock: open && (modal || aligned),
             modal,
-            touch,
+            openMethod: model.openMethod,
             active: open && highlighted !== null
               ? itemId(highlighted)
               : null,

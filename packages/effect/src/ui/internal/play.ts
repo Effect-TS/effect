@@ -2,12 +2,11 @@
 import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
 import * as Layer from "../../Layer.ts"
-import * as Mount from "../Mount.ts"
+import type * as Mount from "../Mount.ts"
 import * as Locator from "../testing/Locator.ts"
 import type * as Play from "../testing/Play.ts"
 import * as TestHost from "../testing/TestHost.ts"
 import * as caseRun from "./caseRun.ts"
-import { noop } from "./noop.ts"
 import * as scene from "./scene.ts"
 import { atSite, callSite } from "./steps.ts"
 import * as engine from "./story.ts"
@@ -173,21 +172,19 @@ export class PlayCursor {
     })
   }
 
-  /** The one live mount in the tree matching `target`, and on `element` when given. */
   findMount(
     target: Mount.Definition.Any | Mount.Any,
-    element: TestHost.TestElement | undefined,
+    locator: Locator.Locator | undefined,
     step: string
   ): TestHost.TestMount {
+    const element = locator && this.findOne(locator, step)
     const live = this.mounts().filter((mount) => ancestors(mount.node).includes(this.root.container))
     return scene.pickMount(
       this.name(step),
       "live",
       target,
       live,
-      element === undefined
-        ? live
-        : live.filter((mount) => mount.node === element),
+      locator && { where: locator.description, has: (mount) => mount.node === element },
       (mount) =>
         `${engine.describeMount(mount.mount as never)} at ${mount.path} on <${
           (mount.node as TestHost.TestElement).tag
@@ -271,32 +268,29 @@ class PlaySteps {
     ...args: ReadonlyArray<unknown>
   ): Effect.Effect<void, Play.StepError> {
     const site = callSite(this.mounted)
-    const targeted = Mount.isDefinition(args[0]) || Mount.isMount(args[0])
-    const locator = targeted ? undefined : args[0] as Locator.Locator
-    const [target, ...result] = targeted ? args : args.slice(1)
+    const { locator, result, target } = scene.splitMountArgs(args)
     return Effect.gen({ self: this }, function*() {
       yield* this.#cursor.settle
       yield* Effect.sync(() =>
         atSite(site, () => {
           this.#cursor.checkReady(this.#cursor.name("mounted"))
-          const element = locator && this.#cursor.findOne(locator, "mounted")
-          this.#cursor.findMount(target as Mount.Any, element, "mounted")
-            .answer(
-              result.length === 0 ? noop : result[0]
-            )
+          this.#cursor.findMount(target, locator, "mounted").answer(result)
         })
       )
       yield* this.#cursor.settle
     })
   }
 
-  expectMount(mount: Mount.Any): Effect.Effect<void, Play.StepError> {
+  expectMount(
+    ...args: ReadonlyArray<unknown>
+  ): Effect.Effect<void, Play.StepError> {
     const site = callSite(this.expectMount)
+    const { locator, target } = scene.splitMountArgs(args)
     return Effect.andThen(
       this.#cursor.settle,
       Effect.sync(() =>
         atSite(site, () => {
-          this.#cursor.findMount(mount, undefined, "expectMount")
+          this.#cursor.findMount(target, locator, "expectMount")
         })
       )
     )

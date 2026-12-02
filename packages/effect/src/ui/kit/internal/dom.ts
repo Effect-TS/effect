@@ -109,18 +109,51 @@ export const focusVisible = (element: Element): boolean => {
   }
 }
 
+// Chromium can retain keyboard focus rings after a pointer press that does not
+// move focus. Use the interaction method when known; otherwise preserve the
+// absence of a ring on the focused element and leave other cases to the browser.
+export const ringFor = (
+  method: string | null,
+  from: Element | null
+): boolean | undefined => {
+  if (method !== null) return method === "keyboard"
+  from = deepest(from)
+  return from !== null && from.matches(":focus") && !focusVisible(from)
+    ? false
+    : undefined
+}
+
+const nonTextInput = /^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/
+
+// Let the browser show text-field focus rings even after pointer interaction.
+export const safeRing = (
+  element: HTMLElement,
+  visible: boolean | undefined
+): boolean | undefined =>
+  visible === false && (
+      element.localName === "textarea" || element.isContentEditable ||
+      element.localName === "input" &&
+        !nonTextInput.test((element as HTMLInputElement).type)
+    )
+    ? undefined
+    : visible
+
+export const focusWith = (
+  element: HTMLElement,
+  focusVisible: boolean | undefined
+): void => element.focus({ preventScroll: true, focusVisible } as FocusOptions)
+
 export const focusableSelector =
   "a[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]:not([contenteditable=\"false\"])"
 
-export const activeOf = (
-  root: Document | ShadowRoot
-): Element | null => {
-  let active = root.activeElement
+const deepest = (active: Element | null): Element | null => {
   while (active?.shadowRoot?.activeElement != null) {
     active = active.shadowRoot.activeElement
   }
   return active
 }
+
+export const activeOf = (root: Document | ShadowRoot): Element | null => deepest(root.activeElement)
 
 export const radioGroup = (element: HTMLElement): Array<HTMLInputElement> => {
   const radio = element as HTMLInputElement
@@ -265,16 +298,39 @@ export const focusFinal = (
   popupId: string,
   fallback: HTMLElement | null,
   lost: boolean,
-  keyboard: boolean
+  method: string | null
 ): void => {
   const marked = byAttribute(root, "data-final-focus", popupId)
   const back = marked ?? fallback
   if (back !== null && (marked !== null || lost)) {
-    back.focus({
-      preventScroll: true,
-      focusVisible: keyboard ? true : undefined
-    } as FocusOptions)
+    const from = activeOf(root)
+    focusWith(back, safeRing(back, ringFor(method, from)))
+    // A modal dialog opened in the same render already made the page inert.
+    if (from !== null && from !== back && activeOf(root) === from) {
+      blockedReturns.set(from, { back, at: ++blockedCount })
+    }
   }
+}
+
+// Where `focusFinal` sent focus from an element but couldn't move it.
+const blockedReturns = new WeakMap<Element, { back: HTMLElement; at: number }>()
+let blockedCount = 0
+
+/** Marks a dialog opening, for `blockedReturnOf`. */
+export const blockedSince = (): number => blockedCount
+
+/**
+ * Where a closing popup meant to return focus from `element` after `since`,
+ * when a modal dialog opened in the same render kept it there. The dialog
+ * returns focus there on close instead. Reading leaves the entry for other
+ * dialogs of that opening; `since` keeps later openings from using it.
+ */
+export const blockedReturnOf = (
+  element: Element | null,
+  since: number
+): HTMLElement | null => {
+  const blocked = element === null ? undefined : blockedReturns.get(element)
+  return blocked !== undefined && blocked.at > since ? blocked.back : null
 }
 
 type StyleName = Exclude<

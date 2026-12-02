@@ -1727,7 +1727,10 @@ export interface Headless<
   in Sh = never,
   in SV = never,
   in Rp = never,
-  in K = never
+  in K = never,
+  out Model = unknown,
+  out Msg = unknown,
+  out L = {}
 > extends Pipeable.Pipeable {
   /**
    * Declares a child of this component in a parent's view, from the parent's
@@ -1771,8 +1774,8 @@ export interface Headless<
   /** What `define` returned. `provide` keeps it, so `definition.name` is the name the component was defined with. */
   readonly definition: Definition.Any
   readonly props: Schema.Codec<Props, any>
-  readonly model: Schema.Codec<any, any>
-  readonly message: Schema.Codec<any, any>
+  readonly model: Schema.Codec<Model, any>
+  readonly message: Schema.Codec<Msg, any>
   readonly events: Schema.Codec<Events, any>
   /**
    * The Schema of the messages an owner takes from the components below it,
@@ -1813,6 +1816,7 @@ export interface Headless<
     | undefined
   readonly elements: View.Vocabulary<any> | undefined
   readonly "~queries": unknown
+  readonly "~L"?: L
 }
 
 /**
@@ -2205,7 +2209,10 @@ type KeepAliveOnly<Ka extends boolean, Ends extends boolean> = [Ka] extends [fal
  * @category utility types
  * @since 4.2.0
  */
-export type Props<C> = C extends Mountable.Members<infer P, infer _Events, infer _R> ? P : never
+export type Props<C> = C extends Mountable.Members<infer P, infer _Events, infer _R> ? P
+  : C extends Headless<infer P, infer _E, infer _Parts, infer _R, infer _Rcv, never> ? P
+  : C extends Lazy.Members<infer P, infer _E, infer _R, infer _Sl, infer _L> ? P
+  : never
 
 /**
  * Accepts plain props or an Effect that produces them. Effects must satisfy
@@ -2247,7 +2254,10 @@ type PlainProps<Props> = unknown extends Props ? Primitive | AnyObject
  * @category utility types
  * @since 4.2.0
  */
-export type Events<C> = C extends Mountable.Members<infer _Props, infer E, infer _R> ? E : never
+export type Events<C> = C extends Mountable.Members<infer _Props, infer E, infer _R> ? E
+  : C extends Headless<infer _P, infer E, infer _Parts, infer _R, infer _Rcv, never> ? E
+  : C extends Lazy.Members<infer _P, infer E, infer _R, infer _Sl, infer _L> ? E
+  : never
 
 /**
  * The requirements of a component: the Commands and feature services it uses.
@@ -2256,7 +2266,9 @@ export type Events<C> = C extends Mountable.Members<infer _Props, infer E, infer
  * @category utility types
  * @since 4.2.0
  */
-export type Requirements<C> = C extends Mountable.Members<infer _Props, infer _Events, infer R> ? R : never
+export type Requirements<C> = C extends Mountable.Members<infer _Props, infer _Events, infer R> ? R
+  : C extends Lazy.Members<infer _P, infer _E, infer R, infer _Sl, infer _L> ? R
+  : never
 
 /**
  * The Model of a component.
@@ -2275,6 +2287,7 @@ export type Model<C> = C extends Members<
   infer _V,
   infer _L
 > ? M
+  : C extends Headless.Any ? C["model"]["Type"]
   : never
 
 /**
@@ -2294,6 +2307,7 @@ export type Message<C> = C extends Members<
   infer _V,
   infer _L
 > ? Msg
+  : C extends Headless.Any ? C["message"]["Type"]
   : never
 
 /**
@@ -2304,6 +2318,7 @@ export type Message<C> = C extends Members<
  * @since 4.2.0
  */
 export type Slots<C> = C extends Mountable.Members<infer _Props, infer _Events, infer _R, infer Sl> ? Sl
+  : C extends Lazy.Members<infer _P, infer _E, infer _R, infer Sl, infer _L> ? Sl
   : never
 
 /**
@@ -2409,7 +2424,7 @@ export type KeyedNames<L> =
  * @category utility types
  * @since 4.2.0
  */
-export type QueryServices<L> = ServiceOf<L[keyof L]>
+export type QueryServices<L> = L extends unknown ? ServiceOf<L[keyof L]> : never
 
 type ServiceOf<D> = D extends { readonly query: { readonly Identifier: infer Self } } ? Self : never
 
@@ -3097,7 +3112,10 @@ export interface Definition<
     ([SV] extends [never] ? never : Shared<Name>) | Composed.Shares<Parts>,
     SV,
     Rp,
-    K
+    K,
+    Model,
+    Msg,
+    L
   >
   /**
    * Finishes a headless owner with no parts of its own. The caller's `view`
@@ -3153,7 +3171,10 @@ export interface Definition<
     Shared<Name>,
     SV,
     Rp,
-    K
+    K,
+    Model,
+    Msg,
+    L
   >
   /** Finishes the component. */
   make<
@@ -4780,10 +4801,9 @@ export type Provided<C, ROut, RIn> = C extends Component<
   >
 
 /**
- * Services the runtime owns or reads once at mount: the framework services,
- * among them the query cache, and the cache's three references. A `provide`
- * Layer can't supply them, so it never removes them from a component's
- * requirements.
+ * Services that `provide` cannot remove from a component's requirements because
+ * the runtime owns them or reads them once at mount. `Query.Cache` is excluded:
+ * `Query.layer()` can supply a cache to a component subtree.
  *
  * @stability unstable
  * @category utility types
@@ -5056,10 +5076,13 @@ type ErasedHandler<C, M, F, E> = Erased<C> extends true ? unknown extends F ? Er
  * against the new services. The previous selection is released once the new
  * one has built, and a selection still building is interrupted.
  *
- * A key change doesn't clear the query cache. A cache entry is a query and its
- * args, whichever selection fetched it, so a query whose args are unchanged gets
- * the entry fetched under the old selection until its `staleTime` passes. A
- * query whose data depends on the selection takes the selection in its args.
+ * By default, a key change leaves the query cache intact. Queries with unchanged
+ * args can reuse results fetched under the previous selection. If query data
+ * depends on the selection, include it in the query args or supply `Query.layer()`
+ * through the keyed provide. With `Query.layer()`, a key change disposes the old
+ * cache, interrupts its in-flight fetches, and gives the component and its
+ * descendants a new, empty cache. During server rendering, queries use the
+ * request's cache.
  *
  * A failed build goes to `onFailure` or fails the instance, as at mount, with
  * no fallback to the previous selection. The Commands waiting for that build
@@ -5320,6 +5343,11 @@ export type LazyTypeId = typeof LazyTypeId
  * rendered starts loading the module. Its `fallback` is passed `Initial`
  * while the module loads, and `Failure` if the load or the child fails.
  *
+ * **Details**
+ *
+ * `L` preserves the loaded component's queries for `Router.page`. It is
+ * `unknown` when the component's type erases them.
+ *
  * @stability unstable
  * @category models
  * @since 4.2.0
@@ -5329,8 +5357,9 @@ export interface Lazy<
   out Events,
   out R = never,
   in Sl extends string = never,
-  out Ka extends boolean = false
-> extends Lazy.Members<Props, Events, R, Sl>, Mountable.Call<Props, Events, R, Sl, Lazy.Result, Ka> {}
+  out Ka extends boolean = false,
+  out L = unknown
+> extends Lazy.Members<Props, Events, R, Sl, L>, Mountable.Call<Props, Events, R, Sl, Lazy.Result, Ka> {}
 
 /**
  * Helper types for `Lazy`.
@@ -5349,9 +5378,11 @@ export declare namespace Lazy {
     in out Props,
     out Events,
     out R = never,
-    in Sl extends string = never
+    in Sl extends string = never,
+    out L = unknown
   > {
     readonly [LazyTypeId]: Info<Props, Events, R, Sl>
+    readonly "~L"?: L
     /**
      * Starts loading the module without rendering anything, such as when the
      * pointer enters a link. Settles once the module has loaded or failed to,
@@ -5396,6 +5427,17 @@ export declare namespace Lazy {
   export type Any = Members<any, any, any>
 }
 
+// An erased Model hides queries; treating it as query-free would let callers omit required services.
+type LazyQueries<C> = C extends unknown ? [Model<C>] extends [never] ? unknown
+  : 0 extends (1 & Model<C>) ? unknown
+  : C extends { readonly "~L"?: infer L } ? L
+  : unknown
+  : never
+
+// `load` may resolve to any member of a union, so the props are those every member takes.
+type LazyProps<C> = (C extends unknown ? (props: Props<C>) => void : never) extends (props: infer P) => void ? P
+  : never
+
 /**
  * Returns `true` if `u` is a lazy component.
  *
@@ -5418,9 +5460,9 @@ export const isLazy: (u: unknown) => u is Lazy.Any = internalLazy.isLazy
  * **Details**
  *
  * `load` returns the component, usually from `import()`. The props,
- * events, slots and requirements are read from its type, which TypeScript
- * erases, so the module is imported only when `load` runs. Nothing else in
- * the app may import the module statically, or the bundler keeps it in the
+ * events, slots, requirements and queries are read from its type, which
+ * TypeScript erases, so the module is imported only when `load` runs. Nothing
+ * else in the app may import the module statically, or the bundler keeps it in the
  * importing chunk.
  *
  * `name` stands in for the component's name in its children's paths, since
@@ -5481,7 +5523,14 @@ export const isLazy: (u: unknown) => u is Lazy.Any = internalLazy.isLazy
 export const lazy: <C extends Mountable.Any>(
   name: string,
   load: () => Promise<C>
-) => Lazy<Props<C>, Events<C>, Requirements<C>, Slots<C>, KeepAliveOf<C>> = (
+) => Lazy<
+  LazyProps<C>,
+  Events<C>,
+  Requirements<C>,
+  Slots<C>,
+  KeepAliveOf<C>,
+  LazyQueries<C>
+> = (
   name,
   load
 ) => internalLazy.make(name, load, keeper) as any

@@ -18,6 +18,7 @@ export interface Root {
   readonly flush: () => number
   readonly since: () => number
   readonly buildsPendingSince: (flush: number) => number
+  readonly wake: () => void
   readonly hydrated?: (() => boolean) | undefined
   readonly static?: boolean | undefined
   readonly navigated?: (() => void) | undefined
@@ -125,7 +126,7 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
     walk ??= {
       now: () => Context.get(ctx, Clock.Clock).currentTimeMillisUnsafe(),
       report: (problem) => queryCore.report(ctx, problem),
-      cache: () => queryCore.loaded!.run.cacheOf(instance!),
+      cache: (envCtx) => queryCore.loaded!.run.cacheIn(instance!.tree, envCtx),
       entryKey,
       root: () => viewOf(instance!),
       since: () => ({ born: made, build: instance?.tree.builds ?? 0 }),
@@ -182,6 +183,7 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
     restored: () => {
       state.clear()
     },
+    wake: root.wake,
     still: (on) => {
       instance?.tree.transitions?.still(on)
     },

@@ -13,6 +13,7 @@ export interface Entry {
   rec: Rec | undefined
   loading: Rec | undefined
   under: string | undefined
+  parent: unknown
   parked: boolean
   alive: Alive | undefined
   round: number
@@ -75,7 +76,6 @@ export class Table {
         }
       }
     }
-    this.round++
   }
   ask(
     alive: Alive,
@@ -228,7 +228,11 @@ const toggle = (rec: Rec, on: boolean): void => {
 
 const keeping = new WeakMap<Kernel.Tree, Array<Entry>>()
 
-const parkLoading = (tree: Kernel.Tree, entry: Entry): void => {
+const parkLoading = (
+  tree: Kernel.Tree,
+  entry: Entry,
+  parent: unknown
+): void => {
   const author = entry.inst
   const at = entry.loading!
   const named = segment(at.v as View.Child<any, any>)
@@ -247,15 +251,17 @@ const parkLoading = (tree: Kernel.Tree, entry: Entry): void => {
     )
   }
   const fallback = at.kids![0]!
-  Kernel.place(tree.host, make(), fallback, null)
+  Kernel.place(tree.host, make(parent), fallback, null)
   entry.parked = true
   toggle(fallback, false)
 }
 
 const park = (tree: Kernel.Tree, entries: Array<Entry>): void => {
   for (const entry of entries.splice(0)) {
+    const parent = entry.parent
+    entry.parent = undefined
     if (entry.loading !== undefined) {
-      parkLoading(tree, entry)
+      parkLoading(tree, entry, parent)
       continue
     }
     const child = entry.inst
@@ -268,7 +274,7 @@ const park = (tree: Kernel.Tree, entries: Array<Entry>): void => {
       )
       continue
     }
-    Kernel.place(tree.host, make(), child.rendered!, null)
+    Kernel.place(tree.host, make(parent), child.rendered!, null)
     off.add(child)
     toggle(child.rendered!, false)
     tree.drawn?.(child, false)
@@ -276,7 +282,8 @@ const park = (tree: Kernel.Tree, entries: Array<Entry>): void => {
   }
 }
 
-const keep = (tree: Kernel.Tree, entry: Entry): void => {
+const keep = (tree: Kernel.Tree, entry: Entry, rec: Rec): void => {
+  entry.parent = tree.host.parentOf(Kernel.nodeOf(rec))
   let entries = keeping.get(tree)
   if (entries === undefined) {
     const list: Array<Entry> = entries = []
@@ -376,7 +383,7 @@ const heldBy = (
 
 /** @internal */
 export const keeper: Kernel.Keeper = {
-  mount(author, rec, at) {
+  mount(author, rec, at, parent) {
     const view = rec.v as View.Child<any, any>
     const tree = author.tree
     const table = (author.kept ??= new Table(author)) as Table
@@ -420,13 +427,14 @@ export const keeper: Kernel.Keeper = {
       entry = undefined
     }
     if (entry === undefined) {
-      Kernel.mountChild(author, rec, true)
+      Kernel.mountChild(author, rec, true, parent)
       if (rec.inst !== author) {
         table.kids.set(named, {
           inst: rec.inst,
           rec,
           loading: undefined,
           under: undefined,
+          parent: undefined,
           parked: false,
           alive,
           round
@@ -437,6 +445,7 @@ export const keeper: Kernel.Keeper = {
           rec,
           loading: rec,
           under: at,
+          parent: undefined,
           parked: false,
           alive,
           round
@@ -457,7 +466,7 @@ export const keeper: Kernel.Keeper = {
     entry.rec = rec
     if (child.closed) {
       off.delete(child)
-      rec.kids = [Kernel.stand(child, child.failure!)]
+      rec.kids = [Kernel.stand(child, child.failure!, parent)]
       return
     }
     if (off.has(child)) {
@@ -498,6 +507,7 @@ export const keeper: Kernel.Keeper = {
           rec: old,
           loading: loading ? old : undefined,
           under: undefined,
+          parent: undefined,
           parked: false,
           alive: undefined,
           round: -1
@@ -528,12 +538,12 @@ export const keeper: Kernel.Keeper = {
       ) return !held(owner, rec)
       entry.rec = undefined
       lazy.unwatch(rec)
-      keep(owner.tree, entry)
+      keep(owner.tree, entry, rec)
       return true
     }
     if (entry === undefined || entry.rec !== rec || owner.closed) return false
     entry.rec = undefined
-    if (!entry.inst.closed) keep(owner.tree, entry)
+    if (!entry.inst.closed) keep(owner.tree, entry, rec)
     else {
       const kids = rec.kids!
       for (let index = kids.length - 1; index >= 0; index--) {

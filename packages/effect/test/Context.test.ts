@@ -257,12 +257,20 @@ describe("Context", () => {
     ]
     for (let context of contexts) {
       for (let i = 0; i < 8; i++) {
-        context = Context.add(context, A, i)
+        context = Context.add(context, Context.Service<number>(`ContextTest/Depth${i}`), i)
       }
       strictEqual((context as unknown as { depth: number }).depth, 8)
       context = Context.add(context, B, 8)
       strictEqual((context as unknown as { depth: number }).depth, 0)
     }
+  })
+
+  it("reuses the overlay slot when an overlaid key is added again", () => {
+    const context = Context.makeUnsafe<never>(new Map(), { maxDepth: 1 }).pipe(
+      Context.add(A, 1),
+      Context.add(A, 2)
+    )
+    strictEqual((context as unknown as { depth: number }).depth, 1)
   })
 
   it("flattens after repeated base fall-throughs", () => {

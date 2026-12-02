@@ -1,4 +1,4 @@
-import { perDocument } from "./dom.ts"
+import { focusVisible, focusWith, perDocument, safeRing } from "./dom.ts"
 import { onPressClick, trackComposing } from "./interaction.ts"
 import { isAndroid } from "./platform.ts"
 import { frameOf } from "./transition.ts"
@@ -60,14 +60,17 @@ let handing = 0
 // Focus the kit moves itself, which doesn't count as focus leaving a layer.
 export const handOff = (
   element: HTMLElement | null | undefined,
-  visible = false
+  visible?: boolean
 ): void => {
   if (element == null) return
-  // Never `false`, which hides a focus ring the browser would draw.
-  const focusVisible = visible || undefined
+  const ring = safeRing(element, visible)
   handing++
   try {
-    element.focus({ preventScroll: true, focusVisible } as FocusOptions)
+    // Blur first: refocusing an already focused element cannot clear its autofocus ring.
+    if (ring === false && element.matches(":focus") && focusVisible(element)) {
+      element.blur()
+    }
+    focusWith(element, ring)
   } finally {
     handing--
   }

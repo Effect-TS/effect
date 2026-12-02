@@ -161,7 +161,10 @@ export interface Play<Model, Msg, Events, Props = never> {
     target: D,
     ...result: Scene.MountedResult<D>
   ): Effect.Effect<void, StepError>
-  /** As `mounted(target, ...result)`, matching only the mount on the one element `locator` matches. */
+  /**
+   * Like `mounted(target, ...result)`, restricted to mounts on the element selected
+   * by `locator`. The locator must match exactly one element.
+   */
   mounted<D extends Scene.MountTarget>(
     locator: Locator.Locator,
     target: D,
@@ -173,6 +176,14 @@ export interface Play<Model, Msg, Events, Props = never> {
    * equal to its args.
    */
   expectMount(mount: Mount.Any): Effect.Effect<void, StepError>
+  /**
+   * Like `expectMount(mount)`, restricted to mounts on the element selected
+   * by `locator`. The locator must match exactly one element.
+   */
+  expectMount(
+    locator: Locator.Locator,
+    mount: Mount.Any
+  ): Effect.Effect<void, StepError>
   /** Asserts on the elements `locator` matches, once the tree has settled. */
   expect(locator: Locator.Locator): Expect
   /**
@@ -444,7 +455,8 @@ export interface CustomOptions<
   readonly bubbles?: ((event: string) => boolean) | undefined
   /**
    * Returns a reason to reject an interaction, such as `"is inert"`, or
-   * `undefined` to allow it. Applies to step lookups, including `mounted`.
+   * `undefined` to allow it. Applies to step lookups, including `mounted`
+   * and `expectMount` when called with a locator.
    */
   readonly refuse?:
     | ((element: TestHost.TestElement, step: string) => string | undefined)

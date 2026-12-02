@@ -432,6 +432,25 @@ describe("Query lists", () => {
     }).pipe(provide)
   })
 
+  it.effect("a load more inside the hydration window keeps the first caller's watcher, even when it has none", () => {
+    const { ListMessages, provide } = makeList()
+    return Effect.gen(function*() {
+      const cache = Query.internals(yield* Query.Cache)
+      const def = Query.defOf(ListMessages)
+      const fetcher = (yield* ListMessages) as any
+      const fetches: Array<readonly [string, string | undefined]> = []
+      cache.onFetch((event) => fetches.push([event.trigger, event.watcher]))
+      cache.hydrate({
+        "chat/ListMessages": [[`{"room":"r"}`, 0, [{ messages: [{ id: "m0", text: "a0" }], next: 1 }], 0]]
+      })
+      // Simulate a public loadMore followed by a component joining it.
+      cache.loadMore(def, room, fetcher, () => {})
+      cache.loadMore(def, room, fetcher, () => {}, "/Chat")
+      cache.closeWindow()
+      assert.deepStrictEqual(fetches, [["loadMore", undefined]])
+    }).pipe(provide)
+  })
+
   it.effect("a settle-once cache loads the first page only", () => {
     const { ListMessages, db } = makeList()
     db.delay = 0
