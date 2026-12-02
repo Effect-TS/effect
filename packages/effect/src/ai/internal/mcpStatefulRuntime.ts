@@ -4,6 +4,7 @@
 import * as Effect from "../../Effect.ts"
 import type * as Headers from "../../http/Headers.ts"
 import * as LogLevel from "../../LogLevel.ts"
+import type * as Scope from "../../Scope.ts"
 import type * as PublicMcpProtocol from "../McpProtocol.ts"
 import * as PublicMcpSchema from "../McpSchema.ts"
 import type * as McpCore from "./mcpCore.ts"
@@ -24,10 +25,7 @@ export interface Binding {
   readonly protocol: PublicMcpProtocol.ProtocolAdapter
 }
 
-/**
- * @internal
- */
-export interface Session extends Binding {
+interface Session extends Binding {
   readonly resourceSubscriptions: Set<string> | undefined
   readonly listChangeRevision: number
   logLevel: SessionLogLevel
@@ -53,8 +51,7 @@ export interface Registration extends Binding {
 export interface StatefulRuntime {
   readonly registerHttp: (sessionId: string, registration: Registration) => Binding
   readonly registerConnection: (clientId: number, registration: Registration) => Binding
-  readonly acquireHttpSession: (sessionId: string) => Session | undefined
-  readonly releaseHttpSession: (sessionId: string, session: Session) => void
+  readonly holdHttpSession: (sessionId: string) => Effect.Effect<void, never, Scope.Scope>
   readonly resolve: (clientId: number, headers: Headers.Headers) => Binding | undefined
   readonly resolveSessionId: (sessionId: string) => Binding | undefined
   readonly terminateSession: (sessionId: string) => boolean
@@ -103,7 +100,7 @@ const makeSession = (registration: Registration): Session => ({
 /**
  * @internal
  */
-export const make = (maxSessions: number = Number.POSITIVE_INFINITY): StatefulRuntime => {
+export const make = (maxSessions: number): StatefulRuntime => {
   const bySessionId = new Map<string, Session>()
   const byClientId = new Map<number, Session>()
   const initializedClientIds = new Set<number>()
@@ -126,12 +123,11 @@ export const make = (maxSessions: number = Number.POSITIVE_INFINITY): StatefulRu
 
   return {
     registerHttp: (sessionId, registration) => {
-      if (bySessionId.size >= maxSessions) {
-        for (const [id, existing] of bySessionId) {
-          if (bySessionId.size < maxSessions) break
-          if (existing.inFlight === 0) {
-            bySessionId.delete(id)
-          }
+      // Map iteration order is least recently used first.
+      for (const [id, existing] of bySessionId) {
+        if (bySessionId.size < maxSessions) break
+        if (existing.inFlight === 0) {
+          bySessionId.delete(id)
         }
       }
       const session = makeSession(registration)
@@ -143,20 +139,21 @@ export const make = (maxSessions: number = Number.POSITIVE_INFINITY): StatefulRu
       byClientId.set(clientId, session)
       return session
     },
-    acquireHttpSession: (sessionId) => {
-      const session = bySessionId.get(sessionId)
-      if (session !== undefined) {
-        session.inFlight++
-      }
-      return session
-    },
-    releaseHttpSession: (sessionId, session) => {
-      session.inFlight--
-      if (session.inFlight === 0 && bySessionId.get(sessionId) === session) {
-        bySessionId.delete(sessionId)
-        bySessionId.set(sessionId, session)
-      }
-    },
+    holdHttpSession: (sessionId) =>
+      maxSessions === Number.POSITIVE_INFINITY ? Effect.void : Effect.asVoid(Effect.acquireRelease(
+        Effect.sync(() => {
+          const session = bySessionId.get(sessionId)
+          if (session !== undefined) session.inFlight++
+          return session
+        }),
+        (session) =>
+          Effect.sync(() => {
+            // Re-insert idle sessions to mark them most recently used, unless a DELETE removed them.
+            if (session !== undefined && --session.inFlight === 0 && bySessionId.delete(sessionId)) {
+              bySessionId.set(sessionId, session)
+            }
+          })
+      )),
     resolve: resolveSession,
     resolveSessionId: (sessionId) => bySessionId.get(sessionId),
     terminateSession: (sessionId) => bySessionId.delete(sessionId),

@@ -227,16 +227,12 @@ export const selectStatefulProtocol = <Protocol extends PublicMcpProtocol.AnyPro
  */
 export const make = Effect.fnUntraced(function*(
   protocols: NonEmptyReadonlyArray<PublicMcpProtocol.AnyProtocolAdapter>,
-  options?: {
-    readonly maxSessions?: number | "unbounded" | undefined
-  }
+  maxSessionsOption: number | "unbounded" = DEFAULT_MAX_SESSIONS
 ) {
-  const maxSessions = options?.maxSessions === undefined
-    ? DEFAULT_MAX_SESSIONS
-    : options.maxSessions === "unbounded"
+  const maxSessions = maxSessionsOption === "unbounded"
     ? Number.POSITIVE_INFINITY
-    : Number.isSafeInteger(options.maxSessions) && options.maxSessions >= 1
-    ? options.maxSessions
+    : Number.isSafeInteger(maxSessionsOption) && maxSessionsOption >= 1
+    ? maxSessionsOption
     : yield* new Cause.IllegalArgumentError(
       `McpServer maxSessions must be a positive safe integer or "unbounded"`
     )
@@ -422,14 +418,7 @@ export const make = Effect.fnUntraced(function*(
     resolveRequest: (clientId, headers) => stateful?.resolve(clientId, headers),
     holdHttpSession: (headers) => {
       const sessionId = headers[MCP_SESSION_ID_HEADER]
-      if (sessionId === undefined || stateful === undefined) return Effect.void
-      return Effect.asVoid(Effect.acquireRelease(
-        Effect.sync(() => stateful.acquireHttpSession(sessionId)),
-        (session) =>
-          session === undefined
-            ? Effect.void
-            : Effect.sync(() => stateful.releaseHttpSession(sessionId, session))
-      ))
+      return sessionId === undefined || stateful === undefined ? Effect.void : stateful.holdHttpSession(sessionId)
     },
     admitHttp: (headers, parsed) => {
       const reject = (status: number, error?: unknown, id: string | number | null = null): HttpAdmission => ({
@@ -668,7 +657,5 @@ export const make = Effect.fnUntraced(function*(
  */
 export const layer = (
   protocols: NonEmptyReadonlyArray<PublicMcpProtocol.AnyProtocolAdapter>,
-  options?: {
-    readonly maxSessions?: number | "unbounded" | undefined
-  }
-): Layer.Layer<ServerRuntime, Cause.IllegalArgumentError> => Layer.effect(ServerRuntime)(make(protocols, options))
+  maxSessions?: number | "unbounded"
+): Layer.Layer<ServerRuntime, Cause.IllegalArgumentError> => Layer.effect(ServerRuntime)(make(protocols, maxSessions))
