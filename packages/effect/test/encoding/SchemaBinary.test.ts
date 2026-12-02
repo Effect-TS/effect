@@ -1842,6 +1842,11 @@ describe("SchemaBinary", () => {
       assert.isFalse(Schema.is(codec)({ nope: 1 }))
     })
 
+    it("validates encoding through the codec's type projection", () => {
+      const projected = Schema.toType(SchemaBinary.toCodec(Schema.Struct({ age: Schema.Number })))
+      assert.match(schemaError(() => Schema.encodeUnknownSync(projected)({ age: "wrong" })).message, /\["age"\]/)
+    })
+
     it("keeps a sound runtime type guard on recursive derived codecs", () => {
       interface Node {
         readonly value: number
