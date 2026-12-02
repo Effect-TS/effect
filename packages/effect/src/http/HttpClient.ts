@@ -983,14 +983,11 @@ export const retry: {
  * transient, and is ignored in "response-only" mode.
  *
  * A `Retry-After` header on a transient response, or on the response of a
- * status code error, sets the minimum delay before the next attempt.
+ * status code error, sets the minimum delay before the next attempt. `times`
+ * does not bound that wait; add `Schedule.while(retryAfterAtMost(max))` to the
+ * `schedule` to stop instead of sleeping past `max`.
  *
- * Set `maxRetryAfter` to stop retries before sleeping when a valid `Retry-After`
- * exceeds the limit. The client returns the last response or fails with the
- * original error; failures from the caller's `schedule` still propagate.
- * A delay equal to the limit is honored. Missing or invalid headers use the
- * caller's schedule. The limit does not cap schedule delays or set a total timeout.
- *
+ * @see {@link retryAfterAtMost} for limiting the `Retry-After` wait
  * @stability unstable
  * @category error handling
  * @since 4.0.0
@@ -1014,7 +1011,6 @@ export const retryTransient: {
       readonly while?: Predicate.Predicate<NoInfer<E | ES>>
       readonly schedule?: Schedule.Schedule<B, NoInfer<Input>, ES, R1>
       readonly times?: number
-      readonly maxRetryAfter?: Duration.Input | undefined
     }
   ): <R>(self: HttpClient.With<E, R>) => HttpClient.With<E | ES, R1 | R>
   <
@@ -1037,7 +1033,6 @@ export const retryTransient: {
       readonly while?: Predicate.Predicate<NoInfer<E | ES>>
       readonly schedule?: Schedule.Schedule<B, NoInfer<Input>, ES, R1>
       readonly times?: number
-      readonly maxRetryAfter?: Duration.Input | undefined
     }
   ): HttpClient.With<E | ES, R1 | R>
   <B, E, ES = never, R1 = never>(
@@ -1062,16 +1057,12 @@ export const retryTransient: {
       readonly while?: Predicate.Predicate<E | ES>
       readonly schedule?: Schedule.Schedule<B, any, ES, R1>
       readonly times?: number
-      readonly maxRetryAfter?: Duration.Input | undefined
     } | Schedule.Schedule<B, any, ES, R1>
   ): HttpClient.With<E | ES, R1 | R> => {
     const isOnlySchedule = Schedule.isSchedule(options)
     const retryOn = isOnlySchedule ? "errors-and-responses" : options.retryOn ?? "errors-and-responses"
     const schedule = withRetryAfter(
-      isOnlySchedule ? options : options.schedule ?? Schedule.forever,
-      isOnlySchedule || options.maxRetryAfter === undefined
-        ? undefined
-        : Duration.fromInputUnsafe(options.maxRetryAfter)
+      isOnlySchedule ? options : options.schedule ?? Schedule.forever
     )
     const times = isOnlySchedule ? undefined : options.times
     return transformResponse(
@@ -1906,9 +1897,8 @@ const parseRateLimitWindow = (
   return parseResetHeader(clock, getHeader(headers, ...headerNames.reset))
 }
 
-// An invalid Retry-After is treated as absent (RFC 9110 §10.2.3); the
-// one millisecond floor keeps a past date or `0` from retrying immediately.
-const parseRetryAfter = (
+// An invalid Retry-After is treated as absent (RFC 9110 §10.2.3).
+const retryAfterDelay = (
   nowMillis: number,
   value: string | undefined
 ): Duration.Duration | undefined => {
@@ -1916,9 +1906,16 @@ const parseRetryAfter = (
     return undefined
   }
   const retryAfter = Headers.parseRetryAfter(value)
-  return Result.isSuccess(retryAfter)
-    ? Duration.max(Headers.retryAfterDelay(retryAfter.success, nowMillis), Duration.millis(1))
-    : undefined
+  return Result.isSuccess(retryAfter) ? Headers.retryAfterDelay(retryAfter.success, nowMillis) : undefined
+}
+
+// The one millisecond floor keeps a past date or `0` from retrying immediately.
+const parseRetryAfter = (
+  nowMillis: number,
+  value: string | undefined
+): Duration.Duration | undefined => {
+  const delay = retryAfterDelay(nowMillis, value)
+  return delay === undefined ? undefined : Duration.max(delay, Duration.millis(1))
 }
 
 const parseResetAfter = (value: string | undefined): Duration.Duration | undefined => {
@@ -2541,27 +2538,84 @@ const isTransientHttpError = (error: unknown) =>
   (error.reason._tag === "TransportError" ||
     (error.reason._tag === "StatusCodeError" && isTransientResponse(error.reason.response)))
 
-const retryAfterOf = (input: unknown, nowMillis: number): Duration.Duration | undefined => {
+const retryAfterHeaderOf = (input: unknown): string | undefined => {
   const response = Error.isHttpClientError(input)
     ? input.response
     : Predicate.hasProperty(input, HttpClientResponse.TypeId)
     ? input as HttpClientResponse.HttpClientResponse
     : undefined
-  return parseRetryAfter(nowMillis, response?.headers["retry-after"])
+  return response?.headers["retry-after"]
+}
+
+const retryAfterOf = (input: unknown, nowMillis: number): Duration.Duration | undefined =>
+  parseRetryAfter(nowMillis, retryAfterHeaderOf(input))
+
+/**
+ * Creates a `Schedule.while` predicate that keeps retrying while the
+ * `Retry-After` header on the schedule input asks for a delay of at most
+ * `max`.
+ *
+ * **When to use**
+ *
+ * Use with `retryTransient` to give up on a server-requested wait that is
+ * longer than the caller is willing to sleep.
+ *
+ * **Details**
+ *
+ * The header is read from an `HttpClientResponse` input, or from the response
+ * of an `HttpClientError` input. Inputs without a valid header, including
+ * application errors, return `true`. When the predicate returns `false`, the
+ * schedule stops before sleeping, so `retryTransient` returns the last response
+ * or fails with the original error.
+ *
+ * **Gotchas**
+ *
+ * Only `retryTransient` waits for `Retry-After`. With `retry` or
+ * `Effect.retry` the predicate still stops on a long header, but a short one
+ * is not honored.
+ *
+ * **Example** (Giving up on a long Retry-After)
+ *
+ * ```ts
+ * import { Effect, Schedule } from "effect"
+ * import { HttpClient } from "effect/http"
+ *
+ * const program = Effect.gen(function*() {
+ *   const client = (yield* HttpClient.HttpClient).pipe(
+ *     HttpClient.retryTransient({
+ *       times: 3,
+ *       schedule: Schedule.exponential("100 millis").pipe(
+ *         Schedule.while(HttpClient.retryAfterAtMost("30 seconds"))
+ *       )
+ *     })
+ *   )
+ *   return yield* client.get("https://example.com")
+ * })
+ * ```
+ *
+ * @see {@link retryTransient} for the retry policy that honors `Retry-After`
+ * @stability unstable
+ * @category predicates
+ * @since 4.1.8
+ */
+export const retryAfterAtMost = (
+  max: Duration.Input
+): <Input>(metadata: Schedule.InputMetadata<Input>) => boolean => {
+  const limit = Duration.fromInputUnsafe(max)
+  return ({ input, now }) => {
+    const delay = retryAfterDelay(now, retryAfterHeaderOf(input))
+    return delay === undefined || Duration.isLessThanOrEqualTo(delay, limit)
+  }
 }
 
 const withRetryAfter = <ES, R1>(
-  schedule: Schedule.Schedule<unknown, any, ES, R1>,
-  maxRetryAfter?: Duration.Duration
+  schedule: Schedule.Schedule<unknown, any, ES, R1>
 ): Schedule.Schedule<unknown, any, ES, R1> =>
   Schedule.fromStep(
     Effect.map(Schedule.toStep(schedule), (step) => (now: number, input: unknown) => {
       const retryAfter = retryAfterOf(input, now)
       if (retryAfter === undefined) {
         return step(now, input)
-      }
-      if (maxRetryAfter !== undefined && Duration.isGreaterThan(retryAfter, maxRetryAfter)) {
-        return Effect.flatMap(step(now, input), ([output]) => Cause.done(output))
       }
       return Effect.map(step(now, input), ([output, delay]) => [output, Duration.max(delay, retryAfter)])
     })
