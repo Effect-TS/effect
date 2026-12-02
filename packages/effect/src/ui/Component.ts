@@ -515,6 +515,20 @@ export declare namespace SharedKey {
     readonly "~owner"?:
       | ((reader: Kernel.Instance) => Kernel.Instance | undefined)
       | undefined
+    /**
+     * Reads the current value from `context` without mounting a reader, or `undefined` when `context`
+     * lacks the service this key needs.
+     *
+     * @internal
+     */
+    readonly "~peek"?:
+      | ((
+        context: Context.Context<any>,
+        definition: Definition.Any,
+        model: unknown,
+        props: unknown
+      ) => { readonly value: unknown } | undefined)
+      | undefined
   }
 
   /**

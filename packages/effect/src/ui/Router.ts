@@ -1458,7 +1458,10 @@ type PageRequirement<P> = P extends Page<infer R> ? R : never
  * be provided at the declarer or above it. A query below the page that the
  * declarer can't see is skipped, and reported as `PrefetchQueryNotProvided`
  * unless a `Component.provide` sits between the page and the component that
- * needs it. A throw from `init`, a query or `view` during the walk stops
+ * needs it. Shared reads resolve against owners at or above the declarer and
+ * services (such as `AtomRegistry` for `UiAtom`) in the declarer's context; a
+ * reader behind `Component.provide` whose service isn't in that context is
+ * skipped silently. A throw from `init`, a query or `view` during the walk stops
  * that page's walk and is reported as `PrefetchThrew`.
  *
  * For an unloaded lazy page or child, the runtime loads its module, then

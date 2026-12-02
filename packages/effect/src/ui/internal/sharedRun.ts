@@ -118,6 +118,21 @@ const above = (
 
 const nearest = (inst: Inst, key: Component.SharedKey.Any) => above(inst, (owner) => keyOf(definitionOf(owner)) === key)
 
+/**
+ * Reads the current value of an owner in the tree at or above `inst`, as a reader mounted at `inst` would.
+ *
+ * @internal
+ */
+export const peek = (
+  inst: Inst,
+  key: Component.SharedKey.Any
+): { readonly value: unknown } | undefined => {
+  const owner = inst.owning !== undefined && !inst.closed && keyOf(definitionOf(inst)) === key
+    ? inst
+    : nearest(inst, key)
+  return owner === undefined ? undefined : { value: (owner.owning as Owning).value }
+}
+
 const absent = (inst: Inst, key: Component.SharedKey.Any): string => {
   const other = above(inst, (owner) => definitionOf(owner).name === key.name)
   return other === undefined

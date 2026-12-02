@@ -30,14 +30,14 @@ export interface Instance {
   readonly path: string
   readonly closed: boolean
   readonly failure: unknown
-  readonly parent: Instance | undefined
   /** Its services. `ctx` is `undefined` while its own Layer builds, or once it has failed. */
   readonly env: { readonly ctx: Context.Context<any> | undefined }
   readonly component: Component.Any
   readonly children: Iterable<Instance>
   /** Its number among the instances the runtime has made. */
   readonly born: number
-  readonly shares: unknown
+  /** Current value of an owner in the tree at or above this instance. */
+  readonly shared: (key: Component.SharedKey.Any) => { readonly value: unknown } | undefined
   /** The entry keys it watched, while the runtime records them. */
   readonly watched: ReadonlySet<string> | undefined
 }
@@ -286,9 +286,42 @@ const walkPage = (
     // Behind a `provide`, a query the declarer can't see may be given below it: the skip is silent.
     const behind = provided || component.layer !== undefined
     const model = component.init(props).model
+    const definition = component.definition
+    let skipped = false
+    let cached: Map<Component.SharedKey.Any, { readonly value: unknown } | undefined> | undefined
+    // A page that reads shared state reads keys outside the tree from the declarer's context and
+    // owners in the tree at or above the declarer: the walk doesn't run the closures of headless
+    // components in the page, owners among them.
+    const shared: Component.SharedLookup = (owner, optional) => {
+      if (skipped) return undefined
+      const key = keyOf(owner)
+      const external = key["~peek"] !== undefined
+      let found: { readonly value: unknown } | undefined
+      if (cached !== undefined && cached.has(key)) {
+        found = cached.get(key)
+      } else {
+        found = external
+          ? key["~peek"]!(envCtx, definition, model, props)
+          : inst.shared(key)
+        ;(cached ??= new Map()).set(key, found)
+      }
+      if (found !== undefined) return found.value
+      if (optional === true) return undefined
+      if (external && behind) {
+        skipped = true
+        return undefined
+      }
+      throw new Error(
+        external
+          ? `${inst.path} reads ${key.name}, and no AtomRegistry is provided above it`
+          : `${key.name} isn't above ${inst.path}, so its shared state can't be read`
+      )
+    }
+    const reads = sharedRecord(component, shared)
+    if (skipped) return
     const bound = queryCore.boundOf(component)
     if (bound !== undefined) {
-      const context = bound.context(model, props, undefined, sharedRecord(component, shared))
+      const context = bound.context(model, props, undefined, reads)
       for (const field of bound.entries) {
         const current = context.argsOf(field.name)
         const entries: ReadonlyArray<componentQueries.Keyed> = current.entries ??
@@ -352,22 +385,6 @@ const walkPage = (
     }
     visitNode(
       component.view(model, props, undefined, undefined, undefined, shared)
-    )
-  }
-  // A page that reads shared state reads the owners above the declarer: the walk doesn't run the
-  // closures of the headless components in the page, owners among them.
-  const shared: Component.SharedLookup = (owner, optional) => {
-    const key = keyOf(owner)
-    for (
-      let at: Instance | undefined = inst;
-      at !== undefined;
-      at = at.parent
-    ) {
-      if (keyOf(at.component.definition) === key) return at.shares
-    }
-    if (optional === true) return undefined
-    throw new Error(
-      `${key.name} isn't above ${inst.path}, so its shared state can't be read`
     )
   }
   try {
