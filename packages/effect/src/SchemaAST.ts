@@ -533,8 +533,8 @@ export interface ParseOptions {
    * declared property or an index signature. Non-enumerable own properties,
    * such as `Error#stack`, are ignored unless explicitly declared by the
    * schema. Index signatures likewise select only enumerable own properties.
-   * Class instances are encoded from their declared fields, so other own
-   * properties are not treated as excess.
+   * Encoding a `Schema.Class` instance ignores undeclared fields even with
+   * `"error"`. Decoding still rejects excess properties.
    *
    * @default "ignore"
    */
@@ -3513,11 +3513,7 @@ const objectPrototypeKeys = new Set<PropertyKey>(Reflect.ownKeys(Object.prototyp
 export const requiresOwnProperty = (key: PropertyKey): boolean =>
   objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key)
 
-/**
- * Check own properties first so the name rule only runs for inherited keys.
- *
- * @internal
- */
+/** @internal */
 export const hasPropertySignature = (input: object, key: PropertyKey): boolean =>
   Object.hasOwn(input, key) || (key in input && !requiresOwnProperty(key))
 
