@@ -5985,6 +5985,24 @@ describe("Effect", () => {
       })
     }
 
+    it("resumes a fiber whose captured async context can no longer be entered", () => {
+      let resume!: (effect: Effect.Effect<string>) => void
+      const fiber = Effect.runFork(Effect.callback<string>((cb) => {
+        resume = cb
+      }))
+      // Cloudflare Workers refuses to enter a context captured during a request that has ended.
+      // The resume is synchronous, so the global mock is restored before other tests run.
+      const spy = vi.spyOn(AsyncResource.prototype, "runInAsyncScope").mockImplementation(() => {
+        throw new Error("Cannot call this AsyncLocalStorage bound function outside of the request")
+      })
+      try {
+        resume(Effect.succeed("resumed"))
+      } finally {
+        spy.mockRestore()
+      }
+      assert.deepStrictEqual(fiber.pollUnsafe(), Exit.succeed("resumed"))
+    })
+
     // Bun's async_hooks report no trigger ids or destroy events, so any process.nextTick
     // in the worker, including from concurrent tests, would count as a leak.
     const itWithAsyncHooks = it.skipIf(process.versions.bun !== undefined)
