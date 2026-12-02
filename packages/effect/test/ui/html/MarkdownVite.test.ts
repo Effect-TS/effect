@@ -118,6 +118,8 @@ describe("markdown", () => {
         .toContain("export const frontmatter = undefined")
       expect(() => site.transform(lines("---", "title: Notes", "---"), "/site/src/notes/draft.md"))
         .toThrowError(/src\/notes\/draft\.md/)
+      expect(() => site.transform(lines("---", "title: Post", "---"), "/site/src/content\\blog\\post.md"))
+        .toThrowError(/No `frontmatter` rule selects/)
       expect(site.transform("# Shared", "/shared/docs/intro.md")?.code)
         .toContain("export const frontmatter = undefined")
       expect(() => site.transform(lines("---", "title: Shared", "---"), "/shared/docs/intro.md"))
@@ -132,6 +134,11 @@ describe("markdown", () => {
           frontmatter: [{ files: "**", schema: Schema.String }]
         } as unknown as MarkdownVite.Options)
       ).toThrowError(/must be a Schema struct/)
+      expect(() =>
+        markdown({
+          frontmatter: [{ files: "src/content/blog/**" }, { files: "**", schema: Docs }]
+        } as unknown as MarkdownVite.Options)
+      ).toThrowError(/must have a `schema`/)
     })
   })
 })

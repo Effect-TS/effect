@@ -24,14 +24,14 @@ export interface Options {
 const frontmatterFence = /^---[ \t]*$/
 
 /**
- * Splits a leading `---` block from the source, ignoring a UTF-8 BOM.
+ * Splits a leading `---` block from source without a UTF-8 BOM.
  *
  * @internal
  */
 export const splitFrontmatter = (
   source: string
 ): { readonly lines: Array<string>; readonly body: string } | undefined => {
-  const lines = source.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/)
+  const lines = source.split(/\r\n|\n|\r/)
   if (!frontmatterFence.test(lines[0])) {
     return undefined
   }

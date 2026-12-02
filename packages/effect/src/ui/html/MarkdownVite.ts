@@ -190,14 +190,21 @@ const checked = (
 }
 
 const selectByPath = (rules: ReadonlyArray<FrontmatterRule>) => {
-  const compiled = rules.map((rule) => ({ filter: PathFilter.fromInput(rule.files), schema: checked(rule.schema) }))
+  const compiled = rules.map((rule) => {
+    if (rule.schema === undefined) {
+      throw new Error(
+        "Each `frontmatter` rule must have a `schema`: a Schema struct describing the frontmatter fields."
+      )
+    }
+    return { filter: PathFilter.fromInput(rule.files), schema: checked(rule.schema) }
+  })
   return (root: string, source: string, id: string): MarkdownParser.FrontmatterDefinition | undefined => {
-    const relative = path.relative(root, id).replaceAll("\\", "/")
+    const relative = path.relative(root, id).split(path.sep).join("/")
     const inside = !relative.startsWith("../") && !path.isAbsolute(relative)
     const schema = inside
       ? compiled.find((rule) => !PathFilter.excludes(rule.filter, relative))?.schema
       : undefined
-    if (schema === undefined && splitFrontmatter(source) !== undefined) {
+    if (schema === undefined && splitFrontmatter(source.replace(/^\uFEFF/, "")) !== undefined) {
       throw new MarkdownParser.ParseError({
         line: 1,
         message: inside
