@@ -754,6 +754,23 @@ became the new best counterexample.
 may each use it. Recursive structures share it so that the complete value remains finite. Explicit Schema minimum and
 maximum checks still take priority.
 
+## Default Options
+
+To change the defaults for every check in a program, provide `Arbitrary.CheckDefaults`. For sampling, provide
+`Arbitrary.SampleDefaults`. An option passed to a call still takes priority, and an option missing from both falls
+back to the built-in default shown above.
+
+```ts
+import { Arbitrary, Effect } from "effect"
+
+const program = Arbitrary.checkEffect(Arbitrary.Constant(1), (n) => n === 1).pipe(
+  Effect.provideService(Arbitrary.CheckDefaults, { runs: 1000 })
+)
+```
+
+Both are Effect references, so they apply only to the Effect they are provided to, and concurrent checks can use
+different defaults. Use `Effect.updateService` to change some fields while keeping the rest of the enclosing defaults.
+
 ## How Effect Builds a Generator from Schema
 
 This section is useful when a Schema contains custom checks, recursion, or declarations. If you only use ordinary
@@ -972,6 +989,25 @@ it.effect.prop(
 
 Generators from other property-testing libraries are not supported. Use Effect Arbitraries when an input needs more
 composition than a Schema alone can provide.
+
+To change the defaults for every property test in a Vitest project, for example more runs in CI, set them with
+Vitest's `provide` option. `@effect/vitest` runs each test with them as `Arbitrary.CheckDefaults`:
+
+```ts
+import "@effect/vitest"
+import { defineConfig } from "vitest/config"
+
+export default defineConfig({
+  test: {
+    provide: {
+      "effect/Arbitrary/CheckDefaults": { runs: process.env.CI ? 1000 : 100 }
+    }
+  }
+})
+```
+
+Options passed to a test, such as `{ arbitrary: { runs: 50 } }`, take priority. The `@effect/vitest` import makes the
+key type-check in the configuration file. A misspelled option fails the tests instead of being ignored.
 
 `@effect/vitest` turns `Falsified`, `Exhausted`, and `ReplayMismatch` results into test failures. The failure message
 includes the simplified failing input and replay token. Diagnostic values use `Formatter.format`, so strings remain quoted and

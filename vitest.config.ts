@@ -217,7 +217,16 @@ export default defineConfig({
         }
       ),
       ...project("@effect/platform-node-shared", "packages/platform/node-shared", isNode),
-      ...project("@effect/vitest", "packages/vitest"),
+      ...project("@effect/vitest", "packages/vitest", true, {
+        test: { exclude: [...exclude, "test/provide/**"] }
+      }),
+      // These tests read the check defaults that Vitest's `provide` option passes to the workers.
+      ...project("@effect/vitest-provide", "packages/vitest", true, {
+        test: {
+          include: ["test/provide/**/*.test.ts"],
+          provide: { "effect/Arbitrary/CheckDefaults": { runs: 7 } }
+        }
+      }),
       ...project("@effect/sql-clickhouse", "packages/sql/clickhouse"),
       ...project("@effect/sql-d1", "packages/sql/d1", !isDeno),
       ...project("@effect/sql-libsql", "packages/sql/libsql"),

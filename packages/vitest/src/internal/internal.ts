@@ -11,7 +11,7 @@ import * as Fiber from "effect/Fiber"
 import { constVoid, flow, pipe } from "effect/Function"
 import * as Layer from "effect/Layer"
 import * as Schedule from "effect/Schedule"
-import type * as Schema from "effect/Schema"
+import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as TestClock from "effect/testing/TestClock"
 import * as TestConsole from "effect/testing/TestConsole"
@@ -56,9 +56,37 @@ const settleOnAbort = <A>(ctx: Vitest.TestContext, promise: Promise<A>) => {
   return promise
 }
 
+const checkDefaultsKey = "effect/Arbitrary/CheckDefaults"
+
+const ProvidedCheckDefaults = Schema.Struct({
+  runs: Schema.optionalKey(Schema.Number),
+  concurrency: Schema.optionalKey(Schema.Number),
+  size: Schema.optionalKey(Schema.Number),
+  maxDiscards: Schema.optionalKey(Schema.Number),
+  maxShrinks: Schema.optionalKey(Schema.Number),
+  seed: Schema.optionalKey(Schema.Union([Schema.String, Schema.Number]))
+})
+
+// Excess keys are rejected so that a misspelled option fails the tests instead of being ignored.
+const decodeProvidedCheckDefaults = Schema.decodeUnknownEffect(ProvidedCheckDefaults, { onExcessProperty: "error" })
+
+// Applies the check defaults from Vitest's `provide` option. Whatever the test
+// provides itself, such as a layer or `Effect.provideService`, takes priority.
+const withProvidedCheckDefaults = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> => {
+  const provided = V.inject(checkDefaultsKey)
+  if (provided === undefined) return effect
+  return Effect.flatMap(
+    Effect.mapError(
+      decodeProvidedCheckDefaults(provided),
+      (error) => new Error(`Invalid "${checkDefaultsKey}" in the Vitest provide option: ${error.message}`)
+    ).pipe(Effect.orDie),
+    (defaults) => Effect.provideService(effect, Arbitrary.CheckDefaults, defaults)
+  )
+}
+
 /** @internal */
 const runTest = (ctx?: Vitest.TestContext) => <E, A>(effect: Effect.Effect<A, E>) => {
-  const promise = runPromise(effect, ctx)
+  const promise = runPromise(withProvidedCheckDefaults(effect), ctx)
   return ctx ? settleOnAbort(ctx, promise) : promise
 }
 

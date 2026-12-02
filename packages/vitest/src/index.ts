@@ -13,6 +13,23 @@ import type * as Scope from "effect/Scope"
 import type * as V from "vitest"
 import * as internal from "./internal/internal.ts"
 
+declare module "vitest" {
+  interface ProvidedContext {
+    /**
+     * Default options for every property check in the project's tests, set with Vitest's `provide` option.
+     *
+     * **Details**
+     *
+     * Each Effect test, property test, and Effect hook runs with these values as `Arbitrary.CheckDefaults`. Options
+     * passed to a property test, and `Arbitrary.CheckDefaults` provided inside the test, take priority. Unknown keys fail
+     * the tests.
+     *
+     * @since 4.3.0
+     */
+    readonly "effect/Arbitrary/CheckDefaults"?: Omit<Arbitrary.CheckOptions, "replay">
+  }
+}
+
 /**
  * Re-exports the `vitest` API unchanged.
  *

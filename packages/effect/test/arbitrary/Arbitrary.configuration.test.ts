@@ -1,23 +1,47 @@
-import { afterEach, assert, describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Arbitrary, Deferred, Effect, Schema } from "effect"
 
-describe("Arbitrary.configureGlobal", { concurrent: false }, () => {
-  afterEach(() => Arbitrary.configureGlobal({}))
+const passed = (runs: number) => ({ _tag: "Passed", runs, discards: 0 }) as const
 
-  it.effect("uses the configured concurrency and lets explicit options override it", () =>
+describe("Arbitrary.CheckDefaults", () => {
+  const arbitrary = Arbitrary.Constant(true)
+
+  it.effect("supplies options the call leaves out", () =>
+    Effect.gen(function*() {
+      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true), passed(1000))
+      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: 2 }), passed(2))
+      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: undefined }), passed(1000))
+    }).pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 1000 })))
+
+  it.effect("falls back to the built-in defaults", () =>
+    Effect.gen(function*() {
+      assert.deepStrictEqual(yield* Arbitrary.CheckDefaults, {})
+      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true), passed(100))
+    }))
+
+  it.effect("applies discard and seed defaults", () =>
+    Effect.gen(function*() {
+      const discarded = Arbitrary.filter(arbitrary, () => false)
+      assert.deepStrictEqual(yield* Arbitrary.checkEffect(discarded, () => true, { runs: 1 }), {
+        _tag: "Exhausted",
+        diagnostics: [],
+        runs: 0,
+        discards: 1,
+        seed: "defaults"
+      })
+    }).pipe(Effect.provideService(Arbitrary.CheckDefaults, { maxDiscards: 0, seed: "defaults" })))
+
+  it.effect("uses the default concurrency unless the call overrides it", () =>
     Effect.gen(function*() {
       const ready = yield* Deferred.make<void>()
       let active = 0
-      const configuration = { check: { runs: 3, concurrency: 3 } }
-      Arbitrary.configureGlobal(configuration)
-      configuration.check.concurrency = 1
       const result = yield* Arbitrary.checkEffect(Arbitrary.Constant(0), () =>
         Effect.gen(function*() {
           if (++active === 3) yield* Deferred.succeed(ready, undefined)
           yield* Deferred.await(ready)
           return true
         }))
-      assert.deepStrictEqual(result, { _tag: "Passed", runs: 3, discards: 0 })
+      assert.deepStrictEqual(result, passed(3))
 
       let maximum = 0
       active = 0
@@ -29,105 +53,80 @@ describe("Arbitrary.configureGlobal", { concurrent: false }, () => {
           return true
         }), { concurrency: 1 })
       assert.strictEqual(maximum, 1)
+    }).pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 3, concurrency: 3 })))
+
+  it.effect("is scoped to the Effect it is provided to", () =>
+    Effect.gen(function*() {
+      const check = Arbitrary.checkEffect(arbitrary, () => true)
+      const [few, many] = yield* Effect.all([
+        check.pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 2 })),
+        check.pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 5 }))
+      ], { concurrency: "unbounded" })
+      assert.deepStrictEqual(few, passed(2))
+      assert.deepStrictEqual(many, passed(5))
+      assert.deepStrictEqual(yield* check, passed(100))
     }))
 
-  it.effect("uses global defaults and lets explicit options override individual fields", () =>
+  it.effect("merges an override onto the enclosing defaults with updateService", () =>
     Effect.gen(function*() {
-      Arbitrary.configureGlobal({ check: { runs: 1000 }, sample: { count: 3 } })
+      const discarded = Arbitrary.filter(arbitrary, () => false)
+      const result = yield* Arbitrary.checkEffect(discarded, () => true).pipe(
+        Effect.updateService(Arbitrary.CheckDefaults, (defaults) => ({ ...defaults, runs: 1 }))
+      )
+      assert.deepStrictEqual(result, { _tag: "Exhausted", diagnostics: [], runs: 0, discards: 1, seed: "outer" })
+    }).pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 50, maxDiscards: 0, seed: "outer" })))
+
+  it.effect("applies checking defaults without changing replay", () =>
+    Effect.gen(function*() {
+      const arrays = Arbitrary.schema(Schema.Array(Schema.Boolean))
+      const options = { runs: 1, size: 10, maxShrinks: 0, seed: "check" }
+      const expected = yield* Arbitrary.checkEffect(arrays, () => false, options)
+      assert.deepStrictEqual(
+        yield* Arbitrary.checkEffect(arrays, () => false).pipe(Effect.provideService(Arbitrary.CheckDefaults, options)),
+        expected
+      )
+      assert.strictEqual(expected._tag, "Falsified")
+      if (expected._tag === "Falsified") {
+        const replayed = yield* Arbitrary.checkEffect(arrays, () => false, { replay: expected.replay }).pipe(
+          Effect.provideService(Arbitrary.CheckDefaults, {
+            runs: -1,
+            size: -1,
+            maxDiscards: -1,
+            maxShrinks: -1,
+            concurrency: 0
+          })
+        )
+        assert.deepStrictEqual(replayed, expected)
+      }
+    }))
+})
+
+describe("Arbitrary.SampleDefaults", () => {
+  it.effect("supplies options the call leaves out", () =>
+    Effect.gen(function*() {
       const arbitrary = Arbitrary.Constant(true)
-      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true), {
-        _tag: "Passed",
-        runs: 1000,
-        discards: 0
-      })
-      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: 2 }), {
-        _tag: "Passed",
-        runs: 2,
-        discards: 0
-      })
       assert.deepStrictEqual(yield* Arbitrary.sampleEffect(arbitrary), [true, true, true])
       assert.deepStrictEqual(yield* Arbitrary.sampleEffect(arbitrary, { count: 0 }), [])
+    }).pipe(Effect.provideService(Arbitrary.SampleDefaults, { count: 3 })))
 
-      Arbitrary.configureGlobal({ check: { runs: 2, maxDiscards: 0, seed: "global" } })
-      const discarded = Arbitrary.filter(arbitrary, () => false)
-      assert.deepStrictEqual(yield* Arbitrary.checkEffect(discarded, () => true, { runs: 1 }), {
-        _tag: "Exhausted",
-        diagnostics: [],
-        runs: 0,
-        discards: 1,
-        seed: "global"
-      })
-      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: undefined }), {
-        _tag: "Passed",
-        runs: 2,
-        discards: 0
-      })
-    }))
-
-  it.effect("resolves defaults at execution and keeps an active check unchanged", () =>
+  it.effect("is independent of the check defaults", () =>
     Effect.gen(function*() {
       const arbitrary = Arbitrary.Constant(true)
-      const check = Arbitrary.checkEffect(arbitrary, () => {
-        Arbitrary.configureGlobal({ check: { runs: 1 } })
-        return true
-      })
-      const sample = Arbitrary.sampleEffect(arbitrary)
-      Arbitrary.configureGlobal({ check: { runs: 3 }, sample: { count: 2 } })
-      assert.deepStrictEqual(yield* sample, [true, true])
-      assert.deepStrictEqual(yield* check, { _tag: "Passed", runs: 3, discards: 0 })
-      assert.deepStrictEqual(yield* check, { _tag: "Passed", runs: 1, discards: 0 })
-    }))
-
-  it.effect("replaces configuration, copies supplied defaults, and restores built-in defaults", () =>
-    Effect.gen(function*() {
-      const configuration = { check: { runs: 3 }, sample: { count: 2 } }
-      Arbitrary.configureGlobal(configuration)
-      configuration.check.runs = 8
-      configuration.sample.count = 8
-      const arbitrary = Arbitrary.Constant(true)
-      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true), {
-        _tag: "Passed",
-        runs: 3,
-        discards: 0
-      })
-      assert.strictEqual((yield* Arbitrary.sampleEffect(arbitrary)).length, 2)
-      Arbitrary.configureGlobal({ check: { runs: 4 } })
       assert.strictEqual((yield* Arbitrary.sampleEffect(arbitrary)).length, 10)
-      Arbitrary.configureGlobal({})
-      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true), {
-        _tag: "Passed",
-        runs: 100,
-        discards: 0
-      })
-    }))
+    }).pipe(Effect.provideService(Arbitrary.CheckDefaults, { runs: 4 })))
 
-  it.effect("applies sample size and seed defaults while preserving undefined fallbacks", () =>
+  it.effect("applies size and seed defaults and keeps undefined fallbacks", () =>
     Effect.gen(function*() {
       const arbitrary = Arbitrary.schema(Schema.Array(Schema.Boolean))
       const options = { count: 5, size: 4, seed: "sample" }
       const expected = yield* Arbitrary.sampleEffect(arbitrary, options)
-      Arbitrary.configureGlobal({ sample: options })
-      assert.deepStrictEqual(yield* Arbitrary.sampleEffect(arbitrary, { seed: undefined }), expected)
-      assert.deepStrictEqual(yield* Arbitrary.sampleEffect(arbitrary, { size: 0 }), [[], [], [], [], []])
-      Arbitrary.configureGlobal({ sample: { count: 1, maxDiscards: 0, seed: 0 } })
-      const exit = yield* Arbitrary.sampleEffect(Arbitrary.filter(Arbitrary.Constant(true), () => false)).pipe(
+      const withDefaults = Effect.provideService(Arbitrary.SampleDefaults, options)
+      assert.deepStrictEqual(yield* withDefaults(Arbitrary.sampleEffect(arbitrary, { seed: undefined })), expected)
+      assert.deepStrictEqual(yield* withDefaults(Arbitrary.sampleEffect(arbitrary, { size: 0 })), [[], [], [], [], []])
+      const error = yield* Arbitrary.sampleEffect(Arbitrary.filter(Arbitrary.Constant(true), () => false)).pipe(
+        Effect.provideService(Arbitrary.SampleDefaults, { count: 1, maxDiscards: 0, seed: 0 }),
         Effect.flip
       )
-      assert.deepStrictEqual(exit, { _tag: "SampleError", diagnostics: [], generated: 0, discards: 1, seed: 0 })
-    }))
-
-  it.effect("applies checking defaults without changing replay", () =>
-    Effect.gen(function*() {
-      const arbitrary = Arbitrary.schema(Schema.Array(Schema.Boolean))
-      const options = { runs: 1, size: 10, maxShrinks: 0, seed: "check" }
-      const expected = yield* Arbitrary.checkEffect(arbitrary, () => false, options)
-      Arbitrary.configureGlobal({ check: options })
-      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => false), expected)
-      assert.strictEqual(expected._tag, "Falsified")
-      if (expected._tag === "Falsified") {
-        Arbitrary.configureGlobal({ check: { runs: -1, size: -1, maxDiscards: -1, maxShrinks: -1, concurrency: 0 } })
-        const replayed = yield* Arbitrary.checkEffect(arbitrary, () => false, { replay: expected.replay })
-        assert.deepStrictEqual(replayed, expected)
-      }
+      assert.deepStrictEqual(error, { _tag: "SampleError", diagnostics: [], generated: 0, discards: 1, seed: 0 })
     }))
 })
