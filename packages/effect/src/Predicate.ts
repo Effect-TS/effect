@@ -756,11 +756,11 @@ export function isPropertyKey(u: unknown): u is PropertyKey {
  * **Gotchas**
  *
  * - Guarding an `unknown` value narrows it to the global `Function` type, so
- *   calling it directly returns `any`; under type-aware lint rules, the call
+ *   calling it returns `any`. With type-aware lint rules enabled, the call
  *   triggers `no-unsafe-call` and assigning the result triggers
  *   `no-unsafe-assignment`.
- * - ES class constructors also pass this guard because `typeof` returns
- *   `"function"`, and throw a `TypeError` when called without `new`.
+ * - ES class constructors also pass this guard, but throw a `TypeError` when
+ *   called without `new`.
  *
  * **Example** (Narrowing a union containing a function)
  *
