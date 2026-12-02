@@ -208,8 +208,12 @@ export const suiteWith = (
             yield* aRelease.open
             yield* Fiber.await(aFiber)
 
-            // The stale settlement must not unregister the replacement's lock
-            // refresh: only a refresh moves the backdated lock forward again.
+            // The stale settlement must leave the replacement's lock in place,
+            // since a row with no lock time is claimable whatever its owner.
+            assert.strictEqual((yield* refreshedLocks).length, 1)
+
+            // Nor unregister its refresh: only a refresh moves the backdated
+            // lock forward again.
             yield* expireLock
             let rounds = 0
             while ((yield* refreshedLocks).length === 0) {
