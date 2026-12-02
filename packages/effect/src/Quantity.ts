@@ -816,8 +816,9 @@ export type Decoded<Units> = string extends keyof Units ? Exponents
   : { readonly [K in DimensionsOf<Units>]: number }
 
 /**
- * The definition of a vocabulary: each base dimension name maps its symbols
- * to their powers of ten; the key `"1"` holds dimensionless symbols.
+ * The definition of a vocabulary: each base dimension name, or derived
+ * dimension in normal form, maps its symbols to their powers of ten or to
+ * exact factors written as text; the key `"1"` holds dimensionless symbols.
  *
  * @stability unstable
  * @category models
@@ -1244,7 +1245,9 @@ export const vocabulary = <const V extends VocabularyDefinition>(
  * **Details**
  *
  * Runs the checks `vocabulary` makes at compile time: valid names, no symbol
- * defined twice or equal to a dimension name, and integer powers of ten.
+ * defined twice or equal to a dimension name, integer powers of ten,
+ * positive factors, and derived dimensions in normal form over declared
+ * names.
  *
  * **Example** (A vocabulary read from configuration)
  *
@@ -4827,8 +4830,11 @@ const inUnit = (self: QuantityImpl, unit: Unit): Quantity => {
 }
 
 /**
- * Writes a quantity in the base unit of its dimension (scale `0`) with no
- * trailing zeros: the canonical form equality and hashing use.
+ * Writes a quantity in its canonical form, the one equality and hashing
+ * use: in the base unit of its dimension with no trailing zeros, when the
+ * value has a finite decimal there; otherwise in the base unit divided by
+ * the smallest integer that gives it one (`0.5 km/h` is `1.25` of
+ * `m/s × 1/9`), so that nothing is rounded.
  *
  * **Example** (5 % of 1000 €)
  *
@@ -4862,13 +4868,17 @@ export const normalize = <D extends Exponents>(self: Quantity<D>): Quantity<D> =
 }
 
 /**
- * Writes a quantity in the vocabulary unit that reads best: the largest unit
- * of its dimension in which the amount is at least one, else the smallest.
+ * Writes a quantity with the prefix that reads best: among the vocabulary's
+ * units that differ from its unit by a power of ten (`mm`, `m`, `km` for
+ * metres; `€`, `k€` for euros), the largest in which the amount is at least
+ * one, else the smallest. It never changes the system of units (`5280 ft`
+ * stays in feet, `1609.344 m` becomes `1.609344 km`, not `1 mi`), so it is
+ * always exact.
  *
  * **Details**
  *
- * The value is unchanged (the result is `Equal` to `self`). Without a unit of
- * that dimension in the vocabulary, returns the `normalize`d quantity.
+ * The value is unchanged (the result is `Equal` to `self`). Without such a
+ * unit in the vocabulary, returns the `normalize`d quantity.
  *
  * **Example** (Kilo-euros when they read better)
  *
@@ -4894,7 +4904,7 @@ export const toCompact: {
 })
 
 // The largest unit of the vocabulary in which the amount is at least one, else the smallest
-// Only units the value converts into exactly are candidates: compacting never rounds
+// The largest of the quantity's prefixes in the vocabulary in which its amount is at least one, else the smallest
 const compactUnit = (lexicon: Lexicon, self: QuantityImpl): Unit | undefined => {
   const magnitude = unchecked(self.unit, absDigits(self.digits), self.exponent) as QuantityImpl
   let best: QuantityImpl | undefined
@@ -4902,8 +4912,12 @@ const compactUnit = (lexicon: Lexicon, self: QuantityImpl): Unit | undefined => 
   for (const [, unit] of lexicon.names) {
     if (!Dimension.Equivalence(unit.dimension, self.unit.dimension)) continue
     const impl = unit as UnitImpl
-    if (!(impl.decimal && (self.unit as UnitImpl).decimal)) {
-      if (convertDigits(self.digits, self.exponent, self.unit as UnitImpl, impl) === undefined) continue
+    // Only the quantity's prefixes: units that differ from its own by a power of ten, so compacting never
+    // changes the system of units (metres stay metric, feet imperial) and is always exact
+    if (
+      impl.numerator !== (self.unit as UnitImpl).numerator || impl.denominator !== (self.unit as UnitImpl).denominator
+    ) {
+      continue
     }
     // One of the unit, compared by value
     const one = unchecked(unit, 1, 0) as QuantityImpl

@@ -96,3 +96,32 @@ describe("QuantitySI", () => {
     )
   })
 })
+
+describe("QuantitySI compacting", () => {
+  it("only changes the prefix, never the system of units, and never the value", () => {
+    const symbols = Object.keys(u)
+    const decimal = fc.tuple(fc.bigInt({ min: 1n, max: 10n ** 12n }), fc.integer({ min: 0, max: 6 }))
+      .map(([digits, scale]) => BigDecimal.make(digits, scale))
+    fc.assert(fc.property(decimal, fc.constantFrom(...symbols), (amount, symbol) => {
+      const q = read(`${BigDecimal.format(amount)} ${symbol}`)
+      const compact = Quantity.toCompact(q, QuantitySI.vocabulary)
+      assertTrue(Equal.equals(compact, q))
+      // the factors differ by a power of ten: same numerator and denominator
+      strictEqual(compact.unit.numerator, q.unit.numerator)
+      strictEqual(compact.unit.denominator, q.unit.denominator)
+      assertTrue(Result.isSuccess(Quantity.encode(compact, QuantitySI.vocabulary)))
+    }))
+    strictEqual(
+      Result.getOrThrow(
+        Quantity.encode(Quantity.toCompact(read("1609.344 m"), QuantitySI.vocabulary), QuantitySI.vocabulary)
+      ),
+      "1.609344 km"
+    )
+    strictEqual(
+      Result.getOrThrow(
+        Quantity.encode(Quantity.toCompact(read("5280 ft"), QuantitySI.vocabulary), QuantitySI.vocabulary)
+      ),
+      "5280 ft"
+    )
+  })
+})
