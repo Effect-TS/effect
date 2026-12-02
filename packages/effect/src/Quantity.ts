@@ -652,7 +652,8 @@ const QuantityProto: Omit<Quantity, "amount" | "unit"> = {
     }
     if (d === 0) e = 0
     const h = typeof d === "number" ? Hash.number(d) : Hash.string(d.toString())
-    return Hash.combine(Hash.hash(this.unit.dimension), Hash.combine(h, e))
+    // An interned dimension carries its hash: no trip through `Hash.hash` and its cache
+    return Hash.combine((this.unit.dimension as unknown as { readonly hash: number }).hash, Hash.combine(h, e))
   },
   toString(this: Quantity) {
     return `Quantity(${format(this)})`
@@ -984,8 +985,9 @@ export const ReducerMultiply: Reducer.Reducer<Quantity> = Reducer.make<Quantity>
     let unit: Unit = one
     let digits: Digits = 1
     let exponent = 0
-    for (const value of collection) {
-      const q = value as QuantityImpl
+    const values = Array.isArray(collection) ? collection : Array.from(collection)
+    for (let i = 0; i < values.length; i++) {
+      const q = values[i] as QuantityImpl
       unit = multiplyUnit(unit, q.unit)
       digits = multiplyDigits(digits, q.digits)
       exponent += q.exponent
@@ -1026,8 +1028,9 @@ export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Redu
     (collection) => {
       let digits: Digits = 0
       let exponent = 0
-      for (const value of collection) {
-        const q = value as unknown as QuantityImpl
+      const values = Array.isArray(collection) ? collection : Array.from(collection)
+      for (let i = 0; i < values.length; i++) {
+        const q = values[i] as unknown as QuantityImpl
         if (q.unit !== unit) assertSameDimension(unit, q.unit)
         const e = exponentIn(q, unit)
         const min = Math.min(exponent, e)
