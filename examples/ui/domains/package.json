@@ -1,0 +1,26 @@
+{
+  "name": "domains",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "imports": {
+    "#domain/*": "./src/domain/*.ts",
+    "#queries/*": "./src/queries/*.ts"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@effect/ui-devtools": "workspace:*",
+    "effect": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/vitest": "workspace:*",
+    "@fontsource-variable/geist": "^5.3.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.0"
+  }
+}

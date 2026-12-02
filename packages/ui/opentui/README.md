@@ -186,4 +186,4 @@ export const frame = Effect.gen(function*() {
 
 ## Examples
 
-The Effect-TS/ui repository has two runnable terminal apps, written before the package moved here (they import `@effect/ui` rather than `effect/ui`): [`snake-tui`](https://github.com/Effect-TS/ui/tree/main/examples/snake-tui), a port of the browser Snake game that shares its logic, and [`routing-tui`](https://github.com/Effect-TS/ui/tree/main/examples/routing-tui), an issue tracker with screens and Back.
+Two runnable terminal apps live in [`examples/ui`](https://github.com/Effect-TS/effect/tree/main/examples/ui): [`snake-tui`](https://github.com/Effect-TS/effect/tree/main/examples/ui/snake-tui), a port of the browser Snake game that shares its logic, and [`routing-tui`](https://github.com/Effect-TS/effect/tree/main/examples/ui/routing-tui), an issue tracker with screens and Back. Start one from the repository root with `pnpm --filter snake-tui start`.

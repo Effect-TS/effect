@@ -176,6 +176,10 @@ export default defineConfig({
         root: "examples/ui/native-macos",
         plugins: [NativeVitest.plugin({ platform: "macos" })]
       }),
+      // The example apps keep their tests beside their sources. The terminal ones run OpenTUI.
+      ...project("examples/ui", "examples/ui", isNode && uiTestsEnabled, {
+        test: { include: ["*/src/**/*.test.ts"], execArgv: ["--experimental-ffi"] }
+      }),
       ...project("@effect/platform-browser", "packages/platform/browser", true, {
         test: {
           environment: "happy-dom",
