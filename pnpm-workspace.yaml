@@ -45,11 +45,3 @@ overrides:
   # otherwise join the shared tests compilation and clash with the workspace
   # @types/node globals.
   '@types/ssh2>@types/node': ^26.6.5
-
-minimumReleaseAgeExclude:
-  - '@effect/platform-bun@4.2.0'
-  - '@effect/platform-node-shared@4.2.0'
-  - '@effect/platform-node@4.2.0'
-  - '@effect/sql-libsql@4.2.0'
-  - '@effect/sql-mysql2@4.2.0'
-  - '@effect/sql-pg@4.2.0'
