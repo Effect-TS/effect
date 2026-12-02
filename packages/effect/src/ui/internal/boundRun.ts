@@ -13,7 +13,7 @@ import * as View from "../View.ts"
 import * as childView from "./child.ts"
 import * as Kernel from "./kernel.ts"
 import * as lazy from "./lazy.ts"
-import { segmentOf } from "./paths.ts"
+import { segment } from "./paths.ts"
 
 type Inst = Kernel.Instance
 type Rec = Kernel.Rec
@@ -48,42 +48,35 @@ interface Options extends childView.Options {
 
 const blankView = View.text("")
 
-const named = (view: View.Child<any, any>): string => segmentOf(view.component, view.key)
-
 const placed = (view: View.Child<any, any>, options: childView.Options | undefined): View.Child<any, any> =>
   options === undefined ? view : { ...view, fallback: options.fallback, slots: options.slots }
 
-class One {
+abstract class Binding {
   readonly component: any
   readonly options: Options
-  made: View.Child<any, any> | undefined
   constructor(component: unknown, options: Options) {
     this.component = component
     this.options = options
-  }
-  view(): View.Child<any, any> {
-    return this.made ??= childView.make(this.component, this.options, placing)
-  }
-  "~place"(args: ReadonlyArray<any>): View.Child<any, any> {
-    return placed(this.view(), args[0])
   }
   "~run"(inst: Inst, record: Kernel.Bindings): void {
     run(inst, record)
   }
 }
 
-class Many {
-  readonly component: any
-  readonly options: Options
+class One extends Binding {
+  made: View.Child<any, any> | undefined
+  view(): View.Child<any, any> {
+    return this.made ??= childView.make(this.component, this.options, placing)
+  }
+  readonly place = (options?: childView.Options): View.Child<any, any> => placed(this.view(), options)
+}
+
+class Many extends Binding {
   readonly made = new Map<string, View.Child<any, any>>()
   bound: ReadonlySet<string> | undefined
   /** The keys it binds, read once, as `keys` can be an iterator. */
   keys(): ReadonlySet<string> {
     return this.bound ??= new Set(this.options.keys)
-  }
-  constructor(component: unknown, options: Options) {
-    this.component = component
-    this.options = options
   }
   view(key: string): View.Child<any, any> {
     let view = this.made.get(key)
@@ -103,12 +96,8 @@ class Many {
     }
     return view
   }
-  "~place"(args: ReadonlyArray<any>): View.Child<any, any> | null {
-    return this.keys().has(args[0]) ? placed(this.view(args[0]), args[1]) : null
-  }
-  "~run"(inst: Inst, record: Kernel.Bindings): void {
-    run(inst, record)
-  }
+  readonly place = (key: string, options?: childView.Options): View.Child<any, any> | null =>
+    this.keys().has(key) ? placed(this.view(key), options) : null
 }
 
 /** @internal */
@@ -123,6 +112,7 @@ const stateOf = (inst: Inst): State => {
     const made: State = state = {
       run,
       record: {},
+      placers: undefined,
       entries: new Map(),
       syncing: false,
       again: false,
@@ -142,7 +132,10 @@ const stateOf = (inst: Inst): State => {
 
 const run = (inst: Inst, record: Kernel.Bindings): void => {
   const state = stateOf(inst)
-  state.record = record
+  if (state.record !== record) {
+    state.record = record
+    state.placers = undefined
+  }
   // A child that emits while it starts syncs the parent again.
   if (state.syncing) {
     state.again = true
@@ -162,16 +155,20 @@ const run = (inst: Inst, record: Kernel.Bindings): void => {
 }
 
 /**
- * Calls `f` with each child `record` binds.
+ * Calls `f` with each child `record` binds, its binding's name, and whether
+ * that binding is a `childMany`.
  *
  * @internal
  */
-export const each = (record: Kernel.Bindings, f: (view: View.Child<any, any>) => void): void => {
+export const each = (
+  record: Kernel.Bindings,
+  f: (view: View.Child<any, any>, name: string, many: boolean) => void
+): void => {
   for (const name in record) {
     const binding = record[name]
     if (binding instanceof Many) {
-      for (const key of binding.keys()) f(binding.view(key))
-    } else if (binding instanceof One) f(binding.view())
+      for (const key of binding.keys()) f(binding.view(key), name, true)
+    } else if (binding instanceof One) f(binding.view(), name, false)
   }
 }
 
@@ -181,20 +178,20 @@ const diff = (inst: Inst, state: State): void => {
     if (!inst.closed) visit(inst, state, seen, view)
   })
   if (inst.closed) return
-  for (const [segment, entry] of state.entries) {
-    if (seen.has(segment)) continue
-    state.entries.delete(segment)
+  for (const [name, entry] of state.entries) {
+    if (seen.has(name)) continue
+    state.entries.delete(name)
     end(entry)
   }
 }
 
 const visit = (inst: Inst, state: State, seen: Set<string>, view: View.Child<any, any>): void => {
-  const segment = named(view)
-  if (seen.has(segment)) throw new Error(inst.path + " binds " + segment + " twice")
-  seen.add(segment)
-  let entry = state.entries.get(segment)
+  const name = segment(view)
+  if (seen.has(name)) throw new Error(inst.path + " binds " + name + " twice")
+  seen.add(name)
+  let entry = state.entries.get(name)
   if (entry !== undefined && (entry.home.v as View.Child<any, any>).component !== view.component) {
-    state.entries.delete(segment)
+    state.entries.delete(name)
     end(entry)
     entry = undefined
   }
@@ -208,7 +205,7 @@ const visit = (inst: Inst, state: State, seen: Set<string>, view: View.Child<any
       loaded: false,
       unwatch: undefined
     }
-    state.entries.set(segment, entry)
+    state.entries.set(name, entry)
     return start(inst, state, entry)
   }
   const home = entry.home
@@ -230,7 +227,7 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
   const tree = owner.tree
   const again = () => {
     entry.waiting = false
-    if (owner.closed || state.entries.get(named(view)) !== entry) return
+    if (owner.closed || state.entries.get(segment(view)) !== entry) return
     run(owner, state.record)
     const placed = entry.placed
     // One that waits again, as for its state to decode, keeps its placement as it is.
@@ -265,7 +262,7 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
     component = found.component
     env = { ctx: Context.merge(ctx, found.context), cause: undefined, waiting: [] }
   }
-  if (tree.defer?.(owner, entry.home, owner.path + "/" + named(view), component, again)) {
+  if (tree.defer?.(owner, entry.home, owner.path + "/" + segment(view), component, again)) {
     entry.waiting = entry.holds = true
     return
   }
@@ -290,9 +287,6 @@ const end = (entry: Entry): void => {
   if (entry.inst !== undefined) Kernel.close(entry.inst)
 }
 
-const causeOf = (owner: Inst, view: View.Child<any, any>): Cause.Cause<unknown> | undefined =>
-  (view.component as Partial<Kernel.Runnable>)["~cause"]?.() ?? owner.env.cause
-
 // Checked when the flush ends: nodes of a child unplaced in it go, and a placement left behind is a second one.
 const due = (owner: Inst, state: State): void => {
   if (state.due) return
@@ -308,7 +302,7 @@ const due = (owner: Inst, state: State): void => {
         Kernel.fail(
           owner,
           "view",
-          Cause.die(new Error(owner.path + " places " + named(rec.v as View.Child<any, any>) + " twice"))
+          Cause.die(new Error(owner.path + " places " + segment(rec.v as View.Child<any, any>) + " twice"))
         )
       }
     }
@@ -354,12 +348,12 @@ const placing: Kernel.Placing = {
   mount(owner, rec, parent) {
     const view = rec.v as View.Child<any, any>
     const state = owner.bound as State | undefined
-    const entry = state?.entries.get(named(view))
+    const entry = state?.entries.get(segment(view))
     if (entry === undefined) {
       rec.inst = owner
       owner.live++
       rec.kids = [Kernel.create(owner, blankView)]
-      return Kernel.failLater(owner, new Error(owner.path + " places " + named(view) + ", which it doesn't bind"))
+      return Kernel.failLater(owner, new Error(owner.path + " places " + segment(view) + ", which it doesn't bind"))
     }
     if (entry.placed !== undefined && entry.placed !== rec) vacate(owner, state!, entry.placed)
     entry.placed = rec
@@ -368,9 +362,9 @@ const placing: Kernel.Placing = {
       rec.inst = owner
       owner.live++
       rec.kids = [
-        entry.holds && owner.tree.holdPlace?.(owner, rec, owner.path + "/" + named(view))
+        entry.holds && owner.tree.holdPlace?.(owner, rec, owner.path + "/" + segment(view))
           ? Kernel.placeholder(owner)
-          : Kernel.showFallback(owner, view, causeOf(owner, view), parent)
+          : Kernel.showFallback(owner, view, Kernel.causeOf(owner, view), parent)
       ]
       return
     }
@@ -401,7 +395,7 @@ const placing: Kernel.Placing = {
     tree.drawn?.(child, true)
   },
   patch(inst, old, view) {
-    const entry = (inst.bound as State | undefined)?.entries.get(named(view))
+    const entry = (inst.bound as State | undefined)?.entries.get(segment(view))
     if (entry !== undefined && entry.placed === old) return undefined
     // Left by a placement earlier in this render: placed twice.
     if (old.inst === inst && (inst.bound as State).vacated.includes(old)) {
@@ -412,7 +406,7 @@ const placing: Kernel.Placing = {
   },
   release(owner, rec) {
     const state = owner.bound as State | undefined
-    const entry = state?.entries.get(named(rec.v as View.Child<any, any>))
+    const entry = state?.entries.get(segment(rec.v as View.Child<any, any>))
     if (entry === undefined || entry.placed !== rec) return false
     entry.placed = undefined
     const child = rec.inst

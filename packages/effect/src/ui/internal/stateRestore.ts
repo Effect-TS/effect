@@ -9,7 +9,7 @@ import type * as View from "../View.ts"
 import { runCodec } from "./codecRun.ts"
 import * as Kernel from "./kernel.ts"
 import * as lazy from "./lazy.ts"
-import { segmentOf } from "./paths.ts"
+import { segment } from "./paths.ts"
 import type * as componentQueries from "./queries.ts"
 import * as queryCore from "./queryCore.ts"
 import type * as services from "./services.ts"
@@ -65,7 +65,6 @@ export interface StateRestore {
     found: services.PageState,
     component: unknown
   ) => () => void
-  readonly pop: () => void
   readonly clear: () => void
   readonly watch: (tree: Kernel.Instance["tree"]) => void
 }
@@ -210,7 +209,6 @@ export const make = (options: Options): StateRestore => {
     for (const child of childrenOf(inst.rendered)) visit(child, out)
     for (const child of Kernel.unplaced(inst)) visit(child, out)
   }
-  const pop = () => taken.clear()
   const waitingFor = new Map<Kernel.Rec, Held>()
   // Restored owners keep their saved reports while a child that may read them still decodes its state.
   let owners: Array<Kernel.Instance> = []
@@ -291,7 +289,7 @@ export const make = (options: Options): StateRestore => {
     if (lazy.isLazy(component) || component.definition?.restore === false) {
       return false
     }
-    const path = (at || owner.path) + "/" + segmentOf(view.component, view.key)
+    const path = (at || owner.path) + "/" + segment(view)
     return later(owner, rec, path, at, component, () => Kernel.settle(owner, rec, at))
   }
   // Holds the child at `path` while its saved state decodes, then runs `go` with it taken.
@@ -336,7 +334,6 @@ export const make = (options: Options): StateRestore => {
     })
     return true
   }
-  pop()
   return {
     snapshot: visit,
     init: (inst, first, adopted) => {
@@ -381,7 +378,6 @@ export const make = (options: Options): StateRestore => {
       return false
     },
     heldFor,
-    pop,
     clear: () => taken.clear(),
     watch: (tree) => {
       // A bound child whose saved state decodes later starts once it has.

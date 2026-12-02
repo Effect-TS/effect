@@ -920,9 +920,7 @@ export const pendingFetches = (root: Root): ReturnType<queryCore.Cache["pending"
     if (cell !== undefined) caches.add(queryCore.loaded!.internals(cell as never))
     if (inst.rendered !== undefined) visitRec(inst.rendered)
     // A placed bound child is reached through the view.
-    for (const entry of inst.bound?.entries.values() ?? []) {
-      if (entry.inst !== undefined && entry.placed === undefined) visit(entry.inst)
-    }
+    for (const child of Kernel.unplaced(inst)) visit(child)
   }
   const visitRec = (rec: Kernel.Rec): void => {
     if (rec.kids !== undefined) { for (const kid of rec.kids) visitRec(kid) }
@@ -947,9 +945,7 @@ const pendingOf = (
   }
   if (inst.rendered !== undefined) pendingIn(inst.rendered, out)
   // A placed bound child is reached through the view.
-  for (const entry of inst.bound?.entries.values() ?? []) {
-    if (entry.inst !== undefined && entry.placed === undefined && !entry.inst.closed) pendingOf(entry.inst, out)
-  }
+  for (const child of Kernel.unplaced(inst)) pendingOf(child, out)
   return out
 }
 

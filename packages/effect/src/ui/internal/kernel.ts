@@ -170,8 +170,10 @@ export type Bindings = { readonly [name: string]: unknown }
 
 interface Binding {
   readonly "~run": BindRun
-  readonly "~place": (args: ReadonlyArray<any>) => View.Child<any, any> | null
+  readonly place: Placer
 }
+
+type Placer = (...args: ReadonlyArray<any>) => View.Child<any, any> | null
 
 /**
  * The children an instance binds, by path segment.
@@ -182,6 +184,8 @@ export interface Bound {
   readonly run: BindRun
   /** What `children` returned last, which the view places from. */
   record: Bindings
+  /** `h.children` for `record`, made on its first render. */
+  placers: Record<string, Placer> | undefined
   readonly entries: ReadonlyMap<string, BoundEntry>
 }
 
@@ -394,7 +398,6 @@ export class Instance {
   declare owning: Owned | undefined
   declare reading: unknown
   declare bound: Bound | undefined
-  writing = 0
   named: string | undefined = undefined
   constructor(
     tree: Tree,
@@ -505,13 +508,6 @@ const fallbackOf = (
     return emptyText
   }
 }
-
-const loadingIn = (
-  owner: Instance,
-  view: View.Child<any, any>,
-  cause: Cause.Cause<unknown> | undefined,
-  show: (fallback: View.Node<any, any>) => Rec
-): Rec => inFallback(owner, () => show(fallbackOf(owner, view, cause)))
 
 const inFallback = <A>(owner: Instance, f: () => A): A => {
   const outer = fallen
@@ -1054,15 +1050,12 @@ export const paint = (inst: Instance, parent?: unknown): Rec | undefined => {
     const tree = viewOf(inst)
     if (tree === undefined) return undefined
     let rendered: Rec
-    by.writing++
     try {
       rendered = create(by, tree, parent)
       if (dev && shown !== fallbacks) checkShown(inst.path, [rendered])
     } catch (error) {
       fail(inst, "view", Cause.die(error), undefined, from)
       return undefined
-    } finally {
-      by.writing--
     }
     if (inst.closed) {
       release(inst, rendered)
@@ -1140,14 +1133,18 @@ export const bind = (inst: Instance, evaluate: () => Bindings): void => {
   if (run !== undefined) run(inst, record)
 }
 
+const none: ReadonlyArray<never> = []
+
 /**
  * The live children `inst` binds that its view doesn't place now.
  *
  * @internal
  */
-export const unplaced = (inst: Instance): Array<Instance> => {
+export const unplaced = (inst: Instance): ReadonlyArray<Instance> => {
+  const bound = inst.bound
+  if (bound === undefined) return none
   const out: Array<Instance> = []
-  for (const entry of inst.bound?.entries.values() ?? []) {
+  for (const entry of bound.entries.values()) {
     const child = entry.inst
     if (child !== undefined && entry.placed === undefined && !child.closed) out.push(child)
   }
@@ -1174,18 +1171,28 @@ const empty = (): null => null
  *
  * @internal
  */
-export const placers = (
-  source: unknown,
-  evaluate: () => Bindings
-): Record<string, (...args: ReadonlyArray<any>) => View.Child<any, any> | null> => {
-  const record = (source instanceof Instance ? source.bound?.record : undefined) ?? evaluate()
-  const out: Record<string, (...args: ReadonlyArray<any>) => View.Child<any, any> | null> = {}
+export const placers = (source: unknown, evaluate: () => Bindings): Record<string, Placer> => {
+  const bound = source instanceof Instance ? source.bound : undefined
+  return bound === undefined ? placersOf(evaluate()) : bound.placers ??= placersOf(bound.record)
+}
+
+const placersOf = (record: Bindings): Record<string, Placer> => {
+  const out: Record<string, Placer> = {}
   for (const name in record) {
     const binding = record[name] as Binding | null | undefined | false
-    out[name] = binding ? (...args) => binding["~place"](args) : empty
+    out[name] = binding ? binding.place : empty
   }
   return out
 }
+
+/**
+ * Why `view`'s child can't be shown yet: its lazy load's failure, or
+ * `owner`'s missing Layer.
+ *
+ * @internal
+ */
+export const causeOf = (owner: Instance, view: View.Child<any, any>): Cause.Cause<unknown> | undefined =>
+  (view.component as Runnable)["~cause"]?.() ?? owner.env.cause
 
 /**
  * Shows `view`'s fallback in place of a child that can't be shown yet.
@@ -1222,7 +1229,6 @@ const render = (inst: Instance): void => {
   const by = authorOf(inst)
   slot = by === inst ? undefined : inst.path
   busy++
-  by.writing++
   try {
     inst.component["~render"]?.(inst)
     const tree = viewOf(inst)
@@ -1233,7 +1239,6 @@ const render = (inst: Instance): void => {
     fail(inst, "view", Cause.die(error), undefined, from)
   } finally {
     busy--
-    by.writing--
     born.length = from
     slot = outer
   }
@@ -1381,20 +1386,12 @@ export const mountChild = (owner: Instance, rec: Rec, parent?: unknown): void =>
     ? component
     : component["~load"](owner, rec, at)
   if (loaded === undefined) {
-    held = loadingIn(
-      owner,
-      view,
-      component["~cause"](),
-      (fallback) => create(owner, fallback, parent)
-    )
+    held = showFallback(owner, view, component["~cause"](), parent)
   } else if (loaded !== null && FeatureId in (component = loaded)) {
     const ctx = env.ctx
     if (ctx === undefined) {
       if (dev) checkFallback(owner.path, view)
-      held = inFallback(
-        owner,
-        () => create(owner, fallbackOf(owner, view, env.cause), parent)
-      )
+      held = showFallback(owner, view, env.cause, parent)
       if (env.cause === undefined) {
         env.waiting.push(() => settle(owner, rec, at))
       }
@@ -1721,22 +1718,7 @@ export const patchChild = (
     // The host settles a held child with the latest view.
     if (shown[0]!.v === heldText) return old
     shown[0] = child === inst
-      ? (view.component as Runnable)["~load"] === undefined
-        ? inFallback(
-          inst,
-          () =>
-            patch(
-              inst,
-              shown[0]!,
-              fallbackOf(inst, view, inst.env.cause)
-            )
-        )
-        : loadingIn(
-          inst,
-          view,
-          (view.component as Runnable)["~cause"]!() ?? inst.env.cause,
-          (fallback) => patch(inst, shown[0]!, fallback)
-        )
+      ? inFallback(inst, () => patch(inst, shown[0]!, fallbackOf(inst, view, causeOf(inst, view))))
       : patch(inst, shown[0]!, fallbackOf(inst, view, child.failure))
     return old
   }

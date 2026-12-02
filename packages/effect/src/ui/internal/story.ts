@@ -30,9 +30,11 @@ import type {
   Target
 } from "../testing/Steps.ts"
 import * as View from "../View.ts"
+import { each } from "./boundRun.ts"
 import * as childOf from "./child.ts"
 import { sharedEqual } from "./equal.ts"
 import { handle } from "./handler.ts"
+import type { Bindings } from "./kernel.ts"
 import { isNoop } from "./noop.ts"
 import {
   checkAuthorPlacements,
@@ -2738,13 +2740,6 @@ export interface BoundChild {
   readonly path: string
 }
 
-// What `Component.child` and `Component.childMany` return, as far as a story reads them.
-interface Binding {
-  /** A `childMany`'s keys. */
-  readonly keys?: () => ReadonlySet<string>
-  readonly "~place": (args: ReadonlyArray<unknown>) => View.Child<any, any>
-}
-
 const boundChildren = (story: State<any, any, any, any>): ReadonlyArray<BoundChild> => {
   const definition = story.component.definition as Component.Definition.Any
   if (definition.children === undefined) return []
@@ -2753,23 +2748,16 @@ const boundChildren = (story: State<any, any, any, any>): ReadonlyArray<BoundChi
     model: story.model,
     props: story.props,
     queries: story.queries()
-  }) as { readonly [name: string]: Binding | undefined | null | false }
+  }) as Bindings
   const out: Array<BoundChild> = []
   const seen = new Set<string>()
-  const add = (name: string, many: boolean, child: View.Child<any, any>) => {
+  each(record, (child, name, many) => {
     const at = segment(child)
     // The runtime fails the instance for it.
     if (seen.has(at)) throw new Error(`${own} binds ${at} twice`)
     seen.add(at)
     out.push({ name, many, child, path: own + "/" + at })
-  }
-  for (const name in record) {
-    const binding = record[name]
-    if (!binding) continue
-    const keys = binding.keys?.()
-    if (keys === undefined) add(name, false, binding["~place"]([]))
-    else for (const key of keys) add(name, true, binding["~place"]([key]))
-  }
+  })
   return out
 }
 

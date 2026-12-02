@@ -7,7 +7,7 @@ import type * as View from "../View.ts"
 import { runCodec } from "./codecRun.ts"
 import * as Kernel from "./kernel.ts"
 import * as lazy from "./lazy.ts"
-import { segmentOf } from "./paths.ts"
+import { segment } from "./paths.ts"
 import * as queryCore from "./queryCore.ts"
 import { restored } from "./sharedRun.ts"
 import { type Decoded, decodePage } from "./stateCodec.ts"
@@ -235,7 +235,7 @@ export const make = (
     component
   ) => {
     const view = rec.v as View.Child<any, any>
-    const path = (at || owner.path) + "/" + segmentOf(view.component, view.key)
+    const path = (at || owner.path) + "/" + segment(view)
     if (resuming && resumed.delete(rec)) return false
     const served = serves(owner, path)
     active?.child(path, served)

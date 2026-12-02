@@ -3540,19 +3540,6 @@ interface ManyPlacer<in out Msg, out R, in Sl extends string, out Result> {
   ): View.Child<Msg, R | RF | SlotRequirements<SC>> | null
 }
 
-interface ManyPlacer<Msg, R, Sl extends string, Result> {
-  <RF = never, const SC extends object = never>(
-    key: string,
-    options?: PlaceOptions<Sl, SC, Msg, Result, RF>
-  ): View.Child<Msg, R | RF | SlotRequirements<SC>> | null
-}
-
-interface OnePlacer<Msg, R, Sl extends string, Result, Null> {
-  <RF = never, const SC extends object = never>(
-    options?: PlaceOptions<Sl, SC, Msg, Result, RF>
-  ): View.Child<Msg, R | RF | SlotRequirements<SC>> | Null
-}
-
 /**
  * What a placer of `h.children` takes: the `fallback` and `slots` of the
  * place it puts the child in. The rest of the child is its binding's.

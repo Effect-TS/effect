@@ -6,7 +6,7 @@ import { replace } from "../../internal/child.ts"
 import { formatCause, isRedacted } from "../../internal/codecRun.ts"
 import * as Kernel from "../../internal/kernel.ts"
 import * as messageLog from "../../internal/messageLog.ts"
-import { rootPath, segmentOf } from "../../internal/paths.ts"
+import { rootPath, segment } from "../../internal/paths.ts"
 import type * as runtime from "../../internal/runtime.ts"
 import * as services from "../../internal/services.ts"
 import { forgetStateCodec } from "../../internal/stateCodec.ts"
@@ -321,7 +321,7 @@ const bindsSame = (
   let count = 0
   let same = true
   each(record, (view) => {
-    const entry = bound.entries.get(segmentOf(view.component, view.key))
+    const entry = bound.entries.get(segment(view))
     count++
     if (entry === undefined || (entry.home.v as View.Child<any, any>).component !== resolve(view.component)) {
       same = false

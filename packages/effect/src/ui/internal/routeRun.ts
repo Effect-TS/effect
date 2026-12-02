@@ -178,7 +178,7 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
     },
     navigated: () => {
       root.navigated?.()
-      state.pop()
+      state.clear()
     },
     restored: () => {
       state.clear()
