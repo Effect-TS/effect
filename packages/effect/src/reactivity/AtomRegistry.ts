@@ -75,6 +75,21 @@ export interface AtomRegistry {
   readonly getNodes: () => ReadonlyMap<Atom.Atom<any> | string, Node<any>>
   readonly ensureNode: <A>(atom: Atom.Atom<A>) => Node<A>
   readonly get: <A>(atom: Atom.Atom<A>) => A
+  /**
+   * Returns `true` when the registry holds a staged (`setSerializable` /
+   * `Hydration.hydrate`) or initialized value for the given atom or
+   * serialization key, without creating a node, decoding, or building.
+   *
+   * **Details**
+   *
+   * Reports current value availability rather than guaranteeing that a
+   * subsequent `get` will not run an effect (for example, without
+   * `skipInitialRun`, when decoding a staged entry fails, when a node is
+   * invalidated, or after an unobserved non-`keepAlive` node is disposed).
+   *
+   * @since 4.2.0
+   */
+  readonly has: (atom: Atom.Atom<any> | string) => boolean
   readonly mount: <A>(atom: Atom.Atom<A>) => () => void
   readonly refresh: <A>(atom: Atom.Atom<A>) => void
   readonly set: <R, W>(atom: Atom.Writable<R, W>, value: W) => void
@@ -406,6 +421,31 @@ class RegistryImpl implements AtomRegistry {
 
   get<A>(atom: Atom.Atom<A>): A {
     return this.ensureNode(atom).value()
+  }
+
+  has(atom: Atom.Atom<any> | string): boolean {
+    const key = typeof atom === "string" ? atom : atomKey(atom)
+    if (typeof key === "string" && this.preloadedSerializable.has(key)) {
+      return true
+    }
+    const node = this.nodes.get(key)
+    if (node !== undefined) {
+      if ((node.state & NodeFlags.initialized) !== 0) return true
+      atom = node.atom
+    }
+    if (typeof atom !== "string" && atom.initialValueTarget !== undefined) {
+      let target = atom.initialValueTarget
+      while (target.initialValueTarget !== undefined) {
+        target = target.initialValueTarget
+      }
+      const targetKey = atomKey(target)
+      if (typeof targetKey === "string" && this.preloadedSerializable.has(targetKey)) {
+        return true
+      }
+      const targetNode = this.nodes.get(targetKey)
+      return targetNode !== undefined && (targetNode.state & NodeFlags.initialized) !== 0
+    }
+    return false
   }
 
   set<R, W>(atom: Atom.Writable<R, W>, value: W): void {

@@ -290,4 +290,130 @@ describe("Hydration", () => {
       client.dispose()
     }
   })
+
+  it("reports staged and materialized availability via Atom.withServerValue without evaluating missing atoms", () => {
+    const schema = AsyncResult.Schema({ success: Schema.String })
+    let runs = 0
+
+    const query = (key: string) =>
+      Atom.make(Effect.sync(() => {
+        runs++
+        return key
+      })).pipe(
+        Atom.serializable({ key, schema, skipInitialRun: true }),
+        Atom.withServerValue((get, self) => {
+          if (!get.registry.has(self)) {
+            throw new Error(`Not hydrated: ${key}`)
+          }
+          return get(self)
+        })
+      )
+
+    const server = AtomRegistry.make()
+    const render = AtomRegistry.make()
+    try {
+      server.get(query("item:1"))
+      Hydration.hydrate(render, Hydration.dehydrate(server))
+
+      const hydrated = query("item:1")
+      const missing = query("item:2")
+
+      assert.isTrue(render.has(hydrated))
+      assert.isTrue(render.has("item:1"))
+      assert.isFalse(render.has(missing))
+      assert.isFalse(render.has("item:2"))
+      assert.strictEqual(render.getNodes().size, 0)
+
+      const first = Atom.getServerValue(hydrated, render)
+      assert(AsyncResult.isSuccess(first))
+      assert.strictEqual(first.value, "item:1")
+
+      assert.isTrue(render.has(hydrated))
+      assert.isTrue(render.has("item:1"))
+
+      const second = Atom.getServerValue(hydrated, render)
+      assert(AsyncResult.isSuccess(second))
+      assert.strictEqual(second.value, "item:1")
+
+      assert.throws(() => Atom.getServerValue(missing, render), "Not hydrated: item:2")
+      assert.isFalse(render.getNodes().has("item:2"))
+      assert.strictEqual(runs, 1)
+    } finally {
+      server.dispose()
+      render.dispose()
+    }
+  })
+
+  it("checks initialValues and initialValueTarget wrappers while excluding uninitialized or failed nodes", () => {
+    const schema = AsyncResult.Schema({ success: Schema.String })
+    let nonSerializableRuns = 0
+    const seededAtom = Atom.make(Effect.sync(() => {
+      nonSerializableRuns++
+      return "computed"
+    })).pipe(
+      Atom.withServerValue((get, self) => get.registry.has(self) ? get(self) : AsyncResult.initial(true))
+    )
+    const unseededAtom = Atom.make(Effect.sync(() => {
+      nonSerializableRuns++
+      return "never"
+    })).pipe(
+      Atom.withServerValue((get, self) => get.registry.has(self) ? get(self) : AsyncResult.initial(true))
+    )
+    const uninitializedAtom = Atom.make("idle").pipe(
+      Atom.serializable({ key: "uninit", schema: Schema.String })
+    )
+    const throwingAtom = Atom.make((): string => {
+      throw new Error("boom")
+    }).pipe(
+      Atom.serializable({ key: "throws", schema: Schema.String })
+    )
+
+    const swrSource = Atom.make(Effect.succeed("fresh")).pipe(
+      Atom.serializable({ key: "swr-item", schema, skipInitialRun: true })
+    )
+    const swrAtom = swrSource.pipe(Atom.swr({ staleTime: "1 minute" }))
+    const wrappedSerializable = Atom.make(Effect.succeed("wrapped")).pipe(
+      Atom.withRefresh("1 hour"),
+      Atom.serializable({ key: "wrapped-item", schema, skipInitialRun: true })
+    )
+
+    const server = AtomRegistry.make()
+    const render = AtomRegistry.make({
+      initialValues: [Atom.initialValue(seededAtom, AsyncResult.success("seeded"), { skipInitialRun: true })]
+    })
+    try {
+      assert.isTrue(render.has(seededAtom))
+      assert.isFalse(render.has(unseededAtom))
+      const seeded = Atom.getServerValue(seededAtom, render)
+      assert(AsyncResult.isSuccess(seeded))
+      assert.strictEqual(seeded.value, "seeded")
+      assert.isTrue(AsyncResult.isInitial(Atom.getServerValue(unseededAtom, render)))
+      assert.strictEqual(nonSerializableRuns, 0)
+
+      render.ensureNode(uninitializedAtom)
+      assert.isFalse(render.has(uninitializedAtom))
+      assert.isFalse(render.has("uninit"))
+
+      assert.throws(() => render.get(throwingAtom), "boom")
+      assert.isFalse(render.has(throwingAtom))
+      assert.isFalse(render.has("throws"))
+
+      server.get(swrSource)
+      server.get(wrappedSerializable)
+      Hydration.hydrate(render, Hydration.dehydrate(server))
+
+      assert.isTrue(render.has(swrAtom))
+      render.ensureNode(wrappedSerializable)
+      assert.isTrue(render.has(wrappedSerializable))
+      assert.isTrue(render.has("wrapped-item"))
+
+      const swrResult = render.get(swrAtom)
+      assert(AsyncResult.isSuccess(swrResult))
+      assert.strictEqual(swrResult.value, "fresh")
+      assert.isTrue(render.has(swrAtom))
+    } finally {
+      server.dispose()
+      render.dispose()
+    }
+  })
 })
