@@ -2552,6 +2552,79 @@ describe("Router.prefetch", { concurrent: false }, () => {
     )
   })
 
+  it.effect("joins the current navigation's settled walk and ends when its declarer is removed", () => {
+    const JoinRoutes = Route.union({
+      Home: Route.make("/"),
+      Person: Route.make("/people/:id", { params: { id: Schema.Number } })
+    })
+    let fetches = 0
+    const slow = Deferred.makeUnsafe<string>()
+    class FirstFast extends Query.Service<FirstFast>()("test/AwaitPrefetchJoin", {
+      args: { id: Schema.Number },
+      success: Schema.String,
+      error: Schema.Never,
+      staleTime: 0
+    }) {
+      static readonly layer = this.toLayer(() =>
+        Effect.suspend(() => fetches++ === 0 ? Effect.succeed("fast") : Deferred.await(slow))
+      )
+    }
+    const PersonView = Component.define({
+      name: "JoinPerson",
+      props: Schema.Struct({ id: Schema.Number }),
+      model: Schema.Struct({}),
+      message: Schema.Never,
+      queries: { person: { query: FirstFast, args: ({ props }) => ({ id: props.id }) } }
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) => h.el("p", "person")
+    })
+    const JoinShell = Component.define({
+      name: "JoinShell",
+      props: Schema.Struct({}),
+      model: Schema.Boolean,
+      message: Schema.Boolean
+    }).make({
+      init: () => true,
+      update: (_, declaring) => declaring,
+      subscriptions: ({ model }) => [
+        model && Router.prefetch(JoinRoutes, {
+          Home: () => [],
+          Person: ({ params }) => [Router.page(PersonView, { id: params.id })]
+        })
+      ],
+      view: (h) => h.el("p", "shell")
+    })
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+      const root = yield* TestHost.mount(JoinShell, {})
+      yield* TestHost.settle
+
+      // The push's fetch settles before the wait starts: with `staleTime: 0` it is stale, and isn't fetched again.
+      yield* router.push(JoinRoutes.Person({ params: { id: 1 } }))
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 1)
+      const joined = yield* Effect.forkChild(router.awaitPrefetch(JoinRoutes.Person({ params: { id: 1 } })))
+      yield* TestHost.settle
+      assert.isDefined(joined.pollUnsafe())
+      assert.strictEqual(fetches, 1)
+
+      // Removing the declarer ends its part of a wait, and leaves the fetch running.
+      const removed = yield* Effect.forkChild(router.awaitPrefetch(JoinRoutes.Person({ params: { id: 2 } })))
+      yield* TestHost.settle
+      assert.strictEqual(fetches, 2)
+      assert.isUndefined(removed.pollUnsafe())
+      root.send(false)
+      yield* TestHost.settle
+      assert.isTrue(Exit.isSuccess(yield* Fiber.await(removed)))
+    }).pipe(
+      Effect.provide(FirstFast.layer),
+      Effect.provide(Router.memory({ routes: JoinRoutes, url: "/" })),
+      Effect.provide(TestHost.layer())
+    )
+  })
+
   it.effect("leaves prefetches running when Router.awaitPrefetch times out", () => {
     const TimeoutRoutes = Route.union({
       Home: Route.make("/"),

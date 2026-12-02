@@ -6,7 +6,9 @@
  * @internal
  */
 import * as Context from "../../Context.ts"
+import * as Deferred from "../../Deferred.ts"
 import * as Effect from "../../Effect.ts"
+import * as Exit from "../../Exit.ts"
 import * as Option from "../../Option.ts"
 import type * as Component from "../Component.ts"
 import * as Feature from "../Feature.ts"
@@ -99,8 +101,9 @@ export const declare = (
 ): () => void => {
   // The printed routes the declaration ran for, and when.
   const ran = new Map<string, number>()
-  let released = false
-  const live = () => !released && !inst.closed && inst.failure === undefined
+  // Done once the declarer is removed: its part of a wait ends, and its fetches and loads keep running.
+  const released = Deferred.makeUnsafe<void>()
+  const live = () => !Deferred.isDoneUnsafe(released) && !inst.closed && inst.failure === undefined
   // The lazy targets waiting on their module, each with the wait of its walk once loaded.
   const pending: Array<{ readonly target: Target; readonly walked: Promise<Effect.Effect<void>> }> = []
   const later: Later = (target) => {
@@ -125,9 +128,18 @@ export const declare = (
     pending.push(at)
     return at.walked
   }
+  /** Runs the declaration, and returns what completes once its walk settles, or the declarer is removed. */
+  const walk = (route: { readonly _tag: string }, intent: boolean) => {
+    const waits: Array<Effect.Effect<void>> = []
+    const check = runDeclaration(problems, runtime, inst, declared.declaration, route, intent, later, waits)
+    const wait = waits.length === 0
+      ? Effect.void
+      : Effect.raceFirst(Effect.all(waits, { discard: true }), Deferred.await(released))
+    return { check, wait }
+  }
   const unregister = register({
     routes: () => declared.declaration.routes,
-    run: (route, intent) => {
+    run: (route, intent, waits) => {
       if (!live()) return undefined
       const now = runtime.now()
       for (const [key, at] of ran) {
@@ -136,26 +148,17 @@ export const declare = (
       const printed = declared.declaration.routes.print(route)
       if (intent && ran.has(printed)) return undefined
       ran.set(printed, now)
-      return runDeclaration(
-        problems,
-        runtime,
-        inst,
-        declared.declaration,
-        route,
-        intent,
-        later,
-        undefined
-      )
+      if (waits === undefined) {
+        return runDeclaration(problems, runtime, inst, declared.declaration, route, intent, later, undefined)
+      }
+      const { check, wait } = walk(route, intent)
+      waits.push(wait)
+      return check
     },
-    await: (route) => {
-      if (!live()) return Effect.void
-      const waits: Array<Effect.Effect<void>> = []
-      runDeclaration(problems, runtime, inst, declared.declaration, route, true, later, waits)
-      return Effect.all(waits, { discard: true })
-    }
+    await: (route) => live() ? walk(route, true).wait : Effect.void
   })
   return () => {
-    released = true
+    Deferred.doneUnsafe(released, Exit.void)
     unregister()
   }
 }

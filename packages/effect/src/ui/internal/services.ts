@@ -189,16 +189,20 @@ export interface Declarer {
   /**
    * Runs the declaration for `route` synchronously. An intent is dropped when
    * the declaration ran for the same printed route less than 30 seconds ago.
-   * A navigation returns the check to run once it settles.
+   * A navigation returns the check to run once it settles. `waits` gets what
+   * completes once the walk's fetches and deferred walks settle, or the
+   * declarer is removed.
    */
   readonly run: (
     route: { readonly _tag: string },
-    intent: boolean
+    intent: boolean,
+    waits?: Array<Effect.Effect<void>> | undefined
   ) => PrefetchCheck | undefined
   /**
    * Walks the declaration for `route` as an intent does, ignoring the 30 second
    * guard, and returns what completes once the queries it fetched and its
-   * deferred lazy walks settle. Work already in flight is joined, not repeated.
+   * deferred lazy walks settle, or the declarer is removed. Work already in
+   * flight is joined, not repeated.
    */
   readonly await: (route: { readonly _tag: string }) => Effect.Effect<void>
 }
