@@ -2017,7 +2017,6 @@ interface Field {
   readonly tagBytes: Uint8Array
   index: number
   readonly optional: boolean
-  readonly ownOnly: boolean
   readonly annotations: Schema.Annotations.Key<unknown> | undefined
   layout: Layout
   wireMask: number
@@ -2095,8 +2094,7 @@ interface VariantRow {
   readonly tuple: boolean
   payload: Layout
   position: number
-  readonly ast: SchemaAST.AST | undefined
-  readonly exact: boolean
+  readonly ast: SchemaAST.AST
   validate: MemberValidator | undefined
 }
 
@@ -2105,7 +2103,6 @@ interface UnionMember {
   readonly layout: Layout
   position: number
   readonly ast: SchemaAST.AST | undefined
-  readonly exact: boolean
   validate: MemberValidator | undefined
 }
 
@@ -2131,8 +2128,9 @@ interface UnionLayout {
   readonly byKind: Map<number, Layout>
   // Canonical order used by fingerprint mode.
   readonly byPos: Array<UnionPosition>
-  // Schema-pass member selection for non-exact overlapping unions.
-  chosen: WeakMap<object, SchemaAST.AST> | undefined
+  // The member the schema pass encoded each value with, when it can differ
+  // from the first member the binary layer would accept.
+  chosen: WeakMap<object, UnionCandidate> | undefined
 }
 
 function isSelfDelimiting(layout: Layout): boolean {
@@ -2426,7 +2424,7 @@ interface CompiledLayout {
   readonly recursive: boolean
   readonly exact: boolean
   readonly exitSuccess: boolean
-  readonly chosenByUnion: Map<SchemaAST.AST, WeakMap<object, SchemaAST.AST>> | undefined
+  readonly tracked: Map<SchemaAST.AST, UnionLayout> | undefined
 }
 
 function compileLayout(root: SchemaAST.AST): CompiledLayout {
@@ -2434,7 +2432,7 @@ function compileLayout(root: SchemaAST.AST): CompiledLayout {
   const exitSuccess = !exact && isExitWithExactSuccess(root)
   root = SchemaAST.toEncoded(root)
   const memo = new Map<SchemaAST.AST, Layout>()
-  let chosenByUnion: Map<SchemaAST.AST, WeakMap<object, SchemaAST.AST>> | undefined
+  let tracked: Map<SchemaAST.AST, UnionLayout> | undefined
   let recursive = false
   let stringSlots = 0
 
@@ -2523,7 +2521,6 @@ function compileLayout(root: SchemaAST.AST): CompiledLayout {
         tagBytes: uvarintBytes(id * FIELD_WIRE_FACTOR + FIELD_WIRE_SIZED),
         index: 0,
         optional: ps.type.context?.isOptional === true,
-        ownOnly: SchemaAST.requiresOwnProperty(name),
         annotations,
         layout: undefined as unknown as Layout,
         wireMask: 0,
@@ -2794,26 +2791,17 @@ function compileLayout(root: SchemaAST.AST): CompiledLayout {
         payload = full
         tuple = true
       }
-      const row: VariantRow = {
-        tag,
-        sentinels,
-        tuple,
-        payload,
-        position: 0,
-        ast: member,
-        exact: isExact(member),
-        validate: undefined
-      }
+      const row: VariantRow = { tag, sentinels, tuple, payload, position: 0, ast: member, validate: undefined }
       layout.variants.push(row)
       layout.byTag.set(tag, row)
     }
     for (const [kind, row] of literalRows) {
-      layout.others.push({ kind, layout: row, position: 0, ast: undefined, exact: true, validate: undefined })
+      layout.others.push({ kind, layout: row, position: 0, ast: undefined, validate: undefined })
       layout.byKind.set(kind, row)
     }
     for (const { kind, member } of rowMembers) {
       const row = compile(member)
-      layout.others.push({ kind, layout: row, position: 0, ast: member, exact: isExact(member), validate: undefined })
+      layout.others.push({ kind, layout: row, position: 0, ast: member, validate: undefined })
       layout.byKind.set(kind, row)
     }
     // Fingerprint positions are independent of declaration order.
@@ -2828,22 +2816,21 @@ function compileLayout(root: SchemaAST.AST): CompiledLayout {
     // Probe specific runtime guards before `json`, which matches anything.
     layout.others.sort((a, b) => matchRank(a.layout) - matchRank(b.layout))
     layout.discriminator = findDiscriminator(layout.variants)
+    // Only overlapping members can disagree with the schema pass.
     if (
       !exact &&
       ((layout.discriminator === undefined && layout.variants.length > 1) ||
         (layout.variants.length > 0 && layout.others.length > 0) ||
         (layout.others.length > 1 && layout.others.some((m) => m.layout._ === "json")))
     ) {
-      const chosen = new WeakMap<object, SchemaAST.AST>()
-      layout.chosen = chosen
-      if (chosenByUnion === undefined) chosenByUnion = new Map()
-      chosenByUnion.set(ast, chosen)
+      layout.chosen = new WeakMap()
+      ;(tracked ??= new Map()).set(ast, layout)
     }
     return layout
   }
 
   const layout = compile(root)
-  return { layout, recursive, exact, exitSuccess, chosenByUnion }
+  return { layout, recursive, exact, exitSuccess, tracked }
 }
 
 // The parser may return the binary decoder's value directly only when that
@@ -3528,10 +3515,6 @@ function encodeStructField(ctx: EncodeContext, field: Field, value: unknown, w: 
   encodeWirePayload(ctx, field.layout, value, wire, w)
 }
 
-function hasField(obj: object, field: Field): boolean {
-  return field.ownOnly ? Object.hasOwn(obj, field.name) : field.name in obj
-}
-
 function runPresenceMask(plan: RunPlan, obj: Record<string, unknown>): number | undefined {
   const byName = plan.byName
   if (byName === undefined) return undefined
@@ -3575,7 +3558,7 @@ function encodeStructFields(ctx: EncodeContext, layout: StructLayout, value: obj
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i]
     const name = field.name
-    if (!hasField(obj, field)) {
+    if (!SchemaAST.hasPropertySignature(obj, name)) {
       if (field.optional) continue
       issuePath[issuePathLen++] = name
       throw issueError(new SchemaIssue.MissingKey(field.annotations))
@@ -3604,7 +3587,7 @@ function encodeStructPositional(ctx: EncodeContext, layout: StructLayout, value:
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i]
     const name = field.name
-    const present = hasField(obj, field)
+    const present = SchemaAST.hasPropertySignature(obj, name)
     if (field.optional) {
       // Resolve the bitmap address again after any arena growth.
       if (present) w.buf[w.start + bitmap + (optionalIndex >> 3)] |= 1 << (optionalIndex & 7)
@@ -3930,7 +3913,7 @@ function encodeRunRow(
   } else {
     for (let i = 0; i < fields.length; i++) {
       const field = fields[i]
-      if (hasField(obj, field)) {
+      if (SchemaAST.hasPropertySignature(obj, field.name)) {
         if (!wide) mask |= 1 << i
       } else if (!field.optional) {
         issuePath[issuePathLen++] = field.name
@@ -3964,7 +3947,7 @@ function encodeRunRow(
   }
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i]
-    if (wide ? !hasField(obj, field) : (mask & (1 << i)) === 0) continue
+    if (wide ? !SchemaAST.hasPropertySignature(obj, field.name) : (mask & (1 << i)) === 0) continue
     if (declare && !positionalShape) w.uvarint(field.id)
     issuePath[issuePathLen++] = field.name
     const kind = plan.intern[i]
@@ -4110,17 +4093,11 @@ function findDiscriminator(variants: ReadonlyArray<VariantRow>): Discriminator |
   return undefined
 }
 
-// Follow the schema pass: inherited keys match unless the name belongs to
-// `Object.prototype`.
-function hasProperty(value: object, key: PropertyKey): boolean {
-  return Object.hasOwn(value, key) || (key in value && !SchemaAST.requiresOwnProperty(key))
-}
-
 function hasSentinels(variant: VariantRow, value: Record<PropertyKey, unknown>): boolean {
   const sentinels = variant.sentinels
   for (let i = 0; i < sentinels.length; i++) {
     const { key, literal } = sentinels[i]
-    if (!hasProperty(value, key) || value[key] !== literal) return false
+    if (!SchemaAST.hasPropertySignature(value, key) || value[key] !== literal) return false
   }
   return true
 }
@@ -4142,160 +4119,99 @@ function encodeVariant(ctx: EncodeContext, variant: VariantRow, value: unknown, 
   encodeValue(ctx, variant.payload, value, w)
 }
 
-function encodeUnionMember(ctx: EncodeContext, member: UnionMember, value: unknown, w: Writer) {
-  if (ctx.positional) w.uvarint(member.position)
-  else w.byte(member.kind)
-  encodeValue(ctx, member.layout, value, w)
+type UnionCandidate = VariantRow | UnionMember
+
+function encodeCandidate(ctx: EncodeContext, candidate: UnionCandidate, value: unknown, w: Writer) {
+  if ("sentinels" in candidate) return encodeVariant(ctx, candidate, value, w)
+  if (ctx.positional) w.uvarint(candidate.position)
+  else w.byte(candidate.kind)
+  encodeValue(ctx, candidate.layout, value, w)
 }
 
 function matchDiscriminator(discriminator: Discriminator, value: unknown): VariantRow | undefined {
   if (!Predicate.isObject(value) || Array.isArray(value)) return undefined
   const record = value as Record<PropertyKey, unknown>
-  if (!hasProperty(record, discriminator.key)) return undefined
+  if (!SchemaAST.hasPropertySignature(record, discriminator.key)) return undefined
   const variant = discriminator.rows.get(record[discriminator.key])
   return variant !== undefined && hasSentinels(variant, record) ? variant : undefined
 }
 
-function findVariant(variants: ReadonlyArray<VariantRow>, from: number, value: unknown): number {
-  for (let i = from; i < variants.length; i++) {
-    if (matchesVariant(variants[i], value)) return i
+// The member after `prev` whose shape matches `value`: variants first, then
+// the other members.
+function nextCandidate(
+  layout: UnionLayout,
+  value: unknown,
+  prev: UnionCandidate | undefined
+): UnionCandidate | undefined {
+  const { discriminator, others, variants } = layout
+  let i = 0
+  if (prev === undefined || "sentinels" in prev) {
+    if (discriminator !== undefined) {
+      // A discriminator leaves at most one variant.
+      const variant = prev === undefined ? matchDiscriminator(discriminator, value) : undefined
+      if (variant !== undefined) return variant
+    } else {
+      for (let v = prev === undefined ? 0 : variants.indexOf(prev) + 1; v < variants.length; v++) {
+        if (matchesVariant(variants[v], value)) return variants[v]
+      }
+    }
+  } else {
+    i = others.indexOf(prev) + 1
   }
-  return -1
+  for (; i < others.length; i++) {
+    if (matchesLayout(others[i].layout, value)) return others[i]
+  }
+  return undefined
 }
 
-function findOther(others: ReadonlyArray<UnionMember>, from: number, value: unknown): number {
-  for (let i = from; i < others.length; i++) {
-    if (matchesLayout(others[i].layout, value)) return i
-  }
-  return -1
+function encodeUnion(ctx: EncodeContext, layout: UnionLayout, value: unknown, w: Writer) {
+  const chosen = layout.chosen !== undefined && Predicate.isObjectOrArray(value)
+    ? layout.chosen.get(value)
+    : undefined
+  if (chosen !== undefined) return encodeCandidate(ctx, chosen, value, w)
+  const candidate = nextCandidate(layout, value, undefined)
+  if (candidate === undefined) throw issueError(new SchemaIssue.InvalidType(layout.ast, value, ctx.options))
+  if (nextCandidate(layout, value, candidate) === undefined) return encodeCandidate(ctx, candidate, value, w)
+  encodeAmbiguous(ctx, layout, value, w, candidate)
 }
 
-function encodeUnionMulti(
+// Tries each matching member in order, undoing a failed attempt's writes.
+function encodeAmbiguous(
   ctx: EncodeContext,
   layout: UnionLayout,
   value: unknown,
   w: Writer,
-  firstVariant: VariantRow | undefined,
-  firstOther: UnionMember | undefined,
-  secondVariantIndex: number,
-  secondOtherIndex: number
+  candidate: UnionCandidate | undefined
 ) {
   const len = w.len
   const deferred = w.deferred.length
   const pathLen = issuePathLen
   const intern = ctx.intern
   const dict = ctx.dict
-  const dictMark = dict === undefined ? -1 : dictSave(dict)
+  const mark = dict === undefined ? 0 : dictSave(dict)
   let firstError: IssueError | undefined
-
-  const attempt = (variant: VariantRow | undefined, member: UnionMember | undefined): boolean => {
-    const candidate = variant ?? member!
-    if (candidate.ast !== undefined && (!candidate.exact || ctx.options.onExcessProperty === "error")) {
+  for (; candidate !== undefined; candidate = nextCandidate(layout, value, candidate)) {
+    // The binary layer drops excess keys, so only the schema can reject them.
+    if (ctx.options.onExcessProperty === "error" && candidate.ast !== undefined) {
       const issue = (candidate.validate ??= SchemaParser._issue(candidate.ast))(value, ctx.options)
       if (issue !== undefined) {
-        if (firstError === undefined) firstError = issueError(issue)
-        return false
+        firstError ??= issueError(issue)
+        continue
       }
     }
     try {
-      if (variant !== undefined) encodeVariant(ctx, variant, value, w)
-      else encodeUnionMember(ctx, member!, value, w)
-      return true
+      return encodeCandidate(ctx, candidate, value, w)
     } catch (e) {
       if (!(e instanceof IssueError)) throw e
-      if (firstError === undefined) firstError = e
+      firstError ??= e
       w.len = len
       w.deferred.length = deferred
       issuePathLen = pathLen
       ctx.intern = intern
-      if (dict !== undefined) dictRollbackTo(dict, dictMark)
-      return false
+      if (dict !== undefined) dictRollbackTo(dict, mark)
     }
-  }
-
-  if (attempt(firstVariant, firstOther)) return
-  let otherStart = secondOtherIndex
-  if (secondVariantIndex >= 0) {
-    const variants = layout.variants
-    for (let i = secondVariantIndex; i < variants.length; i++) {
-      const variant = variants[i]
-      if ((i === secondVariantIndex || matchesVariant(variant, value)) && attempt(variant, undefined)) return
-    }
-    otherStart = 0
-  }
-  const others = layout.others
-  for (let i = otherStart; i < others.length; i++) {
-    const member = others[i]
-    if ((i === secondOtherIndex || matchesLayout(member.layout, value)) && attempt(undefined, member)) return
   }
   throw firstError!
-}
-
-function encodeUnion(ctx: EncodeContext, layout: UnionLayout, value: unknown, w: Writer) {
-  const variants = layout.variants
-  const others = layout.others
-
-  if (layout.chosen !== undefined && Predicate.isObjectOrArray(value)) {
-    const chosen = layout.chosen.get(value)
-    if (chosen !== undefined) {
-      for (let i = 0; i < variants.length; i++) {
-        if (variants[i].ast === chosen) {
-          encodeVariant(ctx, variants[i], value, w)
-          return
-        }
-      }
-      for (let i = 0; i < others.length; i++) {
-        if (others[i].ast === chosen) {
-          encodeUnionMember(ctx, others[i], value, w)
-          return
-        }
-      }
-    }
-  }
-
-  const discriminator = layout.discriminator
-
-  if (discriminator !== undefined && others.length === 0) {
-    const variant = matchDiscriminator(discriminator, value)
-    if (variant !== undefined) {
-      encodeVariant(ctx, variant, value, w)
-      return
-    }
-    throw issueError(new SchemaIssue.InvalidType(layout.ast, value, ctx.options))
-  }
-
-  let firstVariant: VariantRow | undefined
-  let firstOther: UnionMember | undefined
-  let nextVariant = variants.length
-  let nextOther = 0
-
-  if (discriminator !== undefined) {
-    firstVariant = matchDiscriminator(discriminator, value)
-  } else {
-    const i = findVariant(variants, 0, value)
-    if (i >= 0) {
-      firstVariant = variants[i]
-      nextVariant = i + 1
-    }
-  }
-
-  if (firstVariant === undefined) {
-    const i = findOther(others, 0, value)
-    if (i < 0) throw issueError(new SchemaIssue.InvalidType(layout.ast, value, ctx.options))
-    firstOther = others[i]
-    nextOther = i + 1
-  }
-
-  const secondVariant = findVariant(variants, nextVariant, value)
-  const secondOther = secondVariant >= 0 ? -1 : findOther(others, nextOther, value)
-
-  if (secondVariant < 0 && secondOther < 0) {
-    if (firstVariant !== undefined) encodeVariant(ctx, firstVariant, value, w)
-    else encodeUnionMember(ctx, firstOther!, value, w)
-    return
-  }
-
-  encodeUnionMulti(ctx, layout, value, w, firstVariant, firstOther, secondVariant, secondOther)
 }
 
 function encodeValue(ctx: EncodeContext, layout: Layout, value: unknown, w: Writer): void {
@@ -5588,23 +5504,17 @@ function isObjectLikeEncoded(ast: SchemaAST.AST): boolean {
   }
 }
 
-// Record which member the schema pass encoded for non-exact overlapping unions,
-// so transformations that erase distinctions on the wire still pick that tag.
-function trackUnionMembers(
-  root: SchemaAST.AST,
-  chosenByUnion: ReadonlyMap<SchemaAST.AST, WeakMap<object, SchemaAST.AST>>
-): SchemaAST.AST {
-  const wrapMember = (
-    member: SchemaAST.AST,
-    chosen: WeakMap<object, SchemaAST.AST>
-  ): SchemaAST.AST => {
+// Record which member the schema pass encoded each value with, so checks and
+// transformations that erase the distinction on the wire still pick that member.
+function trackUnionMembers(root: SchemaAST.AST, tracked: ReadonlyMap<SchemaAST.AST, UnionLayout>): SchemaAST.AST {
+  const wrapMember = (member: SchemaAST.AST, union: UnionLayout): SchemaAST.AST => {
     const enc = resolveSuspend(SchemaAST.toEncoded(member))
     if (member.encoding !== undefined) {
       if (enc._tag === "Union") {
         const encoding = member.encoding.slice() as [SchemaAST.Link, ...Array<SchemaAST.Link>]
         encoding[encoding.length - 1] = SchemaAST.mapLink(
           encoding[encoding.length - 1],
-          (to) => wrapMember(to, chosen)
+          (to) => wrapMember(to, union)
         )
         return SchemaAST.replaceEncoding(member, encoding)
       }
@@ -5612,16 +5522,20 @@ function trackUnionMembers(
       member._tag === "Union" ||
       (member._tag === "Suspend" && resolveSuspend(member)._tag === "Union")
     ) {
-      return member.recur((child) => wrapMember(child, chosen))
+      return member.recur((child) => wrapMember(child, union))
     }
     const inner = walk(member)
-    if (!isObjectLikeEncoded(enc)) return inner
+    const candidate = isObjectLikeEncoded(enc)
+      ? union.variants.find((v) => v.ast === enc) ?? union.others.find((m) => m.ast === enc)
+      : undefined
+    if (candidate === undefined) return inner
+    const chosen = union.chosen!
     const link = new SchemaAST.Link(
       SchemaAST.unknown,
       SchemaTransformation.transform({
         decode: identity,
         encode: (value) => {
-          if (Predicate.isObjectOrArray(value)) chosen.set(value, enc)
+          if (Predicate.isObjectOrArray(value)) chosen.set(value, candidate)
           return value
         }
       })
@@ -5632,10 +5546,8 @@ function trackUnionMembers(
   const walk: (ast: SchemaAST.AST) => SchemaAST.AST = SchemaAST.applyToSelfOrLastLinkEncodingIdempotent((ast) => {
     switch (ast._tag) {
       case "Union": {
-        const chosen = chosenByUnion.get(SchemaAST.toEncoded(ast))
-        return chosen !== undefined
-          ? ast.recur((member) => wrapMember(member, chosen))
-          : ast.recur(walk)
+        const union = tracked.get(SchemaAST.toEncoded(ast))
+        return union !== undefined ? ast.recur((member) => wrapMember(member, union)) : ast.recur(walk)
       }
       case "Objects":
       case "Arrays":
@@ -5652,12 +5564,10 @@ function trackUnionMembers(
 
 const compileTargetFromAst = memoize((ast: SchemaAST.AST): CompiledTarget => {
   const raw = Schema.make<Schema.Constraint>(toBinaryAST(ast))
-  const { chosenByUnion, exact, exitSuccess, layout, recursive } = compileLayout(raw.ast)
-  const tracked = chosenByUnion === undefined
-    ? raw
-    : Schema.make<Schema.Constraint>(trackUnionMembers(raw.ast, chosenByUnion))
+  const { exact, exitSuccess, layout, recursive, tracked } = compileLayout(raw.ast)
+  const target = tracked === undefined ? raw : Schema.make<Schema.Constraint>(trackUnionMembers(raw.ast, tracked))
   // Only recursive schemas need the cycle walk.
-  return { target: recursive ? withCycleGuard(tracked) : tracked, layout, exact, exitSuccess, recursive }
+  return { target: recursive ? withCycleGuard(target) : target, layout, exact, exitSuccess, recursive }
 })
 
 function compileTarget(schema: Schema.Constraint): CompiledTarget {

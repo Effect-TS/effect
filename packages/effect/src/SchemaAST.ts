@@ -3511,8 +3511,14 @@ const objectPrototypeKeys = new Set<PropertyKey>(Reflect.ownKeys(Object.prototyp
 export const requiresOwnProperty = (key: PropertyKey): boolean =>
   objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key)
 
-// Check own properties first so the name rule only runs for inherited keys.
-const hasPropertySignature = (input: object, key: PropertyKey): boolean =>
+/**
+ * Whether a property signature's key is present: own keys always, inherited
+ * keys unless {@link requiresOwnProperty}. Own keys are checked first so the
+ * name rule only runs for inherited keys.
+ *
+ * @internal
+ */
+export const hasPropertySignature = (input: object, key: PropertyKey): boolean =>
   Object.hasOwn(input, key) || (key in input && !requiresOwnProperty(key))
 
 /** @internal */
