@@ -52,9 +52,6 @@ importers:
       '@effect/oxc':
         specifier: workspace:^
         version: link:packages/tools/oxc
-      '@effect/test':
-        specifier: workspace:^
-        version: link:packages/test
       '@effect/tsgo':
         specifier: ^0.73.2
         version: 0.73.2
@@ -97,9 +94,6 @@ importers:
       dprint:
         specifier: ^0.65.0
         version: 0.65.0
-      effect:
-        specifier: workspace:^
-        version: link:packages/effect
       fast-check:
         specifier: ^4.10.3
         version: 4.10.3

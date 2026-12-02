@@ -17,14 +17,10 @@
     "node": ">=22.19.0"
   },
   "sideEffects": [],
-  "bin": {
-    "effect-test": "./src/bin.ts"
-  },
   "exports": {
     "./package.json": "./package.json",
     ".": "./src/index.ts",
     "./*": "./src/*.ts",
-    "./bin": null,
     "./index": null,
     "./*/index": null
   },
@@ -38,14 +34,10 @@
   "publishConfig": {
     "access": "public",
     "provenance": true,
-    "bin": {
-      "effect-test": "./dist/bin.js"
-    },
     "exports": {
       "./package.json": "./package.json",
       ".": "./dist/index.js",
       "./*": "./dist/*.js",
-      "./bin": null,
       "./index": null,
       "./*/index": null
     }

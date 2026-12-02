@@ -22,6 +22,5 @@ Add a test runner to `effect/testing`, built from library modules:
 - `TestRpc`: the RPC protocol between a test host and its workers, both ways over one worker channel: the host's `Run` carries its loader's answer for the test file, and a worker evaluating `Code` asks the host for each module it imports (`FetchModule`).
 - `TestRunner`: runs jobs on workers, each naming the layers of the `Workers` it runs on and of the loader that gets its module, and whether it is isolated; the layers of a run share one memo map; per-job timeouts and bail across jobs.
 - `TestConfig`: projects that discover what they run (`files` or `discover`) and say what it needs (workers and loader layers, isolation, run options and settings, timeout), discovered as jobs with `TestConfig.jobs`; and the annotations reporters show (`annotations`).
-- `TestReporter`: reporters over the events of a run, with a plain-text console reporter, which writes what a test's annotations render after its name.
 
 Add `NodeTestRunner` to `@effect/platform-node`, whose `layerThreads` and `layerProcesses` spawn test workers as worker threads or child processes, and `Predicate.isIterator`.

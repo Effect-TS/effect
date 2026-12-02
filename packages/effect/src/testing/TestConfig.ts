@@ -181,8 +181,7 @@ export interface Config extends Schema.Schema.Type<typeof Config> {}
 export type Input = typeof Config.Encoded
 
 /**
- * Returns a configuration as it is written, typed as one. Use it for the
- * default export of a configuration module ({@link load}).
+ * Returns a configuration as it is written, typed as one.
  *
  * @stability unstable
  * @category constructors
@@ -200,40 +199,6 @@ export const make = (input: Input): Input => input
 export const decode: (input: unknown) => Effect.Effect<Config, Schema.SchemaError> = Schema.decodeUnknownEffect(
   Config
 )
-
-/**
- * A configuration module could not be loaded, or its default export is not a
- * configuration.
- *
- * @stability unstable
- * @category errors
- * @since 4.1.8
- */
-export class LoadError extends Schema.TaggedError<LoadError>("effect/testing/TestConfig/LoadError")("LoadError", {
-  file: Schema.String,
-  cause: Schema.Defect({ includeStack: true })
-}) {
-  override get message(): string {
-    return `could not load the configuration ${this.file}`
-  }
-}
-
-/**
- * Loads a configuration from the default export of a module, imported with
- * `import()`, and validates it.
- *
- * @stability unstable
- * @category constructors
- * @since 4.1.8
- */
-export const load = (file: string): Effect.Effect<Config, LoadError> =>
-  Effect.tryPromise({
-    try: () => import(/* @vite-ignore */ file),
-    catch: (cause) => new LoadError({ file, cause })
-  }).pipe(
-    Effect.flatMap((module: { readonly default?: unknown }) => decode(module.default)),
-    Effect.mapError((cause) => cause instanceof LoadError ? cause : new LoadError({ file, cause }))
-  )
 
 /**
  * An entry was discovered by more than one project.

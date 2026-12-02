@@ -8,8 +8,8 @@ import { assert } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as NodeTestRunner from "@effect/platform-node/NodeTestRunner"
 import { TestViteLoader } from "@effect/test"
-import { Effect, FileSystem, Layer, Path, Stream } from "effect"
-import { Test, TestConfig, TestDiscovery, TestReporter, type TestResult, TestRunner, TestState } from "effect/testing"
+import { Cause, Effect, FileSystem, Layer, Path, Stream } from "effect"
+import { Test, TestConfig, TestDiscovery, type TestResult, TestRunner, TestState } from "effect/testing"
 import { readFile } from "node:fs/promises"
 import { basename } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -93,6 +93,6 @@ export const markdownExamplesTest = Test.suite("Markdown examples", [
     ])
     // the failure points at the line of the example in its file
     const wrong = file.tests.get("examples/1")!.result as TestResult.Failure
-    assert.include(TestReporter.renderCause(wrong.cause), `${root}/guide.md:24:`)
+    assert.include(Cause.pretty(wrong.cause), `${root}/guide.md:24:`)
   }).pipe(Test.provide(Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads)), Test.live)
 ]) satisfies Test.Spec<never>

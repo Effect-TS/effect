@@ -4,8 +4,6 @@ import { Duration, Effect, FileSystem, Layer, Path, PathFilter, Schema } from "e
 
 import { Test, TestAnnotation, TestConfig, TestDiscovery, TestLoader, TestRunner } from "effect/testing"
 
-import { fileURLToPath } from "node:url"
-
 // A file system whose glob keeps the files of a fixed tree that the filter keeps
 const files: Record<string, ReadonlyArray<string>> = {
   "/repo": [
@@ -207,16 +205,5 @@ export const testConfig = Test.suite("TestConfig", [
     assert.instanceOf(error, TestConfig.ProjectOverlapError)
     assert.deepStrictEqual(error.projects, ["unit", "all"])
     assert.strictEqual(error.id, "/repo/src/a.test.ts")
-  }).pipe(Test.provide(fileSystem)),
-  Test.test("load imports a configuration module and validates its default export", function*() {
-    const config = yield* TestConfig.load(fileURLToPath(new URL("./fixtures/test-config.ts", import.meta.url)))
-    assert.strictEqual(config.maxWorkers, 2)
-    assert.isTrue(Duration.equals(config.projects[0].timeout!, Duration.seconds(5)))
-    const missing = yield* Effect.flip(TestConfig.load("./does-not-exist.ts"))
-    assert.instanceOf(missing, TestConfig.LoadError)
-    const invalid = yield* Effect.flip(
-      TestConfig.load(fileURLToPath(new URL("./fixtures/math-specs.ts", import.meta.url)))
-    )
-    assert.instanceOf(invalid, TestConfig.LoadError)
-  })
+  }).pipe(Test.provide(fileSystem))
 ]) satisfies Test.Spec<never>
