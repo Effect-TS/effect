@@ -268,9 +268,8 @@ import { type Attributed, attrOf, flag, idOf, noSelect, withStyle, withTokens } 
 import { blockers } from "./internal/blocker.ts"
 import {
   activeOf,
-  blockedReturnsOf,
-  blockedSince,
   byAttribute,
+  collectBlockedReturns,
   deepest,
   focusable,
   focusedOf,
@@ -635,7 +634,14 @@ const TrackDialog = Mount.makeStream(
         return isHTMLElement(inner) && !node.contains(focused) ? inner : null
       }
       let before = focusInside ? null : beforeOf(active)
-      let openedAt = blockedSince()
+      // Where a popup closing as this dialog opens meant to return focus from
+      // `before`, collected until the next frame, after the opening commit.
+      let blockedBacks: Array<HTMLElement> = []
+      const collectBlocked = () => {
+        blockedBacks = []
+        if (before !== null) frame(collectBlockedReturns(before, blockedBacks))
+      }
+      collectBlocked()
       const visited: Array<HTMLElement> = []
       let moves = 0
       let handoff = false
@@ -979,8 +985,7 @@ const TrackDialog = Mount.makeStream(
         if (away) return
         // A menu item that opened this dialog couldn't return focus to its
         // menu's trigger, because this dialog made the page inert first.
-        const blocked = blockedReturnsOf(before, openedAt)
-        const back = [trigger, before, ...blocked, ...[...visited].reverse()].find((
+        const back = [trigger, before, ...blockedBacks, ...[...visited].reverse()].find((
           element
         ) => element != null && !node.contains(element) && focusable(element))
         handOff(back, visible)
@@ -1046,7 +1051,7 @@ const TrackDialog = Mount.makeStream(
           added = new WeakSet()
           const focused = focusedNow()
           before = beforeOf(focused) ?? before
-          openedAt = blockedSince()
+          collectBlocked()
           opening(focused, ringFor(current.openMethod, focused))
         }
         transition.follow(previous, next)

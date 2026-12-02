@@ -306,49 +306,35 @@ export const focusFinal = (
     const from = activeOf(root)
     focusWith(back, safeRing(back, ringFor(method, from)))
     // A modal dialog opened in the same render already made the page inert.
-    // Other failures, such as a disabled target, have no dialog to return focus.
-    if (from !== null && from !== back && activeOf(root) === from && inInert(back)) {
-      const blocked = blockedReturns.get(from)
-      if (blocked?.opening !== openings) {
-        blockedReturns.set(from, { opening: openings, backs: [back] })
-      } else if (!blocked.backs.includes(back)) blocked.backs.push(back)
+    if (from !== null && from !== back && activeOf(root) === from) {
+      for (const collector of collectors) {
+        if (collector.from === from && !collector.backs.includes(back)) {
+          collector.backs.push(back)
+        }
+      }
     }
   }
 }
 
-// Also across shadow roots, which `closest` doesn't leave.
-const inInert = (element: Element): boolean => {
-  for (let at: Node | null = element; at !== null; at = composedParent(at)) {
-    if (isElement(at) && at.hasAttribute("inert")) return true
-  }
-  return false
-}
-
-// Where `focusFinal` sent focus from an element but couldn't move it, during
-// the latest dialog opening. A pick in a submenu closes every menu above it,
-// so one opening can record several targets. A later opening replaces them.
-const blockedReturns = new WeakMap<
-  Element,
-  { readonly opening: number; readonly backs: Array<HTMLElement> }
->()
-let openings = 0
-
-/** Marks a dialog opening, for `blockedReturnsOf`. */
-export const blockedSince = (): number => ++openings
+// Dialogs opening in the current commit, with the element each found focused.
+const collectors = new Set<{
+  readonly from: Element
+  readonly backs: Array<HTMLElement>
+}>()
 
 /**
- * Where closing popups meant to return focus from `element` since the dialog
- * opening `since` marked, when a modal dialog opened in the same render kept
- * it there. The dialog returns focus to the first it can on close instead.
- * Reading leaves the targets for other dialogs of that opening; `since` keeps
- * earlier records from later openings.
+ * Collects into `backs` where popups closing in the same commit meant to
+ * return focus from `from`, when a modal dialog opening with it made the page
+ * inert first. The dialog returns focus there on close instead. Collection
+ * runs until the returned function is called.
  */
-export const blockedReturnsOf = (
-  element: Element | null,
-  since: number
-): ReadonlyArray<HTMLElement> => {
-  const blocked = element === null ? undefined : blockedReturns.get(element)
-  return blocked !== undefined && blocked.opening >= since ? blocked.backs : []
+export const collectBlockedReturns = (
+  from: Element,
+  backs: Array<HTMLElement>
+): () => void => {
+  const collector = { from, backs }
+  collectors.add(collector)
+  return () => collectors.delete(collector)
 }
 
 type StyleName = Exclude<
