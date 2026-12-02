@@ -7597,6 +7597,37 @@ Expected a value between -2147483648 and 2147483647`
       )
     })
 
+    it("strict encoding uses the struct AST fields and reads them lazily", async () => {
+      const fields: { title?: typeof Schema.String } = { title: Schema.String }
+      const struct = Schema.Struct(fields as { readonly title: typeof Schema.String })
+      delete fields.title
+      class Ticket extends Schema.Class<Ticket>("Ticket")(struct) {
+        reads = 1
+      }
+      const parseOptions = { onExcessProperty: "error" } as const
+      const ticket = Schema.decodeUnknownSync(Ticket)({ title: "draft" }, parseOptions)
+      deepStrictEqual(Schema.encodeSync(Ticket)(ticket, parseOptions), { title: "draft" })
+
+      class Pair extends Schema.Class<Pair>("Pair")({
+        a: Schema.String,
+        b: Schema.String
+      }) {}
+      const invalid = Object.create(Pair.prototype)
+      invalid.a = 1
+      Object.defineProperty(invalid, "b", {
+        enumerable: true,
+        get() {
+          throw new Error("should not be read")
+        }
+      })
+      const asserts = new TestSchema.Asserts(Pair)
+      await asserts.encoding({ parseOptions }).fail(
+        invalid,
+        `Expected string
+  at ["a"]`
+      )
+    })
+
     it("annotate", async () => {
       class A extends Schema.Class<A>("A")({
         a: Schema.String

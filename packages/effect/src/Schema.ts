@@ -17339,7 +17339,7 @@ function makeClass<
 ): any {
   const getClassSchema = getClassSchemaFactory(
     struct,
-    InternalRecord.ownEnumerableKeys(struct.fields),
+    struct.ast.propertySignatures,
     identifier,
     annotations
   )
@@ -17446,7 +17446,7 @@ export function makeClassTrusted<Self>(self: new(input: any, options?: MakeOptio
 
 function getClassTransformation(
   self: new(...args: ReadonlyArray<any>) => any,
-  keys: ReadonlyArray<PropertyKey>
+  propertySignatures: ReadonlyArray<SchemaAST.PropertySignature>
 ) {
   return new SchemaTransformation.Transformation<any, any, never, never>(
     SchemaGetter.transform((input) => makeClassTrusted(self, input)),
@@ -17455,10 +17455,14 @@ function getClassTransformation(
         return Effect.succeed(input)
       }
       const out: Record<PropertyKey, unknown> = {}
-      for (let i = 0; i < keys.length; i++) {
-        const key = keys[i]
+      for (let i = 0; i < propertySignatures.length; i++) {
+        const key = propertySignatures[i].name
         if (SchemaAST.hasPropertySignature(input, key)) {
-          InternalRecord.assignProperty(out, key, input[key])
+          Object.defineProperty(out, key, {
+            enumerable: true,
+            configurable: true,
+            get: () => input[key]
+          })
         }
       }
       return Effect.succeed(out)
@@ -17472,7 +17476,7 @@ function getClassTypeId(identifier: string) {
 
 function getClassSchemaFactory<S extends Constraint>(
   from: S,
-  keys: ReadonlyArray<PropertyKey>,
+  propertySignatures: ReadonlyArray<SchemaAST.PropertySignature>,
   identifier: string,
   annotations: Annotations.Declaration<any, readonly [S]> | undefined
 ) {
@@ -17486,7 +17490,7 @@ function getClassSchemaFactory<S extends Constraint>(
     const ClassTypeId = getClassTypeId(identifier)
     const isClassValue: Predicate.Predicate<unknown> = (input) =>
       input instanceof self || Predicate.hasProperty(input, ClassTypeId)
-    const transformation = getClassTransformation(self, keys)
+    const transformation = getClassTransformation(self, propertySignatures)
     const to = make<declareConstructor<Self, S["Encoded"], readonly [S]>>(
       new SchemaAST.Declaration(
         [from.ast],
