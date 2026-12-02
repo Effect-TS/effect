@@ -65,7 +65,7 @@
     "effect": "workspace:^"
   },
   "peerDependencies": {
-    "dfx": "^1.1.1",
+    "dfx": "^1.1.2",
     "effect": "workspace:^"
   }
 }

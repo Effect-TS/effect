@@ -1,4 +1,5 @@
 ---
+"@effect/chat-discord": patch
 "@effect/doctest": patch
 "@effect/platform-cloudflare": patch
 "@effect/platform-node": patch
@@ -7,4 +8,4 @@
 "@effect/sql-mssql": patch
 ---
 
-Update dependencies without changing peer dependency ranges.
+Update dependencies. `@effect/chat-discord` now requires `dfx` 1.1.2 or later.
