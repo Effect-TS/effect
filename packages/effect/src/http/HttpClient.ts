@@ -761,7 +761,7 @@ export const make = (
         }
         const template = urlTemplate(request.url, redactedPath)
         return Effect.useSpan(
-          spanName(fiber.getRef(SpanNameGenerator), request, template),
+          fiber.getRef(SpanNameGenerator)(request, { template }),
           { kind: "client" },
           (span) => {
             span.attribute("http.request.method", request.method)
@@ -2298,30 +2298,25 @@ export const TracerPropagationEnabled = Context.Reference<boolean>("effect/http/
  *
  * **Details**
  *
- * Defaults to the request method, followed by the declared path for
- * `HttpApiClient` endpoint requests, such as `GET /users/:id`. Provide
- * `(request) => request.method` to use method-only names.
+ * The second argument carries the request's `template`, the declared path of
+ * an `HttpApiClient` endpoint request such as `/users/:id`, or `undefined`
+ * for other requests. The default returns `GET /users/:id` when there is a
+ * template and the method otherwise. Provide `(request) => request.method` to
+ * use method-only names.
  *
  * @stability unstable
  * @category services
  * @since 4.0.0
  */
 export const SpanNameGenerator = Context.Reference<
-  (request: HttpClientRequest.HttpClientRequest) => string
+  (
+    request: HttpClientRequest.HttpClientRequest,
+    options: { readonly template: string | undefined }
+  ) => string
 >("effect/http/HttpClient/SpanNameGenerator", {
-  defaultValue: () => defaultSpanName
+  defaultValue: () => (request, { template }) =>
+    template === undefined ? request.method : `${request.method} ${template}`
 })
-
-const defaultSpanName = (request: HttpClientRequest.HttpClientRequest): string => request.method
-
-const spanName = (
-  generator: (request: HttpClientRequest.HttpClientRequest) => string,
-  request: HttpClientRequest.HttpClientRequest,
-  urlTemplate: string | undefined
-): string =>
-  generator === defaultSpanName && urlTemplate !== undefined
-    ? `${request.method} ${urlTemplate}`
-    : generator(request)
 
 /**
  * Creates an `HttpClient` layer and merges the layer construction context into client response effects.

@@ -1707,8 +1707,12 @@ describe("HttpApiClient", () => {
         baseUrl: "http://localhost/tenants/7"
       }).pipe(Effect.provide(authLayer))
 
-      yield* client.users.get({ params: { id: "42" }, responseMode: "response-only" }).pipe(
+      const call = client.users.get({ params: { id: "42" }, responseMode: "response-only" }).pipe(
         Effect.provideService(Tracer.Tracer, tracer)
+      )
+      yield* call
+      yield* call.pipe(
+        Effect.provideService(HttpClient.SpanNameGenerator, (_, { template }) => `custom ${template}`)
       )
 
       assert.deepStrictEqual(
@@ -1719,7 +1723,10 @@ describe("HttpApiClient", () => {
         [
           { name: "POST", template: undefined },
           { name: "GET /v1/users/:id", template: "/v1/users/:id" },
-          { name: "GET", template: undefined }
+          { name: "GET", template: undefined },
+          { name: "custom undefined", template: undefined },
+          { name: "custom /v1/users/:id", template: "/v1/users/:id" },
+          { name: "custom undefined", template: undefined }
         ]
       )
     }))
