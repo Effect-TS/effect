@@ -56,6 +56,23 @@ const Poster = Html.component({
       )
   })
 
+const UndoMessage = UiSchema.TaggedEnum({ Clicked: {} })
+
+const Undo = Html.component({
+  name: "Undo",
+  props: Schema.Struct({ id: Schema.String }),
+  model: Schema.Null,
+  message: UndoMessage
+}).make({
+  init: () => null,
+  update: {
+    Clicked: ($) => $.send(ToastProvider, { _tag: "RequestedClose", id: $.props.id })
+  },
+  view: (h) =>
+    h.button.attr("type", "button").attr("id", "undo-" + h.props.id)
+      .on("click", UndoMessage.Clicked()).children("Undo")
+})
+
 const PageMessage = UiSchema.TaggedEnum({ Dismissed: { id: Schema.String } })
 
 const Page = Html.component({
@@ -81,6 +98,7 @@ const Page = Html.component({
               toastProvider.root({ element: h.div.attr("id", toast.id), toast })
                 .children(
                   toast.title,
+                  Undo(h, { key: toast.id, props: { id: toast.id } }),
                   toastProvider.close({
                     element: h.button.attr("id", "close-" + toast.id),
                     toast
@@ -131,7 +149,7 @@ const press = (target: EventTarget, key: string) => {
 }
 
 let time = 100
-const pointer = (target: EventTarget, type: string, x: number, buttons = 1, y = 0) => {
+const pointer = (target: EventTarget, type: string, x: number, buttons = 1, y = 0, pointerType = "touch") => {
   time += 16
   const event = new PointerEvent(type, {
     clientX: x,
@@ -139,7 +157,7 @@ const pointer = (target: EventTarget, type: string, x: number, buttons = 1, y = 
     pointerId: 1,
     button: 0,
     buttons,
-    pointerType: "touch",
+    pointerType,
     isPrimary: true,
     bubbles: true,
     cancelable: true,
@@ -161,9 +179,9 @@ const drag = (target: Element, to: number, steps: number) => {
 const release = (target: Element, x: number) => pointer(target, "pointerup", x, 0)
 
 // Match WebKit: identify touch through pointerdown, not click.
-const tap = (target: HTMLElement) => {
-  pointer(target, "pointerdown", 0)
-  pointer(target, "pointerup", 0, 0)
+const tap = (target: HTMLElement, pointerType = "touch") => {
+  pointer(target, "pointerdown", 0, 1, 0, pointerType)
+  pointer(target, "pointerup", 0, 0, 0, pointerType)
   target.click()
 }
 
@@ -494,70 +512,81 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isNull(byId("t2"))
     }))
 
-  it.effect("a tap on a toast holds a stack of two or more open and paused until a touch outside, one toast left or a lower limit", () =>
+  it.effect("any tap in the viewport holds toasts open and paused until a press outside or none remain", () =>
     Effect.gen(function*() {
-      const { byId, region, root } = yield* mountPage(200)
+      const { byId, region } = yield* mountPage(200, { limit: 3 })
       const expanded = () => region.hasAttribute("data-expanded")
       const wait = TestClock.adjust("200 millis").pipe(Effect.andThen(tick))
       const post = byId("post")!
+
+      // A tap on a lone toast pauses it until a press outside (any pointer type).
       post.click()
       byId("complete")!.click()
-      post.click()
       yield* tick
-
-      // Emulate browser retargeting across a shadow root; happy-dom keeps
-      // the button as event.target.
-      const custom = byId("t2")!.appendChild(document.createElement("div"))
-      const action = custom.attachShadow({ mode: "open" }).appendChild(document.createElement("button"))
-      let acted = 0
-      action.addEventListener("click", () => acted++)
-      pointer(action, "pointerdown", 0)
-      const click = new MouseEvent("click", { bubbles: true, composed: true })
-      Object.defineProperty(click, "target", {
-        get: () => (click.currentTarget as Node | null)?.getRootNode?.() instanceof ShadowRoot ? action : custom
-      })
-      action.dispatchEvent(click)
-      custom.remove()
-      yield* tick
-      assert.strictEqual(acted, 1)
-      assert.isFalse(expanded())
-
-      tap(byId("t2")!)
+      tap(byId("t1")!)
       yield* tick
       assert.isTrue(expanded())
       yield* wait
       assert.isNotNull(byId("t1"))
-      pointer(document.body, "pointerdown", 0)
+      pointer(document.body, "pointerdown", 0, 1, 0, "mouse")
       yield* tick
       assert.isFalse(expanded())
       yield* wait
       assert.isNull(byId("t1"))
 
-      // A closing toast doesn't count, even before its exit ends.
-      yield* holdExits
+      // Tapping an action that closes its own toast expands and pauses the rest,
+      // and shrinking to one toast stays held until the last toast closes.
+      post.click()
       post.click()
       post.click()
       yield* tick
-      tap(byId("t4")!)
+      tap(byId("undo-t4")!)
       yield* tick
+      assert.isNull(byId("t4"))
       assert.isTrue(expanded())
-      tap(byId("close-t4")!)
+      yield* wait
+      assert.isNotNull(byId("t3"))
+      assert.isNotNull(byId("t2"))
+
+      tap(byId("close-t3")!)
+      yield* tick
+      assert.isNull(byId("t3"))
+      assert.isTrue(expanded())
+      yield* wait
+      assert.isNotNull(byId("t2"))
+
+      // Closing the last toast clears expansion and consumes the tap press.
+      tap(byId("close-t2")!)
+      yield* tick
+      assert.isNull(byId("t2"))
+      assert.isFalse(expanded())
+      post.click()
       yield* tick
       assert.isFalse(expanded())
-
-      post.click()
-      yield* tick
-      tap(byId("t5")!)
-      yield* tick
-      assert.isTrue(expanded())
-      root.setProps({ timeout: 200, limit: 1 })
+      byId("t5")!.click()
       yield* tick
       assert.isFalse(expanded())
       yield* wait
-      assert.isTrue(byId("t5")!.hasAttribute("data-ending-style"))
+      assert.isNull(byId("t5"))
+
+      // A non-hover pen tap holds the toast open until a touch outside.
+      post.click()
+      yield* tick
+      region.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "pen" }))
+      tap(byId("t6")!, "pen")
+      region.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "pen" }))
+      yield* tick
+      assert.isTrue(expanded())
+      yield* wait
+      assert.isNotNull(byId("t6"))
+      pointer(document.body, "pointerdown", 0)
+      yield* tick
+      assert.isFalse(expanded())
+      yield* wait
+      assert.isNull(byId("t6"))
     }))
 
-  it.effect("a swipe that snaps back isn't a tap, and a press in a closed shadow root's stack stays inside", () =>
+  it.effect("a swipe that snaps back or a cancelled press isn't a tap, and a press in a closed shadow root's stack stays inside", () =>
     Effect.gen(function*() {
       const { byId, host, region } = yield* mountPage(200, {
         shadow: true,
@@ -572,6 +601,13 @@ describe("ToastProvider", { concurrent: false }, () => {
       const t2 = byId("t2")!
       drag(t2, 7, 1)
       release(t2, 7)
+      t2.click()
+      yield* tick
+      assert.isFalse(expanded())
+
+      // A cancelled press cannot turn a later click into a tap.
+      pointer(t2, "pointerdown", 0)
+      pointer(t2, "pointercancel", 0, 0)
       t2.click()
       yield* tick
       assert.isFalse(expanded())
