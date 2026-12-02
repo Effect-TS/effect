@@ -1,4 +1,5 @@
 import * as Effect from "../../Effect.ts"
+import type * as Exit from "../../Exit.ts"
 import * as Schema from "../../Schema.ts"
 import * as SchemaIssue from "../../SchemaIssue.ts"
 import * as SchemaParser from "../../SchemaParser.ts"
@@ -55,13 +56,16 @@ interface StateCodec {
   ) => Effect.Effect<Decoded, SchemaIssue.Issue>
 }
 /** @internal */
+export type Hosted = ReadonlyArray<readonly [path: string, decoded: Exit.Exit<Decoded, unknown>]>
+
+/** @internal */
 export interface Decoded {
   readonly model: unknown
   readonly results: componentQueries.Results | undefined
   /** An owner's reports, for one whose `shares` has `collects`: none when the page shipped none. */
   readonly collected?: ReadonlyArray<unknown> | undefined
-  /** A host's providers with server state, by path: each decoded with it, or `undefined` for one that didn't decode. */
-  readonly hosted?: ReadonlyArray<readonly [string, Decoded | undefined]> | undefined
+  /** A host's providers with saved state, by path, each decoded with it. */
+  readonly hosted?: Hosted | undefined
 }
 /** @internal */
 export const redactedIssue = new SchemaIssue.Forbidden({

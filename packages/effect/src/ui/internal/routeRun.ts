@@ -9,6 +9,7 @@ import type * as prefetchWalk from "./prefetch.ts"
 import * as queryCore from "./queryCore.ts"
 import type * as services from "./services.ts"
 import * as sharedRun from "./sharedRun.ts"
+import type { Hosted } from "./stateCodec.ts"
 import * as stateRestore from "./stateRestore.ts"
 
 /** @internal */
@@ -23,6 +24,7 @@ export interface Root {
   readonly hydrated?: (() => boolean) | undefined
   readonly static?: boolean | undefined
   readonly navigated?: (() => void) | undefined
+  readonly hosted?: Hosted | undefined
 }
 
 /** @internal */
@@ -67,6 +69,7 @@ export const make = (hooks: services.RootHooks, root: Root): Routed => {
   const state = stateRestore.make({
     entry: hooks.entry,
     restore: hooks.restore,
+    hosted: root.hosted,
     onEncodeFailure: (inst, cause) => warnUnencoded(inst, ctx, cause),
     onAsyncEncode: (inst) => {
       warnOnce(
