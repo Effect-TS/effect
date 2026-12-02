@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
@@ -775,6 +776,27 @@ describe("HttpMiddleware", () => {
             rejected.headers["retry-after"]
           ],
           [429, "1", "0", "60", "60"]
+        )
+      }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
+
+    it.effect("omits time headers when the window never resets", () =>
+      Effect.gen(function*() {
+        const limiter = yield* RateLimiter.make
+        const app = Effect.succeed(HttpServerResponse.text("ok")).pipe(
+          HttpMiddleware.rateLimit({ limiter, limit: 1, window: Duration.infinity, key: () => "login" })
+        )
+
+        const responses = [yield* serve(app, "203.0.113.9"), yield* serve(app, "203.0.113.9")]
+
+        assert.deepStrictEqual(
+          responses.map((response) => [
+            response.status,
+            response.headers["ratelimit-limit"],
+            response.headers["ratelimit-remaining"],
+            response.headers["ratelimit-reset"],
+            response.headers["retry-after"]
+          ]),
+          [[200, "1", "0", undefined, undefined], [429, "1", "0", undefined, undefined]]
         )
       }).pipe(Effect.provide(RateLimiter.layerStoreMemory)))
 

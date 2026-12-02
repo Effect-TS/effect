@@ -682,7 +682,8 @@ export const cors = (options?: {
  * Each request consumes `tokens` (default `1`) from `key` using `algorithm`
  * (default `"fixed-window"`). Responses carry `RateLimit-Limit`,
  * `RateLimit-Remaining` and `RateLimit-Reset` headers, in seconds rounded
- * up, including responses rendered from errors. When the limit is exceeded
+ * up, including responses rendered from errors. The time headers are omitted
+ * when the window never resets. When the limit is exceeded
  * the app is skipped, the response from `exceededResponse` (default: an empty
  * 429) is used, and `Retry-After` and `RateLimit-Reset` are set to the wait
  * until the request would be allowed.
@@ -786,12 +787,21 @@ const rateLimitHeaders =
     // When rate limits are stacked, keep the headers of the most restrictive one.
     const current = response.headers["ratelimit-remaining"]
     if (current !== undefined && Number(current) < remaining) return Effect.succeed(response)
-    const seconds = Math.ceil(Duration.toSeconds(reset)).toString()
     const headers: Record<string, string> = {
       "ratelimit-limit": limit.toString(),
-      "ratelimit-remaining": remaining.toString(),
-      "ratelimit-reset": seconds
+      "ratelimit-remaining": remaining.toString()
     }
+    if (!Duration.isFinite(reset)) {
+      // A window that never resets has no delay to report, so drop any left by another rule.
+      return Effect.succeed(
+        Response.setHeaders(
+          Response.removeHeader(Response.removeHeader(response, "ratelimit-reset"), "retry-after"),
+          headers
+        )
+      )
+    }
+    const seconds = Math.ceil(Duration.toSeconds(reset)).toString()
+    headers["ratelimit-reset"] = seconds
     if (exceeded) headers["retry-after"] = seconds
     return Effect.succeed(Response.setHeaders(response, headers))
   }
