@@ -6486,9 +6486,18 @@ Expected a value between -2147483648 and 2147483647`
     arrayCycle.push(arrayCycle)
     const nestedArrayCycle = { items: arrayCycle }
 
+    const leafArrayCycle = Object.assign(["x"], { self: null as unknown })
+    leafArrayCycle.self = leafArrayCycle
+
     for (const schema of [Schema.fromFormData(Schema.Any), Schema.fromURLSearchParams(Schema.Any)]) {
-      await new TestSchema.Asserts(schema).encoding().fail(
+      const encoding = new TestSchema.Asserts(schema).encoding()
+      await encoding.fail(
         cycle,
+        `Expected a non-circular value
+  at ["self"]`
+      )
+      await encoding.fail(
+        leafArrayCycle,
         `Expected a non-circular value
   at ["self"]`
       )

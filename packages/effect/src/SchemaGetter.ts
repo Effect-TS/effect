@@ -2328,14 +2328,16 @@ export function collectBracketPathEntries<A>(isLeaf: (value: unknown) => value i
     function append(key: string, value: unknown): void {
       if (isLeaf(value)) {
         bracketPathEntries.push([key, value])
-      } else if (Array.isArray(value) && value.every(isLeaf)) {
-        // If all values are leaves, encode as multiple entries with the same key
-        value.forEach((v) => {
-          bracketPathEntries.push([key, v])
-        })
       } else if (typeof value === "object" && value !== null) {
         if (ancestors.has(value)) {
           throw new CircularReferenceError(path, value)
+        }
+        if (Array.isArray(value) && value.every(isLeaf)) {
+          // If all values are leaves, encode as multiple entries with the same key
+          value.forEach((v) => {
+            bracketPathEntries.push([key, v])
+          })
+          return
         }
         ancestors.add(value)
         if (Array.isArray(value)) {
