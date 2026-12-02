@@ -88,8 +88,11 @@ export const onScrollbar = (
   return onY || (scrollsX && event.offsetY > target.clientHeight)
 }
 
-// Wait briefly after pointerup: the browser may dispatch a click later,
-// but sends no event to confirm that no click will follow.
+// How long after pointerup the browser may still dispatch a click. No event
+// confirms that no click will follow.
+export const lateClick = 400
+
+// Wait briefly after pointerup for the press's click.
 export const onPressClick = (
   document: Document,
   press: PointerEvent,
@@ -115,6 +118,6 @@ export const onPressClick = (
     options
   )
   document.addEventListener("pointerup", (next) => {
-    if (own(next)) setTimeout(end, 400)
+    if (own(next)) setTimeout(end, lateClick)
   }, options)
 }

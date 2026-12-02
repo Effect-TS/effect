@@ -220,7 +220,7 @@ import * as UiStruct from "../UiStruct.ts"
 import * as View from "../View.ts"
 import { attrSelector, flag, visuallyHidden, withStyle } from "./internal/attributes.ts"
 import { activeOf, focusVisible, listenTrees } from "./internal/dom.ts"
-import { isHover, onHover } from "./internal/interaction.ts"
+import { isHover, lateClick, onHover } from "./internal/interaction.ts"
 import { sleep } from "./internal/sleep.ts"
 import {
   axisLockSlop,
@@ -379,7 +379,7 @@ const ToastProviderMessage = UiSchema.TaggedEnum({
   BlurredViewport: {},
   TappedViewport: {},
   PressedOutside: {},
-  HidToasts: {},
+  ChangedLimit: {},
   FocusedWindow: {},
   BlurredWindow: {},
   ChangedVisibility: { visible: Schema.Boolean },
@@ -569,8 +569,7 @@ const TrackViewport = Mount.makeStream(
         let { empty, hovering, tapped, topLayer } = args
         // WebKit's click lacks pointerType, so a finger or pen press inside
         // is kept for the click that ends it, unless it moves as far as a
-        // swipe, is cancelled, a key goes down first or no click follows
-        // its release.
+        // swipe, is cancelled or no click follows its release.
         let press: PointerEvent | undefined
         let unkeep = () => {}
         let focused = false
@@ -623,7 +622,6 @@ const TrackViewport = Mount.makeStream(
           else next.focus()
         }
         const onKeyDown = (event: KeyboardEvent) => {
-          press = undefined
           if (event.defaultPrevented) return
           if (event.key === "F6") {
             if (inside()) {
@@ -695,17 +693,16 @@ const TrackViewport = Mount.makeStream(
           if (press && !tapped) Queue.offerUnsafe(queue, "TappedViewport")
           press = undefined
         }
-        const onPointerCancel = () => {
-          press = undefined
+        const onPointerCancel = (event: PointerEvent) => {
+          if (press?.pointerId === event.pointerId) press = undefined
         }
-        // No event says a click won't follow, so wait as long as
-        // `onPressClick` does for a late one.
+        // No event says a click won't follow, so wait for a late one.
         const onPointerUp = (event: PointerEvent) => {
           const held = press
           if (held?.pointerId !== event.pointerId) return
           setTimeout(() => {
             if (press === held) press = undefined
-          }, 400)
+          }, lateClick)
         }
         const onPointerMove = (event: PointerEvent) => {
           if (
@@ -847,7 +844,7 @@ const showsAny = (model: ToastProviderModel, props: ToastProviderProps) =>
   (props.limit ?? 3) > 0 && model.toasts.some((toast) => toast.transition !== "ending")
 
 // A `limit` of 0 hides every toast, and ends tap expansion.
-const hidToasts = Subscription.make("hidToasts", Stream.make(ToastProviderMessage.HidToasts()))
+const changedLimit = Subscription.make("changedLimit", Stream.make(ToastProviderMessage.ChangedLimit()))
 
 // The toast `id` while it shows. A closing one only waits for its exit.
 const shown = (model: ToastProviderModel, id: string) =>
@@ -862,8 +859,10 @@ const timer = ($: ProviderUpdate, entry: Entry) =>
     ? (pausedBy($.model) ? [] : [wait(entry, $.props)])
     : [stop(entry.id)]
 
-// Pause or restart the timers when the combined pause state changes.
-const settle = ($: ProviderUpdate, next: ToastProviderModel) => {
+// End tap expansion once no toast shows, then pause or restart the timers
+// when the combined pause state changes.
+const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
+  const next = model.tapped && !showsAny(model, $.props) ? UiStruct.evolve(model, { tapped: false }) : model
   const step = $.set(next)
   const paused = pausedBy($.model)
   if (!paused && pausedBy(next)) {
@@ -879,7 +878,7 @@ const settle = ($: ProviderUpdate, next: ToastProviderModel) => {
 
 // A toast that shows starts closing, and its swipe, if any, ends. Once none
 // shows, the pointer is taken to have left, since a viewport that empties
-// sends no pointerleave, and tap expansion ends.
+// sends no pointerleave.
 const close = ($: ProviderUpdate, id: string, user: boolean) => {
   const entry = shown($.model, id)
   if (entry === undefined) return $.model
@@ -893,7 +892,6 @@ const close = ($: ProviderUpdate, id: string, user: boolean) => {
     UiStruct.evolve($.model, {
       toasts,
       hovering: showing && $.model.hovering,
-      tapped: showing && $.model.tapped,
       swiping: without($.model.swiping, id)
     })
   ).run(stop(id))
@@ -1013,13 +1011,9 @@ export const ToastProvider = Html.component({
     LeftViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: false })),
     FocusedViewport: ($) => settle($, UiStruct.evolve($.model, { focused: true })),
     BlurredViewport: ($) => settle($, UiStruct.evolve($.model, { focused: false })),
-    // A tap on a button that closed the last toast holds nothing open.
-    TappedViewport: ($) =>
-      showsAny($.model, $.props)
-        ? settle($, UiStruct.evolve($.model, { tapped: true }))
-        : $.model,
+    TappedViewport: ($) => settle($, UiStruct.evolve($.model, { tapped: true })),
     PressedOutside: ($) => settle($, UiStruct.evolve($.model, { tapped: false })),
-    HidToasts: ($) => settle($, UiStruct.evolve($.model, { tapped: false })),
+    ChangedLimit: ($) => settle($, $.model),
     FocusedWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: true })),
     BlurredWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: false })),
     ChangedVisibility: ($, { visible }) => settle($, UiStruct.evolve($.model, { visible })),
@@ -1057,7 +1051,8 @@ export const ToastProvider = Html.component({
         })
         : $.model
   },
-  subscriptions: ({ model, props }) => model.tapped && !showsAny(model, props) ? [...attention, hidToasts] : attention,
+  subscriptions: ({ model, props }) =>
+    model.tapped && !showsAny(model, props) ? [...attention, changedLimit] : attention,
   parts: (p, model) => {
     const expanded = expandedBy(model)
     const stack = stackOf(model.toasts, p.props.limit ?? 3)
