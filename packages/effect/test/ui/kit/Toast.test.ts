@@ -734,7 +734,6 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       const t1 = byId("t1")!
 
-      // 2px right follows past the 1px lock; 40px left follows the resistance curve; neither dismisses.
       drag(t1, 2, 1)
       assert.strictEqual(t1.style.getPropertyValue("--toast-swipe-movement-x"), "2px")
       release(t1, 2)
@@ -744,14 +743,14 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       assert.strictEqual(dismissed(), "")
 
-      // 35px right held 100ms has 0 release speed, but average speed dismisses.
+      // Hold drops release speed to 0; average speed still dismisses.
       drag(t1, 35, 2)
       time += 100
       release(t1, 35)
       yield* tick
       assert.strictEqual(dismissed(), "t1")
 
-      // 8px flick in 48ms dismisses under average speed even below 10px.
+      // Below the 10px release-speed minimum.
       post.click()
       yield* tick
       const t2 = byId("t2")!
@@ -760,7 +759,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       assert.strictEqual(dismissed(), "t2")
 
-      // swipeLock: 0 with a vertical direction ignores a stationary move before locking.
+      // Stationary move before a vertical drag with swipeLock: 0.
       root.setProps({ timeout: 0, swipeDirections: ["up"], swipeLock: 0 })
       post.click()
       yield* tick

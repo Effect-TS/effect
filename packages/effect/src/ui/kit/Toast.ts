@@ -81,15 +81,14 @@
  *
  * With `swipeDirections` on the provider, a toast follows a drag from a
  * finger, a pen or the primary mouse button, locked to the axis it first
- * moves `swipeLock` px along (6 by default). Movement against the allowed
- * directions resists with the square root, or with `swipeResistance` when
- * set. Released in an allowed direction, it dismisses once it has moved
- * `swipeDistance` px (40 by default), or at `swipeVelocity` px/ms (0.5 by
- * default) — measured at release after 10px by default, or as the
- * press-to-release average when `swipeVelocityType` is `"average"`. Any
- * other release, or a cancelled drag, puts it back. Buttons, links, form
- * controls and anything with `data-swipe-ignore`, the root included, never
- * start a drag. A drag pauses the timers, as hovering does.
+ * moves `swipeLock` px along (6 by default). Movement against allowed
+ * directions uses square-root damping or `swipeResistance`. Released in an
+ * allowed direction, it dismisses past `swipeDistance` px (40 by default)
+ * or `swipeVelocity` px/ms (0.5 by default, measured by
+ * `swipeVelocityType`). Any other release, or a cancelled drag, puts it
+ * back. Buttons, links, form controls and anything with `data-swipe-ignore`,
+ * the root included, never start a drag. A drag pauses the timers, as
+ * hovering does.
  *
  * While dragging, the root has `data-swiping`, inline `transition: none`,
  * and `--toast-swipe-movement-x` or `--toast-swipe-movement-y` in px, for
@@ -314,16 +313,13 @@ export interface ToastItem extends ToastData {
  * - `swipeDirections`: the directions a swipe dismisses a toast in, as the
  *   module's **Swiping** describes. Left out or empty, toasts don't swipe.
  * - `swipeDistance`: dismissal distance in px, 40 by default.
- * - `swipeVelocity`: speed threshold in px/ms (default 0.5). Measured at
- *   release after 10px by default, or as the drag average when
- *   `swipeVelocityType` is `"average"`.
- * - `swipeLock`: px a drag moves before locking its axis, 6 by default.
- * - `swipeVelocityType`: how `swipeVelocity` is measured — `"release"`
- *   (default, release speed after 10px) or `"average"` (distance over
- *   duration since the press, floored at 50ms, at any distance).
- * - `swipeResistance`: `{ stiffness, limit }` rubber-band curve
- *   `d / (stiffness + |d| / limit)` for movement against allowed directions.
- *   Omitted, it uses square-root damping.
+ * - `swipeVelocity`: dismissal speed threshold in px/ms, 0.5 by default.
+ * - `swipeLock`: axis-lock distance in px, 6 by default.
+ * - `swipeVelocityType`: `"release"` (default, release speed after 10px) or
+ *   `"average"` (distance over drag duration, floored at 50ms, at any distance).
+ * - `swipeResistance`: `{ stiffness, limit }` curve
+ *   `d / (stiffness + |d| / limit)` against allowed directions; defaults to
+ *   square-root damping.
  *
  * @stability unstable
  * @category schemas

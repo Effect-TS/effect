@@ -19,10 +19,9 @@
  *   along. When no direction uses that axis, the press is dropped and
  *   nothing is reported.
  * - At the lock the mount reports `Started`.
- * - A release in one of the `directions` dismisses once the drag has moved
- *   `distance` px, or at `velocity` px/ms — measured at release after 10px
- *   by default, or as the press-to-release average when `velocityType` is
- *   `"average"`. The mount reports `Dismissed` with the direction.
+ * - A release in one of the `directions` dismisses past `distance` px or
+ *   `velocity` px/ms (measured by `velocityType`). The mount reports
+ *   `Dismissed` with the direction.
  * - Any other end reports `Cancelled`: a release that is too short and too
  *   slow or against the directions, a cancelled pointer, a lost pointer
  *   capture or the window losing focus.
@@ -36,8 +35,8 @@
  *   direction uses. With no directions, and when the mount ends, the inline
  *   value it found is put back.
  * - While dragging, inline `transition: none`, and `--swipe-movement-x` or
- *   `--swipe-movement-y` in px. Movement in a direction that isn't allowed
- *   is damped with the square root, or with `resistance` when set.
+ *   `--swipe-movement-y` in px. Movement against allowed directions uses
+ *   square-root damping or `resistance`.
  * - On `Cancelled`, the movement is removed and the transition restored, so
  *   the element goes back with its own transition.
  * - On `Dismissed`, the transition is restored, the movement stays and
@@ -171,14 +170,13 @@ export type Event = typeof Event.Type
  *
  * - `directions`: allowed dismissal directions. An empty array disables swiping.
  * - `distance`: dismissal distance in px. Defaults to 40.
- * - `velocity`: dismissal speed in px/ms. Defaults to 0.5.
- * - `lock`: px a drag moves before locking its axis. Defaults to 6.
- * - `velocityType`: how `velocity` is measured — `"release"` (default,
- *   release speed after 10px) or `"average"` (distance over duration since
- *   the press, floored at 50ms, at any distance).
- * - `resistance`: `{ stiffness, limit }` rubber-band curve
- *   `d / (stiffness + |d| / limit)` for movement against allowed directions.
- *   Omitted, it uses square-root damping.
+ * - `velocity`: dismissal speed threshold in px/ms. Defaults to 0.5.
+ * - `lock`: axis-lock distance in px. Defaults to 6.
+ * - `velocityType`: `"release"` (default, release speed after 10px) or
+ *   `"average"` (distance over drag duration, floored at 50ms, at any distance).
+ * - `resistance`: `{ stiffness, limit }` curve
+ *   `d / (stiffness + |d| / limit)` against allowed directions; defaults to
+ *   square-root damping.
  *
  * @stability unstable
  * @category schemas
