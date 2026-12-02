@@ -67,22 +67,22 @@ export default Test.register(function*() {
     timeout: "5 seconds"
   })(function*() {
     // every test starts with the fixtures in its store
-    yield* Test.beforeEach(Effect.gen(function*() {
+    yield* Test.beforeEach(function*() {
       const users = yield* Users
       for (const [id, name] of fixtures) yield* users.save(id, name)
-    }))
+    })
 
     // what each test asked the backend, in its output
-    yield* Test.afterEach(Effect.gen(function*() {
+    yield* Test.afterEach(function*() {
       yield* Effect.logDebug(`${yield* lookups} lookups`)
-    }))
+    })
 
     // no test may log a warning or worse
-    yield* Test.afterEach(Effect.gen(function*() {
+    yield* Test.afterEach(function*() {
       const entries = yield* TestLogger.entries
       const warning = entries.find((entry) => LogLevel.isGreaterThanOrEqualTo(entry.level as LogLevel.LogLevel, "Warn"))
       if (warning !== undefined) return yield* Effect.fail(`logged: ${warning.message}`)
-    }))
+    })
 
     yield* Test.suite("get")(function*() {
       yield* Test.test("looks a key up once, then answers from the cache")(function*() {

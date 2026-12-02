@@ -846,8 +846,37 @@ export const prop = <ROut = never, E = never, RIn = never>(
 // -----------------------------------------------------------------------------
 
 /**
+ * What a hook runs: an `Effect`, or a generator function, as the body of a
+ * test.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export type HookBody =
+  | Effect.Effect<unknown, unknown, any>
+  | (() => Generator<Effect.Effect<any, any, any>, unknown, never>)
+
+/**
+ * The services a {@link HookBody} needs, other than `Scope`.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.1.8
+ */
+export type HookServices<H> = Exclude<
+  H extends Effect.Effect<infer _A, infer _E, infer R> ? R
+    : H extends () => Generator<infer Eff, infer _A, infer _N> ? YieldedServices<Eff>
+    : never,
+  Scope.Scope
+>
+
+const hookEffect = (body: HookBody): Effect.Effect<unknown, unknown, any> =>
+  typeof body === "function" ? Effect.gen(body) : body
+
+/**
  * Runs `before` before every run of each test beneath and `after` once it
- * ends, however it ends.
+ * ends, however it ends. Each is an `Effect` or a generator function.
  *
  * **Details**
  *
@@ -861,10 +890,11 @@ export const prop = <ROut = never, E = never, RIn = never>(
  * @category hooks
  * @since 4.1.8
  */
-export const aroundEach = <R0>(
-  before: Effect.Effect<unknown, unknown, R0>,
-  after: Effect.Effect<unknown, unknown, R0>
-): Item<Exclude<R0, Scope.Scope>> => hook({ _tag: "Each", before, after })
+export const aroundEach = <Before extends HookBody, After extends HookBody>(
+  before: Before,
+  after: After
+): Item<HookServices<Before> | HookServices<After>> =>
+  hook({ _tag: "Each", before: hookEffect(before), after: hookEffect(after) })
 
 /**
  * Runs `effect` before every run of each test beneath ({@link aroundEach}).
@@ -874,8 +904,7 @@ export const aroundEach = <R0>(
  * @category hooks
  * @since 4.1.8
  */
-export const beforeEach = <R0>(effect: Effect.Effect<unknown, unknown, R0>): Item<Exclude<R0, Scope.Scope>> =>
-  aroundEach(effect, Effect.void)
+export const beforeEach = <H extends HookBody>(body: H): Item<HookServices<H>> => aroundEach(body, Effect.void)
 
 /**
  * Runs `effect` after every run of each test beneath, however it ends
@@ -889,10 +918,10 @@ export const beforeEach = <R0>(effect: Effect.Effect<unknown, unknown, R0>): Ite
  * import { Test, TestLogger } from "effect/testing"
  *
  * Test.suite("quiet")(function*() {
- *   yield* Test.afterEach(Effect.gen(function*() {
+ *   yield* Test.afterEach(function*() {
  *     const entries = yield* TestLogger.entries
  *     if (entries.some((entry) => entry.level === "Warn")) throw new Error("logged a warning")
- *   }))
+ *   })
  *
  *   yield* Test.test("adds")(Effect.void)
  * })
@@ -902,12 +931,12 @@ export const beforeEach = <R0>(effect: Effect.Effect<unknown, unknown, R0>): Ite
  * @category hooks
  * @since 4.1.8
  */
-export const afterEach = <R0>(effect: Effect.Effect<unknown, unknown, R0>): Item<Exclude<R0, Scope.Scope>> =>
-  aroundEach(Effect.void, effect)
+export const afterEach = <H extends HookBody>(body: H): Item<HookServices<H>> => aroundEach(Effect.void, body)
 
 /**
  * Runs `before` once before the tests of the suite it is on, and `after`
- * once they have all run, however they ended.
+ * once they have all run, however they ended. Each is an `Effect` or a
+ * generator function.
  *
  * **Details**
  *
@@ -922,10 +951,11 @@ export const afterEach = <R0>(effect: Effect.Effect<unknown, unknown, R0>): Item
  * @category hooks
  * @since 4.1.8
  */
-export const aroundAll = <R0>(
-  before: Effect.Effect<unknown, unknown, R0>,
-  after: Effect.Effect<unknown, unknown, R0>
-): Item<Exclude<R0, Scope.Scope>> => hook({ _tag: "All", before, after })
+export const aroundAll = <Before extends HookBody, After extends HookBody>(
+  before: Before,
+  after: After
+): Item<HookServices<Before> | HookServices<After>> =>
+  hook({ _tag: "All", before: hookEffect(before), after: hookEffect(after) })
 
 /**
  * Runs `effect` once before the tests of the suite it is on
@@ -935,8 +965,7 @@ export const aroundAll = <R0>(
  * @category hooks
  * @since 4.1.8
  */
-export const beforeAll = <R0>(effect: Effect.Effect<unknown, unknown, R0>): Item<Exclude<R0, Scope.Scope>> =>
-  aroundAll(effect, Effect.void)
+export const beforeAll = <H extends HookBody>(body: H): Item<HookServices<H>> => aroundAll(body, Effect.void)
 
 /**
  * Runs `effect` once after the tests of the suite it is on have all run
@@ -946,5 +975,4 @@ export const beforeAll = <R0>(effect: Effect.Effect<unknown, unknown, R0>): Item
  * @category hooks
  * @since 4.1.8
  */
-export const afterAll = <R0>(effect: Effect.Effect<unknown, unknown, R0>): Item<Exclude<R0, Scope.Scope>> =>
-  aroundAll(Effect.void, effect)
+export const afterAll = <H extends HookBody>(body: H): Item<HookServices<H>> => aroundAll(Effect.void, body)

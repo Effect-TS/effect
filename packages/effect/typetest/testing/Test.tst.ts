@@ -311,6 +311,17 @@ describe("hooks", () => {
     expect(t.pipe(Test.aroundAll(Effect.service(B), Effect.void))).type.toBe<Test.Spec<A | B>>()
   })
 
+  it("take a generator function as a test body does, inferring what it needs", () => {
+    expect(Test.beforeEach(function*() {
+      yield* A
+      yield* Effect.addFinalizer(() => Effect.void)
+    })).type.toBe<Test.Item<A>>()
+    expect(Test.aroundAll(function*() {
+      yield* B
+    }, Effect.service(C))).type.toBe<Test.Item<B | C>>()
+    expect(Test.afterEach(function*() {})).type.toBe<Test.Item<never>>()
+  })
+
   it("are yielded in a block, and the suite's layer covers them", () => {
     expect(
       Test.suite({ label: "s", layer: Layer.succeed(B, { b: 1 }) })(function*() {
