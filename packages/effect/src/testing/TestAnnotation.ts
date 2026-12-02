@@ -438,8 +438,8 @@ export interface OutputEntry extends Schema.Schema.Type<typeof OutputEntry> {}
  *
  * **Details**
  *
- * The `TestLogger` of the test environment records it
- * (`TestEnvironment.layer`). Setup records its logs too, which go with the
+ * The `TestLogger` of the test services records it
+ * (`TestServices.layer`). Setup records its logs too, which go with the
  * tests it fails when it fails. Logs are captured even with `Test.live`,
  * unless the test replaces the loggers itself. What a test writes to the
  * `Console` is not output: its `TestConsole` keeps it, for the test to check.

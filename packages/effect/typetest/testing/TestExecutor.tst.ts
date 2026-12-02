@@ -1,5 +1,5 @@
 import { Context, Effect, Layer, type Stream } from "effect"
-import { Test, TestEnvironment, type TestEvent, TestExecutor, TestLoader } from "effect/testing"
+import { Test, type TestEvent, TestExecutor, TestLoader, TestServices } from "effect/testing"
 import { describe, expect, it } from "tstyche"
 
 class A extends Context.Service<A, { readonly a: number }>()("A") {}
@@ -20,15 +20,15 @@ describe("running", () => {
     expect(TestExecutor.run(TestLoader.fromModule({}))).type.toBe<Effect.Effect<TestExecutor.Summary>>()
   })
 
-  it("the environment of tests and setup is any layer that can't fail and needs nothing", () => {
+  it("the services of tests and setup are any layer that can't fail and needs nothing", () => {
     const spec = Test.test("a", Effect.void)
-    expect(TestExecutor.run(spec, { environment: TestEnvironment.layer })).type
+    expect(TestExecutor.run(spec, { services: TestServices.layer })).type
       .toBe<Effect.Effect<TestExecutor.Summary>>()
-    expect(TestExecutor.stream(spec, { environment: Layer.succeed(A, { a: 1 }) })).type
+    expect(TestExecutor.stream(spec, { services: Layer.succeed(A, { a: 1 }) })).type
       .toBe<Stream.Stream<TestEvent.Event>>()
-    expect(TestExecutor.run).type.not.toBeCallableWith(spec, { environment: Layer.effect(A, Effect.fail("no")) })
+    expect(TestExecutor.run).type.not.toBeCallableWith(spec, { services: Layer.effect(A, Effect.fail("no")) })
     expect(TestExecutor.run).type.not.toBeCallableWith(spec, {
-      environment: Layer.effect(A, Effect.map(Effect.service(B), ({ b }) => ({ a: b })))
+      services: Layer.effect(A, Effect.map(Effect.service(B), ({ b }) => ({ a: b })))
     })
   })
 })

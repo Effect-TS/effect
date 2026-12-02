@@ -8,8 +8,11 @@
  * @stability unstable
  * @since 4.1.8
  */
+import * as ConfigProvider from "../ConfigProvider.ts"
 import * as Context from "../Context.ts"
 import * as Duration from "../Duration.ts"
+import * as Effect from "../Effect.ts"
+import * as Layer from "../Layer.ts"
 import * as Schema from "../Schema.ts"
 import * as Struct from "../Struct.ts"
 
@@ -116,3 +119,53 @@ export const override = (self: Settings, overrides: Overrides | undefined): Sett
   overrides === undefined
     ? self
     : { ...self, ...overrides, env: overrides.env === undefined ? self.env : { ...self.env, ...overrides.env } }
+
+// The variables of a test's settings, as a provider: those set, and those
+// unset (`null`), which hide the provider in place
+interface EnvProvider {
+  readonly provider: ConfigProvider.ConfigProvider
+  readonly unset: ReadonlySet<string>
+}
+const envProviders = new WeakMap<Settings["env"], EnvProvider>()
+const envProviderOf = (env: Settings["env"]): EnvProvider => {
+  let cached = envProviders.get(env)
+  if (cached === undefined) {
+    const set: Record<string, string> = {}
+    const unset = new Set<string>()
+    for (const [name, value] of Object.entries(env)) {
+      if (value === null) unset.add(name)
+      else set[name] = value
+    }
+    cached = { provider: ConfigProvider.fromEnvRecord(set), unset }
+    envProviders.set(env, cached)
+  }
+  return cached
+}
+
+/**
+ * Provides a `ConfigProvider` that reads the environment variables of the
+ * settings of the test reading them (`env`), then the `ConfigProvider` in
+ * place where it is built, such as the process's variables. A variable set to
+ * `null` is missing.
+ *
+ * @stability unstable
+ * @category layers
+ * @since 4.1.8
+ */
+export const layerConfigProvider: Layer.Layer<never> = Layer.effect(
+  ConfigProvider.ConfigProvider,
+  Effect.map(
+    Effect.service(ConfigProvider.ConfigProvider),
+    (fallback) =>
+      ConfigProvider.make((path) =>
+        Effect.flatMap(Effect.service(CurrentSettings), (settings) => {
+          const { provider, unset } = envProviderOf(settings.env)
+          return Effect.flatMap(
+            provider.load(path),
+            (node) =>
+              node !== undefined || unset.has(path.map(String).join("_")) ? Effect.succeed(node) : fallback.load(path)
+          )
+        })
+      )
+  )
+)

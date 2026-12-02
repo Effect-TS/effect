@@ -75,7 +75,7 @@ export const layer: Layer.Layer<never> = Layer.effectContext(Effect.sync(() => {
 /**
  * The logs the test logger among the current loggers has kept so far, oldest
  * first: those of the test running, or of every test and setup sharing its
- * environment.
+ * services.
  *
  * **Details**
  *

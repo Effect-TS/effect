@@ -37,9 +37,9 @@ import * as Stream from "../Stream.ts"
 import type * as Types from "../Types.ts"
 import * as Test from "./Test.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
-import * as TestEnvironment from "./TestEnvironment.ts"
 import type * as TestEvent from "./TestEvent.ts"
 import * as TestResult from "./TestResult.ts"
+import * as TestServices from "./TestServices.ts"
 import * as TestSettings from "./TestSettings.ts"
 
 const liveClock = Clock.Clock.defaultValue()
@@ -207,8 +207,8 @@ export const RunOptions = Schema.Struct({
 export interface RunOptions extends Schema.Schema.Type<typeof RunOptions> {}
 
 /**
- * The environment each test and setup of a run gets, built for it alone:
- * `TestEnvironment.layer` by default.
+ * The services each test and setup of a run gets, built for it alone:
+ * `TestServices.layer` by default.
  *
  * **Details**
  *
@@ -219,8 +219,8 @@ export interface RunOptions extends Schema.Schema.Type<typeof RunOptions> {}
  * @category running
  * @since 4.1.8
  */
-export interface EnvironmentOptions {
-  readonly environment?: Layer.Layer<never> | undefined
+export interface ServicesOptions {
+  readonly services?: Layer.Layer<never> | undefined
 }
 
 // An event before it is stamped with when it happened
@@ -232,7 +232,7 @@ const stamp = (event: Unstamped): TestEvent.Event =>
 
 // What every part of one run shares.
 interface RunState {
-  readonly environment: Layer.Layer<never>
+  readonly services: Layer.Layer<never>
   readonly selection: Selection | undefined
   readonly bail: number | undefined
   readonly settings: TestSettings.Settings
@@ -286,16 +286,16 @@ const annotationsOf = (testCase: Test.Case<any>, runs: Runs): TestAnnotation.Ann
     runs.repeated
   )
 
-// Runs `effect` with the environment of the run built for it alone, beneath
+// Runs `effect` with the services of the run built for it alone, beneath
 // what the setup above provides, recording into `recorder`, with the settings
 // of the run, which the aspects of a test change
-const withEnvironment = <A, E, R>(
+const withServices = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   at: Position,
   recorder: TestAnnotation.Recorder
 ): Effect.Effect<A, E, any> =>
   Effect.flatMap(
-    Layer.build(Layer.fresh(at.run.environment)),
+    Layer.build(Layer.fresh(at.run.services)),
     (context) => Effect.provide(Effect.provide(effect, at.provided), context)
   ).pipe(
     Effect.provideService(TestAnnotation.CurrentRecorder, recorder),
@@ -303,7 +303,7 @@ const withEnvironment = <A, E, R>(
   )
 
 // Runs a test as often as its retries and repeats say. Each run starts afresh,
-// with a scope and an environment of its own, beneath what the spec provides,
+// with a scope and services of its own, beneath what the spec provides,
 // so that `Test.provide`, `Test.provideShared` and `Test.live` replace them,
 // and records into a recorder of its own: the test keeps what the run that
 // decided its result recorded.
@@ -320,7 +320,7 @@ const runAttempts = (
       runs.repeated = run
       for (let retry = 0;; retry++) {
         runs.recorder = TestAnnotation.makeRecorder()
-        const exit = yield* Effect.exit(Effect.scoped(withEnvironment(testCase.test, at, runs.recorder)))
+        const exit = yield* Effect.exit(Effect.scoped(withServices(testCase.test, at, runs.recorder)))
         if (Exit.isSuccess(exit)) {
           last = exit.value
           break
@@ -447,7 +447,7 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
       return Effect.suspend(() => {
         if (hasBailed(run)) return Effect.void
         const recorder = TestAnnotation.makeRecorder()
-        return Effect.scoped(Effect.matchCauseEffect(withEnvironment(spec.setup, at, recorder), {
+        return Effect.scoped(Effect.matchCauseEffect(withServices(spec.setup, at, recorder), {
           onFailure: (cause) =>
             walk(spec.spec, { ...at, setupFailure: causeOf(cause), setupAnnotations: recorder.annotations() }),
           onSuccess: (context) => walk(spec.spec, { ...at, provided: Context.merge(at.provided, context) })
@@ -457,7 +457,7 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
       if (at.setupFailure !== undefined) return failDynamic(at, at.setupFailure)
       return Effect.suspend(() => {
         if (hasBailed(run)) return Effect.void
-        return Effect.scoped(Effect.matchCauseEffect(withEnvironment(spec.specs, at, TestAnnotation.makeRecorder()), {
+        return Effect.scoped(Effect.matchCauseEffect(withServices(spec.specs, at, TestAnnotation.makeRecorder()), {
           onFailure: (cause) => failDynamic(at, causeOf(cause)),
           onSuccess: (specs) => {
             const entries = specs.map((child, index) => [String(index), child] as const)
@@ -543,7 +543,7 @@ const definesTests = (spec: Test.Spec<any>): boolean => {
 
 const walkSpecs = (
   specs: Specs,
-  options: (RunOptions & EnvironmentOptions) | undefined,
+  options: (RunOptions & ServicesOptions) | undefined,
   emit: (event: TestEvent.Event) => Effect.Effect<void>
 ): Effect.Effect<void, never, any> => {
   const entries = rootEntries(specs)
@@ -561,7 +561,7 @@ const walkSpecs = (
     )
   }
   const run: RunState = {
-    environment: options?.environment ?? TestEnvironment.layer,
+    services: options?.services ?? TestServices.layer,
     selection: options?.select,
     bail: options?.bail,
     settings: TestSettings.override(TestSettings.defaults, options?.settings),
@@ -649,7 +649,7 @@ export const summarize = <A>(summary: Summary<A>, event: TestEvent.Event<A>): Su
  *
  * **Details**
  *
- * Each test runs in its own `Scope` and environment, beneath what its spec
+ * Each test runs in its own `Scope` with its own services, beneath what its spec
  * provides. Setup runs once, when the run reaches it; when it fails, every test
  * beneath fails with its cause. `onEvent` sees every event as it happens,
  * starting with `TestEvent.Discovered`, and every start is followed by its end,
@@ -679,7 +679,7 @@ export const summarize = <A>(summary: Summary<A>, event: TestEvent.Event<A>): Su
  */
 export const run = <S extends Specs>(
   specs: S,
-  options?: RunOptions & EnvironmentOptions & {
+  options?: RunOptions & ServicesOptions & {
     readonly onEvent?: ((event: TestEvent.Event) => Effect.Effect<void>) | undefined
   }
 ): Effect.Effect<Summary, never, SpecsServices<S>> =>
@@ -712,7 +712,7 @@ export const run = <S extends Specs>(
  */
 export const stream = <S extends Specs>(
   specs: S,
-  options?: RunOptions & EnvironmentOptions & {
+  options?: RunOptions & ServicesOptions & {
     readonly bufferSize?: number | undefined
   }
 ): Stream.Stream<TestEvent.Event, never, SpecsServices<S>> =>

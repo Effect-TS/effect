@@ -41,10 +41,10 @@ import * as Predicate from "../Predicate.ts"
 import type * as Scope from "../Scope.ts"
 import type * as Types from "../Types.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
-import * as TestEnvironment from "./TestEnvironment.ts"
 import * as TestProperty from "./TestProperty.ts"
 import * as TestRandom from "./TestRandom.ts"
 import * as TestResult from "./TestResult.ts"
+import * as TestServices from "./TestServices.ts"
 import * as TestSettings from "./TestSettings.ts"
 
 const TypeId = "~effect/testing/Test/Spec"
@@ -357,7 +357,7 @@ const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<TestRes
  *
  * **Details**
  *
- * Each run gets its own `Scope`, environment and fiber, so fibers the body
+ * Each run gets its own `Scope`, services and fiber, so fibers the body
  * forks end with it. A body that fails, dies or is interrupted fails the test.
  *
  * **Example** (Tests with each kind of body)
@@ -463,7 +463,7 @@ export const suite = <const S extends ReadonlyArray<Spec.Any>>(
  *
  * **Details**
  *
- * `specs` runs once, with its own environment, in a `Scope` that stays open
+ * `specs` runs once, with its own services, in a `Scope` that stays open
  * until its specs have run. Its tests are discovered then
  * (`TestEvent.Discovered`). When it fails, the suite fails. Aspects apply to
  * the specs it makes, and {@link ignore} keeps it from running.
@@ -694,7 +694,7 @@ export const timeout = (duration: Duration.Input): Aspect => {
  * **Details**
  *
  * The setting nearest to a test wins over its suite's and its run's
- * (`TestSettings`). Each run starts with a fresh `Scope` and environment, and
+ * (`TestSettings`). Each run starts with a fresh `Scope` and services, and
  * the result keeps what the deciding run recorded. Retries are counted in
  * `TestAnnotation.retried`.
  *
@@ -755,7 +755,7 @@ export const eventually: Aspect = (self) => retries(Infinity)(self)
  * **Details**
  *
  * A boolean decides when the spec is built. An `Effect` decides before each
- * test runs, with the live environment (`TestEnvironment.live`); when it fails,
+ * test runs, with the live services (`TestServices.live`); when it fails,
  * the test fails.
  *
  * **Example** (Running tests on CI only)
@@ -778,14 +778,14 @@ export const when = <E = never, R = never>(condition: boolean | Effect.Effect<bo
     ? (self) => condition ? self : ignore(self)
     : each<R>((test) =>
       Effect.flatMap(
-        toFailure(Effect.provide(condition, TestEnvironment.live)),
+        toFailure(Effect.provide(condition, TestServices.live)),
         (holds) => holds ? test : Effect.succeed(TestResult.ignored)
       )
     )
 
 /**
  * Checks `condition` after each test beneath passes, in the test's `Scope` and
- * environment. When it fails or dies, the test fails.
+ * services. When it fails or dies, the test fails.
  *
  * **Example** (Checking that every test logged nothing)
  *
@@ -1062,7 +1062,7 @@ export const provideShared: {
 
 /**
  * Runs every test and setup beneath with the live clock, console and random
- * generator: `provide(TestEnvironment.live)`.
+ * generator: `provide(TestServices.live)`.
  *
  * **Example** (Waiting for real)
  *
@@ -1077,4 +1077,4 @@ export const provideShared: {
  * @category aspects
  * @since 4.1.8
  */
-export const live: Aspect = (self) => provide(self, TestEnvironment.live)
+export const live: Aspect = (self) => provide(self, TestServices.live)

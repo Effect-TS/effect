@@ -7,10 +7,10 @@ import {
   TestAnnotation,
   TestClock,
   TestConsole,
-  TestEnvironment,
   type TestEvent,
   TestExecutor,
-  type TestResult
+  type TestResult,
+  TestServices
 } from "effect/testing"
 
 const boom = new Error("boom")
@@ -263,7 +263,7 @@ export const test = Test.suite("Test", [
       assert.strictEqual(inner.retries, 1)
       assert.strictEqual(inner.repeats, 2)
     }),
-    Test.test("each run starts with a scope and an environment of its own", function*() {
+    Test.test("each run starts with a scope and services of its own", function*() {
       const log: Array<string> = []
       const { body } = yield* failingTimes(1)
       const spec = Test.test("flaky", function*() {
@@ -288,7 +288,7 @@ export const test = Test.suite("Test", [
         assert.strictEqual(built, 2, place)
       }
     }),
-    Test.test("a run does not reset an environment its suite shares", function*() {
+    Test.test("a run does not reset services its suite shares", function*() {
       const { body } = yield* failingTimes(1)
       const times: Array<number> = []
       const spec = Test.suite("s", [
@@ -297,7 +297,7 @@ export const test = Test.suite("Test", [
           yield* TestClock.adjust("1 hour")
           yield* body
         }).pipe(Test.retries(1))
-      ]).pipe(Test.provideShared(TestEnvironment.layer))
+      ]).pipe(Test.provideShared(TestServices.layer))
       assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
       assert.deepStrictEqual(times, [0, 3_600_000])
     })
@@ -358,7 +358,7 @@ export const test = Test.suite("Test", [
     })
   ]),
   Test.suite("verify", [
-    Test.test("checks a condition after each test passes, in its environment", function*() {
+    Test.test("checks a condition after each test passes, with its services", function*() {
       const wrote = Effect.flatMap(
         TestConsole.logLines,
         (lines) => lines.length === 1 ? Effect.void : Effect.die(new Error(`wrote ${lines.length} lines`))

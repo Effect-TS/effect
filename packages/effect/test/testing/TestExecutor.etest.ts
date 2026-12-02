@@ -22,11 +22,11 @@ import {
   TestAnnotation,
   TestClock,
   TestConsole,
-  TestEnvironment,
   type TestEvent,
   TestExecutor,
   TestLogger,
-  type TestResult
+  type TestResult,
+  TestServices
 } from "effect/testing"
 
 // A shared service that refreshes itself in the background, on the clock it is built with
@@ -248,7 +248,7 @@ export const testExecutor = Test.suite("TestExecutor", [
       assert.strictEqual(summary.passed, 2)
       assert.deepStrictEqual(times, [60_000, 3_600_000, 0])
     }),
-    Test.test("a suite shares one environment between a shared service and its tests when given one", function*() {
+    Test.test("a suite shares one set of test services between a shared service and its tests when given one", function*() {
       const spec = Test.suite("s", [
         Test.test("drives the service", function*() {
           yield* TestClock.adjust("1 minute")
@@ -261,19 +261,19 @@ export const testExecutor = Test.suite("TestExecutor", [
         })
       ]).pipe(
         Test.sequential,
-        Test.provideShared(refreshedEvery("1 minute").pipe(Layer.provideMerge(TestEnvironment.layer)))
+        Test.provideShared(refreshedEvery("1 minute").pipe(Layer.provideMerge(TestServices.layer)))
       )
       const summary = yield* TestExecutor.run(spec)
       assert.strictEqual(summary.passed, 2)
     }),
-    Test.test("a shared service runs live when given the live environment, beside tests on test clocks", function*() {
+    Test.test("a shared service runs live when given the live services, beside tests on test clocks", function*() {
       const spec = Test.suite("s", [
         Test.test("waits for a refresh", function*() {
           yield* Deferred.await((yield* Refreshed).first)
           const millis = yield* Clock.currentTimeMillis
           if (millis !== 0) return yield* Effect.fail(millis)
         })
-      ]).pipe(Test.provideShared(refreshedEvery("1 millis").pipe(Layer.provide(TestEnvironment.live))))
+      ]).pipe(Test.provideShared(refreshedEvery("1 millis").pipe(Layer.provide(TestServices.live))))
       const summary = yield* TestExecutor.run(spec)
       assert.strictEqual(summary.passed, 1)
     }),
@@ -493,11 +493,11 @@ export const testExecutor = Test.suite("TestExecutor", [
       assert.strictEqual(TestAnnotation.get(ended.annotations, queries), 1)
       assert.strictEqual(TestAnnotation.get(ended.annotations, TestAnnotation.retried), 2)
     }),
-    Test.test("tests sharing an environment each keep their own output", function*() {
+    Test.test("tests sharing test services each keep their own output", function*() {
       const spec = Test.suite("s", [
         Test.test("a", Effect.log("from a")),
         Test.test("b", Effect.log("from b"))
-      ]).pipe(Test.sequential, Test.provideShared(TestEnvironment.layer))
+      ]).pipe(Test.sequential, Test.provideShared(TestServices.layer))
       const events = yield* Stream.runCollect(TestExecutor.stream(spec))
       assert.deepStrictEqual(outputOf(endedOf(events, "0")), ["Info from a"])
       assert.deepStrictEqual(outputOf(endedOf(events, "1")), ["Info from b"])
@@ -550,18 +550,18 @@ export const testExecutor = Test.suite("TestExecutor", [
       assert.strictEqual(ended.result._tag, "Failed")
       assert.deepStrictEqual(outputOf(ended), ["Info connecting"])
     }),
-    Test.test("a run can give its tests and setup another environment than the default", function*() {
+    Test.test("a run can give its tests and setup other services than the default", function*() {
       const logs = Test.test("a", Effect.log("logged"))
       const defaults = yield* Stream.runCollect(TestExecutor.stream(logs))
       assert.deepStrictEqual(outputOf(endedOf(defaults, "")), ["Info logged"])
       // with no loggers, nothing is captured
       const silent = Logger.layer([])
-      const without = yield* Stream.runCollect(TestExecutor.stream(logs, { environment: silent }))
+      const without = yield* Stream.runCollect(TestExecutor.stream(logs, { services: silent }))
       assert.deepStrictEqual(outputOf(endedOf(without, "")), [])
       const setup = Test.suite("s", [Test.test("a", Effect.void)]).pipe(
         Test.beforeAll(Effect.andThen(Effect.log("connecting"), Effect.fail("no database")))
       )
-      const failed = yield* Stream.runCollect(TestExecutor.stream(setup, { environment: silent }))
+      const failed = yield* Stream.runCollect(TestExecutor.stream(setup, { services: silent }))
       assert.strictEqual(endedOf(failed, "0").result._tag, "Failed")
       assert.deepStrictEqual(outputOf(endedOf(failed, "0")), [])
     }),
@@ -576,7 +576,7 @@ export const testExecutor = Test.suite("TestExecutor", [
       const events = yield* Stream.runCollect(TestExecutor.stream(spec))
       assert.strictEqual(endedOf(events, "").result._tag, "Succeeded")
       // without a test logger among its loggers, reading its entries is a defect
-      const without = yield* Stream.runCollect(TestExecutor.stream(spec, { environment: Logger.layer([]) }))
+      const without = yield* Stream.runCollect(TestExecutor.stream(spec, { services: Logger.layer([]) }))
       assert.strictEqual(endedOf(without, "").result._tag, "Failed")
     }),
     Test.test("what a test records while it runs is added to its result", function*() {
