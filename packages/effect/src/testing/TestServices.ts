@@ -14,16 +14,18 @@
  * declare const Cache: { readonly layer: Layer.Layer<never> }
  * declare const tests: ReadonlyArray<Test.Spec<never>>
  *
- * // the cache and the tests share one set of services: a test's TestClock.adjust drives the cache
- * export const shared = Test.suite("cache", tests).pipe(
- *   Test.provideShared(Cache.layer.pipe(Layer.provideMerge(TestServices.layer))),
- *   Test.sequential
- * ) satisfies Test.Spec<never>
+ * export default Test.register(function*() {
+ *   // the cache and the tests share one set of services: a test's TestClock.adjust drives the cache
+ *   yield* Test.suite("shared", tests).pipe(
+ *     Test.provideShared(Cache.layer.pipe(Layer.provideMerge(TestServices.layer))),
+ *     Test.sequential
+ *   )
  *
- * // only the cache runs live; the tests get test services of their own
- * export const liveCache = Test.suite("cache", tests).pipe(
- *   Test.provideShared(Cache.layer.pipe(Layer.provide(TestServices.live)))
- * ) satisfies Test.Spec<never>
+ *   // only the cache runs live; the tests get test services of their own
+ *   yield* Test.suite("live cache", tests).pipe(
+ *     Test.provideShared(Cache.layer.pipe(Layer.provide(TestServices.live)))
+ *   )
+ * })
  * ```
  *
  * @stability unstable

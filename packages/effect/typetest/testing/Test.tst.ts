@@ -214,3 +214,25 @@ describe("layers", () => {
     expect(Test.provide(spec, layer)).type.toBe<Test.Spec<B | C>>()
   })
 })
+
+describe("Test.register", () => {
+  it("takes specs that need no services, and makes the specs of a file", () => {
+    expect(Test.register(function*() {
+      yield* Test.test("a", Effect.void)
+      yield* Test.suite("s", [Test.test("b", Effect.service(A))]).pipe(Test.provide(Layer.succeed(A, { a: 1 })))
+    })).type.toBe<Test.Registered>()
+  })
+
+  it("rejects a spec that still needs a service, and a yielded Effect", () => {
+    expect(Test.register).type.not.toBeCallableWith(function*() {
+      yield* Test.test("a", Effect.service(A))
+    })
+    expect(Test.register).type.not.toBeCallableWith(function*() {
+      yield* Effect.void
+    })
+  })
+
+  it("accepts a property test inside a list", () => {
+    expect(Test.suite("s", [Test.prop("p", [Schema.Int], ([n]) => n === n)])).type.toBe<Test.Spec<never>>()
+  })
+})

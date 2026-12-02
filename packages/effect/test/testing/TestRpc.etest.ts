@@ -21,26 +21,27 @@ import {
 
 const boom = new Error("boom")
 
-const files: Record<string, {
-  readonly [name: string]: Test.Spec<never>
-}> = {
-  "math.ts": {
-    addition: Test.suite("addition", [
-      Test.test("adds", Effect.void),
-      Test.test("fails", Effect.andThen(Effect.log("before failing"), Effect.fail(boom))).pipe(Test.retries(1))
-    ]),
-    unit: Test.test("tagged", Effect.void).pipe(Test.tag("unit"))
-  },
-  "settings.ts": {
+// ids: "0" addition > "0/0" adds, "0/1" fails; "1" tagged
+const files: Record<string, Test.Registered> = {
+  "math.ts": Test.register(function*() {
+    yield* Test.suite("addition", function*() {
+      yield* Test.test("adds", Effect.void)
+
+      yield* Test.test("fails", Effect.andThen(Effect.log("before failing"), Effect.fail(boom))).pipe(Test.retries(1))
+    })
+
+    yield* Test.test("tagged", Effect.void).pipe(Test.tag("unit"))
+  }),
+  "settings.ts": Test.register(function*() {
     // the settings of its run, as they crossed to the worker
-    reads: Test.test("reads its settings", function*() {
+    yield* Test.test("reads its settings", function*() {
       assert.deepStrictEqual(yield* Effect.service(TestSettings.CurrentSettings), {
         ...TestSettings.defaults,
         timeout: Duration.seconds(5),
         runs: 200
       })
     })
-  }
+  })
 }
 
 const LoaderTest = Layer.succeed(
@@ -90,103 +91,106 @@ const wireClient = Effect.fnUntraced(function*(serialization: Layer.Layer<RpcSer
   )
 })
 
-export const testRpc = Test.suite("TestRpc", [
-  Test.suite("over the wire", [
-    Test.test("Run streams the events of a file, honouring the run options", function*() {
-      const client = yield* wireClient(RpcSerialization.layerJson)
-      const events = yield* Stream.runCollect(client.Run({
-        module: TestLoader.External.make({ url: "math.ts" }),
-        options: { select: { ids: ["addition"] } }
-      }))
-      assert.deepStrictEqual(events.map(describeEvent), [
-        "Discovered { {addition addition/0 addition/1} (unit)}",
-        "SuiteStarted ",
-        "SuiteStarted addition",
-        "TestStarted addition/0",
-        "TestEnded addition/0 Succeeded",
-        "TestStarted addition/1",
-        "TestEnded addition/1 Failed",
-        "SuiteEnded addition",
-        "SuiteEnded "
-      ])
-    }),
-    Test.test("Run streams events that decode into the same results", function*() {
-      const client = yield* wireClient(RpcSerialization.layerJson)
-      const events = yield* Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "math.ts" }) }))
-      const summary = events.reduce<TestExecutor.Summary<TestAnnotation.Encoded>>(
-        TestExecutor.summarize,
-        TestExecutor.emptySummary
-      )
-      assert.strictEqual(summary.passed, 2)
-      assert.strictEqual(summary.failed, 1)
-      const failure = (summary.failures[0] as TestEvent.TestEnded<TestAnnotation.Encoded>).result as TestResult.Failure
-      assert.include(Cause.pretty(failure.cause), "boom")
-    }),
-    Test.test("annotations are serialized with the codec of the transport, and read with it on the host", function*() {
-      for (const serialization of [RpcSerialization.layerJson, RpcSerialization.layerSchemaBinary()]) {
-        const client = yield* wireClient(serialization)
+export default Test.register(function*() {
+  yield* Test.suite("TestRpc", [
+    Test.suite("over the wire", [
+      Test.test("Run streams the events of a file, honouring the run options", function*() {
+        const client = yield* wireClient(RpcSerialization.layerJson)
+        const events = yield* Stream.runCollect(client.Run({
+          module: TestLoader.External.make({ url: "math.ts" }),
+          options: { select: { ids: ["0"] } }
+        }))
+        assert.deepStrictEqual(events.map(describeEvent), [
+          "Discovered { {0 0/0 0/1} (1)}",
+          "SuiteStarted ",
+          "SuiteStarted 0",
+          "TestStarted 0/0",
+          "TestEnded 0/0 Succeeded",
+          "TestStarted 0/1",
+          "TestEnded 0/1 Failed",
+          "SuiteEnded 0",
+          "SuiteEnded "
+        ])
+      }),
+      Test.test("Run streams events that decode into the same results", function*() {
+        const client = yield* wireClient(RpcSerialization.layerJson)
         const events = yield* Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "math.ts" }) }))
-        const read = <V>(annotations: TestAnnotation.Encoded, annotation: TestAnnotation.TestAnnotation<V>) =>
-          TestAnnotation.decode(annotations, annotation, client.codecFor)
-        const started = events.find((event) =>
-          event._tag === "TestStarted" && event.id === "unit"
-        ) as TestEvent.TestStarted<TestAnnotation.Encoded>
-        assert.deepStrictEqual(yield* read(started.annotations, TestAnnotation.tagged), ["unit"])
-        // and on the tree it is discovered in, before it starts
-        const root = (events[0] as TestEvent.Discovered<TestAnnotation.Encoded>).root as TestEvent.SuiteNode<
-          TestAnnotation.Encoded
-        >
-        const node = root.children.find((child) => child.id === "unit") as TestEvent.TestNode<TestAnnotation.Encoded>
-        assert.deepStrictEqual(yield* read(node.annotations, TestAnnotation.tagged), ["unit"])
-        const failed = events.find((event) => event._tag === "TestEnded" && event.result._tag === "Failed")
-        const annotations = (failed as TestEvent.TestEnded<TestAnnotation.Encoded>).annotations
-        assert.strictEqual(yield* read(annotations, TestAnnotation.retried), 1)
-        // the output of the run that decided the result
-        assert.deepStrictEqual(
-          (yield* read(annotations, TestAnnotation.output)).map((entry) => entry.message),
-          ["before failing"]
+        const summary = events.reduce<TestExecutor.Summary<TestAnnotation.Encoded>>(
+          TestExecutor.summarize,
+          TestExecutor.emptySummary
         )
-      }
-    }),
-    Test.test("TestRunner runs files on a worker, with annotations read on the host", function*() {
-      for (const serialization of [RpcSerialization.layerJson, RpcSerialization.layerSchemaBinary()]) {
-        const client = yield* wireClient(serialization)
-        const summary = yield* TestRunner.run([{ id: "math.ts", isolate: false }, {
-          id: "missing.ts",
-          isolate: false
-        }], {
-          maxWorkers: 1
-        }).pipe(Effect.provideService(
-          TestRunner.Workers,
-          TestRunner.Workers.of({ capacity: 1, spawn: () => Effect.succeed(client) })
-        ))
         assert.strictEqual(summary.passed, 2)
-        assert.strictEqual(summary.failed, 2)
-        const [failedTest, failedFile] = summary.failures
-        assert.strictEqual(failedTest._tag === "Test" && failedTest.file.id, "math.ts")
-        const { test } = failedTest as Extract<TestState.Failure, { readonly _tag: "Test" }>
-        assert.strictEqual(yield* TestAnnotation.decode(test.annotations, TestAnnotation.retried, test.codecFor), 1)
-        assert.strictEqual(failedFile._tag === "File" && failedFile.file.id, "missing.ts")
-      }
-    }),
-    Test.test("the settings of a run reach the tests on the worker", function*() {
-      const client = yield* wireClient(RpcSerialization.layerJson)
-      const events = yield* Stream.runCollect(client.Run({
-        module: TestLoader.External.make({ url: "settings.ts" }),
-        options: { settings: { timeout: Duration.seconds(5), runs: 200 } }
-      }))
-      assert.deepStrictEqual(events.map(describeEvent).filter((event) => event.startsWith("TestEnded")), [
-        "TestEnded reads Succeeded"
-      ])
-    }),
-    Test.test("a LoadError reaches the host", function*() {
-      const client = yield* wireClient(RpcSerialization.layerJson)
-      const error = yield* Effect.flip(
-        Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "missing.ts" }) }))
-      )
-      assert.instanceOf(error, TestLoader.LoadError)
-      assert.strictEqual(error.message, "could not load missing.ts")
-      assert.include(String(error.cause), "no such file")
-    })
+        assert.strictEqual(summary.failed, 1)
+        const failure = (summary.failures[0] as TestEvent.TestEnded<TestAnnotation.Encoded>)
+          .result as TestResult.Failure
+        assert.include(Cause.pretty(failure.cause), "boom")
+      }),
+      Test.test("annotations are serialized with the codec of the transport, and read with it on the host", function*() {
+        for (const serialization of [RpcSerialization.layerJson, RpcSerialization.layerSchemaBinary()]) {
+          const client = yield* wireClient(serialization)
+          const events = yield* Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "math.ts" }) }))
+          const read = <V>(annotations: TestAnnotation.Encoded, annotation: TestAnnotation.TestAnnotation<V>) =>
+            TestAnnotation.decode(annotations, annotation, client.codecFor)
+          const started = events.find((event) =>
+            event._tag === "TestStarted" && event.id === "1"
+          ) as TestEvent.TestStarted<TestAnnotation.Encoded>
+          assert.deepStrictEqual(yield* read(started.annotations, TestAnnotation.tagged), ["unit"])
+          // and on the tree it is discovered in, before it starts
+          const root = (events[0] as TestEvent.Discovered<TestAnnotation.Encoded>).root as TestEvent.SuiteNode<
+            TestAnnotation.Encoded
+          >
+          const node = root.children.find((child) => child.id === "1") as TestEvent.TestNode<TestAnnotation.Encoded>
+          assert.deepStrictEqual(yield* read(node.annotations, TestAnnotation.tagged), ["unit"])
+          const failed = events.find((event) => event._tag === "TestEnded" && event.result._tag === "Failed")
+          const annotations = (failed as TestEvent.TestEnded<TestAnnotation.Encoded>).annotations
+          assert.strictEqual(yield* read(annotations, TestAnnotation.retried), 1)
+          // the output of the run that decided the result
+          assert.deepStrictEqual(
+            (yield* read(annotations, TestAnnotation.output)).map((entry) => entry.message),
+            ["before failing"]
+          )
+        }
+      }),
+      Test.test("TestRunner runs files on a worker, with annotations read on the host", function*() {
+        for (const serialization of [RpcSerialization.layerJson, RpcSerialization.layerSchemaBinary()]) {
+          const client = yield* wireClient(serialization)
+          const summary = yield* TestRunner.run([{ id: "math.ts", isolate: false }, {
+            id: "missing.ts",
+            isolate: false
+          }], {
+            maxWorkers: 1
+          }).pipe(Effect.provideService(
+            TestRunner.Workers,
+            TestRunner.Workers.of({ capacity: 1, spawn: () => Effect.succeed(client) })
+          ))
+          assert.strictEqual(summary.passed, 2)
+          assert.strictEqual(summary.failed, 2)
+          const [failedTest, failedFile] = summary.failures
+          assert.strictEqual(failedTest._tag === "Test" && failedTest.file.id, "math.ts")
+          const { test } = failedTest as Extract<TestState.Failure, { readonly _tag: "Test" }>
+          assert.strictEqual(yield* TestAnnotation.decode(test.annotations, TestAnnotation.retried, test.codecFor), 1)
+          assert.strictEqual(failedFile._tag === "File" && failedFile.file.id, "missing.ts")
+        }
+      }),
+      Test.test("the settings of a run reach the tests on the worker", function*() {
+        const client = yield* wireClient(RpcSerialization.layerJson)
+        const events = yield* Stream.runCollect(client.Run({
+          module: TestLoader.External.make({ url: "settings.ts" }),
+          options: { settings: { timeout: Duration.seconds(5), runs: 200 } }
+        }))
+        assert.deepStrictEqual(events.map(describeEvent).filter((event) => event.startsWith("TestEnded")), [
+          "TestEnded 0 Succeeded"
+        ])
+      }),
+      Test.test("a LoadError reaches the host", function*() {
+        const client = yield* wireClient(RpcSerialization.layerJson)
+        const error = yield* Effect.flip(
+          Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "missing.ts" }) }))
+        )
+        assert.instanceOf(error, TestLoader.LoadError)
+        assert.strictEqual(error.message, "could not load missing.ts")
+        assert.include(String(error.cause), "no such file")
+      })
+    ])
   ])
-]) satisfies Test.Spec<never>
+})

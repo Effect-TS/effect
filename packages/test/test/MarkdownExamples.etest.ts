@@ -60,11 +60,13 @@ const markdownPlugin = (): Plugin => ({
     if (index === undefined) {
       return [
         `import { Test } from "effect/testing"`,
-        `export const examples = Test.suite(${JSON.stringify(basename(file))}, [`,
+        `export default Test.register(function*() {`,
+        `  yield* Test.suite(${JSON.stringify(basename(file))}, [`,
         ...examples.map((example, index) =>
-          `  Test.fn(${JSON.stringify(example.name)}, () => import(${JSON.stringify(`${file}?example=${index}`)})),`
+          `    Test.fn(${JSON.stringify(example.name)}, () => import(${JSON.stringify(`${file}?example=${index}`)})),`
         ),
-        `])`
+        `  ])`,
+        `})`
       ].join("\n")
     }
     const example = examples[Number(index)]
@@ -72,27 +74,29 @@ const markdownPlugin = (): Plugin => ({
   }
 })
 
-export const markdownExamplesTest = Test.suite("Markdown examples", [
-  Test.test("a discovery lists the files with examples, and a loader makes each example a test", function*() {
-    const config = yield* TestConfig.decode({
-      projects: [{
-        name: "docs",
-        root,
-        discover: markdownExamples,
-        loader: TestViteLoader.layer({ root, configFile: false, config: { plugins: [markdownPlugin()] } })
-      }]
-    })
-    const jobs = yield* TestConfig.jobs(config, { root })
-    // notes.md has no marked example
-    assert.deepStrictEqual(jobs.map((job) => job.file), [`${root}/guide.md`])
-    const events = yield* Stream.runCollect(TestRunner.stream(jobs))
-    const [file] = events.reduce(TestState.update, TestState.empty).files.values()
-    assert.deepStrictEqual([...file.tests.values()].map((test) => [test.labels, test.status]), [
-      [["guide.md", "adds"], "passed"],
-      [["guide.md", "is wrong"], "failed"]
-    ])
-    // the failure points at the line of the example in its file
-    const wrong = file.tests.get("examples/1")!.result as TestResult.Failure
-    assert.include(Cause.pretty(wrong.cause), `${root}/guide.md:24:`)
-  }).pipe(Test.provide(Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads)), Test.live)
-]) satisfies Test.Spec<never>
+export default Test.register(function*() {
+  yield* Test.suite("Markdown examples", [
+    Test.test("a discovery lists the files with examples, and a loader makes each example a test", function*() {
+      const config = yield* TestConfig.decode({
+        projects: [{
+          name: "docs",
+          root,
+          discover: markdownExamples,
+          loader: TestViteLoader.layer({ root, configFile: false, config: { plugins: [markdownPlugin()] } })
+        }]
+      })
+      const jobs = yield* TestConfig.jobs(config, { root })
+      // notes.md has no marked example
+      assert.deepStrictEqual(jobs.map((job) => job.file), [`${root}/guide.md`])
+      const events = yield* Stream.runCollect(TestRunner.stream(jobs))
+      const [file] = events.reduce(TestState.update, TestState.empty).files.values()
+      assert.deepStrictEqual([...file.tests.values()].map((test) => [test.labels, test.status]), [
+        [["guide.md", "adds"], "passed"],
+        [["guide.md", "is wrong"], "failed"]
+      ])
+      // the failure points at the line of the example in its file
+      const wrong = file.tests.get("0/1")!.result as TestResult.Failure
+      assert.include(Cause.pretty(wrong.cause), `${root}/guide.md:24:`)
+    }).pipe(Test.provide(Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads)), Test.live)
+  ])
+})

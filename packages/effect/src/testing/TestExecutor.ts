@@ -49,14 +49,13 @@ const liveClock = Clock.Clock.defaultValue()
 // -----------------------------------------------------------------------------
 
 /**
- * What {@link run} and {@link stream} take: one spec, or the specs of a file
- * by name.
+ * What {@link run} and {@link stream} take: one spec, such as the specs of a
+ * file (`TestLoader.fromModule`), or specs by name.
  *
  * **Details**
  *
  * Given by name, the specs form one group, and each name is the id of its spec,
  * so the ids beneath stay the same when the specs are reordered.
- * `TestLoader.fromModule` reads them from a test file.
  *
  * @stability unstable
  * @category files

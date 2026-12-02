@@ -3,22 +3,26 @@
  * `timeout`, `retries` or `provide` configure everything beneath them.
  * `TestExecutor` runs the tree.
  *
- * A test file's specs are its exports. Writing `satisfies Test.Spec<never>` on
- * each makes an export that still needs a service a type error.
+ * A test file's specs are what its default export registers ({@link register}),
+ * which must provide every service they need.
  *
- * **Example** (Declaring specs)
+ * **Example** (A test file)
  *
  * ```ts
  * import { Effect } from "effect"
  * import { Test } from "effect/testing"
  *
- * export const math = Test.suite("math", [
- *   Test.test("adds", function*() {
- *     if (1 + 1 !== 2) throw new Error("expected 2")
- *   }),
- *   Test.test("flaky", Effect.void).pipe(Test.retries(2)),
- *   Test.test("slow", Effect.void).pipe(Test.timeout("30 seconds"))
- * ]).pipe(Test.timeout("5 seconds"), Test.concurrent(4)) satisfies Test.Spec<never>
+ * export default Test.register(function*() {
+ *   yield* Test.suite("math", function*() {
+ *     yield* Test.test("adds", function*() {
+ *       if (1 + 1 !== 2) throw new Error("expected 2")
+ *     })
+ *
+ *     yield* Test.test("flaky", Effect.void).pipe(Test.retries(2))
+ *
+ *     yield* Test.test("slow", Effect.void).pipe(Test.timeout("30 seconds"))
+ *   }).pipe(Test.timeout("5 seconds"), Test.concurrent(4))
+ * })
  * ```
  *
  * @stability unstable
@@ -49,6 +53,8 @@ import * as TestServices from "./TestServices.ts"
 import * as TestSettings from "./TestSettings.ts"
 
 const TypeId = "~effect/testing/Test/Spec"
+
+const RegisteredTypeId = "~effect/testing/Test/Registered"
 
 // -----------------------------------------------------------------------------
 // Spec
@@ -486,15 +492,20 @@ export const suite: {
   <Y extends Spec.Any>(label: string, block: () => Generator<Y, void, never>): Spec<Spec.Services<Y>>
 } = (...args: [Children] | [string, Children]): Spec<any> => {
   const [label, children] = args.length === 1 ? [undefined, args[0]] : args
-  const group = multiple(typeof children === "function" ? runBlock(label, children) : children)
+  const group = multiple(
+    typeof children === "function"
+      ? runBlock(label === undefined ? "Test.suite" : `Test.suite("${label}")`, children)
+      : children
+  )
   return label === undefined ? group : labeled(label, group)
 }
 
 type Children = ReadonlyArray<Spec.Any> | (() => Generator<Spec.Any, void, never>)
 
-// Runs a block of `suite` to its end, and returns the specs it yielded
+// Runs a block of `suite` or `register`, named `caller` in errors, to its end,
+// and returns the specs it yielded
 const runBlock = (
-  label: string | undefined,
+  caller: string,
   block: () => Generator<Spec.Any, void, never>
 ): ReadonlyArray<Spec.Any> => {
   const specs: Array<Spec.Any> = []
@@ -504,9 +515,7 @@ const runBlock = (
     const value: unknown = state.value
     if (!isSpec(value)) {
       throw new TypeError(
-        `Test.suite${label === undefined ? "" : `("${label}")`}: a block yields specs only, but it yielded ${
-          Inspectable.toStringUnknown(value)
-        }`
+        `${caller}: a block yields specs only, but it yielded ${Inspectable.toStringUnknown(value)}`
       )
     }
     specs.push(value)
@@ -514,6 +523,63 @@ const runBlock = (
   }
   return specs
 }
+
+/**
+ * The specs of a test file, as {@link register} makes them.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.1.8
+ */
+export interface Registered extends Multiple<never> {
+  readonly [RegisteredTypeId]: typeof RegisteredTypeId
+}
+
+/**
+ * Registers the specs of a test file, which it exports as its default export.
+ *
+ * **Details**
+ *
+ * The block yields the file's specs, in order, as a block of {@link suite}
+ * does, and runs once, when the file is loaded. Each spec it yields must
+ * provide every service it needs: one that still needs a service is a type
+ * error. The runner reads a file's default export only (`TestLoader.fromModule`),
+ * so a file can export anything else.
+ *
+ * **Example** (A test file)
+ *
+ * ```ts
+ * import { Effect, Layer } from "effect"
+ * import { Test } from "effect/testing"
+ *
+ * export default Test.register(function*() {
+ *   yield* Test.test("adds", Effect.void)
+ *
+ *   yield* Test.suite("division", function*() {
+ *     yield* Test.test("by zero", Effect.void)
+ *   })
+ * })
+ * ```
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.1.8
+ */
+export const register = <Y extends Spec<never>>(block: () => Generator<Y, void, never>): Registered =>
+  make<Registered>({
+    _tag: "Multiple",
+    specs: runBlock("Test.register", block) as ReadonlyArray<Spec<never>>,
+    [RegisteredTypeId]: RegisteredTypeId
+  })
+
+/**
+ * Checks whether a value is the specs of a test file ({@link register}).
+ *
+ * @stability unstable
+ * @category guards
+ * @since 4.1.8
+ */
+export const isRegistered = (u: unknown): u is Registered => Predicate.hasProperty(u, RegisteredTypeId)
 
 /**
  * Creates a spec that an `Effect` or a generator function makes when the run
@@ -535,12 +601,14 @@ const runBlock = (
  *
  * declare const listFixtures: Effect.Effect<ReadonlyArray<string>>
  *
- * export const fixtures = Test.dynamic("fixtures", function*() {
- *   const names = yield* listFixtures
- *   return Test.suite(function*() {
- *     for (const name of names) yield* Test.test(name, Effect.void)
+ * export default Test.register(function*() {
+ *   yield* Test.dynamic("fixtures", function*() {
+ *     const names = yield* listFixtures
+ *     return Test.suite(function*() {
+ *       for (const name of names) yield* Test.test(name, Effect.void)
+ *     })
  *   })
- * }) satisfies Test.Spec<never>
+ * })
  * ```
  *
  * @stability unstable
@@ -614,7 +682,7 @@ export const prop: {
     arbitraries: Arbs,
     property: (values: TestProperty.ArbitraryValues<Arbs>) => boolean | void | Effect.Effect<boolean | void, E, R>,
     options?: Arbitrary.CheckOptions
-  ): Spec<Exclude<R, Scope.Scope>>
+  ): Spec<Exclude<NoInfer<R>, Scope.Scope>>
 } = (
   label: string,
   arbitraries: TestProperty.Arbitraries,

@@ -62,62 +62,95 @@ const asBlock = Test.suite("math", function*() {
   yield* existing
 }).pipe(Test.tag("math"), Test.timeout("5 seconds"))
 
-export const suiteBlocks = Test.suite("Test.suite with a block", function*() {
-  yield* Test.test("builds the same tree, ids, labels and annotations as the list form", function*() {
-    const list = yield* shapeOf(asList)
-    const block = yield* shapeOf(asBlock)
-    assert.deepStrictEqual(block, list)
-    assert.deepStrictEqual(Inspectable.toJson(asBlock), Inspectable.toJson(asList))
-    assert.deepStrictEqual(block.ended.map(({ id, labels }) => [id, labels.join(" › ")]), [
-      ["0", "math › adds"],
-      ["1", "math › doubles 1"],
-      ["2", "math › doubles 2"],
-      ["3", "math › doubles 3"],
-      ["4/0", "math › division › by zero"],
-      ["5", "math › commutes"],
-      ["6", "math › existing"]
-    ])
-  })
-
-  yield* Test.test("runs the block once, when the suite is built", function*() {
-    let runs = 0
-    const spec = Test.suite("s", function*() {
-      runs++
-
-      yield* Test.test("a", Effect.void)
+export default Test.register(function*() {
+  yield* Test.suite("Test.suite with a block", function*() {
+    yield* Test.test("builds the same tree, ids, labels and annotations as the list form", function*() {
+      const list = yield* shapeOf(asList)
+      const block = yield* shapeOf(asBlock)
+      assert.deepStrictEqual(block, list)
+      assert.deepStrictEqual(Inspectable.toJson(asBlock), Inspectable.toJson(asList))
+      assert.deepStrictEqual(block.ended.map(({ id, labels }) => [id, labels.join(" › ")]), [
+        ["0", "math › adds"],
+        ["1", "math › doubles 1"],
+        ["2", "math › doubles 2"],
+        ["3", "math › doubles 3"],
+        ["4/0", "math › division › by zero"],
+        ["5", "math › commutes"],
+        ["6", "math › existing"]
+      ])
     })
-    assert.strictEqual(runs, 1)
-    yield* runOf(spec)
-    yield* runOf(spec)
-    assert.strictEqual(runs, 1)
-  })
 
-  yield* Test.test("keeps the services the specs it yields need, for the suite to be provided with", function*() {
-    const read = (label: string) =>
-      Test.test(label, function*() {
-        assert.strictEqual((yield* Counter).id, 1)
-      })
-    const spec = Test.suite("s", function*() {
-      yield* read("a")
+    yield* Test.test("runs the block once, when the suite is built", function*() {
+      let runs = 0
+      const spec = Test.suite("s", function*() {
+        runs++
 
-      yield* Test.suite("nested", function*() {
-        yield* read("b")
+        yield* Test.test("a", Effect.void)
       })
+      assert.strictEqual(runs, 1)
+      yield* runOf(spec)
+      yield* runOf(spec)
+      assert.strictEqual(runs, 1)
     })
-    const { ended } = yield* runOf(spec.pipe(Test.provide(Layer.succeed(Counter, { id: 1 }))))
-    assert.deepStrictEqual(ended.map((event) => event.result._tag), ["Succeeded", "Succeeded"])
+
+    yield* Test.test("keeps the services the specs it yields need, for the suite to be provided with", function*() {
+      const read = (label: string) =>
+        Test.test(label, function*() {
+          assert.strictEqual((yield* Counter).id, 1)
+        })
+      const spec = Test.suite("s", function*() {
+        yield* read("a")
+
+        yield* Test.suite("nested", function*() {
+          yield* read("b")
+        })
+      })
+      const { ended } = yield* runOf(spec.pipe(Test.provide(Layer.succeed(Counter, { id: 1 }))))
+      assert.deepStrictEqual(ended.map((event) => event.result._tag), ["Succeeded", "Succeeded"])
+    })
+
+    yield* Test.test("throws when the block yields something other than a spec", function*() {
+      assert.throws(
+        () =>
+          Test.suite(
+            "s",
+            function*() {
+              yield* Effect.void
+            } as any
+          ),
+        /a block yields specs only/
+      )
+    })
   })
 
-  yield* Test.test("throws when the block yields something other than a spec", function*() {
-    assert.throws(
-      () =>
-        Test.suite(
-          "s",
-          function*() {
-            yield* Effect.void
-          } as any
-        ),
-      /a block yields specs only/
-    )
+  yield* Test.suite("Test.register", function*() {
+    yield* Test.test("makes the specs of a file: what it yields, with no label, at ids from 0", function*() {
+      const specs = Test.register(function*() {
+        yield* Test.test("a", Effect.void)
+
+        yield* Test.suite("s", function*() {
+          yield* Test.test("b", Effect.void)
+        })
+      })
+      assert.isTrue(Test.isRegistered(specs))
+      const { ended } = yield* runOf(specs)
+      assert.deepStrictEqual(ended.map(({ id, labels }) => [id, labels]), [["0", ["a"]], ["1/0", ["s", "b"]]])
+    })
+
+    yield* Test.test("a suite is not registered", function*() {
+      assert.isFalse(Test.isRegistered(Test.suite([Test.test("a", Effect.void)])))
+    })
+
+    yield* Test.test("throws when the block yields something other than a spec", function*() {
+      assert.throws(
+        () =>
+          Test.register(
+            function*() {
+              yield* Effect.void
+            } as any
+          ),
+        /Test.register: a block yields specs only/
+      )
+    })
   })
-}) satisfies Test.Spec<never>
+})

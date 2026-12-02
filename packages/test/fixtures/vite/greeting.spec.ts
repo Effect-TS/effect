@@ -8,6 +8,8 @@ enum Expected {
   Greeting = "hello from vite"
 }
 
-export const greets = Test.test("greets", function*() {
-  if (greeting !== Expected.Greeting) throw new Error(`unexpected greeting: ${greeting}`)
+export default Test.register(function*() {
+  yield* Test.test("greets", function*() {
+    if (greeting !== Expected.Greeting) throw new Error(`unexpected greeting: ${greeting}`)
+  })
 })

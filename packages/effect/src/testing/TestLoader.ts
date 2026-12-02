@@ -2,8 +2,8 @@
  * Loads the modules of test files. On the host, the {@link Loader} answers how
  * a worker gets each module: by importing it ({@link External}) or by
  * evaluating code ({@link Code}). On a worker, an {@link Importer} gets each
- * test file as its loader answered, and a file's specs are its exports
- * ({@link fromModule}).
+ * test file as its loader answered, and a file's specs are what its default
+ * export registers ({@link fromModule}).
  *
  * **Example** (A loader that serves a module from memory)
  *
@@ -154,15 +154,13 @@ export const native: Loader["Service"] = Loader.of({
 export const layerNative: Layer.Layer<Loader> = Layer.succeed(Loader, native)
 
 /**
- * The specs a test file exports, by export name: every export that is a
- * `Test.Spec`, named or default.
+ * The specs of a test file: its default export, which `Test.register` made.
  *
  * **Details**
  *
- * The specs come in the order of the module's keys, which for a module
- * namespace is the order of the export names. Their services can't be checked
- * here: a file's specs must provide everything they need themselves, which
- * `satisfies Test.Spec<never>` on each export checks.
+ * Its other exports are not specs of the file, whatever they are. Throws a
+ * `TypeError` when the default export is missing or was not made by
+ * `Test.register`.
  *
  * **Example** (Running a test file)
  *
@@ -180,12 +178,10 @@ export const layerNative: Layer.Layer<Loader> = Layer.succeed(Loader, native)
  * @category files
  * @since 4.1.8
  */
-export const fromModule = (module: object): { readonly [name: string]: Test.Spec<never> } => {
-  const specs: Record<string, Test.Spec<never>> = {}
-  for (const [name, value] of Object.entries(module)) {
-    if (Test.isSpec(value)) specs[name] = value as Test.Spec<never>
-  }
-  return specs
+export const fromModule = (module: object): Test.Registered => {
+  const specs: unknown = (module as { readonly default?: unknown }).default
+  if (Test.isRegistered(specs)) return specs
+  throw new TypeError("The default export of a test file must be made by Test.register")
 }
 
 /**
@@ -197,7 +193,7 @@ export const fromModule = (module: object): { readonly [name: string]: Test.Spec
  * @since 4.1.8
  */
 export class Importer extends Context.Service<Importer, {
-  readonly import: (module: Answer) => Effect.Effect<{ readonly [name: string]: Test.Spec<never> }, LoadError>
+  readonly import: (module: Answer) => Effect.Effect<Test.Registered, LoadError>
 }>()("effect/testing/TestLoader/Importer") {}
 
 const toLoadError = (specifier: string, cause: unknown): LoadError =>
@@ -205,7 +201,8 @@ const toLoadError = (specifier: string, cause: unknown): LoadError =>
 
 /**
  * Makes an {@link Importer} that gets a file as its loader answered, and keeps
- * every spec it exports ({@link fromModule}).
+ * the specs it registers ({@link fromModule}). A file that registers none
+ * fails to load.
  *
  * **Details**
  *
@@ -231,9 +228,9 @@ export const makeImporter: Effect.Effect<Importer["Service"], never, Loader> = E
   return Importer.of({
     import: (module) =>
       Effect.tryPromise({
-        try: () => runner.import(module),
+        try: async () => fromModule(await runner.import(module)),
         catch: (cause) => toLoadError(module.url, cause)
-      }).pipe(Effect.map(fromModule))
+      })
   })
 })
 
