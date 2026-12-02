@@ -404,3 +404,19 @@ describe("Quantity: no undesirable state", () => {
     expect(Quantity.powUnit).type.not.toBeCallableWith(EUR, runtime)
   })
 })
+
+describe("Quantity.sumAll", () => {
+  it("sums a non-empty collection of one dimension known at compile time", () => {
+    expect(Quantity.sumAll([euros, euros])).type.toBe<Quantity.Quantity<{ readonly EUR: 1 }>>()
+    expect(Quantity.sumAll).type.not.toBeCallableWith([])
+    expect(Quantity.sumAll).type.not.toBeCallableWith([euros, metres])
+    expect(Quantity.sumAll).type.not.toBeCallableWith([parsed, parsed])
+  })
+
+  it("rounds and divides with the names of the numeric modules", () => {
+    expect(Quantity.floor(euros, euros)).type.toBe<Option.Option<Quantity.Quantity<{ readonly EUR: 1 }>>>()
+    expect(Quantity.ceil).type.not.toBeCallableWith(euros, metres)
+    expect(Quantity.remainder(euros, euros)).type.toBe<Option.Option<Quantity.Quantity<{ readonly EUR: 1 }>>>()
+    expect(Quantity.truncate).type.not.toBeCallableWith(parsed, parsed)
+  })
+})

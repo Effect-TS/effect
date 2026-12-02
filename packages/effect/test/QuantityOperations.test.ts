@@ -580,3 +580,59 @@ describe("Quantity operations", () => {
     })
   })
 })
+
+describe("Quantity names of the numeric modules", () => {
+  it("floor, ceil and truncate are round in their modes", () => {
+    fc.assert(
+      fc.property(quantity, positive, (x, quantum) => {
+        for (
+          const [f, mode] of [[Quantity.floor, "floor"], [Quantity.ceil, "ceil"], [
+            Quantity.truncate,
+            "to-zero"
+          ]] as const
+        ) {
+          const expected = Option.getOrThrow(Quantity.round(x, { quantum, mode }))
+          assertTrue(Equal.equals(Option.getOrThrow(f(x, quantum)), expected))
+          assertTrue(Equal.equals(Option.getOrThrow(f(quantum)(x)), expected))
+        }
+        assertNone(Quantity.floor(x, Quantity.negate(quantum)))
+      }),
+      runs
+    )
+  })
+
+  it("remainder is the remainder of divideAndRemainder", () => {
+    fc.assert(
+      fc.property(quantity, quantity, (x, y) => {
+        const both = Quantity.divideAndRemainder(x, y)
+        const r = Quantity.remainder(x, y)
+        assertTrue(Option.isSome(both) === Option.isSome(r))
+        if (Option.isSome(both) && Option.isSome(r)) assertTrue(Equal.equals(r.value, both.value[1]))
+      }),
+      runs
+    )
+  })
+
+  it("sumAll sums in the unit of the first", () => {
+    fc.assert(
+      fc.property(fc.array(quantity, { minLength: 1, maxLength: 20 }), (xs) => {
+        const [first, ...rest] = xs
+        const total = Quantity.sumAll([first, ...rest])
+        assertTrue(total.unit === first.unit)
+        assertTrue(Equal.equals(total, rest.reduce((a, b) => Quantity.sum(a, b), first)))
+      }),
+      runs
+    )
+  })
+
+  it("formats a dimensionless quantity as its plain value", () => {
+    const Rates = Quantity.vocabulary({ "1": { "%": -2, bp: -4 } })
+    strictEqual(Quantity.format(Quantity.decodeUnsafe("12.5 %", Rates)), "0.125")
+    strictEqual(Quantity.format(Quantity.decodeUnsafe("25 bp", Rates)), "0.0025")
+    strictEqual(Quantity.format(Quantity.make(BigDecimal.fromBigInt(3n), Quantity.one)), "3")
+    strictEqual(
+      Quantity.format(Quantity.make(BigDecimal.fromBigInt(-7n), Quantity.makeUnit(Dimension.dimensionless, 30))),
+      "-7e+30"
+    )
+  })
+})

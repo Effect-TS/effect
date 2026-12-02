@@ -3145,6 +3145,38 @@ export const divideAndRemainder: Binary<"quotient"> = dual(2, (self: QuantityImp
 })
 
 /**
+ * The remainder of the division of a quantity by another of the same
+ * dimension, with the sign of the first, in the unit of the finer; `None`
+ * when the divisor is zero.
+ *
+ * **Example** (What is left after whole boxes)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ *
+ * const kg = Quantity.makeUnit(Dimension.make("kg"))
+ * const stock = Quantity.make(BigDecimal.fromStringUnsafe("17.5"), kg)
+ * const box = Quantity.make(BigDecimal.fromBigInt(4n), kg)
+ *
+ * Option.map(Quantity.remainder(stock, box), Quantity.format) // => Option.some("1.5 kg")
+ * ```
+ *
+ * @see {@link divideAndRemainder} for the quotient too
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const remainder: Binary<"optional"> = dual(2, (self: QuantityImpl, that: QuantityImpl) => {
+  const e = alignIn(self, that)
+  const x = alignedX
+  const y = alignedY
+  if (signDigits(y) === 0) return Option.none()
+  return Option.some(
+    unchecked(self.unit, addDigits(x, negateDigits(multiplyDigits(divideDigits(x, y, "to-zero"), y))), e)
+  )
+})
+
+/**
  * Rounds a quantity to a multiple of a quantum of the same dimension, by an
  * explicit mode, keeping its unit.
  *
@@ -3185,6 +3217,85 @@ export const round: WithOptions<"round", "optional"> = dual(
     return Option.some(unchecked(self.unit, multiplyDigits(divideDigits(alignedX, quantum, options.mode), quantum), e))
   }
 )
+
+const roundBy =
+  (mode: BigDecimal.RoundingMode) => (self: QuantityImpl, quantum: QuantityImpl): Option.Option<Quantity> => {
+    const e = alignQuantum(self, quantum)
+    if (e === undefined) return Option.none()
+    const step = alignedY
+    return Option.some(unchecked(self.unit, multiplyDigits(divideDigits(alignedX, step, mode), step), e))
+  }
+
+/**
+ * Rounds a quantity down to a multiple of a quantum of the same dimension,
+ * toward negative infinity, keeping its unit; `None` when the quantum is not
+ * positive.
+ *
+ * **Example** (Whole hours worked)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ *
+ * const h = Quantity.makeUnit(Dimension.make("h"))
+ * const hour = Quantity.make(BigDecimal.fromBigInt(1n), h)
+ *
+ * const worked = Quantity.make(BigDecimal.fromStringUnsafe("7.8"), h)
+ * Option.map(Quantity.floor(worked, hour), Quantity.format) // => Option.some("7 h")
+ * ```
+ *
+ * @see {@link round} for any rounding mode
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const floor: Binary<"optional"> = dual(2, roundBy("floor"))
+
+/**
+ * Rounds a quantity up to a multiple of a quantum of the same dimension,
+ * toward positive infinity, keeping its unit; `None` when the quantum is not
+ * positive.
+ *
+ * **Example** (Billing started quarters of an hour)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ *
+ * const min = Quantity.makeUnit(Dimension.make("min"))
+ * const quarter = Quantity.make(BigDecimal.fromBigInt(15n), min)
+ *
+ * const call = Quantity.make(BigDecimal.fromBigInt(31n), min)
+ * Option.map(Quantity.ceil(call, quarter), Quantity.format) // => Option.some("45 min")
+ * ```
+ *
+ * @see {@link round} for any rounding mode
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const ceil: Binary<"optional"> = dual(2, roundBy("ceil"))
+
+/**
+ * Rounds a quantity toward zero to a multiple of a quantum of the same
+ * dimension, keeping its unit; `None` when the quantum is not positive.
+ *
+ * **Example** (Dropping fractions of a cent)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ *
+ * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
+ * const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
+ *
+ * const refund = Quantity.make(BigDecimal.fromStringUnsafe("-2.349"), EUR)
+ * Option.map(Quantity.truncate(refund, cent), Quantity.format) // => Option.some("-2.34 EUR")
+ * ```
+ *
+ * @see {@link round} for any rounding mode
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const truncate: Binary<"optional"> = dual(2, roundBy("to-zero"))
 
 // Shares `self`, a whole number of quanta, by integer ratios (largest remainder method)
 const allocateIn = (
@@ -3533,6 +3644,34 @@ export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Redu
       return unchecked(unit, digits, exponent)
     }
   )
+/**
+ * Sums a non-empty collection of quantities of one dimension, in the unit of
+ * the first: one quantity allocated for the whole collection.
+ *
+ * **Details**
+ *
+ * The collection is non-empty, so that its sum has a unit; `makeReducerSum`
+ * sums any collection, empty included, in a unit given.
+ *
+ * **Example** (A basket)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Quantity } from "effect"
+ *
+ * const EUR = Dimension.make("EUR")
+ * const euros = (amount: string) => Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR))
+ *
+ * Quantity.format(Quantity.sumAll([euros("12.5"), euros("7.25"), euros("0.25")])) // => "20 EUR"
+ * ```
+ *
+ * @see {@link makeReducerSum} for collections that may be empty
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const sumAll = <D extends Exponents>(
+  collection: readonly [Quantity<D>, ...Array<Quantity<D>>] & SameAs<D, D>
+): Quantity<D> => makeReducerSum(collection[0].unit).combineAll(collection)
 
 /**
  * Computes the structural hash of a quantity, consistent with `Equivalence`:
@@ -3916,7 +4055,8 @@ const writeAmount = (digits: Digits, exponent: number, notation: Notation): stri
 
 /**
  * Formats a quantity for display as its amount and its unit separated by a
- * space.
+ * space; a dimensionless quantity as its plain value, so `12.5 %` is
+ * `0.125`.
  *
  * @see {@link encode} for text that `decode` reads back
  * @stability unstable
@@ -3926,11 +4066,13 @@ const writeAmount = (digits: Digits, exponent: number, notation: Notation): stri
 export const format = (self: Quantity): string => {
   // Digits as they are, with no BigDecimal built on the way
   const impl = self as QuantityImpl
-  const exponent = strip(impl.digits, impl.exponent)
+  const dimensionless = Dimension.isDimensionless(self.unit.dimension)
+  // A plain number has no unit to write: its value is written in the base unit
+  const exponent = strip(impl.digits, dimensionless ? impl.exponent + self.unit.scale : impl.exponent)
   const amount = exponent > -16 && exponent < 16
     ? writeAmount(strippedDigits, exponent, plain)
-    : BigDecimal.format(self.amount)
-  return `${amount} ${formatUnit(self.unit)}`
+    : BigDecimal.format(BigDecimal.make(toBigInt(strippedDigits), -exponent))
+  return dimensionless ? amount : `${amount} ${formatUnit(self.unit)}`
 }
 
 const writeWith = (lexicon: Lexicon, self: Quantity): Result.Result<string, QuantityError> => {
