@@ -182,6 +182,8 @@ type Placer = (...args: ReadonlyArray<any>) => View.Child<any, any> | null
  */
 export interface Bound {
   readonly run: BindRun
+  /** Ends every child, so the next bind starts them again. */
+  readonly clear: () => void
   /** What `children` returned last, which the view places from. */
   record: Bindings
   /** `h.children` for `record`, made on its first render. */
@@ -307,10 +309,13 @@ export interface Tree {
   served?: ((inst: Instance) => string | undefined) | undefined
   drawn?: ((inst: Instance, drawn: boolean) => void) | undefined
   /**
-   * Whether the state the bound child at `rec` and `path` starts from
-   * decodes later: then it starts once `go` is called.
+   * Holds back the bound child at `rec` and `path` while its module or
+   * the state it starts from loads, then calls `go`. Returns what lets it
+   * go first, as when the binding ends, or `undefined` when it can start now.
    */
-  defer?: ((owner: Instance, rec: Rec, path: string, component: Runnable, go: () => void) => boolean) | undefined
+  defer?:
+    | ((owner: Instance, rec: Rec, path: string, component: Runnable, go: () => void) => (() => void) | undefined)
+    | undefined
   /**
    * Whether `rec`, a placement of the bound child at `path` that waits for
    * its module or state, keeps the nodes the server wrote for it there.
@@ -1244,11 +1249,18 @@ const render = (inst: Instance): void => {
   }
 }
 
-/** @internal */
+/**
+ * Ends what `inst` drew and the children it binds, which start again.
+ *
+ * @internal
+ */
 export const clear = (inst: Instance): void => {
-  const lost = dev ? lostIn(inst.tree) : 0
-  inst.rendered = patch(authorOf(inst), inst.rendered!, emptyText)
-  if (dev) noteCleared(inst.tree, lost)
+  if (inst.rendered !== undefined) {
+    const lost = dev ? lostIn(inst.tree) : 0
+    inst.rendered = patch(authorOf(inst), inst.rendered, emptyText)
+    if (dev) noteCleared(inst.tree, lost)
+  }
+  inst.bound?.clear()
 }
 
 /** @internal */

@@ -21,13 +21,16 @@ type Rec = Kernel.Rec
 interface Entry extends Kernel.BoundEntry {
   inst: Inst | undefined
   placed: Rec | undefined
-  /** Whether it waits for its module or its Layer. */
+  /** Whether it waits for its module, its state or its Layer. */
   waiting: boolean
   /** Whether it waits for its module or its state, so a placement can keep the server's nodes. */
   holds: boolean
   /** Whether it loaded its module once: a failed load is shown until the child is bound again. */
   loaded: boolean
-  /** Stops following its lazy module, which can load in another placement after it failed here. */
+  /**
+   * Stops following its lazy module, which can load in another placement
+   * after it failed here, or lets go of the state it waits for.
+   */
   unwatch: (() => void) | undefined
 }
 
@@ -111,6 +114,10 @@ const stateOf = (inst: Inst): State => {
   if (state === undefined) {
     const made: State = state = {
       run,
+      clear: () => {
+        for (const entry of made.entries.values()) end(entry)
+        made.entries.clear()
+      },
       record: {},
       placers: undefined,
       entries: new Map(),
@@ -121,11 +128,7 @@ const stateOf = (inst: Inst): State => {
       due: false
     }
     inst.bound = made
-    ;(inst.closers ??= []).push(() => {
-      for (const entry of made.entries.values()) {
-        end(entry)
-      }
-    })
+    ;(inst.closers ??= []).push(made.clear)
   }
   return state
 }
@@ -231,16 +234,30 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
     run(owner, state.record)
     const placed = entry.placed
     // One that waits again, as for its state to decode, keeps its placement as it is.
-    if (entry.inst !== undefined || entry.waiting || placed === undefined) return
+    if (entry.waiting) return
+    // A flush tells the runtime it may be idle, as when one no view places starts.
+    if (entry.inst !== undefined || placed === undefined) return Kernel.wake(tree)
     // A placement that can't start shows the failure, in place of any server nodes it holds.
     entry.holds = false
     show(owner, placed)
+  }
+  // Whether the tree holds it back, as while its served state decodes.
+  const defer = (component: any): boolean => {
+    const release = tree.defer?.(owner, entry.home, owner.path + "/" + segment(view), component, again)
+    if (release === undefined) return false
+    entry.unwatch?.()
+    entry.unwatch = release
+    entry.waiting = entry.holds = true
+    return true
   }
   if (lazy.isLazy(component)) {
     component = lazy.componentOf(component)
     if (component === undefined) {
       if (entry.loaded) return
-      entry.waiting = entry.holds = entry.loaded = true
+      entry.loaded = true
+      // Hydration loads it along with its served state.
+      if (defer(view.component)) return
+      entry.waiting = entry.holds = true
       // Each settle, so a load another placement retries reaches this one too.
       entry.unwatch = lazy.watch(view.component as any, again)
       ;(view.component as any).preload()
@@ -262,10 +279,7 @@ const start = (owner: Inst, state: State, entry: Entry): void => {
     component = found.component
     env = { ctx: Context.merge(ctx, found.context), cause: undefined, waiting: [] }
   }
-  if (tree.defer?.(owner, entry.home, owner.path + "/" + segment(view), component, again)) {
-    entry.waiting = entry.holds = true
-    return
-  }
+  if (defer(component)) return
   entry.holds = false
   entry.unwatch?.()
   entry.unwatch = undefined

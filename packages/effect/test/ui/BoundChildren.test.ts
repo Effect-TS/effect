@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Deferred, Effect, Schema } from "effect"
+import { Cause, Deferred, Effect, Layer, Schema } from "effect"
 import { Command, Component, Feature, Head, type MessageLog, UiSchema } from "effect/ui"
 import { Locator, TestHost } from "effect/ui/testing"
 
@@ -362,6 +362,61 @@ describe("bound children", () => {
       const root = yield* TestHost.mount(Parent, {})
       yield* TestHost.settle
       assert.strictEqual(root.text(), "count:0note")
+    })))
+
+  it.effect("start again under a keyed provide's new Layer", () =>
+    provideHost(Effect.gen(function*() {
+      class Greeting extends Feature.Service<Greeting>()("Greeting", { props: Schema.Struct({}) }) {}
+      const word = (text: string) =>
+        Component.define({ name: "Word", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.text(text)
+        })
+      const Room = Component.define({
+        name: "Room",
+        model: Schema.String,
+        message: Schema.String,
+        children: () => ({ greeting: Component.child(Greeting, { key: "g" }) })
+      }).make({
+        init: () => "a",
+        update: (_, room) => room,
+        view: (h) => h.el("main", h.children.greeting())
+      })
+      const Keyed = Component.provide(Room, { key: (_, room) => room, layer: (room) => Greeting.toLayer(word(room)) })
+      const root = yield* TestHost.mount(Keyed, {})
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "a")
+      root.send("b")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "b")
+    })))
+
+  it.effect("change the Layer of one no view places when its Model changes the key", () =>
+    provideHost(Effect.gen(function*() {
+      const Moved = Command.make("Moved", {}, () => Effect.succeed("b"))
+      const Room = Component.define({ name: "Room", model: Schema.String, message: Schema.String }).make({
+        init: ($) => $.set("a").run(Moved.make({})),
+        update: (_, room) => room,
+        view: (h, room) => h.text(room)
+      })
+      const Keyed = Component.provide(Room, { key: (_, room) => room, layer: () => Layer.empty })
+      const Shell = Component.define({
+        name: "Shell",
+        model: Schema.Boolean,
+        message: Schema.Boolean,
+        children: () => ({ room: Component.child(Keyed, { key: "r" }) })
+      }).make({
+        init: () => false,
+        update: (_, shown) => shown,
+        view: (h, shown) => h.el("main", shown ? h.children.room() : null)
+      })
+      const root = yield* TestHost.mount(Shell, {})
+      yield* TestHost.settle
+      assert.isUndefined(failureOf(root))
+      root.send(true)
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "b")
     })))
 })
 

@@ -245,7 +245,7 @@ export const makeHost = (
   const showings = new WeakMap<globalThis.Node, Array<Showing>>()
   const modalWanted = new Set<HTMLDialogElement>()
   const shown = new Set<HTMLDialogElement>()
-  // Focus in a node moved into an element not yet inserted.
+  // Focus in a node moved into an element not yet inserted, or taken out with a removed one.
   let refocus: HTMLElement | undefined
   let modalPseudo: boolean | undefined
   const showingsOf = (dialog: globalThis.Node) => {
@@ -1000,6 +1000,8 @@ export const makeHost = (
     },
     remove(parent, node) {
       if (shown.size > 0) closeShownIn(node, true)
+      const focused = (node.getRootNode() as Document | ShadowRoot).activeElement
+      if (focused !== null && node.contains(focused)) refocus = focused as HTMLElement
       parent.removeChild(node)
     },
     clear(parent) {

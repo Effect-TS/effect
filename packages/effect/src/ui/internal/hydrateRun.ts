@@ -323,13 +323,15 @@ export const make = (
         // A bound child whose served state decodes later starts once it has.
         const defer = tree.defer
         tree.defer = (owner, rec, path, component, go) => {
-          if (defer?.(owner, rec, path, component, go)) return true
-          if (decoded.has(path) || !serves(owner, path)) return false
-          const exit = decode(component, state, path, shipped()?.lookup)
-          if (Exit.isExit(exit)) {
-            decoded.set(path, Exit.isSuccess(exit) ? exit.value : undefined)
-            return false
+          const outer = defer?.(owner, rec, path, component, go)
+          if (outer !== undefined || decoded.has(path) || !serves(owner, path)) return outer
+          const page = lazy.componentOf(component) as Kernel.Runnable | undefined
+          const first = page && decode(page, state, path, shipped()?.lookup)
+          if (first !== undefined && Exit.isExit(first)) {
+            decoded.set(path, Exit.isSuccess(first) ? first.value : undefined)
+            return undefined
           }
+          let fiber = first
           const key = {} as Kernel.Rec
           held.set(key, path)
           // A push as it decodes saves the server's state for it.
@@ -337,11 +339,11 @@ export const make = (
             state: shipped()?.inline(component, (state as Saved)[path]) ?? (state as Saved)[path],
             reported: (state as Saved)["~reported"]?.[path]
           }, component)
-          exit.addObserver((exit) =>
+          const resume = (done: Exit.Exit<Decoded, unknown>) =>
             tree.schedule(() => {
+              if (!held.delete(key)) return
               unwait?.()
-              held.delete(key)
-              decoded.set(path, Exit.isSuccess(exit) ? exit.value : undefined)
+              decoded.set(path, Exit.isSuccess(done) ? done.value : undefined)
               resuming = true
               try {
                 go()
@@ -352,8 +354,23 @@ export const make = (
               Kernel.flush(tree)
               finish()
             })
-          )
-          return true
+          if (fiber !== undefined) fiber.addObserver(resume)
+          else {
+            // Decodes once its module loads.
+            ;(component as unknown as Component.Lazy.Any).preload().then(() => {
+              const page = lazy.componentOf(component) as Kernel.Runnable | undefined
+              if (page === undefined || !held.has(key)) return resume(Exit.interrupt())
+              const next = decode(page, state, path, shipped()?.lookup)
+              if (Exit.isExit(next)) resume(next)
+              else (fiber = next).addObserver(resume)
+            })
+          }
+          // The binding ends first: its child no longer waits.
+          return () => {
+            if (!held.has(key)) return
+            if (fiber === undefined) resume(Exit.interrupt())
+            else fiber.interruptUnsafe()
+          }
         }
         tree.holdPlace = (owner, rec, path) => {
           if (!serves(owner, path)) return false

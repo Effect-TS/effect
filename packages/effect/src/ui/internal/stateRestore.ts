@@ -384,8 +384,14 @@ export const make = (options: Options): StateRestore => {
       const defer = tree.defer
       tree.defer = (owner, rec, path, resolved, go) => {
         const component = resolved as unknown as Component.Any
-        return defer?.(owner, rec, path, resolved, go) === true ||
-          component.definition.restore !== false && later(owner, rec, path, undefined, component, go)
+        const outer = defer?.(owner, rec, path, resolved, go)
+        if (outer !== undefined || lazy.isLazy(component) || component.definition.restore === false) return outer
+        return later(owner, rec, path, undefined, component, go) ?
+          () => {
+            waitingFor.delete(rec)
+            releaseOwners()
+          } :
+          undefined
       }
     }
   }

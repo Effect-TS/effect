@@ -156,6 +156,36 @@ describe("bound children in the browser", { concurrent: false }, () => {
       assert.strictEqual(app.querySelector("main > input"), input)
       assert.strictEqual(document.activeElement, input)
     }).pipe(Effect.scoped))
+
+  it.effect("keep focus when moved out of an element taken away in the same render", () =>
+    Effect.gen(function*() {
+      const Field = Html.component({ name: "Field", model: Schema.Null, message: Schema.Never }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.input
+      })
+      const Mover = Html.component({
+        name: "Mover",
+        model: Schema.Boolean,
+        message: Schema.Boolean,
+        children: () => ({ field: Component.child(Field, { key: "f" }) })
+      }).make({
+        init: () => false,
+        update: (_, moved) => moved,
+        // The old place comes first.
+        view: (h, moved) =>
+          h.div(h.main(moved ? null : h.section(h.children.field())), h.aside(moved ? h.children.field() : null))
+      })
+      const app = yield* container
+      const root = yield* BrowserHost.mountEffect(Mover, {}, app)
+      yield* tick
+      const input = app.querySelector("input")!
+      input.focus()
+      root.send(true)
+      yield* tick
+      assert.strictEqual(app.querySelector("aside > input"), input)
+      assert.strictEqual(document.activeElement, input)
+    }).pipe(Effect.scoped))
 })
 
 const hydrate = Effect.fnUntraced(function*(server: typeof Where.Type, client: typeof Where.Type) {
@@ -235,6 +265,38 @@ describe("bound children whose served state decodes asynchronously", () => {
       assert.strictEqual(app.querySelector("input"), input)
       assert.strictEqual(input.value, "server")
     }).pipe(Effect.scoped))
+
+  it.effect("finish hydrating when the binding goes before its state decodes", () =>
+    Effect.gen(function*() {
+      let gate: Effect.Effect<void> = Effect.void
+      const Late = Schema.String.pipe(Schema.decode({
+        decode: SchemaGetter.transformEffect((text: string) => Effect.as(Effect.suspend(() => gate), text)),
+        encode: SchemaGetter.passthrough()
+      }))
+      const Field = Html.component({ name: "Field", model: Late, message: Schema.Never }).make({
+        init: () => "server",
+        update: ($) => $.model,
+        view: (h, text) => h.p(text)
+      })
+      const Holder = Html.component({
+        name: "Holder",
+        model: Schema.Boolean,
+        message: Schema.Boolean,
+        children: ({ model }) => ({ field: model ? Component.child(Field, { key: "f" }) : null })
+      }).make({
+        init: () => true,
+        update: (_, bound) => bound,
+        view: (h) => h.div()
+      })
+      const rendered = yield* HtmlServer.renderToHtml(Holder, {})
+      const app = yield* container
+      app.innerHTML = rendered.html
+      gate = Effect.never
+      const root = yield* HtmlHydrate.hydrateEffect(Holder, {}, app, rendered.state)
+      yield* tick
+      root.send(false)
+      yield* root.adopted.pipe(Effect.timeout("1 second"))
+    }).pipe(Effect.scoped))
 })
 
 describe("lazy bound children on hydration", () => {
@@ -292,6 +354,42 @@ describe("lazy bound children on hydration", () => {
       assert.strictEqual(app.querySelector("span"), span)
       assert.strictEqual(input.value, "server")
       assert.strictEqual(span.textContent, "leaf-server")
+    }).pipe(Effect.scoped))
+
+  it.effect("take the server's Model for one no view places whose module loads after the pass", () =>
+    Effect.gen(function*() {
+      let inits = 0
+      const Draft = Html.component({ name: "Draft", model: Schema.String, message: Schema.Never }).make({
+        init: () => inits++ === 0 ? "server" : "client",
+        update: ($) => $.model,
+        view: (h, text) => h.p(text)
+      })
+      const holder = (load: () => Promise<typeof Draft>) => {
+        const LazyDraft = Component.lazy("LazyDraft", load)
+        return Html.component({
+          name: "Holder",
+          model: Schema.Boolean,
+          message: Schema.Boolean,
+          children: () => ({ draft: Component.child(LazyDraft, { key: "d" }) })
+        }).make({
+          init: () => false,
+          update: (_, shown) => shown,
+          view: (h, shown) => h.div(shown ? h.children.draft() : null)
+        })
+      }
+      const rendered = yield* HtmlServer.renderToHtml(holder(() => Promise.resolve(Draft)), {})
+      const app = yield* container
+      app.innerHTML = rendered.html
+      let release!: () => void
+      const loaded = new Promise<void>((resolve) => release = resolve)
+      const root = yield* HtmlHydrate.hydrateEffect(holder(() => loaded.then(() => Draft)), {}, app, rendered.state)
+      yield* tick
+      release()
+      yield* root.adopted
+      yield* tick
+      root.send(true)
+      yield* tick
+      assert.strictEqual(app.querySelector("p")!.textContent, "server")
     }).pipe(Effect.scoped))
 
   it.effect("show the failure in place of the server's nodes when the module fails to load", () =>
