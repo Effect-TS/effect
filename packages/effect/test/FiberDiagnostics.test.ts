@@ -3,7 +3,7 @@ import { Cause, Deferred, Effect, Fiber, FiberDiagnostics, Result } from "effect
 import { setImmediate } from "effect/Scheduler"
 
 describe("FiberDiagnostics", () => {
-  it.effect("snapshot lists live fibers in start order with parent and state", () =>
+  it.effect("snapshot and stats report live fibers by state", () =>
     Effect.gen(function*() {
       const diagnostics = FiberDiagnostics.makeUnsafe()
       const deferred = Deferred.makeUnsafe<void>()
@@ -16,7 +16,8 @@ describe("FiberDiagnostics", () => {
             { startImmediately: true }
           )
           const snapshot = yield* FiberDiagnostics.snapshot(diagnostics)
-          return { self, blocked, pending, snapshot }
+          const stats = yield* FiberDiagnostics.stats(diagnostics)
+          return { self, blocked, pending, snapshot, stats }
         }),
         diagnostics
       )
@@ -25,38 +26,13 @@ describe("FiberDiagnostics", () => {
         { _tag: "Blocked", fiber: result.blocked, parent: result.self, blockedOn: deferred },
         { _tag: "Pending", fiber: result.pending, parent: result.self }
       ])
-    }))
+      const { changes, ...counts } = result.stats
+      assert.deepStrictEqual(counts, { started: 3, running: 1, blocked: 1, pending: 1 })
 
-  it.effect("stats counts fibers by state and advances changes", () =>
-    Effect.gen(function*() {
-      const diagnostics = FiberDiagnostics.makeUnsafe()
-      const deferred = Deferred.makeUnsafe<void>()
-      const { before, pending } = yield* Effect.withSupervisor(
-        Effect.gen(function*() {
-          yield* Effect.forkDetach(Deferred.await(deferred), { startImmediately: true })
-          const pending = yield* Effect.forkDetach(
-            Effect.promise(() => new Promise<void>(() => {})),
-            { startImmediately: true }
-          )
-          const before = yield* FiberDiagnostics.stats(diagnostics)
-          return { before, pending }
-        }),
-        diagnostics
-      )
-      assert.strictEqual(before.started, 3)
-      assert.strictEqual(before.running, 1)
-      assert.strictEqual(before.blocked, 1)
-      assert.strictEqual(before.pending, 1)
-      assert.isAbove(before.changes, 0)
-
-      yield* Deferred.succeed(deferred, void 0)
       yield* FiberDiagnostics.settle(diagnostics)
-      const after = yield* FiberDiagnostics.stats(diagnostics)
-      assert.strictEqual(after.running, 0)
-      assert.strictEqual(after.blocked, 0)
-      assert.strictEqual(after.pending, 1)
-      assert.isAbove(after.changes, before.changes)
-      yield* Fiber.interrupt(pending)
+      const { changes: changesAfter, ...countsAfter } = yield* FiberDiagnostics.stats(diagnostics)
+      assert.deepStrictEqual(countsAfter, { started: 3, running: 0, blocked: 0, pending: 0 })
+      assert.isAbove(changesAfter, changes)
     }))
 
   it.effect("unjoinedDefects reports unawaited defects, skips awaited ones, and filters with except", () =>
