@@ -117,8 +117,6 @@ export const make: Effect.Effect<Tracer.Tracer, never, OtelTracer> = Effect.map(
           return primitive["~effect/Effect/evaluate"](fiber)
         }
 
-        // Runs for every fiber step inside a span, so reuse the derived context
-        // while the active context it was derived from is unchanged.
         const active = Otel.context.active()
         let installed = installedContexts.get(currentSpan)
         if (installed?.context === active) {
