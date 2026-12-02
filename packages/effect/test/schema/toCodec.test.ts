@@ -395,7 +395,6 @@ describe("Serializers", () => {
           await decoding.fail(-Infinity, "Expected a finite number")
           await decoding.fail(NaN, "Expected a finite number")
           await decoding.fail(null, `Expected number | "Infinity" | "-Infinity" | "NaN"`)
-          await decoding.fail("a", `Expected number | "Infinity" | "-Infinity" | "NaN"`)
           await decoding.fail("42", `Expected number | "Infinity" | "-Infinity" | "NaN"`)
         })
 

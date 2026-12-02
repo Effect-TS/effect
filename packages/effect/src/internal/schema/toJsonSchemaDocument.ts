@@ -517,11 +517,13 @@ function compileJsonSchema(
           pendingOneOf.set(types, { branches, schemas: [] })
           return { oneOf: types }
         }
-        const compacted = types.length > 1 ? compactEnums(types) : types
-        if (types.length > 1 && compacted.length === 1) return compacted[0]
+        if (types.length > 1) {
+          const compacted = compactEnums(types)
+          if (compacted !== undefined) return compacted
+        }
         // A member that is only an `anyOf` adds no constraints of its own, so its alternatives can be spliced in.
         return {
-          anyOf: compacted.flatMap((type) =>
+          anyOf: types.flatMap((type) =>
             Array.isArray(type.anyOf) && Object.keys(type).length === 1 ? type.anyOf : [type]
           )
         }
@@ -758,52 +760,24 @@ function isJsonSchemaType(input: string): input is JsonSchema.Type {
     input === "object" || input === "null" || input === "integer"
 }
 
-function isCompactableEnum(
-  schema: JsonSchema.JsonSchema
-): schema is JsonSchema.JsonSchema & { readonly type: string; readonly enum: ReadonlyArray<unknown> } {
-  return Object.keys(schema).length === 2 &&
-    typeof schema.type === "string" &&
-    Array.isArray(schema.enum) &&
-    schema.enum.length > 0
-}
-
 function compactEnums(
   schemas: ReadonlyArray<JsonSchema.JsonSchema>
-): Array<JsonSchema.JsonSchema> {
-  const out: Array<JsonSchema.JsonSchema> = []
-  let i = 0
-  while (i < schemas.length) {
-    const first = schemas[i]
-    if (!isCompactableEnum(first)) {
-      out.push(first)
-      i++
-      continue
+): JsonSchema.JsonSchema | undefined {
+  let sharedType: unknown = undefined
+  const values: Array<unknown> = []
+  for (const schema of schemas) {
+    const keys = Object.keys(schema)
+    if (keys.length !== 2 || schema.type === undefined || !Array.isArray(schema.enum) || schema.enum.length === 0) {
+      return undefined
     }
-    const values: Array<unknown> = [...first.enum]
-    let hasDuplicate = false
-    let j = i + 1
-    while (j < schemas.length) {
-      const next = schemas[j]
-      if (!isCompactableEnum(next) || next.type !== first.type) break
-      if (!hasDuplicate) {
-        for (const value of next.enum) {
-          if (values.includes(value)) {
-            hasDuplicate = true
-            break
-          }
-          values.push(value)
-        }
-      }
-      j++
+    if (sharedType === undefined) sharedType = schema.type
+    else if (schema.type !== sharedType) return undefined
+    for (const value of schema.enum) {
+      if (values.includes(value)) return undefined
+      values.push(value)
     }
-    if (j === i + 1 || hasDuplicate) {
-      for (let k = i; k < j; k++) out.push(schemas[k])
-    } else {
-      out.push({ type: first.type, enum: values })
-    }
-    i = j
   }
-  return out
+  return { type: sharedType, enum: values }
 }
 
 /** @internal */

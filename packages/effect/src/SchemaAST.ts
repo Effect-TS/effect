@@ -3517,6 +3517,7 @@ const hasPropertySignature = (input: object, key: PropertyKey): boolean =>
 
 /** @internal */
 export function getCandidateIndex(types: ReadonlyArray<AST>): CandidateIndex {
+  if (types === numberToJsonTypes) return numberToJsonCandidateIndex
   let index = candidateIndexCache.get(types)
   if (index) return index
 
@@ -4272,8 +4273,19 @@ export function isFinite(annotations?: Schema.Annotations.Filter) {
 /** @internal */
 export const finite = appendChecks(number, [isFinite()])
 
+const numberToJsonTypes = [finite, nonFiniteLiterals] as const
+const numberToJsonFiniteCandidates: ReadonlyArray<number> = Object.freeze([0])
+const numberToJsonNonFiniteCandidates: ReadonlyArray<number> = Object.freeze([1])
+
+const numberToJsonCandidateIndex: CandidateIndex = (input) =>
+  typeof input === "number"
+    ? numberToJsonFiniteCandidates
+    : input === "Infinity" || input === "-Infinity" || input === "NaN"
+    ? numberToJsonNonFiniteCandidates
+    : emptyCandidates
+
 const numberToJson = new Link(
-  new Union([finite, ...nonFiniteLiterals.types]),
+  new Union(numberToJsonTypes),
   new SchemaTransformation.Transformation(
     SchemaGetter.Number(),
     SchemaGetter.transform((n) => globalThis.Number.isFinite(n) ? n : globalThis.String(n))
