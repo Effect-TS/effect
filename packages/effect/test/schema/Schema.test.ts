@@ -6505,7 +6505,7 @@ Expected a value between -2147483648 and 2147483647`
 
     for (const schema of [formSchema, searchSchema]) {
       const encoding = new TestSchema.Asserts(schema).encoding()
-      // Schema.Record clones the root object before the getter runs, so the cycle closes at ["self"]["self"]
+      // Schema.Record clones the root, so the cycle closes one level deeper.
       await encoding.fail(
         cycle,
         `Expected a non-circular value

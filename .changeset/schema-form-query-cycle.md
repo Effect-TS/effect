@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fail with a path-aware `SchemaError` instead of overflowing the call stack when `Schema.fromFormData` or `Schema.fromURLSearchParams` encodes cyclic values, while still allowing shared sibling references.
+When encoding a cyclic value, `Schema.fromFormData` and `Schema.fromURLSearchParams` now fail with a `SchemaError` identifying the property or array index where the cycle closes instead of overflowing the call stack. Shared sibling references still encode successfully.

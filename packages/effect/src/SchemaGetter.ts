@@ -2025,8 +2025,8 @@ function encodeBracketPathEntries<A, Out>(
  *
  * Flattens nested objects or arrays into bracket-path keys such as `user[name]`
  * and `items[0]`. Non-object inputs produce an empty `FormData`. Fails with a
- * `SchemaIssue.Pointer` wrapping `SchemaIssue.InvalidValue` if the input
- * contains a circular reference.
+ * `SchemaIssue.Pointer` wrapping `SchemaIssue.InvalidValue` at the path where
+ * a circular reference closes.
  *
  * **Example** (Encoding to FormData)
  *
@@ -2107,8 +2107,8 @@ const collectURLSearchParamsEntries = collectBracketPathEntries(Predicate.isStri
  *
  * Flattens nested objects or arrays into bracket-path keys. Non-object inputs
  * produce an empty `URLSearchParams`. Fails with a `SchemaIssue.Pointer`
- * wrapping `SchemaIssue.InvalidValue` if the input contains a circular
- * reference.
+ * wrapping `SchemaIssue.InvalidValue` at the path where a circular reference
+ * closes.
  *
  * **Example** (Encoding to URLSearchParams)
  *
@@ -2333,7 +2333,6 @@ export function collectBracketPathEntries<A>(isLeaf: (value: unknown) => value i
           throw new CircularReferenceError(path, value)
         }
         if (Array.isArray(value) && value.every(isLeaf)) {
-          // If all values are leaves, encode as multiple entries with the same key
           value.forEach((v) => {
             bracketPathEntries.push([key, v])
           })
