@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { type Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { SortableGroup } from "effect/ui/kit"
-import { byId, container, layout, pointer, press, tick } from "./utils/document.ts"
+import { activate, byId, container, key, layout, pointer, press, tick } from "./utils/document.ts"
 
 const Place = Schema.Struct({ list: Schema.String, index: Schema.Number })
 const Column = Schema.Struct({ id: Schema.String, cards: Schema.Array(Schema.String) })
@@ -82,21 +82,6 @@ const Board = Html.component({
 
 const cards = (model: { readonly columns: ReadonlyArray<Column> } | undefined) =>
   Object.fromEntries(model!.columns.map((column) => [column.id, column.cards]))
-
-const key = (target: Element, key: string) =>
-  target.dispatchEvent(
-    new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
-  )
-
-const activate = (target: Element, pointerType = "") =>
-  target.dispatchEvent(
-    new PointerEvent("click", {
-      bubbles: true,
-      cancelable: true,
-      detail: pointerType === "" ? 0 : 1,
-      pointerType
-    })
-  )
 
 describe("SortableGroup in a document", { concurrent: false }, () => {
   it.effect("a touch drag moves a row into an empty list and between the rows of another", () =>

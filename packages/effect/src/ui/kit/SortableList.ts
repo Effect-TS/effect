@@ -309,15 +309,14 @@ export const SortableList = Html.component({
   update: engine.update,
   subscriptions: engine.subscriptions,
   parts: (p, model) => {
-    const { announcement, list, move, root: _, ...parts } = engine.parts(p, model)
+    const { announcement, list, moving: move, root: _, ...parts } = engine.parts(p, model)
     const moving: SortableListMove | undefined = move === undefined
       ? undefined
       : { id: move.id, from: move.from.index, to: move.to.index }
-    const announced: SortableListAnnouncement | undefined = announcement === undefined ? undefined : {
-      _tag: announcement._tag,
-      id: announcement.id,
-      position: announcement.position,
-      count: announcement.count
+    let announced: SortableListAnnouncement | undefined
+    if (announcement !== undefined) {
+      const { list: _list, ...rest } = announcement
+      announced = rest
     }
     return {
       ...parts,

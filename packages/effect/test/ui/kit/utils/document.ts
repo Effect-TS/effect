@@ -140,9 +140,8 @@ export const focusVisibility = Effect.acquireRelease(
 
 /**
  * Lays elements out for pointer hit tests, which happy-dom can't compute.
- * `place` sets an element's box, and `elementFromPoint` returns the
- * innermost placed element containing the point. `elementsFromPoint` returns
- * every placed element containing it, later in the document first, as an
+ * `place` sets an element's box, and `elementsFromPoint` returns every
+ * placed element containing the point, later in the document first, as an
  * unpositioned layout paints them.
  */
 export const layout = Effect.acquireRelease(
@@ -151,16 +150,6 @@ export const layout = Effect.acquireRelease(
     const contains = (element: Element, x: number, y: number) => {
       const { left, top, width, height } = element.getBoundingClientRect()
       return x >= left && x < left + width && y >= top && y < top + height
-    }
-    document.elementFromPoint = (x, y) => {
-      let found: Element | null = null
-      for (const element of placed) {
-        if (
-          element.isConnected && contains(element, x, y) &&
-          (found === null || found.contains(element))
-        ) found = element
-      }
-      return found
     }
     document.elementsFromPoint = (x, y) =>
       Array.from(placed).filter((element) => element.isConnected && contains(element, x, y)).sort((a, b) =>
@@ -180,7 +169,6 @@ export const layout = Effect.acquireRelease(
   }),
   () =>
     Effect.sync(() => {
-      delete (document as { elementFromPoint?: unknown }).elementFromPoint
       delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
     })
 )
@@ -217,6 +205,24 @@ export const press = (target: Element, pointerType = "mouse") =>
       isPrimary: true,
       pointerType,
       button: 0
+    })
+  )
+
+/** A cancelable `keydown` of `key`, returned so a test can check it was handled. */
+export const key = (target: Element, key: string) => {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
+  target.dispatchEvent(event)
+  return event
+}
+
+/** A `click` alone: from the keyboard by default, with `detail` 0. */
+export const activate = (target: Element, pointerType = "") =>
+  target.dispatchEvent(
+    new PointerEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      detail: pointerType === "" ? 0 : 1,
+      pointerType
     })
   )
 

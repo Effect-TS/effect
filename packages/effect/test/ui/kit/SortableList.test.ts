@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import type { Component, View } from "effect/ui"
+import type { Component, Mount, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
 import { DirectionProvider, SortableList, type SortableListProps } from "effect/ui/kit"
@@ -64,12 +64,14 @@ interface Scene {
 }
 
 // The list tracks pointer drags with a mount, which runs for the whole test.
-const tracked = <S extends Scene & { readonly expectMount: (mount: never) => unknown }>(scene: S): S => {
-  const mount = (scene.get(list) as unknown as View.Element<unknown>)
-    .owned?.find((layer) => layer.mount !== undefined)?.mount
-  scene.expectMount(mount as never)
-  return scene
-}
+type TrackDrag = Mount.Issued<unknown, never, never, unknown>
+const tracked = (scene: Pick<Scene, "get">): TrackDrag =>
+  (scene.get(list) as unknown as View.Element<unknown>).owned?.find((layer) => layer.mount !== undefined)
+    ?.mount as unknown as TrackDrag
+const makeScene = (props: SortableListProps) =>
+  HtmlScene.make(SortableList, props, standIn).pipe(
+    Effect.map((scene) => scene.expectMount(tracked(scene)))
+  )
 
 const drain = <S extends Scene>(scene: S): S => {
   for (const { command } of scene.current.pending) {
@@ -81,13 +83,7 @@ const drain = <S extends Scene>(scene: S): S => {
 describe("SortableList", () => {
   it.effect("keyboard pickup, stepping, and drop emit one Reordered with indicator attrs and announcements", () =>
     Effect.gen(function*() {
-      const scene = tracked(
-        yield* HtmlScene.make(
-          SortableList,
-          { items: ["a", "b", "c"] },
-          standIn
-        )
-      )
+      const scene = yield* makeScene({ items: ["a", "b", "c"] })
 
       assert.strictEqual(
         scene.get(list).attrs?.["data-orientation"],
@@ -180,13 +176,7 @@ describe("SortableList", () => {
 
   it.effect("focusout cancels a move unless focus stays in the list or a handle press is in progress", () =>
     Effect.gen(function*() {
-      const scene = tracked(
-        yield* HtmlScene.make(
-          SortableList,
-          { items: ["a", "b", "c"] },
-          standIn
-        )
-      )
+      const scene = yield* makeScene({ items: ["a", "b", "c"] })
 
       scene.click(handle("a"))
       drain(scene)
@@ -209,13 +199,7 @@ describe("SortableList", () => {
 
   it.effect("prop changes mid-move clamp a shortened list and end invalidated moves", () =>
     Effect.gen(function*() {
-      const scene = tracked(
-        yield* HtmlScene.make(
-          SortableList,
-          { items: ["a", "b", "c"] },
-          standIn
-        )
-      )
+      const scene = yield* makeScene({ items: ["a", "b", "c"] })
 
       // Removing a trailing row clamps both the indicator and the emitted drop.
       scene.click(handle("a"))
@@ -255,13 +239,7 @@ describe("SortableList", () => {
 
   it.effect("horizontal orientation uses Left/Right arrows and respects DirectionProvider RTL", () =>
     Effect.gen(function*() {
-      const scene = tracked(
-        yield* HtmlScene.make(
-          SortableList,
-          { items: ["a", "b", "c"], orientation: "horizontal" },
-          standIn
-        )
-      )
+      const scene = yield* makeScene({ items: ["a", "b", "c"], orientation: "horizontal" })
       assert.strictEqual(
         scene.get(list).attrs?.["data-orientation"],
         "horizontal"
@@ -288,13 +266,7 @@ describe("SortableList", () => {
 
   it.effect("disabled suppresses reordering and handle rejects non-button elements", () =>
     Effect.gen(function*() {
-      const scene = tracked(
-        yield* HtmlScene.make(
-          SortableList,
-          { items: ["a", "b"], disabled: true },
-          standIn
-        )
-      )
+      const scene = yield* makeScene({ items: ["a", "b"], disabled: true })
 
       assert.strictEqual(scene.get(list).attrs?.["data-disabled"], "")
       scene.expect(handle("a")).toBeDisabled()

@@ -15,9 +15,9 @@ import * as Subscription from "../../Subscription.ts"
 import * as UiSchema from "../../UiSchema.ts"
 import * as View from "../../View.ts"
 import * as ListNavigation from "../ListNavigation.ts"
-import { flag, type Keyed, noSelect, withStyle } from "./attributes.ts"
-import { type Directed, rightToLeft, watchDirectionWhile } from "./direction.ts"
-import { elementOf } from "./dom.ts"
+import { flag, type Keyed, noSelect, ownStyle } from "./attributes.ts"
+import { type Directed, isRtl, rightToLeft, watchDirectionWhile } from "./direction.ts"
+import { elementOf, rootOf } from "./dom.ts"
 
 export const Place = Schema.Struct({ list: Schema.String, index: Schema.Number })
 
@@ -62,7 +62,7 @@ const Start = {
 
 export const Message = UiSchema.TaggedEnum({
   ClickedHandle: { id: Schema.String },
-  PressedHandle: {},
+  PressedList: {},
   ReleasedPointer: {},
   PressedKey: { key: Schema.String },
   LeftList: {},
@@ -290,7 +290,7 @@ const reduce = (
     }
     case "PressedKey":
       return keyboard ? step(board, rtl, model, move, message.key) : { model }
-    case "PressedHandle":
+    case "PressedList":
       return { model: { ...model, pressed: true } }
     case "ReleasedPointer":
       return { model: { ...model, pressed: false } }
@@ -356,6 +356,9 @@ const changedProps = Subscription.make(
 const listAttribute = "data-sortable-list"
 const itemAttribute = "data-sortable-item"
 const handleAttribute = "data-sortable-handle"
+const listSelector = "[" + listAttribute + "]"
+const itemSelector = "[" + itemAttribute + "]"
+const handleSelector = "[" + handleAttribute + "]"
 
 // What a mouse press on a row can't start a drag from.
 const noDrag =
@@ -369,22 +372,18 @@ const maxScroll = 20
 
 const closestOf = (element: Element | null, selector: string): Element | null => element?.closest(selector) ?? null
 
+// The list a row, or anything else, sits directly in.
+const listAround = (element: Element): Element | null => closestOf(element.parentElement, listSelector)
+
 // A list belongs to the node unless it sits in one of the node's rows, as
 // a nested sortable list does.
-const listsOf = (node: Element): Array<Element> =>
-  node.matches("[" + listAttribute + "]")
-    ? [node]
-    : Array.from(node.querySelectorAll("[" + listAttribute + "]")).filter(
-      (list) => {
-        const row = closestOf(list.parentElement, "[" + itemAttribute + "]")
-        return row === null || !node.contains(row)
-      }
-    )
+const owns = (node: Element, list: Element): boolean =>
+  node.matches(listSelector)
+    ? list === node
+    : node.contains(list) && !node.contains(closestOf(list.parentElement, itemSelector))
 
 const rowsOf = (list: Element): Array<Element> =>
-  Array.from(list.querySelectorAll("[" + itemAttribute + "]")).filter(
-    (row) => closestOf(row.parentElement, "[" + listAttribute + "]") === list
-  )
+  Array.from(list.querySelectorAll(itemSelector)).filter((row) => listAround(row) === list)
 
 interface Box {
   readonly left: number
@@ -399,14 +398,12 @@ const inside = (rect: Box, x: number, y: number): boolean =>
 // The topmost element at the point, other than the dragged row, so clipping
 // and anything covering a list count.
 const hitAt = (node: Element, row: Element, x: number, y: number): Element | undefined =>
-  (node.getRootNode() as Document | ShadowRoot).elementsFromPoint(x, y).find((hit) => !row.contains(hit))
+  rootOf(node).elementsFromPoint(x, y).find((hit) => !row.contains(hit))
 
 // The node's list holding `hit`, past any list nested in a row.
 const listAt = (node: Element, hit: Element | undefined): Element | undefined => {
-  const lists = listsOf(node)
-  for (let at = closestOf(hit ?? null, "[" + listAttribute + "]"); at !== null;) {
-    if (lists.includes(at)) return at
-    at = closestOf(at.parentElement, "[" + listAttribute + "]")
+  for (let at = closestOf(hit ?? null, listSelector); at !== null; at = listAround(at)) {
+    if (owns(node, at)) return at
   }
   return undefined
 }
@@ -423,14 +420,21 @@ const scrolled = (node: Element): { x: number; y: number } => {
   return { x, y }
 }
 
-const overflows = (element: Element, vertical: boolean): boolean => {
+const scrolls = (overflow: string | undefined): boolean => overflow === "auto" || overflow === "scroll"
+
+const overflows = (element: Element): boolean => {
   const style = element.ownerDocument.defaultView?.getComputedStyle(element)
-  const overflow = vertical ? style?.overflowY : style?.overflowX
-  return (overflow === "auto" || overflow === "scroll") &&
-    (vertical
-      ? element.scrollHeight > element.clientHeight
-      : element.scrollWidth > element.clientWidth)
+  return (scrolls(style?.overflowY) && element.scrollHeight > element.clientHeight) ||
+    (scrolls(style?.overflowX) && element.scrollWidth > element.clientWidth)
 }
+
+// How far to scroll toward an edge the pointer at `at` is near, faster nearer.
+const toward = (start: number, end: number, at: number): number =>
+  at - start < edge
+    ? -Math.ceil(maxScroll * (1 - (at - start) / edge))
+    : end - at < edge
+    ? Math.ceil(maxScroll * (1 - (end - at) / edge))
+    : 0
 
 // Scrolls the innermost scroller around `from` that holds the pointer near
 // one of its edges, the viewport last. Returns whether anything scrolled.
@@ -439,16 +443,9 @@ const scrollNear = (from: Element, x: number, y: number): boolean => {
   const view = document.defaultView
   if (view === null) return false
   const page = document.scrollingElement
-  // Faster nearer the edge, toward it.
-  const toward = (start: number, end: number, at: number): number =>
-    at - start < edge
-      ? -Math.ceil(maxScroll * (1 - (at - start) / edge))
-      : end - at < edge
-      ? Math.ceil(maxScroll * (1 - (end - at) / edge))
-      : 0
   for (let at: Element | null = from; at !== null; at = at.parentElement) {
     const viewport = at === page
-    if (!viewport && !overflows(at, true) && !overflows(at, false)) continue
+    if (!viewport && !overflows(at)) continue
     const rect: Box = viewport
       ? { left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight }
       : at.getBoundingClientRect()
@@ -497,6 +494,23 @@ const FollowPointer = Mount.makeStream(
     )
 )
 
+// A press goes on to drag once it moves, and Escape can end that drag
+// before the press is released.
+interface Press {
+  phase: "pressed" | "dragging" | "escaped"
+  readonly end: (dropped: boolean) => void
+}
+
+const swallowClick = (view: Window | null) => {
+  if (view === null) return
+  const swallow = (click: Event) => {
+    click.stopImmediatePropagation()
+    click.preventDefault()
+  }
+  view.addEventListener("click", swallow, { capture: true, once: true })
+  view.setTimeout(() => view.removeEventListener("click", swallow, { capture: true }))
+}
+
 const TrackDragArgs = {
   disabled: Schema.Boolean,
   horizontal: Schema.Boolean,
@@ -524,26 +538,20 @@ const TrackDrag = Mount.makeStream(
         const view = document.defaultView
         const send = (message: Message) => Queue.offerUnsafe(queue, message)
         let current = args
-        // Ends the drag running, which the model follows.
-        let stop: ((dropped: boolean | undefined) => void) | undefined
-        // Drops the press's listeners, which outlive a drag Escape ended.
-        let release: (() => void) | undefined
+        // The press being followed, which outlives a drag Escape ended.
+        let press: Press | undefined
         yield* watchDirectionWhile(node, args, changes, (rtl) => send(Message.FoundDirection({ rtl })))
 
         const onDown = (down: PointerEvent) => {
           if (
-            current.disabled || release !== undefined || down.button !== 0 ||
+            current.disabled || press !== undefined || down.button !== 0 ||
             !down.isPrimary
           ) return
           const target = elementOf(down.target)
-          const row = closestOf(target, "[" + itemAttribute + "]")
-          const list = closestOf(row?.parentElement ?? null, "[" + listAttribute + "]")
-          if (row === null || list === null || !listsOf(node).includes(list)) {
-            return
-          }
-          const handle = closestOf(target, "[" + handleAttribute + "]")
-          const onHandle = handle !== null && row.contains(handle) &&
-            closestOf(handle, "[" + itemAttribute + "]") === row
+          const row = closestOf(target, itemSelector)
+          const list = row === null ? null : listAround(row)
+          if (row === null || list === null || !owns(node, list)) return
+          const onHandle = closestOf(closestOf(target, handleSelector), itemSelector) === row
           if (
             !onHandle &&
             (down.pointerType !== "mouse" || (closestOf(target, noDrag)?.contains(row) === false))
@@ -552,13 +560,11 @@ const TrackDrag = Mount.makeStream(
           const element = row as HTMLElement
           const listening = new AbortController()
           const options = { signal: listening.signal }
-          let active = false
           let x = down.clientX
           let y = down.clientY
           let base = { x: 0, y: 0 }
           let landing: Place | undefined
           let under: Element | undefined
-          let escaped = false
           let frame = 0
 
           const land = () => {
@@ -570,25 +576,26 @@ const TrackDrag = Mount.makeStream(
               return
             }
             const horizontal = current.horizontal
-            const rtl = horizontal && view?.getComputedStyle(at).direction === "rtl"
-            const rows = rowsOf(at).filter((other) => other !== row)
-            let index = rows.findIndex((other) => {
+            const rtl = horizontal && isRtl(at)
+            let index = 0
+            for (const other of rowsOf(at)) {
+              if (other === row) continue
               const rect = other.getBoundingClientRect()
-              return horizontal
-                ? (rtl ? x > rect.left + rect.width / 2 : x < rect.left + rect.width / 2)
-                : y < rect.top + rect.height / 2
-            })
-            if (index < 0) index = rows.length
+              const middle = horizontal ? rect.left + rect.width / 2 : rect.top + rect.height / 2
+              if (horizontal ? (rtl ? x > middle : x < middle) : y < middle) break
+              index++
+            }
             const list = at.getAttribute(listAttribute)!
             if (landing !== undefined && samePlace(landing, { list, index })) return
             landing = { list, index }
             send(Message.DraggedOver({ list, index }))
           }
+          // Reads the layout before moving the row, so a move lays out once.
           const follow = () => {
+            land()
             const now = scrolled(element)
             pointers.set(down.pointerId, { x, y })
             offset(element, x - down.clientX + now.x - base.x, y - down.clientY + now.y - base.y)
-            land()
           }
           const scroll = () => {
             frame = 0
@@ -597,7 +604,7 @@ const TrackDrag = Mount.makeStream(
             frame = view?.requestAnimationFrame(scroll) ?? 0
           }
           const start = () => {
-            active = true
+            self.phase = "dragging"
             base = scrolled(element)
             const rect = element.getBoundingClientRect()
             send(Message.StartedDrag({
@@ -611,6 +618,7 @@ const TrackDrag = Mount.makeStream(
               height: rect.height
             }))
             // The release then reaches the row even outside the document.
+            // Capturing only now leaves a press that doesn't move its click.
             try {
               element.setPointerCapture?.(down.pointerId)
             } catch {
@@ -625,38 +633,12 @@ const TrackDrag = Mount.makeStream(
             unselect()
             document.addEventListener("selectionchange", unselect, options)
             document.addEventListener("keydown", (event) => {
-              if (event.key !== "Escape" || escaped) return
+              if (event.key !== "Escape" || self.phase !== "dragging") return
               event.preventDefault()
               event.stopPropagation()
               abandon()
             }, { ...options, capture: true })
           }
-          // Cancels the drag while the press is still down, listening on for
-          // its release to swallow the click it makes.
-          const abandon = () => {
-            if (escaped) return
-            escaped = true
-            settle()
-            stop = undefined
-            send(Message.EndedDrag())
-          }
-          const onMove = (moved: PointerEvent) => {
-            if (moved.pointerId !== down.pointerId) return
-            // A move with no button down means the document missed the
-            // release, so where the drag last landed may not be where it ended.
-            if (moved.buttons === 0) return end(undefined)
-            if (escaped) return
-            x = moved.clientX
-            y = moved.clientY
-            if (!active) {
-              if (Math.max(Math.abs(x - down.clientX), Math.abs(y - down.clientY)) < slop) return
-              start()
-            }
-            follow()
-            if (frame === 0) frame = view?.requestAnimationFrame(scroll) ?? 0
-          }
-          // `true` drops, `false` cancels, `undefined` cancels without a click to
-          // swallow.
           const settle = () => {
             if (frame !== 0) view?.cancelAnimationFrame(frame)
             frame = 0
@@ -664,47 +646,65 @@ const TrackDrag = Mount.makeStream(
             element.style.removeProperty(dragX)
             element.style.removeProperty(dragY)
           }
-          const end = (dropped: boolean | undefined) => {
+          // Cancels the drag while the press is still down, listening on for
+          // its release to swallow the click it makes.
+          const abandon = () => {
+            if (self.phase !== "dragging") return
+            self.phase = "escaped"
+            settle()
+            send(Message.EndedDrag())
+          }
+          // Stops listening, and ends a drag still running: `dropped` drops it
+          // where it landed, otherwise it cancels.
+          const end = (dropped: boolean) => {
             listening.abort()
             if (element.hasPointerCapture?.(down.pointerId) === true) {
               element.releasePointerCapture(down.pointerId)
             }
             settle()
-            stop = undefined
-            release = undefined
-            if (!active) return
-            if (!escaped) send(dropped === true ? Message.Dropped() : Message.EndedDrag())
-            if (dropped === undefined || view === null) return
-            // The release's click would pick the row up again.
-            const swallow = (click: Event) => {
-              click.stopImmediatePropagation()
-              click.preventDefault()
-            }
-            view.addEventListener("click", swallow, { capture: true, once: true })
-            view.setTimeout(() => view.removeEventListener("click", swallow, { capture: true }))
+            press = undefined
+            if (self.phase === "dragging") send(dropped ? Message.Dropped() : Message.EndedDrag())
           }
-          document.addEventListener("pointermove", onMove, options)
+          const self: Press = { phase: "pressed", end }
+
+          document.addEventListener("pointermove", (moved) => {
+            if (moved.pointerId !== down.pointerId) return
+            // A move with no button down means the document missed the
+            // release, so where the drag last landed may not be where it ended.
+            if (moved.buttons === 0) return end(false)
+            if (self.phase === "escaped") return
+            x = moved.clientX
+            y = moved.clientY
+            if (self.phase === "pressed") {
+              if (Math.max(Math.abs(x - down.clientX), Math.abs(y - down.clientY)) < slop) return
+              start()
+            }
+            follow()
+            if (frame === 0) frame = view?.requestAnimationFrame(scroll) ?? 0
+          }, options)
           // A new press from the same pointer means the document missed the
           // release. It runs before `onDown`, which can then take the press.
           document.addEventListener("pointerdown", (again) => {
-            if (again.pointerId === down.pointerId) end(undefined)
+            if (again.pointerId === down.pointerId) end(false)
           }, { ...options, capture: true })
           // An image or a link in the row would start a native drag.
           document.addEventListener("dragstart", (event) => event.preventDefault(), options)
           document.addEventListener("pointerup", (up) => {
             if (up.pointerId !== down.pointerId) return
-            if (escaped) return end(false)
-            x = up.clientX
-            y = up.clientY
-            if (active) follow()
+            if (self.phase === "dragging") {
+              x = up.clientX
+              y = up.clientY
+              follow()
+            }
+            // The release's click would pick the row up again.
+            if (self.phase !== "pressed") swallowClick(view)
             end(true)
           }, options)
           document.addEventListener("pointercancel", (cancelled) => {
             if (cancelled.pointerId === down.pointerId) end(false)
           }, options)
           view?.addEventListener("blur", () => end(false), options)
-          stop = end
-          release = () => end(undefined)
+          press = self
         }
 
         // A click in a list but not on a row drops a row moved by handle at
@@ -712,10 +712,10 @@ const TrackDrag = Mount.makeStream(
         const onClick = (click: MouseEvent) => {
           if (!current.picking) return
           const target = elementOf(click.target)
-          const list = closestOf(target, "[" + listAttribute + "]")
+          const list = closestOf(target, listSelector)
+          const row = closestOf(target, itemSelector)
           if (
-            list === null || !listsOf(node).includes(list) ||
-            closestOf(target, "[" + itemAttribute + "]")?.parentElement?.closest("[" + listAttribute + "]") === list ||
+            list === null || !owns(node, list) || (row !== null && listAround(row) === list) ||
             closestOf(target, noDrag)?.contains(list) === false
           ) return
           send(Message.ClickedList({ list: list.getAttribute(listAttribute)! }))
@@ -730,14 +730,15 @@ const TrackDrag = Mount.makeStream(
             Effect.sync(() => {
               node.removeEventListener("pointerdown", onDown)
               node.removeEventListener("click", onClick)
-              release?.()
+              press?.end(false)
             })
         )
         yield* Stream.runForEach(changes, (next) =>
           Effect.sync(() => {
             const ended = current.dragging && !next.dragging
             current = next
-            if (next.disabled || ended) stop?.(undefined)
+            // A drag Escape ended still swallows its release's click.
+            if ((next.disabled || ended) && press?.phase !== "escaped") press?.end(false)
           })).pipe(Effect.forkScoped)
       })
     )
@@ -798,15 +799,15 @@ const previewBox = (drag: NonNullable<NonNullable<Model["moving"]>["drag"]>): st
   "left:" + drag.left + "px;top:" + drag.top + "px;width:" + drag.width + "px;height:" + drag.height +
   "px;translate:var(" + dragX + ",0px) var(" + dragY + ",0px)"
 
-// The ids as a set, failing on the first one that repeats.
-const unique = (name: string, what: string, ids: ReadonlyArray<string>): Set<string> => {
-  const seen = new Set<string>()
-  for (const id of ids) {
-    if (seen.has(id)) throw new Error(name + ": two " + what + " have the id " + JSON.stringify(id))
-    seen.add(id)
-  }
-  return seen
+// Adds `id` to `seen`, failing if it's there already.
+const add = (name: string, what: string, seen: Set<string>, id: string): void => {
+  if (seen.has(id)) throw new Error(name + ": two " + what + " have the id " + JSON.stringify(id))
+  seen.add(id)
 }
+
+const pressedList = Message.PressedList()
+const leftList = Message.LeftList()
+const handleStyle = ownStyle("touch-action:none;" + noSelect)
 
 export const make = <P, E>(
   name: string,
@@ -820,19 +821,17 @@ export const make = <P, E>(
       $.model,
       message
     )
-    const emitted = moved === undefined ? $.set(model) : $.set(model).emit(event(moved))
-    return focus !== undefined
-      ? emitted.run(HtmlCommand.Focus.make({ ref: Handle.at(focus) }).pipe(Command.asNoop))
-      : scroll !== undefined
-      ? emitted.run(
-        HtmlCommand.ScrollIntoView.make({
-          ref: Item.at(scroll),
-          options: { block: "nearest", inline: "nearest" }
-        }).pipe(Command.asNoop)
-      )
-      : moved === undefined
-      ? model
-      : emitted
+    if (moved === undefined && focus === undefined && scroll === undefined) return model
+    const next = moved === undefined ? $.set(model) : $.set(model).emit(event(moved))
+    if (focus !== undefined) {
+      return next.run(HtmlCommand.Focus.make({ ref: Handle.at(focus) }).pipe(Command.asNoop))
+    }
+    return scroll === undefined ? next : next.run(
+      HtmlCommand.ScrollIntoView.make({
+        ref: Item.at(scroll),
+        options: { block: "nearest", inline: "nearest" }
+      }).pipe(Command.asNoop)
+    )
   }
 
   const subscriptions = ({ model, props }: { readonly model: Model; readonly props: P }) => [
@@ -847,9 +846,12 @@ export const make = <P, E>(
     const board = boardOf(p.props)
     const { disabled, lists, orientation } = board
     const horizontal = orientation === "horizontal"
-    const items = lists.flatMap((list) => list.items)
-    const ids = unique(name, "items", items)
-    unique(name, "lists", lists.map((list) => list.id))
+    const ids = new Set<string>()
+    const listIds = new Set<string>()
+    for (const list of lists) {
+      add(name, "lists", listIds, list.id)
+      for (const id of list.items) add(name, "items", ids, id)
+    }
     const known = (id: string): void => {
       if (!ids.has(id)) {
         throw new Error(name + ": no item with id " + JSON.stringify(id) + " in items")
@@ -871,7 +873,7 @@ export const make = <P, E>(
     const root = (b: View.ContainerBuilder<Message>) => {
       const own = !keyboard ? b : b.on(
         "focusout",
-        (payload) => (payload as Html.FocusOutPayload).within ? undefined : Message.LeftList()
+        (payload) => (payload as Html.FocusOutPayload).within ? undefined : leftList
       )
       return own.onMount(TrackDrag({
         disabled,
@@ -885,22 +887,22 @@ export const make = <P, E>(
     const rootPart = p.part((b) => root(b.attrs(state)))
 
     const listPart = p.part((b, id: string, own: boolean) => {
-      if (listOf(board, id) === undefined) {
+      if (!listIds.has(id)) {
         throw new Error(name + ": no list with id " + JSON.stringify(id) + " in lists")
       }
       const attrs = b.attrs({
         ...state,
-        "data-sortable-list": id,
+        [listAttribute]: id,
         "data-drop-target": flag(mark?.list === id)
       })
-      const pressing = keyboard ? attrs.on("mousedown", Message.PressedHandle()) : attrs
+      const pressing = keyboard ? attrs.on("mousedown", pressedList) : attrs
       return own ? root(pressing) : pressing
     })
 
     const itemPart = p.part((b, id: string) => {
       known(id)
       return b.attrs({
-        "data-sortable-item": id,
+        [itemAttribute]: id,
         "data-moving": flag(move?.id === id),
         "data-dragging": flag(dragging && move.id === id),
         "data-drop-position": mark?.row === id ? mark.position : undefined
@@ -914,14 +916,14 @@ export const make = <P, E>(
           type: "button",
           "aria-disabled": undefined,
           "aria-pressed": `${keyboard && move.id === id}`,
-          "data-sortable-handle": "",
+          [handleAttribute]: "",
           "data-moving": flag(move?.id === id),
           "data-disabled": flag(disabled)
         })
         .disabled(disabled)
         .ref(Handle.at(id))
         .on("click", Message.ClickedHandle({ id }))
-        .forward((node) => node.attr("style", withStyle(node.elementAttrs.style, "touch-action:none;" + noSelect)))
+        .forward(handleStyle)
       return !keyboard ? own : own.on(
         "keydown",
         (key) =>
@@ -939,12 +941,13 @@ export const make = <P, E>(
     const previewPart = p.part((b) =>
       b.attrs({ popover: "manual", "aria-hidden": "true" })
         .prop("popoverOpen", true)
-        .forward((node) => node.attr("style", withStyle(node.elementAttrs.style, previewBox(drag!))))
+        .forward(ownStyle(previewBox(drag!)))
         .onMount(FollowPointer({ pointer: drag!.pointer, x: drag!.x, y: drag!.y }))
     )
 
+    const moving: Moved | undefined = move === undefined ? undefined : { id: move.id, from: move.from, to: move.to }
     return {
-      move,
+      moving,
       dragging,
       announcement: announcementOf(board, model, move),
       disabled,

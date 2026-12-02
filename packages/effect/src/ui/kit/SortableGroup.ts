@@ -272,15 +272,13 @@ export const SortableGroup = Html.component({
   update: engine.update,
   subscriptions: engine.subscriptions,
   parts: (p, model) => {
-    const { announcement, list, move, ...parts } = engine.parts(p, model)
-    const moving: SortableGroupMove | undefined = move === undefined
-      ? undefined
-      : { id: move.id, from: move.from, to: move.to }
-    const announced: SortableGroupAnnouncement | undefined = announcement
+    const { list, ...parts } = engine.parts(p, model)
+    const moving: SortableGroupMove | undefined = parts.moving
+    const announcement: SortableGroupAnnouncement | undefined = parts.announcement
     return {
       ...parts,
       moving,
-      announcement: announced,
+      announcement,
       list: View.wrapPart(
         list,
         <B extends Keyed<string>>(
