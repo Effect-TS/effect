@@ -75,6 +75,12 @@ export * as TestLogger from "./TestLogger.ts"
  * @stability unstable
  * @since 4.1.8
  */
+export * as TestRandom from "./TestRandom.ts"
+
+/**
+ * @stability unstable
+ * @since 4.1.8
+ */
 export * as TestReporter from "./TestReporter.ts"
 
 /**

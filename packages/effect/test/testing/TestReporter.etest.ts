@@ -1,6 +1,6 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Data, Effect, Layer, Schema, Stream } from "effect"
+import { Cause, Data, Effect, Layer, Random, Schema, Stream } from "effect"
 
 import { RpcSerialization } from "effect/rpc"
 
@@ -105,6 +105,21 @@ export const testReporter = Test.suite("TestReporter", [
         bails: Test.test("bails", Effect.fail("nope")),
         never: Test.test("never", Effect.void),
         nor: Test.test("nor", Effect.void)
+      }
+    }),
+    TestConsole.layer
+  ))),
+  Test.test("console writes the seed of a failed test that drew random values", function*() {
+    const reporter = yield* TestReporter.console({ root: "/repo" })
+    yield* TestReporter.run([job("/repo/random.test.ts")], [reporter])
+    const [lines] = (yield* TestConsole.logLines).map(String)
+    assert.include(lines, "✗ draws\n      nope\n      Seed: 7 (replay with Test.seed(7))")
+    assert.notInclude(lines.slice(lines.indexOf("✗ draws nothing")), "Seed:")
+  }).pipe(Test.provide(Layer.mergeAll(
+    workersFor({
+      "/repo/random.test.ts": {
+        draws: Test.test("draws", Effect.andThen(Random.next, Effect.fail("nope"))).pipe(Test.seed(7)),
+        nothing: Test.test("draws nothing", Effect.fail("nope"))
       }
     }),
     TestConsole.layer

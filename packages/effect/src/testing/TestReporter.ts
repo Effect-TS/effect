@@ -142,7 +142,9 @@ export const renderOutput = (output: ReadonlyArray<TestAnnotation.OutputEntry>):
  * Files run at once, so a file is written as a whole when it ends rather
  * than as its events come. Files are written relative to `root` when they
  * are below it. `output` says whose captured output (`TestAnnotation.output`)
- * is written: of failed tests (the default), of all tests, or of none.
+ * is written: of failed tests (the default), of all tests, or of none. A
+ * failed test that drew random values is written with its seed
+ * (`TestAnnotation.seed`).
  *
  * @stability unstable
  * @category reporters
@@ -169,6 +171,13 @@ export const console = (options?: {
         Effect.catch((error) => Effect.succeed(["      Output could not be read:", indent(error.message, "        ")]))
       )
 
+    // The seed a failed test drew random values from, to replay it with
+    const seedOf = (test: TestState.Test) =>
+      TestAnnotation.decode(test.annotations, TestAnnotation.seed, test.codecFor).pipe(
+        Effect.map((seed) => seed === undefined ? [] : [`      Seed: ${seed} (replay with Test.seed(${seed}))`]),
+        Effect.catch(() => Effect.succeed([]))
+      )
+
     // A file as a whole, from its state when it ended
     const report = Effect.fnUntraced(function*(file: TestState.File) {
       const lines: Array<string> = []
@@ -189,7 +198,7 @@ export const console = (options?: {
           }
           case "Failed":
             failed++
-            lines.push(`  ✗ ${nameOf(test)}`, indent(renderCause(test.result.cause), "      "))
+            lines.push(`  ✗ ${nameOf(test)}`, indent(renderCause(test.result.cause), "      "), ...yield* seedOf(test))
             if (outputPolicy !== "none") lines.push(...yield* outputOf(test))
             break
         }

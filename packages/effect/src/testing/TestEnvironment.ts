@@ -53,9 +53,11 @@
 import * as Clock from "../Clock.ts"
 import * as Console from "../Console.ts"
 import * as Layer from "../Layer.ts"
+import * as Random from "../Random.ts"
 import * as TestClock from "./TestClock.ts"
 import * as TestConsole from "./TestConsole.ts"
 import * as TestLogger from "./TestLogger.ts"
+import * as TestRandom from "./TestRandom.ts"
 
 /**
  * The services of a test environment.
@@ -67,8 +69,8 @@ import * as TestLogger from "./TestLogger.ts"
 export type TestEnvironment = TestClock.TestClock | TestConsole.TestConsole
 
 /**
- * A test environment: a `TestClock`, a `TestConsole` and a `TestLogger`, as
- * `it.effect` gives in `@effect/vitest`.
+ * A test environment: a `TestClock`, a `TestConsole`, a `TestLogger` and a
+ * `TestRandom`, as ZIO's `testEnvironment`.
  *
  * **Details**
  *
@@ -85,13 +87,14 @@ export type TestEnvironment = TestClock.TestClock | TestConsole.TestConsole
 export const layer: Layer.Layer<TestEnvironment> = Layer.mergeAll(
   TestClock.layer(),
   TestConsole.layer,
-  TestLogger.layer
+  TestLogger.layer,
+  TestRandom.layer()
 )
 
 /**
- * The live clock and console, which replace those of a test environment where
- * provided (`Test.live`, `Test.provide`). Logs are still recorded by the
- * `TestLogger` of the environment beneath.
+ * The live clock, console and random generator, which replace those of a
+ * test environment where provided (`Test.live`, `Test.provide`). Logs are
+ * still recorded by the `TestLogger` of the environment beneath.
  *
  * @stability unstable
  * @category layers
@@ -99,5 +102,6 @@ export const layer: Layer.Layer<TestEnvironment> = Layer.mergeAll(
  */
 export const live: Layer.Layer<never> = Layer.mergeAll(
   Layer.succeed(Clock.Clock, Clock.Clock.defaultValue()),
-  Layer.succeed(Console.Console, Console.Console.defaultValue())
+  Layer.succeed(Console.Console, Console.Console.defaultValue()),
+  Layer.succeed(Random.Random, Random.Random.defaultValue())
 )

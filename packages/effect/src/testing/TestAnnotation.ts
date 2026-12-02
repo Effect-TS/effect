@@ -358,6 +358,21 @@ export const tagged: TestAnnotation<ReadonlyArray<string>> = make("effect/testin
 })
 
 /**
+ * The seed of the random generator a test drew values from (`TestRandom`),
+ * the last one recorded; `undefined` when it drew none. `Test.seed(seed)`
+ * draws the same values again.
+ *
+ * @stability unstable
+ * @category annotations
+ * @since 4.1.8
+ */
+export const seed: TestAnnotation<number | undefined> = make("effect/testing/Seed", {
+  schema: Schema.UndefinedOr(Schema.Number),
+  initial: undefined,
+  combine: (a, b) => b ?? a
+})
+
+/**
  * A log captured while a test ran (`Effect.log` and the like), with its level
  * and log annotations.
  *

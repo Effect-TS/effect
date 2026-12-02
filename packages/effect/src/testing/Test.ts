@@ -61,6 +61,7 @@ import type * as Scope from "../Scope.ts"
 import type * as Types from "../Types.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestEnvironment from "./TestEnvironment.ts"
+import * as TestRandom from "./TestRandom.ts"
 import * as TestResult from "./TestResult.ts"
 
 const TypeId = "~effect/testing/Test/Spec"
@@ -704,6 +705,32 @@ export const ignore: Aspect = (self) =>
  * @since 4.1.8
  */
 export const tag = (...tags: ReadonlyArray<string>): Aspect => (self) => annotate(self, TestAnnotation.tagged, tags)
+
+/**
+ * Seeds the random generator of each test and setup beneath with `seed`
+ * (`TestRandom`), so they draw the same values in every run, as ZIO's
+ * `TestAspect.setSeed`.
+ *
+ * **Details**
+ *
+ * A test that draws random values records the seed it drew them from
+ * (`TestAnnotation.seed`), and the runner reports it with a failure: this
+ * aspect replays it. The setting nearest to a test wins.
+ *
+ * **Example** (Replaying a failure)
+ *
+ * ```ts
+ * import { Effect, Random } from "effect"
+ * import { Test } from "effect/testing"
+ *
+ * const spec = Test.test("shuffles", Effect.asVoid(Random.shuffle([1, 2, 3]))).pipe(Test.seed(1234))
+ * ```
+ *
+ * @stability unstable
+ * @category aspects
+ * @since 4.1.8
+ */
+export const seed = (seed: number): Aspect => (self) => provide(self, TestRandom.layer({ seed }))
 
 /**
  * Runs the children of each group beneath one at a time.

@@ -5,8 +5,9 @@
 
 Add a test runner to `effect/testing`, built from library modules:
 
-- `Test`: specs as a tree of static suites and tests, built with `Test.suite`, `Test.test` and `Test.fn`, and configured with aspects (`timeout`, `retries`, `repeats`, `failing`, `ignore`, `tag`, `concurrent`, `aroundEach`, `aroundAll`, `provide`, `provideShared`, `live`, …).
-- `TestEnvironment`: the environment every test and setup gets afresh (`layer`: `TestClock`, `TestConsole`, `TestLogger`), and the live one (`live`), shared or made live by providing them.
+- `Test`: specs as a tree of static suites and tests, built with `Test.suite`, `Test.test` and `Test.fn`, and configured with aspects (`timeout`, `retries`, `repeats`, `failing`, `ignore`, `tag`, `seed`, `concurrent`, `aroundEach`, `aroundAll`, `provide`, `provideShared`, `live`, …).
+- `TestEnvironment`: the environment every test and setup gets afresh (`layer`: `TestClock`, `TestConsole`, `TestLogger`, `TestRandom`), and the live one (`live`), shared or made live by providing them.
+- `TestRandom`: a seeded random generator, a new seed for every run unless `Test.seed` sets it; a test that draws records its seed, and a failure is reported with it. Values can be fed (`feedInts`, `feedDoubles`).
 - `TestResult`: how a test ends, as Schemas: `Succeeded`, `Ignored`, or `Failed` with its cause.
 - `TestAnnotation`: values recorded on a test, keyed by the annotation, serialized with the codec of the transport they cross and read one at a time; a test and its services record more while it runs (`TestAnnotation.record`), such as its output.
 - `TestLogger`: a logger for tests, which records what a test logs as its output.
