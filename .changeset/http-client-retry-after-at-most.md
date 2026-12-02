@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add `HttpClient.retryAfterAtMost`, a `Schedule.while` predicate that stops `retryTransient` before sleeping when `Retry-After` exceeds a limit.
+Add `HttpClient.retryAfterAtMost(max)` for use with `Schedule.while` to stop `retryTransient` before sleeping when the server's `Retry-After` delay exceeds `max`.

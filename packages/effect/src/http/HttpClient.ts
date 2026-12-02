@@ -987,7 +987,7 @@ export const retry: {
  * does not bound that wait; add `Schedule.while(retryAfterAtMost(max))` to the
  * `schedule` to stop when the server requests a delay greater than `max`.
  *
- * @see {@link retryAfterAtMost} for limiting the `Retry-After` wait
+ * @see {@link retryAfterAtMost} for rejecting long server-requested delays
  * @stability unstable
  * @category error handling
  * @since 4.0.0
@@ -1897,7 +1897,6 @@ const parseRateLimitWindow = (
   return parseResetHeader(clock, getHeader(headers, ...headerNames.reset))
 }
 
-// An invalid Retry-After is treated as absent (RFC 9110 §10.2.3).
 const retryAfterDelay = (
   nowMillis: number,
   value: string | undefined
@@ -2551,28 +2550,28 @@ const retryAfterOf = (input: unknown, nowMillis: number): Duration.Duration | un
   parseRetryAfter(nowMillis, retryAfterHeaderOf(input))
 
 /**
- * Creates a `Schedule.while` predicate that keeps retrying while the
- * `Retry-After` header on the schedule input asks for a delay of at most
- * `max`.
+ * Creates a predicate for `Schedule.while` that returns `false` when the
+ * server requests a `Retry-After` delay greater than `max`.
  *
  * **When to use**
  *
- * Use with `retryTransient` to give up on a server-requested wait that is
- * longer than the caller is willing to sleep.
+ * Use with `retryTransient` to stop retries before a long `Retry-After` sleep.
  *
  * **Details**
  *
- * The header is read from an `HttpClientResponse` input, or from the response
- * of an `HttpClientError` input. Inputs without a valid header, including
- * application errors, return `true`. When the predicate returns `false`, the
- * schedule stops before sleeping, so `retryTransient` returns the last response
- * or fails with the original error.
+ * Reads the header from an `HttpClientResponse` or the response of an
+ * `HttpClientError`. Returns `true` for delays at or below `max` and for inputs
+ * without a valid header, including application errors. HTTP dates are compared
+ * with the schedule's `now`.
+ *
+ * When the predicate returns `false`, `Schedule.while` stops before sleeping.
+ * `retryTransient` then returns the last response or fails with the original error.
  *
  * **Gotchas**
  *
- * The predicate decides whether to continue. `retryTransient` honors the
- * header's delay automatically. With `retry` or `Effect.retry`, the schedule
- * supplies the delay.
+ * `max` limits the delay requested by the server, not the schedule's delay or
+ * total retry time. `retryTransient` honors the header's delay automatically;
+ * with `HttpClient.retry` or `Effect.retry`, the schedule supplies the delay.
  *
  * **Example** (Giving up on a long Retry-After)
  *
