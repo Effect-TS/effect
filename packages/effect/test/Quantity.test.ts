@@ -88,7 +88,7 @@ describe("Quantity", () => {
   it("reads and writes quantities as text", () => {
     assertTrue(Equal.equals(q("1.5 k€"), euros("1500")))
     assertTrue(Equal.equals(q("3"), Quantity.make(BigDecimal.fromBigInt(3n), Quantity.one)))
-    for (const input of ["", "1.5  k€", "k€", "1.5 k€ x", "x k€"]) {
+    for (const input of ["", "k€", "1.5 k€ x", "x k€"]) {
       assertTrue(Result.isFailure(Quantity.parse(input, finance)), input)
     }
     const write = Quantity.formatWith(finance)
@@ -97,7 +97,7 @@ describe("Quantity", () => {
     strictEqual(Result.getOrThrow(write(q("25 bp"))), "25 bp")
     strictEqual(
       Result.getOrThrow(write(Quantity.make(BigDecimal.fromBigInt(5n), Quantity.makeUnit(EUR, 6)))),
-      "5000000 EUR"
+      "5000000 €"
     )
     strictEqual(Result.getOrThrow(write(Quantity.make(BigDecimal.fromBigInt(7n), Quantity.one))), "7")
     assertTrue(

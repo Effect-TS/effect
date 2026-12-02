@@ -1,0 +1,194 @@
+import { describe, it } from "@effect/vitest"
+import { assertTrue, strictEqual, throws } from "@effect/vitest/utils"
+import { BigDecimal, Dimension, Equal, Quantity, Result } from "effect"
+import * as fc from "fast-check"
+
+const Billing = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, seat: {}, "1": { "%": -2 } })
+const fr = Quantity.profile(Billing, { decimal: ",", group: " " })
+const de = Quantity.profile(Billing, { decimal: ",", group: "." })
+const en = Quantity.profile(Billing, { decimal: ".", group: "," })
+const ch = Quantity.profile(Billing, { decimal: ".", group: "'" })
+
+const EUR = Dimension.make("EUR")
+const euros = (amount: string, scale = 0) =>
+  Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, scale))
+const write = (q: Quantity.Quantity, vocabulary: Quantity.Vocabulary) =>
+  Result.getOrThrow(Quantity.formatWith(q, vocabulary))
+const reads = (input: string, vocabulary: Quantity.Vocabulary, expected: Quantity.Quantity) => {
+  const result = Quantity.parse(input, vocabulary)
+  assertTrue(
+    Result.isSuccess(result),
+    `${JSON.stringify(input)}: ${Result.isFailure(result) ? result.failure.message : ""}`
+  )
+  assertTrue(
+    Equal.equals(result.success, expected),
+    `${JSON.stringify(input)} read as ${Quantity.format(result.success)}`
+  )
+}
+const rejects = (input: string, vocabulary: Quantity.Vocabulary) =>
+  assertTrue(Result.isFailure(Quantity.parse(input, vocabulary)), JSON.stringify(input))
+const isQuantityError = (error: unknown): undefined => {
+  assertTrue(Quantity.isQuantityError(error))
+}
+
+describe("Quantity profiles", () => {
+  describe("the default profile", () => {
+    it("reads signs, exponents, and loose spacing", () => {
+      reads("5e10 €", Billing, euros("50000000000"))
+      reads("5E-2 €", Billing, euros("0.05"))
+      reads("1.5×10^3 €", Billing, euros("1500"))
+      reads("1.5×10³ €", Billing, euros("1500"))
+      reads("−5 €", Billing, euros("-5"))
+      reads("+5 €", Billing, euros("5"))
+      reads("  5   € ", Billing, euros("5"))
+      reads("5€", Billing, euros("5"))
+      reads(".5 €", Billing, euros("0.5"))
+      reads("12.5 k€", Billing, euros("12500"))
+    })
+
+    it("rejects digit groups and decimal commas, which need a profile", () => {
+      rejects("200 000 €", Billing)
+      rejects("1,5 €", Billing)
+      rejects("1.2.3 €", Billing)
+      rejects("e5 €", Billing)
+      rejects("5 € €", Billing)
+      const result = Quantity.parse("200 000", Billing)
+      assertTrue(Result.isFailure(result))
+      assertTrue(result.failure.message.includes("digit groups need a profile"), result.failure.message)
+    })
+
+    it("writes plain digits, never an exponent", () => {
+      strictEqual(write(euros("50000000000"), Billing), "50000000000 €")
+      strictEqual(write(euros("0.000001"), Billing), "0.000001 €")
+      strictEqual(write(euros("-1.5", 3), Billing), "-1.5 k€")
+    })
+  })
+
+  describe("separators", () => {
+    it("writes and reads the profile's separators", () => {
+      const x = euros("1234567.5")
+      strictEqual(write(x, fr), "1 234 567,5 €")
+      strictEqual(write(x, de), "1.234.567,5 €")
+      strictEqual(write(x, en), "1,234,567.5 €")
+      strictEqual(write(x, ch), "1'234'567.5 €")
+      strictEqual(write(euros("-999"), fr), "-999 €")
+      strictEqual(write(euros("-1000"), fr), "-1 000 €")
+      reads("1 234 567,5 €", fr, x)
+      reads("1 234 567,5 €", fr, x)
+      reads("1 234 567,5 €", fr, x)
+      reads("1234567,5 €", fr, x)
+      reads("1.234.567,5 €", de, x)
+      reads("1,234,567.5 €", en, x)
+      reads("1’234’567.5 €", ch, x)
+      reads("1,5e3 €", fr, euros("1500"))
+    })
+
+    it("rejects groups that are not of three digits, and the other convention", () => {
+      rejects("1 23 €", fr)
+      rejects("1234 567,5 €", fr)
+      rejects("1.5 €", fr)
+      rejects("1.23 €", de)
+      rejects("1,234.5 €", de)
+      rejects("1.234,5 €", en)
+    })
+  })
+
+  describe("rendering choices", () => {
+    it("rounds explicitly and pads to the precision", () => {
+      const cents = Quantity.profile(Billing, { decimal: ",", group: " ", precision: { scale: 2, mode: "half-even" } })
+      strictEqual(write(euros("2.345"), cents), "2,34 €")
+      strictEqual(write(euros("2"), cents), "2,00 €")
+      strictEqual(write(euros("1234.5"), cents), "1 234,50 €")
+      strictEqual(write(euros("1.5", 3), cents), "1,50 k€")
+    })
+
+    it("chooses the unit: as written, compact, base, or preferred", () => {
+      const compact = Quantity.profile(Billing, { unit: "compact" })
+      const base = Quantity.profile(Billing, { unit: "base" })
+      const kilo = Quantity.profile(Billing, { unit: { EUR: "k€" } })
+      strictEqual(write(euros("1500"), compact), "1.5 k€")
+      strictEqual(write(euros("1.5", 3), base), "1500 €")
+      strictEqual(write(euros("250"), kilo), "0.25 k€")
+      // other dimensions are written as they are
+      strictEqual(write(Quantity.parseUnsafe("3 seat", Billing), kilo), "3 seat")
+    })
+
+    it("sets the space between amount and unit", () => {
+      const tight = Quantity.profile(Billing, { space: "" })
+      strictEqual(write(Quantity.parseUnsafe("5 %", Billing), tight), "5%")
+      reads("5%", tight, Quantity.parseUnsafe("5 %", Billing))
+      reads("5 %", tight, Quantity.parseUnsafe("5 %", Billing))
+    })
+  })
+
+  describe("round trips", () => {
+    const quantity = fc
+      .record({
+        digits: fc.oneof(
+          fc.bigInt({ min: -(10n ** 9n), max: 10n ** 9n }),
+          fc.bigInt({ min: -(2n ** 70n), max: 2n ** 70n })
+        ),
+        decimals: fc.integer({ min: -4, max: 8 }),
+        scale: fc.constantFrom(0, 3)
+      })
+      .map(({ decimals, digits, scale }) =>
+        Quantity.make(BigDecimal.make(digits, decimals), Quantity.makeUnit(EUR, scale))
+      )
+    const profiles = [Billing, fr, de, en, ch, Quantity.profile(Billing, { unit: "compact", group: " " })]
+
+    it("reads back what it writes, exactly", () => {
+      fc.assert(fc.property(quantity, fc.constantFrom(...profiles), (x, profile) => {
+        const text = write(x, profile)
+        const back = Quantity.parse(text, profile)
+        assertTrue(Result.isSuccess(back), text)
+        assertTrue(Equal.equals(back.success, x), `${Quantity.format(x)} -> ${text}`)
+      }))
+    })
+
+    it("reads back the rounded value when the profile has a precision", () => {
+      const rounding = { scale: 2, mode: "half-even" } as const
+      const cents = Quantity.profile(Billing, { decimal: ",", group: ".", precision: rounding })
+      fc.assert(fc.property(quantity, (x) => {
+        const back = Quantity.parseUnsafe(write(x, cents), cents)
+        const quantum = Quantity.make(BigDecimal.make(1n, 2), x.unit)
+        assertTrue(Equal.equals(back, Quantity.round(x, { quantum, mode: rounding.mode })))
+      }))
+    })
+  })
+
+  describe("predefined notations", () => {
+    it("read and write the usual conventions, and extend with custom options", () => {
+      const x = euros("1234567.5")
+      const written = (notation: Quantity.ProfileOptions) => write(x, Quantity.profile(Billing, notation))
+      strictEqual(written(Quantity.notations.en), "1,234,567.5 €")
+      strictEqual(written(Quantity.notations.fr), "1\u202F234\u202F567,5 €")
+      strictEqual(written(Quantity.notations.de), "1.234.567,5 €")
+      strictEqual(written(Quantity.notations.ch), "1'234'567.5 €")
+      strictEqual(written(Quantity.notations.si), "1\u2009234\u2009567.5 €")
+      const invoice = Quantity.profile(Billing, {
+        ...Quantity.notations.fr,
+        precision: { scale: 2, mode: "half-even" }
+      })
+      strictEqual(write(x, invoice), "1\u202F234\u202F567,50 €")
+      reads("1 234 567,5 €", invoice, x)
+      for (const notation of Object.values(Quantity.notations)) {
+        const p = Quantity.profile(Billing, notation)
+        reads(write(x, p), p, x)
+      }
+    })
+  })
+
+  describe("consistency", () => {
+    it("refuses a profile whose separators collide", () => {
+      throws(() => Quantity.profile(Billing, { decimal: ",", group: "," } as any), isQuantityError)
+      throws(() => Quantity.profile(Billing, { group: "x" } as any), isQuantityError)
+      throws(() => Quantity.profile(Billing, { unit: { EUR: "M€" } } as any), isQuantityError)
+      throws(() => Quantity.profile(Billing, { unit: { EUR: "seat" } } as any), isQuantityError)
+    })
+
+    it("refuses digit-only names, which digit groups would make ambiguous", () => {
+      assertTrue(Result.isFailure(Quantity.makeVocabulary({ "000": {} })))
+      assertTrue(Result.isFailure(Quantity.makeVocabulary({ EUR: { "100": 2 } })))
+    })
+  })
+})

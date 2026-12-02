@@ -214,3 +214,23 @@ describe("Quantity operations", () => {
     expect(Quantity.ratioRounded).type.not.toBeCallableWith(euros, cent, { scale: 2 })
   })
 })
+
+describe("Quantity.profile", () => {
+  const Billing = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, seat: {} })
+
+  it("keeps the vocabulary's units, in either position", () => {
+    expect(Quantity.profile(Billing, Quantity.notations.fr).units["k€"]).type.toBe<Quantity.Unit<{ readonly EUR: 1 }>>()
+    expect(pipe(Billing, Quantity.profile({ ...Quantity.notations.de, unit: "compact" })).units["€"]).type.toBe<
+      Quantity.Unit<{ readonly EUR: 1 }>
+    >()
+  })
+
+  it("rejects inconsistent options at compile time", () => {
+    expect(Quantity.profile).type.not.toBeCallableWith(Billing, { decimal: ",", group: "," })
+    expect(Quantity.profile).type.not.toBeCallableWith(Billing, { group: "x" })
+    expect(Quantity.profile).type.not.toBeCallableWith(Billing, { unit: { EUR: "M€" } })
+    expect(Quantity.profile).type.not.toBeCallableWith(Billing, { unit: { EUR: "seat" } })
+    expect(Quantity.profile).type.not.toBeCallableWith(Billing, { precision: { scale: 2 } })
+    expect(Quantity.profile).type.toBeCallableWith(Billing, { decimal: ",", group: ".", unit: { EUR: "k€" } })
+  })
+})
