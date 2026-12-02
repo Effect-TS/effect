@@ -134,7 +134,16 @@ describe("Quantity profiles", () => {
       .map(({ decimals, digits, scale }) =>
         Quantity.make(BigDecimal.make(digits, decimals), Quantity.makeUnit(EUR, scale))
       )
-    const profiles = [Billing, fr, de, en, ch, Quantity.profile(Billing, { unit: "compact", group: " " })]
+    const profiles = [
+      Billing,
+      fr,
+      de,
+      en,
+      ch,
+      Quantity.profile(Billing, { unit: "compact", group: " " }),
+      Quantity.profile(Billing, { ...Quantity.notations.fr, read: Quantity.readings.strict }),
+      Quantity.profile(Billing, { ...Quantity.notations.en, space: "", read: Quantity.readings.strict })
+    ]
 
     it("reads back what it writes, exactly", () => {
       fc.assert(fc.property(quantity, fc.constantFrom(...profiles), (x, profile) => {
@@ -182,6 +191,66 @@ describe("Quantity profiles", () => {
         const p = Quantity.profile(Billing, notation)
         reads(write(x, p), p, x)
       }
+    })
+  })
+
+  describe("reading options", () => {
+    const fr = Quantity.notations.fr
+    // Each form, read by default and refused when its switch alone is off
+    const forms: ReadonlyArray<readonly [keyof Quantity.ReadOptions, string, string, typeof fr?]> = [
+      ["scientific", "5e3 €", "5000"],
+      ["timesTen", "5×10^3 €", "5000"],
+      ["timesTen", "5×10³ €", "5000"],
+      ["plus", "+5 €", "5"],
+      ["plus", "5e+3 €", "5000"],
+      ["unicodeMinus", "−5 €", "-5"],
+      ["bareFraction", ".5 €", "0.5"],
+      ["leadingZeros", "007 €", "7"],
+      ["extraSpace", " 5 €", "5"],
+      ["extraSpace", "5  €", "5"],
+      ["extraSpace", "5\t€", "5"],
+      ["attachedUnit", "5€", "5"],
+      ["lookalikes", "1 234,5 €", "1234.5", fr],
+      ["ungrouped", "1234,5 €", "1234.5", fr],
+      ["unitless", "5", "5"]
+    ]
+    for (const [option, input, amount, notation] of forms) {
+      it(`${option}: ${JSON.stringify(input)}`, () => {
+        const unit = input.includes("€") ? Quantity.makeUnit(EUR) : Quantity.one
+        const expected = Quantity.make(BigDecimal.fromStringUnsafe(amount), unit)
+        reads(input, Quantity.profile(Billing, { ...notation }), expected)
+        rejects(input, Quantity.profile(Billing, { ...notation, read: { [option]: false } }))
+      })
+    }
+
+    it("trailingPoint is off by default, on when asked", () => {
+      rejects("5. €", Billing)
+      reads("5. €", Quantity.profile(Billing, { read: { trailingPoint: true } }), euros("5"))
+    })
+
+    it("bounds exponents and lengths, as set", () => {
+      rejects("1e1001 €", Billing)
+      reads("1e1000 €", Billing, Quantity.make(BigDecimal.make(1n, -1000), Quantity.makeUnit(EUR)))
+      const tight = Quantity.profile(Billing, { read: { maximumExponent: 3, maximumLength: 8 } })
+      reads("5e3 €", tight, euros("5000"))
+      rejects("5e4 €", tight)
+      rejects("5×10⁴ €", tight)
+      rejects("1234567 €", tight)
+    })
+
+    it("strict reads exactly what its profile writes, and nothing looser", () => {
+      const strict = Quantity.profile(Billing, { ...fr, read: Quantity.readings.strict })
+      const x = euros("-1234567.5")
+      reads(write(x, strict), strict, x)
+      for (const loose of ["−1 234 567,5 €", "-1234567,5 €", "-1\u202F234\u202F567,5€", " -1\u202F234\u202F567,5 €"]) {
+        rejects(loose, strict)
+      }
+    })
+
+    it("refuses unknown or invalid reading options", () => {
+      throws(() => Quantity.profile(Billing, { read: { scientific: "yes" } } as any), isQuantityError)
+      throws(() => Quantity.profile(Billing, { read: { maximumExponent: -1 } }), isQuantityError)
+      throws(() => Quantity.profile(Billing, { read: { hexadecimal: true } } as any), isQuantityError)
     })
   })
 

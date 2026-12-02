@@ -713,7 +713,8 @@ const sameNotation = (x: Notation, y: Notation): boolean =>
   x === y || (
     x.decimal === y.decimal && x.group === y.group && x.space === y.space &&
     x.precision?.scale === y.precision?.scale && x.precision?.mode === y.precision?.mode &&
-    (x.unit === y.unit || JSON.stringify(x.unit) === JSON.stringify(y.unit))
+    (x.unit === y.unit || JSON.stringify(x.unit) === JSON.stringify(y.unit)) &&
+    (x.read === y.read || JSON.stringify(x.read) === JSON.stringify(y.read))
   )
 
 const mergeLexicons = (self: Lexicon, that: Lexicon): Lexicon => {
@@ -840,6 +841,113 @@ export interface ProfileOptions<Units = { readonly [token: string]: Unit }> {
   readonly space?: typeof unitSeparators[number] | undefined
   readonly precision?: Rounding | undefined
   readonly unit?: "as-is" | "compact" | "base" | { readonly [dimension: string]: keyof Units & string } | undefined
+  readonly read?: ReadOptions | undefined
+}
+
+/**
+ * Which forms a profile reads besides the one it writes, and the bounds it
+ * reads within; every field is optional, defaulting to `readings.lenient`.
+ *
+ * **Details**
+ *
+ * - `scientific`: `5e10`, `5E-2`.
+ * - `timesTen`: `1.5×10^3`, `1.5×10³`, also with `·` or `*`.
+ * - `plus`: a leading `+`, also in exponents.
+ * - `unicodeMinus`: the minus sign `−` (U+2212) for `-`.
+ * - `bareFraction`: `.5` without its leading zero.
+ * - `trailingPoint`: `5.` with nothing after the decimal separator.
+ * - `leadingZeros`: `007`.
+ * - `extraSpace`: spaces and tabs around the text and repeated between
+ *   amount and unit.
+ * - `attachedUnit`: a unit with no space before it, `5€`, when the profile
+ *   writes one.
+ * - `lookalikes`: any space for a space group separator, `’` for `'`, and
+ *   the reverse.
+ * - `ungrouped`: integer digits without group separators when the profile
+ *   groups them.
+ * - `unitless`: an amount alone, read as dimensionless.
+ * - `maximumExponent`: the largest exponent, in absolute value, read in
+ *   `e` or `×10` form; larger ones fail rather than build huge numbers.
+ * - `maximumLength`: the longest text read, in characters.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface ReadOptions {
+  readonly scientific?: boolean | undefined
+  readonly timesTen?: boolean | undefined
+  readonly plus?: boolean | undefined
+  readonly unicodeMinus?: boolean | undefined
+  readonly bareFraction?: boolean | undefined
+  readonly trailingPoint?: boolean | undefined
+  readonly leadingZeros?: boolean | undefined
+  readonly extraSpace?: boolean | undefined
+  readonly attachedUnit?: boolean | undefined
+  readonly lookalikes?: boolean | undefined
+  readonly ungrouped?: boolean | undefined
+  readonly unitless?: boolean | undefined
+  readonly maximumExponent?: number | undefined
+  readonly maximumLength?: number | undefined
+}
+
+type Reading = { readonly [K in keyof ReadOptions]-?: Exclude<ReadOptions[K], undefined> }
+
+/**
+ * Predefined reading options: `lenient`, the default, reads what people
+ * type; `strict` reads only what the profile writes. Both bound exponents to
+ * 1000 and texts to 1000 characters.
+ *
+ * **Example** (Reading only the written form)
+ *
+ * ```ts import.meta.vitest
+ * import { Quantity, Result } from "effect"
+ *
+ * const Billing = Quantity.vocabulary({ EUR: { "€": 0 } })
+ * const strict = Quantity.profile(Billing, { read: Quantity.readings.strict })
+ *
+ * Result.isSuccess(Quantity.parse("5 €", strict)) // => true
+ * Result.isSuccess(Quantity.parse("5e3 €", strict)) // => false
+ * Result.isSuccess(Quantity.parse(" 5€", strict)) // => false
+ * ```
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export const readings: { readonly lenient: Reading; readonly strict: Reading } = {
+  lenient: {
+    scientific: true,
+    timesTen: true,
+    plus: true,
+    unicodeMinus: true,
+    bareFraction: true,
+    trailingPoint: false,
+    leadingZeros: true,
+    extraSpace: true,
+    attachedUnit: true,
+    lookalikes: true,
+    ungrouped: true,
+    unitless: true,
+    maximumExponent: 1000,
+    maximumLength: 1000
+  },
+  strict: {
+    scientific: false,
+    timesTen: false,
+    plus: false,
+    unicodeMinus: false,
+    bareFraction: false,
+    trailingPoint: false,
+    leadingZeros: false,
+    extraSpace: false,
+    attachedUnit: false,
+    lookalikes: false,
+    ungrouped: false,
+    unitless: true,
+    maximumExponent: 1000,
+    maximumLength: 1000
+  }
 }
 
 /**
@@ -884,57 +992,103 @@ interface Notation {
   readonly space: string
   readonly precision: Rounding | undefined
   readonly unit: "as-is" | "compact" | "base" | { readonly [dimension: string]: string }
+  readonly read: Reading
 }
 
-const plain: Notation = { decimal: ".", group: "", space: " ", precision: undefined, unit: "as-is" }
+const plain: Notation = {
+  decimal: ".",
+  group: "",
+  space: " ",
+  precision: undefined,
+  unit: "as-is",
+  read: readings.lenient
+}
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-// Sign, integer digits (grouped by three, or not), fraction, exponent (`e3`, `×10^3`, `×10³`), then the unit
-const amountPattern = (notation: Notation): RegExp => {
-  const group = notation.group === ""
+const spaceClass = "[ \\t\\u00A0\\u202F\\u2009]"
+
+// The amount's pattern for a notation: sign, integer digits, fraction, exponent, then the unit's text
+const amountPattern = ({ decimal, group, read, space: unitSpace }: Notation): RegExp => {
+  const signs = "\\-" + (read.plus ? "+" : "") + (read.unicodeMinus ? "−" : "")
+  const separator = group === ""
     ? undefined
-    : (spaceSeparators as ReadonlyArray<string>).includes(notation.group)
+    : read.lookalikes && (spaceSeparators as ReadonlyArray<string>).includes(group)
     ? "[ \\u00A0\\u202F\\u2009]"
-    : notation.group === "'" || notation.group === "’"
+    : read.lookalikes && (group === "'" || group === "’")
     ? "['’]"
-    : escapeRegExp(notation.group)
-  const integer = group === undefined ? "\\d*" : `(?:\\d{1,3}(?:${group}\\d{3})+|\\d*)`
-  return new RegExp(
-    `^([+\\-−]?)(${integer})(?:${escapeRegExp(notation.decimal)}(\\d+))?` +
-      `(?:[eE]([+\\-−]?\\d+)|\\s*[×·*]\\s*10(?:\\^([+\\-−]?\\d+)|([⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)))?\\s*(.*)$`,
-    "u"
-  )
+    : escapeRegExp(group)
+  const head = read.leadingZeros ? "\\d" : "[1-9]"
+  const plainInteger = read.leadingZeros ? "\\d+" : "(?:0|[1-9]\\d*)"
+  const integer = separator === undefined
+    ? plainInteger
+    : `(?:${head}\\d{0,2}(?:${separator}\\d{3})+${read.ungrouped ? `|${plainInteger}` : `|${head}\\d{0,2}|0`})`
+  const number = `((?:${integer})${read.bareFraction ? "?" : ""})(?:${escapeRegExp(decimal)}(\\d${
+    read.trailingPoint ? "*" : "+"
+  }))?`
+  // A form switched off never matches but keeps its groups, so the groups keep their numbers
+  const off = (on: boolean) => on ? "" : "(?!)"
+  const space = read.extraSpace ? "\\s*" : ""
+  const exponent = `(?:${off(read.scientific)}[eE]([${signs}]?\\d+)|` +
+    `${off(read.timesTen)}${space}[×·*]${space}10(?:\\^([${signs}]?\\d+)|([⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)))?`
+  // What separates the amount from its unit
+  const gap = read.extraSpace
+    ? (unitSpace === "" || read.attachedUnit ? `${spaceClass}*` : `${spaceClass}+`)
+    : read.attachedUnit && unitSpace !== ""
+    ? `(?:${escapeRegExp(unitSpace)})?`
+    : escapeRegExp(unitSpace)
+  const edge = read.extraSpace ? `${spaceClass}*` : ""
+  return new RegExp(`^${edge}([${signs}]?)${number}${exponent}(?:${gap}(.+?))?${edge}$`, "su")
 }
 
-const readSignedExponent = (text: string): number => Number(text.replace("−", "-"))
+const readExponentText = (text: string, maximum: number): number => {
+  const exponent = Number(text.replace("−", "-"))
+  if (!(Math.abs(exponent) <= maximum)) {
+    return invalid(`the exponent ${text} exceeds the maximum of ${maximum} in absolute value`)
+  }
+  return exponent
+}
 
 const readAmount = (lexicon: Lexicon, input: string): Quantity => {
-  const match = lexicon.amount.exec(input.trim())
-  const [, sign, integer, fraction = "", e, power, superscript, rest] = match ?? []
-  const digits = (integer ?? "").replace(/\D/g, "") + fraction
-  if (match === null || digits === "") return invalid(`invalid amount ${JSON.stringify(input)}`)
+  const read = lexicon.notation.read
+  if (input.length > read.maximumLength) {
+    return invalid(`the text is longer than the maximum of ${read.maximumLength} characters`)
+  }
+  const match = lexicon.amount.exec(input)
+  if (match === null) return invalid(`invalid amount ${JSON.stringify(input)}`)
+  const [, sign, integer = "", fraction = "", e, power, superscript, rest] = match
+  const digits = integer.replace(/\D/g, "") + fraction
+  if (digits === "") return invalid(`invalid amount ${JSON.stringify(input)}`)
   const exponent = e !== undefined
-    ? readSignedExponent(e)
+    ? readExponentText(e, read.maximumExponent)
     : power !== undefined
-    ? readSignedExponent(power)
+    ? readExponentText(power, read.maximumExponent)
     : superscript !== undefined
-    ? Number(Array.from(superscript, (c) => internal.superscripts.get(c)).join(""))
+    ? readExponentText(
+      Array.from(superscript, (c) => c === "⁻" ? "-" : internal.superscripts.get(c)).join(""),
+      read.maximumExponent
+    )
     : 0
   const value = BigInt(digits)
   const amount = BigDecimal.make(sign === "-" || sign === "−" ? -value : value, fraction.length - exponent)
-  if (rest === "") return make(amount, one)
-  if (/^[\d.,'’]/.test(rest)) {
-    return invalid(`unexpected ${JSON.stringify(rest)} after the amount: digit groups need a profile with grouping`)
+  if (rest === undefined) {
+    return read.unitless ? make(amount, one) : invalid(`expected a unit after the amount in ${JSON.stringify(input)}`)
   }
-  return make(amount, readUnit(lexicon, rest))
+  const unit = attempt(() => readUnit(lexicon, rest))
+  if (Result.isSuccess(unit)) return make(amount, unit.success)
+  // What looks like more of the amount is reported as such, not as an unknown unit
+  if (/^[\d.,'’]/.test(rest)) {
+    const hint = /^\d/.test(rest) && lexicon.notation.group === "" ? ": digit groups need a profile with grouping" : ""
+    return invalid(`invalid amount ${JSON.stringify(input)}${hint}`)
+  }
+  throw unit.failure
 }
 
 // Writes `digits × 10^exponent` with the notation's separators
 // Writes `digits × 10^exponent` with the notation's separators, building only the result
 const writeAmount = (digits: Digits, exponent: number, notation: Notation): string => {
-  const negative = signDigits(digits) < 0
-  const text = (negative ? negateDigits(digits) : digits).toString()
+  const negative = digits < 0
+  const text = String(negative ? -digits : digits)
   const length = text.length
   // Digits before the decimal point, taken from `text`, then zeros
   const whole = exponent >= 0 ? length : length + exponent
@@ -964,6 +1118,10 @@ const writeAmount = (digits: Digits, exponent: number, notation: Notation): stri
   return out
 }
 
+// The fields that are set, so that an explicit `undefined` keeps the default
+const definedOf = <A extends object>(options: A): Partial<A> =>
+  Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) as Partial<A>
+
 const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
   const fail = (message: string): never => invalid(`Invalid Profile: ${message}`)
   const notation: Notation = {
@@ -971,7 +1129,15 @@ const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
     group: options.group ?? plain.group,
     space: options.space ?? plain.space,
     precision: options.precision,
-    unit: options.unit ?? plain.unit
+    unit: options.unit ?? plain.unit,
+    read: { ...readings.lenient, ...definedOf(options.read ?? {}) } as Reading
+  }
+  for (const [key, value] of Object.entries(notation.read)) {
+    const bound = key === "maximumExponent" || key === "maximumLength"
+    if (!(key in readings.lenient)) fail(`unknown reading option ${JSON.stringify(key)}`)
+    if (bound ? !(Number.isSafeInteger(value) && (value as number) >= 0) : typeof value !== "boolean") {
+      fail(`invalid reading option ${key}: ${JSON.stringify(value)}`)
+    }
   }
   if (notation.decimal !== "." && notation.decimal !== ",") {
     fail(`invalid decimal separator ${JSON.stringify(notation.decimal)}`)
@@ -1279,6 +1445,13 @@ const isOdd = (d: Digits): boolean => typeof d === "number" ? d % 2 !== 0 : d % 
 
 // Whether a truncated quotient moves one step away from zero under `mode`, given the
 // direction of the exact quotient and how its remainder compares with one half
+const isRoundingMode = (mode: unknown): mode is BigDecimal.RoundingMode => roundingModes.includes(mode as any)
+
+// Refuses an unknown mode, even where the result happens to be exact
+const checkMode = (mode: BigDecimal.RoundingMode): void => {
+  if (!isRoundingMode(mode)) invalid(`invalid rounding mode ${JSON.stringify(mode)}`)
+}
+
 const roundsAway = (mode: BigDecimal.RoundingMode, direction: -1 | 1, half: -1 | 0 | 1, q: Digits): boolean => {
   switch (mode) {
     case "to-zero":
@@ -1819,6 +1992,7 @@ export const divideRounded: {
 } = dual(3, (self: QuantityImpl, that: QuantityImpl, rounding: Rounding): Option.Option<Quantity> => {
   const scale = checkScale(rounding.scale)
   if (signDigits(that.digits) === 0) return Option.none()
+  checkMode(rounding.mode)
   const digits = divideShifted(self.digits, self.exponent - that.exponent + scale, that.digits, rounding.mode)
   return Option.some(unchecked(divideUnit(self.unit, that.unit), digits, -scale || 0))
 })
@@ -1975,6 +2149,7 @@ export const ratioRounded: {
   const scale = checkScale(rounding.scale)
   alignIn(self, that)
   if (signDigits(alignedY) === 0) return Option.none()
+  checkMode(rounding.mode)
   return Option.some(BigDecimal.make(toBigInt(divideShifted(alignedX, scale, alignedY, rounding.mode)), scale))
 })
 
@@ -2055,6 +2230,7 @@ export const round: WithOptions<"round", "quantity"> = dual(
   (self: QuantityImpl, options: { readonly quantum: Quantity; readonly mode: BigDecimal.RoundingMode }) => {
     const e = alignQuantum(self, options.quantum as QuantityImpl)
     const quantum = alignedY
+    checkMode(options.mode)
     return unchecked(self.unit, multiplyDigits(divideDigits(alignedX, quantum, options.mode), quantum), e)
   }
 )
@@ -2286,6 +2462,7 @@ export const prorate: WithOptions<"prorate", "optional"> = dual(
     if (signDigits(wd) === 0) return Option.none()
     const e = alignQuantum(self, options.quantum as QuantityImpl)
     const step = alignedY
+    checkMode(options.mode)
     const k = divideShifted(multiplyDigits(alignedX, pd), pe - we, multiplyDigits(step, wd), options.mode)
     return Option.some(unchecked(self.unit, multiplyDigits(k, step), e))
   }
@@ -2570,6 +2747,11 @@ export const max: Binary<"quantity"> = dual(
   (self: Quantity, that: Quantity) => compareSame(self, that) >= 0 ? self : that
 )
 
+// Refuses an empty range rather than answering for it
+const checkRange = (options: { readonly minimum: Quantity; readonly maximum: Quantity }): true =>
+  compareSame(options.minimum, options.maximum) <= 0 ||
+  invalid(`the minimum ${format(options.minimum)} exceeds the maximum ${format(options.maximum)}`)
+
 /**
  * Restricts a quantity to an inclusive range of the same dimension.
  *
@@ -2581,7 +2763,7 @@ export const max: Binary<"quantity"> = dual(
 export const clamp: WithOptions<"range", "quantity"> = dual(
   2,
   (self: Quantity, options: { readonly minimum: Quantity; readonly maximum: Quantity }): Quantity =>
-    compareSame(self, options.minimum) < 0
+    checkRange(options) && compareSame(self, options.minimum) < 0
       ? options.minimum
       : compareSame(self, options.maximum) > 0
       ? options.maximum
@@ -2600,7 +2782,7 @@ export const clamp: WithOptions<"range", "quantity"> = dual(
 export const between: WithOptions<"range", "boolean"> = dual(
   2,
   (self: Quantity, options: { readonly minimum: Quantity; readonly maximum: Quantity }): boolean =>
-    compareSame(self, options.minimum) >= 0 && compareSame(self, options.maximum) <= 0
+    checkRange(options) && compareSame(self, options.minimum) >= 0 && compareSame(self, options.maximum) <= 0
 )
 
 /**
@@ -2690,8 +2872,9 @@ const chosenUnit = (lexicon: Lexicon, self: QuantityImpl): Unit => {
   if (choice === "base") return base
   if (choice === "compact") return compactUnit(lexicon, self) ?? base
   const dimension = self.unit.dimension
-  const token = choice[Dimension.isDimensionless(dimension) ? dimensionlessKey : Dimension.format(dimension)]
-  return token === undefined ? self.unit : lexicon.tokens.get(token)!
+  const key = Dimension.isDimensionless(dimension) ? dimensionlessKey : Dimension.format(dimension)
+  // Own properties only: a dimension may be named like a prototype property
+  return Object.hasOwn(choice, key) ? lexicon.tokens.get(choice[key])! : self.unit
 }
 
 const writeQuantity = (lexicon: Lexicon, self: Quantity): string => {
@@ -2719,7 +2902,12 @@ const writeQuantity = (lexicon: Lexicon, self: Quantity): string => {
     const e = strip(quantity.digits, exponent)
     amount = writeAmount(strippedDigits, e, notation)
   } else {
-    const digits = divideShifted(quantity.digits, exponent + precision.scale, 1, precision.mode)
+    const d = quantity.digits
+    const k = exponent + precision.scale
+    // Fast path: plain-number digits padded by a power of ten, as most amounts are
+    const digits = typeof d === "number" && k >= 0 && k < 16 && Number.isSafeInteger(d * powersOfTen[k])
+      ? d * powersOfTen[k]
+      : divideShifted(d, k, 1, precision.mode)
     amount = writeAmount(digits, -precision.scale, notation)
   }
   return token === undefined ? amount : amount + notation.space + token
