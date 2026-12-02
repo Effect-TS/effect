@@ -256,6 +256,7 @@ describe("Quantity profiles", () => {
       throws(() => Quantity.profile(Billing, { read: { scientific: "yes" } } as any), isQuantityError)
       throws(() => Quantity.profile(Billing, { read: { maximumExponent: -1 } }), isQuantityError)
       throws(() => Quantity.profile(Billing, { read: { hexadecimal: true } } as any), isQuantityError)
+      throws(() => Quantity.profile(Billing, { grouping: "chinese" } as any), isQuantityError)
     })
   })
 
@@ -307,6 +308,32 @@ describe("Quantity profiles", () => {
       throws(() => Quantity.profile(V, { precision: { scale: 1.5, mode: "half-even" } }), isQuantityError)
       throws(() => Quantity.profile(V, { precision: { "m s": { scale: 2, mode: "half-even" } } }), isQuantityError)
       throws(() => Quantity.profile(V, { read: { excessDecimals: "drop" } } as any), isQuantityError)
+    })
+  })
+
+  describe("Indian grouping", () => {
+    const indian = Quantity.profile(Billing, Quantity.notations.in)
+    it("writes three digits, then groups of two", () => {
+      strictEqual(write(euros("1234567.5"), indian), "12,34,567.5 €")
+      strictEqual(write(euros("123"), indian), "123 €")
+      strictEqual(write(euros("1234"), indian), "1,234 €")
+      strictEqual(write(euros("-123456789"), indian), "-12,34,56,789 €")
+    })
+    it("reads its own groups, and refuses thousands", () => {
+      reads("12,34,567.5 €", indian, euros("1234567.5"))
+      reads("1,234 €", indian, euros("1234"))
+      reads("1234567 €", indian, euros("1234567"))
+      rejects("1,234,567 €", indian)
+      rejects("12,3,567 €", indian)
+      rejects("12,34,56 €", indian)
+    })
+    it("round-trips", () => {
+      fc.assert(
+        fc.property(fc.bigInt({ min: -(10n ** 15n), max: 10n ** 15n }), fc.integer({ min: 0, max: 4 }), (d, k) => {
+          const x = Quantity.make(BigDecimal.make(d, k), Quantity.makeUnit(EUR))
+          reads(write(x, indian), indian, x)
+        })
+      )
     })
   })
 

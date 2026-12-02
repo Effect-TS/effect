@@ -7,13 +7,22 @@ const runs = { numRuns: Number(process.env.QUANTITY_RUNS ?? 10000) }
 const Billing = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, m: {}, "1": { "%": -2 } })
 
 // An independent reader of the documented rules: a character scanner, no regular expressions
-type Notation = { decimal: "." | ","; group: string; space: string; read: typeof Quantity.readings.lenient }
+type Notation = {
+  decimal: "." | ","
+  group: string
+  grouping: "thousands" | "indian"
+  space: string
+  read: typeof Quantity.readings.lenient
+}
 const spaces = [" ", " ", " ", " "]
 const whitespace = [...spaces, "\t"]
 const superscripts = "⁰¹²³⁴⁵⁶⁷⁸⁹"
 const isDigit = (c: string | undefined) => c !== undefined && c >= "0" && c <= "9"
 
-const reference = (input: string, { decimal, group, read, space }: Notation): Quantity.Quantity | undefined => {
+const reference = (
+  input: string,
+  { decimal, group, grouping, read, space }: Notation
+): Quantity.Quantity | undefined => {
   if (input.length > read.maximumLength) return undefined
   let s = input
   if (read.extraSpace) {
@@ -39,7 +48,28 @@ const reference = (input: string, { decimal, group, read, space }: Notation): Qu
   while (isDigit(s[i])) i++
   let integer = s.slice(start, i)
   let grouped = false
-  if (separators.length > 0 && integer.length >= 1 && integer.length <= 3) {
+  if (separators.length > 0 && grouping === "indian" && integer.length >= 1 && integer.length <= 2) {
+    // Runs after separators: groups of two, the last of three
+    let j = i
+    const runs: Array<string> = []
+    while (separators.includes(s[j]) && isDigit(s[j + 1])) {
+      let k = j + 1
+      while (isDigit(s[k])) k++
+      runs.push(s.slice(j + 1, k))
+      j = k
+    }
+    // The longest prefix of runs that is two-digit groups closed by a three-digit one
+    let take = -1
+    for (let r = 0; r < runs.length; r++) {
+      if (runs[r].length === 3) take = r
+      if (runs[r].length !== 2) break
+    }
+    if (take >= 0) {
+      integer += runs.slice(0, take + 1).join("")
+      for (let r = 0; r <= take; r++) i += 1 + runs[r].length
+      grouped = true
+    }
+  } else if (separators.length > 0 && grouping === "thousands" && integer.length >= 1 && integer.length <= 3) {
     // Greedy groups of exactly three digits after a separator
     let j = i
     let chunks = ""
@@ -147,6 +177,7 @@ const often = fc.integer({ min: 0, max: 7 }).map((n) => n > 0)
 const notation = fc.record({
   decimal: fc.constantFrom(".", ","),
   group: fc.constantFrom("", " ", " ", ".", ",", "'", "’"),
+  grouping: fc.constantFrom("thousands", "thousands", "indian"),
   space: fc.constantFrom(" ", "", " "),
   read: fc.record({
     scientific: often,
@@ -226,7 +257,11 @@ const cleanText = (n: Notation) =>
     fc.constantFrom("€", "k€", "%", "m/s", "")
   ).map(([sign, integer, fraction, exponent, unit]) => {
     const digits = integer.toString()
-    const grouped = n.group === "" ? digits : digits.replace(/\B(?=(\d{3})+$)/g, n.group)
+    const grouped = n.group === ""
+      ? digits
+      : n.grouping === "indian"
+      ? digits.replace(/\B(?=\d{3}$)/, n.group).replace(/\B(?=(\d{2})+\D)/g, n.group)
+      : digits.replace(/\B(?=(\d{3})+$)/g, n.group)
     return sign + grouped + (fraction === "" ? "" : n.decimal + fraction) + exponent +
       (unit === "" ? "" : n.space + unit)
   })
@@ -276,6 +311,7 @@ describe("Quantity reading, against an independent reader", () => {
         const profile = Quantity.profile(Billing, {
           decimal: n.decimal,
           group: n.group as any,
+          grouping: n.grouping,
           space: n.space as any,
           read: n.read
         })

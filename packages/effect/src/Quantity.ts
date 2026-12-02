@@ -728,7 +728,7 @@ const definitionOf = (lexicon: Lexicon): { [dimension: string]: { [symbol: strin
 
 const sameNotation = (x: Notation, y: Notation): boolean =>
   x === y || (
-    x.decimal === y.decimal && x.group === y.group && x.space === y.space &&
+    x.decimal === y.decimal && x.group === y.group && x.grouping === y.grouping && x.space === y.space &&
     (x.precision === y.precision || JSON.stringify(x.precision) === JSON.stringify(y.precision)) &&
     (x.unit === y.unit || JSON.stringify(x.unit) === JSON.stringify(y.unit)) &&
     (x.read === y.read || JSON.stringify(x.read) === JSON.stringify(y.read))
@@ -839,7 +839,9 @@ const roundingModes: ReadonlyArray<BigDecimal.RoundingMode> = [
  * **Details**
  *
  * - `decimal`: the decimal separator, `"."` (the default) or `","`.
- * - `group`: the separator of thousands, none by default. Reading accepts
+ * - `group`: the separator of digit groups, none by default.
+ * - `grouping`: `"thousands"` (the default), groups of three digits, or
+ *   `"indian"`, three digits then groups of two (`12,34,567`). Reading accepts
  *   any space for a space, and `'` or `’` for an apostrophe.
  * - `space`: what separates the amount from its unit, `" "` by default.
  * - `precision`: when set, writing rounds to `scale` decimal places by
@@ -857,6 +859,7 @@ const roundingModes: ReadonlyArray<BigDecimal.RoundingMode> = [
 export interface ProfileOptions<Units = { readonly [token: string]: Unit }> {
   readonly decimal?: "." | "," | undefined
   readonly group?: typeof groupSeparators[number] | undefined
+  readonly grouping?: "thousands" | "indian" | undefined
   readonly space?: typeof unitSeparators[number] | undefined
   readonly precision?: Precision | { readonly [dimension: string]: Precision } | undefined
   readonly unit?: "as-is" | "compact" | "base" | { readonly [dimension: string]: keyof Units & string } | undefined
@@ -1001,6 +1004,7 @@ export const readings: { readonly lenient: Reading; readonly strict: Reading } =
  * - `de`: `1.234.567,5`
  * - `ch`: `1'234'567.5`
  * - `si`: `1 234 567.5`, grouped with a thin space, as the SI recommends
+ * - `in`: `12,34,567.5`, Indian grouping
  *
  * **Example** (French amounts, to the cent)
  *
@@ -1023,12 +1027,14 @@ export const notations = {
   fr: { decimal: ",", group: "\u202F" },
   de: { decimal: ",", group: "." },
   ch: { decimal: ".", group: "'" },
-  si: { decimal: ".", group: "\u2009" }
+  si: { decimal: ".", group: "\u2009" },
+  in: { decimal: ".", group: ",", grouping: "indian" }
 } as const satisfies { readonly [name: string]: ProfileOptions }
 
 interface Notation {
   readonly decimal: "." | ","
   readonly group: string
+  readonly grouping: "thousands" | "indian"
   readonly space: string
   readonly precision: Precision | { readonly [dimension: string]: Precision } | undefined
   readonly unit: "as-is" | "compact" | "base" | { readonly [dimension: string]: string }
@@ -1038,6 +1044,7 @@ interface Notation {
 const plain: Notation = {
   decimal: ".",
   group: "",
+  grouping: "thousands",
   space: " ",
   precision: undefined,
   unit: "as-is",
@@ -1063,7 +1070,7 @@ const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/
 const spaceClass = "[ \\t\\u00A0\\u202F\\u2009]"
 
 // The amount's pattern for a notation: sign, integer digits, fraction, exponent, then the unit's text
-const amountPattern = ({ decimal, group, read, space: unitSpace }: Notation): RegExp => {
+const amountPattern = ({ decimal, group, grouping, read, space: unitSpace }: Notation): RegExp => {
   const signs = "\\-" + (read.plus ? "+" : "") + (read.unicodeMinus ? "−" : "")
   const separator = group === ""
     ? undefined
@@ -1076,6 +1083,11 @@ const amountPattern = ({ decimal, group, read, space: unitSpace }: Notation): Re
   const plainInteger = read.leadingZeros ? "\\d+" : "(?:0|[1-9]\\d*)"
   const integer = separator === undefined
     ? plainInteger
+    : grouping === "indian"
+    // Groups of two, then the last three digits
+    ? `(?:${head}\\d?(?:${separator}\\d{2})*${separator}\\d{3}${
+      read.ungrouped ? `|${plainInteger}` : `|${head}\\d{0,2}|0`
+    })`
     : `(?:${head}\\d{0,2}(?:${separator}\\d{3})+${read.ungrouped ? `|${plainInteger}` : `|${head}\\d{0,2}|0`})`
   const number = `((?:${integer})${read.bareFraction ? "?" : ""})(?:${escapeRegExp(decimal)}(\\d${
     read.trailingPoint ? "*" : "+"
@@ -1131,7 +1143,7 @@ const readSimple = (lexicon: Lexicon, input: string): Quantity | undefined => {
     i = 1
   }
   const group = notation.group.length === 1 ? notation.group.charCodeAt(0) : -1
-  if (notation.group.length > 1) return undefined
+  if (notation.group.length > 1 || notation.grouping === "indian") return undefined
   let value = 0
   let count = 0
   // Digits since the last group separator, and whether a separator was seen
@@ -1251,9 +1263,18 @@ const writeAmount = (digits: Digits, exponent: number, notation: Notation): stri
       out += integer
     } else {
       const size = integer.length
-      let end = size % 3 || 3
-      out += integer.slice(0, end)
-      for (; end < size; end += 3) out += group + integer.slice(end, end + 3)
+      if (notation.grouping === "indian" && size > 3) {
+        // Groups of two, then the last three digits
+        const head = size - 3
+        let end = head % 2 || 2
+        out += integer.slice(0, end)
+        for (; end < head; end += 2) out += group + integer.slice(end, end + 2)
+        out += group + integer.slice(head)
+      } else {
+        let end = size % 3 || 3
+        out += integer.slice(0, end)
+        for (; end < size; end += 3) out += group + integer.slice(end, end + 3)
+      }
     }
   }
   if (exponent < 0) {
@@ -1273,6 +1294,7 @@ const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
   const notation: Notation = {
     decimal: options.decimal ?? plain.decimal,
     group: options.group ?? plain.group,
+    grouping: options.grouping ?? plain.grouping,
     space: options.space ?? plain.space,
     precision: options.precision,
     unit: options.unit ?? plain.unit,
@@ -1296,6 +1318,9 @@ const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
   }
   if (!(groupSeparators as ReadonlyArray<string>).includes(notation.group)) {
     fail(`invalid group separator ${JSON.stringify(notation.group)}`)
+  }
+  if (notation.grouping !== "thousands" && notation.grouping !== "indian") {
+    fail(`invalid grouping ${JSON.stringify(notation.grouping)}`)
   }
   if (notation.group === notation.decimal) {
     fail(`the group and decimal separators are both ${JSON.stringify(notation.decimal)}`)
@@ -3160,7 +3185,8 @@ type CompiledWriter = (runtime: typeof compilerRuntime, lexicon: Lexicon) => (se
 // Only validated constants are inlined: separators and modes come from fixed lists, tokens stay at runtime.
 const writerSource = (notation: Notation): string | undefined => {
   const precision = notation.precision
-  if (notation.unit === "compact" || (precision !== undefined && !isPrecision(precision))) return undefined
+  if (notation.unit === "compact" || notation.grouping === "indian") return undefined
+  if (precision !== undefined && !isPrecision(precision)) return undefined
   if (precision !== undefined && precision.scale < 0) return undefined
   const literal = JSON.stringify
   const chosen = notation.unit === "as-is"

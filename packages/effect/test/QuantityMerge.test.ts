@@ -57,6 +57,12 @@ describe("Quantity.merge", () => {
     const en = Quantity.profile(Physics, Quantity.notations.en)
     strictEqual(failure(Quantity.merge(fr, en)), "Invalid Vocabulary: the two profiles write numbers differently")
     assertTrue(Result.isSuccess(Quantity.merge(fr, Quantity.profile(Physics, Quantity.notations.fr))))
+    // the same separators, grouped differently
+    const indian = Quantity.profile(Physics, Quantity.notations.in)
+    strictEqual(
+      failure(Quantity.merge(indian, Quantity.profile(Finance, Quantity.notations.en))),
+      "Invalid Vocabulary: the two profiles write numbers differently"
+    )
   })
 
   describe("laws", () => {

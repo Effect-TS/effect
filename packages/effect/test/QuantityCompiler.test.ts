@@ -83,6 +83,12 @@ describe("Quantity compiled profiles", () => {
     throws(() => Quantity.installCompiled([], [undefined]))
   })
 
+  it("keeps Indian grouping interpreted", () => {
+    const p = Quantity.profile(V, Quantity.notations.in)
+    Quantity.compile(p)
+    strictEqual(write(Quantity.parseUnsafe("1234567.5 €", V), p), "12,34,567.5 €")
+  })
+
   it("keeps interpreting where dynamic code is refused", () => {
     const original = globalThis.Function
     const p = Quantity.profile(V, Quantity.notations.fr)
