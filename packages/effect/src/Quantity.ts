@@ -456,9 +456,9 @@ class Lexicon extends internal.Value {
   readonly tokens: ReadonlyMap<string, Unit>
   // Units to tokens for writing, symbols first
   readonly names: ReadonlyArray<readonly [string, Unit]>
-  // Parse results by input, bounded: units and quantities are immutable, so they are shared
-  readonly parsedUnits = new Map<string, Result.Result<Unit, QuantityError>>()
-  readonly parsedQuantities = new Map<string, Result.Result<Quantity, QuantityError>>()
+  // Parse results by input, bounded, made on the first read: units and quantities are immutable, so they are shared
+  parsedUnits: Map<string, Result.Result<Unit, QuantityError>> | undefined = undefined
+  parsedQuantities: Map<string, Result.Result<Quantity, QuantityError>> | undefined = undefined
   // How numbers are written and read, and its pattern for amounts
   readonly notation: Notation
   readonly largestScale: number
@@ -471,17 +471,24 @@ class Lexicon extends internal.Value {
     dimensions: ReadonlyArray<string>,
     tokens: ReadonlyMap<string, Unit>,
     names: ReadonlyArray<readonly [string, Unit]>,
-    notation: Notation
+    notation: Notation,
+    // Shared with the vocabulary a profile derives from
+    from?: Lexicon
   ) {
     super()
     this.dimensions = dimensions
-    this.units = Object.fromEntries(tokens)
     this.tokens = tokens
     this.names = names
     this.notation = notation
-    let largest = 0
-    for (const [, unit] of tokens) largest = Math.max(largest, Math.abs(unit.scale))
-    this.largestScale = largest
+    if (from !== undefined) {
+      this.units = from.units
+      this.largestScale = from.largestScale
+    } else {
+      this.units = Object.fromEntries(tokens)
+      let largest = 0
+      for (const [, unit] of tokens) largest = Math.max(largest, Math.abs(unit.scale))
+      this.largestScale = largest
+    }
   }
   get [VocabularyTypeId](): typeof VocabularyTypeId {
     return VocabularyTypeId
@@ -503,8 +510,10 @@ const lexiconOf = (vocabulary: Vocabulary): Lexicon =>
 
 const parsedLimit = 1024
 const cachedLength = 256
-const unitsCache = (lexicon: Lexicon) => lexicon.parsedUnits
-const quantitiesCache = (lexicon: Lexicon) => lexicon.parsedQuantities
+const unitsCache = (lexicon: Lexicon): Map<string, Result.Result<Unit, QuantityError>> =>
+  lexicon.parsedUnits ??= new Map()
+const quantitiesCache = (lexicon: Lexicon): Map<string, Result.Result<Quantity, QuantityError>> =>
+  lexicon.parsedQuantities ??= new Map()
 
 const dimensionlessKey = "1"
 
@@ -745,7 +754,7 @@ const mergeLexicons = (self: Lexicon, that: Lexicon): Lexicon => {
   }
   // Every other rule (aliases, symbols named as dimensions) is checked as for any definition
   const merged = buildVocabulary(definition)
-  return notation === plain ? merged : new Lexicon(merged.dimensions, merged.tokens, merged.names, notation)
+  return notation === plain ? merged : new Lexicon(merged.dimensions, merged.tokens, merged.names, notation, merged)
 }
 
 // Symbols both literal vocabularies type, with units of different dimensions; runtime ones are checked at runtime
@@ -1105,11 +1114,79 @@ const withinPrecision = (lexicon: Lexicon, self: QuantityImpl): Quantity => {
   return unchecked(self.unit, digits, -precision.scale)
 }
 
+const isDigitCode = (c: number): boolean => c >= 48 && c <= 57
+const isSpaceCode = (c: number): boolean => c === 32 || c === 9 || c === 0xA0 || c === 0x202F || c === 0x2009
+
+// The common shapes, scanned without the pattern: an optional "-", digits grouped exactly as the notation
+// writes them or not at all, an optional fraction, then the end or the notation's space and a unit. Anything
+// else returns undefined for the pattern to decide, so both always agree.
+const readSimple = (lexicon: Lexicon, input: string): Quantity | undefined => {
+  const notation = lexicon.notation
+  const read = notation.read
+  const length = input.length
+  let i = 0
+  let negative = false
+  if (input.charCodeAt(0) === 45) {
+    negative = true
+    i = 1
+  }
+  const group = notation.group.length === 1 ? notation.group.charCodeAt(0) : -1
+  if (notation.group.length > 1) return undefined
+  let value = 0
+  let count = 0
+  // Digits since the last group separator, and whether a separator was seen
+  let run = 0
+  let grouped = false
+  const start = i
+  for (; i < length; i++) {
+    const c = input.charCodeAt(i)
+    if (isDigitCode(c)) {
+      value = value * 10 + (c - 48)
+      count++
+      run++
+    } else if (c === group) {
+      if (grouped ? run !== 3 : run < 1 || run > 3) return undefined
+      grouped = true
+      run = 0
+    } else break
+  }
+  if (count === 0 || (grouped && run !== 3)) return undefined
+  if (group !== -1 && !grouped && count > 3 && !read.ungrouped) return undefined
+  if (!read.leadingZeros && input.charCodeAt(start) === 48 && i - start > 1) return undefined
+  let fraction = 0
+  if (i < length && input.charCodeAt(i) === notation.decimal.charCodeAt(0)) {
+    const from = ++i
+    for (; i < length && isDigitCode(input.charCodeAt(i)); i++) {
+      value = value * 10 + (input.charCodeAt(i) - 48)
+      count++
+    }
+    fraction = i - from
+    if (fraction === 0) return undefined
+  }
+  if (count > 15) return undefined
+  const signed = negative && value !== 0 ? -value : value
+  if (i === length) {
+    return read.unitless ? withinPrecision(lexicon, unchecked(one, signed, -fraction || 0) as QuantityImpl) : undefined
+  }
+  // Exactly the notation's space, then a unit that starts and ends without spaces and is not an exponent
+  const space = notation.space
+  if (space.length !== 1 || input.charCodeAt(i) !== space.charCodeAt(0)) return undefined
+  const first = input.charCodeAt(i + 1)
+  if (i + 1 >= length || isSpaceCode(first) || first === 0xD7 || first === 0xB7 || first === 42) return undefined
+  if (isSpaceCode(input.charCodeAt(length - 1))) return undefined
+  const rest = input.slice(i + 1)
+  const cached = unitsCache(lexicon).get(rest)
+  if (cached === undefined || Result.isFailure(cached)) return undefined
+  return withinPrecision(lexicon, unchecked(cached.success, signed, -fraction || 0) as QuantityImpl)
+}
+
 const readAmount = (lexicon: Lexicon, input: string): Quantity => {
   const read = lexicon.notation.read
   if (input.length > read.maximumLength) {
     return invalid(`the text is longer than the maximum of ${read.maximumLength} characters`)
   }
+  const simple = readSimple(lexicon, input)
+  if (simple !== undefined) return simple
   const match = (lexicon.pattern ??= amountPattern(lexicon.notation)).exec(input)
   if (match === null) return invalid(`invalid amount ${JSON.stringify(input)}`)
   const [, sign, integer = "", fraction = "", e, power, superscript, rest] = match
@@ -1134,8 +1211,17 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
       ? withinPrecision(lexicon, unchecked(one, value, at) as QuantityImpl)
       : invalid(`expected a unit after the amount in ${JSON.stringify(input)}`)
   }
+  // Units repeat far more than amounts: the unit's text is looked up in the unit cache first
+  const cached = unitsCache(lexicon).get(rest)
+  if (cached !== undefined && Result.isSuccess(cached)) {
+    return withinPrecision(lexicon, unchecked(cached.success, value, at) as QuantityImpl)
+  }
   const unit = attempt(() => readUnit(lexicon, rest))
-  if (Result.isSuccess(unit)) return withinPrecision(lexicon, unchecked(unit.success, value, at) as QuantityImpl)
+  if (Result.isSuccess(unit)) {
+    const units = unitsCache(lexicon)
+    if (units.size < parsedLimit && rest.length <= cachedLength) units.set(rest, unit)
+    return withinPrecision(lexicon, unchecked(unit.success, value, at) as QuantityImpl)
+  }
   // What looks like more of the amount is reported as such, not as an unknown unit
   if (/^[\d.,'’]/.test(rest)) {
     const hint = /^\d/.test(rest) && lexicon.notation.group === "" ? ": digit groups need a profile with grouping" : ""
@@ -1251,7 +1337,7 @@ const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
   } else if (unit !== "as-is" && unit !== "compact" && unit !== "base") {
     fail(`invalid unit choice ${JSON.stringify(unit)}`)
   }
-  return new Lexicon(lexicon.dimensions, lexicon.tokens, lexicon.names, notation)
+  return new Lexicon(lexicon.dimensions, lexicon.tokens, lexicon.names, notation, lexicon)
 }
 
 type Decimal<O> = O extends { readonly decimal: "," } ? "," : "."

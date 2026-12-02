@@ -220,7 +220,7 @@ const corrupted = (n: Notation) =>
 const cleanText = (n: Notation) =>
   fc.tuple(
     fc.constantFrom("", "-"),
-    fc.bigInt({ min: 0n, max: 10n ** 12n }),
+    fc.oneof(fc.bigInt({ min: 0n, max: 10n ** 12n }), fc.bigInt({ min: 10n ** 13n, max: 10n ** 19n })),
     fc.constantFrom("", "5", "25", "125"),
     fc.constantFrom("", "", "e3", "e-2"),
     fc.constantFrom("€", "k€", "%", "m/s", "")
@@ -279,6 +279,8 @@ describe("Quantity reading, against an independent reader", () => {
           space: n.space as any,
           read: n.read
         })
+        // Units read before, as in use: reading then takes its fast path where it can
+        for (const unit of ["€", "k€", "%", "m", "m/s", "EUR", "x", "1", "€ €"]) Quantity.parseUnit(unit, profile)
         let actual: Result.Result<Quantity.Quantity, Quantity.QuantityError>
         try {
           actual = Quantity.parse(input, profile)

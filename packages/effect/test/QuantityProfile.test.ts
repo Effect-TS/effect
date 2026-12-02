@@ -90,6 +90,11 @@ describe("Quantity profiles", () => {
       rejects("1.23 €", de)
       rejects("1,234.5 €", de)
       rejects("1.234,5 €", en)
+      // with the unit already read, so that the fast scanner is the one deciding
+      reads("1.234 €", de, euros("1234"))
+      for (const input of ["1.23.456 €", "12.3456 €", "1.2345.678 €", "1234.567 €", "1.234. €", "-.5 €"]) {
+        rejects(input, de)
+      }
     })
   })
 
