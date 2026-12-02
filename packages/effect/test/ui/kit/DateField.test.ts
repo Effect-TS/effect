@@ -103,6 +103,15 @@ describe("DateField", () => {
         scene.blur(input).emitted(committed(utc("2026-03-06")))
         scene.type(input, "2026-03-07")
         scene.blur(input).emitted(committed(utc("2026-03-07")))
+
+        scene.props({ value: utc("2026-03-05"), locale: "ky-u-nu-arab" })
+        const displayed = text(scene) as string
+        assert.notMatch(displayed, /\d/)
+        scene.props({ value: null, locale: "ky-u-nu-arab" })
+        scene.type(input, displayed)
+        scene.blur(input).emitted(committed(utc("2026-03-05")))
+        scene.type(input, "2026-05-03")
+        scene.blur(input).emitted(committed(utc("2026-05-03")))
       }
 
       scene.props({ value: utc("0007-11-26"), locale: "en-GB" })
@@ -112,23 +121,6 @@ describe("DateField", () => {
 
       scene.props({ value: utc("0000-11-26"), locale: "en-GB" })
       assert.strictEqual(text(scene), "26/11/0000")
-    }))
-
-  it.effect("reads back the localized digits it displays", () =>
-    Effect.gen(function*() {
-      const scene = yield* HtmlScene.make(
-        DateField,
-        { value: utc("2026-03-05"), locale: "ky-u-nu-arab" },
-        standIn
-      )
-      const displayed = text(scene) as string
-      assert.notMatch(displayed, /\d/)
-
-      scene.props({ value: null, locale: "ky-u-nu-arab" })
-      scene.type(input, displayed)
-      scene.blur(input).emitted(committed(utc("2026-03-05")))
-      scene.type(input, "2026-05-03")
-      scene.blur(input).emitted(committed(utc("2026-05-03")))
     }))
 
   it.effect("displays a Zoned value's local day as a normalized Utc and renders the hidden ISO input", () =>
