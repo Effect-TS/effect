@@ -17,7 +17,18 @@ import guide, { frontmatter } from "../fixtures/guides/getting-started.md"
 import { ActivityLog } from "../fixtures/notes/components/ActivityLog.ts"
 import { NoteActivity } from "../fixtures/notes/components/NoteActivity.ts"
 // The vocabulary and the plugin config: `fixtures/guides.ts` and
-// `fixtures/vite.config.ts`.
+// `fixtures/vite.config.ts`. When sections need different fields, pass
+// `frontmatter` a list of rules instead of one schema. `files` takes the same
+// patterns as `FileSystem.glob`, relative to the Vite root, and the first rule
+// that selects a file wins:
+//
+//   frontmatter: [
+//     { files: ["src/content/blog/**", "!**/README.md"], schema: PostFrontmatter },
+//     { files: "**", schema: GuideFrontmatter }
+//   ]
+//
+// A file no rule selects has `frontmatter` undefined, and a frontmatter block
+// in it fails the build.
 import { GuideIslands } from "./fixtures/guides.ts"
 
 export const GuidePageNoDeps = Html.component({

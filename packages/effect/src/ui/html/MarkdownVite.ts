@@ -4,10 +4,11 @@
  *
  * Each module's default export is the encoded document; decode it with
  * `Markdown.decodeDocument` and render it with `Markdown.view`. Each module
- * also exports `frontmatter`: the checked fields when the plugin has a
- * `frontmatter` schema and the file has a frontmatter block, and
- * `undefined` otherwise. Source outside the vocabulary fails the build with
- * the construct and its line.
+ * also exports `frontmatter`: the checked fields when a `frontmatter` schema
+ * applies to the file and it has a frontmatter block, and `undefined`
+ * otherwise. One schema can apply to every file, or rules can choose one by
+ * path. Source outside the vocabulary fails the build with the construct and
+ * its line.
  *
  * Add `effect/ui/html/MarkdownContent` to `compilerOptions.types` for the
  * `*.md` module types.
@@ -31,9 +32,52 @@
  * @stability unstable
  * @since 4.2.0
  */
+import * as path from "node:path"
 import * as Option from "../../Option.ts"
+import * as PathFilter from "../../PathFilter.ts"
+import { checkOptions, splitFrontmatter } from "./internal/markdown.ts"
 import * as Markdown from "./Markdown.ts"
 import * as MarkdownParser from "./MarkdownParser.ts"
+
+/**
+ * Options for `markdown`.
+ *
+ * **Details**
+ *
+ * `islands` is the vocabulary of every file, as in `MarkdownParser.Options`.
+ * `frontmatter` is either one schema for every file or an ordered list of
+ * rules that choose a schema by path.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface Options {
+  readonly islands?: Markdown.IslandDefinitions | undefined
+  readonly frontmatter?:
+    | MarkdownParser.FrontmatterDefinition
+    | ReadonlyArray<FrontmatterRule>
+    | undefined
+}
+
+/**
+ * Checks the frontmatter of the files that `files` selects against `schema`.
+ *
+ * **Details**
+ *
+ * `files` takes the same input as `FileSystem.glob` and is matched against
+ * `/`-separated paths relative to Vite's root, so `"src/content/blog/**"`
+ * selects `<root>/src/content/blog/post.md`. A leading `!` excludes paths,
+ * and patterns can't start with `/` or contain `..`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface FrontmatterRule {
+  readonly files: PathFilter.Input
+  readonly schema: MarkdownParser.FrontmatterDefinition
+}
 
 /**
  * The subset of a Vite plugin that `markdown` returns. It is assignable to
@@ -45,6 +89,7 @@ import * as MarkdownParser from "./MarkdownParser.ts"
  */
 export interface Plugin {
   readonly name: string
+  readonly configResolved: (config: { readonly root: string }) => void
   readonly transform: (
     source: string,
     id: string
@@ -67,30 +112,100 @@ export interface TransformResult {
  * Creates the Vite plugin. It transforms module ids ending in `.md` and
  * leaves every other module untouched. Options are checked once, here.
  *
+ * **Details**
+ *
+ * With a list of rules, each file is checked against the schema of the first
+ * rule that selects it, so a trailing `{ files: "**", schema }` is a
+ * fallback. A file no rule selects, including any file outside Vite's root,
+ * compiles without a schema: its `frontmatter` export is `undefined`, and a
+ * frontmatter block in it fails the build.
+ *
+ * **Example** (Choosing a frontmatter schema by path)
+ *
+ * ```ts import.meta.vitest
+ * import { markdown } from "effect/ui/html/MarkdownVite"
+ * import { Schema } from "effect"
+ *
+ * const plugin = markdown({
+ *   frontmatter: [
+ *     {
+ *       files: ["src/content/blog/**", "!**\/README.md"],
+ *       schema: Schema.Struct({ title: Schema.String, date: Schema.String })
+ *     },
+ *     { files: "**", schema: Schema.Struct({ title: Schema.String }) }
+ *   ]
+ * })
+ * plugin.configResolved({ root: "/site" })
+ *
+ * const compiled = plugin.transform("---\ntitle: About\n---", "/site/src/content/blog/README.md")
+ * compiled?.code.split("\n")[1] // => 'export const frontmatter = {"title":"About"}'
+ * ```
+ *
  * @stability unstable
  * @category constructors
  * @since 4.2.0
  */
-export const markdown = (options: MarkdownParser.Options = {}): Plugin => {
-  MarkdownParser.parseMarkdown("", options)
+export const markdown = (options: Options = {}): Plugin => {
+  const { frontmatter, islands } = options
+  checkOptions({ islands })
+  const rules = isRules(frontmatter)
+    ? frontmatter.map((rule) => ({
+      filter: PathFilter.fromInput(rule.files),
+      schema: checkOptions({ frontmatter: rule.schema }).frontmatter
+    }))
+    : checkOptions({ frontmatter }).frontmatter
+  let root = path.resolve()
   return {
     name: "effect-ui-markdown",
+    configResolved(config) {
+      root = config.root
+    },
     transform(source, id) {
       if (!id.endsWith(".md")) {
         return undefined
       }
-      const { document, frontmatter } = MarkdownParser
-        .parseMarkdownWithFrontmatter(source, options)
-      const fields = Option.match(frontmatter, {
+      const parsed = MarkdownParser.parseMarkdownWithFrontmatter(source, {
+        islands,
+        frontmatter: Array.isArray(rules) ? selectSchema(rules, root, source, id) : rules
+      })
+      const fields = Option.match(parsed.frontmatter, {
         onNone: () => "undefined",
         onSome: (fields) => JSON.stringify(fields)
       })
       return {
         code: `export default ${
-          JSON.stringify(Markdown.encodeDocument(document))
+          JSON.stringify(Markdown.encodeDocument(parsed.document))
         }\nexport const frontmatter = ${fields}\n`,
         map: null
       }
     }
   }
+}
+
+const isRules = (
+  frontmatter: Options["frontmatter"]
+): frontmatter is ReadonlyArray<FrontmatterRule> => Array.isArray(frontmatter)
+
+const selectSchema = (
+  rules: ReadonlyArray<
+    { readonly filter: PathFilter.PathFilter; readonly schema: MarkdownParser.FrontmatterDefinition | undefined }
+  >,
+  root: string,
+  source: string,
+  id: string
+): MarkdownParser.FrontmatterDefinition | undefined => {
+  const relative = path.relative(root, id).replaceAll("\\", "/")
+  const inside = relative !== ".." && !relative.startsWith("../") && !path.isAbsolute(relative)
+  const schema = inside
+    ? rules.find((rule) => !PathFilter.excludes(rule.filter, relative))?.schema
+    : undefined
+  if (schema === undefined && splitFrontmatter(source) !== undefined) {
+    throw new MarkdownParser.ParseError({
+      line: 1,
+      message: inside
+        ? `No \`frontmatter\` rule selects "${relative}", so its frontmatter block (line 1) can't be checked. Add a rule for the file or remove the block.`
+        : `"${id}" is outside the Vite root "${root}", and \`frontmatter\` rules only select files under the root, so its frontmatter block (line 1) can't be checked.`
+    })
+  }
+  return schema
 }

@@ -24,7 +24,7 @@ import * as Option from "../../Option.ts"
 import * as Result from "../../Result.ts"
 import * as Schema from "../../Schema.ts"
 import type * as SchemaIssue from "../../SchemaIssue.ts"
-import { parse, unsupported } from "./internal/markdown.ts"
+import { checkOptions, parse, splitFrontmatter, unsupported } from "./internal/markdown.ts"
 import type * as Markdown from "./Markdown.ts"
 
 /**
@@ -109,24 +109,6 @@ export interface LenientParsed extends Parsed {
   readonly problems: ReadonlyArray<Problem>
 }
 
-const isStruct = (value: unknown): boolean => Schema.isSchema(value) && "fields" in value
-
-const checkOptions = (options: Options): Options => {
-  for (const [name, schema] of Object.entries(options.islands ?? {})) {
-    if (!isStruct(schema)) {
-      throw new Error(
-        `Island "${name}" in the Markdown options must map to a Schema struct describing its attributes.`
-      )
-    }
-  }
-  if (options.frontmatter !== undefined && !isStruct(options.frontmatter)) {
-    throw new Error(
-      "The `frontmatter` Markdown option must be a Schema struct describing the frontmatter fields."
-    )
-  }
-  return options
-}
-
 const fieldName = (issue: SchemaIssue.Issue): string | undefined => {
   const first = issue._tag === "Composite" ? issue.issues[0] : issue
   return first._tag === "Pointer" && typeof first.path[0] === "string"
@@ -188,25 +170,6 @@ const islandCheck = (islands: Markdown.IslandDefinitions) =>
       allowedText(problem.allowed, "attributes")
     }`
     : `Invalid attributes for island "${name}" (line ${line}). ${problem.detail}`
-}
-
-const frontmatterFence = /^---[ \t]*$/
-
-const splitFrontmatter = (
-  source: string
-): { readonly lines: Array<string>; readonly body: string } | undefined => {
-  const lines = source.split(/\r\n|\n|\r/)
-  if (!frontmatterFence.test(lines[0])) {
-    return undefined
-  }
-  const end = lines.findIndex((line, index) => index > 0 && frontmatterFence.test(line))
-  if (end === -1) {
-    return undefined
-  }
-  return {
-    lines: lines.slice(1, end),
-    body: "\n".repeat(end + 1) + lines.slice(end + 1).join("\n")
-  }
 }
 
 const frontmatterEntry = /^([A-Za-z][A-Za-z0-9_-]*):(.*)$/
