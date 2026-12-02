@@ -109,9 +109,10 @@ const mountPage = Effect.fnUntraced(function*(
       document.createElement("div")
     )
     : host
-  yield* BrowserHost.mountEffect(Page, { ...props, timeout }, container)
+  const root = yield* BrowserHost.mountEffect(Page, { ...props, timeout }, container)
   yield* tick
   return {
+    root,
     host,
     byId: (id: string) => container.querySelector<HTMLElement>("#" + id),
     region: container.querySelector<HTMLElement>("[role=region]")!
@@ -157,6 +158,13 @@ const drag = (target: Element, to: number, steps: number) => {
 }
 
 const release = (target: Element, x: number) => pointer(target, "pointerup", x, 0)
+
+// Match WebKit: identify touch through pointerdown, not click.
+const tap = (target: HTMLElement) => {
+  pointer(target, "pointerdown", 0)
+  pointer(target, "pointerup", 0, 0)
+  target.click()
+}
 
 describe("ToastProvider", { concurrent: false }, () => {
   it.effect("a loading toast stays until completed, and hovering restarts the full dismissal timeout", () =>
@@ -483,6 +491,114 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* TestClock.adjust("200 millis")
       yield* tick
       assert.isNull(byId("t2"))
+    }))
+
+  it.effect("a tap on a toast holds a stack of two or more open and paused until a touch outside, one toast left or a lower limit", () =>
+    Effect.gen(function*() {
+      const { byId, region, root } = yield* mountPage(200)
+      const expanded = () => region.hasAttribute("data-expanded")
+      const wait = TestClock.adjust("200 millis").pipe(Effect.andThen(tick))
+      const post = byId("post")!
+      post.click()
+      byId("complete")!.click()
+      post.click()
+      yield* tick
+
+      // Emulate browser retargeting across a shadow root; happy-dom keeps
+      // the button as event.target.
+      const custom = byId("t2")!.appendChild(document.createElement("div"))
+      const action = custom.attachShadow({ mode: "open" }).appendChild(document.createElement("button"))
+      let acted = 0
+      action.addEventListener("click", () => acted++)
+      pointer(action, "pointerdown", 0)
+      const click = new MouseEvent("click", { bubbles: true, composed: true })
+      Object.defineProperty(click, "target", {
+        get: () => (click.currentTarget as Node | null)?.getRootNode?.() instanceof ShadowRoot ? action : custom
+      })
+      action.dispatchEvent(click)
+      custom.remove()
+      yield* tick
+      assert.strictEqual(acted, 1)
+      assert.isFalse(expanded())
+
+      tap(byId("t2")!)
+      yield* tick
+      assert.isTrue(expanded())
+      yield* wait
+      assert.isNotNull(byId("t1"))
+      pointer(document.body, "pointerdown", 0)
+      yield* tick
+      assert.isFalse(expanded())
+      yield* wait
+      assert.isNull(byId("t1"))
+
+      // A closing toast doesn't count, even before its exit ends.
+      yield* holdExits
+      post.click()
+      post.click()
+      yield* tick
+      tap(byId("t4")!)
+      yield* tick
+      assert.isTrue(expanded())
+      tap(byId("close-t4")!)
+      yield* tick
+      assert.isFalse(expanded())
+
+      post.click()
+      yield* tick
+      tap(byId("t5")!)
+      yield* tick
+      assert.isTrue(expanded())
+      root.setProps({ timeout: 200, limit: 1 })
+      yield* tick
+      assert.isFalse(expanded())
+      yield* wait
+      assert.isTrue(byId("t5")!.hasAttribute("data-ending-style"))
+    }))
+
+  it.effect("a swipe that snaps back isn't a tap, and a press in a closed shadow root's stack stays inside", () =>
+    Effect.gen(function*() {
+      const { byId, host, region } = yield* mountPage(200, {
+        shadow: true,
+        swipeDirections: ["right"]
+      })
+      const expanded = () => region.hasAttribute("data-expanded")
+      byId("post")!.click()
+      byId("complete")!.click()
+      byId("post")!.click()
+      yield* tick
+      // Inject a click after a short swipe to verify it cannot expand the stack.
+      const t2 = byId("t2")!
+      drag(t2, 7, 1)
+      release(t2, 7)
+      t2.click()
+      yield* tick
+      assert.isFalse(expanded())
+
+      tap(t2)
+      yield* tick
+      assert.isTrue(expanded())
+      // Outside a closed shadow root, a browser shows the host as the target
+      // and leaves the shadow tree out of the path. happy-dom doesn't.
+      const t1 = byId("t1")!
+      const down = new PointerEvent("pointerdown", {
+        pointerType: "touch",
+        bubbles: true,
+        composed: true
+      })
+      const inside = () => (down.currentTarget as Node | null)?.getRootNode?.() instanceof ShadowRoot
+      Object.defineProperties(down, {
+        target: { get: () => inside() ? t1 : host },
+        composedPath: {
+          value: () => {
+            const path = Event.prototype.composedPath.call(down)
+            return inside() ? path : path.slice(path.indexOf(host))
+          }
+        }
+      })
+      t1.dispatchEvent(down)
+      yield* tick
+      assert.isTrue(expanded())
     }))
 
   it.effect("a drag writes its movement and pauses the timers, and a release at 40px or 0.5px/ms in an allowed direction dismisses", () =>
