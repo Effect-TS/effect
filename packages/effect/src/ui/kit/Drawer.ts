@@ -208,6 +208,7 @@ import {
   isHTMLElement,
   onPath,
   onRange,
+  pathTo,
   registerProperties
 } from "./internal/dom.ts"
 import { popupAttribute, trackKeyboard, TrackKeyboardArgs } from "./internal/drawerKeyboard.ts"
@@ -766,17 +767,14 @@ const scrollable = (element: HTMLElement, horizontal: boolean): boolean => {
     scrollMetrics(element, horizontal).max > 0
 }
 
-// From the composed path, so a scroller in an open shadow root counts.
 const scrollableAncestor = (
   event: Event,
   root: HTMLElement,
   horizontal: boolean
-): HTMLElement | null => {
-  const path = event.composedPath()
-  return path.slice(0, path.indexOf(root)).find(
-    (node): node is HTMLElement => isHTMLElement(node) && scrollable(node, horizontal)
+): HTMLElement | null =>
+  pathTo(event, root).find(
+    (node): node is HTMLElement => node !== root && isHTMLElement(node) && scrollable(node, horizontal)
   ) ?? null
-}
 
 const scrollTargetOf = (
   event: Event,
@@ -963,12 +961,10 @@ const TrackSwipe = Mount.makeStream(
             ? [args.direction, opposite[args.direction]]
             : [args.direction]
         const snapDown = () => args.snapping && args.direction === "down"
-        const inOwn = (target: EventTarget | null): Element | null => {
+        const inOwn = (target: EventTarget | null): boolean => {
           const element = elementOf(target)
           return element !== null && node.contains(element) &&
-              element.closest(dialogPortal) === portal()
-            ? element
-            : null
+            element.closest(dialogPortal) === portal()
         }
         const viewport = (): HTMLElement | null => {
           const found = node.parentElement?.closest<HTMLElement>(
@@ -1156,11 +1152,9 @@ const TrackSwipe = Mount.makeStream(
           if (!args.dismissed) return rest()
           if (args.open) takeBack()
         }
-        const canStart = (target: EventTarget | null): Element | null =>
+        const canStart = (target: EventTarget | null): boolean =>
           args.open && args.enabled && !args.area && gesture === null &&
-            pending === null
-            ? inOwn(target)
-            : null
+          pending === null && inOwn(target)
         const begin = (
           point: Point,
           time: number,
@@ -1192,7 +1186,7 @@ const TrackSwipe = Mount.makeStream(
             event.defaultPrevented
           ) return
           if (
-            canStart(event.target) === null ||
+            !canStart(event.target) ||
             onPath(event, node, noSwipe + ",[" + contentAttribute + "]") ||
             scrollableAncestor(event, node, isHorizontal(args.direction)) !==
               null
@@ -1221,8 +1215,7 @@ const TrackSwipe = Mount.makeStream(
           }
           const first = event.touches[0]
           if (
-            first === undefined || canStart(event.target) === null ||
-            onRange(event)
+            first === undefined || !canStart(event.target) || onRange(event)
           ) return
           const horizontal = isHorizontal(args.direction)
           const cross = "[" + ignoreAttribute + "=\"" +
