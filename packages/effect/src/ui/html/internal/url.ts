@@ -4,9 +4,6 @@ import { isCustomTag } from "./elements.ts"
 // oxlint-disable-next-line no-control-regex
 const ignored = /[\u0000-\u0020]/g
 const schemePattern = /^[a-zA-Z][a-zA-Z0-9+.-]*$/
-const asciiUpper = /[A-Z]/g
-
-const toLower = (char: string): string => char.toLowerCase()
 
 /**
  * The lowercase scheme of `url`, ignoring ASCII controls and spaces, or
@@ -47,7 +44,8 @@ const properties: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Whether `value` is blocked for the normalized attribute `name` of `tag`.
+ * Whether `value` is blocked for attribute `name` of `tag`, matched
+ * case-insensitively: SVG names keep their case, but the HTML parser folds it.
  * Animation checks do not depend on `attributeName`, which can change
  * independently of the value.
  *
@@ -58,8 +56,7 @@ export const blockedAttribute = (
   name: string,
   value: string
 ): boolean => {
-  // Fold ASCII case: SVG attributes preserve spelling while the HTML parser folds them.
-  const lower = name.replace(asciiUpper, toLower)
+  const lower = name.toLowerCase()
   return attributes.has(lower)
     ? isScript(value)
     : lower === "values"
