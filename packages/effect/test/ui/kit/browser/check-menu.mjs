@@ -74,6 +74,30 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     keyboard
   )
 
+  const mixed = await focusRings(page, url + "menu.html", [
+    () => page.locator("#menu").click(),
+    () => banana().hover(),
+    () => page.keyboard.press("Enter")
+  ])
+  expect(
+    ringed(mixed, true).includes("#first"),
+    "Pressing Enter on a hovered menu item shows a focus ring in the dialog it opens",
+    mixed
+  )
+
+  const hovered = await focusRings(page, url + "menu.html", [
+    () => page.locator("#menu").click(),
+    () => page.keyboard.press("ArrowDown"),
+    () => banana().hover(),
+    // A scripted click opens the dialog without a pointerdown that would clear keyboard input.
+    () => page.evaluate(() => document.getElementById("pick").click())
+  ])
+  expect(
+    ringed(hovered, false).includes("#first"),
+    "Hovering after keyboard navigation leaves focus ringless in a dialog opened from state",
+    hovered
+  )
+
   // An autofocus element starts with the browser's ring, which has to be
   // dropped. A text field keeps its ring however focus reached it.
   const apple = () => page.getByRole("menuitem", { name: "Apple" })

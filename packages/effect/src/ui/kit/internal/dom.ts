@@ -118,16 +118,32 @@ export const focusVisible = (element: Element): boolean => {
   }
 }
 
+// Chromium keeps focus set with `focusVisible: false` ringless after a key press,
+// so track keyboard input separately. Ringless focus must go through `focusWith`
+// to install these listeners and clear keyboard input on hover without a press.
+const lastInput = perDocument((document) => {
+  const state = { keyboard: false }
+  document.addEventListener("keydown", (event) => {
+    if (!(event.ctrlKey || event.altKey || event.metaKey)) state.keyboard = true
+  }, true)
+  document.addEventListener("pointerdown", () => {
+    state.keyboard = false
+  }, true)
+  return state
+})
+
 // Chromium can retain keyboard focus rings after a pointer press that does not
 // move focus. Use the interaction method when known; otherwise preserve the
-// absence of a ring on the focused element and leave other cases to the browser.
+// absence of a ring on the focused element until a key is pressed, and leave
+// other cases to the browser.
 export const ringFor = (
   method: string | null,
   from: Element | null
 ): boolean | undefined => {
   if (method !== null) return method === "keyboard"
   from = deepest(from)
-  return from !== null && from.matches(":focus") && !focusVisible(from)
+  return from !== null && from.matches(":focus") && !focusVisible(from) &&
+      !lastInput(from.ownerDocument).keyboard
     ? false
     : undefined
 }
@@ -150,7 +166,10 @@ export const safeRing = (
 export const focusWith = (
   element: HTMLElement,
   focusVisible: boolean | undefined
-): void => element.focus({ preventScroll: true, focusVisible } as FocusOptions)
+): void => {
+  if (focusVisible === false) lastInput(element.ownerDocument).keyboard = false
+  element.focus({ preventScroll: true, focusVisible } as FocusOptions)
+}
 
 export const focusableSelector =
   "a[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]:not([contenteditable=\"false\"])"
