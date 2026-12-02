@@ -4,9 +4,8 @@ import * as Path from "node:path"
 
 const root = Path.resolve(import.meta.dirname, "../../..")
 
-// The screens are examples/ui/native's. Metro serves the workspace's sources, and
-// resolves React Native from this app for all of them: the workspace's own
-// React Native is a later version than react-native-macos tracks.
+// Resolve React Native from this app: the workspace version is newer
+// than react-native-macos supports.
 export default NativeMetro.withEffectUi(
   mergeConfig(getDefaultConfig(import.meta.dirname), {
     watchFolders: [root],

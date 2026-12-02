@@ -1,6 +1,4 @@
-// Every export of this module is a component, so an edit to it swaps in
-// place in the dev client and keeps the stack, the count, the name and the
-// list.
+// Keep exports component-only so Fast Refresh preserves state.
 import {
   Animation,
   Image,
@@ -152,7 +150,6 @@ export const Home = Native.component({
     ClickedReset: ($) => $.evolve({ count: 0, name: "", notes: "" }),
     ChangedName: ($, { value }) => $.evolve({ name: value }),
     ChangedNotes: ($, { value }) => $.evolve({ notes: value }),
-    // New rows fade in as the list makes room for them.
     ClickedAdd: ($) =>
       $.evolve({
         items: (
@@ -394,7 +391,6 @@ const AppMessage = UiSchema.TaggedEnum({
   Navigated: { navigation: RouterStack.Navigation(AppRoute) }
 })
 
-// The root: the stack of screens the Router has opened.
 export const App = Native.component({
   name: "App",
   props: Schema.Struct({
@@ -418,7 +414,6 @@ export const App = Native.component({
   view: (h, stack) =>
     Stack(h, {
       entries: stack,
-      // Each screen needs only what the Router provides.
       screen: (s, { route }): Native.NoTextInput<never, Router.Services> =>
         AppRoute.match(route, {
           Home: () => Home(s, { key: "home", props: { backdrop: h.props.backdrop } }),

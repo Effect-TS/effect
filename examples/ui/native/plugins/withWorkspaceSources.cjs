@@ -1,7 +1,5 @@
-// Gradle bundles a release build again only when the bundle task's inputs
-// change, and React Native's inputs stop at this app's directory. This config
-// plugin adds the sources of the workspace packages the app links, so editing
-// one of them makes the next `assembleRelease` bundle again.
+// Include linked workspace sources in Gradle's bundle inputs so changes
+// outside this app trigger a release rebuild.
 const { withAppBuildGradle } = require("expo/config-plugins")
 const Fs = require("node:fs")
 const Path = require("node:path")
@@ -9,8 +7,6 @@ const Path = require("node:path")
 const begin = "// @generated begin withWorkspaceSources"
 const end = "// @generated end withWorkspaceSources"
 
-// Packages linked from outside any node_modules, following their
-// dependencies and peer dependencies.
 const workspacePackages = (directory, found = new Set()) => {
   const manifest = JSON.parse(
     Fs.readFileSync(Path.join(directory, "package.json"), "utf8")

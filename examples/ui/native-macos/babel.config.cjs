@@ -1,5 +1,5 @@
-// As examples/ui/native/babel.config.cjs, for React Native's own preset. It
-// doesn't compile `export * as`, which the kit's index uses.
+// Strip workspace TypeScript before React Native's Flow transform.
+// The kit's `export * as` also needs a separate transform.
 module.exports = (api) => {
   api.cache(true)
   const preset = require.resolve("@react-native/babel-preset")

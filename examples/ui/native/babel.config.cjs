@@ -1,7 +1,5 @@
-// Metro compiles the workspace's TypeScript sources here, where a published
-// app gets compiled JavaScript. babel-preset-expo runs Flow's type stripper
-// on every file, which rejects TypeScript's `declare` class fields, so
-// TypeScript's own is run first.
+// Strip workspace TypeScript before Expo's Flow transform, which rejects
+// TypeScript `declare` class fields.
 module.exports = (api) => {
   api.cache(true)
   const preset = require.resolve("babel-preset-expo", {

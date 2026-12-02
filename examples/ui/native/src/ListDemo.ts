@@ -1,5 +1,3 @@
-// A long list on `VirtualList`: 10,000 rows of mixed heights in sections,
-// with jumps, rows added at either end and rows that grow.
 import { Pressable, VirtualList } from "@effect/ui-native/kit"
 import * as Native from "@effect/ui-native/Native"
 import * as Schema from "effect/Schema"
@@ -18,8 +16,7 @@ type Message = typeof Message.Type
 
 const section = 100
 
-// `keys` and `sticky` are kept in the model, so the list sees the same
-// arrays until the rows change.
+// Store `keys` and `sticky` in the model to preserve array identity until rows change.
 const rowsOf = (first: number, count: number) => {
   const rows = Array.from({ length: count }, (_, i) => first + i)
   return {
