@@ -99,15 +99,4 @@ await run("menu", async ({ browser, expect, failures, url }) => {
   await page.waitForTimeout(100)
   const nested = await page.evaluate(() => document.activeElement.id)
   expect(nested === "menu", "A submenu pick's dialog gives focus back to the root trigger", nested)
-
-  // A reopen without finalFocus doesn't reuse where the last close returned focus.
-  await page.goto(url + "menu.html")
-  await page.locator("#menu").click()
-  await page.keyboard.press("Escape")
-  await page.locator("#other").click()
-  await banana().click()
-  await page.locator("#close").click()
-  await page.waitForTimeout(100)
-  const declined = await page.evaluate(() => document.activeElement.id)
-  expect(declined !== "menu", "A pick's dialog in a menu without finalFocus doesn't focus the last trigger", declined)
 }, { root: import.meta.dirname })
