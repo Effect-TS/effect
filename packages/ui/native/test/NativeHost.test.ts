@@ -841,5 +841,19 @@ describe("NativeHost", () => {
     }
     host.commit!()
     assert.deepStrictEqual(fabric.committed()[0]!.props, {})
+
+    const scroll = host.createElement("scroll", {})
+    host.setProp(scroll, "contentContainerStyle", { backgroundImage: image })
+    host.insertBefore(root, scroll, undefined)
+    host.commit!()
+    const inner = () => FakeFabric.find(fabric.committed(), FakeFabric.byName("RCTScrollContentView"))!
+    assert.deepStrictEqual(inner().props, {
+      collapsable: false,
+      experimental_backgroundImage: image
+    })
+
+    host.setProp(scroll, "contentContainerStyle", {})
+    host.commit!()
+    assert.deepStrictEqual(inner().props, { collapsable: false })
   })
 })

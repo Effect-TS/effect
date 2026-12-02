@@ -1,5 +1,6 @@
 import type { ScrollPayload, ViewHost, ViewKind } from "../Native.ts"
 import type { NativeNode } from "../NativeHost.ts"
+import { experimentalProps } from "./node.ts"
 
 const horizontal = (n: NativeNode, host: ViewHost): boolean => host.os === "android" && n.props.horizontal === true
 
@@ -88,9 +89,9 @@ const scroll: ViewKind = {
       const style = (value ?? {}) as Record<string, unknown>
       contentStyles.set(n, style)
       for (const key in was) {
-        if (!(key in style)) host.set(n.inner!, key, undefined)
+        if (!(key in style)) host.set(n.inner!, experimentalProps.get(key) ?? key, undefined)
       }
-      for (const key in style) host.set(n.inner!, key, style[key])
+      for (const key in style) host.set(n.inner!, experimentalProps.get(key) ?? key, style[key])
       direction(n, host)
     },
     keyboardShouldPersistTaps: (n, value) => persistTaps.set(n, value),
@@ -198,16 +199,6 @@ const input: ViewKind = {
   }
 }
 
-// React Native 0.83 reads only the `experimental_` names; 0.88 reads the plain
-// names and still accepts `experimental_`. Remove these setters once the peer
-// floor moves above 0.83.
-const experimental = (
-  name: string
-): readonly [string, (node: NativeNode, value: unknown, host: ViewHost) => void] => [
-  name,
-  (n, value, host) => host.set(n, "experimental_" + name, value)
-]
-
 /**
  * Setters for props any element takes, added by kit modules such as
  * `Animation`, so the host carries none of their code.
@@ -217,12 +208,12 @@ const experimental = (
 export const props = new Map<
   string,
   (node: NativeNode, value: unknown, host: ViewHost) => void
->([
-  experimental("backgroundImage"),
-  experimental("backgroundSize"),
-  experimental("backgroundPosition"),
-  experimental("backgroundRepeat")
-])
+>(
+  Array.from(experimentalProps, ([from, to]) => [
+    from,
+    (n, value, host) => host.set(n, to, value)
+  ])
+)
 
 /** Called after every commit, by kit modules that follow nodes. @internal */
 export const commits = new Set<(host: ViewHost) => void>()
