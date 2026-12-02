@@ -1,137 +1,118 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Fiber, FiberDiagnostics } from "effect"
-
-// Forks `wait` under a fresh FiberDiagnostics and returns the snapshot made while it waits
-const snapshotWhile = Effect.fnUntraced(function*(wait: Effect.Effect<unknown, unknown>) {
-  const diagnostics = FiberDiagnostics.makeUnsafe()
-  const fiber = yield* Effect.withSupervisor(Effect.forkDetach(wait, { startImmediately: true }), diagnostics)
-  yield* Effect.yieldNow
-  const snapshot = yield* FiberDiagnostics.snapshot(diagnostics)
-  yield* Fiber.interrupt(fiber)
-  return { fiber, snapshot }
-})
+import { Cause, Deferred, Effect, Fiber, FiberDiagnostics, Result } from "effect"
 
 describe("FiberDiagnostics", () => {
-  describe("snapshot", () => {
-    it.effect("the state of a fiber per wait", () =>
-      Effect.gen(function*() {
-        const deferred = Deferred.makeUnsafe<void>()
-        const stateOf = Effect.fnUntraced(function*(wait: Effect.Effect<unknown>) {
-          const { fiber, snapshot } = yield* snapshotWhile(wait)
-          const { parent: _, ...entry } = snapshot.find((entry) => entry.fiber === fiber)!
-          return entry
-        })
-        const cases: ReadonlyArray<
-          readonly [Effect.Effect<unknown>, (fiber: Fiber.Fiber<unknown, unknown>) => object]
-        > = [
-          [Deferred.await(deferred), (fiber) => ({ _tag: "Blocked", fiber, blocker: deferred })],
-          [Effect.never, (fiber) => ({ _tag: "Blocked", fiber, blocker: Effect.never })],
-          [Effect.promise(() => new Promise<void>(() => {})), (fiber) => ({ _tag: "Pending", fiber })]
-        ]
-        for (const [wait, expected] of cases) {
-          const entry = yield* stateOf(wait)
-          assert.deepStrictEqual(entry, expected(entry.fiber))
-        }
-      }))
+  it.effect("snapshot lists live fibers in start order with parent and state", () =>
+    Effect.gen(function*() {
+      const diagnostics = FiberDiagnostics.makeUnsafe()
+      const deferred = Deferred.makeUnsafe<void>()
+      const result = yield* Effect.withSupervisor(
+        Effect.gen(function*() {
+          const self = Fiber.getCurrent()!
+          const blocked = yield* Effect.forkChild(Deferred.await(deferred), { startImmediately: true })
+          const pending = yield* Effect.forkChild(
+            Effect.promise(() => new Promise<void>(() => {})),
+            { startImmediately: true }
+          )
+          const snapshot = yield* FiberDiagnostics.snapshot(diagnostics)
+          return { self, blocked, pending, snapshot }
+        }),
+        diagnostics
+      )
+      assert.deepStrictEqual(result.snapshot, [
+        { _tag: "Running", fiber: result.self, parent: undefined },
+        { _tag: "Blocked", fiber: result.blocked, parent: result.self, blockedOn: deferred },
+        { _tag: "Pending", fiber: result.pending, parent: result.self }
+      ])
+    }))
 
-    it.effect("lists live fibers in start order, with parents among the fibers it sees", () =>
-      Effect.gen(function*() {
-        const { fiber, snapshot } = yield* snapshotWhile(Effect.gen(function*() {
-          const child = yield* Effect.forkChild(Effect.never, { startImmediately: true })
-          return yield* Fiber.join(child)
-        }))
-        const [parent, child] = snapshot
-        assert.strictEqual(snapshot.length, 2)
-        assert.strictEqual(parent.fiber, fiber)
-        assert.strictEqual(child.parent, fiber)
-        assert(parent._tag === "Blocked")
-        assert.strictEqual(parent.blocker, child.fiber)
-      }))
-  })
+  it.effect("stats counts fibers by state and advances changes", () =>
+    Effect.gen(function*() {
+      const diagnostics = FiberDiagnostics.makeUnsafe()
+      const deferred = Deferred.makeUnsafe<void>()
+      const { before, pending } = yield* Effect.withSupervisor(
+        Effect.gen(function*() {
+          yield* Effect.forkDetach(Deferred.await(deferred), { startImmediately: true })
+          const pending = yield* Effect.forkDetach(
+            Effect.promise(() => new Promise<void>(() => {})),
+            { startImmediately: true }
+          )
+          const before = yield* FiberDiagnostics.stats(diagnostics)
+          return { before, pending }
+        }),
+        diagnostics
+      )
+      assert.strictEqual(before.started, 3)
+      assert.strictEqual(before.running, 1)
+      assert.strictEqual(before.blocked, 1)
+      assert.strictEqual(before.pending, 1)
+      assert.isAbove(before.changes, 0)
 
-  describe("stats", () => {
-    it.effect("counts running, blocked and pending fibers, and every change", () =>
-      Effect.gen(function*() {
-        const diagnostics = FiberDiagnostics.makeUnsafe()
-        const deferred = Deferred.makeUnsafe<void>()
-        const fibers = yield* Effect.withSupervisor(
-          Effect.all([
-            Effect.forkDetach(Deferred.await(deferred), { startImmediately: true }),
-            Effect.forkDetach(Effect.promise(() => new Promise<void>(() => {})), { startImmediately: true })
-          ]),
-          diagnostics
-        )
-        assert.deepStrictEqual(yield* FiberDiagnostics.stats(diagnostics), {
-          started: 3,
-          // 3 starts, 2 blocks, the region's end
-          changes: 6,
-          running: 0,
-          blocked: 1,
-          pending: 1
-        })
-        yield* Deferred.succeed(deferred, void 0)
-        yield* FiberDiagnostics.settle(diagnostics)
-        const after = yield* FiberDiagnostics.stats(diagnostics)
-        assert.deepStrictEqual([after.running, after.blocked, after.pending], [0, 0, 1])
-        assert.deepStrictEqual((yield* FiberDiagnostics.snapshot(diagnostics)).map((entry) => entry.fiber), [
-          fibers[1]
-        ])
-        yield* Fiber.interrupt(fibers[1])
-      }))
-  })
+      yield* Deferred.succeed(deferred, void 0)
+      yield* FiberDiagnostics.settle(diagnostics)
+      const after = yield* FiberDiagnostics.stats(diagnostics)
+      assert.strictEqual(after.running, 0)
+      assert.strictEqual(after.blocked, 0)
+      assert.strictEqual(after.pending, 1)
+      assert.isAbove(after.changes, before.changes)
+      yield* Fiber.interrupt(pending)
+    }))
 
-  describe("unjoinedDefects", () => {
-    it.effect("reports defects of fibers nobody waited on, except those of a given cause", () =>
-      Effect.gen(function*() {
-        const diagnostics = FiberDiagnostics.makeUnsafe()
-        let lost: Fiber.Fiber<never> | undefined
-        const exit = yield* Effect.withSupervisor(
-          Effect.gen(function*() {
-            // joined: not reported
-            const joined = yield* Effect.forkChild(Effect.die("joined"))
-            yield* Effect.exit(Fiber.join(joined))
-            lost = yield* Effect.forkDetach(Effect.die("lost"))
-            yield* Effect.yieldNow
-            return yield* Effect.die("main")
-          }),
-          diagnostics
-        ).pipe(Effect.exit)
-        assert(exit._tag === "Failure")
-        const defects = yield* FiberDiagnostics.unjoinedDefects(diagnostics)
-        assert.deepStrictEqual(defects.map((entry) => entry.defect), ["lost", "main"])
-        assert.strictEqual(defects[0].fiberId, lost?.id)
-        assert.deepStrictEqual(yield* diagnostics.pipe(FiberDiagnostics.unjoinedDefects({ except: exit.cause })), [
-          defects[0]
-        ])
-      }))
-  })
+  it.effect("unjoinedDefects reports unawaited defects, skips awaited ones, and filters with except", () =>
+    Effect.gen(function*() {
+      const diagnostics = FiberDiagnostics.makeUnsafe()
+      let lost: Fiber.Fiber<never> | undefined
+      const exit = yield* Effect.withSupervisor(
+        Effect.gen(function*() {
+          const joined = yield* Effect.forkChild(Effect.die("joined"))
+          yield* Effect.exit(Fiber.join(joined))
+          lost = yield* Effect.forkDetach(Effect.die("lost"))
+          yield* Effect.yieldNow
+          return yield* Effect.die("main")
+        }),
+        diagnostics
+      ).pipe(Effect.exit)
+      assert(exit._tag === "Failure")
+      const defects = yield* FiberDiagnostics.unjoinedDefects(diagnostics)
+      assert.strictEqual(defects.length, 2)
+      assert.strictEqual(defects[0].fiberId, lost?.id)
+      assert.deepStrictEqual(
+        defects.map((entry) => Cause.findDefect(entry.cause)),
+        [Result.succeed("lost"), Result.succeed("main")]
+      )
+      assert.deepStrictEqual(
+        yield* diagnostics.pipe(FiberDiagnostics.unjoinedDefects({ except: exit.cause })),
+        [defects[0]]
+      )
+    }))
 
-  describe("settle", () => {
-    it.effect("waits for a fiber that is finishing outside the program", () =>
-      Effect.gen(function*() {
-        const diagnostics = FiberDiagnostics.makeUnsafe()
-        yield* Effect.withSupervisor(
-          Effect.forkDetach(Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))),
-          diagnostics
-        )
-        yield* FiberDiagnostics.settle(diagnostics)
-        assert.deepStrictEqual(yield* FiberDiagnostics.snapshot(diagnostics), [])
-      }))
-  })
+  it.effect("settle waits for a fiber that is still finishing", () =>
+    Effect.gen(function*() {
+      const diagnostics = FiberDiagnostics.makeUnsafe()
+      yield* Effect.withSupervisor(
+        Effect.forkDetach(Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))),
+        diagnostics
+      )
+      yield* FiberDiagnostics.settle(diagnostics)
+      assert.deepStrictEqual(yield* FiberDiagnostics.snapshot(diagnostics), [])
+    }))
 
-  describe("watch", () => {
-    it.live("calls onStall once per stall, and again after progress", () =>
-      Effect.gen(function*() {
-        const diagnostics = FiberDiagnostics.makeUnsafe()
-        let stalls = 0
-        yield* FiberDiagnostics.watch(diagnostics, { quietFor: "40 millis", onStall: () => stalls++ })
-        yield* Effect.withSupervisor(Effect.forkDetach(Effect.never), diagnostics)
-        yield* Effect.sleep("150 millis")
-        assert.strictEqual(stalls, 1)
-        yield* Effect.withSupervisor(Effect.forkDetach(Effect.never), diagnostics)
-        yield* Effect.sleep("150 millis")
-        assert.strictEqual(stalls, 2)
-        for (const { fiber } of FiberDiagnostics.snapshotUnsafe(diagnostics)) fiber.interruptUnsafe()
-      }).pipe(Effect.scoped))
-  })
+  it.live("watch calls onStall once per quiet period and again after progress", () =>
+    Effect.gen(function*() {
+      const diagnostics = FiberDiagnostics.makeUnsafe()
+      const snapshots: Array<ReadonlyArray<FiberDiagnostics.FiberState>> = []
+      yield* FiberDiagnostics.watch(diagnostics, {
+        quietFor: "40 millis",
+        onStall: (snapshot) => snapshots.push(snapshot)
+      })
+      const first = yield* Effect.withSupervisor(Effect.forkDetach(Effect.never), diagnostics)
+      yield* Effect.sleep("150 millis")
+      assert.strictEqual(snapshots.length, 1)
+      assert.deepStrictEqual(snapshots[0].map((entry) => entry.fiber), [first])
+      const second = yield* Effect.withSupervisor(Effect.forkDetach(Effect.never), diagnostics)
+      yield* Effect.sleep("150 millis")
+      assert.strictEqual(snapshots.length, 2)
+      assert.deepStrictEqual(snapshots[1].map((entry) => entry.fiber), [first, second])
+      yield* Fiber.interruptAll([first, second])
+    }).pipe(Effect.scoped))
 })

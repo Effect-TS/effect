@@ -790,7 +790,7 @@ export * as SubscriptionRef from "./SubscriptionRef.ts"
 
 /**
  * @stability experimental
- * @since 4.2.1
+ * @since 4.1.2
  */
 export * as Supervisor from "./Supervisor.ts"
 

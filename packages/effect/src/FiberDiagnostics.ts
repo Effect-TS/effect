@@ -1,7 +1,7 @@
 /**
  * Keeps track of what the fibers of a program are doing: which are alive,
  * who forked them, and what each blocked one waits on. It also counts every
- * change, so you can tell whether anything happened, and keeps the defects of
+ * change, so you can tell whether anything happened, and keeps the causes of
  * fibers that died while nobody waited on them.
  *
  * A `FiberDiagnostics` is a {@link Supervisor.Supervisor}: install it like
@@ -25,6 +25,18 @@
  * `Supervisor` module: `Effect.withSupervisor` around `main` sees the main
  * fiber and everything it forks.
  *
+ * **Reading a stall**
+ *
+ * {@link watch} proves one fact: no observed fiber started, blocked, unblocked
+ * or ended for at least `quietFor` of real time. It cannot prove that the
+ * program is stuck. Grade the stall from the snapshot it passes to `onStall`:
+ *
+ * | Snapshot once quiet | Meaning | Why it can't say more |
+ * |:--|:--|:--|
+ * | Any fiber `Running` | Busy | A long computation and a loop that only yields look the same. |
+ * | None `Running`, some `Pending` | Waiting on I/O, a timer or a promise | Slow and stuck look the same; it may still finish. |
+ * | All `Blocked` | No fiber can make progress on its own | A callback outside the fibers (for example `Stream.callback`, `Stream.fromEventListener`, or a `setTimeout` completing a `Deferred`) may still complete a `Queue` or `Deferred`. If none exists, this is a deadlock. Under `TestClock`, check `blockedOn` for a `TestClock` sleep latch. |
+ *
  * **Example** (Listing the fibers of a program on a signal)
  *
  * ```ts
@@ -39,9 +51,9 @@
  *     case "Pending":
  *       return "waits outside the program"
  *     case "Blocked":
- *       return Fiber.isFiber(entry.blocker)
- *         ? `waits for #${entry.blocker.id}`
- *         : `waits on ${Formatter.format(entry.blocker)}`
+ *       return Fiber.isFiber(entry.blockedOn)
+ *         ? `waits for #${entry.blockedOn.id}`
+ *         : `waits on ${Formatter.format(entry.blockedOn)}`
  *   }
  * }
  *
@@ -62,9 +74,20 @@
  * - It holds every live fiber, and so what each one waits on, until the
  *   fiber ends. A fiber blocked forever stays in {@link snapshot}, even when
  *   nothing else refers to it.
- * - A defect counts as unjoined when no fiber it sees was waiting on the
- *   fiber when it died. A join after the death doesn't block, so it isn't
- *   seen: such a defect is reported although it was joined.
+ * - A fiber's defect counts as unjoined when it ends with at least one `Die`
+ *   and no observed fiber was blocked on it at that moment (`Fiber.join`,
+ *   `await`, `joinAll`, `awaitAll`, `race`, or a concurrent `forEach`). Typed
+ *   failures and interrupts never count.
+ * - A join after the fiber died returns its stored exit without blocking, so
+ *   it isn't seen and that defect is still listed. Waiting is also not
+ *   handling: a fiber that was awaited and whose exit was then ignored is not
+ *   listed.
+ * - The region's own fiber is always listed because its joiner sits outside
+ *   the region; pass `{ except: exit.cause }` to {@link unjoinedDefects} to
+ *   exclude it along with anything that reached the result.
+ * - Unjoined defect entries keep only `fiberId` and `cause` (never the fiber),
+ *   are retained until the `FiberDiagnostics` is dropped (reads do not clear
+ *   them), and are capped at the most recent 100.
  *
  * @stability experimental
  * @since 4.2.1
@@ -109,9 +132,9 @@ export interface FiberDiagnostics extends Supervisor.Supervisor, Pipeable, Inspe
  * it, when this `FiberDiagnostics` sees that fiber too.
  *
  * - {@link Running}: not waiting.
- * - {@link Blocked}: blocked by a `blocker` only the program itself can
- *   complete, such as a fiber, a Queue or a Deferred.
- * - {@link Pending}: waits for an operation outside the program to settle
+ * - {@link Blocked}: blocked on a `blockedOn` wait primitive such as a fiber,
+ *   a Queue or a Deferred.
+ * - {@link Pending}: waits for an untracked external operation to settle
  *   (I/O, a live timer, a promise).
  *
  * @stability experimental
@@ -134,13 +157,14 @@ export interface Running {
 }
 
 /**
- * A live fiber blocked by a `blocker` only the program itself can complete.
+ * A live fiber blocked on a known wait primitive.
  *
  * **Details**
  *
- * `blocker` is what it waits on, as the `Supervisor` module describes: a
+ * `blockedOn` is what it waits on, as the `Supervisor` module describes: a
  * fiber, a collection of fibers, a Queue, a Deferred, `Effect.never` and so
- * on.
+ * on. A callback outside the fibers can still complete primitives like a
+ * Queue or Deferred.
  *
  * @stability experimental
  * @category models
@@ -150,11 +174,11 @@ export interface Blocked {
   readonly _tag: "Blocked"
   readonly fiber: Fiber.Fiber<unknown, unknown>
   readonly parent: Fiber.Fiber<unknown, unknown> | undefined
-  readonly blocker: object
+  readonly blockedOn: object
 }
 
 /**
- * A live fiber waiting for an operation outside the program to settle: I/O,
+ * A live fiber waiting for an untracked external operation to settle: I/O,
  * a live timer, a promise. See {@link FiberState}.
  *
  * @stability experimental
@@ -177,8 +201,8 @@ export interface Pending {
  *   is the same as before, nothing happened in between.
  * - `running`: live {@link Running} fibers.
  * - `blocked`: live {@link Blocked} fibers. When it is the only nonzero
- *   count, nothing in the program can make progress unless something outside
- *   it does: a deadlock, if nothing outside it will.
+ *   count, no fiber can make progress on its own — it is a deadlock unless an
+ *   external callback completes one of the awaited primitives.
  * - `pending`: live {@link Pending} fibers.
  *
  * @stability experimental
@@ -194,8 +218,8 @@ export interface Stats {
 }
 
 /**
- * The defect of a fiber that died while no fiber a {@link FiberDiagnostics}
- * sees was waiting on it.
+ * The failure cause of a fiber that died with at least one defect while no
+ * fiber a {@link FiberDiagnostics} sees was waiting on it.
  *
  * @stability experimental
  * @category models
@@ -203,7 +227,7 @@ export interface Stats {
  */
 export interface UnjoinedDefect {
   readonly fiberId: number
-  readonly defect: unknown
+  readonly cause: Cause.Cause<unknown>
 }
 
 // -------------------------------------------------------------------------------------
@@ -225,9 +249,16 @@ export const isFiberDiagnostics = (u: unknown): u is FiberDiagnostics => Predica
 
 type AnyFiber = Fiber.Fiber<unknown, unknown>
 
+interface LiveRecord {
+  readonly fiber: AnyFiber
+  readonly parent: AnyFiber | undefined
+  tag: "Running" | "Blocked" | "Pending"
+  blockedOn: object | undefined
+}
+
 interface FiberDiagnosticsImpl extends FiberDiagnostics {
   // in start order
-  readonly live: Map<AnyFiber, FiberState>
+  readonly live: Map<AnyFiber, LiveRecord>
   readonly awaited: WeakSet<AnyFiber>
   readonly defects: Array<UnjoinedDefect>
   started: number
@@ -247,40 +278,38 @@ const Proto = {
   onStart(this: FiberDiagnosticsImpl, fiber: AnyFiber, parent: AnyFiber | undefined) {
     // a fiber forks while it runs: a forker it sees is live
     const seen = parent !== undefined && this.live.has(parent)
-    this.live.set(fiber, { _tag: "Running", fiber, parent: seen ? parent : undefined })
+    this.live.set(fiber, { fiber, parent: seen ? parent : undefined, tag: "Running", blockedOn: undefined })
     this.started++
     this.changes++
   },
   onEnd(this: FiberDiagnosticsImpl, fiber: AnyFiber, exit: Exit.Exit<unknown, unknown>) {
     if (!this.live.delete(fiber)) return
     this.changes++
-    if (exit._tag === "Success" || this.awaited.has(fiber)) return
-    for (const reason of exit.cause.reasons) {
-      if (!Cause.isDieReason(reason)) continue
-      if (this.defects.length === maxDefects) this.defects.shift()
-      this.defects.push({ fiberId: fiber.id, defect: reason.defect })
-    }
+    if (exit._tag === "Success" || this.awaited.has(fiber) || !Cause.hasDies(exit.cause)) return
+    if (this.defects.length === maxDefects) this.defects.shift()
+    this.defects.push({ fiberId: fiber.id, cause: exit.cause })
   },
   onBlock(this: FiberDiagnosticsImpl, fiber: AnyFiber, blockedOn: object | undefined) {
-    const entry = this.live.get(fiber)
-    if (entry === undefined) return
-    const { parent } = entry
-    this.live.set(
-      fiber,
-      blockedOn === undefined
-        ? { _tag: "Pending", fiber, parent }
-        : { _tag: "Blocked", fiber, parent, blocker: blockedOn }
-    )
-    this.changes++
-    if (Fiber.isFiber(blockedOn)) this.awaited.add(blockedOn)
-    else if (blockedOn !== undefined && isCollection(blockedOn)) {
-      for (const member of blockedOn) if (Fiber.isFiber(member)) this.awaited.add(member)
+    const record = this.live.get(fiber)
+    if (record === undefined) return
+    if (blockedOn === undefined) {
+      record.tag = "Pending"
+      record.blockedOn = undefined
+    } else {
+      record.tag = "Blocked"
+      record.blockedOn = blockedOn
+      if (Fiber.isFiber(blockedOn)) this.awaited.add(blockedOn)
+      else if (isCollection(blockedOn)) {
+        for (const member of blockedOn) if (Fiber.isFiber(member)) this.awaited.add(member)
+      }
     }
+    this.changes++
   },
   onUnblock(this: FiberDiagnosticsImpl, fiber: AnyFiber) {
-    const entry = this.live.get(fiber)
-    if (entry === undefined || entry._tag === "Running") return
-    this.live.set(fiber, { _tag: "Running", fiber, parent: entry.parent })
+    const record = this.live.get(fiber)
+    if (record === undefined || record.tag === "Running") return
+    record.tag = "Running"
+    record.blockedOn = undefined
     this.changes++
   }
 }
@@ -350,8 +379,23 @@ const impl = (self: FiberDiagnostics): FiberDiagnosticsImpl => self as FiberDiag
  * @category getters
  * @since 4.2.1
  */
-export const snapshotUnsafe = (self: FiberDiagnostics): ReadonlyArray<FiberState> =>
-  Array.from(impl(self).live.values())
+export const snapshotUnsafe = (self: FiberDiagnostics): ReadonlyArray<FiberState> => {
+  const states: Array<FiberState> = []
+  for (const record of impl(self).live.values()) {
+    switch (record.tag) {
+      case "Running":
+        states.push({ _tag: "Running", fiber: record.fiber, parent: record.parent })
+        break
+      case "Blocked":
+        states.push({ _tag: "Blocked", fiber: record.fiber, parent: record.parent, blockedOn: record.blockedOn! })
+        break
+      case "Pending":
+        states.push({ _tag: "Pending", fiber: record.fiber, parent: record.parent })
+        break
+    }
+  }
+  return states
+}
 
 /**
  * The live fibers it sees and what each one is doing, in the order they
@@ -368,7 +412,7 @@ export const snapshotUnsafe = (self: FiberDiagnostics): ReadonlyArray<FiberState
  *   yield* Effect.withSupervisor(Effect.forkDetach(Queue.take(queue)), diagnostics)
  *   yield* Effect.yieldNow
  *   const [taker] = yield* FiberDiagnostics.snapshot(diagnostics)
- *   return taker._tag === "Blocked" && taker.blocker === queue
+ *   return taker._tag === "Blocked" && taker.blockedOn === queue
  * })
  *
  * await Effect.runPromise(program) // => true
@@ -393,8 +437,8 @@ export const statsUnsafe = (self: FiberDiagnostics): Stats => {
   let running = 0
   let blocked = 0
   let pending = 0
-  for (const entry of live.values()) {
-    switch (entry._tag) {
+  for (const record of live.values()) {
+    switch (record.tag) {
       case "Running":
         running++
         break
@@ -419,14 +463,16 @@ export const statsUnsafe = (self: FiberDiagnostics): Stats => {
 export const stats = (self: FiberDiagnostics): Effect.Effect<Stats> => Effect.sync(() => statsUnsafe(self))
 
 /**
- * The defects of fibers that died while no fiber it sees was waiting on
- * them, now: the last 100.
+ * The causes of fibers that died with at least one defect while no fiber it
+ * sees was waiting on them, now: the last 100.
  *
  * **Details**
  *
- * `except` leaves out the defects a cause already carries, for example the
- * exit of the main fiber, which has its own report. A join after the fiber
- * died isn't seen (see the module documentation).
+ * Each entry holds the fiber's `fiberId` and full `cause` (suitable for
+ * `Cause.pretty`). `except` drops entries whose defects are all present in
+ * the given cause, for example the exit of the main fiber, which has its own
+ * report. Reads do not clear the list. A join after the fiber died isn't seen
+ * (see the module documentation).
  *
  * @stability experimental
  * @category getters
@@ -448,24 +494,30 @@ export const unjoinedDefectsUnsafe: {
   if (options?.except === undefined) return defects.slice()
   const held = new Set<unknown>()
   for (const reason of options.except.reasons) if (Cause.isDieReason(reason)) held.add(reason.defect)
-  return defects.filter((entry) => !held.has(entry.defect))
+  if (held.size === 0) return defects.slice()
+  return defects.filter((entry) => {
+    for (const reason of entry.cause.reasons) {
+      if (Cause.isDieReason(reason) && !held.has(reason.defect)) return true
+    }
+    return false
+  })
 })
 
 /**
- * The defects of fibers that died while no fiber it sees was waiting on
- * them. See {@link unjoinedDefectsUnsafe}.
+ * The causes of fibers that died with at least one defect while no fiber it
+ * sees was waiting on them. See {@link unjoinedDefectsUnsafe}.
  *
  * **Example** (Finding a defect nobody joined)
  *
  * ```ts import.meta.vitest
- * import { Effect, FiberDiagnostics } from "effect"
+ * import { Cause, Effect, FiberDiagnostics } from "effect"
  *
  * const program = Effect.gen(function*() {
  *   const diagnostics = yield* FiberDiagnostics.make()
  *   yield* Effect.withSupervisor(Effect.forkDetach(Effect.die("boom")), diagnostics)
  *   yield* FiberDiagnostics.settle(diagnostics)
  *   const defects = yield* FiberDiagnostics.unjoinedDefects(diagnostics)
- *   return defects.map((entry) => entry.defect)
+ *   return defects.map((entry) => Cause.squash(entry.cause))
  * })
  *
  * await Effect.runPromise(program) // => ["boom"]
@@ -530,8 +582,9 @@ export const settle: (self: FiberDiagnostics) => Effect.Effect<void> = Effect.fn
 )
 
 /**
- * Calls `onStall` once nothing has happened for `quietFor` while fibers are
- * alive: no fiber started, blocked, resumed or ended.
+ * Calls `onStall` with a {@link snapshot} once nothing has happened for
+ * `quietFor` while fibers are alive: no fiber started, blocked, resumed or
+ * ended.
  *
  * **Details**
  *
@@ -540,8 +593,8 @@ export const settle: (self: FiberDiagnostics) => Effect.Effect<void> = Effect.fn
  * when the program's scheduler or clock is what is stuck, and it doesn't keep
  * the process alive. It stops when the scope closes.
  *
- * A fiber computing without blocking is not something happening: a long
- * computation also counts as a stall.
+ * Quiet time alone does not prove a deadlock — grade the snapshot passed to
+ * `onStall` (see **Reading a stall** in the module documentation).
  *
  * **Example** (Listing the fibers once a program stops making progress)
  *
@@ -554,8 +607,8 @@ export const settle: (self: FiberDiagnostics) => Effect.Effect<void> = Effect.fn
  *   const diagnostics = yield* FiberDiagnostics.make()
  *   yield* FiberDiagnostics.watch(diagnostics, {
  *     quietFor: "30 seconds",
- *     onStall: (stalled) => {
- *       for (const entry of FiberDiagnostics.snapshotUnsafe(stalled)) {
+ *     onStall: (snapshot) => {
+ *       for (const entry of snapshot) {
  *         console.error(`#${entry.fiber.id} ${entry._tag}`)
  *       }
  *     }
@@ -571,15 +624,15 @@ export const settle: (self: FiberDiagnostics) => Effect.Effect<void> = Effect.fn
 export const watch: {
   (options: {
     readonly quietFor: Duration.Input
-    readonly onStall: (self: FiberDiagnostics) => void
+    readonly onStall: (snapshot: ReadonlyArray<FiberState>) => void
   }): (self: FiberDiagnostics) => Effect.Effect<void, never, Scope.Scope>
   (self: FiberDiagnostics, options: {
     readonly quietFor: Duration.Input
-    readonly onStall: (self: FiberDiagnostics) => void
+    readonly onStall: (snapshot: ReadonlyArray<FiberState>) => void
   }): Effect.Effect<void, never, Scope.Scope>
 } = dual(2, (self: FiberDiagnostics, options: {
   readonly quietFor: Duration.Input
-  readonly onStall: (self: FiberDiagnostics) => void
+  readonly onStall: (snapshot: ReadonlyArray<FiberState>) => void
 }): Effect.Effect<void, never, Scope.Scope> =>
   Effect.asVoid(Effect.acquireRelease(
     Effect.sync(() => {
@@ -595,7 +648,7 @@ export const watch: {
           stalled = false
         } else if (!stalled && tracker.live.size > 0 && Date.now() - since >= quietFor) {
           stalled = true
-          options.onStall(self)
+          options.onStall(snapshotUnsafe(self))
         }
       }, Math.max(10, Math.min(1000, quietFor / 4)))
       ;(handle as { unref?: () => void }).unref?.()
