@@ -635,11 +635,16 @@ const TrackDialog = Mount.makeStream(
       }
       let before = focusInside ? null : beforeOf(active)
       // Where a popup closing as this dialog opens meant to return focus from
-      // `before`, collected until the next frame, after the opening commit.
+      // `before`, collected until the next frame, after the opening commit,
+      // or until a reopen or disposal, as a removed iframe may skip the frame.
       let blockedBacks: Array<HTMLElement> = []
+      let stopCollecting = (): void => {}
       const collectBlocked = () => {
+        stopCollecting()
         blockedBacks = []
-        if (before !== null) frame(collectBlockedReturns(before, blockedBacks))
+        if (before === null) return
+        stopCollecting = collectBlockedReturns(before, blockedBacks)
+        frame(stopCollecting)
       }
       collectBlocked()
       const visited: Array<HTMLElement> = []
@@ -1105,6 +1110,7 @@ const TrackDialog = Mount.makeStream(
         () =>
           Effect.sync(() => {
             controller.abort()
+            stopCollecting()
             observer.disconnect()
             page.disconnect()
             release?.()
