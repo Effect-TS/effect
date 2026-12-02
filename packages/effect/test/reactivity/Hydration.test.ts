@@ -416,4 +416,23 @@ describe("Hydration", () => {
       render.dispose()
     }
   })
+
+  it("finds an intermediate serializable key across composed initialValueTarget wrappers", () => {
+    const inner = Atom.make(0).pipe(
+      Atom.withRefresh("1 hour"),
+      Atom.serializable({ key: "count", schema: Schema.Number })
+    )
+    const outer = inner.pipe(Atom.debounce("1 second"))
+    const registry = AtomRegistry.make()
+    try {
+      registry.setSerializable("count", 42)
+      assert.isTrue(registry.has(outer))
+      assert.isTrue(registry.preloadedSerializable.has("count"))
+      assert.strictEqual(registry.getNodes().size, 0)
+      assert.strictEqual(registry.get(outer), 42)
+      assert.isTrue(registry.has(outer))
+    } finally {
+      registry.dispose()
+    }
+  })
 })

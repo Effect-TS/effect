@@ -1803,19 +1803,11 @@ export const transform: {
         )
     )
     if (options?.initialValueTarget) {
-      ;(atom as Mutable<Atom<B>>).initialValueTarget = getInitialValueTarget(options.initialValueTarget)
+      ;(atom as Mutable<Atom<B>>).initialValueTarget = options.initialValueTarget
     }
     return atom
   }) as any
 )
-
-const getInitialValueTarget = <A>(atom: Atom<A>): Atom<A> => {
-  let target = atom
-  while (target.initialValueTarget) {
-    target = target.initialValueTarget
-  }
-  return target
-}
 
 /**
  * Maps the current value of an atom with a pure function.

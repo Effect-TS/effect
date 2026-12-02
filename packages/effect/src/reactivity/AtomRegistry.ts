@@ -424,26 +424,30 @@ class RegistryImpl implements AtomRegistry {
   }
 
   has(atom: Atom.Atom<any> | string): boolean {
-    const key = typeof atom === "string" ? atom : atomKey(atom)
-    if (typeof key === "string" && this.preloadedSerializable.has(key)) {
-      return true
-    }
-    const node = this.nodes.get(key)
-    if (node !== undefined) {
+    let current: Atom.Atom<any> | undefined
+    if (typeof atom === "string") {
+      if (this.preloadedSerializable.has(atom)) return true
+      const node = this.nodes.get(atom)
+      if (node === undefined) return false
       if ((node.state & NodeFlags.initialized) !== 0) return true
-      atom = node.atom
+      current = node.atom.initialValueTarget
+    } else {
+      current = atom
     }
-    if (typeof atom !== "string" && atom.initialValueTarget !== undefined) {
-      let target = atom.initialValueTarget
-      while (target.initialValueTarget !== undefined) {
-        target = target.initialValueTarget
-      }
-      const targetKey = atomKey(target)
-      if (typeof targetKey === "string" && this.preloadedSerializable.has(targetKey)) {
+    while (current !== undefined) {
+      const key = atomKey(current)
+      if (typeof key === "string" && this.preloadedSerializable.has(key)) {
         return true
       }
-      const targetNode = this.nodes.get(targetKey)
-      return targetNode !== undefined && (targetNode.state & NodeFlags.initialized) !== 0
+      const node = this.nodes.get(key)
+      if (node !== undefined) {
+        if ((node.state & NodeFlags.initialized) !== 0) return true
+        if (current.initialValueTarget === undefined && node.atom !== current) {
+          current = node.atom.initialValueTarget
+          continue
+        }
+      }
+      current = current.initialValueTarget
     }
     return false
   }
