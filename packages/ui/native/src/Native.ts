@@ -755,11 +755,14 @@ export interface ScrollProps extends ViewProps {
   /** Sends at most one `scroll` event per `ms` milliseconds. */
   readonly scrollEventThrottle?: number | undefined
   readonly keyboardShouldPersistTaps?: "never" | "handled" | "always" | undefined
+  /** iOS only. */
   readonly keyboardDismissMode?: "none" | "on-drag" | "interactive" | undefined
+  /** iOS and Android only. */
   readonly decelerationRate?: "fast" | "normal" | number | undefined
   readonly showsHorizontalScrollIndicator?: boolean | undefined
   readonly showsVerticalScrollIndicator?: boolean | undefined
   readonly scrollEnabled?: boolean | undefined
+  /** iOS and Android only. */
   readonly pagingEnabled?: boolean | undefined
   readonly contentOffset?: { readonly x: number; readonly y: number } | undefined
   readonly disableIntervalMomentum?: boolean | undefined
@@ -774,7 +777,7 @@ export interface ScrollProps extends ViewProps {
   readonly snapToStart?: boolean | undefined
   readonly snapToEnd?: boolean | undefined
   readonly snapToAlignment?: "start" | "center" | "end" | undefined
-  /** iOS and macOS only. */
+  /** iOS only. */
   readonly bounces?: boolean | undefined
   /** iOS and macOS only. */
   readonly alwaysBounceHorizontal?: boolean | undefined
