@@ -2426,19 +2426,19 @@ const argsEncoder = (ast: SchemaAST.AST): (args: unknown) => unknown => {
 // -----------------------------------------------------------------------------
 
 /**
- * A `Signal` that holds its value and is changed with `set`.
+ * A `Signal` whose value can be changed with `set`.
  *
  * @stability unstable
  * @category models
  * @since 4.2.0
  */
 export interface SettableSignal extends Signal {
-  /** Sets the value. Listeners run only when it changed. */
+  /** Updates the value and notifies listeners only if it changed. */
   readonly set: (value: boolean) => void
 }
 
 /**
- * Creates a `SettableSignal` that starts at `initial`, true by default.
+ * Creates a `SettableSignal` with an initial value of `true` unless specified.
  *
  * **When to use**
  *
@@ -2448,11 +2448,12 @@ export interface SettableSignal extends Signal {
  *
  * **Details**
  *
+ * - `get` returns the last value set, even without subscribers.
  * - Listeners run in subscription order.
- * - A `set` inside a listener is delivered after the current change has
- *   reached every listener.
- * - A listener unsubscribed during a change isn't called for it, and one
- *   subscribed during a change only sees later changes.
+ * - Changes made inside a listener are queued and delivered in order after
+ *   the current change.
+ * - Unsubscribing before a listener's turn skips that call. A listener
+ *   added during delivery only receives changes made after it subscribes.
  *
  * **Gotchas**
  *

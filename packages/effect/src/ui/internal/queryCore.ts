@@ -272,8 +272,7 @@ const makeSettableSignal = (
 export const makeSignal = (initial = true): Query.SettableSignal => makeSettableSignal(initial)
 
 /**
- * A settable signal for the test harnesses: `set` rethrows a listener's
- * error, so a failing listener fails the test where the value was set.
+ * A test-harness signal whose `set` rethrows listener errors synchronously.
  *
  * @internal
  */
