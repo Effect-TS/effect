@@ -316,22 +316,21 @@ export const focusFinal = (
 const blockedReturns = new WeakMap<Element, { back: HTMLElement; at: number }>()
 let blockedCount = 0
 
-/** Marks a dialog opening, for `takeBlockedReturn`. */
+/** Marks a dialog opening, for `blockedReturnOf`. */
 export const blockedSince = (): number => blockedCount
 
 /**
  * Where a closing popup meant to return focus from `element` after `since`,
  * when a modal dialog opened in the same render kept it there. The dialog
- * returns focus there on close instead. Taking it clears it.
+ * returns focus there on close instead. Reading leaves the entry for other
+ * dialogs of that opening; `since` keeps later openings from using it.
  */
-export const takeBlockedReturn = (
+export const blockedReturnOf = (
   element: Element | null,
   since: number
 ): HTMLElement | null => {
   const blocked = element === null ? undefined : blockedReturns.get(element)
-  if (blocked === undefined) return null
-  blockedReturns.delete(element!)
-  return blocked.at > since ? blocked.back : null
+  return blocked !== undefined && blocked.at > since ? blocked.back : null
 }
 
 type StyleName = Exclude<
