@@ -31,6 +31,8 @@ public enum EffectUIWindow {
 
   private static var windowStateKey: UInt8 = 0
   private static var blurMonitor: Any?
+  private static var closeObserver: NSObjectProtocol?
+  private static let blurWindows = NSHashTable<NSWindow>(options: [.weakMemory, .objectPointerPersonality])
 
   /// Configures a macOS window's backdrop, toolbar, and text-field blur.
   ///
@@ -92,19 +94,54 @@ public enum EffectUIWindow {
       state.savedAppearance = nil
     }
     applyToolbar(settings.toolbar, to: window, state: state)
-    state.blurOnOutsideClick = settings.blurOnOutsideClick
-    if settings.blurOnOutsideClick, blurMonitor == nil {
-      // One app-wide monitor; each window opts in through its state.
-      blurMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { event in
-        let consume = MainActor.assumeIsolated {
-          guard let window = event.window,
-            Self.existingWindowState(for: window)?.blurOnOutsideClick == true
-          else { return false }
-          return Self.endEditing(window, for: event)
-        }
-        return consume ? nil : event
+    setBlurOnOutsideClick(settings.blurOnOutsideClick, for: window)
+  }
+
+  private static func setBlurOnOutsideClick(_ enabled: Bool, for window: NSWindow) {
+    if enabled {
+      blurWindows.add(window)
+      installBlurMonitorIfNeeded()
+    } else {
+      blurWindows.remove(window)
+      removeBlurMonitorIfUnused()
+    }
+  }
+
+  private static func installBlurMonitorIfNeeded() {
+    guard blurMonitor == nil else { return }
+    // One shared local monitor while any window opts in; removed once none remain.
+    blurMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { event in
+      let consume = MainActor.assumeIsolated {
+        if Self.removeBlurMonitorIfUnused() { return false }
+        guard let window = event.window, Self.blurWindows.contains(window) else { return false }
+        return Self.endEditing(window, for: event)
+      }
+      return consume ? nil : event
+    }
+    closeObserver = NotificationCenter.default.addObserver(
+      forName: NSWindow.willCloseNotification,
+      object: nil,
+      queue: .main
+    ) { notification in
+      MainActor.assumeIsolated {
+        guard let window = notification.object as? NSWindow else { return }
+        Self.setBlurOnOutsideClick(false, for: window)
       }
     }
+  }
+
+  @discardableResult
+  private static func removeBlurMonitorIfUnused() -> Bool {
+    guard blurWindows.allObjects.isEmpty else { return false }
+    if let monitor = blurMonitor {
+      NSEvent.removeMonitor(monitor)
+      blurMonitor = nil
+    }
+    if let observer = closeObserver {
+      NotificationCenter.default.removeObserver(observer)
+      closeObserver = nil
+    }
+    return true
   }
 
   /// Undoes a modifier's window effects, unless another owner has taken over.
@@ -162,7 +199,6 @@ public enum EffectUIWindow {
       }
       if window.toolbar == nil {
         let bar = NSToolbar(identifier: "EffectUIWindowToolbar")
-        bar.showsBaselineSeparator = false
         window.toolbar = bar
         state.savedToolbar?.installedToolbar = bar
       }
@@ -231,7 +267,6 @@ private final class WindowState {
   }
 
   var owner: ObjectIdentifier?
-  var blurOnOutsideClick = false
   weak var backdropView: NSView?
   var savedAppearance: (isOpaque: Bool, backgroundColor: NSColor?)?
   var savedToolbar: SavedToolbar?
