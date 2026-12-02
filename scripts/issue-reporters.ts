@@ -3,12 +3,8 @@ import * as Fs from "node:fs"
 import * as Path from "node:path"
 
 /**
- * Appends a section to each package's new changelog entry that thanks the
- * people whose issues were fixed by maintainer-authored pull requests. External
- * pull request authors are already thanked by `@changesets/changelog-github`.
- *
- * Runs after `changeset version`. `changesets/action` uses the changelog
- * entry as the GitHub release body.
+ * Runs after `changeset version` and thanks the reporters of issues fixed by
+ * maintainer PRs in each new changelog entry, which becomes the GitHub release body.
  */
 
 const repo = "Effect-TS/effect"
@@ -31,8 +27,7 @@ export interface PullRequest {
   readonly issues: ReadonlyArray<Issue>
 }
 
-// The association depends on the token: a token without org access reports
-// members with private membership as `CONTRIBUTOR`.
+// Needs an org member's token: others see private members as `CONTRIBUTOR`
 const isMaintainer = (association: string) =>
   association === "OWNER" || association === "MEMBER" || association === "COLLABORATOR"
 
@@ -53,10 +48,6 @@ export const pullRequestNumbers = (changelog: string, version: string): Array<nu
   return [...new Set(Array.from(entry.matchAll(pattern), (match) => Number(match[1])))]
 }
 
-/**
- * Adds the reporter section to the changelog entry for `version`, using the
- * pull requests that entry references.
- */
 export const addReporterSection = (
   changelog: string,
   version: string,
@@ -135,7 +126,7 @@ const fetchPullRequest = async (number: number, graphql: Graphql): Promise<PullR
   }
 }
 
-// GitHub rejects more than 100 concurrent requests (secondary rate limit)
+// GitHub's secondary rate limit allows 100 concurrent requests
 const concurrency = 10
 
 /** Fetches each pull request with all pages of its closing issues. */

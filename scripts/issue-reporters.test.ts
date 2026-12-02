@@ -38,8 +38,7 @@ ${line(10961, "effect-bot")}
 
 ### Patch Changes
 `
-    // closingIssuesReferences as returned by GitHub, plus reporters that must be skipped:
-    // maintainers, the PR author, external PRs, other repositories, and PRs only linked from a description
+    // Real 4.1.7 data, plus issues that must be skipped
     const result = addReporterSection(
       changelog,
       "4.1.7",
