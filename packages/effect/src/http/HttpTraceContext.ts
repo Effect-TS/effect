@@ -6,9 +6,8 @@
  * HTTP clients use it to continue the current span across outgoing requests, and
  * server middleware uses it to parent request spans from upstream services.
  *
- * It also encodes and decodes the W3C `baggage` header, and holds the current
- * baggage in `CurrentBaggage`. `HttpMiddleware.baggage` reads it from
- * requests and `HttpClient.withBaggage` forwards it.
+ * Baggage propagation is opt-in: `HttpMiddleware.baggage` populates
+ * `CurrentBaggage` and `HttpClient.withBaggage` forwards it.
  *
  * @stability unstable
  * @since 4.0.0
@@ -190,8 +189,8 @@ export const w3c: FromHeaders = (headers) => {
  *
  * **Details**
  *
- * `value` is percent-decoded. `properties` is the raw text after the first
- * `;`, such as `ttl=30`, and is forwarded unchanged.
+ * `value` is decoded text. `properties` is the trimmed text after the first
+ * `;`, such as `ttl=30`; see `baggageToHeader` for encoding restrictions.
  *
  * @stability unstable
  * @category models
@@ -212,23 +211,18 @@ export interface BaggageEntry {
 export type Baggage = ReadonlyMap<string, BaggageEntry>
 
 /**
- * Context reference for the baggage of the current request.
- *
- * **When to use**
- *
- * Use to read propagated values, such as a tenant id, in handlers and business
- * logic without adding a service requirement.
+ * Context reference for current baggage, defaulting to an empty map.
  *
  * **Details**
  *
- * Defaults to an empty map. `HttpMiddleware.baggage` sets it from the incoming
- * `baggage` header, and `HttpClient.withBaggage` sends it with outgoing
- * requests.
+ * Read propagated values without adding a service requirement.
+ * `HttpMiddleware.baggage` sets the reference from incoming headers;
+ * `HttpClient.withBaggage` forwards it to outgoing requests.
  *
  * **Gotchas**
  *
- * Baggage is supplied by the caller and is not authenticated. Do not use its
- * values for authorization decisions without checking them separately.
+ * Baggage is untrusted caller input. Validate it independently before using it
+ * for authorization.
  *
  * **Example** (Reading baggage in a handler)
  *
@@ -256,10 +250,9 @@ export const CurrentBaggage = Context.Reference<Baggage>("effect/http/HttpTraceC
  *
  * **Details**
  *
- * Decoding never fails. Members without `=` or whose key is not a valid
- * token are skipped. Values are split on the first `=` and percent-decoded as
- * UTF-8, with invalid sequences replaced by U+FFFD and a stray `%` kept
- * literally. When a key repeats, the last value wins.
+ * Skips members without `=` or a valid token key. Splits on the first `=`
+ * and percent-decodes values as UTF-8, replacing invalid sequences with U+FFFD
+ * and preserving stray `%` characters. The last value wins for duplicate keys.
  *
  * **Example** (Decoding a baggage header)
  *
@@ -319,13 +312,12 @@ export const baggageToHeader = (self: Baggage): string => {
 
 // RFC 7230 token
 const token = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
-// Printable ASCII without `,`, so properties cannot add a member or break the header
+// Allow tabs and printable ASCII except commas, which would add a member.
 const validProperties = /^[\t\x20-\x2b\x2d-\x7e]+$/
 const percentEncoded = /(?:%[0-9A-Fa-f]{2})+/g
 const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true })
 
-// Each run of escapes is decoded as UTF-8 with U+FFFD for invalid bytes, which
-// `decodeURIComponent` would throw on.
+// Replace invalid UTF-8 with U+FFFD instead of throwing as decodeURIComponent does.
 const decodeValue = (value: string): string =>
   value.replace(
     percentEncoded,

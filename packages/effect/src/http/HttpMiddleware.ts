@@ -387,15 +387,13 @@ export const tracer: <E, R>(
  *
  * **Details**
  *
- * When the request has no `baggage` header, `CurrentBaggage` keeps its
- * current value. Malformed members are skipped as described in
- * `HttpTraceContext.baggageFromHeader`. Use `HttpClient.withBaggage` to forward
- * the baggage to other services.
+ * Preserves the current value when the header is absent. Parsing follows
+ * `HttpTraceContext.baggageFromHeader`. Use `HttpClient.withBaggage` to forward baggage.
  *
  * **Gotchas**
  *
- * Baggage is supplied by the caller and is not authenticated. Do not use its
- * values for authorization decisions without checking them separately.
+ * Baggage is untrusted caller input. Validate it independently before using it
+ * for authorization.
  *
  * **Example** (Reading the tenant from request baggage)
  *

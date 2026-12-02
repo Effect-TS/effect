@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add W3C baggage support: `HttpMiddleware.baggage` reads the request's `baggage` header into `HttpTraceContext.CurrentBaggage`, `HttpClient.withBaggage` forwards it, and `HttpClient.followRedirects` drops it on cross-origin redirects.
+Add opt-in W3C baggage parsing with `HttpMiddleware.baggage` and forwarding with `HttpClient.withBaggage`. `HttpClient.followRedirects` strips baggage on cross-origin redirects.

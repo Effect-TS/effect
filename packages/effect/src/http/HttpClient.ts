@@ -2130,23 +2130,17 @@ export const withScope = <E, R>(
 /**
  * Adds `HttpTraceContext.CurrentBaggage` to outgoing requests as a W3C `baggage` header.
  *
- * **When to use**
- *
- * Use with clients that call your own services, so values such as a tenant id
- * received by `HttpMiddleware.baggage` reach the next hop.
- *
  * **Details**
  *
- * No header is added when the current baggage is empty. A `baggage` header
- * already set on the request is kept.
+ * Keeps an existing `baggage` header and adds none when the current baggage is empty.
  *
  * **Gotchas**
  *
- * Baggage can carry application data. Apply this only to clients that stay
- * inside your trust boundary, not to third-party APIs. `followRedirects`
- * drops the header on cross-origin redirects, but `fetch` follows redirects
- * itself by default and keeps it, so with `FetchHttpClient` use
- * `{ redirect: "manual" }` with `followRedirects`, or disable redirects.
+ * Baggage can carry application data. Apply this only within your trust boundary.
+ * `followRedirects` strips baggage on cross-origin redirects; Fetch's automatic
+ * redirects can forward it. With `FetchHttpClient`, provide
+ * `FetchHttpClient.RequestInit` with `{ redirect: "manual" }` and use
+ * `followRedirects`, or disable redirects with `{ redirect: "error" }`.
  *
  * **Example** (Forwarding baggage to an internal service)
  *
