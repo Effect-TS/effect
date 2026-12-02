@@ -41,13 +41,9 @@ import * as Markdown from "./Markdown.ts"
 import * as MarkdownParser from "./MarkdownParser.ts"
 
 /**
- * Options for `markdown`.
- *
- * **Details**
- *
- * `islands` is the vocabulary of every file, as in `MarkdownParser.Options`.
- * `frontmatter` is either one schema for every file or an ordered list of
- * rules that choose a schema by path.
+ * Configures the shared island vocabulary and frontmatter validation for
+ * `markdown`. Pass one frontmatter schema for all files or an ordered list
+ * of rules to choose a schema by path.
  *
  * @stability unstable
  * @category models
@@ -62,7 +58,7 @@ export interface Options {
 }
 
 /**
- * Checks the frontmatter of the files that `files` selects against `schema`.
+ * Associates a frontmatter schema with the paths selected by `files`.
  *
  * **Details**
  *
@@ -115,11 +111,12 @@ export interface TransformResult {
  *
  * **Details**
  *
- * With a list of rules, each file is checked against the schema of the first
- * rule that selects it, so a trailing `{ files: "**", schema }` is a
- * fallback. A file no rule selects, including any file outside Vite's root,
- * compiles without a schema: its `frontmatter` export is `undefined`, and a
- * frontmatter block in it fails the build.
+ * The first rule that selects a file supplies its frontmatter schema. Add a
+ * trailing `{ files: "**", schema }` as a fallback for paths that pattern
+ * matches. Rules cannot select files outside Vite's root.
+ *
+ * An unmatched file with a frontmatter block fails the build. Files without
+ * a block export `frontmatter = undefined`, even when a rule selects them.
  *
  * **Example** (Choosing a frontmatter schema by path)
  *

@@ -24,7 +24,7 @@ export interface Options {
 const frontmatterFence = /^---[ \t]*$/
 
 /**
- * Splits a leading `---` block from source without a UTF-8 BOM.
+ * The caller must strip any leading BOM before splitting frontmatter.
  *
  * @internal
  */
