@@ -2,7 +2,7 @@
  * The services tests run with. The runner builds them for every run of every
  * test, so tests that run at once never share a clock, a console or a random
  * generator; specs do not provide them. A test runs with {@link live} ones
- * instead when its settings say so (`Test.live`), and a dynamic suite makes
+ * instead when its settings say so (`live: true`), and a dynamic suite makes
  * its tests with the live ones.
  *
  * **Example** (A suite on the live clock)
@@ -61,7 +61,7 @@ export const layer: Layer.Layer<TestServices> = Layer.mergeAll(
 
 /**
  * The live clock, console and random generator, which replace those of the
- * test services of a test whose settings say so (`Test.live`). Logs are still
+ * test services of a test whose settings say so (`live: true`). Logs are still
  * recorded by the `TestLogger` beneath, and the environment variables of a
  * test's settings are still read first.
  *

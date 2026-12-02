@@ -29,7 +29,7 @@ export default Test.register(function*() {
       assert.notStrictEqual(firstSeed, secondSeed)
       assert.notDeepEqual(first, second)
       const replayed: Array<number> = []
-      const ended = yield* endedOf(drawing(replayed).pipe(Test.seed(firstSeed!)))
+      const ended = yield* endedOf(Test.suite({ seed: firstSeed! })([drawing(replayed)]))
       assert.deepStrictEqual(replayed, first)
       assert.strictEqual(TestAnnotation.get(ended.annotations, TestAnnotation.seed), firstSeed)
     }),
@@ -39,7 +39,7 @@ export default Test.register(function*() {
     }),
     Test.test("the seed nearest to a test wins")(function*() {
       const drawn: Array<number> = []
-      const spec = Test.suite("s")([drawing(drawn).pipe(Test.seed(2))]).pipe(Test.seed(1))
+      const spec = Test.suite({ label: "s", seed: 1 })([Test.suite({ seed: 2 })([drawing(drawn)])])
       const ended = yield* endedOf(spec)
       assert.strictEqual(TestAnnotation.get(ended.annotations, TestAnnotation.seed), 2)
     }),
@@ -62,9 +62,9 @@ export default Test.register(function*() {
       )
       assert.deepStrictEqual(reseeded, fresh)
     }),
-    Test.test("live tests draw from the live generator")(function*() {
+    Test.test({ label: "live tests draw from the live generator", live: true })(function*() {
       const exit = yield* Effect.exit(TestRandom.seed)
       assert.isTrue(Exit.hasDies(exit))
-    }).pipe(Test.live)
+    })
   ])
 })

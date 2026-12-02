@@ -350,7 +350,7 @@ export const record = <V>(annotation: TestAnnotation<V>, value: V): Effect.Effec
   })
 
 /**
- * How many times a test was run again after failing (`Test.retries`),
+ * How many times a test was run again after failing (its `retries` option),
  * rendered as `retried 2×` when it was.
  *
  * @stability unstable
@@ -365,7 +365,7 @@ export const retried: TestAnnotation<number> = make("effect/testing/Retried", {
 })
 
 /**
- * How many times a test was run again after passing (`Test.repeats`),
+ * How many times a test was run again after passing (its `repeats` option),
  * rendered as `repeated 2×` when it was.
  *
  * @stability unstable
@@ -380,7 +380,7 @@ export const repeated: TestAnnotation<number> = make("effect/testing/Repeated", 
 })
 
 /**
- * The tags of a test (`Test.tag`), without duplicates, rendered as
+ * The tags of a test (the `tags` options of it and its suites), without duplicates, rendered as
  * `#unit #db`.
  *
  * @stability unstable
@@ -396,7 +396,7 @@ export const tagged: TestAnnotation<ReadonlyArray<string>> = make("effect/testin
 
 /**
  * The seed of the random generator a test drew values from (`TestRandom`),
- * the last one recorded; `undefined` when it drew none. `Test.seed(seed)`
+ * the last one recorded; `undefined` when it drew none. A `seed` option
  * draws the same values again. Rendered as `seed 1234`.
  *
  * @stability unstable
@@ -440,7 +440,7 @@ export interface OutputEntry extends Schema.Schema.Type<typeof OutputEntry> {}
  *
  * The `TestLogger` of the test services records it
  * (`TestServices.layer`). Setup records its logs too, which go with the
- * tests it fails when it fails. Logs are captured even with `Test.live`,
+ * tests it fails when it fails. Logs are captured even when it runs live,
  * unless the test replaces the loggers itself. What a test writes to the
  * `Console` is not output: its `TestConsole` keeps it, for the test to check.
  *

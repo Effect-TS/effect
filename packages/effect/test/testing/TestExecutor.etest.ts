@@ -36,12 +36,11 @@ const outputOf = (event: TestEvent.TestEnded) =>
 // ids: "0" db suite (with a hook) > "0/0" a; "1" b; "2" more > "2/0" c, "2/1" d
 const tagged = (log: Array<string>) =>
   Test.suite("s")([
-    Test.suite("db")([Test.test("a")(Effect.void)]).pipe(
-      Test.tag("db"),
+    Test.suite({ label: "db", tags: ["db"] })([Test.test("a")(Effect.void)]).pipe(
       Test.beforeEach(Effect.sync(() => log.push("db setup")))
     ),
-    Test.test("b")(Effect.void).pipe(Test.tag("unit")),
-    Test.suite("more")([Test.test("c")(Effect.void).pipe(Test.tag("unit")), Test.test("d")(Effect.void)])
+    Test.test({ label: "b", tags: ["unit"] })(Effect.void),
+    Test.suite("more")([Test.test({ label: "c", tags: ["unit"] })(Effect.void), Test.test("d")(Effect.void)])
   ])
 const selections: ReadonlyArray<
   readonly [
@@ -99,7 +98,7 @@ export default Test.register(function*() {
         const spec = Test.suite("s")([
           Test.test("a")(Effect.void),
           Test.suite("inner")([Test.test("b")(Effect.fail("nope"))]),
-          Test.test("c")(Effect.void).pipe(Test.ignore)
+          Test.test({ label: "c", ignore: true })(Effect.void)
         ])
         const { events, summary, trace } = yield* runWithEvents(spec)
         assert.deepStrictEqual(trace, [
@@ -132,17 +131,18 @@ export default Test.register(function*() {
       Test.test("runs the children of a group at once under concurrent")(function*() {
         // Run one at a time, "waits" would never see "signals" finish
         const signal = yield* Deferred.make<void>()
-        const spec = Test.suite("s")([
+        const spec = Test.suite({ label: "s", concurrency: "unbounded" })([
           Test.test("waits")(Deferred.await(signal)),
           Test.test("signals")(Deferred.succeed(signal, undefined))
-        ]).pipe(Test.concurrent())
+        ])
         const { summary } = yield* runWithEvents(spec)
         assert.strictEqual(summary.passed, 2)
       }),
       Test.test("the concurrency nearest to a group wins over the run's")(function*() {
-        const spec = Test.suite("s")([Test.test("a")(Effect.yieldNow), Test.test("b")(Effect.yieldNow)]).pipe(
-          Test.sequential
-        )
+        const spec = Test.suite({ label: "s", concurrency: 1 })([
+          Test.test("a")(Effect.yieldNow),
+          Test.test("b")(Effect.yieldNow)
+        ])
         const { trace } = yield* runWithEvents(spec, { concurrency: "unbounded" })
         assert.deepStrictEqual(trace.slice(2, 6), [
           "TestStarted 0",
@@ -204,14 +204,14 @@ export default Test.register(function*() {
           (millis) => millis > 0 ? Effect.void : Effect.fail(millis)
         ))
         const summary = yield* TestExecutor.run(
-          Test.suite("s")([Test.test("sleeps")(Effect.sleep("10 millis")), now]).pipe(Test.live)
+          Test.suite({ label: "s", live: true })([Test.test("sleeps")(Effect.sleep("10 millis")), now])
         )
         assert.strictEqual(summary.passed, 2)
       }),
       Test.test("Test.live runs hooks with the live clock too")(function*() {
         const times: Array<number> = []
         const now = Effect.flatMap(Clock.currentTimeMillis, (millis) => Effect.sync(() => times.push(millis)))
-        const spec = Test.suite("s")([Test.test("a")(Effect.void)]).pipe(Test.beforeEach(now), Test.live)
+        const spec = Test.suite({ label: "s", live: true })([Test.test("a")(Effect.void)]).pipe(Test.beforeEach(now))
         const summary = yield* TestExecutor.run(spec)
         assert.strictEqual(summary.passed, 1)
         assert.isAbove(times[0], 0)
@@ -326,6 +326,101 @@ export default Test.register(function*() {
         })
       ))
     ]),
+    Test.suite("suite hooks")([
+      Test.test("beforeAll and afterAll run once, within the suite's start and end")(function*() {
+        const log: Array<string> = []
+        const note = (entry: string) => Effect.sync(() => log.push(entry))
+        const spec = Test.suite("s")([Test.test("a")(Effect.void), Test.test("b")(Effect.void)]).pipe(
+          Test.aroundAll(note("before"), note("after"))
+        )
+        yield* TestExecutor.run(spec, {
+          onEvent: (event) => event._tag === "TestStarted" ? Effect.void : note(describeEvent(event))
+        })
+        assert.deepStrictEqual(log, [
+          "Discovered { 0 1}",
+          "SuiteStarted ",
+          "before",
+          "TestEnded 0 Succeeded",
+          "TestEnded 1 Succeeded",
+          "after",
+          "SuiteEnded "
+        ])
+      }),
+      Test.test("an outer suite's run first, and its afterAll last")(function*() {
+        const log: Array<string> = []
+        const note = (entry: string) => Effect.sync(() => log.push(entry))
+        const spec = Test.suite("outer")(function*() {
+          yield* Test.aroundAll(note("outer before"), note("outer after"))
+
+          yield* Test.suite("inner")(function*() {
+            yield* Test.aroundAll(note("inner before"), note("inner after"))
+
+            yield* Test.test("t")(note("test"))
+          })
+        })
+        yield* TestExecutor.run(spec)
+        assert.deepStrictEqual(log, ["outer before", "inner before", "test", "inner after", "outer after"])
+      }),
+      Test.test("when beforeAll fails, every test beneath fails with its cause without running")(function*() {
+        let ran = false
+        const spec = Test.suite("s")([
+          Test.test("a")(function*() {
+            ran = true
+          }),
+          Test.suite("inner")([
+            Test.test("b")(function*() {
+              ran = true
+            })
+          ])
+        ]).pipe(Test.beforeAll(Effect.fail("setup")))
+        const { events, summary, trace } = yield* runWithEvents(spec)
+        assert.deepStrictEqual(trace, [
+          "Discovered { 0 {1 1/0}}",
+          "SuiteStarted ",
+          "TestEnded 0 Failed",
+          "SuiteStarted 1",
+          "TestEnded 1/0 Failed",
+          "SuiteEnded 1",
+          "SuiteEnded "
+        ])
+        assert.isFalse(ran)
+        assert.strictEqual(Cause.squash((endedResult(events, "1/0") as TestResult.Failure).cause), "setup")
+        assert.strictEqual(summary.failed, 2)
+      }),
+      Test.test("when afterAll fails, the suite fails after its tests")(function*() {
+        const spec = Test.suite("s")([Test.test("a")(Effect.void)]).pipe(Test.afterAll(Effect.fail("teardown")))
+        const { summary, trace } = yield* runWithEvents(spec)
+        assert.deepStrictEqual(trace.filter((entry) => !entry.startsWith("TestStarted")), [
+          "Discovered { 0}",
+          "SuiteStarted ",
+          "TestEnded 0 Succeeded",
+          "SuiteFailed ",
+          "SuiteEnded "
+        ])
+        assert.deepStrictEqual([summary.passed, summary.failed], [1, 1])
+      }),
+      Test.test("they do not run when nothing beneath is selected")(function*() {
+        let ran = 0
+        const spec = Test.suite("s")([
+          Test.suite("hooked")([Test.test("a")(Effect.void)]).pipe(Test.beforeAll(Effect.sync(() => ran++))),
+          Test.test("b")(Effect.void)
+        ])
+        yield* TestExecutor.run(spec, { select: { ids: ["1"] } })
+        assert.strictEqual(ran, 0)
+      }),
+      Test.test("they get their own instance of the suite's layer, on the live clock")(function*() {
+        let built = 0
+        const counted = Layer.effectDiscard(Effect.sync(() => built++))
+        let millis = 0
+        const spec = Test.suite({ label: "s", layer: counted })([
+          Test.test("a")(Effect.void),
+          Test.test("b")(Effect.void)
+        ]).pipe(Test.beforeAll(Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sync(() => millis = now))))
+        assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
+        assert.strictEqual(built, 3)
+        assert.isAbove(millis, 0)
+      })
+    ]),
     Test.suite("stream")([
       Test.test("emits the events of the run")(function*() {
         const spec = Test.suite("s")([Test.test("a")(Effect.void), Test.test("b")(Effect.fail("nope"))])
@@ -386,12 +481,12 @@ export default Test.register(function*() {
           combine: (a, b) => a + b
         })
         let runs = 0
-        const spec = Test.test("flaky")(function*() {
+        const spec = Test.test({ label: "flaky", retries: 2 })(function*() {
           runs++
           yield* Effect.log(`run ${runs}`)
           yield* TestAnnotation.record(queries, 1)
           if (runs < 3) return yield* Effect.fail("not yet")
-        }).pipe(Test.retries(2))
+        })
         const ended = endedOf(yield* Stream.runCollect(TestExecutor.stream(spec)), "")
         assert.strictEqual(ended.result._tag, "Succeeded")
         assert.deepStrictEqual(outputOf(ended), ["Info run 3"])
@@ -426,14 +521,14 @@ export default Test.register(function*() {
             }
           })
         const events = yield* Stream.runCollect(
-          TestExecutor.stream(Test.suite("s")([writes("a"), writes("b")]).pipe(Test.concurrent()))
+          TestExecutor.stream(Test.suite({ label: "s", concurrency: "unbounded" })([writes("a"), writes("b")]))
         )
         assert.deepStrictEqual(outputOf(endedOf(events, "0")), ["Info a 0", "Info a 1", "Info a 2"])
         assert.deepStrictEqual(outputOf(endedOf(events, "1")), ["Info b 0", "Info b 1", "Info b 2"])
       }),
       Test.test("captures logs with Test.live too")(function*() {
         const events = yield* Stream.runCollect(
-          TestExecutor.stream(Test.test("a")(Effect.log("captured")).pipe(Test.live))
+          TestExecutor.stream(Test.test({ label: "a", live: true })(Effect.log("captured")))
         )
         assert.deepStrictEqual(outputOf(endedOf(events, "")), ["Info captured"])
       }),

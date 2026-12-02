@@ -27,10 +27,10 @@ const files: Record<string, Test.Registered> = {
     yield* Test.suite("addition")(function*() {
       yield* Test.test("adds")(Effect.void)
 
-      yield* Test.test("fails")(Effect.andThen(Effect.log("before failing"), Effect.fail(boom))).pipe(Test.retries(1))
+      yield* Test.test({ label: "fails", retries: 1 })(Effect.andThen(Effect.log("before failing"), Effect.fail(boom)))
     })
 
-    yield* Test.test("tagged")(Effect.void).pipe(Test.tag("unit"))
+    yield* Test.test({ label: "tagged", tags: ["unit"] })(Effect.void)
   }),
   "settings.ts": Test.register(function*() {
     // the settings of its run, as they crossed to the worker

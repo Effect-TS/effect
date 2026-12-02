@@ -29,8 +29,8 @@ const eventsOf = (spec: Test.Spec<never>, options?: TestExecutor.RunOptions) =>
   Stream.runCollect(TestExecutor.stream(spec, options))
 
 // ids: "0" a; "1" the dynamic suite, which makes a suite of "1/0" x and "1/1" y in its place
-const withDynamic = (log: Array<string>) =>
-  Test.suite("s")([
+const withDynamic = (log: Array<string>, options: Test.Options = {}) =>
+  Test.suite({ ...options, label: "s" })([
     Test.test("a")(Effect.void),
     Test.dynamic("fixtures")(function*() {
       log.push("made")
@@ -38,7 +38,7 @@ const withDynamic = (log: Array<string>) =>
       return Test.suite(function*() {
         yield* Test.test("x")(Effect.sync(() => log.push("x")))
 
-        yield* Test.test("y")(Effect.sync(() => log.push("y"))).pipe(Test.tag("slow"))
+        yield* Test.test({ label: "y", tags: ["slow"] })(Effect.sync(() => log.push("y")))
       })
     })
   ])
@@ -123,8 +123,8 @@ export default Test.register(function*() {
       const discovered = (yield* eventsOf(withDynamic([]), { select: { ids: ["0"] } }))[0] as TestEvent.Discovered
       assert.strictEqual(renderNode(discovered.root), "{ 0 ({1 …})}")
     }),
-    Test.test("aspects apply to the specs it makes")(function*() {
-      const events = yield* eventsOf(withDynamic([]).pipe(Test.tag("fixture")))
+    Test.test("the options above it apply to the specs it makes")(function*() {
+      const events = yield* eventsOf(withDynamic([], { tags: ["fixture"] }))
       const made = events.filter((event): event is TestEvent.TestEnded =>
         event._tag === "TestEnded" && event.id.startsWith("1/")
       )
@@ -135,15 +135,17 @@ export default Test.register(function*() {
     }),
     Test.test("an ignored dynamic suite makes nothing")(function*() {
       const log: Array<string> = []
-      const events = yield* eventsOf(withDynamic(log).pipe(Test.ignore))
+      const events = yield* eventsOf(withDynamic(log, { ignore: true }))
       assert.deepStrictEqual(log, [])
       assert.strictEqual(renderNode((events[0] as TestEvent.Discovered).root), "{ 0 {1}}")
     }),
     Test.test("provide gives it the services it makes its spec with")(function*() {
-      const spec = Test.dynamic("fixtures")(function*() {
-        const { names } = yield* Fixtures
-        return Test.suite(names.map((name) => Test.test(name)(Effect.void)))
-      }).pipe(Test.provide(Layer.succeed(Fixtures, { names: ["one", "two"] })))
+      const spec = Test.dynamic({ label: "fixtures", layer: Layer.succeed(Fixtures, { names: ["one", "two"] }) })(
+        function*() {
+          const { names } = yield* Fixtures
+          return Test.suite(names.map((name) => Test.test(name)(Effect.void)))
+        }
+      )
       const summary = yield* TestExecutor.run(spec)
       assert.strictEqual(summary.passed, 2)
     }),

@@ -48,7 +48,7 @@ export const Succeeded = Schema.TaggedStruct("Succeeded", {})
 export interface Succeeded extends Schema.Schema.Type<typeof Succeeded> {}
 
 /**
- * The test was not run (`Test.ignore`). An ignored test is a success.
+ * The test was not run (its `ignore` option). An ignored test is a success.
  *
  * @stability unstable
  * @category results
@@ -57,7 +57,7 @@ export interface Succeeded extends Schema.Schema.Type<typeof Succeeded> {}
 export const Ignored = Schema.TaggedStruct("Ignored", {})
 
 /**
- * The test was not run (`Test.ignore`). An ignored test is a success.
+ * The test was not run (its `ignore` option). An ignored test is a success.
  *
  * @stability unstable
  * @category results

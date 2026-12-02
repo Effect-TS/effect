@@ -1,7 +1,7 @@
 /**
  * A seeded random generator for tests. Every test gets one with a new seed for
  * each run, recorded on the test the first time it draws a value, so
- * `Test.seed` can replay a failure. {@link feedInts} and {@link feedDoubles}
+ * the `seed` option of a test can replay a failure. {@link feedInts} and {@link feedDoubles}
  * queue the values a test draws next.
  *
  * **Example** (Feeding the values a test draws)

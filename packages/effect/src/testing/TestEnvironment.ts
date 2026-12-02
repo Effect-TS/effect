@@ -1,7 +1,8 @@
 /**
  * The environment variables of tests. A test reads them through `Config`:
- * those of its settings first (`TestSettings`, `Test.env`), then those of the
- * process, and a variable set to `null` is missing.
+ * those of its settings first (`TestSettings`, the `env` option of a test
+ * and its suites), then those of the process, and a variable set to `null`
+ * is missing.
  *
  * **Example** (A variable for one test)
  *
@@ -9,10 +10,10 @@
  * import { Config } from "effect"
  * import { Test } from "effect/testing"
  *
- * const spec = Test.test("reads the port")(function*() {
+ * const spec = Test.test({ label: "reads the port", env: { PORT: "8080" } })(function*() {
  *   const port = yield* Config.Number("PORT")
  *   if (port !== 8080) throw new Error(`read ${port}`)
- * }).pipe(Test.env({ PORT: "8080" }))
+ * })
  * ```
  *
  * @stability unstable

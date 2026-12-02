@@ -1,8 +1,8 @@
 /**
  * Declares tests as a tree of specs: suites that group tests, and tests. A
- * spec is data: each suite and test carries its configuration (its settings,
- * tags, layers and hooks), and `TestExecutor` resolves what applies to each
- * test, the nearest winning, and runs it.
+ * spec is data: each suite and test carries its configuration, given as
+ * options (its settings, tags and layer) and as hooks, and `TestExecutor`
+ * resolves what applies to each test, the nearest winning, and runs it.
  *
  * A test file's specs are what its default export registers ({@link register}),
  * which must provide every service they need.
@@ -52,14 +52,14 @@ const RegisteredTypeId = "~effect/testing/Test/Registered"
 // -----------------------------------------------------------------------------
 
 /**
- * What a suite or a test says about the tests it holds: settings, tags, the
- * layers each test gets, and the hooks around each test.
+ * What a suite or a test says about the tests it holds: its settings, tags
+ * and layer, from its options, and its hooks.
  *
  * **Details**
  *
- * The configuration of every suite above a test applies to it, the nearest
- * winning: a setting, `failing`, `ignore` and `concurrency` are those of the
- * nearest that sets them; tags, layers and hooks add up, from the outermost.
+ * The configuration of every suite above a test applies to it: a setting,
+ * `failing`, `ignore` and `concurrency` are those of the nearest that sets
+ * them; tags, layers and hooks add up, from the outermost.
  *
  * @stability unstable
  * @category models
@@ -68,37 +68,35 @@ const RegisteredTypeId = "~effect/testing/Test/Registered"
 export interface Config {
   readonly settings: TestSettings.Overrides
   readonly failing: boolean | undefined
-  readonly ignore: boolean | undefined
+  readonly ignore: boolean | Effect.Effect<boolean, unknown> | undefined
   readonly concurrency: Types.Concurrency | undefined
   readonly tags: ReadonlyArray<string>
-  readonly layers: ReadonlyArray<Layer.Layer<any, any, any>>
+  readonly layer: Layer.Layer<any, any, any> | undefined
   readonly hooks: ReadonlyArray<Hook>
 }
 
 /**
- * What runs around each test beneath a suite or test, every time it runs.
+ * What runs around the tests beneath a suite or test.
  *
  * **Details**
  *
- * - `Around`: `before` runs before the test and `after` once it ends, however
- *   it ends ({@link aroundEach}). When `before` fails, the test fails.
- * - `Verify`: `check` runs after the test passes; when it fails, the test
- *   fails ({@link verify}).
- * - `When`: the test runs only when `condition` holds, and is ignored
- *   otherwise ({@link when}).
+ * - `Each`: `before` runs before every run of each test and `after` once it
+ *   ends, however it ends ({@link aroundEach}).
+ * - `All`: `before` runs once before the tests of a suite and `after` once
+ *   they have all run ({@link aroundAll}).
+ *
+ * When `before` fails, the tests it is before fail without running; when
+ * `after` fails, the test fails, or for `All` the suite.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export type Hook =
-  | {
-    readonly _tag: "Around"
-    readonly before: Effect.Effect<unknown, unknown, any>
-    readonly after: Effect.Effect<unknown, never, any>
-  }
-  | { readonly _tag: "Verify"; readonly check: Effect.Effect<unknown, unknown, any> }
-  | { readonly _tag: "When"; readonly condition: Effect.Effect<boolean, unknown, any> }
+export interface Hook {
+  readonly _tag: "Each" | "All"
+  readonly before: Effect.Effect<unknown, unknown, any>
+  readonly after: Effect.Effect<unknown, unknown, any>
+}
 
 const emptyConfig: Config = {
   settings: {},
@@ -106,25 +104,36 @@ const emptyConfig: Config = {
   ignore: undefined,
   concurrency: undefined,
   tags: [],
-  layers: [],
+  layer: undefined,
   hooks: []
 }
 
 /**
- * The label of a suite or test, or its label and configuration as data.
+ * The label of a suite or test, and its configuration as data.
  *
  * **Details**
  *
- * The settings are those of `TestSettings`, with `timeout` as a
- * `Duration.Input`. `failing` expects each test to fail, `ignore` keeps it
- * from running, `concurrency` is how many children of a suite run at once,
- * and `tags` tag each test. The nearest suite or test that sets them wins.
+ * - The settings of `TestSettings`, with `timeout` as a `Duration.Input`
+ *   (`retries: Infinity` runs a test until it passes).
+ * - `failing`: each test is expected to fail. It passes when it fails,
+ *   timing out included, and fails when it passes.
+ * - `ignore`: each test is ignored, or, given an `Effect`, ignored when it
+ *   succeeds with `true`; it runs once per test, with the live services, and
+ *   when it fails, the test fails.
+ * - `concurrency`: how many children of a suite run at once.
+ * - `tags`: tags of each test.
+ * - `layer`: each run of each test gets its own instance of it, and so do
+ *   the hooks of the suite and the dynamic suites beneath. It removes what it
+ *   provides from the services the spec needs.
+ *
+ * The nearest suite or test that sets a setting, `failing`, `ignore` or
+ * `concurrency` wins; tags and layers add up, from the outermost.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface Options {
+export interface Options<ROut = never, E = never, RIn = never> {
   readonly label?: string | undefined
   readonly timeout?: Duration.Input | undefined
   readonly retries?: number | undefined
@@ -136,9 +145,10 @@ export interface Options {
   readonly live?: boolean | undefined
   readonly seed?: number | undefined
   readonly failing?: boolean | undefined
-  readonly ignore?: boolean | undefined
+  readonly ignore?: boolean | Effect.Effect<boolean, unknown> | undefined
   readonly concurrency?: number | "unbounded" | undefined
   readonly tags?: ReadonlyArray<string> | undefined
+  readonly layer?: Layer.Layer<ROut, E, RIn> | undefined
 }
 
 /**
@@ -148,12 +158,12 @@ export interface Options {
  * @category models
  * @since 4.1.8
  */
-export interface TestOptions extends Options {
+export interface TestOptions<ROut = never, E = never, RIn = never> extends Options<ROut, E, RIn> {
   readonly label: string
 }
 
 // The settings that `options` overrides
-const overridesOf = (options: Options): TestSettings.Overrides => {
+const overridesOf = (options: Options<any, any, any>): TestSettings.Overrides => {
   const overrides: { -readonly [K in keyof TestSettings.Overrides]: TestSettings.Overrides[K] } = {}
   if (options.timeout !== undefined) overrides.timeout = Duration.fromInputUnsafe(options.timeout)
   if (options.retries !== undefined) overrides.retries = Math.max(0, Math.floor(options.retries))
@@ -168,17 +178,17 @@ const overridesOf = (options: Options): TestSettings.Overrides => {
 }
 
 // `config` with what `options` says applied, after what it says already
-const configure = (config: Config, options: Options): Config => ({
+const configure = (config: Config, options: Options<any, any, any>): Config => ({
   settings: TestSettings.override(config.settings, overridesOf(options)),
   failing: options.failing ?? config.failing,
   ignore: options.ignore ?? config.ignore,
   concurrency: options.concurrency ?? config.concurrency,
   tags: options.tags === undefined ? config.tags : [...config.tags, ...options.tags],
-  layers: config.layers,
+  layer: options.layer ?? config.layer,
   hooks: config.hooks
 })
 
-const optionsOf = (labelOrOptions: string | Options | undefined): Options =>
+const optionsOf = (labelOrOptions: string | Options<any, any, any> | undefined): Options<any, any, any> =>
   labelOrOptions === undefined ? {} : typeof labelOrOptions === "string" ? { label: labelOrOptions } : labelOrOptions
 
 // -----------------------------------------------------------------------------
@@ -293,10 +303,10 @@ export const isSpec = (u: unknown): u is Spec<unknown> => Predicate.hasProperty(
 const configJson = (config: Config) => ({
   settings: config.settings,
   ...(config.failing === undefined ? {} : { failing: config.failing }),
-  ...(config.ignore === undefined ? {} : { ignore: config.ignore }),
+  ...(config.ignore === undefined ? {} : { ignore: typeof config.ignore === "boolean" ? config.ignore : "Effect" }),
   ...(config.concurrency === undefined ? {} : { concurrency: config.concurrency }),
   tags: config.tags,
-  layers: config.layers.length,
+  layer: config.layer !== undefined,
   hooks: config.hooks.map((hook) => hook._tag)
 })
 
@@ -336,14 +346,14 @@ const withConfig = <S extends Spec<any>>(self: S, f: (config: Config) => Config)
 // -----------------------------------------------------------------------------
 
 /**
- * Configuration of a suite or a test, as a value: settings, tags and hooks.
+ * A hook of a suite or a test, as a value ({@link beforeEach},
+ * {@link aroundAll}, …).
  *
  * **Details**
  *
  * An item is applied with `pipe`, to the spec it is piped onto, or yielded
  * in a block of {@link suite} or {@link register}, to that suite, wherever it
- * is yielded. It only adds the services it needs (`RReq`); {@link provide},
- * which removes services, is not an item and is piped.
+ * is yielded. It adds the services it needs (`RReq`).
  *
  * @stability unstable
  * @category models
@@ -385,8 +395,6 @@ const makeItem = <RReq = never>(update: (config: Config) => Config): Item<RReq> 
     }
   })
 }
-
-const setting = (options: Options): Item => makeItem((config) => configure(config, options))
 
 const hook = <RReq>(hook: Hook): Item<RReq> => makeItem((config) => ({ ...config, hooks: [...config.hooks, hook] }))
 
@@ -450,7 +458,7 @@ const childrenOf = (
   return { specs, update: (config) => updates.reduce((config, update) => update(config), config) }
 }
 
-const makeSuite = (options: Options, children: Children): Suite<any> => {
+const makeSuite = (options: Options<any, any, any>, children: Children): Suite<any> => {
   const { specs, update } = childrenOf(
     options.label === undefined ? "Test.suite" : `Test.suite("${options.label}")`,
     children
@@ -472,28 +480,33 @@ type YieldedServices<Eff> = [Eff] extends [never] ? never
   : [Eff] extends [Effect.Effect<infer _A, infer _E, infer R>] ? R
   : never
 
+// What a spec needs when its layer provides `ROut` and needs `RIn`
+type Provided<R, ROut, RIn> = Exclude<Exclude<R, Scope.Scope>, ROut> | RIn
+
 /**
  * The body a test of {@link test} takes: an `Effect` or a generator function.
+ * `ROut` and `RIn` are what the layer of its options provides and needs.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface TestBody {
-  <A, E, R>(body: Effect.Effect<A, E, R>): Spec<Exclude<R, Scope.Scope>>
+export interface TestBody<ROut = never, RIn = never> {
+  <A, E, R>(body: Effect.Effect<A, E, R>): Spec<Provided<R, ROut, RIn>>
   <Eff extends Effect.Effect<any, any, any>, AEff>(
     body: () => Generator<Eff, AEff, never>
-  ): Spec<Exclude<YieldedServices<Eff>, Scope.Scope>>
+  ): Spec<Provided<YieldedServices<Eff>, ROut, RIn>>
 }
 
 /**
- * Creates a test from its label, or its label and configuration, and then its
- * body: an `Effect` or a generator function.
+ * Creates a test from its label, or its options, and then its body: an
+ * `Effect` or a generator function.
  *
  * **Details**
  *
- * Each run gets its own `Scope`, services and fiber, so fibers the body forks
- * end with it. A body that fails, dies or is interrupted fails the test.
+ * Each run gets its own `Scope`, services, layers and fiber, so fibers the
+ * body forks end with it. A body that fails, dies or is interrupted fails the
+ * test.
  *
  * **Example** (Tests with each kind of body)
  *
@@ -502,7 +515,7 @@ export interface TestBody {
  * import { Test } from "effect/testing"
  *
  * Test.test("an Effect")(Effect.void)
- * Test.test({ label: "a generator function", timeout: "1 second" })(function*() {
+ * Test.test({ label: "a generator function", timeout: "1 second", retries: 2 })(function*() {
  *   yield* Effect.void
  * })
  * ```
@@ -511,21 +524,23 @@ export interface TestBody {
  * @category constructors
  * @since 4.1.8
  */
-export const test = (labelOrOptions: string | TestOptions): TestBody => {
-  const options = optionsOf(labelOrOptions) as TestOptions
+export const test = <ROut = never, E = never, RIn = never>(
+  labelOrOptions: string | TestOptions<ROut, E, RIn>
+): TestBody<ROut, RIn> => {
+  const options = optionsOf(labelOrOptions) as TestOptions<any, any, any>
   return ((body: Effect.Effect<unknown, unknown, any> | (() => Generator<any, unknown, never>)) =>
     make<Case<any>>({
       _tag: "Case",
       label: options.label,
       body: Effect.asVoid(typeof body === "function" ? Effect.gen(body) : body),
       config: configure(emptyConfig, options)
-    })) as TestBody
+    })) as TestBody<ROut, RIn>
 }
 
 /**
- * Creates a test from its label, or its label and configuration, and then a
- * plain or `async` function, and waits for the Promise it returns. A function
- * that throws or rejects fails the test.
+ * Creates a test from its label, or its options, and then a plain or `async`
+ * function, and waits for the Promise it returns. A function that throws or
+ * rejects fails the test.
  *
  * **Example** (Plain and async tests)
  *
@@ -535,7 +550,7 @@ export const test = (labelOrOptions: string | TestOptions): TestBody => {
  * Test.fn("adds")(() => {
  *   if (1 + 1 !== 2) throw new Error("1 + 1 is not 2")
  * })
- * Test.fn("fetches")(async () => {
+ * Test.fn({ label: "fetches", timeout: "1 second" })(async () => {
  *   await Promise.resolve()
  * })
  * ```
@@ -552,30 +567,30 @@ export const fn =
     }))
 
 /**
- * What a suite of {@link suite} takes: a list of specs, or a block.
+ * What a suite of {@link suite} takes: a list of specs, or a block. `ROut`
+ * and `RIn` are what the layer of its options provides and needs.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface SuiteBody {
-  <const S extends ReadonlyArray<Spec.Any>>(children: S): Spec<Spec.Services<S[number]>>
-  <Y extends Block.Yieldable>(block: () => Generator<Y, void, never>): Spec<Block.Services<Y>>
+export interface SuiteBody<ROut = never, RIn = never> {
+  <const S extends ReadonlyArray<Spec.Any>>(children: S): Spec<Provided<Spec.Services<S[number]>, ROut, RIn>>
+  <Y extends Block.Yieldable>(block: () => Generator<Y, void, never>): Spec<Provided<Block.Services<Y>, ROut, RIn>>
 }
 
 /**
- * Groups specs, from a list or from a block, under a label and with
- * configuration when given them first.
+ * Groups specs, from a list or from a block, under a label and with options
+ * when given them first.
  *
  * **Details**
  *
  * A block is a generator function that yields the suite's specs, in order,
- * and items that configure it: settings, tags and hooks, which apply to the
- * whole suite wherever they are yielded. It runs once, when the suite is
+ * and its hooks ({@link beforeEach}, {@link aroundAll}, …), which apply to
+ * the whole suite wherever they are yielded. It runs once, when the suite is
  * built, so the suite is known then, as a list is: values its tests share are
  * its locals, and loops yield a test for each input. It cannot yield an
  * `Effect`: a suite that needs one to make its tests is {@link dynamic}.
- * Layers are given with {@link provide}, on `pipe`.
  *
  * **Example** (A suite as a list, and as a block)
  *
@@ -606,11 +621,11 @@ export interface SuiteBody {
 export const suite: {
   <const S extends ReadonlyArray<Spec.Any>>(children: S): Spec<Spec.Services<S[number]>>
   <Y extends Block.Yieldable>(block: () => Generator<Y, void, never>): Spec<Block.Services<Y>>
-  (labelOrOptions: string | Options): SuiteBody
-} = (arg: Children | string | Options): any =>
+  <ROut = never, E = never, RIn = never>(labelOrOptions: string | Options<ROut, E, RIn>): SuiteBody<ROut, RIn>
+} = (arg: Children | string | Options<any, any, any>): any =>
   typeof arg === "function" || Array.isArray(arg)
     ? makeSuite({}, arg as Children)
-    : (children: Children) => makeSuite(optionsOf(arg as string | Options), children)
+    : (children: Children) => makeSuite(optionsOf(arg as string | Options<any, any, any>), children)
 
 /**
  * The specs of a test file, as {@link register} makes them.
@@ -624,28 +639,29 @@ export interface Registered extends Suite<never> {
 }
 
 /**
- * What {@link register} takes: a block whose specs and items need no
- * services.
+ * What {@link register} takes: a block whose specs and hooks need no
+ * services but those the layer of its options provides.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface RegisterBody {
-  <Y extends Spec<never> | Item<never>>(block: () => Generator<Y, void, never>): Registered
+export interface RegisterBody<ROut = never> {
+  <Y extends Spec<ROut> | Item<ROut>>(block: () => Generator<Y, void, never>): Registered
 }
 
 /**
  * Registers the specs of a test file, which it exports as its default export,
- * with configuration for all of them when given it first.
+ * with options for all of them when given them first.
  *
  * **Details**
  *
- * The block yields the file's specs and items, as a block of {@link suite}
- * does, and runs once, when the file is loaded. Each spec it yields must
- * provide every service it needs: one that still needs a service is a type
- * error. The runner reads a file's default export only (`TestLoader.fromModule`),
- * so a file can export anything else.
+ * The block yields the file's specs and hooks, as a block of {@link suite}
+ * does, and runs once, when the file is loaded. Each spec it yields must have
+ * every service it needs provided, by its own layers or by the layer of the
+ * options: one that still needs a service is a type error. The runner reads a
+ * file's default export only (`TestLoader.fromModule`), so a file can export
+ * anything else.
  *
  * **Example** (A test file)
  *
@@ -668,9 +684,9 @@ export interface RegisterBody {
  */
 export const register: {
   <Y extends Spec<never> | Item<never>>(block: () => Generator<Y, void, never>): Registered
-  (options: Omit<Options, "label">): RegisterBody
-} = (arg: (() => Generator<Block.Yieldable, void, never>) | Options): any => {
-  const build = (options: Options, block: () => Generator<Block.Yieldable, void, never>): Registered => {
+  <ROut = never, E = never>(options: Omit<Options<ROut, E, never>, "label">): RegisterBody<ROut>
+} = (arg: (() => Generator<Block.Yieldable, void, never>) | Options<any, any, any>): any => {
+  const build = (options: Options<any, any, any>, block: () => Generator<Block.Yieldable, void, never>): Registered => {
     const { specs, update } = childrenOf("Test.register", block)
     return make<Registered>({
       _tag: "Suite",
@@ -708,20 +724,21 @@ type Maker =
 
 /**
  * What {@link dynamic} takes: an `Effect` or a generator function that makes
- * one spec or an iterable of specs.
+ * one spec or an iterable of specs. `ROut` and `RIn` are what the layer of
+ * its options provides and needs.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface DynamicBody {
-  <S extends Made, E, R>(make: Effect.Effect<S, E, R>): Spec<Exclude<R, Scope.Scope> | MadeServices<S>>
+export interface DynamicBody<ROut = never, RIn = never> {
+  <S extends Made, E, R>(make: Effect.Effect<S, E, R>): Spec<Provided<R | MadeServices<S>, ROut, RIn>>
   <Eff extends Effect.Effect<any, any, any>, S extends Made>(
     make: () => Generator<Eff, S, never>
-  ): Spec<Exclude<YieldedServices<Eff>, Scope.Scope> | MadeServices<S>>
+  ): Spec<Provided<YieldedServices<Eff> | MadeServices<S>, ROut, RIn>>
 }
 
-const makeDynamic = (options: Options, maker: Maker): Dynamic<any> =>
+const makeDynamic = (options: Options<any, any, any>, maker: Maker): Dynamic<any> =>
   make<Dynamic<any>>({
     _tag: "Dynamic",
     label: options.label,
@@ -734,16 +751,16 @@ const makeDynamic = (options: Options, maker: Maker): Dynamic<any> =>
 
 /**
  * Creates a spec that an `Effect` or a generator function makes when the run
- * reaches it, under a label and with configuration when given them first: one
- * spec, or an iterable of specs, which form a group.
+ * reaches it, under a label and with options when given them first: one spec,
+ * or an iterable of specs, which form a group.
  *
  * **Details**
  *
- * It runs once, with the live services and the layers of the suites above
- * it, in a `Scope` that stays open until what it made has run. What it makes
- * takes its place in the tree, its tests are discovered then
- * (`TestEvent.Discovered`), and the configuration above it applies to them.
- * When it fails, the suite fails.
+ * It runs once, with the live services and its own instance of the layers of
+ * the suites above it, in a `Scope` that stays open until what it made has
+ * run. What it makes takes its place in the tree, its tests are discovered
+ * then (`TestEvent.Discovered`), and the configuration above it applies to
+ * them. When it fails, the suite fails.
  *
  * **Example** (A test for each fixture)
  *
@@ -770,37 +787,37 @@ export const dynamic: {
   <Eff extends Effect.Effect<any, any, any>, S extends Made>(
     make: () => Generator<Eff, S, never>
   ): Spec<Exclude<YieldedServices<Eff>, Scope.Scope> | MadeServices<S>>
-  (labelOrOptions: string | Options): DynamicBody
-} = (arg: Maker | string | Options): any =>
+  <ROut = never, E = never, RIn = never>(labelOrOptions: string | Options<ROut, E, RIn>): DynamicBody<ROut, RIn>
+} = (arg: Maker | string | Options<any, any, any>): any =>
   typeof arg === "function" || Effect.isEffect(arg)
     ? makeDynamic({}, arg as Maker)
-    : (maker: Maker) => makeDynamic(optionsOf(arg as string | Options), maker)
+    : (maker: Maker) => makeDynamic(optionsOf(arg as string | Options<any, any, any>), maker)
 
 /**
  * What {@link prop} takes: the arbitraries and the property they draw values
- * for.
+ * for. `ROut` and `RIn` are what the layer of its options provides and needs.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface PropBody {
+export interface PropBody<ROut = never, RIn = never> {
   <const Arbs extends TestProperty.Arbitraries, Eff extends Effect.Effect<any, any, any>>(
     arbitraries: Arbs,
     property: (values: TestProperty.ArbitraryValues<Arbs>) => Generator<Eff, boolean | void, never>,
     options?: Arbitrary.CheckOptions
-  ): Spec<Exclude<YieldedServices<Eff>, Scope.Scope>>
+  ): Spec<Provided<YieldedServices<Eff>, ROut, RIn>>
   <const Arbs extends TestProperty.Arbitraries, E = never, R = never>(
     arbitraries: Arbs,
     property: (values: TestProperty.ArbitraryValues<Arbs>) => boolean | void | Effect.Effect<boolean | void, E, R>,
     options?: Arbitrary.CheckOptions
-  ): Spec<Exclude<NoInfer<R>, Scope.Scope>>
+  ): Spec<Provided<NoInfer<R>, ROut, RIn>>
 }
 
 /**
  * Creates a test that checks a property with `TestProperty.check`, from its
- * label, or its label and configuration, and then its arbitraries and
- * property. `runs`, `shrinks` and `seed` are settings, given as options.
+ * label, or its options, and then its arbitraries and property. `runs`,
+ * `shrinks` and `seed` are options.
  *
  * **Example** (A property test)
  *
@@ -818,194 +835,27 @@ export interface PropBody {
  * @category properties
  * @since 4.1.8
  */
-export const prop = (labelOrOptions: string | TestOptions): PropBody =>
+export const prop = <ROut = never, E = never, RIn = never>(
+  labelOrOptions: string | TestOptions<ROut, E, RIn>
+): PropBody<ROut, RIn> =>
   ((arbitraries: TestProperty.Arbitraries, property: (values: any) => any, options?: Arbitrary.CheckOptions) =>
-    test(labelOrOptions)(TestProperty.check(arbitraries, property, options))) as PropBody
-
-// -----------------------------------------------------------------------------
-// Settings and tags
-// -----------------------------------------------------------------------------
-
-/**
- * Sets the longest a single run of each test beneath may take, in real time.
- *
- * **Details**
- *
- * The setting nearest to a test wins over its suite's and its run's
- * (`TestSettings`). When it passes, the run fails at once with a
- * `TimeoutError`, and the body finishes interrupting in the background.
- * `Duration.infinity` means no timeout.
- *
- * @stability unstable
- * @category settings
- * @since 4.1.8
- */
-export const timeout = (duration: Duration.Input): Item => setting({ timeout: duration })
-
-/**
- * Sets how many more times each test beneath runs after it fails.
- *
- * **Details**
- *
- * The setting nearest to a test wins over its suite's and its run's
- * (`TestSettings`). Each run starts with a fresh `Scope`, services, layers
- * and hooks, and the result keeps what the deciding run recorded. Retries are
- * counted in `TestAnnotation.retried`.
- *
- * @stability unstable
- * @category settings
- * @since 4.1.8
- */
-export const retries = (count: number): Item => setting({ retries: count })
-
-/**
- * Sets how many times in a row each test beneath has to pass.
- *
- * **Details**
- *
- * The setting nearest to a test wins over its suite's and its run's
- * (`TestSettings`). Each run starts afresh, as a retry does, and extra runs
- * are counted in `TestAnnotation.repeated`.
- *
- * @stability unstable
- * @category settings
- * @since 4.1.8
- */
-export const repeats = (count: number): Item => setting({ repeats: count })
-
-/**
- * Runs each test beneath again until it passes: {@link retries} without a
- * limit. A {@link timeout} limits each run, not all of them.
- *
- * @stability unstable
- * @category settings
- * @since 4.1.8
- */
-export const eventually: Item = retries(Infinity)
-
-/**
- * Sets how many values the property checks of each test beneath try
- * (`TestProperty.check`).
- *
- * @stability unstable
- * @category settings
- * @since 4.1.8
- */
-export const runs = (count: number): Item => setting({ runs: count })
-
-/**
- * Sets how many times the property checks of each test beneath shrink a
- * failing value (`TestProperty.check`).
- *
- * @stability unstable
- * @category settings
- * @since 4.1.8
- */
-export const shrinks = (count: number): Item => setting({ shrinks: count })
-
-/**
- * Sets environment variables for each test beneath, which it reads through
- * `Config`, over those of its suite, its run and the process, one variable at
- * a time. `null` unsets a variable.
- *
- * **Example** (Variables for a test)
- *
- * ```ts
- * import { Config } from "effect"
- * import { Test } from "effect/testing"
- *
- * Test.test("reads its region")(function*() {
- *   if ((yield* Config.String("REGION")) !== "eu") throw new Error("wrong region")
- * }).pipe(Test.env({ REGION: "eu" }))
- * ```
- *
- * @stability unstable
- * @category settings
- * @since 4.1.8
- */
-export const env = (variables: Readonly<Record<string, string | null>>): Item => setting({ env: variables })
-
-/**
- * Seeds the random generator of each test beneath (`TestRandom`), so it draws
- * the same values in every run.
- *
- * @stability unstable
- * @category settings
- * @since 4.1.8
- */
-export const seed = (seed: number): Item => setting({ seed })
-
-/**
- * Runs each test beneath with the live clock, console and random generator,
- * instead of their test services.
- *
- * @stability unstable
- * @category settings
- * @since 4.1.8
- */
-export const live: Item = setting({ live: true })
-
-/**
- * Expects each test beneath to fail: it passes when it fails, timing out
- * included, and fails when it passes. An ignored test stays ignored.
- * `failing(false)` turns it off for the tests beneath.
- *
- * @stability unstable
- * @category settings
- * @since 4.1.8
- */
-export const failing = (expected: boolean = true): Item => setting({ failing: expected })
-
-/**
- * Ignores every test beneath: none of them runs, and each reports
- * `TestResult.Ignored`. A dynamic suite beneath makes no tests.
- *
- * @stability unstable
- * @category settings
- * @since 4.1.8
- */
-export const ignore: Item = setting({ ignore: true })
-
-/**
- * Tags every test beneath.
- *
- * @stability unstable
- * @category settings
- * @since 4.1.8
- */
-export const tag = (...tags: ReadonlyArray<string>): Item => setting({ tags })
-
-/**
- * Runs the children of each suite beneath one at a time.
- *
- * @stability unstable
- * @category settings
- * @since 4.1.8
- */
-export const sequential: Item = setting({ concurrency: 1 })
-
-/**
- * Runs up to `concurrency` children of each suite beneath at once, all of
- * them by default.
- *
- * @stability unstable
- * @category settings
- * @since 4.1.8
- */
-export const concurrent = (concurrency: number | "unbounded" = "unbounded"): Item => setting({ concurrency })
+    test(labelOrOptions)(TestProperty.check(arbitraries, property, options))) as PropBody<ROut, RIn>
 
 // -----------------------------------------------------------------------------
 // Hooks
 // -----------------------------------------------------------------------------
 
 /**
- * Runs `before` before each run of each test beneath and `after` once it
- * ends, however it ends. When `before` fails, the test fails without running.
+ * Runs `before` before every run of each test beneath and `after` once it
+ * ends, however it ends.
  *
  * **Details**
  *
- * Hooks run after the layers of the suite or test they are on, the outermost
- * first, and in the order they were given; `after` runs in the reverse order.
+ * When `before` fails, the test fails without running; when `after` fails,
+ * the test fails, with the failure of its body too when it failed. Hooks run
+ * after the layer of the suite or test they are on, the outermost first, and
+ * in the order they were given; `after` runs in the reverse order, before the
+ * layers are released.
  *
  * @stability unstable
  * @category hooks
@@ -1013,12 +863,12 @@ export const concurrent = (concurrency: number | "unbounded" = "unbounded"): Ite
  */
 export const aroundEach = <R0>(
   before: Effect.Effect<unknown, unknown, R0>,
-  after: Effect.Effect<unknown, never, R0>
-): Item<Exclude<R0, Scope.Scope>> => hook({ _tag: "Around", before, after })
+  after: Effect.Effect<unknown, unknown, R0>
+): Item<Exclude<R0, Scope.Scope>> => hook({ _tag: "Each", before, after })
 
 /**
- * Runs `effect` before each run of each test beneath. When it fails, the test
- * fails without running.
+ * Runs `effect` before every run of each test beneath ({@link aroundEach}).
+ * When it fails, the test fails without running.
  *
  * @stability unstable
  * @category hooks
@@ -1028,29 +878,20 @@ export const beforeEach = <R0>(effect: Effect.Effect<unknown, unknown, R0>): Ite
   aroundEach(effect, Effect.void)
 
 /**
- * Runs `effect` after each run of each test beneath, however it ends.
+ * Runs `effect` after every run of each test beneath, however it ends
+ * ({@link aroundEach}). When it fails, the test fails: it can check what the
+ * test left behind.
  *
- * @stability unstable
- * @category hooks
- * @since 4.1.8
- */
-export const afterEach = <R0>(effect: Effect.Effect<unknown, never, R0>): Item<Exclude<R0, Scope.Scope>> =>
-  aroundEach(Effect.void, effect)
-
-/**
- * Checks `condition` after each test beneath passes, with the test's services.
- * When it fails or dies, the test fails.
- *
- * **Example** (Checking that every test logged nothing)
+ * **Example** (Checking that no test logged a warning)
  *
  * ```ts
  * import { Effect } from "effect"
  * import { Test, TestLogger } from "effect/testing"
  *
  * Test.suite("quiet")(function*() {
- *   yield* Test.verify(Effect.gen(function*() {
+ *   yield* Test.afterEach(Effect.gen(function*() {
  *     const entries = yield* TestLogger.entries
- *     if (entries.length > 0) throw new Error(`logged ${entries.length} times`)
+ *     if (entries.some((entry) => entry.level === "Warn")) throw new Error("logged a warning")
  *   }))
  *
  *   yield* Test.test("adds")(Effect.void)
@@ -1061,59 +902,49 @@ export const afterEach = <R0>(effect: Effect.Effect<unknown, never, R0>): Item<E
  * @category hooks
  * @since 4.1.8
  */
-export const verify = <R0>(condition: Effect.Effect<unknown, unknown, R0>): Item<Exclude<R0, Scope.Scope>> =>
-  hook({ _tag: "Verify", check: condition })
+export const afterEach = <R0>(effect: Effect.Effect<unknown, unknown, R0>): Item<Exclude<R0, Scope.Scope>> =>
+  aroundEach(Effect.void, effect)
 
 /**
- * Runs each test beneath only when `condition` holds, and ignores it otherwise.
+ * Runs `before` once before the tests of the suite it is on, and `after`
+ * once they have all run, however they ended.
  *
  * **Details**
  *
- * A boolean decides when the spec is built ({@link ignore}). An `Effect`
- * decides before each run of a test, with the live services and the test's
- * layers; when it fails, the test fails.
- *
- * **Example** (Running a test on CI only)
- *
- * ```ts
- * import { Config, Effect } from "effect"
- * import { Test } from "effect/testing"
- *
- * Test.test("talks to the database")(Effect.void).pipe(
- *   Test.when(Config.Boolean("CI").pipe(Config.withDefault(false)))
- * )
- * ```
+ * They run when the run reaches the suite and something beneath it is
+ * selected, with the live services and their own instance of the layers of
+ * the suite and those above it: they share nothing with the tests but what
+ * they do outside, such as a schema they create. When `before` fails, every
+ * test beneath fails without running; when `after` fails, the suite fails.
+ * An outer suite's run first, and its `after` last.
  *
  * @stability unstable
  * @category hooks
  * @since 4.1.8
  */
-export const when = <E = never, R = never>(
-  condition: boolean | Effect.Effect<boolean, E, R>
-): Item<Exclude<R, Scope.Scope>> =>
-  typeof condition === "boolean" ? setting(condition ? {} : { ignore: true }) : hook({ _tag: "When", condition })
-
-// -----------------------------------------------------------------------------
-// Layers
-// -----------------------------------------------------------------------------
+export const aroundAll = <R0>(
+  before: Effect.Effect<unknown, unknown, R0>,
+  after: Effect.Effect<unknown, unknown, R0>
+): Item<Exclude<R0, Scope.Scope>> => hook({ _tag: "All", before, after })
 
 /**
- * Gives each run of each test beneath its own instance of `layer`, built in
- * the run's `Scope`, and the dynamic suites beneath their own.
- *
- * **Details**
- *
- * The layers of a suite are built before those of the suites and tests inside
- * it, which can use them, and before its hooks. A failure to build it fails
- * the test. It is piped, not yielded: it removes what it provides from the
- * services the spec needs.
+ * Runs `effect` once before the tests of the suite it is on
+ * ({@link aroundAll}).
  *
  * @stability unstable
- * @category layers
+ * @category hooks
  * @since 4.1.8
  */
-export const provide = <ROut, E, RIn>(
-  layer: Layer.Layer<ROut, E, RIn>
-) =>
-<R>(self: Spec<R>): Spec<Exclude<R, ROut> | RIn> =>
-  withConfig(self, (config) => ({ ...config, layers: [...config.layers, layer] })) as Spec<any>
+export const beforeAll = <R0>(effect: Effect.Effect<unknown, unknown, R0>): Item<Exclude<R0, Scope.Scope>> =>
+  aroundAll(effect, Effect.void)
+
+/**
+ * Runs `effect` once after the tests of the suite it is on have all run
+ * ({@link aroundAll}). When it fails, the suite fails.
+ *
+ * @stability unstable
+ * @category hooks
+ * @since 4.1.8
+ */
+export const afterAll = <R0>(effect: Effect.Effect<unknown, unknown, R0>): Item<Exclude<R0, Scope.Scope>> =>
+  aroundAll(Effect.void, effect)

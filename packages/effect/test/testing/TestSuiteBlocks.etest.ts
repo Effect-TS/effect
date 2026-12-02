@@ -40,27 +40,27 @@ const existing = Test.test("existing")(Effect.void)
 const commutes = Test.prop("commutes")([Schema.Int, Schema.Int], ([a, b]) => a + b === b + a)
 
 // The same suite twice, as a list and as a block
-const asList = Test.suite("math")([
+const asList = Test.suite({ label: "math", tags: ["math"], timeout: "5 seconds" })([
   Test.test("adds")(Effect.void),
   ...inputs.map((n) => Test.test(`doubles ${n}`)(Effect.void)),
-  Test.suite("division")([Test.test("by zero")(Effect.void).pipe(Test.tag("edge"))]),
+  Test.suite("division")([Test.test({ label: "by zero", tags: ["edge"] })(Effect.void)]),
   commutes,
   existing
-]).pipe(Test.tag("math"), Test.timeout("5 seconds"))
+])
 
-const asBlock = Test.suite("math")(function*() {
+const asBlock = Test.suite({ label: "math", tags: ["math"], timeout: "5 seconds" })(function*() {
   yield* Test.test("adds")(Effect.void)
 
   for (const n of inputs) yield* Test.test(`doubles ${n}`)(Effect.void)
 
   yield* Test.suite("division")(function*() {
-    yield* Test.test("by zero")(Effect.void).pipe(Test.tag("edge"))
+    yield* Test.test({ label: "by zero", tags: ["edge"] })(Effect.void)
   })
 
   yield* Test.prop("commutes")([Schema.Int, Schema.Int], ([a, b]) => a + b === b + a)
 
   yield* existing
-}).pipe(Test.tag("math"), Test.timeout("5 seconds"))
+})
 
 export default Test.register(function*() {
   yield* Test.suite("Test.suite with a block")(function*() {
@@ -105,7 +105,7 @@ export default Test.register(function*() {
           yield* read("b")
         })
       })
-      const { ended } = yield* runOf(spec.pipe(Test.provide(Layer.succeed(Counter, { id: 1 }))))
+      const { ended } = yield* runOf(Test.suite({ layer: Layer.succeed(Counter, { id: 1 }) })([spec]))
       assert.deepStrictEqual(ended.map((event) => event.result._tag), ["Succeeded", "Succeeded"])
     })
 
@@ -123,16 +123,14 @@ export default Test.register(function*() {
   })
 
   yield* Test.suite("items yielded in a block")(function*() {
-    yield* Test.test("configure the whole suite, wherever they are yielded, hooks in the order given")(function*() {
+    yield* Test.test("apply to the whole suite, wherever they are yielded, in the order given")(function*() {
       const log: Array<string> = []
       const note = (entry: string) => Effect.sync(() => log.push(entry))
-      const { ended } = yield* runOf(
+      yield* runOf(
         Test.suite("s")(function*() {
           yield* Test.beforeEach(note("first"))
 
           yield* Test.test("a")(note("a"))
-
-          yield* Test.tag("db")
 
           yield* Test.test("b")(note("b"))
 
@@ -140,18 +138,14 @@ export default Test.register(function*() {
         })
       )
       assert.deepStrictEqual(log, ["first", "second", "a", "first", "second", "b"])
-      assert.deepStrictEqual(ended.map((event) => TestAnnotation.get(event.annotations, TestAnnotation.tagged)), [
-        ["db"],
-        ["db"]
-      ])
     })
 
-    yield* Test.test("register's apply to every spec of the file")(function*() {
-      const { ended } = yield* runOf(Test.register(function*() {
-        yield* Test.tag("file")
-
-        yield* Test.test("a")(Effect.void)
-      }))
+    yield* Test.test("register's options apply to every spec of the file")(function*() {
+      const { ended } = yield* runOf(
+        Test.register({ tags: ["file"] })(function*() {
+          yield* Test.test("a")(Effect.void)
+        })
+      )
       assert.deepStrictEqual(TestAnnotation.get(ended[0].annotations, TestAnnotation.tagged), ["file"])
     })
   })

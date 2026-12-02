@@ -103,9 +103,9 @@ const evaluate = <A>(
  * The property holds when it returns `true` or nothing, as an `Effect` or a
  * generator function may too. Returning `false`, failing or throwing falsifies
  * it, and the check fails with a {@link CheckError}. Values are drawn from the
- * current random generator, so `Test.seed` replays them. How many values it
+ * current random generator, so a test's `seed` option replays them. How many values it
  * tries and how far it shrinks come from the test's settings (`TestSettings`,
- * `Test.runs`, `Test.shrinks`), unless `options` say.
+ * `runs` and `shrinks` options), unless `options` say.
  *
  * **Example** (Checking a property in a test)
  *

@@ -3,7 +3,7 @@
  * values its property checks try, and its environment variables. Every test
  * starts with {@link defaults}, overridden by its run
  * (`TestExecutor.RunOptions`) and then by those of the suites and the test it
- * is in (`Test.timeout`, or the options of `Test.test`), the nearest winning.
+ * is in (the options of `Test.test` and `Test.suite`), the nearest winning.
  * They are part of the tree a test is discovered in, and a test reads its
  * settings as {@link CurrentSettings}.
  *

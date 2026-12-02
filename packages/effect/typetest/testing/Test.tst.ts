@@ -171,9 +171,9 @@ describe("Test.suite with a block", () => {
       })
     ).type.toBe<Test.Spec<A | C>>()
     expect(
-      Test.suite("s")(function*() {
+      Test.suite({ label: "s", timeout: "1 second", layer: layer })(function*() {
         yield* Test.test("a")(Effect.service(A))
-      }).pipe(Test.timeout("1 second"), Test.provide(layer))
+      })
     ).type.toBe<Test.Spec<B>>()
   })
 
@@ -207,37 +207,53 @@ describe("Test.suite with a block", () => {
   })
 })
 
-describe("aspects", () => {
+describe("options", () => {
   it("keep the services of the spec", () => {
-    const spec = Test.test("a")(Effect.service(A))
     expect(
-      spec.pipe(
-        Test.timeout("1 second"),
-        Test.retries(2),
-        Test.repeats(3),
-        Test.failing(),
-        Test.ignore,
-        Test.tag("slow"),
-        Test.concurrent(4),
-        Test.sequential
-      )
+      Test.test({
+        label: "a",
+        timeout: "1 second",
+        retries: 2,
+        repeats: 3,
+        failing: true,
+        ignore: Effect.succeed(false),
+        tags: ["slow"],
+        live: true,
+        seed: 1
+      })(Effect.service(A))
     ).type.toBe<Test.Spec<A>>()
   })
 
-  it("add the services they need themselves", () => {
-    expect(Test.test("a")(Effect.service(A)).pipe(Test.aroundEach(Effect.service(B), Effect.void))).type.toBe<
-      Test.Spec<A | B>
-    >()
-    expect(Test.test("a")(Effect.service(A)).pipe(Test.verify(Effect.service(C)))).type.toBe<Test.Spec<A | C>>()
-  })
-})
-
-describe("layers", () => {
-  it("provide replaces what the layer provides with what it needs", () => {
+  it("a layer removes what it provides and adds what it needs", () => {
     const layer = Layer.effect(A, B.useSync((b) => ({ a: b.b })))
-    const spec = Test.suite("s")([Test.test("a")(Effect.service(A)), Test.test("c")(Effect.service(C))])
-    expect(spec.pipe(Test.provide(layer))).type.toBe<Test.Spec<B | C>>()
-    expect(Test.provide(layer)(spec)).type.toBe<Test.Spec<B | C>>()
+    expect(
+      Test.suite({ label: "s", layer })([Test.test("a")(Effect.service(A)), Test.test("c")(Effect.service(C))])
+    ).type.toBe<Test.Spec<B | C>>()
+    expect(Test.test({ label: "a", layer })(Effect.service(A))).type.toBe<Test.Spec<B>>()
+    expect(Test.dynamic({ label: "d", layer })(Effect.succeed([Test.test("a")(Effect.service(A))]))).type.toBe<
+      Test.Spec<B>
+    >()
+    expect(
+      Test.prop({ label: "p", layer })([Schema.Int], function*() {
+        yield* A
+      })
+    ).type.toBe<Test.Spec<B>>()
+  })
+
+  it("register's layer provides for the whole file, which then needs nothing", () => {
+    expect(
+      Test.register({ layer: Layer.succeed(A, { a: 1 }) })(function*() {
+        yield* Test.beforeEach(Effect.service(A))
+        yield* Test.test("a")(Effect.service(A))
+      })
+    ).type.toBe<Test.Registered>()
+    expect(Test.register({ layer: Layer.succeed(A, { a: 1 }) })).type.not.toBeCallableWith(function*() {
+      yield* Test.test("b")(Effect.service(B))
+    })
+  })
+
+  it("an ignore Effect needs no services", () => {
+    expect(Test.test).type.not.toBeCallableWith({ label: "a", ignore: Effect.service(A) })
   })
 })
 
@@ -245,7 +261,7 @@ describe("Test.register", () => {
   it("takes specs that need no services, and makes the specs of a file", () => {
     expect(Test.register(function*() {
       yield* Test.test("a")(Effect.void)
-      yield* Test.suite("s")([Test.test("b")(Effect.service(A))]).pipe(Test.provide(Layer.succeed(A, { a: 1 })))
+      yield* Test.suite({ label: "s", layer: Layer.succeed(A, { a: 1 }) })([Test.test("b")(Effect.service(A))])
     })).type.toBe<Test.Registered>()
   })
 
@@ -286,36 +302,30 @@ describe("declaring with a label or options", () => {
   })
 })
 
-describe("items: settings, tags and hooks", () => {
-  it("pipe onto a spec, adding only what they need", () => {
+describe("hooks", () => {
+  it("pipe onto a spec, adding what they need", () => {
     const t = Test.test("t")(Effect.service(A))
-    expect(t.pipe(Test.timeout("1 second"), Test.retries(2), Test.tag("db"), Test.live)).type.toBe<Test.Spec<A>>()
-    expect(t.pipe(Test.beforeEach(Effect.service(B)), Test.verify(Effect.service(C)))).type.toBe<Test.Spec<A | B | C>>()
+    expect(t.pipe(Test.beforeEach(Effect.service(B)), Test.afterEach(Effect.service(C)))).type.toBe<
+      Test.Spec<A | B | C>
+    >()
+    expect(t.pipe(Test.aroundAll(Effect.service(B), Effect.void))).type.toBe<Test.Spec<A | B>>()
   })
 
-  it("are yielded in a block, adding what they need to the suite", () => {
+  it("are yielded in a block, and the suite's layer covers them", () => {
     expect(
-      Test.suite("s")(function*() {
+      Test.suite({ label: "s", layer: Layer.succeed(B, { b: 1 }) })(function*() {
         yield* Test.beforeEach(Effect.service(B))
-        yield* Test.timeout("5 seconds")
-        yield* Test.tag("db")
+        yield* Test.beforeAll(Effect.service(C))
         yield* Test.test("a")(Effect.service(A))
       })
-    ).type.toBe<Test.Spec<A | B>>()
+    ).type.toBe<Test.Spec<A | C>>()
   })
 
-  it("a hook piped before provide is covered by it", () => {
+  it("a hook piped after a spec with a layer is not covered by it: yield it in a block instead", () => {
     const layerA = Layer.succeed(A, { a: 1 })
-    expect(Test.test("t")(Effect.void).pipe(Test.beforeEach(Effect.service(A)), Test.provide(layerA))).type.toBe<
-      Test.Spec<never>
+    expect(Test.test({ label: "t", layer: layerA })(Effect.void).pipe(Test.beforeEach(Effect.service(A)))).type.toBe<
+      Test.Spec<A>
     >()
-  })
-
-  it("provide is piped, not yielded", () => {
-    Test.suite("s")(function*() {
-      // @ts-expect-error must have a '[Symbol.iterator]()' method that returns an iterator
-      yield* Test.provide(Layer.succeed(A, { a: 1 }))
-    })
   })
 
   it("register rejects a hook that still needs a service", () => {

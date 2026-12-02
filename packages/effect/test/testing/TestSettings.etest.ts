@@ -37,12 +37,12 @@ export default Test.register(function*() {
     }),
     Test.test("the aspect nearest to a test wins over its suite's and its run's")(function*() {
       const [raised, lowered, retried] = yield* endedOf(
-        Test.suite("s")([
+        Test.suite({ label: "s", timeout: 20, retries: 0 })([
           // sleeps on the live clock, as timeouts run on it
-          Test.test("raised")(Effect.sleep(30)).pipe(Test.timeout("1 second"), Test.live),
-          Test.test("lowered")(Effect.never).pipe(Test.timeout(5)),
-          Test.test("retried")(failingTimes(1)).pipe(Test.retries(1))
-        ]).pipe(Test.timeout(20), Test.retries(0)),
+          Test.test({ label: "raised", timeout: "1 second", live: true })(Effect.sleep(30)),
+          Test.test({ label: "lowered", timeout: 5 })(Effect.never),
+          Test.test({ label: "retried", retries: 1 })(failingTimes(1))
+        ]),
         { timeout: Duration.millis(10), retries: 3 }
       )
       assert.strictEqual(raised.result._tag, "Succeeded")
@@ -65,20 +65,20 @@ export default Test.register(function*() {
     Test.test("a test reads its settings as it runs")(function*() {
       let read: TestSettings.Settings | undefined
       yield* endedOf(
-        Test.test(
-          "reads"
-        )(Effect.map(Effect.service(TestSettings.CurrentSettings), (settings) => {
-          read = settings
-        })).pipe(Test.timeout("1 second")),
+        Test.test({ label: "reads", timeout: "1 second" })(
+          Effect.map(Effect.service(TestSettings.CurrentSettings), (settings) => {
+            read = settings
+          })
+        ),
         { runs: 50, shrinks: 5 }
       )
       assert.deepStrictEqual(read, { ...TestSettings.defaults, runs: 50, shrinks: 5, timeout: Duration.seconds(1) })
     }),
     Test.test("a test's settings are on the tree it is discovered in, and cross a process boundary")(function*() {
       const events = yield* Stream.runCollect(TestExecutor.stream(
-        Test.suite("s")([
-          Test.test("t")(Effect.void).pipe(Test.timeout("1 second"), Test.retries(2), Test.env({ A: "inner" }))
-        ]).pipe(Test.retries(5), Test.env({ A: "outer", B: "outer" }))
+        Test.suite({ label: "s", retries: 5, env: { A: "outer", B: "outer" } })([
+          Test.test({ label: "t", timeout: "1 second", retries: 2, env: { A: "inner" } })(Effect.void)
+        ])
       ))
       const root = (events[0] as TestEvent.Discovered).root as TestEvent.SuiteNode
       const node = root.children[0] as TestEvent.TestNode

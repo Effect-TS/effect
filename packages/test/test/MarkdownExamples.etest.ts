@@ -76,7 +76,11 @@ const markdownPlugin = (): Plugin => ({
 
 export default Test.register(function*() {
   yield* Test.suite("Markdown examples")([
-    Test.test("a discovery lists the files with examples, and a loader makes each example a test")(function*() {
+    Test.test({
+      label: "a discovery lists the files with examples, and a loader makes each example a test",
+      layer: Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads),
+      live: true
+    })(function*() {
       const config = yield* TestConfig.decode({
         projects: [{
           name: "docs",
@@ -97,6 +101,6 @@ export default Test.register(function*() {
       // the failure points at the line of the example in its file
       const wrong = file.tests.get("0/1")!.result as TestResult.Failure
       assert.include(Cause.pretty(wrong.cause), `${root}/guide.md:24:`)
-    }).pipe(Test.provide(Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads)), Test.live)
+    })
   ])
 })

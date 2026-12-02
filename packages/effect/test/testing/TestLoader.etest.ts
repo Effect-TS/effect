@@ -71,18 +71,20 @@ export default Test.register(function*() {
       }
     }),
     Test.suite("layerImport")([
-      Test.test("imports an External module and keeps the specs it registers")(function*() {
-        const importer = yield* TestLoader.Importer
-        const specs = yield* importer.import(TestLoader.External.make({ url: fixture("math-specs.ts") }))
-        const summary = yield* TestExecutor.run(specs)
-        assert.strictEqual(summary.passed, 1)
-        assert.strictEqual(summary.failed, 1)
-      }).pipe(Test.provide(loaderOf({}).layer)),
-      Test.test("fails with a LoadError when the import fails")(function*() {
+      Test.test({ label: "imports an External module and keeps the specs it registers", layer: loaderOf({}).layer })(
+        function*() {
+          const importer = yield* TestLoader.Importer
+          const specs = yield* importer.import(TestLoader.External.make({ url: fixture("math-specs.ts") }))
+          const summary = yield* TestExecutor.run(specs)
+          assert.strictEqual(summary.passed, 1)
+          assert.strictEqual(summary.failed, 1)
+        }
+      ),
+      Test.test({ label: "fails with a LoadError when the import fails", layer: loaderOf({}).layer })(function*() {
         const importer = yield* TestLoader.Importer
         const error = yield* Effect.flip(importer.import(TestLoader.External.make({ url: "./does-not-exist.ts" })))
         assert.strictEqual(error.specifier, "./does-not-exist.ts")
-      }).pipe(Test.provide(loaderOf({}).layer)),
+      }),
       Test.test("fails with a LoadError when the file registers no specs")(function*() {
         const modules: Record<string, TestLoader.Answer> = {
           "/plain.ts": code(
@@ -98,14 +100,14 @@ export default Test.register(function*() {
         assert.match(String(error.cause), /must be made by Test.register/)
       }),
       Test.suite("Code")([
-        Test.test("evaluates code, asking the host for each module it imports")(function*() {
+        Test.test({ label: "evaluates code, asking the host for each module it imports", layer: layer })(function*() {
           const summary = yield* runCode(modules, "/virtual/entry.ts")
           assert.strictEqual(summary.passed, 2)
           assert.deepStrictEqual(asked, [
             "./math.ts from /virtual/entry.ts",
             "effect/testing from /virtual/entry.ts"
           ])
-        }).pipe(Test.provide(layer))
+        })
       ]),
       Test.test("a module is evaluated once, however many modules import it")(function*() {
         const modules: Record<string, TestLoader.Answer> = {

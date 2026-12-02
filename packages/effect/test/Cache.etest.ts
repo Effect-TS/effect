@@ -49,6 +49,14 @@ const noWarnings = Effect.flatMap(TestLogger.entries, (entries) => {
   return warnings.length === 0 ? Effect.void : Effect.die(new Error(`logged: ${warnings[0].message}`))
 })
 
+// Many keys: only when asked for
+const notStressing = Effect.map(
+  Effect.gen(function*() {
+    return yield* Config.Boolean("CACHE_STRESS").pipe(Config.withDefault(false))
+  }),
+  (stress) => !stress
+)
+
 // A cache of users, looked up in `Users`
 const makeCache = (options: {
   readonly capacity?: number
@@ -63,7 +71,19 @@ const makeCache = (options: {
   )
 
 export default Test.register(function*() {
-  yield* Test.suite("Cache")(function*() {
+  yield* Test.suite({
+    label: "Cache",
+    layer: Users.layer,
+    tags: ["unit"],
+    concurrency: "unbounded",
+    timeout: "5 seconds"
+  })(function*() {
+    yield* Test.beforeEach(seed)
+
+    yield* Test.afterEach(report)
+
+    yield* Test.afterEach(noWarnings)
+
     yield* Test.suite("get")(function*() {
       yield* Test.test("looks a key up once, then answers from the cache")(function*() {
         const cache = yield* makeCache()
@@ -160,16 +180,16 @@ export default Test.register(function*() {
       }
 
       // on the live clock, so it can be late: retried before it fails
-      yield* Test.test("expires in real time too")(function*() {
+      yield* Test.test({ label: "expires in real time too", live: true, retries: 2 })(function*() {
         const cache = yield* makeCache({ timeToLive: "20 millis" })
         yield* Cache.get(cache, 1)
         yield* Effect.sleep("40 millis")
         yield* Cache.get(cache, 1)
         assert.strictEqual(yield* lookups, 2)
-      }).pipe(Test.live, Test.retries(2))
+      })
 
       // the cache has no sliding expiration: a get does not extend the time to live
-      yield* Test.test("a get extends the time to live")(function*() {
+      yield* Test.test({ label: "a get extends the time to live", failing: true })(function*() {
         const cache = yield* makeCache({ timeToLive: "1 minute" })
         yield* Cache.get(cache, 1)
         yield* TestClock.adjust("50 seconds")
@@ -177,7 +197,7 @@ export default Test.register(function*() {
         yield* TestClock.adjust("20 seconds")
         yield* Cache.get(cache, 1)
         assert.strictEqual(yield* lookups, 1)
-      }).pipe(Test.failing())
+      })
     })
 
     yield* Test.suite("capacity")(function*() {
@@ -190,27 +210,23 @@ export default Test.register(function*() {
         assert.deepStrictEqual([...yield* Cache.keys(cache)], [1, 3])
       })
 
-      yield* Test.prop(
-        "never holds more keys than its capacity"
-      )({
+      yield* Test.prop({ label: "never holds more keys than its capacity", runs: 50 })({
         capacity: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 })),
         ids: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3 })))
       }, function*({ capacity, ids }) {
         const cache = yield* makeCache({ capacity })
         yield* Effect.forEach(ids, (id) => Cache.get(cache, id), { discard: true })
         return (yield* Cache.size(cache)) <= capacity
-      }).pipe(Test.runs(50))
+      })
 
-      // many keys: only when asked for
-      yield* Test.test("keeps the most recent keys under load")(function*() {
-        const cache = yield* makeCache({ capacity: 2 })
-        for (let round = 0; round < 1_000; round++) {
-          yield* Effect.forEach([1, 2, 3], (id) => Cache.get(cache, id), { discard: true })
+      yield* Test.test({ label: "keeps the most recent keys under load", tags: ["slow"], ignore: notStressing })(
+        function*() {
+          const cache = yield* makeCache({ capacity: 2 })
+          for (let round = 0; round < 1_000; round++) {
+            yield* Effect.forEach([1, 2, 3], (id) => Cache.get(cache, id), { discard: true })
+          }
+          assert.deepStrictEqual([...yield* Cache.keys(cache)], [2, 3])
         }
-        assert.deepStrictEqual([...yield* Cache.keys(cache)], [2, 3])
-      }).pipe(
-        Test.tag("slow"),
-        Test.when(Config.Boolean("CACHE_STRESS").pipe(Config.withDefault(false)))
       )
     })
 
@@ -255,13 +271,5 @@ export default Test.register(function*() {
         assert.strictEqual(yield* lookups, 2)
       })
     })
-  }).pipe(
-    Test.beforeEach(seed),
-    Test.afterEach(report),
-    Test.verify(noWarnings),
-    Test.provide(Users.layer),
-    Test.tag("unit"),
-    Test.concurrent(),
-    Test.timeout("5 seconds")
-  )
+  })
 })

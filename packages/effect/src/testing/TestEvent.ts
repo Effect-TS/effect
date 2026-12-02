@@ -36,8 +36,8 @@ export const TestNode = Schema.TaggedStruct("Test", {
  * A test of the tree of a run ({@link Discovered}): its `id` and `labels`, as
  * its events carry them, whether the run selected it, its annotations known
  * before it runs, such as its tags, as {@link TestStarted} carries them, and
- * the settings it overrides over those of its run (`Test.timeout`,
- * `Test.retries`, …).
+ * the settings it overrides over those of its run (the options of it and its
+ * suites, such as `timeout` and `retries`).
  *
  * **Details**
  *

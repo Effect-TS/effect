@@ -18,16 +18,16 @@ export default Test.register(function*() {
   yield* Test.suite("TestEnvironment")([
     Test.test("tests read their env through Config, over the process's, the nearest variable winning")(function*() {
       const results = yield* resultsOf(
-        Test.suite("s")([
-          Test.test("inner")(function*() {
+        Test.suite({ label: "s", env: { REGION: "eu" } })([
+          Test.test({ label: "inner", env: { REGION: "us" } })(function*() {
             assert.deepStrictEqual(yield* read("REGION"), Option.some("us"))
             assert.deepStrictEqual(yield* read("CURRENCY"), Option.some("EUR"))
             assert.deepStrictEqual(yield* read("HOME"), Option.some("/home/test"))
-          }).pipe(Test.env({ REGION: "us" })),
+          }),
           Test.test("outer")(function*() {
             assert.deepStrictEqual(yield* read("REGION"), Option.some("eu"))
           })
-        ]).pipe(Test.env({ REGION: "eu" })),
+        ]),
         { env: { REGION: "run", CURRENCY: "EUR" } },
         { HOME: "/home/test", REGION: "process" }
       )
@@ -35,21 +35,21 @@ export default Test.register(function*() {
     }),
     Test.test("null unsets a variable, whether outer or the process's")(function*() {
       const results = yield* resultsOf(
-        Test.test("unset")(function*() {
+        Test.test({ label: "unset", env: { REGION: null, HOME: null } })(function*() {
           assert.isTrue(Option.isNone(yield* read("REGION")))
           assert.isTrue(Option.isNone(yield* read("HOME")))
-        }).pipe(Test.env({ REGION: null, HOME: null })),
+        }),
         { env: { REGION: "eu" } },
         { HOME: "/home/test" }
       )
       assert.deepStrictEqual(results, [TestResult.succeeded])
     }),
-    Test.test("a step of a test changes its env in a scope of its own")(function*() {
+    Test.test({ label: "a step of a test changes its env in a scope of its own", env: { MODE: "test" } })(function*() {
       const inStep = yield* read("MODE").pipe(
         Effect.updateService(TestSettings.CurrentSettings, (settings) => ({ ...settings, env: { MODE: "step" } }))
       )
       assert.deepStrictEqual(inStep, Option.some("step"))
       assert.deepStrictEqual(yield* read("MODE"), Option.some("test"))
-    }).pipe(Test.env({ MODE: "test" }))
+    })
   ])
 })

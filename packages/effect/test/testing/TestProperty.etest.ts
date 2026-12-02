@@ -65,7 +65,7 @@ export default Test.register(function*() {
       const first = yield* endedOf(spec)
       const seed = TestAnnotation.get(first.annotations, TestAnnotation.seed)
       assert.isNumber(seed)
-      const replayed = yield* endedOf(spec.pipe(Test.seed(seed!)))
+      const replayed = yield* endedOf(Test.suite({ seed: seed! })([spec]))
       const resultOf = (ended: TestEvent.TestEnded) =>
         (Cause.squash((ended.result as TestResult.Failure).cause) as TestProperty.CheckError).result
       assert.deepStrictEqual(resultOf(replayed), resultOf(first))
@@ -88,15 +88,15 @@ export default Test.register(function*() {
         return runs
       })
       assert.strictEqual(yield* counted(counting, { runs: 20 }), 20)
-      // the aspect nearest to the test wins over its run's settings
-      assert.strictEqual(yield* counted(counting.pipe(Test.runs(5)), { runs: 20 }), 5)
+      // the suite nearest to the test wins over its run's settings
+      assert.strictEqual(yield* counted(Test.suite({ runs: 5 })([counting]), { runs: 20 }), 5)
       // and options given to check win over both
       const given = Test.test(
         "t"
       )(TestProperty.check([Schema.Int], () => {
         runs++
       }, { runs: 3 }))
-      assert.strictEqual(yield* counted(given.pipe(Test.runs(5))), 3)
+      assert.strictEqual(yield* counted(Test.suite({ runs: 5 })([given])), 3)
     }),
     Test.test("the settings of a test say how far it shrinks")(function*() {
       const shrinksOf = Effect.fnUntraced(function*(spec: Test.Spec<never>) {
@@ -104,9 +104,9 @@ export default Test.register(function*() {
         const error = Cause.squash((ended.result as TestResult.Failure).cause) as TestProperty.CheckError
         return (error.result as Arbitrary.Falsified<unknown, unknown>).shrinks
       })
-      const failing = Test.prop("p")([Schema.Int], ([n]) => n < 10).pipe(Test.seed(1))
+      const failing = Test.prop({ label: "p", seed: 1 })([Schema.Int], ([n]) => n < 10)
       assert.isAbove(yield* shrinksOf(failing), 0)
-      assert.strictEqual(yield* shrinksOf(failing.pipe(Test.shrinks(0))), 0)
+      assert.strictEqual(yield* shrinksOf(Test.suite({ shrinks: 0 })([failing])), 0)
     })
   ])
 })
