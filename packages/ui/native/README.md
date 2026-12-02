@@ -58,7 +58,7 @@ In development Metro serves the sources. Editing a module that exports only comp
 
 To inspect an app with DevTools, see [React Native](../devtools/README.md#react-native) in the `@effect/ui-devtools` README.
 
-The package has one native view, `EffectUIStickyHeader`, which `VirtualList` uses to pin `sticky` headers, and on iOS and macOS a host for views the app registers (see Native views). Autolinking adds them as a pod on iOS and macOS and as a Gradle module on Android, so they are in any build made after `pod install` or `expo prebuild`. Expo Go doesn't have them, and lists there show headers that scroll with their rows.
+The package has one native view, `EffectUIStickyHeader`, which `VirtualList` uses to pin `sticky` headers, and on iOS and macOS a host for views the app registers (see [Native views](#native-views)). Autolinking adds them as a pod on iOS and macOS and as a Gradle module on Android, so they are in any build made after `pod install` or `expo prebuild`. Expo Go doesn't have them, and lists there show headers that scroll with their rows.
 
 ## macOS
 
@@ -111,9 +111,18 @@ Options:
 
 ## Native views
 
-An app can render its own `UIView` (iOS), `NSView` (macOS) or SwiftUI view from JS, with no Fabric code. Register it in Swift by name, with the props it takes, before React Native starts (in `application(_:didFinishLaunchingWithOptions:)` or `applicationDidFinishLaunching(_:)`):
+### Overview
+
+Render an app's `UIView` (iOS), `NSView` (macOS) or SwiftUI view from JS without writing Fabric code. Register a factory and its prop names in Swift, then use a typed builder in JS to create elements and handle native events.
+
+### Register a view in Swift
+
+Register each name once, before React Native starts, in `application(_:didFinishLaunchingWithOptions:)` on iOS or `applicationDidFinishLaunching(_:)` on macOS. Names must not start with `RCT`, which Fabric strips.
+
+For example, this macOS checkbox receives `checked` and `label` props and emits a `change` event:
 
 ```swift
+import AppKit
 import EffectUINative
 
 final class CheckboxView: NSButton, EffectUIHostedView {
@@ -142,9 +151,13 @@ final class CheckboxView: NSButton, EffectUIHostedView {
 EffectUI.register("AppCheckbox", props: ["checked", "label"]) { ctx in CheckboxView(ctx) }
 ```
 
-Then type it in JS. `Native.hostedView` takes the view's props and events, and returns a function from `h` to a builder:
+### Create elements in JS
+
+Call `Native.hostedView` once per name at module scope. Its type parameters describe the custom props and event payloads. Pass `h` to the returned function to get a builder:
 
 ```ts
+import { Native } from "@effect/ui-native"
+
 const Checkbox = Native.hostedView<
   { readonly checked: boolean; readonly label: string },
   { readonly change: { readonly checked: boolean } }
@@ -155,15 +168,23 @@ Checkbox(h)
   .on("change", ({ checked }) => Msg.Toggled({ checked }))
 ```
 
-The element is a `view` as well, so it takes view styles and props. Event names that a view already has, such as `layout` or `click`, and the names the host reserves (`press`, `pressIn`, `pan`) don't compile.
+The builder also accepts view styles, props and events. Custom event names cannot overlap with `ViewEvents` (such as `layout`, `click` and `press`) or the reserved gesture names `pressIn` and `pan`.
 
-- `update(_:)` gets only the props that changed, on the main thread. A removed prop arrives as `NSNull`. A prop named `color` or ending in `Color` arrives as an `NSColor` or `UIColor`.
-- The view fills its element. Each axis the style leaves `auto` takes the view's `intrinsicContentSize`, and an explicit `width` or `height` wins. The host reads the size after every `update(_:)`. Call `ctx.invalidateSize()` when it changes at another time.
-- React children of the element mount in `contentView`, which should fill the view. On macOS it must be flipped. It defaults to `nil`, which draws children above the view.
-- `EffectUI.register(name, props:) { props, ctx in ... }` registers a SwiftUI view instead. Its closure runs again with all the current props whenever one changes, and the view is sized to SwiftUI's ideal size.
-- Names starting with `RCT` are rejected, as Fabric strips that prefix. Hosted views exist on iOS and macOS only.
+### Update props, size and children
 
-On macOS, a click on an inactive window activates it, and AppKit asks the view under the pointer (`acceptsFirstMouse(for:)`) whether the click should also reach that view. A hosted view gives AppKit's own answer. An `NSButton` says yes, so a hosted checkbox toggles on the click that activates the window. Override `acceptsFirstMouse(for:)` to change that. A React view says yes when it or an enclosing React view sets the `acceptsFirstMouse` prop, which defaults to `false`. The view under the pointer is often a text inside the pressable view, so set the prop on the pressable view, not on the text.
+- `update(_:)` receives only changed registered props, on the main thread. Removed props arrive as `NSNull`; props named `color` or ending in `Color` arrive as `NSColor` or `UIColor`.
+- The native view fills its element. Each axis left `auto` uses the view's `intrinsicContentSize`; an explicit `width` or `height` takes precedence. The host reads the size after each `update(_:)`. Call `ctx.invalidateSize()` if the size changes outside a prop update.
+- React children mount in `contentView`. This view should fill the hosted view and contain only React children. On macOS it must return `true` from `isFlipped`. The default is `nil`, which mounts children above the hosted view.
+
+### Register a SwiftUI view
+
+Use `EffectUI.register(name, props:) { props, ctx in ... }` for SwiftUI content. The closure receives all current props whenever a prop changes. The host uses SwiftUI's ideal size for axes left `auto`.
+
+### Handle the activating click on macOS
+
+AppKit asks the view under the pointer whether it accepts the click that activates an inactive window. Hosted views retain their `acceptsFirstMouse(for:)` behavior: the `NSButton` checkbox above toggles on that click. Override the method to change this behavior.
+
+For React content, set `acceptsFirstMouse` on the pressable view to accept the activating click. The hit view can inherit the prop from an enclosing React view, so a text child also accepts it. The prop defaults to `false`.
 
 ## Device APIs
 

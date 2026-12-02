@@ -32,8 +32,8 @@ extern const char EffectUIHostName[] = "EffectUIHost";
 
 namespace {
 
-// A name EffectUI.register installed, and the props its view takes. Each
-// name is its own descriptor flavor, so JS creates the view by that name.
+// Each registered name has its own descriptor flavor so JS can use it
+// directly as a Fabric view name.
 struct HostFlavor {
   std::string name;
   std::unordered_set<std::string> props;
@@ -85,9 +85,8 @@ class HostShadowNode final : public HostBase {
   }
 
  private:
-  // Yoga can't ask the view for its size off main, so the size comes from
-  // state. It fills each axis the style leaves auto: an explicit size wins.
-  // A style size rather than a measure function, which would rule out children.
+  // Read the size from state because Yoga cannot measure native views off main.
+  // Set auto dimensions through style: a Yoga measure function disallows children.
   void applyIntrinsicSize()
   {
     if (!getState()) {
@@ -103,7 +102,6 @@ class HostShadowNode final : public HostBase {
     };
     auto width = length(Dimension::Width, intrinsic.width);
     auto height = length(Dimension::Height, intrinsic.height);
-    // Runs on every clone, so it copies the style only to change it.
     const auto &current = yogaNode_.style();
     if (current.dimension(Dimension::Width) == width && current.dimension(Dimension::Height) == height) {
       return;
@@ -246,8 +244,8 @@ static char EffectUIHostFlavorKey;
 
 @implementation EffectUIHostComponentView {
   EffectUIHostSlot *_slot;
-  // Where the element's children mount. RCTViewComponentView's own child
-  // handling assumes it owns every subview, so the host bypasses it.
+  // Bypass RCTViewComponentView's child handling, which assumes it owns
+  // every subview.
   PlatformView *_children;
   HostShadowNode::ConcreteState::Shared _state;
   CGSize _reported;

@@ -2,4 +2,4 @@
 "@effect/ui-native": patch
 ---
 
-Add `Native.hostedView` and `EffectUI.register` so iOS and macOS apps can render their own `UIView`, `NSView` or SwiftUI views from JS, with typed props and events and no Fabric code.
+Add `EffectUI.register` and `Native.hostedView` to render app-defined UIKit, AppKit and SwiftUI views from JS with typed props and events, intrinsic sizing and React children, without writing Fabric code.

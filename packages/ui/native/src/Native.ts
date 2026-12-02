@@ -1538,26 +1538,25 @@ export const defineView = /* @__NO_SIDE_EFFECTS__ */ <
   return builder
 }
 
-// Native sends every event of a hosted view as one `topHostedEvent`.
 const hostedEvents: ViewKind["events"] = {
   topHostedEvent: (node, event: { name: string; payload: unknown }, host) => host.fire(node, event.name, event.payload)
 }
 
 /**
- * Renders a native view that the app registered in Swift with
- * `EffectUI.register`, on iOS and macOS. `Props` types its props for
- * `prop` and `props`, and `Events` the events it sends with `ctx.emit`.
+ * Returns a builder factory for an iOS or macOS view registered in Swift
+ * with `EffectUI.register(name, props:)`. Pass `h` to the factory to create
+ * an element with view styles, props and events.
  *
  * **Details**
  *
- * The element is a `view` whose Fabric view name is `name`, so it also
- * takes view styles, props and events. Native sends the view's events through
- * one `topHostedEvent`, and the host fires the handler bound to each event's
- * name. `Events` can't use a {@link ViewEvents} name or a name the host
- * reserves for touch gestures (`pressIn`, `pan`).
+ * `Props` types the custom props accepted by `prop` and `props`.
+ * `Events` types the payloads sent by `ctx.emit(name, payload)` to the
+ * matching event handlers. Event names cannot overlap with {@link ViewEvents}
+ * or the reserved gesture names `pressIn` and `pan`.
  *
  * Each axis the style leaves `auto` takes the native view's intrinsic size,
- * and an explicit size wins. Children mount in the view's `contentView`.
+ * and an explicit size takes precedence. Children mount in the view's
+ * `contentView`, or above the native view when `contentView` is `nil`.
  *
  * Call it once per name, at module level. An unused one tree-shakes away.
  *
@@ -1587,14 +1586,14 @@ const hostedEvents: ViewKind["events"] = {
  */
 export const hostedView = /* @__NO_SIDE_EFFECTS__ */ <
   Props extends object = {},
-  // `object` keeps a list of only other names from failing as a weak type.
+  // `object` allows event maps with no keys in common with the reserved names.
   Events extends object & { readonly [K in keyof ViewEvents | "pressIn" | "pan"]?: never } = {}
 >(
   name: string
 ): <Msg>(
   h: H<Msg>
 ) => ViewElement<Msg, never, ViewEvents & Events, string, ViewProps & Props> => {
-  // Its own tag, so a name like `text` doesn't replace a built-in kind.
+  // Prefix the internal tag so a name like `text` cannot replace a built-in kind.
   const element = defineView(() => new ViewElement(`hosted:${name}`), {
     viewName: name,
     events: hostedEvents

@@ -45,7 +45,7 @@ public extension EffectUIHostedView {
   }
 }
 
-/// What a hosted view uses to talk to its element.
+/// Emits events and requests size updates for a hosted element.
 @MainActor
 public final class EffectUIContext {
   private let send: (String, [String: Any]) -> Void
@@ -56,14 +56,13 @@ public final class EffectUIContext {
     resize = invalidateSize
   }
 
-  /// Fires the element's `name` handler with `payload`, which must be
-  /// JSON values.
+  /// Fires the handler bound to `name`. Payload values must be JSON-compatible.
   public func emit(_ name: String, _ payload: [String: Any] = [:]) {
     send(name, payload)
   }
 
-  /// Reads the view's `intrinsicContentSize` again and lays the element out
-  /// with it.
+  /// Rereads `intrinsicContentSize` and updates layout if the size changed.
+  /// Explicit style dimensions still take precedence.
   public func invalidateSize() {
     resize()
   }
@@ -77,7 +76,7 @@ public enum EffectUI {
   /// Registers `make` to create the view for each element named `name`.
   ///
   /// Register each name once, before React Native starts. `props` lists the
-  /// props the view takes: `update(_:)` sees only those.
+  /// props passed to `update(_:)`. View names starting with `RCT` are rejected.
   ///
   /// ```swift
   /// EffectUI.register("AppCheckbox", props: ["checked", "label"]) { ctx in
@@ -179,14 +178,14 @@ final class EffectUISwiftUIView<Content: View>: EffectUIPlatformView, EffectUIHo
   }
 }
 
-/// The pod's Fabric host. Not API.
+/// Internal bridge for installing Fabric component views.
 @objc(EffectUIHostInstaller)
 public protocol _EffectUIHostInstaller {
   @objc(installName:props:)
   static func install(_ name: String, props: [String])
 }
 
-/// The Fabric host's handle on a registered view. Not API.
+/// Internal bridge from Fabric to a registered Swift view.
 @objc(EffectUIHostSlot)
 @MainActor
 public final class _EffectUIHostSlot: NSObject {
