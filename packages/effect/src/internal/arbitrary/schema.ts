@@ -10,6 +10,7 @@ import * as Schema from "../../Schema.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
 import * as SchemaGetter from "../../SchemaGetter.ts"
 import * as SchemaParser from "../../SchemaParser.ts"
+import * as Str from "../../String.ts"
 import * as InternalArray from "../array.ts"
 import { done } from "../core.ts"
 import { effectIsExit } from "../effect.ts"
@@ -31,6 +32,7 @@ interface Checks {
 
 const infinity = Number.POSITIVE_INFINITY
 const finiteNumberConstraint: FilterConstraint = { number: "finite" }
+const wellFormedTemplatePart: FilterConstraint = { number: "finite", wellFormed: true }
 const optionComputation = <A, E, R>(self: Effect.Effect<A, E, R>): Model.Computation<Option.Option<A>> => {
   const result = Effect.matchCauseEffectEager(self, {
     onFailure: Model.onTypedFailure(() => Effect.succeedNone),
@@ -158,6 +160,7 @@ function mergeConstraint(self: FilterConstraint | undefined, that: FilterConstra
     ...(maxLength === undefined ? undefined : { maxLength }),
     ...(minCodePoints === undefined ? undefined : { minCodePoints }),
     ...(maxCodePoints === undefined ? undefined : { maxCodePoints }),
+    ...(self?.wellFormed || that.wellFormed ? { wellFormed: true } : undefined),
     ...(minSize === undefined ? undefined : { minSize }),
     ...(maxSize === undefined ? undefined : { maxSize }),
     ...(minProperties === undefined ? undefined : { minProperties }),
@@ -740,10 +743,11 @@ function stringSample(
   options: {
     readonly minimumLength: number
     readonly minimumCodePoints: number | undefined
+    readonly wellFormed: boolean
     readonly pattern: Regexp.Compiled | undefined
   }
 ): Model.Sample<string> {
-  const { minimumCodePoints, pattern } = options
+  const { minimumCodePoints, pattern, wellFormed } = options
   const minimum = Math.max(options.minimumLength, pattern?.minimumLength ?? 0)
   const codePoints = minimumCodePoints !== undefined
   const minimumUnits = minimumCodePoints ?? minimum
@@ -754,8 +758,11 @@ function stringSample(
       return Effect.suspend(() => {
         for (let next = candidates.next(); !next.done; next = candidates.next()) {
           const candidate = next.value.value
-          // Reject pattern mismatches here so they do not consume the runner's shrink budget.
-          if (candidate.length < minimum || seen.has(candidate) || pattern?.test(candidate) === false) continue
+          // Skip invalid candidates before they consume the runner's shrink budget.
+          if (
+            candidate.length < minimum || seen.has(candidate) || pattern?.test(candidate) === false ||
+            wellFormed && !Str.isWellFormed(candidate)
+          ) continue
           seen.add(candidate)
           return Effect.succeed(sample(next.value))
         }
@@ -825,15 +832,22 @@ const stringEdgeCases = [
   "😀"
 ] as const
 
-function randomString(state: Model.GenerationState, minimum: number, maximum: number): string {
+const wellFormedStringEdgeCases = stringEdgeCases.filter(Str.isWellFormed)
+
+function randomString(
+  state: Model.GenerationState,
+  minimum: number,
+  maximum: number,
+  edgeCases: ReadonlyArray<string>
+): string {
   if (Model.randomInt(state, 1, state.biasFactor) === 1) {
     let eligible = 0
-    for (const value of stringEdgeCases) {
+    for (const value of edgeCases) {
       if (value.length >= minimum && value.length <= maximum) eligible++
     }
     if (eligible > 0) {
       let target = Model.randomIndex(state, eligible)
-      for (const value of stringEdgeCases) {
+      for (const value of edgeCases) {
         if (value.length < minimum || value.length > maximum) continue
         if (target-- === 0) return value
       }
@@ -1143,10 +1157,12 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
           }
         )
       case "String": {
+        const wellFormed = constraint?.wellFormed === true
+        const edgeCases = wellFormed ? wellFormedStringEdgeCases : stringEdgeCases
         const patterns: Array<Regexp.Compiled> = []
         const unsupported: Array<Schema.Annotations.ToArbitrary.Pattern> = []
         for (const candidate of constraint?.patterns ?? []) {
-          const pattern = Regexp.compile(candidate)
+          const pattern = Regexp.compile(candidate, wellFormed)
           if (pattern !== undefined) patterns.push(pattern)
           else unsupported.push(candidate)
         }
@@ -1188,12 +1204,13 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
               ? pattern.generate(state, minimum, upper)
               : hasCodePoints
               ? randomCodePointString(state, minimum, upper, minCodePoints, Math.min(maxCodePoints, upper))
-              : randomString(state, minimum, upper)
+              : randomString(state, minimum, upper, edgeCases)
             if (value === undefined) return Model.discarded
             return state.shrinks
               ? stringSample(value, {
                 minimumLength: minimum,
-                minimumCodePoints: hasCodePoints ? minCodePoints : undefined,
+                minimumCodePoints: hasCodePoints || wellFormed ? minCodePoints : undefined,
+                wellFormed,
                 pattern
               })
               : Model.makeSample(value)
@@ -1304,7 +1321,18 @@ export function compile<S extends Schema.Constraint>(schema: S): Model.Compiled<
         )
       }
       case "TemplateLiteral": {
-        const parts = ast.parts.map((part, index) => recurAt(part, path, index, finiteNumberConstraint))
+        const isWellFormedBoundary = (index: number, step: number) => {
+          while (ast.literals[index] === "") index += step
+          const part = ast.parts[index]
+          const literal = ast.literals[index]
+          return part === undefined || part._tag === "Number" || (literal !== undefined && Str.isWellFormed(literal))
+        }
+        const parts = ast.parts.map((part, index) => {
+          // A dynamic part can contain a lone surrogate if a neighboring part can complete the pair.
+          const wellFormed = constraint?.wellFormed && ast.literals[index] === undefined &&
+            isWellFormedBoundary(index - 1, -1) && isWellFormedBoundary(index + 1, 1)
+          return recurAt(part, path, index, wellFormed ? wellFormedTemplatePart : finiteNumberConstraint)
+        })
         return Model.makeCompiled(
           parts,
           () => sumCosts(parts.map((part) => part.minCost)),
