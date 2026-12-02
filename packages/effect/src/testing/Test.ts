@@ -143,14 +143,9 @@ export interface Dynamic<out R = never> extends Spec.Proto<R> {
 
 /**
  * A test: an `Effect` that runs it once and succeeds with a `TestResult.Success` or
- * fails with a `TestResult.Failure`, the annotations known before it runs, and how
- * often the runner runs it.
- *
- * **Details**
- *
- * `retries` is how many more times the runner runs it after it fails, and
- * `repeats` how many times in a row it has to pass ({@link retries},
- * {@link repeats}); `undefined` when no aspect set them (no retries, one run).
+ * fails with a `TestResult.Failure`, and the annotations known before it runs,
+ * such as how often the runner runs it (`TestAnnotation.retries`,
+ * `TestAnnotation.repeats`).
  *
  * @stability unstable
  * @category models
@@ -160,8 +155,6 @@ export interface Case<out R = never> extends Spec.Proto<R> {
   readonly _tag: "Case"
   readonly test: Effect.Effect<TestResult.Success, TestResult.Failure, R | Scope.Scope>
   readonly annotations: TestAnnotation.AnnotationMap
-  readonly retries: number | undefined
-  readonly repeats: number | undefined
 }
 
 /**
@@ -236,9 +229,7 @@ const SpecProto = {
         return {
           _id: "Spec",
           _tag: this._tag,
-          annotations: this.annotations,
-          ...(this.retries === undefined ? {} : { retries: this.retries }),
-          ...(this.repeats === undefined ? {} : { repeats: this.repeats })
+          annotations: this.annotations
         }
     }
   }
@@ -300,20 +291,15 @@ const makeDynamic = <R>(
 // `Failure`.
 const makeCase = <R>(
   test: Effect.Effect<TestResult.Success, TestResult.Failure, R>,
-  annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty,
-  runs: { readonly retries: number | undefined; readonly repeats: number | undefined } = {
-    retries: undefined,
-    repeats: undefined
-  }
-): Spec<Exclude<R, Scope.Scope>> =>
-  make<Case<any>>({ _tag: "Case", test, annotations, retries: runs.retries, repeats: runs.repeats })
+  annotations: TestAnnotation.AnnotationMap = TestAnnotation.empty
+): Spec<Exclude<R, Scope.Scope>> => make<Case<any>>({ _tag: "Case", test, annotations })
 
 // The same test case with another `test` and `annotations`
 const updateCase = <R>(
   testCase: Case<any>,
   test: Effect.Effect<TestResult.Success, TestResult.Failure, R>,
   annotations: TestAnnotation.AnnotationMap = testCase.annotations
-): Spec<Exclude<R, Scope.Scope>> => makeCase(test, annotations, testCase)
+): Spec<Exclude<R, Scope.Scope>> => makeCase(test, annotations)
 
 // -----------------------------------------------------------------------------
 // Settings
@@ -872,7 +858,8 @@ export const timeout = (duration: Duration.Input): Aspect => {
  *
  * The setting nearest to a test wins over its suite's and its run's
  * (`TestSettings`). Each run starts with a fresh `Scope` and services, and
- * the result keeps what the deciding run recorded. Retries are counted in
+ * the result keeps what the deciding run recorded. The setting is the
+ * test's `TestAnnotation.retries`, and the retries made are counted in
  * `TestAnnotation.retried`.
  *
  * @stability unstable
@@ -881,14 +868,7 @@ export const timeout = (duration: Duration.Input): Aspect => {
  */
 export const retries = (count: number): Aspect => {
   const value = Math.max(0, Math.floor(count))
-  return (self) =>
-    transform(self, {
-      test: (testCase) =>
-        testCase.retries !== undefined ? testCase : makeCase(testCase.test, testCase.annotations, {
-          retries: value,
-          repeats: testCase.repeats
-        })
-    })
+  return (self) => annotate(self, TestAnnotation.retries, value)
 }
 
 /**
@@ -897,8 +877,9 @@ export const retries = (count: number): Aspect => {
  * **Details**
  *
  * The setting nearest to a test wins over its suite's and its run's
- * (`TestSettings`). Each run starts afresh, as a retry does,
- * and extra runs are counted in `TestAnnotation.repeated`.
+ * (`TestSettings`). Each run starts afresh, as a retry does. The setting is
+ * the test's `TestAnnotation.repeats`, and the extra runs are counted in
+ * `TestAnnotation.repeated`.
  *
  * @stability unstable
  * @category aspects
@@ -906,14 +887,7 @@ export const retries = (count: number): Aspect => {
  */
 export const repeats = (count: number): Aspect => {
   const value = Math.max(1, Math.floor(count))
-  return (self) =>
-    transform(self, {
-      test: (testCase) =>
-        testCase.repeats !== undefined ? testCase : makeCase(testCase.test, testCase.annotations, {
-          retries: testCase.retries,
-          repeats: value
-        })
-    })
+  return (self) => annotate(self, TestAnnotation.repeats, value)
 }
 
 /**

@@ -252,9 +252,12 @@ export default Test.register(function*() {
           Test.retries(5),
           Test.repeats(7)
         )
-        const inner = testCase(((spec as Test.Labeled).spec as Test.Multiple).specs[0])
-        assert.strictEqual(inner.retries, 1)
-        assert.strictEqual(inner.repeats, 2)
+        const { annotations } = testCase(((spec as Test.Labeled).spec as Test.Multiple).specs[0])
+        assert.strictEqual(TestAnnotation.get(annotations, TestAnnotation.retries), 1)
+        assert.strictEqual(TestAnnotation.get(annotations, TestAnnotation.repeats), 2)
+        assert.isUndefined(
+          TestAnnotation.get(testCase(Test.test("t", Effect.void)).annotations, TestAnnotation.retries)
+        )
       })
 
       yield* Test.test("each run starts with a scope and services of its own", function*() {

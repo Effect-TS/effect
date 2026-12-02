@@ -312,8 +312,14 @@ const runAttempts = (
   runs: Runs
 ): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.gen(function*() {
-    const retries = Math.max(0, Math.floor(testCase.retries ?? at.run.settings.retries))
-    const repeats = Math.max(1, Math.floor(testCase.repeats ?? at.run.settings.repeats))
+    const retries = Math.max(
+      0,
+      Math.floor(TestAnnotation.get(testCase.annotations, TestAnnotation.retries) ?? at.run.settings.retries)
+    )
+    const repeats = Math.max(
+      1,
+      Math.floor(TestAnnotation.get(testCase.annotations, TestAnnotation.repeats) ?? at.run.settings.repeats)
+    )
     let last: TestResult.Success = TestResult.succeeded
     for (let run = 0; run < repeats; run++) {
       runs.repeated = run
