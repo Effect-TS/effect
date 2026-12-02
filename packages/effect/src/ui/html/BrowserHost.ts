@@ -598,11 +598,15 @@ export const mountRoot = (
     const [{ raw, make, hold }, context] = shared ??
       (yield* documentOf(container.ownerDocument))
     const outer = yield* Effect.context<Scope.Scope>()
-    const attached = hot.devTools(container)
-    const mountContext = attached !== undefined &&
-        Context.get(outer, messageLog.MessageLog) === messageLog.noop
-      ? Context.add(context, messageLog.MessageLog, attached.messageLog)
-      : context
+    // An attached DevTools gets the roots and entries beside the app's own.
+    const attached = hot.devTools(
+      container,
+      Context.get(outer, messageLog.MessageLog),
+      Context.get(outer, Controllables)
+    )
+    const mountContext = attached === undefined
+      ? context
+      : Context.add(context, messageLog.MessageLog, attached.messageLog)
     // Props resolve before a hot snapshot clears the container, so a failure
     // leaves its HTML.
     const resolved = Effect.isEffect(props)
@@ -645,11 +649,7 @@ export const mountRoot = (
       () => hold(container, false)
     )
     mounted.set(controlled, root)
-    const currentControllables = Context.get(outer, Controllables)
-    const activeControllables = attached !== undefined && currentControllables === services.noControllables
-      ? attached.controllables
-      : currentControllables
-    const unregister = activeControllables.register(controlled)
+    const unregister = (attached?.controllables ?? Context.get(outer, Controllables)).register(controlled)
     yield* Effect.addFinalizer(() =>
       Effect.andThen(
         Effect.sync(unregister),

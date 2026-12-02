@@ -5,8 +5,10 @@ import { replace } from "../../internal/child.ts"
 import { formatCause, isRedacted } from "../../internal/codecRun.ts"
 import type * as keptRun from "../../internal/keptRun.ts"
 import * as Kernel from "../../internal/kernel.ts"
+import * as messageLog from "../../internal/messageLog.ts"
 import { rootPath } from "../../internal/paths.ts"
 import type * as runtime from "../../internal/runtime.ts"
+import * as services from "../../internal/services.ts"
 import { forgetStateCodec } from "../../internal/stateCodec.ts"
 import * as stateRestore from "../../internal/stateRestore.ts"
 import type * as MessageLog from "../../MessageLog.ts"
@@ -24,14 +26,19 @@ export interface DevToolsHook {
   readonly controllables: BrowserHost.Controllables
 }
 
+// The attached DevTools' log and controls, fanned out with the app's own.
 export const devTools = (
-  container: globalThis.Element
+  container: globalThis.Element,
+  log: MessageLog.MessageLog,
+  controllables: BrowserHost.Controllables
 ): DevToolsHook | undefined => {
   const view = container.ownerDocument.defaultView
   if (view === null || view !== globalThis.window) return undefined
-  return (view as unknown as Record<symbol, DevToolsHook | undefined>)[
-    devToolsKey
-  ]
+  const hook = (view as unknown as Record<symbol, DevToolsHook | undefined>)[devToolsKey]
+  return hook && {
+    messageLog: messageLog.fanoutAll([log, hook.messageLog]),
+    controllables: services.controllablesAll([controllables, hook.controllables])
+  }
 }
 
 interface SavedRoot {
