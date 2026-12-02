@@ -46,6 +46,7 @@ import {
   Select,
   Separator,
   Slider,
+  SortableGroup,
   SortableList,
   Switch,
   Tabs,
@@ -1068,6 +1069,45 @@ const pictures: Record<Module, Picture> = {
           )
         )
     }),
+  SortableGroup: (h, on) => {
+    // The accent card moves to the other column.
+    const lists = [
+      { id: "todo", items: on ? ["b"] : ["a", "b"] },
+      { id: "done", items: on ? ["a", "c"] : ["c"] }
+    ]
+    return SortableGroup(h, {
+      key: "SortableGroup",
+      props: { lists },
+      onEmit: none,
+      view: (sortableGroup) =>
+        sortableGroup.root(h.div.class("kit-sortable-group"))
+          .children(
+            lists.map(({ id, items }) =>
+              sortableGroup.list({
+                element: h.ul.class("kit-sortable"),
+                id
+              }).children(
+                items.map((item) => {
+                  const { accent, width } = sortableRows.find((row) =>
+                    row.id === item
+                  )!
+                  return sortableGroup.item({
+                    element: h.li.class("kit-sortable-item"),
+                    id: item
+                  }).children(
+                    sortableGroup.handle({
+                      element: h.button.class("kit-grip"),
+                      id: item
+                    }),
+                    bar(h, width - 10, accent)
+                  )
+                })
+              )
+            ),
+            sortableGroup.status(h.div.class("sr-only"))
+          )
+    })
+  },
   SortableList: (h, on) => {
     const items = on ? ["b", "a", "c"] : ["a", "b", "c"]
     return SortableList(h, {

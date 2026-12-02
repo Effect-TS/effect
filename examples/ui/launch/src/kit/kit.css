@@ -981,6 +981,10 @@
     @apply flex flex-1;
   }
 
+  .kit-sortable-group {
+    @apply flex flex-1 gap-1.5;
+  }
+
   .kit-sortable {
     @apply m-0 flex flex-1 list-none flex-col justify-center gap-1 p-0;
   }
