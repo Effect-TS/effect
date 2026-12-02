@@ -293,12 +293,20 @@ export const keepFocus = (trigger: HTMLElement | null): void => {
   setTimeout(() => trigger.removeEventListener("mousedown", onMouseDown))
 }
 
-// Final focus that a closing popup could not move, keyed by the element that
-// kept focus. A modal opened in the same render has already made the page
-// inert, so the modal returns focus there when it closes.
-const blocked = new WeakMap<Element, HTMLElement>()
+// A modal opened in the same render as a popup closes has already made the
+// page inert, so the popup can't return focus. The modal waits on the element
+// it took focus from, and returns focus there itself when it closes.
+const waiting = new WeakMap<Element, (back: HTMLElement) => void>()
 
-export const blockedFinal = (element: Element): HTMLElement | undefined => blocked.get(element)
+export const awaitFinal = (
+  from: Element,
+  take: (back: HTMLElement) => void
+): () => void => {
+  waiting.set(from, take)
+  return () => {
+    if (waiting.get(from) === take) waiting.delete(from)
+  }
+}
 
 export const focusFinal = (
   root: Document | ShadowRoot,
@@ -312,10 +320,9 @@ export const focusFinal = (
   if (back !== null && (marked !== null || lost)) {
     const from = activeOf(root)
     focusWith(back, safeRing(back, ringFor(method, from)))
-    if (
-      from !== null && from !== back && from !== from.ownerDocument.body &&
-      activeOf(root) === from
-    ) blocked.set(from, back)
+    if (from !== null && from !== back && activeOf(root) === from) {
+      waiting.get(from)?.(back)
+    }
   }
 }
 

@@ -268,7 +268,7 @@ import { type Attributed, attrOf, flag, idOf, noSelect, withStyle, withTokens } 
 import { blockers } from "./internal/blocker.ts"
 import {
   activeOf,
-  blockedFinal,
+  awaitFinal,
   byAttribute,
   focusable,
   focusedOf,
@@ -629,6 +629,16 @@ const TrackDialog = Mount.makeStream(
       let before: HTMLElement | null = isHTMLElement(active) && !focusInside
         ? active
         : null
+      // Where a popup closing as this dialog opened meant to return focus.
+      let returned: HTMLElement | undefined
+      let unwait: (() => void) | undefined
+      const wait = () => {
+        unwait?.()
+        returned = undefined
+        unwait = before === null ? undefined : awaitFinal(before, (back) => {
+          returned = back
+        })
+      }
       const visited: Array<HTMLElement> = []
       let moves = 0
       let handoff = false
@@ -973,7 +983,7 @@ const TrackDialog = Mount.makeStream(
         const back = [
           trigger,
           before,
-          before && blockedFinal(before),
+          returned,
           ...[...visited].reverse()
         ].find((
           element
@@ -988,6 +998,7 @@ const TrackDialog = Mount.makeStream(
           if (!current.open) restoreFocus(parents, false, ring)
         })
       const closing = () => {
+        unwait?.()
         const parents = parentsOf()
         const press = dismissing
         const ring = ringFor(current.closeMethod, focusedNow())
@@ -1043,6 +1054,7 @@ const TrackDialog = Mount.makeStream(
           if (isHTMLElement(focused) && !node.contains(focused)) {
             before = focused
           }
+          wait()
           opening(focused, ringFor(current.openMethod, focused))
         }
         transition.follow(previous, next)
@@ -1084,6 +1096,7 @@ const TrackDialog = Mount.makeStream(
             attributeFilter: ["class", "style", "hidden"]
           })
           hold()
+          if (current.open) wait()
           if (current.mounted) shows()
           else send(DialogMessage.ShowedPortal())
         }).pipe(
@@ -1096,6 +1109,7 @@ const TrackDialog = Mount.makeStream(
         () =>
           Effect.sync(() => {
             controller.abort()
+            unwait?.()
             observer.disconnect()
             page.disconnect()
             release?.()

@@ -1,7 +1,7 @@
 import { Effect, Layer, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlScheduler } from "effect/ui/html"
-import { Combobox, Dialog, Menu } from "effect/ui/kit"
+import { Combobox, ContextMenu, Dialog, Menu } from "effect/ui/kit"
 
 const items = [
   { value: "apple", label: "Apple" },
@@ -10,13 +10,13 @@ const items = [
 
 const Message = UiSchema.TaggedEnum({
   Toggled: {
-    which: Schema.Literals(["menu", "combobox"]),
+    which: Schema.Literals(["menu", "combobox", "context"]),
     open: Schema.Boolean
   },
   Picked: { value: Schema.NullOr(Schema.String) },
   Highlighted: { value: Schema.NullOr(Schema.String) }
 })
-const toggle = (which: "menu" | "combobox") => ({
+const toggle = (which: "menu" | "combobox" | "context") => ({
   RequestedOpen: () => Message.Toggled({ which, open: true }),
   RequestedClose: () => Message.Toggled({ which, open: false })
 })
@@ -29,19 +29,45 @@ const Page = Html.component({
   model: Schema.Struct({
     menu: Schema.Boolean,
     combobox: Schema.Boolean,
+    context: Schema.Boolean,
+    picks: Schema.Number,
     picked: Schema.NullOr(Schema.String),
     highlighted: Schema.NullOr(Schema.String)
   }),
   message: Message
 }).make({
-  init: () => ({ menu: false, combobox: false, picked: null, highlighted: null }),
+  init: () => ({ menu: false, combobox: false, context: false, picks: 0, picked: null, highlighted: null }),
   update: {
     Toggled: ($, { open, which }) => $.evolve({ [which]: open && !$.props.decline }),
-    Picked: ($, { value }) => $.evolve({ picked: value }),
+    Picked: ($, { value }) => $.evolve({ picked: value, picks: $.model.picks + (value === null ? 0 : 1) }),
     Highlighted: ($, { value }) => $.evolve({ highlighted: value })
   },
   view: (h, model) =>
     h.div(
+      // One context menu over two rows reuses its items for both.
+      search.has("context") && ContextMenu(h, {
+        key: "context",
+        // Only the first pick returns focus to its row.
+        props: { open: model.context, items, finalFocus: model.picks <= 1 },
+        onEmit: {
+          ...toggle("context"),
+          Picked: ({ value }) => Message.Picked({ value }),
+          Highlighted: ignored,
+          Settled: ignored
+        },
+        view: (menu) =>
+          h.div(
+            menu.trigger(h.div).children(
+              h.button.attr("id", "a").children("A"),
+              h.button.attr("id", "b").children("B")
+            ),
+            menu.positioner(h.div).children(
+              menu.popup(h.div.class("popup")).children(
+                ...items.map(({ label, value }) => menu.item({ element: h.div, value }).children(label))
+              )
+            )
+          )
+      }),
       Menu(h, {
         props: { open: model.menu, items },
         onEmit: {
