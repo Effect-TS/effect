@@ -214,6 +214,7 @@ import type * as Component from "../Component.ts"
 import * as Html from "../html/Html.ts"
 import * as HtmlSubscription from "../html/HtmlSubscription.ts"
 import * as Mount from "../Mount.ts"
+import * as Subscription from "../Subscription.ts"
 import * as UiSchema from "../UiSchema.ts"
 import * as UiStruct from "../UiStruct.ts"
 import * as View from "../View.ts"
@@ -378,6 +379,7 @@ const ToastProviderMessage = UiSchema.TaggedEnum({
   BlurredViewport: {},
   TappedViewport: {},
   PressedOutside: {},
+  HidToasts: {},
   FocusedWindow: {},
   BlurredWindow: {},
   ChangedVisibility: { visible: Schema.Boolean },
@@ -567,7 +569,8 @@ const TrackViewport = Mount.makeStream(
         let { empty, hovering, tapped, topLayer } = args
         // WebKit's click lacks pointerType, so a finger or pen press inside
         // is kept for the click that ends it, unless it moves as far as a
-        // swipe, is cancelled or a key goes down first.
+        // swipe, is cancelled, a key goes down first or no click follows
+        // its release.
         let press: PointerEvent | undefined
         let unkeep = () => {}
         let focused = false
@@ -695,6 +698,15 @@ const TrackViewport = Mount.makeStream(
         const onPointerCancel = () => {
           press = undefined
         }
+        // No event says a click won't follow, so wait as long as
+        // `onPressClick` does for a late one.
+        const onPointerUp = (event: PointerEvent) => {
+          const held = press
+          if (held?.pointerId !== event.pointerId) return
+          setTimeout(() => {
+            if (press === held) press = undefined
+          }, 400)
+        }
         const onPointerMove = (event: PointerEvent) => {
           if (
             press?.pointerId === event.pointerId &&
@@ -735,6 +747,8 @@ const TrackViewport = Mount.makeStream(
             })
             node.addEventListener("pointermove", onPointerMove, { signal })
             node.addEventListener("pointercancel", onPointerCancel, { signal })
+            // On the document, as a press can be released off the viewport.
+            document.addEventListener("pointerup", onPointerUp, { capture: true, signal })
             // Capture, so an action that stops the click still counts.
             node.addEventListener("click", onClick, { capture: true, signal })
             node.addEventListener("focusin", onFocusIn, { signal })
@@ -827,6 +841,13 @@ type ProviderUpdate = Component.Update<
 >
 
 const without = (ids: ReadonlyArray<string>, id: string) => ids.filter((other) => other !== id)
+
+// A toast shows within `limit`, so a tap has something to hold open.
+const showsAny = (model: ToastProviderModel, props: ToastProviderProps) =>
+  (props.limit ?? 3) > 0 && model.toasts.some((toast) => toast.transition !== "ending")
+
+// A `limit` of 0 hides every toast, and ends tap expansion.
+const hidToasts = Subscription.make("hidToasts", Stream.make(ToastProviderMessage.HidToasts()))
 
 // The toast `id` while it shows. A closing one only waits for its exit.
 const shown = (model: ToastProviderModel, id: string) =>
@@ -994,10 +1015,11 @@ export const ToastProvider = Html.component({
     BlurredViewport: ($) => settle($, UiStruct.evolve($.model, { focused: false })),
     // A tap on a button that closed the last toast holds nothing open.
     TappedViewport: ($) =>
-      $.model.toasts.some((toast) => toast.transition !== "ending")
+      showsAny($.model, $.props)
         ? settle($, UiStruct.evolve($.model, { tapped: true }))
         : $.model,
     PressedOutside: ($) => settle($, UiStruct.evolve($.model, { tapped: false })),
+    HidToasts: ($) => settle($, UiStruct.evolve($.model, { tapped: false })),
     FocusedWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: true })),
     BlurredWindow: ($) => settle($, UiStruct.evolve($.model, { windowFocused: false })),
     ChangedVisibility: ($, { visible }) => settle($, UiStruct.evolve($.model, { visible })),
@@ -1035,7 +1057,7 @@ export const ToastProvider = Html.component({
         })
         : $.model
   },
-  subscriptions: () => attention,
+  subscriptions: ({ model, props }) => model.tapped && !showsAny(model, props) ? [...attention, hidToasts] : attention,
   parts: (p, model) => {
     const expanded = expandedBy(model)
     const stack = stackOf(model.toasts, p.props.limit ?? 3)

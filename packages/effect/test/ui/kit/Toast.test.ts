@@ -514,7 +514,7 @@ describe("ToastProvider", { concurrent: false }, () => {
 
   it.effect("any tap in the viewport holds toasts open and paused until a press outside or none remain", () =>
     Effect.gen(function*() {
-      const { byId, region } = yield* mountPage(200, { limit: 3 })
+      const { byId, region, root } = yield* mountPage(200, { limit: 3 })
       const expanded = () => region.hasAttribute("data-expanded")
       const wait = TestClock.adjust("200 millis").pipe(Effect.andThen(tick))
       const post = byId("post")!
@@ -584,9 +584,21 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isFalse(expanded())
       yield* wait
       assert.isNull(byId("t6"))
+
+      // A limit of zero shows no toast, so it ends tap expansion.
+      post.click()
+      yield* tick
+      tap(byId("t7")!)
+      yield* tick
+      assert.isTrue(expanded())
+      root.setProps({ timeout: 200, limit: 0 })
+      yield* tick
+      assert.isFalse(expanded())
+      yield* wait
+      assert.isNull(byId("t7"))
     }))
 
-  it.effect("a swipe that snaps back or a cancelled press isn't a tap, and a press in a closed shadow root's stack stays inside", () =>
+  it.effect("a swipe that snaps back, a cancelled press or a release with no click isn't a tap, and a press in a closed shadow root's stack stays inside", () =>
     Effect.gen(function*() {
       const { byId, host, region } = yield* mountPage(200, {
         shadow: true,
@@ -608,6 +620,14 @@ describe("ToastProvider", { concurrent: false }, () => {
       // A cancelled press cannot turn a later click into a tap.
       pointer(t2, "pointerdown", 0)
       pointer(t2, "pointercancel", 0, 0)
+      t2.click()
+      yield* tick
+      assert.isFalse(expanded())
+
+      // A release that no click follows within 400ms leaves no press behind.
+      pointer(t2, "pointerdown", 0)
+      release(t2, 0)
+      yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 450)))
       t2.click()
       yield* tick
       assert.isFalse(expanded())
