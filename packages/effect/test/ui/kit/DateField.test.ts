@@ -114,14 +114,31 @@ describe("DateField", () => {
       assert.strictEqual(text(scene), "26/11/0000")
     }))
 
-  it.effect("commits the displayed date when its localized digits are copied into an empty field", () =>
+  it.effect("round-trips displayed localized digits into an empty field while accepting explicit ISO input", () =>
     Effect.gen(function*() {
-      const locale = "ky-u-nu-arab"
-      const date = utc("2026-03-05")
-      const scene = yield* HtmlScene.make(DateField, { value: date, locale }, standIn)
-      const displayed = text(scene) as string
-      scene.props({ value: null, locale })
-      scene.type(input, displayed).blur(input).emitted(committed(date))
+      const source = yield* HtmlScene.make(
+        DateField,
+        { value: utc("2026-03-05"), locale: "ky-u-nu-arab" },
+        standIn
+      )
+      const displayed = text(source) as string
+      const sample = new Date(Date.UTC(2026, 2, 5))
+      const formatted = new Intl.DateTimeFormat("ky-u-nu-arab", { timeZone: "UTC" }).format(sample)
+      if (/[٠-٩]/.test(formatted)) {
+        assert.match(displayed, /[٠-٩]/)
+        assert.isFalse(/[0-9]/.test(displayed))
+      }
+
+      const empty = yield* HtmlScene.make(
+        DateField,
+        { value: null, locale: "ky-u-nu-arab" },
+        standIn
+      )
+      empty.type(input, displayed)
+      empty.blur(input).emitted(committed(utc("2026-03-05")))
+
+      empty.type(input, "2026-05-03")
+      empty.blur(input).emitted(committed(utc("2026-05-03")))
     }))
 
   it.effect("displays a Zoned value's local day as a normalized Utc and renders the hidden ISO input", () =>

@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Fix `DateField` swapping the day and month when users copy a displayed date with localized digits into another field.
+Fix `DateField` round-tripping for `yyyy-dd-mm` locales with localized digits so displayed dates preserve localized digits and parse back to the original date while still accepting explicit ISO input.

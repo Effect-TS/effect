@@ -142,7 +142,7 @@ import * as Schema from "../../Schema.ts"
 import * as Html from "../html/Html.ts"
 import * as UiSchema from "../UiSchema.ts"
 import { CalendarDate, dateKey, formatterOf, normalizeOptional } from "./internal/calendar.ts"
-import { cached, formatControls, type Locale as LocaleOption, toAsciiDigits } from "./internal/number.ts"
+import { cached, formatControls, type Locale as LocaleOption } from "./internal/number.ts"
 import * as TextField from "./internal/textField.ts"
 
 /**
@@ -251,8 +251,7 @@ const localeOf = (locale: LocaleOption): LocaleInfo =>
       useGrouping: false
     })
     // A `yyyy-dd-mm` date would read as ISO, so show it with "/".
-    const slashes = order.join() !== "year,month,day" &&
-      isoDate.test(toAsciiDigits(formatter.format(sampleDate).replace(formatControls, ""), locale))
+    const slashes = pattern.trim() === "yyyy-dd-mm"
     return {
       formatter,
       year,
