@@ -2,9 +2,8 @@ import * as Context from "../../Context.ts"
 import { constUndefined } from "../../Function.ts"
 
 /**
- * Optional tracing identity stored on an `RpcGroup`. It qualifies
- * `rpc.method` and the default span name as `${namespace}/${tag}`, and adds
- * `attributes` to every client and server span.
+ * Optional `RpcGroup` annotation that qualifies `rpc.method` and default span
+ * names as `${namespace}/${tag}` and adds attributes to client and server spans.
  *
  * @internal
  */
@@ -15,26 +14,17 @@ export const GroupTracing = Context.Reference<
   } | undefined
 >("effect/rpc/internal/tracing/GroupTracing", { defaultValue: constUndefined })
 
-/**
- * Computes the `rpc.method` value from the group tracing identity and RPC tag.
- *
- * @internal
- */
+/** @internal */
 export const methodName = (group: typeof GroupTracing.Service, tag: string): string =>
   group === undefined ? tag : `${group.namespace}/${tag}`
 
-/**
- * Names the span after the RPC method, or `${spanPrefix}.${method}` when a
- * prefix is configured.
- *
- * @internal
- */
+/** @internal */
 export const spanName = (spanPrefix: string | undefined, method: string): string =>
   spanPrefix === undefined ? method : `${spanPrefix}.${method}`
 
 /**
- * Default RPC span attributes, overridden by user `spanAttributes` and group
- * tracing attributes.
+ * User `spanAttributes` override defaults. Group attributes take precedence
+ * over both.
  *
  * @internal
  */
