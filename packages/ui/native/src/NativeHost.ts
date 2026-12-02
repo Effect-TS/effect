@@ -16,6 +16,7 @@
  * @stability experimental
  * @since 4.2.0
  */
+import * as dev from "#dev"
 import type * as Context from "effect/Context"
 import type * as Renderer from "effect/ui/Renderer"
 import { blurFocused, focus, trackKeyboard } from "./internal/focus.ts"
@@ -526,6 +527,7 @@ const listen = (ui: UIManager) => {
     const hook = handle.kind.events?.[type]
     if (hook === undefined) {
       const name = type[3]!.toLowerCase() + type.slice(4)
+      dev.reservedEvent(handle.viewName, type, name)
       // Native sends these to the deepest view under the pointer.
       return fire(
         bubbles.test(type) ? nearest(handle, name) : handle,

@@ -728,6 +728,110 @@ export interface ViewProps {
   readonly needsOffscreenAlphaCompositing?: boolean | undefined
   /** iOS only. */
   readonly shouldRasterizeIOS?: boolean | undefined
+  /** macOS only: whether the first mouse-down activates the view as well as the window. */
+  readonly acceptsFirstMouse?: boolean | undefined
+  /** macOS only: whether dragging on the view moves the window. */
+  readonly mouseDownCanMoveWindow?: boolean | undefined
+  /** macOS only. */
+  readonly tooltip?: string | undefined
+  /** macOS only: whether the view participates in window vibrancy. */
+  readonly allowsVibrancy?: boolean | undefined
+  /** macOS only: whether the view draws a focus ring when focused. */
+  readonly enableFocusRing?: boolean | undefined
+}
+
+/**
+ * Props of a `scroll`, set with `.prop(name, value)`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 4.2.0
+ */
+export interface ScrollProps extends ViewProps {
+  /** Scrolls sideways instead of down, laying the content out in a row. */
+  readonly horizontal?: boolean | undefined
+  /** Styles applied to the inner content container view. */
+  readonly contentContainerStyle?: ViewStyle | undefined
+  /** Sends at most one `scroll` event per `ms` milliseconds. */
+  readonly scrollEventThrottle?: number | undefined
+  readonly keyboardShouldPersistTaps?: "never" | "handled" | "always" | undefined
+  readonly keyboardDismissMode?: "none" | "on-drag" | "interactive" | undefined
+  readonly decelerationRate?: "fast" | "normal" | number | undefined
+  readonly showsHorizontalScrollIndicator?: boolean | undefined
+  readonly showsVerticalScrollIndicator?: boolean | undefined
+  readonly scrollEnabled?: boolean | undefined
+  readonly pagingEnabled?: boolean | undefined
+  readonly contentOffset?: { readonly x: number; readonly y: number } | undefined
+  readonly disableIntervalMomentum?: boolean | undefined
+  readonly maintainVisibleContentPosition?:
+    | {
+      readonly minIndexForVisible: number
+      readonly autoscrollToTopThreshold?: number | undefined
+    }
+    | undefined
+  readonly snapToInterval?: number | undefined
+  readonly snapToOffsets?: ReadonlyArray<number> | undefined
+  readonly snapToStart?: boolean | undefined
+  readonly snapToEnd?: boolean | undefined
+  readonly snapToAlignment?: "start" | "center" | "end" | undefined
+  /** iOS and macOS only. */
+  readonly bounces?: boolean | undefined
+  /** iOS and macOS only. */
+  readonly alwaysBounceHorizontal?: boolean | undefined
+  /** iOS and macOS only. */
+  readonly alwaysBounceVertical?: boolean | undefined
+  /** iOS and macOS only. */
+  readonly contentInset?: Insets | undefined
+  /** iOS and macOS only. */
+  readonly scrollIndicatorInsets?: Insets | undefined
+  /** iOS only. */
+  readonly indicatorStyle?: "default" | "black" | "white" | undefined
+  /** iOS only. */
+  readonly contentInsetAdjustmentBehavior?:
+    | "automatic"
+    | "scrollableAxes"
+    | "never"
+    | "always"
+    | undefined
+  /** iOS only. */
+  readonly automaticallyAdjustContentInsets?: boolean | undefined
+  /** iOS only. */
+  readonly automaticallyAdjustKeyboardInsets?: boolean | undefined
+  /** iOS only. */
+  readonly automaticallyAdjustsScrollIndicatorInsets?: boolean | undefined
+  /** iOS only. */
+  readonly scrollsToTop?: boolean | undefined
+  /** iOS only. */
+  readonly directionalLockEnabled?: boolean | undefined
+  /** iOS only. */
+  readonly bouncesZoom?: boolean | undefined
+  /** iOS only. */
+  readonly minimumZoomScale?: number | undefined
+  /** iOS only. */
+  readonly maximumZoomScale?: number | undefined
+  /** iOS only. */
+  readonly zoomScale?: number | undefined
+  /** iOS only. */
+  readonly pinchGestureEnabled?: boolean | undefined
+  /** iOS only. */
+  readonly centerContent?: boolean | undefined
+  /** iOS only. */
+  readonly canCancelContentTouches?: boolean | undefined
+  /** iOS only. */
+  readonly scrollToOverflowEnabled?: boolean | undefined
+  /** Android only. */
+  readonly overScrollMode?: "auto" | "always" | "never" | undefined
+  /** Android only. */
+  readonly nestedScrollEnabled?: boolean | undefined
+  /** Android only. */
+  readonly persistentScrollbar?: boolean | undefined
+  /** Android only. */
+  readonly endFillColor?: Color | undefined
+  /** Android only. */
+  readonly fadingEdgeLength?:
+    | number
+    | { readonly start: number; readonly end: number }
+    | undefined
 }
 
 /**
@@ -1397,6 +1501,17 @@ export interface ViewKind {
  * entire definition, builder included, when unused. Re-defining a tag replaces
  * it (reloading under Fast Refresh).
  *
+ * **Details**
+ *
+ * The host owns the reserved event names `press`, `pressIn`, `click`, `pan`,
+ * and the `pointer*` events (`pointerDown`, `pointerUp`, `pointerMove`,
+ * `pointerCancel`, `pointerEnter`, `pointerLeave`): it synthesizes or routes
+ * them itself. A custom view should not dispatch native `top*` events for
+ * those names unless it handles them through `kind.events` (for example,
+ * `press` never sets `onPress` on native). In development, the host warns
+ * once when a native `topPress`, `topPressIn`, or `topPan` arrives without an
+ * `events` hook.
+ *
  * **Example** (An activity indicator)
  *
  * ```ts
@@ -1546,14 +1661,15 @@ export class ViewElement<
   out Msg,
   out R = never,
   in out E = Record<string, unknown>,
-  out Tag extends string = string
-> extends Element<Msg, R, E, Tag, ViewStyle> {
+  out Tag extends string = string,
+  in out Props extends object = ViewProps
+> extends Element<Msg, R, E, Tag, ViewStyle, Props> {
   /**
    * Phantom: keeps `children` through `View.WithRequirements`.
    *
    * @since 4.2.0
    */
-  declare readonly "~With"?: ViewElement<Msg, R | this["~Add"], E, Tag>
+  declare readonly "~With"?: ViewElement<Msg, R | this["~Add"], E, Tag, Props>
 
   /**
    * Adds children. Text is rejected: wrap it in `h.text(...)`.
@@ -1582,7 +1698,7 @@ export class ScrollElement<
   out R = never,
   in out E = Record<string, unknown>,
   out Tag extends string = string
-> extends ViewElement<Msg, R, E, Tag> {
+> extends ViewElement<Msg, R, E, Tag, ScrollProps> {
   /**
    * Phantom: keeps `children` through `View.WithRequirements`.
    *

@@ -12,6 +12,7 @@ import getDevServer from "react-native/Libraries/Core/Devtools/getDevServer"
 import DevSettings from "react-native/Libraries/Utilities/DevSettings"
 import WebSocket from "react-native/Libraries/WebSocket/WebSocket"
 import * as Refresh from "./refresh.ts"
+import { reservedEvents } from "./reservedEvents.ts"
 
 declare const global: any
 
@@ -97,6 +98,26 @@ export const unpinnedSticky = (): void => {
   // oxlint-disable-next-line no-console
   console.warn(
     "[@effect/ui-native] VirtualList doesn't pin its `sticky` headers, because this build has no EffectUIStickyHeader view. Pinning needs a build with @effect/ui-native's native code, such as a development build, not Expo Go."
+  )
+}
+
+const warnedReservedEvents = new Set<string>()
+
+export const reservedEvent = (
+  viewName: string,
+  type: string,
+  name: string
+): void => {
+  if (
+    !Object.hasOwn(reservedEvents, name) ||
+    reservedEvents[name as keyof typeof reservedEvents] !== "synthesized"
+  ) return
+  const key = `${viewName}:${type}`
+  if (warnedReservedEvents.has(key)) return
+  warnedReservedEvents.add(key)
+  // oxlint-disable-next-line no-console
+  console.warn(
+    `[@effect/ui-native] ${viewName} dispatched native event "${type}", but "${name}" is reserved by the host. Rename the native event or map "${type}" in defineView's \`events\` hooks.`
   )
 }
 

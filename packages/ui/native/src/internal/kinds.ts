@@ -198,6 +198,16 @@ const input: ViewKind = {
   }
 }
 
+// React Native 0.83 reads only the `experimental_` names; 0.88 reads the plain
+// names and still accepts `experimental_`. Remove these setters once the peer
+// floor moves above 0.83.
+const experimental = (
+  name: string
+): readonly [string, (node: NativeNode, value: unknown, host: ViewHost) => void] => [
+  name,
+  (n, value, host) => host.set(n, "experimental_" + name, value)
+]
+
 /**
  * Setters for props any element takes, added by kit modules such as
  * `Animation`, so the host carries none of their code.
@@ -207,7 +217,12 @@ const input: ViewKind = {
 export const props = new Map<
   string,
   (node: NativeNode, value: unknown, host: ViewHost) => void
->()
+>([
+  experimental("backgroundImage"),
+  experimental("backgroundSize"),
+  experimental("backgroundPosition"),
+  experimental("backgroundRepeat")
+])
 
 /** Called after every commit, by kit modules that follow nodes. @internal */
 export const commits = new Set<(host: ViewHost) => void>()
