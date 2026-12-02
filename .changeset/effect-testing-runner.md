@@ -5,7 +5,7 @@
 
 Add a test runner to `effect/testing`, built from library modules:
 
-- `Test`: specs as a tree of suites and tests, built with `Test.suite`, `Test.test` and `Test.fn`, and suites made when the run reaches them (`Test.dynamic`), and configured with aspects (`timeout`, `retries`, `repeats`, `eventually`, `failing`, `ignore`, `when`, `verify`, `debug`, `silent`, `diagnose`, `tag`, `seed`, `concurrent`, `aroundEach`, `aroundAll`, `provide`, `provideShared`, `live`, …).
+- `Test`: specs as a tree of suites and tests, built with `Test.suite`, `Test.test` and `Test.fn`, and suites made when the run reaches them (`Test.dynamic`), and configured with aspects (`timeout`, `retries`, `repeats`, `eventually`, `failing`, `ignore`, `when`, `verify`, `debug`, `silent`, `tag`, `seed`, `concurrent`, `aroundEach`, `aroundAll`, `provide`, `provideShared`, `live`, …).
 - Property tests: `Test.check` checks that a property holds for values drawn from Schemas or `Arbitrary` values, shrinking the first it does not hold for (`Test.CheckError`), and `Test.prop` is a test of one property; values come from the test's seed, so `Test.seed` replays them.
 - `TestEnvironment`: the environment every test and setup gets afresh (`layer`: `TestClock`, `TestConsole`, `TestLogger`, `TestRandom`, `TestSystem`), and the live one (`live`), shared or made live by providing them.
 - `TestRandom`: a seeded random generator, a new seed for every run unless `Test.seed` sets it; a test that draws records its seed, and a failure is reported with it. Values can be fed (`feedInts`, `feedDoubles`).

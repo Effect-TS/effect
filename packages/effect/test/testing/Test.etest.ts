@@ -447,31 +447,6 @@ export const test = Test.suite("Test", [
       assert.strictEqual(yield* Ref.get(checked), 0)
     })
   ]),
-  Test.suite("diagnose", [
-    Test.test("records the fibers of a body still running after the delay, and what each waits on", function*() {
-      const waitFor = Effect.fn("waitFor")(function*(deferred: Deferred.Deferred<void>) {
-        yield* Deferred.await(deferred)
-      })
-      const spec = Test.test("hangs", function*() {
-        const deferred = yield* Deferred.make<void>()
-        yield* Effect.forkChild(Effect.never)
-        yield* waitFor(deferred)
-      }).pipe(Test.diagnose(10), Test.timeout(100))
-      const ended = yield* endedOf(spec)
-      assert.strictEqual(ended.result._tag, "Failed")
-      const output = TestAnnotation.get(ended.annotations, TestAnnotation.output)
-      assert.strictEqual(output.length, 1)
-      assert.strictEqual(output[0].level, "Warn")
-      const dump = output[0].message
-      assert.match(dump, /^Still running after 10ms, with 2 fiber\(s\):\n/)
-      assert.match(dump, / {2}#\d+ waiting on a Deferred\n {4}at waitFor \(.*Test\.etest\.ts:\d+:\d+\)/)
-      assert.match(dump, / {2}#\d+ waiting on nothing, forever \(Effect\.never\)/)
-    }),
-    Test.test("a run that ends sooner records nothing", function*() {
-      const ended = yield* endedOf(Test.test("t", Effect.void).pipe(Test.diagnose("1 second")))
-      assert.deepStrictEqual(TestAnnotation.get(ended.annotations, TestAnnotation.output), [])
-    })
-  ]),
   Test.suite("debug and silent", [
     Test.test("debug writes logs and console output to the live console as well, unless silent is nearer", function*() {
       const live: Array<string> = []

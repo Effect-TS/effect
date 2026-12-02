@@ -30,7 +30,6 @@ import * as Clock from "../Clock.ts"
 import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
-import * as Deferred from "../Deferred.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
@@ -38,19 +37,14 @@ import * as Fiber from "../Fiber.ts"
 import * as Formatter from "../Formatter.ts"
 import { dual, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
-import * as Latch from "../Latch.ts"
 import * as Layer from "../Layer.ts"
 import * as Logger from "../Logger.ts"
 import * as Option from "../Option.ts"
 import * as Pipeable from "../Pipeable.ts"
 import * as Predicate from "../Predicate.ts"
-import * as PubSub from "../PubSub.ts"
-import * as Queue from "../Queue.ts"
 import * as References from "../References.ts"
 import type * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
-import * as Semaphore from "../Semaphore.ts"
-import * as Supervisor from "../Supervisor.ts"
 import type * as Types from "../Types.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestEnvironment from "./TestEnvironment.ts"
@@ -322,12 +316,6 @@ const TimeoutSetting = Context.Reference<Duration.Duration | undefined>("effect/
   defaultValue: () => undefined
 })
 
-// How long a run of a test may take before the fibers of its body are dumped,
-// read as the timeout is
-const DiagnoseSetting = Context.Reference<Duration.Duration | undefined>("effect/testing/Test/DiagnoseSetting", {
-  defaultValue: () => undefined
-})
-
 // Whether a test writes what it logs and writes to its console to the live
 // console as well, read as the timeout is
 const DebugSetting = Context.Reference<boolean>("effect/testing/Test/DebugSetting", {
@@ -338,20 +326,6 @@ const DebugSetting = Context.Reference<boolean>("effect/testing/Test/DebugSettin
 // Tests
 // -----------------------------------------------------------------------------
 
-// Runs `effect` with `supervisor` added to the Supervisor in place
-const supervised = <A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-  supervisor: Supervisor.Supervisor | undefined
-): Effect.Effect<A, E, R> =>
-  supervisor === undefined ? effect : Effect.withFiber((fiber) => {
-    const current = fiber.getRef(Supervisor.Supervisor)
-    return Effect.provideService(
-      effect,
-      Supervisor.Supervisor,
-      current === undefined ? supervisor : Supervisor.combine(current, supervisor)
-    )
-  })
-
 // One run of the body, on a fiber of its own so that the fibers it forks with
 // `Effect.forkChild` end with it. The fiber is detached from the caller, so a
 // timeout can return without waiting for the body to finish interrupting;
@@ -359,11 +333,10 @@ const supervised = <A, E, R>(
 // runs on the live clock: the body keeps the clock it was forked with.
 const attempt = (
   body: Effect.Effect<void, unknown, any>,
-  timeout: Duration.Duration | undefined,
-  supervisor: Supervisor.Supervisor | undefined
+  timeout: Duration.Duration | undefined
 ): Effect.Effect<Exit.Exit<void, unknown>, never, any> =>
   Effect.uninterruptibleMask((restore) =>
-    Effect.flatMap(supervised(Effect.forkDetach(restore(body), { startImmediately: true }), supervisor), (fiber) => {
+    Effect.flatMap(Effect.forkDetach(restore(body), { startImmediately: true }), (fiber) => {
       // Interrupting this only stops the wait: the timeout uses that to return at once.
       const awaitBody = restore(Fiber.await(fiber))
       const result = timeout === undefined || !Duration.isFinite(timeout)
@@ -421,90 +394,10 @@ const debugging = <A, E, R>(body: Effect.Effect<A, E, R>): Effect.Effect<A, E, R
     )
   )
 
-// What a blocked fiber waits on, as a Supervisor sees it
-const describeWait = (blockedOn: object | undefined): string => {
-  if (blockedOn === undefined) return "something outside the program, such as a promise, I/O or a live timer"
-  if (blockedOn === Effect.never) return "nothing, forever (Effect.never)"
-  if (Fiber.isFiber(blockedOn)) return `fiber #${blockedOn.id}`
-  if (Array.isArray(blockedOn) || blockedOn instanceof Set) {
-    const fibers = Array.from(blockedOn as Iterable<unknown>).filter(Fiber.isFiber)
-    if (fibers.length > 0) return `fibers ${fibers.map((fiber) => `#${fiber.id}`).join(", ")}`
-  }
-  if (Deferred.isDeferred(blockedOn)) return "a Deferred"
-  if (Queue.isQueue(blockedOn)) return "a Queue"
-  if (Latch.isLatch(blockedOn)) return "a Latch (such as a sleep on the TestClock)"
-  if (Semaphore.isSemaphore(blockedOn)) return "a Semaphore"
-  if (PubSub.isPubSub(blockedOn) || PubSub.isSubscription(blockedOn)) return "a PubSub"
-  return blockedOn.constructor?.name ?? "an object"
-}
-
-// The stack frames of a fiber (`Effect.fn`), innermost first, as `Cause.pretty` renders them
-const framesOf = (fiber: Fiber.Fiber<unknown, unknown>): Array<string> => {
-  const lines: Array<string> = []
-  for (let frame = fiber.getRef(References.CurrentStackFrame); frame !== undefined; frame = frame.parent) {
-    const stack = frame.stack()
-    const location = stack === undefined ? undefined : /\((.*)\)/.exec(stack)?.[1] ?? stack.replace(/^at /, "")
-    lines.push(location === undefined ? `at ${frame.name}` : `at ${frame.name} (${location})`)
-  }
-  return lines
-}
-
-interface Tracked {
-  readonly blocked: boolean
-  readonly blockedOn: object | undefined
-}
-
-// Runs `run` with a Supervisor that tracks the fibers of the body it forks, and
-// records what they are doing when it takes longer than `after`
-const diagnosing = <A, E, R>(
-  after: Duration.Duration,
-  run: (supervisor: Supervisor.Supervisor) => Effect.Effect<A, E, R>
-): Effect.Effect<A, E, R> =>
-  Effect.suspend(() => {
-    const fibers = new Map<Fiber.Fiber<unknown, unknown>, Tracked>()
-    const supervisor: Supervisor.Supervisor = {
-      onStart: (fiber) => {
-        fibers.set(fiber, { blocked: false, blockedOn: undefined })
-      },
-      onEnd: (fiber) => {
-        fibers.delete(fiber)
-      },
-      onBlock: (fiber, blockedOn) => {
-        if (fibers.has(fiber)) fibers.set(fiber, { blocked: true, blockedOn })
-      },
-      onUnblock: (fiber) => {
-        if (fibers.has(fiber)) fibers.set(fiber, { blocked: false, blockedOn: undefined })
-      }
-    }
-    const dump = Effect.suspend(() => {
-      const lines = [`Still running after ${Duration.format(after)}, with ${fibers.size} fiber(s):`]
-      for (const [fiber, { blocked, blockedOn }] of fibers) {
-        lines.push(
-          `  #${fiber.id} ${blocked ? `waiting on ${describeWait(blockedOn)}` : "running"}`,
-          ...framesOf(fiber).map((frame) => `    ${frame}`)
-        )
-      }
-      return TestAnnotation.record(TestAnnotation.output, [{ level: "Warn", message: lines.join("\n") }])
-    })
-    const timer = Effect.sleep(after).pipe(
-      Effect.andThen(dump),
-      Effect.provideService(Clock.Clock, Clock.Clock.defaultValue())
-    )
-    return Effect.flatMap(
-      Effect.forkChild(timer, { startImmediately: true }),
-      (fiber) => Effect.ensuring(run(supervisor), Fiber.interrupt(fiber))
-    )
-  })
-
-// One run of the body, within its timeout, diagnosed when it takes too long
+// One run of the body, within its timeout
 const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.gen(function*() {
-    const run = (yield* DebugSetting) ? debugging(body) : body
-    const timeout = yield* TimeoutSetting
-    const after = yield* DiagnoseSetting
-    const exit = yield* (after === undefined
-      ? attempt(run, timeout, undefined)
-      : diagnosing(after, (supervisor) => attempt(run, timeout, supervisor)))
+    const exit = yield* attempt((yield* DebugSetting) ? debugging(body) : body, yield* TimeoutSetting)
     return Exit.isSuccess(exit) ? TestResult.succeeded : yield* Effect.fail(TestResult.failed(exit.cause))
   })
 
@@ -1138,29 +1031,15 @@ export const silent: Aspect = each((test) => Effect.provideService(test, DebugSe
  *
  * **Details**
  *
- * The dump lists each running fiber, what it waits on and its stack frames.
- * It is recorded as the test's output (`TestAnnotation.output`), so it is
- * reported with the test when it fails. The setting nearest to a test wins.
- *
- * **Example** (Seeing where a test hangs)
- *
- * ```ts
- * import { Deferred } from "effect"
- * import { Test } from "effect/testing"
- *
- * const spec = Test.test("waits", function*() {
- *   const deferred = yield* Deferred.make<void>()
- *   yield* Deferred.await(deferred)
- * }).pipe(Test.diagnose("1 second"), Test.timeout("5 seconds"))
- * ```
+ * Not implemented yet: it throws when called. It will be built on fiber
+ * diagnostics in core.
  *
  * @stability unstable
  * @category aspects
  * @since 4.1.8
  */
 export const diagnose = (after: Duration.Input): Aspect => {
-  const value = Duration.fromInputUnsafe(after)
-  return each((test) => Effect.provideService(test, DiagnoseSetting, value))
+  throw new Error(`TODO: Test.diagnose(${JSON.stringify(after)}) is not implemented yet`)
 }
 
 /**
