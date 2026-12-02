@@ -226,6 +226,17 @@ export const replayLog = <
     }
   }
   const reads = sharedReads.readsOf(component.definition)
+  // The owners' values before the first Update, which the log doesn't hold: reading one says so.
+  const unlogged = reads.length === 0 ? undefined : sharedReads.lazyValues(
+    component.definition.name,
+    reads,
+    (owner) => {
+      const read = reads.find((read) => read.owner === owner)!
+      throw new Error(
+        `${label}: ${component.definition.name} reads the shared state of ${read.key.name}, which the log holds only from its first Update`
+      )
+    }
+  )
   const sharedOf = (
     wire: Extract<MessageLog.Wire, { _tag: "Update" }>
   ): Component.SharedRecord | undefined => {
@@ -383,7 +394,7 @@ export const replayLog = <
       props: reached.props,
       results: reached.results,
       queries: () =>
-        bound?.context(reached.model, reached.props, reached.results, reached.shared).queries ??
+        bound?.context(reached.model, reached.props, reached.results, reached.shared ?? unlogged).queries ??
           {},
       replayed,
       divergence

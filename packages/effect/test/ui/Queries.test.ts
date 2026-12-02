@@ -991,6 +991,8 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
         yield* load
         assert.strictEqual(root.text(), "Inbox bswitch")
         assert.deepStrictEqual(calls, ["a", "b"])
+        // The log holds the owner's value only with the reader's Updates.
+        assert.throws(() => Story.fromLog(Inbox, root.log()).queries().inbox, /holds only from its first Update/)
         assert.deepStrictEqual(updates(root.log(), "/App/Session[s]/Inbox[i]"), [])
       })
     )
