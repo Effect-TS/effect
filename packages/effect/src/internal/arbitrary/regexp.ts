@@ -147,13 +147,16 @@ function concatenation(nodes: ReadonlyArray<Node>): Node {
   }
 }
 
-function alternation(nodes: ReadonlyArray<Node>): Node {
+function alternation(nodes: ReadonlyArray<Node>, wellFormed = false): Node {
   const flattened: Array<Node> = []
   for (const node of nodes) {
     if (node._tag === "Alternation") flattened.push(...node.nodes)
     else flattened.push(node)
   }
-  return flattened.length === 1 ? flattened[0] : { _tag: "Alternation", nodes: flattened }
+  const choices = wellFormed && flattened.length > 1
+    ? flattened.filter((node) => node._tag !== "Literal" || Str.isWellFormed(node.value))
+    : flattened
+  return choices.length === 1 ? choices[0] : { _tag: "Alternation", nodes: choices }
 }
 
 function normalizeIntervals(intervals: ReadonlyArray<Interval>): ReadonlyArray<Interval> {
@@ -297,12 +300,8 @@ class Parser {
       this.index++
       nodes.push(this.parseConcatenation())
     }
-    const node = alternation(nodes)
     // Without the Unicode flag, a surrogate can pair with a literal outside its group.
-    if (this.wellFormed && node._tag === "Alternation" && (root || this.flags.includes("u"))) {
-      return alternation(node.nodes.filter((child) => child._tag !== "Literal" || Str.isWellFormed(child.value)))
-    }
-    return node
+    return alternation(nodes, this.wellFormed && (root || this.flags.includes("u")))
   }
 
   private parseConcatenation(): Node {

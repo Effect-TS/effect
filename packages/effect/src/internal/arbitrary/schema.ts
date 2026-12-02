@@ -11,6 +11,7 @@ import * as SchemaAST from "../../SchemaAST.ts"
 import * as SchemaGetter from "../../SchemaGetter.ts"
 import * as SchemaParser from "../../SchemaParser.ts"
 import * as Str from "../../String.ts"
+import type { Mutable } from "../../Types.ts"
 import * as InternalArray from "../array.ts"
 import { done } from "../core.ts"
 import { effectIsExit } from "../effect.ts"
@@ -95,48 +96,47 @@ function mergeOrderedBound<T>(
     : [self, selfExclusive]
 }
 
-function mergeMinimum(self: number | undefined, that: number | undefined): number | undefined {
-  return self === undefined ? that : that === undefined ? self : Math.max(self, that)
+const cardinalities = [
+  ["minLength", "maxLength"],
+  ["minCodePoints", "maxCodePoints"],
+  ["minSize", "maxSize"],
+  ["minProperties", "maxProperties"]
+] as const
+
+function mergeCardinality(
+  self: number | undefined,
+  that: number | undefined,
+  combine: (a: number, b: number) => number
+): number | undefined {
+  return self === undefined ? that : that === undefined ? self : combine(self, that)
 }
 
-function mergeMaximum(self: number | undefined, that: number | undefined): number | undefined {
-  return self === undefined ? that : that === undefined ? self : Math.min(self, that)
-}
-
-function mergeConstraint(self: FilterConstraint | undefined, that: FilterConstraint): FilterConstraint {
-  const order = that.order ?? self?.order
-  if (self?.order !== undefined && that.order !== undefined && self.order !== that.order) {
+function mergeConstraint(self: FilterConstraint = {}, that: FilterConstraint): FilterConstraint {
+  const order = that.order ?? self.order
+  if (self.order !== undefined && that.order !== undefined && self.order !== that.order) {
     throw new Error("Cannot merge ordered arbitrary constraints with different Order instances")
   }
   const [minimum, exclusiveMinimum] = order === undefined
-    ? [that.minimum ?? self?.minimum, that.exclusiveMinimum ?? self?.exclusiveMinimum]
+    ? [that.minimum ?? self.minimum, that.exclusiveMinimum ?? self.exclusiveMinimum]
     : mergeOrderedBound(
       order,
-      self?.minimum,
-      self?.exclusiveMinimum,
+      self.minimum,
+      self.exclusiveMinimum,
       that.minimum,
       that.exclusiveMinimum,
       -1
     )
   const [maximum, exclusiveMaximum] = order === undefined
-    ? [that.maximum ?? self?.maximum, that.exclusiveMaximum ?? self?.exclusiveMaximum]
+    ? [that.maximum ?? self.maximum, that.exclusiveMaximum ?? self.exclusiveMaximum]
     : mergeOrderedBound(
       order,
-      self?.maximum,
-      self?.exclusiveMaximum,
+      self.maximum,
+      self.exclusiveMaximum,
       that.maximum,
       that.exclusiveMaximum,
       1
     )
-  const minLength = mergeMinimum(self?.minLength, that.minLength)
-  const maxLength = mergeMaximum(self?.maxLength, that.maxLength)
-  const minCodePoints = mergeMinimum(self?.minCodePoints, that.minCodePoints)
-  const maxCodePoints = mergeMaximum(self?.maxCodePoints, that.maxCodePoints)
-  const minSize = mergeMinimum(self?.minSize, that.minSize)
-  const maxSize = mergeMaximum(self?.maxSize, that.maxSize)
-  const minProperties = mergeMinimum(self?.minProperties, that.minProperties)
-  const maxProperties = mergeMaximum(self?.maxProperties, that.maxProperties)
-  const patterns = self?.patterns === undefined
+  const patterns = self.patterns === undefined
     ? that.patterns
     : that.patterns === undefined
     ? self.patterns
@@ -144,31 +144,29 @@ function mergeConstraint(self: FilterConstraint | undefined, that: FilterConstra
       Schema.Annotations.ToArbitrary.Pattern,
       ...Array<Schema.Annotations.ToArbitrary.Pattern>
     ]
-  const number = self?.number === "integer" || that.number === "integer"
+  const number = self.number === "integer" || that.number === "integer"
     ? "integer"
-    : self?.number === "finite" || that.number === "finite"
+    : self.number === "finite" || that.number === "finite"
     ? "finite"
     : undefined
-  const uniqueBy = that.uniqueBy ?? self?.uniqueBy
-  return {
-    ...(order === undefined ? undefined : { order }),
-    ...(minimum === undefined ? undefined : { minimum }),
-    ...(exclusiveMinimum === true ? { exclusiveMinimum: true } : undefined),
-    ...(maximum === undefined ? undefined : { maximum }),
-    ...(exclusiveMaximum === true ? { exclusiveMaximum: true } : undefined),
-    ...(minLength === undefined ? undefined : { minLength }),
-    ...(maxLength === undefined ? undefined : { maxLength }),
-    ...(minCodePoints === undefined ? undefined : { minCodePoints }),
-    ...(maxCodePoints === undefined ? undefined : { maxCodePoints }),
-    ...(self?.wellFormed || that.wellFormed ? { wellFormed: true } : undefined),
-    ...(minSize === undefined ? undefined : { minSize }),
-    ...(maxSize === undefined ? undefined : { maxSize }),
-    ...(minProperties === undefined ? undefined : { minProperties }),
-    ...(maxProperties === undefined ? undefined : { maxProperties }),
-    ...(patterns === undefined ? undefined : { patterns }),
-    ...(number === undefined ? undefined : { number }),
-    ...(uniqueBy === undefined ? undefined : { uniqueBy })
+  const uniqueBy = that.uniqueBy ?? self.uniqueBy
+  const out: Mutable<FilterConstraint> = {}
+  if (order !== undefined) out.order = order
+  if (minimum !== undefined) out.minimum = minimum
+  if (exclusiveMinimum === true) out.exclusiveMinimum = true
+  if (maximum !== undefined) out.maximum = maximum
+  if (exclusiveMaximum === true) out.exclusiveMaximum = true
+  for (const [min, max] of cardinalities) {
+    const lower = mergeCardinality(self[min], that[min], Math.max)
+    const upper = mergeCardinality(self[max], that[max], Math.min)
+    if (lower !== undefined) out[min] = lower
+    if (upper !== undefined) out[max] = upper
   }
+  if (self.wellFormed || that.wellFormed) out.wellFormed = true
+  if (patterns !== undefined) out.patterns = patterns
+  if (number !== undefined) out.number = number
+  if (uniqueBy !== undefined) out.uniqueBy = uniqueBy
+  return out
 }
 
 function collectChecks(checks: SchemaAST.Checks | undefined, inherited: FilterConstraint | undefined): Checks {
@@ -211,13 +209,9 @@ function applyFilters(
 
 function validateConstraint(constraint: FilterConstraint | undefined, path: ReadonlyArray<PropertyKey>): void {
   if (constraint === undefined) return
-  const cardinalities = [
-    [constraint.minLength, constraint.maxLength],
-    [constraint.minCodePoints, constraint.maxCodePoints],
-    [constraint.minSize, constraint.maxSize],
-    [constraint.minProperties, constraint.maxProperties]
-  ] as const
-  for (const [minimum, maximum] of cardinalities) {
+  for (const [min, max] of cardinalities) {
+    const minimum = constraint[min]
+    const maximum = constraint[max]
     if (
       minimum !== undefined && (!Number.isSafeInteger(minimum) || minimum < 0) ||
       maximum !== undefined && (!Number.isSafeInteger(maximum) || maximum < 0) ||
