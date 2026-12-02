@@ -18,7 +18,7 @@
  * **Example** (Feeding the values a test draws)
  *
  * ```ts
- * import { Effect, Random } from "effect"
+ * import { Random } from "effect"
  * import { Test, TestRandom } from "effect/testing"
  *
  * const spec = Test.test("draws what it was fed", function*() {

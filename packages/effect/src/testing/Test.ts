@@ -1157,7 +1157,7 @@ export const silent: Aspect = each((test) => Effect.provideService(test, DebugSe
  * **Example** (Seeing where a test hangs)
  *
  * ```ts
- * import { Deferred, Effect } from "effect"
+ * import { Deferred } from "effect"
  * import { Test } from "effect/testing"
  *
  * const spec = Test.test("waits", function*() {
