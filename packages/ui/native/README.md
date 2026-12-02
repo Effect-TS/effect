@@ -107,7 +107,7 @@ Options:
 
 - `backdrop`: `.glass` (`NSGlassEffectView` on macOS 26, `NSVisualEffectView` with `.hudWindow` and `.behindWindow` before it), `.material(...)` (an `NSVisualEffectView` with `.behindWindow` blending), or `.none` (default). Whenever a backdrop is set, the window is made non-opaque with a clear background; call `EffectUIWindow.transparentRoot(rootView)` in `customize(_:)` so the backdrop shows where views draw no background.
 - `toolbar`: `.unifiedInset` adds an empty unified `NSToolbar` and hides the title so the traffic lights align with a 52pt top row. `.none` (default) leaves the title bar alone.
-- `blurOnOutsideClick` (default `true`): installs a local `NSEvent` monitor, removed when the window closes, that ends editing on a left click outside any `NSText` or `NSTextField` or on Escape. Without `blurOnOutsideClick`, AppKit keeps text fields focused through clicks on React views because React views cannot take first responder. Resigning first responder causes native to emit `topBlur`, firing the input's `blur` handler and keeping focus tracking in sync.
+- `blurOnOutsideClick` (default `true`): ends editing on a left click outside any `NSText` or `NSTextField`, or on Escape. One app-wide local `NSEvent` monitor serves every window that opts in. Without `blurOnOutsideClick`, AppKit keeps text fields focused through clicks on React views because React views cannot take first responder. Resigning first responder causes native to emit `topBlur`, firing the input's `blur` handler and keeping focus tracking in sync.
 
 ## Device APIs
 
