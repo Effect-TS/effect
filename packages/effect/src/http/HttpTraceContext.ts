@@ -15,6 +15,7 @@
  */
 import * as Context from "../Context.ts"
 import * as Option from "../Option.ts"
+import * as Str from "../String.ts"
 import * as Tracer from "../Tracer.ts"
 import * as Headers from "./Headers.ts"
 
@@ -294,8 +295,10 @@ export const baggageFromHeader = (header: string): Baggage => {
  *
  * **Details**
  *
- * Values are percent-encoded and properties are written unchanged. Entries
- * whose key is not a valid token are skipped. Returns an empty string when no
+ * Values are percent-encoded, with unpaired surrogates replaced by U+FFFD.
+ * Properties are written unchanged unless they contain a `,` or a character
+ * that is not printable ASCII, in which case they are dropped and the value is
+ * kept. Entries whose key is not a valid token are skipped. Returns an empty string when no
  * entries remain.
  *
  * @see {@link baggageFromHeader} for the inverse
@@ -308,14 +311,16 @@ export const baggageToHeader = (self: Baggage): string => {
   for (const [key, { properties, value }] of self) {
     if (!token.test(key)) continue
     if (header !== "") header += ","
-    header += `${key}=${encodeURIComponent(value)}`
-    if (properties) header += `;${properties}`
+    header += `${key}=${encodeURIComponent(Str.toWellFormed(value))}`
+    if (properties && validProperties.test(properties)) header += `;${properties}`
   }
   return header
 }
 
 // RFC 7230 token
 const token = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
+// Printable ASCII without `,`, so properties cannot add a member or break the header
+const validProperties = /^[\t\x20-\x2b\x2d-\x7e]+$/
 const percentEncoded = /(?:%[0-9A-Fa-f]{2})+/g
 const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true })
 

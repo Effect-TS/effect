@@ -2143,7 +2143,10 @@ export const withScope = <E, R>(
  * **Gotchas**
  *
  * Baggage can carry application data. Apply this only to clients that stay
- * inside your trust boundary, not to third-party APIs.
+ * inside your trust boundary, not to third-party APIs. `followRedirects`
+ * drops the header on cross-origin redirects, but `fetch` follows redirects
+ * itself by default and keeps it, so with `FetchHttpClient` use
+ * `{ redirect: "manual" }` with `followRedirects`, or disable redirects.
  *
  * **Example** (Forwarding baggage to an internal service)
  *
@@ -2179,6 +2182,8 @@ export const withBaggage = <E, R>(self: HttpClient.With<E, R>): HttpClient.With<
  * Follows `3xx` responses that include a `Location` header, up to
  * `maxRedirects` (default `10`) times. When the limit is reached or the
  * `Location` header is not a valid URL, the last redirect response is returned.
+ * Redirects to another origin drop the `authorization`,
+ * `proxy-authorization`, `cookie` and `baggage` headers.
  *
  * **Gotchas**
  *
@@ -2257,6 +2262,7 @@ export const followRedirects: {
                 nextRequest = HttpClientRequest.removeHeader(nextRequest, "authorization")
                 nextRequest = HttpClientRequest.removeHeader(nextRequest, "proxy-authorization")
                 nextRequest = HttpClientRequest.removeHeader(nextRequest, "cookie")
+                nextRequest = HttpClientRequest.removeHeader(nextRequest, "baggage")
               }
               // Request the Location as sent: setUrl with a URL object would re-encode its query
               const hash = url.hash === "" ? Option.none() : Option.some(url.hash.slice(1))

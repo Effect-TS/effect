@@ -916,27 +916,30 @@ Missing key
         assert.strictEqual(response, recovered)
       }))
 
-    it.effect("preserves credential headers on same-origin redirects", () =>
+    it.effect("preserves credential and baggage headers on same-origin redirects", () =>
       Effect.gen(function*() {
         const { client, requests } = yield* makeRedirectClient(302, "https://origin.test/destination")
         yield* client.get("https://origin.test/start", {
           headers: {
             Authorization: "Bearer secret",
+            Baggage: "tenant=acme",
             Cookie: "session=secret"
           }
         })
 
         const redirected = (yield* Ref.get(requests))[1]
         assert.strictEqual(redirected.headers.authorization, "Bearer secret")
+        assert.strictEqual(redirected.headers.baggage, "tenant=acme")
         assert.strictEqual(redirected.headers.cookie, "session=secret")
       }))
 
-    it.effect("strips credential headers on cross-origin redirects", () =>
+    it.effect("strips credential and baggage headers on cross-origin redirects", () =>
       Effect.gen(function*() {
         const { client, requests } = yield* makeRedirectClient(302, "https://redirect.test/destination")
         yield* client.get("https://origin.test/start", {
           headers: {
             Authorization: "Bearer secret",
+            Baggage: "tenant=acme",
             Cookie: "session=secret",
             "Proxy-Authorization": "Basic secret",
             "X-Test": "retained"
@@ -945,6 +948,7 @@ Missing key
 
         const redirected = (yield* Ref.get(requests))[1]
         assert.isUndefined(redirected.headers.authorization)
+        assert.isUndefined(redirected.headers.baggage)
         assert.isUndefined(redirected.headers.cookie)
         assert.isUndefined(redirected.headers["proxy-authorization"])
         assert.strictEqual(redirected.headers["x-test"], "retained")

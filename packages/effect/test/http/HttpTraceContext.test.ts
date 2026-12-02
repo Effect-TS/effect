@@ -134,10 +134,12 @@ describe("HttpTraceContext", () => {
           new Map([
             ["tenant", { value: "acme corp,ü" }],
             ["bad key", { value: "x" }],
-            ["k", { value: "v", properties: "ttl=30" }]
+            ["k", { value: "v", properties: "ttl=30" }],
+            ["surrogate", { value: "a\uD83D" }],
+            ["injected", { value: "v", properties: "p,evil=1" }]
           ])
         ),
-        "tenant=acme%20corp%2C%C3%BC,k=v;ttl=30"
+        "tenant=acme%20corp%2C%C3%BC,k=v;ttl=30,surrogate=a%EF%BF%BD,injected=v"
       )
     })
   })
