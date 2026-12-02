@@ -68,8 +68,10 @@
  * toast whose root is marked. With `tapExpands: "any"`, any tap in the
  * viewport expands it, as a phone's mouse events after a tap expand sonner's:
  * one on a control too (the stack stays open after the control's toast
- * closes, while two or more show), and one on a lone toast, which stays
- * open, its timer paused, until a touch outside or it closes.
+ * closes, while two or more show), one on a lone toast, which stays open,
+ * its timer paused, until a tap outside or it closes, and a pen's. Then only
+ * a tap outside, lifted within 6px of its press, ends tap expansion: a finger
+ * that scrolls the page or drags outside keeps the stack open.
  *
  * `data-behind` marks the content of every toast but the front one.
  * `data-limited` marks a toast past the provider's `limit`, which is also
@@ -693,12 +695,43 @@ const TrackViewport = Mount.makeStream(
         }
         // listenTrees includes the viewport's tree, so a closed shadow root
         // cannot hide an inside touch.
+        // With `tapExpands: "any"`, a pen's tap counts as a finger's, and only
+        // a tap outside, lifted within the swipe slop, ends tap expansion: a
+        // finger that scrolls the page (its pointer cancelled) or drags keeps
+        // it, as sonner's stack stays open until a tap elsewhere.
+        let outside: PointerEvent | undefined
+        const tapping = (event: PointerEvent) =>
+          event.pointerType === "touch" || (tapAnywhere && event.pointerType === "pen")
         const onPointerDown = (event: PointerEvent) => {
-          press = event.pointerType === "touch" ? event : undefined
+          press = tapping(event) ? event : undefined
+          outside = undefined
           if (press && tapped && !event.composedPath().includes(node)) {
+            if (tapAnywhere) {
+              outside = press
+              return
+            }
             tapped = false
             Queue.offerUnsafe(queue, "TouchedOutside")
           }
+        }
+        const onOutsideMove = (event: PointerEvent) => {
+          if (
+            outside !== undefined && event.pointerId === outside.pointerId &&
+            Math.max(
+                Math.abs(event.clientX - outside.clientX),
+                Math.abs(event.clientY - outside.clientY)
+              ) >= axisLockSlop
+          ) outside = undefined
+        }
+        const onOutsideEnd = (event: PointerEvent) => {
+          if (outside === undefined || event.pointerId !== outside.pointerId) return
+          const lifted = event.type === "pointerup"
+          if (lifted) onOutsideMove(event)
+          if (lifted && outside !== undefined && tapped) {
+            tapped = false
+            Queue.offerUnsafe(queue, "TouchedOutside")
+          }
+          outside = undefined
         }
         // Inspect the path because event.target can hide a shadow-hosted control.
         // Excluding controls keeps dismissals from expanding the stack, unless
@@ -749,6 +782,9 @@ const TrackViewport = Mount.makeStream(
               capture: true,
               signal
             })
+            listenTrees(node, "pointermove", onOutsideMove, { capture: true, signal })
+            listenTrees(node, "pointerup", onOutsideEnd, { capture: true, signal })
+            listenTrees(node, "pointercancel", onOutsideEnd, { capture: true, signal })
             node.addEventListener("pointermove", onPointerMove, { signal })
             node.addEventListener("click", onClick, { signal })
             node.addEventListener("focusin", onFocusIn, { signal })

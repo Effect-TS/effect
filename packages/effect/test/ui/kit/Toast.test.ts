@@ -557,7 +557,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isTrue(byId("t5")!.hasAttribute("data-ending-style"))
     }))
 
-  it.effect("with tapExpands: \"any\", a tap on a control or on a lone toast expands the stack too, paused until a touch outside", () =>
+  it.effect("with tapExpands: \"any\", a tap on a control or on a lone toast expands the stack too, paused until a tap outside", () =>
     Effect.gen(function*() {
       const { byId, region } = yield* mountPage(200, { limit: 3, tapExpands: "any" })
       const expanded = () => region.hasAttribute("data-expanded")
@@ -577,13 +577,14 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait
       assert.isFalse(byId("t1")!.hasAttribute("data-ending-style"))
       pointer(document.body, "pointerdown", 0)
+      pointer(document.body, "pointerup", 0, 0)
       yield* tick
       assert.isFalse(expanded())
       yield* wait
       yield* tick
       assert.isNull(byId("t1"))
 
-      // A lone toast: open and paused until a touch outside.
+      // A lone toast: open and paused until a tap outside.
       post.click()
       yield* tick
       tap(byId("t4")!)
@@ -592,6 +593,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait
       assert.isFalse(byId("t4")!.hasAttribute("data-ending-style"))
       pointer(document.body, "pointerdown", 0)
+      pointer(document.body, "pointerup", 0, 0)
       yield* tick
       assert.isFalse(expanded())
       yield* wait
@@ -604,6 +606,67 @@ describe("ToastProvider", { concurrent: false }, () => {
       tap(byId("close-t6")!)
       yield* tick
       assert.isFalse(expanded())
+    }))
+
+  it.effect("with tapExpands: \"any\", a scroll outside keeps a tapped stack open, a tap outside closes it, and a pen's tap counts", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(200, { tapExpands: "any" })
+      const expanded = () => region.hasAttribute("data-expanded")
+      const wait = TestClock.adjust("200 millis").pipe(Effect.andThen(tick))
+      const post = byId("post")!
+      post.click()
+      byId("complete")!.click()
+      post.click()
+      yield* tick
+      tap(byId("t2")!)
+      yield* tick
+      assert.isTrue(expanded())
+
+      // A finger that scrolls the page: the browser takes the pan and cancels
+      // the pointer. The stack stays open and paused.
+      pointer(document.body, "pointerdown", 0)
+      pointer(document.body, "pointermove", 20)
+      pointer(document.body, "pointercancel", 20, 0)
+      yield* tick
+      assert.isTrue(expanded())
+      // A drag outside lifted past the slop isn't a tap either.
+      pointer(document.body, "pointerdown", 0)
+      pointer(document.body, "pointermove", 30)
+      pointer(document.body, "pointerup", 30, 0)
+      yield* tick
+      assert.isTrue(expanded())
+      yield* wait
+      assert.isFalse(byId("t1")!.hasAttribute("data-ending-style"))
+
+      // A tap outside, lifted where it pressed, closes it.
+      pointer(document.body, "pointerdown", 0)
+      pointer(document.body, "pointerup", 0, 0)
+      yield* tick
+      assert.isFalse(expanded())
+
+      // A pen's tap expands it, as a finger's does.
+      const pen = (target: HTMLElement) => {
+        for (const type of ["pointerdown", "pointerup"]) {
+          const event = new PointerEvent(type, {
+            pointerId: 2,
+            pointerType: "pen",
+            isPrimary: true,
+            button: 0,
+            buttons: type === "pointerdown" ? 1 : 0,
+            bubbles: true,
+            composed: true
+          })
+          retarget(event, target)
+          target.dispatchEvent(event)
+        }
+        target.click()
+      }
+      post.click()
+      post.click()
+      yield* tick
+      pen(byId("t4")!)
+      yield* tick
+      assert.isTrue(expanded())
     }))
 
   it.effect("a swipe that snaps back isn't a tap, and a press in a closed shadow root's stack stays inside", () =>
