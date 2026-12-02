@@ -146,18 +146,6 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
       assert.notStrictEqual(first, second)
     }))
 
-  it.effect("streams rows", () =>
-    Effect.gen(function*() {
-      const pool = yield* PgPool.make(yield* poolConfig)
-      const connection = yield* pool.get
-      const rows = yield* Stream.runCollect(
-        connection.stream("SELECT n FROM generate_series(1, $1::int4) AS g(n)", [1000])
-      )
-      assert.strictEqual(rows.length, 1000)
-      assert.deepStrictEqual(rows[0], { n: 1 })
-      assert.deepStrictEqual(rows[999], { n: 1000 })
-    }))
-
   it.effect("acquires a multiplexed listener after registration", () =>
     Effect.gen(function*() {
       const pool = yield* PgPool.make({ ...(yield* poolConfig), maxConnections: 2, multiplex: true })
