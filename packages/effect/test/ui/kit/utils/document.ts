@@ -34,6 +34,17 @@ export const container = Effect.acquireRelease(
 export const byId = (id: string, doc = document) => doc.getElementById(id)!
 
 /**
+ * Emulate browser shadow-root event retargeting, which happy-dom omits.
+ */
+export const retarget = (event: Event, target: Node): void => {
+  const root = target.getRootNode() as Partial<ShadowRoot>
+  if (root.mode !== "open") return
+  Object.defineProperty(event, "target", {
+    get: () => (event.currentTarget as Partial<Node> | null)?.getRootNode?.() === root ? target : root.host
+  })
+}
+
+/**
  * happy-dom shares DOM constructors across frames. Replace the parent
  * constructors so iframe nodes fail parent-realm instanceof checks, as in a browser.
  */

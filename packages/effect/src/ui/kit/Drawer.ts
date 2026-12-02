@@ -201,7 +201,18 @@ import * as UiSchema from "../UiSchema.ts"
 import * as View from "../View.ts"
 import { Dialog, DialogDismissReason, DialogProps } from "./Dialog.ts"
 import { flag, idOf, withStyle } from "./internal/attributes.ts"
-import { byAttribute, elementOf, followPointer, isHTMLElement, onRange, registerProperties } from "./internal/dom.ts"
+import {
+  activeOf,
+  byAttribute,
+  elementOf,
+  followPointer,
+  isHTMLElement,
+  onPath,
+  onRange,
+  pathTo,
+  registerProperties,
+  rootOf
+} from "./internal/dom.ts"
 import { popupAttribute, trackKeyboard, TrackKeyboardArgs } from "./internal/drawerKeyboard.ts"
 import { modalOf } from "./internal/modal.ts"
 import { clamp } from "./internal/range.ts"
@@ -759,24 +770,20 @@ const scrollable = (element: HTMLElement, horizontal: boolean): boolean => {
 }
 
 const scrollableAncestor = (
-  target: Element,
-  root: HTMLElement,
-  horizontal: boolean
-): HTMLElement | null => {
-  let node: Element | null = target
-  while (node !== null && node !== root) {
-    if (isHTMLElement(node) && scrollable(node, horizontal)) return node
-    node = node.parentElement
-  }
-  return null
-}
-
-const scrollTargetOf = (
-  target: Element,
+  event: Event,
   root: HTMLElement,
   horizontal: boolean
 ): HTMLElement | null =>
-  scrollableAncestor(target, root, horizontal) ??
+  pathTo(event, root).find(
+    (node): node is HTMLElement => node !== root && isHTMLElement(node) && scrollable(node, horizontal)
+  ) ?? null
+
+const scrollTargetOf = (
+  event: Event,
+  root: HTMLElement,
+  horizontal: boolean
+): HTMLElement | null =>
+  scrollableAncestor(event, root, horizontal) ??
     (scrollable(root, horizontal) ? root : null)
 
 const fromStartEdge = (direction: DrawerSwipeDirection): boolean => direction === "down" || direction === "right"
@@ -798,10 +805,13 @@ const canSwipeFromEdge = (
   atSwipeEdge(element, direction)
 
 const selectedIn = (document: Document, root: HTMLElement): boolean => {
-  const active = document.activeElement as HTMLInputElement | null
+  // Focus in an open shadow root shows as its host in `root`'s tree.
+  const tree = rootOf(root)
+  const active = root.contains(tree.activeElement)
+    ? activeOf(tree) as HTMLInputElement | null
+    : null
   if (
-    (active?.localName === "input" || active?.localName === "textarea") &&
-    root.contains(active)
+    active?.localName === "input" || active?.localName === "textarea"
   ) {
     try {
       const { selectionEnd, selectionStart } = active
@@ -956,12 +966,10 @@ const TrackSwipe = Mount.makeStream(
             ? [args.direction, opposite[args.direction]]
             : [args.direction]
         const snapDown = () => args.snapping && args.direction === "down"
-        const inOwn = (target: EventTarget | null): Element | null => {
+        const inOwn = (target: EventTarget | null): boolean => {
           const element = elementOf(target)
           return element !== null && node.contains(element) &&
-              element.closest(dialogPortal) === portal()
-            ? element
-            : null
+            element.closest(dialogPortal) === portal()
         }
         const viewport = (): HTMLElement | null => {
           const found = node.parentElement?.closest<HTMLElement>(
@@ -1149,11 +1157,9 @@ const TrackSwipe = Mount.makeStream(
           if (!args.dismissed) return rest()
           if (args.open) takeBack()
         }
-        const canStart = (target: EventTarget | null): Element | null =>
+        const canStart = (target: EventTarget | null): boolean =>
           args.open && args.enabled && !args.area && gesture === null &&
-            pending === null
-            ? inOwn(target)
-            : null
+          pending === null && inOwn(target)
         const begin = (
           point: Point,
           time: number,
@@ -1184,12 +1190,10 @@ const TrackSwipe = Mount.makeStream(
             event.pointerType === "touch" || event.button !== 0 ||
             event.defaultPrevented
           ) return
-          const target = canStart(event.target)
-          if (target === null) return
           if (
-            target.closest(noSwipe + ",[" + contentAttribute + "]") !==
-              null ||
-            scrollableAncestor(target, node, isHorizontal(args.direction)) !==
+            !canStart(event.target) ||
+            onPath(event, node, noSwipe + ",[" + contentAttribute + "]") ||
+            scrollableAncestor(event, node, isHorizontal(args.direction)) !==
               null
           ) return
           const g = begin(
@@ -1215,24 +1219,25 @@ const TrackSwipe = Mount.makeStream(
             return
           }
           const first = event.touches[0]
-          const target = first === undefined ? null : canStart(event.target)
-          if (first === undefined || target === null || onRange(event)) return
+          if (
+            first === undefined || !canStart(event.target) || onRange(event)
+          ) return
           const horizontal = isHorizontal(args.direction)
           const cross = "[" + ignoreAttribute + "=\"" +
             (horizontal ? "y" : "x") + "\"]"
           if (
-            target.closest("[" + ignoreAttribute + "]:not(" + cross + ")") !==
-              null || selectedIn(document, node)
+            onPath(event, node, "[" + ignoreAttribute + "]:not(" + cross + ")") ||
+            selectedIn(document, node)
           ) return
-          const scrollTarget = scrollTargetOf(target, node, horizontal)
+          const scrollTarget = scrollTargetOf(event, node, horizontal)
           touch = {
             startX: first.clientX,
             startY: first.clientY,
             lastX: first.clientX,
             lastY: first.clientY,
             scrollTarget,
-            cross: scrollTargetOf(target, node, !horizontal) !== null ||
-              target.closest(cross) !== null,
+            cross: scrollTargetOf(event, node, !horizontal) !== null ||
+              onPath(event, node, cross),
             allowSwipe: scrollTarget !== null &&
                 !atSwipeEdge(scrollTarget, args.direction)
               ? false

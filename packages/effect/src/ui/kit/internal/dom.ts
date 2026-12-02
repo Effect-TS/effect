@@ -90,6 +90,15 @@ export const isHTMLElement = (node: unknown): node is HTMLElement => {
 export const elementOf = (target: EventTarget | null): Element | null =>
   isElement(target) ? target : (target as Node | null)?.parentElement ?? null
 
+// Includes `node` and elements inside open shadow roots.
+export const pathTo = (event: Event, node: Node): Array<Element> => {
+  const path = event.composedPath()
+  return path.slice(0, path.indexOf(node) + 1).filter(isElement)
+}
+
+export const onPath = (event: Event, node: Node, selector: string): boolean =>
+  pathTo(event, node).some((element) => element.matches(selector))
+
 export const perDocument = <A>(
   make: (document: Document) => A
 ): (document: Document) => A => {
