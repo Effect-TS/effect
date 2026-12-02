@@ -662,6 +662,8 @@ class Lexicon extends internal.Value {
   // Parse results by input, bounded, made on the first read: units and quantities are immutable, so they are shared
   parsedUnits: Map<string, Result.Result<Unit, QuantityError>> | undefined = undefined
   parsedQuantities: Map<string, Result.Result<Quantity, QuantityError>> | undefined = undefined
+  // The texts last read and their results, in pairs: a small cache that needs no hashing
+  recent: Array<unknown> | undefined = undefined
   // Tokens by their lower case, for codecs reading units in any case; made on first use
   folded: Map<string, Unit> | undefined = undefined
   // How numbers are written and read, and its pattern for amounts
@@ -1901,6 +1903,8 @@ const readSimple = (lexicon: Lexicon, input: string): Quantity | undefined => {
   const first = input.charCodeAt(i + 1)
   if (i + 1 >= length || isSpaceCode(first) || first === 0xD7 || first === 0xB7 || first === 42) return undefined
   if (isSpaceCode(input.charCodeAt(length - 1))) return undefined
+  // A unit has no space: what follows is more than a unit, not to be hashed for the cache
+  if (input.indexOf(" ", i + 2) !== -1) return undefined
   const rest = input.slice(i + 1)
   const cached = unitsCache(lexicon).get(rest)
   if (cached === undefined || Result.isFailure(cached)) return undefined
@@ -1993,13 +1997,33 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
 
 // A compound amount: parts split where a unit is followed by spaces then a digit, `1 km 200 m`
 const compoundParts = (input: string): Array<string> | undefined => {
-  const parts = input.trim().split(/(?<=[^\d\s.,'’])\s+(?=\d)/u)
-  return parts.length > 1 ? parts : undefined
+  let parts: Array<string> | undefined
+  let start = 0
+  const length = input.length
+  for (let i = 1; i < length; i++) {
+    if (!isSpaceCode(input.charCodeAt(i))) continue
+    const before = input.charCodeAt(i - 1)
+    if (
+      isDigitCode(before) || isSpaceCode(before) || before === 46 || before === 44 || before === 39 || before === 0x2019
+    ) {
+      continue
+    }
+    let j = i + 1
+    while (j < length && isSpaceCode(input.charCodeAt(j))) j++
+    if (j < length && isDigitCode(input.charCodeAt(j))) {
+      ;(parts ??= []).push(input.slice(start, i))
+      start = j
+      i = j
+    }
+  }
+  if (parts === undefined) return undefined
+  parts.push(input.slice(start))
+  return parts
 }
 
 // Parts of one dimension, units decreasing, summed exactly in the last unit; the first part's sign is the whole's
 const readCompound = (lexicon: Lexicon, parts: ReadonlyArray<string>, shown: string): Quantity => {
-  const values = parts.map((part) => readMatched(lexicon, part, part) as QuantityImpl)
+  const values = parts.map((part) => (readSimple(lexicon, part) ?? readMatched(lexicon, part, part)) as QuantityImpl)
   const first = values[0]
   // From the text, so that `-0 km 200 m` is negative
   const head = parts[0].charCodeAt(0)
@@ -2272,9 +2296,37 @@ export const decode: {
   ): Result.Result<Quantity<Decoded<Units>>, QuantityError>
 } = dual(
   2,
-  (input: string, decoder: Decoder): Result.Result<Quantity, QuantityError> =>
-    withLexicon("Quantity", input, decoder, quantitiesCache, readQuantity)
+  (input: string, decoder: Decoder): Result.Result<Quantity, QuantityError> => {
+    const lexicon = lexiconOf(decoder)
+    const length = input.length
+    // Texts just read come back: a slot chosen without hashing, then one comparison
+    const slot = length === 0 ? 0 : (length * 31 + input.charCodeAt(0) + input.charCodeAt(length - 1) * 7) & 15
+    const recent = lexicon.recent ??= new Array(32)
+    if (recent[slot << 1] === input) return recent[(slot << 1) + 1]
+    // A usual text is read faster than a fresh one is hashed for the cache: the cache keeps the other forms
+    const simple = length <= lexicon.notation.read.maximumLength ? readSimpleOrNot(lexicon, input) : undefined
+    const result = simple !== undefined
+      ? Result.succeed(simple)
+      : withLexicon("Quantity", input, decoder, quantitiesCache, readQuantity)
+    if (length <= cachedLength) {
+      recent[slot << 1] = input
+      recent[(slot << 1) + 1] = result
+    }
+    return result
+  }
 )
+
+// The fast paths, or undefined: whatever they would refuse, the full reader reads and reports
+const readSimpleOrNot = (lexicon: Lexicon, input: string): Quantity | undefined => {
+  try {
+    const simple = readSimple(lexicon, input)
+    if (simple !== undefined || !lexicon.notation.read.compound) return simple
+    const parts = compoundParts(input)
+    return parts === undefined ? undefined : readCompound(lexicon, parts, input)
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * Reads a quantity from text through a declared vocabulary and throws
