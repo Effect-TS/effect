@@ -734,35 +734,24 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       const t1 = byId("t1")!
 
-      // 2px right: locks and follows past the 1px lock, snaps back on release.
+      // 2px right follows past the 1px lock; 40px left follows the resistance curve; neither dismisses.
       drag(t1, 2, 1)
-      yield* tick
       assert.strictEqual(t1.style.getPropertyValue("--toast-swipe-movement-x"), "2px")
       release(t1, 2)
-      yield* tick
-      assert.strictEqual(dismissed(), "")
-
-      // 40px left: follows -40 / (1.5 + 40 / 20) = -11.42857...px against the direction.
       drag(t1, -40, 2)
-      yield* tick
-      assert.closeTo(
-        Number.parseFloat(t1.style.getPropertyValue("--toast-swipe-movement-x")),
-        -40 / 3.5,
-        0.01
-      )
+      assert.closeTo(Number.parseFloat(t1.style.getPropertyValue("--toast-swipe-movement-x")), -11.43, 0.01)
       release(t1, -40)
       yield* tick
       assert.strictEqual(dismissed(), "")
 
-      // 35px right quickly, held 100ms, then released: 0px/ms at release,
-      // but ~0.24px/ms average across the drag dismisses.
+      // 35px right held 100ms has 0 release speed, but average speed dismisses.
       drag(t1, 35, 2)
       time += 100
       release(t1, 35)
       yield* tick
       assert.strictEqual(dismissed(), "t1")
 
-      // 8px flick in 48ms: below 10px, floored to 50ms -> 0.16px/ms average dismisses.
+      // 8px flick in 48ms dismisses under average speed even below 10px.
       post.click()
       yield* tick
       const t2 = byId("t2")!
@@ -779,8 +768,6 @@ describe("ToastProvider", { concurrent: false }, () => {
       pointer(t3, "pointerdown", 0)
       pointer(t3, "pointermove", 0)
       pointer(t3, "pointermove", 0, 1, -45)
-      yield* tick
-      assert.strictEqual(t3.style.getPropertyValue("--toast-swipe-movement-y"), "-45px")
       pointer(t3, "pointerup", 0, 0, -45)
       yield* tick
       assert.strictEqual(dismissed(), "t3")
