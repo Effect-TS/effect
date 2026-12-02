@@ -23,7 +23,6 @@
  */
 import * as Cause from "../Cause.ts"
 import * as Clock from "../Clock.ts"
-import * as ConfigProvider from "../ConfigProvider.ts"
 import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
@@ -185,9 +184,6 @@ const rootEntries = (specs: Specs): ReadonlyArray<readonly [string, Test.Spec<an
  * - `settings`: overrides of the settings every test starts with
  *   (`TestSettings.defaults`), which aspects such as {@link Test.timeout}
  *   change.
- * - `env`: environment variables every test and setup reads, over those of
- *   the process (`TestSystem`), which {@link Test.env} and
- *   `TestSystem.putEnv` change.
  *
  * @stability unstable
  * @category running
@@ -198,8 +194,7 @@ export const RunOptions = Schema.Struct({
   select: Schema.optional(Selection),
   bail: Schema.optional(Schema.Number),
   failOnNoTests: Schema.optional(Schema.Boolean),
-  settings: Schema.optional(TestSettings.Overrides),
-  env: Schema.optional(Schema.Record(Schema.String, Schema.String))
+  settings: Schema.optional(TestSettings.Overrides)
 })
 
 /**
@@ -241,8 +236,6 @@ interface RunState {
   readonly selection: Selection | undefined
   readonly bail: number | undefined
   readonly settings: TestSettings.Settings
-  // The environment variables of the run, read before those of the process
-  readonly env: ConfigProvider.ConfigProvider | undefined
   failures: number
   readonly emit: (event: Unstamped) => Effect.Effect<void>
 }
@@ -306,18 +299,8 @@ const withEnvironment = <A, E, R>(
     (context) => Effect.provide(Effect.provide(effect, at.provided), context)
   ).pipe(
     Effect.provideService(TestAnnotation.CurrentRecorder, recorder),
-    Effect.provideService(TestSettings.CurrentSettings, at.run.settings),
-    withRunEnv(at.run.env)
+    Effect.provideService(TestSettings.CurrentSettings, at.run.settings)
   )
-
-// Runs an effect with the environment variables of the run read before those
-// in place, so the TestSystem of a test environment reads them too
-const withRunEnv =
-  (env: ConfigProvider.ConfigProvider | undefined) =>
-  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-    env === undefined
-      ? effect
-      : Effect.updateService(effect, ConfigProvider.ConfigProvider, (current) => ConfigProvider.orElse(env, current))
 
 // Runs a test as often as its retries and repeats say. Each run starts afresh,
 // with a scope and an environment of its own, beneath what the spec provides,
@@ -581,8 +564,7 @@ const walkSpecs = (
     environment: options?.environment ?? TestEnvironment.layer,
     selection: options?.select,
     bail: options?.bail,
-    settings: { ...TestSettings.defaults, ...options?.settings },
-    env: options?.env === undefined ? undefined : ConfigProvider.fromEnvRecord(options.env),
+    settings: TestSettings.override(TestSettings.defaults, options?.settings),
     failures: 0,
     emit: (event) =>
       Effect.suspend(() => {

@@ -182,16 +182,18 @@ export const testConfig = Test.suite("TestConfig", [
       { timeout: Duration.minutes(1), runs: 200 }
     ])
   }).pipe(Test.provide(fileSystem)),
-  Test.test("env applies to the tests of every project, beneath each project's own", function*() {
+  Test.test("env settings apply to every project, beneath each project's own variables", function*() {
     const config = yield* decode({
       projects: [
         { name: "unit", files: "src/**/*.test.ts" },
-        { name: "slow", root: "test", files: "*.test.ts", env: { REGION: "us" } }
+        { name: "slow", root: "test", files: "*.test.ts", settings: { env: { REGION: "us" }, runs: 5 } }
       ],
-      env: { REGION: "eu", CURRENCY: "EUR" }
+      settings: { env: { REGION: "eu", CURRENCY: "EUR" }, runs: 200 }
     })
     const jobs = yield* TestConfig.jobs(config, { root: "/repo" })
-    assert.deepStrictEqual(jobs.map((job) => job.run?.env), [
+    assert.deepStrictEqual(jobs.map((job) => job.run?.settings?.runs), [200, 200, 5])
+    // variable by variable, unlike other settings
+    assert.deepStrictEqual(jobs.map((job) => job.run?.settings?.env), [
       { REGION: "eu", CURRENCY: "EUR" },
       { REGION: "eu", CURRENCY: "EUR" },
       { REGION: "us", CURRENCY: "EUR" }

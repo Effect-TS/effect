@@ -1,9 +1,9 @@
 /**
- * The settings a test runs with: its timeout, retries and repeats, and how
- * many values its property checks try. Every test starts with
- * {@link defaults}, overridden by its run (`TestExecutor.RunOptions`), and
- * aspects such as `Test.timeout` change them for the tests beneath; the
- * setting nearest to a test wins.
+ * The settings a test runs with: its timeout, retries and repeats, how many
+ * values its property checks try, and its environment variables. Every test
+ * starts with {@link defaults}, overridden by its run
+ * (`TestExecutor.RunOptions`), and aspects such as `Test.timeout` change them
+ * for the tests beneath; the setting nearest to a test wins.
  *
  * @stability unstable
  * @since 4.1.8
@@ -24,6 +24,9 @@ import * as Struct from "../Struct.ts"
  * - `runs`, `shrinks` and `size`: how many values a property check tries,
  *   how many times it shrinks a failing one, and how large the values it
  *   draws grow (`TestProperty.check`).
+ * - `env`: environment variables the test reads (`TestSystem`), over those
+ *   of the process. Unlike the other settings, which a nearer one replaces,
+ *   `env` is overridden one variable at a time.
  *
  * @stability unstable
  * @category models
@@ -35,7 +38,8 @@ export const Settings = Schema.Struct({
   repeats: Schema.Number,
   runs: Schema.Number,
   shrinks: Schema.Number,
-  size: Schema.Number
+  size: Schema.Number,
+  env: Schema.Record(Schema.String, Schema.String)
 })
 
 /**
@@ -48,8 +52,9 @@ export const Settings = Schema.Struct({
 export interface Settings extends Schema.Schema.Type<typeof Settings> {}
 
 /**
- * The settings every test starts with: no timeout, no retries, one run, and
- * property checks of 100 values, shrinking up to 100 times, of size 10.
+ * The settings every test starts with: no timeout, no retries, one run,
+ * property checks of 100 values, shrinking up to 100 times, of size 10, and
+ * no environment variables but the process's.
  *
  * @stability unstable
  * @category models
@@ -61,7 +66,8 @@ export const defaults: Settings = {
   repeats: 1,
   runs: 100,
   shrinks: 100,
-  size: 10
+  size: 10,
+  env: {}
 }
 
 /**
@@ -97,3 +103,16 @@ export const CurrentSettings: Context.Reference<Settings> = Context.Reference<Se
   "effect/testing/TestSettings/CurrentSettings",
   { defaultValue: () => defaults }
 )
+
+/**
+ * Settings with `overrides` applied: each override replaces its setting, but
+ * for `env`, whose variables are overridden one at a time.
+ *
+ * @stability unstable
+ * @category combinators
+ * @since 4.1.8
+ */
+export const override = (self: Settings, overrides: Overrides | undefined): Settings =>
+  overrides === undefined
+    ? self
+    : { ...self, ...overrides, env: overrides.env === undefined ? self.env : { ...self.env, ...overrides.env } }

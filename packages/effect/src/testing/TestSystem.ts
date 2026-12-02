@@ -1,8 +1,7 @@
 /**
  * Environment variables for tests. A test sets ({@link putEnv}) and clears
- * ({@link clearEnv}) them for itself alone; other variables are read as
- * outside tests, with those of its run (`TestConfig`'s `env`) and of
- * `Test.env` first.
+ * ({@link clearEnv}) them for itself alone; other variables are those of its
+ * settings (`TestSettings`, `Test.env`), then those of the process.
  *
  * **Example** (Setting a variable for one test)
  *
@@ -23,6 +22,7 @@
 import * as ConfigProvider from "../ConfigProvider.ts"
 import * as Effect from "../Effect.ts"
 import * as Layer from "../Layer.ts"
+import * as TestSettings from "./TestSettings.ts"
 
 interface State {
   readonly env: Record<string, string>
@@ -31,13 +31,25 @@ interface State {
   provider: ConfigProvider.ConfigProvider | undefined
 }
 
+// The variables of the settings of the test reading them, as a provider
+const providers = new WeakMap<Record<string, string>, ConfigProvider.ConfigProvider>()
+const providerOf = (env: Record<string, string>): ConfigProvider.ConfigProvider => {
+  let provider = providers.get(env)
+  if (provider === undefined) {
+    provider = ConfigProvider.fromEnvRecord(env)
+    providers.set(env, provider)
+  }
+  return provider
+}
+
 // The state of each test provider, by provider
 const states = new WeakMap<ConfigProvider.ConfigProvider, State>()
 
 /**
  * Creates a `ConfigProvider` for a test: the variables of `env`, and those a
- * test sets later ({@link putEnv}), win over the `ConfigProvider` in place,
- * and variables it clears ({@link clearEnv}) are missing.
+ * test sets later ({@link putEnv}), win over those of its settings
+ * (`TestSettings`), which win over the `ConfigProvider` in place. Variables
+ * it clears ({@link clearEnv}) are missing.
  *
  * @stability unstable
  * @category constructors
@@ -55,7 +67,10 @@ export const make = (options?: {
         (node) =>
           node !== undefined || state.cleared.has(path.map(String).join("_"))
             ? Effect.succeed(node)
-            : fallback.load(path)
+            : Effect.flatMap(
+              Effect.service(TestSettings.CurrentSettings),
+              (settings) => ConfigProvider.orElse(providerOf(settings.env), fallback).load(path)
+            )
       )
     )
     states.set(provider, state)

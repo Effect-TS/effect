@@ -46,7 +46,6 @@ import * as TestProperty from "./TestProperty.ts"
 import * as TestRandom from "./TestRandom.ts"
 import * as TestResult from "./TestResult.ts"
 import * as TestSettings from "./TestSettings.ts"
-import * as TestSystem from "./TestSystem.ts"
 
 const TypeId = "~effect/testing/Test/Spec"
 
@@ -885,9 +884,9 @@ export const tag = (...tags: ReadonlyArray<string>): Aspect => (self) => annotat
 export const seed = (seed: number): Aspect => (self) => provide(self, TestRandom.layer({ seed }))
 
 /**
- * Sets environment variables for each test and setup beneath (`TestSystem`),
- * over those of its run and of the process. The variable nearest to a test
- * wins, and `TestSystem.putEnv` changes them further.
+ * Sets environment variables for each test beneath (`TestSystem`), over
+ * those of its suite, its run and the process, one variable at a time.
+ * `TestSystem.putEnv` changes them further.
  *
  * **Example** (Variables for a suite)
  *
@@ -904,8 +903,8 @@ export const seed = (seed: number): Aspect => (self) => provide(self, TestRandom
  * @category aspects
  * @since 4.1.8
  */
-export const env = (variables: Record<string, string>): Aspect => (self) =>
-  provide(self, TestSystem.layer({ env: variables }))
+export const env = (variables: Record<string, string>): Aspect =>
+  setting((settings) => ({ ...settings, env: { ...settings.env, ...variables } }))
 
 /**
  * Sets how many values the property checks of each test beneath try

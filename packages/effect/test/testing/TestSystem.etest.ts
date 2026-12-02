@@ -65,7 +65,7 @@ export const testSystem = Test.suite("TestSystem", [
     )
     assert.deepStrictEqual(results, [TestResult.succeeded, TestResult.succeeded])
   }),
-  Test.test("a run's env is read over the process's, beneath Test.env", function*() {
+  Test.test("a run's env settings are read over the process's, beneath Test.env", function*() {
     const results = yield* resultsOf(
       Test.suite("s", [
         Test.test("run", function*() {
@@ -79,7 +79,7 @@ export const testSystem = Test.suite("TestSystem", [
         }).pipe(Test.env({ REGION: "us" }))
       ]),
       { HOME: "/home/test", REGION: "process" },
-      { env: { REGION: "eu" } }
+      { settings: { env: { REGION: "eu" } } }
     )
     assert.deepStrictEqual(results, [TestResult.succeeded, TestResult.succeeded])
   }),
