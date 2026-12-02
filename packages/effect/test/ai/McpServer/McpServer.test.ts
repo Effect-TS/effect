@@ -3261,6 +3261,27 @@ describe("McpServer", () => {
       strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 4, method: "ping" }, later)).status, 200)
     }))
 
+  it.effect("validates maxSessions and accepts unbounded", () =>
+    Effect.gen(function*() {
+      for (const maxSessions of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+        const error = yield* Layer.build(makeServerLayer({
+          name: "SessionLimit",
+          protocols: [McpProtocol.v2025_11_25],
+          maxSessions
+        }).pipe(Layer.provide(HttpRouter.layer))).pipe(Effect.scoped, Effect.flip)
+        strictEqual(error._tag, "IllegalArgumentError")
+      }
+      const harness = yield* makeHttpHarness(makeServerLayer({
+        name: "SessionLimit",
+        protocols: [McpProtocol.v2025_11_25],
+        maxSessions: "unbounded"
+      }))
+      const first = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+      const second = yield* initializeHttpSession(harness, McpProtocol.v2025_11_25)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 1, method: "ping" }, first)).status, 200)
+      strictEqual((yield* harness.post({ jsonrpc: "2.0", id: 2, method: "ping" }, second)).status, 200)
+    }))
+
   it.effect("returns an empty 202 for notifications and responses and remains successful for request POSTs", () =>
     Effect.gen(function*() {
       const { client, httpClient } = yield* makeRouterTestClient(HttpRouter.cors())

@@ -19,7 +19,7 @@ interface Options<P extends Protocols> {
   readonly cacheHints?: McpServer.CacheHints | undefined
   readonly allowedOrigins?: ReadonlyArray<string> | undefined
   readonly allowSessionTermination?: boolean | undefined
-  readonly maxSessions?: number | undefined
+  readonly maxSessions?: number | "unbounded" | undefined
   readonly loggers?: ReadonlyArray<Logger.Logger<unknown, any>> | undefined
 }
 

@@ -27,6 +27,7 @@ import * as McpSkills from "./mcpSkills.ts"
 import * as McpStatefulRuntime from "./mcpStatefulRuntime.ts"
 
 const MCP_SESSION_ID_HEADER = "mcp-session-id"
+const DEFAULT_MAX_SESSIONS = 10_000
 const MCP_PROTOCOL_VERSION_HEADER = "mcp-protocol-version"
 const MCP_METHOD_HEADER = "mcp-method"
 const MCP_NAME_HEADER = "mcp-name"
@@ -179,6 +180,7 @@ export interface ServerRuntimeShape {
     request: RpcMessage.RequestEncoded
   ) => Effect.Effect<PreparedRequest, unknown>
   readonly resolveRequest: (clientId: number, headers: Headers.Headers) => RequestBinding | undefined
+  readonly holdHttpSession: (headers: Headers.Headers) => Effect.Effect<void, never, Scope.Scope>
   readonly admitHttp: (headers: Headers.Headers, input: Result.Result<unknown, unknown>) => HttpAdmission
   readonly effectLogLevel: (
     clientId: number,
@@ -224,10 +226,22 @@ export const selectStatefulProtocol = <Protocol extends PublicMcpProtocol.AnyPro
  * @internal
  */
 export const make = Effect.fnUntraced(function*(
-  protocols: NonEmptyReadonlyArray<PublicMcpProtocol.AnyProtocolAdapter>
+  protocols: NonEmptyReadonlyArray<PublicMcpProtocol.AnyProtocolAdapter>,
+  options?: {
+    readonly maxSessions?: number | "unbounded" | undefined
+  }
 ) {
+  const maxSessions = options?.maxSessions === undefined
+    ? DEFAULT_MAX_SESSIONS
+    : options.maxSessions === "unbounded"
+    ? Number.POSITIVE_INFINITY
+    : Number.isSafeInteger(options.maxSessions) && options.maxSessions >= 1
+    ? options.maxSessions
+    : yield* new Cause.IllegalArgumentError(
+      `McpServer maxSessions must be a positive safe integer or "unbounded"`
+    )
   const statefulProtocol = protocols.find((protocol) => protocol.runtime._tag === "Stateful")
-  const stateful = statefulProtocol === undefined ? undefined : McpStatefulRuntime.make()
+  const stateful = statefulProtocol === undefined ? undefined : McpStatefulRuntime.make(maxSessions)
   const protocolVersions = protocols.map((protocol) => protocol.protocolVersion)
   let statelessDescriptor: PublicMcpProtocol.StatelessRuntimeDescriptor | undefined
   let statelessProtocol: PublicMcpProtocol.AnyProtocolAdapter | undefined
@@ -406,6 +420,17 @@ export const make = Effect.fnUntraced(function*(
       return { protocol, profile, requestContext }
     }),
     resolveRequest: (clientId, headers) => stateful?.resolve(clientId, headers),
+    holdHttpSession: (headers) => {
+      const sessionId = headers[MCP_SESSION_ID_HEADER]
+      if (sessionId === undefined || stateful === undefined) return Effect.void
+      return Effect.asVoid(Effect.acquireRelease(
+        Effect.sync(() => stateful.acquireHttpSession(sessionId)),
+        (session) =>
+          session === undefined
+            ? Effect.void
+            : Effect.sync(() => stateful.releaseHttpSession(sessionId, session))
+      ))
+    },
     admitHttp: (headers, parsed) => {
       const reject = (status: number, error?: unknown, id: string | number | null = null): HttpAdmission => ({
         _tag: "Rejected",
@@ -642,5 +667,8 @@ export const make = Effect.fnUntraced(function*(
  * @internal
  */
 export const layer = (
-  protocols: NonEmptyReadonlyArray<PublicMcpProtocol.AnyProtocolAdapter>
-): Layer.Layer<ServerRuntime, Cause.IllegalArgumentError> => Layer.effect(ServerRuntime)(make(protocols))
+  protocols: NonEmptyReadonlyArray<PublicMcpProtocol.AnyProtocolAdapter>,
+  options?: {
+    readonly maxSessions?: number | "unbounded" | undefined
+  }
+): Layer.Layer<ServerRuntime, Cause.IllegalArgumentError> => Layer.effect(ServerRuntime)(make(protocols, options))
