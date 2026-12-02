@@ -303,9 +303,25 @@ export const focusFinal = (
   const marked = byAttribute(root, "data-final-focus", popupId)
   const back = marked ?? fallback
   if (back !== null && (marked !== null || lost)) {
-    focusWith(back, safeRing(back, ringFor(method, activeOf(root))))
+    const from = activeOf(root)
+    focusWith(back, safeRing(back, ringFor(method, from)))
+    // A modal dialog opened in the same render already made the page inert.
+    if (from !== null && from !== back && activeOf(root) === from) {
+      blockedReturns.set(from, back)
+    }
   }
 }
+
+// Where `focusFinal` sent focus from an element but couldn't move it.
+const blockedReturns = new WeakMap<Element, HTMLElement>()
+
+/**
+ * Where a closing popup meant to return focus from `element`, when a modal
+ * dialog opened in the same render kept it there. The dialog returns focus
+ * there on close instead.
+ */
+export const blockedReturnOf = (element: Element | null): HTMLElement | null =>
+  element === null ? null : blockedReturns.get(element) ?? null
 
 type StyleName = Exclude<
   {
