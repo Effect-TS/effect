@@ -99,27 +99,22 @@ const Settings = Component.define({
 })
 
 describe("Story with bound children", () => {
-  it("records what children binds for the current Model", () => {
+  it("records what children binds and checks entries, keys and props with expectBound", () => {
     const s = Story.start(Settings, {})
     assert.deepStrictEqual(s.bound, [
       { name: "profile", child: "Profile", key: "form", path: "/Settings/Profile[form]", props: { label: "profile" } },
       { name: "rows", child: "Row", key: "a", path: "/Settings/Row[a]", props: { id: "a" } }
     ])
-    s.send(Msg.Preview({ on: true })).send(Msg.Open({ id: "b" })).send(Msg.Show({ tab: "billing" }))
+    s.expectBound({ profile: { key: "form", props: { label: "profile" } }, preview: undefined, rows: ["a"] })
+      .send(Msg.Preview({ on: true }))
+      .send(Msg.Open({ id: "b" }))
+      .expectBound({ profile: {}, preview: { key: "" }, rows: ["a", { key: "b", props: { id: "b" } }] })
     assert.deepStrictEqual(s.current.bound().map(({ path }) => path), [
       "/Settings/Profile[form]",
       "/Settings/Preview[]",
       "/Settings/Row[a]",
       "/Settings/Row[b]"
     ])
-  })
-
-  it("expectBound checks entries, keys and props exactly", () => {
-    const s = Story.start(Settings, {})
-      .expectBound({ profile: { key: "form", props: { label: "profile" } }, preview: undefined, rows: ["a"] })
-      .send(Msg.Preview({ on: true }))
-      .send(Msg.Open({ id: "b" }))
-      .expectBound({ profile: {}, preview: { key: "" }, rows: ["a", { key: "b", props: { id: "b" } }] })
     assert.throws(
       () => s.expectBound({ profile: { props: { label: "billing" } }, rows: ["b", "a"] }),
       `Story.expectBound: profile has other props, preview is bound, rows is bound at keys ["a","b"], not ["b","a"]; bound: profile: Profile[form] {"label":"profile"}, preview: Preview[] {}, rows: Row[a] {"id":"a"}, rows: Row[b] {"id":"b"}`
@@ -130,12 +125,14 @@ describe("Story with bound children", () => {
     )
   })
 
-  it("childEmit reaches a bound child no view places, through its binding's latest onEmit", () => {
+  it("childEmit and childFailure reach bound children through their binding's latest handlers", () => {
     const s = Story.start(Settings, {})
       .send(Msg.Show({ tab: "billing" }))
       .childEmit(Profile, "form", ProfileEvents.Saved({ text: "x" }))
+      .childFailure(Profile, "form", Cause.fail("boom"))
+      .childFailure(Row, "a", Cause.fail("boom"))
       .childEmit(Row, "a", RowEvents.Removed())
-    assert.deepStrictEqual(s.model.log, ["saved x@billing"])
+    assert.deepStrictEqual(s.model.log, ["saved x@billing", "failed"])
     assert.deepStrictEqual(s.model.ids, [])
     assert.throws(
       () => s.childEmit(Row, "a", RowEvents.Removed()),
@@ -145,13 +142,6 @@ describe("Story with bound children", () => {
       () => s.childEmit(Profile, ProfileEvents.Saved({ text: "x" })),
       /binds no child Profile without a key/
     )
-  })
-
-  it("childFailure sends what the binding's onFailure maps the failure to", () => {
-    const s = Story.start(Settings, {})
-      .childFailure(Profile, "form", Cause.fail("boom"))
-      .childFailure(Row, "a", Cause.fail("boom"))
-    assert.deepStrictEqual(s.model.log, ["failed"])
   })
 
   it("throws when children binds one path twice", () => {

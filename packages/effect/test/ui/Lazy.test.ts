@@ -325,10 +325,6 @@ describe("Component.lazy", () => {
         assert.strictEqual(root.text(), `${shown}loading1`)
         yield* setOpen(false)
         yield* drain
-        console.log(
-          JSON.stringify(root.pending()),
-          JSON.stringify(root.log().map((e) => [e._tag, (e as any).path]))
-        )
         assert.strictEqual(root.text(), shown)
         assert.lengthOf(root.pending(), 1)
         yield* setOpen(true)

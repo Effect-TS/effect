@@ -42,19 +42,71 @@ const makeEditor = () => {
 
 // Its tests check document focus, so they run one at a time.
 describe("bound children in the browser", { concurrent: false }, () => {
-  it.effect("keep focus and what the user typed when moved to another parent", () =>
+  it.effect("keep their nodes, value and focus across moves, wrapping and removed ancestors", () =>
     Effect.gen(function*() {
-      const { Editor } = makeEditor()
+      const Field = Html.component({ name: "Field", model: Schema.Null, message: Schema.Never }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.form(h.input)
+      })
+      const Places = Html.component({
+        name: "Places",
+        model: Schema.Literals(["direct", "wrapped", "aside"]),
+        message: Schema.Literals(["direct", "wrapped", "aside"]),
+        children: () => ({ field: Component.child(Field, { key: "f" }) })
+      }).make({
+        init: () => "direct",
+        update: (_, place) => place,
+        // The old place comes first when moving from main (or its removed section) to aside.
+        view: (h, place) =>
+          h.div(
+            h.main(
+              place === "direct"
+                ? h.children.field()
+                : place === "wrapped"
+                ? h.section(h.children.field())
+                : null
+            ),
+            h.aside(place === "aside" ? h.children.field() : null)
+          )
+      })
       const app = yield* container
-      const root = yield* BrowserHost.mountEffect(Editor, { where: "main" }, app)
+      const root = yield* BrowserHost.mountEffect(Places, {}, app)
       yield* tick
       const input = app.querySelector("main input") as HTMLInputElement
       input.value = "typed"
       input.focus()
+
       root.send("aside")
       yield* tick
       assert.strictEqual(app.querySelector("main")!.childElementCount, 0)
       assert.strictEqual(app.querySelector("aside input"), input)
+      assert.strictEqual(input.value, "typed")
+      assert.strictEqual(document.activeElement, input)
+
+      root.send("direct")
+      yield* tick
+      assert.strictEqual(app.querySelector("aside")!.childElementCount, 0)
+      assert.strictEqual(app.querySelector("main > form > input"), input)
+      assert.strictEqual(document.activeElement, input)
+
+      root.send("wrapped")
+      yield* tick
+      assert.strictEqual(app.querySelector("main > section > form > input"), input)
+      assert.strictEqual(document.activeElement, input)
+
+      root.send("direct")
+      yield* tick
+      assert.isNull(app.querySelector("section"))
+      assert.strictEqual(app.querySelector("main > form > input"), input)
+      assert.strictEqual(document.activeElement, input)
+
+      root.send("wrapped")
+      yield* tick
+      root.send("aside")
+      yield* tick
+      assert.strictEqual(app.querySelector("main")!.childElementCount, 0)
+      assert.strictEqual(app.querySelector("aside > form > input"), input)
       assert.strictEqual(input.value, "typed")
       assert.strictEqual(document.activeElement, input)
     }).pipe(Effect.scoped))
@@ -123,69 +175,6 @@ describe("bound children in the browser", { concurrent: false }, () => {
       assert.strictEqual(app.querySelector("p")!.textContent, "draft from the server")
       assert.strictEqual(drafts(), 1)
     }).pipe(Effect.scoped))
-
-  it.effect("keep their nodes and focus when an element is wrapped around them, or taken away", () =>
-    Effect.gen(function*() {
-      const Field = Html.component({ name: "Field", model: Schema.Null, message: Schema.Never }).make({
-        init: () => null,
-        update: ($) => $.model,
-        view: (h) => h.input
-      })
-      const Wrapper = Html.component({
-        name: "Wrapper",
-        model: Schema.Boolean,
-        message: Schema.Boolean,
-        children: () => ({ field: Component.child(Field, { key: "f" }) })
-      }).make({
-        init: () => false,
-        update: (_, wrapped) => wrapped,
-        view: (h, wrapped) => h.main(wrapped ? h.section(h.children.field()) : h.children.field())
-      })
-      const app = yield* container
-      const root = yield* BrowserHost.mountEffect(Wrapper, {}, app)
-      yield* tick
-      const input = app.querySelector("input")!
-      input.focus()
-      root.send(true)
-      yield* tick
-      assert.strictEqual(app.querySelector("main > section > input"), input)
-      assert.strictEqual(document.activeElement, input)
-      root.send(false)
-      yield* tick
-      assert.strictEqual(app.querySelector("main")!.innerHTML, "<input>")
-      assert.strictEqual(app.querySelector("main > input"), input)
-      assert.strictEqual(document.activeElement, input)
-    }).pipe(Effect.scoped))
-
-  it.effect("keep focus when moved out of an element taken away in the same render", () =>
-    Effect.gen(function*() {
-      const Field = Html.component({ name: "Field", model: Schema.Null, message: Schema.Never }).make({
-        init: () => null,
-        update: ($) => $.model,
-        view: (h) => h.input
-      })
-      const Mover = Html.component({
-        name: "Mover",
-        model: Schema.Boolean,
-        message: Schema.Boolean,
-        children: () => ({ field: Component.child(Field, { key: "f" }) })
-      }).make({
-        init: () => false,
-        update: (_, moved) => moved,
-        // The old place comes first.
-        view: (h, moved) =>
-          h.div(h.main(moved ? null : h.section(h.children.field())), h.aside(moved ? h.children.field() : null))
-      })
-      const app = yield* container
-      const root = yield* BrowserHost.mountEffect(Mover, {}, app)
-      yield* tick
-      const input = app.querySelector("input")!
-      input.focus()
-      root.send(true)
-      yield* tick
-      assert.strictEqual(app.querySelector("aside > input"), input)
-      assert.strictEqual(document.activeElement, input)
-    }).pipe(Effect.scoped))
 })
 
 const hydrate = Effect.fnUntraced(function*(server: typeof Where.Type, client: typeof Where.Type) {
@@ -226,17 +215,22 @@ describe("bound children rendered on the server", () => {
     }).pipe(Effect.scoped))
 })
 
+const gatedString = () => {
+  let gate: Effect.Effect<void> = Effect.void
+  const schema = Schema.String.pipe(Schema.decode({
+    decode: SchemaGetter.transformEffect((text: string) => Effect.as(Effect.suspend(() => gate), text)),
+    encode: SchemaGetter.passthrough()
+  }))
+  return { schema, setGate: (next: Effect.Effect<void>) => (gate = next) }
+}
+
 describe("bound children whose served state decodes asynchronously", () => {
   it.effect("keep the server's nodes while it decodes, then adopt them with the server's Model", () =>
     Effect.gen(function*() {
       const latch = yield* Deferred.make<void>()
-      let gate: Effect.Effect<void> = Effect.void
-      const Late = Schema.String.pipe(Schema.decode({
-        decode: SchemaGetter.transformEffect((text: string) => Effect.as(Effect.suspend(() => gate), text)),
-        encode: SchemaGetter.passthrough()
-      }))
+      const late = gatedString()
       let inits = 0
-      const Field = Html.component({ name: "Field", model: Late, message: Schema.Never }).make({
+      const Field = Html.component({ name: "Field", model: late.schema, message: Schema.Never }).make({
         init: () => inits++ === 0 ? "server" : "client",
         update: ($) => $.model,
         view: (h, text) => h.input.value(text)
@@ -255,7 +249,7 @@ describe("bound children whose served state decodes asynchronously", () => {
       const app = yield* container
       app.innerHTML = rendered.html
       const input = app.querySelector("input")!
-      gate = Deferred.await(latch)
+      late.setGate(Deferred.await(latch))
       const root = yield* HtmlHydrate.hydrateEffect(Holder, {}, app, rendered.state)
       yield* tick
       assert.strictEqual(app.querySelector("input"), input)
@@ -268,12 +262,8 @@ describe("bound children whose served state decodes asynchronously", () => {
 
   it.effect("finish hydrating when the binding goes before its state decodes", () =>
     Effect.gen(function*() {
-      let gate: Effect.Effect<void> = Effect.void
-      const Late = Schema.String.pipe(Schema.decode({
-        decode: SchemaGetter.transformEffect((text: string) => Effect.as(Effect.suspend(() => gate), text)),
-        encode: SchemaGetter.passthrough()
-      }))
-      const Field = Html.component({ name: "Field", model: Late, message: Schema.Never }).make({
+      const late = gatedString()
+      const Field = Html.component({ name: "Field", model: late.schema, message: Schema.Never }).make({
         init: () => "server",
         update: ($) => $.model,
         view: (h, text) => h.p(text)
@@ -293,7 +283,7 @@ describe("bound children whose served state decodes asynchronously", () => {
       app.innerHTML = rendered.html
       // Its interruption takes as long as the test holds it.
       const closing = yield* Deferred.make<void>()
-      gate = Effect.onInterrupt(Effect.never, () => Deferred.await(closing))
+      late.setGate(Effect.onInterrupt(Effect.never, () => Deferred.await(closing)))
       const root = yield* HtmlHydrate.hydrateEffect(Holder, {}, app, rendered.state)
       yield* tick
       root.send(false)
@@ -306,11 +296,7 @@ describe("lazy bound children on hydration", () => {
   it.effect("keep the server's nodes while the module loads and its Model decodes, then adopt them with the server's Model", () =>
     Effect.gen(function*() {
       const decoding = yield* Deferred.make<void>()
-      let gate: Effect.Effect<void> = Effect.void
-      const Late = Schema.String.pipe(Schema.decode({
-        decode: SchemaGetter.transformEffect((text: string) => Effect.as(Effect.suspend(() => gate), text)),
-        encode: SchemaGetter.passthrough()
-      }))
+      const late = gatedString()
       let inits = 0
       const Leaf = Html.component({ name: "Leaf", model: Schema.String, message: Schema.Never }).make({
         init: () => inits++ === 0 ? "leaf-server" : "leaf-client",
@@ -318,7 +304,7 @@ describe("lazy bound children on hydration", () => {
         view: (h, text) => h.span(text)
       })
       let fieldInits = 0
-      const Field = Html.component({ name: "Field", model: Late, message: Schema.Never }).make({
+      const Field = Html.component({ name: "Field", model: late.schema, message: Schema.Never }).make({
         init: () => fieldInits++ === 0 ? "server" : "client",
         update: ($) => $.model,
         view: (h, text) => h.div(h.input.value(text), Leaf(h, {}))
@@ -343,7 +329,7 @@ describe("lazy bound children on hydration", () => {
       const span = app.querySelector("span")!
       let release!: () => void
       const loaded = new Promise<void>((resolve) => release = resolve)
-      gate = Deferred.await(decoding)
+      late.setGate(Deferred.await(decoding))
       const root = yield* HtmlHydrate.hydrateEffect(holder(() => loaded.then(() => Field)), {}, app, rendered.state)
       yield* tick
       assert.strictEqual(app.querySelector("input"), input)

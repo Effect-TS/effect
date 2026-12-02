@@ -4738,17 +4738,6 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.isTrue(submit.defaultPrevented)
       }).pipe(Effect.scoped))
 
-    it("makeHost says an element can't move to a parent of another namespace", () => {
-      const host = BrowserHost.makeHost(document)
-      const g = document.createElementNS("http://www.w3.org/2000/svg", "g")
-      const div = document.createElement("div")
-      const a = host.createElement("a", {}, div)
-      assert.isFalse(host.fits!(g, a))
-      assert.isTrue(host.fits!(document.createElement("p"), a))
-      assert.isFalse(host.fits!(div, host.createElement("a", {}, g)))
-      host.dispose()
-    })
-
     it.effect("preserves SVG namespaces across descendants, HTML integration points, updates, and bound children", () =>
       Effect.gen(function*() {
         const SVG = "http://www.w3.org/2000/svg"

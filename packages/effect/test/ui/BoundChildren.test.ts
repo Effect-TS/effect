@@ -94,6 +94,7 @@ describe("bound children", () => {
       yield* TestHost.settle
       assert.strictEqual(root.text(), "billing")
       assert.strictEqual(root.head().title, "Settings")
+      assert.deepStrictEqual(root.pending().map((p) => p.path), ["/Settings/Profile[form]"])
 
       yield* Deferred.succeed(saving, undefined)
       yield* TestHost.settle
@@ -118,6 +119,7 @@ describe("bound children", () => {
       const root = yield* TestHost.mount(Shelf, {})
       yield* TestHost.settle
       assert.strictEqual(root.text(), "")
+      assert.deepStrictEqual(root.model()?.started, ["c"])
       assert.deepStrictEqual(lifecycle(root, "/Shelf/Counter[c]"), ["Mounted"])
 
       root.send(ShelfMsg.Shown({ shown: true }))
@@ -144,21 +146,12 @@ describe("bound children", () => {
       root.send(ShelfMsg.Key({ key: "d" }))
       yield* TestHost.settle
       assert.strictEqual(root.text(), "count:0note")
+      assert.deepStrictEqual(root.model()?.started, ["c", "d"])
       assert.deepStrictEqual(lifecycle(root, "/Shelf/Counter[c]"), ["Mounted", "Placed", "Unmounted"])
       root.send(ShelfMsg.Key({ key: undefined }))
       yield* TestHost.settle
       assert.strictEqual(root.text(), "")
       assert.deepStrictEqual(lifecycle(root, "/Shelf/Counter[d]"), ["Mounted", "Placed", "Unmounted"])
-    })))
-
-  it.effect("a child that emits as it starts reaches its parent", () =>
-    provideHost(Effect.gen(function*() {
-      const root = yield* TestHost.mount(Shelf, {})
-      yield* TestHost.settle
-      assert.deepStrictEqual(root.model()?.started, ["c"])
-      root.send(ShelfMsg.Key({ key: "d" }))
-      yield* TestHost.settle
-      assert.deepStrictEqual(root.model()?.started, ["c", "d"])
     })))
 
   it.effect("moves a child's nodes to its new place in one render", () =>
@@ -253,39 +246,7 @@ describe("bound children", () => {
       assert.strictEqual(loads, 1)
     })))
 
-  it.effect("shows a failed load in its placement, and loads again when bound again", () =>
-    provideHost(Effect.gen(function*() {
-      let loads = 0
-      const Lazy = Component.lazy(
-        "LazyCounter",
-        () => loads++ === 0 ? Promise.reject(new Error("offline")) : Promise.resolve(Counter)
-      )
-      const Parent = Component.define({
-        name: "Parent",
-        model: Schema.Boolean,
-        message: Schema.Boolean,
-        children: ($) => ({ counter: $.model && Component.child(Lazy, { key: "c" }) })
-      }).make({
-        init: () => true,
-        update: (_, bound) => bound,
-        view: (h) =>
-          h.el(
-            "main",
-            h.children.counter({ fallback: (result) => h.el("p", result._tag === "Failure" ? "failed" : "loading") })
-          )
-      })
-      const root = yield* TestHost.mount(Parent, {})
-      yield* TestHost.settle
-      assert.strictEqual(root.text(), "failed")
-      root.send(false)
-      yield* TestHost.settle
-      root.send(true)
-      yield* TestHost.settle
-      assert.strictEqual(loads, 2)
-      assert.strictEqual(root.text(), "count:0note")
-    })))
-
-  it.effect("shows a module another parent loaded again in every placement that showed its failure", () =>
+  it.effect("shows a failed load, retries when bound again, and updates other placements showing the failure", () =>
     provideHost(Effect.gen(function*() {
       let loads = 0
       const Lazy = Component.lazy(
@@ -309,6 +270,7 @@ describe("bound children", () => {
       const first = yield* TestHost.mount(Parent, {})
       const second = yield* TestHost.mount(Parent, {})
       yield* TestHost.settle
+      assert.strictEqual(first.text(), "failed")
       assert.strictEqual(second.text(), "failed")
       first.send(false)
       yield* TestHost.settle
@@ -319,52 +281,7 @@ describe("bound children", () => {
       assert.strictEqual(second.text(), "count:0note")
     })))
 
-  it.effect("reports the Commands of a child no view places as pending", () =>
-    provideHost(Effect.gen(function*() {
-      const saving = yield* Deferred.make<void>()
-      const Save = Command.make("Save", { args: {} }, () => Deferred.await(saving).pipe(Effect.as(null)))
-      const Saver = Component.define({ name: "Saver", model: Schema.Null, message: Schema.Null }).make({
-        init: ($) => $.set(null).run(Save.make({})),
-        update: ($) => $.model,
-        view: (h) => h.el("p")
-      })
-      const Parent = Component.define({
-        name: "Parent",
-        model: Schema.Null,
-        message: Schema.Never,
-        children: () => ({ saver: Component.child(Saver, { key: "s" }) })
-      }).make({
-        init: () => null,
-        update: ($) => $.model,
-        view: (h) => h.el("main")
-      })
-      const root = yield* TestHost.mount(Parent, {})
-      yield* TestHost.settle
-      assert.deepStrictEqual(root.pending().map((p) => p.path), ["/Parent/Saver[s]"])
-    })))
-
-  it.effect("resolves a feature child from its parent's Layers", () =>
-    provideHost(Effect.gen(function*() {
-      class Counting extends Feature.Service<Counting>()("Counting", {
-        props: Schema.Struct({}),
-        events: CounterEvents
-      }) {}
-      const Parent = Component.define({
-        name: "Parent",
-        model: Schema.Null,
-        message: Schema.Never,
-        children: () => ({ counter: Component.child(Counting, { key: "c" }) })
-      }).make({
-        init: () => null,
-        update: ($) => $.model,
-        view: (h) => h.el("main", h.children.counter())
-      }).pipe(Component.provide(Counting.toLayer(Counter)))
-      const root = yield* TestHost.mount(Parent, {})
-      yield* TestHost.settle
-      assert.strictEqual(root.text(), "count:0note")
-    })))
-
-  it.effect("start again under a keyed provide's new Layer", () =>
+  it.effect("resolves a feature child from its parent's Layers and starts it again under a keyed provide's new Layer", () =>
     provideHost(Effect.gen(function*() {
       class Greeting extends Feature.Service<Greeting>()("Greeting", { props: Schema.Struct({}) }) {}
       const word = (text: string) =>
