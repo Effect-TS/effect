@@ -407,5 +407,31 @@ describe("SortableList in a document", { concurrent: false }, () => {
       pointer(footer, "pointerup", 250, 310, "mouse")
       yield* tick
       assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
+
+      // A fresh press means the document missed the last release, so the
+      // drag it started is over and the new press's release drops nothing.
+      const itemC = byId("first-c")
+      pointer(itemB, "pointerdown", 250, 220, "mouse")
+      pointer(itemB, "pointermove", 250, 290, "mouse")
+      yield* tick
+      assert.strictEqual(byId("first-a").getAttribute("data-drop-position"), "after")
+      pointer(itemC, "pointerdown", 250, 290, "mouse")
+      pointer(itemC, "pointerup", 250, 290, "mouse")
+      yield* tick
+      assert.isFalse(itemB.hasAttribute("data-dragging"))
+      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
+
+      // The row captures the pointer, so its release arrives from outside the
+      // document. Losing the capture cancels.
+      pointer(itemB, "pointerdown", 250, 220, "mouse")
+      pointer(itemB, "pointermove", 250, 290, "mouse")
+      yield* tick
+      assert.isTrue(itemB.hasPointerCapture(1))
+      itemB.dispatchEvent(new PointerEvent("lostpointercapture", { bubbles: true, pointerId: 1, pointerType: "mouse" }))
+      yield* tick
+      assert.isFalse(itemB.hasAttribute("data-dragging"))
+      pointer(itemB, "pointerup", 250, 290, "mouse")
+      yield* tick
+      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
     }).pipe(Effect.scoped))
 })

@@ -610,6 +610,15 @@ const TrackDrag = Mount.makeStream(
               width: rect.width,
               height: rect.height
             }))
+            // The release then reaches the row even outside the document.
+            try {
+              element.setPointerCapture?.(down.pointerId)
+            } catch {
+              // The pointer is already gone, as after a synthetic event.
+            }
+            element.addEventListener("lostpointercapture", (lost) => {
+              if (lost.pointerId === down.pointerId) abandon()
+            }, options)
             // A mouse press on text would select it as the row moves.
             const unselect = () => view?.getSelection()?.removeAllRanges()
             unselect()
@@ -618,13 +627,17 @@ const TrackDrag = Mount.makeStream(
               if (event.key !== "Escape" || escaped) return
               event.preventDefault()
               event.stopPropagation()
-              // The press is still down, so keep listening for its release
-              // and swallow the click it makes.
-              escaped = true
-              settle()
-              stop = undefined
-              send(Message.EndedDrag())
+              abandon()
             }, { ...options, capture: true })
+          }
+          // Cancels the drag while the press is still down, listening on for
+          // its release to swallow the click it makes.
+          const abandon = () => {
+            if (escaped) return
+            escaped = true
+            settle()
+            stop = undefined
+            send(Message.EndedDrag())
           }
           const onMove = (moved: PointerEvent) => {
             if (moved.pointerId !== down.pointerId) return
@@ -652,6 +665,9 @@ const TrackDrag = Mount.makeStream(
           }
           const end = (dropped: boolean | undefined) => {
             listening.abort()
+            if (element.hasPointerCapture?.(down.pointerId) === true) {
+              element.releasePointerCapture(down.pointerId)
+            }
             settle()
             stop = undefined
             release = undefined
@@ -667,6 +683,11 @@ const TrackDrag = Mount.makeStream(
             view.setTimeout(() => view.removeEventListener("click", swallow, { capture: true }))
           }
           document.addEventListener("pointermove", onMove, options)
+          // A new press from the same pointer means the document missed the
+          // release. It runs before `onDown`, which can then take the press.
+          document.addEventListener("pointerdown", (again) => {
+            if (again.pointerId === down.pointerId) end(undefined)
+          }, { ...options, capture: true })
           // An image or a link in the row would start a native drag.
           document.addEventListener("dragstart", (event) => event.preventDefault(), options)
           document.addEventListener("pointerup", (up) => {
