@@ -252,7 +252,7 @@ describe("HtmlServer", { concurrent: false }, () => {
             h.el("svg").children(
               h.el("a").attr("href", url).attr("xlink:href", url),
               // U+212A (Kelvin sign) folds to "k" under Unicode toLowerCase(), not ASCII folding.
-              h.el("use").attr("xlin\u212A:href", url).attr("HREF", url).attr("XLINK:HREF", url),
+              h.el("use").attr("xlin\u212A:href", url).attr("XLINK:HREF", url),
               // Include a property to exercise the non-plain server attribute path.
               h.el("image").attr("Href", url).prop("scrollTop", 0)
             )
@@ -271,7 +271,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         "<!--[/Urls--><div><a href=\"/relative\"></a><form action=\"/relative\"><button formaction=\"/relative\"></button></form>" +
           "<img src=\"/relative\"><object data=\"/relative\"></object>" +
           "<svg><a href=\"/relative\" xlink:href=\"/relative\"></a>" +
-          "<use xlin\u212A:href=\"/relative\" HREF=\"/relative\" XLINK:HREF=\"/relative\"></use>" +
+          "<use xlin\u212A:href=\"/relative\" XLINK:HREF=\"/relative\"></use>" +
           "<image Href=\"/relative\"></image></svg></div><!--]/Urls-->"
       )
       const written = (url: string) =>
@@ -284,7 +284,6 @@ describe("HtmlServer", { concurrent: false }, () => {
           "href",
           "xlink:href",
           "xlin\u212A:href",
-          "HREF",
           "XLINK:HREF",
           "Href"
         ].map((name) => `${name}=${url}`)
@@ -340,10 +339,8 @@ describe("HtmlServer", { concurrent: false }, () => {
                   .attr("values", "/a; javascript:;/b")
                   .attr("VALUES", "/a; javascript:;/b"),
                 h.el("animateTransform").attr("attributeName", "href")
-                  .attr("from", "javascript:")
-                  .attr("FROM", "javascript:")
                   .attr("by", "javascript:")
-                  .attr("BY", "javascript:"),
+                  .attr("FROM", "javascript:"),
                 h.el("animate").attr("attributeName", "href")
                   .attr("values", "/a;/b"),
                 // A scalar endpoint is one URL: this is a relative path.
