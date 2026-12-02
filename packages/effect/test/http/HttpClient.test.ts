@@ -1126,27 +1126,17 @@ Missing key
           })
       )
 
-      it.effect.each([{ name: "Retry-After: 0", header: "0" }, { name: "no Retry-After" }])(
-        "retries on $name with a zero limit",
-        ({ header }) =>
-          Effect.gen(function*() {
-            const { attempts, client } = yield* makeSequenceClient([
-              { status: 503, headers: header === undefined ? {} : { "retry-after": header } },
-              { status: 200 }
-            ])
-            const retryClient = client.pipe(
-              HttpClient.retryTransient({
-                times: 1,
-                schedule: Schedule.forever.pipe(Schedule.while(HttpClient.retryAfterAtMost(0)))
-              })
-            )
-            const fiber = yield* retryClient.get("http://test/").pipe(Effect.forkChild({ startImmediately: true }))
+      it("compares the requested delay with a zero limit", () => {
+        const request = HttpClientRequest.get("http://test/")
+        const response = (headers: Record<string, string>) =>
+          HttpClientResponse.fromWeb(request, new Response(null, { status: 503, headers }))
+        const atMostZero = HttpClient.retryAfterAtMost(0)
+        const check = (input: HttpClientResponse.HttpClientResponse, now: number) =>
+          atMostZero({ input, now, attempt: 1, start: 0, elapsed: 0, elapsedSincePrevious: 0 })
+        const dated = response({ "retry-after": "Thu, 01 Jan 1970 00:00:01 GMT" })
 
-            yield* TestClock.adjust("1 millis")
-            strictEqual((yield* Fiber.join(fiber)).status, 200)
-            strictEqual(yield* Ref.get(attempts), 2)
-          })
-      )
+        assert.deepStrictEqual([check(dated, 999), check(dated, 1000), check(response({}), 0)], [false, true, true])
+      })
     })
   })
 
