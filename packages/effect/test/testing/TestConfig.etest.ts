@@ -167,6 +167,21 @@ export const testConfig = Test.suite("TestConfig", [
     const jobs = yield* TestConfig.jobs(config, { root: "/repo" })
     assert.deepStrictEqual(jobs.map((job) => job.run?.failOnNoTests), [false, false, true])
   }).pipe(Test.provide(fileSystem)),
+  Test.test("settings apply to the tests of every project, beneath each project's own", function*() {
+    const config = yield* decode({
+      projects: [
+        { name: "unit", files: "src/**/*.test.ts" },
+        { name: "slow", root: "test", files: "*.test.ts", run: { settings: { timeout: "1 minute" } } }
+      ],
+      settings: { timeout: "5 seconds", runs: 200 }
+    })
+    const jobs = yield* TestConfig.jobs(config, { root: "/repo" })
+    assert.deepStrictEqual(jobs.map((job) => job.run?.settings), [
+      { timeout: Duration.seconds(5), runs: 200 },
+      { timeout: Duration.seconds(5), runs: 200 },
+      { timeout: Duration.minutes(1), runs: 200 }
+    ])
+  }).pipe(Test.provide(fileSystem)),
   Test.test("a file selected by two projects is an error", function*() {
     const config = yield* decode({
       projects: [{ name: "unit", files: "src/**/*.test.ts" }, { name: "all", files: "**/*.test.ts" }]

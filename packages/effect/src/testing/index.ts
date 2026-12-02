@@ -111,6 +111,12 @@ export * as TestSchema from "./TestSchema.ts"
  * @stability unstable
  * @since 4.1.8
  */
+export * as TestSettings from "./TestSettings.ts"
+
+/**
+ * @stability unstable
+ * @since 4.1.8
+ */
 export * as TestState from "./TestState.ts"
 
 /**

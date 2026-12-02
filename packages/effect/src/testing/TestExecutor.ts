@@ -40,6 +40,7 @@ import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestEnvironment from "./TestEnvironment.ts"
 import type * as TestEvent from "./TestEvent.ts"
 import * as TestResult from "./TestResult.ts"
+import * as TestSettings from "./TestSettings.ts"
 
 const liveClock = Clock.Clock.defaultValue()
 
@@ -180,6 +181,8 @@ const rootEntries = (specs: Specs): ReadonlyArray<readonly [string, Test.Spec<an
  * - `failOnNoTests`: specs that define no tests, such as a test file that
  *   exports none, fail with a {@link NoTestsError}. On by default. Specs whose
  *   tests are all left out by `select` do not fail: they define tests.
+ * - `settings`: the settings every test starts with (`TestSettings`), which
+ *   aspects such as {@link Test.timeout} change.
  *
  * @stability unstable
  * @category running
@@ -189,7 +192,8 @@ export const RunOptions = Schema.Struct({
   concurrency: Schema.optional(Schema.Union([Schema.Number, Schema.Literal("unbounded")])),
   select: Schema.optional(Selection),
   bail: Schema.optional(Schema.Number),
-  failOnNoTests: Schema.optional(Schema.Boolean)
+  failOnNoTests: Schema.optional(Schema.Boolean),
+  settings: Schema.optional(TestSettings.Settings)
 })
 
 /**
@@ -230,6 +234,7 @@ interface RunState {
   readonly environment: Layer.Layer<never>
   readonly selection: Selection | undefined
   readonly bail: number | undefined
+  readonly settings: TestSettings.Settings
   failures: number
   readonly emit: (event: Unstamped) => Effect.Effect<void>
 }
@@ -281,7 +286,8 @@ const annotationsOf = (testCase: Test.Case<any>, runs: Runs): TestAnnotation.Ann
   )
 
 // Runs `effect` with the environment of the run built for it alone, beneath
-// what the setup above provides, recording into `recorder`
+// what the setup above provides, recording into `recorder`, with the settings
+// of the run, which the aspects of a test change
 const withEnvironment = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   at: Position,
@@ -290,7 +296,10 @@ const withEnvironment = <A, E, R>(
   Effect.flatMap(
     Layer.build(Layer.fresh(at.run.environment)),
     (context) => Effect.provide(Effect.provide(effect, at.provided), context)
-  ).pipe(Effect.provideService(TestAnnotation.CurrentRecorder, recorder))
+  ).pipe(
+    Effect.provideService(TestAnnotation.CurrentRecorder, recorder),
+    Effect.provideService(TestSettings.CurrentSettings, at.run.settings)
+  )
 
 // Runs a test as often as its retries and repeats say. Each run starts afresh,
 // with a scope and an environment of its own, beneath what the spec provides,
@@ -303,8 +312,8 @@ const runAttempts = (
   runs: Runs
 ): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.gen(function*() {
-    const retries = testCase.retries ?? 0
-    const repeats = testCase.repeats ?? 1
+    const retries = Math.max(0, Math.floor(testCase.retries ?? at.run.settings.retries ?? 0))
+    const repeats = Math.max(1, Math.floor(testCase.repeats ?? at.run.settings.repeats ?? 1))
     let last: TestResult.Success = TestResult.succeeded
     for (let run = 0; run < repeats; run++) {
       runs.repeated = run
@@ -554,6 +563,7 @@ const walkSpecs = (
     environment: options?.environment ?? TestEnvironment.layer,
     selection: options?.select,
     bail: options?.bail,
+    settings: options?.settings ?? {},
     failures: 0,
     emit: (event) =>
       Effect.suspend(() => {

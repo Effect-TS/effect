@@ -42,6 +42,7 @@ import * as TestDiscovery from "./TestDiscovery.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 import type * as TestLoader from "./TestLoader.ts"
 import type * as TestRunner from "./TestRunner.ts"
+import * as TestSettings from "./TestSettings.ts"
 
 const isRule = (u: unknown): u is PathFilter.Rule =>
   Predicate.hasProperty(u, "_tag") && (u._tag === "Include" || u._tag === "Exclude") &&
@@ -130,6 +131,8 @@ export interface Project extends Schema.Schema.Type<typeof Project> {}
  * - `workers` and `loader`: the layers for projects that don't name their own.
  * - `maxWorkers` and `bail`: the limits of the run.
  * - `failOnNoTests`: a file that defines no tests fails. On by default.
+ * - `settings`: the settings every test starts with (`TestSettings`). A
+ *   project's `run.settings` win over them, setting by setting.
  * - `annotations`: the annotations reporters show, besides the built-in ones.
  *   Only annotations listed here can be read on the host.
  *
@@ -151,6 +154,7 @@ export const Config = Schema.Struct({
   maxWorkers: Schema.optional(Schema.Union([Schema.Number, Schema.Literal("unbounded")])),
   bail: Schema.optional(Schema.Number),
   failOnNoTests: Schema.optional(Schema.Boolean),
+  settings: Schema.optional(TestSettings.Settings),
   annotations: Schema.optional(Schema.Array(Annotation))
 })
 
@@ -275,6 +279,20 @@ export const ignored: PathFilter.PathFilter = PathFilter.make([
   PathFilter.exclude("**/.git")
 ])
 
+// The run options of a project's files: its own, with what the configuration
+// sets for every project beneath them
+const runOptionsOf = (config: Config, project: Project): TestExecutor.RunOptions | undefined => {
+  const run = project.run
+  if (config.failOnNoTests === undefined && config.settings === undefined) return run
+  const failOnNoTests = run?.failOnNoTests ?? config.failOnNoTests
+  const settings = config.settings === undefined ? run?.settings : { ...config.settings, ...run?.settings }
+  return {
+    ...run,
+    ...(failOnNoTests === undefined ? {} : { failOnNoTests }),
+    ...(settings === undefined ? {} : { settings })
+  }
+}
+
 /**
  * Discovers the entries of every project of a configuration as jobs, in
  * project order, each project's in the order its discovery lists them
@@ -312,9 +330,7 @@ export const jobs = (
           workers: project.workers ?? config.workers,
           isolate: project.isolate,
           loader: project.loader ?? config.loader,
-          run: config.failOnNoTests === undefined || project.run?.failOnNoTests !== undefined
-            ? project.run
-            : { ...project.run, failOnNoTests: config.failOnNoTests },
+          run: runOptionsOf(config, project),
           timeout: project.timeout
         })
       }

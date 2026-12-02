@@ -47,6 +47,7 @@ import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestEnvironment from "./TestEnvironment.ts"
 import * as TestRandom from "./TestRandom.ts"
 import * as TestResult from "./TestResult.ts"
+import * as TestSettings from "./TestSettings.ts"
 
 const TypeId = "~effect/testing/Test/Spec"
 
@@ -307,11 +308,10 @@ const updateCase = <R>(
 // Settings
 // -----------------------------------------------------------------------------
 
-// Read by the test itself when it runs, around its body only. Aspects provide
-// it around every test beneath, so the one provided nearest to a test wins.
-const TimeoutSetting = Context.Reference<Duration.Duration | undefined>("effect/testing/Test/TimeoutSetting", {
-  defaultValue: () => undefined
-})
+// An aspect that changes the settings of each test beneath, which the test
+// reads when it runs. The aspect nearest to a test changes them last, so it wins.
+const setting = (f: (settings: TestSettings.Settings) => TestSettings.Settings): Aspect =>
+  each((test) => Effect.updateService(test, TestSettings.CurrentSettings, f))
 
 // -----------------------------------------------------------------------------
 // Tests
@@ -350,7 +350,7 @@ const attempt = (
 // One run of the body, within its timeout
 const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.gen(function*() {
-    const exit = yield* attempt(body, yield* TimeoutSetting)
+    const exit = yield* attempt(body, (yield* TestSettings.CurrentSettings).timeout)
     return Exit.isSuccess(exit) ? TestResult.succeeded : yield* Effect.fail(TestResult.failed(exit.cause))
   })
 
@@ -821,7 +821,7 @@ export const each = <RReq = never>(
  * **Details**
  *
  * The setting nearest to a test wins, so a test can raise or lower the timeout
- * of its suite. When it passes, the run fails at once with a `TimeoutError`,
+ * of its suite or its run (`TestSettings`). When it passes, the run fails at once with a `TimeoutError`,
  * and the body finishes interrupting in the background. `Duration.infinity`
  * means no timeout.
  *
@@ -831,7 +831,7 @@ export const each = <RReq = never>(
  */
 export const timeout = (duration: Duration.Input): Aspect => {
   const value = Duration.fromInputUnsafe(duration)
-  return each((test) => Effect.provideService(test, TimeoutSetting, value))
+  return setting((settings) => ({ ...settings, timeout: value }))
 }
 
 /**
@@ -839,9 +839,10 @@ export const timeout = (duration: Duration.Input): Aspect => {
  *
  * **Details**
  *
- * The setting nearest to a test wins. Each run starts with a fresh `Scope` and
- * environment, and the result keeps what the deciding run recorded. Retries are
- * counted in `TestAnnotation.retried`.
+ * The setting nearest to a test wins over its suite's and its run's
+ * (`TestSettings`). Each run starts with a fresh `Scope` and environment, and
+ * the result keeps what the deciding run recorded. Retries are counted in
+ * `TestAnnotation.retried`.
  *
  * @stability unstable
  * @category aspects
@@ -864,7 +865,8 @@ export const retries = (count: number): Aspect => {
  *
  * **Details**
  *
- * The setting nearest to a test wins. Each run starts afresh, as a retry does,
+ * The setting nearest to a test wins over its suite's and its run's
+ * (`TestSettings`). Each run starts afresh, as a retry does,
  * and extra runs are counted in `TestAnnotation.repeated`.
  *
  * @stability unstable
