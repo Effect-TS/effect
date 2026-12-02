@@ -2628,8 +2628,8 @@ describe("Router.prefetch", { concurrent: false }, () => {
     const SharedRoutes = Routes.subset(["Home", "Person"])
     const selectedAtom = Atom.make(2).pipe(Atom.keepAlive)
     const Selected = UiAtom.share(selectedAtom, { name: "Selected", schema: Schema.Number })
-    const labelAtom = Atom.family((id: number) => Atom.make(`label-${id}`).pipe(Atom.keepAlive))
-    const Labels = UiAtom.family(labelAtom, { name: "Labels", schema: Schema.String })
+    const bonusAtom = Atom.family((id: number) => Atom.make(id).pipe(Atom.keepAlive))
+    const Bonus = UiAtom.family(bonusAtom, { name: "Bonus", schema: Schema.Number })
     const Theme = Component.define({
       name: "Theme",
       model: Schema.Struct({ offset: Schema.Number }),
@@ -2649,20 +2649,20 @@ describe("Router.prefetch", { concurrent: false }, () => {
       message: Schema.Never,
       reads: {
         selected: Selected,
-        label: { owner: Labels, select: (_, props) => props.id },
+        bonus: { owner: Bonus, select: (_, props) => props.id },
         theme: Theme
       },
       queries: {
         person: {
           query: GetPerson,
-          args: ({ reads }) => ({ id: reads.selected + reads.theme.offset })
+          args: ({ reads }) => ({ id: reads.selected + reads.theme.offset + reads.bonus })
         }
       }
     }).make({
       init: () => null,
       update: ($) => $.model,
       view: (h) =>
-        h.el("p", `${h.reads.label}:${AsyncResult.isSuccess(h.queries.person) ? h.queries.person.value : ""}`)
+        h.el("p", `${h.reads.bonus}:${AsyncResult.isSuccess(h.queries.person) ? h.queries.person.value : ""}`)
     })
     const Msg = UiSchema.TaggedEnum({ Changed: { route: SharedRoutes } })
     const Shell = Component.define({
@@ -2709,11 +2709,11 @@ describe("Router.prefetch", { concurrent: false }, () => {
         yield* TestHost.settle
         yield* router.intent("/people/5")
         yield* TestHost.settle
-        assert.deepStrictEqual(fetched(root), [["GetPerson{\"id\":12}", "prefetch"]])
+        assert.deepStrictEqual(fetched(root), [["GetPerson{\"id\":17}", "prefetch"]])
         assert.deepStrictEqual(tags(yield* TestHost.problems), [])
         yield* router.navigate("/people/5")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "label-5:Person 12")
+        assert.strictEqual(root.text(), "5:Person 17")
         assert.strictEqual(fetched(root).length, 1)
         assert.deepStrictEqual(tags(yield* TestHost.problems), [])
       }).pipe(Effect.provide(AtomRegistry.layer))
