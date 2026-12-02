@@ -114,6 +114,16 @@ describe("DateField", () => {
       assert.strictEqual(text(scene), "26/11/0000")
     }))
 
+  it.effect("commits the displayed date when its localized digits are copied into an empty field", () =>
+    Effect.gen(function*() {
+      const locale = "ky-u-nu-arab"
+      const date = utc("2026-03-05")
+      const scene = yield* HtmlScene.make(DateField, { value: date, locale }, standIn)
+      const displayed = text(scene) as string
+      scene.props({ value: null, locale })
+      scene.type(input, displayed).blur(input).emitted(committed(date))
+    }))
+
   it.effect("displays a Zoned value's local day as a normalized Utc and renders the hidden ISO input", () =>
     Effect.gen(function*() {
       // 2026-11-26T23:30:00Z is 2026-11-27 08:30 in Asia/Tokyo
