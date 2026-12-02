@@ -756,9 +756,8 @@ maximum checks still take priority.
 
 ## Default Options
 
-To change the defaults for every check in a program, provide `Arbitrary.CheckDefaults`. For sampling, provide
-`Arbitrary.SampleDefaults`. An option passed to a call still takes priority, and an option missing from both falls
-back to the built-in default shown above.
+Provide `Arbitrary.CheckDefaults` for checks or `Arbitrary.SampleDefaults` for sampling. Each option uses the first
+defined value from the call, the reference, or the built-in default shown above.
 
 ```ts
 import { Arbitrary, Effect } from "effect"
@@ -766,10 +765,21 @@ import { Arbitrary, Effect } from "effect"
 const program = Arbitrary.checkEffect(Arbitrary.Constant(1), (n) => n === 1).pipe(
   Effect.provideService(Arbitrary.CheckDefaults, { runs: 1000 })
 )
+
+Effect.runPromise(program).then(console.log)
+// { _tag: "Passed", runs: 1000, discards: 0 }
 ```
 
-Both are Effect references, so they apply only to the Effect they are provided to, and concurrent checks can use
-different defaults. Use `Effect.updateService` to change some fields while keeping the rest of the enclosing defaults.
+These context references let concurrent checks use independent defaults. Use `Effect.updateService` to change fields
+while keeping the other enclosing defaults. Replay tokens ignore `CheckDefaults`.
+
+### Migrate from `Arbitrary.configureGlobal`
+
+`Arbitrary.configureGlobal` and `Arbitrary.GlobalOptions` have been removed. Replace
+`Arbitrary.configureGlobal({ check: { runs: 1000 } })` with `Effect.provideService` as shown above. For sampling,
+provide the former `sample` options through `Arbitrary.SampleDefaults`.
+
+For Vitest setup files, move the defaults into the [project configuration](#configure-project-wide-check-defaults).
 
 ## How Effect Builds a Generator from Schema
 
@@ -990,8 +1000,10 @@ it.effect.prop(
 Generators from other property-testing libraries are not supported. Use Effect Arbitraries when an input needs more
 composition than a Schema alone can provide.
 
-To change the defaults for every property test in a Vitest project, for example more runs in CI, set them with
-Vitest's `provide` option. `@effect/vitest` runs each test with them as `Arbitrary.CheckDefaults`:
+### Configure project-wide check defaults
+
+Set `test.provide["effect/Arbitrary/CheckDefaults"]` in the Vitest configuration to share check defaults across workers.
+This replaces calls such as `Arbitrary.configureGlobal({ check: { runs: 1000 } })` in a setup file:
 
 ```ts
 import "@effect/vitest"
@@ -1006,8 +1018,11 @@ export default defineConfig({
 })
 ```
 
-Options passed to a test, such as `{ arbitrary: { runs: 50 } }`, take priority. The `@effect/vitest` import makes the
-key type-check in the configuration file. Misspelled options and invalid values fail the tests instead of being ignored.
+Effect tests, property tests, and Effect hooks receive these defaults. Per-test options such as
+`{ arbitrary: { runs: 50 } }` take priority. The `@effect/vitest` import types the configuration key; unknown keys and
+invalid option values fail the tests.
+
+### Read property-test failures
 
 `@effect/vitest` turns `Falsified`, `Exhausted`, and `ReplayMismatch` results into test failures. The failure message
 includes the simplified failing input and replay token. Diagnostic values use `Formatter.format`, so strings remain quoted and

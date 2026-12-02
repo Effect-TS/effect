@@ -33,11 +33,8 @@ const ProvidedCheckDefaults = Schema.Struct({
   seed: Schema.optional(Schema.Union([Schema.String, Schema.Number]))
 })
 
-// Excess keys and invalid values are rejected so misconfigured defaults fail the tests instead of being ignored.
 const decodeProvidedCheckDefaults = Schema.decodeUnknownEffect(ProvidedCheckDefaults, { onExcessProperty: "error" })
 
-// Applies the check defaults from Vitest's `provide` option. Whatever the test
-// provides itself, such as a layer or `Effect.provideService`, takes priority.
 const provideCheckDefaults = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
   Effect.suspend(() => {
     const provided = V.inject(checkDefaultsKey)

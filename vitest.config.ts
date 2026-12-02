@@ -220,7 +220,6 @@ export default defineConfig({
       ...project("@effect/vitest", "packages/vitest", true, {
         test: { exclude: [...exclude, "test/arbitrary-configuration.test.ts"] }
       }),
-      // These tests read the check defaults that Vitest's `provide` option passes to the workers.
       ...project("@effect/vitest-provide", "packages/vitest", true, {
         test: {
           include: ["test/arbitrary-configuration.test.ts"],
