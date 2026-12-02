@@ -88,8 +88,6 @@ export const toHandled = <E, R, EH, RH>(
     })
   }
 
-  // Writes the response, applying any registered pre-response handler first.
-  // Returns an `Exit` when the write completes synchronously.
   const sendResponse = (
     frame: RequestFrame,
     response: HttpServerResponse
@@ -103,7 +101,7 @@ export const toHandled = <E, R, EH, RH>(
         (sent) => Response.isHttpServerResponse(sent) ? sent : response
       )
     }
-    // Cleared before it runs, so a failed handler is not run again on the error response.
+    // Clear before calling the hook so recovery cannot run it again, even if it throws.
     frame.preResponseHandler = undefined
     return Effect.flatMapEager(handler(request, response), (sentResponse) => {
       ;(request as any)[handledSymbol] = true
@@ -137,9 +135,7 @@ export const toHandled = <E, R, EH, RH>(
       })
   }
 
-  // Sends a response the app did not send, such as one returned by middleware
-  // that skipped the app. A failing pre-response handler falls back to an error
-  // response.
+  // Recover hook failures with an error response, but never retry a response write.
   const sendUnhandled = (
     frame: RequestFrame,
     response: HttpServerResponse

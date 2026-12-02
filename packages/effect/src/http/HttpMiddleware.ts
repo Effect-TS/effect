@@ -674,24 +674,29 @@ export const cors = (options?: {
 }
 
 /**
- * Middleware that consumes rate limiter tokens before running the HTTP app
- * and rejects requests over the limit.
+ * Creates middleware that consumes tokens from the supplied `RateLimiter`
+ * before running the HTTP app. Requests over quota receive an empty 429 by default.
  *
  * **Details**
  *
  * Each request consumes `tokens` (default `1`) from `key` using `algorithm`
- * (default `"fixed-window"`). Responses carry `RateLimit-Limit`,
- * `RateLimit-Remaining` and `RateLimit-Reset` headers, in seconds rounded
- * up, including responses rendered from errors. The time headers are omitted
- * when the window never resets. When the limit is exceeded
- * the app is skipped, the response from `exceededResponse` (default: an empty
- * 429) is used, and `Retry-After` and `RateLimit-Reset` are set to the wait
- * until the request would be allowed.
+ * (default `"fixed-window"`). Responses include `RateLimit-Limit` and
+ * `RateLimit-Remaining` token counts and a `RateLimit-Reset` duration in seconds,
+ * rounded up. These headers also apply to responses rendered from errors.
+ * When the quota is exceeded, the middleware skips the app and uses
+ * `exceededResponse` if supplied. Both `Retry-After` and `RateLimit-Reset` then
+ * report the wait until the request would be allowed. For a token bucket,
+ * this is the wait for enough tokens, not a full refill.
+ *
+ * With an infinite reset duration, the middleware omits `RateLimit-Reset` and
+ * leaves `Retry-After` unchanged, preserving any value supplied by the app or
+ * `exceededResponse`.
  *
  * `exceededResponse` can also fail, for example with a declared 429 error
  * inside an `HttpApiMiddleware`; the headers are added to the encoded error
- * response. When several `rateLimit` middlewares apply, the response keeps the
- * headers with the lowest `RateLimit-Remaining`.
+ * response. When several `rateLimit` middlewares apply, the quota headers come
+ * from the rule with the lowest remaining token count. Ties use the last rule
+ * whose pre-response handler runs.
  *
  * **Gotchas**
  *
@@ -784,7 +789,6 @@ export const rateLimit = <E2 = never, R2 = never, E3 = never, R3 = never>(option
 const rateLimitHeaders =
   (limit: number, remaining: number, reset: Duration.Duration, exceeded: boolean) =>
   (_request: HttpServerRequest, response: HttpServerResponse) => {
-    // When rate limits are stacked, keep the headers of the most restrictive one.
     const current = response.headers["ratelimit-remaining"]
     if (current !== undefined && Number(current) < remaining) return Effect.succeed(response)
     const headers: Record<string, string> = {
@@ -792,8 +796,7 @@ const rateLimitHeaders =
       "ratelimit-remaining": remaining.toString()
     }
     if (!Duration.isFinite(reset)) {
-      // No reset to report, so drop a stale one from another rule. Other rules
-      // never set Retry-After here, so an existing one is the app's and is kept.
+      // Remove a previous rule's reset time; preserve the app's or custom response's Retry-After.
       return Effect.succeed(Response.setHeaders(Response.removeHeader(response, "ratelimit-reset"), headers))
     }
     const seconds = Math.ceil(Duration.toSeconds(reset)).toString()
