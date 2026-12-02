@@ -998,7 +998,7 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
     )
   })
 
-  it.effect("follows the owner in a story, and its default in Story.head", () => {
+  it.effect("follows the owner in a story, reading an owner only where it is read", () => {
     class GetInbox extends Query.Service<GetInbox>()("reads/GetInboxes", {
       args: { scope: Schema.String },
       success: Schema.String,
@@ -1011,12 +1011,20 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
       message: Schema.Never,
       shares: ({ model }) => model
     }).make({ init: () => ["d"], update: ($) => $.model })
+    // No default, as its props are required, and nothing here reads it.
+    const Tenant = Component.define({
+      name: "Tenant",
+      props: Schema.Struct({ id: Schema.String }),
+      model: Schema.String,
+      message: Schema.Never,
+      shares: ({ model }) => model
+    }).make({ init: ($) => $.props.id, update: ($) => $.model })
     const Message = UiSchema.TaggedEnum({ Changed: { scopes: Schema.Array(Schema.String) } })
     const Inboxes = Component.define({
       name: "Inboxes",
       model: Schema.Array(Schema.String),
       message: Message,
-      reads: { scopes: Scopes },
+      reads: { scopes: Scopes, tenant: Tenant },
       queries: {
         inboxes: {
           queryMany: GetInbox,
@@ -1038,43 +1046,10 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
       // The key the owner no longer gives is pruned, with no changes.
       story.shared(Scopes, [])
       assert.deepStrictEqual(story.model, ["a", ""])
+      // A keep mark ends once the owner moves the args away, even when they come back.
+      story.shared(Scopes, ["b"]).keepPending("inboxes").shared(Scopes, ["c"]).shared(Scopes, ["b"])
+      assert.throws(() => story.send(Message.Changed({ scopes: [] })), /"inboxes" has no result/)
+      story.loaded("inboxes", { scope: "b" }, "B")
     })
-  })
-
-  it("reads an owner in a story only where it is read, and ends a keep mark once the owner moves the args", () => {
-    class GetInbox extends Query.Service<GetInbox>()("reads/GetScoped", {
-      args: { scope: Schema.String },
-      success: Schema.String,
-      error: Schema.Never,
-      staleTime: "1 minute"
-    }) {}
-    // No default: its props are required.
-    const Tenant = Component.define({
-      name: "Tenant",
-      props: Schema.Struct({ id: Schema.String }),
-      model: Schema.String,
-      message: Schema.Never,
-      shares: ({ model }) => model
-    }).make({ init: ($) => $.props.id, update: ($) => $.model })
-    const Message = UiSchema.TaggedEnum({ Noop: {} })
-    const Inbox = Component.define({
-      name: "Inbox",
-      model: Schema.Null,
-      message: Message,
-      reads: { tenant: Tenant },
-      queries: { inbox: { query: GetInbox, args: ($) => ({ scope: $.reads.tenant }) } }
-    }).make({
-      init: () => null,
-      update: ($) => $.model,
-      head: () => [Head.title("Inbox")],
-      view: (h) => h.el("p")
-    })
-    assert.deepStrictEqual(Story.head(Inbox, null), [Head.title("Inbox")])
-    const story = Story.start(Inbox, {})
-      .shared(Tenant, "a")
-      .keepPending("inbox")
-      .shared(Tenant, "b")
-      .shared(Tenant, "a")
-    assert.throws(() => story.send(Message.Noop()), /"inbox" has no result/)
   })
 })
