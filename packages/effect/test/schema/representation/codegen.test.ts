@@ -686,14 +686,15 @@ describe("Codegen.Module.addSchemas", { concurrent: false }, () => {
     })
 
     it("keeps colliding sanitized identifiers distinct", async () => {
-      const schemas = ["a-b", "a_b", "A_b", "Schema"].map((identifier, i) => Schema.Literal(i).annotate({ identifier }))
+      const names = ["a-b", "a_b", "A_b", "Schema", ""]
+      const schemas = names.map((identifier, i) => Schema.Literal(i).annotate({ identifier }))
       const document = generate(schemas[0], ...schemas.slice(1))
       assert.lengthOf(referenceNames(document), schemas.length)
       const source = document.print()
-      register("colliding identifiers", source, ["0", "1", "2", "3"])
+      register("colliding identifiers", source, ["0", "1", "2", "3", "4"])
       await withGeneratedModule<Generated>(source, (module) => {
         for (let i = 0; i < schemas.length; i++) {
-          assertSamples(module["TestRoot" + i], { accepts: [i], rejects: [(i + 1) % 4] })
+          assertSamples(module["TestRoot" + i], { accepts: [i], rejects: [(i + 1) % schemas.length] })
         }
       })
     })
