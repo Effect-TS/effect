@@ -451,3 +451,14 @@ describe("unit aliases", () => {
     strictEqual(write(euros("3"), runtime), "3 €")
   })
 })
+
+describe("a profile refined", () => {
+  it("keeps every option it does not replace", () => {
+    const fr = Quantity.profile(Billing, { ...Quantity.notations.fr, position: "before", read: { plus: false } })
+    const cents = Quantity.profile(fr, { precision: { scale: 2, mode: "half-even" } })
+    strictEqual(write(euros("-1234.5"), cents), "-€ 1\u202F234,50")
+    rejects("+€ 1\u202F234,50", cents)
+    const back = Quantity.profile(cents, { decimal: ".", group: "," })
+    strictEqual(write(euros("1234.5"), back), "€ 1,234.50")
+  })
+})

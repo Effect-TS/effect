@@ -1130,16 +1130,18 @@ const definedOf = <A extends object>(options: A): Partial<A> =>
 
 const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
   const fail = (message: string): never => invalid(`Invalid Profile: ${message}`)
+  // A profile refined: its own notation is the base, each option given replaces its field
+  const base = lexicon.notation
   const notation: Notation = {
-    decimal: options.decimal ?? plain.decimal,
-    group: options.group ?? plain.group,
-    grouping: options.grouping ?? plain.grouping,
-    space: options.space ?? plain.space,
-    position: options.position ?? plain.position,
-    negative: options.negative ?? plain.negative,
-    precision: options.precision,
-    unit: options.unit ?? plain.unit,
-    read: { ...readings.lenient, ...definedOf(options.read ?? {}) } as Reading
+    decimal: options.decimal ?? base.decimal,
+    group: options.group ?? base.group,
+    grouping: options.grouping ?? base.grouping,
+    space: options.space ?? base.space,
+    position: options.position ?? base.position,
+    negative: options.negative ?? base.negative,
+    precision: options.precision ?? base.precision,
+    unit: options.unit ?? base.unit,
+    read: { ...base.read, ...definedOf(options.read ?? {}) } as Reading
   }
   for (const [key, value] of Object.entries(notation.read)) {
     const bound = key === "maximumExponent" || key === "maximumLength"
