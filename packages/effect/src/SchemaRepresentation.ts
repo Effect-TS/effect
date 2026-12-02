@@ -810,7 +810,7 @@ export const isTrimmedReviver: FilterReviver<null> = makeReviverFilter(
  *
  * @stability unstable
  * @category validation
- * @since 4.2.0
+ * @since 4.3.0
  */
 export const isNonBlankReviver: FilterReviver<null> = makeReviverFilter(
   "effect/schema/isNonBlank",

@@ -64,6 +64,7 @@ import * as InternalToJsonSchemaDocument from "./internal/schema/toJsonSchemaDoc
 import * as InternalToRepresentation from "./internal/schema/toRepresentation.ts"
 import { isSchemaError as isSchemaErrorInternal, SchemaErrorTypeId } from "./internal/schemaError.ts"
 import { getStackTraceLimit, setStackTraceLimit } from "./internal/stackTraceLimit.ts"
+import { nonWhitespaceRegExp } from "./internal/string.ts"
 import type * as JsonPatch from "./JsonPatch.ts"
 import type * as JsonSchema from "./JsonSchema.ts"
 import * as Dns_ from "./net/Dns.ts"
@@ -6921,7 +6922,6 @@ export function isTrimmed(annotations?: Annotations.Filter) {
   )
 }
 
-const NON_BLANK_REGEXP = /\S/u
 /**
  * Checks for at least one non-whitespace character, preserving the string
  * unchanged, including leading and trailing whitespace.
@@ -6939,20 +6939,17 @@ const NON_BLANK_REGEXP = /\S/u
  *
  * @stability unstable
  * @category validation
- * @since 4.2.0
+ * @since 4.3.0
  */
 export function isNonBlank(annotations?: Annotations.Filter) {
-  return isPattern(
-    NON_BLANK_REGEXP,
-    {
-      expected: "a string with at least one non-whitespace character",
-      representation: {
-        id: "effect/schema/isNonBlank",
-        payload: null
-      },
-      ...annotations
-    }
-  )
+  return isPattern(nonWhitespaceRegExp, {
+    expected: "a string with at least one non-whitespace character",
+    representation: {
+      id: "effect/schema/isNonBlank",
+      payload: null
+    },
+    ...annotations
+  })
 }
 /**
  * Validates that a string contains no unpaired UTF-16 surrogates.

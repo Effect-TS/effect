@@ -15,6 +15,7 @@ import * as Equ from "./Equivalence.ts"
 import { dual } from "./Function.ts"
 import * as readonlyArray from "./internal/array.ts"
 import * as Count from "./internal/count.ts"
+import { nonWhitespaceRegExp } from "./internal/string.ts"
 import * as number from "./Number.ts"
 import * as Option from "./Option.ts"
 import * as order from "./Order.ts"
@@ -502,7 +503,7 @@ export const isWellFormed = (self: string): boolean =>
  * @category predicates
  * @since 4.2.0
  */
-export const hasNonWhitespace = (self: string): boolean => /\S/u.test(self)
+export const hasNonWhitespace = (self: string): boolean => nonWhitespaceRegExp.test(self)
 
 /**
  * Returns the JavaScript string length, measured in UTF-16 code units.
