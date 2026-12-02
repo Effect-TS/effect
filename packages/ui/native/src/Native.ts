@@ -1506,14 +1506,13 @@ export interface ViewKind {
  *
  * **Details**
  *
- * The host owns the reserved event names `press`, `pressIn`, `click`, `pan`,
- * and the `pointer*` events (`pointerDown`, `pointerUp`, `pointerMove`,
- * `pointerCancel`, `pointerEnter`, `pointerLeave`): it synthesizes or routes
- * them itself. A custom view should not dispatch native `top*` events for
- * those names unless it handles them through `kind.events` (for example,
- * `press` never sets `onPress` on native). In development, the host warns
- * once when a native `topPress`, `topPressIn`, or `topPan` arrives without an
- * `events` hook.
+ * The host reserves `press`, `pressIn`, and `pan` for touch gestures, and
+ * `click`, `pointerDown`, `pointerUp`, `pointerMove`, `pointerCancel`,
+ * `pointerEnter`, and `pointerLeave` for routed native input. Use other names
+ * for custom events, or handle their native `top*` events in `kind.events`.
+ * In development, a `topPress`, `topPressIn`, or `topPan` without a matching
+ * hook warns once per `viewName` and event name. Click and pointer events do
+ * not warn because React Native also sends them as ordinary input to custom views.
  *
  * **Example** (An activity indicator)
  *

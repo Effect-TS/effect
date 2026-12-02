@@ -45,9 +45,8 @@ export const markDirty = (n: NativeNode | undefined) => {
  */
 export const isColor = /(^c|C)olor(Android)?$/
 
-// React Native 0.83 reads only the `experimental_` names; 0.88 reads the plain
-// names and still accepts `experimental_`. Remove once the peer floor moves
-// above 0.83.
+// React Native 0.83 requires these `experimental_` names; 0.88 still accepts
+// them. Remove this mapping once the minimum peer version is above 0.83.
 /** @internal */
 export const experimentalProps: ReadonlyMap<string, string> = new Map(
   ["backgroundImage", "backgroundSize", "backgroundPosition", "backgroundRepeat"]

@@ -1,7 +1,7 @@
 /**
- * Event names owned by the host: synthesized from touches (`"synthesized"`)
- * or routed as pointer and click events (`"routed"`). Custom views should
- * avoid these names, and hosted views reject them at the type level.
+ * Names reserved for host touch gestures or routed native input.
+ * Only synthesized events trigger collision warnings; routed events also
+ * arrive as ordinary input on custom views.
  *
  * @internal
  */
