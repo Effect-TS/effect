@@ -120,14 +120,7 @@ import * as Queue from "../../Queue.ts"
 import * as Schema from "../../Schema.ts"
 import * as Stream from "../../Stream.ts"
 import * as Mount from "../Mount.ts"
-import {
-  swipe,
-  SwipeDirection,
-  type SwipeReport,
-  SwipeResistance,
-  SwipeVelocityType,
-  touchActionOf
-} from "./internal/swipe.ts"
+import { swipe, SwipeDirection, SwipeOptions, type SwipeReport, touchActionOf } from "./internal/swipe.ts"
 
 /**
  * The directions a swipe can dismiss in.
@@ -191,14 +184,7 @@ export type Event = typeof Event.Type
  * @category schemas
  * @since 4.2.0
  */
-export const TrackSwipeArgs = Schema.Struct({
-  directions: Schema.Array(Direction),
-  distance: Schema.optional(Schema.Number),
-  velocity: Schema.optional(Schema.Number),
-  lock: Schema.optional(Schema.Number),
-  velocityType: Schema.optional(SwipeVelocityType),
-  resistance: Schema.optional(SwipeResistance)
-})
+export const TrackSwipeArgs = SwipeOptions
 
 /**
  * The args of `TrackSwipe`.
@@ -268,7 +254,7 @@ export const trackSwipe = (
     }
     const start = () => {
       style.touchAction = touchActionOf(current.directions) ?? touchAction
-      unswipe = swipe(node, current.directions, movementX, movementY, onSwipe, current)
+      unswipe = swipe(node, movementX, movementY, onSwipe, current)
     }
     return Effect.acquireRelease(
       Effect.sync(start).pipe(

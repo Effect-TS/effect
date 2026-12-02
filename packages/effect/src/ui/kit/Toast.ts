@@ -232,7 +232,7 @@ import {
   noSwipe,
   swipe,
   SwipeDirection,
-  type SwipeOptions,
+  SwipeOptions,
   SwipeResistance,
   SwipeVelocityType
 } from "./internal/swipe.ts"
@@ -508,11 +508,7 @@ const movementX = "--toast-swipe-movement-x"
 const movementY = "--toast-swipe-movement-y"
 
 // Restarting cuts off a swipe without reporting it; clear `data-swiping` here.
-const follow = (
-  node: HTMLElement,
-  directions: ReadonlyArray<SwipeDirection>,
-  options: SwipeOptions
-) =>
+const follow = (node: HTMLElement, options: SwipeOptions) =>
   Stream.callback<Tracked>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
@@ -524,14 +520,7 @@ const follow = (
           report({ _tag: "EndedSwipe", dismissed: false })
         }
         const unmeasure = measure(node, report)
-        const unswipe = swipe(
-          node,
-          directions,
-          movementX,
-          movementY,
-          report,
-          options
-        )
+        const unswipe = swipe(node, movementX, movementY, report, options)
         return () => {
           unmeasure()
           unswipe()
@@ -551,36 +540,11 @@ const TrackToast = Mount.makeStream(
     args: {
       id: Schema.String,
       ending: Schema.Boolean,
-      swipeDirections: Schema.Array(SwipeDirection),
-      swipeDistance: Schema.optional(Schema.Number),
-      swipeVelocity: Schema.optional(Schema.Number),
-      swipeLock: Schema.optional(Schema.Number),
-      swipeVelocityType: Schema.optional(SwipeVelocityType),
-      swipeResistance: Schema.optional(SwipeResistance)
+      ...SwipeOptions.fields
     }
   },
   (node: HTMLElement, _args, changes) =>
-    Stream.switchMap(
-      changes,
-      ({
-        ending,
-        swipeDirections,
-        swipeDistance,
-        swipeLock,
-        swipeResistance,
-        swipeVelocity,
-        swipeVelocityType
-      }) =>
-        ending
-          ? exited(node)
-          : follow(node, swipeDirections, {
-            distance: swipeDistance,
-            velocity: swipeVelocity,
-            lock: swipeLock,
-            velocityType: swipeVelocityType,
-            resistance: swipeResistance
-          })
-    )
+    Stream.switchMap(changes, (args) => args.ending ? exited(node) : follow(node, args))
 )
 
 type ViewportFact =
@@ -1211,12 +1175,12 @@ export const ToastProvider = Html.component({
           TrackToast({
             id: toast.id,
             ending,
-            swipeDirections,
-            swipeDistance: p.props.swipeDistance,
-            swipeVelocity: p.props.swipeVelocity,
-            swipeLock: p.props.swipeLock,
-            swipeVelocityType: p.props.swipeVelocityType,
-            swipeResistance: p.props.swipeResistance
+            directions: swipeDirections,
+            distance: p.props.swipeDistance,
+            velocity: p.props.swipeVelocity,
+            lock: p.props.swipeLock,
+            velocityType: p.props.swipeVelocityType,
+            resistance: p.props.swipeResistance
           }).pipe(
             Mount.map((tracked): ToastProviderMessage => ({
               ...tracked,

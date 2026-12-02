@@ -17,13 +17,16 @@ export const SwipeResistance = Schema.Struct({
 
 export type SwipeResistance = typeof SwipeResistance.Type
 
-export interface SwipeOptions {
-  readonly distance?: number | undefined
-  readonly velocity?: number | undefined
-  readonly lock?: number | undefined
-  readonly velocityType?: SwipeVelocityType | undefined
-  readonly resistance?: SwipeResistance | undefined
-}
+export const SwipeOptions = Schema.Struct({
+  directions: Schema.Array(SwipeDirection),
+  distance: Schema.optional(Schema.Number),
+  velocity: Schema.optional(Schema.Number),
+  lock: Schema.optional(Schema.Number),
+  velocityType: Schema.optional(SwipeVelocityType),
+  resistance: Schema.optional(SwipeResistance)
+})
+
+export type SwipeOptions = typeof SwipeOptions.Type
 
 // A release this fast, in px/ms, after this many px dismisses.
 export const fastSwipeVelocity = 0.5
@@ -154,35 +157,23 @@ export type SwipeReport = (
     }
 ) => void
 
-const resist = (
-  delta: number,
-  allowed: boolean,
-  resistance: SwipeResistance | undefined
-): number =>
-  allowed
-    ? delta
-    : resistance === undefined
-    ? damp(delta, false)
-    : delta === 0 || resistance.limit === 0
-    ? 0
-    : delta / (resistance.stiffness + Math.abs(delta) / resistance.limit)
-
 // Tracks swipes until the returned cleanup runs. Dismissal leaves movement
 // and data-swipe-direction on the node so an exit can continue from release.
 export const swipe = (
   node: HTMLElement,
-  directions: ReadonlyArray<SwipeDirection>,
   movementX: string,
   movementY: string,
   report: SwipeReport,
-  options?: SwipeOptions
+  {
+    directions,
+    distance = 40,
+    lock = axisLockSlop,
+    resistance,
+    velocity: fast = fastSwipeVelocity,
+    velocityType
+  }: SwipeOptions
 ): () => void => {
   if (directions.length === 0) return () => {}
-  const distance = options?.distance ?? 40
-  const fast = options?.velocity ?? fastSwipeVelocity
-  const lock = options?.lock ?? axisLockSlop
-  const velocityType = options?.velocityType ?? "release"
-  const resistance = options?.resistance
   let stop: (() => void) | undefined
   const onPointerDown = (down: PointerEvent) => {
     if (
@@ -207,9 +198,7 @@ export const swipe = (
       record(samples, point, moved.timeStamp)
       if (horizontal === undefined) {
         const travel = Math.max(Math.abs(point.x), Math.abs(point.y))
-        if (travel === 0 || travel < lock) {
-          return
-        }
+        if (travel === 0 || travel < lock) return
         horizontal = Math.abs(point.x) >= Math.abs(point.y)
         if (!directions.some((d) => isHorizontal(d) === horizontal)) {
           return stop?.()
@@ -218,7 +207,12 @@ export const swipe = (
         report({ _tag: "StartedSwipe" })
       }
       const delta = horizontal ? point.x : point.y
-      along = resist(delta, directions.includes(directionOf(delta)), resistance)
+      const allowed = directions.includes(directionOf(delta))
+      along = allowed || resistance === undefined
+        ? damp(delta, allowed)
+        : delta === 0
+        ? 0
+        : delta / (resistance.stiffness + Math.abs(delta) / resistance.limit)
       node.style.setProperty(horizontal ? movementX : movementY, along + "px")
     }
     const unfollow = followPointer(node, down.pointerId, move, (ended) => {
@@ -233,7 +227,7 @@ export const swipe = (
       let fastEnough = false
       if (velocityType === "average") {
         const duration = ended.timeStamp - down.timeStamp
-        fastEnough = Number.isFinite(duration) && duration > 0 &&
+        fastEnough = duration > 0 &&
           moved / Math.max(duration, minVelocityDuration) >= fast
       } else if (moved >= minSwipeThreshold) {
         const last = releaseVelocity(samples, point, ended.timeStamp)
