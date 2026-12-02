@@ -257,7 +257,7 @@ export const declare = (
       }
       const running = inflight.get(printed)
       if (running !== undefined && !running.isDone()) return running.wait()
-      return startWalk(route, printed, true, seq).tracker.wait()
+      return startWalk(route, printed, true, undefined).tracker.wait()
     }
   })
   return () => {
@@ -380,6 +380,11 @@ const walkPage = (
   }
   const name = target.page ?? component.definition.name
   const walked: WalkedPage = { name, entries: new Map() }
+  const onSettled = trackers.length > 0
+    ? () => {
+      for (const tracker of trackers) tracker.finish()
+    }
+    : undefined
   const visit = (
     component: Component.Any,
     props: unknown,
@@ -421,11 +426,7 @@ const walkPage = (
             def,
             entry.args,
             fetcher.value as (args: any) => Effect.Effect<any, any>,
-            trackers.length > 0
-              ? () => {
-                for (const tracker of trackers) tracker.finish()
-              }
-              : undefined
+            onSettled
           )
           if (attached) {
             for (const tracker of trackers) tracker.add()

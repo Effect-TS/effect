@@ -788,8 +788,9 @@ export class AwaitPrefetch extends Command.Service<AwaitPrefetch>()(
  * leaves the prefetches running.
  *
  * When all participating reads are already ready, completes synchronously
- * before the render commits. On the server and under `Router.static`,
- * completes immediately with `"ready"`. The component requires
+ * before the render commits. Under `Router.static`, `AwaitPrefetch` completes
+ * immediately with `"ready"` and `router.awaitPrefetch` is `Effect.void`
+ * (server rendering drops issued Commands as usual). The component requires
  * `AwaitPrefetch`, which every Router Layer provides.
  *
  * @stability unstable
@@ -801,12 +802,10 @@ export const awaitPrefetch = <U extends Routes>(
   route: U["Type"],
   options?: { readonly timeout?: Duration.Input | undefined } | undefined
 ): Command.Issued<PrefetchOutcome, AwaitPrefetch, PrefetchOutcome, "Effect"> => {
-  const duration = options?.timeout === undefined
-    ? undefined
-    : Duration.fromInputUnsafe(options.timeout)
-  const timeout = duration !== undefined && Duration.isFinite(duration)
-    ? Math.max(0, Duration.toMillis(duration))
-    : undefined
+  const millis = options?.timeout === undefined
+    ? Infinity
+    : Math.max(0, Duration.toMillis(Duration.fromInputUnsafe(options.timeout)))
+  const timeout = Number.isFinite(millis) ? millis : undefined
   return AwaitPrefetch.make(timeout === undefined ? { route } : { route, timeout })
 }
 
@@ -2799,8 +2798,7 @@ const build = (
           if (printed === routes.print(current.route)) return
           runDeclarations({ route: found.value.route, url: printed }, true)
         }),
-      awaitPrefetch: (route) =>
-        Effect.suspend(() => startAwaitPrefetch(route) ?? Effect.void)
+      awaitPrefetch: (route) => Effect.suspend(() => startAwaitPrefetch(route) ?? Effect.void)
     }
     engines.set(router, {
       delivered: (seq) => {

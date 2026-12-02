@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, type Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
+import { Deferred, Duration, Effect, Exit, Fiber, type Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { Command, Component, Head, type MessageLog, Query, type Renderer, Route, Router, UiSchema } from "effect/ui"
@@ -2271,9 +2271,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
       })
     ))
 
-  it.effect(
-    "holds navigation with Router.awaitPrefetch until declared queries settle, including failures and stale Back routes",
-    () => {
+  it.effect("holds navigation with Router.awaitPrefetch until declared queries settle", () => {
     const HeldRoutes = Route.union({
       Home: Route.make("/"),
       Person: Route.make("/people/:id", { params: { id: Schema.Number } })
@@ -2383,17 +2381,34 @@ describe("Router.prefetch", { concurrent: false }, () => {
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Home")
 
+      // Standalone waits on the same route do not poison `navigated`: once stale, a second wait refetches.
+      const person3 = HeldRoutes.Person({ params: { id: 3 } })
+      const firstWait = yield* Effect.forkChild(router.awaitPrefetch(person3))
+      yield* TestHost.settle
+      assert.isUndefined(firstWait.pollUnsafe())
+      yield* Deferred.succeed(pending.get(3)!, "Person 3")
+      yield* Fiber.await(firstWait)
+      const beforeSecondWait = fetches
+      yield* TestClock.adjust("5 seconds")
+      const secondWait = yield* Effect.forkChild(router.awaitPrefetch(person3))
+      yield* TestHost.settle
+      assert.strictEqual(fetches, beforeSecondWait + 1)
+      assert.isUndefined(secondWait.pollUnsafe())
+      yield* Deferred.succeed(pending.get(3)!, "Person 3 fresh")
+      assert.isTrue(Exit.isSuccess(yield* Fiber.await(secondWait)))
+
       // Push starts one prefetch; hold keeps Home visible until it settles.
+      const beforePush = fetches
       yield* router.push(HeldRoutes.Person({ params: { id: 1 } }))
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Home")
-      assert.strictEqual(fetches, 1)
+      assert.strictEqual(fetches, beforePush + 1)
       assert.deepStrictEqual(settled, ["/"])
 
       yield* Deferred.succeed(pending.get(1)!, "Person 1")
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Person 1")
-      assert.strictEqual(fetches, 1)
+      assert.strictEqual(fetches, beforePush + 1)
       assert.deepStrictEqual(root.model()?.outcomes, ["ready"])
       assert.deepStrictEqual(settled, ["/", "/people/1"])
       assert.deepStrictEqual(tags(yield* TestHost.problems), [])
@@ -2627,6 +2642,11 @@ describe("Router.prefetch", { concurrent: false }, () => {
       yield* TestHost.settle
       assert.strictEqual(root.text(), "Person 1")
       assert.strictEqual(fetches, 1)
+      assert.strictEqual(
+        (Router.awaitPrefetch(TimeoutRoutes, TimeoutRoutes.Home(), { timeout: Duration.negativeInfinity })
+          .args as { readonly timeout?: number }).timeout,
+        0
+      )
     }).pipe(
       Effect.provide(SlowOnce.layer),
       Effect.provide(Router.memory({ routes: TimeoutRoutes, url: "/" })),

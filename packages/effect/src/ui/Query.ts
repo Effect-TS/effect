@@ -4046,7 +4046,6 @@ interface Run {
 interface Await {
   readonly entries: Set<Entry>
   listener: (() => void) | undefined
-  readonly onDispose?: boolean | undefined
 }
 
 interface PatchRec {
@@ -5124,6 +5123,8 @@ const buildCache = (
   const sharedFetches = new Set<Shared>()
   // The awaited sets still waiting on an entry.
   const awaits = new Set<Await>()
+  // Prefetch settle callbacks indexed by entry so settling a page is O(1) per entry.
+  const prefetchAwaits = new Map<Entry, Set<() => void>>()
   // Hydrated entries whose query hasn't registered yet.
   let raw = new Map<string, Map<string, RawTuple>>()
   let hydratedAt = 0
@@ -5345,7 +5346,13 @@ const buildCache = (
       entry.owed !== undefined)
   /** An entry that may have gone quiet leaves the awaited sets, and a set it empties is heard. */
   const checkAwaits = (entry: Entry): void => {
-    if (awaits.size === 0 || owesRefetch(entry)) return
+    if ((awaits.size === 0 && prefetchAwaits.size === 0) || owesRefetch(entry)) return
+    const listeners = prefetchAwaits.get(entry)
+    if (listeners !== undefined) {
+      prefetchAwaits.delete(entry)
+      for (const listener of listeners) listener()
+    }
+    if (awaits.size === 0) return
     for (const rec of Array.from(awaits)) {
       if (!rec.entries.delete(entry) || rec.entries.size > 0) continue
       awaits.delete(rec)
@@ -6411,7 +6418,10 @@ const buildCache = (
     ensureFetch(entry, "prefetch", buildOf(fetcher))
     afterQuiet(entry)
     if (onSettled !== undefined && owesRefetch(entry)) {
-      awaits.add({ entries: new Set([entry]), listener: onSettled, onDispose: true })
+      let listeners = prefetchAwaits.get(entry)
+      if (listeners === undefined) prefetchAwaits.set(entry, listeners = new Set())
+      if (listeners.has(onSettled)) return false
+      listeners.add(onSettled)
       return true
     }
     return false
@@ -7322,14 +7332,11 @@ const buildCache = (
     for (const fiber of Array.from(timers)) fiber.interruptUnsafe()
     timers.clear()
     // A run's wait outlives no cache: its owner is closing too. Prefetch waiters complete so they never hang.
-    for (const rec of Array.from(awaits)) {
-      if (rec.onDispose) {
-        const listener = rec.listener
-        rec.listener = undefined
-        listener?.()
-      }
-    }
     awaits.clear()
+    for (const listeners of Array.from(prefetchAwaits.values())) {
+      for (const listener of listeners) listener()
+    }
+    prefetchAwaits.clear()
     // Disposal ends when every fetch has finished its cleanup.
     return Fiber.interruptAll(fetchFibers)
   })
