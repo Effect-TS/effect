@@ -747,13 +747,11 @@ export function isPropertyKey(u: unknown): u is PropertyKey {
  *
  * **When to use**
  *
- * Use when narrowing a union that includes a known function type, or when
- * checking whether a value is a function at runtime.
+ * Use when narrowing a union that includes a known function type.
  *
  * **Details**
  *
- * Uses `typeof input === "function"`. When narrowing a union, TypeScript
- * preserves the known call signatures of its function members.
+ * Uses `typeof input === "function"`.
  *
  * **Gotchas**
  *
