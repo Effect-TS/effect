@@ -33,15 +33,18 @@ export const spanName = (spanPrefix: string | undefined, method: string): string
   spanPrefix === undefined ? method : `${spanPrefix}.${method}`
 
 /**
- * Default RPC span attributes, overridden by user `spanAttributes`.
+ * Default RPC span attributes, overridden by user `spanAttributes` and group
+ * tracing attributes.
  *
  * @internal
  */
 export const spanAttributes = (
+  group: typeof GroupTracing.Service,
   method: string,
   attributes: Record<string, unknown> | undefined
 ): Record<string, unknown> => ({
   "rpc.system.name": "effect_rpc",
   "rpc.method": method,
-  ...attributes
+  ...attributes,
+  ...group?.attributes
 })

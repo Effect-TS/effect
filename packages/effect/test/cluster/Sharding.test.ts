@@ -744,7 +744,15 @@ describe.concurrent("Sharding", () => {
       }
     })
     const layer = Layer.mergeAll(
-      Cart.toLayer({ get: () => Effect.succeed("cart") }),
+      Cart.toLayer(
+        { get: () => Effect.succeed("cart") },
+        {
+          spanAttributes: {
+            "effect.cluster.entity.type": "Order",
+            "effect.cluster.entity.id": "wrong-id"
+          }
+        }
+      ),
       Order.toLayer({ get: () => Effect.succeed("order") })
     ).pipe(Layer.provideMerge(UnregisteredSharding({})))
 

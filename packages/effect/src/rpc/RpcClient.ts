@@ -258,7 +258,6 @@ export const makeNoSerialization: <Rpcs extends Rpc.Any, E, const Flatten extend
 ) {
   const spanPrefix = options.spanPrefix
   const groupTracing = Context.get(group.annotations, RpcTracing.GroupTracing)
-  const spanAttributes = { ...groupTracing?.attributes, ...options.spanAttributes }
   const supportsAck = options?.supportsAck ?? true
   const disableTracing = options?.disableTracing ?? false
   const generateRequestId = options?.generateRequestId ?? (() => requestIdCounter++ as RequestId)
@@ -341,7 +340,7 @@ export const makeNoSerialization: <Rpcs extends Rpc.Any, E, const Flatten extend
         const method = RpcTracing.methodName(groupTracing, rpc._tag)
         return Effect.useSpan(
           RpcTracing.spanName(spanPrefix, method),
-          { kind: "client", attributes: RpcTracing.spanAttributes(method, spanAttributes) },
+          { kind: "client", attributes: RpcTracing.spanAttributes(groupTracing, method, options.spanAttributes) },
           onRequest
         )
       }
@@ -458,7 +457,7 @@ export const makeNoSerialization: <Rpcs extends Rpc.Any, E, const Flatten extend
       const method = RpcTracing.methodName(groupTracing, rpc._tag)
       span = yield* Effect.makeSpanScoped(
         RpcTracing.spanName(spanPrefix, method),
-        { kind: "client", attributes: RpcTracing.spanAttributes(method, spanAttributes) }
+        { kind: "client", attributes: RpcTracing.spanAttributes(groupTracing, method, options.spanAttributes) }
       )
     }
     const fiber = Fiber.getCurrent()!

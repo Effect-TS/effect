@@ -139,7 +139,6 @@ export const makeNoSerialization: <Rpcs extends Rpc.Any>(
   const supportsAck = options.disableClientAcks !== true
   const spanPrefix = options.spanPrefix
   const groupTracing = Context.get(group.annotations, RpcTracing.GroupTracing)
-  const spanAttributes = { ...groupTracing?.attributes, ...options.spanAttributes }
   const concurrency = options.concurrency ?? "unbounded"
   const disableFatalDefects = options.disableFatalDefects ?? false
   const services = yield* Effect.context<Rpc.ToHandler<Rpcs> | Scope.Scope>()
@@ -397,7 +396,7 @@ export const makeNoSerialization: <Rpcs extends Rpc.Any>(
       effect = Effect.withSpan(effect, RpcTracing.spanName(spanPrefix, method), {
         captureStackTrace: false,
         kind: "server",
-        attributes: RpcTracing.spanAttributes(method, spanAttributes),
+        attributes: RpcTracing.spanAttributes(groupTracing, method, options.spanAttributes),
         parent: metadata.remoteParentSpan,
         links: enableSpanPropagation && parentSpan
           ? [
