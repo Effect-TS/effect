@@ -11,7 +11,7 @@ const fast = <A>(label: string, f: () => A): A => {
   return result
 }
 const refused = (input: string) => {
-  const result = fast(input, () => Quantity.parse(input, V))
+  const result = fast(input, () => Quantity.decode(input, V))
   assertTrue(Result.isFailure(result), `${input} was read`)
   assertTrue(/power of ten|safe integer/.test(result.failure.message), result.failure.message)
 }
@@ -23,13 +23,13 @@ describe("Quantity under attack", () => {
     refused("1 k€^4000000000000000·€^-4000000000000000")
     refused("1 m/%^600")
     assertTrue(Result.isFailure(Quantity.parseUnit("%^501", V)))
-    assertTrue(Result.isSuccess(Quantity.parse("1 %^500", V)))
-    assertTrue(Result.isSuccess(Quantity.parse("1 k€^2·€^-2", V)))
+    assertTrue(Result.isSuccess(Quantity.decode("1 %^500", V)))
+    assertTrue(Result.isSuccess(Quantity.decode("1 k€^2·€^-2", V)))
   })
 
   it("reads what a profile allows past the default bounds", () => {
-    const wide = Quantity.profile(V, { read: { maximumExponent: 100_000 } })
-    assertTrue(Result.isSuccess(Quantity.parse("1 %^50000", wide)))
+    const wide = Quantity.codec(V, { read: { maximumExponent: 100_000 } })
+    assertTrue(Result.isSuccess(Quantity.decode("1 %^50000", wide)))
   })
 
   it("decodes only bounded quantities from JSON", () => {
@@ -45,12 +45,12 @@ describe("Quantity under attack", () => {
 
   it("keeps the worst bounded operations fast", () => {
     const eur = (text: string) =>
-      Result.getOrThrow(Quantity.refine(Quantity.parseUnsafe(text, V), Dimension.make("EUR")))
+      Result.getOrThrow(Quantity.refine(Quantity.decodeUnsafe(text, V), Dimension.make("EUR")))
     const big = eur("1e1000 €")
     const small = eur("1e-1000 k€")
     fast("sum of extremes", () => Quantity.sum(big, small))
     fast("compare extremes", () => Quantity.isLessThan(small, big))
-    fast("format extremes", () => Quantity.formatWith(Quantity.sum(big, small), V))
+    fast("format extremes", () => Quantity.encode(Quantity.sum(big, small), V))
     const digits = eur("9".repeat(990) + " €")
     fast("exact ratio of long amounts", () => Quantity.ratio(digits, eur("7".repeat(989) + "3 €")))
   })

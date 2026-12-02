@@ -17383,7 +17383,7 @@ export interface QuantityFromString extends decodeTo<Quantity, String> {
 }
 /**
  * Creates a schema that reads a quantity from text through a vocabulary
- * (`"12.5 k€/seat"`) and writes it back with `Quantity.formatWith`.
+ * (`"12.5 k€/seat"`) and writes it back with `Quantity.encode`.
  *
  * **Details**
  *
@@ -17395,11 +17395,11 @@ export interface QuantityFromString extends decodeTo<Quantity, String> {
  * @category schemas
  * @since 4.2.1
  */
-export const QuantityFromString = (vocabulary: Quantity_.Vocabulary): QuantityFromString =>
+export const QuantityFromString = (codec: Quantity_.Codec): QuantityFromString =>
   String.annotate({ expected: "a string that will be decoded as a Quantity" }).pipe(
     decodeTo(
       Quantity,
-      resultStringTransformation(Quantity_.parse(vocabulary), Quantity_.formatWith(vocabulary))
+      resultStringTransformation(Quantity_.decode(codec), Quantity_.encode(codec))
     )
   )
 

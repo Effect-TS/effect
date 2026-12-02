@@ -410,7 +410,8 @@ describe("Quantity reading, against an independent reader", () => {
   it("agrees on every text: same acceptance, same value, never a throw", () => {
     fc.assert(
       fc.property(case_, ([input, n]) => {
-        const profile = Quantity.profile(Billing, {
+        // Options drawn at runtime: makeCodec checks them
+        const profile = Result.getOrThrow(Quantity.makeCodec(Billing, {
           decimal: n.decimal,
           group: n.group as any,
           grouping: n.grouping,
@@ -418,12 +419,12 @@ describe("Quantity reading, against an independent reader", () => {
           position: n.position,
           negative: n.negative,
           read: n.read
-        })
+        }))
         // Units read before, as in use: reading then takes its fast path where it can
         for (const unit of ["€", "k€", "%", "m", "m/s", "EUR", "x", "1", "€ €"]) Quantity.parseUnit(unit, profile)
         let actual: Result.Result<Quantity.Quantity, Quantity.QuantityError>
         try {
-          actual = Quantity.parse(input, profile)
+          actual = Quantity.decode(input, profile)
         } catch (error) {
           throw new Error(`threw on ${JSON.stringify(input)}: ${error}`, { cause: error })
         }
@@ -449,8 +450,8 @@ describe("Quantity reading, against an independent reader", () => {
           n.decimal,
           JSON.stringify(n.group),
           JSON.stringify(n.space),
-          Object.entries(n.read).filter(([, v]) => v === false || v === 0 || v === 3 || v === 8).map(([k, v]) =>
-            k + "=" + v
+          Object.entries(n.read).filter(([, v]: [string, unknown]) => v === false || v === 0 || v === 3 || v === 8).map(
+            ([k, v]) => k + "=" + v
           ).join(" ")
         )
       }
@@ -459,7 +460,7 @@ describe("Quantity reading, against an independent reader", () => {
   })
 
   it("reads adversarial texts in linear time", () => {
-    const profile = Quantity.profile(Billing, { ...Quantity.notations.fr, read: { maximumLength: 1_000_000 } })
+    const profile = Quantity.codec(Billing, { ...Quantity.notations.fr, read: { maximumLength: 1_000_000 } })
     for (
       const input of [
         "1" + " 000".repeat(50_000) + "x",
@@ -471,7 +472,7 @@ describe("Quantity reading, against an independent reader", () => {
       ]
     ) {
       const start = performance.now()
-      Quantity.parse(input, profile)
+      Quantity.decode(input, profile)
       const elapsed = performance.now() - start
       assertTrue(elapsed < 500, `${elapsed.toFixed(0)} ms on ${JSON.stringify(input.slice(0, 20))}…`)
     }

@@ -7,13 +7,13 @@ const Finance = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, "1": { "%": 
 const Physics = Quantity.vocabulary({ m: { km: 3 }, s: {} })
 const Rates = Quantity.vocabulary({ "1": { "%": -2, bp: -4 } })
 
-const merged = (self: Quantity.Vocabulary, that: Quantity.Vocabulary) => Result.getOrThrow(Quantity.merge(self, that))
+const merged = (self: Quantity.Codec, that: Quantity.Codec) => Result.getOrThrow(Quantity.merge(self, that))
 const failure = (result: Result.Result<unknown, Quantity.QuantityError>) => {
   assertTrue(Result.isFailure(result))
   return result.failure.message
 }
 // Two vocabularies are the same when they read and write the same tokens
-const same = (a: Quantity.Vocabulary, b: Quantity.Vocabulary) =>
+const same = (a: Quantity.Codec, b: Quantity.Codec) =>
   JSON.stringify([...a.dimensions].sort()) === JSON.stringify([...b.dimensions].sort()) &&
   Object.keys(a.units).length === Object.keys(b.units).length &&
   Object.entries(a.units).every(([token, unit]) => b.units[token] !== undefined && Equal.equals(unit, b.units[token]))
@@ -21,7 +21,7 @@ const same = (a: Quantity.Vocabulary, b: Quantity.Vocabulary) =>
 describe("Quantity.merge", () => {
   it("unites units, in either style", () => {
     const both = merged(Finance, Physics)
-    strictEqual(Quantity.format(Quantity.parseUnsafe("2 k€/km", both)), "2 EUR·m^-1")
+    strictEqual(Quantity.format(Quantity.decodeUnsafe("2 k€/km", both)), "2 EUR·m^-1")
     assertTrue(same(Result.getOrThrow(pipe(Finance, Quantity.merge(Physics))), both))
     // typed units from both sides
     strictEqual(both.units["k€"], Finance.units["k€"])
@@ -52,18 +52,18 @@ describe("Quantity.merge", () => {
   })
 
   it("keeps a profile's notation, and refuses two different notations", () => {
-    const fr = Quantity.profile(Finance, Quantity.notations.fr)
+    const fr = Quantity.codec(Finance, Quantity.notations.fr)
     const both = merged(fr, Physics)
-    strictEqual(Result.getOrThrow(Quantity.formatWith(Quantity.parseUnsafe("1234.5 km", Physics), both)), "1 234,5 km")
+    strictEqual(Result.getOrThrow(Quantity.encode(Quantity.decodeUnsafe("1234.5 km", Physics), both)), "1 234,5 km")
     assertTrue(same(merged(Physics, fr), both))
-    const en = Quantity.profile(Physics, Quantity.notations.en)
-    strictEqual(failure(Quantity.merge(fr, en)), "Invalid Vocabulary: the two profiles write numbers differently")
-    assertTrue(Result.isSuccess(Quantity.merge(fr, Quantity.profile(Physics, Quantity.notations.fr))))
+    const en = Quantity.codec(Physics, Quantity.notations.en)
+    strictEqual(failure(Quantity.merge(fr, en)), "Invalid Vocabulary: the two codecs write numbers differently")
+    assertTrue(Result.isSuccess(Quantity.merge(fr, Quantity.codec(Physics, Quantity.notations.fr))))
     // the same separators, grouped differently
-    const indian = Quantity.profile(Physics, Quantity.notations.in)
+    const indian = Quantity.codec(Physics, Quantity.notations.in)
     strictEqual(
-      failure(Quantity.merge(indian, Quantity.profile(Finance, Quantity.notations.en))),
-      "Invalid Vocabulary: the two profiles write numbers differently"
+      failure(Quantity.merge(indian, Quantity.codec(Finance, Quantity.notations.en))),
+      "Invalid Vocabulary: the two codecs write numbers differently"
     )
   })
 
@@ -78,10 +78,10 @@ describe("Quantity.merge", () => {
       Quantity.makeVocabulary({ EUR: { "k€": 6 } }).pipe(Result.getOrThrow)
     ]
     const vocabulary = fc.constantFrom(...pool)
-    const both = (a: Quantity.Vocabulary, b: Quantity.Vocabulary) => Quantity.merge(a, b)
+    const both = (a: Quantity.Codec, b: Quantity.Codec) => Quantity.merge(a, b)
     const agree = (
-      x: Result.Result<Quantity.Vocabulary, Quantity.QuantityError>,
-      y: Result.Result<Quantity.Vocabulary, Quantity.QuantityError>
+      x: Result.Result<Quantity.Codec, Quantity.QuantityError>,
+      y: Result.Result<Quantity.Codec, Quantity.QuantityError>
     ) => Result.isSuccess(x) ? Result.isSuccess(y) && same(x.success, y.success) : Result.isFailure(y)
 
     it("is commutative, idempotent, with the empty vocabulary as identity", () => {

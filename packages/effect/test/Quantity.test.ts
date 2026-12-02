@@ -15,7 +15,7 @@ const finance = Quantity.vocabulary({
 const unit = Quantity.parseUnitUnsafe(finance)
 const fmt = (input: string) => Quantity.formatUnit(unit(input))
 // Untyped quantities, as read from text
-const q = (input: string) => Quantity.parseUnsafe(input, finance)
+const q = (input: string) => Quantity.decodeUnsafe(input, finance)
 const euros = (amount: string, scale = 0) =>
   Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, scale))
 const isMismatch = (error: unknown): undefined => {
@@ -78,9 +78,9 @@ describe("Quantity", () => {
     // a symbol may name a dimension's base unit
     assertTrue(Result.isSuccess(Quantity.makeVocabulary({ EUR: { "€": 0 }, "1": { "%": -2 } })))
     // a plain object, from untyped code, is refused clearly
-    const plain = { EUR: {} } as unknown as Quantity.Vocabulary
-    throws(() => Quantity.parse("1 EUR", plain), isMismatch)
-    throws(() => Quantity.formatWith(q("1 €"), plain), isMismatch)
+    const plain = { EUR: {} } as unknown as Quantity.Codec
+    throws(() => Quantity.decode("1 EUR", plain), isMismatch)
+    throws(() => Quantity.encode(q("1 €"), plain), isMismatch)
     throws(() => Quantity.toCompact(q("1 €"), plain), isMismatch)
   })
 
@@ -88,9 +88,9 @@ describe("Quantity", () => {
     assertTrue(Equal.equals(q("1.5 k€"), euros("1500")))
     assertTrue(Equal.equals(q("3"), Quantity.make(BigDecimal.fromBigInt(3n), Quantity.one)))
     for (const input of ["", "k€", "1.5 k€ x", "x k€"]) {
-      assertTrue(Result.isFailure(Quantity.parse(input, finance)), input)
+      assertTrue(Result.isFailure(Quantity.decode(input, finance)), input)
     }
-    const write = Quantity.formatWith(finance)
+    const write = Quantity.encode(finance)
     strictEqual(Result.getOrThrow(write(q("2 k€"))), "2 k€")
     strictEqual(Result.getOrThrow(write(q("1.5 k€/seat"))), "1500 EUR·seat^-1")
     strictEqual(Result.getOrThrow(write(q("25 bp"))), "25 bp")
@@ -100,7 +100,8 @@ describe("Quantity", () => {
     )
     strictEqual(Result.getOrThrow(write(Quantity.make(BigDecimal.fromBigInt(7n), Quantity.one))), "7")
     assertTrue(
-      Result.isFailure(write(Quantity.make(BigDecimal.fromBigInt(1n), Quantity.makeUnit(Dimension.make("kg")))))
+      // a dimension the vocabulary lacks does not compile; untyped, it is a failure
+      Result.isFailure(write(Quantity.make(BigDecimal.fromBigInt(1n), Quantity.makeUnit(Dimension.make("kg"))) as any))
     )
   })
 
@@ -114,8 +115,8 @@ describe("Quantity", () => {
       Quantity.make(BigDecimal.make(amount, decimals), Quantity.makeUnit(Dimension.fromExponents(exponents), scale))
     )
     fc.assert(fc.property(arb, (quantity) => {
-      const text = Result.getOrThrow(Quantity.formatWith(quantity, finance))
-      assertTrue(Equal.equals(Quantity.parseUnsafe(text, finance), quantity), text)
+      const text = Result.getOrThrow(Quantity.encode(quantity, finance))
+      assertTrue(Equal.equals(Quantity.decodeUnsafe(text, finance), quantity), text)
     }))
   })
 

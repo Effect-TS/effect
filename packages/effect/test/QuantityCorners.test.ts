@@ -3,14 +3,14 @@ import { assertTrue, strictEqual, throws } from "@effect/vitest/utils"
 import { type BigDecimal, Dimension, Option, Order, Quantity, Result } from "effect"
 
 const V = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, m: {} })
-const q = (s: string) => Quantity.parseUnsafe(s, V)
+const q = (s: string) => Quantity.decodeUnsafe(s, V)
 // Quantities in euros, typed: operations on one dimension take only known ones
 const eur = (s: string) => Result.getOrThrow(Quantity.refine(q(s), Dimension.make("EUR")))
 const isQuantityError = (error: unknown): undefined => {
   assertTrue(Quantity.isQuantityError(error), String(error))
 }
 const failsWith = (input: string, text: string) => {
-  const result = Quantity.parse(input, V)
+  const result = Quantity.decode(input, V)
   assertTrue(Result.isFailure(result), input)
   assertTrue(result.failure.message.includes(text), result.failure.message)
 }
@@ -31,9 +31,9 @@ describe("Quantity corner cases", () => {
 
   it("never reads a prototype property as a choice or a unit", () => {
     const W = Quantity.vocabulary({ EUR: { "k€": 3 }, constructor: {}, toString: {} })
-    const p = Quantity.profile(W, { unit: { EUR: "k€" } })
-    strictEqual(Result.getOrThrow(Quantity.formatWith(Quantity.parseUnsafe("2 constructor", W), p)), "2 constructor")
-    assertTrue(Result.isFailure(Quantity.parse("1 hasOwnProperty", V)))
+    const p = Quantity.codec(W, { unit: { EUR: "k€" } })
+    strictEqual(Result.getOrThrow(Quantity.encode(Quantity.decodeUnsafe("2 constructor", W), p)), "2 constructor")
+    assertTrue(Result.isFailure(Quantity.decode("1 hasOwnProperty", V)))
   })
 
   it("refuses an unknown rounding mode everywhere", () => {
@@ -64,12 +64,12 @@ describe("Quantity corner cases", () => {
     failsWith("1e999999999 €", "exponent")
     failsWith("1e-999999999 €", "exponent")
     failsWith("1×10^999999999 €", "exponent")
-    assertTrue(Result.isSuccess(Quantity.parse("1e1000 €", V)))
-    assertTrue(Result.isSuccess(Quantity.parse("1e-1000 €", V)))
+    assertTrue(Result.isSuccess(Quantity.decode("1e1000 €", V)))
+    assertTrue(Result.isSuccess(Quantity.decode("1e-1000 €", V)))
   })
 
   it("says what is wrong after an amount", () => {
     failsWith("5. €", "invalid amount")
-    failsWith("200 000 €", "digit groups need a profile")
+    failsWith("200 000 €", "digit groups need a codec")
   })
 })

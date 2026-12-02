@@ -50,9 +50,15 @@ type Exponents = Dimension.Exponents
 
 // One dimension, known at compile time: quantities of a dimension known only at runtime are refined first
 // (`refine`, `hasDimension`), so that an operation on them cannot meet two dimensions and throw
-type SameAs<A extends Exponents, B extends Exponents> = string extends keyof A ?
+type SameAs<A extends Exponents, B extends Exponents> = Unknown<A> extends true ?
   { readonly "dimension unknown at compile time: refine the quantity first": A }
   : Dimension.SameAs<A, B>
+
+// A dimension not fully known: any name, an exponent not a literal, or an exponent that may be absent
+type Unknown<A> = string extends keyof A ? true
+  : number extends A[keyof A] ? true
+  : { [K in keyof A]-?: {} extends Pick<A, K> ? K : never }[keyof A] extends never ? false
+  : true
 
 /**
  * A plain number: a `number`, a `bigint`, or a `BigDecimal`. A non-integer
@@ -400,7 +406,7 @@ export const UnitEquivalence: Equ.Equivalence<Unit> = Equ.make((self, that) =>
  *
  * **Details**
  *
- * The result is for display; `formatWith` writes text that `parse` reads
+ * The result is for display; `encode` writes text that `decode` reads
  * back through a vocabulary.
  *
  * @stability unstable
@@ -437,13 +443,130 @@ const VocabularyTypeId = "~effect/Quantity/Vocabulary"
  * @category models
  * @since 4.2.1
  */
-export interface Vocabulary<Units extends { readonly [token: string]: Unit } = { readonly [token: string]: Unit }>
-  extends Pipeable, Inspectable
-{
+export interface Vocabulary<Units extends UnitTable = any> extends Codec<Units, PlainMarks> {}
+
+/**
+ * The tokens of a vocabulary and their units.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export type UnitTable = { readonly [token: string]: Unit }
+
+/**
+ * The base dimensions of a table of units: those its quantities are built
+ * from.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export type DimensionsOf<Units> = {
+  [K in keyof Units]: Units[K] extends Unit<infer E> ? keyof E & string : never
+}[keyof Units]
+
+/**
+ * How amounts are marked in text: the decimal and group separators, the
+ * grouping, the space before or after the unit, where the unit goes, and how
+ * negatives are written. An encoder and a decoder that agree on them can be
+ * composed.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface Marks {
+  readonly decimal: "." | ","
+  readonly group: typeof groupSeparators[number]
+  readonly grouping: "thousands" | "indian"
+  readonly space: typeof unitSeparators[number]
+  readonly position: "after" | "before"
+  readonly negative: "minus" | "parentheses"
+}
+
+/**
+ * The marks of a vocabulary: `.` for decimals, no groups, a space, the unit
+ * after the amount, a minus sign.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface PlainMarks extends Marks {
+  readonly decimal: "."
+  readonly group: ""
+  readonly grouping: "thousands"
+  readonly space: " "
+  readonly position: "after"
+  readonly negative: "minus"
+}
+
+declare const EncoderVariance: unique symbol
+declare const DecoderVariance: unique symbol
+
+/**
+ * Writes quantities as text: `encode` with it. It writes any quantity built
+ * from its dimensions `D`, so an encoder of more dimensions stands for one of
+ * fewer: `Encoder` is contravariant in `D`. `Encoder`, that is
+ * `Encoder<never>`, is the type of every encoder: dimensions known only at
+ * runtime are `never`, and `encode` checks them when it runs.
+ *
+ * @see {@link encoder} for making one
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface Encoder<D extends string = never, M extends Marks = any> extends Pipeable, Inspectable {
   readonly [VocabularyTypeId]: typeof VocabularyTypeId
-  readonly dimensions: ReadonlyArray<string>
+  readonly [EncoderVariance]: { readonly _Dimensions: (_: D) => void; readonly _Marks: M }
+}
+
+/**
+ * Reads quantities from text: `decode` with it. What it reads is built from
+ * its units' dimensions, so a decoder of fewer units stands for one of more:
+ * `Decoder` is covariant in its units.
+ *
+ * @see {@link decoder} for making one
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface Decoder<Units extends UnitTable = UnitTable, M extends Marks = any> extends Pipeable, Inspectable {
+  readonly [VocabularyTypeId]: typeof VocabularyTypeId
+  readonly [DecoderVariance]: { readonly _Marks: M }
   readonly units: Units
 }
+
+/**
+ * An encoder and a decoder of the same units and marks: what one writes, the
+ * other reads back.
+ *
+ * @see {@link codec} for making one
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface Codec<Units extends UnitTable = any, M extends Marks = any>
+  extends Encoder<EncodedDimensions<Units>, M>, Decoder<Units, M>
+{
+  readonly dimensions: ReadonlyArray<string>
+}
+
+// The dimensions an encoder of these units writes: never, when they are known only at runtime
+type EncodedDimensions<Units> = string extends keyof Units ? never : DimensionsOf<Units>
+
+/**
+ * The dimensions of what a decoder reads: built from its dimensions, with
+ * exponents known only at runtime (some of them zero, so absent). `refine`
+ * gives them their exact type.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export type Decoded<Units> = string extends keyof Units ? Exponents
+  : { readonly [K in DimensionsOf<Units>]: number }
 
 /**
  * The definition of a vocabulary: each base dimension name maps its symbols
@@ -475,7 +598,7 @@ class Lexicon extends internal.Value {
   // How numbers are written and read, and its pattern for amounts
   readonly notation: Notation
   readonly largestScale: number
-  // Built on first use: a profile pays only for what it does
+  // Built on first use: a codec pays only for what it does
   pattern: RegExp | undefined = undefined
   writer: ((self: QuantityImpl) => string) | undefined = undefined
   // The interpreted writer, kept apart so that a compiled writer can fall back on it
@@ -485,7 +608,7 @@ class Lexicon extends internal.Value {
     tokens: ReadonlyMap<string, Unit>,
     names: ReadonlyArray<readonly [string, Unit]>,
     notation: Notation,
-    // Shared with the vocabulary a profile derives from
+    // Shared with the vocabulary a codec derives from
     from?: Lexicon
   ) {
     super()
@@ -518,7 +641,7 @@ class Lexicon extends internal.Value {
 }
 
 // The lexicon behind a vocabulary; refuses, clearly, a plain object passed by untyped code
-const lexiconOf = (vocabulary: Vocabulary): Lexicon =>
+const lexiconOf = (vocabulary: Encoder | Decoder): Lexicon =>
   vocabulary instanceof Lexicon ? vocabulary : invalid("expected a Vocabulary made by Quantity.vocabulary")
 
 const parsedLimit = 1024
@@ -675,7 +798,7 @@ export const isVocabulary = (u: unknown): u is Vocabulary => hasProperty(u, Voca
  * `makeVocabulary`.
  *
  * Several symbols at one power of ten are aliases of one unit (`$` and
- * `US$`): all are read, and the first is written, unless a profile's `unit`
+ * `US$`): all are read, and the first is written, unless a codec's `unit`
  * choice names another.
  *
  * **Example** (A billing vocabulary)
@@ -690,7 +813,7 @@ export const isVocabulary = (u: unknown): u is Vocabulary => hasProperty(u, Voca
  * })
  *
  * const price = Quantity.make(BigDecimal.fromStringUnsafe("12.5"), Billing.units["k€"])
- * Quantity.formatWith(price, Billing) // => Result.succeed("12.5 k€")
+ * Quantity.encode(price, Billing) // => Result.succeed("12.5 k€")
  * Quantity.formatUnit(Billing.units.seat) // => "seat"
  * ```
  *
@@ -727,8 +850,8 @@ export const vocabulary = <const V extends VocabularyDefinition>(
  * @category constructors
  * @since 4.2.1
  */
-export const makeVocabulary = (definition: VocabularyDefinition): Result.Result<Vocabulary, QuantityError> =>
-  attempt(() => buildVocabulary(definition) as unknown as Vocabulary)
+export const makeVocabulary = (definition: VocabularyDefinition): Result.Result<Vocabulary<UnitTable>, QuantityError> =>
+  attempt(() => buildVocabulary(definition) as unknown as Vocabulary<UnitTable>)
 
 // The definition a lexicon was built from: its dimensions, then each symbol under its dimension
 const definitionOf = (lexicon: Lexicon): { [dimension: string]: { [symbol: string]: number } } => {
@@ -777,7 +900,7 @@ const mergeLexicons = (self: Lexicon, that: Lexicon): Lexicon => {
     ? that.notation
     : sameNotation(that.notation, plain) || sameNotation(self.notation, that.notation)
     ? self.notation
-    : fail("the two profiles write numbers differently")
+    : fail("the two codecs write numbers differently")
   const definition = definitionOf(self)
   for (const [dimension, symbols] of Object.entries(definitionOf(that))) {
     definition[dimension] = { ...definition[dimension], ...symbols }
@@ -793,7 +916,7 @@ type Conflicts<A, B> = string extends keyof A ? never : string extends keyof B ?
 }[keyof A & keyof B]
 
 /**
- * Unites two vocabularies, or profiles, never resolving a conflict silently.
+ * Unites two vocabularies, or codecs, never resolving a conflict silently.
  *
  * **When to use**
  *
@@ -804,8 +927,8 @@ type Conflicts<A, B> = string extends keyof A ? never : string extends keyof B ?
  *
  * The result reads and writes the tokens of both. A symbol defined by both
  * must name the same unit, and the result must be a consistent vocabulary:
- * otherwise `merge` fails, naming the conflict. A profile's notation is kept;
- * two profiles with different notations conflict. Merging is commutative,
+ * otherwise `merge` fails, naming the conflict. A codec's notation is kept;
+ * two codecs with different notations conflict. Merging is commutative,
  * associative, and idempotent, and the empty vocabulary is its identity.
  *
  * **Gotchas**
@@ -821,7 +944,7 @@ type Conflicts<A, B> = string extends keyof A ? never : string extends keyof B ?
  * const Finance = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 } })
  * const Physics = Quantity.vocabulary({ m: { km: 3 } })
  * const Both = Result.getOrThrow(Quantity.merge(Finance, Physics))
- * const price = Quantity.parseUnsafe("2 k€/km", Both)
+ * const price = Quantity.decodeUnsafe("2 k€/km", Both)
  *
  * Quantity.format(price) // => "2 EUR·m^-1"
  * Result.isFailure(Quantity.merge(Finance, Quantity.vocabulary({ EUR: { "k€": 6 } }))) // => true
@@ -832,23 +955,26 @@ type Conflicts<A, B> = string extends keyof A ? never : string extends keyof B ?
  * @since 4.2.1
  */
 export const merge: {
-  <B extends { readonly [token: string]: Unit }>(
-    that: Vocabulary<B>
-  ): <A extends { readonly [token: string]: Unit }>(
-    self: Vocabulary<A> & Problem<"symbols of other dimensions", Conflicts<A, B>>
-  ) => Result.Result<Vocabulary<A & B>, QuantityError>
-  <A extends { readonly [token: string]: Unit }, B extends { readonly [token: string]: Unit }>(
-    self: Vocabulary<A>,
-    that: Vocabulary<B> & Problem<"symbols of other dimensions", Conflicts<A, B>>
-  ): Result.Result<Vocabulary<A & B>, QuantityError>
+  <B extends UnitTable, MB extends Marks>(
+    that: Codec<B, MB>
+  ): <A extends UnitTable, MA extends Marks>(
+    self: Codec<A, MA> & Problem<"symbols of other dimensions", Conflicts<A, B>>
+  ) => Result.Result<Codec<A & B, MergedMarks<MA, MB>>, QuantityError>
+  <A extends UnitTable, MA extends Marks, B extends UnitTable, MB extends Marks>(
+    self: Codec<A, MA>,
+    that: Codec<B, MB> & Problem<"symbols of other dimensions", Conflicts<A, B>>
+  ): Result.Result<Codec<A & B, MergedMarks<MA, MB>>, QuantityError>
 } = dual(
   2,
-  (self: Vocabulary, that: Vocabulary): Result.Result<Vocabulary, QuantityError> =>
-    attempt(() => mergeLexicons(lexiconOf(self), lexiconOf(that)) as unknown as Vocabulary)
+  (self: Codec, that: Codec): Result.Result<Codec, QuantityError> =>
+    attempt(() => mergeLexicons(lexiconOf(self), lexiconOf(that)) as unknown as Codec)
 )
 
+// The marks of a merge: those of a side that is not plain, else plain
+type MergedMarks<MA extends Marks, MB extends Marks> = [MA] extends [PlainMarks] ? MB : MA
+
 // ---------------------------------------------------------------------------
-// Profiles: notations, precision and reading options
+// Codecs: notations, precision and reading options
 // ---------------------------------------------------------------------------
 
 const spaceSeparators = [" ", "\u00A0", "\u202F", "\u2009"] as const
@@ -871,7 +997,7 @@ const roundingModes: ReadonlyArray<BigDecimal.RoundingMode> = [
 ]
 
 /**
- * How a profile writes and reads quantities; every field is optional.
+ * How a codec writes and reads quantities; every field is optional.
  *
  * **Details**
  *
@@ -883,7 +1009,7 @@ const roundingModes: ReadonlyArray<BigDecimal.RoundingMode> = [
  * - `space`: what separates the amount from its unit, `" "` by default.
  * - `position`: where the unit goes, `"after"` the amount (the default) or
  *   `"before"` it (`€12.50`, `-€12.50`). With no space, a unit ending with a
- *   digit (`m^2`) cannot be written before: `formatWith` fails.
+ *   digit (`m^2`) cannot be written before: `encode` fails.
  * - `negative`: how negative amounts are written: `"minus"` (the default) or
  *   `"parentheses"`, as accountants do (`(12.50 €)`).
  * - `precision`: when set, writing rounds to `scale` decimal places by
@@ -898,7 +1024,7 @@ const roundingModes: ReadonlyArray<BigDecimal.RoundingMode> = [
  * @category models
  * @since 4.2.1
  */
-export interface ProfileOptions<Units = { readonly [token: string]: Unit }> {
+export interface CodecOptions<Units = UnitTable> {
   readonly decimal?: "." | "," | undefined
   readonly group?: typeof groupSeparators[number] | undefined
   readonly grouping?: "thousands" | "indian" | undefined
@@ -911,7 +1037,25 @@ export interface ProfileOptions<Units = { readonly [token: string]: Unit }> {
 }
 
 /**
- * Which forms a profile reads besides the one it writes, and the bounds it
+ * The options of an encoder: a codec's options but `read`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export type EncoderOptions<Units = UnitTable> = Omit<CodecOptions<Units>, "read">
+
+/**
+ * The options of a decoder: the marks it reads, and `read`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export type DecoderOptions = Pick<CodecOptions, keyof Marks | "read">
+
+/**
+ * Which forms a codec reads besides the one it writes, and the bounds it
  * reads within; every field is optional, defaulting to `readings.lenient`.
  *
  * **Details**
@@ -925,19 +1069,19 @@ export interface ProfileOptions<Units = { readonly [token: string]: Unit }> {
  * - `leadingZeros`: `007`.
  * - `extraSpace`: spaces and tabs around the text and repeated between
  *   amount and unit.
- * - `attachedUnit`: a unit with no space before it, `5€`, when the profile
+ * - `attachedUnit`: a unit with no space before it, `5€`, when the codec
  *   writes one.
  * - `lookalikes`: any space for a space group separator, `’` for `'`, and
  *   the reverse.
- * - `ungrouped`: integer digits without group separators when the profile
+ * - `ungrouped`: integer digits without group separators when the codec
  *   groups them.
  * - `unitless`: an amount alone, read as dimensionless.
  * - `unitBefore`: a unit before the amount, `€12.50`, `€ 12.50`, `-€12.50`,
- *   besides after it; always read when the profile writes it there.
+ *   besides after it; always read when the codec writes it there.
  * - `parentheses`: a negative amount in parentheses, around the amount or the
- *   whole text, `(12.50) €`, `(€12.50)`; always read when the profile writes
+ *   whole text, `(12.50) €`, `(€12.50)`; always read when the codec writes
  *   negatives so. Off in both predefined readings, since it changes the sign.
- * - `excessDecimals`: what to do with more decimals than the profile's
+ * - `excessDecimals`: what to do with more decimals than the codec's
  *   precision writes for the dimension, in the unit written: `"keep"` them
  *   (exact, the default), `"reject"` the text, or `"round"` them by the
  *   precision's mode.
@@ -970,7 +1114,7 @@ export interface ReadOptions {
 }
 
 /**
- * How many decimals a profile writes: rounded to `scale` places by `mode`,
+ * How many decimals a codec writes: rounded to `scale` places by `mode`,
  * then trailing zeros dropped down to `minimum` places (none dropped by
  * default).
  *
@@ -986,7 +1130,7 @@ type Reading = { readonly [K in keyof ReadOptions]-?: Exclude<ReadOptions[K], un
 
 /**
  * Predefined reading options: `lenient`, the default, reads what people
- * type; `strict` reads only what the profile writes, refusing excess
+ * type; `strict` reads only what the codec writes, refusing excess
  * decimals. Both bound exponents to
  * 1000 and texts to 1000 characters.
  *
@@ -996,18 +1140,21 @@ type Reading = { readonly [K in keyof ReadOptions]-?: Exclude<ReadOptions[K], un
  * import { Quantity, Result } from "effect"
  *
  * const Billing = Quantity.vocabulary({ EUR: { "€": 0 } })
- * const strict = Quantity.profile(Billing, { read: Quantity.readings.strict })
+ * const strict = Quantity.codec(Billing, { read: Quantity.readings.strict })
  *
- * Result.isSuccess(Quantity.parse("5 €", strict)) // => true
- * Result.isSuccess(Quantity.parse("5e3 €", strict)) // => false
- * Result.isSuccess(Quantity.parse(" 5€", strict)) // => false
+ * Result.isSuccess(Quantity.decode("5 €", strict)) // => true
+ * Result.isSuccess(Quantity.decode("5e3 €", strict)) // => false
+ * Result.isSuccess(Quantity.decode(" 5€", strict)) // => false
  * ```
  *
  * @stability unstable
  * @category models
  * @since 4.2.1
  */
-export const readings: { readonly lenient: Reading; readonly strict: Reading } = {
+export const readings: {
+  readonly lenient: Reading & { readonly maximumExponent: 1000; readonly maximumLength: 1000 }
+  readonly strict: Reading & { readonly maximumExponent: 1000; readonly maximumLength: 1000 }
+} = {
   lenient: {
     excessDecimals: "keep",
     scientific: true,
@@ -1049,7 +1196,7 @@ export const readings: { readonly lenient: Reading; readonly strict: Reading } =
 }
 
 /**
- * Predefined notations, to use as profile options or to extend with custom
+ * Predefined notations, to use as codec options or to extend with custom
  * ones such as a `precision`.
  *
  * **Details**
@@ -1067,10 +1214,10 @@ export const readings: { readonly lenient: Reading; readonly strict: Reading } =
  * import { BigDecimal, Quantity, Result } from "effect"
  *
  * const Billing = Quantity.vocabulary({ EUR: { "€": 0 } })
- * const invoice = Quantity.profile(Billing, { ...Quantity.notations.fr, precision: { scale: 2, mode: "half-even" } })
+ * const invoice = Quantity.codec(Billing, { ...Quantity.notations.fr, precision: { scale: 2, mode: "half-even" } })
  * const total = Quantity.make(BigDecimal.fromStringUnsafe("1234.5"), Billing.units["€"])
  *
- * Quantity.formatWith(total, invoice) // => Result.succeed("1\u202F234,50 €")
+ * Quantity.encode(total, invoice) // => Result.succeed("1\u202F234,50 €")
  * ```
  *
  * @stability unstable
@@ -1084,7 +1231,7 @@ export const notations = {
   ch: { decimal: ".", group: "'" },
   si: { decimal: ".", group: "\u2009" },
   in: { decimal: ".", group: ",", grouping: "indian" }
-} as const satisfies { readonly [name: string]: ProfileOptions }
+} as const satisfies { readonly [name: string]: CodecOptions }
 
 /** @internal */
 export interface Notation {
@@ -1129,9 +1276,9 @@ const precisionFor = (notation: Notation, dimension: Dimension.Dimension): Preci
 const definedOf = <A extends object>(options: A): Partial<A> =>
   Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) as Partial<A>
 
-const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
-  const fail = (message: string): never => invalid(`Invalid Profile: ${message}`)
-  // A profile refined: its own notation is the base, each option given replaces its field
+const buildCodec = (lexicon: Lexicon, options: CodecOptions): Lexicon => {
+  const fail = (message: string): never => invalid(`Invalid Codec: ${message}`)
+  // A codec refined: its own notation is the base, each option given replaces its field
   const base = lexicon.notation
   const notation: Notation = {
     decimal: options.decimal ?? base.decimal,
@@ -1215,7 +1362,53 @@ const buildProfile = (lexicon: Lexicon, options: ProfileOptions): Lexicon => {
   return new Lexicon(lexicon.dimensions, lexicon.tokens, lexicon.names, notation, lexicon)
 }
 
-type Decimal<O> = O extends { readonly decimal: "," } ? "," : "."
+type Decimal<O> = O extends { readonly decimal: infer D } ? D : "."
+
+// The marks a codec has once options are applied to those of its base
+type MarksOf<M extends Marks, O> = {
+  readonly [K in keyof Marks]: K extends keyof O ? [Exclude<O[K], undefined>] extends [never] ? M[K]
+    : Exclude<O[K], undefined> & Marks[K]
+    : M[K]
+}
+
+// A number option that may not be valid: known only at runtime, or a literal that is negative or not an integer
+type NotNatural<N> = N extends number ? number extends N ? "known only at runtime"
+  : `${N}` extends `-${string}` | `${string}.${string}` | `${string}e${string}` ? "not a non-negative integer"
+  : never
+  : never
+type NotInteger_<N> = N extends number ? number extends N ? "known only at runtime"
+  : `${N}` extends `${string}.${string}` | `${string}e${string}` ? "not an integer"
+  : never
+  : never
+type BadPrecision<P> = P extends { readonly mode: unknown } ?
+    | NotInteger_<P extends { readonly scale: infer S } ? S : never>
+    | NotNatural<P extends { readonly minimum: infer M } ? M : never>
+    | (P extends { readonly scale: infer S extends number; readonly minimum: infer M extends number } ?
+      AtMost<M, S> extends true ? never : "a minimum above the scale"
+      : never)
+  : { [K in keyof P]: BadPrecision<P[K]> }[keyof P]
+
+// Whether a natural literal is at most an integer literal, counted up to 64
+type Count<N extends number, T extends Array<0> = []> = T["length"] extends N ? T
+  : T["length"] extends 64 ? never
+  : Count<N, [...T, 0]>
+type AtMost<M extends number, S extends number> = `${S}` extends `-${string}` ? false
+  : [Count<S>] extends [never] ? false
+  : Count<S> extends [...Count<M>, ...Array<0>] ? true
+  : false
+
+// What `precision` and `unit` say of dimensions must be about the vocabulary's: checked against its units
+type UnitsCheck<Units, O> =
+  & Problem<
+    "preferred unit of another dimension",
+    O extends { readonly unit: infer P } ? P extends string ? never : MismatchedPreferences<Units, P> : never
+  >
+  & Problem<
+    "precision for a dimension not of the vocabulary: build the codec with makeCodec",
+    O extends { readonly precision: infer P } ? P extends { readonly mode: unknown } | undefined ? never
+      : Exclude<keyof P, DimensionsOf<Units> | typeof dimensionlessKey>
+      : never
+  >
 
 type MismatchedPreferences<Units, P> = {
   [K in keyof P]: P[K] extends keyof Units
@@ -1227,35 +1420,46 @@ type MismatchedPreferences<Units, P> = {
 }[keyof P]
 
 /**
- * The compile-time checks `profile` puts on literal options; each problem
- * shows as a required property naming it.
+ * The compile-time checks `codec`, `encoder` and `decoder` put on their
+ * options, so that they cannot fail at runtime; each problem shows as a
+ * required property naming it. Options known only at runtime go through
+ * `makeCodec`.
  *
  * @stability unstable
  * @category models
  * @since 4.2.1
  */
-export type ProfileCheck<Units, O> =
+export type CodecCheck<Units, O> =
   & Problem<
     "group and decimal separators are the same",
-    // Only for single known separators: wide types are checked when the profile is built
-    O extends { readonly group: infer G } ?
-      true extends IsUnion<G> | IsUnion<O extends { readonly decimal: infer D } ? D : "."> ? never
-      : Extract<G, Decimal<O>>
+    O extends { readonly group: infer G } ? Extract<G, Decimal<O>> : never
+  >
+  & Problem<
+    "precision: build the codec with makeCodec",
+    O extends { readonly precision: infer P } ? BadPrecision<Exclude<P, undefined>> : never
+  >
+  & Problem<
+    "reading bound: build the codec with makeCodec",
+    O extends { readonly read: infer R } ?
+        | NotNatural<R extends { readonly maximumExponent: infer N } ? N : never>
+        | NotNatural<R extends { readonly maximumLength: infer N } ? N : never>
       : never
   >
   & Problem<
-    "preferred unit of another dimension",
-    O extends { readonly unit: infer P } ? P extends string ? never : MismatchedPreferences<Units, P> : never
+    "unknown reading options",
+    O extends { readonly read: infer R } ? Exclude<keyof R, keyof ReadOptions> : never
   >
+  & ([Units] extends [UnitTable] ? string extends keyof Units ? unknown : UnitsCheck<Units, O> : unknown)
 
 /**
- * Derives a profile from a vocabulary: the same units, written and read with
- * its own separators, precision, and choice of unit.
+ * Derives a codec from a vocabulary or a codec: the same units, written and
+ * read with its own separators, precision, and choice of unit.
  *
  * **Details**
  *
- * A profile is a `Vocabulary`, so `parse`, `formatWith`, and
- * `Schema.QuantityFromString` take it as they take any vocabulary. Reading
+ * Options given replace those of the base, the others are kept. A vocabulary
+ * is itself a codec, with plain marks; `encode`, `decode`, and
+ * `Schema.QuantityFromString` take any codec. Reading
  * is exact and accepts the variants a person types: any space as a space
  * separator, `'` or `’`, the signs `-`, `−`, and `+`, exponents written `e3`,
  * `×10^3`, or `×10³`, extra spaces, and a unit written without a space.
@@ -1265,8 +1469,13 @@ export type ProfileCheck<Units, O> =
  * **Gotchas**
  *
  * With a `precision`, writing rounds, so reading back gives the rounded
- * value. Throws `QuantityError` for options that are not consistent, which
- * literal options cannot be.
+ * value. Options that could be inconsistent, known only at runtime, do not
+ * compile: `makeCodec` takes them.
+ *
+ * Given an encoder and a decoder, `codec` pairs them: it writes as the
+ * encoder and reads as the decoder. They must have the same marks, known at
+ * compile time, and the decoder must read every dimension the encoder
+ * writes; otherwise the call does not compile.
  *
  * **Example** (Amounts as written in France)
  *
@@ -1274,35 +1483,173 @@ export type ProfileCheck<Units, O> =
  * import { BigDecimal, Quantity, Result } from "effect"
  *
  * const Billing = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 } })
- * const invoice = Quantity.profile(Billing, {
+ * const invoice = Quantity.codec(Billing, {
  *   decimal: ",",
  *   group: " ",
  *   precision: { scale: 2, mode: "half-even" }
  * })
  *
  * const total = Quantity.make(BigDecimal.fromStringUnsafe("1234.5"), Billing.units["€"])
- * Quantity.formatWith(total, invoice) // => Result.succeed("1 234,50 €")
- * Quantity.parseUnsafe("1 234,5 €", invoice).amount // => BigDecimal.fromStringUnsafe("1234.5")
+ * Quantity.encode(total, invoice) // => Result.succeed("1 234,50 €")
+ * Quantity.decodeUnsafe("1 234,5 €", invoice).amount // => BigDecimal.fromStringUnsafe("1234.5")
  * ```
  *
- * @see {@link ProfileOptions} for the options
+ * @see {@link CodecOptions} for the options
  * @stability unstable
  * @category constructors
  * @since 4.2.1
  */
-export const profile: {
-  <const O extends ProfileOptions<any>>(
-    options: O & ProfileCheck<{ readonly [token: string]: Unit }, O>
-  ): <Units extends { readonly [token: string]: Unit }>(vocabulary: Vocabulary<Units>) => Vocabulary<Units>
-  <Units extends { readonly [token: string]: Unit }, const O extends ProfileOptions<Units>>(
-    vocabulary: Vocabulary<Units>,
-    options: O & ProfileCheck<Units, O>
-  ): Vocabulary<Units>
+export const codec: {
+  <D extends string, Units extends UnitTable, ME extends Marks, MD extends Marks>(
+    encoder: Encoder<D, ME>,
+    decoder: Decoder<Units, MD> & Pairable<D, DimensionsOf<Units>, ME, MD>
+  ): Codec<Units, ME>
+  <const O extends CodecOptions<any>>(
+    options: O & CodecCheck<UnitTable, O>
+  ): <Units extends UnitTable, M extends Marks>(
+    base: Codec<Units, M> & UnitsCheck<Units, O>
+  ) => Codec<Units, MarksOf<M, O>>
+  <Units extends UnitTable, M extends Marks, const O extends CodecOptions<Units>>(
+    base: Codec<Units, M>,
+    options: O & CodecCheck<Units, O>
+  ): Codec<Units, MarksOf<M, O>>
 } = dual(
   (args) => isVocabulary(args[0]),
-  (vocabulary: Vocabulary, options: ProfileOptions): Vocabulary =>
-    buildProfile(lexiconOf(vocabulary), options) as unknown as Vocabulary
+  (base: Codec, options: CodecOptions | Decoder): Codec =>
+    (isVocabulary(options)
+      ? pairLexicons(lexiconOf(base), lexiconOf(options))
+      : buildCodec(lexiconOf(base), options as CodecOptions)) as unknown as Codec
 )
+
+// An encoder and a decoder that compose: the same marks, known at compile time, and every dimension written is read
+type Pairable<D extends string, R extends string, ME extends Marks, MD extends Marks> =
+  & Problem<
+    "marks known only at runtime: build both from one codec",
+    Marks extends ME ? "encoder" : Marks extends MD ? "decoder" : never
+  >
+  & Problem<
+    "encoder and decoder marks differ",
+    { [K in keyof Marks]: [ME[K]] extends [MD[K]] ? [MD[K]] extends [ME[K]] ? never : K : K }[keyof Marks]
+  >
+  & Problem<"dimensions written but not read", Exclude<D, R>>
+
+// Writes as the encoder, reads as the decoder: their marks are the same, so the notation's other fields decide
+const pairLexicons = (encoder: Lexicon, decoder: Lexicon): Lexicon =>
+  new Lexicon(
+    decoder.dimensions,
+    decoder.tokens,
+    encoder.names,
+    { ...encoder.notation, read: decoder.notation.read },
+    decoder
+  )
+
+/**
+ * Derives an encoder: how quantities are written, with the options of a
+ * codec but `read`.
+ *
+ * **Details**
+ *
+ * The base is a vocabulary or a codec; options given replace its own, the
+ * others are kept. The result only writes: `encode` takes it,
+ * `decode` does not.
+ *
+ * **Example** (Writing dollars as in the United States)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Quantity, Result } from "effect"
+ *
+ * const Money = Quantity.vocabulary({ USD: { "$": 0 } })
+ * const us = Quantity.encoder(Money, { group: ",", space: "", position: "before" })
+ *
+ * const price = Quantity.make(BigDecimal.fromStringUnsafe("-1234.5"), Money.units["$"])
+ * Quantity.encode(price, us) // => Result.succeed("-$1,234.5")
+ * ```
+ *
+ * @see {@link codec} for writing and reading
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.1
+ */
+export const encoder: {
+  <const O extends EncoderOptions<any>>(
+    options: O & CodecCheck<UnitTable, O>
+  ): <Units extends UnitTable, M extends Marks>(
+    base: Codec<Units, M> & UnitsCheck<Units, O>
+  ) => Encoder<EncodedDimensions<Units>, MarksOf<M, O>>
+  <Units extends UnitTable, M extends Marks, const O extends EncoderOptions<Units>>(
+    base: Codec<Units, M>,
+    options: O & CodecCheck<Units, O>
+  ): Encoder<EncodedDimensions<Units>, MarksOf<M, O>>
+} = dual(
+  (args) => isVocabulary(args[0]),
+  (base: Encoder, options: EncoderOptions): Encoder => buildCodec(lexiconOf(base), options) as unknown as Encoder
+)
+
+/**
+ * Derives a decoder: how quantities are read, from the marks and the
+ * `read` options.
+ *
+ * **Details**
+ *
+ * The base is a vocabulary or a codec; options given replace its own, the
+ * others are kept. The result only reads: `decode` takes it,
+ * `encode` does not.
+ *
+ * **Example** (Reading what people type, strictly grouped)
+ *
+ * ```ts import.meta.vitest
+ * import { Quantity, Result } from "effect"
+ *
+ * const Money = Quantity.vocabulary({ USD: { "$": 0 } })
+ * const typed = Quantity.decoder(Money, { group: ",", read: { ungrouped: false } })
+ *
+ * Result.isSuccess(Quantity.decode("$1,234.50", typed)) // => true
+ * Result.isFailure(Quantity.decode("$1234.50", typed)) // => true
+ * ```
+ *
+ * @see {@link codec} for writing and reading
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.1
+ */
+export const decoder: {
+  <const O extends DecoderOptions>(
+    options: O & CodecCheck<UnitTable, O>
+  ): <Units extends UnitTable, M extends Marks>(base: Codec<Units, M>) => Decoder<Units, MarksOf<M, O>>
+  <Units extends UnitTable, M extends Marks, const O extends DecoderOptions>(
+    base: Codec<Units, M>,
+    options: O & CodecCheck<UnitTable, O>
+  ): Decoder<Units, MarksOf<M, O>>
+} = dual(
+  (args) => isVocabulary(args[0]),
+  (base: Decoder, options: DecoderOptions): Decoder => buildCodec(lexiconOf(base), options) as unknown as Decoder
+)
+
+/**
+ * Derives a codec from options known only at runtime, such as configuration,
+ * failing with `QuantityError` when they are not consistent.
+ *
+ * **Example** (Options read from configuration)
+ *
+ * ```ts import.meta.vitest
+ * import { Quantity, Result } from "effect"
+ *
+ * const Money = Quantity.vocabulary({ USD: { "$": 0 } })
+ * const scale: number = JSON.parse("2.5")
+ *
+ * Result.isFailure(Quantity.makeCodec(Money, { precision: { scale, mode: "half-even" } })) // => true
+ * ```
+ *
+ * @see {@link codec} for options checked at compile time
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.1
+ */
+export const makeCodec = <Units extends UnitTable, M extends Marks>(
+  base: Codec<Units, M>,
+  options: CodecOptions<Units>
+): Result.Result<Codec<Units, Marks>, QuantityError> =>
+  attempt(() => buildCodec(lexiconOf(base), options as CodecOptions) as unknown as Codec<Units, Marks>)
 
 // ---------------------------------------------------------------------------
 // Reading units and quantities
@@ -1514,7 +1861,7 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
   const simple = readSimple(lexicon, input)
   if (simple !== undefined) return simple
   const notation = lexicon.notation
-  // Only profiles that read these forms pay for looking for them
+  // Only codecs that read these forms pay for looking for them
   if (read.unitBefore || read.parentheses || notation.position === "before" || notation.negative === "parentheses") {
     const text = rearranged(notation, input)
     if (text !== input) return readMatched(lexicon, text, input)
@@ -1522,7 +1869,7 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
   return readMatched(lexicon, input, input)
 }
 
-// Reads `input` with the profile's pattern; `shown` is the text as given, for messages
+// Reads `input` with the codec's pattern; `shown` is the text as given, for messages
 const readMatched = (lexicon: Lexicon, input: string, shown: string): Quantity => {
   const read = lexicon.notation.read
   const match = (lexicon.pattern ??= amountPattern(lexicon.notation)).exec(input)
@@ -1562,7 +1909,7 @@ const readMatched = (lexicon: Lexicon, input: string, shown: string): Quantity =
   }
   // What looks like more of the amount is reported as such, not as an unknown unit
   if (/^[\d.,'’]/.test(rest)) {
-    const hint = /^\d/.test(rest) && lexicon.notation.group === "" ? ": digit groups need a profile with grouping" : ""
+    const hint = /^\d/.test(rest) && lexicon.notation.group === "" ? ": digit groups need a codec with grouping" : ""
     return invalid(`invalid amount ${JSON.stringify(shown)}${hint}`)
   }
   throw unit.failure
@@ -1627,7 +1974,7 @@ const readUnitUnbounded = (lexicon: Lexicon, input: string): Unit => {
 const withLexicon = <A>(
   label: string,
   input: string,
-  vocabulary: Vocabulary,
+  vocabulary: Encoder | Decoder,
   cache: (lexicon: Lexicon) => Map<string, Result.Result<A, QuantityError>>,
   read: (lexicon: Lexicon, input: string) => A
 ): Result.Result<A, QuantityError> => {
@@ -1694,11 +2041,11 @@ const readAndCache = <A>(
  * @since 4.2.1
  */
 export const parseUnit: {
-  (vocabulary: Vocabulary): (input: string) => Result.Result<Unit, QuantityError>
-  (input: string, vocabulary: Vocabulary): Result.Result<Unit, QuantityError>
+  (decoder: Decoder): (input: string) => Result.Result<Unit, QuantityError>
+  (input: string, decoder: Decoder): Result.Result<Unit, QuantityError>
 } = dual(
   2,
-  (input: string, vocabulary: Vocabulary): Result.Result<Unit, QuantityError> =>
+  (input: string, vocabulary: Decoder): Result.Result<Unit, QuantityError> =>
     withLexicon("Unit", input, vocabulary, unitsCache, readUnit)
 )
 
@@ -1712,9 +2059,9 @@ export const parseUnit: {
  * @since 4.2.1
  */
 export const parseUnitUnsafe: {
-  (vocabulary: Vocabulary): (input: string) => Unit
-  (input: string, vocabulary: Vocabulary): Unit
-} = dual(2, (input: string, vocabulary: Vocabulary): Unit => Result.getOrThrow(parseUnit(input, vocabulary)))
+  (decoder: Decoder): (input: string) => Unit
+  (input: string, decoder: Decoder): Unit
+} = dual(2, (input: string, vocabulary: Decoder): Unit => Result.getOrThrow(parseUnit(input, vocabulary)))
 
 const readQuantity = (lexicon: Lexicon, input: string): Quantity => readAmount(lexicon, input)
 
@@ -1728,34 +2075,39 @@ const readQuantity = (lexicon: Lexicon, input: string): Quantity => readAmount(l
  * in the syntax of `parseUnit`; an amount alone is dimensionless. The
  * result's dimension is known only at runtime.
  *
- * @see {@link formatWith} for the inverse operation
+ * @see {@link encode} for the inverse operation
  * @see {@link refine} for typing the result
  * @stability unstable
  * @category constructors
  * @since 4.2.1
  */
-export const parse: {
-  (vocabulary: Vocabulary): (input: string) => Result.Result<Quantity, QuantityError>
-  (input: string, vocabulary: Vocabulary): Result.Result<Quantity, QuantityError>
+export const decode: {
+  <Units extends UnitTable>(
+    decoder: Decoder<Units>
+  ): (input: string) => Result.Result<Quantity<Decoded<Units>>, QuantityError>
+  <Units extends UnitTable>(
+    input: string,
+    decoder: Decoder<Units>
+  ): Result.Result<Quantity<Decoded<Units>>, QuantityError>
 } = dual(
   2,
-  (input: string, vocabulary: Vocabulary): Result.Result<Quantity, QuantityError> =>
-    withLexicon("Quantity", input, vocabulary, quantitiesCache, readQuantity)
+  (input: string, decoder: Decoder): Result.Result<Quantity, QuantityError> =>
+    withLexicon("Quantity", input, decoder, quantitiesCache, readQuantity)
 )
 
 /**
  * Reads a quantity from text through a declared vocabulary and throws
  * `QuantityError` for invalid input.
  *
- * @see {@link parse} for non-throwing validation
+ * @see {@link decode} for non-throwing validation
  * @stability unstable
  * @category constructors
  * @since 4.2.1
  */
-export const parseUnsafe: {
-  (vocabulary: Vocabulary): (input: string) => Quantity
-  (input: string, vocabulary: Vocabulary): Quantity
-} = dual(2, (input: string, vocabulary: Vocabulary): Quantity => Result.getOrThrow(parse(input, vocabulary)))
+export const decodeUnsafe: {
+  <Units extends UnitTable>(decoder: Decoder<Units>): (input: string) => Quantity<Decoded<Units>>
+  <Units extends UnitTable>(input: string, decoder: Decoder<Units>): Quantity<Decoded<Units>>
+} = dual(2, (input: string, decoder: Decoder): Quantity => Result.getOrThrow(decode(input, decoder)))
 
 // ---------------------------------------------------------------------------
 // Digit arithmetic, on numbers while exact, then bigints
@@ -2138,7 +2490,7 @@ export const hasDimension = <D extends Exponents>(
  * import { Dimension, Quantity, Result } from "effect"
  *
  * const EUR = Dimension.make("EUR")
- * const parsed = Quantity.parseUnsafe("12.5 EUR", Quantity.vocabulary({ EUR: {}, m: {} }))
+ * const parsed = Quantity.decodeUnsafe("12.5 EUR", Quantity.vocabulary({ EUR: {}, m: {} }))
  *
  * Result.isSuccess(Quantity.refine(parsed, EUR)) // => true
  * Result.isFailure(Quantity.refine(parsed, Dimension.make("m"))) // => true
@@ -2210,7 +2562,7 @@ export const refineUnit: {
  * **Gotchas**
  *
  * Quantities whose dimension is known only at runtime (typed with the wide
- * `Exponents`, as `parse` returns them) are refused at compile time: `refine`
+ * `Exponents`, as `decode` returns them) are refused at compile time: `refine`
  * them first. Only untyped code can pass two dimensions, a defect.
  *
  * **Example** (Converting kilo-euros to euros)
@@ -2249,7 +2601,7 @@ const add = (self: QuantityImpl, that: QuantityImpl, negate: boolean): Quantity 
  * **Gotchas**
  *
  * Quantities whose dimension is known only at runtime (typed with the wide
- * `Exponents`, as `parse` returns them) are refused at compile time: `refine`
+ * `Exponents`, as `decode` returns them) are refused at compile time: `refine`
  * them first. Only untyped code can pass two dimensions, a defect.
  *
  * **Example** (Adding euros to kilo-euros)
@@ -2280,7 +2632,7 @@ export const sum: Binary<"quantity"> = dual(
  * **Gotchas**
  *
  * Quantities whose dimension is known only at runtime (typed with the wide
- * `Exponents`, as `parse` returns them) are refused at compile time: `refine`
+ * `Exponents`, as `decode` returns them) are refused at compile time: `refine`
  * them first. Only untyped code can pass two dimensions, a defect.
  *
  * @stability unstable
@@ -3097,7 +3449,7 @@ type Compare = Binary<"boolean">
  * **Gotchas**
  *
  * Quantities whose dimension is known only at runtime (typed with the wide
- * `Exponents`, as `parse` returns them) are refused at compile time: `refine`
+ * `Exponents`, as `decode` returns them) are refused at compile time: `refine`
  * them first. Only untyped code can pass two dimensions, a defect.
  *
  * @stability unstable
@@ -3253,7 +3605,7 @@ export const normalize = <D extends Exponents>(self: Quantity<D>): Quantity<D> =
  * const vocabulary = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 } })
  * const amount = Quantity.make(BigDecimal.fromBigInt(1500n), vocabulary.units["€"])
  *
- * Quantity.formatWith(Quantity.toCompact(amount, vocabulary), vocabulary) // => Result.succeed("1.5 k€")
+ * Quantity.encode(Quantity.toCompact(amount, vocabulary), vocabulary) // => Result.succeed("1.5 k€")
  * ```
  *
  * @stability unstable
@@ -3261,9 +3613,9 @@ export const normalize = <D extends Exponents>(self: Quantity<D>): Quantity<D> =
  * @since 4.2.1
  */
 export const toCompact: {
-  (vocabulary: Vocabulary): <D extends Exponents>(self: Quantity<D>) => Quantity<D>
-  <D extends Exponents>(self: Quantity<D>, vocabulary: Vocabulary): Quantity<D>
-} = dual(2, (self: QuantityImpl, vocabulary: Vocabulary): Quantity => {
+  (encoder: Encoder): <D extends Exponents>(self: Quantity<D>) => Quantity<D>
+  <D extends Exponents>(self: Quantity<D>, encoder: Encoder): Quantity<D>
+} = dual(2, (self: QuantityImpl, vocabulary: Encoder): Quantity => {
   const unit = compactUnit(lexiconOf(vocabulary), self)
   return unit === undefined ? normalize(self) : inUnit(self, unit)
 })
@@ -3361,7 +3713,7 @@ const writeAmount = (digits: Digits, exponent: number, notation: Notation): stri
  * Formats a quantity for display as its amount and its unit separated by a
  * space.
  *
- * @see {@link formatWith} for text that `parse` reads back
+ * @see {@link encode} for text that `decode` reads back
  * @stability unstable
  * @category converting
  * @since 4.2.1
@@ -3433,7 +3785,7 @@ const plainAmount = (decimal: string) => (digits: Digits, exponent: number): str
     : sign + "0" + decimal + "0".repeat(-whole) + text
 }
 
-// The unit a profile prefers for the dimension of `unit`, else `unit` itself
+// The unit a codec prefers for the dimension of `unit`, else `unit` itself
 const preferredUnit = (lexicon: Lexicon, choice: { readonly [dimension: string]: string }, unit: Unit): Unit => {
   const key = dimensionKey(unit.dimension)
   // Own properties only: a dimension may be named like a prototype property
@@ -3445,7 +3797,7 @@ const chosenToken = (choice: { readonly [dimension: string]: string }, unit: Uni
   return Object.hasOwn(choice, key) ? choice[key] : undefined
 }
 
-// A writer assembled once per profile from the pieces its options need
+// A writer assembled once per codec from the pieces its options need
 const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
   const notation = lexicon.notation
   const digitsOf = notation.group === ""
@@ -3498,7 +3850,7 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
     let entry = resolved.get(chosen)
     if (entry === undefined) {
       const [unit, token] = resolveUnit(lexicon, chosen)
-      // The symbol a profile chose for the dimension, rather than the first alias of its unit
+      // The symbol a codec chose for the dimension, rather than the first alias of its unit
       const named = typeof choice === "object" && unit === chosen ? chosenToken(choice, unit) : undefined
       entry = [unit, named ?? token, precisionFor(notation, unit.dimension)]
       if (resolved.size < parsedLimit) resolved.set(chosen, entry)
@@ -3510,7 +3862,7 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
 }
 
 /**
- * Writes a quantity as text that `parse` reads back with the same
+ * Writes a quantity as text that `decode` reads back with the same
  * vocabulary, failing with `QuantityError` when the vocabulary cannot name
  * its unit.
  *
@@ -3528,31 +3880,41 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
  *
  * const vocabulary = Quantity.vocabulary({ EUR: { "k€": 3 }, seat: {} })
  *
- * const price = Quantity.parseUnsafe("1.5 k€/seat", vocabulary)
+ * const price = Quantity.decodeUnsafe("1.5 k€/seat", vocabulary)
  *
- * Result.getOrThrow(Quantity.formatWith(price, vocabulary)) // => "1500 EUR·seat^-1"
- * Result.getOrThrow(Quantity.formatWith(Quantity.parseUnsafe("2 k€", vocabulary), vocabulary)) // => "2 k€"
+ * Result.getOrThrow(Quantity.encode(price, vocabulary)) // => "1500 EUR·seat^-1"
+ * Result.getOrThrow(Quantity.encode(Quantity.decodeUnsafe("2 k€", vocabulary), vocabulary)) // => "2 k€"
  * ```
  *
- * @see {@link parse} for the inverse operation
+ * @see {@link decode} for the inverse operation
  * @stability unstable
  * @category converting
  * @since 4.2.1
  */
-export const formatWith: {
-  (vocabulary: Vocabulary): (self: Quantity) => Result.Result<string, QuantityError>
-  (self: Quantity, vocabulary: Vocabulary): Result.Result<string, QuantityError>
+export const encode: {
+  <D extends string>(
+    encoder: Encoder<D>
+  ): <E extends Exponents>(self: Quantity<E> & Encodable<E, D>) => Result.Result<string, QuantityError>
+  <E extends Exponents, D extends string>(
+    self: Quantity<E>,
+    encoder: Encoder<D> & Encodable<E, D>
+  ): Result.Result<string, QuantityError>
 } = dual(
   2,
-  (self: Quantity, vocabulary: Vocabulary): Result.Result<string, QuantityError> =>
-    writeWith(lexiconOf(vocabulary), self)
+  (self: Quantity, encoder: Encoder): Result.Result<string, QuantityError> => writeWith(lexiconOf(encoder), self)
 )
 
+// A quantity an encoder can write: built from its dimensions, or of dimensions known only at runtime
+type Encodable<E, D extends string> = string extends keyof E ? unknown
+  : [D] extends [never] ? unknown
+  : [Exclude<keyof E, D>] extends [never] ? unknown
+  : { readonly "dimensions the encoder does not write": Exclude<keyof E, D> }
+
 // ---------------------------------------------------------------------------
-// Compiling profile writers: the parts the compiler module reaches
+// Compiling codec writers: the parts the compiler module reaches
 // ---------------------------------------------------------------------------
 
-// What compiled writers call: the parts that do not depend on the profile's options
+// What compiled writers call: the parts that do not depend on the codec's options
 const compilerRuntime = {
   powersOfTen,
   resolve: resolveUnit,
@@ -3566,15 +3928,15 @@ const compilerRuntime = {
 export type CompiledWriter = (runtime: typeof compilerRuntime, lexicon: Lexicon) => (self: QuantityImpl) => string
 
 /**
- * What the compiler module needs of a profile: its notation, and where its writer goes.
+ * What the compiler module needs of a codec: its notation, and where its writer goes.
  *
  * @internal
  */
-export const compilerAccess = (profile: Vocabulary): {
+export const compilerAccess = (codec: Encoder): {
   readonly notation: Notation
   readonly install: (writer: CompiledWriter) => void
 } => {
-  const lexicon = lexiconOf(profile)
+  const lexicon = lexiconOf(codec)
   return {
     notation: lexicon.notation,
     install: (writer) => {

@@ -23,7 +23,7 @@ const options = fc.record({
     }).filter((p) => p.minimum === undefined || p.minimum <= p.scale),
     { nil: undefined }
   )
-}).filter((o) => o.group !== o.decimal) as fc.Arbitrary<Quantity.ProfileOptions>
+}).filter((o) => o.group !== o.decimal) as fc.Arbitrary<Quantity.CodecOptions>
 
 const quantity = fc.record({
   digits: fc.oneof(
@@ -35,14 +35,14 @@ const quantity = fc.record({
   unit: fc.constantFrom(0, 3, 0)
 }).map(({ digits, scale, unit }) => Quantity.make(BigDecimal.make(digits, scale), Quantity.makeUnit(EUR, unit)))
 
-const write = (q: Quantity.Quantity, v: Quantity.Vocabulary) => Result.getOrThrow(Quantity.formatWith(q, v))
+const write = (q: Quantity.Quantity, v: Quantity.Codec) => Result.getOrThrow(Quantity.encode(q, v))
 
 describe("Quantity compiled profiles", () => {
   it("write exactly what interpreted profiles write", () => {
     fc.assert(
       fc.property(options, fc.array(quantity, { minLength: 1, maxLength: 8 }), (o, qs) => {
-        const interpreted = Quantity.profile(V, o as any)
-        const compiled = Quantity.profile(V, o as any)
+        const interpreted = Quantity.codec(V, o as any)
+        const compiled = Quantity.codec(V, o as any)
         QuantityCompiler.compile(compiled)
         for (const q of qs) strictEqual(write(q, compiled), write(q, interpreted))
       }),
@@ -52,14 +52,14 @@ describe("Quantity compiled profiles", () => {
 
   it("installs ahead-of-time modules that write the same", async () => {
     const profiles = [
-      Quantity.profile(V, { ...Quantity.notations.fr, precision: { scale: 2, mode: "half-even" } }),
-      Quantity.profile(V, { unit: "compact" }),
-      Quantity.profile(V, Quantity.notations.en)
+      Quantity.codec(V, { ...Quantity.notations.fr, precision: { scale: 2, mode: "half-even" } }),
+      Quantity.codec(V, { unit: "compact" }),
+      Quantity.codec(V, Quantity.notations.en)
     ]
     const twins = [
-      Quantity.profile(V, { ...Quantity.notations.fr, precision: { scale: 2, mode: "half-even" } }),
-      Quantity.profile(V, { unit: "compact" }),
-      Quantity.profile(V, Quantity.notations.en)
+      Quantity.codec(V, { ...Quantity.notations.fr, precision: { scale: 2, mode: "half-even" } }),
+      Quantity.codec(V, { unit: "compact" }),
+      Quantity.codec(V, Quantity.notations.en)
     ]
     const source = QuantityCompiler.compileModule(profiles)
     assertTrue(!source.includes("eval") && !source.includes("Function("), "no dynamic code in the module")
@@ -72,27 +72,27 @@ describe("Quantity compiled profiles", () => {
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
-    for (const q of [Quantity.parseUnsafe("1234.567 €", V), Quantity.parseUnsafe("-0.5 k€", V)]) {
+    for (const q of [Quantity.decodeUnsafe("1234.567 €", V), Quantity.decodeUnsafe("-0.5 k€", V)]) {
       for (let i = 0; i < profiles.length; i++) strictEqual(write(q, profiles[i]), write(q, twins[i]))
     }
   })
 
   it("refuses an install that does not match the module", () => {
-    const source = QuantityCompiler.compileModule([Quantity.profile(V, Quantity.notations.de)])
+    const source = QuantityCompiler.compileModule([Quantity.codec(V, Quantity.notations.de)])
     assertTrue(source.length > 0)
     // never throws: the wrong number of profiles is a failure
     assertTrue(Result.isFailure(QuantityCompiler.installCompiled([], [undefined])))
   })
 
   it("keeps Indian grouping interpreted", () => {
-    const p = Quantity.profile(V, Quantity.notations.in)
+    const p = Quantity.codec(V, Quantity.notations.in)
     QuantityCompiler.compile(p)
-    strictEqual(write(Quantity.parseUnsafe("1234567.5 €", V), p), "12,34,567.5 €")
+    strictEqual(write(Quantity.decodeUnsafe("1234567.5 €", V), p), "12,34,567.5 €")
   })
 
   it("keeps interpreting where dynamic code is refused", () => {
     const original = globalThis.Function
-    const p = Quantity.profile(V, Quantity.notations.fr)
+    const p = Quantity.codec(V, Quantity.notations.fr)
     try {
       ;(globalThis as any).Function = function() {
         throw new EvalError("refused by policy")
@@ -101,6 +101,6 @@ describe("Quantity compiled profiles", () => {
     } finally {
       ;(globalThis as any).Function = original
     }
-    strictEqual(write(Quantity.parseUnsafe("1234.5 €", V), p), "1 234,5 €")
+    strictEqual(write(Quantity.decodeUnsafe("1234.5 €", V), p), "1 234,5 €")
   })
 })

@@ -6,7 +6,7 @@ import * as fc from "fast-check"
 const EUR = Dimension.make("EUR")
 const euro = Quantity.makeUnit(EUR)
 const finance = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, seat: {}, "1": { "%": -2 } })
-const q = (input: string) => Quantity.parseUnsafe(input, finance)
+const q = (input: string) => Quantity.decodeUnsafe(input, finance)
 const euros = (amount: string, scale = 0) =>
   Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, scale))
 const isQuantityError = (error: unknown): undefined => {
@@ -469,12 +469,12 @@ describe("Quantity operations", () => {
       )
       const fivePercent = Quantity.multiply(q("1000 €"), q("5 %"))
       strictEqual(Quantity.format(fivePercent), "5000 EUR×10^-2")
-      assertTrue(Equal.equals(Quantity.formatWith(Quantity.normalize(fivePercent), finance), Result.succeed("50 €")))
+      assertTrue(Equal.equals(Quantity.encode(Quantity.normalize(fivePercent), finance), Result.succeed("50 €")))
     })
 
     it("toCompact picks the largest vocabulary unit with an amount of at least one", () => {
       const compact = (x: Quantity.Quantity) =>
-        Result.getOrThrow(Quantity.formatWith(Quantity.toCompact(x, finance), finance))
+        Result.getOrThrow(Quantity.encode(Quantity.toCompact(x, finance), finance))
       strictEqual(compact(euros("1500")), "1.5 k€")
       strictEqual(compact(euros("999")), "999 €")
       strictEqual(compact(euros("0.5", 3)), "500 €")
@@ -493,7 +493,7 @@ describe("Quantity operations", () => {
   describe("sumByDimension", () => {
     it("totals each dimension in the unit it first appears in", () => {
       const totals = Quantity.sumByDimension([q("3 €"), q("2 seat"), q("1 k€"), q("1 seat")])
-      deepStrictEqual(totals.map((t) => Result.getOrThrow(Quantity.formatWith(t, finance))), ["1003 €", "3 seat"])
+      deepStrictEqual(totals.map((t) => Result.getOrThrow(Quantity.encode(t, finance))), ["1003 €", "3 seat"])
       deepStrictEqual(Quantity.sumByDimension([]), [])
     })
   })
