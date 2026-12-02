@@ -629,14 +629,13 @@ const TrackDialog = Mount.makeStream(
       let before: HTMLElement | null = isHTMLElement(active) && !focusInside
         ? active
         : null
-      // Where a popup closing as this dialog opened meant to return focus.
-      let returned: HTMLElement | undefined
+      // A popup closing as this dialog opens can't return focus past the inert
+      // page, so this dialog returns it there instead.
       let unwait: (() => void) | undefined
       const wait = () => {
         unwait?.()
-        returned = undefined
         unwait = before === null ? undefined : awaitFinal(before, (back) => {
-          returned = back
+          before = back
         })
       }
       const visited: Array<HTMLElement> = []
@@ -980,12 +979,7 @@ const TrackDialog = Mount.makeStream(
           : byAttribute(rootOf(node), "data-final-focus", popupId)
         if (marked != null && focusable(marked)) return handOff(marked, visible)
         if (away) return
-        const back = [
-          trigger,
-          before,
-          returned,
-          ...[...visited].reverse()
-        ].find((
+        const back = [trigger, before, ...[...visited].reverse()].find((
           element
         ) => element != null && !node.contains(element) && focusable(element))
         handOff(back, visible)

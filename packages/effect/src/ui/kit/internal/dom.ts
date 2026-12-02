@@ -320,7 +320,7 @@ export const focusFinal = (
   if (back !== null && (marked !== null || lost)) {
     const from = activeOf(root)
     focusWith(back, safeRing(back, ringFor(method, from)))
-    if (from !== null && from !== back && activeOf(root) === from) {
+    if (from !== null && activeOf(root) === from) {
       waiting.get(from)?.(back)
     }
   }
