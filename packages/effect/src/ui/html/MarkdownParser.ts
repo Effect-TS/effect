@@ -24,7 +24,7 @@ import * as Option from "../../Option.ts"
 import * as Result from "../../Result.ts"
 import * as Schema from "../../Schema.ts"
 import type * as SchemaIssue from "../../SchemaIssue.ts"
-import { checkOptions, parse, splitFrontmatter, unsupported } from "./internal/markdown.ts"
+import { parse, splitFrontmatter, unsupported } from "./internal/markdown.ts"
 import type * as Markdown from "./Markdown.ts"
 
 /**
@@ -107,6 +107,24 @@ export interface Parsed {
  */
 export interface LenientParsed extends Parsed {
   readonly problems: ReadonlyArray<Problem>
+}
+
+const isStruct = (value: unknown): boolean => Schema.isSchema(value) && "fields" in value
+
+const checkOptions = (options: Options): Options => {
+  for (const [name, schema] of Object.entries(options.islands ?? {})) {
+    if (!isStruct(schema)) {
+      throw new Error(
+        `Island "${name}" in the Markdown options must map to a Schema struct describing its attributes.`
+      )
+    }
+  }
+  if (options.frontmatter !== undefined && !isStruct(options.frontmatter)) {
+    throw new Error(
+      "The `frontmatter` Markdown option must be a Schema struct describing the frontmatter fields."
+    )
+  }
+  return options
 }
 
 const fieldName = (issue: SchemaIssue.Issue): string | undefined => {

@@ -1,5 +1,4 @@
 import * as Option from "../../../Option.ts"
-import * as Schema from "../../../Schema.ts"
 import type * as Markdown from "../Markdown.ts"
 import { isAllowedUrl, unsupportedUrl } from "../Markdown.ts"
 import { entities } from "./markdownEntities.ts"
@@ -20,30 +19,6 @@ export interface Options {
       line: number
     ) => string | undefined)
     | undefined
-}
-
-const isStruct = (value: unknown): boolean => Schema.isSchema(value) && "fields" in value
-
-/** @internal */
-export const checkOptions = <
-  A extends {
-    readonly islands?: Markdown.IslandDefinitions | undefined
-    readonly frontmatter?: unknown
-  }
->(options: A): A => {
-  for (const [name, schema] of Object.entries(options.islands ?? {})) {
-    if (!isStruct(schema)) {
-      throw new Error(
-        `Island "${name}" in the Markdown options must map to a Schema struct describing its attributes.`
-      )
-    }
-  }
-  if (options.frontmatter !== undefined && !isStruct(options.frontmatter)) {
-    throw new Error(
-      "The `frontmatter` Markdown option must be a Schema struct describing the frontmatter fields."
-    )
-  }
-  return options
 }
 
 const frontmatterFence = /^---[ \t]*$/
