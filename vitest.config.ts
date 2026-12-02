@@ -96,7 +96,7 @@ export default defineConfig({
     // The shared cluster storage suite runs MSSQL alongside the other databases.
     ...(mssqlIntegrationTestsDisabled ? { testNamePattern: /^(?!.*SqlMessageStorage > mssql > )/ } : {}),
     projects: [
-      ...project("scripts", "scripts", true, { test: { include: ["codemods/jsdoc.test.ts"] } }),
+      ...project("scripts", "scripts", true, { test: { include: ["**/*.test.ts"] } }),
       // Node reuses workers across effect test files, which skips re-importing
       // the effect module graph for every file.
       ...project("effect", "packages/effect", true, {
