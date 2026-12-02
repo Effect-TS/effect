@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { assertNone, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Logger, Scheduler, Tracer } from "effect"
+import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Logger, References, Scheduler, Tracer } from "effect"
 import { HttpBody, HttpClient, HttpClientResponse } from "effect/http"
 import { OtlpSerialization, OtlpTracer } from "effect/observability"
 import { TestClock } from "effect/testing"
@@ -229,6 +229,28 @@ describe("Tracer", () => {
 
         strictEqual(result, 42)
       }))
+  })
+
+  describe("Effect.fn", () => {
+    it.effect("provides its span and frame to the body and restores the caller's afterwards", () => {
+      const inner = Effect.fn("inner")(function*() {
+        return { span: yield* Effect.currentSpan, frame: yield* References.CurrentStackFrame }
+      })
+      return Effect.gen(function*() {
+        const outerSpan = yield* Effect.currentSpan
+        const outerFrame = yield* References.CurrentStackFrame
+        const { frame, span } = yield* inner()
+
+        strictEqual(span.name, "inner")
+        strictEqual(getParent(span), outerSpan)
+        strictEqual(span.status._tag, "Ended")
+        strictEqual(frame?.name, "inner")
+        strictEqual(frame?.parent?.name, "inner (definition)")
+        strictEqual(frame?.parent?.parent, outerFrame)
+        strictEqual(yield* Effect.currentSpan, outerSpan)
+        strictEqual(yield* References.CurrentStackFrame, outerFrame)
+      }).pipe(Effect.withSpan("outer"))
+    })
   })
 
   describe("ended spans", () => {
