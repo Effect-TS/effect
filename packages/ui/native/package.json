@@ -63,6 +63,7 @@
     "android/src/**/*.java",
     "ios/*.mm",
     "macos/*.mm",
+    "macos/*.swift",
     "EffectUINative.podspec",
     "dist/**/*.js",
     "dist/**/*.js.map",
