@@ -1039,15 +1039,18 @@ export const fanout = <
 > =>
   Layer.effectContext(
     Effect.forEach(layers, (layer) => Layer.build(layer)).pipe(
-      Effect.map((built) =>
-        Context.mergeAll(...built).pipe(
-          Context.add(MessageLog, fanoutAll(built.map(Context.get(MessageLog)))),
-          Context.add(
-            services.Controllables,
-            services.controllablesAll(built.map(Context.get(services.Controllables)))
-          )
+      Effect.map((built) => {
+        const merged = Context.add(
+          Context.mergeAll(...built),
+          MessageLog,
+          fanoutAll(built.map(Context.get(MessageLog)))
         )
-      )
+        // Only the Layers' own, so a log-only fanout keeps the outer Controllables.
+        const controls = built.flatMap((context) => Context.getOrUndefined(context, services.Controllables) ?? [])
+        return controls.length === 0
+          ? merged
+          : Context.add(merged, services.Controllables, services.controllablesAll(controls))
+      })
     )
   ) as any
 

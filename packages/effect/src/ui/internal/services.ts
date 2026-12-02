@@ -34,15 +34,41 @@ export const Controllables: Context.Reference<Registry<any>> = Context.Reference
   { defaultValue: () => noControllables }
 )
 
-/** Offers each root to every one of `all`, and unregisters it in reverse order. @internal */
+// Runs every one in reverse order, then throws the first failure.
+const unregisterAll = (unregisters: ReadonlyArray<() => void>): void => {
+  let failure: { readonly error: unknown } | undefined
+  for (let i = unregisters.length - 1; i >= 0; i--) {
+    try {
+      unregisters[i]()
+    } catch (error) {
+      failure ??= { error }
+    }
+  }
+  if (failure !== undefined) throw failure.error
+}
+
+/**
+ * Offers each root to every one of `all`, and unregisters it in reverse order. A `register` that
+ * throws unregisters the root from the ones before it.
+ *
+ * @internal
+ */
 export const controllablesAll = <Root>(all: ReadonlyArray<Registry<Root>>): Registry<Root> => {
   const active = all.filter((each, i) => each !== noControllables && all.indexOf(each) === i)
   return active.length <= 1 ? active[0] ?? noControllables : {
     register: (root) => {
-      const unregisters = active.map((each) => each.register(root))
-      return () => {
-        for (let i = unregisters.length - 1; i >= 0; i--) unregisters[i]()
+      const unregisters: Array<() => void> = []
+      try {
+        for (const each of active) unregisters.push(each.register(root))
+      } catch (error) {
+        try {
+          unregisterAll(unregisters)
+        } catch {
+          // The register's failure is the one to report.
+        }
+        throw error
       }
+      return () => unregisterAll(unregisters)
     }
   }
 }

@@ -47,7 +47,7 @@ const tool = (roots: Array<BrowserHost.Controllable>, log = MessageLog.makeMemor
     Context.make(MessageLog.MessageLog, log).pipe(Context.add(BrowserHost.Controllables, controls(roots)))
   )
 
-it.effect("MessageLog.fanout offers each root to every Layer's Controllables, until it unmounts", () =>
+it.effect("MessageLog.fanout offers each root to every Layer's Controllables, or the outer one when none has one", () =>
   Effect.gen(function*() {
     const { app } = yield* place()
     const first: Array<BrowserHost.Controllable> = []
@@ -59,6 +59,46 @@ it.effect("MessageLog.fanout offers each root to every Layer's Controllables, un
     )
     expect([first.length, second.length]).toEqual([1, 1])
     yield* Scope.close(scope, Exit.void)
+    expect([first.length, second.length]).toEqual([0, 0])
+
+    const outer: Array<BrowserHost.Controllable> = []
+    yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
+      Effect.provide(MessageLog.fanout([Layer.succeed(MessageLog.MessageLog, MessageLog.makeMemory())])),
+      register(outer)
+    )
+    expect(outer.length).toBe(1)
+  }).pipe(Effect.scoped))
+
+it.effect("a Controllables that throws doesn't leave the others holding the root", () =>
+  Effect.gen(function*() {
+    const { app } = yield* place()
+    const first: Array<BrowserHost.Controllable> = []
+    const second: Array<BrowserHost.Controllable> = []
+    const throwing = (on: "register" | "unregister") =>
+      Layer.succeed(BrowserHost.Controllables, {
+        register: () => {
+          if (on === "register") throw new Error("register")
+          return () => {
+            throw new Error("unregister")
+          }
+        }
+      })
+
+    const failed = yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
+      Effect.provide(MessageLog.fanout([tool(first), throwing("register")])),
+      Effect.scoped,
+      Effect.exit
+    )
+    expect(Exit.isFailure(failed)).toBe(true)
+    expect(first.length).toBe(0)
+
+    const scope = yield* Scope.make()
+    yield* BrowserHost.mountEffect(Counter, {}, app).pipe(
+      Effect.provide(MessageLog.fanout([tool(first), throwing("unregister"), tool(second)])),
+      Scope.provide(scope)
+    )
+    expect([first.length, second.length]).toEqual([1, 1])
+    yield* Effect.exit(Scope.close(scope, Exit.void))
     expect([first.length, second.length]).toEqual([0, 0])
   }).pipe(Effect.scoped))
 
