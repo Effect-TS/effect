@@ -183,9 +183,9 @@ export const Home = Native.component({
       })
   },
   view: (h, model) => {
-    const surface = h.props.backdrop ? {} : { backgroundColor: "white" } as const
+    const backgroundColor = h.props.backdrop ? undefined : "white"
     if (model.showList) {
-      return h.view.style({ flex: 1, paddingTop: 48, ...surface })
+      return h.view.style({ flex: 1, paddingTop: 48, backgroundColor })
         .children(
           h.view.style({
             paddingHorizontal: 12,
@@ -201,7 +201,7 @@ export const Home = Native.component({
       return h.view.style({
         flex: 1,
         paddingTop: 48,
-        ...surface
+        backgroundColor
       }).children(
         h.view.style({
           flexDirection: "row",
@@ -258,7 +258,7 @@ export const Home = Native.component({
       paddingTop: 64,
       paddingHorizontal: 24,
       gap: 20,
-      ...surface
+      backgroundColor
     }).on("pointerDown", pointed("down")).on("pointerUp", pointed("up"))
       .on("pointerMove", pointed("move")).on("click", pointed("click"))
     return screen.children(
@@ -374,7 +374,7 @@ export const About = Native.component({
       paddingTop: 64,
       paddingHorizontal: 24,
       gap: 16,
-      ...(h.props.backdrop ? {} : { backgroundColor: "white" })
+      backgroundColor: h.props.backdrop ? undefined : "white"
     }).children(
       h.text.style({ fontSize: 32, fontWeight: "bold", color: "#1f2937" })
         .children("About"),
