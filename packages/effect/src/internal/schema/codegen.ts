@@ -50,7 +50,12 @@ const addChild = (
   depth: number,
   budget: { remaining: number }
 ): boolean => {
-  if (child.encoding !== undefined || child._tag === "Declaration" || child._tag === "Suspend") {
+  if (
+    child.encoding !== undefined ||
+    child._tag === "Declaration" ||
+    child._tag === "Suspend" ||
+    SchemaAST.getConstructorParser(child) !== undefined
+  ) {
     facts.supported = false
     return false
   }
@@ -153,7 +158,12 @@ const getFacts = (
 
 /** @internal */
 const getEmission = (ast: SchemaAST.AST, depth = 0, local = false): Emission => {
-  if (!local && ast.encoding !== undefined || ast._tag === "Declaration" || ast._tag === "Suspend") {
+  if (
+    !local && ast.encoding !== undefined ||
+    ast._tag === "Declaration" ||
+    ast._tag === "Suspend" ||
+    SchemaAST.getConstructorParser(ast) !== undefined
+  ) {
     return "unsupported"
   }
   const facts = getFacts(ast, depth)
@@ -220,6 +230,7 @@ const propertyNeedsPresenceCheck = (name: PropertyKey, ast: SchemaAST.AST): bool
 
 /** @internal */
 export const shouldCompileParser = (ast: SchemaAST.AST, local = false): boolean => {
+  if (SchemaAST.getConstructorParser(ast) !== undefined) return false
   if (!local && ast.encoding !== undefined) return true
   if (SchemaAST.getConstructorDescriptor(ast) !== undefined) return true
   if (ast.checks !== undefined || getEncodingChecks(ast) !== undefined) return true

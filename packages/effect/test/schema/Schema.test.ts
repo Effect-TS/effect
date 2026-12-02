@@ -7457,6 +7457,20 @@ Expected a value between -2147483648 and 2147483647`
       strictEqual(constructed.value.double(), 10)
     })
 
+    it("make preserves parameter AST shape for combinators inside custom declareConstructor callbacks", () => {
+      const keys = Schema.Literals(["a", "b"])
+      const schema = Schema.declareConstructor<Record<"a" | "b", number>>()(
+        [keys],
+        ([key]) => {
+          const decode = SchemaParser.decodeUnknownEffect(Schema.Record(key as typeof keys, Schema.Number))
+          return (input, _ast, options) => decode(input, options)
+        }
+      )
+
+      deepStrictEqual(schema.make({ a: 1, b: 2 }), { a: 1, b: 2 })
+      deepStrictEqual(schema.makeOption({ a: 1 } as any), Option.none())
+    })
+
     it("make selects the first TaggedClass Union member when the tag is defaulted", () => {
       class A extends Schema.TaggedClass<A>()("A", { a: Schema.String }) {}
       class B extends Schema.TaggedClass<B>()("B", { a: Schema.String }) {}

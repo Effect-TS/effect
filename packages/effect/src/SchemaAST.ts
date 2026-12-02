@@ -839,20 +839,9 @@ export const Declaration: new(
               default:
                 return parameter
             }
-            const parser = compile(parameter)
-            const run: DeclarationRun = () => (input, _, options) =>
-              parser(input, options) as Effect.Effect<unknown, SchemaIssue.Issue>
-            // Key by `run` so AST copies (e.g. annotate / check) still project
-            // to `parameter`'s decoded type in `toType`.
-            constructorStandIns.set(run, parameter)
-            return new Declaration(
-              [],
-              run,
-              undefined,
-              undefined,
-              undefined,
-              parameter.context
-            )
+            const proxy = copy(parameter, {})
+            constructorProxies.set(proxy, { ast: parameter, parser: compile(parameter) })
+            return proxy
           })
       )
       try {
@@ -4766,7 +4755,18 @@ function canReuse(root: AST, edge: Suspend["thunk"]): boolean {
 }
 
 const types = new WeakMap<AST, AST>()
-const constructorStandIns = new WeakMap<DeclarationRun, AST>()
+const constructorProxies = new WeakMap<AST, { readonly ast: AST; readonly parser: SchemaParser.Parser }>()
+
+/** @internal */
+export function getConstructorParser(ast: AST): SchemaParser.Parser | undefined {
+  const direct = constructorProxies.get(ast)
+  if (direct !== undefined) return direct.parser
+  if (ast.encoding === undefined) {
+    const owner = bodyOwners.get(ast)
+    if (owner !== undefined) return constructorProxies.get(owner)?.parser
+  }
+  return undefined
+}
 const reversed = new WeakMap<AST, AST>()
 const encoded = new WeakSet<AST>()
 const reprojected = new WeakSet<AST>()
@@ -4838,16 +4838,8 @@ function projectOwner<A extends AST>(ast: A, project: (ast: A) => AST): A | unde
 function projectType<A extends AST>(ast: A): A {
   const owned = projectOwner(ast, stripEncoding)
   if (owned) return owned
-  if (isDeclaration(ast)) {
-    const original = constructorStandIns.get(ast.run)
-    if (original !== undefined) {
-      let out = stripEncoding(original)
-      if (ast.annotations !== undefined) out = annotate(out, ast.annotations)
-      if (ast.checks !== undefined) out = appendChecks(out, ast.checks)
-      if (ast.context !== out.context) out = replaceContext(out, ast.context)
-      return out as A
-    }
-  }
+  const proxy = constructorProxies.get(ast)
+  if (proxy !== undefined) return stripEncoding(proxy.ast) as A
   if (isSuspend(ast)) return (flippedThunks.get(ast.thunk)?.project(ast) ?? ast.recur(stripEncoding)) as A
   const type = ("recur" in ast ? ast.recur(stripEncoding) : ast) as A
   if ("encodingChecks" in type && type.encodingChecks) {
