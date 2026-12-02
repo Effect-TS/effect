@@ -89,4 +89,13 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     "A pointer pick's dialog focuses an autofocus checkbox without a ring and a text field with one",
     initial
   )
+
+  await page.goto(url + "menu.html")
+  await page.locator("#menu").click()
+  await page.getByRole("menuitem", { name: "More" }).click()
+  await page.getByRole("menuitem", { name: "Cherry" }).click()
+  await page.locator("#close").click()
+  await page.waitForTimeout(100)
+  const nested = await page.evaluate(() => document.activeElement.id)
+  expect(nested === "menu", "A submenu pick's dialog gives focus back to the root trigger", nested)
 }, { root: import.meta.dirname })

@@ -268,9 +268,10 @@ import { type Attributed, attrOf, flag, idOf, noSelect, withStyle, withTokens } 
 import { blockers } from "./internal/blocker.ts"
 import {
   activeOf,
-  blockedReturnOf,
-  blockedSince,
+  type BlockedReturns,
   byAttribute,
+  collectBlockedReturns,
+  deepest,
   focusable,
   focusedOf,
   isElement,
@@ -627,10 +628,23 @@ const TrackDialog = Mount.makeStream(
       let lastFocused: HTMLElement | null = focusInside
         ? active as HTMLElement
         : null
-      let before: HTMLElement | null = isHTMLElement(active) && !focusInside
-        ? active
-        : null
-      let openedAt = blockedSince()
+      // The element inside an open shadow root, not its host, since a popup
+      // there records its blocked return from that element.
+      const beforeOf = (focused: Element | null): HTMLElement | null => {
+        const inner = deepest(focused)
+        return isHTMLElement(inner) && !node.contains(focused) ? inner : null
+      }
+      let before = focusInside ? null : beforeOf(active)
+      // Collect until the next frame because a menubar may restore focus in a
+      // later microtask. Stop on reopen to exclude stale targets, and on disposal
+      // because a removed iframe may never run the frame callback.
+      let returns: BlockedReturns | undefined
+      const collectBlocked = () => {
+        returns?.stop()
+        returns = before === null ? undefined : collectBlockedReturns(before)
+        if (returns !== undefined) frame(returns.stop)
+      }
+      collectBlocked()
       const visited: Array<HTMLElement> = []
       let moves = 0
       let handoff = false
@@ -972,10 +986,9 @@ const TrackDialog = Mount.makeStream(
           : byAttribute(rootOf(node), "data-final-focus", popupId)
         if (marked != null && focusable(marked)) return handOff(marked, visible)
         if (away) return
-        // A menu item that opened this dialog couldn't return focus to its
-        // menu's trigger, because this dialog made the page inert first.
-        const blocked = blockedReturnOf(before, openedAt)
-        const back = [trigger, before, blocked, ...[...visited].reverse()].find((
+        // A popup item that opened this dialog couldn't return focus to its
+        // trigger, because this dialog made the page inert first.
+        const back = [trigger, before, ...returns?.backs ?? [], ...[...visited].reverse()].find((
           element
         ) => element != null && !node.contains(element) && focusable(element))
         handOff(back, visible)
@@ -1040,10 +1053,8 @@ const TrackDialog = Mount.makeStream(
           page.takeRecords()
           added = new WeakSet()
           const focused = focusedNow()
-          if (isHTMLElement(focused) && !node.contains(focused)) {
-            before = focused
-          }
-          openedAt = blockedSince()
+          before = beforeOf(focused) ?? before
+          collectBlocked()
           opening(focused, ringFor(current.openMethod, focused))
         }
         transition.follow(previous, next)
@@ -1097,6 +1108,7 @@ const TrackDialog = Mount.makeStream(
         () =>
           Effect.sync(() => {
             controller.abort()
+            returns?.stop()
             observer.disconnect()
             page.disconnect()
             release?.()

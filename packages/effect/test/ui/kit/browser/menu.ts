@@ -7,16 +7,17 @@ const items = [
   { value: "apple", label: "Apple" },
   { value: "banana", label: "Banana" }
 ]
+const more = [{ value: "cherry", label: "Cherry" }]
 
 const Message = UiSchema.TaggedEnum({
   Toggled: {
-    which: Schema.Literals(["menu", "combobox"]),
+    which: Schema.Literals(["menu", "more", "combobox"]),
     open: Schema.Boolean
   },
   Picked: { value: Schema.NullOr(Schema.String) },
   Highlighted: { value: Schema.NullOr(Schema.String) }
 })
-const toggle = (which: "menu" | "combobox") => ({
+const toggle = (which: "menu" | "more" | "combobox") => ({
   RequestedOpen: () => Message.Toggled({ which, open: true }),
   RequestedClose: () => Message.Toggled({ which, open: false })
 })
@@ -28,13 +29,14 @@ const Page = Html.component({
   props: Schema.Struct({ decline: Schema.Boolean }),
   model: Schema.Struct({
     menu: Schema.Boolean,
+    more: Schema.Boolean,
     combobox: Schema.Boolean,
     picked: Schema.NullOr(Schema.String),
     highlighted: Schema.NullOr(Schema.String)
   }),
   message: Message
 }).make({
-  init: () => ({ menu: false, combobox: false, picked: null, highlighted: null }),
+  init: () => ({ menu: false, more: false, combobox: false, picked: null, highlighted: null }),
   update: {
     Toggled: ($, { open, which }) => $.evolve({ [which]: open && !$.props.decline }),
     Picked: ($, { value }) => $.evolve({ picked: value }),
@@ -43,7 +45,7 @@ const Page = Html.component({
   view: (h, model) =>
     h.div(
       Menu(h, {
-        props: { open: model.menu, items },
+        props: { open: model.menu, items: [...items, { value: "more", label: "More" }] },
         onEmit: {
           ...toggle("menu"),
           // A pick opens a dialog, as an item such as "Rename…" does.
@@ -59,7 +61,26 @@ const Page = Html.component({
             ),
             menu.positioner(h.div).children(
               menu.popup(h.div.class("popup")).children(
-                ...items.map(({ label, value }) => menu.item({ element: h.div, value }).children(label))
+                ...items.map(({ label, value }) => menu.item({ element: h.div, value }).children(label)),
+                Menu(h, {
+                  props: { open: model.more, items: more, parentItem: "more" },
+                  onEmit: {
+                    ...toggle("more"),
+                    Picked: ({ value }) => Message.Picked({ value }),
+                    Highlighted: ignored,
+                    RequestedQuery: ignored,
+                    Settled: ignored
+                  },
+                  view: (submenu) =>
+                    h.div(
+                      menu.item({ element: submenu.submenuTrigger(h.div), value: "more" }).children("More"),
+                      submenu.positioner(h.div).children(
+                        submenu.popup(h.div.class("popup")).children(
+                          ...more.map(({ label, value }) => submenu.item({ element: h.div, value }).children(label))
+                        )
+                      )
+                    )
+                })
               )
             )
           )

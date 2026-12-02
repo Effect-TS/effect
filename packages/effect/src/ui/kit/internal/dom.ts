@@ -155,7 +155,7 @@ export const focusWith = (
 export const focusableSelector =
   "a[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]:not([contenteditable=\"false\"])"
 
-const deepest = (active: Element | null): Element | null => {
+export const deepest = (active: Element | null): Element | null => {
   while (active?.shadowRoot?.activeElement != null) {
     active = active.shadowRoot.activeElement
   }
@@ -316,30 +316,32 @@ export const focusFinal = (
     focusWith(back, safeRing(back, ringFor(method, from)))
     // A modal dialog opened in the same render already made the page inert.
     if (from !== null && from !== back && activeOf(root) === from) {
-      blockedReturns.set(from, { back, at: ++blockedCount })
+      for (const collector of collectors) {
+        if (collector.from === from) collector.backs.push(back)
+      }
     }
   }
 }
 
-// Where `focusFinal` sent focus from an element but couldn't move it.
-const blockedReturns = new WeakMap<Element, { back: HTMLElement; at: number }>()
-let blockedCount = 0
+const collectors = new Set<{
+  readonly from: Element
+  readonly backs: Array<HTMLElement>
+}>()
 
-/** Marks a dialog opening, for `blockedReturnOf`. */
-export const blockedSince = (): number => blockedCount
+export interface BlockedReturns {
+  readonly backs: ReadonlyArray<HTMLElement>
+  readonly stop: () => void
+}
 
 /**
- * Where a closing popup meant to return focus from `element` after `since`,
- * when a modal dialog opened in the same render kept it there. The dialog
- * returns focus there on close instead. Reading leaves the entry for other
- * dialogs of that opening; `since` keeps later openings from using it.
+ * Collects popup focus targets blocked by an opening modal dialog making the
+ * page inert. The dialog uses these targets when it closes. Call `stop` to
+ * stop collecting; the collected targets remain available in `backs`.
  */
-export const blockedReturnOf = (
-  element: Element | null,
-  since: number
-): HTMLElement | null => {
-  const blocked = element === null ? undefined : blockedReturns.get(element)
-  return blocked !== undefined && blocked.at > since ? blocked.back : null
+export const collectBlockedReturns = (from: Element): BlockedReturns => {
+  const collector = { from, backs: [] }
+  collectors.add(collector)
+  return { backs: collector.backs, stop: () => collectors.delete(collector) }
 }
 
 type StyleName = Exclude<
