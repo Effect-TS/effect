@@ -2,10 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { readdirSync, readFileSync } from "node:fs"
 import { modules } from "./components.ts"
 
-const kit = new URL(
-  "../../../../../packages/effect/src/ui/kit/",
-  import.meta.url
-)
+const kit = new URL("./", import.meta.resolve("effect/ui/kit"))
 
 const app = new URL("../", import.meta.url)
 

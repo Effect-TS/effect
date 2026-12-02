@@ -17,7 +17,7 @@
     "circular": "node scripts/circular.mjs",
     "test": "vitest",
     "test-cluster": "vitest run --project cluster-integration",
-    "test-ui": "vitest run --project effect --project effect-isolated test/ui/ --max-concurrency=10 && vitest run --project '@effect/ui-*' --project 'examples/ui/*' --max-concurrency=10",
+    "test-ui": "vitest run --project effect --project effect-isolated test/ui/ --max-concurrency=10 && vitest run --project '@effect/ui-*' --project 'examples/ui*' --max-concurrency=10",
     "doctest": "vitest --config vitest.docs.ts",
     "coverage": "vitest --coverage",
     "check": "effect-tsgo tsrs -b tsconfig.json",

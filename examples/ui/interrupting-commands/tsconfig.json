@@ -1,30 +1,12 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "extends": "../../../tsconfig.base.json",
+  "extends": "../tsconfig.base.json",
   "references": [
-    {
-      "path": "../../../packages/effect"
-    },
-    {
-      "path": "../../../packages/ui/devtools"
-    },
-    {
-      "path": "../../../packages/vitest"
-    }
-  ],
-  "include": [
-    "src/**/*.ts",
-    "vite.config.ts"
+    { "path": "../../../packages/effect" },
+    { "path": "../../../packages/ui/devtools" },
+    { "path": "../../../packages/vitest" }
   ],
   "compilerOptions": {
-    "rootDir": ".",
-    "noEmit": true,
-    "types": [
-      "vite/client"
-    ],
-    "declaration": false,
-    "declarationMap": false,
-    "composite": false,
-    "incremental": false
+    "types": ["vite/client"]
   }
 }

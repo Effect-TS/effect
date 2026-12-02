@@ -41,12 +41,6 @@ const project = (
   return [merged]
 }
 
-// The Effect UI example apps keep their tests beside their sources.
-const uiExample = (name: string, test: ViteUserConfig["test"] = {}) =>
-  project(`examples/ui/${name}`, `examples/ui/${name}`, isNode && uiTestsEnabled, {
-    test: { include: ["src/**/*.test.ts"], ...test }
-  })
-
 export const exclude = [
   "**/.*/**",
   "**/node_modules/**",
@@ -182,19 +176,10 @@ export default defineConfig({
         root: "examples/ui/native-macos",
         plugins: [NativeVitest.plugin({ platform: "macos" })]
       }),
-      ...uiExample("auth"),
-      ...uiExample("canvas-art"),
-      ...uiExample("counter"),
-      ...uiExample("counters"),
-      ...uiExample("domains"),
-      ...uiExample("file-preview"),
-      ...uiExample("interrupting-commands"),
-      ...uiExample("launch"),
-      ...uiExample("routing"),
-      ...uiExample("routing-tui", { execArgv: ["--experimental-ffi"] }),
-      ...uiExample("snake"),
-      ...uiExample("snake-tui", { execArgv: ["--experimental-ffi"] }),
-      ...uiExample("web-components"),
+      // The example apps keep their tests beside their sources. The terminal ones run OpenTUI.
+      ...project("examples/ui", "examples/ui", isNode && uiTestsEnabled, {
+        test: { include: ["*/src/**/*.test.ts"], execArgv: ["--experimental-ffi"] }
+      }),
       ...project("@effect/platform-browser", "packages/platform/browser", true, {
         test: {
           environment: "happy-dom",

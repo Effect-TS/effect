@@ -47,7 +47,7 @@ The native examples need a device toolchain and have their own READMEs.
 Most examples keep Vitest suites beside their sources. Run one example's suite from the repository root:
 
 ```sh
-pnpm vitest run --project examples/ui/routing
+pnpm vitest run --project examples/ui examples/ui/routing/
 ```
 
 `pnpm test-ui` runs all of them with the effect/ui suites. Two examples also have browser checks that need Playwright's browsers (`pnpm exec playwright install`): `pnpm --filter virtual-list check-history` and `pnpm --filter interrupting-commands check-devtools`.
