@@ -47,9 +47,9 @@
  * swallowed.
  *
  * The landing place comes from the pointer's position against the other
- * rows' midpoints, anywhere over the list, padding and gaps included. A
- * release outside the list, Escape, a cancelled pointer or the window losing
- * focus cancels. Near an edge of a scrolling ancestor or the viewport, the
+ * rows' midpoints, anywhere the list shows, padding and gaps included. A
+ * release where the list is clipped or covered, or outside it, Escape, a
+ * cancelled pointer or the window losing focus cancels. Near an edge of a scrolling ancestor or the viewport, the
  * pointer scrolls it.
  *
  * The dragged row gets `--sortable-drag-x` and `--sortable-drag-y`, how far

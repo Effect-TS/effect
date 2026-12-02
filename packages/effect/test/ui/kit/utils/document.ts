@@ -141,7 +141,9 @@ export const focusVisibility = Effect.acquireRelease(
 /**
  * Lays elements out for pointer hit tests, which happy-dom can't compute.
  * `place` sets an element's box, and `elementFromPoint` returns the
- * innermost placed element containing the point.
+ * innermost placed element containing the point. `elementsFromPoint` returns
+ * every placed element containing it, later in the document first, as an
+ * unpositioned layout paints them.
  */
 export const layout = Effect.acquireRelease(
   Effect.sync(() => {
@@ -160,6 +162,10 @@ export const layout = Effect.acquireRelease(
       }
       return found
     }
+    document.elementsFromPoint = (x, y) =>
+      Array.from(placed).filter((element) => element.isConnected && contains(element, x, y)).sort((a, b) =>
+        a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? 1 : -1
+      )
     return (
       element: Element,
       left: number,
@@ -172,7 +178,11 @@ export const layout = Effect.acquireRelease(
       placed.add(element)
     }
   }),
-  () => Effect.sync(() => delete (document as { elementFromPoint?: unknown }).elementFromPoint)
+  () =>
+    Effect.sync(() => {
+      delete (document as { elementFromPoint?: unknown }).elementFromPoint
+      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
+    })
 )
 
 /** One pointer event of a drag, sent to `target` and bubbling. */

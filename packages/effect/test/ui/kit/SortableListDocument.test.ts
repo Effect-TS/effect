@@ -347,5 +347,65 @@ describe("SortableList in a document", { concurrent: false }, () => {
       assert.isFalse(itemB.hasAttribute("data-dragging"))
       assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
       assert.deepStrictEqual(root.model()?.second, ["x", "y"])
+
+      // A move with no button down means the document missed the release, so
+      // the drag cancels rather than dropping where it last landed.
+      pointer(itemB, "pointerdown", 250, 220, "mouse")
+      pointer(itemB, "pointermove", 250, 310, "mouse")
+      yield* tick
+      assert.strictEqual(byId("first-c").getAttribute("data-drop-position"), "after")
+      document.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          isPrimary: true,
+          pointerId: 1,
+          pointerType: "mouse",
+          buttons: 0,
+          clientX: 250,
+          clientY: 310
+        })
+      )
+      yield* tick
+      assert.isFalse(itemB.hasAttribute("data-dragging"))
+      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
+
+      // Escape cancels, and the release that follows doesn't pick the row up.
+      const handleB = byId("first-handle-b")
+      pointer(handleB, "pointerdown", 150, 220)
+      pointer(handleB, "pointermove", 150, 310)
+      yield* tick
+      assert.isTrue(itemB.hasAttribute("data-dragging"))
+      handleB.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+      )
+      yield* tick
+      assert.isFalse(itemB.hasAttribute("data-dragging"))
+      pointer(handleB, "pointerup", 150, 310)
+      handleB.dispatchEvent(
+        new PointerEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          detail: 1,
+          pointerType: "touch"
+        })
+      )
+      yield* tick
+      assert.isFalse(itemB.hasAttribute("data-moving"))
+      assert.strictEqual(handleB.getAttribute("aria-pressed"), "false")
+      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
+
+      // A release where something else covers the list, such as a footer
+      // below the list's scrolling column, cancels.
+      const footer = document.body.appendChild(document.createElement("footer"))
+      yield* Effect.addFinalizer(() => Effect.sync(() => footer.remove()))
+      place(footer, 100, 300, 200, 60)
+      pointer(itemB, "pointerdown", 250, 220, "mouse")
+      pointer(footer, "pointermove", 250, 310, "mouse")
+      yield* tick
+      assert.isTrue(itemB.hasAttribute("data-dragging"))
+      assert.isFalse(byId("first-c").hasAttribute("data-drop-position"))
+      pointer(footer, "pointerup", 250, 310, "mouse")
+      yield* tick
+      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
     }).pipe(Effect.scoped))
 })
