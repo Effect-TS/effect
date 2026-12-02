@@ -65,7 +65,13 @@
  * dropping below two ends tap expansion; hover or keyboard focus can
  * still hold the stack open. Tapping a button, link, form control or
  * element marked `data-swipe-ignore` doesn't expand it, nor does tapping a
- * toast whose root is marked.
+ * toast whose root is marked. With `tapExpands: "any"`, any tap in the
+ * viewport expands it, as a phone's mouse events after a tap expand sonner's:
+ * one on a control too (the stack stays open after the control's toast
+ * closes, while two or more show), one on a lone toast, which stays open,
+ * its timer paused, until a tap outside or it closes, and a pen's. Then only
+ * a tap outside, lifted within 6px of its press, ends tap expansion: a finger
+ * that scrolls the page or drags outside keeps the stack open.
  *
  * `data-behind` marks the content of every toast but the front one.
  * `data-limited` marks a toast past the provider's `limit`, which is also
@@ -304,6 +310,10 @@ export interface ToastItem extends ToastData {
  * - `swipeDistance`: dismissal distance in px, 40 by default.
  * - `swipeVelocity`: release speed threshold in px/ms (default 0.5).
  *   Dismisses below `swipeDistance` after at least 10px of movement.
+ * - `tapExpands`: which taps expand the stack, as the module's overview
+ *   describes. `"stack"` (the default): a tap on a toast,
+ *   not on a control, while two or more show. `"any"`: any tap in the
+ *   viewport, a control's and a lone toast's too.
  *
  * @stability unstable
  * @category schemas
@@ -315,7 +325,8 @@ export const ToastProviderProps = Schema.Struct({
   topLayer: Schema.optional(Schema.Boolean),
   swipeDirections: Schema.optional(Schema.Array(SwipeDirection)),
   swipeDistance: Schema.optional(Schema.Number),
-  swipeVelocity: Schema.optional(Schema.Number)
+  swipeVelocity: Schema.optional(Schema.Number),
+  tapExpands: Schema.optional(Schema.Literals(["stack", "any"]))
 })
 
 /**
@@ -563,14 +574,15 @@ const TrackViewport = Mount.makeStream(
       empty: Schema.Boolean,
       hovering: Schema.Boolean,
       tapped: Schema.Boolean,
-      topLayer: Schema.Boolean
+      topLayer: Schema.Boolean,
+      tapAnywhere: Schema.Boolean
     }
   },
   (node: HTMLElement, args, changes) =>
     Stream.callback<ViewportFact>((queue) =>
       Effect.gen(function*() {
         const document = node.ownerDocument
-        let { empty, hovering, tapped, topLayer } = args
+        let { empty, hovering, tapAnywhere, tapped, topLayer } = args
         // WebKit's click lacks pointerType. Keep the touch press until movement
         // reaches the swipe threshold.
         let press: PointerEvent | undefined
@@ -683,20 +695,53 @@ const TrackViewport = Mount.makeStream(
         }
         // listenTrees includes the viewport's tree, so a closed shadow root
         // cannot hide an inside touch.
+        // With `tapExpands: "any"`, a pen's tap counts as a finger's, and only
+        // a tap outside, lifted within the swipe slop, ends tap expansion: a
+        // finger that scrolls the page (its pointer cancelled) or drags keeps
+        // it, as sonner's stack stays open until a tap elsewhere.
+        let outside: PointerEvent | undefined
+        const tapping = (event: PointerEvent) =>
+          event.pointerType === "touch" || (tapAnywhere && event.pointerType === "pen")
         const onPointerDown = (event: PointerEvent) => {
-          press = event.pointerType === "touch" ? event : undefined
+          press = tapping(event) ? event : undefined
+          outside = undefined
           if (press && tapped && !event.composedPath().includes(node)) {
+            if (tapAnywhere) {
+              outside = press
+              return
+            }
             tapped = false
             Queue.offerUnsafe(queue, "TouchedOutside")
           }
         }
+        const onOutsideMove = (event: PointerEvent) => {
+          if (
+            outside !== undefined && event.pointerId === outside.pointerId &&
+            Math.max(
+                Math.abs(event.clientX - outside.clientX),
+                Math.abs(event.clientY - outside.clientY)
+              ) >= axisLockSlop
+          ) outside = undefined
+        }
+        const onOutsideEnd = (event: PointerEvent) => {
+          if (outside === undefined || event.pointerId !== outside.pointerId) return
+          const lifted = event.type === "pointerup"
+          if (lifted) onOutsideMove(event)
+          if (lifted && outside !== undefined && tapped) {
+            tapped = false
+            Queue.offerUnsafe(queue, "TouchedOutside")
+          }
+          outside = undefined
+        }
         // Inspect the path because event.target can hide a shadow-hosted control.
-        // Excluding controls keeps dismissals from expanding the stack.
+        // Excluding controls keeps dismissals from expanding the stack, unless
+        // any tap expands it.
         const onClick = (event: MouseEvent) => {
           const path = event.composedPath()
           if (
             press && !tapped &&
-            !path.slice(0, path.indexOf(node)).some((target) => isElement(target) && target.matches(noSwipe))
+            (tapAnywhere ||
+              !path.slice(0, path.indexOf(node)).some((target) => isElement(target) && target.matches(noSwipe)))
           ) Queue.offerUnsafe(queue, "TappedViewport")
         }
         const onPointerMove = (event: PointerEvent) => {
@@ -737,6 +782,9 @@ const TrackViewport = Mount.makeStream(
               capture: true,
               signal
             })
+            listenTrees(node, "pointermove", onOutsideMove, { capture: true, signal })
+            listenTrees(node, "pointerup", onOutsideEnd, { capture: true, signal })
+            listenTrees(node, "pointercancel", onOutsideEnd, { capture: true, signal })
             node.addEventListener("pointermove", onPointerMove, { signal })
             node.addEventListener("click", onClick, { signal })
             node.addEventListener("focusin", onFocusIn, { signal })
@@ -754,6 +802,7 @@ const TrackViewport = Mount.makeStream(
             empty = next.empty
             hovering = next.hovering
             tapped = next.tapped
+            tapAnywhere = next.tapAnywhere
             if (next.topLayer !== topLayer) {
               topLayer = next.topLayer
               unkeep()
@@ -849,10 +898,21 @@ const timer = ($: ProviderUpdate, entry: Entry) =>
     ? (pausedBy($.model) ? [] : [wait(entry, $.props)])
     : [stop(entry.id)]
 
+// With `tapExpands: "any"`, a tap on a lone toast holds it open until a tap
+// outside or it closes. A stack dropping to one still ends tap expansion, as
+// does a tap whose own report comes after the close it led to, that toast
+// still leaving.
+const alone = (props: ToastProviderProps, before: ToastProviderModel, model: ToastProviderModel) =>
+  props.tapExpands === "any" && !stacked(props, before.toasts) &&
+  model.toasts.length === 1 && model.toasts[0]!.transition !== "ending"
+
 // Clear tap expansion when fewer than two non-closing toasts fit within limit,
-// then pause or restart timers when the combined pause state changes.
+// but for a lone tapped toast, then pause or restart timers when the combined
+// pause state changes.
 const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
-  const next = model.tapped && !stacked($.props, model.toasts) ? UiStruct.evolve(model, { tapped: false }) : model
+  const next = model.tapped && !stacked($.props, model.toasts) && !alone($.props, $.model, model)
+    ? UiStruct.evolve(model, { tapped: false })
+    : model
   const step = $.set(next)
   const paused = pausedBy($.model)
   if (!paused && pausedBy(next)) {
@@ -1109,7 +1169,8 @@ export const ToastProvider = Html.component({
             empty,
             hovering: model.hovering,
             tapped: model.tapped,
-            topLayer
+            topLayer,
+            tapAnywhere: p.props.tapExpands === "any"
           }).pipe(
             Mount.map((fact) => ToastProviderMessage[fact]())
           )
