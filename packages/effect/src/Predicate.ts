@@ -747,23 +747,35 @@ export function isPropertyKey(u: unknown): u is PropertyKey {
  *
  * **When to use**
  *
- * Use when you need a `Predicate` guard to narrow an `unknown` value to a
- * callable function.
+ * Use when narrowing a union that includes a known function type.
  *
  * **Details**
  *
  * Uses `typeof input === "function"`.
  *
- * **Example** (Guarding functions)
+ * **Gotchas**
+ *
+ * - Guarding an `unknown` value narrows it to the global `Function` type, so
+ *   calling it returns `any`. With type-aware lint rules enabled, the call
+ *   triggers `no-unsafe-call` and assigning the result triggers
+ *   `no-unsafe-assignment`.
+ * - ES class constructors also pass this guard, but throw a `TypeError` when
+ *   called without `new`.
+ *
+ * **Example** (Narrowing a union containing a function)
  *
  * ```ts import.meta.vitest
  * import { Predicate } from "effect"
  *
- * const data: unknown = () => 1
- *
- * if (Predicate.isFunction(data)) {
- *   data() // => 1
+ * function format(value: string | ((n: number) => string)) {
+ *   if (Predicate.isFunction(value)) {
+ *     return value(1) // inferred as string
+ *   }
+ *   return value
  * }
+ *
+ * format((n) => `#${n}`) // => "#1"
+ * format("static") // => "static"
  * ```
  *
  * @see {@link isObjectKeyword}
