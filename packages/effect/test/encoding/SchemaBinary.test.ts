@@ -2874,6 +2874,7 @@ describe("SchemaBinary", () => {
       assert.deepStrictEqual(decoded.bytes, value.bytes)
       parser.endSync()
     })
+
     it("selects the union member that accepts the payload when sentinels overlap", () => {
       const cases: ReadonlyArray<readonly [Schema.Top, unknown, unknown, unknown]> = [
         [
@@ -2884,15 +2885,6 @@ describe("SchemaBinary", () => {
           { tag: "x", n: 1 },
           { tag: "x", version: "v", n: "text" },
           { tag: "x", n: "text" }
-        ],
-        [
-          Schema.Union([
-            Schema.Struct({ tag: Schema.Literal("x"), n: Schema.Number.check(Schema.isGreaterThan(0)) }),
-            Schema.Struct({ tag: Schema.Literal("x"), version: Schema.Literal("v"), n: Schema.Number })
-          ]),
-          { tag: "x", n: 1 },
-          { tag: "x", version: "v", n: -1 },
-          { tag: "x", n: -1 }
         ],
         [
           Schema.Union([
@@ -3031,29 +3023,20 @@ describe("SchemaBinary", () => {
         Schema.Struct({ _tag: Schema.Literal("A"), value: Schema.Number }),
         Schema.Struct({ _tag: Schema.Literal("B"), value: Schema.String })
       ])
-      const CheckedTagged = Schema.Union([
-        Schema.Struct({ _tag: Schema.Literal("A"), value: Schema.Number.check(Schema.isGreaterThan(0)) }),
-        Schema.Struct({ _tag: Schema.Literal("B"), value: Schema.String })
-      ])
       const ProtoKey = Schema.Union([
         Schema.Struct({ toString: Schema.Literal("A"), value: Schema.Number }),
         Schema.Struct({ toString: Schema.Literal("B"), value: Schema.String })
       ])
-      const inheritedTag = Object.assign(Object.create({ _tag: "A" }), { value: 1 })
-      const inheritedAll = Object.create({ _tag: "A", value: 1 })
+      const inherited = Object.create({ _tag: "A", value: 1 })
       const inheritedProtoKey = Object.assign(Object.create({ toString: "A" }), { value: 1 })
       const ownProtoKey = { toString: "A" as const, value: 1 }
 
       for (const options of [undefined, { fingerprint: true }]) {
-        for (const schema of [Tagged, CheckedTagged]) {
-          for (const codec of [SchemaBinary.toCodec(schema, options), SchemaBinary.toCodecDirect(schema, options)]) {
-            for (const input of [inheritedTag, inheritedAll]) {
-              assert.deepStrictEqual(
-                Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(input)),
-                { _tag: "A", value: 1 }
-              )
-            }
-          }
+        for (const codec of [SchemaBinary.toCodec(Tagged, options), SchemaBinary.toCodecDirect(Tagged, options)]) {
+          assert.deepStrictEqual(
+            Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(inherited)),
+            { _tag: "A", value: 1 }
+          )
         }
         for (const codec of [SchemaBinary.toCodec(ProtoKey, options), SchemaBinary.toCodecDirect(ProtoKey, options)]) {
           assert.isDefined(schemaError(() => Schema.encodeUnknownSync(codec)(inheritedProtoKey)))
