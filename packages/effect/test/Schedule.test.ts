@@ -88,25 +88,12 @@ describe("Schedule", () => {
           const fast = Schedule.while(Schedule.spaced(fastDelay), ({ input }) => input !== "stop fast")
           const slow = Schedule.spaced(slowDelay).pipe(Schedule.upTo({ times: 3 }))
           const schedule = Schedule.min(side === "left" ? [fast, slow] : [slow, fast])
-          const step = yield* Schedule.toStep(schedule)
 
           assert.deepStrictEqual(
-            [yield* step(0, "run"), yield* step(10, "stop fast"), yield* step(110, "run")],
-            [
-              [fastDelay, fastDelay],
-              [slowDelay, slowDelay],
-              [slowDelay, slowDelay]
-            ]
+            yield* runDelays(schedule, ["run", "stop fast", "run", "run"]),
+            [fastDelay, slowDelay, slowDelay, Duration.zero]
           )
-
-          const done = yield* Pull.catchDone(
-            step(210, "run").pipe(Effect.as(undefined)),
-            Effect.succeed
-          )
-          assert.deepStrictEqual(done, Duration.zero)
-
-          const freshStep = yield* Schedule.toStep(schedule)
-          assert.deepStrictEqual(yield* freshStep(0, "run"), [fastDelay, fastDelay])
+          assert.deepStrictEqual(yield* runDelays(schedule, ["run"]), [fastDelay])
         })
     )
   })
