@@ -37,18 +37,6 @@ const lookups = Users.use((users) => users.lookups)
 
 const rename = (id: number, name: string) => Users.use((users) => users.save(id, name))
 
-// Every test starts with the fixtures in its store
-const seed = Users.use((users) => Effect.forEach(fixtures, ([id, name]) => users.save(id, name), { discard: true }))
-
-// What each test asked the backend, in its output
-const report = Effect.flatMap(lookups, (count) => Effect.logDebug(`${count} lookups`))
-
-// No test may log a warning or worse
-const noWarnings = Effect.flatMap(TestLogger.entries, (entries) => {
-  const warnings = entries.filter((entry) => LogLevel.isGreaterThanOrEqualTo(entry.level as LogLevel.LogLevel, "Warn"))
-  return warnings.length === 0 ? Effect.void : Effect.die(new Error(`logged: ${warnings[0].message}`))
-})
-
 // Many keys: only when asked for
 const notStressing = Effect.map(
   Effect.gen(function*() {
@@ -78,11 +66,23 @@ export default Test.register(function*() {
     concurrency: "unbounded",
     timeout: "5 seconds"
   })(function*() {
-    yield* Test.beforeEach(seed)
+    // every test starts with the fixtures in its store
+    yield* Test.beforeEach(Effect.gen(function*() {
+      const users = yield* Users
+      for (const [id, name] of fixtures) yield* users.save(id, name)
+    }))
 
-    yield* Test.afterEach(report)
+    // what each test asked the backend, in its output
+    yield* Test.afterEach(Effect.gen(function*() {
+      yield* Effect.logDebug(`${yield* lookups} lookups`)
+    }))
 
-    yield* Test.afterEach(noWarnings)
+    // no test may log a warning or worse
+    yield* Test.afterEach(Effect.gen(function*() {
+      const entries = yield* TestLogger.entries
+      const warning = entries.find((entry) => LogLevel.isGreaterThanOrEqualTo(entry.level as LogLevel.LogLevel, "Warn"))
+      if (warning !== undefined) return yield* Effect.fail(`logged: ${warning.message}`)
+    }))
 
     yield* Test.suite("get")(function*() {
       yield* Test.test("looks a key up once, then answers from the cache")(function*() {
