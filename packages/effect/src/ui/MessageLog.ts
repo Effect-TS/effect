@@ -2190,8 +2190,8 @@ export const structural = (
   try {
     if (value instanceof Error) {
       return {
-        name: structural(value.name, visited),
-        message: structural(value.message, visited)
+        name: guarded(() => structural(value.name, visited)),
+        message: guarded(() => structural(value.message, visited))
       }
     }
     if (Array.isArray(value)) return value.map((item) => structural(item, visited))

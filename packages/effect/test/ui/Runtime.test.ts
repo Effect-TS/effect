@@ -4045,7 +4045,13 @@ describe("Runtime", () => {
         yield* TestClock.adjust(10)
 
         const handle: Record<string, unknown> = { kind: "view", ["__proto__"]: "keep" }
-        handle.error = Object.assign(new Error("x"), { message: handle })
+        const error = Object.assign(new Error("x"), { message: handle })
+        Object.defineProperty(error, "name", {
+          get: () => {
+            throw new Error("boom")
+          }
+        })
+        handle.error = error
         handle.self = handle
         log.record({
           _tag: "Mounted",
@@ -4075,7 +4081,10 @@ describe("Runtime", () => {
         const sanitized = {
           kind: "view",
           ["__proto__"]: "keep",
-          error: { name: "Error", message: { "~unserialisable": "cycle" } },
+          error: {
+            name: { "~unserialisable": "encode" },
+            message: { "~unserialisable": "cycle" }
+          },
           self: { "~unserialisable": "cycle" }
         }
         assert.deepStrictEqual(sent.map((frame) => frame._tag), [
