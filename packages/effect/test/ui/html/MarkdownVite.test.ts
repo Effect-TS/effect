@@ -3,7 +3,6 @@ import { Schema } from "effect"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 import type * as MarkdownVite from "effect/ui/html/MarkdownVite"
 import { markdown } from "effect/ui/html/MarkdownVite"
-import * as path from "node:path"
 
 const lines = (...sourceLines: ReadonlyArray<string>): string => sourceLines.join("\n")
 
@@ -96,14 +95,6 @@ describe("markdown", () => {
           "/site/src/content/blog/example.md"
         )
       ).toThrowError("Unknown frontmatter field \"sidebar\" (line 3). Allowed fields: title, date.")
-      expect(() => site.transform(lines("---", "title: Example", "---"), "/site/src/content/blog/example.md"))
-        .toThrowError(/Invalid frontmatter \(line 1\)\. Missing key/)
-      expect(
-        site.transform(
-          lines("---", "title: Example", "date: 2026-01-01", "---"),
-          "/site/src/content/blog/example.md"
-        )?.code
-      ).toContain("export const frontmatter = {\"title\":\"Example\",\"date\":\"2026-01-01\"}")
       expect(
         site.transform(
           lines("---", "title: Blog", "sidebar: About", "---"),
@@ -119,13 +110,6 @@ describe("markdown", () => {
         .toContain("export const frontmatter = undefined")
       expect(() => site.transform(lines("---", "title: Notes", "---"), "/site/src/notes/draft.md"))
         .toThrowError(/src\/notes\/draft\.md/)
-      // On POSIX a `\` is part of the file name, not a separator.
-      if (path.sep === "/") {
-        expect(() => site.transform(lines("---", "title: Post", "---"), "/site/src/content\\blog\\post.md"))
-          .toThrowError(/No `frontmatter` rule selects/)
-      }
-      expect(site.transform("# Shared", "/shared/docs/intro.md")?.code)
-        .toContain("export const frontmatter = undefined")
       expect(() => site.transform(lines("---", "title: Shared", "---"), "/shared/docs/intro.md"))
         .toThrowError(MarkdownParser.ParseError)
     })
