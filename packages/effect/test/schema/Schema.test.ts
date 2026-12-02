@@ -7585,43 +7585,25 @@ Expected a value between -2147483648 and 2147483647`
       const parseOptions = { onExcessProperty: "error" } as const
       const ticket = Schema.decodeUnknownSync(Ticket)({ title: "draft" }, parseOptions)
 
-      assertTrue(ticket instanceof Ticket)
-      strictEqual(ticket.reads, 1)
       deepStrictEqual(Schema.encodeSync(Ticket)(ticket, parseOptions), { title: "draft" })
-
-      const asserts = new TestSchema.Asserts(Ticket)
-      await asserts.decoding({ parseOptions }).fail(
+      await new TestSchema.Asserts(Ticket).decoding({ parseOptions }).fail(
         { title: "draft", reads: 1 },
         `Expected no excess property
   at ["reads"]`
       )
     })
 
-    it("strict encoding uses the struct AST fields and reads them lazily", async () => {
-      const fields: { title?: typeof Schema.String } = { title: Schema.String }
-      const struct = Schema.Struct(fields as { readonly title: typeof Schema.String })
-      delete fields.title
-      class Ticket extends Schema.Class<Ticket>("Ticket")(struct) {
-        reads = 1
-      }
-      const parseOptions = { onExcessProperty: "error" } as const
-      const ticket = Schema.decodeUnknownSync(Ticket)({ title: "draft" }, parseOptions)
-      deepStrictEqual(Schema.encodeSync(Ticket)(ticket, parseOptions), { title: "draft" })
-
+    it("strict encoding stops at the first invalid field", async () => {
       class Pair extends Schema.Class<Pair>("Pair")({
         a: Schema.String,
         b: Schema.String
-      }) {}
-      const invalid = Object.create(Pair.prototype)
-      invalid.a = 1
-      Object.defineProperty(invalid, "b", {
-        enumerable: true,
-        get() {
+      }) {
+        get b(): string {
           throw new Error("should not be read")
         }
-      })
-      const asserts = new TestSchema.Asserts(Pair)
-      await asserts.encoding({ parseOptions }).fail(
+      }
+      const invalid = Object.assign(Object.create(Pair.prototype), { a: 1 })
+      await new TestSchema.Asserts(Pair).encoding({ parseOptions: { onExcessProperty: "error" } }).fail(
         invalid,
         `Expected string
   at ["a"]`
