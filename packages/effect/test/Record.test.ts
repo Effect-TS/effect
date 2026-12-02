@@ -217,6 +217,18 @@ describe("Record", () => {
       deepStrictEqual(Record.filter(x, (value) => value > 2), { c: 3, d: 4 })
     })
 
+    it("filter returns the value accepted by a refinement", () => {
+      let reads = 0
+      const record = {
+        get a(): string | number {
+          return ++reads === 1 ? "ready" : 42
+        }
+      }
+
+      deepStrictEqual(Record.filter(record, (value): value is string => typeof value === "string"), { a: "ready" })
+      strictEqual(reads, 1)
+    })
+
     it("partition", () => {
       const f = (n: number) => (n > 2 ? Result.succeed(n + 1) : Result.fail(n - 1))
       deepStrictEqual(Record.partition({}, f), [{}, {}])
@@ -408,6 +420,18 @@ describe("Record", () => {
           Record.findFirst(record, (v) => v < 2),
           Option.some(["a", 1])
         )
+      })
+
+      it("returns the value accepted by a refinement", () => {
+        let reads = 0
+        const record = {
+          get a(): string | number {
+            return ++reads === 1 ? "ready" : 42
+          }
+        }
+
+        assertSome(Record.findFirst(record, (value): value is string => typeof value === "string"), ["a", "ready"])
+        strictEqual(reads, 1)
       })
     })
   })
