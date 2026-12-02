@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Keep completed policies from restarting in `Schedule.min`.
+Fix `Schedule.min` so completed child schedules stay inactive for the current run and cannot shorten the combined delay.
