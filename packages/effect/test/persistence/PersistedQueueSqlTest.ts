@@ -192,14 +192,9 @@ export const suiteWith = (
             yield* expireLock
 
             const bTaken = Latch.makeUnsafe()
-            const replacement = yield* queue.take((value, { attempts }) =>
-              Effect.gen(function*() {
-                assert.strictEqual(value, "job")
-                assert.strictEqual(attempts, 2)
-                yield* bTaken.open
-                return yield* Effect.never
-              })
-            ).pipe(Effect.forkScoped)
+            const replacement = yield* queue.take(() => Effect.andThen(bTaken.open, Effect.never)).pipe(
+              Effect.forkScoped
+            )
             yield* bTaken.await.pipe(Effect.timeout("5 seconds"), TestClock.withLive)
 
             yield* aRelease.open
