@@ -44,5 +44,54 @@ export const testAnnotation = Test.suite("TestAnnotation", [
       TestAnnotation.decode({ "test/LastRun": "not a date" }, lastRun, Schema.toCodecJson)
     )
     assert.isTrue(Schema.isSchemaError(error))
+  }),
+  Test.test("render what was recorded, in the order given, leaving out what renders nothing", function*() {
+    const issue = TestAnnotation.make("test/Issue", {
+      schema: Schema.String,
+      initial: "",
+      combine: (_, that) => that,
+      render: (issue) => issue === "" ? undefined : `issue ${issue}`
+    })
+    const map = [
+      [issue, "#123"],
+      [TestAnnotation.retried, 2],
+      [TestAnnotation.repeated, 0],
+      [TestAnnotation.tagged, ["unit", "db"]],
+      [TestAnnotation.seed, 1234],
+      [lastRun, new Date(1000)]
+    ].reduce(
+      (map, [annotation, value]) =>
+        TestAnnotation.add(map, annotation as TestAnnotation.TestAnnotation<unknown>, value),
+      TestAnnotation.empty
+    )
+    const encoded = {
+      ...(yield* TestAnnotation.serialize(map, Schema.toCodecJson)),
+      // a value that does not decode is left out
+      "test/Broken": "x"
+    }
+    const broken = TestAnnotation.make("test/Broken", {
+      schema: Schema.Number,
+      initial: 0,
+      combine: (_, that) => that,
+      render: String
+    })
+    const all = [
+      TestAnnotation.retried,
+      TestAnnotation.repeated,
+      TestAnnotation.tagged,
+      TestAnnotation.seed,
+      issue,
+      lastRun,
+      broken,
+      TestAnnotation.output
+    ]
+    assert.deepStrictEqual(yield* TestAnnotation.render(encoded, all, Schema.toCodecJson), [
+      "retried 2×",
+      "#unit #db",
+      "seed 1234",
+      "issue #123"
+    ])
+    assert.isTrue(TestAnnotation.isTestAnnotation(issue))
+    assert.isFalse(TestAnnotation.isTestAnnotation({ id: "test/Issue" }))
   })
 ]) satisfies Test.Spec<never>

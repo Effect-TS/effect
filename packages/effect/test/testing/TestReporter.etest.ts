@@ -6,6 +6,7 @@ import { RpcSerialization } from "effect/rpc"
 
 import {
   Test,
+  TestAnnotation,
   TestConsole,
   TestEvent,
   TestExecutor,
@@ -52,6 +53,27 @@ const workersFor = (
   })
 
 const workers = workersFor(files)
+
+// Annotations a test suite defines, shown by reporters given them
+const issue = TestAnnotation.make("acme/Issue", {
+  schema: Schema.UndefinedOr(Schema.String),
+  initial: undefined,
+  combine: (a, b) => b ?? a,
+  render: (issue) => issue === undefined ? undefined : `issue ${issue}`
+})
+const owner = TestAnnotation.make("acme/Owner", {
+  schema: Schema.String,
+  initial: "",
+  combine: (_, b) => b,
+  render: (owner) => owner === "" ? undefined : `owner ${owner}`
+})
+const unknown = TestAnnotation.make("acme/Unknown", {
+  schema: Schema.String,
+  initial: "",
+  combine: (_, b) => b,
+  render: (value) => value
+})
+let attempts = 0
 
 const job = (id: string): TestRunner.Job => ({ id, project: "unit", isolate: false })
 
@@ -109,17 +131,29 @@ export const testReporter = Test.suite("TestReporter", [
     }),
     TestConsole.layer
   ))),
-  Test.test("console writes the seed of a failed test that drew random values", function*() {
-    const reporter = yield* TestReporter.console({ root: "/repo" })
-    yield* TestReporter.run([job("/repo/random.test.ts")], [reporter])
+  Test.test("console writes what the annotations of a test render after its name", function*() {
+    const reporter = yield* TestReporter.console({ root: "/repo", output: "all", annotations: [issue, owner] })
+    yield* TestReporter.run([job("/repo/annotated.test.ts")], [reporter])
     const [lines] = (yield* TestConsole.logLines).map(String)
-    assert.include(lines, "✗ draws\n      nope\n      Seed: 7 (replay with Test.seed(7))")
-    assert.notInclude(lines.slice(lines.indexOf("✗ draws nothing")), "Seed:")
+    // built-in ones first, then those given, in their order, leaving out what renders nothing
+    assert.include(lines, "  ✗ refunds  (#payments, seed 7, issue #123, owner payments-team)\n      nope\n")
+    assert.include(lines, "  ✓ charges  (retried 1×)\n      Output:")
+    // an annotation the reporter is not given is not shown
+    assert.include(lines, "  ✗ unowned\n      nope")
   }).pipe(Test.provide(Layer.mergeAll(
     workersFor({
-      "/repo/random.test.ts": {
-        draws: Test.test("draws", Effect.andThen(Random.next, Effect.fail("nope"))).pipe(Test.seed(7)),
-        nothing: Test.test("draws nothing", Effect.fail("nope"))
+      "/repo/annotated.test.ts": {
+        refunds: Test.test("refunds", Effect.andThen(Random.next, Effect.fail("nope"))).pipe(
+          Test.annotate(issue, "#123"),
+          Test.annotate(owner, "payments-team"),
+          Test.tag("payments"),
+          Test.seed(7)
+        ),
+        charges: Test.test("charges", function*() {
+          yield* Effect.log("charged")
+          if (attempts++ === 0) yield* Effect.fail("flaky")
+        }).pipe(Test.retries(1)),
+        unowned: Test.test("unowned", Effect.fail("nope")).pipe(Test.annotate(unknown, "x"))
       }
     }),
     TestConsole.layer

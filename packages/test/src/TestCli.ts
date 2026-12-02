@@ -14,7 +14,8 @@
  *   them. `--project` keeps the files of the projects named, and `--name`,
  *   `--tag` and `--exclude-tag` select the tests that run
  *   (`TestExecutor.Selection`).
- * - Results are written with `TestReporter.console`. The exit code is 0 when
+ * - Results are written with `TestReporter.console`, with the configuration's
+ *   `annotations`. The exit code is 0 when
  *   nothing failed, 1 when a test, suite or file failed ({@link TestsFailed}),
  *   and 2 when the configuration or arguments are wrong ({@link UsageError}).
  * - {@link run} is the command as a function, and {@link command} is the
@@ -218,7 +219,7 @@ export const run = (
       return yield* new UsageError({ message: "no test files found" })
     }
 
-    const reporter = yield* TestReporter.console({ root })
+    const reporter = yield* TestReporter.console({ root, annotations: config.annotations })
     const summary = yield* TestReporter.run(jobs, [reporter], {
       maxWorkers: options.maxWorkers ?? config.maxWorkers,
       bail: options.bail ?? config.bail

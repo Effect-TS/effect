@@ -53,6 +53,7 @@ import * as Path from "../Path.ts"
 import * as PathFilter from "../PathFilter.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
+import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestDiscovery from "./TestDiscovery.ts"
 import * as TestExecutor from "./TestExecutor.ts"
 import type * as TestLoader from "./TestLoader.ts"
@@ -73,6 +74,11 @@ const Files = Schema.declare(isFilesInput, {
 
 // How a project discovers what it runs
 const Discover = Schema.declare(TestDiscovery.isDiscovery, { expected: "a TestDiscovery.Discovery" })
+
+const Annotation = Schema.declare(
+  (u: unknown): u is TestAnnotation.TestAnnotation<any> => TestAnnotation.isTestAnnotation(u),
+  { expected: "a TestAnnotation" }
+)
 
 // The layer of a loader, built on the host when a file first needs it
 const LoaderLayer = Schema.declare(
@@ -161,6 +167,10 @@ export interface Project extends Schema.Schema.Type<typeof Project> {}
  * - `failOnNoTests`: a file that defines no tests fails
  *   (`TestExecutor.RunOptions`). On by default; a project's `run` options can
  *   set it for its own files.
+ * - `annotations`: the annotations of the tests that reporters read and show
+ *   (`TestReporter.console`), besides the built-in ones. A test's
+ *   annotations cross from its worker as ids and encoded values, so the
+ *   host reads only those it is given here.
  *
  * @stability unstable
  * @category models
@@ -179,7 +189,8 @@ export const Config = Schema.Struct({
   loader: Schema.optional(LoaderLayer),
   maxWorkers: Schema.optional(Schema.Union([Schema.Number, Schema.Literal("unbounded")])),
   bail: Schema.optional(Schema.Number),
-  failOnNoTests: Schema.optional(Schema.Boolean)
+  failOnNoTests: Schema.optional(Schema.Boolean),
+  annotations: Schema.optional(Schema.Array(Annotation))
 })
 
 /**

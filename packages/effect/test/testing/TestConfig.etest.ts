@@ -1,8 +1,8 @@
 import { assert } from "@effect/vitest"
 
-import { Duration, Effect, FileSystem, Layer, Path, PathFilter } from "effect"
+import { Duration, Effect, FileSystem, Layer, Path, PathFilter, Schema } from "effect"
 
-import { Test, TestConfig, TestDiscovery, TestLoader, TestRunner } from "effect/testing"
+import { Test, TestAnnotation, TestConfig, TestDiscovery, TestLoader, TestRunner } from "effect/testing"
 
 import { fileURLToPath } from "node:url"
 
@@ -146,6 +146,15 @@ export const testConfig = Test.suite("TestConfig", [
       const error = yield* Effect.flip(TestConfig.decode({ projects: [project] }))
       assert.include(error.message, `the project "${project.name}" needs either files or discover`)
     }
+  }),
+  Test.test("annotations are the TestAnnotations reporters show", function*() {
+    const issue = TestAnnotation.make("acme/Issue", { schema: Schema.String, initial: "", combine: (_, b) => b })
+    const config = yield* TestConfig.decode({ projects: [{ name: "unit", files: "*.ts" }], annotations: [issue] })
+    assert.deepStrictEqual(config.annotations, [issue])
+    const error = yield* Effect.flip(
+      TestConfig.decode({ projects: [{ name: "unit", files: "*.ts" }], annotations: [{ id: "acme/Issue" }] })
+    )
+    assert.include(error.message, "Expected a TestAnnotation")
   }),
   Test.test("failOnNoTests applies to the files of every project that does not set it", function*() {
     const config = yield* decode({

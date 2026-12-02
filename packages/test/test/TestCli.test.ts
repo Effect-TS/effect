@@ -4,6 +4,7 @@ import { Effect, Exit, FileSystem, Layer, Option, Path, PathFilter, Runtime, Str
 import { RpcSerialization } from "effect/rpc"
 import { Test, TestConsole, TestEvent, TestExecutor, TestRpc, TestRunner } from "effect/testing"
 import { fileURLToPath } from "node:url"
+import { issue } from "../fixtures/annotated/annotations.ts"
 
 const specs: Record<string, { readonly [name: string]: Test.Spec<never> }> = {
   "/repo/src/math.test.ts": {
@@ -115,5 +116,21 @@ describe("TestCli", () => {
         Effect.provide(workersWith(() => specs["/repo/src/math.test.ts"]))
       )
       assert.deepStrictEqual(yield* output, ["✓ [math] specs/math.test.ts (2 passed)", "\nTests: 2 passed, 0 failed"])
+    }).pipe(Effect.provide(TestConsole.layer)))
+
+  it.effect("the reporter shows the annotations of the configuration", () =>
+    Effect.gen(function*() {
+      const config = fileURLToPath(new URL("../fixtures/annotated/test.config.ts", import.meta.url))
+      const root = config.slice(0, config.lastIndexOf("/"))
+      yield* Effect.exit(
+        TestCli.run({ cwd: "/anywhere", config }).pipe(
+          Effect.provide(fileSystem({ [root]: [`${root}/specs/refunds.test.ts`] })),
+          Effect.provide(workersWith(() => ({
+            refunds: Test.test("refunds", Effect.fail("nope")).pipe(Test.annotate(issue, "#123"))
+          })))
+        )
+      )
+      const [file] = yield* output
+      assert.match(file, /^✗ \[payments\] specs\/refunds\.test\.ts \(1 failed\)\n {2}✗ refunds {2}\(issue #123\)\n/)
     }).pipe(Effect.provide(TestConsole.layer)))
 })

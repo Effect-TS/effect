@@ -142,9 +142,15 @@ export const renderOutput = (output: ReadonlyArray<TestAnnotation.OutputEntry>):
  * Files run at once, so a file is written as a whole when it ends rather
  * than as its events come. Files are written relative to `root` when they
  * are below it. `output` says whose captured output (`TestAnnotation.output`)
- * is written: of failed tests (the default), of all tests, or of none. A
- * failed test that drew random values is written with its seed
- * (`TestAnnotation.seed`).
+ * is written: of failed tests (the default), of all tests, or of none.
+ *
+ * A test is written with what its annotations render
+ * (`TestAnnotation.render`), after its name: those of `annotations`, and the
+ * built-in `TestAnnotation.retried`, `repeated`, `tagged` and `seed`, as in
+ * `✗ payments › refunds  (retried 2×, seed 1234)`. Its annotations are read
+ * on this side by the annotations given, so a reporter shows only those it
+ * has: give it the annotations of the tests it reports (`TestConfig`'s
+ * `annotations`).
  *
  * @stability unstable
  * @category reporters
@@ -152,6 +158,7 @@ export const renderOutput = (output: ReadonlyArray<TestAnnotation.OutputEntry>):
  */
 export const console = (options?: {
   readonly root?: string | undefined
+  readonly annotations?: ReadonlyArray<TestAnnotation.TestAnnotation<any>> | undefined
   readonly output?: "failed" | "all" | "none" | undefined
 }): Effect.Effect<Reporter> =>
   Effect.sync(() => {
@@ -171,11 +178,24 @@ export const console = (options?: {
         Effect.catch((error) => Effect.succeed(["      Output could not be read:", indent(error.message, "        ")]))
       )
 
-    // The seed a failed test drew random values from, to replay it with
-    const seedOf = (test: TestState.Test) =>
-      TestAnnotation.decode(test.annotations, TestAnnotation.seed, test.codecFor).pipe(
-        Effect.map((seed) => seed === undefined ? [] : [`      Seed: ${seed} (replay with Test.seed(${seed}))`]),
-        Effect.catch(() => Effect.succeed([]))
+    // The annotations a test is written with, the built-in ones first, each once
+    const annotations = new Map<string, TestAnnotation.TestAnnotation<any>>()
+    for (
+      const annotation of [
+        TestAnnotation.retried,
+        TestAnnotation.repeated,
+        TestAnnotation.tagged,
+        TestAnnotation.seed,
+        ...(options?.annotations ?? [])
+      ]
+    ) {
+      if (!annotations.has(annotation.id)) annotations.set(annotation.id, annotation)
+    }
+    // The line of a test: its mark, its name, and what its annotations render
+    const lineOf = (mark: string, test: TestState.Test) =>
+      Effect.map(
+        TestAnnotation.render(test.annotations, annotations.values(), test.codecFor),
+        (rendered) => `  ${mark} ${nameOf(test)}${rendered.length === 0 ? "" : `  (${rendered.join(", ")})`}`
       )
 
     // A file as a whole, from its state when it ended
@@ -193,12 +213,12 @@ export const console = (options?: {
             if (test.result._tag === "Succeeded") passed++
             else ignored++
             const output = outputPolicy === "all" ? yield* outputOf(test) : []
-            if (output.length > 0) lines.push(`  ✓ ${nameOf(test)}`, ...output)
+            if (output.length > 0) lines.push(yield* lineOf("✓", test), ...output)
             break
           }
           case "Failed":
             failed++
-            lines.push(`  ✗ ${nameOf(test)}`, indent(renderCause(test.result.cause), "      "), ...yield* seedOf(test))
+            lines.push(yield* lineOf("✗", test), indent(renderCause(test.result.cause), "      "))
             if (outputPolicy !== "none") lines.push(...yield* outputOf(test))
             break
         }

@@ -16,6 +16,8 @@
  * - While a test runs, it and its services record values with {@link record},
  *   into the {@link Recorder} the runner gives it, and the runner adds them to
  *   its result.
+ * - An annotation can say how it reads in a report (`render`), and reporters
+ *   given it show it with its test ({@link render}).
  *
  * @stability unstable
  * @since 4.1.8
@@ -24,6 +26,7 @@ import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import { dual } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
+import * as Predicate from "../Predicate.ts"
 import type * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as Schema from "../Schema.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
@@ -40,17 +43,24 @@ import * as SchemaTransformation from "../SchemaTransformation.ts"
  *   it again when it is read on the other side.
  * - `initial` is the value before anything is recorded, and `combine` merges
  *   a recorded value with the one already there.
+ * - `render` is how a value reads in a report, as one short line, or
+ *   `undefined` to leave it out, as for the initial value. Without it,
+ *   reporters show nothing for the annotation.
  *
  * @stability unstable
  * @category annotations
  * @since 4.1.8
  */
 export interface TestAnnotation<in out V> {
+  readonly [AnnotationTypeId]: typeof AnnotationTypeId
   readonly id: string
   readonly schema: Schema.Codec<V, unknown>
   readonly initial: V
   readonly combine: (self: V, that: V) => V
+  readonly render: ((value: V) => string | undefined) | undefined
 }
+
+const AnnotationTypeId = "~effect/testing/TestAnnotation"
 
 /**
  * Creates an {@link TestAnnotation}.
@@ -64,7 +74,8 @@ export interface TestAnnotation<in out V> {
  * const queries = TestAnnotation.make("my-app/Queries", {
  *   schema: Schema.Number,
  *   initial: 0,
- *   combine: (a, b) => a + b
+ *   combine: (a, b) => a + b,
+ *   render: (count) => count === 0 ? undefined : `${count} queries`
  * })
  * ```
  *
@@ -76,7 +87,24 @@ export const make = <V>(id: string, options: {
   readonly schema: Schema.Codec<V, unknown>
   readonly initial: V
   readonly combine: (self: V, that: V) => V
-}): TestAnnotation<V> => ({ id, ...options })
+  readonly render?: ((value: V) => string | undefined) | undefined
+}): TestAnnotation<V> => ({
+  [AnnotationTypeId]: AnnotationTypeId,
+  id,
+  schema: options.schema,
+  initial: options.initial,
+  combine: options.combine,
+  render: options.render
+})
+
+/**
+ * Checks whether a value is a {@link TestAnnotation}.
+ *
+ * @stability unstable
+ * @category guards
+ * @since 4.1.8
+ */
+export const isTestAnnotation = (u: unknown): u is TestAnnotation<unknown> => Predicate.hasProperty(u, AnnotationTypeId)
 
 const TypeId = "~effect/testing/TestAnnotation/AnnotationMap"
 
@@ -239,6 +267,36 @@ export const decode = <V>(
     : Effect.succeed(annotation.initial)
 
 /**
+ * What `annotations` render for a test, read from its {@link Encoded} record
+ * with `codecFor`, in the order given: one line for each that was recorded
+ * and renders something.
+ *
+ * **Details**
+ *
+ * Annotations without `render`, those not recorded, and values that cannot be
+ * read are left out, so a reporter can be given any annotations.
+ *
+ * @stability unstable
+ * @category rendering
+ * @since 4.1.8
+ */
+export const render = (
+  self: Encoded,
+  annotations: Iterable<TestAnnotation<any>>,
+  codecFor: RpcSerialization.CodecFor
+): Effect.Effect<ReadonlyArray<string>> =>
+  Effect.map(
+    Effect.forEach(annotations, (annotation) =>
+      annotation.render === undefined || !Object.hasOwn(self, annotation.id)
+        ? Effect.succeed(undefined)
+        : decode(self, annotation, codecFor).pipe(
+          Effect.map((value) => annotation.render!(value)),
+          Effect.orElseSucceed(() => undefined)
+        )),
+    (lines) => lines.filter((line): line is string => line !== undefined)
+  )
+
+/**
  * Records the annotations of one test, or of setup, while it runs: the runner
  * makes one for each ({@link makeRecorder}) and gives it to them as the
  * {@link CurrentRecorder}.
@@ -319,7 +377,8 @@ export const record = <V>(annotation: TestAnnotation<V>, value: V): Effect.Effec
   })
 
 /**
- * How many times a test was run again after failing (`Test.retries`).
+ * How many times a test was run again after failing (`Test.retries`),
+ * rendered as `retried 2×` when it was.
  *
  * @stability unstable
  * @category annotations
@@ -328,11 +387,13 @@ export const record = <V>(annotation: TestAnnotation<V>, value: V): Effect.Effec
 export const retried: TestAnnotation<number> = make("effect/testing/Retried", {
   schema: Schema.Number,
   initial: 0,
-  combine: (a, b) => a + b
+  combine: (a, b) => a + b,
+  render: (count) => count === 0 ? undefined : `retried ${count}×`
 })
 
 /**
- * How many times a test was run again after passing (`Test.repeats`).
+ * How many times a test was run again after passing (`Test.repeats`),
+ * rendered as `repeated 2×` when it was.
  *
  * @stability unstable
  * @category annotations
@@ -341,11 +402,13 @@ export const retried: TestAnnotation<number> = make("effect/testing/Retried", {
 export const repeated: TestAnnotation<number> = make("effect/testing/Repeated", {
   schema: Schema.Number,
   initial: 0,
-  combine: (a, b) => a + b
+  combine: (a, b) => a + b,
+  render: (count) => count === 0 ? undefined : `repeated ${count}×`
 })
 
 /**
- * The tags of a test (`Test.tag`), without duplicates.
+ * The tags of a test (`Test.tag`), without duplicates, rendered as
+ * `#unit #db`.
  *
  * @stability unstable
  * @category annotations
@@ -354,13 +417,14 @@ export const repeated: TestAnnotation<number> = make("effect/testing/Repeated", 
 export const tagged: TestAnnotation<ReadonlyArray<string>> = make("effect/testing/Tagged", {
   schema: Schema.Array(Schema.String),
   initial: [],
-  combine: (a, b) => b.length === 0 ? a : Array.from(new Set([...a, ...b]))
+  combine: (a, b) => b.length === 0 ? a : Array.from(new Set([...a, ...b])),
+  render: (tags) => tags.length === 0 ? undefined : tags.map((tag) => `#${tag}`).join(" ")
 })
 
 /**
  * The seed of the random generator a test drew values from (`TestRandom`),
  * the last one recorded; `undefined` when it drew none. `Test.seed(seed)`
- * draws the same values again.
+ * draws the same values again. Rendered as `seed 1234`.
  *
  * @stability unstable
  * @category annotations
@@ -369,7 +433,8 @@ export const tagged: TestAnnotation<ReadonlyArray<string>> = make("effect/testin
 export const seed: TestAnnotation<number | undefined> = make("effect/testing/Seed", {
   schema: Schema.UndefinedOr(Schema.Number),
   initial: undefined,
-  combine: (a, b) => b ?? a
+  combine: (a, b) => b ?? a,
+  render: (seed) => seed === undefined ? undefined : `seed ${seed}`
 })
 
 /**

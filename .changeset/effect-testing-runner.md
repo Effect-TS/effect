@@ -11,7 +11,7 @@ Add a test runner to `effect/testing`, built from library modules:
 - `TestRandom`: a seeded random generator, a new seed for every run unless `Test.seed` sets it; a test that draws records its seed, and a failure is reported with it. Values can be fed (`feedInts`, `feedDoubles`).
 - `TestSystem`: environment variables a test sets and clears for itself alone (`putEnv`, `clearEnv`), over those `Config` reads outside tests.
 - `TestResult`: how a test ends, as Schemas: `Succeeded`, `Ignored`, or `Failed` with its cause.
-- `TestAnnotation`: values recorded on a test, keyed by the annotation, serialized with the codec of the transport they cross and read one at a time; a test and its services record more while it runs (`TestAnnotation.record`), such as its output.
+- `TestAnnotation`: values recorded on a test, keyed by the annotation, serialized with the codec of the transport they cross and read one at a time; a test and its services record more while it runs (`TestAnnotation.record`), such as its output. An annotation can say how it reads in a report (`render`), as the built-in `retried`, `repeated`, `tagged` and `seed` do, and `TestAnnotation.render` renders the annotations of a test.
 - `TestLogger`: a logger for tests, which records what a test logs as its output.
 - `TestEvent`: what happens while tests run, as Schemas, each with a timestamp: the tree of a run's suites and tests with what it selected (`Discovered`, again for each dynamic suite as it makes its tests), suites and tests starting and ending, and the jobs of a run of files.
 - `TestState`: the state of a run as its events build it, for any view: every file, suite and test with its status, result and timing, and its summary (`TestState.summarize`).
@@ -20,7 +20,7 @@ Add a test runner to `effect/testing`, built from library modules:
 - `TestDiscovery`: discovers what a project runs, before the run: files a `PathFilter` selects (`files`), or anything an `Effect` lists (`make`), each the entry its loader loads.
 - `TestRpc`: the RPC protocol between a test host and its workers, both ways over one worker channel: the host's `Run` carries its loader's answer for the test file, and a worker evaluating `Code` asks the host for each module it imports (`FetchModule`).
 - `TestRunner`: runs jobs on workers, each naming the layers of the `Workers` it runs on and of the loader that gets its module, and whether it is isolated; the layers of a run share one memo map; per-job timeouts and bail across jobs.
-- `TestConfig`: projects that discover what they run (`files` or `discover`) and say what it needs (workers and loader layers, isolation, run options, timeout), discovered as jobs with `TestConfig.jobs`.
-- `TestReporter`: reporters over the events of a run, with a plain-text console reporter.
+- `TestConfig`: projects that discover what they run (`files` or `discover`) and say what it needs (workers and loader layers, isolation, run options, timeout), discovered as jobs with `TestConfig.jobs`; and the annotations reporters show (`annotations`).
+- `TestReporter`: reporters over the events of a run, with a plain-text console reporter, which writes what a test's annotations render after its name.
 
 Add `NodeTestRunner` to `@effect/platform-node`, whose `layerThreads` and `layerProcesses` spawn test workers as worker threads or child processes, and `Predicate.isIterator`.
