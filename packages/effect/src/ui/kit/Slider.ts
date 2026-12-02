@@ -795,9 +795,7 @@ const TrackPointer = Mount.makeStream(
           }
           try {
             input.blur()
-            input.focus(
-              { preventScroll: true, focusVisible: true } as FocusOptions
-            )
+            focusWith(input, true)
           } finally {
             for (const name of focusEvents) {
               view.removeEventListener(name, hush, { capture: true })

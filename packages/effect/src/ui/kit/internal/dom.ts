@@ -119,15 +119,17 @@ export const focusVisible = (element: Element): boolean => {
 }
 
 // A key rings a focus the pointer made, but Chromium keeps a focus made with
-// `focusVisible: false` ringless, so remember the key. Like the browser, this
-// ignores shortcuts.
-const keyed = perDocument((document) => {
-  const state = { key: false }
+// `focusVisible: false` ringless, so remember whether the keyboard was used
+// last. A key sets it, ignoring shortcuts like the browser does. A press or a
+// ringless `focusWith` clears it, so the kit's ringless focus must go through
+// `focusWith`.
+const lastInput = perDocument((document) => {
+  const state = { keyboard: false }
   document.addEventListener("keydown", (event) => {
-    if (!(event.ctrlKey || event.altKey || event.metaKey)) state.key = true
+    if (!(event.ctrlKey || event.altKey || event.metaKey)) state.keyboard = true
   }, true)
   document.addEventListener("pointerdown", () => {
-    state.key = false
+    state.keyboard = false
   }, true)
   return state
 })
@@ -143,7 +145,7 @@ export const ringFor = (
   if (method !== null) return method === "keyboard"
   from = deepest(from)
   return from !== null && from.matches(":focus") && !focusVisible(from) &&
-      !keyed(from.ownerDocument).key
+      !lastInput(from.ownerDocument).keyboard
     ? false
     : undefined
 }
@@ -167,8 +169,7 @@ export const focusWith = (
   element: HTMLElement,
   focusVisible: boolean | undefined
 ): void => {
-  // A ringless focus outlasts the key before it.
-  if (focusVisible === false) keyed(element.ownerDocument).key = false
+  if (focusVisible === false) lastInput(element.ownerDocument).keyboard = false
   element.focus({ preventScroll: true, focusVisible } as FocusOptions)
 }
 
