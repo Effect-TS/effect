@@ -110,3 +110,7 @@ export const FormatToolbar = Html.component({
 // In a `Scene` of `Tooltip` no provider is mounted: `s.shared(TooltipProvider,
 // value)` gives the reader a value, and `s.sent(TooltipProvider, message)`
 // acknowledges each send.
+//
+// Don't wrap the root's view in an owner the whole app reads. Host it with
+// `Component.withProviders` (see "App-wide state with
+// Component.withProviders").

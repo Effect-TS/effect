@@ -76,6 +76,7 @@ import type * as Feature from "./Feature.ts"
 import * as boundRun from "./internal/boundRun.ts"
 import * as childCore from "./internal/child.ts"
 import * as heads from "./internal/heads.ts"
+import * as hostedRun from "./internal/hostedRun.ts"
 import * as Kernel from "./internal/kernel.ts"
 import * as layerRun from "./internal/layerRun.ts"
 import * as internalLazy from "./internal/lazy.ts"
@@ -5484,6 +5485,169 @@ export const provide: {
     ? (component: Any) => go(component, args[0], args[1])
     : go(args[0], args[1], args[2])
 }) as any
+
+/**
+ * The component `withProviders` returns: `C`, no longer requiring what the providers share, and requiring
+ * what they require instead. A provider reads the ones listed before it.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type Hosting<C, Ps extends ReadonlyArray<unknown>> = C extends Component<
+  infer N,
+  infer P,
+  infer M,
+  infer Msg,
+  infer E,
+  infer _R,
+  infer V,
+  infer L,
+  infer Sl
+> ? Component<N, P, M, Msg, E, Exclude<Requirements<C>, Shared.Of<Ps[number]>> | HostedRequirements<Ps>, V, L, Sl>
+  : Mountable<
+    Props<C>,
+    Events<C>,
+    Exclude<Requirements<C>, Shared.Of<Ps[number]>> | HostedRequirements<Ps>,
+    Slots<C>
+  >
+
+/**
+ * What a list of providers requires: each one's requirements, less what the providers before it share.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type HostedRequirements<Ps extends ReadonlyArray<unknown>, Above = never, R = never> = Ps extends
+  readonly [infer Head, ...infer Tail]
+  ? HostedRequirements<Tail, Above | Shared.Of<Head>, R | Exclude<Headless.Requirements<Head>, Above>>
+  : R
+
+/**
+ * Checks a list of providers: each must be an owner whose props are all optional, and no two may share a name.
+ * An entry that fails resolves to a message naming the problem.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type Hostable<Ps extends ReadonlyArray<unknown>, Above = never> = Ps extends
+  readonly [infer Head, ...infer Tail] ? readonly [
+    [Shared.Of<Head>] extends [never] ? "A provider is an owner: it has shares"
+      // A name widened to `string` can't be told apart: the runtime throws for a duplicate.
+      : {} extends Props<Head> ? Shared<string> extends Shared.Of<Head> ? Head
+        : Shared.Of<Head> extends Above ? "Two providers have this name"
+        : Head
+      : "A provider's props are all optional",
+    ...Hostable<Tail, Above | Shared.Of<Head>>
+  ]
+  : readonly []
+
+/**
+ * Hosts owners on a component, so every component under it can read and send to them without the view
+ * wrapping its children in those owners.
+ *
+ * **When to use**
+ *
+ * Use to share app-wide state, such as a theme, the session or a sidebar flag, from the root. For state one
+ * subtree shares, render the owner in the view instead.
+ *
+ * **Details**
+ *
+ * A provider is an ordinary headless owner whose props are all optional, usually defined with
+ * `Component.define` and no `elements`, so one definition works under any host. Each provider starts after the
+ * host's `init`, in list order, and before the host renders. It lives as long as the host, runs its Commands and
+ * Subscriptions with the host's services, and has its own path, `Sidebar[%provider]` under the host's, in the
+ * message log, server state and history snapshots. The host's children keep their paths. A provider's message
+ * re-renders only its readers, and the host can read its providers too.
+ *
+ * **Gotchas**
+ *
+ * - Apply it before `Component.provide` in a pipe. Applied after, the providers still run with the Layer's
+ *   services, but the type still requires what the Layer provides.
+ * - When a keyed `Component.provide` on the host switches services, the providers start again from `init`,
+ *   as the host's children do.
+ * - A provider that fails fails its host.
+ * - An owner with the same key rendered in the view wins below it.
+ * - `collects` works, but every reader in the app reporting to one owner is costly.
+ *
+ * **Example** (Hosting a sidebar flag on the root)
+ *
+ * ```ts
+ * import { Schema } from "effect"
+ * import { Component, UiSchema } from "effect/ui"
+ * import { BrowserHost, Html } from "effect/ui/html"
+ *
+ * const SidebarMessage = UiSchema.TaggedEnum({ Toggled: {} })
+ *
+ * // An ordinary owner, with no view of its own
+ * const Sidebar = Component.define({
+ *   name: "Sidebar",
+ *   model: Schema.Struct({ collapsed: Schema.Boolean }),
+ *   message: SidebarMessage,
+ *   shares: { value: ({ model }) => model, receives: ["Toggled"] }
+ * }).make({
+ *   init: () => ({ collapsed: false }),
+ *   update: ($) => $.evolve({ collapsed: (collapsed) => !collapsed })
+ * })
+ *
+ * // Any component under the host reads it and sends to it
+ * const Toggle = Html.component({
+ *   name: "Toggle",
+ *   model: Schema.Null,
+ *   message: SidebarMessage,
+ *   reads: { sidebar: Sidebar }
+ * }).make({
+ *   init: () => null,
+ *   update: ($, message) => $.send(Sidebar, message),
+ *   view: (h) =>
+ *     h.button.on("click", SidebarMessage.Toggled())
+ *       .children(h.reads.sidebar.collapsed ? "Expand" : "Collapse")
+ * })
+ *
+ * const Shell = Html.component({ name: "Shell", model: Schema.Null, message: Schema.Never }).make({
+ *   init: () => null,
+ *   update: ($) => $.model,
+ *   view: (h) => h.main(Toggle(h, {}))
+ * })
+ *
+ * // No Sidebar in Shell's view: the root hosts it
+ * const App = Shell.pipe(Component.withProviders([Sidebar]))
+ *
+ * BrowserHost.mount(App, {}, document.body)
+ * ```
+ *
+ * @stability unstable
+ * @category composition
+ * @since 4.2.0
+ */
+export const withProviders: {
+  <const Ps extends ReadonlyArray<Headless.Any>>(
+    providers: Ps & Hostable<Ps>
+  ): <C extends Mountable.Any>(component: C) => Hosting<C, Ps>
+  <C extends Mountable.Any, const Ps extends ReadonlyArray<Headless.Any>>(
+    component: C,
+    providers: Ps & Hostable<Ps>
+  ): Hosting<C, Ps>
+} = ((...args: ReadonlyArray<any>): any => {
+  if (args.length === 1) return (component: Any) => withProviders(component, args[0])
+  const component = args[0] as Any & Kernel.Runnable
+  // Applied again, the new providers start first, so the ones applied before can read them, as with `provide`.
+  const hosts = [...args[1] as ReadonlyArray<Kernel.Runnable>, ...(component.hosts ?? [])]
+  const names = new Set<string>()
+  for (const { definition: { name } } of hosts) {
+    if (names.has(name)) throw new Error(`Component.withProviders: two providers are named ${name}`)
+    names.add(name)
+  }
+  return makeComponent(Object.getPrototypeOf(component), {
+    ...component,
+    hosts,
+    "~decode": hostedRun.decode,
+    "~first": hostedRun.first,
+    "~unhosted": component.hosts === undefined ? component["~first"] : (component as any)["~unhosted"]
+  })
+}) as never
 
 /**
  * Identifies a lazy component.

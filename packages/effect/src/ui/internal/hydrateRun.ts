@@ -99,18 +99,16 @@ const decode = (
   from: Saved,
   path: string,
   shipped?: queryCore.ShippedContext | undefined
-): Exit.Exit<Decoded, unknown> | Fiber.Fiber<Decoded, unknown> =>
-  runCodec(
-    Effect.provideService(
-      decodePage(
-        component as unknown as Component.Any,
-        from[path],
-        from["~reported"]?.[path]
-      ),
-      queryCore.Shipped,
-      shipped
-    )
-  )
+): Exit.Exit<Decoded, unknown> | Fiber.Fiber<Decoded, unknown> => {
+  const page = (component: Kernel.Runnable | Component.Any, path: string) =>
+    decodePage(component as unknown as Component.Any, from[path], from["~reported"]?.[path])
+  const own = page(component, path)
+  return runCodec(Effect.provideService(
+    (component as Kernel.Runnable)["~decode"]?.(path, own, from, page) ?? own,
+    queryCore.Shipped,
+    shipped
+  ))
+}
 
 const decodeRoot = (
   component: Kernel.Runnable,
@@ -411,6 +409,7 @@ export const make = (
         if (Exit.isExit(exit) && Exit.isSuccess(exit)) got = exit.value
       }
       if (got === undefined) return undefined
+      for (const [at, page] of got.hosted ?? []) decoded.set(at, page)
       adopting.add(inst)
       if (
         inst.component.layer !== undefined ||

@@ -220,6 +220,7 @@ type Exports = Readonly<Record<string, unknown>>
 type Fields = Component.Mountable.Any & {
   readonly parts?: unknown
   readonly "~load"?: unknown
+  readonly hosts?: unknown
 }
 
 // State outside the Model has no in-place migration path.
@@ -227,7 +228,7 @@ const plain = (component: Fields): boolean => {
   const definition = component.definition
   return component.view !== undefined && component.layer === undefined &&
     component.parts === undefined && component["~load"] === undefined &&
-    component["~queries"] === undefined &&
+    component["~queries"] === undefined && component.hosts === undefined &&
     definition.shares === undefined && definition.reads === undefined &&
     definition.slots.length === 0
 }

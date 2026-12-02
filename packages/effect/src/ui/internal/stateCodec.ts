@@ -60,6 +60,8 @@ export interface Decoded {
   readonly results: componentQueries.Results | undefined
   /** An owner's reports, for one whose `shares` has `collects`: none when the page shipped none. */
   readonly collected?: ReadonlyArray<unknown> | undefined
+  /** A host's providers with server state, by path: each decoded with it, or `undefined` for one that didn't decode. */
+  readonly hosted?: ReadonlyArray<readonly [string, Decoded | undefined]> | undefined
 }
 /** @internal */
 export const redactedIssue = new SchemaIssue.Forbidden({
