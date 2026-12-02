@@ -1408,6 +1408,16 @@ describe("toJsonSchemaDocument", () => {
         })
       })
 
+      it("exports well-formed Unicode validation", () => {
+        const schema = Schema.String.check(Schema.isWellFormed())
+        const jsonSchema = { type: "string", pattern: "^[^\\uD800-\\uDFFF]*$" } as const
+        assertJsonSchemaDocument(schema, { schema: jsonSchema })
+        const validate = ajvDraft2020_12.compile(jsonSchema)
+        for (const value of ["", "a", "😀", "e\u0301", "\uD800", "\uDC00", "\uD800\n"]) {
+          assert.strictEqual(validate(value), Schema.is(schema)(value))
+        }
+      })
+
       it("exports code point checks with matching JSON Schema validation", () => {
         for (
           const [check, keywords] of [
