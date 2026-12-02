@@ -69,9 +69,9 @@ it.effect("MessageLog.fanout offers each root to every Layer's Controllables, or
     expect(outer.length).toBe(1)
   }).pipe(Effect.scoped))
 
-it.effect("a Controllables that throws doesn't leave the others holding the root", () =>
+it.effect("a Controllables that throws doesn't leave the others holding the root, or the root paused", () =>
   Effect.gen(function*() {
-    const { app } = yield* place()
+    const { app, page } = yield* place()
     const first: Array<BrowserHost.Controllable> = []
     const second: Array<BrowserHost.Controllable> = []
     const throwing = (on: "register" | "unregister") =>
@@ -98,8 +98,12 @@ it.effect("a Controllables that throws doesn't leave the others holding the root
       Scope.provide(scope)
     )
     expect([first.length, second.length]).toEqual([1, 1])
-    yield* Effect.exit(Scope.close(scope, Exit.void))
+    yield* first[0].pause(() => undefined)
+    const closed = yield* Effect.exit(Scope.close(scope, Exit.void))
+    expect(Exit.isFailure(closed)).toBe(true)
     expect([first.length, second.length]).toEqual([0, 0])
+    expect(page.querySelectorAll(copies).length).toBe(0)
+    expect(app.style.getPropertyValue("display")).toBe("")
   }).pipe(Effect.scoped))
 
 it.effect("an attached DevTools gets the roots and entries beside the app's own log and controls", () =>

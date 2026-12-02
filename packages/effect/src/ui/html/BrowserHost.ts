@@ -650,12 +650,7 @@ export const mountRoot = (
     )
     mounted.set(controlled, root)
     const unregister = (attached?.controllables ?? Context.get(outer, Controllables)).register(controlled)
-    yield* Effect.addFinalizer(() =>
-      Effect.andThen(
-        Effect.sync(unregister),
-        controlled.resume
-      )
-    )
+    yield* Effect.addFinalizer(() => Effect.ensuring(Effect.sync(unregister), controlled.resume))
     return root
   })
 
