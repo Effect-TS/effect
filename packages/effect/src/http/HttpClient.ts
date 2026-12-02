@@ -2120,6 +2120,33 @@ export const withScope = <E, R>(
   transformResponse(self, Effect.provideServiceEffect(RequestScope, Effect.scope))
 
 /**
+ * Controls whether a request may follow redirects. Defaults to `true`.
+ *
+ * **When to use**
+ *
+ * Use to prevent redirecting a request that carries credentials by setting it
+ * to `false`.
+ *
+ * **Details**
+ *
+ * When it is `false`, {@link followRedirects} returns the redirect response,
+ * fetch-based clients override `RequestInit.redirect` with `"manual"`, and
+ * the undici client turns off redirect interceptors.
+ * Clients that cannot turn redirects off, such as `XMLHttpRequest` and fetch
+ * polyfills built on it, fail with a `TransportError` before sending the
+ * request. On React Native, fetch-based clients also fail unless
+ * `FetchHttpClient.Fetch` explicitly supplies an implementation that supports
+ * `redirect: "manual"`, such as `expo/fetch`.
+ *
+ * @stability unstable
+ * @category redirects
+ * @since 4.2.0
+ */
+export const FollowRedirectsEnabled = Context.Reference<boolean>("effect/http/HttpClient/FollowRedirectsEnabled", {
+  defaultValue: constTrue
+})
+
+/**
  * Enables following HTTP redirects up to a specified number of times.
  *
  * **Details**
@@ -2127,6 +2154,8 @@ export const withScope = <E, R>(
  * Follows `3xx` responses that include a `Location` header, up to
  * `maxRedirects` (default `10`) times. When the limit is reached or the
  * `Location` header is not a valid URL, the last redirect response is returned.
+ * Setting {@link FollowRedirectsEnabled} to `false` returns the first response
+ * without following redirects.
  *
  * **Gotchas**
  *
@@ -2225,7 +2254,9 @@ export const followRedirects: {
             }
           )
         })
-      return loop(request, 0)
+      return Effect.withFiber((fiber) =>
+        fiber.getRef(FollowRedirectsEnabled) ? loop(request, 0) : self.postprocess(request)
+      )
     },
     self.preprocess
   ))

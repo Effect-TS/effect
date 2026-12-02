@@ -88,3 +88,50 @@ const program = Effect.gen(function*() {
 For encrypted JWTs, use `Jwt.encrypt` and `Jwt.decrypt`. Both `Jwe.decrypt` and `Jwt.decrypt` accept effectful key resolvers for key rotation; resolver headers are unauthenticated and must be used only to select a key.
 
 See [third-party notices](THIRD_PARTY_NOTICES.md) for test attribution.
+
+## OAuth and OpenID Connect
+
+`effect/oauth` provides unstable OAuth 2.1 and OpenID Connect clients, built on `effect/http`, `effect/crypto`, and `effect/jose`. `OAuth.Client` builds authorization requests with PKCE, checks callbacks, and sends token and revocation requests. `Oidc.Client` adds ID token verification and UserInfo. `ClientAuth` authenticates the client, `Dpop` signs RFC 9449 sender-constrained token proofs, and every failure is an `OAuthError`.
+
+Applications own callback routes, transaction and token storage, and sessions. Server metadata is discovered from the `issuer` on first use, or passed as `server`. For several providers, build one client per provider with `OAuth.make` or `Oidc.make`.
+
+```ts
+import { Layer, Redacted } from "effect"
+import { Digest, SecureRandom, Signature } from "effect/crypto"
+import { FetchHttpClient } from "effect/http"
+import { ClientAuth, type OAuth, Oidc } from "effect/oauth"
+
+const OidcLive = Oidc.layer({
+  issuer: "https://issuer.example",
+  clientId: "client-id",
+  clientAuth: ClientAuth.secretBasic(Redacted.make("client-secret"))
+}).pipe(
+  Layer.provide(
+    Layer.mergeAll(FetchHttpClient.layer, Digest.layerWebCrypto, Signature.layerWebCrypto).pipe(
+      Layer.provideMerge(SecureRandom.layerWebCrypto)
+    )
+  )
+)
+
+// Redirect the user to `url` and keep `transaction` until the callback arrives.
+const start = Oidc.Client.use((client) =>
+  client.authorize({ redirectUri: "https://app.example/callback", scopes: ["profile"] })
+)
+
+const finish = (callbackUrl: string, transaction: OAuth.Transaction) =>
+  Oidc.Client.use((client) => client.callback(transaction, callbackUrl))
+```
+
+Token, refresh, and revocation requests never follow redirects, so they need an `HttpClient` that can turn redirects off. This includes public clients using `ClientAuth.none`, because the code exchange sends the PKCE verifier. Fetch, undici, and `node:http` can. `BrowserHttpClient.layerXMLHttpRequest`, `NativeHttpClient.layer`, and React Native's built-in fetch cannot, so these requests fail before sending. Building the authorization URL does not require disabling redirects.
+
+On React Native, requests with redirects disabled reject the global fetch, which may wrap the built-in implementation. Provide a fetch that supports `redirect: "manual"`, such as `expo/fetch`, explicitly. Use this `HttpLive` layer in place of `FetchHttpClient.layer` in the example above:
+
+```ts
+import { Layer } from "effect"
+import { FetchHttpClient } from "effect/http"
+import { fetch } from "expo/fetch"
+
+const HttpLive = FetchHttpClient.layer.pipe(
+  Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch as typeof globalThis.fetch))
+)
+```

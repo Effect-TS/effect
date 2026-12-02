@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option, Stream } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { FetchHttpClient, HttpClient, type HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { afterEach, vi } from "vitest"
 
 const NativeRequest = globalThis.Request
@@ -56,6 +56,33 @@ describe("FetchHttpClient", { concurrent: false }, () => {
         makeFetch(async (...args) => new Response(await new Request(...args).text()))
       )
     ))
+
+  it.effect("only sends without following redirects through a fetch that supports it", () => {
+    const inits: Array<RequestInit | undefined> = []
+    const record = () => makeFetch(async (_, init) => (inits.push(init), new Response()))
+    const noRedirect = Effect.provideService(HttpClient.FollowRedirectsEnabled, false)
+    const transportError = <R>(effect: Effect.Effect<unknown, HttpClientError.HttpClientError, R>) =>
+      Effect.map(Effect.flip(noRedirect(effect)), (error) => assert.strictEqual(error.reason._tag, "TransportError"))
+    return Effect.gen(function*() {
+      const get = HttpClient.get("https://example.test")
+      yield* transportError(
+        get.pipe(Effect.provideService(FetchHttpClient.Fetch, Object.assign(record(), { polyfill: true })))
+      )
+      // On React Native, an unmarked global may wrap the built-in fetch.
+      vi.stubGlobal("navigator", { product: "ReactNative" })
+      vi.stubGlobal("fetch", record())
+      yield* transportError(get)
+      assert.strictEqual(inits.length, 0)
+      // `redirect: "manual"` also wins over a `RequestInit` default, as set by `BunHttpClient.layerOptions`.
+      yield* noRedirect(get.pipe(
+        Effect.provideService(FetchHttpClient.Fetch, record()),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "follow" })
+      ))
+      assert.strictEqual(inits[0]?.redirect, "manual")
+      vi.stubGlobal("fetch", undefined)
+      yield* transportError(get)
+    }).pipe(Effect.provide(FetchHttpClient.layer))
+  })
 
   it.effect("exposes the original Web response body", () => {
     const source = new Response(new Uint8Array([1, 2, 3]))

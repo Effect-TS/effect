@@ -877,6 +877,17 @@ Missing key
         assert.strictEqual(response, recovered)
       }))
 
+    it.effect("returns the redirect response when FollowRedirectsEnabled is false", () =>
+      Effect.gen(function*() {
+        const { client, requests } = yield* makeRedirectClient(307, "https://origin.test/destination")
+        const response = yield* client.get("https://origin.test/start").pipe(
+          Effect.provideService(HttpClient.FollowRedirectsEnabled, false)
+        )
+
+        assert.strictEqual(response.status, 307)
+        assert.strictEqual((yield* Ref.get(requests)).length, 1)
+      }))
+
     it.effect("preserves credential headers on same-origin redirects", () =>
       Effect.gen(function*() {
         const { client, requests } = yield* makeRedirectClient(302, "https://origin.test/destination")
