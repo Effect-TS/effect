@@ -251,9 +251,9 @@ describe("HtmlServer", { concurrent: false }, () => {
             h.el("object").attr("data", url),
             h.el("svg").children(
               h.el("a").attr("href", url).attr("xlink:href", url),
-              // U+212A (Kelvin sign) folds to "k" under Unicode toLowerCase(), not ASCII folding.
+              // ASCII folding must preserve U+212A (Kelvin sign), which Unicode lowercasing maps to "k".
               h.el("use").attr("xlin\u212A:href", url).attr("XLINK:HREF", url),
-              // Include a property to exercise the non-plain server attribute path.
+              // A property selects the non-plain server attribute path.
               h.el("image").attr("Href", url).prop("scrollTop", 0)
             )
           )

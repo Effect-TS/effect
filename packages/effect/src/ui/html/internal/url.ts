@@ -44,10 +44,8 @@ const properties: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Whether `value` is blocked for attribute `name` of `tag`, matched ASCII
- * case-insensitively: SVG names keep their case, while the HTML parser folds
- * ASCII letters. Animation checks do not depend on `attributeName`, which can
- * change independently of the value.
+ * Whether `value` is blocked for attribute `name` of `tag`, ignoring ASCII case.
+ * Animation checks ignore `attributeName` because the target can change independently.
  *
  * @internal
  */
