@@ -412,8 +412,11 @@ const makeLowLevelFixture = Effect.fnUntraced(function*() {
             properties: {
               anything: true,
               forbidden: false,
-              nested: { type: "object", properties: { unchanged: false } }
-            }
+              nested: { type: "object", properties: { unchanged: false } },
+              referenced: { $ref: "#/$defs/Referenced" }
+            },
+            additionalProperties: false,
+            $defs: { Referenced: { type: "string" } }
           }
         }),
         annotations: Context.empty(),
@@ -1536,9 +1539,10 @@ describe("McpServer protocol adapters", () => {
       assert.strictEqual(sends, 0)
     }))
 
-  // Old wire projections map true to {} and false to { not: {} } without changing nested semantics.
+  // Old wire projections map true to {} and false to { not: {} } without changing nested semantics,
+  // and keep root $defs while dropping other root keywords.
   // https://json-schema.org/draft/2020-12/json-schema-core#section-4.3.2
-  it.effect("should preserve boolean property semantics when projecting old tool descriptors", () =>
+  it.effect("should project old tool input schemas", () =>
     Effect.gen(function*() {
       const fixture = yield* makeLowLevelFixture()
 
@@ -1554,8 +1558,10 @@ describe("McpServer protocol adapters", () => {
           properties: {
             anything: {},
             forbidden: { not: {} },
-            nested: { type: "object", properties: { unchanged: false } }
-          }
+            nested: { type: "object", properties: { unchanged: false } },
+            referenced: { $ref: "#/$defs/Referenced" }
+          },
+          $defs: { Referenced: { type: "string" } }
         })
       }
     }))
