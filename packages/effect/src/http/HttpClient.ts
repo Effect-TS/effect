@@ -46,7 +46,7 @@ import * as HttpClientResponse from "./HttpClientResponse.ts"
 import * as HttpIncomingMessage from "./HttpIncomingMessage.ts"
 import * as HttpMethod from "./HttpMethod.ts"
 import * as TraceContext from "./HttpTraceContext.ts"
-import { type ClientPath, CurrentClientPath } from "./internal/clientPath.ts"
+import { type ClientPath, CurrentClientPath, urlTemplate, withoutTemplate } from "./internal/clientPath.ts"
 import * as tracing from "./internal/tracing.ts"
 import { getWebSource, WebSourceSymbol } from "./internal/webResponse.ts"
 import * as Url from "./Url.ts"
@@ -759,11 +759,15 @@ export const make = (
         if (tracerDisabled) {
           return exchange(request)
         }
+        const template = urlTemplate(request.url, redactedPath)
         return Effect.useSpan(
-          fiber.getRef(SpanNameGenerator)(request),
+          fiber.getRef(SpanNameGenerator)(request, { template }),
           { kind: "client" },
           (span) => {
             span.attribute("http.request.method", request.method)
+            if (template !== undefined) {
+              span.attribute("url.template", template)
+            }
             const redactedHeaderNames = fiber.getRef(Headers.CurrentRedactedNames)
             tracing.addUrlAttributes(
               span,
@@ -2270,7 +2274,12 @@ export const followRedirects: {
               // Abort the discarded response to release its connection without reading the body
               return Effect.andThen(
                 Effect.sync(() => responseControllers.get(response)?.abort()),
-                loop(Effect.succeed(nextRequest), redirects + 1)
+                // A redirect hop is a new request, so it does not get the endpoint's url.template
+                Effect.updateService(
+                  loop(Effect.succeed(nextRequest), redirects + 1),
+                  CurrentClientPath,
+                  withoutTemplate
+                )
               )
             }
           )
@@ -2339,16 +2348,24 @@ export const TracerPropagationEnabled = Context.Reference<boolean>("effect/http/
  *
  * **Details**
  *
- * Defaults to the request method unchanged.
+ * The second argument carries the request's `template`, the declared path of
+ * an `HttpApiClient` endpoint request such as `/users/:id`, or `undefined`
+ * for other requests. The default returns `GET /users/:id` when there is a
+ * template and the method otherwise. Provide `(request) => request.method` to
+ * use method-only names.
  *
  * @stability unstable
  * @category services
  * @since 4.0.0
  */
 export const SpanNameGenerator = Context.Reference<
-  (request: HttpClientRequest.HttpClientRequest) => string
+  (
+    request: HttpClientRequest.HttpClientRequest,
+    options: { readonly template: string | undefined }
+  ) => string
 >("effect/http/HttpClient/SpanNameGenerator", {
-  defaultValue: () => (request) => request.method
+  defaultValue: () => (request, { template }) =>
+    template === undefined ? request.method : `${request.method} ${template}`
 })
 
 /**
