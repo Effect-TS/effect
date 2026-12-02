@@ -831,42 +831,33 @@ export const min = <
   fromStep(effect.map(
     effect.all(schedules.map(toStep)),
     (steps) => {
-      const completed = new Set<number>()
+      const active: Array<(typeof steps)[number] | undefined> = steps
       return (now, input) =>
-        effect.flatMap(
-          effect.forEach(steps, (step, index) => {
-            if (completed.has(index)) return effect.undefined
-            return Pull.matchEffect(step(now, input as never), {
-              onSuccess: (result) => effect.succeed(result[1]),
-              onDone: () => {
-                completed.add(index)
-                return effect.undefined
-              },
-              onFailure: effect.failCause
-            })
-          }),
-          (results) => {
-            const duration = minDuration(results)
-            if (duration === undefined) {
-              return Cause.done(Duration.zero)
-            }
-            return effect.succeed([duration, duration] as [Duration.Duration, Duration.Duration])
-          }
-        )
+        effect.suspend(() => {
+          let min: Duration.Duration | undefined = undefined
+          return effect.flatMap(
+            effect.forEach(active, (step, index) => {
+              if (step === undefined) return effect.void
+              return Pull.matchEffect(step(now, input as never), {
+                onSuccess: (result) => {
+                  min = min === undefined ? result[1] : Duration.min(min, result[1])
+                  return effect.void
+                },
+                onDone: () => {
+                  active[index] = undefined
+                  return effect.void
+                },
+                onFailure: effect.failCause
+              })
+            }, { discard: true }),
+            () =>
+              min === undefined
+                ? Cause.done(Duration.zero)
+                : effect.succeed([min, min] as [Duration.Duration, Duration.Duration])
+          )
+        })
     }
   ))
-
-const minDuration = (results: ReadonlyArray<Duration.Duration | undefined>): Duration.Duration | undefined => {
-  let min: Duration.Duration | undefined = undefined
-  for (let i = 0; i < results.length; i++) {
-    const duration = results[i]
-    if (duration !== undefined) {
-      min = min === undefined ? duration : Duration.min(min, duration)
-    }
-  }
-
-  return min
-}
 
 /**
  * Schedule that always recurs, but will wait a certain amount between
