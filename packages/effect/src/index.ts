@@ -567,6 +567,12 @@ export * as Quantity from "./Quantity.ts"
 export * as QuantityCompiler from "./QuantityCompiler.ts"
 
 /**
+ * @stability unstable
+ * @since 4.2.1
+ */
+export * as QuantityPoint from "./QuantityPoint.ts"
+
+/**
  * @stability stable
  * @since 3.8.0
  */
