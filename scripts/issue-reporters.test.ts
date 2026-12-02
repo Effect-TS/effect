@@ -39,24 +39,21 @@ ${line(10961)}
 ### Patch Changes
 `
     // Real 4.1.7 data, plus issues that must be skipped
-    const result = addReporterSection(
-      changelog,
-      "4.1.7",
-      pullRequests(
-        [10972, "effect-bot", "MEMBER", [
-          issue(10964, "RhysSullivan"),
-          issue(2, "tim-smart", "MEMBER"),
-          issue(3, "effect-bot"),
-          issue(4, "someone", "CONTRIBUTOR", "Effect-TS/language-service")
-        ]],
-        [10939, "RhysSullivan", "CONTRIBUTOR", [issue(10938, "RhysSullivan"), issue(7, "someone")]],
-        [10982, "effect-bot", "MEMBER", [issue(10958, "RhysSullivan")]],
-        [10962, "effect-bot", "MEMBER", [issue(10948, "RhysSullivan")]],
-        [10967, "gcanti", "MEMBER", [issue(10915, "dmmulroy")]],
-        [10961, "effect-bot", "MEMBER", [issue(10950, "RhysSullivan")]],
-        [5, "effect-bot", "MEMBER", [issue(6, "someone")]]
-      )
+    const prs = pullRequests(
+      [10972, "effect-bot", "MEMBER", [
+        issue(10964, "RhysSullivan"),
+        issue(2, "tim-smart", "MEMBER"),
+        issue(3, "effect-bot"),
+        issue(4, "someone", "CONTRIBUTOR", "Effect-TS/language-service")
+      ]],
+      [10939, "RhysSullivan", "CONTRIBUTOR", [issue(10938, "RhysSullivan"), issue(7, "someone")]],
+      [10982, "effect-bot", "MEMBER", [issue(10958, "RhysSullivan")]],
+      [10962, "effect-bot", "MEMBER", [issue(10948, "RhysSullivan")]],
+      [10967, "gcanti", "MEMBER", [issue(10915, "dmmulroy")]],
+      [10961, "effect-bot", "MEMBER", [issue(10950, "RhysSullivan")]],
+      [5, "effect-bot", "MEMBER", [issue(6, "someone")]]
     )
+    const result = addReporterSection(changelog, "4.1.7", prs)
 
     assert.strictEqual(
       result,
@@ -72,7 +69,7 @@ ${line(10961)}
 `
       )
     )
-    assert.strictEqual(addReporterSection(result, "4.1.7", new Map()), result)
+    assert.strictEqual(addReporterSection(result, "4.1.7", prs), result)
   })
 })
 
