@@ -6423,9 +6423,6 @@ export const withSpan: {
     withSpanAndFrame(self, name, fnArg ? fnArg(...args) : options, frame)
 } as any
 
-// Starts a span for `self` and provides it as the parent span together with a
-// new stack frame in one context update, restoring the entry context before
-// the span ends.
 const withSpanAndFrame = <A, E, R>(
   self: Effect.Effect<A, E, R>,
   name: string,
@@ -6439,7 +6436,7 @@ const withSpanAndFrame = <A, E, R>(
     const context = fiber.context
     onExitUnsafe(fiber, (exit) => {
       fiber.setContext(context)
-      // A tracer context hook must see the restored context while the span ends
+      // A separate Effect lets the tracer context hook run with the restored context before ending the span.
       if (fiber.cache.tracerContext) return endSpan(span, exit, clock, timingEnabled)
       endSpanUnsafe(span, exit, clock, timingEnabled)
     })
