@@ -1,7 +1,10 @@
 import { describe, it } from "@effect/vitest"
 import { assertFalse, assertNone, assertTrue, deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
-import { Array, BigDecimal, Dimension, Equal, Hash, Quantity, Result } from "effect"
+import { Array, BigDecimal, Dimension, Equal, Hash, Option, Quantity, Result } from "effect"
 import * as fc from "fast-check"
+
+// Generated names and exponents are valid
+const fromExponents = Dimension.fromExponents as (exponents: Dimension.Exponents) => Dimension.Dimension
 
 const EUR = Dimension.make("EUR")
 const finance = Quantity.vocabulary({
@@ -17,7 +20,7 @@ const fmt = (input: string) => Quantity.formatUnit(unit(input))
 // Untyped quantities, as read from text
 const q = (input: string) => Quantity.decodeUnsafe(input, finance)
 const euros = (amount: string, scale = 0) =>
-  Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, scale))
+  Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, Option.getOrThrow(Quantity.toScale(scale))))
 const isMismatch = (error: unknown): undefined => {
   assertTrue(Quantity.isQuantityError(error))
 }
@@ -51,7 +54,10 @@ describe("Quantity", () => {
     assertTrue(Quantity.isQuantityError(result.failure))
     strictEqual(result.failure.input, "mm")
     strictEqual(result.failure.message, `Invalid Unit "mm": unknown unit "mm"`)
-    throws(() => Quantity.makeUnit(EUR, 0.5), isMismatch)
+    // a scale known only at runtime is checked once, by toScale
+    assertTrue(Option.isNone(Quantity.toScale(0.5)))
+    // untyped code reaching makeUnit with one is a defect
+    throws(() => Quantity.makeUnit(EUR, 0.5 as any), isMismatch)
   })
 
   it("makes only consistent vocabularies", () => {
@@ -112,7 +118,10 @@ describe("Quantity", () => {
       exponents: fc.dictionary(fc.constantFrom("EUR", "m", "seat"), fc.integer({ min: -2, max: 2 })),
       scale: fc.integer({ min: -4, max: 4 })
     }).map(({ amount, decimals, exponents, scale }) =>
-      Quantity.make(BigDecimal.make(amount, decimals), Quantity.makeUnit(Dimension.fromExponents(exponents), scale))
+      Quantity.make(
+        BigDecimal.make(amount, decimals),
+        Quantity.makeUnit(fromExponents(exponents), Option.getOrThrow(Quantity.toScale(scale)))
+      )
     )
     fc.assert(fc.property(arb, (quantity) => {
       const text = Result.getOrThrow(Quantity.encode(quantity, finance))
@@ -207,7 +216,10 @@ describe("Quantity", () => {
     )
     const arb = fc.record({ digits, decimals: fc.integer({ min: -3, max: 6 }), scale: fc.integer({ min: -3, max: 3 }) })
       .map(({ decimals, digits, scale }) =>
-        Quantity.make(BigDecimal.make(digits, decimals), Quantity.makeUnit(EUR, scale))
+        Quantity.make(
+          BigDecimal.make(digits, decimals),
+          Quantity.makeUnit(EUR, Option.getOrThrow(Quantity.toScale(scale)))
+        )
       )
     const base = (x: Quantity.Quantity) => BigDecimal.make(x.amount.value, x.amount.scale - x.unit.scale)
     fc.assert(

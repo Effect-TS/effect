@@ -24,7 +24,6 @@ describe("Dimension", () => {
   it("widens what is known only at runtime", () => {
     expect(Dimension.parseUnsafe("m")).type.toBe<Dimension.Dimension<Dimension.Exponents>>()
     expect(Dimension.multiply(Dimension.parseUnsafe("m"), EUR)).type.toBe<Dimension.Dimension<Dimension.Exponents>>()
-    expect(Dimension.pow(m, 3 as number)).type.toBe<Dimension.Dimension<Dimension.Exponents>>()
     expect(EUR).type.toBeAssignableTo<Dimension.Dimension>()
     expect(Dimension.parseUnsafe("m")).type.not.toBeAssignableTo<Dimension.Dimension<{ readonly m: 1 }>>()
   })
@@ -35,5 +34,29 @@ describe("Dimension", () => {
     expect<Dimension.IsSame<{ readonly EUR: 1 }, { readonly m: 1 }>>().type.toBe<false>()
     expect<Dimension.IsSame<{}, { readonly m: 1 }>>().type.toBe<false>()
     expect<Dimension.IsSame<Dimension.Exponents, { readonly m: 1 }>>().type.toBe<false>()
+  })
+})
+
+describe("Dimension: no undesirable state", () => {
+  const runtime: string = "m"
+  const n: number = 2
+
+  it("names base dimensions validly", () => {
+    expect(Dimension.make).type.not.toBeCallableWith("a b")
+    expect(Dimension.make).type.not.toBeCallableWith("m²")
+    expect(Dimension.make).type.not.toBeCallableWith("")
+    expect(Dimension.make).type.not.toBeCallableWith("1")
+    expect(Dimension.make).type.not.toBeCallableWith(runtime)
+    if (Dimension.isValidName(runtime)) {
+      expect(Dimension.make(runtime)).type.toBe<Dimension.Dimension<Dimension.Exponents>>()
+    }
+  })
+
+  it("raises to integer powers only", () => {
+    expect(Dimension.pow).type.not.toBeCallableWith(Dimension.make("m"), n)
+    expect(Dimension.pow).type.not.toBeCallableWith(Dimension.make("m"), 0.5)
+    expect(Dimension.fromExponents).type.not.toBeCallableWith({ m: 0.5 })
+    expect(Dimension.fromExponents).type.not.toBeCallableWith({ "a b": 1 })
+    expect(Dimension.fromExponents({ m: 2, s: -1 })).type.toBe<Dimension.Dimension<{ readonly m: 2; readonly s: -1 }>>()
   })
 })

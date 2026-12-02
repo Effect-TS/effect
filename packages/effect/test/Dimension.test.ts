@@ -1,5 +1,5 @@
 import { describe, it } from "@effect/vitest"
-import { assertTrue, deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
+import { assertFalse, assertTrue, deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
 import { Dimension, Equal, Hash, Result } from "effect"
 import * as fc from "fast-check"
 
@@ -7,7 +7,8 @@ const $ = Dimension.parseUnsafe
 
 const arb = fc
   .dictionary(fc.constantFrom("a", "b", "c", "m", "s"), fc.integer({ min: -4, max: 4 }))
-  .map(Dimension.fromExponents)
+  // generated names and exponents are valid
+  .map(Dimension.fromExponents as (exponents: Dimension.Exponents) => Dimension.Dimension)
 
 describe("Dimension", () => {
   it("keeps a canonical normal form", () => {
@@ -78,12 +79,17 @@ describe("Dimension", () => {
     assertTrue(Dimension.isDimensionError(result.failure))
     strictEqual(result.failure.input, "m^x")
     strictEqual(result.failure.message, `Invalid Dimension "m^x": invalid exponent "x"`)
+    // names known only at runtime are checked once, by isValidName; literals at compile time
     for (const name of ["", "1", "a·b", "a b", "m²", "(m)"]) {
-      throws(() => Dimension.make(name), (error) => {
+      assertFalse(Dimension.isValidName(name))
+      // untyped code reaching make with one is a defect
+      throws(() => Dimension.make(name as any), (error) => {
         assertTrue(Dimension.isDimensionError(error))
       })
     }
-    throws(() => Dimension.fromExponents({ m: 0.5 }))
-    throws(() => Dimension.pow(Dimension.make("m"), Number.MAX_SAFE_INTEGER + 1))
+    const runtime: string = JSON.parse(`"seat"`)
+    assertTrue(Dimension.isValidName(runtime) && Dimension.format(Dimension.make(runtime)) === "seat")
+    throws(() => Dimension.fromExponents({ m: 0.5 } as any))
+    throws(() => Dimension.pow(Dimension.make("m"), (Number.MAX_SAFE_INTEGER + 1) as any))
   })
 })

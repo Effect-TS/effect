@@ -24,6 +24,7 @@
  * @since 4.2.1
  */
 import * as BigDecimal from "./BigDecimal.ts"
+import type * as Brand from "./Brand.ts"
 import * as Data from "./Data.ts"
 import * as Dimension from "./Dimension.ts"
 import * as Equal from "./Equal.ts"
@@ -65,16 +66,31 @@ type Unknown<A> = string extends keyof A ? true
  * `number` is read through its shortest decimal form, so `0.1` is exactly one
  * tenth.
  *
+ * **Gotchas**
+ *
+ * Quantities are exact: there is no infinite or not-a-number quantity. A
+ * `number` that is `NaN` or infinite makes `prorate` return `None`.
+ *
  * @stability unstable
  * @category models
  * @since 4.2.1
  */
 export type Scalar = number | bigint | BigDecimal.BigDecimal
 
+// An integer known at compile time: a literal, never NaN, infinite, or fractional; the messages name the way out
+type IntegerLiteral<N, Runtime extends string, Fraction extends string> = number extends N ?
+  { readonly [_ in `a number known only at runtime may be NaN, infinite or fractional: ${Runtime}`]: N }
+  : `${N & number}` extends `${string}.${string}` | `${string}e${string}` | "NaN" | "Infinity" | "-Infinity" ?
+    { readonly [_ in `not an integer: ${Fraction}`]: N }
+  : unknown
+
+type Factor<N> = IntegerLiteral<N, "use timesNumber", "use timesBigDecimal">
+
 /**
  * Where and how to round a result: `scale` is the number of decimal places
  * kept in the amount (negative to round to tens, hundreds, …), and `mode` is
- * required, so every rounding is explicit.
+ * required, so every rounding is explicit. A scale that is not a safe
+ * integer makes the division return `None`.
  *
  * @stability unstable
  * @category models
@@ -145,8 +161,47 @@ type WithOptions<O extends keyof Options<Exponents>, R extends keyof Results<Exp
 export interface Unit<out D extends Exponents = Exponents> extends Pipeable, Equal.Equal, Inspectable {
   readonly [UnitTypeId]: { readonly _D: Types.Covariant<D> }
   readonly dimension: Dimension.Dimension<D>
-  readonly scale: number
+  readonly scale: Scale
 }
+
+/**
+ * A unit's scale: a safe integer, the power of ten of the unit. A `number`
+ * known only at runtime becomes one through `toScale`, so a unit of any other
+ * scale cannot be built.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export type Scale = Brand.Branded<number, "effect/Quantity/Scale">
+
+/**
+ * Checks a number known only at runtime as a scale: `None` unless it is a safe
+ * integer.
+ *
+ * **Example** (A scale read from configuration)
+ *
+ * ```ts import.meta.vitest
+ * import { Dimension, Option, Quantity } from "effect"
+ *
+ * const scale: number = JSON.parse("3")
+ *
+ * const unit = Option.map(Quantity.toScale(scale), (s) => Quantity.makeUnit(Dimension.make("EUR"), s))
+ * Option.map(unit, Quantity.formatUnit) // => Option.some("EUR×10^3")
+ * Quantity.toScale(0.5) // => Option.none()
+ * ```
+ *
+ * @see {@link makeUnit} for making a unit of it
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.1
+ */
+export const toScale = (n: number): Option.Option<Scale> =>
+  Number.isSafeInteger(n) ? Option.some((n + 0) as Scale) : Option.none()
+
+// A scale argument: a checked Scale, or an integer literal
+type ScaleArgument<S> = S extends Brand.Brand<"effect/Quantity/Scale"> ? unknown
+  : IntegerLiteral<S, "check it with toScale", "scales are integers">
 
 /**
  * Represents an exact decimal amount in a unit.
@@ -237,7 +292,7 @@ interface UnitImpl extends Omit<Unit<any>, "pipe"> {}
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging
 class UnitImpl extends internal.Value {
   readonly dimension: Dimension.Dimension
-  readonly scale: number
+  readonly scale: Scale
   readonly hash: number
   inverse: UnitImpl | undefined = undefined
   products: Map<UnitImpl, UnitImpl> | undefined = undefined
@@ -246,7 +301,7 @@ class UnitImpl extends internal.Value {
   constructor(dimension: Dimension.Dimension, scale: number) {
     super()
     this.dimension = dimension
-    this.scale = scale
+    this.scale = scale as Scale
     this.hash = Hash.combine(Hash.hash(dimension), Hash.number(scale))
   }
   get [UnitTypeId]() {
@@ -287,8 +342,8 @@ const uncheckedUnit = <D extends Exponents>(dimension: Dimension.Dimension<D>, s
 export const isUnit = (u: unknown): u is Unit => hasProperty(u, UnitTypeId)
 
 /**
- * Creates a unit from a dimension and a decimal scale, `0` by default, and
- * throws `QuantityError` when the scale is not a safe integer.
+ * Creates a unit from a dimension and a decimal scale, `0` by default: an
+ * integer literal, so that the unit is valid by construction.
  *
  * **Example** (Declaring scaled units)
  *
@@ -303,12 +358,15 @@ export const isUnit = (u: unknown): u is Unit => hasProperty(u, UnitTypeId)
  * Quantity.formatUnit(percent) // => "1×10^-2"
  * ```
  *
+ * @see {@link toScale} for a scale known only at runtime
  * @stability unstable
  * @category constructors
  * @since 4.2.1
  */
-export const makeUnit = <D extends Exponents>(dimension: Dimension.Dimension<D>, scale: number = 0): Unit<D> =>
-  uncheckedUnit(dimension, checkScale(scale))
+export const makeUnit = <D extends Exponents, const S extends number = 0>(
+  dimension: Dimension.Dimension<D>,
+  scale?: S & ScaleArgument<S>
+): Unit<D> => uncheckedUnit(dimension, scale === undefined ? 0 : checkScale(scale))
 
 /**
  * The dimensionless unit at scale `0`, the unit of plain numbers.
@@ -351,13 +409,22 @@ export const multiplyUnit: {
  * @since 4.2.1
  */
 export const powUnit: {
-  <const N extends number>(n: N): <A extends Exponents>(self: Unit<A>) => Unit<Dimension.Pow<A, N>>
-  <A extends Exponents, const N extends number>(self: Unit<A>, n: N): Unit<Dimension.Pow<A, N>>
-} = dual(
-  2,
-  // `|| 0` turns -0 into 0
-  (self: Unit, n: number): Unit => uncheckedUnit(Dimension.pow(self.dimension, n), checkScale(n * self.scale) || 0)
-)
+  <const N extends number>(
+    n: N & IntegerLiteral<N, "units are raised to literal powers", "units are raised to integer powers">
+  ): <A extends Exponents>(self: Unit<A>) => Unit<Dimension.Pow<A, N>>
+  <A extends Exponents, const N extends number>(
+    self: Unit<A>,
+    n: N & IntegerLiteral<N, "units are raised to literal powers", "units are raised to integer powers">
+  ): Unit<Dimension.Pow<A, N>>
+} = dual(2, (self: Unit, n: number): Unit => raiseUnit(self, n))
+
+// A unit raised to an exponent read at runtime, already checked; `|| 0` turns -0 into 0
+const raiseUnit = (self: Unit, n: number): Unit =>
+  uncheckedUnit(powDimension(self.dimension, n), checkScale(n * self.scale) || 0)
+
+// Dimension constructors on names and exponents this module has already checked, or read inside a Result
+const dimensionNamed = Dimension.make as (name: string) => Dimension.Dimension
+const powDimension = Dimension.pow as (self: Dimension.Dimension, n: number) => Dimension.Dimension
 
 /**
  * Inverts a unit: the dimension is inverted and the scale negated.
@@ -669,14 +736,14 @@ const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
     if (name === dimensionlessKey) continue
     if (!isToken(name)) fail(`invalid dimension name ${JSON.stringify(name)}`)
     dimensions.push(name)
-    tokens.set(name, uncheckedUnit(Dimension.make(name), 0))
+    tokens.set(name, uncheckedUnit(dimensionNamed(name), 0))
   }
   const names: Array<readonly [string, Unit]> = []
   for (const [name, symbols] of entries) {
     if (typeof symbols !== "object" || symbols === null) {
       fail(`dimension ${JSON.stringify(name)} must map its symbols to powers of ten`)
     }
-    const dimension = name === dimensionlessKey ? Dimension.dimensionless : Dimension.make(name)
+    const dimension = name === dimensionlessKey ? Dimension.dimensionless : dimensionNamed(name)
     for (const [symbol, scale] of Object.entries(symbols)) {
       const quoted = JSON.stringify(symbol)
       if (!isToken(symbol)) fail(`invalid symbol ${quoted}`)
@@ -1351,7 +1418,7 @@ const buildCodec = (lexicon: Lexicon, options: CodecOptions): Lexicon => {
     for (const [dimension, token] of Object.entries(unit)) {
       const preferred = lexicon.tokens.get(token)
       if (preferred === undefined) fail(`unknown unit ${JSON.stringify(token)}`)
-      const expected = dimension === dimensionlessKey ? Dimension.dimensionless : Dimension.make(dimension)
+      const expected = dimension === dimensionlessKey ? Dimension.dimensionless : dimensionNamed(dimension)
       if (!Dimension.Equivalence(preferred!.dimension, expected)) {
         fail(`${JSON.stringify(token)} is not a unit of ${JSON.stringify(dimension)}`)
       }
@@ -1924,7 +1991,7 @@ const readExponent = (input: string): number =>
 // Trailing superscript digits are an exponent: `m²`, `m⁻¹`, `m¹⁰`
 const readFactor = (lexicon: Lexicon, factor: string): Unit => {
   const parts = factor.split("^")
-  if (parts.length === 2) return powUnit(readToken(lexicon, parts[0]), readExponent(parts[1]))
+  if (parts.length === 2) return raiseUnit(readToken(lexicon, parts[0]), readExponent(parts[1]))
   if (parts.length > 2) return invalid(`invalid factor ${JSON.stringify(factor)}`)
   let start = factor.length
   let exponent = ""
@@ -1935,7 +2002,7 @@ const readFactor = (lexicon: Lexicon, factor: string): Unit => {
     start--
   }
   if (start === factor.length) return readToken(lexicon, factor)
-  return powUnit(readToken(lexicon, factor.slice(0, start)), readExponent(exponent))
+  return raiseUnit(readToken(lexicon, factor.slice(0, start)), readExponent(exponent))
 }
 
 const readProduct = (lexicon: Lexicon, input: string): Unit =>
@@ -2312,13 +2379,25 @@ const strip = (d: Digits, e: number): number => {
 let scalarDigits: Digits = 0
 
 // Reads a scalar as digits (left in `scalarDigits`) and the exponent it returns
-const readScalar = (n: Scalar): number => {
+// The scalar's digits go to `scalarDigits`, its exponent is returned; undefined for a number not finite
+const readScalar = (n: Scalar): number | undefined => {
   if (typeof n === "number") {
     if (Number.isSafeInteger(n)) {
       scalarDigits = n + 0
       return 0
     }
-    if (!Number.isFinite(n)) invalid(`expected a finite number, received ${n}`)
+    if (!Number.isFinite(n)) return undefined
+    // The shortest decimal that reads back as `n`, by arithmetic: the fewest decimals whose digits, divided
+    // back, give `n` exactly; text only beyond fifteen decimals or safe digits
+    for (let k = 1; k < 16; k++) {
+      const p = powersOfTen[k]
+      const m = Math.round(n * p)
+      if (!Number.isSafeInteger(m)) break
+      if (m / p === n) {
+        scalarDigits = m + 0
+        return -k
+      }
+    }
     n = BigDecimal.fromNumberUnsafe(n)
   }
   if (typeof n === "bigint") {
@@ -2759,8 +2838,8 @@ export const divideRounded: {
     rounding: Rounding
   ): Option.Option<Quantity<Dimension.Divide<A, B>>>
 } = dual(3, (self: QuantityImpl, that: QuantityImpl, rounding: Rounding): Option.Option<Quantity> => {
-  const scale = checkScale(rounding.scale)
-  if (signDigits(that.digits) === 0) return Option.none()
+  const scale = rounding.scale
+  if (!Number.isSafeInteger(scale) || signDigits(that.digits) === 0) return Option.none()
   checkMode(rounding.mode)
   const digits = divideShifted(self.digits, self.exponent - that.exponent + scale, that.digits, rounding.mode)
   return Option.some(unchecked(divideUnit(self.unit, that.unit), digits, -scale || 0))
@@ -2827,13 +2906,15 @@ export const isNegative = (self: Quantity): boolean => sign(self) < 0
 export const abs = <D extends Exponents>(self: Quantity<D>): Quantity<D> => sign(self) < 0 ? negate(self) : self
 
 /**
- * Multiplies a quantity by a plain number, exactly, keeping its unit.
+ * Multiplies a quantity by an integer known at compile time, exactly,
+ * keeping its unit.
  *
- * **Gotchas**
+ * **Details**
  *
- * A non-integer `number` is read through its shortest decimal form, so `0.1`
- * is one tenth; pass a `BigDecimal` to avoid any doubt. Throws
- * `QuantityError` on `NaN` and infinities.
+ * Each kind of factor has its own function, so that each takes one type and
+ * does no checks: `times` an integer literal, `timesBigInt` a `bigint`,
+ * `timesBigDecimal` a decimal, and `timesNumber` a `number` known only at
+ * runtime, which may be `NaN`, infinite or fractional.
  *
  * **Example** (Twelve seats at 40 €)
  *
@@ -2845,16 +2926,115 @@ export const abs = <D extends Exponents>(self: Quantity<D>): Quantity<D> => sign
  * Quantity.format(Quantity.times(price, 12)) // => "480 EUR"
  * ```
  *
+ * @see {@link timesNumber} for a number known only at runtime
+ * @see {@link timesBigDecimal} for a decimal factor
  * @stability unstable
  * @category math
  * @since 4.2.1
  */
 export const times: {
-  (factor: Scalar): <D extends Exponents>(self: Quantity<D>) => Quantity<D>
-  <D extends Exponents>(self: Quantity<D>, factor: Scalar): Quantity<D>
-} = dual(2, (self: QuantityImpl, factor: Scalar): Quantity => {
+  <const N extends number>(factor: N & Factor<N>): <D extends Exponents>(self: Quantity<D>) => Quantity<D>
+  <D extends Exponents, const N extends number>(self: Quantity<D>, factor: N & Factor<N>): Quantity<D>
+} = dual(
+  2,
+  (self: QuantityImpl, factor: number): Quantity =>
+    unchecked(self.unit, multiplyDigits(self.digits, factor), self.exponent)
+)
+
+/**
+ * Multiplies a quantity by a `bigint`, exactly, keeping its unit.
+ *
+ * **Example** (A large count)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Quantity } from "effect"
+ *
+ * const price = Quantity.make(BigDecimal.fromBigInt(2n), Quantity.makeUnit(Dimension.make("EUR")))
+ *
+ * Quantity.format(Quantity.timesBigInt(price, 123456789012345678901n)) // => "246913578024691357802 EUR"
+ * ```
+ *
+ * @see {@link times} for an integer literal
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const timesBigInt: {
+  (factor: bigint): <D extends Exponents>(self: Quantity<D>) => Quantity<D>
+  <D extends Exponents>(self: Quantity<D>, factor: bigint): Quantity<D>
+} = dual(
+  2,
+  (self: QuantityImpl, factor: bigint): Quantity =>
+    unchecked(self.unit, multiplyDigits(self.digits, demote(factor)), self.exponent)
+)
+
+/**
+ * Multiplies a quantity by a decimal, exactly, keeping its unit.
+ *
+ * **Example** (A rate of one and a half)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Quantity } from "effect"
+ *
+ * const hours = Quantity.make(BigDecimal.fromBigInt(8n), Quantity.makeUnit(Dimension.make("h")))
+ *
+ * Quantity.format(Quantity.timesBigDecimal(hours, BigDecimal.fromStringUnsafe("1.5"))) // => "12 h"
+ * ```
+ *
+ * @see {@link times} for an integer literal
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const timesBigDecimal: {
+  (factor: BigDecimal.BigDecimal): <D extends Exponents>(self: Quantity<D>) => Quantity<D>
+  <D extends Exponents>(self: Quantity<D>, factor: BigDecimal.BigDecimal): Quantity<D>
+} = dual(
+  2,
+  (self: QuantityImpl, factor: BigDecimal.BigDecimal): Quantity =>
+    unchecked(self.unit, multiplyDigits(self.digits, demote(factor.value)), self.exponent - factor.scale)
+)
+
+/**
+ * Multiplies a quantity by a `number` known only at runtime, exactly,
+ * keeping its unit; `None` when the number is `NaN` or infinite, as no
+ * quantity is.
+ *
+ * **When to use**
+ *
+ * Use with a `number` read at runtime, such as a count from user input.
+ *
+ * **Gotchas**
+ *
+ * A fractional number is read through its shortest decimal form, so `0.1` is
+ * one tenth; finding that form costs a conversion to text, many times the
+ * cost of an integer factor. `timesBigDecimal` avoids it.
+ *
+ * **Example** (A factor read at runtime)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ *
+ * const price = Quantity.make(BigDecimal.fromBigInt(40n), Quantity.makeUnit(Dimension.make("EUR")))
+ * const seats: number = JSON.parse("12")
+ *
+ * Option.map(Quantity.timesNumber(price, seats), Quantity.format) // => Option.some("480 EUR")
+ * Quantity.timesNumber(price, Number.NaN) // => Option.none()
+ * ```
+ *
+ * @see {@link times} for an integer literal
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const timesNumber: {
+  (factor: number): <D extends Exponents>(self: Quantity<D>) => Option.Option<Quantity<D>>
+  <D extends Exponents>(self: Quantity<D>, factor: number): Option.Option<Quantity<D>>
+} = dual(2, (self: QuantityImpl, factor: number): Option.Option<Quantity> => {
   const e = readScalar(factor)
-  return unchecked(self.unit, multiplyDigits(self.digits, scalarDigits), self.exponent + e)
+  return e === undefined
+    ? Option.none()
+    : Option.some(unchecked(self.unit, multiplyDigits(self.digits, scalarDigits), self.exponent + e))
 })
 
 /**
@@ -2915,7 +3095,8 @@ export const ratioRounded: {
     rounding: Rounding
   ): Option.Option<BigDecimal.BigDecimal>
 } = dual(3, (self: QuantityImpl, that: QuantityImpl, rounding: Rounding): Option.Option<BigDecimal.BigDecimal> => {
-  const scale = checkScale(rounding.scale)
+  const scale = rounding.scale
+  if (!Number.isSafeInteger(scale)) return Option.none()
   alignIn(self, that)
   if (signDigits(alignedY) === 0) return Option.none()
   checkMode(rounding.mode)
@@ -3232,7 +3413,7 @@ export const prorate: WithOptions<"prorate", "optional"> = dual(
     const pd = scalarDigits
     const we = readScalar(options.whole)
     const wd = scalarDigits
-    if (signDigits(wd) === 0) return Option.none()
+    if (pe === undefined || we === undefined || signDigits(wd) === 0) return Option.none()
     const e = alignQuantum(self, options.quantum as QuantityImpl)
     if (e === undefined) return Option.none()
     const step = alignedY
@@ -3789,7 +3970,7 @@ const resolveUnit = (lexicon: Lexicon, unit: Unit): readonly [Unit, string | und
   // The normal form reads back when each of its names is a token for that very base dimension
   for (const [name] of base.dimension.exponents) {
     const named = lexicon.tokens.get(name)
-    if (named === undefined || named.scale !== 0 || !Dimension.Equivalence(named.dimension, Dimension.make(name))) {
+    if (named === undefined || named.scale !== 0 || !Dimension.Equivalence(named.dimension, dimensionNamed(name))) {
       return invalid(`the vocabulary cannot write the unit ${formatUnit(unit)}`)
     }
   }

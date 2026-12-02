@@ -8,7 +8,7 @@ const euro = Quantity.makeUnit(EUR)
 const finance = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, seat: {}, "1": { "%": -2 } })
 const q = (input: string) => Quantity.decodeUnsafe(input, finance)
 const euros = (amount: string, scale = 0) =>
-  Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, scale))
+  Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, Option.getOrThrow(Quantity.toScale(scale))))
 const isQuantityError = (error: unknown): undefined => {
   assertTrue(Quantity.isQuantityError(error))
 }
@@ -125,14 +125,18 @@ const digits = fc.oneof(
 )
 const quantity = fc
   .record({ digits, decimals: fc.integer({ min: -3, max: 6 }), scale: fc.integer({ min: -3, max: 3 }) })
-  .map(({ decimals, digits, scale }) => Quantity.make(BigDecimal.make(digits, decimals), Quantity.makeUnit(EUR, scale)))
+  .map(({ decimals, digits, scale }) =>
+    Quantity.make(BigDecimal.make(digits, decimals), Quantity.makeUnit(EUR, Option.getOrThrow(Quantity.toScale(scale))))
+  )
 const positive = fc
   .record({
     digits: fc.oneof(fc.bigInt({ min: 1n, max: 1000n }), fc.bigInt({ min: 1n, max: 2n ** 60n })),
     decimals: fc.integer({ min: -2, max: 4 }),
     scale: fc.integer({ min: -3, max: 3 })
   })
-  .map(({ decimals, digits, scale }) => Quantity.make(BigDecimal.make(digits, decimals), Quantity.makeUnit(EUR, scale)))
+  .map(({ decimals, digits, scale }) =>
+    Quantity.make(BigDecimal.make(digits, decimals), Quantity.makeUnit(EUR, Option.getOrThrow(Quantity.toScale(scale))))
+  )
 const scalar: fc.Arbitrary<Quantity.Scalar> = fc.oneof(
   fc.integer({ min: -1000, max: 1000 }),
   fc.bigInt({ min: -(2n ** 64n), max: 2n ** 64n }),
@@ -173,19 +177,60 @@ describe("Quantity operations", () => {
     it("multiplies by a scalar exactly, keeping the unit", () => {
       fc.assert(
         fc.property(quantity, scalar, (x, n) => {
-          const r = Quantity.times(x, n)
+          // each kind of factor has its function
+          const r = typeof n === "number"
+            ? Option.getOrThrow(Quantity.timesNumber(x, n))
+            : typeof n === "bigint"
+            ? Quantity.timesBigInt(x, n)
+            : Quantity.timesBigDecimal(x, n)
           assertTrue(sameValue(r, mul(value(x), ofScalar(n))))
           assertTrue(r.unit === x.unit)
-          assertTrue(Equal.equals(Quantity.times(n)(x), r))
+          const curried = typeof n === "number"
+            ? Option.getOrThrow(Quantity.timesNumber(n)(x))
+            : typeof n === "bigint"
+            ? Quantity.timesBigInt(n)(x)
+            : Quantity.timesBigDecimal(n)(x)
+          assertTrue(Equal.equals(curried, r))
+          // an integer factor gives the same through every function
+          if (typeof n === "number" && Number.isSafeInteger(n)) {
+            assertTrue(Equal.equals(Quantity.times(x, n as 0), r))
+            assertTrue(Equal.equals(Quantity.timesBigInt(x, BigInt(n)), r))
+          }
         }),
         runs
       )
     })
 
+    it("reads a number through its shortest decimal form, as BigDecimal.fromNumber does", () => {
+      const one = euros("1")
+      fc.assert(
+        fc.property(
+          fc.oneof(
+            fc.double({ noNaN: true, noDefaultInfinity: true }),
+            fc.double({ min: -1e6, max: 1e6, noNaN: true }),
+            fc.integer({ min: -1e9, max: 1e9 }).map((i) => i / 1000),
+            fc.integer({ min: -1e9, max: 1e9 }).map((i) => i / 7)
+          ),
+          (n) => {
+            const q = Option.getOrThrow(Quantity.timesNumber(one, n))
+            assertTrue(BigDecimal.equals(q.amount, BigDecimal.fromNumberUnsafe(n)), String(n))
+          }
+        ),
+        { numRuns: 20_000 }
+      )
+    })
+
     it("reads a non-integer number through its decimal form, and rejects non-finite ones", () => {
-      assertTrue(Equal.equals(Quantity.times(euros("30"), 0.1), euros("3")))
-      throws(() => Quantity.times(euros("1"), Number.NaN), isQuantityError)
-      throws(() => Quantity.times(euros("1"), Infinity), isQuantityError)
+      assertTrue(Equal.equals(Quantity.times(euros("30"), 2), euros("60")))
+      assertTrue(Equal.equals(Quantity.timesBigDecimal(euros("30"), BigDecimal.fromStringUnsafe("0.1")), euros("3")))
+      // a number known only at runtime: Option, None when not finite
+      assertNone(Quantity.timesNumber(euros("1"), Number.NaN))
+      assertNone(Quantity.timesNumber(euros("1"), Infinity))
+      assertNone(Quantity.timesNumber(euros("1"), -Infinity))
+      const runtime: number = JSON.parse("0.1")
+      assertTrue(Equal.equals(Option.getOrThrow(Quantity.timesNumber(euros("30"), runtime)), euros("3")))
+      // untyped code reaching times with them is a defect
+      throws(() => Quantity.times(euros("1"), Number.NaN as any))
     })
   })
 
@@ -340,7 +385,7 @@ describe("Quantity operations", () => {
     it("sums back exactly, in quanta, each part within one quantum of its share", () => {
       fc.assert(
         fc.property(multiple, ratios, ([quantum, k], rs) => {
-          const x = Quantity.times(quantum, k)
+          const x = Quantity.timesBigInt(quantum, k)
           const parts = Option.getOrThrow(Quantity.allocate(x, { ratios: rs, quantum }))
           strictEqual(parts.length, rs.length)
           const total = rs.reduce<bigint>((a, r) => a + BigInt(r), 0n)
@@ -380,7 +425,7 @@ describe("Quantity operations", () => {
     it("splits into equal parts, the first ones taking the leftover", () => {
       fc.assert(
         fc.property(multiple, fc.integer({ min: 1, max: 12 }), ([quantum, k], n) => {
-          const x = Quantity.times(quantum, k)
+          const x = Quantity.timesBigInt(quantum, k)
           const parts = Option.getOrThrow(Quantity.split(x, { parts: n, quantum }))
           const allocated = Quantity.allocate(x, { ratios: Array.from({ length: n }, () => 1), quantum })
           assertTrue(Equal.equals(parts, Option.getOrThrow(allocated)))

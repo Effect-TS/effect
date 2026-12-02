@@ -11,7 +11,7 @@ const ch = Quantity.codec(Billing, { decimal: ".", group: "'" })
 
 const EUR = Dimension.make("EUR")
 const euros = (amount: string, scale = 0) =>
-  Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, scale))
+  Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, Option.getOrThrow(Quantity.toScale(scale))))
 const write = (q: Quantity.Quantity, vocabulary: Quantity.Encoder) => Result.getOrThrow(Quantity.encode(q, vocabulary))
 const reads = (input: string, vocabulary: Quantity.Decoder, expected: Quantity.Quantity) => {
   const result = Quantity.decode(input, vocabulary)
@@ -135,7 +135,10 @@ describe("Quantity codecs", () => {
         scale: fc.constantFrom(0, 3)
       })
       .map(({ decimals, digits, scale }) =>
-        Quantity.make(BigDecimal.make(digits, decimals), Quantity.makeUnit(EUR, scale))
+        Quantity.make(
+          BigDecimal.make(digits, decimals),
+          Quantity.makeUnit(EUR, Option.getOrThrow(Quantity.toScale(scale)))
+        )
       )
     const profiles = [
       Billing,

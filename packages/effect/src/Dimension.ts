@@ -15,6 +15,7 @@
  * @stability unstable
  * @since 4.2.1
  */
+import type * as Brand from "./Brand.ts"
 import * as Data from "./Data.ts"
 import * as Equal from "./Equal.ts"
 import * as Equ from "./Equivalence.ts"
@@ -313,7 +314,7 @@ const reservedName = /[\s·*/^()⁰¹²³⁴⁵⁶⁷⁸⁹⁻]/u
  * @category predicates
  * @since 4.2.1
  */
-export const isValidName = (name: string): boolean => name.length > 0 && name !== "1" && !reservedName.test(name)
+export const isValidName = (name: string): name is Name => name.length > 0 && name !== "1" && !reservedName.test(name)
 
 const checkName = (name: string): string =>
   isValidName(name) ? name : invalid(`invalid base dimension name ${JSON.stringify(name)}`)
@@ -337,7 +338,8 @@ export const isDimension = (u: unknown): u is Dimension => hasProperty(u, TypeId
 export const dimensionless: Dimension<{}> = unchecked([])
 
 /**
- * Creates a base dimension and throws `DimensionError` for an invalid name.
+ * Creates a base dimension from a valid name: a literal, checked at compile
+ * time, or a `Name` that `isValidName` has checked.
  *
  * **Example** (Declaring base dimensions)
  *
@@ -345,6 +347,11 @@ export const dimensionless: Dimension<{}> = unchecked([])
  * import { Dimension } from "effect"
  *
  * Dimension.format(Dimension.make("m")) // => "m"
+ *
+ * const input: string = JSON.parse(`"seat"`)
+ * if (Dimension.isValidName(input)) {
+ *   Dimension.format(Dimension.make(input)) // => "seat"
+ * }
  * ```
  *
  * @see {@link isValidName} for the naming rules
@@ -353,8 +360,82 @@ export const dimensionless: Dimension<{}> = unchecked([])
  * @category constructors
  * @since 4.2.1
  */
-export const make = <const N extends string>(name: N): Dimension<{ readonly [K in N]: 1 }> =>
-  unchecked([[checkName(name), 1]])
+export const make: {
+  (name: Name): Dimension
+  <const N extends string>(name: N & ValidName<N>): Dimension<{ readonly [K in N]: 1 }>
+} = ((name: string): Dimension => unchecked([[checkName(name), 1]])) as any
+
+/**
+ * A valid base dimension name, checked by `isValidName`: a name known only at
+ * runtime becomes one there, so no dimension of an invalid name can be built.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export type Name = Brand.Branded<string, "effect/Dimension/Name">
+
+// Characters a name cannot hold: whitespace, and those of the dimension syntax
+type Reserved =
+  | " "
+  | "\t"
+  | "\n"
+  | "\v"
+  | "\f"
+  | "\r"
+  | "\u00A0"
+  | "\u1680"
+  | "\u2000"
+  | "\u2001"
+  | "\u2002"
+  | "\u2003"
+  | "\u2004"
+  | "\u2005"
+  | "\u2006"
+  | "\u2007"
+  | "\u2008"
+  | "\u2009"
+  | "\u200A"
+  | "\u2028"
+  | "\u2029"
+  | "\u202F"
+  | "\u205F"
+  | "\u3000"
+  | "\uFEFF"
+  | "·"
+  | "*"
+  | "/"
+  | "^"
+  | "("
+  | ")"
+  | "⁰"
+  | "¹"
+  | "²"
+  | "³"
+  | "⁴"
+  | "⁵"
+  | "⁶"
+  | "⁷"
+  | "⁸"
+  | "⁹"
+  | "⁻"
+
+// A base dimension name known at compile time and valid: names known only at runtime go through `parse`
+type ValidName<N> = string extends N ?
+  { readonly "a name known only at runtime: check it with Dimension.isValidName": N }
+  : N extends "" | "1" | `${string}${Reserved}${string}` ? { readonly "invalid base dimension name": N }
+  : unknown
+
+// An exponent known at compile time and an integer
+type IntegerLiteral<N> = number extends N ? { readonly "an exponent known only at runtime: use Dimension.parse": N }
+  : `${N & number}` extends `${string}.${string}` | `${string}e${string}` ? { readonly "not an integer": N }
+  : unknown
+
+// Exponents known at compile time: valid names, integer exponents
+type ValidExponents<E> = string extends keyof E ? { readonly "exponents known only at runtime: use Dimension.parse": E }
+  : { [K in keyof E]: ValidName<K> & IntegerLiteral<E[K]> }[keyof E] extends infer C ?
+    [C] extends [unknown] ? unknown extends C ? unknown : { readonly "invalid exponents": E } : unknown
+  : unknown
 
 /**
  * Creates a dimension from exponents by name and throws `DimensionError` for
@@ -378,7 +459,7 @@ export const make = <const N extends string>(name: N): Dimension<{ readonly [K i
  * @since 4.2.1
  */
 export const fromExponents = <const E extends Exponents>(
-  exponents: E
+  exponents: E & ValidExponents<E>
 ): Dimension<{ readonly [K in keyof E as E[K] extends 0 ? never : K]: E[K] }> =>
   fromEntries(Object.entries(exponents)) as any
 
@@ -501,8 +582,8 @@ const mergeEntries = (xs: Entries, ys: Entries): Dimension => {
  * @since 4.2.1
  */
 export const pow: {
-  <const N extends number>(n: N): <A extends Exponents>(self: Dimension<A>) => Dimension<Pow<A, N>>
-  <A extends Exponents, const N extends number>(self: Dimension<A>, n: N): Dimension<Pow<A, N>>
+  <const N extends number>(n: N & IntegerLiteral<N>): <A extends Exponents>(self: Dimension<A>) => Dimension<Pow<A, N>>
+  <A extends Exponents, const N extends number>(self: Dimension<A>, n: N & IntegerLiteral<N>): Dimension<Pow<A, N>>
 } = dual(2, (self: DimensionImpl, n: number): Dimension => {
   checkExponent(n)
   if (n === 0) return dimensionless

@@ -17272,7 +17272,13 @@ export const Dimension: Dimension = declare(
     },
     expected: "Dimension",
     toCodecArbitrary: () =>
-      linkDecoding<Dimension_.Dimension>()(DimensionArbitrary, SchemaGetter.transform(Dimension_.fromExponents)),
+      linkDecoding<Dimension_.Dimension>()(
+        DimensionArbitrary,
+        SchemaGetter.transform(
+          // Generated exponents: valid names and integers
+          Dimension_.fromExponents as (exponents: Dimension_.Exponents) => Dimension_.Dimension
+        )
+      ),
     toCodecJson: () => link<Dimension_.Dimension>()(DimensionString, dimensionFromString),
     toFormatter: () => Dimension_.format
   }
@@ -17316,7 +17322,11 @@ const QuantityParts = Struct({
   scale: Int.check(isBetween({ minimum: -quantityBound, maximum: quantityBound }))
 })
 const quantityFromParts = SchemaTransformation.transform<Quantity_.Quantity, typeof QuantityParts.Type>({
-  decode: (parts) => Quantity_.make(parts.amount, Quantity_.makeUnit(parts.dimension, parts.scale)),
+  decode: (parts) =>
+    Quantity_.make(
+      parts.amount,
+      Quantity_.makeUnit(parts.dimension, Option_.getOrThrow(Quantity_.toScale(parts.scale)))
+    ),
   encode: (quantity) => ({ amount: quantity.amount, dimension: quantity.unit.dimension, scale: quantity.unit.scale })
 })
 /**
@@ -17364,7 +17374,10 @@ export const Quantity: Quantity = declare(
       linkDecoding<Quantity_.Quantity>()(
         Struct({ ...QuantityParts.fields, scale: Int.check(isBetween({ minimum: -6, maximum: 6 })) }),
         SchemaGetter.transform((parts) =>
-          Quantity_.make(parts.amount, Quantity_.makeUnit(parts.dimension, parts.scale))
+          Quantity_.make(
+            parts.amount,
+            Quantity_.makeUnit(parts.dimension, Option_.getOrThrow(Quantity_.toScale(parts.scale)))
+          )
         )
       ),
     toCodecJson: () => link<Quantity_.Quantity>()(QuantityParts, quantityFromParts),

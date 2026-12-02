@@ -380,3 +380,27 @@ describe("Quantity encoders and decoders", () => {
     >()
   })
 })
+
+describe("Quantity: no undesirable state", () => {
+  const runtime: number = 12
+
+  it("multiplies by each kind of factor through its own function", () => {
+    expect(Quantity.times(euros, 12)).type.toBe<Quantity.Quantity<{ readonly EUR: 1 }>>()
+    expect(Quantity.times).type.not.toBeCallableWith(euros, runtime)
+    expect(Quantity.times).type.not.toBeCallableWith(euros, 1.5)
+    expect(Quantity.times).type.not.toBeCallableWith(euros, 2n)
+    expect(Quantity.timesBigInt(euros, 2n)).type.toBe<Quantity.Quantity<{ readonly EUR: 1 }>>()
+    expect(Quantity.timesBigDecimal(euros, amount)).type.toBe<Quantity.Quantity<{ readonly EUR: 1 }>>()
+    expect(Quantity.timesNumber(euros, runtime)).type.toBe<Option.Option<Quantity.Quantity<{ readonly EUR: 1 }>>>()
+  })
+
+  it("builds units of integer scales only", () => {
+    expect(Quantity.makeUnit(Dimension.make("EUR"), 3)).type.toBe<Quantity.Unit<{ readonly EUR: 1 }>>()
+    expect(Quantity.makeUnit).type.not.toBeCallableWith(Dimension.make("EUR"), 0.5)
+    expect(Quantity.makeUnit).type.not.toBeCallableWith(Dimension.make("EUR"), runtime)
+    expect(Quantity.toScale(runtime)).type.toBe<Option.Option<Quantity.Scale>>()
+    expect(Quantity.makeUnit).type.toBeCallableWith(Dimension.make("EUR"), 3 as Quantity.Scale)
+    expect(EUR.scale).type.toBe<Quantity.Scale>()
+    expect(Quantity.powUnit).type.not.toBeCallableWith(EUR, runtime)
+  })
+})
