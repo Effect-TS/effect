@@ -167,6 +167,37 @@ describe("Quantity", () => {
     throws(() => Quantity.isLessThan(q("1 €"), q("1 m")), isMismatch)
   })
 
+  it("computes exactly, past the safe-integer range, as BigDecimal does", () => {
+    const digits = fc.oneof(
+      fc.bigInt({ min: -1000n, max: 1000n }),
+      fc.bigInt({ min: -(2n ** 70n), max: 2n ** 70n }),
+      fc.constantFrom(2n ** 53n - 1n, 2n ** 53n, -(2n ** 53n), 10n ** 16n)
+    )
+    const arb = fc.record({ digits, decimals: fc.integer({ min: -3, max: 6 }), scale: fc.integer({ min: -3, max: 3 }) })
+      .map(({ decimals, digits, scale }) =>
+        Quantity.make(BigDecimal.make(digits, decimals), Quantity.makeUnit(EUR, scale))
+      )
+    const base = (x: Quantity.Quantity) => BigDecimal.make(x.amount.value, x.amount.scale - x.unit.scale)
+    fc.assert(
+      fc.property(arb, arb, (x, y) => {
+        assertTrue(BigDecimal.equals(base(Quantity.sum(x, y)), BigDecimal.sum(base(x), base(y))))
+        assertTrue(BigDecimal.equals(base(Quantity.subtract(x, y)), BigDecimal.subtract(base(x), base(y))))
+        assertTrue(BigDecimal.equals(base(Quantity.multiply(x, y)), BigDecimal.multiply(base(x), base(y))))
+        assertTrue(BigDecimal.equals(base(Quantity.negate(x)), BigDecimal.negate(base(x))))
+        strictEqual(Quantity.Order(x, y), BigDecimal.Order(base(x), base(y)))
+        strictEqual(Quantity.equals(x, y), BigDecimal.equals(base(x), base(y)))
+        // the same value written with other digits, exponent, and unit hashes equally
+        const z = Quantity.convert(
+          Quantity.make(BigDecimal.make(x.amount.value * 1000n, x.amount.scale + 3), x.unit),
+          Quantity.makeUnit(x.unit.dimension, -3)
+        )
+        assertTrue(Equal.equals(x, z))
+        strictEqual(Hash.hash(x), Hash.hash(z))
+      }),
+      { numRuns: 200 }
+    )
+  })
+
   it("reduces by product and by sum in a unit", () => {
     const product = Quantity.ReducerMultiply.combineAll([q("40 €/seat"), q("12 seat"), q("50 %")])
     assertTrue(Equal.equals(product, q("240 €")))

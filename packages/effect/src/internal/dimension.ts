@@ -24,3 +24,10 @@ export const readExponent = (input: string): number | undefined => {
   const n = Number(input)
   return Number.isSafeInteger(n) ? n : undefined
 }
+
+/**
+ * A slot on each interned dimension where `Quantity` caches its units.
+ *
+ * @internal
+ */
+export const unitsSlot: unique symbol = Symbol.for("effect/Dimension/units")

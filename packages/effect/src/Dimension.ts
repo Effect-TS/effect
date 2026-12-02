@@ -212,15 +212,56 @@ type Entries = ReadonlyArray<readonly [string, number]>
 
 const variance = { _D: (_: never) => _ }
 
+// Dimensions are interned: each distinct dimension is one object, so equality
+// is usually a pointer comparison, and the object carries its hash and caches
+// of its inverse, its products, and (for `Quantity`) its units. Caches are
+// bounded, and past `internLimit` distinct dimensions new ones are built
+// uninterned, which stays correct since equality falls back to the exponents.
+const internLimit = 4096
+const productLimit = 64
+
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
+interface DimensionImpl extends Dimension {}
+
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
+class DimensionImpl {
+  readonly exponents: Entries
+  readonly hash: number
+  inverse: DimensionImpl | undefined = undefined
+  products: Map<DimensionImpl, DimensionImpl> | undefined = undefined;
+  [internal.unitsSlot]: Map<number, unknown> | undefined = undefined
+  constructor(exponents: Entries, hash: number) {
+    this.exponents = exponents
+    this.hash = hash
+  }
+}
+
+const hashEntries = (entries: Entries): number => {
+  let h = 5381
+  for (let i = 0; i < entries.length; i++) {
+    h = Hash.combine(Hash.combine(h, Hash.string(entries[i][0])), entries[i][1])
+  }
+  return Hash.optimize(h)
+}
+
+const sameEntries = (xs: Entries, ys: Entries): boolean => {
+  if (xs.length !== ys.length) return false
+  for (let i = 0; i < xs.length; i++) {
+    if (xs[i][0] !== ys[i][0] || xs[i][1] !== ys[i][1]) return false
+  }
+  return true
+}
+
+const interned = new Map<number, DimensionImpl | Array<DimensionImpl>>()
+let internedCount = 0
+
 const DimensionProto: Omit<Dimension, "exponents"> = {
   [TypeId]: variance,
   [Equal.symbol](this: Dimension, that: unknown): boolean {
     return isDimension(that) && Equivalence(this, that)
   },
-  [Hash.symbol](this: Dimension): number {
-    let h = 0
-    for (const [name, e] of this.exponents) h = Hash.combine(Hash.combine(h, Hash.string(name)), e)
-    return Hash.optimize(h)
+  [Hash.symbol](this: DimensionImpl): number {
+    return this.hash
   },
   toString(this: Dimension) {
     return `Dimension(${format(this)})`
@@ -236,11 +277,29 @@ const DimensionProto: Omit<Dimension, "exponents"> = {
   }
 }
 
-// `exponents` must already be canonical
+for (const key of Reflect.ownKeys(DimensionProto)) {
+  Object.defineProperty(DimensionImpl.prototype, key, Object.getOwnPropertyDescriptor(DimensionProto, key)!)
+}
+
+// `exponents` must already be canonical; returns the interned dimension with these exponents
 const unchecked = <D extends Exponents>(exponents: Entries): Dimension<D> => {
-  const self = Object.create(DimensionProto)
-  self.exponents = exponents
-  return self
+  const hash = hashEntries(exponents)
+  const bucket = interned.get(hash)
+  if (bucket !== undefined) {
+    if (bucket instanceof DimensionImpl) {
+      if (sameEntries(bucket.exponents, exponents)) return bucket as any
+    } else {
+      for (const d of bucket) if (sameEntries(d.exponents, exponents)) return d as any
+    }
+  }
+  const self = new DimensionImpl(exponents, hash)
+  if (internedCount < internLimit) {
+    internedCount++
+    if (bucket === undefined) interned.set(hash, self)
+    else if (bucket instanceof DimensionImpl) interned.set(hash, [bucket, self])
+    else bucket.push(self)
+  }
+  return self as any
 }
 
 const checkExponent = (exponent: number): number =>
@@ -398,11 +457,21 @@ export const isDimensionless = (self: Dimension): boolean => self.exponents.leng
 export const multiply: {
   <B extends Exponents>(that: Dimension<B>): <A extends Exponents>(self: Dimension<A>) => Dimension<Multiply<A, B>>
   <A extends Exponents, B extends Exponents>(self: Dimension<A>, that: Dimension<B>): Dimension<Multiply<A, B>>
-} = dual(2, (self: Dimension, that: Dimension): Dimension => {
+} = dual(2, (self: DimensionImpl, that: DimensionImpl): Dimension => {
   const xs = self.exponents
   const ys = that.exponents
   if (xs.length === 0) return that
   if (ys.length === 0) return self
+  let products = self.products
+  const cached = products?.get(that)
+  if (cached !== undefined) return cached
+  const product = mergeEntries(xs, ys) as DimensionImpl
+  if (products === undefined) products = self.products = new Map()
+  if (products.size < productLimit) products.set(that, product)
+  return product
+})
+
+const mergeEntries = (xs: Entries, ys: Entries): Dimension => {
   const out: Array<readonly [string, number]> = []
   let i = 0
   let j = 0
@@ -425,7 +494,7 @@ export const multiply: {
   while (i < xs.length) out.push(xs[i++])
   while (j < ys.length) out.push(ys[j++])
   return out.length === 0 ? dimensionless : unchecked(out)
-})
+}
 
 /**
  * Raises a dimension to an integer power, multiplying every exponent.
@@ -442,10 +511,18 @@ export const multiply: {
 export const pow: {
   <const N extends number>(n: N): <A extends Exponents>(self: Dimension<A>) => Dimension<Pow<A, N>>
   <A extends Exponents, const N extends number>(self: Dimension<A>, n: N): Dimension<Pow<A, N>>
-} = dual(2, (self: Dimension, n: number): Dimension => {
+} = dual(2, (self: DimensionImpl, n: number): Dimension => {
   checkExponent(n)
   if (n === 0) return dimensionless
   if (n === 1) return self
+  if (n === -1) {
+    if (self.inverse === undefined) {
+      const inverse = unchecked(self.exponents.map(([name, e]) => [name, -e] as const)) as DimensionImpl
+      self.inverse = inverse
+      inverse.inverse = self
+    }
+    return self.inverse
+  }
   return unchecked(self.exponents.map(([name, e]) => [name, checkExponent(n * e)] as const))
 })
 
@@ -479,6 +556,7 @@ export const divide: {
  * @since 4.2.1
  */
 export const Equivalence: Equ.Equivalence<Dimension> = Equ.make((self, that) => {
+  if ((self as DimensionImpl).hash !== (that as DimensionImpl).hash) return false
   const xs = self.exponents
   const ys = that.exponents
   if (xs.length !== ys.length) return false
@@ -618,7 +696,14 @@ const parseOrThrow = (input: string): Dimension =>
  * @since 4.2.1
  */
 export const parse = (input: string): Result.Result<Dimension, DimensionError> =>
-  Result.mapError(
+  parsed.get(input) ?? parseAndCache(input)
+
+// Parse results by input, bounded: dimensions are immutable, so they are shared
+const parsed = new Map<string, Result.Result<Dimension, DimensionError>>()
+const parsedLimit = 1024
+
+const parseAndCache = (input: string): Result.Result<Dimension, DimensionError> => {
+  const result = Result.mapError(
     Result.try({
       try: () => parseOrThrow(input),
       catch: (error) => {
@@ -628,6 +713,9 @@ export const parse = (input: string): Result.Result<Dimension, DimensionError> =
     }),
     (error) => new DimensionError({ message: `Invalid Dimension ${JSON.stringify(input)}: ${error.message}`, input })
   )
+  if (parsed.size < parsedLimit) parsed.set(input, result)
+  return result
+}
 
 /**
  * Parses the text form of a dimension and throws `DimensionError` for invalid

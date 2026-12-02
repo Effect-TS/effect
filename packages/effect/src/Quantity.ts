@@ -76,6 +76,13 @@ export interface Unit<out D extends Exponents = Exponents> extends Pipeable, Equ
  * `Equal`. Use `amount` and `unit` to inspect how a quantity is written. The
  * type parameter is the dimension's exponents.
  *
+ * **Gotchas**
+ *
+ * The amount is stored as integer digits and a power of ten, kept as a plain
+ * number while it is a safe integer, so arithmetic allocates only its result.
+ * `amount` builds a `BigDecimal` on each access: read it at the boundaries,
+ * not in hot loops.
+ *
  * @see {@link make} for creating quantities
  * @stability unstable
  * @category models
@@ -135,13 +142,37 @@ const variance = { _D: (_: never) => _ }
 // Units
 // ---------------------------------------------------------------------------
 
+// Units are interned per dimension (on the dimension's units slot), so equal
+// units are usually one object, carrying their hash and caches of their
+// inverse and products. Caches are bounded; past them, units are built
+// uninterned, which stays correct since equality falls back to the fields.
+const unitLimit = 64
+const productLimit = 64
+
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
+interface UnitImpl extends Unit<any> {}
+
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
+class UnitImpl {
+  readonly dimension: Dimension.Dimension
+  readonly scale: number
+  readonly hash: number
+  inverse: UnitImpl | undefined = undefined
+  products: Map<UnitImpl, UnitImpl> | undefined = undefined
+  constructor(dimension: Dimension.Dimension, scale: number) {
+    this.dimension = dimension
+    this.scale = scale
+    this.hash = Hash.combine(Hash.hash(dimension), Hash.number(scale))
+  }
+}
+
 const UnitProto: Omit<Unit, "dimension" | "scale"> = {
   [UnitTypeId]: variance,
   [Equal.symbol](this: Unit, that: unknown): boolean {
     return isUnit(that) && UnitEquivalence(this, that)
   },
-  [Hash.symbol](this: Unit): number {
-    return Hash.combine(Hash.hash(this.dimension), Hash.number(this.scale))
+  [Hash.symbol](this: UnitImpl): number {
+    return this.hash
   },
   toString(this: Unit) {
     return `Unit(${formatUnit(this)})`
@@ -157,11 +188,19 @@ const UnitProto: Omit<Unit, "dimension" | "scale"> = {
   }
 }
 
+for (const key of Reflect.ownKeys(UnitProto)) {
+  Object.defineProperty(UnitImpl.prototype, key, Object.getOwnPropertyDescriptor(UnitProto, key)!)
+}
+
 const uncheckedUnit = <D extends Exponents>(dimension: Dimension.Dimension<D>, scale: number): Unit<D> => {
-  const self = Object.create(UnitProto)
-  self.dimension = dimension
-  self.scale = scale
-  return self
+  const slot = dimension as unknown as { [internal.unitsSlot]: Map<number, UnitImpl> | undefined }
+  let units = slot[internal.unitsSlot]
+  const cached = units?.get(scale)
+  if (cached !== undefined) return cached as any
+  const self = new UnitImpl(dimension, scale)
+  if (units === undefined) units = slot[internal.unitsSlot] = new Map()
+  if (units.size < unitLimit) units.set(scale, self)
+  return self as any
 }
 
 /**
@@ -216,11 +255,18 @@ export const one: Unit<{}> = uncheckedUnit(Dimension.dimensionless, 0)
 export const multiplyUnit: {
   <B extends Exponents>(that: Unit<B>): <A extends Exponents>(self: Unit<A>) => Unit<Dimension.Multiply<A, B>>
   <A extends Exponents, B extends Exponents>(self: Unit<A>, that: Unit<B>): Unit<Dimension.Multiply<A, B>>
-} = dual(
-  2,
-  (self: Unit, that: Unit): Unit =>
-    uncheckedUnit(Dimension.multiply(self.dimension, that.dimension), checkScale(self.scale + that.scale))
-)
+} = dual(2, (self: UnitImpl, that: UnitImpl): Unit => {
+  let products = self.products
+  const cached = products?.get(that)
+  if (cached !== undefined) return cached
+  const product = uncheckedUnit(
+    Dimension.multiply(self.dimension, that.dimension),
+    checkScale(self.scale + that.scale)
+  ) as UnitImpl
+  if (products === undefined) products = self.products = new Map()
+  if (products.size < productLimit) products.set(that, product)
+  return product
+})
 
 /**
  * Raises a unit to an integer power: the dimension's exponents and the scale
@@ -246,7 +292,15 @@ export const powUnit: {
  * @category math
  * @since 4.2.1
  */
-export const invertUnit = <A extends Exponents>(self: Unit<A>): Unit<Dimension.Invert<A>> => powUnit(self, -1) as any
+export const invertUnit = <A extends Exponents>(self: Unit<A>): Unit<Dimension.Invert<A>> => {
+  const impl = self as unknown as UnitImpl
+  if (impl.inverse === undefined) {
+    const inverse = uncheckedUnit(Dimension.invert(impl.dimension), -impl.scale || 0) as UnitImpl
+    impl.inverse = inverse
+    inverse.inverse = impl
+  }
+  return impl.inverse as any
+}
 
 /**
  * Divides one unit by another.
@@ -268,7 +322,8 @@ export const divideUnit: {
  * @since 4.2.1
  */
 export const UnitEquivalence: Equ.Equivalence<Unit> = Equ.make((self, that) =>
-  self.scale === that.scale && Dimension.Equivalence(self.dimension, that.dimension)
+  self.scale === that.scale &&
+  (self.dimension === that.dimension || Dimension.Equivalence(self.dimension, that.dimension))
 )
 
 /**
@@ -313,7 +368,14 @@ interface Lexicon {
   readonly tokens: ReadonlyMap<string, Unit>
   // Units to tokens for writing, symbols first
   readonly names: ReadonlyArray<readonly [string, Unit]>
+  // Parse results by input, bounded: units and quantities are immutable, so they are shared
+  readonly units: Map<string, Result.Result<Unit, QuantityError>>
+  readonly quantities: Map<string, Result.Result<Quantity, QuantityError>>
 }
+
+const parsedLimit = 1024
+const unitsCache = (lexicon: Lexicon) => lexicon.units
+const quantitiesCache = (lexicon: Lexicon) => lexicon.quantities
 
 const lexicons = new WeakMap<Vocabulary, Result.Result<Lexicon, QuantityError>>()
 
@@ -331,7 +393,7 @@ const makeLexicon = (vocabulary: Vocabulary): Lexicon => {
     names.push([name, unit])
   }
   for (const [symbol, unit] of Object.entries(vocabulary.symbols ?? {})) tokens.set(symbol, unit)
-  return { tokens, names }
+  return { tokens, names, units: new Map(), quantities: new Map() }
 }
 
 const getLexicon = (vocabulary: Vocabulary): Result.Result<Lexicon, QuantityError> => {
@@ -387,16 +449,40 @@ const readUnit = (lexicon: Lexicon, input: string): Unit => {
   }
 }
 
+// Fast path: a cached result, with no allocation
 const withLexicon = <A>(
   label: string,
   input: string,
   vocabulary: Vocabulary,
-  read: (lexicon: Lexicon) => A
-): Result.Result<A, QuantityError> =>
-  Result.mapError(
-    Result.flatMap(getLexicon(vocabulary), (lexicon) => attempt(() => read(lexicon))),
+  cache: (lexicon: Lexicon) => Map<string, Result.Result<A, QuantityError>>,
+  read: (lexicon: Lexicon, input: string) => A
+): Result.Result<A, QuantityError> => {
+  const lexicon = lexicons.get(vocabulary)
+  if (lexicon !== undefined && lexicon._tag === "Success") {
+    const cached = cache(lexicon.success).get(input)
+    if (cached !== undefined) return cached
+  }
+  return readAndCache(label, input, vocabulary, cache, read)
+}
+
+const readAndCache = <A>(
+  label: string,
+  input: string,
+  vocabulary: Vocabulary,
+  cache: (lexicon: Lexicon) => Map<string, Result.Result<A, QuantityError>>,
+  read: (lexicon: Lexicon, input: string) => A
+): Result.Result<A, QuantityError> => {
+  const lexicon = getLexicon(vocabulary)
+  const result = Result.mapError(
+    Result.flatMap(lexicon, (lexicon) => attempt(() => read(lexicon, input))),
     (error) => new QuantityError({ message: `Invalid ${label} ${JSON.stringify(input)}: ${error.message}`, input })
   )
+  if (Result.isSuccess(lexicon)) {
+    const parsed = cache(lexicon.success)
+    if (parsed.size < parsedLimit) parsed.set(input, result)
+  }
+  return result
+}
 
 /**
  * Reads a unit from text through a declared vocabulary, failing with
@@ -446,7 +532,7 @@ export const parseUnit: {
 } = dual(
   2,
   (input: string, vocabulary: Vocabulary): Result.Result<Unit, QuantityError> =>
-    withLexicon("Unit", input, vocabulary, (lexicon) => readUnit(lexicon, input))
+    withLexicon("Unit", input, vocabulary, unitsCache, readUnit)
 )
 
 /**
@@ -467,19 +553,106 @@ export const parseUnitUnsafe: {
 // Quantities
 // ---------------------------------------------------------------------------
 
-// The amount expressed in a unit of the same dimension; exact since scales are powers of ten
-const rescale = (self: Quantity, unit: Unit): BigDecimal.BigDecimal =>
-  BigDecimal.make(self.amount.value, self.amount.scale - self.unit.scale + unit.scale)
+// A quantity is `digits × 10^exponent` in its unit. The digits are a JS number
+// while they are a safe integer, else a bigint, so the usual arithmetic is on
+// small integers that V8 keeps unboxed: no allocation besides the result.
+type Digits = number | bigint
 
-const baseAmount = (self: Quantity): BigDecimal.BigDecimal => rescale(self, one)
+const maxSafe = BigInt(Number.MAX_SAFE_INTEGER)
+const minSafe = -maxSafe
+const powersOfTen: ReadonlyArray<number> = Array.from({ length: 16 }, (_, i) => 10 ** i)
+
+const demote = (d: bigint): Digits => d <= maxSafe && d >= minSafe ? Number(d) : d
+
+const toBigInt = (d: Digits): bigint => typeof d === "bigint" ? d : BigInt(d)
+
+// `d × 10^k` for `k >= 0`
+const shift = (d: Digits, k: number): Digits => {
+  if (k === 0) return d
+  if (typeof d === "number" && k < 16) {
+    const r = d * powersOfTen[k]
+    if (Number.isSafeInteger(r)) return r
+  }
+  return demote(toBigInt(d) * BigInt(10) ** BigInt(k))
+}
+
+const addDigits = (x: Digits, y: Digits): Digits => {
+  if (typeof x === "number" && typeof y === "number") {
+    const r = x + y
+    if (Number.isSafeInteger(r)) return r
+  }
+  return demote(toBigInt(x) + toBigInt(y))
+}
+
+const multiplyDigits = (x: Digits, y: Digits): Digits => {
+  if (typeof x === "number" && typeof y === "number") {
+    const r = x * y
+    // `r === 0` also turns -0 into 0
+    if (Number.isSafeInteger(r)) return r === 0 ? 0 : r
+  }
+  return demote(toBigInt(x) * toBigInt(y))
+}
+
+const negateDigits = (d: Digits): Digits => typeof d === "number" ? (d === 0 ? 0 : -d) : demote(-d)
+
+// Number and bigint compare exactly with the relational operators
+const compareDigits = (x: Digits, y: Digits): -1 | 0 | 1 => x < y ? -1 : x > y ? 1 : 0
+
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
+interface QuantityImpl extends Quantity<any> {}
+
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
+class QuantityImpl {
+  readonly unit: Unit
+  readonly digits: Digits
+  readonly exponent: number
+  constructor(unit: Unit, digits: Digits, exponent: number) {
+    this.unit = unit
+    this.digits = digits
+    this.exponent = exponent
+  }
+  get amount(): BigDecimal.BigDecimal {
+    return BigDecimal.make(toBigInt(this.digits), -this.exponent || 0)
+  }
+}
+
+const unchecked = <D extends Exponents>(unit: Unit<D>, digits: Digits, exponent: number): Quantity<D> =>
+  new QuantityImpl(unit, digits, exponent) as any
+
+// Compares `self` with `that`, both read at their exponents in units of one dimension
+const compareAt = (xd: Digits, xe: number, yd: Digits, ye: number): -1 | 0 | 1 => {
+  const e = Math.min(xe, ye)
+  return compareDigits(shift(xd, xe - e), shift(yd, ye - e))
+}
+
+// The exponent of `that`'s digits once expressed in `unit`
+const exponentIn = (self: QuantityImpl, unit: Unit): number => self.exponent + self.unit.scale - unit.scale
 
 const QuantityProto: Omit<Quantity, "amount" | "unit"> = {
   [TypeId]: variance,
   [Equal.symbol](this: Quantity, that: unknown): boolean {
     return isQuantity(that) && Equivalence(this, that)
   },
-  [Hash.symbol](this: Quantity): number {
-    return Hash.combine(Hash.hash(this.unit.dimension), Hash.hash(baseAmount(this)))
+  [Hash.symbol](this: QuantityImpl): number {
+    // Hash the value in the base unit, with trailing zeros removed, so equal values hash equally
+    let d = this.digits
+    let e = this.exponent + this.unit.scale
+    if (typeof d === "bigint") {
+      while (d !== BigInt(0) && d % BigInt(10) === BigInt(0)) {
+        d = d / BigInt(10)
+        e++
+      }
+      d = demote(d)
+    }
+    if (typeof d === "number") {
+      while (d !== 0 && d % 10 === 0) {
+        d = d / 10
+        e++
+      }
+    }
+    if (d === 0) e = 0
+    const h = typeof d === "number" ? Hash.number(d) : Hash.string(d.toString())
+    return Hash.combine(Hash.hash(this.unit.dimension), Hash.combine(h, e))
   },
   toString(this: Quantity) {
     return `Quantity(${format(this)})`
@@ -493,6 +666,10 @@ const QuantityProto: Omit<Quantity, "amount" | "unit"> = {
   pipe() {
     return pipeArguments(this, arguments)
   }
+}
+
+for (const key of Reflect.ownKeys(QuantityProto)) {
+  Object.defineProperty(QuantityImpl.prototype, key, Object.getOwnPropertyDescriptor(QuantityProto, key)!)
 }
 
 /**
@@ -526,12 +703,10 @@ export const isQuantity = (u: unknown): u is Quantity => hasProperty(u, TypeId)
 export const make: {
   <D extends Exponents>(unit: Unit<D>): (amount: BigDecimal.BigDecimal) => Quantity<D>
   <D extends Exponents>(amount: BigDecimal.BigDecimal, unit: Unit<D>): Quantity<D>
-} = dual(2, (amount: BigDecimal.BigDecimal, unit: Unit): Quantity => {
-  const self = Object.create(QuantityProto)
-  self.amount = amount
-  self.unit = unit
-  return self
-})
+} = dual(
+  2,
+  (amount: BigDecimal.BigDecimal, unit: Unit): Quantity => unchecked(unit, demote(amount.value), -amount.scale || 0)
+)
 
 const mismatch = (self: Unit, that: Unit): QuantityError =>
   new QuantityError({
@@ -642,14 +817,21 @@ export const refine: {
 export const convert: {
   <B extends Exponents>(unit: Unit<B>): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Quantity<A>
   <A extends Exponents, B extends Exponents>(self: Quantity<A>, unit: Unit<B> & SameAs<A, B>): Quantity<A>
+  <A extends Exponents, B extends Exponents>(self: Quantity<A> & SameAs<B, A>, unit: Unit<B>): Quantity<A>
 } = dual(2, (self: Quantity, unit: Unit): Quantity => {
   assertSameDimension(self.unit, unit)
-  return make(rescale(self, unit), unit)
+  return unchecked(unit, (self as QuantityImpl).digits, exponentIn(self as QuantityImpl, unit))
 })
 
-const align = (self: Quantity, that: Quantity): BigDecimal.BigDecimal => {
-  assertSameDimension(self.unit, that.unit)
-  return rescale(that, self.unit)
+// `self + sign × that`, in `self`'s unit
+const add = (self: QuantityImpl, that: QuantityImpl, negate: boolean): Quantity => {
+  const unit = self.unit
+  if (unit !== that.unit) assertSameDimension(unit, that.unit)
+  const xe = self.exponent
+  const ye = exponentIn(that, unit)
+  const e = Math.min(xe, ye)
+  const y = shift(that.digits, ye - e)
+  return unchecked(unit, addDigits(shift(self.digits, xe - e), negate ? negateDigits(y) : y), e)
 }
 
 /**
@@ -679,9 +861,10 @@ const align = (self: Quantity, that: Quantity): BigDecimal.BigDecimal => {
 export const sum: {
   <B extends Exponents>(that: Quantity<B>): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Quantity<A>
   <A extends Exponents, B extends Exponents>(self: Quantity<A>, that: Quantity<B> & SameAs<A, B>): Quantity<A>
+  <A extends Exponents, B extends Exponents>(self: Quantity<A> & SameAs<B, A>, that: Quantity<B>): Quantity<A>
 } = dual(
   2,
-  (self: Quantity, that: Quantity): Quantity => make(BigDecimal.sum(self.amount, align(self, that)), self.unit)
+  (self: Quantity, that: Quantity): Quantity => add(self as QuantityImpl, that as QuantityImpl, false)
 )
 
 /**
@@ -700,9 +883,10 @@ export const sum: {
 export const subtract: {
   <B extends Exponents>(that: Quantity<B>): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Quantity<A>
   <A extends Exponents, B extends Exponents>(self: Quantity<A>, that: Quantity<B> & SameAs<A, B>): Quantity<A>
+  <A extends Exponents, B extends Exponents>(self: Quantity<A> & SameAs<B, A>, that: Quantity<B>): Quantity<A>
 } = dual(
   2,
-  (self: Quantity, that: Quantity): Quantity => make(BigDecimal.subtract(self.amount, align(self, that)), self.unit)
+  (self: Quantity, that: Quantity): Quantity => add(self as QuantityImpl, that as QuantityImpl, true)
 )
 
 /**
@@ -733,7 +917,11 @@ export const multiply: {
 } = dual(
   2,
   (self: Quantity, that: Quantity): Quantity =>
-    make(BigDecimal.multiply(self.amount, that.amount), multiplyUnit(self.unit, that.unit))
+    unchecked(
+      multiplyUnit(self.unit, that.unit),
+      multiplyDigits((self as QuantityImpl).digits, (that as QuantityImpl).digits),
+      (self as QuantityImpl).exponent + (that as QuantityImpl).exponent
+    )
 )
 
 /**
@@ -770,7 +958,11 @@ export const divide: {
  * @since 4.2.1
  */
 export const negate = <D extends Exponents>(self: Quantity<D>): Quantity<D> =>
-  make(BigDecimal.negate(self.amount), self.unit)
+  unchecked(
+    self.unit,
+    negateDigits((self as unknown as QuantityImpl).digits),
+    (self as unknown as QuantityImpl).exponent
+  )
 
 /**
  * Reducer that multiplies quantities, starting from `1` in the unit `one`.
@@ -786,7 +978,20 @@ export const negate = <D extends Exponents>(self: Quantity<D>): Quantity<D> =>
  */
 export const ReducerMultiply: Reducer.Reducer<Quantity> = Reducer.make<Quantity>(
   (self, that) => multiply(self, that),
-  make(BigDecimal.fromBigInt(BigInt(1)), one)
+  unchecked(one, 1, 0),
+  // Accumulates in locals: one quantity is allocated for the whole collection
+  (collection) => {
+    let unit: Unit = one
+    let digits: Digits = 1
+    let exponent = 0
+    for (const value of collection) {
+      const q = value as QuantityImpl
+      unit = multiplyUnit(unit, q.unit)
+      digits = multiplyDigits(digits, q.digits)
+      exponent += q.exponent
+    }
+    return unchecked(unit, digits, exponent)
+  }
 )
 
 /**
@@ -815,8 +1020,22 @@ export const ReducerMultiply: Reducer.Reducer<Quantity> = Reducer.make<Quantity>
  */
 export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Reducer<Quantity<D>> =>
   Reducer.make<Quantity<D>>(
-    (self, that) => make(BigDecimal.sum(self.amount, align(self, that)), self.unit),
-    make(BigDecimal.fromBigInt(BigInt(0)), unit)
+    (self, that) => add(self as unknown as QuantityImpl, that as unknown as QuantityImpl, false) as Quantity<D>,
+    unchecked(unit, 0, 0),
+    // Accumulates in locals: one quantity is allocated for the whole collection
+    (collection) => {
+      let digits: Digits = 0
+      let exponent = 0
+      for (const value of collection) {
+        const q = value as unknown as QuantityImpl
+        if (q.unit !== unit) assertSameDimension(unit, q.unit)
+        const e = exponentIn(q, unit)
+        const min = Math.min(exponent, e)
+        digits = addDigits(shift(digits, exponent - min), shift(q.digits, e - min))
+        exponent = min
+      }
+      return unchecked(unit, digits, exponent)
+    }
   )
 
 /**
@@ -829,7 +1048,12 @@ export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Redu
  */
 export const Equivalence: Equ.Equivalence<Quantity> = Equ.make((self, that) =>
   Dimension.Equivalence(self.unit.dimension, that.unit.dimension) &&
-  BigDecimal.Equivalence(baseAmount(self), baseAmount(that))
+  compareAt(
+      (self as QuantityImpl).digits,
+      (self as QuantityImpl).exponent + self.unit.scale,
+      (that as QuantityImpl).digits,
+      (that as QuantityImpl).exponent + that.unit.scale
+    ) === 0
 )
 
 /**
@@ -861,14 +1085,28 @@ export const equals: {
  */
 export const Order: order.Order<Quantity> = order.make((self, that) =>
   Dimension.Order(self.unit.dimension, that.unit.dimension) ||
-  BigDecimal.Order(baseAmount(self), baseAmount(that))
+  compareAt(
+    (self as QuantityImpl).digits,
+    (self as QuantityImpl).exponent + self.unit.scale,
+    (that as QuantityImpl).digits,
+    (that as QuantityImpl).exponent + that.unit.scale
+  )
 )
 
-const compareSame = (self: Quantity, that: Quantity): -1 | 0 | 1 => BigDecimal.Order(self.amount, align(self, that))
+const compareSame = (self: Quantity, that: Quantity): -1 | 0 | 1 => {
+  if (self.unit !== that.unit) assertSameDimension(self.unit, that.unit)
+  return compareAt(
+    (self as QuantityImpl).digits,
+    (self as QuantityImpl).exponent + self.unit.scale,
+    (that as QuantityImpl).digits,
+    (that as QuantityImpl).exponent + that.unit.scale
+  )
+}
 
 type Compare = {
   <B extends Exponents>(that: Quantity<B>): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => boolean
   <A extends Exponents, B extends Exponents>(self: Quantity<A>, that: Quantity<B> & SameAs<A, B>): boolean
+  <A extends Exponents, B extends Exponents>(self: Quantity<A> & SameAs<B, A>, that: Quantity<B>): boolean
 }
 
 /**
@@ -934,6 +1172,7 @@ export const isGreaterThanOrEqualTo: Compare = dual(
 export const min: {
   <B extends Exponents>(that: Quantity<B>): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Quantity<A>
   <A extends Exponents, B extends Exponents>(self: Quantity<A>, that: Quantity<B> & SameAs<A, B>): Quantity<A>
+  <A extends Exponents, B extends Exponents>(self: Quantity<A> & SameAs<B, A>, that: Quantity<B>): Quantity<A>
 } = dual(2, (self: Quantity, that: Quantity) => compareSame(self, that) <= 0 ? self : that)
 
 /**
@@ -948,6 +1187,7 @@ export const min: {
 export const max: {
   <B extends Exponents>(that: Quantity<B>): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Quantity<A>
   <A extends Exponents, B extends Exponents>(self: Quantity<A>, that: Quantity<B> & SameAs<A, B>): Quantity<A>
+  <A extends Exponents, B extends Exponents>(self: Quantity<A> & SameAs<B, A>, that: Quantity<B>): Quantity<A>
 } = dual(2, (self: Quantity, that: Quantity) => compareSame(self, that) >= 0 ? self : that)
 
 /**
@@ -965,6 +1205,10 @@ export const clamp: {
   <A extends Exponents, B extends Exponents>(
     self: Quantity<A>,
     options: { readonly minimum: Quantity<B> & SameAs<A, B>; readonly maximum: Quantity<B> & SameAs<A, B> }
+  ): Quantity<A>
+  <A extends Exponents, B extends Exponents>(
+    self: Quantity<A> & SameAs<B, A>,
+    options: { readonly minimum: Quantity<B>; readonly maximum: Quantity<B> }
   ): Quantity<A>
 } = dual(
   2,
@@ -992,6 +1236,10 @@ export const between: {
   <A extends Exponents, B extends Exponents>(
     self: Quantity<A>,
     options: { readonly minimum: Quantity<B> & SameAs<A, B>; readonly maximum: Quantity<B> & SameAs<A, B> }
+  ): boolean
+  <A extends Exponents, B extends Exponents>(
+    self: Quantity<A> & SameAs<B, A>,
+    options: { readonly minimum: Quantity<B>; readonly maximum: Quantity<B> }
   ): boolean
 } = dual(
   2,
@@ -1040,7 +1288,7 @@ export const parse: {
 } = dual(
   2,
   (input: string, vocabulary: Vocabulary): Result.Result<Quantity, QuantityError> =>
-    withLexicon("Quantity", input, vocabulary, (lexicon) => readQuantity(lexicon, input))
+    withLexicon("Quantity", input, vocabulary, quantitiesCache, readQuantity)
 )
 
 /**
@@ -1062,7 +1310,7 @@ const writeQuantity = (lexicon: Lexicon, self: Quantity): string => {
     if (UnitEquivalence(unit, self.unit)) return `${BigDecimal.format(self.amount)} ${name}`
   }
   // No token names the unit: write the amount in the base unit with the dimension's normal form
-  const amount = BigDecimal.format(baseAmount(self))
+  const amount = BigDecimal.format(convert(self, uncheckedUnit(self.unit.dimension, 0)).amount)
   if (Dimension.isDimensionless(self.unit.dimension)) return amount
   const text = Dimension.format(self.unit.dimension)
   const read = attempt(() => readUnit(lexicon, text))
