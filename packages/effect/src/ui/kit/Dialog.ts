@@ -268,6 +268,7 @@ import { type Attributed, attrOf, flag, idOf, noSelect, withStyle, withTokens } 
 import { blockers } from "./internal/blocker.ts"
 import {
   activeOf,
+  blockedFinal,
   byAttribute,
   focusable,
   focusedOf,
@@ -969,7 +970,12 @@ const TrackDialog = Mount.makeStream(
           : byAttribute(rootOf(node), "data-final-focus", popupId)
         if (marked != null && focusable(marked)) return handOff(marked, visible)
         if (away) return
-        const back = [trigger, before, ...[...visited].reverse()].find((
+        const back = [
+          trigger,
+          before,
+          before && blockedFinal(before),
+          ...[...visited].reverse()
+        ].find((
           element
         ) => element != null && !node.contains(element) && focusable(element))
         handOff(back, visible)
