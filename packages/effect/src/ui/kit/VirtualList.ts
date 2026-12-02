@@ -770,8 +770,7 @@ const TrackVirtualList = Mount.makeStream(
           }
           for (const element of next) {
             if (current.has(element)) continue
-            // A target observed during resize delivery may be skipped, which
-            // browsers report as a loop error, so observe it on the next task.
+            // Defer new observations to avoid skipped targets and a browser loop error.
             if (resizing) {
               rebind ??= setTimeout(() => {
                 rebind = undefined

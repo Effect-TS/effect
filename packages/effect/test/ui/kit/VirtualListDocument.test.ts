@@ -301,11 +301,7 @@ const toKey = (key: string, id?: string): VirtualListScrollTo => ({
 
 const span = (start: number, end: number) => Array.from({ length: end - start + 1 }, (_, i) => start + i)
 
-/**
- * Delivers new observations as early as a browser may, shallowest first, then
- * only targets deeper than the last delivery. A target left over records the
- * browser's loop error in `errors`.
- */
+// Models resize delivery depth limits, recording a loop error for skipped targets.
 const browserResizeObservers = Effect.acquireRelease(
   Effect.sync(() => {
     const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver")
