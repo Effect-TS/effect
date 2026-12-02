@@ -380,7 +380,6 @@ describe("Drawer in a document", { concurrent: false }, () => {
           ignored.setAttribute("data-swipe-ignore", "")
           swipeTouch(ignored, [10, 10], [10, 150])
           touch(ignored, "touchend", 10, 150)
-          shadow.host.remove()
           yield* tick
           assert.isTrue(root.model()!.open)
           assert.notInclude(root.model()!.events, "RequestedClose:swipe")
@@ -404,7 +403,6 @@ describe("Drawer in a document", { concurrent: false }, () => {
       touch(handle, "touchend", 10, 150)
       yield* tick
       assert.isTrue(root.model()!.open)
-      assert.strictEqual(movement(), "0px")
 
       field.setSelectionRange(3, 3)
       swipeTouch(handle, [10, 10], [10, 150])

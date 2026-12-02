@@ -542,7 +542,6 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.strictEqual(t1.getAttribute("data-swiping"), "")
       release(text, 30)
       t1.parentElement!.removeAttribute("data-swipe-ignore")
-      shadow.host.remove()
 
       // A 30px flick after a pause: the speed is the release's.
       pointer(t1, "pointerdown", 0)
