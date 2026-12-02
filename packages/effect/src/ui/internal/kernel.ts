@@ -1284,7 +1284,7 @@ export const close = (inst: Instance): void => {
 
 const released = undefined as unknown as Instance
 
-// Counts released bound placements: a host's `clear` would detach nodes another placement still moves.
+// Released bound placements, which make `removeAll` skip a host's `clear`.
 let boundReleases = 0
 
 /** @internal */
@@ -1364,7 +1364,7 @@ const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
   for (const node of nodesOf(rec, [])) inst.tree.host.remove(parent, node)
 }
 
-// Bulk clear is safe only when no released record belongs to a bound placement.
+// A host's `clear` would detach the nodes of a bound child that another placement still moves.
 const removeAll = (inst: Instance, parent: unknown, olds: ReadonlyArray<Rec>): void => {
   const host = inst.tree.host
   const from = boundReleases
@@ -2020,9 +2020,8 @@ const patchList = (
       : patch(inst, olds[source - 1]!, views[index]!)
   }
   if (gone !== undefined) {
-    if (whole && gone.length === olds.length && host.clear !== undefined) {
-      removeAll(inst, parent, olds)
-    } else for (const old of gone) remove(inst, parent, old)
+    if (whole && gone.length === olds.length) removeAll(inst, parent, olds)
+    else for (const old of gone) remove(inst, parent, old)
   }
   for (let index = end + 1; index < views.length; index++) {
     out[index] = patch(
