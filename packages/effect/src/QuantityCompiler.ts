@@ -72,7 +72,8 @@ const writerSource = (notation: Quantity.Notation): string | undefined => {
       if (resolved.size < 1024) resolved.set(chosen, e)
     }
     const d = self.digits
-    if (typeof d !== "number") return R.fallback(lexicon, self)
+    // Units with a factor other than a power of ten convert exactly in the interpreted writer
+    if (typeof d !== "number" || !self.unit.decimal || !e[0].decimal) return R.fallback(lexicon, self)
     const x = self.exponent + self.unit.scale - e[0].scale
     ${rounding}
     const negative = c < 0

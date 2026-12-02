@@ -17319,15 +17319,39 @@ const QuantityParts = Struct({
       : `an amount of at most ${quantityBound} digits, with an exponent of at most ${quantityBound} in absolute value`
   })),
   dimension: Dimension,
-  scale: Int.check(isBetween({ minimum: -quantityBound, maximum: quantityBound }))
+  scale: Int.check(isBetween({ minimum: -quantityBound, maximum: quantityBound })),
+  // The unit's factor besides its power of ten, `n` or `n/d`; absent for a power of ten
+  factor: optionalKey(
+    String.check(isPattern(new globalThis.RegExp(`^[1-9][0-9]{0,${quantityBound}}(/[1-9][0-9]{0,${quantityBound}})?$`)))
+  )
 })
+// The unit `numerator / denominator × 10^scale` of the dimension's base unit, made with public operations
+const unitFromParts = (dimension: Dimension_.Dimension, scale: number, factor: string | undefined): Quantity_.Unit => {
+  const unit = Quantity_.makeUnit(dimension, Option_.getOrThrow(Quantity_.toScale(scale)))
+  if (factor === undefined) return unit
+  const [numerator, denominator = "1"] = factor.split("/")
+  const by = (n: string, of: Quantity_.Unit) =>
+    Option_.getOrThrow(Quantity_.defineUnit(Quantity_.make(BigDecimal_.fromBigInt(globalThis.BigInt(n)), of)))
+  return Quantity_.divideUnit(by(numerator, unit), by(denominator, Quantity_.one)) as Quantity_.Unit
+}
 const quantityFromParts = SchemaTransformation.transform<Quantity_.Quantity, typeof QuantityParts.Type>({
-  decode: (parts) =>
-    Quantity_.make(
-      parts.amount,
-      Quantity_.makeUnit(parts.dimension, Option_.getOrThrow(Quantity_.toScale(parts.scale)))
-    ),
-  encode: (quantity) => ({ amount: quantity.amount, dimension: quantity.unit.dimension, scale: quantity.unit.scale })
+  decode: (parts) => Quantity_.make(parts.amount, unitFromParts(parts.dimension, parts.scale, parts.factor)),
+  encode: (quantity) => {
+    const unit = quantity.unit
+    const parts = { amount: quantity.amount, dimension: unit.dimension, scale: unit.scale }
+    const one = globalThis.BigInt(1)
+    if (unit.denominator === one) return unit.numerator === one ? parts : { ...parts, factor: `${unit.numerator}` }
+    // A fraction is written whole and reduced, at scale 0: `5/18` rather than `25/9` at scale -1
+    const ten = globalThis.BigInt(10)
+    let p = unit.numerator
+    let q = unit.denominator
+    if (unit.scale >= 0) p *= ten ** globalThis.BigInt(unit.scale)
+    else q *= ten ** globalThis.BigInt(-unit.scale)
+    let a = p
+    let b = q
+    while (b !== globalThis.BigInt(0)) [a, b] = [b, a % b]
+    return { ...parts, scale: 0, factor: `${p / a}/${q / a}` }
+  }
 })
 /**
  * Type-level representation of {@link Quantity}.
@@ -17346,7 +17370,10 @@ export interface Quantity extends declare<Quantity_.Quantity> {
  *
  * The JSON codec encodes a quantity as its amount, its dimension's normal
  * form, and its unit's scale, so no vocabulary is needed:
- * `{ "amount": "1.5", "dimension": "EUR", "scale": 3 }`.
+ * `{ "amount": "1.5", "dimension": "EUR", "scale": 3 }`. A unit whose factor
+ * is not a power of ten adds the rest of its factor: a mile is
+ * `{ "dimension": "m", "scale": -3, "factor": "1609344" }`, a kilometre per
+ * hour `{ "dimension": "m·s^-1", "scale": 0, "factor": "5/18" }`.
  *
  * **Example** (Quantities of one dimension)
  *
@@ -17372,12 +17399,14 @@ export const Quantity: Quantity = declare(
     expected: "Quantity",
     toCodecArbitrary: () =>
       linkDecoding<Quantity_.Quantity>()(
-        Struct({ ...QuantityParts.fields, scale: Int.check(isBetween({ minimum: -6, maximum: 6 })) }),
+        Struct({
+          ...QuantityParts.fields,
+          scale: Int.check(isBetween({ minimum: -6, maximum: 6 })),
+          // Factors every amount of which has a finite decimal in the base unit, so text codecs can write it
+          factor: optionalKey(Literals(["6", "36", "1609344", "3048"]))
+        }),
         SchemaGetter.transform((parts) =>
-          Quantity_.make(
-            parts.amount,
-            Quantity_.makeUnit(parts.dimension, Option_.getOrThrow(Quantity_.toScale(parts.scale)))
-          )
+          Quantity_.make(parts.amount, unitFromParts(parts.dimension, parts.scale, parts.factor))
         )
       ),
     toCodecJson: () => link<Quantity_.Quantity>()(QuantityParts, quantityFromParts),
@@ -17506,6 +17535,12 @@ export const isNonNegativeQuantity = (annotations?: Annotations.Filter): SchemaA
     expected: "a non-negative quantity",
     ...annotations
   })
+// The dimensions are checked by the schema's declaration: generic code converts unchecked
+const convertQuantity = Quantity_.convert as unknown as (
+  self: Quantity_.Quantity,
+  unit: Quantity_.Unit
+) => Option_.Option<Quantity_.Quantity>
+
 /**
  * Type-level representation of {@link QuantityFromAmount}.
  *
@@ -17544,12 +17579,6 @@ export interface QuantityFromAmount<D extends Dimension_.Exponents>
  * @category schemas
  * @since 4.2.1
  */
-// The dimensions are checked by the schema's declaration: generic code converts unchecked
-const convertQuantity = Quantity_.convert as unknown as (
-  self: Quantity_.Quantity,
-  unit: Quantity_.Unit
-) => Quantity_.Quantity
-
 export const QuantityFromAmount = <D extends Dimension_.Exponents>(
   unit: Quantity_.Unit<D>
 ): QuantityFromAmount<D> =>
@@ -17566,8 +17595,19 @@ export const QuantityFromAmount = <D extends Dimension_.Exponents>(
             ? Effect.fail(new SchemaIssue.InvalidValue({ expected: "a decimal amount" }, text, options))
             : Effect.succeed(Quantity_.make(amount.value, unit))
         },
-        encode: (quantity) =>
-          Effect.succeed(BigDecimal_.format(convertQuantity(quantity, unit).amount))
+        // Writes the amount exactly, or fails: an amount with no finite decimal in the unit is not rounded
+        encode: (quantity, options) => {
+          const converted = convertQuantity(quantity, unit)
+          return Option_.isNone(converted)
+            ? Effect.fail(
+              new SchemaIssue.InvalidValue(
+                { message: `${Quantity_.format(quantity)} has no finite decimal in ${Quantity_.formatUnit(unit)}` },
+                quantity,
+                options
+              )
+            )
+            : Effect.succeed(BigDecimal_.format(converted.value.amount))
+        }
       })
     )
   ) as any

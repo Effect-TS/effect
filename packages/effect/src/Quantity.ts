@@ -1,13 +1,35 @@
 /**
- * Exact decimal quantities with units, such as `12.5 k€`, `3 %`, or
- * `40 EUR/seat`.
+ * Exact decimal quantities with units, such as `12.5 k€`, `3 %`, `40 EUR/seat`,
+ * `26.2 mi`, or `90 km/h`.
  *
- * A `Unit` is a `Dimension` at a decimal scale: `k€` is `EUR` at `10^3`, `%`
- * is dimensionless at `10^-2`, and `bp` is dimensionless at `10^-4`. A
- * `Quantity` is a `BigDecimal` amount in a unit. Because scales are powers of
- * ten, conversions between units of one dimension are exact, and quantities
- * that denote the same value in different units (`1 k€` and `1000 €`) are
- * `Equal`.
+ * **The model**
+ *
+ * - A `Dimension` is a product of named base dimensions with integer
+ *   exponents (`kg·m·s^-2`): multiplying dimensions adds exponents.
+ * - A `Unit` is a dimension and an exact, positive conversion factor to the
+ *   dimension's base unit: `k€` is `EUR` × 10^3, `%` is dimensionless ×
+ *   10^-2, a mile is `m` × 1609.344, an hour `s` × 3600, a kilometre per hour
+ *   `m/s` × 5/18. Factors are rationals kept in one canonical form, so units
+ *   with equal factors are equal however they were built.
+ * - A `Quantity` is an exact decimal amount in a unit. Quantities that denote
+ *   the same value in different units (`1 mi` and `1609.344 m`) are `Equal`
+ *   and hash equally.
+ *
+ * **Exactness**
+ *
+ * No value is rounded unless a function says so. Converting between units
+ * that differ by a power of ten always succeeds; other factors can leave an
+ * amount with no finite decimal (1 minute is 1/60 hour), so `convert` returns
+ * `None` there, and `convertRounded`, `round`, or a codec's `precision` round
+ * explicitly. Writers fail rather than round when no precision is given.
+ *
+ * Adding or subtracting quantities in two units of one dimension gives a
+ * result in the first operand's unit when every amount of the second
+ * converts into it exactly, else in the second's when the reverse holds,
+ * else in a unit dividing both: the choice depends on the units only, never
+ * on the amounts, and the result is always exact.
+ *
+ * **Types**
  *
  * Units and quantities carry their dimension's exponents as a type parameter,
  * so adding euros to metres, or converting euros to seats, is a compile-time
@@ -15,10 +37,12 @@
  * decoded by a schema have a dimension known only at runtime; `refine`
  * checks it and restores the type.
  *
+ * **Text**
+ *
  * Units are read from text with an explicit vocabulary: declared base
- * dimension names and an optional table of symbols such as `k€` or `%`. There
- * are no implicit SI prefixes, and an unknown token is an error rather than a
- * new dimension.
+ * dimension names and symbols with their powers of ten or exact factors, such
+ * as `k€: 3` or `mi: "1609.344"`. There are no implicit SI prefixes, and an
+ * unknown token is an error rather than a new dimension.
  *
  * @stability unstable
  * @since 4.2.1
@@ -146,12 +170,17 @@ type WithOptions<O extends keyof Options<Exponents>, R extends keyof Results<Exp
 }
 
 /**
- * Represents a unit: a dimension at a decimal scale.
+ * Represents a unit: a dimension and an exact, positive conversion factor
+ * to the dimension's base unit.
  *
  * **Details**
  *
- * An amount `a` in a unit of scale `s` denotes `a × 10^s` of the dimension's
- * base unit. The type parameter is the dimension's exponents.
+ * The factor is `numerator / denominator × 10^scale`. An amount `a` denotes
+ * `a × factor` of the dimension's base unit: `k€` is `EUR` with factor
+ * `10^3`, a mile is `m` with factor `1609.344`, an hour is `s` with factor
+ * `3600`, a kilometre per hour is `m·s^-1` with factor `5/18`. Most units are
+ * powers of ten (`numerator` and `denominator` are `1`). The type parameter
+ * is the dimension's exponents.
  *
  * **Gotchas**
  *
@@ -169,6 +198,10 @@ export interface Unit<out D extends Exponents = Exponents> extends Pipeable, Equ
   readonly [UnitTypeId]: { readonly _D: Types.Covariant<D> }
   readonly dimension: Dimension.Dimension<D>
   readonly scale: Scale
+  /** With `denominator` and `scale`, the unit's factor: `numerator / denominator × 10^scale`. */
+  readonly numerator: bigint
+  /** With `numerator` and `scale`, the unit's factor: `numerator / denominator × 10^scale`. */
+  readonly denominator: bigint
 }
 
 /**
@@ -300,16 +333,24 @@ interface UnitImpl extends Omit<Unit<any>, "pipe"> {}
 class UnitImpl extends internal.Value {
   readonly dimension: Dimension.Dimension
   readonly scale: Scale
+  readonly numerator: bigint
+  readonly denominator: bigint
+  // A power of ten (numerator and denominator 1): the units every fast path takes
+  readonly decimal: boolean
   readonly hash: number
   inverse: UnitImpl | undefined = undefined
   products: Map<UnitImpl, UnitImpl> | undefined = undefined
   // Its text, written once: units are interned
   text: string | undefined = undefined
-  constructor(dimension: Dimension.Dimension, scale: number) {
+  constructor(dimension: Dimension.Dimension, scale: number, numerator: bigint, denominator: bigint) {
     super()
     this.dimension = dimension
     this.scale = scale as Scale
-    this.hash = Hash.combine(Hash.hash(dimension), Hash.number(scale))
+    this.numerator = numerator
+    this.denominator = denominator
+    this.decimal = numerator === bigOne && denominator === bigOne
+    const h = Hash.combine(Hash.hash(dimension), Hash.number(scale))
+    this.hash = this.decimal ? h : Hash.combine(h, Hash.string(`${numerator}/${denominator}`))
   }
   get [UnitTypeId]() {
     return variance
@@ -328,14 +369,71 @@ class UnitImpl extends internal.Value {
   }
 }
 
+const bigOne = BigInt(1)
+const bigTen = BigInt(10)
+
+const gcd = (a: bigint, b: bigint): bigint => {
+  if (a < 0) a = -a
+  if (b < 0) b = -b
+  while (b !== BigInt(0)) [a, b] = [b, a % b]
+  return a
+}
+
+// A unit of a dimension and a factor `numerator / denominator × 10^scale`, positive: reduced, with the powers
+// of ten of both moved into the scale, so equal factors are equal fields
+// A power of ten of the base unit: the units every fast path makes, interned by scale
 const uncheckedUnit = <D extends Exponents>(dimension: Dimension.Dimension<D>, scale: number): Unit<D> => {
-  const slot = dimension as unknown as { [internal.unitsSlot]: Map<number, UnitImpl> | undefined }
+  const slot = dimension as unknown as { [internal.unitsSlot]: Map<number | string, UnitImpl> | undefined }
   let units = slot[internal.unitsSlot]
   const cached = units?.get(scale)
   if (cached !== undefined) return cached as any
-  const self = new UnitImpl(dimension, scale)
+  const self = new UnitImpl(dimension, scale, bigOne, bigOne)
   if (units === undefined) units = slot[internal.unitsSlot] = new Map()
   if (units.size < unitLimit) units.set(scale, self)
+  return self as any
+}
+
+const factoredUnit = <D extends Exponents>(
+  dimension: Dimension.Dimension<D>,
+  scale: number,
+  numerator: bigint,
+  denominator: bigint
+): Unit<D> => {
+  {
+    // One form per factor: reduced, the denominator coprime to 10 (its twos and fives moved to the numerator
+    // and the scale), the numerator without trailing zeros
+    const g = gcd(numerator, denominator)
+    numerator /= g
+    denominator /= g
+    let twos = 0
+    let fives = 0
+    while (denominator % BigInt(2) === BigInt(0)) {
+      denominator /= BigInt(2)
+      twos++
+    }
+    while (denominator % BigInt(5) === BigInt(0)) {
+      denominator /= BigInt(5)
+      fives++
+    }
+    const k = Math.max(twos, fives)
+    if (k > 0) {
+      numerator *= BigInt(2) ** BigInt(k - twos) * BigInt(5) ** BigInt(k - fives)
+      scale -= k
+    }
+    while (numerator % bigTen === BigInt(0)) {
+      numerator /= bigTen
+      scale++
+    }
+  }
+  if (numerator === bigOne && denominator === bigOne) return uncheckedUnit(dimension, scale)
+  const key = `${scale}:${numerator}/${denominator}`
+  const slot = dimension as unknown as { [internal.unitsSlot]: Map<number | string, UnitImpl> | undefined }
+  let units = slot[internal.unitsSlot]
+  const cached = units?.get(key)
+  if (cached !== undefined) return cached as any
+  const self = new UnitImpl(dimension, scale, numerator, denominator)
+  if (units === undefined) units = slot[internal.unitsSlot] = new Map()
+  if (units.size < unitLimit) units.set(key, self)
   return self as any
 }
 
@@ -376,6 +474,51 @@ export const makeUnit = <D extends Exponents, const S extends number = 0>(
 ): Unit<D> => uncheckedUnit(dimension, scale === undefined ? 0 : checkScale(scale))
 
 /**
+ * Defines a unit as a positive quantity of its dimension: a mile is
+ * `1609.344 m`, an hour `3600 s`, a pound `0.45359237 kg`. `None` when the
+ * quantity is not positive.
+ *
+ * **Details**
+ *
+ * The unit's factor is exact: the quantity's value in the base unit. Units
+ * defined this way compose like any other: a kilometre per hour is
+ * `divideUnit(km, hour)`, whose factor is `5/18` of `m/s`. Conversions
+ * between them are exact when the amount has a finite decimal in the target
+ * unit, and `None` otherwise (see `convert`).
+ *
+ * **Example** (Miles and hours)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ *
+ * const m = Quantity.makeUnit(Dimension.make("m"))
+ * const mile = Quantity.defineUnit(Quantity.make(BigDecimal.fromStringUnsafe("1609.344"), m)).pipe(Option.getOrThrow)
+ * const twoMiles = Quantity.make(BigDecimal.fromBigInt(2n), mile)
+ *
+ * Option.map(Quantity.convert(twoMiles, m), Quantity.format) // => Option.some("3218.688 m")
+ * Quantity.formatUnit(mile) // => "m×1609.344"
+ * ```
+ *
+ * @see {@link makeUnit} for a power of ten of the base unit
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.1
+ */
+export const defineUnit = <D extends Exponents>(quantity: Quantity<D>): Option.Option<Unit<D>> => {
+  const self = quantity as unknown as QuantityImpl
+  if (signDigits(self.digits) <= 0) return Option.none()
+  const unit = self.unit as UnitImpl
+  return Option.some(
+    factoredUnit(
+      unit.dimension,
+      self.exponent + unit.scale,
+      toBigInt(self.digits) * unit.numerator,
+      unit.denominator
+    ) as unknown as Unit<D>
+  )
+}
+
+/**
  * The dimensionless unit at scale `0`, the unit of plain numbers.
  *
  * @stability unstable
@@ -398,10 +541,11 @@ export const multiplyUnit: {
   let products = self.products
   const cached = products?.get(that)
   if (cached !== undefined) return cached
-  const product = uncheckedUnit(
-    Dimension.multiply(self.dimension, that.dimension),
-    checkScale(self.scale + that.scale)
-  ) as UnitImpl
+  const dimension = Dimension.multiply(self.dimension, that.dimension)
+  const scale = checkScale(self.scale + that.scale)
+  const product = (self.decimal && that.decimal
+    ? uncheckedUnit(dimension, scale)
+    : factoredUnit(dimension, scale, self.numerator * that.numerator, self.denominator * that.denominator)) as UnitImpl
   if (products === undefined) products = self.products = new Map()
   if (products.size < productLimit) products.set(that, product)
   return product
@@ -426,8 +570,16 @@ export const powUnit: {
 } = dual(2, (self: Unit, n: number): Unit => raiseUnit(self, n))
 
 // A unit raised to an exponent read at runtime, already checked; `|| 0` turns -0 into 0
-const raiseUnit = (self: Unit, n: number): Unit =>
-  uncheckedUnit(powDimension(self.dimension, n), checkScale(n * self.scale) || 0)
+const raiseUnit = (self: Unit, n: number): Unit => {
+  const impl = self as UnitImpl
+  const k = BigInt(Math.abs(n))
+  const [numerator, denominator] = n < 0 ? [impl.denominator, impl.numerator] : [impl.numerator, impl.denominator]
+  const dimension = powDimension(self.dimension, n)
+  const scale = checkScale(n * self.scale) || 0
+  return impl.decimal
+    ? uncheckedUnit(dimension, scale)
+    : factoredUnit(dimension, scale, numerator ** k, denominator ** k)
+}
 
 // Dimension constructors on names and exponents this module has already checked, or read inside a Result
 const dimensionNamed = Dimension.make as (name: string) => Dimension.Dimension
@@ -443,7 +595,10 @@ const powDimension = Dimension.pow as (self: Dimension.Dimension, n: number) => 
 export const invertUnit = <A extends Exponents>(self: Unit<A>): Unit<Dimension.Invert<A>> => {
   const impl = self as unknown as UnitImpl
   if (impl.inverse === undefined) {
-    const inverse = uncheckedUnit(Dimension.invert(impl.dimension), -impl.scale || 0) as UnitImpl
+    const dimension = Dimension.invert(impl.dimension)
+    const inverse = (impl.decimal
+      ? uncheckedUnit(dimension, -impl.scale || 0)
+      : factoredUnit(dimension, -impl.scale || 0, impl.denominator, impl.numerator)) as UnitImpl
     impl.inverse = inverse
     inverse.inverse = impl
   }
@@ -470,7 +625,7 @@ export const divideUnit: {
  * @since 4.2.1
  */
 export const UnitEquivalence: Equ.Equivalence<Unit> = Equ.make((self, that) =>
-  self.scale === that.scale &&
+  self.scale === that.scale && self.numerator === that.numerator && self.denominator === that.denominator &&
   (self.dimension === that.dimension || Dimension.Equivalence(self.dimension, that.dimension))
 )
 
@@ -491,7 +646,17 @@ export const formatUnit = (self: Unit): string => {
   const impl = self as UnitImpl
   if (impl.text !== undefined) return impl.text
   const dimension = Dimension.format(self.dimension)
-  return impl.text = self.scale === 0 ? dimension : `${dimension}×10^${self.scale}`
+  if (impl.decimal) return impl.text = self.scale === 0 ? dimension : `${dimension}×10^${self.scale}`
+  // A factor that is a decimal is written as one: `m×1609.344`; else as a reduced fraction: `m·s^-1×5/18`
+  if (impl.denominator === bigOne) {
+    return impl.text = `${dimension}×${BigDecimal.format(BigDecimal.make(impl.numerator, -self.scale || 0))}`
+  }
+  let p = impl.numerator
+  let q = impl.denominator
+  if (self.scale >= 0) p *= bigTen ** BigInt(self.scale)
+  else q *= bigTen ** BigInt(-self.scale)
+  const g = gcd(p, q)
+  return impl.text = `${dimension}×${p / g}/${q / g}`
 }
 
 // ---------------------------------------------------------------------------
@@ -651,7 +816,7 @@ export type Decoded<Units> = string extends keyof Units ? Exponents
  * @since 4.2.1
  */
 export interface VocabularyDefinition {
-  readonly [dimension: string]: { readonly [symbol: string]: number }
+  readonly [dimension: string]: { readonly [symbol: string]: number | string }
 }
 
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging
@@ -737,6 +902,21 @@ const dimensionlessKey = "1"
 // A token of a vocabulary: a valid name that is not only digits, which digit groups would make ambiguous
 const isToken = (name: string): boolean => Dimension.isValidName(name) && !/^\d+$/.test(name)
 
+// The unit of a factor written `"1609.344"` or `"1/3"`; undefined when the text is not a positive one
+const vocabularyFactor = (dimension: Dimension.Dimension, text: string): Unit | undefined => {
+  const fraction = /^(\d{1,1000})\/(\d{1,1000})$/.exec(text)
+  if (fraction !== null) {
+    const n = BigInt(fraction[1])
+    const d = BigInt(fraction[2])
+    return n > BigInt(0) && d > BigInt(0) ? factoredUnit(dimension, 0, n, d) : undefined
+  }
+  const decimal = /^(\d{1,1000})(?:\.(\d{1,1000}))?$/.exec(text)
+  if (decimal === null) return undefined
+  const decimals = decimal[2] ?? ""
+  const n = BigInt(decimal[1] + decimals)
+  return n > BigInt(0) ? factoredUnit(dimension, -decimals.length, n, bigOne) : undefined
+}
+
 const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
   const fail = (message: string): never => invalid(`Invalid Vocabulary: ${message}`)
   if (typeof definition !== "object" || definition === null) fail("expected a record of dimensions")
@@ -752,7 +932,7 @@ const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
   const names: Array<readonly [string, Unit]> = []
   for (const [name, symbols] of entries) {
     if (typeof symbols !== "object" || symbols === null) {
-      fail(`dimension ${JSON.stringify(name)} must map its symbols to powers of ten`)
+      fail(`dimension ${JSON.stringify(name)} must map its symbols to powers of ten or factors`)
     }
     const dimension = name === dimensionlessKey ? Dimension.dimensionless : dimensionNamed(name)
     for (const [symbol, scale] of Object.entries(symbols)) {
@@ -765,9 +945,24 @@ const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
             : `symbol ${quoted} is defined twice`
         )
       }
-      if (!Number.isSafeInteger(scale)) fail(`the power of ten of ${quoted} must be a safe integer, received ${scale}`)
+      let unit: Unit
+      if (typeof scale === "string") {
+        const factor = vocabularyFactor(dimension, scale)
+        if (factor === undefined) {
+          fail(
+            `the factor of ${quoted} must be a positive decimal or fraction such as "1609.344" or "1/3", received ${
+              JSON.stringify(scale)
+            }`
+          )
+        }
+        unit = factor!
+      } else {
+        if (!Number.isSafeInteger(scale)) {
+          fail(`the power of ten of ${quoted} must be a safe integer, received ${scale}`)
+        }
+        unit = uncheckedUnit(dimension, scale)
+      }
       // Several symbols may name one unit: all are read, the first is written
-      const unit = uncheckedUnit(dimension, scale)
       names.push([symbol, unit])
       tokens.set(symbol, unit)
     }
@@ -860,6 +1055,18 @@ type NotInteger<V> = {
   }[keyof V[K]]
 }[keyof V]
 
+// A factor written as text: a positive decimal or fraction of digits
+type NotFactor<V> = {
+  [K in keyof V]: {
+    [S in keyof V[K]]: V[K][S] extends string ? string extends V[K][S] ? never
+      : V[K][S] extends `${string}${"-" | "+" | "e" | "E" | " " | "_" | "n"}${string}` ? S & string
+      : V[K][S] extends "0" | `0/${string}` | `${string}/0` | `${string}.` | `.${string}` ? S & string
+      : V[K][S] extends `${bigint}/${bigint}` | `${bigint}.${bigint}` | `${bigint}` ? never
+      : S & string
+      : never
+  }[keyof V[K]]
+}[keyof V]
+
 type Problem<K extends string, V> = [V] extends [never] ? unknown : { readonly [_ in K]: V }
 
 /**
@@ -876,6 +1083,7 @@ export type VocabularyCheck<V> =
   & Problem<"symbol defined twice", Repeated<V>>
   & Problem<"symbol is also a dimension name", Symbols<V> & keyof V>
   & Problem<"power of ten that is not an integer", NotInteger<V>>
+  & Problem<"factor that is not a positive decimal or fraction", NotFactor<V>>
 
 /**
  * The units of a literal definition: each symbol's and each dimension's base
@@ -904,7 +1112,7 @@ export const isVocabulary = (u: unknown): u is Vocabulary => hasProperty(u, Voca
 
 /**
  * Defines a vocabulary: each base dimension with its symbols and their
- * powers of ten, and dimensionless symbols under `"1"`.
+ * powers of ten or exact factors, and dimensionless symbols under `"1"`.
  *
  * **Details**
  *
@@ -915,9 +1123,24 @@ export const isVocabulary = (u: unknown): u is Vocabulary => hasProperty(u, Voca
  * definition known only at runtime is checked when the vocabulary is made, by
  * `makeVocabulary`.
  *
- * Several symbols at one power of ten are aliases of one unit (`$` and
- * `US$`): all are read, and the first is written, unless a codec's `unit`
- * choice names another.
+ * A symbol maps to a power of ten of the base unit (`"k€": 3`), or to an
+ * exact factor written as text, a positive decimal or fraction:
+ * `mi: "1609.344"`, `h: "3600"`, `third: "1/3"`. A factor that is not a
+ * positive decimal or fraction does not compile.
+ *
+ * Several symbols for one unit are aliases (`$` and `US$`): all are read,
+ * and the first is written, unless a codec's `unit` choice names another.
+ *
+ * **Example** (Lengths and durations with factors)
+ *
+ * ```ts import.meta.vitest
+ * import { Equal, Quantity } from "effect"
+ *
+ * const Travel = Quantity.vocabulary({ m: { km: 3, mi: "1609.344" }, s: { min: "60", h: "3600" } })
+ *
+ * Equal.equals(Quantity.decodeUnsafe("1 mi", Travel), Quantity.decodeUnsafe("1609.344 m", Travel)) // => true
+ * Equal.equals(Quantity.decodeUnsafe("90 min", Travel), Quantity.decodeUnsafe("1.5 h", Travel)) // => true
+ * ```
  *
  * **Example** (A billing vocabulary)
  *
@@ -2700,16 +2923,109 @@ const compareAt = (xd: Digits, xe: number, yd: Digits, ye: number): -1 | 0 | 1 =
 }
 
 // Compares the values denoted by two quantities of one dimension
-const compareValues = (self: QuantityImpl, that: QuantityImpl): -1 | 0 | 1 =>
-  self === that
-    ? 0
-    : compareAt(self.digits, self.exponent + self.unit.scale, that.digits, that.exponent + that.unit.scale)
+const compareValues = (self: QuantityImpl, that: QuantityImpl): -1 | 0 | 1 => {
+  if (self === that) return 0
+  const x = self.unit as UnitImpl
+  const y = that.unit as UnitImpl
+  if (x.decimal && y.decimal) {
+    return compareAt(self.digits, self.exponent + x.scale, that.digits, that.exponent + y.scale)
+  }
+  // Factors cross-multiplied: positive denominators keep the order
+  return compareAt(
+    multiplyDigits(self.digits, demote(x.numerator * y.denominator)),
+    self.exponent + x.scale,
+    multiplyDigits(that.digits, demote(y.numerator * x.denominator)),
+    that.exponent + y.scale
+  )
+}
 
-// Aligns `that` with `self` in `self`'s unit, checking the dimension; returns the common exponent
+let convertedDigits: Digits = 0
+
+// `d × 10^e` in `from` expressed in `to`, of one dimension: the digits go to `convertedDigits`, the exponent is
+// returned; undefined when the result has no finite decimal (a minute in hours is 1/60)
+const convertDigits = (d: Digits, e: number, from: UnitImpl, to: UnitImpl): number | undefined => {
+  const exponent = e + from.scale - to.scale
+  if (from.decimal && to.decimal) {
+    convertedDigits = d
+    return exponent
+  }
+  return scaleDigits(d, exponent, from.numerator * to.denominator, from.denominator * to.numerator)
+}
+
+// `d × p / q × 10^e`, exactly: undefined when `q`, once reduced, has a prime factor other than 2 and 5 that
+// does not divide `d`
+const scaleDigits = (d: Digits, e: number, p: bigint, q: bigint): number | undefined => {
+  const g = gcd(p, q)
+  p /= g
+  q /= g
+  let x = toBigInt(d) * p
+  let twos = 0
+  let fives = 0
+  while (q % BigInt(2) === BigInt(0)) {
+    q /= BigInt(2)
+    twos++
+  }
+  while (q % BigInt(5) === BigInt(0)) {
+    q /= BigInt(5)
+    fives++
+  }
+  if (q !== bigOne) {
+    if (x % q !== BigInt(0)) return undefined
+    x /= q
+  }
+  // Dividing by 2^twos × 5^fives is multiplying by its complement to 10^k, then shifting by k
+  const k = Math.max(twos, fives)
+  if (k > 0) x *= BigInt(2) ** BigInt(k - twos) * BigInt(5) ** BigInt(k - fives)
+  convertedDigits = demote(x)
+  return e - k
+}
+
+// Whether every amount in `from` has a finite decimal in `to`
+const convertsExactly = (from: UnitImpl, to: UnitImpl): boolean => {
+  if (from.decimal && to.decimal) return true
+  let q = (from.denominator * to.numerator) / gcd(from.numerator * to.denominator, from.denominator * to.numerator)
+  while (q % BigInt(2) === BigInt(0)) q /= BigInt(2)
+  while (q % BigInt(5) === BigInt(0)) q /= BigInt(5)
+  return q === bigOne
+}
+
+// The unit two quantities of one dimension are combined in: the first's when the other converts into it
+// exactly, else the other's, else one whose factor divides both factors, so both convert exactly
+const commonUnit = (x: UnitImpl, y: UnitImpl): UnitImpl => {
+  if (x === y || convertsExactly(y, x)) return x
+  if (convertsExactly(x, y)) return y
+  const scale = Math.min(x.scale, y.scale)
+  const nx = x.numerator * bigTen ** BigInt(x.scale - scale)
+  const ny = y.numerator * bigTen ** BigInt(y.scale - scale)
+  const lcm = x.denominator / gcd(x.denominator, y.denominator) * y.denominator
+  return factoredUnit(x.dimension, scale, gcd(nx, ny), lcm) as UnitImpl
+}
+
+// The unit the last alignment was made in
+let alignedUnit: Unit = one
+
+// Aligns `self` and `that`, of one dimension, in their common unit (`alignedUnit`), checking the dimension;
+// returns the common exponent
 const alignIn = (self: QuantityImpl, that: QuantityImpl): number => {
-  const unit = self.unit
-  if (unit !== that.unit) assertSameDimension(unit, that.unit)
+  const unit = self.unit as UnitImpl
+  const other = that.unit as UnitImpl
+  if (unit !== other) {
+    assertSameDimension(unit, other)
+    if (!(unit.decimal && other.decimal)) return alignFactored(self, that, unit, other)
+  }
+  // One call site keeps the alignment inlined
+  alignedUnit = unit
   return alignAt(self.digits, self.exponent, that.digits, exponentIn(that, unit))
+}
+
+const alignFactored = (self: QuantityImpl, that: QuantityImpl, unit: UnitImpl, other: UnitImpl): number => {
+  const target = commonUnit(unit, other)
+  alignedUnit = target
+  // Exact by the choice of the unit
+  const xe = convertDigits(self.digits, self.exponent, unit, target)!
+  const xd = convertedDigits
+  const ye = convertDigits(that.digits, that.exponent, other, target)!
+  return alignAt(xd, xe, convertedDigits, ye)
 }
 
 // Aligns a quantum with `self`, checking that it is positive
@@ -2848,14 +3164,14 @@ export const refine: {
  * **Example** (Converting to a parsed unit)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Quantity, Result } from "effect"
+ * import { BigDecimal, Dimension, Option, Quantity, Result } from "effect"
  *
  * const EUR = Dimension.make("EUR")
  * const Billing = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 } })
  * const thousands = Result.getOrThrow(Quantity.refineUnit(Result.getOrThrow(Quantity.parseUnit("k€", Billing)), EUR))
  * const price = Quantity.make(BigDecimal.fromStringUnsafe("1250"), Billing.units["€"])
  *
- * Quantity.format(Quantity.convert(price, thousands)) // => "1.25 EUR×10^3"
+ * Option.map(Quantity.convert(price, thousands), Quantity.format) // => Option.some("1.25 EUR×10^3")
  * ```
  *
  * @see {@link refine} for quantities
@@ -2875,12 +3191,16 @@ export const refineUnit: {
 )
 
 /**
- * Expresses a quantity in another unit of the same dimension.
+ * Expresses a quantity in another unit of the same dimension, exactly:
+ * `None` when the amount has no finite decimal in that unit.
  *
  * **Details**
  *
- * The conversion is exact: units of one dimension differ by a power of ten.
- * A unit of another dimension is a compile-time error.
+ * Between units that differ by a power of ten (`k€` and `€`, `km` and `m`)
+ * the conversion always succeeds. Other factors can leave an amount with no
+ * finite decimal: 1 minute is 1/60 hour, so `convert` gives `None` rather
+ * than rounding it. `convertRounded` rounds, explicitly. A unit of another
+ * dimension is a compile-time error.
  *
  * **Gotchas**
  *
@@ -2888,34 +3208,110 @@ export const refineUnit: {
  * `Exponents`, as `decode` returns them) are refused at compile time: `refine`
  * them first. Only untyped code can pass two dimensions, a defect.
  *
- * **Example** (Converting kilo-euros to euros)
+ * **Example** (Converting kilo-euros to euros, and minutes to hours)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
  *
  * const EUR = Dimension.make("EUR")
  * const price = Quantity.make(BigDecimal.fromStringUnsafe("1.25"), Quantity.makeUnit(EUR, 3))
+ * Option.map(Quantity.convert(price, Quantity.makeUnit(EUR)), Quantity.format) // => Option.some("1250 EUR")
  *
- * BigDecimal.format(Quantity.convert(price, Quantity.makeUnit(EUR)).amount) // => "1250"
+ * const s = Quantity.makeUnit(Dimension.make("s"))
+ * const minute = Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(60n), s)).pipe(Option.getOrThrow)
+ * const hour = Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(3600n), s)).pipe(Option.getOrThrow)
+ * Quantity.convert(Quantity.make(BigDecimal.fromBigInt(90n), minute), hour).pipe(Option.isSome) // => true
+ * Quantity.convert(Quantity.make(BigDecimal.fromBigInt(1n), minute), hour).pipe(Option.isNone) // => true
  * ```
  *
+ * @see {@link convertRounded} to round to a number of decimals
  * @stability unstable
  * @category converting
  * @since 4.2.1
  */
 export const convert: {
-  <B extends Exponents>(unit: Unit<B>): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Quantity<A>
-  <A extends Exponents, B extends Exponents>(self: Quantity<A>, unit: Unit<B> & SameAs<A, B>): Quantity<A>
-  <A extends Exponents, B extends Exponents>(self: Quantity<A> & SameAs<B, A>, unit: Unit<B>): Quantity<A>
-} = dual(2, (self: Quantity, unit: Unit): Quantity => {
+  <B extends Exponents>(
+    unit: Unit<B>
+  ): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Option.Option<Quantity<A>>
+  <A extends Exponents, B extends Exponents>(
+    self: Quantity<A>,
+    unit: Unit<B> & SameAs<A, B>
+  ): Option.Option<Quantity<A>>
+  <A extends Exponents, B extends Exponents>(
+    self: Quantity<A> & SameAs<B, A>,
+    unit: Unit<B>
+  ): Option.Option<Quantity<A>>
+} = dual(2, (self: QuantityImpl, unit: Unit): Option.Option<Quantity> => {
   assertSameDimension(self.unit, unit)
-  return unchecked(unit, (self as QuantityImpl).digits, exponentIn(self as QuantityImpl, unit))
+  const e = convertDigits(self.digits, self.exponent, self.unit as UnitImpl, unit as UnitImpl)
+  return e === undefined ? Option.none() : Option.some(unchecked(unit, convertedDigits, e))
 })
+
+/**
+ * Expresses a quantity in another unit of the same dimension, rounded to
+ * `scale` decimals with `mode`: the explicit way to convert an amount that
+ * has no finite decimal in that unit.
+ *
+ * **Example** (Minutes in hours, to the hundredth)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ *
+ * const s = Quantity.makeUnit(Dimension.make("s"))
+ * const minute = Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(60n), s)).pipe(Option.getOrThrow)
+ * const hour = Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(3600n), s)).pipe(Option.getOrThrow)
+ * const ten = Quantity.make(BigDecimal.fromBigInt(10n), minute)
+ *
+ * BigDecimal.format(Quantity.convertRounded(ten, hour, { scale: 2, mode: "half-even" }).amount) // => "0.17"
+ * ```
+ *
+ * @see {@link convert} for the exact conversion
+ * @stability unstable
+ * @category converting
+ * @since 4.2.1
+ */
+export const convertRounded: {
+  <B extends Exponents>(
+    unit: Unit<B>,
+    rounding: { readonly scale: number; readonly mode: BigDecimal.RoundingMode }
+  ): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Quantity<A>
+  <A extends Exponents, B extends Exponents>(
+    self: Quantity<A> & SameAs<B, A>,
+    unit: Unit<B>,
+    rounding: { readonly scale: number; readonly mode: BigDecimal.RoundingMode }
+  ): Quantity<A>
+} = dual(
+  3,
+  (self: QuantityImpl, unit: Unit, rounding: { readonly scale: number; readonly mode: BigDecimal.RoundingMode }) => {
+    assertSameDimension(self.unit, unit)
+    checkMode(rounding.mode)
+    if (!Number.isSafeInteger(rounding.scale)) invalid(`invalid rounding scale ${rounding.scale}`)
+    return unchecked(unit, roundedIn(self, unit as UnitImpl, rounding.scale, rounding.mode), -rounding.scale || 0)
+  }
+)
+
+// The digits of `self` in `unit`, rounded to `scale` decimals
+const roundedIn = (self: QuantityImpl, unit: UnitImpl, scale: number, mode: BigDecimal.RoundingMode): Digits => {
+  const from = self.unit as UnitImpl
+  const k = self.exponent + from.scale - unit.scale + scale
+  if (from.decimal && unit.decimal) return divideShifted(self.digits, k, 1, mode)
+  const p = from.numerator * unit.denominator
+  const q = from.denominator * unit.numerator
+  return divideShifted(multiplyDigits(self.digits, demote(p)), k, demote(q), mode)
+}
 
 // `self + sign × that`, in `self`'s unit
 const add = (self: QuantityImpl, that: QuantityImpl, negate: boolean): Quantity => {
+  const unit = self.unit as UnitImpl
+  const other = that.unit as UnitImpl
+  // Powers of ten: aligned here, in the first unit, with no register written
+  if (unit === other || (unit.decimal && other.decimal)) {
+    if (unit !== other) assertSameDimension(unit, other)
+    const e = alignAt(self.digits, self.exponent, that.digits, exponentIn(that, unit))
+    return unchecked(unit, addDigits(alignedX, negate ? negateDigits(alignedY) : alignedY), e)
+  }
   const e = alignIn(self, that)
-  return unchecked(self.unit, addDigits(alignedX, negate ? negateDigits(alignedY) : alignedY), e)
+  return unchecked(alignedUnit, addDigits(alignedX, negate ? negateDigits(alignedY) : alignedY), e)
 }
 
 /**
@@ -3384,7 +3780,7 @@ export const divideAndRemainder: Binary<"quotient"> = dual(2, (self: QuantityImp
   if (signDigits(y) === 0) return Option.none()
   const q = divideDigits(x, y, "to-zero")
   return Option.some(
-    [toBigInt(q), unchecked(self.unit, addDigits(x, negateDigits(multiplyDigits(q, y))), e)] as const
+    [toBigInt(q), unchecked(alignedUnit, addDigits(x, negateDigits(multiplyDigits(q, y))), e)] as const
   )
 })
 
@@ -3416,7 +3812,7 @@ export const remainder: Binary<"optional"> = dual(2, (self: QuantityImpl, that: 
   const y = alignedY
   if (signDigits(y) === 0) return Option.none()
   return Option.some(
-    unchecked(self.unit, addDigits(x, negateDigits(multiplyDigits(divideDigits(x, y, "to-zero"), y))), e)
+    unchecked(alignedUnit, addDigits(x, negateDigits(multiplyDigits(divideDigits(x, y, "to-zero"), y))), e)
   )
 })
 
@@ -3458,7 +3854,9 @@ export const round: WithOptions<"round", "optional"> = dual(
     if (e === undefined) return Option.none()
     const quantum = alignedY
     checkMode(options.mode)
-    return Option.some(unchecked(self.unit, multiplyDigits(divideDigits(alignedX, quantum, options.mode), quantum), e))
+    return Option.some(
+      unchecked(alignedUnit, multiplyDigits(divideDigits(alignedX, quantum, options.mode), quantum), e)
+    )
   }
 )
 
@@ -3467,7 +3865,7 @@ const roundBy =
     const e = alignQuantum(self, quantum)
     if (e === undefined) return Option.none()
     const step = alignedY
-    return Option.some(unchecked(self.unit, multiplyDigits(divideDigits(alignedX, step, mode), step), e))
+    return Option.some(unchecked(alignedUnit, multiplyDigits(divideDigits(alignedX, step, mode), step), e))
   }
 
 /**
@@ -3549,6 +3947,7 @@ const allocateIn = (
 ): Option.Option<Array<Quantity>> => {
   const e = alignQuantum(self, quantum)
   if (e === undefined) return Option.none()
+  const unit = alignedUnit
   const x = alignedX
   const step = alignedY
   const units = divideDigits(x, step, "to-zero")
@@ -3580,7 +3979,7 @@ const allocateIn = (
     for (let k = 0; k < Number(left); k++) shares[order[k]] = addDigits(shares[order[k]], 1)
   }
   return Option.some(
-    shares.map((share) => unchecked(self.unit, multiplyDigits(negative ? negateDigits(share) : share, step), e))
+    shares.map((share) => unchecked(unit, multiplyDigits(negative ? negateDigits(share) : share, step), e))
   )
 }
 
@@ -3710,7 +4109,9 @@ export const partition: WithOptions<"partition", "optionalQuantities"> = dual(
     let lower = zero
     for (const breakpoint of options.breakpoints as ReadonlyArray<QuantityImpl>) {
       assertSameDimension(breakpoint.unit, unit)
-      const upper = unchecked(unit, breakpoint.digits, exponentIn(breakpoint, unit)) as QuantityImpl
+      // In `self`'s unit when exact, so the bands share it
+      const e = convertDigits(breakpoint.digits, breakpoint.exponent, breakpoint.unit as UnitImpl, unit as UnitImpl)
+      const upper = e === undefined ? breakpoint : unchecked(unit, convertedDigits, e) as QuantityImpl
       if (compareValues(upper, lower) <= 0) return Option.none()
       parts.push(high(minus(low(x, upper), lower), zero))
       lower = upper
@@ -3774,7 +4175,7 @@ export const prorate: WithOptions<"prorate", "optional"> = dual(
     const step = alignedY
     checkMode(options.mode)
     const k = divideShifted(multiplyDigits(alignedX, pd), pe - we, multiplyDigits(step, wd), options.mode)
-    return Option.some(unchecked(self.unit, multiplyDigits(k, step), e))
+    return Option.some(unchecked(alignedUnit, multiplyDigits(k, step), e))
   }
 )
 
@@ -3844,7 +4245,10 @@ export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Redu
       let digits: Digits = 0
       let exponent = 0
       let i = 0
-      if (values.length > 0) {
+      if (
+        values.length > 0 && (unit as unknown as UnitImpl).decimal &&
+        ((values[0] as unknown as QuantityImpl).unit as UnitImpl).decimal
+      ) {
         const first = values[0] as unknown as QuantityImpl
         if (first.unit !== unit) assertSameDimension(unit, first.unit)
         exponent = exponentIn(first, unit)
@@ -3855,8 +4259,9 @@ export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Redu
           if (typeof d !== "number") break
           let e: number
           if (q.unit === unit) e = q.exponent
-          else if (q.unit.dimension === unit.dimension) e = q.exponent + q.unit.scale - unit.scale
-          else break
+          else if (q.unit.dimension === unit.dimension && (q.unit as UnitImpl).decimal) {
+            e = q.exponent + q.unit.scale - unit.scale
+          } else break
           if (e !== exponent) {
             if (e > exponent) {
               if (e - exponent > 15) break
@@ -3880,6 +4285,12 @@ export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Redu
       for (; i < values.length; i++) {
         const q = values[i] as unknown as QuantityImpl
         if (q.unit !== unit) assertSameDimension(unit, q.unit)
+        // A unit with a factor: the rest summed by `add`, in the common unit
+        if (!((q.unit as UnitImpl).decimal && (unit as unknown as UnitImpl).decimal)) {
+          let acc = unchecked(unit, digits, exponent) as unknown as QuantityImpl
+          for (; i < values.length; i++) acc = add(acc, values[i] as unknown as QuantityImpl, false) as QuantityImpl
+          return acc as unknown as Quantity<D>
+        }
         const e = exponentIn(q, unit)
         const min = Math.min(exponent, e)
         digits = addDigits(shift(digits, exponent - min), shift(q.digits, e - min))
@@ -3946,12 +4357,50 @@ export const sumAll = <D extends Exponents>(
  * @since 4.2.1
  */
 export const hash = (self: Quantity): number => {
-  // The value in the base unit without trailing zeros, so equal values hash equally
-  const e = strip((self as QuantityImpl).digits, (self as QuantityImpl).exponent + self.unit.scale)
+  const impl = self as QuantityImpl
+  // The value in its canonical form, so equal values hash equally: for a power of ten, the value in the base unit
+  const decimal = (impl.unit as UnitImpl).decimal
+  const e = decimal ? strip(impl.digits, impl.exponent + impl.unit.scale) : canonical(impl)
   const d = strippedDigits
   const h = typeof d === "number" ? Hash.number(d) : Hash.string(d.toString())
+  const c = Hash.combine(h, e)
   // An interned dimension carries its hash: no trip through `Hash.hash` and its cache
-  return Hash.combine((self.unit.dimension as unknown as { readonly hash: number }).hash, Hash.combine(h, e))
+  const dimension = (self.unit.dimension as unknown as { readonly hash: number }).hash
+  return Hash.combine(
+    dimension,
+    decimal || canonicalDenominator === bigOne ? c : Hash.combine(c, Hash.string(`${canonicalDenominator}`))
+  )
+}
+
+let canonicalDenominator: bigint = bigOne
+
+// The value of `self` as `n / canonicalDenominator × 10^e` in the base unit, with `n` (in `strippedDigits`)
+// without trailing zeros and the denominator reduced and coprime to 10: one form per value. A unit that is a
+// power of ten gives the denominator 1, the value in the base unit
+const canonical = (self: QuantityImpl): number => {
+  const unit = self.unit as UnitImpl
+  canonicalDenominator = bigOne
+  if (unit.decimal) return strip(self.digits, self.exponent + unit.scale)
+  let n = toBigInt(self.digits) * unit.numerator
+  let d = unit.denominator
+  if (n === BigInt(0)) return strip(0, 0)
+  const g = gcd(n, d)
+  n /= g
+  d /= g
+  let twos = 0
+  let fives = 0
+  while (d % BigInt(2) === BigInt(0)) {
+    d /= BigInt(2)
+    twos++
+  }
+  while (d % BigInt(5) === BigInt(0)) {
+    d /= BigInt(5)
+    fives++
+  }
+  const k = Math.max(twos, fives)
+  if (k > 0) n *= BigInt(2) ** BigInt(k - twos) * BigInt(5) ** BigInt(k - fives)
+  canonicalDenominator = d
+  return strip(demote(n), self.exponent + unit.scale - k)
 }
 
 /**
@@ -4191,17 +4640,14 @@ export const equalsWithinRelative: {
   const difference = abs(add(a, that as QuantityImpl, true)) as QuantityImpl
   const twice = add(difference, difference, false)
   const magnitude = add(abs(self) as QuantityImpl, abs(that) as QuantityImpl, false) as QuantityImpl
-  const allowed = unchecked(
-    magnitude.unit,
-    multiplyDigits(magnitude.digits, (abs(rate) as QuantityImpl).digits),
-    magnitude.exponent + (rate as QuantityImpl).exponent + rate.unit.scale
-  )
-  return compareSame(twice, allowed) <= 0
+  return compareSame(twice, multiply(magnitude, abs(rate)) as Quantity) <= 0
 })
 
-// `self` written in `unit` of its dimension, without trailing zeros
+// `self` written in `unit` of its dimension, without trailing zeros; the conversion is known to be exact
 const inUnit = (self: QuantityImpl, unit: Unit): Quantity => {
-  const e = strip(self.digits, exponentIn(self, unit))
+  // The register is read once the conversion has filled it
+  const converted = convertDigits(self.digits, self.exponent, self.unit as UnitImpl, unit as UnitImpl)!
+  const e = strip(convertedDigits, converted)
   return unchecked(unit, strippedDigits, e)
 }
 
@@ -4229,8 +4675,16 @@ const inUnit = (self: QuantityImpl, unit: Unit): Quantity => {
  * @category converting
  * @since 4.2.1
  */
-export const normalize = <D extends Exponents>(self: Quantity<D>): Quantity<D> =>
-  inUnit(self as unknown as QuantityImpl, uncheckedUnit(self.unit.dimension, 0)) as Quantity<D>
+export const normalize = <D extends Exponents>(self: Quantity<D>): Quantity<D> => {
+  const impl = self as unknown as QuantityImpl
+  if ((impl.unit as UnitImpl).decimal) {
+    const e = strip(impl.digits, impl.exponent + impl.unit.scale)
+    return unchecked(uncheckedUnit(self.unit.dimension, 0), strippedDigits, e)
+  }
+  const e = canonical(impl)
+  const unit = factoredUnit(self.unit.dimension, 0, bigOne, canonicalDenominator)
+  return unchecked(unit, strippedDigits, e)
+}
 
 /**
  * Writes a quantity in the vocabulary unit that reads best: the largest unit
@@ -4265,22 +4719,23 @@ export const toCompact: {
 })
 
 // The largest unit of the vocabulary in which the amount is at least one, else the smallest
+// Only units the value converts into exactly are candidates: compacting never rounds
 const compactUnit = (lexicon: Lexicon, self: QuantityImpl): Unit | undefined => {
-  {
-    const digits = absDigits(self.digits)
-    const exponent = self.exponent + self.unit.scale
-    let best: Unit | undefined
-    let smallest: Unit | undefined
-    for (const [, unit] of lexicon.names) {
-      if (!Dimension.Equivalence(unit.dimension, self.unit.dimension)) continue
-      if (smallest === undefined || unit.scale < smallest.scale) smallest = unit
-      // The amount is at least one in `unit` when the value is at least `10^scale`
-      if ((best === undefined || unit.scale > best.scale) && compareAt(digits, exponent, 1, unit.scale) >= 0) {
-        best = unit
-      }
+  const magnitude = unchecked(self.unit, absDigits(self.digits), self.exponent) as QuantityImpl
+  let best: QuantityImpl | undefined
+  let smallest: QuantityImpl | undefined
+  for (const [, unit] of lexicon.names) {
+    if (!Dimension.Equivalence(unit.dimension, self.unit.dimension)) continue
+    const impl = unit as UnitImpl
+    if (!(impl.decimal && (self.unit as UnitImpl).decimal)) {
+      if (convertDigits(self.digits, self.exponent, self.unit as UnitImpl, impl) === undefined) continue
     }
-    return best ?? smallest
+    // One of the unit, compared by value
+    const one = unchecked(unit, 1, 0) as QuantityImpl
+    if (smallest === undefined || compareValues(one, smallest) < 0) smallest = one
+    if ((best === undefined || compareValues(one, best) > 0) && compareValues(magnitude, one) >= 0) best = one
   }
+  return (best ?? smallest)?.unit
 }
 
 /**
@@ -4390,9 +4845,12 @@ const writeAmount = (digits: Digits, exponent: number, notation: Notation): stri
 export const format = (self: Quantity): string => {
   // Digits as they are, with no BigDecimal built on the way
   const impl = self as QuantityImpl
-  const dimensionless = Dimension.isDimensionless(self.unit.dimension)
-  // A plain number has no unit to write: its value is written in the base unit
-  const exponent = strip(impl.digits, dimensionless ? impl.exponent + self.unit.scale : impl.exponent)
+  // A plain number has no unit to write: its value is written in the base unit, when it has a finite decimal
+  const inOne = Dimension.isDimensionless(self.unit.dimension)
+    ? convertDigits(impl.digits, impl.exponent, impl.unit as UnitImpl, one as UnitImpl)
+    : undefined
+  const dimensionless = inOne !== undefined
+  const exponent = dimensionless ? strip(convertedDigits, inOne) : strip(impl.digits, impl.exponent)
   const amount = exponent > -16 && exponent < 16
     ? writeAmount(strippedDigits, exponent, plain)
     : BigDecimal.format(BigDecimal.make(toBigInt(strippedDigits), -exponent))
@@ -4436,7 +4894,10 @@ const resolveUnit = (lexicon: Lexicon, unit: Unit): readonly [Unit, string | und
   // The normal form reads back when each of its names is a token for that very base dimension
   for (const [name] of base.dimension.exponents) {
     const named = lexicon.tokens.get(name)
-    if (named === undefined || named.scale !== 0 || !Dimension.Equivalence(named.dimension, dimensionNamed(name))) {
+    if (
+      named === undefined || named.scale !== 0 || !(named as UnitImpl).decimal ||
+      !Dimension.Equivalence(named.dimension, dimensionNamed(name))
+    ) {
       return invalid(`the vocabulary cannot write the unit ${formatUnit(unit)}`)
     }
   }
@@ -4557,7 +5018,19 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
       entry = [unit, written, precisionFor(notation, unit.dimension), written === undefined ? "" : space + written]
       if (resolved.size < parsedLimit) resolved.set(chosen, entry)
     }
-    const amount = amountOf(self.digits, exponentIn(self, entry[0]), entry[2])
+    const target = entry[0] as UnitImpl
+    const from = self.unit as UnitImpl
+    let amount: string
+    if (from.decimal && target.decimal) amount = amountOf(self.digits, exponentIn(self, target), entry[2])
+    else {
+      const e = convertDigits(self.digits, self.exponent, from, target)
+      if (e !== undefined) amount = amountOf(convertedDigits, e, entry[2])
+      else if (entry[2] !== undefined) {
+        amount = amountOf(roundedIn(self, target, entry[2].scale, entry[2].mode), -entry[2].scale, entry[2])
+      } else {
+        return invalid(`${format(self)} has no finite decimal in ${formatUnit(target)}: give a precision to round it`)
+      }
+    }
     if (!usual) return layout(amount, entry[1])
     return entry[1] === undefined ? amount : amount + entry[3]
   }

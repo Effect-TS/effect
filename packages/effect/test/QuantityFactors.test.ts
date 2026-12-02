@@ -1,0 +1,268 @@
+import { describe, it } from "@effect/vitest"
+import { assertFalse, assertNone, assertTrue, strictEqual } from "@effect/vitest/utils"
+import { BigDecimal, Dimension, Equal, Option, Quantity, Result, Schema } from "effect"
+import * as fc from "fast-check"
+
+// Exact rationals: the oracle
+type Rational = readonly [bigint, bigint]
+const gcd = (a: bigint, b: bigint): bigint => {
+  a = a < 0n ? -a : a
+  b = b < 0n ? -b : b
+  while (b !== 0n) [a, b] = [b, a % b]
+  return a
+}
+const reduce = ([n, d]: Rational): Rational => {
+  const g = gcd(n, d) || 1n
+  return [n / g, d / g]
+}
+const cmp = ([a, b]: Rational, [c, d]: Rational) => Math.sign(Number(a * d - c * b))
+const ten = (k: number): Rational => k >= 0 ? [10n ** BigInt(k), 1n] : [1n, 10n ** BigInt(-k)]
+const mul = ([a, b]: Rational, [c, d]: Rational): Rational => reduce([a * c, b * d])
+const factor = (u: Quantity.Unit): Rational => mul([u.numerator, u.denominator], ten(u.scale))
+// The value of a quantity in its dimension's base unit
+const value = (q: Quantity.Quantity): Rational => mul(mul([q.amount.value, 1n], ten(-q.amount.scale)), factor(q.unit))
+// Whether a rational has a finite decimal
+const terminates = ([, d]: Rational) => {
+  let q = reduce([1n, d])[1]
+  while (q % 2n === 0n) q /= 2n
+  while (q % 5n === 0n) q /= 5n
+  return q === 1n
+}
+
+const define = <D extends Dimension.Exponents>(amount: string, unit: Quantity.Unit<D>) =>
+  Option.getOrThrow(Quantity.defineUnit(Quantity.make(BigDecimal.fromStringUnsafe(amount), unit)))
+const m = Quantity.makeUnit(Dimension.make("m"))
+const s = Quantity.makeUnit(Dimension.make("s"))
+const km = Quantity.makeUnit(Dimension.make("m"), 3)
+const mi = define("1609.344", m)
+const ft = define("0.3048", m)
+const inch = define("0.0254", m)
+// a third of a metre: the inverse of 3 per metre
+const third = Quantity.invertUnit(define("3", Quantity.invertUnit(m)))
+const minute = define("60", s)
+const hour = define("3600", s)
+const kmh = Quantity.divideUnit(km, hour)
+const ms = Quantity.divideUnit(m, s)
+
+const lengthUnits = [m, km, mi, ft, inch, third, Quantity.invertUnit(Quantity.invertUnit(define("1", m)))]
+const decimal = fc.tuple(fc.bigInt({ min: -(10n ** 9n), max: 10n ** 9n }), fc.integer({ min: 0, max: 4 }))
+  .map(([digits, scale]) => BigDecimal.make(digits, scale))
+const length = fc.tuple(decimal, fc.constantFrom(...lengthUnits)).map(([a, u]) => Quantity.make(a, u))
+const positiveLength = fc.tuple(
+  fc.bigInt({ min: 1n, max: 10n ** 9n }),
+  fc.integer({ min: 0, max: 4 }),
+  fc.constantFrom(...lengthUnits)
+)
+  .map(([digits, scale, u]) => Quantity.make(BigDecimal.make(digits, scale), u))
+// Any factor: a positive rational times a power of ten, on metres
+const unit = fc.tuple(
+  fc.bigInt({ min: 1n, max: 10n ** 6n }),
+  fc.bigInt({ min: 1n, max: 10n ** 4n }),
+  fc.integer({ min: -4, max: 4 })
+)
+  .map(([n, d, scale]) =>
+    Quantity.divideUnit(
+      Option.getOrThrow(Quantity.defineUnit(Quantity.make(BigDecimal.make(n, -scale), m))),
+      Option.getOrThrow(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(d), Quantity.one)))
+    )
+  )
+const mode = fc.constantFrom<BigDecimal.RoundingMode>("floor", "ceil", "half-even", "half-ceil", "to-zero", "from-zero")
+
+describe("Quantity units with factors", () => {
+  it("defines units by positive quantities only", () => {
+    assertNone(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(0n), m)))
+    assertNone(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(-1n), m)))
+    // the same factor is the same unit, however it was reached
+    assertTrue(Quantity.UnitEquivalence(define("1000", m), km))
+    assertTrue(Quantity.UnitEquivalence(define("1", m), m))
+    assertTrue(Quantity.UnitEquivalence(Quantity.divideUnit(define("1000", m), define("3600", s)), kmh))
+    strictEqual(Quantity.formatUnit(mi), "m×1609.344")
+    strictEqual(Quantity.formatUnit(kmh), "m·s^-1×5/18")
+  })
+
+  it("equality, hash and order follow the exact value", () => {
+    fc.assert(fc.property(length, length, (x, y) => {
+      const c = cmp(value(x), value(y))
+      strictEqual(Quantity.equals(x, y), c === 0)
+      strictEqual(Quantity.Order(x, y), c)
+      if (c === 0) strictEqual(Quantity.hash(x), Quantity.hash(y))
+    }))
+    // equal values in different units
+    const oneMile = Quantity.make(BigDecimal.fromBigInt(1n), mi)
+    const inMetres = Quantity.make(BigDecimal.fromStringUnsafe("1609.344"), m)
+    const inInches = Quantity.make(BigDecimal.fromBigInt(63360n), inch)
+    assertTrue(Equal.equals(oneMile, inMetres) && Equal.equals(oneMile, inInches))
+    strictEqual(Quantity.hash(oneMile), Quantity.hash(inInches))
+    const speed = Quantity.make(BigDecimal.fromBigInt(36n), kmh)
+    assertTrue(Equal.equals(speed, Quantity.make(BigDecimal.fromBigInt(10n), ms)))
+  })
+
+  it("sums exactly, in the first unit when the other converts into it exactly", () => {
+    fc.assert(fc.property(length, length, (x, y) => {
+      const sum = Quantity.sum(x, y)
+      strictEqual(cmp(value(sum), reduce([...addR(value(x), value(y))])), 0)
+      const difference = Quantity.subtract(x, y)
+      strictEqual(cmp(value(difference), addR(value(x), mul(value(y), [-1n, 1n]))), 0)
+      // the first operand's unit whenever every amount of the second's converts into it exactly
+      if (terminates(reduce([factor(y.unit)[0] * factor(x.unit)[1], factor(y.unit)[1] * factor(x.unit)[0]]))) {
+        assertTrue(Quantity.UnitEquivalence(sum.unit, x.unit))
+      }
+      // the unit depends on the units only, not on the amounts
+      const ones = Quantity.sum(
+        Quantity.make(BigDecimal.fromBigInt(1n), x.unit),
+        Quantity.make(BigDecimal.fromBigInt(1n), y.unit)
+      )
+      assertTrue(Quantity.UnitEquivalence(sum.unit, ones.unit))
+    }))
+    const sum = Quantity.sum(
+      Quantity.make(BigDecimal.fromBigInt(1n), mi),
+      Quantity.make(BigDecimal.fromBigInt(1n), third)
+    )
+    // neither converts into the other for every amount: a unit dividing both
+    strictEqual(cmp(value(sum), addR([1609344n, 1000n], [1n, 3n])), 0)
+  })
+
+  it("converts exactly or not at all", () => {
+    fc.assert(fc.property(length, fc.constantFrom(...lengthUnits), (x, unit) => {
+      const converted = Quantity.convert(x, unit)
+      const amount = mul(value(x), reduce([factor(unit)[1], factor(unit)[0]]))
+      strictEqual(Option.isSome(converted), terminates(amount))
+      if (Option.isSome(converted)) {
+        assertTrue(Quantity.UnitEquivalence(converted.value.unit, unit))
+        strictEqual(cmp(value(converted.value), value(x)), 0)
+      }
+    }))
+    const one = Quantity.make(BigDecimal.fromBigInt(1n), minute)
+    assertNone(Quantity.convert(one, hour))
+    assertTrue(Option.isSome(Quantity.convert(Quantity.make(BigDecimal.fromBigInt(90n), minute), hour)))
+  })
+
+  it("converts with explicit rounding, within one step", () => {
+    fc.assert(fc.property(length, fc.constantFrom(...lengthUnits), mode, (x, unit, mode) => {
+      const rounded = Quantity.convertRounded(x, unit, { scale: 2, mode })
+      strictEqual(rounded.amount.scale, 2)
+      const error = addR(value(rounded), mul(value(x), [-1n, 1n]))
+      const step = mul(factor(unit), [1n, 100n])
+      assertTrue(cmp(abs(error), step) < 0)
+      if (mode === "floor") assertTrue(cmp(value(rounded), value(x)) <= 0)
+      if (mode === "ceil") assertTrue(cmp(value(rounded), value(x)) >= 0)
+      const exact = Quantity.convert(x, unit)
+      if (Option.isSome(exact) && exact.value.amount.scale <= 2) assertTrue(Quantity.equals(rounded, exact.value))
+    }))
+  })
+
+  it("normalizes to one canonical form per value", () => {
+    fc.assert(fc.property(length, length, (x, y) => {
+      const nx = Quantity.normalize(x)
+      assertTrue(Quantity.equals(nx, x))
+      if (Quantity.equals(x, y)) {
+        const ny = Quantity.normalize(y)
+        assertTrue(Quantity.UnitEquivalence(nx.unit, ny.unit))
+        assertTrue(BigDecimal.equals(nx.amount, ny.amount) && nx.amount.scale === ny.amount.scale)
+      }
+    }))
+    // a value with a finite decimal in the base unit is normalized to the base unit
+    const n = Quantity.normalize(Quantity.make(BigDecimal.fromBigInt(2n), mi))
+    assertTrue(Quantity.UnitEquivalence(n.unit, m))
+    strictEqual(Quantity.format(n), "3218.688 m")
+  })
+
+  it("defines a unit whose one is the defining quantity", () => {
+    fc.assert(fc.property(positiveLength, (q) => {
+      const unit = Option.getOrThrow(Quantity.defineUnit(q))
+      assertTrue(Quantity.equals(Quantity.make(BigDecimal.fromBigInt(1n), unit), q))
+      strictEqual(cmp(factor(unit), value(q)), 0)
+    }))
+    fc.assert(fc.property(length, (q) => {
+      strictEqual(Option.isSome(Quantity.defineUnit(q)), q.amount.value > 0n)
+    }))
+  })
+
+  it("unit algebra is the algebra of the factors, and equal factors are one unit", () => {
+    fc.assert(fc.property(unit, unit, fc.integer({ min: -3, max: 3 }), (x, y, n) => {
+      strictEqual(cmp(factor(Quantity.multiplyUnit(x, y)), mul(factor(x), factor(y))), 0)
+      strictEqual(cmp(factor(Quantity.divideUnit(x, y)), mul(factor(x), reduce([factor(y)[1], factor(y)[0]]))), 0)
+      const power = Quantity.powUnit(x, n as 0)
+      const expected = n >= 0
+        ? reduce([factor(x)[0] ** BigInt(n), factor(x)[1] ** BigInt(n)])
+        : reduce([factor(x)[1] ** BigInt(-n), factor(x)[0] ** BigInt(-n)])
+      strictEqual(cmp(factor(power), expected), 0)
+      // the same factor reached two ways: the same unit, with the same text
+      const a = Quantity.multiplyUnit(x, y)
+      const b = Quantity.invertUnit(Quantity.multiplyUnit(Quantity.invertUnit(y), Quantity.invertUnit(x)))
+      assertTrue(Quantity.UnitEquivalence(a, b))
+      strictEqual(Quantity.formatUnit(a), Quantity.formatUnit(b))
+      strictEqual(Quantity.UnitEquivalence(x, y), cmp(factor(x), factor(y)) === 0)
+    }))
+  })
+
+  it("round-trips any unit with a factor through JSON", () => {
+    const codec = Schema.toCodecJson(Schema.Quantity)
+    fc.assert(fc.property(decimal, unit, (amount, unit) => {
+      const q = Quantity.make(amount, unit)
+      const back = Schema.decodeUnknownSync(codec)(JSON.parse(JSON.stringify(Schema.encodeSync(codec)(q))))
+      assertTrue(Quantity.UnitEquivalence(back.unit, unit))
+      assertTrue(Quantity.equals(back, q))
+    }))
+    const json = Schema.encodeSync(codec)(Quantity.make(BigDecimal.fromBigInt(1n), kmh)) as { readonly factor: string }
+    strictEqual(json.factor, "5/18")
+    assertFalse("factor" in (Schema.encodeSync(codec)(Quantity.make(BigDecimal.fromBigInt(1n), km)) as object))
+    assertFalse(
+      Option.isSome(Schema.decodeUnknownOption(codec)({ amount: "1", dimension: "m", scale: 0, factor: "0" }))
+    )
+  })
+
+  it("multiplies and divides units with their factors", () => {
+    const distance = Quantity.make(BigDecimal.fromBigInt(90n), km)
+    const time = Quantity.make(BigDecimal.fromStringUnsafe("1.5"), hour)
+    const speed = Quantity.divide(distance, time)
+    assertTrue(Option.isSome(speed))
+    if (Option.isSome(speed)) {
+      assertTrue(Quantity.equals(speed.value, Quantity.make(BigDecimal.fromBigInt(60n), kmh)))
+      assertFalse(Option.isSome(Quantity.convert(speed.value, ms)))
+    }
+  })
+})
+
+const addR = ([a, b]: Rational, [c, d]: Rational): Rational => reduce([a * d + c * b, b * d])
+const abs = ([a, b]: Rational): Rational => [a < 0n ? -a : a, b]
+
+describe("Quantity vocabularies with factors", () => {
+  const Travel = Quantity.vocabulary({
+    m: { km: 3, mi: "1609.344", ft: "0.3048" },
+    s: { min: "60", h: "3600" },
+    "1": { third: "1/3" }
+  })
+
+  it("reads and writes units with factors exactly", () => {
+    fc.assert(fc.property(decimal, fc.constantFrom("m", "km", "mi", "ft", "min", "h", "third"), (amount, token) => {
+      const text = `${BigDecimal.format(amount)} ${token}`
+      const q = Quantity.decodeUnsafe(text, Travel)
+      // written back in its own unit, read back to an equal value
+      const written = Quantity.encode(q, Travel)
+      assertTrue(written._tag === "Success")
+      if (written._tag === "Success") assertTrue(Quantity.equals(Quantity.decodeUnsafe(written.success, Travel), q))
+    }))
+    assertTrue(Quantity.equals(Quantity.decodeUnsafe("1 mi", Travel), Quantity.decodeUnsafe("5280 ft", Travel)))
+  })
+
+  it("fails rather than rounds, unless a precision is given", () => {
+    const inHours = Quantity.codec(Travel, { unit: { s: "h" } })
+    const minute = Quantity.decodeUnsafe("1 min", Travel)
+    strictEqual(Quantity.encode(minute, inHours)._tag, "Failure")
+    strictEqual(Quantity.encode(Quantity.decodeUnsafe("90 min", Travel), inHours)._tag, "Success")
+    const rounded = Quantity.codec(Travel, { unit: { s: "h" }, precision: { scale: 3, mode: "half-even" } })
+    const written = Quantity.encode(minute, rounded)
+    assertTrue(written._tag === "Success" && written.success === "0.017 h")
+  })
+
+  it("refuses factors that are not positive decimals or fractions", () => {
+    for (const factor of ["0", "-1", "1e3", "1/0", "0/3", "1.", ".5", "abc"]) {
+      assertTrue(Result.isFailure(Quantity.makeVocabulary({ m: { x: factor } })))
+    }
+    // @ts-expect-error a factor that is not a positive decimal or fraction
+    void (() => Quantity.vocabulary({ m: { x: "-1" } }))
+    // @ts-expect-error a factor that is not a positive decimal or fraction
+    void (() => Quantity.vocabulary({ m: { x: "1e3" } }))
+  })
+})

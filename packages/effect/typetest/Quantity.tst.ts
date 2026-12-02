@@ -30,7 +30,7 @@ describe("Quantity", () => {
     >()
     expect(euros.pipe(Quantity.subtract(euros))).type.toBe<Quantity.Quantity<{ readonly EUR: 1 }>>()
     expect(Quantity.convert(euros, Quantity.makeUnit(Dimension.make("EUR"), 3))).type.toBe<
-      Quantity.Quantity<{ readonly EUR: 1 }>
+      Option.Option<Quantity.Quantity<{ readonly EUR: 1 }>>
     >()
     expect(Quantity.isLessThan(euros, euros)).type.toBe<boolean>()
     expect(Quantity.clamp(euros, { minimum: euros, maximum: euros })).type.toBe<
@@ -70,9 +70,11 @@ describe("Quantity", () => {
     expect(Quantity.max(euros, Quantity.make(amount, kilo))).type.toBe<R>()
     expect(Quantity.max(Quantity.make(amount, kilo), Quantity.make(amount, EUR))).type.toBe<R>()
     expect(Quantity.max(fresh(), euros)).type.toBe<R>()
-    expect(Quantity.convert(Quantity.make(amount, kilo), EUR)).type.toBe<R>()
-    expect(Quantity.convert(euros, Quantity.makeUnit(Dimension.make("EUR"), 3))).type.toBe<R>()
-    expect(Quantity.convert(Quantity.make(amount, kilo), Quantity.makeUnit(Dimension.make("EUR"), -3))).type.toBe<R>()
+    expect(Quantity.convert(Quantity.make(amount, kilo), EUR)).type.toBe<Option.Option<R>>()
+    expect(Quantity.convert(euros, Quantity.makeUnit(Dimension.make("EUR"), 3))).type.toBe<Option.Option<R>>()
+    expect(Quantity.convert(Quantity.make(amount, kilo), Quantity.makeUnit(Dimension.make("EUR"), -3))).type.toBe<
+      Option.Option<R>
+    >()
     expect(Quantity.isLessThan(Quantity.make(amount, kilo), euros)).type.toBe<boolean>()
     expect(Quantity.isGreaterThanOrEqualTo(euros, Quantity.make(amount, kilo))).type.toBe<boolean>()
     expect(Quantity.clamp(Quantity.make(amount, kilo), { minimum: euros, maximum: euros })).type.toBe<R>()
@@ -462,5 +464,21 @@ describe("Quantity.equalsWithin", () => {
     expect(Quantity.equalsWithin).type.not.toBeCallableWith(euros, metres, euros)
     expect(Quantity.equalsWithin).type.not.toBeCallableWith(euros, euros, metres)
     expect(Quantity.equalsWithin).type.not.toBeCallableWith(parsed, parsed, parsed)
+  })
+})
+
+describe("Quantity.defineUnit and convertRounded", () => {
+  it("keeps the dimension of the defining quantity", () => {
+    const m = Quantity.makeUnit(Dimension.make("m"))
+    const mile = Quantity.defineUnit(Quantity.make(BigDecimal.fromStringUnsafe("1609.344"), m))
+    expect(mile).type.toBe<Option.Option<Quantity.Unit<{ readonly m: 1 }>>>()
+    const metres = Quantity.make(BigDecimal.fromBigInt(1n), m)
+    expect(Quantity.convertRounded(metres, m, { scale: 2, mode: "half-even" })).type.toBe<
+      Quantity.Quantity<{ readonly m: 1 }>
+    >()
+    expect(Quantity.convertRounded).type.not.toBeCallableWith(metres, Quantity.makeUnit(Dimension.make("s")), {
+      scale: 2,
+      mode: "half-even"
+    })
   })
 })
