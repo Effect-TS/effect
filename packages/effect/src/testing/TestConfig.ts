@@ -37,6 +37,7 @@ import * as Path from "../Path.ts"
 import * as PathFilter from "../PathFilter.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Schema from "../Schema.ts"
+import * as Struct from "../Struct.ts"
 import * as TestAnnotation from "./TestAnnotation.ts"
 import * as TestDiscovery from "./TestDiscovery.ts"
 import * as TestExecutor from "./TestExecutor.ts"
@@ -92,6 +93,8 @@ const WorkersLayer = Schema.declare(
  * - `isolate`: each file gets a worker of its own. On by default.
  * - `run` and `timeout`: the options its files run with, and how long one may
  *   take.
+ * - `settings`: the settings its tests start with (`TestSettings`), over the
+ *   configuration's, setting by setting.
  *
  * @stability unstable
  * @category models
@@ -105,8 +108,9 @@ export const Project = Schema.Struct({
   workers: Schema.optional(WorkersLayer),
   isolate: Schema.optional(Schema.Boolean),
   loader: Schema.optional(LoaderLayer),
-  run: Schema.optional(TestExecutor.RunOptions),
-  timeout: Schema.optional(Schema.DurationFromString)
+  run: Schema.optional(TestExecutor.RunOptions.mapFields(Struct.omit(["settings"]))),
+  timeout: Schema.optional(Schema.DurationFromString),
+  settings: Schema.optional(TestSettings.Settings)
 }).check(Schema.makeFilter((project) =>
   (project.files === undefined) === (project.discover === undefined)
     ? `the project "${project.name}" needs either files or discover`
@@ -132,7 +136,7 @@ export interface Project extends Schema.Schema.Type<typeof Project> {}
  * - `maxWorkers` and `bail`: the limits of the run.
  * - `failOnNoTests`: a file that defines no tests fails. On by default.
  * - `settings`: the settings every test starts with (`TestSettings`). A
- *   project's `run.settings` win over them, setting by setting.
+ *   project's `settings` win over them, setting by setting.
  * - `annotations`: the annotations reporters show, besides the built-in ones.
  *   Only annotations listed here can be read on the host.
  *
@@ -283,9 +287,11 @@ export const ignored: PathFilter.PathFilter = PathFilter.make([
 // sets for every project beneath them
 const runOptionsOf = (config: Config, project: Project): TestExecutor.RunOptions | undefined => {
   const run = project.run
-  if (config.failOnNoTests === undefined && config.settings === undefined) return run
   const failOnNoTests = run?.failOnNoTests ?? config.failOnNoTests
-  const settings = config.settings === undefined ? run?.settings : { ...config.settings, ...run?.settings }
+  const settings = config.settings === undefined && project.settings === undefined
+    ? undefined
+    : { ...config.settings, ...project.settings }
+  if (run === undefined && failOnNoTests === undefined && settings === undefined) return undefined
   return {
     ...run,
     ...(failOnNoTests === undefined ? {} : { failOnNoTests }),

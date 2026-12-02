@@ -171,7 +171,7 @@ export const testConfig = Test.suite("TestConfig", [
     const config = yield* decode({
       projects: [
         { name: "unit", files: "src/**/*.test.ts" },
-        { name: "slow", root: "test", files: "*.test.ts", run: { settings: { timeout: "1 minute" } } }
+        { name: "slow", root: "test", files: "*.test.ts", settings: { timeout: "1 minute" } }
       ],
       settings: { timeout: "5 seconds", runs: 200 }
     })
