@@ -189,12 +189,22 @@ export interface Declarer {
   /**
    * Runs the declaration for `route` synchronously. An intent is dropped when
    * the declaration ran for the same printed route less than 30 seconds ago.
-   * A navigation returns the check to run once it settles.
+   * A navigation passes its sequence number and returns the check to run once it settles.
    */
   readonly run: (
     route: { readonly _tag: string },
-    intent: boolean
+    intent: boolean,
+    seq?: number | undefined
   ) => PrefetchCheck | undefined
+  /**
+   * Waits for every query and deferred lazy walk covering `route`, returning
+   * `undefined` when nothing is pending. Reuses an in-flight walk or the
+   * navigation walk for `seq`; otherwise runs a fresh walk.
+   */
+  readonly await: (
+    route: { readonly _tag: string },
+    seq: number
+  ) => Effect.Effect<void> | undefined
 }
 
 /**
@@ -339,17 +349,26 @@ export interface Direct {
     | undefined
 }
 
+const navigationCommands = new Set([
+  "effect/ui/Router/Push",
+  "effect/ui/Router/Replace",
+  "effect/ui/Router/PatchSearch",
+  "effect/ui/Router/Back",
+  "effect/ui/Router/Forward",
+  "effect/ui/Router/Load",
+  "effect/ui/Router/Retry"
+])
+
 /**
  * Whether a Command is a navigation, which the runtime runs in the deferred
  * work of the flush that issued it rather than on the scheduler: `Push`,
- * `Replace`, `PatchSearch`, `Back`, `Forward` and `Load`, whose names
- * share the prefix.
+ * `Replace`, `PatchSearch`, `Back`, `Forward`, `Load` and `Retry`.
  *
  * @internal
  */
 export const isNavigation = (
   command: { readonly name: string; readonly service?: unknown }
-): boolean => command.service !== undefined && command.name.startsWith("effect/ui/Router/")
+): boolean => command.service !== undefined && navigationCommands.has(command.name)
 
 /**
  * Runs marked Commands after render commit, without yielding to the scheduler.
