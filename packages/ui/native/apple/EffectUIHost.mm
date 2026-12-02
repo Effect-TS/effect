@@ -125,7 +125,8 @@ folly::dynamic hostedPatch(const Raw &rawProps, const HostFlavor &flavor)
       }
     });
   } else if (!rawProps.isEmpty()) {
-    for (const auto &[name, value] : rawProps.toDynamic().items()) {
+    const auto properties = rawProps.toDynamic();
+    for (const auto &[name, value] : properties.items()) {
       if (flavor.props.count(name.getString()) != 0) {
         patch[name] = value;
       }
