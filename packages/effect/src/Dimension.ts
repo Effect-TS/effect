@@ -375,69 +375,17 @@ export const make: {
  */
 export type Name = Brand.Branded<string, "effect/Dimension/Name">
 
-// Characters a name cannot hold: whitespace, and those of the dimension syntax
-type Reserved =
-  | " "
-  | "\t"
-  | "\n"
-  | "\v"
-  | "\f"
-  | "\r"
-  | "\u00A0"
-  | "\u1680"
-  | "\u2000"
-  | "\u2001"
-  | "\u2002"
-  | "\u2003"
-  | "\u2004"
-  | "\u2005"
-  | "\u2006"
-  | "\u2007"
-  | "\u2008"
-  | "\u2009"
-  | "\u200A"
-  | "\u2028"
-  | "\u2029"
-  | "\u202F"
-  | "\u205F"
-  | "\u3000"
-  | "\uFEFF"
-  | "·"
-  | "*"
-  | "/"
-  | "^"
-  | "("
-  | ")"
-  | "⁰"
-  | "¹"
-  | "²"
-  | "³"
-  | "⁴"
-  | "⁵"
-  | "⁶"
-  | "⁷"
-  | "⁸"
-  | "⁹"
-  | "⁻"
-
 // A base dimension name known at compile time and valid: names known only at runtime go through `parse`
 type ValidName<N> = string extends N ?
   { readonly "a name known only at runtime: check it with Dimension.isValidName": N }
-  : N extends "" | "1" | `${string}${Reserved}${string}` ? { readonly "invalid base dimension name": N }
+  : N extends "" | "1" | `${string}${internal.Reserved}${string}` ? { readonly "invalid base dimension name": N }
   : unknown
 
 // An exponent known at compile time and an integer
 type IntegerLiteral<N> = number extends N ? { readonly "an exponent known only at runtime: use Dimension.parse": N }
   : `${N & number}` extends `${string}.${string}` | `${string}e${string}` ? { readonly "not an integer": N }
-  : TooLong<`${N & number}`> extends true ? { readonly "16 digits or more: use Dimension.parse": N }
+  : internal.TooLong<`${N & number}`> extends true ? { readonly "16 digits or more: use Dimension.parse": N }
   : unknown
-
-// 16 digits or more: past what a safe integer always holds
-type TooLong<S extends string> = S extends `-${infer R}` ? TooLong<R>
-  : S extends
-    `${infer _0}${infer _1}${infer _2}${infer _3}${infer _4}${infer _5}${infer _6}${infer _7}${infer _8}${infer _9}${infer _10}${infer _11}${infer _12}${infer _13}${infer _14}${infer _15}${infer _Rest}` ?
-    true
-  : false
 
 // Exponents known at compile time: valid names, integer exponents
 type ValidExponents<E> = string extends keyof E ? { readonly "exponents known only at runtime: use Dimension.parse": E }
@@ -637,16 +585,9 @@ export const divide: {
  * @category instances
  * @since 4.2.1
  */
-export const Equivalence: Equ.Equivalence<Dimension> = Equ.make((self, that) => {
-  if ((self as DimensionImpl).hash !== (that as DimensionImpl).hash) return false
-  const xs = self.exponents
-  const ys = that.exponents
-  if (xs.length !== ys.length) return false
-  for (let i = 0; i < xs.length; i++) {
-    if (xs[i][0] !== ys[i][0] || xs[i][1] !== ys[i][1]) return false
-  }
-  return true
-})
+export const Equivalence: Equ.Equivalence<Dimension> = Equ.make((self, that) =>
+  (self as DimensionImpl).hash === (that as DimensionImpl).hash && sameEntries(self.exponents, that.exponents)
+)
 
 /**
  * Orders dimensions by their exponents, comparing entries name by name, so

@@ -115,7 +115,8 @@ type IntegerLiteral<N, Runtime extends string, Fraction extends string> = number
   { readonly [_ in `a number known only at runtime may be NaN, infinite or fractional: ${Runtime}`]: N }
   : `${N & number}` extends `${string}.${string}` | `${string}e${string}` | "NaN" | "Infinity" | "-Infinity" ?
     { readonly [_ in `not an integer: ${Fraction}`]: N }
-  : TooLong<`${N & number}`> extends true ? { readonly [_ in `16 digits or more, maybe unsafe: ${Runtime}`]: N }
+  : internal.TooLong<`${N & number}`> extends true ?
+    { readonly [_ in `16 digits or more, maybe unsafe: ${Runtime}`]: N }
   : unknown
 
 type Factor<N> = IntegerLiteral<N, "use timesNumber", "use timesBigDecimal">
@@ -1011,52 +1012,8 @@ const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
 }
 
 // Compile-time checks of a literal definition; wide types pass on to the runtime checks
-type Reserved =
-  | " "
-  | "\t"
-  | "\n"
-  | "\v"
-  | "\f"
-  | "\r"
-  | "\u00A0"
-  | "\u1680"
-  | "\u2000"
-  | "\u2001"
-  | "\u2002"
-  | "\u2003"
-  | "\u2004"
-  | "\u2005"
-  | "\u2006"
-  | "\u2007"
-  | "\u2008"
-  | "\u2009"
-  | "\u200A"
-  | "\u2028"
-  | "\u2029"
-  | "\u202F"
-  | "\u205F"
-  | "\u3000"
-  | "\uFEFF"
-  | "·"
-  | "*"
-  | "/"
-  | "^"
-  | "("
-  | ")"
-  | "⁰"
-  | "¹"
-  | "²"
-  | "³"
-  | "⁴"
-  | "⁵"
-  | "⁶"
-  | "⁷"
-  | "⁸"
-  | "⁹"
-  | "⁻"
-
 type InvalidName<N> = N extends string ? string extends N ? never
-  : N extends "" | `${string}${Reserved}${string}` ? N
+  : N extends "" | `${string}${internal.Reserved}${string}` ? N
   : AllDigits<N> extends true ? N
   : never
   : never
@@ -1067,13 +1024,6 @@ type Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
 type AllDigits<S extends string> = S extends `${infer C}${infer R}` ?
   C extends Digit ? R extends "" ? true : AllDigits<R>
   : false
-  : false
-
-// 16 digits or more: past what a safe integer always holds
-type TooLong<S extends string> = S extends `-${infer R}` ? TooLong<R>
-  : S extends
-    `${infer _0}${infer _1}${infer _2}${infer _3}${infer _4}${infer _5}${infer _6}${infer _7}${infer _8}${infer _9}${infer _10}${infer _11}${infer _12}${infer _13}${infer _14}${infer _15}${infer _Rest}` ?
-    true
   : false
 
 // A key naming a derived dimension in normal form, and its dimension, read at compile time
@@ -1111,7 +1061,7 @@ type NotInteger<V> = {
   [K in keyof V]: {
     [S in keyof V[K]]: V[K][S] extends number
       ? `${V[K][S]}` extends `${string}.${string}` | `${string}e${string}` ? S & string
-      : TooLong<`${V[K][S]}`> extends true ? S & string
+      : internal.TooLong<`${V[K][S]}`> extends true ? S & string
       : never
       : never
   }[keyof V[K]]

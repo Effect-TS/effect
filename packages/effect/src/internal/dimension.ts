@@ -50,3 +50,57 @@ export const readExponent = (input: string): number | undefined => {
  * @internal
  */
 export const unitsSlot: unique symbol = Symbol.for("effect/Dimension/units")
+
+// Characters a name cannot hold: whitespace, and those of the dimension syntax
+/** @internal */
+export type Reserved =
+  | " "
+  | "\t"
+  | "\n"
+  | "\v"
+  | "\f"
+  | "\r"
+  | "\u00A0"
+  | "\u1680"
+  | "\u2000"
+  | "\u2001"
+  | "\u2002"
+  | "\u2003"
+  | "\u2004"
+  | "\u2005"
+  | "\u2006"
+  | "\u2007"
+  | "\u2008"
+  | "\u2009"
+  | "\u200A"
+  | "\u2028"
+  | "\u2029"
+  | "\u202F"
+  | "\u205F"
+  | "\u3000"
+  | "\uFEFF"
+  | "·"
+  | "*"
+  | "/"
+  | "^"
+  | "("
+  | ")"
+  | "⁰"
+  | "¹"
+  | "²"
+  | "³"
+  | "⁴"
+  | "⁵"
+  | "⁶"
+  | "⁷"
+  | "⁸"
+  | "⁹"
+  | "⁻"
+
+// 16 digits or more: past what a safe integer always holds
+/** @internal */
+export type TooLong<S extends string> = S extends `-${infer R}` ? TooLong<R>
+  : S extends
+    `${infer _0}${infer _1}${infer _2}${infer _3}${infer _4}${infer _5}${infer _6}${infer _7}${infer _8}${infer _9}${infer _10}${infer _11}${infer _12}${infer _13}${infer _14}${infer _15}${infer _Rest}` ?
+    true
+  : false
