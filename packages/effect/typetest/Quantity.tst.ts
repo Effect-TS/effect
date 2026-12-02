@@ -455,3 +455,12 @@ describe("Quantity: review of the literal checks", () => {
     expect(Quantity.vocabulary).type.toBeCallableWith({ EUR: { "€7": 0 } })
   })
 })
+
+describe("Quantity.equalsWithin", () => {
+  it("compares quantities and tolerances of one dimension", () => {
+    expect(Quantity.equalsWithin(euros, euros, euros)).type.toBe<boolean>()
+    expect(Quantity.equalsWithin).type.not.toBeCallableWith(euros, metres, euros)
+    expect(Quantity.equalsWithin).type.not.toBeCallableWith(euros, euros, metres)
+    expect(Quantity.equalsWithin).type.not.toBeCallableWith(parsed, parsed, parsed)
+  })
+})

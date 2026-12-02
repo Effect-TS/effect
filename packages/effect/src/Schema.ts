@@ -17385,6 +17385,193 @@ export const Quantity: Quantity = declare(
   }
 )
 /**
+ * Validates that a quantity is greater than the specified quantity (exclusive), in any unit of its
+ * dimension.
+ *
+ * **Gotchas**
+ *
+ * Quantities of different dimensions are ordered by dimension first: refine
+ * the dimension before checking a bound.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const isGreaterThanQuantity: (
+  exclusiveMinimum: Quantity_.Quantity,
+  annotations?: Annotations.Filter
+) => SchemaAST.Filter<Quantity_.Quantity> = makeIsGreaterThan({
+  order: Quantity_.Order,
+  formatter: Quantity_.format
+})
+/**
+ * Validates that a quantity is greater than or equal to the specified quantity (inclusive), in any unit of its
+ * dimension.
+ *
+ * **Gotchas**
+ *
+ * Quantities of different dimensions are ordered by dimension first: refine
+ * the dimension before checking a bound.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const isGreaterThanOrEqualToQuantity: (
+  minimum: Quantity_.Quantity,
+  annotations?: Annotations.Filter
+) => SchemaAST.Filter<Quantity_.Quantity> = makeIsGreaterThanOrEqualTo({
+  order: Quantity_.Order,
+  formatter: Quantity_.format
+})
+/**
+ * Validates that a quantity is less than the specified quantity (exclusive), in any unit of its
+ * dimension.
+ *
+ * **Gotchas**
+ *
+ * Quantities of different dimensions are ordered by dimension first: refine
+ * the dimension before checking a bound.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const isLessThanQuantity: (
+  exclusiveMaximum: Quantity_.Quantity,
+  annotations?: Annotations.Filter
+) => SchemaAST.Filter<Quantity_.Quantity> = makeIsLessThan({
+  order: Quantity_.Order,
+  formatter: Quantity_.format
+})
+/**
+ * Validates that a quantity is less than or equal to the specified quantity (inclusive), in any unit of its
+ * dimension.
+ *
+ * **Gotchas**
+ *
+ * Quantities of different dimensions are ordered by dimension first: refine
+ * the dimension before checking a bound.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const isLessThanOrEqualToQuantity: (
+  maximum: Quantity_.Quantity,
+  annotations?: Annotations.Filter
+) => SchemaAST.Filter<Quantity_.Quantity> = makeIsLessThanOrEqualTo({
+  order: Quantity_.Order,
+  formatter: Quantity_.format
+})
+/**
+ * Validates that a quantity is within a range, in any unit of its dimension.
+ *
+ * **Details**
+ *
+ * The minimum and maximum boundaries are inclusive by default. Pass
+ * `exclusiveMinimum` or `exclusiveMaximum` to exclude either boundary.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const isBetweenQuantity: (options: {
+  readonly minimum: Quantity_.Quantity
+  readonly maximum: Quantity_.Quantity
+  readonly exclusiveMinimum?: boolean | undefined
+  readonly exclusiveMaximum?: boolean | undefined
+}, annotations?: Annotations.Filter) => SchemaAST.Filter<Quantity_.Quantity> = makeIsBetween({
+  order: Quantity_.Order,
+  formatter: Quantity_.format
+})
+/**
+ * Validates that a quantity is positive.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const isPositiveQuantity = (annotations?: Annotations.Filter): SchemaAST.Filter<Quantity_.Quantity> =>
+  makeFilter((q: Quantity_.Quantity) => Quantity_.isPositive(q), { expected: "a positive quantity", ...annotations })
+/**
+ * Validates that a quantity is zero or positive.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.2.1
+ */
+export const isNonNegativeQuantity = (annotations?: Annotations.Filter): SchemaAST.Filter<Quantity_.Quantity> =>
+  makeFilter((q: Quantity_.Quantity) => !Quantity_.isNegative(q), {
+    expected: "a non-negative quantity",
+    ...annotations
+  })
+/**
+ * Type-level representation of {@link QuantityFromAmount}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface QuantityFromAmount<D extends Dimension_.Exponents>
+  extends decodeTo<declare<Quantity_.Quantity<D>>, String>
+{
+  readonly "Rebuild": QuantityFromAmount<D>
+}
+/**
+ * Creates a schema for a wire format that stores only the amount, as a
+ * decimal string, the unit being fixed by the schema: `"12.50"` in euros.
+ *
+ * **Details**
+ *
+ * Decoding reads the amount exactly; encoding writes the amount in the
+ * schema's unit, and fails rather than rounding when that unit cannot hold
+ * it exactly. The amount is a string so that no digit is lost to a binary
+ * number.
+ *
+ * **Example** (Amounts stored in euros)
+ *
+ * ```ts import.meta.vitest
+ * import { Dimension, Quantity, Schema } from "effect"
+ *
+ * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
+ * const Price = Schema.QuantityFromAmount(EUR)
+ *
+ * Quantity.format(Schema.decodeUnknownSync(Price)("12.50")) // => "12.5 EUR"
+ * ```
+ *
+ * @stability unstable
+ * @category schemas
+ * @since 4.2.1
+ */
+// The dimensions are checked by the schema's declaration: generic code converts unchecked
+const convertQuantity = Quantity_.convert as unknown as (
+  self: Quantity_.Quantity,
+  unit: Quantity_.Unit
+) => Quantity_.Quantity
+
+export const QuantityFromAmount = <D extends Dimension_.Exponents>(
+  unit: Quantity_.Unit<D>
+): QuantityFromAmount<D> =>
+  String.annotate({ expected: "a decimal amount" }).pipe(
+    decodeTo(
+      declare((u: unknown): u is Quantity_.Quantity<D> =>
+        Quantity_.isQuantity(u) && Dimension_.equals(u.unit.dimension, unit.dimension), {
+        expected: `a Quantity of ${Dimension_.format(unit.dimension)}`
+      }),
+      SchemaTransformation.transformEffect<Quantity_.Quantity<D>, string>({
+        decode: (text, options) => {
+          const amount = BigDecimal_.fromString(text)
+          return Option_.isNone(amount)
+            ? Effect.fail(new SchemaIssue.InvalidValue({ expected: "a decimal amount" }, text, options))
+            : Effect.succeed(Quantity_.make(amount.value, unit))
+        },
+        encode: (quantity) =>
+          Effect.succeed(BigDecimal_.format(convertQuantity(quantity, unit).amount))
+      })
+    )
+  ) as any
+/**
  * Type-level representation of {@link QuantityFromString}.
  *
  * @stability unstable

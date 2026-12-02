@@ -4119,6 +4119,86 @@ export const between: WithOptions<"range", "boolean"> = dual(
     compareSame(self, options.minimum) >= 0 && compareSame(self, options.maximum) <= 0
 )
 
+/**
+ * Checks whether two quantities of one dimension differ by at most a
+ * tolerance of that dimension, exactly: for measurements, where equality is
+ * too strict.
+ *
+ * **Details**
+ *
+ * The comparison is exact (`|self - that| <= |tolerance|`), in any units of
+ * the dimension: `1 m` is within `1 mm` of `1000.5 mm`.
+ *
+ * **Example** (A tolerance of one millimetre)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Quantity } from "effect"
+ *
+ * const m = Dimension.make("m")
+ * const metres = (amount: string) => Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(m))
+ * const millimetres = (amount: string) => Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(m, -3))
+ *
+ * Quantity.equalsWithin(metres("1"), millimetres("1000.5"), millimetres("1")) // => true
+ * Quantity.equalsWithin(metres("1"), millimetres("1002"), millimetres("1")) // => false
+ * ```
+ *
+ * @see {@link equalsWithinRelative} for a tolerance relative to the values
+ * @stability unstable
+ * @category predicates
+ * @since 4.2.1
+ */
+export const equalsWithin: {
+  <D extends Exponents>(that: Quantity<D>, tolerance: Quantity<D>): (self: Quantity<D> & SameAs<D, D>) => boolean
+  <D extends Exponents>(self: Quantity<D> & SameAs<D, D>, that: Quantity<D>, tolerance: Quantity<D>): boolean
+} = dual(3, (self: Quantity, that: Quantity, tolerance: Quantity): boolean => {
+  const difference = abs(add(self as QuantityImpl, that as QuantityImpl, true))
+  return compareSame(difference, abs(tolerance)) <= 0
+})
+
+/**
+ * Checks whether two quantities of one dimension differ by at most a rate
+ * of their mean magnitude, exactly: `1 %` accepts `100 m` and `101 m`.
+ *
+ * **Details**
+ *
+ * The comparison is exact: `2 × |self - that| <= |rate| × (|self| + |that|)`.
+ * Two zeros are equal within any rate.
+ *
+ * **Example** (Within one percent)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Quantity } from "effect"
+ *
+ * const m = Quantity.makeUnit(Dimension.make("m"))
+ * const metres = (amount: string) => Quantity.make(BigDecimal.fromStringUnsafe(amount), m)
+ * const percent = (amount: string) =>
+ *   Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(Dimension.dimensionless, -2))
+ *
+ * Quantity.equalsWithinRelative(metres("100"), metres("101"), percent("1")) // => true
+ * Quantity.equalsWithinRelative(metres("100"), metres("103"), percent("1")) // => false
+ * ```
+ *
+ * @see {@link equalsWithin} for an absolute tolerance
+ * @stability unstable
+ * @category predicates
+ * @since 4.2.1
+ */
+export const equalsWithinRelative: {
+  <D extends Exponents>(that: Quantity<D>, rate: Quantity<{}>): (self: Quantity<D> & SameAs<D, D>) => boolean
+  <D extends Exponents>(self: Quantity<D> & SameAs<D, D>, that: Quantity<D>, rate: Quantity<{}>): boolean
+} = dual(3, (self: Quantity, that: Quantity, rate: Quantity): boolean => {
+  const a = self as QuantityImpl
+  const difference = abs(add(a, that as QuantityImpl, true)) as QuantityImpl
+  const twice = add(difference, difference, false)
+  const magnitude = add(abs(self) as QuantityImpl, abs(that) as QuantityImpl, false) as QuantityImpl
+  const allowed = unchecked(
+    magnitude.unit,
+    multiplyDigits(magnitude.digits, (abs(rate) as QuantityImpl).digits),
+    magnitude.exponent + (rate as QuantityImpl).exponent + rate.unit.scale
+  )
+  return compareSame(twice, allowed) <= 0
+})
+
 // `self` written in `unit` of its dimension, without trailing zeros
 const inUnit = (self: QuantityImpl, unit: Unit): Quantity => {
   const e = strip(self.digits, exponentIn(self, unit))
