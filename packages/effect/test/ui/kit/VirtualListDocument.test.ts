@@ -341,14 +341,15 @@ const elementResizeObservers = Effect.acquireRelease(
 
 /**
  * Delivers new observations as early as a browser may, shallowest first, then
- * only targets deeper than the last delivery. A target left over fires the
- * browser's `window` error event.
+ * only targets deeper than the last delivery. A target left over records the
+ * browser's loop error in `errors`.
  */
 const browserResizeObservers = Effect.acquireRelease(
   Effect.sync(() => {
     const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver")
     const observed = new Map<Element, Set<ResizeObserverCallback>>()
     const pending = new Map<Element, Set<ResizeObserverCallback>>()
+    const errors: Array<string> = []
     const depth = (node: Node | null): number => node === null ? 0 : 1 + depth(node.parentNode)
     let scheduled = false
     const deliver = () => {
@@ -362,12 +363,10 @@ const browserResizeObservers = Effect.acquireRelease(
           for (const callback of callbacks) callback([], undefined as never)
         }
       }
-      const skipped = Array.from(pending.values()).some((callbacks) => callbacks.size > 0)
+      if (Array.from(pending.values()).some((callbacks) => callbacks.size > 0)) {
+        errors.push("ResizeObserver loop completed with undelivered notifications.")
+      }
       pending.clear()
-      if (!skipped) return
-      window.dispatchEvent(
-        new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications." })
-      )
     }
     const queue = (target: Element, callback: ResizeObserverCallback) => {
       const callbacks = pending.get(target) ?? new Set()
@@ -398,6 +397,7 @@ const browserResizeObservers = Effect.acquireRelease(
     })
     return {
       original,
+      errors,
       notify: (target: Element) => {
         for (const callback of observed.get(target) ?? []) queue(target, callback)
         deliver()
@@ -446,13 +446,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
   for (const page of [false, true]) {
     it.effect(`mounts without a ResizeObserver loop error (${page ? "page" : "viewport"})`, () =>
       Effect.gen(function*() {
-        yield* browserResizeObservers
-        const errors: Array<string> = []
-        const onError = (event: ErrorEvent) => errors.push(event.message)
-        yield* Effect.acquireRelease(
-          Effect.sync(() => window.addEventListener("error", onError)),
-          () => Effect.sync(() => window.removeEventListener("error", onError))
-        )
+        const { errors } = yield* browserResizeObservers
         yield* Steps([{}], { page })
         assert.deepStrictEqual(errors, [])
       }))
@@ -460,13 +454,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
 
   it.effect("rebinds scrollContainer during resize delivery without a ResizeObserver loop error", () =>
     Effect.gen(function*() {
-      const { notify } = yield* browserResizeObservers
-      const errors: Array<string> = []
-      const onError = (event: ErrorEvent) => errors.push(event.message)
-      yield* Effect.acquireRelease(
-        Effect.sync(() => window.addEventListener("error", onError)),
-        () => Effect.sync(() => window.removeEventListener("error", onError))
-      )
+      const { errors, notify } = yield* browserResizeObservers
       const { indices } = yield* Steps([{ scrollContainer: "nearest" }], { ownViewport: true })
       const viewport = document.querySelector(".viewport")!
       const style = document.createElement("style")

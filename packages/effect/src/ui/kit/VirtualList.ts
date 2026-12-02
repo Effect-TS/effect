@@ -470,6 +470,7 @@ const TrackVirtualList = Mount.makeStream(
         let reduced: MediaQueryList | undefined
         const observed = new Set<Element>()
         const watched = new Set<Element>()
+        const framed = new Set<Element>()
 
         const itemsOf = () =>
           Array.from(
@@ -734,8 +735,7 @@ const TrackVirtualList = Mount.makeStream(
         }
 
         let resizing = false
-        let observeTimer: ReturnType<typeof setTimeout> | undefined
-        const pendingObserve = new Map<Element, ResizeObserverOptions | undefined>()
+        let rebind: ReturnType<typeof setTimeout> | undefined
 
         const resizeObserver = typeof ResizeObserver === "undefined"
           ? null
@@ -757,32 +757,6 @@ const TrackVirtualList = Mount.makeStream(
             sync()
           })
 
-        const observeResize = (
-          element: Element,
-          options?: ResizeObserverOptions
-        ) => {
-          if (resizeObserver === null) return
-          if (!resizing) {
-            pendingObserve.delete(element)
-            return resizeObserver.observe(element, options)
-          }
-          // Observing shallower or equal-depth targets during delivery triggers a browser loop error.
-          pendingObserve.set(element, options)
-          observeTimer ??= setTimeout(() => {
-            observeTimer = undefined
-            if (disposed) return
-            for (const [target, opts] of pendingObserve) {
-              resizeObserver.observe(target, opts)
-            }
-            pendingObserve.clear()
-          }, 0)
-        }
-
-        const unobserveResize = (element: Element) => {
-          pendingObserve.delete(element)
-          resizeObserver?.unobserve(element)
-        }
-
         const observeOnly = (
           current: Set<Element>,
           next: ReadonlySet<Element>,
@@ -790,13 +764,23 @@ const TrackVirtualList = Mount.makeStream(
         ) => {
           for (const element of current) {
             if (!next.has(element)) {
-              unobserveResize(element)
+              resizeObserver?.unobserve(element)
               current.delete(element)
             }
           }
           for (const element of next) {
-            if (!current.has(element)) {
-              observeResize(element, options)
+            if (current.has(element)) continue
+            // A target observed during resize delivery may be skipped, which
+            // browsers report as a loop error, so observe it on the next task.
+            if (resizing) {
+              rebind ??= setTimeout(() => {
+                rebind = undefined
+                if (disposed) return
+                bind()
+                watchOutside()
+              }, 0)
+            } else {
+              resizeObserver?.observe(element, options)
               current.add(element)
             }
           }
@@ -947,9 +931,6 @@ const TrackVirtualList = Mount.makeStream(
           const next = resolveViewport()
           if (listening === undefined || next !== viewport) {
             listening?.abort()
-            if (viewport !== null && viewport !== list) {
-              unobserveResize(viewport)
-            }
             viewport = next
             look()
             listening = new AbortController()
@@ -970,12 +951,15 @@ const TrackVirtualList = Mount.makeStream(
               window.addEventListener("resize", () => sync(), options)
             } else {
               viewport.addEventListener("scroll", onScroll, options)
-              if (viewport !== list) observeResize(viewport)
             }
             watchOutside()
           } else if (ownViewport !== prevOwn) {
             watchOutside()
           }
+          observeOnly(
+            framed,
+            new Set(viewport === null || viewport === list ? [] : [viewport])
+          )
           observeOnly(observed, new Set(args.measure ? itemsOf() : []), {
             box: "border-box"
           })
@@ -1133,8 +1117,7 @@ const TrackVirtualList = Mount.makeStream(
             halt()
             clearTimeout(focusTimer)
             clearTimeout(endTimer)
-            clearTimeout(observeTimer)
-            pendingObserve.clear()
+            clearTimeout(rebind)
             resizeObserver?.disconnect()
             mutationObserver?.disconnect()
             structureObserver?.disconnect()
