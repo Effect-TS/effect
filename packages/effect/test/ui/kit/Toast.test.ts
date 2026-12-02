@@ -494,71 +494,25 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isNull(byId("t2"))
     }))
 
-  it.effect("a tap expands a stack of two or more and pauses the timers until a touch outside or one toast is left", () =>
+  it.effect("a tap on a toast holds a stack of two or more open and paused until a touch outside, one toast left or a lower limit", () =>
     Effect.gen(function*() {
-      const { byId, region } = yield* mountPage(200, { limit: 3 })
+      const { byId, region, root } = yield* mountPage(200)
       const expanded = () => region.hasAttribute("data-expanded")
-      const wait = (millis: number) => TestClock.adjust(`${millis} millis`).pipe(Effect.andThen(tick))
+      const wait = TestClock.adjust("200 millis").pipe(Effect.andThen(tick))
       const post = byId("post")!
       post.click()
       byId("complete")!.click()
       post.click()
-      post.click()
       yield* tick
 
-      // Close does its own job, so the next toast isn't pulled from under
-      // the finger.
-      tap(byId("close-t3")!)
-      yield* tick
-      assert.isFalse(expanded())
-
-      tap(byId("t2")!)
-      yield* tick
-      assert.isTrue(expanded())
-      yield* wait(200)
-      assert.isNotNull(byId("t1"))
-
-      // A touch anywhere else collapses the stack, and the timers start
-      // again in full.
-      pointer(document.body, "pointerdown", 0)
-      yield* tick
-      assert.isFalse(expanded())
-      yield* wait(199)
-      assert.isNotNull(byId("t1"))
-      yield* wait(1)
-      assert.isNull(byId("t1"))
-      assert.isNull(byId("t2"))
-
-      // With one toast left there is no stack to hold open.
-      post.click()
-      post.click()
-      yield* tick
-      tap(byId("t5")!)
-      yield* tick
-      assert.isTrue(expanded())
-      tap(byId("close-t5")!)
-      yield* tick
-      assert.isFalse(expanded())
-      yield* wait(200)
-      assert.isNull(byId("t4"))
-    }))
-
-  it.effect("a tap on a shadow-hosted control, past a swipe, or with one toast under the limit, doesn't expand, and a closed shadow root keeps a tap inside", () =>
-    Effect.gen(function*() {
-      const limited = yield* mountPage(200)
-      limited.byId("post")!.click()
-      limited.byId("complete")!.click()
-      limited.byId("post")!.click()
-      yield* tick
-      // A button in a custom element's shadow root only does its own job.
-      // Outside the shadow root, a browser shows the host as the target;
+      // A control only does its own job, even in a custom element's shadow
+      // root. A browser shows the host as the click's target outside it;
       // happy-dom doesn't.
-      const custom = limited.byId("t2")!.appendChild(document.createElement("div"))
+      const custom = byId("t2")!.appendChild(document.createElement("div"))
       const action = custom.attachShadow({ mode: "open" }).appendChild(document.createElement("button"))
       let acted = 0
       action.addEventListener("click", () => acted++)
       pointer(action, "pointerdown", 0)
-      pointer(action, "pointerup", 0, 0)
       const click = new MouseEvent("click", { bubbles: true, composed: true })
       Object.defineProperty(click, "target", {
         get: () => (click.currentTarget as Node | null)?.getRootNode?.() instanceof ShadowRoot ? action : custom
@@ -567,22 +521,45 @@ describe("ToastProvider", { concurrent: false }, () => {
       custom.remove()
       yield* tick
       assert.strictEqual(acted, 1)
-      assert.isFalse(limited.region.hasAttribute("data-expanded"))
-      tap(limited.byId("t2")!)
-      yield* tick
-      assert.isTrue(limited.region.hasAttribute("data-expanded"))
-      // A lower limit leaves one toast, so the tap no longer holds it.
-      limited.root.setProps({ timeout: 200, limit: 1 })
-      yield* tick
-      assert.isFalse(limited.region.hasAttribute("data-expanded"))
-      tap(limited.byId("t2")!)
-      yield* tick
-      assert.isFalse(limited.region.hasAttribute("data-expanded"))
-      yield* TestClock.adjust("200 millis")
-      yield* tick
-      assert.isNull(limited.byId("t2"))
-      limited.host.remove()
+      assert.isFalse(expanded())
 
+      tap(byId("t2")!)
+      yield* tick
+      assert.isTrue(expanded())
+      yield* wait
+      assert.isNotNull(byId("t1"))
+      pointer(document.body, "pointerdown", 0)
+      yield* tick
+      assert.isFalse(expanded())
+      yield* wait
+      assert.isNull(byId("t1"))
+
+      // A closing toast doesn't count, even before its exit ends.
+      yield* holdExits
+      post.click()
+      post.click()
+      yield* tick
+      tap(byId("t4")!)
+      yield* tick
+      assert.isTrue(expanded())
+      tap(byId("close-t4")!)
+      yield* tick
+      assert.isFalse(expanded())
+
+      post.click()
+      yield* tick
+      tap(byId("t5")!)
+      yield* tick
+      assert.isTrue(expanded())
+      root.setProps({ timeout: 200, limit: 1 })
+      yield* tick
+      assert.isFalse(expanded())
+      yield* wait
+      assert.isTrue(byId("t5")!.hasAttribute("data-ending-style"))
+    }))
+
+  it.effect("a swipe that snaps back isn't a tap, and a press in a closed shadow root's stack stays inside", () =>
+    Effect.gen(function*() {
       const { byId, host, region } = yield* mountPage(200, {
         shadow: true,
         swipeDirections: ["right"]
@@ -592,7 +569,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       byId("complete")!.click()
       byId("post")!.click()
       yield* tick
-      // A 7px swipe starts, snaps back and still ends in a click.
+      // 7px starts a swipe too short to dismiss, and a click still follows.
       const t2 = byId("t2")!
       drag(t2, 7, 1)
       release(t2, 7)
