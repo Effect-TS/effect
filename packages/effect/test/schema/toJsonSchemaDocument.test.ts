@@ -1322,6 +1322,19 @@ describe("toJsonSchemaDocument", () => {
         })
       })
 
+      it("isNonBlank", () => {
+        assertJsonSchemaDocument(
+          Schema.String.annotate({ description: "description" }).check(Schema.isNonBlank()),
+          {
+            schema: {
+              "type": "string",
+              "description": "description",
+              "pattern": "\\S"
+            }
+          }
+        )
+      })
+
       it("isLowercased", () => {
         const schema = Schema.String.check(Schema.isLowercased())
         assertJsonSchemaDocument(schema, {
