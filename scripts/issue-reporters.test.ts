@@ -70,8 +70,10 @@ ${line(10961, "effect-bot")}
     assert.strictEqual(addReporterSection(result, "4.1.7", new Map()), result)
   })
 
-  it("skips maintainer reporters, the pull request author, and other repositories", () => {
-    const changelog = `# effect\n\n## 4.2.0\n\n### Patch Changes\n\n${line(1, "effect-bot")}`
+  it("skips maintainer reporters, the pull request author, other repositories, and pull requests a description links to", () => {
+    const changelog = `# effect\n\n## 4.2.0\n\n### Patch Changes\n\n${
+      line(1, "effect-bot").replace("Change.", "Follows up on [#5](https://github.com/Effect-TS/effect/pull/5).")
+    }`
     const result = addReporterSection(
       changelog,
       "4.2.0",
@@ -79,7 +81,7 @@ ${line(10961, "effect-bot")}
         issue(2, "tim-smart", "MEMBER"),
         issue(3, "effect-bot"),
         issue(4, "someone", "CONTRIBUTOR", "Effect-TS/language-service")
-      ]])
+      ]], [5, "effect-bot", "MEMBER", [issue(6, "someone")]])
     )
     assert.strictEqual(result, changelog)
   })

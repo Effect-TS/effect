@@ -45,12 +45,13 @@ const entryRange = (changelog: string, version: string) => {
   return { start, end: next === -1 ? changelog.length : next + 1 }
 }
 
-/** Pull request numbers referenced by the changelog entry for `version`. */
+/** Pull requests credited by release lines in the changelog entry for `version`. */
 export const pullRequestNumbers = (changelog: string, version: string): Array<number> => {
   const range = entryRange(changelog, version)
   if (range === undefined) return []
   const entry = changelog.slice(range.start, range.end)
-  const pattern = new RegExp(`\\[#(\\d+)\\]\\(https://github\\.com/${repo}/pull/\\d+\\)`, "g")
+  // Only the generated `- [#123](...)` prefix, not links in descriptions
+  const pattern = new RegExp(`^- \\[#(\\d+)\\]\\(https://github\\.com/${repo}/pull/\\d+\\)`, "gm")
   return [...new Set(Array.from(entry.matchAll(pattern), (match) => Number(match[1])))]
 }
 
@@ -101,7 +102,7 @@ const fetchPullRequests = async (numbers: ReadonlyArray<number>): Promise<Map<nu
   if (!token) throw new Error("GITHUB_TOKEN is required to find issue reporters")
   const [owner, name] = repo.split("/")
   const fields = "number author { login } authorAssociation " +
-    "closingIssuesReferences(first: 20) { nodes { number url author { login } authorAssociation repository { nameWithOwner } } }"
+    "closingIssuesReferences(first: 100) { nodes { number url author { login } authorAssociation repository { nameWithOwner } } }"
   const query = `query { repository(owner: "${owner}", name: "${name}") { ${
     numbers.map((number) => `pr${number}: pullRequest(number: ${number}) { ${fields} }`).join(" ")
   } } }`
