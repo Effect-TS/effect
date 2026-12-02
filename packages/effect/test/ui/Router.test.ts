@@ -1,8 +1,19 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, type Layer, Option, Scheduler, Schema, Scope, Stream } from "effect"
-import { AsyncResult } from "effect/reactivity"
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity"
 import { TestClock } from "effect/testing"
-import { Command, Component, Head, type MessageLog, Query, type Renderer, Route, Router, UiSchema } from "effect/ui"
+import {
+  Command,
+  Component,
+  Head,
+  type MessageLog,
+  Query,
+  type Renderer,
+  Route,
+  Router,
+  UiAtom,
+  UiSchema
+} from "effect/ui"
 import type { HtmlHead } from "effect/ui/html"
 import * as componentQueries from "effect/ui/internal/queries"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -1799,7 +1810,7 @@ describe("Router.prefetch", { concurrent: false }, () => {
     Router.currentRoute(Routes),
     (route) => TestHost.mount(Prefetching.App, { route })
   )
-  const fetched = (root: TestHost.TestRoot<any, any, any>) =>
+  const fetched = (root: TestHost.TestRoot<any, never, any>) =>
     root.fetches().map((
       fetch
     ) => [`${fetch.query}${fetch.logKey}`, fetch.trigger])
@@ -2610,6 +2621,140 @@ describe("Router.prefetch", { concurrent: false }, () => {
       Effect.provide(FirstFast.layer),
       Effect.provide(Router.memory({ routes: JoinRoutes, url: "/" })),
       Effect.provide(TestHost.layer())
+    )
+  })
+
+  it.effect("reads shared atoms and owners above the declarer while walking a page", () => {
+    const SharedRoutes = Routes.subset(["Home", "Person"])
+    const Selected = UiAtom.share(Atom.make(2).pipe(Atom.keepAlive), { name: "Selected", schema: Schema.Number })
+    const Bonus = UiAtom.family(
+      Atom.family((id: number) => Atom.make(id).pipe(Atom.keepAlive)),
+      { name: "Bonus", schema: Schema.Number }
+    )
+    const Theme = Component.define({
+      name: "Theme",
+      model: Schema.Number,
+      message: Schema.Never,
+      shares: { value: ({ model }) => model, schema: Schema.Number }
+    }).make({ init: () => 10, update: ($) => $.model })
+    const Detail = Component.define({
+      name: "SharedDetail",
+      props: Schema.Struct({ id: Schema.Number }),
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: {
+        selected: Selected,
+        bonus: { owner: Bonus, select: (_, props) => props.id },
+        theme: Theme
+      },
+      queries: {
+        person: {
+          query: GetPerson,
+          args: ({ reads }) => ({ id: reads.selected + reads.theme + reads.bonus })
+        }
+      }
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) =>
+        h.el("p", `${h.reads.bonus}:${AsyncResult.isSuccess(h.queries.person) ? h.queries.person.value : ""}`)
+    })
+    const Msg = UiSchema.TaggedEnum({ Changed: { route: SharedRoutes } })
+    const Shell = Component.define({
+      name: "SharedShell",
+      props: Schema.Struct({ route: SharedRoutes }),
+      model: SharedRoutes,
+      message: Msg
+    }).make({
+      init: ($) => $.props.route,
+      update: (_, message) => message.route,
+      subscriptions: ({ model: route }) => [
+        Router.subscription(SharedRoutes, route, (changed) => Msg.Changed({ route: changed })),
+        Router.prefetch(SharedRoutes, {
+          Home: () => [],
+          Person: ({ params }) => [Router.page(Detail, { id: params.id })]
+        })
+      ],
+      view: (h, route) =>
+        route._tag === "Person"
+          ? Detail(h, { key: SharedRoutes.print(route), props: { id: route.params.id } })
+          : h.el("p", "home")
+    })
+    const Root = Component.define({
+      name: "SharedRoot",
+      props: Schema.Struct({ route: SharedRoutes }),
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => Theme(h, { key: "t", view: () => Shell(h, { key: "s", props: { route: h.props.route } }) })
+    })
+    return prefetching(
+      "/",
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const route = yield* Router.currentRoute(SharedRoutes)
+        const root = yield* TestHost.mount(Root, { route })
+        yield* TestHost.settle
+        yield* router.intent("/people/5")
+        yield* TestHost.settle
+        assert.deepStrictEqual(fetched(root), [["GetPerson{\"id\":17}", "prefetch"]])
+        yield* router.navigate("/people/5")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "5:Person 17")
+        assert.strictEqual(fetched(root).length, 1)
+      }).pipe(Effect.provide(AtomRegistry.layer))
+    )
+  })
+
+  it.effect("skips a reader behind Component.provide when the declarer has no AtomRegistry", () => {
+    const ScopedRoutes = Routes.subset(["Home", "Person"])
+    const Selected = UiAtom.share(Atom.make(3).pipe(Atom.keepAlive), { name: "Selected", schema: Schema.Number })
+    const Detail = Component.define({
+      name: "ProvidedAtomDetail",
+      model: Schema.Null,
+      message: Schema.Never,
+      reads: { selected: Selected },
+      queries: { person: { query: GetPerson, args: ({ reads }) => ({ id: reads.selected }) } }
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.el("p", AsyncResult.isSuccess(h.queries.person) ? h.queries.person.value : "loading")
+    }).pipe(Component.provide(AtomRegistry.layer))
+    const Msg = UiSchema.TaggedEnum({ Changed: { route: ScopedRoutes } })
+    const Shell = Component.define({
+      name: "NoRegistryShell",
+      props: Schema.Struct({ route: ScopedRoutes }),
+      model: ScopedRoutes,
+      message: Msg
+    }).make({
+      init: ($) => $.props.route,
+      update: (_, message) => message.route,
+      subscriptions: ({ model: route }) => [
+        Router.subscription(ScopedRoutes, route, (changed) => Msg.Changed({ route: changed })),
+        Router.prefetch(ScopedRoutes, {
+          Home: () => [],
+          Person: () => [Router.page(Detail)]
+        })
+      ],
+      view: (h, route) => route._tag === "Person" ? Detail(h, { key: ScopedRoutes.print(route) }) : h.el("p", "home")
+    })
+    return prefetching(
+      "/",
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        const route = yield* Router.currentRoute(ScopedRoutes)
+        const root = yield* TestHost.mount(Shell, { route })
+        yield* TestHost.settle
+        yield* router.intent("/people/3")
+        yield* TestHost.settle
+        assert.deepStrictEqual(fetched(root), [])
+        yield* router.navigate("/people/3")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Person 3")
+        assert.deepStrictEqual(fetched(root), [["GetPerson{\"id\":3}", "watch"]])
+      })
     )
   })
 })
