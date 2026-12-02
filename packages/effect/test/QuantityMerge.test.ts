@@ -51,18 +51,19 @@ describe("Quantity.merge", () => {
     strictEqual(failure(Quantity.merge(Finance, Clash)), "Invalid Vocabulary: symbol \"EUR\" names EUR and GBP")
   })
 
-  it("keeps a profile's notation, and refuses two different notations", () => {
+  it("keeps a codec's notation, and refuses two different notations", () => {
     const fr = Quantity.codec(Finance, Quantity.notations.fr)
     const both = merged(fr, Physics)
     strictEqual(Result.getOrThrow(Quantity.encode(Quantity.decodeUnsafe("1234.5 km", Physics), both)), "1 234,5 km")
     assertTrue(same(merged(Physics, fr), both))
-    const en = Quantity.codec(Physics, Quantity.notations.en)
+    // with marks known at compile time this does not compile; built at runtime, it fails
+    const en = Result.getOrThrow(Quantity.makeCodec(Physics, Quantity.notations.en))
     strictEqual(failure(Quantity.merge(fr, en)), "Invalid Vocabulary: the two codecs write numbers differently")
     assertTrue(Result.isSuccess(Quantity.merge(fr, Quantity.codec(Physics, Quantity.notations.fr))))
     // the same separators, grouped differently
-    const indian = Quantity.codec(Physics, Quantity.notations.in)
+    const indian = Result.getOrThrow(Quantity.makeCodec(Physics, Quantity.notations.in))
     strictEqual(
-      failure(Quantity.merge(indian, Quantity.codec(Finance, Quantity.notations.en))),
+      failure(Quantity.merge(indian, Result.getOrThrow(Quantity.makeCodec(Finance, Quantity.notations.en)))),
       "Invalid Vocabulary: the two codecs write numbers differently"
     )
   })

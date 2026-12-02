@@ -420,3 +420,14 @@ describe("Quantity.sumAll", () => {
     expect(Quantity.truncate).type.not.toBeCallableWith(parsed, parsed)
   })
 })
+
+describe("Quantity.merge of codecs", () => {
+  const Finance = Quantity.vocabulary({ EUR: { "€": 0 } })
+  const Physics = Quantity.vocabulary({ m: { km: 3 } })
+  it("refuses at compile time two codecs that write numbers differently", () => {
+    const fr = Quantity.codec(Finance, Quantity.notations.fr)
+    expect(Quantity.merge).type.not.toBeCallableWith(fr, Quantity.codec(Physics, Quantity.notations.de))
+    expect(Quantity.merge).type.toBeCallableWith(fr, Quantity.codec(Physics, Quantity.notations.fr))
+    expect(Quantity.merge).type.toBeCallableWith(fr, Physics)
+  })
+})

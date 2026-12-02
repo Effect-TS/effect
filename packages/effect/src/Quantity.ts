@@ -1025,11 +1025,11 @@ export const merge: {
   <B extends UnitTable, MB extends Marks>(
     that: Codec<B, MB>
   ): <A extends UnitTable, MA extends Marks>(
-    self: Codec<A, MA> & Problem<"symbols of other dimensions", Conflicts<A, B>>
+    self: Codec<A, MA> & Problem<"symbols of other dimensions", Conflicts<A, B>> & MarksConflict<MA, MB>
   ) => Result.Result<Codec<A & B, MergedMarks<MA, MB>>, QuantityError>
   <A extends UnitTable, MA extends Marks, B extends UnitTable, MB extends Marks>(
     self: Codec<A, MA>,
-    that: Codec<B, MB> & Problem<"symbols of other dimensions", Conflicts<A, B>>
+    that: Codec<B, MB> & Problem<"symbols of other dimensions", Conflicts<A, B>> & MarksConflict<MA, MB>
   ): Result.Result<Codec<A & B, MergedMarks<MA, MB>>, QuantityError>
 } = dual(
   2,
@@ -1039,6 +1039,16 @@ export const merge: {
 
 // The marks of a merge: those of a side that is not plain, else plain
 type MergedMarks<MA extends Marks, MB extends Marks> = [MA] extends [PlainMarks] ? MB : MA
+
+// Two codecs that write numbers differently cannot be merged: known at compile time when both marks are
+type MarksConflict<MA extends Marks, MB extends Marks> = Marks extends MA ? unknown
+  : Marks extends MB ? unknown
+  : [MA] extends [PlainMarks] ? unknown
+  : [MB] extends [PlainMarks] ? unknown
+  : Problem<
+    "the two codecs write numbers differently",
+    { [K in keyof Marks]: [MA[K]] extends [MB[K]] ? [MB[K]] extends [MA[K]] ? never : K : K }[keyof Marks]
+  >
 
 // ---------------------------------------------------------------------------
 // Codecs: notations, precision and reading options
