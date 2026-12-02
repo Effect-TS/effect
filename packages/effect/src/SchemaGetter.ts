@@ -2350,15 +2350,13 @@ function collectBracketPathEntriesResult<A>(
       // If all values are leaves, encode as multiple entries with the same key
       const allLeaves = value.every(isLeaf)
       if (allLeaves) {
-        for (let i = 0; i < value.length; i++) {
-          if (Object.hasOwn(value, i)) {
-            bracketPathEntries.push([key, value[i]])
-          }
-        }
+        value.forEach((v) => {
+          bracketPathEntries.push([key, v])
+        })
       } else {
         ancestors.add(value)
-        for (let i = 0; i < value.length; i++) {
-          if (!Object.hasOwn(value, i)) continue
+        for (let i = 0, len = value.length; i < len; i++) {
+          if (!(i in value)) continue
           path.push(i)
           const cycle = append(`${key}[${i}]`, value[i])
           path.pop()
