@@ -3872,6 +3872,21 @@ export const ratioRounded: {
   return Option.some(BigDecimal.make(toBigInt(divideShifted(alignedX, scale, alignedY, rounding.mode)), scale))
 })
 
+// The truncated quotient and the remainder, typed without the compile-time dimension check (checked at runtime)
+const quotientAndRemainder = (
+  self: QuantityImpl,
+  that: QuantityImpl
+): Option.Option<readonly [bigint, Quantity]> => {
+  const e = alignIn(self, that)
+  const x = alignedX
+  const y = alignedY
+  if (signDigits(y) === 0) return Option.none()
+  const q = divideDigits(x, y, "to-zero")
+  return Option.some(
+    [toBigInt(q), unchecked(alignedUnit, addDigits(x, negateDigits(multiplyDigits(q, y))), e)] as const
+  )
+}
+
 /**
  * Divides a quantity by another of the same dimension into a whole quotient
  * and a remainder, without rounding.
@@ -3902,16 +3917,7 @@ export const ratioRounded: {
  * @category math
  * @since 4.2.1
  */
-export const divideAndRemainder: Binary<"quotient"> = dual(2, (self: QuantityImpl, that: QuantityImpl) => {
-  const e = alignIn(self, that)
-  const x = alignedX
-  const y = alignedY
-  if (signDigits(y) === 0) return Option.none()
-  const q = divideDigits(x, y, "to-zero")
-  return Option.some(
-    [toBigInt(q), unchecked(alignedUnit, addDigits(x, negateDigits(multiplyDigits(q, y))), e)] as const
-  )
-})
+export const divideAndRemainder: Binary<"quotient"> = dual(2, quotientAndRemainder)
 
 /**
  * Splits a quantity into whole amounts of decreasing units and an exact
@@ -3994,15 +4000,10 @@ export const decompose: {
  * @category math
  * @since 4.2.1
  */
-export const remainder: Binary<"optional"> = dual(2, (self: QuantityImpl, that: QuantityImpl) => {
-  const e = alignIn(self, that)
-  const x = alignedX
-  const y = alignedY
-  if (signDigits(y) === 0) return Option.none()
-  return Option.some(
-    unchecked(alignedUnit, addDigits(x, negateDigits(multiplyDigits(divideDigits(x, y, "to-zero"), y))), e)
-  )
-})
+export const remainder: Binary<"optional"> = dual(
+  2,
+  (self: QuantityImpl, that: QuantityImpl) => Option.map(quotientAndRemainder(self, that), (result) => result[1])
+)
 
 /**
  * Rounds a quantity to a multiple of a quantum of the same dimension, by an
@@ -5045,27 +5046,35 @@ const groupDigits = (integer: string, notation: Notation): string => {
   return out
 }
 
+// The whole part and the fraction's text of a safe-integer amount at a negative exponent (-15 at least), by exact
+// integer arithmetic: registers, read once `splitAmount` has returned
+let splitWhole = 0
+let splitFraction = ""
+const splitAmount = (digits: number, exponent: number): void => {
+  const magnitude = digits < 0 ? -digits : digits
+  const p = powersOfTen[-exponent]
+  // The quotient rounded by the division is corrected: products of safe integers stay exact
+  let whole = Math.trunc(magnitude / p)
+  let fraction = magnitude - whole * p
+  if (fraction < 0) {
+    whole -= 1
+    fraction += p
+  } else if (fraction >= p) {
+    whole += 1
+    fraction -= p
+  }
+  splitWhole = whole
+  splitFraction = fraction >= powersOfTen[-exponent - 1] ? `${fraction}` : `${fraction}`.padStart(-exponent, "0")
+}
+
 const writeAmount = (digits: Digits, exponent: number, notation: Notation): string => {
   if (typeof digits === "number" && exponent < 0 && exponent >= -15) {
     // Whole and fractional parts by exact integer arithmetic: only the whole part is sliced, into groups
-    const magnitude = digits < 0 ? -digits : digits
-    const p = powersOfTen[-exponent]
-    let whole = Math.trunc(magnitude / p)
-    let fraction = magnitude - whole * p
-    if (fraction < 0) {
-      whole -= 1
-      fraction += p
-    } else if (fraction >= p) {
-      whole += 1
-      fraction -= p
-    }
-    const integer = groupDigits(`${whole}`, notation)
-    const fractionText = fraction >= powersOfTen[-exponent - 1]
-      ? `${fraction}`
-      : `${fraction}`.padStart(-exponent, "0")
+    splitAmount(digits, exponent)
+    const integer = groupDigits(`${splitWhole}`, notation)
     return digits < 0
-      ? `-${integer}${notation.decimal}${fractionText}`
-      : `${integer}${notation.decimal}${fractionText}`
+      ? `-${integer}${notation.decimal}${splitFraction}`
+      : `${integer}${notation.decimal}${splitFraction}`
   }
   const negative = digits < 0
   const text = String(negative ? -digits : digits)
@@ -5168,22 +5177,8 @@ const plainAmount = (decimal: string) => (digits: Digits, exponent: number): str
   if (exponent === 0) return String(digits)
   if (typeof digits === "number" && exponent < 0 && exponent >= -15) {
     // Whole and fractional parts by exact integer arithmetic: no digit string to slice
-    const magnitude = digits < 0 ? -digits : digits
-    const p = powersOfTen[-exponent]
-    // The quotient rounded by the division is corrected: products of safe integers stay exact
-    let whole = Math.trunc(magnitude / p)
-    let fraction = magnitude - whole * p
-    if (fraction < 0) {
-      whole -= 1
-      fraction += p
-    } else if (fraction >= p) {
-      whole += 1
-      fraction -= p
-    }
-    const fractionText = fraction >= powersOfTen[-exponent - 1]
-      ? `${fraction}`
-      : `${fraction}`.padStart(-exponent, "0")
-    return digits < 0 ? `-${whole}${decimal}${fractionText}` : `${whole}${decimal}${fractionText}`
+    splitAmount(digits, exponent)
+    return digits < 0 ? `-${splitWhole}${decimal}${splitFraction}` : `${splitWhole}${decimal}${splitFraction}`
   }
   const negative = digits < 0
   const text = String(negative ? -digits : digits)
