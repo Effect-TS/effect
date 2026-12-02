@@ -4059,12 +4059,16 @@ function findDiscriminator(variants: ReadonlyArray<VariantRow>): Discriminator |
   return undefined
 }
 
-// An inherited sentinel does not select a variant, matching the schema pass.
+// Sentinel keys follow the schema pass: inherited properties select a variant,
+// except names that collide with `Object.prototype`, which must be own.
 function hasSentinels(variant: VariantRow, value: Record<PropertyKey, unknown>): boolean {
   const sentinels = variant.sentinels
   for (let i = 0; i < sentinels.length; i++) {
     const { key, literal } = sentinels[i]
-    if (value[key] !== literal || !Object.hasOwn(value, key)) return false
+    if (value[key] !== literal) return false
+    if (!Object.hasOwn(value, key) && (!(key in value) || SchemaAST.requiresOwnProperty(key))) {
+      return false
+    }
   }
   return true
 }
@@ -4086,7 +4090,14 @@ function encodeVariant(ctx: EncodeContext, variant: VariantRow, value: unknown, 
   encodeValue(ctx, variant.payload, value, w)
 }
 
-function encodeUnion(ctx: EncodeContext, layout: UnionLayout, value: unknown, w: Writer) {
+// Sentinel matching only narrows the candidates: overlapping sentinel sets can
+// leave several variants eligible, and the payload decides like the schema
+// pass's ordered member trial does.
+function unionCandidates(layout: UnionLayout, value: unknown): {
+  readonly variants: Array<VariantRow>
+  readonly others: Array<UnionMember>
+} {
+  const variants: Array<VariantRow> = []
   const discriminator = layout.discriminator
   if (discriminator !== undefined) {
     // A miss rules out every variant, because each one pins this key to a
@@ -4095,27 +4106,119 @@ function encodeUnion(ctx: EncodeContext, layout: UnionLayout, value: unknown, w:
       const record = value as Record<PropertyKey, unknown>
       const variant = discriminator.rows.get(record[discriminator.key])
       if (variant !== undefined && hasSentinels(variant, record)) {
-        encodeVariant(ctx, variant, value, w)
-        return
+        variants.push(variant)
       }
     }
   } else {
     for (const variant of layout.variants) {
-      if (matchesVariant(variant, value)) {
-        encodeVariant(ctx, variant, value, w)
-        return
-      }
+      if (matchesVariant(variant, value)) variants.push(variant)
     }
   }
+  const others: Array<UnionMember> = []
   for (const member of layout.others) {
-    if (matchesLayout(member.layout, value)) {
-      if (ctx.positional) w.uvarint(member.position)
-      else w.byte(member.kind)
-      encodeValue(ctx, member.layout, value, w)
-      return
+    if (matchesLayout(member.layout, value)) others.push(member)
+  }
+  return { variants, others }
+}
+
+// A failed attempt must leave the writer, the context's hand-off slots, the
+// issue path, and the connection dictionary exactly as they were, so the next
+// candidate encodes against a clean frame prefix.
+interface EncodeAttempt {
+  readonly len: number
+  readonly deferred: number
+  readonly intern: InternWrite | undefined
+  readonly extraShape: ExtraShape | undefined
+  readonly pathLen: number
+  readonly dictMarks: number
+  readonly dictSlots: Array<DictSlotSnapshot> | undefined
+}
+
+interface DictSlotSnapshot {
+  readonly slot: DictSlot
+  readonly length: number
+  readonly state: number
+}
+
+function beginEncodeAttempt(ctx: EncodeContext, w: Writer): EncodeAttempt {
+  const dict = ctx.dict
+  let dictSlots: Array<DictSlotSnapshot> | undefined
+  if (dict !== undefined) {
+    dictSlots = []
+    for (const slot of dict.slots) {
+      if (slot !== undefined) dictSlots.push({ slot, length: slot.values.length, state: slot.state })
     }
   }
-  throw issueError(new SchemaIssue.InvalidType(layout.ast, value, ctx.options))
+  return {
+    len: w.len,
+    deferred: w.deferred.length,
+    intern: ctx.intern,
+    extraShape: ctx.extraShape,
+    pathLen: issuePathLen,
+    dictMarks: dict?.marks.length ?? 0,
+    dictSlots
+  }
+}
+
+function rollbackEncodeAttempt(ctx: EncodeContext, w: Writer, attempt: EncodeAttempt) {
+  w.len = attempt.len
+  w.deferred.length = attempt.deferred
+  ctx.intern = attempt.intern
+  ctx.extraShape = attempt.extraShape
+  issuePathLen = attempt.pathLen
+  const dict = ctx.dict
+  if (dict !== undefined && attempt.dictSlots !== undefined) {
+    for (const { slot, length, state } of attempt.dictSlots) {
+      const values = slot.values
+      for (let j = values.length - 1; j >= length; j--) slot.refs.delete(values[j])
+      values.length = length
+      slot.state = state
+    }
+    dict.marks.length = attempt.dictMarks
+  }
+}
+
+function encodeUnionMember(ctx: EncodeContext, member: UnionMember, value: unknown, w: Writer) {
+  if (ctx.positional) w.uvarint(member.position)
+  else w.byte(member.kind)
+  encodeValue(ctx, member.layout, value, w)
+}
+
+function encodeUnion(ctx: EncodeContext, layout: UnionLayout, value: unknown, w: Writer) {
+  const { variants, others } = unionCandidates(layout, value)
+  const total = variants.length + others.length
+  if (total === 0) {
+    throw issueError(new SchemaIssue.InvalidType(layout.ast, value, ctx.options))
+  }
+  if (total === 1) {
+    if (variants.length === 1) encodeVariant(ctx, variants[0], value, w)
+    else encodeUnionMember(ctx, others[0], value, w)
+    return
+  }
+  let firstError: IssueError | undefined
+  for (const variant of variants) {
+    const attempt = beginEncodeAttempt(ctx, w)
+    try {
+      encodeVariant(ctx, variant, value, w)
+      return
+    } catch (e) {
+      if (!(e instanceof IssueError)) throw e
+      rollbackEncodeAttempt(ctx, w, attempt)
+      firstError ??= e
+    }
+  }
+  for (const member of others) {
+    const attempt = beginEncodeAttempt(ctx, w)
+    try {
+      encodeUnionMember(ctx, member, value, w)
+      return
+    } catch (e) {
+      if (!(e instanceof IssueError)) throw e
+      rollbackEncodeAttempt(ctx, w, attempt)
+      firstError ??= e
+    }
+  }
+  throw firstError ?? issueError(new SchemaIssue.InvalidType(layout.ast, value, ctx.options))
 }
 
 function encodeValue(ctx: EncodeContext, layout: Layout, value: unknown, w: Writer): void {

@@ -2876,6 +2876,48 @@ describe("SchemaBinary", () => {
     })
   })
 
+  describe("union member selection", () => {
+    // #11240: sentinel matching narrows the candidates, but the payload decides
+    // like the schema pass's ordered member trial.
+    const Overlapping = Schema.Union([
+      Schema.Struct({ tag: Schema.Literal("x"), n: Schema.Number }),
+      Schema.Struct({ tag: Schema.Literal("x"), version: Schema.Literal("v"), n: Schema.String })
+    ])
+    const numberMember = { tag: "x", n: 1 } as const
+    const stringMember = { tag: "x", version: "v", n: "text" } as const
+
+    for (const options of [undefined, { fingerprint: true }]) {
+      const mode = options?.fingerprint === true ? "fingerprint" : "default"
+
+      it(`round-trips overlapping sentinel sets in ${mode} mode`, () => {
+        const codec = SchemaBinary.toCodec(Overlapping, options)
+        assert.deepStrictEqual(Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(numberMember)), {
+          tag: "x",
+          n: 1
+        })
+        assert.deepStrictEqual(
+          Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(stringMember)),
+          { tag: "x", version: "v", n: "text" }
+        )
+      })
+
+      it(`keeps the connection dictionary in step across a retried ${mode} member`, () => {
+        const stateful = SchemaBinary.encoder(Overlapping, { ...options, dictionary: true })
+        const parser = SchemaBinary.parser(Overlapping, { ...options, dictionary: true })
+        assert.deepStrictEqual(parser.feedSync(stateful.encode(stringMember)), [stringMember])
+        assert.deepStrictEqual(parser.feedSync(stateful.encode(numberMember)), [numberMember])
+        parser.endSync()
+      })
+    }
+
+    it("rejects a value no member accepts after every candidate fails", () => {
+      const codec = SchemaBinary.toCodec(Overlapping)
+      assert.isDefined(
+        schemaError(() => Schema.encodeUnknownSync(codec)({ tag: "x", n: "text" } as any))
+      )
+    })
+  })
+
   describe("direct codec", () => {
     const Person = Schema.Struct({ name: Schema.String, age: Schema.Number })
 
@@ -2971,15 +3013,19 @@ describe("SchemaBinary", () => {
       )
     })
 
-    it("rejects an inherited discriminator, like the schema pass", () => {
+    it("accepts an inherited discriminator, like the schema pass", () => {
       const schema = Schema.Union([
         Schema.Struct({ _tag: Schema.Literal("A"), value: Schema.Number }),
         Schema.Struct({ _tag: Schema.Literal("B"), value: Schema.String })
       ])
       const inherited = Object.assign(Object.create({ _tag: "A" }), { value: 1 })
       for (const options of [undefined, { fingerprint: true }]) {
-        const encodeDirect = Schema.encodeUnknownSync(SchemaBinary.toCodecDirect(schema, options))
-        assert.isDefined(schemaError(() => encodeDirect(inherited)))
+        const codec = SchemaBinary.toCodec(schema, options)
+        const bytes = Schema.encodeUnknownSync(codec)(inherited)
+        assert.deepStrictEqual(Schema.decodeUnknownSync(codec)(bytes), { _tag: "A", value: 1 })
+        const direct = SchemaBinary.toCodecDirect(schema, options)
+        const directBytes = Schema.encodeUnknownSync(direct)(inherited)
+        assert.deepStrictEqual(Schema.decodeUnknownSync(direct)(directBytes), { _tag: "A", value: 1 })
       }
     })
 
