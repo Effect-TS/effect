@@ -1061,15 +1061,12 @@ export const urlBuilder = <Api extends HttpApi.Constraint>(api: Api, options?: {
 }
 
 /**
- * Sets a credential on a request where the security scheme declares it,
- * the client-side inverse of `HttpApiBuilder.securityDecode`.
+ * Returns a request with the credential encoded according to the security scheme.
  *
  * **When to use**
  *
  * Use with `HttpApiMiddleware.layerClient` or `HttpClient.mapRequest` when
- * the credential needs custom handling, such as sending no credential while
- * signed out or refreshing a token, but its wire location should still follow
- * the declaration.
+ * you need to skip authentication or refresh a token before encoding it.
  *
  * **Details**
  *
@@ -1077,18 +1074,18 @@ export const urlBuilder = <Api extends HttpApi.Constraint>(api: Api, options?: {
  * - `HttpApiSecurity.http` and `HttpApiSecurity.bearer` set
  *   `Authorization: <scheme> <token>`.
  * - `HttpApiSecurity.apiKey` sets the declared header, query parameter, or
- *   cookie. A cookie value is URI-encoded and replaces a cookie with the same
- *   name, keeping the others.
+ *   cookie. Cookie values are URI-encoded; cookies with the same name are
+ *   replaced, preserving the other cookies' order and encoded values.
  * - When `security` is a union of schemes, `credential` must fit all of them.
  *
  * **Gotchas**
  *
- * - Browsers drop the `Cookie` header from `fetch` requests, so cookie
- *   schemes only reach the server from non-browser clients.
+ * - Browser `fetch` does not allow setting the `Cookie` header. Use browser-managed
+ *   cookies there; this encoder can set cookie credentials in non-browser clients.
  * - `HttpClient.withCookiesRef` replaces the `cookie` header when its jar has
- *   matching cookies, discarding a cookie credential.
- * - Only header names in `Headers.CurrentRedactedNames` are redacted in
- *   inspection and tracing. Add custom API-key header names to it.
+ *   matching cookies, overwriting any credential already in that header.
+ * - Add custom API-key header names to `Headers.CurrentRedactedNames` to redact
+ *   them in inspection and tracing. The default names include `x-api-key`.
  *
  * **Example** (Skipping the credential when signed out)
  *

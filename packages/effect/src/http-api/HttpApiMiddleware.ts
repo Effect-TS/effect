@@ -648,22 +648,22 @@ export const layerClient = <Id extends AnyId, S, R, EX = never, RX = never>(
   }))
 
 /**
- * Provides a client-side middleware implementation that sets a credential where
- * one of the middleware's declared security schemes expects it.
+ * Creates a client middleware layer that runs a credential effect for each request
+ * and encodes its result using the declared security scheme selected by `key`.
  *
  * **When to use**
  *
- * Use when a generated client should authenticate every request through a
- * security middleware, so renaming or moving the declared scheme also changes
- * what the client sends.
+ * Use to authenticate requests without repeating the scheme's encoding or API-key
+ * name and location in the client.
  *
  * **Details**
  *
- * `key` selects one declared scheme, and `credential` must produce that
- * scheme's credential type, or one that fits every scheme when `key` is a
- * union. It runs once per request and may only fail with the middleware's
- * `clientError`, and its requirements become requirements of the layer. The
- * credential is set with `HttpApiClient.securityEncode`.
+ * The credential effect may fail only with the middleware's `clientError`;
+ * its service requirements become requirements of the layer. When `key` is a
+ * union, the credential must fit every candidate scheme.
+ *
+ * See `HttpApiClient.securityEncode` for cookie handling and custom-header
+ * redaction guidance.
  *
  * **Example** (Sending an API key from the declaration)
  *

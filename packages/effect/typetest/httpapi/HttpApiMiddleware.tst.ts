@@ -145,7 +145,7 @@ describe("HttpApiMiddleware", () => {
         "apiKey",
         hole<Effect.Effect<Redacted.Redacted, string>>()
       )
-      // a scheme chosen at runtime needs a credential that fits every candidate
+      // A union of schemes requires a credential that fits every candidate.
       const key = hole<"apiKey" | "basic">()
       expect(HttpApiMiddleware.layerClientSecurity).type.not.toBeCallableWith(Auth, key, token)
       expect(HttpApiClient.securityEncode).type.not.toBeCallableWith(

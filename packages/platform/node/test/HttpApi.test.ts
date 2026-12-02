@@ -608,7 +608,7 @@ describe("HttpApi", () => {
         "group",
         (handlers) => handlers.handle("a", () => CurrentCredential)
       )
-      // Schemes are tried in order, so each one only accepts a credential sent where it was declared.
+      // Reject missing credentials so the server tries the next scheme.
       const accept = (scheme: string) => <A, E, R>(effect: Effect.Effect<A, E, R>, credential: string) =>
         credential === ""
           ? Effect.fail(new HttpApiError.Unauthorized({}))
