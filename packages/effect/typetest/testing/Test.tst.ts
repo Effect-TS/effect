@@ -64,9 +64,22 @@ describe("Test.dynamic", () => {
     })).type.toBe<Test.Spec<A | C>>()
   })
 
-  it("rejects what does not make a spec", () => {
+  it("needs the services of every spec of an iterable it makes", () => {
+    expect(Test.dynamic("array", Effect.succeed([Test.test("a", Effect.service(A)), Test.test("b", Effect.void)])))
+      .type.toBe<Test.Spec<A>>()
+    expect(Test.dynamic("set", Effect.succeed(new Set([Test.test("b", Effect.service(B))])))).type.toBe<
+      Test.Spec<B>
+    >()
+    expect(Test.dynamic("generator", function*() {
+      const names = yield* Effect.succeed(["x", "y"])
+      return names.map((name) => Test.test(name, Effect.service(C)))
+    })).type.toBe<Test.Spec<C>>()
+  })
+
+  it("rejects what does not make a spec or specs", () => {
     expect(Test.dynamic).type.not.toBeCallableWith("d", Effect.succeed(1))
-    expect(Test.dynamic).type.not.toBeCallableWith("d", Effect.succeed([Test.test("t", Effect.void)]))
+    expect(Test.dynamic).type.not.toBeCallableWith("d", Effect.succeed([1]))
+    expect(Test.dynamic).type.not.toBeCallableWith("d", Effect.succeed("specs"))
     expect(Test.dynamic).type.not.toBeCallableWith("d", Test.test("t", Effect.void))
     expect(Test.dynamic).type.not.toBeCallableWith(function*() {
       yield* Test.test("t", Effect.void)

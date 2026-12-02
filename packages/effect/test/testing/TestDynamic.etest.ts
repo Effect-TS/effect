@@ -202,6 +202,28 @@ export default Test.register(function*() {
         ["0/0", ["s", "files", "x"]],
         ["1/0", ["s", "y"]]
       ])
+    }),
+    Test.test("specs it makes as an iterable form a group in its place", function*() {
+      const lazily = function*() {
+        yield Test.test("x", Effect.void)
+        yield Test.test("y", Effect.void)
+      }
+      const events = yield* eventsOf(Test.suite("s", [
+        Test.dynamic("array", Effect.succeed([Test.test("a", Effect.void), Test.test("b", Effect.void)])),
+        Test.dynamic("generator", Effect.sync(lazily))
+      ]))
+      assert.deepStrictEqual(events.filter((event) => event._tag === "Discovered").map(describeEvent), [
+        "Discovered { {0 …} {1 …}}",
+        "Discovered {0 0/0 0/1}",
+        "Discovered {1 1/0 1/1}"
+      ])
+      const ended = events.filter((event): event is TestEvent.TestEnded => event._tag === "TestEnded")
+      assert.deepStrictEqual(ended.map(({ id, labels }) => [id, labels.join(" › ")]), [
+        ["0/0", "s › array › a"],
+        ["0/1", "s › array › b"],
+        ["1/0", "s › generator › x"],
+        ["1/1", "s › generator › y"]
+      ])
     })
   ])
 })

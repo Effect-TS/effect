@@ -583,7 +583,8 @@ export const isRegistered = (u: unknown): u is Registered => Predicate.hasProper
 
 /**
  * Creates a spec that an `Effect` or a generator function makes when the run
- * reaches it, under a label when given one.
+ * reaches it, under a label when given one: one spec, or an iterable of
+ * specs, which form a group.
  *
  * **Details**
  *
@@ -604,9 +605,7 @@ export const isRegistered = (u: unknown): u is Registered => Predicate.hasProper
  * export default Test.register(function*() {
  *   yield* Test.dynamic("fixtures", function*() {
  *     const names = yield* listFixtures
- *     return Test.suite(function*() {
- *       for (const name of names) yield* Test.test(name, Effect.void)
- *     })
+ *     return names.map((name) => Test.test(name, Effect.void))
  *   })
  * })
  * ```
@@ -616,27 +615,36 @@ export const isRegistered = (u: unknown): u is Registered => Predicate.hasProper
  * @since 4.1.8
  */
 export const dynamic: {
-  <S extends Spec.Any, E, R>(spec: Effect.Effect<S, E, R>): Spec<Exclude<R, Scope.Scope> | Spec.Services<S>>
-  <Eff extends Effect.Effect<any, any, any>, S extends Spec.Any>(
+  <S extends Made, E, R>(spec: Effect.Effect<S, E, R>): Spec<Exclude<R, Scope.Scope> | MadeServices<S>>
+  <Eff extends Effect.Effect<any, any, any>, S extends Made>(
     spec: () => Generator<Eff, S, never>
-  ): Spec<Exclude<YieldedServices<Eff>, Scope.Scope> | Spec.Services<S>>
-  <S extends Spec.Any, E, R>(
+  ): Spec<Exclude<YieldedServices<Eff>, Scope.Scope> | MadeServices<S>>
+  <S extends Made, E, R>(
     label: string,
     spec: Effect.Effect<S, E, R>
-  ): Spec<Exclude<R, Scope.Scope> | Spec.Services<S>>
-  <Eff extends Effect.Effect<any, any, any>, S extends Spec.Any>(
+  ): Spec<Exclude<R, Scope.Scope> | MadeServices<S>>
+  <Eff extends Effect.Effect<any, any, any>, S extends Made>(
     label: string,
     spec: () => Generator<Eff, S, never>
-  ): Spec<Exclude<YieldedServices<Eff>, Scope.Scope> | Spec.Services<S>>
+  ): Spec<Exclude<YieldedServices<Eff>, Scope.Scope> | MadeServices<S>>
 } = (...args: [Maker] | [string, Maker]): Spec<any> => {
   const [label, maker] = args.length === 1 ? [undefined, args[0]] : args
-  const spec = makeDynamic(toFailure(typeof maker === "function" ? Effect.gen(maker) : maker))
+  const made = typeof maker === "function" ? Effect.gen(maker) : maker
+  const spec = makeDynamic(toFailure(Effect.map(made, (made) => isSpec(made) ? made : multiple(Array.from(made)))))
   return label === undefined ? spec : labeled(label, spec)
 }
 
+// What a dynamic spec makes: one spec, or an iterable of specs
+type Made = Spec.Any | Iterable<Spec.Any>
+
+// The services of what a dynamic spec makes
+type MadeServices<S> = S extends Spec.Any ? Spec.Services<S>
+  : S extends Iterable<infer X> ? Spec.Services<X>
+  : never
+
 type Maker =
-  | Effect.Effect<Spec.Any, unknown, any>
-  | (() => Generator<Effect.Effect<any, any, any>, Spec.Any, never>)
+  | Effect.Effect<Made, unknown, any>
+  | (() => Generator<Effect.Effect<any, any, any>, Made, never>)
 
 // The services of the effects a generator function yields
 type YieldedServices<Eff> = [Eff] extends [never] ? never
