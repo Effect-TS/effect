@@ -447,35 +447,6 @@ export const test = Test.suite("Test", [
       assert.strictEqual(yield* Ref.get(checked), 0)
     })
   ]),
-  Test.suite("debug and silent", [
-    Test.test("debug writes logs and console output to the live console as well, unless silent is nearer", function*() {
-      const live: Array<string> = []
-      const body = Effect.gen(function*() {
-        yield* Console.log("to the console")
-        yield* Effect.logInfo("logged")
-        // the test console keeps what was written
-        assert.deepStrictEqual(yield* TestConsole.logLines, ["to the console"])
-      })
-      const spec = Test.suite("s", [
-        Test.test("debugged", body),
-        Test.test("silenced", body).pipe(Test.silent)
-      ]).pipe(Test.debug)
-      const original = globalThis.console.log
-      globalThis.console.log = (...args: ReadonlyArray<unknown>) => {
-        live.push(args.join(" "))
-      }
-      const events = yield* Stream.runCollect(TestExecutor.stream(spec)).pipe(
-        Effect.ensuring(Effect.sync(() => {
-          globalThis.console.log = original
-        }))
-      )
-      assert.deepStrictEqual(
-        events.flatMap((event) => event._tag === "TestEnded" ? [event.result._tag] : []),
-        ["Succeeded", "Succeeded"]
-      )
-      assert.deepStrictEqual(live, ["to the console", "INFO: logged"])
-    })
-  ]),
   Test.suite("aroundEach and aroundAll", [
     Test.test("aroundEach runs before and after each test, even when it fails", function*() {
       const log = yield* Ref.make<Array<string>>([])

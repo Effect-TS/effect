@@ -27,7 +27,6 @@
 import * as Arbitrary from "../Arbitrary.ts"
 import * as Cause from "../Cause.ts"
 import * as Clock from "../Clock.ts"
-import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
@@ -38,11 +37,9 @@ import * as Formatter from "../Formatter.ts"
 import { dual, identity } from "../Function.ts"
 import * as Inspectable from "../Inspectable.ts"
 import * as Layer from "../Layer.ts"
-import * as Logger from "../Logger.ts"
 import * as Option from "../Option.ts"
 import * as Pipeable from "../Pipeable.ts"
 import * as Predicate from "../Predicate.ts"
-import * as References from "../References.ts"
 import type * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
 import type * as Types from "../Types.ts"
@@ -316,12 +313,6 @@ const TimeoutSetting = Context.Reference<Duration.Duration | undefined>("effect/
   defaultValue: () => undefined
 })
 
-// Whether a test writes what it logs and writes to its console to the live
-// console as well, read as the timeout is
-const DebugSetting = Context.Reference<boolean>("effect/testing/Test/DebugSetting", {
-  defaultValue: () => false
-})
-
 // -----------------------------------------------------------------------------
 // Tests
 // -----------------------------------------------------------------------------
@@ -356,48 +347,10 @@ const attempt = (
     })
   )
 
-// The console of a test, which also writes everything to the live console
-const echoConsole = (console: Console.Console): Console.Console => {
-  const live = Console.Console.defaultValue()
-  if (console === live) return console
-  const echoed: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(console)) {
-    echoed[key] = typeof value === "function"
-      ? (...args: ReadonlyArray<unknown>) => {
-        value(...args)
-        ;(live as unknown as Record<string, (...args: ReadonlyArray<unknown>) => void>)[key]?.(...args)
-      }
-      : value
-  }
-  return echoed as unknown as Console.Console
-}
-
-// Writes each log to the live console
-const echoLogger = Logger.make<unknown, void>(({ cause, logLevel, message }) => {
-  const parts = Array.isArray(message) ? message : [message]
-  Console.Console.defaultValue().log(
-    `${logLevel.toUpperCase()}:`,
-    ...parts,
-    ...(cause.reasons.length === 0 ? [] : [Cause.pretty(cause)])
-  )
-})
-
-// The body, writing its logs and console to the live console as well
-const debugging = <A, E, R>(body: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  Effect.withFiber((fiber) =>
-    body.pipe(
-      Effect.provideService(Console.Console, echoConsole(fiber.getRef(Console.Console))),
-      Effect.provideService(
-        References.CurrentLoggers,
-        new Set([...fiber.getRef(References.CurrentLoggers), echoLogger])
-      )
-    )
-  )
-
 // One run of the body, within its timeout
 const runBody = (body: Effect.Effect<void, unknown, any>): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.gen(function*() {
-    const exit = yield* attempt((yield* DebugSetting) ? debugging(body) : body, yield* TimeoutSetting)
+    const exit = yield* attempt(body, yield* TimeoutSetting)
     return Exit.isSuccess(exit) ? TestResult.succeeded : yield* Effect.fail(TestResult.failed(exit.cause))
   })
 
@@ -1004,43 +957,6 @@ export const verify = <R0>(condition: Effect.Effect<unknown, unknown, R0>): Aspe
         success._tag === "Ignored" ? Effect.succeed(success) : Effect.as(toFailure(condition), success)
     )
   )
-
-/**
- * Writes what each test beneath logs or writes to its console to the live
- * console too. The setting nearest to a test wins.
- *
- * @stability unstable
- * @category aspects
- * @since 4.1.8
- */
-export const debug: Aspect = each((test) => Effect.provideService(test, DebugSetting, true))
-
-/**
- * Keeps what each test beneath logs or writes to its console to the test, as
- * by default. The setting nearest to a test wins over {@link debug}.
- *
- * @stability unstable
- * @category aspects
- * @since 4.1.8
- */
-export const silent: Aspect = each((test) => Effect.provideService(test, DebugSetting, false))
-
-/**
- * Records what the fibers of each test beneath are doing when a run takes
- * longer than `after`, in real time.
- *
- * **Details**
- *
- * Not implemented yet: it throws when called. It will be built on fiber
- * diagnostics in core.
- *
- * @stability unstable
- * @category aspects
- * @since 4.1.8
- */
-export const diagnose = (after: Duration.Input): Aspect => {
-  throw new Error(`TODO: Test.diagnose(${JSON.stringify(after)}) is not implemented yet`)
-}
 
 /**
  * Makes each test beneath pass when it fails with a failure `predicate`
