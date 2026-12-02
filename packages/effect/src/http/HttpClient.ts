@@ -761,7 +761,7 @@ export const make = (
         }
         const template = urlTemplate(request.url, redactedPath)
         return Effect.useSpan(
-          fiber.getRef(SpanNameGenerator)(request, template),
+          spanName(fiber.getRef(SpanNameGenerator), request, template),
           { kind: "client" },
           (span) => {
             span.attribute("http.request.method", request.method)
@@ -2298,9 +2298,8 @@ export const TracerPropagationEnabled = Context.Reference<boolean>("effect/http/
  *
  * **Details**
  *
- * The second argument is the declared path of an `HttpApiClient` endpoint
- * request, such as `/users/:id`. The default returns the method plus that
- * path, or just the method for other requests. Provide
+ * Defaults to the request method, followed by the declared path for
+ * `HttpApiClient` endpoint requests, such as `GET /users/:id`. Provide
  * `(request) => request.method` to use method-only names.
  *
  * @stability unstable
@@ -2308,11 +2307,21 @@ export const TracerPropagationEnabled = Context.Reference<boolean>("effect/http/
  * @since 4.0.0
  */
 export const SpanNameGenerator = Context.Reference<
-  (request: HttpClientRequest.HttpClientRequest, urlTemplate?: string) => string
+  (request: HttpClientRequest.HttpClientRequest) => string
 >("effect/http/HttpClient/SpanNameGenerator", {
-  defaultValue: () => (request, urlTemplate) =>
-    urlTemplate === undefined ? request.method : `${request.method} ${urlTemplate}`
+  defaultValue: () => defaultSpanName
 })
+
+const defaultSpanName = (request: HttpClientRequest.HttpClientRequest): string => request.method
+
+const spanName = (
+  generator: (request: HttpClientRequest.HttpClientRequest) => string,
+  request: HttpClientRequest.HttpClientRequest,
+  urlTemplate: string | undefined
+): string =>
+  generator === defaultSpanName && urlTemplate !== undefined
+    ? `${request.method} ${urlTemplate}`
+    : generator(request)
 
 /**
  * Creates an `HttpClient` layer and merges the layer construction context into client response effects.
