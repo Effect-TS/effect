@@ -339,6 +339,64 @@ const elementResizeObservers = Effect.acquireRelease(
     })
 )
 
+/**
+ * Delivers new observations as early as a browser may, shallowest first, then
+ * only targets deeper than the last delivery. A target left over fires the
+ * browser's `window` error event.
+ */
+const browserResizeObservers = Effect.acquireRelease(
+  Effect.sync(() => {
+    const original = Object.getOwnPropertyDescriptor(window, "ResizeObserver")
+    const pending = new Map<Element, Set<ResizeObserverCallback>>()
+    const depth = (node: Node | null): number => node === null ? 0 : 1 + depth(node.parentNode)
+    let scheduled = false
+    const deliver = () => {
+      scheduled = false
+      for (let shallowest = Infinity, deepest = -1;; deepest = shallowest, shallowest = Infinity) {
+        const batch = Array.from(pending).filter(([target, callbacks]) => callbacks.size > 0 && depth(target) > deepest)
+        if (batch.length === 0) break
+        for (const [target, callbacks] of batch) {
+          pending.delete(target)
+          shallowest = Math.min(shallowest, depth(target))
+          for (const callback of callbacks) callback([], undefined as never)
+        }
+      }
+      const skipped = Array.from(pending.values()).some((callbacks) => callbacks.size > 0)
+      pending.clear()
+      if (!skipped) return
+      window.dispatchEvent(
+        new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications." })
+      )
+    }
+    Object.defineProperty(window, "ResizeObserver", {
+      configurable: true,
+      value: class {
+        constructor(readonly callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          const callbacks = pending.get(target) ?? new Set()
+          pending.set(target, callbacks.add(this.callback))
+          if (!scheduled) {
+            scheduled = true
+            queueMicrotask(deliver)
+          }
+        }
+        unobserve(target: Element) {
+          pending.get(target)?.delete(this.callback)
+        }
+        disconnect() {
+          for (const callbacks of pending.values()) callbacks.delete(this.callback)
+        }
+      }
+    })
+    return original
+  }),
+  (original) =>
+    Effect.sync(() => {
+      if (original === undefined) delete (window as { ResizeObserver?: unknown }).ResizeObserver
+      else Object.defineProperty(window, "ResizeObserver", original)
+    })
+)
+
 /** Holds animation frames. `settle` runs them 16ms apart until none is requested. */
 const frames = Effect.acquireRelease(
   Effect.sync(() => {
@@ -371,6 +429,21 @@ const frames = Effect.acquireRelease(
 )
 
 describe("VirtualList in a document", { concurrent: false }, () => {
+  for (const page of [false, true]) {
+    it.effect(`mounts without a ResizeObserver loop error (${page ? "page" : "viewport"})`, () =>
+      Effect.gen(function*() {
+        yield* browserResizeObservers
+        const errors: Array<string> = []
+        const onError = (event: ErrorEvent) => errors.push(event.message)
+        yield* Effect.acquireRelease(
+          Effect.sync(() => window.addEventListener("error", onError)),
+          () => Effect.sync(() => window.removeEventListener("error", onError))
+        )
+        yield* Steps([{}], { page })
+        assert.deepStrictEqual(errors, [])
+      }))
+  }
+
   it.effect("keeps the focused item rendered while the list scrolls away from it", () =>
     Effect.gen(function*() {
       const { indices, item, scrollTo } = yield* Steps([{}])
