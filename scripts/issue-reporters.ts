@@ -3,8 +3,9 @@ import * as Fs from "node:fs"
 import * as Path from "node:path"
 
 /**
- * Runs after `changeset version` and thanks the reporters of issues fixed by
- * maintainer PRs in each new changelog entry, which becomes the GitHub release body.
+ * Runs after `changeset version` on each new changelog entry, which becomes the
+ * GitHub release body: thanks the reporters of issues fixed by maintainer PRs,
+ * instead of the maintainers themselves.
  */
 
 const repo = "Effect-TS/effect"
@@ -38,17 +39,22 @@ const entryRange = (changelog: string, version: string) => {
   return { start, end: next === -1 ? changelog.length : next + 1 }
 }
 
+// The generated `- [#123](...) [\`abc1234\`](...) Thanks @user!` prefix, not links in descriptions
+const releaseLine = new RegExp(
+  `^- \\[#(\\d+)\\]\\(https://github\\.com/${repo}/pull/\\d+\\)(?: \\[[^\\]\\n]*\\]\\([^)\\n]*\\))?( Thanks @([\\w-]+)!)?`,
+  "gm"
+)
+
 /** Pull requests credited by release lines in the changelog entry for `version`. */
 export const pullRequestNumbers = (changelog: string, version: string): Array<number> => {
   const range = entryRange(changelog, version)
   if (range === undefined) return []
   const entry = changelog.slice(range.start, range.end)
-  // Only the generated `- [#123](...)` prefix, not links in descriptions
-  const pattern = new RegExp(`^- \\[#(\\d+)\\]\\(https://github\\.com/${repo}/pull/\\d+\\)`, "gm")
-  return [...new Set(Array.from(entry.matchAll(pattern), (match) => Number(match[1])))]
+  return [...new Set(Array.from(entry.matchAll(releaseLine), (match) => Number(match[1])))]
 }
 
-export const addReporterSection = (
+/** Drops the inline thanks for maintainer PRs and adds the issue reporter section. */
+export const updateCredits = (
   changelog: string,
   version: string,
   pullRequests: ReadonlyMap<number, PullRequest>
@@ -58,10 +64,22 @@ export const addReporterSection = (
   const entry = changelog.slice(range.start, range.end)
   if (entry.includes(`\n${heading}\n`)) return changelog
 
+  const maintainerPullRequest = (number: number) => {
+    const pr = pullRequests.get(number)
+    return pr !== undefined && isMaintainer(pr.authorAssociation) ? pr : undefined
+  }
+  let updated = entry.replace(
+    releaseLine,
+    (line, number: string, thanks?: string, login?: string) =>
+      thanks !== undefined && maintainerPullRequest(Number(number))?.author?.login === login
+        ? line.slice(0, -thanks.length)
+        : line
+  )
+
   const reporters = new Map<string, Set<number>>()
   for (const number of pullRequestNumbers(changelog, version)) {
-    const pr = pullRequests.get(number)
-    if (pr === undefined || !isMaintainer(pr.authorAssociation)) continue
+    const pr = maintainerPullRequest(number)
+    if (pr === undefined) continue
     for (const issue of pr.issues) {
       const login = issue.author?.login
       if (
@@ -75,17 +93,18 @@ export const addReporterSection = (
       issues.add(issue.number)
     }
   }
-  if (reporters.size === 0) return changelog
 
-  const lines = Array.from(reporters, ([login, issues]) => {
-    const links = Array.from(issues).sort((a, b) => a - b).map((number) =>
-      `[#${number}](https://github.com/${repo}/issues/${number})`
-    )
-    return `- @${login} for ${links.join(", ")}`
-  })
-  const section = `${heading}\n\n${lines.join("\n")}\n`
   const rest = changelog.slice(range.end)
-  return `${changelog.slice(0, range.start)}${entry.trimEnd()}\n\n${section}${rest === "" ? "" : `\n${rest}`}`
+  if (reporters.size > 0) {
+    const lines = Array.from(reporters, ([login, issues]) => {
+      const links = Array.from(issues).sort((a, b) => a - b).map((number) =>
+        `[#${number}](https://github.com/${repo}/issues/${number})`
+      )
+      return `- @${login} for ${links.join(", ")}`
+    })
+    updated = `${updated.trimEnd()}\n\n${heading}\n\n${lines.join("\n")}\n${rest === "" ? "" : "\n"}`
+  }
+  return changelog.slice(0, range.start) + updated + rest
 }
 
 /** Runs a GitHub GraphQL query and returns its `data`. */
@@ -171,7 +190,7 @@ if (import.meta.main) {
     if (!token) throw new Error("GITHUB_TOKEN is required to find issue reporters")
     const pullRequests = await fetchPullRequests(numbers, github(token))
     for (const { content, file, version } of changelogs) {
-      const updated = addReporterSection(content, version, pullRequests)
+      const updated = updateCredits(content, version, pullRequests)
       if (updated !== content) Fs.writeFileSync(file, updated)
     }
   }

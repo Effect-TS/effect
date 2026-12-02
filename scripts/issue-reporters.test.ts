@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { addReporterSection, fetchPullRequests, type Issue, type PullRequest } from "./issue-reporters.ts"
+import { fetchPullRequests, type Issue, type PullRequest, updateCredits } from "./issue-reporters.ts"
 
 const issue = (number: number, login: string, authorAssociation = "CONTRIBUTOR", repo = "Effect-TS/effect"): Issue => ({
   number,
@@ -20,8 +20,8 @@ const pullRequests = (
 const line = (number: number, login: string) =>
   `- [#${number}](https://github.com/Effect-TS/effect/pull/${number}) [\`abc1234\`](https://github.com/Effect-TS/effect/commit/abc1234) Thanks @${login}! - Change.\n`
 
-describe("addReporterSection", () => {
-  it("thanks reporters of issues closed by maintainer pull requests in effect@4.1.7", () => {
+describe("updateCredits", () => {
+  it("thanks issue reporters instead of maintainers in effect@4.1.7", () => {
     const changelog = `# effect
 
 ## 4.1.7
@@ -39,7 +39,7 @@ ${line(10961, "effect-bot")}
 ### Patch Changes
 `
     // Real 4.1.7 data, plus issues that must be skipped
-    const result = addReporterSection(
+    const result = updateCredits(
       changelog,
       "4.1.7",
       pullRequests(
@@ -60,7 +60,7 @@ ${line(10961, "effect-bot")}
 
     assert.strictEqual(
       result,
-      changelog.replace(
+      changelog.replaceAll(" Thanks @effect-bot!", "").replace(" Thanks @gcanti!", "").replace(
         "\n## 4.1.6",
         `
 ### Thanks to these issue reporters
@@ -71,7 +71,7 @@ ${line(10961, "effect-bot")}
 ## 4.1.6`
       )
     )
-    assert.strictEqual(addReporterSection(result, "4.1.7", new Map()), result)
+    assert.strictEqual(updateCredits(result, "4.1.7", new Map()), result)
   })
 })
 
