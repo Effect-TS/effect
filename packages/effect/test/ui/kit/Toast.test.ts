@@ -543,13 +543,31 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isNull(byId("t4"))
     }))
 
-  it.effect("a tap past a swipe, or with one toast under the limit, doesn't expand, and a closed shadow root keeps a tap inside", () =>
+  it.effect("a tap on a shadow-hosted control, past a swipe, or with one toast under the limit, doesn't expand, and a closed shadow root keeps a tap inside", () =>
     Effect.gen(function*() {
       const limited = yield* mountPage(200)
       limited.byId("post")!.click()
       limited.byId("complete")!.click()
       limited.byId("post")!.click()
       yield* tick
+      // A button in a custom element's shadow root only does its own job.
+      // Outside the shadow root, a browser shows the host as the target;
+      // happy-dom doesn't.
+      const custom = limited.byId("t2")!.appendChild(document.createElement("div"))
+      const action = custom.attachShadow({ mode: "open" }).appendChild(document.createElement("button"))
+      let acted = 0
+      action.addEventListener("click", () => acted++)
+      pointer(action, "pointerdown", 0)
+      pointer(action, "pointerup", 0, 0)
+      const click = new MouseEvent("click", { bubbles: true, composed: true })
+      Object.defineProperty(click, "target", {
+        get: () => (click.currentTarget as Node | null)?.getRootNode?.() instanceof ShadowRoot ? action : custom
+      })
+      action.dispatchEvent(click)
+      custom.remove()
+      yield* tick
+      assert.strictEqual(acted, 1)
+      assert.isFalse(limited.region.hasAttribute("data-expanded"))
       tap(limited.byId("t2")!)
       yield* tick
       assert.isTrue(limited.region.hasAttribute("data-expanded"))

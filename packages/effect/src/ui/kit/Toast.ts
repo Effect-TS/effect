@@ -217,7 +217,7 @@ import * as UiSchema from "../UiSchema.ts"
 import * as UiStruct from "../UiStruct.ts"
 import * as View from "../View.ts"
 import { attrSelector, flag, visuallyHidden, withStyle } from "./internal/attributes.ts"
-import { activeOf, focusVisible, listenTrees } from "./internal/dom.ts"
+import { activeOf, focusVisible, isElement, listenTrees } from "./internal/dom.ts"
 import { isHover, onHover } from "./internal/interaction.ts"
 import { sleep } from "./internal/sleep.ts"
 import { axisLockSlop, isHorizontal, noSwipe, swipe, SwipeDirection } from "./internal/swipe.ts"
@@ -694,11 +694,14 @@ const TrackViewport = Mount.makeStream(
           }
         }
         // Controls only do their own job, so dismissing several toasts in a
-        // row doesn't move the next one under the finger.
+        // row doesn't move the next one under the finger. The path, since
+        // the target hides a control in a shadow root.
         const onClick = (event: MouseEvent) => {
-          if (press && !tapped && (event.target as Element).closest(noSwipe) === null) {
-            Queue.offerUnsafe(queue, "TappedViewport")
-          }
+          const path = event.composedPath()
+          if (
+            press && !tapped &&
+            !path.slice(0, path.indexOf(node)).some((target) => isElement(target) && target.matches(noSwipe))
+          ) Queue.offerUnsafe(queue, "TappedViewport")
         }
         const onPointerMove = (event: PointerEvent) => {
           if (
