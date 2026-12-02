@@ -632,6 +632,18 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       assert.isFalse(expanded())
 
+      // Enter right after such a release activates a button by keyboard, not by tap.
+      byId("post")!.click()
+      yield* tick
+      pointer(t2, "pointerdown", 0)
+      release(t2, 0)
+      const undo = byId("undo-t3")!
+      press(undo, "Enter")
+      undo.click()
+      yield* tick
+      assert.isNull(byId("t3"))
+      assert.isFalse(expanded())
+
       tap(t2)
       yield* tick
       assert.isTrue(expanded())

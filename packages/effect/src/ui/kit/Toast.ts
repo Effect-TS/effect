@@ -569,7 +569,8 @@ const TrackViewport = Mount.makeStream(
         let { empty, hovering, tapped, topLayer } = args
         // WebKit's click lacks pointerType, so a finger or pen press inside
         // is kept for the click that ends it, unless it moves as far as a
-        // swipe, is cancelled or no click follows its release.
+        // swipe, is cancelled, a key goes down or no click follows its
+        // release.
         let press: PointerEvent | undefined
         let unkeep = () => {}
         let focused = false
@@ -733,6 +734,11 @@ const TrackViewport = Mount.makeStream(
             })
             const controller = new AbortController()
             const { signal } = controller
+            // In capture, before a handler can stop the key whose click
+            // would otherwise read as a tap.
+            document.addEventListener("keydown", () => {
+              press = undefined
+            }, { capture: true, signal })
             document.addEventListener("keydown", onKeyDown, { signal })
             document.addEventListener("pointerover", onPointerOver, {
               capture: true,
