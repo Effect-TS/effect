@@ -2896,6 +2896,15 @@ describe("SchemaBinary", () => {
         ],
         [
           Schema.Union([
+            Schema.Struct({ tag: Schema.Literal("x"), n: Schema.NumberFromString.check(Schema.isGreaterThan(0)) }),
+            Schema.Struct({ tag: Schema.Literal("x"), version: Schema.Literal("v"), n: Schema.String })
+          ]),
+          { tag: "x", n: 1 },
+          { tag: "x", version: "v", n: "-1" },
+          { tag: "x", n: -1 }
+        ],
+        [
+          Schema.Union([
             Schema.Struct({ tag: Schema.Literal("x"), n: Schema.Array(Schema.Struct({ value: Schema.Number })) }),
             Schema.Struct({ tag: Schema.Literal("x"), version: Schema.Literal("v"), n: Schema.Array(Schema.Number) })
           ]),

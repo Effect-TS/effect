@@ -22,7 +22,7 @@ import * as DateTime from "../DateTime.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Exit from "../Exit.ts"
-import { dual, memoize } from "../Function.ts"
+import { dual, identity, memoize } from "../Function.ts"
 import * as HashMap from "../HashMap.ts"
 import * as HashSet from "../HashSet.ts"
 import { assignProperty } from "../internal/record.ts"
@@ -2131,6 +2131,8 @@ interface UnionLayout {
   readonly byKind: Map<number, Layout>
   // Canonical order used by fingerprint mode.
   readonly byPos: Array<UnionPosition>
+  // Schema-pass member selection for non-exact overlapping unions.
+  chosen: WeakMap<object, SchemaAST.AST> | undefined
 }
 
 function isSelfDelimiting(layout: Layout): boolean {
@@ -2424,6 +2426,7 @@ interface CompiledLayout {
   readonly recursive: boolean
   readonly exact: boolean
   readonly exitSuccess: boolean
+  readonly chosenByUnion: Map<SchemaAST.AST, WeakMap<object, SchemaAST.AST>> | undefined
 }
 
 function compileLayout(root: SchemaAST.AST): CompiledLayout {
@@ -2431,6 +2434,7 @@ function compileLayout(root: SchemaAST.AST): CompiledLayout {
   const exitSuccess = !exact && isExitWithExactSuccess(root)
   root = SchemaAST.toEncoded(root)
   const memo = new Map<SchemaAST.AST, Layout>()
+  let chosenByUnion: Map<SchemaAST.AST, WeakMap<object, SchemaAST.AST>> | undefined
   let recursive = false
   let stringSlots = 0
 
@@ -2756,7 +2760,8 @@ function compileLayout(root: SchemaAST.AST): CompiledLayout {
       discriminator: undefined,
       others: [],
       byKind: new Map(),
-      byPos: []
+      byPos: [],
+      chosen: undefined
     }
     memo.set(ast, layout)
     for (let v = 0; v < variantMembers.length; v++) {
@@ -2823,11 +2828,22 @@ function compileLayout(root: SchemaAST.AST): CompiledLayout {
     // Probe specific runtime guards before `json`, which matches anything.
     layout.others.sort((a, b) => matchRank(a.layout) - matchRank(b.layout))
     layout.discriminator = findDiscriminator(layout.variants)
+    if (
+      !exact &&
+      ((layout.discriminator === undefined && layout.variants.length > 1) ||
+        (layout.variants.length > 0 && layout.others.length > 0) ||
+        (layout.others.length > 1 && layout.others.some((m) => m.layout._ === "json")))
+    ) {
+      const chosen = new WeakMap<object, SchemaAST.AST>()
+      layout.chosen = chosen
+      if (chosenByUnion === undefined) chosenByUnion = new Map()
+      chosenByUnion.set(ast, chosen)
+    }
     return layout
   }
 
   const layout = compile(root)
-  return { layout, recursive, exact, exitSuccess }
+  return { layout, recursive, exact, exitSuccess, chosenByUnion }
 }
 
 // The parser may return the binary decoder's value directly only when that
@@ -4216,9 +4232,28 @@ function encodeUnionMulti(
 }
 
 function encodeUnion(ctx: EncodeContext, layout: UnionLayout, value: unknown, w: Writer) {
-  const discriminator = layout.discriminator
   const variants = layout.variants
   const others = layout.others
+
+  if (layout.chosen !== undefined && Predicate.isObjectOrArray(value)) {
+    const chosen = layout.chosen.get(value)
+    if (chosen !== undefined) {
+      for (let i = 0; i < variants.length; i++) {
+        if (variants[i].ast === chosen) {
+          encodeVariant(ctx, variants[i], value, w)
+          return
+        }
+      }
+      for (let i = 0; i < others.length; i++) {
+        if (others[i].ast === chosen) {
+          encodeUnionMember(ctx, others[i], value, w)
+          return
+        }
+      }
+    }
+  }
+
+  const discriminator = layout.discriminator
 
   if (discriminator !== undefined && others.length === 0) {
     const variant = matchDiscriminator(discriminator, value)
@@ -5538,11 +5573,91 @@ interface CompiledTarget {
   readonly recursive: boolean
 }
 
+function isObjectLikeEncoded(ast: SchemaAST.AST): boolean {
+  switch (ast._tag) {
+    case "Objects":
+    case "Arrays":
+    case "Declaration":
+    case "Unknown":
+    case "Any":
+    case "ObjectKeyword":
+    case "Suspend":
+      return true
+    default:
+      return false
+  }
+}
+
+// Record which member the schema pass encoded for non-exact overlapping unions,
+// so transformations that erase distinctions on the wire still pick that tag.
+function trackUnionMembers(
+  root: SchemaAST.AST,
+  chosenByUnion: ReadonlyMap<SchemaAST.AST, WeakMap<object, SchemaAST.AST>>
+): SchemaAST.AST {
+  const wrapMember = (
+    member: SchemaAST.AST,
+    chosen: WeakMap<object, SchemaAST.AST>
+  ): SchemaAST.AST => {
+    const enc = resolveSuspend(SchemaAST.toEncoded(member))
+    if (member.encoding !== undefined) {
+      if (enc._tag === "Union") {
+        const encoding = member.encoding.slice() as [SchemaAST.Link, ...Array<SchemaAST.Link>]
+        encoding[encoding.length - 1] = SchemaAST.mapLink(
+          encoding[encoding.length - 1],
+          (to) => wrapMember(to, chosen)
+        )
+        return SchemaAST.replaceEncoding(member, encoding)
+      }
+    } else if (
+      member._tag === "Union" ||
+      (member._tag === "Suspend" && resolveSuspend(member)._tag === "Union")
+    ) {
+      return member.recur((child) => wrapMember(child, chosen))
+    }
+    const inner = walk(member)
+    if (!isObjectLikeEncoded(enc)) return inner
+    const link = new SchemaAST.Link(
+      SchemaAST.unknown,
+      SchemaTransformation.transform({
+        decode: identity,
+        encode: (value) => {
+          if (Predicate.isObjectOrArray(value)) chosen.set(value, enc)
+          return value
+        }
+      })
+    )
+    return SchemaAST.replaceEncoding(inner, inner.encoding ? [...inner.encoding, link] : [link])
+  }
+
+  const walk: (ast: SchemaAST.AST) => SchemaAST.AST = SchemaAST.applyToSelfOrLastLinkEncodingIdempotent((ast) => {
+    switch (ast._tag) {
+      case "Union": {
+        const chosen = chosenByUnion.get(SchemaAST.toEncoded(ast))
+        return chosen !== undefined
+          ? ast.recur((member) => wrapMember(member, chosen))
+          : ast.recur(walk)
+      }
+      case "Objects":
+      case "Arrays":
+      case "Declaration":
+      case "Suspend":
+        return ast.recur(walk)
+      default:
+        return ast
+    }
+  })
+
+  return walk(root)
+}
+
 const compileTargetFromAst = memoize((ast: SchemaAST.AST): CompiledTarget => {
   const raw = Schema.make<Schema.Constraint>(toBinaryAST(ast))
-  const { exact, exitSuccess, layout, recursive } = compileLayout(raw.ast)
+  const { chosenByUnion, exact, exitSuccess, layout, recursive } = compileLayout(raw.ast)
+  const tracked = chosenByUnion === undefined
+    ? raw
+    : Schema.make<Schema.Constraint>(trackUnionMembers(raw.ast, chosenByUnion))
   // Only recursive schemas need the cycle walk.
-  return { target: recursive ? withCycleGuard(raw) : raw, layout, exact, exitSuccess, recursive }
+  return { target: recursive ? withCycleGuard(tracked) : tracked, layout, exact, exitSuccess, recursive }
 })
 
 function compileTarget(schema: Schema.Constraint): CompiledTarget {
