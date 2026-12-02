@@ -53,7 +53,7 @@ const kept = new WeakMap<Logger.Logger<unknown, void>, Array<TestAnnotation.Outp
 
 /**
  * Replaces the loggers of what it is provided to with one that keeps every
- * log, recording each on the test or setup that logs it as
+ * log, recording each on the test or `beforeAll` hook that logs it as
  * `TestAnnotation.output` (its `TestAnnotation.CurrentRecorder`), also when
  * tests share the logger.
  *
@@ -74,8 +74,7 @@ export const layer: Layer.Layer<never> = Layer.effectContext(Effect.sync(() => {
 
 /**
  * The logs the test logger among the current loggers has kept so far, oldest
- * first: those of the test running, or of every test and setup sharing its
- * services.
+ * first: those of the run of a test going on.
  *
  * **Details**
  *

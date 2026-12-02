@@ -56,7 +56,7 @@ const draw = <A>(state: State, f: (generator: Random.Random) => A): A => {
  *
  * **Details**
  *
- * It records its seed on the test or setup it is created for
+ * It records its seed on the test or `beforeAll` hook it is created for
  * (`TestAnnotation.CurrentRecorder`), the first time a value is drawn from it.
  *
  * @stability unstable

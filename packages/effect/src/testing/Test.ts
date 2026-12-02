@@ -362,7 +362,6 @@ const withConfig = <S extends Spec<any>>(self: S, f: (config: Config) => Config)
 export interface Item<out RReq = never> {
   <R>(self: Spec<R>): Spec<R | RReq>
   readonly [ItemTypeId]: { readonly _R: Types.Covariant<RReq> }
-  readonly update: (config: Config) => Config
   [Symbol.iterator](): Iterator<Item<RReq>, void>
 }
 
@@ -385,11 +384,14 @@ export declare namespace Item {
 
 const isItem = (u: unknown): u is Item<unknown> => Predicate.hasProperty(u, ItemTypeId)
 
+// What each item does to the configuration it is applied to
+const updates = new WeakMap<Item<any>, (config: Config) => Config>()
+
 const makeItem = <RReq = never>(update: (config: Config) => Config): Item<RReq> => {
   const item = ((self: Spec<any>) => withConfig(self, update)) as unknown as Item<RReq>
+  updates.set(item, update)
   return Object.assign(item, {
     [ItemTypeId]: { _R: identity },
-    update,
     [Symbol.iterator]() {
       return new SingleShotGen(item)
     }
@@ -438,7 +440,7 @@ const childrenOf = (
 ): { readonly specs: ReadonlyArray<Spec.Any>; readonly update: (config: Config) => Config } => {
   if (typeof children !== "function") return { specs: children, update: identity }
   const specs: Array<Spec.Any> = []
-  const updates: Array<(config: Config) => Config> = []
+  const updated: Array<(config: Config) => Config> = []
   const iterator = children()
   let state = iterator.next()
   while (!state.done) {
@@ -447,7 +449,7 @@ const childrenOf = (
       specs.push(value)
       state = iterator.next(value as never)
     } else if (isItem(value)) {
-      updates.push(value.update)
+      updated.push(updates.get(value)!)
       state = iterator.next()
     } else {
       throw new TypeError(
@@ -455,7 +457,7 @@ const childrenOf = (
       )
     }
   }
-  return { specs, update: (config) => updates.reduce((config, update) => update(config), config) }
+  return { specs, update: (config) => updated.reduce((config, update) => update(config), config) }
 }
 
 const makeSuite = (options: Options<any, any, any>, children: Children): Suite<any> => {

@@ -276,8 +276,8 @@ export const TestEnded = Schema.TaggedStruct("TestEnded", {
  * **Details**
  *
  * - `A` is how its annotations are held, as for {@link TestStarted}.
- * - A test whose setup failed ends with that failure without running, so no
- *   {@link TestStarted} comes before it.
+ * - A test beneath a `beforeAll` hook that failed ends with that failure
+ *   without running, so no {@link TestStarted} comes before it.
  *
  * @stability unstable
  * @category events

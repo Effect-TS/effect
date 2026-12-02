@@ -270,7 +270,7 @@ export const render = (
   )
 
 /**
- * Records the annotations of one test, or of setup, while it runs: the runner
+ * Records the annotations of one test, or of a `beforeAll` hook, while it runs: the runner
  * makes one for each ({@link makeRecorder}) and gives it to them as the
  * {@link CurrentRecorder}.
  *
@@ -309,7 +309,7 @@ export const makeRecorder = (): Recorder => {
 const discarding: Recorder = { record: () => {}, annotations: () => empty }
 
 /**
- * The {@link Recorder} of the test or setup running. Outside the runner it
+ * The {@link Recorder} of the test or `beforeAll` hook running. Outside the runner it
  * keeps nothing.
  *
  * @stability unstable
@@ -439,8 +439,8 @@ export interface OutputEntry extends Schema.Schema.Type<typeof OutputEntry> {}
  * **Details**
  *
  * The `TestLogger` of the test services records it
- * (`TestServices.layer`). Setup records its logs too, which go with the
- * tests it fails when it fails. Logs are captured even when it runs live,
+ * (`TestServices.layer`). A `beforeAll` hook records its logs too, which go
+ * with the tests it fails when it fails. Logs are captured even when it runs live,
  * unless the test replaces the loggers itself. What a test writes to the
  * `Console` is not output: its `TestConsole` keeps it, for the test to check.
  *

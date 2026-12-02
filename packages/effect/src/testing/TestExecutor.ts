@@ -86,8 +86,8 @@ export type SpecsServices<S> = S extends Test.Spec.Any ? Test.Spec.Services<S>
  * - `excludeTags`: the test has none of these tags.
  * - `name`: the test's labels, joined with spaces, contain this text.
  *
- * Tests that are not selected are left out, with no events, and setup with
- * nothing selected beneath does not run. Ids are positions in the whole spec,
+ * Tests that are not selected are left out, with no events, and the
+ * `beforeAll` hooks of a suite with nothing selected beneath do not run. Ids are positions in the whole spec,
  * so a test keeps its id however it is selected.
  *
  * @stability unstable
@@ -127,6 +127,10 @@ const tagsOf = (path: Path): ReadonlyArray<string> => Array.from(new Set(path.fl
 // The settings a test overrides, the nearest winning
 const overridesOf = (path: Path): TestSettings.Overrides =>
   path.reduce<TestSettings.Overrides>((overrides, config) => TestSettings.override(overrides, config.settings), {})
+
+// Whether the nearest `ignore` above a test or its own is `true`, which is
+// known before anything runs
+const isIgnoredNow = (path: Path): boolean => nearest(path, (config) => config.ignore) === true
 
 // The value the nearest suite or test sets
 const nearest = <A>(path: Path, get: (config: Test.Config) => A | undefined): A | undefined => {
@@ -203,8 +207,9 @@ const rootEntries = (specs: Specs): ReadonlyArray<readonly [string, Test.Spec<an
  *
  * **Details**
  *
- * - `concurrency`: how many children of a group run at once, unless an aspect
- *   says otherwise (its `concurrency` option). One at a time by default.
+ * - `concurrency`: how many children of a suite run at once, unless the
+ *   suite or one above it says otherwise (its `concurrency` option). One at a
+ *   time by default.
  * - `select`: which tests run ({@link Selection}). All of them by default.
  * - `bail`: after this many failed tests and suites, nothing new starts. What
  *   is already running finishes and is reported.
@@ -237,12 +242,12 @@ export const RunOptions = Schema.Struct({
 export interface RunOptions extends Schema.Schema.Type<typeof RunOptions> {}
 
 /**
- * The services each test and setup of a run gets, built for it alone:
- * `TestServices.layer` by default.
+ * The services each run of a test gets, built for it alone, and that its
+ * suite hooks and dynamic suites start from: `TestServices.layer` by default.
  *
  * **Details**
  *
- * What a spec provides wins over it. It is not part of {@link RunOptions},
+ * What a spec's layers provide wins over it. It is not part of {@link RunOptions},
  * which cross process boundaries, so a worker runs files with the default.
  *
  * @stability unstable
@@ -279,8 +284,8 @@ interface Position {
   readonly run: RunState
   // Set beneath a `beforeAll` that failed: nothing beneath runs, and every
   // test fails with this, and with what the hook recorded
-  readonly setupFailure: Cause.Cause<unknown> | undefined
-  readonly setupAnnotations: TestAnnotation.AnnotationMap
+  readonly beforeAllFailure: Cause.Cause<unknown> | undefined
+  readonly beforeAllAnnotations: TestAnnotation.AnnotationMap
 }
 
 const hasBailed = (run: RunState) => run.bail !== undefined && run.failures >= run.bail
@@ -330,6 +335,16 @@ const buildLayer = (
     Effect.provide(Layer.build(Layer.fresh(config.layer)), context),
     (built) => Context.merge(context, built as Context.Context<never>)
   )
+
+// What work done once for many tests runs with, such as a dynamic suite's or
+// a `beforeAll` hook's: the live services, and its own instance of the
+// layers of `path`
+const buildShared = (run: RunState, path: Path): Effect.Effect<Context.Context<never>, unknown, Scope.Scope> =>
+  Effect.gen(function*() {
+    let context = yield* buildServices(run, true)
+    for (const config of path) context = yield* buildLayer(config, context)
+    return context
+  })
 
 // Runs `main` and then `afters` in the reverse order, however `main` ended,
 // interrupted included, and fails with every failure among them
@@ -490,7 +505,7 @@ const discover = (
       )
     case "Dynamic": {
       // an ignored dynamic suite makes nothing, which is known now
-      const ignored = nearest([...path, spec.config], (config) => config.ignore) === true
+      const ignored = isIgnoredNow([...path, spec.config])
       return {
         _tag: "Suite",
         id,
@@ -588,14 +603,12 @@ const failDynamic = (at: Position, cause: Cause.Cause<unknown>): Effect.Effect<v
 const makeDynamic = (spec: Test.Dynamic<any>, at: Position): Effect.Effect<void, never, any> => {
   const { id, labels, path, run } = at
   // discovered with no children already
-  if (nearest(path, (config) => config.ignore) === true) return Effect.void
-  if (at.setupFailure !== undefined) return failDynamic(at, at.setupFailure)
+  if (isIgnoredNow(path)) return Effect.void
+  if (at.beforeAllFailure !== undefined) return failDynamic(at, at.beforeAllFailure)
   const settings = TestSettings.override(run.settings, overridesOf(path))
   const made = Effect.gen(function*() {
     if (yield* isIgnored(path)) return undefined
-    let context = yield* buildServices(run, true)
-    for (const config of path) context = yield* buildLayer(config, context)
-    return yield* Effect.provide(spec.make, context)
+    return yield* Effect.provide(spec.make, yield* buildShared(run, path))
   }).pipe(
     Effect.provideService(TestAnnotation.CurrentRecorder, TestAnnotation.makeRecorder()),
     Effect.provideService(TestSettings.CurrentSettings, settings)
@@ -628,16 +641,15 @@ const runAll = (
   return Effect.scoped(
     Effect.gen(function*() {
       const afters: Array<Effect.Effect<unknown, unknown, any>> = []
-      const setup = yield* Effect.exit(Effect.gen(function*() {
-        let context = yield* buildServices(run, true)
-        for (const config of path) context = yield* buildLayer(config, context)
+      const before = yield* Effect.exit(Effect.gen(function*() {
+        const context = yield* buildShared(run, path)
         for (const hook of hooks) {
           yield* Effect.provide(hook.before, context)
           afters.push(Effect.provide(hook.after, context))
         }
       }))
-      yield* Exit.isFailure(setup)
-        ? walk({ ...at, setupFailure: setup.cause, setupAnnotations: recorder.annotations() })
+      yield* Exit.isFailure(before)
+        ? walk({ ...at, beforeAllFailure: before.cause, beforeAllAnnotations: recorder.annotations() })
         : walk(at)
       let cause: Cause.Cause<unknown> = Cause.empty
       for (const after of afters.reverse()) {
@@ -664,7 +676,7 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
       }
       const hooks = spec.config.hooks.filter((hook) => hook._tag === "All")
       const entries = spec.children.map((child, index) => [String(index), child] as const)
-      if (hooks.length === 0 || at.setupFailure !== undefined || nearest(inner.path, (c) => c.ignore) === true) {
+      if (hooks.length === 0 || at.beforeAllFailure !== undefined || isIgnoredNow(inner.path)) {
         return walkGroup(entries, inner)
       }
       return walkGroup(entries, inner, (walk) => runAll(hooks, inner, walk))
@@ -686,14 +698,14 @@ const walk = (spec: Test.Spec<any>, at: Position): Effect.Effect<void, never, an
       const annotations = annotationsOf(path)
       return Effect.suspend(() => {
         if (hasBailed(run)) return Effect.void
-        if (at.setupFailure !== undefined) {
+        if (at.beforeAllFailure !== undefined) {
           return run.emit({
             _tag: "TestEnded",
             id,
             labels,
-            result: TestResult.failed(at.setupFailure),
+            result: TestResult.failed(at.beforeAllFailure),
             duration: Duration.zero,
-            annotations: TestAnnotation.merge(annotations, at.setupAnnotations)
+            annotations: TestAnnotation.merge(annotations, at.beforeAllAnnotations)
           })
         }
         return Effect.uninterruptibleMask((restore) => {
@@ -790,8 +802,8 @@ const walkSpecs = (
     path: [],
     concurrency: options?.concurrency ?? 1,
     run,
-    setupFailure: undefined,
-    setupAnnotations: TestAnnotation.empty
+    beforeAllFailure: undefined,
+    beforeAllAnnotations: TestAnnotation.empty
   }
   // Specs get their own stack frames and layer memo map, not those of whatever
   // hosts the run, such as an RPC handler: its stack frames would annotate every
@@ -859,9 +871,9 @@ export const summarize = <A>(summary: Summary<A>, event: TestEvent.Event<A>): Su
  *
  * **Details**
  *
- * Each test runs in its own `Scope` with its own services, beneath what its spec
- * provides. Setup runs once, when the run reaches it; when it fails, every test
- * beneath fails with its cause. `onEvent` sees every event as it happens,
+ * Each run of a test gets its own `Scope`, services and layers, and its
+ * `each` hooks around it. The `all` hooks of a suite run once, when the run
+ * reaches it; when one fails, every test beneath fails with its cause. `onEvent` sees every event as it happens,
  * starting with `TestEvent.Discovered`, and every start is followed by its end,
  * even when the run is interrupted.
  *
