@@ -180,24 +180,26 @@ await run("pause", async ({ browser, expect, failures, url }) => {
   await frame.locator(".launch").getByRole("button", {
     name: "Resume the live page"
   }).click({ timeout: 5_000 })
-  await page.waitForTimeout(100)
-  expect(
-    (await frame.locator(".launch .paused").count()) === 0,
-    "Resume clears the launcher's badge",
-    null
+  const cleared = await frame.locator(".launch .paused").waitFor({
+    state: "detached",
+    timeout: 2_000
+  }).then(() => true, () => false)
+  expect(cleared, "Resume clears the launcher's badge", null)
+  const unstyled = (scene) =>
+    JSON.stringify(scene.styles) === JSON.stringify(before.styles) &&
+    scene.cursors[0] === "button default"
+  const restored = (scene) =>
+    scene.copy === null && scene.inert === 0 && scene.liveShown
+  const resumed = await settle(
+    page,
+    (scene) => unstyled(scene) && restored(scene)
   )
-  const resumed = await scene(page)
   expect(
-    JSON.stringify(resumed.styles) === JSON.stringify(before.styles) &&
-      resumed.cursors[0] === "button default",
+    unstyled(resumed),
     "Resume leaves no cursor style behind",
     { resumed, before: before.styles }
   )
-  expect(
-    resumed.copy === null && resumed.inert === 0 && resumed.liveShown,
-    "Resume restores the live root",
-    resumed
-  )
+  expect(restored(resumed), "Resume restores the live root", resumed)
 
   await page.getByRole("button", { name: "Count 2" }).click({ timeout: 5_000 })
   await page.getByRole("button", { name: "Count 3" }).waitFor({
