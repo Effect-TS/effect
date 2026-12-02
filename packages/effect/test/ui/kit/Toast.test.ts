@@ -557,6 +557,55 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isTrue(byId("t5")!.hasAttribute("data-ending-style"))
     }))
 
+  it.effect("with tapExpands: \"any\", a tap on a control or on a lone toast expands the stack too, paused until a touch outside", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(200, { limit: 3, tapExpands: "any" })
+      const expanded = () => region.hasAttribute("data-expanded")
+      const wait = TestClock.adjust("200 millis").pipe(Effect.andThen(tick))
+      const post = byId("post")!
+      post.click()
+      byId("complete")!.click()
+      post.click()
+      post.click()
+      yield* tick
+
+      // A tap on the front toast's close: it closes, and the two left stay
+      // open and paused.
+      tap(byId("close-t3")!)
+      yield* tick
+      assert.isTrue(expanded())
+      yield* wait
+      assert.isFalse(byId("t1")!.hasAttribute("data-ending-style"))
+      pointer(document.body, "pointerdown", 0)
+      yield* tick
+      assert.isFalse(expanded())
+      yield* wait
+      yield* tick
+      assert.isNull(byId("t1"))
+
+      // A lone toast: open and paused until a touch outside.
+      post.click()
+      yield* tick
+      tap(byId("t4")!)
+      yield* tick
+      assert.isTrue(expanded())
+      yield* wait
+      assert.isFalse(byId("t4")!.hasAttribute("data-ending-style"))
+      pointer(document.body, "pointerdown", 0)
+      yield* tick
+      assert.isFalse(expanded())
+      yield* wait
+      assert.isTrue(byId("t4") === null || byId("t4")!.hasAttribute("data-ending-style"))
+
+      // With two, a tap on the front one's close leaves the last one closed.
+      post.click()
+      post.click()
+      yield* tick
+      tap(byId("close-t6")!)
+      yield* tick
+      assert.isFalse(expanded())
+    }))
+
   it.effect("a swipe that snaps back isn't a tap, and a press in a closed shadow root's stack stays inside", () =>
     Effect.gen(function*() {
       const { byId, host, region } = yield* mountPage(200, {
