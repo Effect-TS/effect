@@ -20,7 +20,7 @@ import type * as Context from "effect/Context"
 import type * as Renderer from "effect/ui/Renderer"
 import { blurFocused, focus, trackKeyboard } from "./internal/focus.ts"
 import { commits, kinds, layouts, listeners, precommits, props } from "./internal/kinds.ts"
-import { container, isColor, markDirty, mounted, surface } from "./internal/node.ts"
+import { isColor, markDirty, mounted, surface } from "./internal/node.ts"
 import { operations } from "./internal/operations.ts"
 import { drop, fire, nearest, rectOf, route, under } from "./internal/touch.ts"
 import * as Native from "./Native.ts"
@@ -241,8 +241,6 @@ export const make = (options: Options): {
   }
   // The LayoutAnimation config for the next commit that changes the tree.
   let layout: object | undefined
-  let completed = 0
-  const madeAt = new WeakMap<NativeNode, number>()
   const commit = () => {
     for (const hook of precommits) hook(view)
     if (root.dirty) {
@@ -258,7 +256,6 @@ export const make = (options: Options): {
         ui.configureNextLayoutAnimation(layout, noop, noop)
       }
       ui.completeRoot(rootTag, set)
-      completed++
     }
     layout = undefined
     for (const hook of commits) hook(view)
@@ -407,11 +404,6 @@ export const make = (options: Options): {
     createText(text) {
       return new NativeNode(rawText, view, { text })
     },
-    createContainer() {
-      const n = new NativeNode(container, view)
-      madeAt.set(n, completed)
-      return n
-    },
     setText(n, text) {
       setNative(n, "text", text)
     },
@@ -423,13 +415,8 @@ export const make = (options: Options): {
       setProp(n, name, value)
     },
     insertBefore(parent, n, ref) {
-      // Keep-alive creates a container for each park. Recreate the view only
-      // if a commit occurred while parked: Fabric cleared its event target.
-      const from = n.parent
-      if (from?.kind === container && madeAt.get(from) !== completed) {
-        ;(n.outer ?? n).parentTag = 0
-      }
-      if (parent.kind === container) leave(n)
+      // A move doesn't blur. `build` recreates the view only if its parent at
+      // the next commit isn't the one it was created in.
       if (n.parent !== undefined) unlink(n)
       if (n.kind.attach !== undefined) attach(parent, n)
       parent = contentOf(parent)

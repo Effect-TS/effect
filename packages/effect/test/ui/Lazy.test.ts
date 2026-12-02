@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, type MessageLog, UiSchema } from "effect/ui"
 import { HtmlServer } from "effect/ui/html"
@@ -54,7 +54,7 @@ const makeApp = (
       )
   })
 
-// Lazy children in a headless child's closure, kept or not, and in a slot.
+// Lazy children in a headless child's closure, bound or not, and in a slot.
 const makePlacedApp = (
   load: () => Promise<typeof Page> = () => later(Page)
 ) => {
@@ -62,7 +62,8 @@ const makePlacedApp = (
   return Component.define({
     name: "App",
     model: Schema.Null,
-    message: Schema.Never
+    message: Schema.Never,
+    children: () => ({ b: Component.child(LazyPage, { key: "b", props: { title: "b" } }) })
   }).make({
     init: () => null,
     update: ($) => $.model,
@@ -75,7 +76,7 @@ const makePlacedApp = (
             h.el(
               "div",
               LazyPage(h, { props: { title: "a" } }),
-              h.keepAlive((s) => LazyPage(s, { key: "b", props: { title: "b" } }))
+              h.children.b()
             )
         }),
         Frame(h, {
@@ -137,8 +138,8 @@ describe("Component.lazy", () => {
       assert.deepStrictEqual(
         root.pending().map((load) => load.path),
         [
-          "/App/Dialog[]/LazyPage[]",
           "/App/LazyPage[b]",
+          "/App/Dialog[]/LazyPage[]",
           "/App/Frame[]/[body]/LazyPage[c]"
         ]
       )
@@ -193,7 +194,7 @@ describe("Component.lazy", () => {
       assert.deepStrictEqual(root.pending(), [])
     })))
 
-  it.effect("keeps a lazy child written with s, and closes its Scope when the predicate ends it", () =>
+  it.effect("keeps a bound lazy child while unplaced, and closes its Scope when its binding ends it", () =>
     provideHost(Effect.gen(function*() {
       let closed = 0
       const DraftMessage = UiSchema.TaggedEnum({ Typed: {} })
@@ -222,7 +223,8 @@ describe("Component.lazy", () => {
       const Host = Component.define({
         name: "Host",
         model: Schema.Struct({ open: Schema.Boolean, alive: Schema.Boolean }),
-        message: HostMessage
+        message: HostMessage,
+        children: ($) => ({ draft: $.model.alive ? Component.child(LazyDraft, { key: "d" }) : undefined })
       }).make({
         init: () => ({ open: true, alive: true }),
         update: ($, message) =>
@@ -233,13 +235,7 @@ describe("Component.lazy", () => {
         view: (h, model) =>
           h.el(
             "main",
-            h.keepAlive(({ model }) => model.alive, (s) =>
-              model.open
-                ? LazyDraft(s, {
-                  key: "d",
-                  fallback: () => h.text("loading")
-                })
-                : null)
+            model.open ? h.children.draft({ fallback: () => h.text("loading") }) : null
           )
       })
       const root = yield* TestHost.mount(Host, {})
@@ -265,7 +261,7 @@ describe("Component.lazy", () => {
       "in a slot its receiver opens and closes"
     ] as const
   )(
-    "keeps a lazy child written with s from its first placement, with its fallback, while its module loads: %s",
+    "keeps a bound lazy child loading while unplaced, with its placement's fallback: %s",
     (placement) =>
       provideHost(Effect.gen(function*() {
         let spun = 0
@@ -301,21 +297,17 @@ describe("Component.lazy", () => {
         const Host = Component.define({
           name: "Host",
           model: Schema.Boolean,
-          message: Schema.Boolean
+          message: Schema.Boolean,
+          children: () => ({ page: Component.child(LazyPage, { key: "p", props: { title: "a" } }) })
         }).make({
           init: () => true,
           update: (_, open) => open,
-          view: (h, open) =>
-            h.keepAlive((s) => {
-              const page = LazyPage(s, {
-                key: "p",
-                props: { title: "a" },
-                fallback: () => Spinner(h, {})
-              })
-              return placement === "placed directly"
-                ? h.el("main", open ? page : null)
-                : Panel(h, { slots: { body: page } })
-            })
+          view: (h, open) => {
+            const page = h.children.page({ fallback: () => Spinner(h, {}) })
+            return placement === "placed directly"
+              ? h.el("main", open ? page : null)
+              : Panel(h, { slots: { body: page } })
+          }
         })
         const drain = TestHost.TestHost.useSync((host) => host.drain(host.budget))
         const root = yield* TestHost.mount(Host, {})
@@ -333,11 +325,16 @@ describe("Component.lazy", () => {
         assert.strictEqual(root.text(), `${shown}loading1`)
         yield* setOpen(false)
         yield* drain
+        console.log(
+          JSON.stringify(root.pending()),
+          JSON.stringify(root.log().map((e) => [e._tag, (e as any).path]))
+        )
         assert.strictEqual(root.text(), shown)
         assert.lengthOf(root.pending(), 1)
         yield* setOpen(true)
         yield* drain
-        assert.strictEqual(root.text(), `${shown}loading1`)
+        // The fallback belongs to the placement, so a new placement starts it again.
+        assert.strictEqual(root.text(), `${shown}loading2`)
         yield* setOpen(false)
         yield* drain
         load()
@@ -345,170 +342,9 @@ describe("Component.lazy", () => {
         yield* setOpen(true)
         yield* TestHost.settle
         assert.strictEqual(root.text(), `${shown}page:a`)
-        assert.deepStrictEqual(lifecycle(root, "/Host/LazyPage[p]"), [
-          "Mounted"
-        ])
+        assert.deepStrictEqual(lifecycle(root, "/Host/LazyPage[p]"), ["Mounted", "Placed"])
       }))
   )
-
-  it.effect.each(
-    [
-      "first shown by its receiver",
-      "shown again by its receiver",
-      "shown again by its receiver after its load fails",
-      "patched by its author"
-    ] as const
-  )(
-    "fails the author when a kept lazy child's fallback, %s, renders a child at a path the author's own child holds",
-    (when) =>
-      provideHost(Effect.gen(function*() {
-        let clash = when === "first shown by its receiver"
-        let loads = 0
-        let reject!: () => void
-        const Spinner = Component.define({
-          name: "Spinner",
-          model: Schema.Null,
-          message: Schema.Never
-        }).make({
-          init: () => null,
-          update: ($) => $.model,
-          view: (h) => h.text("loading")
-        })
-        const LazyPage = Component.lazy("LazyPage", () => {
-          loads++
-          return new Promise<typeof Page>((_, fail) => reject = () => fail(new Error("offline")))
-        })
-        const Panel = Component.define({
-          name: "Panel",
-          model: Schema.Boolean,
-          message: Schema.Literal("toggle"),
-          slots: ["body"]
-        }).make({
-          init: () => when !== "first shown by its receiver",
-          update: ($) => !$.model,
-          view: (h, open) =>
-            h.el(
-              "section",
-              h.el("button").on("click", "toggle").children("toggle"),
-              open ? h.slots.body : null
-            )
-        })
-        const Host = Component.define({
-          name: "Host",
-          model: Schema.Boolean,
-          message: Schema.Boolean
-        }).make({
-          init: () => false,
-          update: (_, bumped) => bumped,
-          view: (h) =>
-            h.keepAlive((s) =>
-              h.el(
-                "main",
-                Panel(h, {
-                  slots: {
-                    body: LazyPage(s, {
-                      key: "p",
-                      props: { title: "a" },
-                      fallback: (result) =>
-                        clash || AsyncResult.isFailure(result)
-                          ? Spinner(h, {})
-                          : Spinner(h, { key: "initial" })
-                    })
-                  }
-                }),
-                Spinner(h, {})
-              )
-            )
-        })
-        const drain = TestHost.TestHost.useSync((host) => host.drain(host.budget))
-        const root = yield* TestHost.mount(Host, {})
-        const toggle = Effect.sync(() => Locator.fire(root.get(Locator.text("toggle")), "click"))
-        if (when === "patched by its author") {
-          clash = true
-          root.send(true)
-        } else if (when === "shown again by its receiver") {
-          yield* toggle
-          yield* drain
-          clash = true
-        } else if (
-          when === "shown again by its receiver after its load fails"
-        ) {
-          yield* toggle
-          yield* drain
-          reject()
-          yield* TestHost.settle
-        }
-        if (when !== "patched by its author") yield* toggle
-        yield* drain
-        const failed = root.log().filter((entry): entry is MessageLog.Failed =>
-          entry._tag === "Failed" && entry.path === "/Host"
-        )
-        assert.lengthOf(failed, 1)
-        assert.include(
-          Cause.pretty(failed[0].cause),
-          "/Host renders two children at Spinner[], in the fallback of LazyPage[p]"
-        )
-        assert.strictEqual(loads, 1)
-      }))
-  )
-
-  it.effect("keeps a loading lazy child once its call changes from h to s, with its fallback", () =>
-    provideHost(Effect.gen(function*() {
-      let spun = 0
-      const Spinner = Component.define({
-        name: "Spinner",
-        model: Schema.Number,
-        message: Schema.Never
-      }).make({
-        init: () => ++spun,
-        update: ($) => $.model,
-        view: (h, n) => h.text(`loading${n}`)
-      })
-      const LazyPage = Component.lazy(
-        "LazyPage",
-        () => new Promise<typeof Page>(() => {})
-      )
-      const Msg = UiSchema.TaggedEnum({
-        Kept: {},
-        Shown: { shown: Schema.Boolean }
-      })
-      const Host = Component.define({
-        name: "Host",
-        model: Schema.Struct({ kept: Schema.Boolean, shown: Schema.Boolean }),
-        message: Msg
-      }).make({
-        init: () => ({ kept: false, shown: true }),
-        update: ($, message) =>
-          Msg.match(message, {
-            Kept: () => ({ ...$.model, kept: true }),
-            Shown: ({ shown }) => ({ ...$.model, shown })
-          }),
-        view: (h, { kept, shown }) =>
-          h.keepAlive((s) =>
-            h.el(
-              "main",
-              shown
-                ? LazyPage(kept ? s : h, {
-                  key: "p",
-                  props: { title: "a" },
-                  fallback: () => Spinner(h, {})
-                })
-                : null
-            )
-          )
-      })
-      const root = yield* TestHost.mount(Host, {})
-      const show = Effect.fnUntraced(function*(message: typeof Msg.Type) {
-        root.send(message)
-        yield* TestHost.TestHost.useSync((host) => host.drain(host.budget))
-        return [root.text(), root.pending().length] as const
-      })
-      assert.deepStrictEqual([
-        yield* show(Msg.Kept()),
-        yield* show(Msg.Shown({ shown: false })),
-        yield* show(Msg.Shown({ shown: true }))
-      ], [["loading1", 1], ["", 1], ["loading1", 1]])
-    })))
 
   it.effect("preload loads the module before a child renders", () =>
     provideHost(Effect.gen(function*() {

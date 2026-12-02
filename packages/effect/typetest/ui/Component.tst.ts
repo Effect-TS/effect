@@ -462,7 +462,6 @@ describe("Component", () => {
           typeof TodoItemEvents.Type,
           SaveTodo,
           never,
-          false,
           Component.Queries<typeof TodoItem>
         >
       >()
@@ -492,7 +491,7 @@ describe("Component", () => {
       })
     })
 
-    it("takes h, or the s of h.keepAlive with the key it checks", () => {
+    it("takes h", () => {
       const Plain = Component.define({
         name: "Plain",
         model: Schema.Null,
@@ -508,19 +507,17 @@ describe("Component", () => {
         () => Promise.resolve(Plain)
       )
       expect(LazyPlain).type.toBe<
-        Component.Lazy<{}, never, never, never, false, Component.Queries<typeof Plain>>
+        Component.Lazy<{}, never, never, never, Component.Queries<typeof Plain>>
       >()
       ParentDef.view((h) =>
         h.el(
           "div",
           LazyPlain(h, { key: String(1) }),
-          h.keepAlive((s) => {
-            expect(LazyPlain(s, { key: "s", fallback: () => h.el("p") })).type
+          (() => {
+            expect(LazyPlain(h, { key: "s", fallback: () => h.el("p") })).type
               .toBe<View.Child<ParentMessage, never>>()
-            // @ts-expect-error A keep-alive child whose key isn't a literal needs a predicate
-            LazyPlain(s, { key: String(1) })
-            return LazyPlain(s, { key: "s" })
-          })
+            return LazyPlain(h, { key: "s" })
+          })()
         )
       )
     })

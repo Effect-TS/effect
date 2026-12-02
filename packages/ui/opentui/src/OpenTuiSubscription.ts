@@ -7,9 +7,10 @@
  * Handlers run synchronously via `Subscription.direct` so `preventDefault`
  * cancels delivery to focused renderables before OpenTUI dispatches the key.
  *
- * Keys and pastes skip a kept child that isn't drawn, such as a covered
- * `RouterStack.Screens` screen or a hidden `h.keepAlive` tab, so it can't
- * cancel their default either. `onResize` still reaches it.
+ * Keys and pastes skip a component the terminal doesn't show, because a
+ * renderable above it is hidden, such as a covered `RouterStack.Screens`
+ * screen or a tab with `.visible(false)`, so it can't cancel their default
+ * either. `onResize` still reaches it.
  *
  * @stability experimental
  * @since 4.2.0

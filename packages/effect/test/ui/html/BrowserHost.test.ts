@@ -1695,7 +1695,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(root.model()).toEqual(["start", "inserted", "new"])
       }).pipe(Effect.scoped))
 
-    it.effect("a kept keep-alive child gets the events it fires as it is drawn again", () =>
+    it.effect("an unplaced bound child gets the events it fires as it is placed again", () =>
       Effect.gen(function*() {
         const Counter = Component.define({
           name: "Counter",
@@ -1713,26 +1713,24 @@ describe("BrowserHost", { concurrent: false }, () => {
         const Outer = Component.define({
           name: "Outer",
           model: Schema.Null,
-          message: Schema.Never
+          message: Schema.Never,
+          children: () => ({ counter: Component.child(Counter, { key: "c" }) })
         })
           .make({
             init: () => null,
             update: ($) => $.model,
-            view: (h) => h.keepAlive((s) => h.el("section", Counter(s, { key: "c" })))
+            view: (h) => h.el("section", h.children.counter())
           })
         const Shell = Component.define({
           name: "Shell",
           model: Schema.Boolean,
-          message: Schema.Boolean
+          message: Schema.Boolean,
+          children: () => ({ outer: Component.child(Outer, { key: "o" }) })
         })
           .make({
             init: () => true,
             update: (_, shown) => shown,
-            view: (h, shown) =>
-              h.el(
-                "div",
-                h.keepAlive((s) => shown ? Outer(s, { key: "o" }) : null)
-              )
+            view: (h, shown) => h.el("div", shown ? h.children.outer() : null)
           })
         const app = yield* container
         const root = yield* BrowserHost.mountEffect(Shell, {}, app)
@@ -4740,7 +4738,18 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.isTrue(submit.defaultPrevented)
       }).pipe(Effect.scoped))
 
-    it.effect("preserves SVG namespaces across descendants, HTML integration points, updates, and keepAlive", () =>
+    it("makeHost says an element can't move to a parent of another namespace", () => {
+      const host = BrowserHost.makeHost(document)
+      const g = document.createElementNS("http://www.w3.org/2000/svg", "g")
+      const div = document.createElement("div")
+      const a = host.createElement("a", {}, div)
+      assert.isFalse(host.fits!(g, a))
+      assert.isTrue(host.fits!(document.createElement("p"), a))
+      assert.isFalse(host.fits!(div, host.createElement("a", {}, g)))
+      host.dispose()
+    })
+
+    it.effect("preserves SVG namespaces across descendants, HTML integration points, updates, and bound children", () =>
       Effect.gen(function*() {
         const SVG = "http://www.w3.org/2000/svg"
         const HTML = "http://www.w3.org/1999/xhtml"
@@ -4766,7 +4775,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         const Chart = Html.component({
           name: "Chart",
           model: Schema.Boolean,
-          message: Schema.Boolean
+          message: Schema.Boolean,
+          children: () => ({ kept: Component.child(KeptShape, { key: "kept" }) })
         }).make({
           init: () => true,
           update: (_, showKept) => showKept,
@@ -4776,7 +4786,7 @@ describe("BrowserHost", { concurrent: false }, () => {
               h.el("desc", h.el("a").attr("href", "#details").children("Details")),
               h.el("filter", h.el("feDropShadow").attr("stdDeviation", "2")),
               showKept
-                ? h.keepAlive((s) => KeptShape(s, { key: "kept" }))
+                ? h.children.kept()
                 : h.el("a").attr("data-dynamic", "1"),
               h.el("foreignObject").children(
                 h.div(h.el("svg", h.el("title").children("Nested")))

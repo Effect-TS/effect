@@ -60,6 +60,7 @@
  * @stability unstable
  * @since 4.2.0
  */
+import type * as Context from "../Context.ts"
 import type * as Duration from "../Duration.ts"
 import type * as Effect from "../Effect.ts"
 import * as Layer from "../Layer.ts"
@@ -71,10 +72,11 @@ import * as Schema from "../Schema.ts"
 import type * as SchemaAST from "../SchemaAST.ts"
 import type * as Types from "../Types.ts"
 import * as Command from "./Command.ts"
-import * as child from "./internal/child.ts"
+import type * as Feature from "./Feature.ts"
+import * as boundRun from "./internal/boundRun.ts"
+import * as childCore from "./internal/child.ts"
 import * as heads from "./internal/heads.ts"
-import { keeper } from "./internal/keptRun.ts"
-import type * as Kernel from "./internal/kernel.ts"
+import * as Kernel from "./internal/kernel.ts"
 import * as layerRun from "./internal/layerRun.ts"
 import * as internalLazy from "./internal/lazy.ts"
 import * as internalNoop from "./internal/noop.ts"
@@ -1346,12 +1348,8 @@ export interface Mountable<
   in out Props,
   out Events,
   out R = never,
-  in Sl extends string = never,
-  out Ka extends boolean = false
-> extends
-  Mountable.Members<Props, Events, R, Sl>,
-  Mountable.Call<Props, Events, R, Sl, AsyncResult.Failure<never, unknown>, Ka>
-{}
+  in Sl extends string = never
+> extends Mountable.Members<Props, Events, R, Sl>, Mountable.Call<Props, Events, R, Sl> {}
 
 /**
  * An instance's query results, by query name. Opaque: only the runtime and
@@ -1371,8 +1369,8 @@ export type Results = { readonly [name: string]: unknown }
  */
 export declare namespace Mountable {
   /**
-   * Any component, including one defined with `keepAlive: true`, which
-   * `Component.Any` excludes. It has no call signature.
+   * Any component, as `Members` of any props, events and requirements. It
+   * has no call signature.
    *
    * @category models
    * @since 4.2.0
@@ -1474,13 +1472,14 @@ export declare namespace Mountable {
     readonly layerOnServer: boolean
     /** The bound `queries`, read by the runtime and `Story`. `undefined` without any. */
     readonly "~queries": unknown
+    /** Set when the definition declares `children`: evaluates them for an instance and binds the result. */
+    readonly "~bound"?: ((inst: never) => void) | undefined
   }
 
   /**
-   * The call signature of a component. It takes the parent's `h`, or the `s`
-   * of an `h.keepAlive` block to keep the child alive. In a block without a
-   * predicate, the key must be a literal, or left out. `Result` is what
-   * `fallback` is passed: a lazy component's is also passed `Initial`.
+   * The call signature of a component. It takes the parent's `h`. `Result`
+   * is what `fallback` is passed: a lazy component's is also passed
+   * `Initial`.
    *
    * @category models
    * @since 4.2.0
@@ -1490,8 +1489,7 @@ export declare namespace Mountable {
     out Events,
     out R = never,
     in Sl extends string = never,
-    out Result = AsyncResult.Failure<never, unknown>,
-    out Ka extends boolean = false
+    out Result = AsyncResult.Failure<never, unknown>
   > {
     /**
      * Declares a child of this component in a parent's view, from the parent's
@@ -1499,12 +1497,6 @@ export declare namespace Mountable {
      * parent's message type. The component's requirements, and the fallback's,
      * surface in the parent's. A component whose props are erased, such as a
      * `Component.Any`, takes `props` even when it needs none.
-     *
-     * **Details**
-     *
-     * Called with the `s` of the parent's `h.keepAlive`, the child is kept
-     * alive: it lives until the block's predicate is false for its key, or the
-     * parent ends, whether or not the view writes it.
      */
     // The type parameters don't depend on the component, so a union of
     // components without slots is callable. `SC` is the slots map as passed:
@@ -1512,19 +1504,10 @@ export declare namespace Mountable {
     // failed would stand in for it and accept the map. With `Msg` given and
     // `SC` not, `SC` isn't inferred, and nothing could check the map's names
     // or requirements, so the call takes no slots.
-    <
-      Msg,
-      RF = never,
-      const SC extends object = never,
-      Ends extends boolean = never,
-      const K extends string = string
-    >(
-      h:
-        & View.HelperBase<Msg, unknown>
-        & { readonly "~keepAlive"?: Ends }
-        & KeepAliveOnly<Ka, Ends>,
+    <Msg, RF = never, const SC extends object = never>(
+      h: View.HelperBase<Msg, unknown>,
       options:
-        & View.Child.KeepAliveOptions<Props, Events, NoInfer<Msg>, K, Ends>
+        & View.Child.Options<Props, Events, NoInfer<Msg>>
         & {
           /**
            * Shown if the child fails, until its key changes, and while a lazy
@@ -1540,8 +1523,6 @@ export declare namespace Mountable {
         // are required.
         & (0 extends 1 & Props ? { readonly props: Props } : {})
     ): View.Child<Msg, R | NoInfer<RF> | SlotRequirements<SC>>
-    /** Whether the component was defined with `keepAlive: true`, so `lazy` and `provide` can carry it. */
-    readonly "~Ka"?: Ka
   }
 
   /**
@@ -1580,12 +1561,8 @@ export interface Component<
   out R = never,
   out V extends View.Elements = never,
   out L = {},
-  in Sl extends string = never,
-  out Ka extends boolean = false
-> extends
-  Members<Name, Props, Model, Msg, Events, R, V, L, Sl>,
-  Mountable.Call<Props, Events, R, Sl, AsyncResult.Failure<never, unknown>, Ka>
-{}
+  in Sl extends string = never
+> extends Members<Name, Props, Model, Msg, Events, R, V, L, Sl>, Mountable.Call<Props, Events, R, Sl> {}
 
 /**
  * What a component has: a `Component` without its call signature.
@@ -2046,7 +2023,7 @@ export interface PartsHelper<Msg, Props, V extends View.Elements> {
  * @category type ids
  * @since 4.2.0
  */
-export const ComposedTypeId: "~effect/ui/Component/Composed" = child.ComposedTypeId
+export const ComposedTypeId: "~effect/ui/Component/Composed" = childCore.ComposedTypeId
 
 /**
  * The type id of what `p.child` returns.
@@ -2187,27 +2164,6 @@ type SlotRequirements<SC> = SC extends unknown ? View.Requirements<SC[keyof SC]>
  * @since 4.2.0
  */
 export type Any = Mountable<any, any, any>
-
-/**
- * Extracts the component's `keepAlive` flag. Returns `boolean` for a union
- * of flagged and unflagged components, or when the flag is unknown, as with
- * `Mountable.Members`. Child calls require the `s` from `h.keepAlive` unless
- * the flag is `false`.
- *
- * @stability unstable
- * @category utility types
- * @since 4.2.0
- */
-export type KeepAliveOf<C> = C extends { readonly "~Ka"?: false } ? false
-  : C extends { readonly "~Ka"?: true } ? true
-  : boolean
-
-// Plain `h` infers `Ends = never`, selecting the call-site hint. Checking `Ka`
-// non-distributively requires `s` even when the flag is a union.
-type KeepAliveOnly<Ka extends boolean, Ends extends boolean> = [Ka] extends [false] ? unknown
-  : [Ends] extends [never] ?
-    "This component is defined with keepAlive: true, so write it inside h.keepAlive and call it with s: h.keepAlive((s) => Child(s, { ... }))"
-  : { readonly "~keepAlive": Ends }
 
 /**
  * The props of a component.
@@ -2566,7 +2522,7 @@ export type OnChange<S, M, Msg> = M extends Query.Query.Any ? (
  */
 export const isComponent = (
   u: unknown
-): u is Mountable<any, any, any, never, boolean> => Predicate.hasProperty(u, TypeId)
+): u is Mountable<any, any, any> => Predicate.hasProperty(u, TypeId)
 
 // A component is a function, so the prototypes keep `call`, `apply` and `bind`.
 const Proto = Object.assign(Object.create(Function.prototype), {
@@ -2593,6 +2549,7 @@ const Proto = Object.assign(Object.create(Function.prototype), {
     if (sharing(this) || (next as Next<any, any, any, any>)?.sends?.length) {
       sharedRun.sync(inst as never, next as never, seq as never)
     }
+    this["~bound"]?.(inst as never)
   },
   "~first"(this: Any, inst: unknown) {
     if (sharing(this)) sharedRun.first(inst as never)
@@ -2601,8 +2558,8 @@ const Proto = Object.assign(Object.create(Function.prototype), {
     }
     if (this.head !== undefined) heads.loaded?.(inst as never)
     if (this.elements?.head !== undefined) heads.trackFold(inst as never)
-  },
-  "~kept": keeper
+    this["~bound"]?.(inst as never)
+  }
 })
 
 const sharing = ({ definition }: Any): boolean => definition.shares !== undefined || definition.reads !== undefined
@@ -2622,7 +2579,6 @@ const HeadlessProto = Object.assign(Object.create(Function.prototype), {
   "~sync": Proto["~sync"],
   "~render": Proto["~render"],
   "~first": Proto["~first"],
-  "~kept": keeper,
   "~owned": owned,
   "~content"(
     this: Headless.Any,
@@ -2635,7 +2591,7 @@ const HeadlessProto = Object.assign(Object.create(Function.prototype), {
     inst: { readonly at: { readonly v: View.Child<any, any> } } & View.Owner
   ) {
     return View.toNode(
-      child.expand(
+      childCore.expand(
         (this as any).parts(model, props, {
           owner: inst,
           running,
@@ -2658,9 +2614,7 @@ const makeComponent = (
   proto: object,
   fields: { readonly [key: string]: unknown }
 ): any => {
-  const keeps = proto === Proto
-  const component = (h: any, options: child.Options) =>
-    child.make(component as any, options, keeps ? h["~alive"] : undefined)
+  const component = (_h: unknown, options: childCore.Options) => childCore.make(component as any, options)
   Object.setPrototypeOf(component, proto)
   for (const key of Object.keys(fields)) {
     Object.defineProperty(component, key, {
@@ -2686,14 +2640,6 @@ export const isHeadless = (u: unknown): u is Headless.Any => Predicate.hasProper
 type OwnersAreHeadless<SV> = [SV] extends [never] ? unknown : {
   readonly "Only a headless component can share state: finish it without view": never
 }
-
-// Headless children aren't kept under `s`. Reject the flag through `parts`
-// so the overload error explains the restriction.
-type NotHeadless<Ka extends boolean> = true extends Ka ? {
-    readonly parts?:
-      "A headless component can't be kept alive: drop keepAlive, or set it on a component that wraps this one"
-  }
-  : unknown
 
 type OnlyOwnersOmitParts<Sl, SV> = [Sl] extends [never] ? [SV] extends [never] ? { readonly parts: never } : unknown
   : { readonly parts: never }
@@ -2886,7 +2832,7 @@ export interface Definition<
   SV = never,
   Rp = never,
   K = never,
-  Ka extends boolean = false
+  Ch = {}
 > {
   readonly name: Name
   readonly props: Schema.Codec<Props, any>
@@ -2921,6 +2867,8 @@ export interface Definition<
   readonly sharedKey: SharedKey.Any | undefined
   /** What history restore saves of an instance: `false` for nothing, or the Model to save. */
   readonly restore: false | ((model: Model, props: Props) => Model) | undefined
+  /** The children bound to each instance, from its Model, props and query results: the `children` of `define`. */
+  readonly children: (($: Current<Model, Props, QueryResults<L>>) => Ch) | undefined
   /** An init function, with the definition's Model, message, events and props. */
   init<UI extends Model | InitStep<Model, Msg, Events, any>>(
     init: ($: Init<Model, Msg, Events, Props>) => UI
@@ -2978,11 +2926,11 @@ export interface Definition<
   /** A view, to pass as `view` or call from another view. */
   view<UV extends View.Content<Msg, any>>(
     view: (
-      h: ViewHelper<Model, Props, Msg, V, L, Sl, SR>,
+      h: ViewHelper<Props, Msg, V, L, Sl, SR, Ch>,
       model: Model
     ) => UV
   ): (
-    h: ViewHelper<Model, Props, Msg, V, L, Sl, SR>,
+    h: ViewHelper<Props, Msg, V, L, Sl, SR, Ch>,
     model: Model
   ) => UV
   /**
@@ -2991,11 +2939,11 @@ export interface Definition<
    */
   fragment<Args extends ReadonlyArray<unknown>, Out>(
     fragment: (
-      h: ViewHelper<Model, Props, Msg, V, L, Sl, SR>,
+      h: ViewHelper<Props, Msg, V, L, Sl, SR, Ch>,
       ...args: Args
     ) => Out
   ): (
-    h: ViewHelper<Model, Props, Msg, V, L, Sl, SR>,
+    h: ViewHelper<Props, Msg, V, L, Sl, SR, Ch>,
     ...args: Args
   ) => Out
   /**
@@ -3046,13 +2994,14 @@ export interface Definition<
       | OwnStepRequirements<UI | U | UR[keyof UR], SR>
       | Subscription.Requirements<Sub>
       | QueryServices<L>
-      | SharedRequirements<SR>,
+      | SharedRequirements<SR>
+      | ChildRequirements<Ch>,
       Command.FrameworkService
     >,
     L,
     Sl,
     SR,
-    Ka
+    Ch
   >
   /**
    * Finishes a headless component: `parts` in place of `view`. Whoever
@@ -3102,7 +3051,6 @@ export interface Definition<
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
-      & NotHeadless<Ka>
       & SelfShares<SR, SV>
   ): Headless<
     Props,
@@ -3116,7 +3064,8 @@ export interface Definition<
       | Composed.Requirements<Parts>
       | Subscription.Requirements<Sub>
       | QueryServices<L>
-      | SharedRequirements<SR>,
+      | SharedRequirements<SR>
+      | ChildRequirements<Ch>,
       Command.FrameworkService
     >,
     Rcv,
@@ -3165,7 +3114,6 @@ export interface Definition<
           | undefined
       }
       & OnlyOwnersOmitParts<Sl, SV>
-      & Required<NotHeadless<Ka>>
       & SelfShares<SR, SV>
   ): Headless<
     Props,
@@ -3175,7 +3123,8 @@ export interface Definition<
       | OwnStepRequirements<UI | U | UR[keyof UR], SR>
       | Subscription.Requirements<Sub>
       | QueryServices<L>
-      | SharedRequirements<SR>,
+      | SharedRequirements<SR>
+      | ChildRequirements<Ch>,
       Command.FrameworkService
     >,
     Rcv,
@@ -3210,7 +3159,7 @@ export interface Definition<
           ) => U)
           | UpdateRecord<Model, Msg, Events, Props, L, SR, UR, Rp>
         readonly view: (
-          h: ViewHelper<Model, Props, Msg, V, L, Sl, SR>,
+          h: ViewHelper<Props, Msg, V, L, Sl, SR, Ch>,
           model: Model
         ) => UV
         readonly subscriptions?:
@@ -3225,7 +3174,6 @@ export interface Definition<
           | undefined
       }
       & OwnersAreHeadless<SV>
-      & NotHeadless<Ka>
       & SelfShares<SR, SV>
   ): Component<
     Name,
@@ -3238,13 +3186,13 @@ export interface Definition<
       | View.Requirements<UV>
       | Subscription.Requirements<Sub>
       | QueryServices<L>
-      | SharedRequirements<SR>,
+      | SharedRequirements<SR>
+      | ChildRequirements<Ch>,
       Command.FrameworkService
     >,
     V,
     L,
-    Sl,
-    Ka
+    Sl
   >
 }
 
@@ -3267,10 +3215,12 @@ export interface Logic<
   out L = {},
   in Sl extends string = never,
   out SR = {},
-  out Ka extends boolean = false
-> extends Component<Name, Props, Model, Msg, Events, R, never, L, Sl, Ka> {
+  out Ch = {}
+> extends Component<Name, Props, Model, Msg, Events, R, never, L, Sl> {
   readonly "~logic": unknown
   readonly "~SR"?: SR
+  /** The definition's bound children, so a host's view places them with `h.children`. */
+  readonly "~Ch"?: Ch
 }
 
 /**
@@ -3303,7 +3253,7 @@ export interface Hosted<
   SR,
   HModel,
   HMsg,
-  Ka extends boolean = false
+  Ch = {}
 > {
   make<
     UI extends HModel | InitStep<HModel, Msg, Events, any> = HModel,
@@ -3324,7 +3274,7 @@ export interface Hosted<
     options:
       & {
         readonly view: (
-          h: ViewHelper<Model, Props, Msg, V, L, Sl, SR>,
+          h: ViewHelper<Props, Msg, V, L, Sl, SR, Ch>,
           model: Model
         ) => UV
         readonly subscriptions?:
@@ -3370,8 +3320,7 @@ export interface Hosted<
     >,
     V,
     L,
-    Sl,
-    Ka
+    Sl
   >
 }
 
@@ -3441,6 +3390,14 @@ export declare namespace Definition {
     readonly sharedKey: SharedKey.Any | undefined
     /** What history restore saves of an instance: `false` for nothing, or the Model to save. */
     readonly restore: false | ((model: any, props: any) => unknown) | undefined
+    /** The children bound to each instance, or `undefined` when it binds none. */
+    readonly children?:
+      | (($: {
+        readonly model: any
+        readonly props: any
+        readonly queries: any
+      }) => unknown)
+      | undefined
   }
 
   /**
@@ -3490,7 +3447,7 @@ export declare namespace Definition {
 export type Helper<D> = D extends Definition<
   infer _N,
   infer P,
-  infer M,
+  infer _M,
   infer Msg,
   infer _E,
   infer V,
@@ -3501,69 +3458,207 @@ export type Helper<D> = D extends Definition<
   infer _SV,
   infer _Rp,
   infer _K,
-  infer _Ka
-> ? ViewHelper<M, P, Msg, V, L, Sl, SR>
+  infer Ch
+> ? ViewHelper<P, Msg, V, L, Sl, SR, Ch>
   : never
 
 /**
  * `h` in a component's view: the helpers of `View.Helper`, the tags of its
- * vocabulary, its queries, slots and shared state, and `h.keepAlive`.
+ * vocabulary, its queries, slots and shared state, and `h.children` for a
+ * definition with `children`.
  *
  * @stability unstable
  * @category utility types
  * @since 4.2.0
  */
 export type ViewHelper<
-  Model,
   Props,
   Msg,
   V extends View.Elements,
   L,
   Sl extends string,
-  SR
-> = WithKeepAlive<
-  Model,
-  Props,
-  Msg,
-  L,
+  SR,
+  Ch = {}
+> =
   & View.WithTags<Msg, Props, V>
   & QueryHelpers<L>
   & SlotHelpers<Sl>
   & SharedHelpers<SR>
->
-
-type WithKeepAlive<Model, Props, Msg, L, H> =
-  & H
-  & KeepAliveHelpers<Model, Props, Msg, L, H>
+  & ChildHelpers<Ch, Msg>
 
 /**
- * `h.keepAlive`, which writes keep-alive children. `H` is the rest of `h`,
- * which `s` is too.
+ * What `h` gains in `view` for a definition with `children`: `h.children.<name>`,
+ * which places the child bound under that name.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type ChildHelpers<Ch, Msg> = [keyof Ch] extends [never] ? {}
+  : { readonly children: Placers<Ch, Msg> }
+
+/**
+ * `h.children`: one placer for each name `children` binds. A `child` entry
+ * is placed with `h.children.name(options?)`, a `childMany` entry with
+ * `h.children.name(key, options?)`.
+ *
+ * **Details**
+ *
+ * A placer returns `null` while its entry is unbound, so its result is
+ * `View.Child | null` when the entry can be `undefined`, `null` or
+ * `false`. A `childMany` placer also returns `null` for a key it isn't
+ * bound to.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type Placers<Ch, Msg> = {
+  readonly [K in keyof Ch]-?: Placer<Ch[K], Msg>
+}
+
+type Unbound = undefined | null | false
+
+// An entry that may be unbound, or a `childMany` one, whose key may not be bound, places `null`.
+type Placer<E, Msg> = [Exclude<E, Unbound>] extends [BoundMany<any, infer R, infer Sl, infer Result>]
+  ? ManyPlacer<Msg, R, Sl, Result>
+  : [Exclude<E, Unbound>] extends [Bound<any, infer R, infer Sl, infer Result>]
+    ? OnePlacer<Msg, R, Sl, Result, [Extract<E, Unbound>] extends [never] ? never : null>
+  : never
+
+// Interfaces with declared variance: measuring it through the slot checks of `h` is too deep.
+interface OnePlacer<in out Msg, out R, in Sl extends string, out Result, out Null> {
+  <RF = never, const SC extends object = never>(
+    options?: PlaceOptions<Sl, SC, Msg, Result, RF>
+  ): View.Child<Msg, R | RF | SlotRequirements<SC>> | Null
+}
+
+interface ManyPlacer<in out Msg, out R, in Sl extends string, out Result> {
+  <RF = never, const SC extends object = never>(
+    key: string,
+    options?: PlaceOptions<Sl, SC, Msg, Result, RF>
+  ): View.Child<Msg, R | RF | SlotRequirements<SC>> | null
+}
+
+interface ManyPlacer<Msg, R, Sl extends string, Result> {
+  <RF = never, const SC extends object = never>(
+    key: string,
+    options?: PlaceOptions<Sl, SC, Msg, Result, RF>
+  ): View.Child<Msg, R | RF | SlotRequirements<SC>> | null
+}
+
+interface OnePlacer<Msg, R, Sl extends string, Result, Null> {
+  <RF = never, const SC extends object = never>(
+    options?: PlaceOptions<Sl, SC, Msg, Result, RF>
+  ): View.Child<Msg, R | RF | SlotRequirements<SC>> | Null
+}
+
+/**
+ * What a placer of `h.children` takes: the `fallback` and `slots` of the
+ * place it puts the child in. The rest of the child is its binding's.
  *
  * @stability unstable
  * @category models
  * @since 4.2.0
  */
-export interface KeepAliveHelpers<Model, Props, Msg, L, H> {
-  /**
-   * A block whose children live as long as the component whose view wrote
-   * it. Each component called with `s` is kept alive, and its key must be a
-   * literal, or left out. Returns what `content` returns, and adds no node.
-   */
-  keepAlive<C>(content: (s: H & View.KeepAlive<Msg, false>) => C): C
-  /**
-   * A block whose children, each a component called with `s`, live while
-   * `alive` holds for their key.
-   * `alive` is asked on every render of this component, for each child it
-   * keeps, so it reads the Model from `$`, not from the view's `model`:
-   * `({ model, key }) => key in model.notes`. Returns what `content`
-   * returns, and adds no node.
-   */
-  keepAlive<C>(
-    alive: ($: Alive<Model, Props, QueryResults<L>>) => boolean,
-    content: (s: H & View.KeepAlive<Msg, true>) => C
-  ): C
+export type PlaceOptions<Sl extends string, SC, Msg, Result, RF> =
+  & {
+    /**
+     * Shown in this place if the child fails, until its key changes, while a
+     * lazy child's module loads, and while a feature child's Layer builds.
+     * Without it, the place is blank.
+     */
+    readonly fallback?: ((result: Result) => View.Content<Msg, RF>) | undefined
+  }
+  & SlotOptions<Sl, SC, Msg>
+
+/**
+ * One child bound with `Component.child`: what an entry of `children` holds.
+ * `Msg` is what its `onEmit` and `onFailure` send, `R` what it requires,
+ * `Sl` its slots, and `Result` what a placement's `fallback` is passed.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface Bound<
+  out Msg,
+  out R = never,
+  in Sl extends string = never,
+  out Result = AsyncResult.Failure<never, unknown>
+> {
+  /** `false`: one child, placed with `h.children.name()`. */
+  readonly "~many": false
+  readonly "~Bound"?: Bound.Variance<Msg, R, Sl, Result>
 }
+
+/**
+ * Children bound with `Component.childMany`, one per key: what an entry of
+ * `children` holds.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export interface BoundMany<
+  out Msg,
+  out R = never,
+  in Sl extends string = never,
+  out Result = AsyncResult.Failure<never, unknown>
+> {
+  /** `true`: one child per key, placed with `h.children.name(key)`. */
+  readonly "~many": true
+  readonly "~Bound"?: Bound.Variance<Msg, R, Sl, Result>
+}
+
+/**
+ * Helper types for `Bound`.
+ *
+ * @stability unstable
+ * @since 4.2.0
+ */
+export declare namespace Bound {
+  /**
+   * Phantom variance for a binding's messages, requirements, slots and
+   * fallback result.
+   *
+   * @category models
+   * @since 4.2.0
+   */
+  export interface Variance<out Msg, out R, in Sl extends string, out Result> {
+    readonly _Msg: Types.Covariant<Msg>
+    readonly _R: Types.Covariant<R>
+    readonly _Sl: Types.Contravariant<Sl>
+    readonly _Result: Types.Covariant<Result>
+  }
+
+  /**
+   * What an entry of `children` may be: a binding whose messages are the
+   * component's, or `undefined`, `null` or `false` for none.
+   *
+   * @category models
+   * @since 4.2.0
+   */
+  export type Entry<Msg> =
+    | Bound<Msg, any, never, any>
+    | BoundMany<Msg, any, never, any>
+    | undefined
+    | null
+    | false
+}
+
+/**
+ * What the children a definition binds require. They join the component's
+ * requirements, as they run whether or not its view places them.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type ChildRequirements<Ch> = {
+  readonly [K in keyof Ch]-?: Exclude<Ch[K], Unbound> extends
+    Bound<any, infer R, never, any> | BoundMany<any, infer R, never, any> ? R : never
+}[keyof Ch]
 
 /**
  * What `subscriptions`, `head` and a query's `args` are asked with: the
@@ -3578,19 +3673,6 @@ export interface Current<out Model, out Props, out Queries> {
   readonly model: Model
   readonly props: Props
   readonly queries: Queries
-}
-
-/**
- * What an `h.keepAlive` predicate is asked with: the current Model, props
- * and query results of the component whose view wrote the block, and the key
- * of the child it is asked about.
- *
- * @stability unstable
- * @category models
- * @since 4.2.0
- */
-export interface Alive<out Model, out Props, out Queries> extends Current<Model, Props, Queries> {
-  readonly key: string
 }
 
 type QueryResults<L> = { readonly [K in keyof L]: QueryResultOf<L[K]> }
@@ -3622,14 +3704,9 @@ export interface DefineOptions<
   SA = SelfAbove<SV>,
   SK = never,
   Rc = Rp,
-  Ka extends boolean = false
+  Ch = {}
 > {
   readonly name: Name
-  /**
-   * When `true`, requires child calls to use the `s` from `h.keepAlive`.
-   * Root mounting is still allowed. This option has no runtime effect.
-   */
-  readonly keepAlive?: Ka | undefined
   readonly props?: Schema.Codec<Props, any> | undefined
   readonly model: Schema.Codec<Model, any>
   readonly message: Schema.Codec<Msg, any>
@@ -3786,6 +3863,25 @@ export interface DefineOptions<
     | false
     | ((model: Model, props: Props) => NoInfer<Model>)
     | undefined
+  /**
+   * The children bound to each instance, by the name `h.children` places
+   * them with: each `Component.child`, `Component.childMany`, or
+   * `undefined`, `null` or `false` for none. Asked with `{ model, props,
+   * queries }` after `init` and every update, as `subscriptions` is.
+   *
+   * **Details**
+   *
+   * A bound child lives while its instance does and the entry resolves to
+   * the same component and key, whether or not the view places it: an entry
+   * that becomes `undefined` ends it, and a changed key starts it over. Its
+   * requirements join the component's. `onEmit` and `onFailure` return this
+   * component's messages. See `Component.child`.
+   */
+  readonly children?:
+    | ((
+      $: Current<Model, Props, QueryResults<NoInfer<L>>>
+    ) => Ch & { readonly [K in keyof Ch]: Bound.Entry<NoInfer<Msg>> })
+    | undefined
 }
 
 type QueryEntries<S, M> = {
@@ -3808,7 +3904,7 @@ type Defined<
   SV,
   Rp,
   SK,
-  Ka extends boolean
+  Ch
 > = Definition<
   Name,
   Props,
@@ -3826,7 +3922,7 @@ type Defined<
   SV,
   Rp,
   SK,
-  Ka
+  Ch
 >
 
 /**
@@ -3855,9 +3951,9 @@ export interface Define<V extends View.Elements> {
     SR,
     HMsg = never,
     HModel = {},
-    Ka extends boolean = false
+    Ch = {}
   >(
-    logic: Logic<Name, Props, Model, Msg, Events, R, L, Sl, SR, Ka>,
+    logic: Logic<Name, Props, Model, Msg, Events, R, L, Sl, SR, Ch>,
     extra?: {
       readonly message?: Schema.Codec<HMsg, any> | undefined
       // A Struct, not a Class: the hosted Model is one plain Struct of the logic's fields and these.
@@ -3886,7 +3982,7 @@ export interface Define<V extends View.Elements> {
     SR,
     HModel,
     HMsg,
-    Ka
+    Ch
   >
   <
     const Name extends string,
@@ -3907,7 +4003,7 @@ export interface Define<V extends View.Elements> {
     SA = SelfAbove<SV>,
     SK = never,
     Rc = Rp,
-    Ka extends boolean = false
+    Ch = {}
   >(
     options: DefineOptions<
       Name,
@@ -3928,7 +4024,7 @@ export interface Define<V extends View.Elements> {
       SA,
       SK,
       Rc,
-      Ka
+      Ch
     >
   ): Defined<
     Name,
@@ -3944,7 +4040,7 @@ export interface Define<V extends View.Elements> {
     SV,
     Rp,
     SK,
-    Ka
+    Ch
   >
 }
 
@@ -4250,7 +4346,7 @@ export const define = <
   // `Rp` as `value` sees it in `collected`. Typing it by `Rp` directly would fix `Rp` before `value` is
   // inferred, and leave a self read's `onChange` with `SV` as `never`.
   Rc = Rp,
-  Ka extends boolean = false
+  Ch = {}
 >(
   options:
     & DefineOptions<
@@ -4272,7 +4368,7 @@ export const define = <
       SA,
       SK,
       Rc,
-      Ka
+      Ch
     >
     & {
       readonly elements?: View.Vocabulary<V> | undefined
@@ -4291,7 +4387,7 @@ export const define = <
   SV,
   Rp,
   SK,
-  Ka
+  Ch
 > => {
   const shares = options.shares
   const definition: Defined<
@@ -4308,7 +4404,7 @@ export const define = <
     SV,
     Rp,
     SK,
-    Ka
+    Ch
   > = {
     name: options.name,
     props: options.props ?? (Schema.Struct({}) as any),
@@ -4331,6 +4427,7 @@ export const define = <
       : undefined,
     sharedKey: (shares as { readonly key?: SharedKey.Any } | undefined)?.key,
     restore: options.restore,
+    children: options.children,
     init: (init) => init,
     // A slice is the function given, with `$` bound to the message it's called with.
     update: ((...args: ReadonlyArray<any>) => {
@@ -4577,6 +4674,7 @@ const finish = (
   const updateFn = toUpdateFn(options.update)
   const subscriptions = options.subscriptions
   const head = options.head
+  const children = definition.children
   const elements = definition.elements
   const view = options.view
   const parts = options.parts ?? (view === undefined ? () => ({}) : undefined)
@@ -4659,6 +4757,12 @@ const finish = (
             h.queries = context.queries
             h.patched = context.patched
           }
+          if (children !== undefined) {
+            h.children = Kernel.placers(
+              path,
+              () => children({ model, props, queries: h.queries ?? {} }) as Kernel.Bindings
+            )
+          }
           const lazies = lazy?.lazy as View.Lazies | undefined
           lazies?.begin()
           try {
@@ -4698,7 +4802,8 @@ const finish = (
                   typeof args[0] === "string" ? [args[0]] : args[0],
                   args[1]
                 ),
-            child: (component: Headless.Any, options: child.ComposeOptions) => child.compose(owner, component, options)
+            child: (component: Headless.Any, options: childCore.ComposeOptions) =>
+              childCore.compose(owner, component, options)
           }
           if (reads.length > 0) {
             p.reads = sharedReads.values(
@@ -4732,7 +4837,17 @@ const finish = (
       layerFailure: undefined,
       sharedLayer: undefined,
       layerOnServer: true,
-      "~queries": bound
+      "~queries": bound,
+      "~bound": children === undefined ? undefined : (inst: Kernel.Instance) =>
+        Kernel.bind(
+          inst,
+          () =>
+            children({
+              model: inst.model,
+              props: inst.props,
+              queries: open(inst.model, inst.props, inst.results as any, inst.look as any)
+            }) as Kernel.Bindings
+        )
     }
   )
   reads = sharedReads.readsOf(definition, component)
@@ -4799,8 +4914,7 @@ export type Provided<C, ROut, RIn> = C extends Component<
   infer _R,
   infer V,
   infer L,
-  infer Sl,
-  infer Ka
+  infer Sl
 > ? Component<
     N,
     P,
@@ -4810,15 +4924,13 @@ export type Provided<C, ROut, RIn> = C extends Component<
     Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn,
     V,
     L,
-    Sl,
-    Ka
+    Sl
   >
   : Mountable<
     Props<C>,
     Events<C>,
     Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn,
-    Slots<C>,
-    KeepAliveOf<C>
+    Slots<C>
   >
 
 /**
@@ -5377,9 +5489,8 @@ export interface Lazy<
   out Events,
   out R = never,
   in Sl extends string = never,
-  out Ka extends boolean = false,
   out L = unknown
-> extends Lazy.Members<Props, Events, R, Sl, L>, Mountable.Call<Props, Events, R, Sl, Lazy.Result, Ka> {}
+> extends Lazy.Members<Props, Events, R, Sl, L>, Mountable.Call<Props, Events, R, Sl, Lazy.Result> {}
 
 /**
  * Helper types for `Lazy`.
@@ -5498,8 +5609,9 @@ export const isLazy: (u: unknown) => u is Lazy.Any = internalLazy.isLazy
  * starts the load without rendering, and `TestHost.settle` waits for a load
  * in flight.
  *
- * A lazy component called with the `s` of `h.keepAlive` is kept alive from
- * its first placement. While its module loads, its fallback is kept with it.
+ * A lazy component bound with `Component.child` or `Component.childMany`
+ * starts loading when it's bound, whether or not the view places it. A
+ * placement shows its `fallback` until the module has loaded.
  *
  * Provide the services that only the loaded component uses with
  * `Component.provide` inside its module, so their Layers go into its chunk.
@@ -5512,8 +5624,7 @@ export const isLazy: (u: unknown) => u is Lazy.Any = internalLazy.isLazy
  * - The server waits for the load and renders the component. During
  *   hydration, a child the server rendered keeps its server nodes, with no
  *   listeners yet, while the module loads, then adopts them without showing
- *   the fallback. `root.adopted` waits for the load. A child kept with
- *   `h.keepAlive` shows its fallback instead, then builds new nodes.
+ *   the fallback. `root.adopted` waits for the load.
  * - A browser may keep a failed chunk request in its module map and fail
  *   every later load of it without a request. Reloading the page recovers:
  *   Vite reports such a failure with the `vite:preloadError` event.
@@ -5543,14 +5654,229 @@ export const isLazy: (u: unknown) => u is Lazy.Any = internalLazy.isLazy
 export const lazy: <C extends Mountable.Any>(
   name: string,
   load: () => Promise<C>
-) => Lazy<
-  LazyProps<C>,
-  Events<C>,
-  Requirements<C>,
-  Slots<C>,
-  KeepAliveOf<C>,
-  LazyQueries<C>
-> = (
+) => Lazy<LazyProps<C>, Events<C>, Requirements<C>, Slots<C>, LazyQueries<C>> = (
   name,
   load
-) => internalLazy.make(name, load, keeper) as any
+) => internalLazy.make(name, load) as any
+
+// What can be bound: a component with a view, a lazy component or a feature service. Not a headless one.
+// A feature by its key, as `Feature.Any` doesn't take one whose props are required.
+type Bindable = Mountable.Any | Lazy.Any | Context.Key<any, Feature.Implementation<any, any>>
+
+// A bindable's props, events, requirements, slots, and what a placement's `fallback` is passed.
+type Bind<C> = C extends Context.Key<infer Self, Feature.Implementation<infer P, infer E>>
+  ? { readonly p: P; readonly e: E; readonly r: Self; readonly sl: never; readonly result: Lazy.Result }
+  : C extends Lazy.Members<infer P, infer E, infer R, infer Sl>
+    ? { readonly p: P; readonly e: E; readonly r: R; readonly sl: Sl; readonly result: Lazy.Result }
+  : C extends Mountable.Members<infer P, infer E, infer R, infer Sl> ? {
+      readonly p: P
+      readonly e: E
+      readonly r: R
+      readonly sl: Sl
+      readonly result: AsyncResult.Failure<never, unknown>
+    }
+  : never
+
+type BoundOf<C, Msg> = Bound<Msg, Bind<C>["r"], Extract<Bind<C>["sl"], string>, Bind<C>["result"]>
+
+type BoundManyOf<C, Msg> = BoundMany<Msg, Bind<C>["r"], Extract<Bind<C>["sl"], string>, Bind<C>["result"]>
+
+/**
+ * The options of `Component.child`: those of a call in the view, but
+ * `fallback` and `slots`, which belong to each placement.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export type ChildOptions<Props, Events, Msg, Tags extends string = never> =
+  & {
+    /** The child's key: a new key ends the child and starts another. The empty string by default. */
+    readonly key?: string | undefined
+    /**
+     * Handle the child's events with a callback, or one handler per tag for tagged events. Return a
+     * parent message to dispatch it, or `undefined` to ignore the event.
+     */
+    readonly onEmit?:
+      | ((event: Events) => Msg | undefined)
+      | BoundEmitHandlers<Events, Msg, Tags, []>
+      | undefined
+    /** Also tells the parent that the child failed. The failure stays in the child either way. */
+    readonly onFailure?:
+      | ((failure: AsyncResult.Failure<never, unknown>) => Msg | undefined)
+      | undefined
+  }
+  & ({} extends Props ? { readonly props?: Props | undefined } : { readonly props: Props })
+
+/**
+ * The options of `childMany`: the keys to bind, and the props, `onEmit` and
+ * `onFailure` of each child, which get its key.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export type ChildManyOptions<Props, Events, Msg, Tags extends string = never> =
+  & {
+    /** The keys to bind a child at. A key left out ends its child. */
+    readonly keys: Iterable<string>
+    /**
+     * Handle a child's events with a callback, or one handler per tag for tagged events, each given the
+     * child's key. Return a parent message to dispatch it, or `undefined` to ignore the event.
+     */
+    readonly onEmit?:
+      | ((event: Events, key: string) => Msg | undefined)
+      | BoundEmitHandlers<Events, Msg, Tags, [key: string]>
+      | undefined
+    /** Also tells the parent that the child at `key` failed. The failure stays in the child either way. */
+    readonly onFailure?:
+      | ((failure: AsyncResult.Failure<never, unknown>, key: string) => Msg | undefined)
+      | undefined
+  }
+  & ({} extends Props ? { readonly props?: ((key: string) => Props) | undefined }
+    : { readonly props: (key: string) => Props })
+
+// One handler per tag of a bound child's events, each given `Key` after the event. `Tags` are the
+// handlers' names, inferred: `Msg` is inferred from a mapped type's handlers only when its keys are a
+// type parameter. The tags left out are still required.
+type BoundEmitHandlers<Events, Msg, Tags extends string, Key extends ReadonlyArray<string>> =
+  [HandlerTag<Events>] extends [never] ? never
+    :
+      & { readonly [T in Tags]: (event: Extract<Events, { readonly _tag: T }>, ...key: Key) => Msg | undefined }
+      & {
+        readonly [T in Exclude<HandlerTag<Events>, Tags>]: (
+          event: Extract<Events, { readonly _tag: T }>,
+          ...key: Key
+        ) => Msg | undefined
+      }
+
+// The tags handlers take: none for events without a `_tag`, or with a wide one.
+type HandlerTag<Events> = [Events] extends [{ readonly _tag: string }]
+  ? [(tag: TagOf<Events>) => void] extends [(tag: string) => void] ? never : TagOf<Events>
+  : never
+
+/**
+ * Binds one child to the component whose `children` returns it, under the
+ * entry's name. Its view places it with `h.children.name()`.
+ *
+ * **When to use**
+ *
+ * Use when a child's state must outlive the view leaving it out: a tab, a
+ * wizard step, a panel a toggle hides, a preview that keeps playing. A child
+ * declared in the view with `Child(h, { ... })` unmounts once a render leaves
+ * it out, and its Model goes with it. Declare every other child in the view.
+ *
+ * **Details**
+ *
+ * `component` is a component with a view, a `Component.lazy` or a feature
+ * service. A headless component can't be bound. `options` are those of a
+ * call in the view, `key`, `props`, `onEmit` and `onFailure`, typed
+ * against the binding component's message. `fallback` and `slots` belong to
+ * each placement: `h.children.name({ fallback, slots })`.
+ *
+ * A bound child lives while its parent lives and its entry resolves to the
+ * same component and key. An entry that becomes `undefined`, `null` or
+ * `false` ends it, and one with a changed key starts it over. Its props and
+ * `onEmit` are the entry's latest, whether or not the view places it.
+ *
+ * While no view places it, it keeps its Model, query results,
+ * Subscriptions and Commands in flight, but its host nodes and the
+ * descendants its view declared go: scroll position, focus and what the
+ * user typed into an uncontrolled input are lost. Keep such a child placed
+ * inside a hidden element instead.
+ *
+ * A placement moved to another place in the same render keeps its nodes.
+ * Placing one child twice in one render fails the parent. The child resolves
+ * shared reads and Layers from its parent, not from where it's placed. A
+ * lazy child starts loading when it's bound, and a feature child waits for
+ * its Layer: until then a placement shows its `fallback`. Its requirements
+ * join the parent's, since it runs whether or not the view places it.
+ *
+ * **Example** (A preview that keeps playing while hidden)
+ *
+ * ```ts
+ * import { Component, UiSchema } from "effect/ui"
+ * import { Html } from "effect/ui/html"
+ * import { Schema } from "effect"
+ *
+ * declare const Preview: Component.Mountable<{ readonly url: string }, { readonly _tag: "Closed" }>
+ *
+ * const PageMessage = UiSchema.TaggedEnum({ ClickedToggle: {}, ClosedPreview: {} })
+ *
+ * export const Page = Html.component({
+ *   name: "Page",
+ *   model: Schema.Struct({ url: Schema.NullOr(Schema.String), shown: Schema.Boolean }),
+ *   message: PageMessage,
+ *   children: ($) => ({
+ *     preview: $.model.url !== null &&
+ *       Component.child(Preview, {
+ *         props: { url: $.model.url },
+ *         onEmit: { Closed: () => PageMessage.ClosedPreview() }
+ *       })
+ *   })
+ * }).make({
+ *   init: () => ({ url: null, shown: true }),
+ *   update: {
+ *     ClickedToggle: ($) => ({ ...$.model, shown: !$.model.shown }),
+ *     ClosedPreview: ($) => ({ ...$.model, url: null })
+ *   },
+ *   view: (h, model) =>
+ *     h.div(
+ *       h.button.on("click", PageMessage.ClickedToggle()).children("Toggle"),
+ *       model.shown && h.children.preview({ fallback: () => h.p("Loading…") })
+ *     )
+ * })
+ * ```
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.0
+ */
+export const child: <C extends Bindable, Msg = never, Tags extends HandlerTag<Bind<C>["e"]> = never>(
+  component: C,
+  ...options: {} extends Bind<C>["p"] ? [options?: ChildOptions<Bind<C>["p"], Bind<C>["e"], Msg, Tags>]
+    : [options: ChildOptions<Bind<C>["p"], Bind<C>["e"], Msg, Tags>]
+) => BoundOf<C, Msg> = (component: unknown, options?: object) => boundRun.child(component, options ?? {}) as any
+
+/**
+ * Binds a child at each of `keys` to the component whose `children` returns
+ * it, under the entry's name. Its view places one with
+ * `h.children.name(key)`.
+ *
+ * **When to use**
+ *
+ * Use when a set of children must outlive the view leaving them out, such as
+ * the open documents of an editor's tabs, where only the active one is shown.
+ *
+ * **Details**
+ *
+ * Each key is one child, with the lifetime of a `Component.child`: it lives
+ * while the parent lives and `keys` lists it, and starts over when the entry
+ * resolves to another component. `props`, `onEmit` and `onFailure` get the
+ * child's key. A placer called with a key that isn't bound returns `null`.
+ *
+ * **Example** (Editor tabs that keep each document's state)
+ *
+ * ```ts
+ * import { Component } from "effect/ui"
+ *
+ * declare const NoteEditor: Component.Mountable<{ readonly note: string }, { readonly _tag: "Saved" }>
+ * declare const open: Readonly<Record<string, string>>
+ *
+ * // In `children`:
+ * const editors = Component.childMany(NoteEditor, {
+ *   keys: Object.keys(open),
+ *   props: (key) => ({ note: open[key]! }),
+ *   onEmit: (_event, key) => ({ _tag: "Saved" as const, id: key })
+ * })
+ * // In the view: h.children.editors(active, { fallback: () => h.p("Loading…") })
+ * ```
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.0
+ */
+export const childMany: <C extends Bindable, Msg = never, Tags extends HandlerTag<Bind<C>["e"]> = never>(
+  component: C,
+  options: ChildManyOptions<Bind<C>["p"], Bind<C>["e"], Msg, Tags>
+) => BoundManyOf<C, Msg> = (component: unknown, options: object) => boundRun.childMany(component, options) as any

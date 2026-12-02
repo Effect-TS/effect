@@ -182,10 +182,15 @@ export interface HostMount<Node> {
  * `hydration` lets the renderer read nodes a server rendered, so a
  * hydrating mount adopts them. A host without it builds every node fresh.
  *
- * `createContainer` holds a kept child's nodes outside the document. The
- * child's last parent, when known, lets it preserve the namespace for updates.
- * The container is never inserted. A host without it fails the author of a
- * child it keeps.
+ * `visible`, if given, says whether the host shows `node`: `false` when it
+ * or an ancestor is hidden, or it's off the host's tree. Key and paste
+ * Subscriptions skip an instance whose first node it hides. A host without
+ * it shows every placed node.
+ *
+ * `fits`, if given, says whether `node`, made under another parent, can move
+ * under `parent` as it is: `false` for an HTML element moving into an SVG
+ * one. A bound child moved where its nodes don't fit is drawn again there,
+ * keeping its Model. A host without it moves every node.
  *
  * `events`, if given, has the host read an element's events from the
  * renderer when an event fires, so the host stores nothing per element and
@@ -280,8 +285,9 @@ export interface Host<Node> {
     | undefined
   readonly commit?: (() => void) | undefined
   readonly head?: ((head: any) => void) | undefined
+  readonly visible?: ((node: Node) => boolean) | undefined
+  readonly fits?: ((parent: Node, node: Node) => boolean) | undefined
   readonly hydration?: Hydration<Node> | undefined
-  readonly createContainer?: ((parent?: Node | undefined) => Node) | undefined
   readonly removeChildren?:
     | ((parent: Node, nodes: ReadonlyArray<Node>) => void)
     | undefined
@@ -789,7 +795,7 @@ export interface Instance {
  * its nearest rendered ancestor, found with `Host.parentOf`.
  *
  * Returns `undefined` for the container, nodes outside it, nodes of a nested
- * root, nodes of parked `keepAlive` children, removed nodes, and every node
+ * root, nodes of unplaced bound children, removed nodes, and every node
  * once the root has closed. Without a `MessageLog`, instances are
  * unnumbered, so it always returns `undefined`.
  *

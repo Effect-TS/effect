@@ -304,30 +304,9 @@ export type MountHint =
  * key changes, and the parent's optional `onFailure` is also messaged.
  *
  * A child dropped from the view unmounts, and its Model goes with it. A
- * child written inside `h.keepAlive` with the `s` it passes is kept instead,
- * so the user finds it as they left it: a hidden tab with a half-filled form,
- * a wizard step, a row a filter hides. Keeping is decided where the child is
- * written: `h.keepAlive((s) => Profile(s, { key: "profile" }))`. A component
- * can require callers to use `s` by setting `keepAlive: true` in its definition.
- * Without that option, callers can choose `h` or `s`. A kept child
- * belongs to the component whose view called `h.keepAlive`, its author. Its
- * path is `Name[key]` under the author wherever the view puts it, so moving
- * it to another element or into another child's slot keeps the instance.
- *
- * While no view writes it, the runtime keeps its nodes out of the document,
- * and the child keeps its Model, its Commands in flight, its Subscriptions
- * and what the user typed into its inputs. It still gets `$.send` and query
- * results, and its events reach the author's `update` through the `onEmit`
- * of the last render that placed it. It contributes no head entries and no
- * reports to `collects`, a ref lookup inside it finds nothing, and its
- * element mounts stop until it's written again. The log records `Kept` and
- * `Drawn`. Saved state, from the server or a history entry, holds a kept
- * child's Model, and the child takes it once it's written again.
- *
- * Without a predicate it lives as long as its author. With one,
- * `h.keepAlive(({ key, model }) => key in model.rows, (s) => ...)`, the runtime
- * asks the predicate about each live child on every render of the author and
- * ends the child once it says no.
+ * child that must outlive the view leaving it out, such as a hidden tab, is
+ * bound with `children` on `Component.define` instead, and placed with
+ * `h.children`: see `Component.child`.
  *
  * **Gotchas**
  *
@@ -341,22 +320,6 @@ export type MountHint =
  * declared them: `cond ? Listbox(h, { props: a }) : Listbox(h, { props: b })`
  * keeps the Model when `cond` changes, and `init` doesn't run again. Key each
  * branch when the component's Model holds state that shouldn't carry over.
- *
- * A kept child costs what a shown one does. Its Subscriptions keep running,
- * so gate one on the Model when it should pause. OpenTUI's key and paste
- * Subscriptions skip it. A dialog or popover open inside it closes when it's
- * kept. Focus inside it is lost in the browser, and OpenTUI gives it back
- * when the child is written again. A host without `createContainer` fails
- * the author of a kept child. The props and `onEmit` it has are those of
- * the last render that placed it: write it inside a `hidden` element
- * instead when it needs fresh ones.
- *
- * Every component called with `s` is kept, so a child of an `h.keepAlive`
- * block that should unmount is called with `h`. A child whose call changes
- * from `h` to `s` from one render to the next keeps its instance, and is
- * kept from then on. Changed back, it's an ordinary child again. One
- * component written with `h` and with `s` at one key in one render is one
- * path claimed twice, which fails the author.
  *
  * @stability unstable
  * @category models
@@ -389,11 +352,8 @@ export interface Child<out Msg, out R = never> {
   readonly view: ((parts: any) => Content<Msg, any>) | undefined
   /** What the parent passed for each of the child's slots. */
   readonly slots: Readonly<Record<string, Input<any, any>>> | undefined
-  /**
-   * Set when the child is written with the `s` of `h.keepAlive`: the block's
-   * predicate, or `true` for a block without one.
-   */
-  readonly alive?: ((input: any) => boolean) | true | undefined
+  /** Set on a child placed with `h.children`: the runtime of its binding. */
+  readonly bound?: unknown
   /** The headless instance that declared the child with `p.child`, which takes its events and failures. */
   readonly owner?: Owner | undefined
   /** Phantom: the child's requirements surface in its parent's. */
@@ -459,79 +419,6 @@ export declare namespace Child {
         ) => Msg | undefined
       }
     : never
-
-  /**
-   * The options a component call takes: `Options`, with the key checked
-   * against the `h.keepAlive` block when the call is given its `s`. `K` is
-   * the key as written, and `Ends` is `true` in a block with a predicate,
-   * and `never` for a call given `h`. In a block without a predicate, the
-   * key's type must be a literal, so the source fixes how many children the
-   * block can keep.
-   *
-   * @category models
-   * @since 4.2.0
-   */
-  export type KeepAliveOptions<Props, Events, Msg, K, Ends extends boolean> =
-    & {
-      /** The child's identity among its parent's children of one component, or a kept child's among its author's. The empty string by default. */
-      readonly key?: KeepAliveKey<K, Ends> | undefined
-      /**
-       * Handle the child's events with a callback, or supply one handler per tag for tagged events.
-       * Return a parent message to dispatch it, or `undefined` to ignore the event.
-       */
-      readonly onEmit?:
-        | ((events: Events) => Msg | undefined)
-        | EmitHandlers<Events, Msg>
-        | undefined
-      /** Also tells the parent that the child failed. The failure stays in the child either way. */
-      readonly onFailure?:
-        | ((failure: AsyncResult.Failure<never, unknown>) => Msg | undefined)
-        | undefined
-    }
-    & ({} extends Props ? { readonly props?: Props | undefined }
-      : { readonly props: Props })
-}
-
-type KeepAliveKey<K, Ends extends boolean> = [Ends] extends [true] ? K
-  : true extends WideKey<K> ? KeepAliveKeyHint
-  : K
-
-type WideKey<K> = K extends string ? {} extends Record<K, 1> ? true : false
-  : false
-
-/**
- * The type a key takes when it needs a predicate, so the error names the fix.
- *
- * @stability unstable
- * @category models
- * @since 4.2.0
- */
-export type KeepAliveKeyHint =
-  "A keep-alive child whose key isn't a literal needs a predicate that says when it ends: h.keepAlive(($) => ..., (s) => ...)"
-
-/**
- * `s`, what `h.keepAlive` gives its content: `h`, marked as written in an
- * `h.keepAlive` block. A component called with it is kept alive. `Ends` is
- * `true` in a block with a predicate. A function that takes `s` types it
- * `KeepAlive<Msg, true>` to write children whose keys aren't literals,
- * `KeepAlive<Msg, false>` for a block without a predicate, or
- * `KeepAlive<Msg>` for either, where keys must be literals.
- *
- * **Gotchas**
- *
- * Every component called with `s` is kept, so pass `h` to any child in the
- * block that shouldn't be. A headless component, or a feature's `render`,
- * takes `s` as it takes `h`, and its child isn't kept. A function whose
- * parameter is typed `View.Helper` drops the brand: a component it calls with
- * the `s` it's handed is kept, with no check on its key.
- *
- * @stability unstable
- * @category models
- * @since 4.2.0
- */
-export interface KeepAlive<Msg, out Ends extends boolean = boolean> extends HelperBase<Msg, unknown> {
-  /** Phantom: the brand only `h.keepAlive` gives. */
-  readonly "~keepAlive": Ends
 }
 
 type EventTag<Events> = Events extends { readonly _tag: infer T extends string } ? T
@@ -2399,11 +2286,6 @@ class HelperImpl<Msg, Props> implements Helper<Msg, Props> {
     }
     lazies.used++
     return node
-  }
-  keepAlive(this: any, alive: any, content?: any): unknown {
-    const s = Object.create(this)
-    s["~alive"] = content ? alive : true
-    return (content ?? alive)(s)
   }
   isRunning(command: Command.Definition.Any, group?: unknown): boolean {
     return this.runningFn(

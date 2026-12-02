@@ -1,5 +1,8 @@
-import { Effect, Schema } from "effect"
-import { Route, Router, RouterStack } from "effect/ui"
+import { it as effectIt } from "@effect/vitest"
+import { Array as Arr, Effect, Schema } from "effect"
+import { Component, Head, Route, Router, RouterStack } from "effect/ui"
+import { Html, HtmlHead, HtmlServer } from "effect/ui/html"
+import { TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "vitest"
 
 const AppRoute = Route.union({
@@ -52,5 +55,109 @@ describe("RouterStack.layer", () => {
     const start = AppRoute.Person({ params: { id: 2 } })
     assert.deepStrictEqual(await Effect.runPromise(visit), start)
     assert.deepStrictEqual(await Effect.runPromise(visit), start)
+  })
+})
+
+type Stack = RouterStack.Stack<typeof AppRoute.Type>
+
+const stackOf = (ids: Arr.NonEmptyReadonlyArray<number>): Stack =>
+  Arr.map(ids, (id, index) => ({
+    id: index,
+    route: id === 0 ? AppRoute.Home() : AppRoute.Person({ params: { id } })
+  }))
+
+const titleOf = (route: typeof AppRoute.Type) => route._tag === "Home" ? "Home" : `Person ${route.params.id}`
+
+describe("RouterStack.Screens", () => {
+  effectIt.effect(
+    "draws every entry, keeps a covered one's Model, and takes the head from the top one",
+    () =>
+      Effect.gen(function*() {
+        let inits = 0
+        const Page = Component.define({
+          name: "Page",
+          props: Schema.Struct({ title: Schema.String }),
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => {
+            inits++
+            return null
+          },
+          update: ($) => $.model,
+          head: ({ props }) => [Head.title(props.title)],
+          view: (h) => h.text(h.props.title)
+        })
+        const App = Component.define({
+          name: "App",
+          model: Schema.NonEmptyArray(Schema.Number),
+          message: Schema.NonEmptyArray(Schema.Number)
+        }).make({
+          init: () => [0],
+          update: (_, ids) => ids,
+          view: (h, ids) =>
+            h.el(
+              "main",
+              RouterStack.Screens(h, {
+                entries: stackOf(ids),
+                screen: (s, { route }, covered) =>
+                  s.el("section").attr("hidden", covered ? "" : undefined).children(
+                    Page(s, { key: "page", props: { title: titleOf(route) } })
+                  )
+              })
+            )
+        })
+        const root = yield* TestHost.mount(App, {})
+        yield* TestHost.settle
+        assert.strictEqual(root.head().title, "Home")
+        root.send([0, 1])
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "HomePerson 1")
+        assert.strictEqual(root.head().title, "Person 1")
+        root.send([0])
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "Home")
+        assert.strictEqual(root.head().title, "Home")
+        assert.strictEqual(inits, 2)
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+  )
+
+  it("leaves a covered screen's HTML head entries out", async () => {
+    const Page = Html.component({
+      name: "Page",
+      props: Schema.Struct({ title: Schema.String }),
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      head: ({ props }) => [
+        Head.title(props.title),
+        HtmlHead.meta({ name: "description", content: props.title }),
+        HtmlHead.bodyClass(props.title === "Home" ? "home" : "person")
+      ],
+      view: (h) => h.p(h.props.title)
+    })
+    const App = Html.component({
+      name: "App",
+      model: Schema.Null,
+      message: Schema.Never
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) =>
+        h.main(RouterStack.Screens(h, {
+          entries: stackOf([0, 1]),
+          screen: (s, { route }, covered) =>
+            s.el("section").attr("hidden", covered ? "" : undefined).children(
+              Page(s, { key: "page", props: { title: titleOf(route) } })
+            )
+        }))
+    })
+    const rendered = await Effect.runPromise(HtmlServer.renderToHtml(App, {}))
+    assert.include(rendered.head, "<title data-eui>Person 1</title>")
+    assert.include(rendered.head, "content=\"Person 1\"")
+    assert.notInclude(rendered.head, "Home")
+    assert.include(rendered.html, "Home")
   })
 })

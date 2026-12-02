@@ -226,7 +226,7 @@ const ancestors = (
   return out
 }
 
-/** In a tree a root renders, not removed or parked. */
+/** In a tree a root renders, not removed. */
 const isAttached = (element: TestHost.TestElement): boolean => {
   let at = element
   while (at.parent !== undefined) at = at.parent

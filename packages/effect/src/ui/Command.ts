@@ -2069,11 +2069,11 @@ export {
    * (`console.warn` by default). `TestHost.settle` and Play tests fail unless the
    * problem is consumed with `expectProblem`.
    *
-   * Use `h.keepAlive` and call the child with `s`, or issue Commands from a
-   * component that stays mounted. For a headless child, keep a component with
-   * a view around it instead.
+   * Bind the child with `children` on `Component.define` and place it with
+   * `h.children`, or issue Commands from a component that stays mounted. For
+   * a headless child, bind a component with a view around it instead.
    *
-   * Nothing is reported for a keep-alive child, for children a keyed
+   * Nothing is reported for a bound child, for children a keyed
    * `Component.provide` remounts, or for a mount in a later flush. Production
    * builds never report it.
    *

@@ -186,14 +186,13 @@ const bridge = (
   },
   insert: (parent, node, before) => host.insertBefore(parent, node, before ?? undefined),
   remove: (_parent, node) => host.remove(node),
-  createContainer: host.createContainer === undefined
-    ? undefined
-    : (parent) => host.createContainer!(parent),
   parentOf: (node) => host.parentOf(node),
   nextOf: (node) => host.nextOf(node) ?? null,
   commit: host.commit === undefined ? undefined : () => host.commit!(),
   controlled: host.controlled.size === 0 ? undefined : host.controlled,
   runsMounts: host.runsMounts,
+  visible: host.visible === undefined ? undefined : (node) => host.visible!(node),
+  fits: host.fits === undefined ? undefined : (parent, node) => host.fits!(parent, node),
   head: ownsHead && host.head !== undefined
     ? (head) => host.head!(head)
     : undefined,
@@ -885,8 +884,8 @@ const findIn = (
     ? undefined
     : findInRec(inst.rendered, born, numberOf)
   if (found !== undefined) return found
-  for (const entry of inst.kept?.children() ?? []) {
-    const found = findIn(entry.inst, born, numberOf)
+  for (const child of Kernel.unplaced(inst)) {
+    const found = findIn(child, born, numberOf)
     if (found !== undefined) return found
   }
   return undefined
@@ -920,11 +919,9 @@ export const pendingFetches = (root: Root): ReturnType<queryCore.Cache["pending"
     const cell = inst.env.ctx && Context.getOrUndefined(inst.env.ctx, queryCore.CacheKey)
     if (cell !== undefined) caches.add(queryCore.loaded!.internals(cell as never))
     if (inst.rendered !== undefined) visitRec(inst.rendered)
-    if (inst.kept !== undefined) {
-      for (const entry of inst.kept.children()) {
-        if (entry.rec === undefined) visit(entry.inst)
-      }
-      for (const rec of inst.kept.parked()) visitRec(rec)
+    // A placed bound child is reached through the view.
+    for (const entry of inst.bound?.entries.values() ?? []) {
+      if (entry.inst !== undefined && entry.placed === undefined) visit(entry.inst)
     }
   }
   const visitRec = (rec: Kernel.Rec): void => {
@@ -949,6 +946,10 @@ const pendingOf = (
     }
   }
   if (inst.rendered !== undefined) pendingIn(inst.rendered, out)
+  // A placed bound child is reached through the view.
+  for (const entry of inst.bound?.entries.values() ?? []) {
+    if (entry.inst !== undefined && entry.placed === undefined && !entry.inst.closed) pendingOf(entry.inst, out)
+  }
   return out
 }
 
@@ -963,13 +964,16 @@ const loadsOf = (root: Kernel.Instance): Array<Load> => {
   // Stack entries are (mount path, Rec) pairs.
   const todo: Array<any> = []
   const enter = (inst: Kernel.Instance) => {
-    if (inst.kept !== undefined) {
-      const parked = inst.kept.parked()
-      for (let index = parked.length - 1; index >= 0; index--) {
-        todo.push(inst.path, parked[index])
+    if (inst.rendered !== undefined) todo.push(inst.path, inst.rendered)
+    // A bound child loads whether or not a view places it.
+    for (const entry of inst.bound?.entries.values() ?? []) {
+      const view = entry.home.v as View.Child<any, any>
+      if (lazy.isLazy(view.component) && lazy.stateOf(view.component)._tag === "Loading") {
+        out.push({ path: inst.path + "/" + segment(view), name: childName(view.component) })
+      } else if (entry.inst !== undefined && entry.placed === undefined && !entry.inst.closed) {
+        enter(entry.inst)
       }
     }
-    if (inst.rendered !== undefined) todo.push(inst.path, inst.rendered)
   }
   enter(root)
   while (todo.length > 0) {
@@ -984,11 +988,9 @@ const loadsOf = (root: Kernel.Instance): Array<Load> => {
     if (view._tag === "Outlet") {
       under = rec.inst.path + "/" + slotSegment(view.name)
     } else if (
-      view._tag === "Child" && lazy.isLazy(view.component) &&
+      view._tag === "Child" && view.bound === undefined && lazy.isLazy(view.component) &&
       lazy.stateOf(view.component)._tag === "Loading"
     ) {
-      // A kept child mounts under its holder.
-      if (view.alive !== undefined) under = rec.inst.path
       out.push({
         path: under + "/" + segment(view),
         name: childName(view.component)

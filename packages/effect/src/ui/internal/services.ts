@@ -305,8 +305,8 @@ export interface OnServer {
  * way. A source that calls user code, such as `HtmlSubscription.onDocument`'s
  * handler, does so inside `enter`, so a stale declaration never runs.
  *
- * `drawn` is `false` while the instance, or a component above it, is a
- * kept child that isn't drawn.
+ * `drawn` is `false` while the instance, or a component above it, isn't
+ * placed, or while the host's `visible` hides the instance's first node.
  *
  * `Router.subscription` uses it, so a navigation reaches the root inside the
  * flush whose Command made it.

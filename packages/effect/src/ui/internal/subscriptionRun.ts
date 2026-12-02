@@ -21,11 +21,12 @@ interface Running {
   attached: ReturnType<NonNullable<services.Direct[typeof services.direct]>>
 }
 
+// Placed up to the root, and the host shows its first node.
 const drawn = (inst: Kernel.Instance): boolean => {
-  for (let at = inst; at.parent !== undefined; at = at.parent) {
-    if (at.parent.kept?.drawn(at) === false) return false
+  for (let at: Kernel.Instance | undefined = inst; at !== undefined; at = at.parent) {
+    if (at.rendered === undefined) return false
   }
-  return true
+  return inst.tree.host.visible?.(Kernel.nodeOf(inst.rendered!)) ?? true
 }
 
 const runningOf = new WeakMap<Kernel.Instance, Map<string, Running>>()

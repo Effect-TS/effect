@@ -324,8 +324,13 @@ const readsOf = (inst: Kernel.Instance) =>
 // oxlint-disable-next-line effect/no-unused-internal
 export const rendered = (inst: Kernel.Instance): void => {
   const ran = states.get(inst)?.reads
-  if (ran !== undefined && !sameRecord(ran, readsOf(inst)!)) sync(inst)
+  if (ran === undefined || sameRecord(ran, readsOf(inst)!)) return
+  sync(inst)
+  rebind(inst)
 }
+
+// `children` reads the queries, which changed without an update.
+const rebind = (inst: Kernel.Instance): void => (inst.component as Kernel.Runnable)["~bound"]?.(inst)
 
 const watch = (
   inst: Kernel.Instance,
@@ -609,6 +614,7 @@ const writeResult = (
   } else {
     Kernel.markDirty(inst)
     follows(inst, state)
+    rebind(inst)
   }
   if (entry.onChange === undefined || inst.closed) return
   let message: unknown
