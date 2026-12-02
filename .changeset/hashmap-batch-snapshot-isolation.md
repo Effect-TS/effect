@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Ensure finalized `HashMap` snapshots remain isolated from subsequent updates and removals on their source batch, including when custom key equality forks, finalizes, or writes to the source during a write.
+Keep finalized `HashMap` snapshots unchanged after later updates or removals in the source batch. Also preserve snapshots and completed writes when custom key equality forks, finalizes, or writes to that batch.

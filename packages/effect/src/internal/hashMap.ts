@@ -132,7 +132,7 @@ const makeWriteState = <K, V>(map: HashMapImpl<K, V>): WriteState<K, V> => ({
   modified: false
 })
 
-// Key equality can write to the map. A write that observes this restarts.
+// Retry after a write from key equality so its changes are preserved.
 const isStale = <K, V>(state: WriteState<K, V>): boolean => state.map._version !== state.version
 
 const entryHash = (key: unknown, value: unknown): number => Hash.combine(Hash.hash(key), Hash.hash(value))
@@ -168,7 +168,7 @@ abstract class Node<K, V> {
     key: K
   ): Node<K, V> | undefined
 
-  // Key equality runs before any node is edited, so the map's live token decides ownership.
+  // Key equality may fork or finalize the map, so check its current edit token.
   canEdit(state: WriteState<K, V>): boolean {
     return this.edit !== undefined && this.edit === state.map._edit
   }
@@ -402,7 +402,6 @@ class CollisionNode<K, V> extends Node<K, V> {
       state.sizeChanged = true
       state.modified = true
       const edit = state.map._edit
-      // Need to merge this collision node with new leaf
       return mergeLeaves(
         edit,
         shift,
@@ -413,7 +412,6 @@ class CollisionNode<K, V> extends Node<K, V> {
       )
     }
 
-    // Same hash - update or add to collision list
     for (let i = 0; i < this.entries.length; i++) {
       const eq = Equal_.equals(this.entries[i][0], key)
       if (isStale(state)) {
@@ -557,7 +555,6 @@ class IndexedNode<K, V> extends Node<K, V> {
     const idx = index(this.bitmap, bit)
 
     if ((this.bitmap & bit) !== 0) {
-      // Existing child - update it
       const child = this.children[idx]
       const newChild = child.set(state, shift + SHIFT, hash, key, value)
       if (isStale(state) || !state.modified) {
@@ -577,7 +574,6 @@ class IndexedNode<K, V> extends Node<K, V> {
       newChildren[idx] = newChild
       return new IndexedNode(state.map._edit, this.bitmap, newChildren)
     } else {
-      // New child - insert
       state.sizeChanged = true
       state.modified = true
       const edit = state.map._edit
@@ -1106,6 +1102,7 @@ export const size = <K, V>(self: HashMap<K, V>): number => (self as HashMapImpl<
 /** @internal */
 export const beginMutation = <K, V>(self: HashMap<K, V>): HashMap<K, V> => {
   const impl = self as HashMapImpl<K, V>
+  // Neither batch may edit the nodes they now share.
   if (impl._edit !== undefined) {
     impl._edit = Symbol()
   }

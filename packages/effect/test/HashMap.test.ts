@@ -707,7 +707,7 @@ describe("HashMap", () => {
     })
 
     it("keeps finalized nested snapshots isolated from later batch updates and removals", async () => {
-      // Uninterrupted batch reuses its owned leaf; forking revokes ownership
+      // Forking must revoke ownership without disabling later in-place edits.
       const leafBatch = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
       const leafKey = new FixedHashKey("leaf", 1)
       HashMap.set(leafBatch, leafKey, 1)
@@ -724,7 +724,7 @@ describe("HashMap", () => {
       assert.strictEqual(HashMap.size(leafSnap), 1)
       assert.deepStrictEqual(HashMap.get(leafSnap, leafKey), Option.some(2))
 
-      // Dual module copies still isolate snapshots when one copy forks another's batch
+      // Separate module copies must not issue matching edit tokens.
       const copyA = "../src/internal/hashMap.ts?copyA"
       const copyB = "../src/internal/hashMap.ts?copyB"
       const HashMapA: typeof HashMap = await import(copyA)
@@ -736,7 +736,7 @@ describe("HashMap", () => {
       assert.strictEqual(HashMapA.size(crossSnap), 1)
       assert.deepStrictEqual(HashMapA.get(crossSnap, "x"), Option.some(1))
 
-      // Collision, indexed, and array nodes (> 16 buckets)
+      // More than 16 hash buckets force an array node.
       const source = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
       const colA = new FixedHashKey("colA", 0)
       const colB = new FixedHashKey("colB", 0)
@@ -834,7 +834,6 @@ describe("HashMap", () => {
       const reentrantKey = new FixedHashKey("reentrant", 99)
       const lookup = new FixedHashKey("k1", 7)
 
-      // Reentrant write + fork during set
       {
         const source = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
         let fired = false
@@ -858,7 +857,6 @@ describe("HashMap", () => {
         assert.deepStrictEqual(HashMap.get(source, k2), Option.some(2))
       }
 
-      // Reentrant write + finalize during remove
       {
         const source = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
         let fired = false
@@ -880,7 +878,7 @@ describe("HashMap", () => {
         assert.deepStrictEqual(HashMap.get(result, reentrantKey), Option.some(42))
       }
 
-      // Divergent reentrant writes throw cleanly while preserving completed writes
+      // Every retry triggers another write; the retry limit must preserve completed writes.
       {
         const source = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
         let active = true
