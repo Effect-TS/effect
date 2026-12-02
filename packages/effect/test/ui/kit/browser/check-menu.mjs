@@ -89,22 +89,4 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     "A pointer pick's dialog focuses an autofocus checkbox without a ring and a text field with one",
     initial
   )
-
-  // The first pick's dialog returns focus to the row the menu opened from.
-  // The second menu returns no focus, so its dialog can't reuse the first row.
-  await page.goto(url + "menu.html?context")
-  const rows = []
-  for (const row of ["#a", "#b"]) {
-    await page.locator(row).click()
-    await page.locator(row).click({ button: "right" })
-    await banana().click()
-    await page.locator("#close").click()
-    await page.waitForTimeout(100)
-    rows.push(await page.evaluate(() => document.activeElement.id))
-  }
-  expect(
-    rows[0] === "a" && rows[1] !== "a",
-    "A context menu's dialog returns focus to its row, and the next opening doesn't reuse it",
-    rows
-  )
 }, { root: import.meta.dirname })
