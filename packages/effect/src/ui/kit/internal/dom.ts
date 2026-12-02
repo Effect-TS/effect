@@ -306,12 +306,22 @@ export const focusFinal = (
     const from = activeOf(root)
     focusWith(back, safeRing(back, ringFor(method, from)))
     // A modal dialog opened in the same render already made the page inert.
-    if (from !== null && from !== back && activeOf(root) === from) {
+    // Other failures, such as a disabled target, have no dialog to return focus.
+    if (from !== null && from !== back && activeOf(root) === from && inInert(back)) {
       const blocked = blockedReturns.get(from)
-      if (blocked?.opening === openings) blocked.backs.push(back)
-      else blockedReturns.set(from, { opening: openings, backs: [back] })
+      if (blocked?.opening !== openings) {
+        blockedReturns.set(from, { opening: openings, backs: [back] })
+      } else if (!blocked.backs.includes(back)) blocked.backs.push(back)
     }
   }
+}
+
+// Also across shadow roots, which `closest` doesn't leave.
+const inInert = (element: Element): boolean => {
+  for (let at: Node | null = element; at !== null; at = composedParent(at)) {
+    if (isElement(at) && at.hasAttribute("inert")) return true
+  }
+  return false
 }
 
 // Where `focusFinal` sent focus from an element but couldn't move it, during
