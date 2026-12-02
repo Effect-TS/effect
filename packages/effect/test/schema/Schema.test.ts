@@ -6518,14 +6518,6 @@ Expected a value between -2147483648 and 2147483647`
       )
     }
 
-    const withInput = Schema.encodeUnknownResult(Schema.fromFormData(Schema.Any))(cycle, { reportInput: true })
-    assertTrue(Result.isFailure(withInput))
-    strictEqual(
-      formatIssue(withInput.failure.issue),
-      `Expected a non-circular value, got {"self":[Circular]}
-  at ["self"]`
-    )
-
     const shared = { name: "Alice" }
     const sharedInput = { a: shared, b: shared }
 

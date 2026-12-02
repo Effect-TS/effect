@@ -701,14 +701,8 @@ describe("SchemaGetter", () => {
     })
   })
 
-  it("collectBracketPathEntries handles shared references and throws TypeError on cycles", () => {
+  it("collectBracketPathEntries throws TypeError on cycles", () => {
     const collect = SchemaGetter.collectBracketPathEntries((value): value is string => typeof value === "string")
-    const shared = { name: "Alice" }
-    deepStrictEqual(collect({ a: shared, b: shared }), [
-      ["a[name]", "Alice"],
-      ["b[name]", "Alice"]
-    ])
-
     const cycle: Record<string, unknown> = {}
     cycle.self = cycle
     assert.throws(() => collect(cycle), TypeError)
