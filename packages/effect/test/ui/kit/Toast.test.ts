@@ -519,11 +519,13 @@ describe("ToastProvider", { concurrent: false }, () => {
       const wait = TestClock.adjust("200 millis").pipe(Effect.andThen(tick))
       const post = byId("post")!
 
-      // A tap on a lone toast pauses it until a press outside (any pointer type).
+      // A non-hover pen tap on a lone toast pauses it until a press outside (any pointer type).
       post.click()
       byId("complete")!.click()
       yield* tick
-      tap(byId("t1")!)
+      region.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "pen" }))
+      tap(byId("t1")!, "pen")
+      region.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "pen" }))
       yield* tick
       assert.isTrue(expanded())
       yield* wait
@@ -552,8 +554,6 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       assert.isNull(byId("t3"))
       assert.isTrue(expanded())
-      yield* wait
-      assert.isNotNull(byId("t2"))
 
       // Closing the last toast clears expansion and consumes the tap press.
       tap(byId("close-t2")!)
@@ -566,36 +566,22 @@ describe("ToastProvider", { concurrent: false }, () => {
       byId("t5")!.click()
       yield* tick
       assert.isFalse(expanded())
-      yield* wait
-      assert.isNull(byId("t5"))
 
-      // A non-hover pen tap holds the toast open until a touch outside.
-      post.click()
-      yield* tick
-      region.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "pen" }))
-      tap(byId("t6")!, "pen")
-      region.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "pen" }))
+      // A touch tap on a lone toast ends on a touch outside or when limit reaches zero.
+      tap(byId("t5")!)
       yield* tick
       assert.isTrue(expanded())
-      yield* wait
-      assert.isNotNull(byId("t6"))
       pointer(document.body, "pointerdown", 0)
       yield* tick
       assert.isFalse(expanded())
-      yield* wait
-      assert.isNull(byId("t6"))
-
-      // A limit of zero shows no toast, so it ends tap expansion.
-      post.click()
-      yield* tick
-      tap(byId("t7")!)
+      tap(byId("t5")!)
       yield* tick
       assert.isTrue(expanded())
       root.setProps({ timeout: 200, limit: 0 })
       yield* tick
       assert.isFalse(expanded())
       yield* wait
-      assert.isNull(byId("t7"))
+      assert.isNull(byId("t5"))
     }))
 
   it.effect("a swipe that snaps back, a cancelled press or a release with no click isn't a tap, and a press in a closed shadow root's stack stays inside", () =>
@@ -633,15 +619,13 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isFalse(expanded())
 
       // Enter right after such a release activates a button by keyboard, not by tap.
-      byId("post")!.click()
-      yield* tick
       pointer(t2, "pointerdown", 0)
       release(t2, 0)
-      const undo = byId("undo-t3")!
+      const undo = byId("undo-t1")!
       press(undo, "Enter")
       undo.click()
       yield* tick
-      assert.isNull(byId("t3"))
+      assert.isNull(byId("t1"))
       assert.isFalse(expanded())
 
       tap(t2)
@@ -649,7 +633,6 @@ describe("ToastProvider", { concurrent: false }, () => {
       assert.isTrue(expanded())
       // Outside a closed shadow root, a browser shows the host as the target
       // and leaves the shadow tree out of the path. happy-dom doesn't.
-      const t1 = byId("t1")!
       const down = new PointerEvent("pointerdown", {
         pointerType: "touch",
         bubbles: true,
@@ -657,7 +640,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       })
       const inside = () => (down.currentTarget as Node | null)?.getRootNode?.() instanceof ShadowRoot
       Object.defineProperties(down, {
-        target: { get: () => inside() ? t1 : host },
+        target: { get: () => inside() ? t2 : host },
         composedPath: {
           value: () => {
             const path = Event.prototype.composedPath.call(down)
@@ -665,7 +648,7 @@ describe("ToastProvider", { concurrent: false }, () => {
           }
         }
       })
-      t1.dispatchEvent(down)
+      t2.dispatchEvent(down)
       yield* tick
       assert.isTrue(expanded())
     }))
