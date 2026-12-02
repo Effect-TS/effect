@@ -6920,6 +6920,36 @@ export function isTrimmed(annotations?: Annotations.Filter) {
     }
   )
 }
+
+/**
+ * Checks for at least one non-whitespace character, preserving the string
+ * unchanged, including leading and trailing whitespace.
+ *
+ * **When to use**
+ *
+ * Use when free-form text is required. To also forbid surrounding whitespace,
+ * combine {@link isNonEmpty} with {@link isTrimmed} instead.
+ *
+ * **Details**
+ *
+ * Rejects empty and whitespace-only strings using the same whitespace semantics
+ * as `String.hasNonWhitespace`. Supports JSON Schema pattern output and arbitrary
+ * generation through {@link isPattern}.
+ *
+ * @stability unstable
+ * @category validation
+ * @since 4.3.0
+ */
+export function isNonBlank(annotations?: Annotations.Filter) {
+  return isPattern(Str.NON_WHITESPACE_REGEXP, {
+    expected: "a string with at least one non-whitespace character",
+    representation: {
+      id: "effect/schema/isNonBlank",
+      payload: null
+    },
+    ...annotations
+  })
+}
 /**
  * Validates that a string contains no unpaired UTF-16 surrogates.
  *

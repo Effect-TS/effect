@@ -10884,6 +10884,23 @@ describe("Check", () => {
     )
   })
 
+  it("isNonBlank", async () => {
+    const schema = Schema.String.check(Schema.isNonBlank())
+    const asserts = new TestSchema.Asserts(schema)
+
+    if (verifyGeneration) {
+      asserts.arbitrary().verifyGeneration()
+    }
+
+    const decoding = asserts.decoding()
+    await decoding.succeed(" text ")
+    await decoding.succeed("hello\n")
+    await decoding.succeed("\u200b")
+    const message = "Expected a string with at least one non-whitespace character"
+    await decoding.fail("", message)
+    await decoding.fail(" \t\r\n\u00a0\u2028\ufeff", message)
+  })
+
   it("isAscii", async () => {
     const schema = Schema.String.check(Schema.isAscii())
     const asserts = new TestSchema.Asserts(schema)
