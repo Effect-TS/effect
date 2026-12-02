@@ -5,6 +5,7 @@
  *
  * @internal
  */
+import * as Cause from "../../Cause.ts"
 import * as Context from "../../Context.ts"
 import * as Effect from "../../Effect.ts"
 import type * as Component from "../Component.ts"
@@ -23,12 +24,26 @@ const hosting = {}
 // A provider's failure is its host's, reported once, as the host's.
 const handled = { fallback: () => "" }
 
-const start = (host: Inst, providers: ReadonlyArray<Kernel.Runnable>): void => {
+const start = (
+  host: Inst,
+  providers: ReadonlyArray<Kernel.Runnable>,
+  given: ReadonlyArray<Kernel.HostedProps | undefined> | undefined
+): void => {
   const hosted: Array<Inst> = host.hosted = []
-  for (const provider of providers) {
+  for (let index = 0; index < providers.length; index++) {
+    const provider = providers[index]!
+    const props = given?.[index]
+    let options: unknown = handled
+    if (props !== undefined) {
+      try {
+        options = { fallback: handled.fallback, props: props(host.props, host.model) }
+      } catch (error) {
+        return Kernel.fail(host, "update", Cause.die(error))
+      }
+    }
     const child = Kernel.bindChild(
       host,
-      new Kernel.Rec(childView.make(provider as never, handled as never, hosting), undefined, undefined, host),
+      new Kernel.Rec(childView.make(provider as never, options as never, hosting), undefined, undefined, host),
       provider,
       host.env,
       host.path + "/" + hostedSegment(provider.definition.name)
@@ -59,12 +74,13 @@ const end = (host: Inst): void => {
  */
 export const first = function(this: Host, host: Inst): void {
   const providers = this.hosts!
-  start(host, providers)
+  const given = this.hostProps
+  start(host, providers, given)
   if (host.closed) return end(host)
   ;(host.closers ??= []).push(() => end(host)) // A keyed provide swapped the host's services: its providers start again on the new ones, as its children do.
   ;(host.swaps ??= []).push(() => {
     end(host)
-    start(host, providers)
+    start(host, providers, given)
     if (host.reading !== undefined) sharedRun.rebind(host)
   })
   this["~unhosted"]?.(host)
@@ -72,6 +88,33 @@ export const first = function(this: Host, host: Inst): void {
 
 interface Host extends Kernel.Runnable {
   readonly "~unhosted"?: ((inst: Inst) => void) | undefined
+  readonly "~unsynced"?: Kernel.Runnable["~sync"]
+}
+
+/**
+ * A host's `~sync` when it gives a provider props: after its `init`, each update and each change of its own props,
+ * the providers take the props its props and Model give them now, then the `~sync` it had before runs.
+ *
+ * @internal
+ */
+export const sync: NonNullable<Kernel.Runnable["~sync"]> = function(this: Host, host, next, seq) {
+  const hosted = host.hosted
+  const given = this.hostProps!
+  if (hosted !== undefined) {
+    for (let index = 0; index < hosted.length; index++) {
+      const props = given[index]
+      if (props === undefined) continue
+      let now: unknown
+      try {
+        now = props(host.props, host.model)
+      } catch (error) {
+        return Kernel.fail(host, "update", Cause.die(error))
+      }
+      Kernel.applyProps(hosted[index]!, now)
+      if (host.closed) return
+    }
+  }
+  this["~unsynced"]?.(host, next, seq)
 }
 
 /**

@@ -5538,22 +5538,70 @@ export type HostedRequirements<Ps extends ReadonlyArray<unknown>, Above = never,
  * @category utility types
  * @since 4.2.0
  */
-export type Hostable<Ps extends ReadonlyArray<unknown>, Above = never> = Ps extends
-  readonly [infer Head, ...infer Tail] ? readonly [
-    [Unhostable<Head>] extends [never]
-      // A name widened to `string` can't be told apart: the runtime throws for a duplicate.
-      ? Shared<string> extends Shared.Of<Head> ? Head
-      : Shared.Of<Head> extends Above ? "Two providers have this name"
-      : Head
-      : Unhostable<Head>,
-    ...Hostable<Tail, Above | Sure<Head>>
-  ]
-  : readonly []
+export type Hostable<Es extends ReadonlyArray<unknown>> = {
+  readonly [
+    // Mapped, and `unknown` for an entry that passes, so a props function keeps the parameter types its entry gives.
+    K in keyof Es
+  ]: Es[K] extends readonly [infer P, (...args: ReadonlyArray<any>) => infer Given]
+    ? Checked<Es, K, P, Unowned<P> | ([Given] extends [Props<P>] ? never : "These aren't the provider's props")>
+    // `infer`, as checking `Es[K]` itself stops the list from being inferred.
+    : Es[K] extends infer P ? Checked<Es, K, P, Unhostable<P>>
+    : never
+}
+
+type Checked<Es extends ReadonlyArray<unknown>, K, P, Problem> = [Problem] extends [never] ? Unique<Es, K, P> : Problem
+
+// A name widened to `string` can't be told apart: the runtime throws for a duplicate.
+type Unique<Es extends ReadonlyArray<unknown>, K, P, Rest = Exclude<keyof Es & `${number}`, K>> = Shared<string> extends
+  Shared.Of<P> ? unknown
+  // Indexing by `never` here gives every entry, not none.
+  : [Rest] extends [never] ? unknown
+  : Shared.Of<P> extends Sure<HostedOf<Es[Rest & keyof Es]>> ? "Two providers have this name"
+  : unknown
+
+/**
+ * SPIKE. The provider of an entry: itself, or the first of a provider and the props it takes.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type HostedOf<Entry> = Entry extends readonly [infer P, any] ? P : Entry
+
+/**
+ * SPIKE. The providers of a list of entries.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.2.0
+ */
+export type HostedAll<Es extends ReadonlyArray<unknown>> = { readonly [K in keyof Es]: HostedOf<Es[K]> }
+
+/**
+ * SPIKE. An entry of `withProviders`: a provider, or one with the props it takes from the host's props and Model.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.0
+ */
+export type HostedEntry<Props = any, Model = any> =
+  | Headless.Any
+  | readonly [Headless.Any, (props: Props, model: Model) => unknown]
+
+// The curried form: each entry's parameters, annotated by hand, must take the component's props and Model.
+type HostTakes<C, Es> = Es extends readonly [infer Head, ...infer Tail] ?
+    & (Head extends readonly [any, (props: infer P, model: infer M) => any] ? [Props<C>] extends [P] ? KeyTakes<C, M>
+      : { readonly "A provider's props parameter doesn't take this component's props": Props<C> }
+      : unknown)
+    & HostTakes<C, Tail>
+  : unknown
 
 // Checked per member, so an entry typed as a union fails when any of its owners would.
+type Unowned<P> = P extends unknown ? [Shared.Of<P>] extends [never] ? "A provider is an owner: it has shares" : never
+  : never
 type Unhostable<P> = P extends unknown ? [Shared.Of<P>] extends [never] ? "A provider is an owner: it has shares"
   : {} extends Props<P> ? never
-  : "A provider's props are all optional"
+  : "A provider's props are all optional, or it is listed with the props it takes"
   : never
 
 /**
@@ -5635,18 +5683,24 @@ type Unhostable<P> = P extends unknown ? [Shared.Of<P>] extends [never] ? "A pro
  * @since 4.2.0
  */
 export const withProviders: {
-  <const Ps extends ReadonlyArray<Headless.Any>>(
-    providers: Ps & Hostable<Ps>
-  ): <C extends Mountable.Any>(component: C) => Hosting<C, Ps>
-  <C extends Mountable.Any, const Ps extends ReadonlyArray<Headless.Any>>(
+  <const Es extends ReadonlyArray<HostedEntry>>(
+    providers: Es & Hostable<Es>
+  ): <C extends Mountable.Any>(component: C & HostTakes<C, Es>) => Hosting<C, HostedAll<Es>>
+  <C extends Mountable.Any, const Es extends ReadonlyArray<HostedEntry<Props<C>, Model<C>>>>(
     component: C,
-    providers: Ps & Hostable<Ps>
-  ): Hosting<C, Ps>
+    providers: Es & Hostable<Es>
+  ): Hosting<C, HostedAll<Es>>
 } = ((...args: ReadonlyArray<any>): any => {
-  if (args.length === 1) return (component: Any) => withProviders(component, args[0])
+  if (args.length === 1) return (component: Any) => (withProviders as any)(component, args[0])
   const component = args[0] as Any & Kernel.Runnable
+  const entries = args[1] as ReadonlyArray<Kernel.Runnable | readonly [Kernel.Runnable, Kernel.HostedProps]>
   // Applied again, the new providers start first, so the ones applied before can read them, as with `provide`.
-  const hosts = [...args[1] as ReadonlyArray<Kernel.Runnable>, ...(component.hosts ?? [])]
+  const hosts = [...entries.map((entry) => Array.isArray(entry) ? entry[0] : entry), ...(component.hosts ?? [])]
+  const hostProps = [
+    ...entries.map((entry) => Array.isArray(entry) ? entry[1] : undefined),
+    ...(component.hostProps ?? [])
+  ]
+  const given = hostProps.some((props) => props !== undefined)
   const names = new Set<string>()
   for (const { definition: { name } } of hosts) {
     if (names.has(name)) throw new Error(`Component.withProviders: two providers are named ${name}`)
@@ -5655,6 +5709,12 @@ export const withProviders: {
   return makeComponent(Object.getPrototypeOf(component), {
     ...component,
     hosts,
+    hostProps,
+    // Only a host that gives a provider props follows its own updates with theirs.
+    "~sync": given ? hostedRun.sync : component["~sync"],
+    "~unsynced": component.hostProps?.some((props) => props !== undefined)
+      ? (component as any)["~unsynced"]
+      : component["~sync"],
     "~decode": hostedRun.decode,
     "~restore": hostedRun.restore,
     "~first": hostedRun.first,
