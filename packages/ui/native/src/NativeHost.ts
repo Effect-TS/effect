@@ -527,7 +527,7 @@ const listen = (ui: UIManager) => {
     const hook = handle.kind.events?.[type]
     if (hook === undefined) {
       const name = type[3]!.toLowerCase() + type.slice(4)
-      dev.reservedEvent(handle.viewName, type, name)
+      dev.reservedEvent(handle, name)
       // Native sends these to the deepest view under the pointer.
       return fire(
         bubbles.test(type) ? nearest(handle, name) : handle,

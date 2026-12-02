@@ -104,17 +104,14 @@ export const unpinnedSticky = (): void => {
 const warnedReservedEvents = new Set<string>()
 
 export const reservedEvent = (
-  viewName: string,
-  type: string,
+  { viewName }: { readonly viewName: string },
   name: string
 ): void => {
-  if (
-    !Object.hasOwn(reservedEvents, name) ||
-    reservedEvents[name as keyof typeof reservedEvents] !== "synthesized"
-  ) return
-  const key = `${viewName}:${type}`
+  if (reservedEvents[name as keyof typeof reservedEvents] !== "synthesized") return
+  const key = viewName + ":" + name
   if (warnedReservedEvents.has(key)) return
   warnedReservedEvents.add(key)
+  const type = "top" + name[0]!.toUpperCase() + name.slice(1)
   // oxlint-disable-next-line no-console
   console.warn(
     `[@effect/ui-native] ${viewName} dispatched native event "${type}", but "${name}" is reserved by the host. Rename the native event or map "${type}" in defineView's \`events\` hooks.`
