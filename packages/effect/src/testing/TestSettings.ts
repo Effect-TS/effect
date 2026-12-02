@@ -8,11 +8,8 @@
  * @stability unstable
  * @since 4.1.8
  */
-import * as ConfigProvider from "../ConfigProvider.ts"
 import * as Context from "../Context.ts"
 import * as Duration from "../Duration.ts"
-import * as Effect from "../Effect.ts"
-import * as Layer from "../Layer.ts"
 import * as Schema from "../Schema.ts"
 import * as Struct from "../Struct.ts"
 
@@ -119,34 +116,3 @@ export const override = (self: Settings, overrides: Overrides | undefined): Sett
   overrides === undefined
     ? self
     : { ...self, ...overrides, env: overrides.env === undefined ? self.env : { ...self.env, ...overrides.env } }
-
-/**
- * Provides a `ConfigProvider` that reads the environment variables of the
- * settings of the test reading them (`env`), then the `ConfigProvider` in
- * place where it is built, such as the process's variables. A variable set to
- * `null` is missing.
- *
- * @stability unstable
- * @category layers
- * @since 4.1.8
- */
-export const layerConfigProvider: Layer.Layer<never> = Layer.effect(
-  ConfigProvider.ConfigProvider,
-  Effect.map(
-    Effect.service(ConfigProvider.ConfigProvider),
-    (fallback) =>
-      ConfigProvider.make((path) =>
-        Effect.flatMap(Effect.service(CurrentSettings), ({ env }) => {
-          // a variable set to `null` is missing, rather than read from `fallback`
-          if (env[path.map(String).join("_")] === null) return Effect.undefined
-          const set = Object.fromEntries(
-            Object.entries(env).flatMap(([name, value]) => value === null ? [] : [[name, value] as const])
-          )
-          return Effect.flatMap(
-            ConfigProvider.fromEnvRecord(set).load(path),
-            (node) => node === undefined ? fallback.load(path) : Effect.succeed(node)
-          )
-        })
-      )
-  )
-)

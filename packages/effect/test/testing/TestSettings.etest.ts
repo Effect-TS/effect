@@ -1,8 +1,8 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Config, ConfigProvider, Duration, Effect, Option, Schema, Stream } from "effect"
+import { Cause, Duration, Effect, Schema, Stream } from "effect"
 
-import { Test, TestAnnotation, type TestEvent, TestExecutor, TestResult, TestSettings } from "effect/testing"
+import { Test, TestAnnotation, type TestEvent, TestExecutor, type TestResult, TestSettings } from "effect/testing"
 
 // Runs specs with the given settings, and returns how each test ended
 const endedOf = (spec: Test.Spec<never>, settings: TestSettings.Overrides) =>
@@ -10,16 +10,6 @@ const endedOf = (spec: Test.Spec<never>, settings: TestSettings.Overrides) =>
     Stream.runCollect(TestExecutor.stream(spec, { settings })),
     (events) => events.filter((event): event is TestEvent.TestEnded => event._tag === "TestEnded")
   )
-
-// Runs specs with the given settings where the environment of the process is
-// `processEnv`, and returns the result of each test
-const resultsOf = (spec: Test.Spec<never>, settings: TestSettings.Overrides, processEnv: Record<string, string>) =>
-  Stream.runCollect(TestExecutor.stream(spec, { settings })).pipe(
-    Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord(processEnv)),
-    Effect.map((events) => events.flatMap((event) => event._tag === "TestEnded" ? [event.result] : []))
-  )
-
-const read = (name: string) => Config.option(Config.String(name))
 
 // A body that fails its first `failures` runs, then passes
 const failingTimes = (failures: number) => {
@@ -90,42 +80,5 @@ export const testSettings = Test.suite("TestSettings", [
     const options = Schema.decodeUnknownSync(codec)({ settings: { timeout: "5 seconds", runs: 200 } })
     assert.deepStrictEqual(options.settings, { timeout: Duration.seconds(5), runs: 200 })
     assert.deepStrictEqual(Schema.decodeUnknownSync(codec)(Schema.encodeSync(codec)(options)), options)
-  }),
-  Test.suite("env", [
-    Test.test("tests read their env through Config, over the process's, the nearest variable winning", function*() {
-      const results = yield* resultsOf(
-        Test.suite("s", [
-          Test.test("inner", function*() {
-            assert.deepStrictEqual(yield* read("REGION"), Option.some("us"))
-            assert.deepStrictEqual(yield* read("CURRENCY"), Option.some("EUR"))
-            assert.deepStrictEqual(yield* read("HOME"), Option.some("/home/test"))
-          }).pipe(Test.env({ REGION: "us" })),
-          Test.test("outer", function*() {
-            assert.deepStrictEqual(yield* read("REGION"), Option.some("eu"))
-          })
-        ]).pipe(Test.env({ REGION: "eu" })),
-        { env: { REGION: "run", CURRENCY: "EUR" } },
-        { HOME: "/home/test", REGION: "process" }
-      )
-      assert.deepStrictEqual(results, [TestResult.succeeded, TestResult.succeeded])
-    }),
-    Test.test("null unsets a variable, whether outer or the process's", function*() {
-      const results = yield* resultsOf(
-        Test.test("unset", function*() {
-          assert.isTrue(Option.isNone(yield* read("REGION")))
-          assert.isTrue(Option.isNone(yield* read("HOME")))
-        }).pipe(Test.env({ REGION: null, HOME: null })),
-        { env: { REGION: "eu" } },
-        { HOME: "/home/test" }
-      )
-      assert.deepStrictEqual(results, [TestResult.succeeded])
-    }),
-    Test.test("a step of a test changes its env in a scope of its own", function*() {
-      const inStep = yield* read("MODE").pipe(
-        Effect.updateService(TestSettings.CurrentSettings, (settings) => ({ ...settings, env: { MODE: "step" } }))
-      )
-      assert.deepStrictEqual(inStep, Option.some("step"))
-      assert.deepStrictEqual(yield* read("MODE"), Option.some("test"))
-    }).pipe(Test.env({ MODE: "test" }))
-  ])
+  })
 ]) satisfies Test.Spec<never>

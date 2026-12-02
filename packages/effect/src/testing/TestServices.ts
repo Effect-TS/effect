@@ -35,9 +35,9 @@ import * as Layer from "../Layer.ts"
 import * as Random from "../Random.ts"
 import * as TestClock from "./TestClock.ts"
 import * as TestConsole from "./TestConsole.ts"
+import * as TestEnvironment from "./TestEnvironment.ts"
 import * as TestLogger from "./TestLogger.ts"
 import * as TestRandom from "./TestRandom.ts"
-import * as TestSettings from "./TestSettings.ts"
 
 /**
  * The services a test runs with, which {@link layer} provides.
@@ -51,7 +51,7 @@ export type TestServices = TestClock.TestClock | TestConsole.TestConsole
 /**
  * The services of a test: a `TestClock`, `TestConsole`, `TestLogger` and
  * `TestRandom`, and a `ConfigProvider` that reads the environment variables
- * of its settings first (`TestSettings.layerConfigProvider`). Logs are
+ * of its settings first (`TestEnvironment.layer`). Logs are
  * recorded on the test as its output, while what it writes to its
  * `TestConsole` stays there for the test to check.
  *
@@ -64,7 +64,7 @@ export const layer: Layer.Layer<TestServices> = Layer.mergeAll(
   TestConsole.layer,
   TestLogger.layer,
   TestRandom.layer(),
-  TestSettings.layerConfigProvider
+  TestEnvironment.layer
 )
 
 /**
