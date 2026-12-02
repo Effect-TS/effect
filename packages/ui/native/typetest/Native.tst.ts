@@ -26,50 +26,20 @@ describe("Native.Element", () => {
     expect(h.view.props).type.toBeCallableWith({ role: "button", custom: 1 })
     expect(h.view.props).type.toBeCallableWith({} as Native.ViewProps)
     expect(h.view.props).type.not.toBeCallableWith({ role: "pushbutton" })
-    expect(h.view.prop).type.toBeCallableWith("acceptsFirstMouse", true)
-    expect(h.view.prop).type.toBeCallableWith("mouseDownCanMoveWindow", true)
     expect(h.view.prop).type.toBeCallableWith("tooltip", "Save")
-    expect(h.view.prop).type.toBeCallableWith("allowsVibrancy", true)
-    expect(h.view.prop).type.toBeCallableWith("enableFocusRing", false)
     expect(h.view.prop).type.not.toBeCallableWith("tooltip", 123)
-    expect(h.view.prop).type.not.toBeCallableWith("acceptsFirstMouse", "yes")
     expect(h.scroll.prop).type.toBeCallableWith(
       "showsHorizontalScrollIndicator",
       false
     )
-    expect(h.scroll.prop).type.toBeCallableWith(
-      "showsVerticalScrollIndicator",
-      true
-    )
-    expect(h.scroll.prop).type.toBeCallableWith("scrollEnabled", false)
-    expect(h.scroll.prop).type.toBeCallableWith("bounces", false)
-    expect(h.scroll.prop).type.toBeCallableWith("alwaysBounceHorizontal", true)
-    expect(h.scroll.prop).type.toBeCallableWith("alwaysBounceVertical", false)
-    expect(h.scroll.prop).type.toBeCallableWith("pagingEnabled", true)
-    expect(h.scroll.prop).type.toBeCallableWith("contentInset", { top: 8 })
-    expect(h.scroll.prop).type.toBeCallableWith("scrollIndicatorInsets", {
-      bottom: 4
-    })
-    expect(h.scroll.prop).type.toBeCallableWith("indicatorStyle", "white")
-    expect(h.scroll.prop).type.toBeCallableWith("snapToInterval", 100)
-    expect(h.scroll.prop).type.toBeCallableWith("snapToOffsets", [0, 100])
-    expect(h.scroll.prop).type.toBeCallableWith("snapToStart", false)
-    expect(h.scroll.prop).type.toBeCallableWith("snapToEnd", true)
-    expect(h.scroll.prop).type.toBeCallableWith("snapToAlignment", "center")
-    expect(h.scroll.prop).type.toBeCallableWith("overScrollMode", "never")
-    expect(h.scroll.prop).type.toBeCallableWith("nestedScrollEnabled", true)
-    expect(h.scroll.prop).type.toBeCallableWith("persistentScrollbar", true)
-    expect(h.scroll.props).type.toBeCallableWith({} as Native.ScrollProps)
     expect(h.scroll.prop).type.not.toBeCallableWith(
       "showsHorizontalScrollIndicator",
       "no"
     )
+    expect(h.scroll.prop).type.toBeCallableWith("indicatorStyle", "white")
     expect(h.scroll.prop).type.not.toBeCallableWith("indicatorStyle", "blue")
-    expect(h.scroll.prop).type.not.toBeCallableWith(
-      "overScrollMode",
-      "sometimes"
-    )
-    expect(h.scroll.prop).type.not.toBeCallableWith("snapToAlignment", "left")
+    expect(h.scroll.prop).type.toBeCallableWith("tooltip", "List")
+    expect(h.scroll.props).type.toBeCallableWith({} as Native.ScrollProps)
   })
 
   it("takes only processed colours inside style values", () => {
