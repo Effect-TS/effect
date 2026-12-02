@@ -74,9 +74,7 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     keyboard
   )
 
-  // A key's pick after a pointer open: the menu meant to ring its trigger as
-  // the key closed it, but the dialog had already made the page inert, so
-  // the dialog's own focus rings, as the browser rings a key's focus move.
+  // Chromium keeps the hovered item's focus ringless when a key is pressed.
   const mixed = await focusRings(page, url + "menu.html", [
     () => page.locator("#menu").click(),
     () => banana().hover(),
@@ -84,7 +82,7 @@ await run("menu", async ({ browser, expect, failures, url }) => {
   ])
   expect(
     ringed(mixed, true).includes("#first"),
-    "A pointer open and hover, then Enter, ring the focus of the dialog the pick opens",
+    "A key's pick from a pointer-opened menu draws a focus ring in the dialog the pick opens",
     mixed
   )
 

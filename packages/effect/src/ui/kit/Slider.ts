@@ -179,7 +179,7 @@ import * as View from "../View.ts"
 import { DirectionProvider } from "./DirectionProvider.ts"
 import { type Attributed, flag, ownStyle, withStyle } from "./internal/attributes.ts"
 import { type Directed, rightToLeft, watchDirectionWhile } from "./internal/direction.ts"
-import { focusVisible, followPointer } from "./internal/dom.ts"
+import { focusVisible, focusWith, followPointer } from "./internal/dom.ts"
 import { clamp, cssPercent } from "./internal/range.ts"
 
 // One number, or one per thumb.
@@ -828,9 +828,7 @@ const TrackPointer = Mount.makeStream(
             if (next.pressed < 0) return
             const input = thumbsIn(node).find((thumb) => thumb.index === next.pressed)?.input
             if (input !== undefined && document.activeElement !== input) {
-              input.focus(
-                { preventScroll: true, focusVisible: false } as FocusOptions
-              )
+              focusWith(input, false)
             }
           })).pipe(Effect.forkScoped)
       })

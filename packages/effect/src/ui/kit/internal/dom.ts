@@ -118,16 +118,32 @@ export const focusVisible = (element: Element): boolean => {
   }
 }
 
+// A key rings a focus the pointer made, but Chromium keeps a focus made with
+// `focusVisible: false` ringless, so remember the key. Like the browser, this
+// ignores shortcuts.
+const keyed = perDocument((document) => {
+  const state = { key: false }
+  document.addEventListener("keydown", (event) => {
+    if (!(event.ctrlKey || event.altKey || event.metaKey)) state.key = true
+  }, true)
+  document.addEventListener("pointerdown", () => {
+    state.key = false
+  }, true)
+  return state
+})
+
 // Chromium can retain keyboard focus rings after a pointer press that does not
 // move focus. Use the interaction method when known; otherwise preserve the
-// absence of a ring on the focused element and leave other cases to the browser.
+// absence of a ring on the focused element until a key is pressed, and leave
+// other cases to the browser.
 export const ringFor = (
   method: string | null,
   from: Element | null
 ): boolean | undefined => {
   if (method !== null) return method === "keyboard"
   from = deepest(from)
-  return from !== null && from.matches(":focus") && !focusVisible(from)
+  return from !== null && from.matches(":focus") && !focusVisible(from) &&
+      !keyed(from.ownerDocument).key
     ? false
     : undefined
 }
@@ -150,7 +166,10 @@ export const safeRing = (
 export const focusWith = (
   element: HTMLElement,
   focusVisible: boolean | undefined
-): void => element.focus({ preventScroll: true, focusVisible } as FocusOptions)
+): void => {
+  if (focusVisible === false) keyed(element.ownerDocument)
+  element.focus({ preventScroll: true, focusVisible } as FocusOptions)
+}
 
 export const focusableSelector =
   "a[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]:not([contenteditable=\"false\"])"
@@ -313,15 +332,11 @@ export const focusFinal = (
   const back = marked ?? fallback
   if (back !== null && (marked !== null || lost)) {
     const from = activeOf(root)
-    const ring = safeRing(back, ringFor(method, from))
-    focusWith(back, ring)
+    focusWith(back, safeRing(back, ringFor(method, from)))
     // A modal dialog opened in the same render already made the page inert.
     if (from !== null && from !== back && activeOf(root) === from) {
       for (const collector of collectors) {
-        if (collector.from === from) {
-          collector.backs.push(back)
-          collector.rings.push(ring)
-        }
+        if (collector.from === from) collector.backs.push(back)
       }
     }
   }
@@ -330,13 +345,10 @@ export const focusFinal = (
 const collectors = new Set<{
   readonly from: Element
   readonly backs: Array<HTMLElement>
-  readonly rings: Array<boolean | undefined>
 }>()
 
 export interface BlockedReturns {
   readonly backs: ReadonlyArray<HTMLElement>
-  // The ring each blocked return meant to give, in order.
-  readonly rings: ReadonlyArray<boolean | undefined>
   readonly stop: () => void
 }
 
@@ -346,13 +358,9 @@ export interface BlockedReturns {
  * stop collecting; the collected targets remain available in `backs`.
  */
 export const collectBlockedReturns = (from: Element): BlockedReturns => {
-  const collector = { from, backs: [], rings: [] }
+  const collector = { from, backs: [] }
   collectors.add(collector)
-  return {
-    backs: collector.backs,
-    rings: collector.rings,
-    stop: () => collectors.delete(collector)
-  }
+  return { backs: collector.backs, stop: () => collectors.delete(collector) }
 }
 
 type StyleName = Exclude<
