@@ -22,7 +22,8 @@ import {
   Scheduler,
   Schema,
   Scope,
-  Stream
+  Stream,
+  Tracer
 } from "effect"
 import {
   ClusterError,
@@ -50,7 +51,7 @@ import * as EntityManager from "effect/cluster/internal/entityManager"
 import { EntityReaper } from "effect/cluster/internal/entityReaper"
 import * as ActiveTeardown from "effect/cluster/internal/interruptors"
 import { Headers } from "effect/http"
-import { Rpc, type RpcGroup, type RpcSerialization } from "effect/rpc"
+import { Rpc, RpcGroup, type RpcSerialization } from "effect/rpc"
 import { TestClock } from "effect/testing"
 import {
   BoomError,
@@ -729,6 +730,56 @@ describe.concurrent("Sharding", () => {
       const user = yield* client.GetUserVolatile({ id: 1 })
       expect(user).toEqual(new User({ id: 1, name: "User 1" }))
     }).pipe(Effect.provide(TestSharding)))
+
+  it.effect("qualifies client and server RPC spans with the entity type", () => {
+    const SharedGroup = RpcGroup.make(Rpc.make("get", { success: Schema.String }))
+    const Cart = Entity.fromRpcGroup("Cart", SharedGroup)
+    const Order = Entity.fromRpcGroup("Order", SharedGroup)
+    const spans: Array<Tracer.NativeSpan> = []
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options)
+        spans.push(span)
+        return span
+      }
+    })
+    const layer = Layer.mergeAll(
+      Cart.toLayer(
+        { get: () => Effect.succeed("cart") },
+        {
+          spanAttributes: {
+            "effect.cluster.entity.type": "Order",
+            "effect.cluster.entity.id": "wrong-id"
+          }
+        }
+      ),
+      Order.toLayer({ get: () => Effect.succeed("order") })
+    ).pipe(Layer.provideMerge(UnregisteredSharding({})))
+
+    return Effect.gen(function*() {
+      yield* TestClock.adjust(1)
+      assert.strictEqual(yield* (yield* Cart.client)("cart-1").get(), "cart")
+      assert.strictEqual(yield* (yield* Order.client)("order-1").get(), "order")
+
+      const rpcSpans = spans.filter((span) => span.attributes.get("rpc.system.name") === "effect_rpc")
+      const observed = rpcSpans.map((span) => ({
+        kind: span.kind,
+        name: span.name,
+        method: span.attributes.get("rpc.method"),
+        entityType: span.attributes.get("effect.cluster.entity.type"),
+        entityId: span.attributes.get("effect.cluster.entity.id")
+      }))
+      assert.deepStrictEqual(observed, [
+        { kind: "client", name: "Cart/get", method: "Cart/get", entityType: "Cart", entityId: undefined },
+        { kind: "server", name: "Cart/get", method: "Cart/get", entityType: "Cart", entityId: "cart-1" },
+        { kind: "client", name: "Order/get", method: "Order/get", entityType: "Order", entityId: undefined },
+        { kind: "server", name: "Order/get", method: "Order/get", entityType: "Order", entityId: "order-1" }
+      ])
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(Tracer.Tracer, tracer)
+    )
+  })
 
   it.effect("does not freeze the first caller's context into the entity server", () =>
     Effect.gen(function*() {

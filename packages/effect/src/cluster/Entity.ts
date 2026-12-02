@@ -27,6 +27,7 @@ import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Queue from "../Queue.ts"
+import * as RpcTracing from "../rpc/internal/tracing.ts"
 import * as Rpc from "../rpc/Rpc.ts"
 import * as RpcClient from "../rpc/RpcClient.ts"
 import * as RpcGroup from "../rpc/RpcGroup.ts"
@@ -483,7 +484,10 @@ export const fromRpcGroup = <const Type extends string, Rpcs extends Rpc.Any>(
 ): Entity<Type, Rpcs> => {
   const self = Object.create(Proto)
   self.type = EntityType.make(type)
-  self.protocol = protocol
+  self.protocol = protocol.annotate(RpcTracing.GroupTracing, {
+    namespace: type,
+    attributes: { "effect.cluster.entity.type": type }
+  })
   self.getShardGroup = Context.get(protocol.annotations, ShardGroup)
   return self
 }

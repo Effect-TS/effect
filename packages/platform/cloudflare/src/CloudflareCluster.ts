@@ -246,7 +246,6 @@ const make = Effect.fnUntraced(function*(options: LayerOptions) {
     // `handleFromClient` is hoisted and only invoked once requests are made,
     // after `client` is constructed.
     const client = yield* RpcClient.makeNoSerialization<any, MailboxFull | PersistenceError, true>(entity.protocol, {
-      spanPrefix: `${entity.type}.client`,
       supportsAck: true,
       generateRequestId: () => RequestId(uuidV7(clock.currentTimeMillisUnsafe())),
       flatten: true,
