@@ -750,16 +750,12 @@ const compilerHost = ts.createCompilerHost(compilerOptions)
 const libDirectory = compilerHost.getDefaultLibLocation!() + "/"
 const libSourceFiles = new Map<string, ts.SourceFile>()
 const readSourceFile = compilerHost.getSourceFile
-compilerHost.getSourceFile = (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
-  if (shouldCreateNewSourceFile || !fileName.startsWith(libDirectory)) {
-    return readSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile)
-  }
+compilerHost.getSourceFile = (fileName, ...rest) => {
+  if (!fileName.startsWith(libDirectory)) return readSourceFile(fileName, ...rest)
   let sourceFile = libSourceFiles.get(fileName)
   if (sourceFile === undefined) {
-    sourceFile = readSourceFile(fileName, languageVersion, onError)
-    if (sourceFile !== undefined) {
-      libSourceFiles.set(fileName, sourceFile)
-    }
+    sourceFile = readSourceFile(fileName, ...rest)
+    if (sourceFile !== undefined) libSourceFiles.set(fileName, sourceFile)
   }
   return sourceFile
 }

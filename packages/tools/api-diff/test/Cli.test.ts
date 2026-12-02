@@ -63,15 +63,17 @@ const removed: ApiEntity = {
 }
 
 const CheckLayer = ApiDiff.layerNoDependencies.pipe(
-  Layer.provide(Layer.succeed(
-    Worktrees,
-    Worktrees.of({
-      resolveRef: (_repoRoot, ref) => Effect.succeed(ref.repeat(40).slice(0, 40)),
-      prepareSnapshot: (options) =>
-        Effect.succeed(snapshot(options.ref, options.sha, options.name === "base" ? [removed] : []))
-    })
-  )),
-  Layer.provide(TestRepoPath),
+  Layer.provide([
+    Layer.succeed(
+      Worktrees,
+      Worktrees.of({
+        resolveRef: (_repoRoot, ref) => Effect.succeed(ref.repeat(40).slice(0, 40)),
+        prepareSnapshot: (options) =>
+          Effect.succeed(snapshot(options.ref, options.sha, options.name === "base" ? [removed] : []))
+      })
+    ),
+    TestRepoPath
+  ]),
   Layer.provideMerge(NodeServices.layer)
 )
 
