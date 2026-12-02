@@ -57,6 +57,7 @@ import * as Channel from "../Channel.ts"
 import * as Clock from "../Clock.ts"
 import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
+import * as Deferred from "../Deferred.ts"
 import * as Duration from "../Duration.ts"
 import * as Effect from "../Effect.ts"
 import * as Equal from "../Equal.ts"
@@ -574,7 +575,11 @@ const queryClass = (def: QueryDef) => {
       )
     }
     static prefetch(args: unknown) {
-      return withCache((cache, context) => Effect.sync(() => cache.prefetch(def, args, fetcherOf(context, Base))))
+      return withCache((cache, context) =>
+        Effect.sync(() => {
+          cache.prefetch(def, args, fetcherOf(context, Base))
+        })
+      )
     }
     static invalidate(args?: unknown) {
       return withCache((cache, context) =>
@@ -3144,7 +3149,17 @@ interface CacheInternals {
     run: RunHandle | undefined,
     parent?: queryCore.SpanContext | undefined
   ) => Effect.Effect<any, any>
-  readonly prefetch: (def: QueryDef, args: unknown, fetcher: Fetcher) => void
+  /**
+   * Prefetches a stale entry. With `awaited`, returns an Effect that completes
+   * the first time the entry has no pending fetch or refetch. Returns `undefined` if
+   * no wait is needed or `awaited` is false.
+   */
+  readonly prefetch: (
+    def: QueryDef,
+    args: unknown,
+    fetcher: Fetcher,
+    awaited?: boolean | undefined
+  ) => Effect.Effect<void> | undefined
   /**
    * A list's load more. `resume` gets the pages and whether there is more
    * once the walk or append reaching the next page ends. Returns the cancel.
@@ -5114,6 +5129,8 @@ const buildCache = (
   const sharedFetches = new Set<Shared>()
   // The awaited sets still waiting on an entry.
   const awaits = new Set<Await>()
+  // Done when an awaited prefetch's entry first goes quiet.
+  const prefetchAwaits = new Map<Entry, Deferred.Deferred<void>>()
   // Hydrated entries whose query hasn't registered yet.
   let raw = new Map<string, Map<string, RawTuple>>()
   let hydratedAt = 0
@@ -5335,7 +5352,13 @@ const buildCache = (
       entry.owed !== undefined)
   /** An entry that may have gone quiet leaves the awaited sets, and a set it empties is heard. */
   const checkAwaits = (entry: Entry): void => {
-    if (awaits.size === 0 || owesRefetch(entry)) return
+    if ((awaits.size === 0 && prefetchAwaits.size === 0) || owesRefetch(entry)) return
+    const quiet = prefetchAwaits.get(entry)
+    if (quiet !== undefined) {
+      prefetchAwaits.delete(entry)
+      Deferred.doneUnsafe(quiet, Exit.void)
+    }
+    if (awaits.size === 0) return
     for (const rec of Array.from(awaits)) {
       if (!rec.entries.delete(entry) || rec.entries.size > 0) continue
       awaits.delete(rec)
@@ -6381,24 +6404,29 @@ const buildCache = (
       return getStored(entry, build)
     })
 
-  const prefetch: CacheInternals["prefetch"] = (def, args, fetcher) => {
-    if (disposed) return
+  const prefetch: CacheInternals["prefetch"] = (def, args, fetcher, awaited) => {
+    if (disposed) return undefined
     const entry = ensureEntry(register(def), args)
     // Nothing under a live patch.
-    if (hasLive(entry)) return
+    if (hasLive(entry)) return undefined
     // A list that holds pages, stale ones included, isn't loaded again.
     if (
       inWindow(entry) || !isStale(entry) ||
       (entry.def.list !== undefined &&
         entry.def.list.ops.heldPages(entry).length > 0)
     ) {
-      return resetIdle(entry)
+      resetIdle(entry)
+      return undefined
     }
     if (entry.fetch !== undefined) entry.kept = true
     // A stream query's idle deadline runs while its stream opens, so it counts from the latest request.
     resetIdle(entry)
     ensureFetch(entry, "prefetch", buildOf(fetcher))
     afterQuiet(entry)
+    if (awaited !== true || !owesRefetch(entry)) return undefined
+    let quiet = prefetchAwaits.get(entry)
+    if (quiet === undefined) prefetchAwaits.set(entry, quiet = Deferred.makeUnsafe())
+    return Deferred.await(quiet)
   }
 
   const loadMore: CacheInternals["loadMore"] = (
@@ -7305,8 +7333,10 @@ const buildCache = (
     }
     for (const fiber of Array.from(timers)) fiber.interruptUnsafe()
     timers.clear()
-    // A run's wait outlives no cache: its owner is closing too.
+    // Run owners are closing too; release any remaining prefetch waiters.
     awaits.clear()
+    for (const quiet of prefetchAwaits.values()) Deferred.doneUnsafe(quiet, Exit.void)
+    prefetchAwaits.clear()
     // Disposal ends when every fetch has finished its cleanup.
     return Fiber.interruptAll(fetchFibers)
   })
