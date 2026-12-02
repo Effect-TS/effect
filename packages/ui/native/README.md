@@ -60,6 +60,55 @@ To inspect an app with DevTools, see [React Native](../devtools/README.md#react-
 
 The package has one native view, `EffectUIStickyHeader`, which `VirtualList` uses to pin `sticky` headers. Autolinking adds it as a pod on iOS and macOS and as a Gradle module on Android, so it is in any build made after `pod install` or `expo prebuild`. Expo Go doesn't have it, and lists there show headers that scroll with their rows.
 
+## macOS
+
+On macOS (`react-native-macos`), the `EffectUINative` pod also ships an opt-in Swift helper, `EffectUIWindow`, for configuring window chrome, backdrops, transparent React roots, and text field blur. Nothing runs when the pod loads; each app opts in from Swift.
+
+In a SwiftUI `App`:
+
+```swift
+import EffectUINative
+import React
+import React_RCTAppDelegate
+import SwiftUI
+
+@main
+struct MyApp: App {
+  @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+
+  var body: some Scene {
+    Window("MyApp", id: "main") {
+      ReactNativeView(factory: appDelegate.reactNativeFactory)
+        .effectUIWindow(backdrop: .glass, toolbar: .unifiedInset)
+    }
+    .windowStyle(.hiddenTitleBar)
+  }
+}
+
+class ReactNativeDelegate: RCTDefaultReactNativeFactoryDelegate {
+  override func customize(_ rootView: RCTRootView) {
+    EffectUIWindow.transparentRoot(rootView)
+  }
+}
+```
+
+Or configure an AppKit `NSWindow` directly:
+
+```swift
+EffectUIWindow.configure(
+  window,
+  backdrop: .glass,
+  toolbar: .unifiedInset,
+  blurOnOutsideClick: true
+)
+```
+
+Options:
+
+- `backdrop`: `.glass` (`NSGlassEffectView` on macOS 26, `NSVisualEffectView` with `.hudWindow` and `.behindWindow` before it), `.material(...)` (an `NSVisualEffectView` with `.behindWindow` blending), or `.none` (default). Whenever a backdrop is set, the window is made non-opaque with a clear background; call `EffectUIWindow.transparentRoot(rootView)` in `customize(_:)` so the backdrop shows where views draw no background.
+- `toolbar`: `.unifiedInset` adds an empty unified `NSToolbar` and hides the title so the traffic lights align with a 52pt top row. `.none` (default) leaves the title bar alone.
+- `blurOnOutsideClick` (default `true`): ends editing on a left click outside any `NSText` or `NSTextField`, or on Escape. One shared local `NSEvent` monitor serves every opted-in window and is removed while none remain. Without `blurOnOutsideClick`, AppKit keeps text fields focused through clicks on React views because React views cannot take first responder. Resigning first responder causes native to emit `topBlur`, firing the input's `blur` handler and keeping focus tracking in sync.
+
 ## Device APIs
 
 The kit's device APIs use native modules and device events directly rather than React Native's JavaScript wrappers. `NativeApp.register` provides their `Native.Device` service. Tests can provide `TestDevice` (see Testing); without a device, defaults include a 0×0 window at scale 1, the `"active"` app state, and a hidden keyboard.
