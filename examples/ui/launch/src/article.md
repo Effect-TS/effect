@@ -1,7 +1,7 @@
 ---
 title: Introducing Effect UI
 published: 2026-11-26
-updated: 2026-11-27
+updated: 2026-12-02
 ---
 
 Effect UI is a frontend library built on Effect and the Elm Architecture. Build web, terminal and native apps from self-contained Components with explicit state transitions and side effects as values, plus DevTools built for humans and agents.

@@ -148,8 +148,8 @@ export const summary: ReadonlyArray<Summary> = frameworks.map((
 export const format = (x: number): string =>
   x >= 100 ? x.toFixed(0) : x.toFixed(1)
 
-const repo = "https://github.com/Effect-TS/ui"
-const dir = "main/packages/ui/benchmark/js-framework-benchmark"
+const repo = "https://github.com/Effect-TS/effect"
+const dir = "main/packages/effect/benchmark/ui/js-framework-benchmark"
 
 export const links = {
   methodology: `${repo}/blob/${dir}/README.md`,
