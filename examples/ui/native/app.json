@@ -9,7 +9,8 @@
     "newArchEnabled": true,
     "plugins": [
       "./plugins/withWorkspaceSources.cjs",
-      "./plugins/withPointerEvents.cjs"
+      "./plugins/withPointerEvents.cjs",
+      "./plugins/withAppBadge.cjs"
     ],
     "android": {
       "package": "dev.effect.ui.example"
