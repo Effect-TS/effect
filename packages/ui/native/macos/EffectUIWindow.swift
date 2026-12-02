@@ -44,6 +44,7 @@ public enum EffectUIWindow {
     blurOnOutsideClick: Bool = true
   ) {
     let state = windowState(for: window)
+    state.owner = nil
     applyBackdrop(backdrop, to: window, state: state)
     configureWindow(
       window,
@@ -67,27 +68,75 @@ public enum EffectUIWindow {
   }
 
   @MainActor
-  fileprivate static func configureWindow(
+  fileprivate static func configureFromModifier(
+    _ window: NSWindow,
+    owner: ObjectIdentifier,
+    clearBackground: Bool,
+    toolbar: Toolbar,
+    blurOnOutsideClick: Bool
+  ) {
+    let state = windowState(for: window)
+    state.owner = owner
+    configureWindow(
+      window,
+      clearBackground: clearBackground,
+      toolbar: toolbar,
+      blurOnOutsideClick: blurOnOutsideClick,
+      state: state
+    )
+  }
+
+  @MainActor
+  fileprivate static func releaseFromModifier(_ window: NSWindow, owner: ObjectIdentifier) {
+    guard let state = existingWindowState(for: window), state.owner == owner else { return }
+    state.owner = nil
+    restoreAppearance(on: window, state: state)
+    restoreToolbar(on: window, state: state)
+    state.removeEventMonitor()
+  }
+
+  @MainActor
+  private static func configureWindow(
     _ window: NSWindow,
     clearBackground: Bool,
     toolbar: Toolbar,
     blurOnOutsideClick: Bool,
-    state: WindowState? = nil
+    state: WindowState
   ) {
-    let resolvedState = state ?? windowState(for: window)
     if clearBackground {
-      if resolvedState.savedAppearance == nil {
-        resolvedState.savedAppearance = (window.isOpaque, window.backgroundColor)
+      if state.savedAppearance == nil {
+        state.savedAppearance = (window.isOpaque, window.backgroundColor)
       }
       window.isOpaque = false
       window.backgroundColor = .clear
-    } else if let saved = resolvedState.savedAppearance {
-      window.isOpaque = saved.isOpaque
-      window.backgroundColor = saved.backgroundColor
-      resolvedState.savedAppearance = nil
+    } else {
+      restoreAppearance(on: window, state: state)
     }
-    applyToolbar(toolbar, to: window)
-    setBlurOnOutsideClick(blurOnOutsideClick, for: window, state: resolvedState)
+    applyToolbar(toolbar, to: window, state: state)
+    setBlurOnOutsideClick(blurOnOutsideClick, for: window, state: state)
+  }
+
+  @MainActor
+  private static func restoreAppearance(on window: NSWindow, state: WindowState) {
+    guard let saved = state.savedAppearance else { return }
+    window.isOpaque = saved.isOpaque
+    window.backgroundColor = saved.backgroundColor
+    state.savedAppearance = nil
+  }
+
+  @MainActor
+  private static func restoreToolbar(on window: NSWindow, state: WindowState) {
+    guard let saved = state.savedToolbar else { return }
+    if let installed = saved.installedToolbar, window.toolbar === installed {
+      window.toolbar = nil
+    }
+    if !saved.hadFullSizeContentView {
+      window.styleMask.remove(.fullSizeContentView)
+    }
+    window.toolbarStyle = saved.toolbarStyle
+    window.titleVisibility = saved.titleVisibility
+    window.titlebarAppearsTransparent = saved.titlebarAppearsTransparent
+    state.savedToolbar = nil
   }
 
   @MainActor
@@ -152,15 +201,30 @@ public enum EffectUIWindow {
   }
 
   @MainActor
-  private static func applyToolbar(_ toolbar: Toolbar, to window: NSWindow) {
+  private static func applyToolbar(_ toolbar: Toolbar, to window: NSWindow, state: WindowState) {
     switch toolbar {
     case .none:
-      break
+      restoreToolbar(on: window, state: state)
     case .unifiedInset:
+      let hadFullSizeContentView = window.styleMask.contains(.fullSizeContentView)
+      let previousToolbarStyle = window.toolbarStyle
+      let previousTitleVisibility = window.titleVisibility
+      let previousTitlebarAppearsTransparent = window.titlebarAppearsTransparent
+      var installedToolbar: NSToolbar?
       if window.toolbar == nil {
         let bar = NSToolbar(identifier: "EffectUIWindowToolbar")
         bar.showsBaselineSeparator = false
         window.toolbar = bar
+        installedToolbar = bar
+      }
+      if state.savedToolbar == nil {
+        state.savedToolbar = WindowState.SavedToolbar(
+          installedToolbar: installedToolbar,
+          hadFullSizeContentView: hadFullSizeContentView,
+          toolbarStyle: previousToolbarStyle,
+          titleVisibility: previousTitleVisibility,
+          titlebarAppearsTransparent: previousTitlebarAppearsTransparent
+        )
       }
       window.styleMask.insert(.fullSizeContentView)
       window.toolbarStyle = .unified
@@ -209,8 +273,7 @@ public enum EffectUIWindow {
       if let textView = window.firstResponder as? NSTextView, textView.hasMarkedText() {
         return false
       }
-      window.makeFirstResponder(nil)
-      return true
+      return window.makeFirstResponder(nil)
     }
     let hitRoot = window.contentView?.superview ?? window.contentView
     var view = hitRoot?.hitTest(event.locationInWindow)
@@ -226,8 +289,13 @@ public enum EffectUIWindow {
   }
 
   @MainActor
+  private static func existingWindowState(for window: NSWindow) -> WindowState? {
+    objc_getAssociatedObject(window, &windowStateKey) as? WindowState
+  }
+
+  @MainActor
   private static func windowState(for window: NSWindow) -> WindowState {
-    if let existing = objc_getAssociatedObject(window, &windowStateKey) as? WindowState {
+    if let existing = existingWindowState(for: window) {
       return existing
     }
     let state = WindowState()
@@ -237,9 +305,19 @@ public enum EffectUIWindow {
 }
 
 private final class WindowState: @unchecked Sendable {
+  struct SavedToolbar {
+    weak var installedToolbar: NSToolbar?
+    let hadFullSizeContentView: Bool
+    let toolbarStyle: NSWindow.ToolbarStyle
+    let titleVisibility: NSWindow.TitleVisibility
+    let titlebarAppearsTransparent: Bool
+  }
+
+  var owner: ObjectIdentifier?
   weak var backdropView: NSView?
   var backdropKind: EffectUIWindow.Backdrop?
   var savedAppearance: (isOpaque: Bool, backgroundColor: NSColor?)?
+  var savedToolbar: SavedToolbar?
   var eventMonitor: Any?
   var closeObserver: NSObjectProtocol?
 
@@ -262,6 +340,9 @@ private final class WindowState: @unchecked Sendable {
 public extension View {
   /// Configures the hosting macOS window with an optional backdrop, unified
   /// inset toolbar, and text-field blur on outside click or Escape.
+  ///
+  /// Window effects installed by this modifier are restored when the view
+  /// detaches from its window.
   func effectUIWindow(
     backdrop: EffectUIWindow.Backdrop = .none,
     toolbar: EffectUIWindow.Toolbar = .none,
@@ -325,35 +406,58 @@ private struct EffectUIWindowConfigurator: NSViewRepresentable {
 
   func makeNSView(context: Context) -> EffectUIWindowObserverView {
     let view = EffectUIWindowObserverView()
-    view.apply = apply
+    view.configure = makeConfigure()
     return view
   }
 
   func updateNSView(_ nsView: EffectUIWindowObserverView, context: Context) {
-    nsView.apply = apply
-    if let window = nsView.window {
-      apply(window)
-    }
+    nsView.configure = makeConfigure()
+    nsView.applyIfAttached()
   }
 
-  @MainActor
-  private func apply(_ window: NSWindow) {
-    EffectUIWindow.configureWindow(
-      window,
-      clearBackground: hasBackdrop,
-      toolbar: toolbar,
-      blurOnOutsideClick: blurOnOutsideClick
-    )
+  static func dismantleNSView(_ nsView: EffectUIWindowObserverView, coordinator: ()) {
+    nsView.detach()
+  }
+
+  private func makeConfigure() -> (@MainActor (NSWindow, ObjectIdentifier) -> Void) {
+    let clearBackground = hasBackdrop
+    let toolbar = toolbar
+    let blurOnOutsideClick = blurOnOutsideClick
+    return { window, owner in
+      EffectUIWindow.configureFromModifier(
+        window,
+        owner: owner,
+        clearBackground: clearBackground,
+        toolbar: toolbar,
+        blurOnOutsideClick: blurOnOutsideClick
+      )
+    }
   }
 }
 
 private final class EffectUIWindowObserverView: NSView {
-  var apply: (@MainActor (NSWindow) -> Void)?
+  var configure: (@MainActor (NSWindow, ObjectIdentifier) -> Void)?
+  private weak var attachedWindow: NSWindow?
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if let window {
-      apply?(window)
+    if attachedWindow !== window {
+      detach()
+      attachedWindow = window
+    }
+    applyIfAttached()
+  }
+
+  func applyIfAttached() {
+    if let window = attachedWindow {
+      configure?(window, ObjectIdentifier(self))
+    }
+  }
+
+  func detach() {
+    if let window = attachedWindow {
+      attachedWindow = nil
+      EffectUIWindow.releaseFromModifier(window, owner: ObjectIdentifier(self))
     }
   }
 
