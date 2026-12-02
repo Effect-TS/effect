@@ -221,7 +221,12 @@ const gatedString = () => {
     decode: SchemaGetter.transformEffect((text: string) => Effect.as(Effect.suspend(() => gate), text)),
     encode: SchemaGetter.passthrough()
   }))
-  return { schema, setGate: (next: Effect.Effect<void>) => (gate = next) }
+  return {
+    schema,
+    setGate: (next: Effect.Effect<void>): void => {
+      gate = next
+    }
+  }
 }
 
 describe("bound children whose served state decodes asynchronously", () => {
