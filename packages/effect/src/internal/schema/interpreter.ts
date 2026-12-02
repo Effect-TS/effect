@@ -81,14 +81,19 @@ const skip: Parser = (input) => input === InternalParser.missing ? InternalParse
 
 // For a key rename, only the decoded struct is parsed, reading the input keys
 // and writing the output keys. The encoded struct only projects the decoded
-// struct's fields, so its parser is skipped.
+// struct's fields, so its parser is skipped. The far side of the link
+// describes the input in both directions, so it reports input-level issues.
 const renameSide = (
   ast: SchemaAST.AST,
+  link: SchemaAST.Link,
   rename: SchemaAST.KeyRename,
   near: boolean,
   compile: Compiler,
   compileField?: Compiler
-): Parser => rename.decoding === near ? (ast as SchemaAST.Objects).getParser(compile, compileField, rename) : skip
+): Parser =>
+  rename.decoding === near
+    ? (ast as SchemaAST.Objects).getParser(compile, compileField, rename, link.to as SchemaAST.Objects)
+    : skip
 
 const fromOptionalEffect = (
   effect: Effect.Effect<Option.Option<unknown>, SchemaIssue.Issue, unknown>
@@ -169,7 +174,7 @@ export function compile(
   const parser = descriptor
     ? makeConstructorParser(descriptor, compile)
     : rename
-    ? renameSide(ast, rename, true, compile, compileField)
+    ? renameSide(ast, links![0], rename, true, compile, compileField)
     : base ?? ast.getParser(compile, compileField)
   const transformations = links?.map((link, i) =>
     renames![i] ? passthrough : compileTransformation(link.transformation)
@@ -249,9 +254,12 @@ export function compile(
   ) => {
     const parsers = encodingParsers ??= links.map((link, i) => {
       // `link.to` is the far side of link `i` and the near side of link `i + 1`.
-      const rename = renames![i] ?? renames![i + 1]
-      return rename
-        ? compileAST(link.to, compile, undefined, renameSide(link.to, rename, !renames![i], compile))
+      const far = renames![i]
+      const near = renames![i + 1]
+      return far
+        ? compileAST(link.to, compile, undefined, renameSide(link.to, link, far, false, compile))
+        : near
+        ? compileAST(link.to, compile, undefined, renameSide(link.to, links[i + 1], near, true, compile))
         : compile(link.to)
     })
     let current = input

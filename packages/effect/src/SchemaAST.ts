@@ -2857,7 +2857,8 @@ export interface Objects extends ASTNode {
   getParser(
     compile: SchemaParser.Compiler,
     compileField?: SchemaParser.Compiler,
-    rename?: KeyRename
+    rename?: KeyRename,
+    inputAST?: Objects
   ): SchemaParser.Parser
   /** @internal */
 
@@ -2909,7 +2910,10 @@ export const Objects: new(
   getParser(
     compile: SchemaParser.Compiler,
     compileField: SchemaParser.Compiler = compile,
-    rename?: KeyRename
+    rename?: KeyRename,
+    // Reports input-level issues, so they keep the annotations of the struct
+    // that describes the input
+    inputAST: Objects = this
   ): SchemaParser.Parser {
     // oxlint-disable-next-line @typescript-eslint/no-this-alias
     const ast = this
@@ -2972,7 +2976,7 @@ export const Objects: new(
         exitValue: Exit.Exit<unknown, SchemaIssue.Issue>
       ): Effect.Effect<void, SchemaIssue.Issue, any> => {
         if (exitValue._tag === "Failure") {
-          return wrapPropertyKeyIssue(s, ast, key, exitValue) ?? Exit.void
+          return wrapPropertyKeyIssue(s, inputAST, key, exitValue) ?? Exit.void
         }
         const value = InternalParser.isSameExit(exitValue)
           ? inputValue
@@ -3000,7 +3004,7 @@ export const Objects: new(
           exitKey = eff
         }
         if (exitKey._tag === "Failure") {
-          return wrapPropertyKeyIssue(s, ast, key, exitKey) ?? Exit.void
+          return wrapPropertyKeyIssue(s, inputAST, key, exitKey) ?? Exit.void
         }
         const k2 = InternalParser.isSameExit(exitKey)
           ? key
@@ -3036,14 +3040,14 @@ export const Objects: new(
 
         // If the input is not a record, return early with an error
         if (!(typeof input === "object" && input !== null && !Array.isArray(input))) {
-          return yield* Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
+          return yield* Effect.fail(new SchemaIssue.InvalidType(inputAST, input, options))
         }
         compileMembers()
 
         const record = input as Record<PropertyKey, unknown>
         const out: Record<PropertyKey, unknown> = {}
         const state = {
-          ast,
+          ast: inputAST,
           input: record,
           out,
           issues: undefined as Arr.NonEmptyArray<SchemaIssue.Issue> | undefined,
@@ -3072,8 +3076,8 @@ export const Objects: new(
             const key = inputKeys[i]
             if (!coveredKeys.has(key)) {
               // key is unexpected
-              const unexpected = new SchemaIssue.UnexpectedKey(ast, record[key], options)
-              const failure = addIssue(state, ast, new SchemaIssue.Pointer([key], unexpected))
+              const unexpected = new SchemaIssue.UnexpectedKey(inputAST, record[key], options)
+              const failure = addIssue(state, inputAST, new SchemaIssue.Pointer([key], unexpected))
               if (failure) return yield* failure
             }
           }
@@ -3122,7 +3126,7 @@ export const Objects: new(
 
         if (state.issues) {
           return yield* Effect.fail(
-            new SchemaIssue.Composite(ast, state.issues, input, options)
+            new SchemaIssue.Composite(inputAST, state.issues, input, options)
           )
         }
         return out
@@ -3164,12 +3168,12 @@ export const Objects: new(
         return (fallback ??= makeFallback())(input, options)
       }
       if (!(typeof input === "object" && input !== null && !Array.isArray(input))) {
-        return Effect.fail(new SchemaIssue.InvalidType(ast, input, options))
+        return Effect.fail(new SchemaIssue.InvalidType(inputAST, input, options))
       }
       const props = compileMembers()
       const record = input as Record<PropertyKey, unknown>
       const out: Record<PropertyKey, unknown> = {}
-      const state: ObjectParserState = { ast, input: record, out, issues: undefined, options }
+      const state: ObjectParserState = { ast: inputAST, input: record, out, issues: undefined, options }
       try {
         for (let index = 0; index < props.length; index++) {
           const property = props[index]

@@ -9537,6 +9537,20 @@ Expected a value between -2147483648 and 2147483647`
       deepStrictEqual({ decodeVisits, encodeVisits }, { decodeVisits: depth, encodeVisits: depth })
     })
 
+    it("reports input-level decode issues with the encoded struct's annotations", async () => {
+      const schema = Schema.Struct({ a: Schema.String }).pipe(
+        Schema.encodeKeys({ a: "wire" }),
+        Schema.annotateEncoded({ message: "wire object required", messageUnexpectedKey: "unexpected wire property" })
+      )
+      const asserts = new TestSchema.Asserts(schema)
+      await asserts.decoding().fail(null, "wire object required")
+      await asserts.decoding({ parseOptions: { onExcessProperty: "error" } }).fail(
+        { wire: "ok", extra: 0 },
+        `unexpected wire property
+  at ["extra"]`
+      )
+    })
+
     it("runs encoded-side checks on validated input with their own keys", async () => {
       const notEmpty = (key: string) =>
         Schema.makeFilter((input: { readonly [key: string]: unknown }) => input[key] !== "" || `empty ${key}`)
