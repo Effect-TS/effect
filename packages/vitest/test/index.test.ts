@@ -287,6 +287,27 @@ describe("layer", () => {
       })
     })
 
+    describe("setup order", { concurrent: false }, () => {
+      const events: Array<string> = []
+      const record = (event: string) => Layer.effectDiscard(Effect.sync(() => events.push(event)))
+      beforeEach(() => {
+        events.push("beforeEach")
+      })
+
+      it.layer(record("parent"))((it) => {
+        it.effect("builds after earlier beforeEach hooks", () => Effect.void)
+        it.layer(record("child"))("named child", (it) => {
+          beforeAll(() => {
+            events.push("child beforeAll")
+          })
+          it.effect("builds before the child's beforeAll", () =>
+            Effect.sync(() => {
+              expect(events).toEqual(["beforeEach", "parent", "child", "child beforeAll", "beforeEach"])
+            }))
+        })
+      })
+    })
+
     describe("built before a nested test", () => {
       const { layer, resources } = makeResource()
 

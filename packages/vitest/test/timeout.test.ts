@@ -297,11 +297,13 @@ describe("it.layer release timeout", { concurrent: false }, () => {
   const events: Array<string> = []
 
   describe("block", () => {
-    withShortDefaultHookTimeout(() =>
-      it.layer(Layer.effectDiscard(resource(events, "layer")), { timeout: 1000 })((it) => {
-        it.effect("uses the layer", () => Effect.void)
-      })
-    )
+    // Vitest reads the default when the release is registered, at run time.
+    beforeAll(() => vi.setConfig({ hookTimeout: 100 }))
+    afterAll(() => vi.resetConfig())
+
+    it.layer(Layer.effectDiscard(resource(events, "layer")), { timeout: 1000 })((it) => {
+      it.effect("uses the layer", () => Effect.void)
+    })
   })
 
   it("releases within the layer's timeout", () => {
@@ -310,17 +312,20 @@ describe("it.layer release timeout", { concurrent: false }, () => {
 })
 
 describe("it.layer parent acquisition timeout", () => {
-  // Hooks of the same suite start together, so nested blocks must not wait
-  // for the parent within their own timeout.
-  beforeAll(() => vi.setConfig({ sequence: { hooks: "parallel" } }))
-  afterAll(() => vi.resetConfig())
+  const slow = () => Layer.effectDiscard(Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 250))))
 
-  const slow = Layer.effectDiscard(Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 250))))
+  describe("named block with parallel hooks", () => {
+    beforeAll(() => vi.setConfig({ sequence: { hooks: "parallel" } }))
+    afterAll(() => vi.resetConfig())
 
-  it.layer(slow, { timeout: 1000 })((it) => {
-    it.layer(Layer.empty, { timeout: 100 })("nested layer", (it) => {
-      it.effect("builds the parent within the parent's timeout", () => Effect.void)
+    it.layer(slow(), { timeout: 1000 })((it) => {
+      it.layer(Layer.empty, { timeout: 100 })("nested layer", (it) => {
+        it.effect("builds the parent within the parent's timeout", () => Effect.void)
+      })
     })
+  })
+
+  it.layer(slow(), { timeout: 1000 })((it) => {
     it.layer(Layer.empty, { timeout: 100 })((it) => {
       it.effect("builds the parent before an unnamed block", () => Effect.void)
     })

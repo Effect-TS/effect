@@ -311,6 +311,14 @@ const makeProp =
       return result !== false
     }, timeout)
 
+type Acquisition = {
+  readonly effect: Effect.Effect<unknown>
+  readonly timeout: number | undefined
+}
+
+const acquire = (acquisition: Acquisition, ctx?: Pick<V.TestContext, "signal">) =>
+  runPromise(Effect.asVoid(acquisition.effect), ctx)
+
 const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
 <R, E>(
   layer_: Layer.Layer<R, E>,
@@ -321,8 +329,10 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
     readonly excludeTestServices?: boolean
     readonly buildPerTest?: boolean
   },
-  // Whether an enclosing block is built per test, after the `beforeAll` hooks of nested suites.
-  parentPerTest = false
+  // Enclosing unnamed blocks, which build in `beforeEach`. Nested blocks
+  // build them first, each within its own timeout, so that the fork of the
+  // memo map reuses their services.
+  ancestors: ReadonlyArray<Acquisition> = []
 ): {
   (f: (it: Vitest.Vitest.MethodsNonLive<R, ExtraContext>) => void): void
   (
@@ -356,7 +366,7 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
 
   const makeBlockMethods = (
     provide: <A, E>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E>,
-    perTest: boolean
+    nestedAncestors: ReadonlyArray<Acquisition>
   ): Vitest.Vitest.MethodsNonLive<R, ExtraContext> =>
     makeItProxy(it, {
       effect: makeTester<R | Scope.Scope, ExtraContext>((effect) => provide(Effect.scoped(effect)), it),
@@ -374,7 +384,7 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
           // The services of a per-test block only exist during a test, so
           // blocks nested in it are built per test as well.
           buildPerTest: buildPerTest || nestedOptions?.buildPerTest === true
-        }, perTest)
+        }, nestedAncestors)
       }
     })
 
@@ -389,7 +399,7 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
             Effect.flatMap((context) => Effect.provide(effect, context))
           )
         ),
-      true
+      []
     )
     if (args.length === 1) {
       return args[0](methods)
@@ -403,6 +413,7 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
     Effect.cached,
     Effect.runSync
   )
+  const self: Acquisition = { effect: contextEffect, timeout }
   let closed = false
   const closeScope = () => {
     if (closed) {
@@ -415,72 +426,76 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
   const provide = <A, E>(effect: Effect.Effect<A, E, R>) =>
     Effect.flatMap(contextEffect, (context) => Effect.provide(effect, context))
 
-  // `aroundEach` hooks nest in registration order whatever `sequence.hooks`
-  // is, so blocks registered later are built after this one, each within its
-  // own timeout.
-  const aroundEach = (inBlock: (task: V.TestContext["task"]) => boolean, release: () => Promise<void> | undefined) =>
-    V.aroundEach(
-      // Destructured so Vitest can parse the hook once the suite defines fixtures.
-      async (runTest, { signal, task }) => {
-        if (!inBlock(task)) {
-          return runTest()
-        }
-        await runPromise(Effect.asVoid(contextEffect), { signal })
-        await runTest()
-        await release()
-      },
-      timeout
-    )
-
   if (args.length === 1) {
     const currentSuite = getCurrentSuite()
     const previousTasks = new Set(currentSuite.tasks)
-    let blockTasks = new Set<unknown>()
-    let releaseAfterLastTest = false
-    let remaining = 0
 
-    // Registered before the nested blocks' hooks, so they are acquired after
-    // this block and released before it.
-    aroundEach(
-      (task) => {
-        // Nested suites are matched through the tests' suites, as they are
-        // collected after this block returns.
-        for (
-          let current: { readonly suite?: V.RunnerTestSuite | undefined } | undefined = task;
-          current !== undefined;
-          current = current.suite
-        ) {
-          if (blockTasks.has(current)) {
-            return true
-          }
-        }
-        return false
-      },
-      () => releaseAfterLastTest && --remaining === 0 ? closeScope() : undefined
-    )
-    V.afterAll(() => closeScope(), timeout)
-
-    args[0](makeBlockMethods(provide, true))
+    args[0](makeBlockMethods(provide, [...ancestors, self]))
 
     const added = currentSuite.tasks.filter((task) => !previousTasks.has(task))
-    blockTasks = new Set(added.map((task) => task.type === "collector" ? task.suite : task))
+    if (added.length === 0) {
+      V.afterAll(() => closeScope(), timeout)
+      return
+    }
+
+    // Nested suites are collected after this block returns, so their tests
+    // are matched through their suites.
+    const blockTasks = new Set<unknown>(added.map((task) => task.type === "collector" ? task.suite : task))
+    const inBlock = (task: V.TestContext["task"]) => {
+      for (
+        let current: { readonly suite?: V.RunnerTestSuite | undefined } | undefined = task;
+        current !== undefined;
+        current = current.suite
+      ) {
+        if (blockTasks.has(current)) {
+          return true
+        }
+      }
+      return false
+    }
     const tests = collectTasks(added as ReadonlyArray<CollectedTask>)
     // Vitest runs hooks once per retry and repeat attempt, so a test's last
     // attempt cannot be counted, and nested suites end after the last test.
     // Such blocks are released by `afterAll`.
-    releaseAfterLastTest = added.every((task) => task.type === "test") && !tests.some(runsMoreThanOnce)
-    remaining = tests.length
+    const releaseAfterLastTest = added.every((task) => task.type === "test") && !tests.some(runsMoreThanOnce)
+    let remaining = tests.length
+
+    for (const ancestor of ancestors) {
+      V.beforeEach(({ signal, task }) => inBlock(task) ? acquire(ancestor, { signal }) : undefined, ancestor.timeout)
+    }
+    V.beforeEach(
+      // Destructured so Vitest can parse the hook once the suite defines fixtures.
+      ({ onTestFinished, signal, task }) => {
+        if (!inBlock(task)) {
+          return
+        }
+        if (releaseAfterLastTest) {
+          onTestFinished(() => {
+            remaining--
+            if (remaining === 0) {
+              return closeScope()
+            }
+          }, timeout)
+        }
+        return acquire(self, { signal })
+      },
+      timeout
+    )
+    V.afterAll(() => closeScope(), timeout)
     return
   }
 
   return V.describe(args[0], suiteOptions, () => {
-    if (parentPerTest) {
-      aroundEach(() => true, () => undefined)
-    } else {
-      V.beforeAll(() => runPromise(Effect.asVoid(contextEffect)), timeout)
+    // `aroundAll` hooks run before `beforeAll` hooks whatever `sequence.hooks` is.
+    for (const ancestor of ancestors) {
+      V.aroundAll(async (runSuite) => {
+        await acquire(ancestor)
+        await runSuite()
+      }, ancestor.timeout)
     }
+    V.beforeAll(() => acquire(self), timeout)
     V.afterAll(() => closeScope(), timeout)
-    return args[1](makeBlockMethods(provide, parentPerTest))
+    return args[1](makeBlockMethods(provide, []))
   })
 }
 
