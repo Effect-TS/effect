@@ -54,13 +54,16 @@ export const blockedAttribute = (
   tag: string,
   name: string,
   value: string
-): boolean =>
-  attributes.has(name)
+): boolean => {
+  // Lowercase because SVG attributes keep their case while the HTML5 tokenizer folds them.
+  const lower = name.toLowerCase()
+  return attributes.has(lower)
     ? isScript(value)
-    : name === "values"
+    : lower === "values"
     ? animation.test(tag) && value.split(";").some(isScript)
-    : (name === "to" || name === "from" || name === "by") &&
+    : (lower === "to" || lower === "from" || lower === "by") &&
       animation.test(tag) && isScript(value)
+}
 
 /**
  * Whether a URL is blocked for property `name` of a built-in `tag`.

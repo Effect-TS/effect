@@ -365,6 +365,91 @@ describe("HtmlServer", { concurrent: false }, () => {
       }
     }).pipe(Effect.scoped))
 
+  it.effect("drops uppercase and mixed-case SVG URL attributes on the server, fresh client, hydration and updates", () =>
+    Effect.gen(function*() {
+      const Page = Html.component({
+        name: "UpperSvgUrls",
+        props: Schema.Struct({ url: Schema.String }),
+        model: Schema.String,
+        message: Schema.String
+      }).make({
+        init: ($) => $.props.url,
+        update: (_, message) => message,
+        view: (h, url) =>
+          h.div.children(
+            h.el("svg").children(
+              h.el("use").attr("HREF", url).attr("XLINK:HREF", url),
+              // Include a property to exercise the non-plain server attribute path.
+              h.el("use").attr("Href", url).prop("tabIndex", 0),
+              h.el("image").attr("Xlink:Href", url),
+              h.el("a").attr("HREF", url).attr("XLINK:HREF", url).children(
+                h.el("set").attr("attributeName", "href").attr("TO", url),
+                h.el("animate").attr("attributeName", "href").attr("FROM", url).attr("VALUES", `/a; ${url};/b`),
+                h.el("animateTransform").attr("attributeName", "href").attr("BY", url)
+              )
+            )
+          )
+      })
+      const blocked = " Java\tScript:"
+      const rendered = yield* HtmlServer.renderToHtml(Page, { url: blocked })
+      expect(rendered.html).toBe(
+        "<!--[/UpperSvgUrls--><div><svg><use></use><use></use><image></image>" +
+          "<a><set attributename=\"href\"></set><animate attributename=\"href\"></animate>" +
+          "<animateTransform attributename=\"href\"></animateTransform></a></svg></div><!--]/UpperSvgUrls-->"
+      )
+      const safe = yield* HtmlServer.renderToHtml(Page, { url: "/safe" })
+      expect(safe.html).toBe(
+        "<!--[/UpperSvgUrls--><div><svg><use HREF=\"/safe\" XLINK:HREF=\"/safe\"></use>" +
+          "<use Href=\"/safe\"></use><image Xlink:Href=\"/safe\"></image>" +
+          "<a href=\"/safe\" xlink:href=\"/safe\"><set attributename=\"href\" to=\"/safe\"></set>" +
+          "<animate attributename=\"href\" from=\"/safe\" values=\"/a; /safe;/b\"></animate>" +
+          "<animateTransform attributename=\"href\" by=\"/safe\"></animateTransform></a></svg></div><!--]/UpperSvgUrls-->"
+      )
+      const urlAttrs = (app: HTMLElement) =>
+        Array.from(
+          app.querySelectorAll("svg *"),
+          (element) =>
+            Array.from(element.attributes)
+              .filter((attribute) => {
+                const lower = attribute.name.toLowerCase()
+                return lower !== "attributename" && lower !== "tabindex"
+              })
+              .map((attribute) => `${element.localName}.${attribute.name}=${attribute.value}`)
+        ).flat()
+      const expectedSafe = [
+        "use.HREF=/safe",
+        "use.XLINK:HREF=/safe",
+        "use.Href=/safe",
+        "image.Xlink:Href=/safe",
+        "a.HREF=/safe",
+        "a.XLINK:HREF=/safe",
+        "set.TO=/safe",
+        "animate.FROM=/safe",
+        "animate.VALUES=/a; /safe;/b",
+        "animateTransform.BY=/safe"
+      ]
+      for (const hydrate of [false, true]) {
+        const app = yield* container(hydrate ? rendered.html : "")
+        const before = app.firstElementChild
+        const root = yield* (hydrate
+          ? HtmlHydrate.hydrateEffect(Page, { url: blocked }, app, rendered.state)
+          : BrowserHost.mountEffect(Page, { url: blocked }, app))
+        if (hydrate) expect(app.firstElementChild).toBe(before)
+        expect(urlAttrs(app)).toEqual([])
+        for (
+          const [next, expected] of [
+            ["/safe", expectedSafe],
+            ["VBSCRIPT:", []],
+            ["/safe", expectedSafe]
+          ] as const
+        ) {
+          root.send(next)
+          yield* tick
+          expect(urlAttrs(app)).toEqual(expected)
+        }
+      }
+    }).pipe(Effect.scoped))
+
   it.effect("a blocked URL property removes only the attribute it reflects, and adoption drops a stale blocked URL", () =>
     Effect.gen(function*() {
       let sets = 0
