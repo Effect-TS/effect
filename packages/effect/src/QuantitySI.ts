@@ -7,10 +7,23 @@
  *
  * The seven base dimensions are named by their units: `m`, `kg`, `s`, `A`,
  * `K`, `mol`, `cd`. Symbols are declared, not generated: prefixed units
- * people use (`km`, `mg`, `ms`, `kWh`), derived units with their names
- * (`N`, `J`, `W`, `Pa`, `Hz`, `C`, `V`, `Ω`, `L`, `ha`), and exact non-SI
- * units (`in`, `ft`, `yd`, `mi`, `nmi`, `lb`, `oz`, `min`, `h`, `d`, `bar`).
- * Any other unit is read by composition: `km/h`, `m/s^2`, `kg·m^2`.
+ * people use (`km`, `mg`, `ms`, `kWh`), the coherent derived units with
+ * special names (`Hz`, `N`, `Pa`, `J`, `W`, `C`, `V`, `F`, `Ω`, `S`, `Wb`,
+ * `T`, `H`, `lm`, `lx`, `Bq`, `Gy`, `Sv`, `kat`; the degree Celsius is the
+ * scale `celsius`), `L` and `ha`, and exact non-SI units (`in`,
+ * `ft`, `yd`, `mi`, `nmi`, `lb`, `oz`, `min`, `h`, `d`, `bar`). Any other unit
+ * is read by composition: `km/h`, `m/s^2`, `kg·m^2`.
+ *
+ * **Gotchas**
+ *
+ * Dimensions do not tell kinds of quantity apart, as the SI itself notes:
+ * `Bq` is `Hz`, `Sv` is `Gy`, and a torque in `N·m` equals an energy in `J`.
+ * Such symbols are read as their units; when two name one unit, the first
+ * declared is written (`Hz`, `Gy`). The radian and the steradian are the
+ * number `1` in the SI, so they are not symbols here: a vocabulary naming
+ * `1` `rad` would write every plain number in radians. Declare angles as a
+ * base dimension of your own (`{ rad: { "°": "…" } }` with an exact factor
+ * of your choice) where they must be kept apart.
  *
  * Everything here is a value: a program that does not use this module, or
  * uses only part of it, does not carry the rest.
@@ -64,11 +77,19 @@ export const vocabulary = /* @__PURE__ */ Quantity.vocabulary({
   A: { mA: -3, kA: 3 },
   K: { mK: -3 },
   mol: { mmol: -3, "µmol": -6 },
-  cd: {},
+  cd: { lm: 0 },
   "1": { "%": -2, "‰": -3, ppm: -6 },
   "m^2": { ha: 4 },
   "m^3": { L: -3, mL: -6 },
-  "s^-1": { Hz: 0, kHz: 3, MHz: 6, GHz: 9 },
+  "s^-1": { Hz: 0, kHz: 3, MHz: 6, GHz: 9, Bq: 0 },
+  "cd·m^-2": { lx: 0 },
+  "m^2·s^-2": { Gy: 0, Sv: 0 },
+  "mol·s^-1": { kat: 0 },
+  "A^-1·kg·s^-2": { T: 0 },
+  "A^-1·kg·m^2·s^-2": { Wb: 0 },
+  "A^-2·kg·m^2·s^-2": { H: 0 },
+  "A^2·kg^-1·m^-2·s^4": { F: 0, "µF": -6, nF: -9, pF: -12 },
+  "A^2·kg^-1·m^-2·s^3": { S: 0 },
   "kg·m·s^-2": { N: 0, kN: 3 },
   "kg·m^-1·s^-2": { Pa: 0, hPa: 2, kPa: 3, MPa: 6, bar: 5 },
   "kg·m^2·s^-2": { J: 0, kJ: 3, MJ: 6, Wh: "3600", kWh: "3600000" },

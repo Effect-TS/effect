@@ -24,6 +24,21 @@ describe("QuantitySI", () => {
     equal(u.kWh, mul(u.kW, u.h))
     equal(u.Wh, mul(u.W, u.h))
     equal(u.bar, Quantity.makeUnit(u.Pa.dimension, 5))
+    equal(u.F, div(u.C, u.V))
+    equal(u.S, Quantity.invertUnit(u["Ω"]))
+    equal(u.Wb, mul(u.V, u.s))
+    equal(u.T, div(u.Wb, pow(u.m, 2)))
+    equal(u.H, div(u.Wb, u.A))
+    equal(u.lx, div(u.lm, pow(u.m, 2)))
+    equal(u.Gy, div(u.J, u.kg))
+    equal(u.Sv, u.Gy)
+    equal(u.Bq, u.Hz)
+    equal(u.kat, div(Quantity.makeUnit(u.mmol.dimension), u.s))
+  })
+
+  it("does not name the number 1: plain numbers are written without a unit", () => {
+    strictEqual(Result.getOrThrow(Quantity.encode(read("0.5"), QuantitySI.vocabulary)), "0.5")
+    assertTrue(Result.isFailure(Quantity.decode("1 rad", QuantitySI.vocabulary)))
   })
 
   it("defines the non-SI units by their exact legal values", () => {

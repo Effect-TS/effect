@@ -222,3 +222,51 @@ describe("Quantity combiners", () => {
     strictEqual(Quantity.makeCombinerMax(), Quantity.makeCombinerMax())
   })
 })
+
+describe("Quantity.pow", () => {
+  const exponent = fc.integer({ min: -3, max: 3 })
+  const power = (q: Quantity.Quantity, n: number) => Quantity.pow(q as Quantity.Quantity<{}>, n as 2)
+  const eq = (x: Quantity.Quantity, y: Quantity.Quantity) => assertTrue(Quantity.equals(x, y))
+  it("agrees with repeated products, composes, and distributes over products", () => {
+    fc.assert(fc.property(length, length, exponent, exponent, (a, b, m, n) => {
+      if (n >= 0) {
+        let product: Quantity.Quantity = Quantity.make(BigDecimal.fromBigInt(1n), Quantity.one)
+        for (let i = 0; i < n; i++) product = Quantity.multiply(product, a)
+        eq(Option.getOrThrow(power(a, n)), product)
+        // (ab)^n = a^n b^n
+        eq(
+          Option.getOrThrow(power(Quantity.multiply(a, b), n)),
+          Quantity.multiply(Option.getOrThrow(power(a, n)), Option.getOrThrow(power(b, n)))
+        )
+      }
+      // (a^m)^n = a^(mn), whenever both sides are defined
+      const left = Option.flatMap(power(a, m), (x) => power(x, n))
+      const right = power(a, m * n)
+      if (Option.isSome(left) && Option.isSome(right)) eq(left.value, right.value)
+      // a^n × a^-n = 1 when the inverse is exact
+      const direct = power(a, n)
+      const inverse = power(a, -n)
+      if (Option.isSome(direct) && Option.isSome(inverse)) {
+        eq(Quantity.multiply(direct.value, inverse.value), Quantity.make(BigDecimal.fromBigInt(1n), Quantity.one))
+      }
+    }))
+  })
+  it("is None only for a negative power of zero or an inverse with no finite decimal", () => {
+    const m = Quantity.makeUnit(Dimension.make("m"))
+    const of = (n: bigint) => Quantity.make(BigDecimal.fromBigInt(n), m)
+    assertTrue(Option.isNone(Quantity.pow(of(0n), -1)))
+    assertTrue(Option.isNone(Quantity.pow(of(3n), -1)))
+    assertTrue(
+      Quantity.equals(
+        Option.getOrThrow(Quantity.pow(of(0n), 0)),
+        Quantity.make(BigDecimal.fromBigInt(1n), Quantity.one)
+      )
+    )
+    assertTrue(
+      Quantity.equals(
+        Option.getOrThrow(Quantity.pow(of(8n), -1)),
+        Quantity.make(BigDecimal.fromStringUnsafe("0.125"), Quantity.invertUnit(m))
+      )
+    )
+  })
+})

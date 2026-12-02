@@ -14,6 +14,12 @@
  * - A `Quantity` is an exact decimal amount in a unit. Quantities that denote
  *   the same value in different units (`1 mi` and `1609.344 m`) are `Equal`
  *   and hash equally.
+ * - Readings on scales with an offset (temperatures in °C or °F) are not
+ *   quantities but points: see `QuantityPoint`.
+ *
+ * As in dimensional analysis generally, a dimension does not tell kinds of
+ * quantity apart: a torque in `N·m` equals an energy in `J`. Types of the
+ * program, or base dimensions of their own, keep such kinds apart.
  *
  * **Exactness**
  *
@@ -3567,6 +3573,56 @@ export const divide: {
   return k === undefined
     ? Option.none()
     : Option.some(unchecked(divideUnit(self.unit, that.unit), quotientDigits, self.exponent - that.exponent - k))
+})
+
+/**
+ * Raises a quantity to an integer power: the amount, the unit and the
+ * dimension are raised together (`(3 m)^2` is `9 m^2`).
+ *
+ * **Details**
+ *
+ * Exact like `divide`: a negative power is the inverse of the positive one,
+ * `None` when that has no finite decimal (`(3 m)^-1`) or is zero. Any
+ * quantity to the power `0` is the dimensionless `1`, zero included, as for
+ * `bigint`.
+ *
+ * **Example** (The area of a square, and a frequency from a period)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Option, Quantity, QuantitySI } from "effect"
+ *
+ * const { m, ms } = QuantitySI.units
+ * Option.map(Quantity.pow(Quantity.make(BigDecimal.fromBigInt(3n), m), 2), Quantity.format) // => Option.some("9 m^2")
+ * Option.map(Quantity.pow(Quantity.make(BigDecimal.fromBigInt(4n), ms), -1), Quantity.format) // => Option.some("0.25 s^-1×10^3")
+ * ```
+ *
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const pow: {
+  <const N extends number>(
+    n: N & IntegerLiteral<N, "quantities are raised to literal powers", "quantities are raised to integer powers">
+  ): <A extends Exponents>(self: Quantity<A>) => Option.Option<Quantity<Dimension.Pow<A, N>>>
+  <A extends Exponents, const N extends number>(
+    self: Quantity<A>,
+    n: N & IntegerLiteral<N, "quantities are raised to literal powers", "quantities are raised to integer powers">
+  ): Option.Option<Quantity<Dimension.Pow<A, N>>>
+} = dual(2, (self: QuantityImpl, n: number): Option.Option<Quantity> => {
+  const k = Math.abs(n)
+  const exponent = self.exponent * k
+  if (!Number.isSafeInteger(exponent)) return Option.none()
+  // Square and multiply: about log2(k) products of digits
+  let digits: Digits = 1
+  let base: Digits = self.digits
+  for (let e = k; e > 0; e = Math.floor(e / 2)) {
+    if (e % 2 === 1) digits = multiplyDigits(digits, base)
+    if (e > 1) base = multiplyDigits(base, base)
+  }
+  const unit = raiseUnit(self.unit, n)
+  if (n >= 0) return Option.some(unchecked(unit, digits, exponent))
+  const shift = divideExactly(1, digits)
+  return shift === undefined ? Option.none() : Option.some(unchecked(unit, quotientDigits, -exponent - shift))
 })
 
 /**

@@ -482,3 +482,17 @@ describe("Quantity.defineUnit and convertRounded", () => {
     })
   })
 })
+
+describe("pow", () => {
+  const m = Quantity.makeUnit(Dimension.make("m"))
+  const three = Quantity.make(BigDecimal.fromBigInt(3n), m)
+  it("raises the dimension", () => {
+    expect(Quantity.pow(three, 2)).type.toBe<Option.Option<Quantity.Quantity<{ readonly m: 2 }>>>()
+    expect(Quantity.pow(three, -1)).type.toBe<Option.Option<Quantity.Quantity<{ readonly m: -1 }>>>()
+    expect(three.pipe(Quantity.pow(3))).type.toBe<Option.Option<Quantity.Quantity<{ readonly m: 3 }>>>()
+  })
+  it("refuses non-integer and runtime exponents", () => {
+    expect(Quantity.pow).type.not.toBeCallableWith(three, 1.5)
+    expect(Quantity.pow).type.not.toBeCallableWith(three, 2 as number)
+  })
+})
