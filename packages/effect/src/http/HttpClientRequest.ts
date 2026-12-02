@@ -69,7 +69,7 @@ export interface HttpClientRequest extends Inspectable.Inspectable, Pipeable {
   /**
    * Request path template, such as `/users/:id`, recorded as `url.template` on client spans.
    */
-  readonly urlTemplate: string | undefined
+  readonly urlTemplate?: string | undefined
 }
 
 /**
