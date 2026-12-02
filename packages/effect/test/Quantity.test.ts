@@ -1,18 +1,17 @@
 import { describe, it } from "@effect/vitest"
-import { assertFalse, assertNone, assertTrue, strictEqual, throws } from "@effect/vitest/utils"
+import { assertFalse, assertNone, assertTrue, deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
 import { Array, BigDecimal, Dimension, Equal, Hash, Quantity, Result } from "effect"
 import * as fc from "fast-check"
 
 const EUR = Dimension.make("EUR")
-const finance: Quantity.Vocabulary = {
-  dimensions: ["EUR", "m", "l", "s", "seat"],
-  symbols: {
-    "€": Quantity.makeUnit(EUR),
-    "k€": Quantity.makeUnit(EUR, 3),
-    "%": Quantity.makeUnit(Dimension.dimensionless, -2),
-    "bp": Quantity.makeUnit(Dimension.dimensionless, -4)
-  }
-}
+const finance = Quantity.vocabulary({
+  EUR: { "€": 0, "k€": 3 },
+  m: {},
+  l: {},
+  s: {},
+  seat: {},
+  "1": { "%": -2, "bp": -4 }
+})
 const unit = Quantity.parseUnitUnsafe(finance)
 const fmt = (input: string) => Quantity.formatUnit(unit(input))
 // Untyped quantities, as read from text
@@ -52,9 +51,38 @@ describe("Quantity", () => {
     assertTrue(Quantity.isQuantityError(result.failure))
     strictEqual(result.failure.input, "mm")
     strictEqual(result.failure.message, `Invalid Unit "mm": unknown unit "mm"`)
-    assertTrue(Result.isFailure(Quantity.parseUnit("m³", { dimensions: [], symbols: { "m³": unit("l") } })))
-    assertTrue(Result.isFailure(Quantity.parseUnit("a b", { dimensions: ["a b"] })))
     throws(() => Quantity.makeUnit(EUR, 0.5), isMismatch)
+  })
+
+  it("makes only consistent vocabularies", () => {
+    assertTrue(Quantity.isVocabulary(finance))
+    assertFalse(Quantity.isVocabulary({ dimensions: ["EUR"] }))
+    deepStrictEqual(finance.dimensions, ["EUR", "m", "l", "s", "seat"])
+    // typed units: each symbol's and each dimension's base unit
+    assertTrue(Equal.equals(finance.units["k€"], Quantity.makeUnit(EUR, 3)))
+    assertTrue(Equal.equals(finance.units.seat, Quantity.makeUnit(Dimension.make("seat"))))
+    assertTrue(Equal.equals(finance.units["%"], Quantity.makeUnit(Dimension.dimensionless, -2)))
+    const rejects = (definition: unknown, message: string) => {
+      const result = Quantity.makeVocabulary(definition as Quantity.VocabularyDefinition)
+      assertTrue(Result.isFailure(result), message)
+      assertTrue(Quantity.isQuantityError(result.failure))
+      strictEqual(result.failure.message, `Invalid Vocabulary: ${message}`)
+    }
+    rejects({ "a b": {} }, `invalid dimension name "a b"`)
+    rejects({ EUR: { "k €": 3 } }, `invalid symbol "k €"`)
+    rejects({ EUR: { "x": 0 }, USD: { "x": 0 } }, `symbol "x" is defined twice`)
+    rejects({ EUR: {}, seat: { "EUR": 2 } }, `symbol "EUR" is also a dimension name`)
+    rejects({ EUR: { "€": 0, "eur": 0 } }, `symbols "€" and "eur" name the same unit`)
+    rejects({ EUR: { "k€": 1.5 } }, `the power of ten of "k€" must be a safe integer, received 1.5`)
+    rejects({ EUR: 3 }, `dimension "EUR" must map its symbols to powers of ten`)
+    rejects(null, "expected a record of dimensions")
+    // a symbol may name a dimension's base unit
+    assertTrue(Result.isSuccess(Quantity.makeVocabulary({ EUR: { "€": 0 }, "1": { "%": -2 } })))
+    // a plain object, from untyped code, is refused clearly
+    const plain = { EUR: {} } as unknown as Quantity.Vocabulary
+    throws(() => Quantity.parse("1 EUR", plain), isMismatch)
+    throws(() => Quantity.formatWith(q("1 €"), plain), isMismatch)
+    throws(() => Quantity.toCompact(q("1 €"), plain), isMismatch)
   })
 
   it("reads and writes quantities as text", () => {

@@ -9,7 +9,7 @@ const amount = BigDecimal.fromBigInt(1n)
 const euros = Quantity.make(amount, EUR)
 const metres = Quantity.make(amount, m)
 const seats = Quantity.make(amount, seat)
-const parsed = Quantity.parseUnsafe("1 EUR", { dimensions: ["EUR"] })
+const parsed = Quantity.parseUnsafe("1 EUR", Quantity.vocabulary({ EUR: {} }))
 
 describe("Quantity", () => {
   it("computes the dimension of products and quotients", () => {
@@ -131,5 +131,86 @@ describe("Quantity", () => {
     >()
     const Price = Schema.Quantity.pipe(Schema.refine(Quantity.hasDimension(Dimension.make("EUR"))))
     expect<typeof Price.Type>().type.toBe<Quantity.Quantity<{ readonly EUR: 1 }>>()
+  })
+})
+
+describe("Quantity.vocabulary", () => {
+  it("types the units of a literal definition", () => {
+    const Billing = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, seat: {}, "1": { "%": -2 } })
+    expect(Billing.units["k€"]).type.toBe<Quantity.Unit<{ readonly EUR: 1 }>>()
+    expect(Billing.units.EUR).type.toBe<Quantity.Unit<{ readonly EUR: 1 }>>()
+    expect(Billing.units.seat).type.toBe<Quantity.Unit<{ readonly seat: 1 }>>()
+    expect(Billing.units["%"]).type.toBe<Quantity.Unit<{}>>()
+    expect(Billing).type.toBeAssignableTo<Quantity.Vocabulary>()
+    expect(Quantity.make(amount, Billing.units["k€"])).type.toBe<Quantity.Quantity<{ readonly EUR: 1 }>>()
+    expect(Quantity.makeVocabulary({ EUR: { "€": 0 } })).type.toBe<
+      Result.Result<Quantity.Vocabulary, Quantity.QuantityError>
+    >()
+  })
+  it("rejects inconsistent literal definitions at compile time", () => {
+    expect(Quantity.vocabulary).type.not.toBeCallableWith({ "a b": {} })
+    expect(Quantity.vocabulary).type.not.toBeCallableWith({ "m²": {} })
+    expect(Quantity.vocabulary).type.not.toBeCallableWith({ EUR: { "k €": 3 } })
+    expect(Quantity.vocabulary).type.not.toBeCallableWith({ EUR: { x: 0 }, USD: { x: 0 } })
+    expect(Quantity.vocabulary).type.not.toBeCallableWith({ EUR: {}, seat: { EUR: 2 } })
+    expect(Quantity.vocabulary).type.not.toBeCallableWith({ EUR: { "€": 0, eur: 0 } })
+    expect(Quantity.vocabulary).type.not.toBeCallableWith({ EUR: { "k€": 1.5 } })
+    // and accepts their consistent neighbours
+    expect(Quantity.vocabulary).type.toBeCallableWith({ EUR: { x: 0 }, USD: { y: 0 } })
+    expect(Quantity.vocabulary).type.toBeCallableWith({ EUR: { "€": 0, "k€": 3 } })
+  })
+  it("cannot be replaced by a plain object", () => {
+    expect(Quantity.parseUnsafe).type.not.toBeCallableWith("1 EUR", { EUR: {} })
+  })
+})
+
+describe("Quantity operations", () => {
+  type R = Quantity.Quantity<{ readonly EUR: 1 }>
+  const kilo = Quantity.makeUnit(Dimension.make("EUR"), 3)
+  const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
+  const perSeat = Quantity.make(amount, Quantity.divideUnit(EUR, seat))
+  it("keeps the dimension, in either argument position and data-last", () => {
+    expect(Quantity.round(euros, { quantum: cent, mode: "half-even" })).type.toBe<R>()
+    expect(Quantity.round(Quantity.make(amount, kilo), { quantum: Quantity.make(amount, EUR), mode: "floor" })).type
+      .toBe<R>()
+    expect(pipe(euros, Quantity.round({ quantum: cent, mode: "ceil" }))).type.toBe<R>()
+    expect(Quantity.allocate(euros, { ratios: [1, 2n], quantum: cent })).type.toBe<Array<R>>()
+    expect(Quantity.split(Quantity.make(amount, kilo), { parts: 3, quantum: cent })).type.toBe<Array<R>>()
+    expect(Quantity.partition(euros, { breakpoints: [cent, Quantity.make(amount, kilo)] })).type.toBe<Array<R>>()
+    expect(Quantity.prorate(euros, { part: 10, whole: 31n, quantum: cent, mode: "half-even" })).type.toBe<
+      Option.Option<R>
+    >()
+    expect(Quantity.divideAndRemainder(euros, Quantity.make(amount, kilo))).type.toBe<
+      Option.Option<readonly [quotient: bigint, remainder: R]>
+    >()
+    expect(Quantity.ratio(Quantity.make(amount, kilo), euros)).type.toBe<Option.Option<BigDecimal.BigDecimal>>()
+    expect(Quantity.ratioRounded(euros, cent, { scale: 2, mode: "half-even" })).type.toBe<
+      Option.Option<BigDecimal.BigDecimal>
+    >()
+    expect(Quantity.times(euros, 3)).type.toBe<R>()
+    expect(Quantity.abs(euros)).type.toBe<R>()
+    expect(Quantity.normalize(euros)).type.toBe<R>()
+    expect(Quantity.divideRounded(euros, seats, { scale: 2, mode: "floor" })).type.toBe<
+      Option.Option<Quantity.Quantity<{ readonly EUR: 1; readonly seat: -1 }>>
+    >()
+  })
+  it("rejects quanta, breakpoints, and operands of another dimension", () => {
+    expect(Quantity.round).type.not.toBeCallableWith(euros, { quantum: metres, mode: "floor" })
+    expect(Quantity.round).type.not.toBeCallableWith(perSeat, { quantum: cent, mode: "floor" })
+    expect(Quantity.round).type.not.toBeCallableWith(parsed, { quantum: cent, mode: "floor" })
+    expect(Quantity.allocate).type.not.toBeCallableWith(euros, { ratios: [1], quantum: metres })
+    expect(Quantity.split).type.not.toBeCallableWith(metres, { parts: 2, quantum: cent })
+    expect(Quantity.partition).type.not.toBeCallableWith(euros, { breakpoints: [cent, metres] })
+    expect(Quantity.prorate).type.not.toBeCallableWith(euros, { part: 1, whole: 2, quantum: metres, mode: "floor" })
+    expect(Quantity.ratio).type.not.toBeCallableWith(euros, metres)
+    expect(Quantity.ratio).type.not.toBeCallableWith(perSeat, euros)
+    expect(Quantity.ratioRounded).type.not.toBeCallableWith(euros, metres, { scale: 2, mode: "floor" })
+    expect(Quantity.divideAndRemainder).type.not.toBeCallableWith(metres, euros)
+  })
+  it("requires an explicit rounding mode", () => {
+    expect(Quantity.round).type.not.toBeCallableWith(euros, { quantum: cent })
+    expect(Quantity.prorate).type.not.toBeCallableWith(euros, { part: 1, whole: 2, quantum: cent })
+    expect(Quantity.divideRounded).type.not.toBeCallableWith(euros, seats, { scale: 2 })
+    expect(Quantity.ratioRounded).type.not.toBeCallableWith(euros, cent, { scale: 2 })
   })
 })

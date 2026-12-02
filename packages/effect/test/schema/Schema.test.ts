@@ -6120,12 +6120,8 @@ Expected a value between -2147483648 and 2147483647`
   })
 
   it("QuantityFromString", async () => {
-    const EUR = Dimension.make("EUR")
     // the arbitrary draws the base dimensions A, kg, m, s, and EUR
-    const vocabulary: Quantity.Vocabulary = {
-      dimensions: ["A", "kg", "m", "s", "EUR", "seat"],
-      symbols: { "k€": Quantity.makeUnit(EUR, 3) }
-    }
+    const vocabulary = Quantity.vocabulary({ A: {}, kg: {}, m: {}, s: {}, EUR: { "k€": 3 }, seat: {} })
     const asserts = new TestSchema.Asserts(Schema.QuantityFromString(vocabulary))
     await asserts.verifyRoundTrip()
     await asserts.decoding().succeed(

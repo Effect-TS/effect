@@ -20,10 +20,10 @@ import * as Equal from "./Equal.ts"
 import * as Equ from "./Equivalence.ts"
 import { dual } from "./Function.ts"
 import * as Hash from "./Hash.ts"
-import { type Inspectable, NodeInspectSymbol } from "./Inspectable.ts"
+import type { Inspectable } from "./Inspectable.ts"
 import * as internal from "./internal/dimension.ts"
 import * as order from "./Order.ts"
-import { type Pipeable, pipeArguments } from "./Pipeable.ts"
+import type { Pipeable } from "./Pipeable.ts"
 import { hasProperty } from "./Predicate.ts"
 import * as Reducer from "./Reducer.ts"
 import * as Result from "./Result.ts"
@@ -221,18 +221,34 @@ const internLimit = 4096
 const productLimit = 64
 
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging
-interface DimensionImpl extends Dimension {}
+interface DimensionImpl extends Omit<Dimension, "pipe"> {}
 
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging
-class DimensionImpl {
+class DimensionImpl extends internal.Value {
   readonly exponents: Entries
   readonly hash: number
   inverse: DimensionImpl | undefined = undefined
   products: Map<DimensionImpl, DimensionImpl> | undefined = undefined;
   [internal.unitsSlot]: Map<number, unknown> | undefined = undefined
   constructor(exponents: Entries, hash: number) {
+    super()
     this.exponents = exponents
     this.hash = hash
+  }
+  get [TypeId]() {
+    return variance
+  }
+  [Equal.symbol](that: unknown): boolean {
+    return isDimension(that) && Equivalence(this, that)
+  }
+  [Hash.symbol](): number {
+    return this.hash
+  }
+  override toString() {
+    return `Dimension(${format(this)})`
+  }
+  toJSON() {
+    return { _id: "Dimension", value: format(this) }
   }
 }
 
@@ -254,32 +270,6 @@ const sameEntries = (xs: Entries, ys: Entries): boolean => {
 
 const interned = new Map<number, DimensionImpl | Array<DimensionImpl>>()
 let internedCount = 0
-
-const DimensionProto: Omit<Dimension, "exponents"> = {
-  [TypeId]: variance,
-  [Equal.symbol](this: Dimension, that: unknown): boolean {
-    return isDimension(that) && Equivalence(this, that)
-  },
-  [Hash.symbol](this: DimensionImpl): number {
-    return this.hash
-  },
-  toString(this: Dimension) {
-    return `Dimension(${format(this)})`
-  },
-  toJSON(this: Dimension) {
-    return { _id: "Dimension", value: format(this) }
-  },
-  [NodeInspectSymbol](this: Dimension) {
-    return this.toJSON()
-  },
-  pipe() {
-    return pipeArguments(this, arguments)
-  }
-}
-
-for (const key of Reflect.ownKeys(DimensionProto)) {
-  Object.defineProperty(DimensionImpl.prototype, key, Object.getOwnPropertyDescriptor(DimensionProto, key)!)
-}
 
 // `exponents` must already be canonical; returns the interned dimension with these exponents
 const unchecked = <D extends Exponents>(exponents: Entries): Dimension<D> => {

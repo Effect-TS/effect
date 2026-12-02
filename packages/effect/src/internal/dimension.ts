@@ -1,3 +1,22 @@
+import { NodeInspectSymbol } from "../Inspectable.ts"
+import { pipeArguments } from "../Pipeable.ts"
+
+/**
+ * Members shared by dimensions, units, and quantities, declared on the
+ * prototype so instances carry only their own fields.
+ *
+ * @internal
+ */
+export abstract class Value {
+  abstract toJSON(): unknown
+  [NodeInspectSymbol](): unknown {
+    return this.toJSON()
+  }
+  pipe(): unknown {
+    return pipeArguments(this, arguments)
+  }
+}
+
 /** @internal */
 export const superscripts: ReadonlyMap<string, string> = new Map([
   ["⁰", "0"],

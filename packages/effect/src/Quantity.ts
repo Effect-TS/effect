@@ -30,11 +30,11 @@ import * as Equal from "./Equal.ts"
 import * as Equ from "./Equivalence.ts"
 import { dual } from "./Function.ts"
 import * as Hash from "./Hash.ts"
-import { type Inspectable, NodeInspectSymbol } from "./Inspectable.ts"
+import type { Inspectable } from "./Inspectable.ts"
 import * as internal from "./internal/dimension.ts"
 import * as Option from "./Option.ts"
 import * as order from "./Order.ts"
-import { type Pipeable, pipeArguments } from "./Pipeable.ts"
+import type { Pipeable } from "./Pipeable.ts"
 import { hasProperty } from "./Predicate.ts"
 import * as Reducer from "./Reducer.ts"
 import * as Result from "./Result.ts"
@@ -46,6 +46,73 @@ const QuantityErrorTypeId = "~effect/Quantity/QuantityError"
 
 type Exponents = Dimension.Exponents
 type SameAs<A extends Exponents, B extends Exponents> = Dimension.SameAs<A, B>
+
+/**
+ * A plain number: a `number`, a `bigint`, or a `BigDecimal`. A non-integer
+ * `number` is read through its shortest decimal form, so `0.1` is exactly one
+ * tenth.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export type Scalar = number | bigint | BigDecimal.BigDecimal
+
+/**
+ * Where and how to round a result: `scale` is the number of decimal places
+ * kept in the amount (negative to round to tens, hundreds, …), and `mode` is
+ * required, so every rounding is explicit.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface Rounding {
+  readonly scale: number
+  readonly mode: BigDecimal.RoundingMode
+}
+
+// What an operation on quantities of one dimension returns, by name
+interface Results<A extends Exponents> {
+  readonly quantity: Quantity<A>
+  readonly quantities: Array<Quantity<A>>
+  readonly boolean: boolean
+  readonly ratio: Option.Option<BigDecimal.BigDecimal>
+  readonly quotient: Option.Option<readonly [quotient: bigint, remainder: Quantity<A>]>
+  readonly optional: Option.Option<Quantity<A>>
+}
+
+// Options of an operation, by name; `C` is the compile-time check put on their quantities
+interface Options<B extends Exponents, C = unknown> {
+  readonly range: { readonly minimum: Quantity<B> & C; readonly maximum: Quantity<B> & C }
+  readonly round: { readonly quantum: Quantity<B> & C; readonly mode: BigDecimal.RoundingMode }
+  readonly allocate: { readonly ratios: ReadonlyArray<number | bigint>; readonly quantum: Quantity<B> & C }
+  readonly split: { readonly parts: number; readonly quantum: Quantity<B> & C }
+  readonly partition: { readonly breakpoints: ReadonlyArray<Quantity<B> & C> }
+  readonly prorate: {
+    readonly part: Scalar
+    readonly whole: Scalar
+    readonly quantum: Quantity<B> & C
+    readonly mode: BigDecimal.RoundingMode
+  }
+}
+
+// A dual operation on two quantities of one dimension. The check sits on
+// either argument, so a generic call (such as `make(…)`) infers in both places.
+type Binary<R extends keyof Results<Exponents>> = {
+  <B extends Exponents>(that: Quantity<B>): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Results<A>[R]
+  <A extends Exponents, B extends Exponents>(self: Quantity<A>, that: Quantity<B> & SameAs<A, B>): Results<A>[R]
+  <A extends Exponents, B extends Exponents>(self: Quantity<A> & SameAs<B, A>, that: Quantity<B>): Results<A>[R]
+}
+
+// A dual operation on a quantity and options holding quantities of its dimension
+type WithOptions<O extends keyof Options<Exponents>, R extends keyof Results<Exponents>> = {
+  <B extends Exponents>(
+    options: Options<B>[O]
+  ): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Results<A>[R]
+  <A extends Exponents, B extends Exponents>(self: Quantity<A>, options: Options<B, SameAs<A, B>>[O]): Results<A>[R]
+  <A extends Exponents, B extends Exponents>(self: Quantity<A> & SameAs<B, A>, options: Options<B>[O]): Results<A>[R]
+}
 
 /**
  * Represents a unit: a dimension at a decimal scale.
@@ -150,46 +217,36 @@ const unitLimit = 64
 const productLimit = 64
 
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging
-interface UnitImpl extends Unit<any> {}
+interface UnitImpl extends Omit<Unit<any>, "pipe"> {}
 
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging
-class UnitImpl {
+class UnitImpl extends internal.Value {
   readonly dimension: Dimension.Dimension
   readonly scale: number
   readonly hash: number
   inverse: UnitImpl | undefined = undefined
   products: Map<UnitImpl, UnitImpl> | undefined = undefined
   constructor(dimension: Dimension.Dimension, scale: number) {
+    super()
     this.dimension = dimension
     this.scale = scale
     this.hash = Hash.combine(Hash.hash(dimension), Hash.number(scale))
   }
-}
-
-const UnitProto: Omit<Unit, "dimension" | "scale"> = {
-  [UnitTypeId]: variance,
-  [Equal.symbol](this: Unit, that: unknown): boolean {
-    return isUnit(that) && UnitEquivalence(this, that)
-  },
-  [Hash.symbol](this: UnitImpl): number {
-    return this.hash
-  },
-  toString(this: Unit) {
-    return `Unit(${formatUnit(this)})`
-  },
-  toJSON(this: Unit) {
-    return { _id: "Unit", value: formatUnit(this) }
-  },
-  [NodeInspectSymbol](this: Unit) {
-    return this.toJSON()
-  },
-  pipe() {
-    return pipeArguments(this, arguments)
+  get [UnitTypeId]() {
+    return variance
   }
-}
-
-for (const key of Reflect.ownKeys(UnitProto)) {
-  Object.defineProperty(UnitImpl.prototype, key, Object.getOwnPropertyDescriptor(UnitProto, key)!)
+  [Equal.symbol](that: unknown): boolean {
+    return isUnit(that) && UnitEquivalence(this, that)
+  }
+  [Hash.symbol](): number {
+    return this.hash
+  }
+  override toString() {
+    return `Unit(${formatUnit(this)})`
+  }
+  toJSON() {
+    return { _id: "Unit", value: formatUnit(this) }
+  }
 }
 
 const uncheckedUnit = <D extends Exponents>(dimension: Dimension.Dimension<D>, scale: number): Unit<D> => {
@@ -344,66 +401,288 @@ export const formatUnit = (self: Unit): string => {
   return self.scale === 0 ? dimension : `${dimension}×10^${self.scale}`
 }
 
+const VocabularyTypeId = "~effect/Quantity/Vocabulary"
+
 /**
- * The vocabulary that units are read and written with: declared base
- * dimension names and optional symbols that stand for units.
+ * The vocabulary that units are read and written with: base dimensions, each
+ * with its symbols, and dimensionless symbols such as `%`.
  *
- * **Gotchas**
+ * **Details**
  *
- * A vocabulary is validated once and cached by identity, so treat it as
- * immutable after its first use.
+ * A vocabulary is made by `vocabulary`, or by `makeVocabulary` for a
+ * definition known only at runtime; both reject inconsistent definitions, so
+ * every `Vocabulary` value is consistent. `units` holds each symbol's unit and
+ * each dimension's base unit, typed for a literal definition.
  *
+ * @see {@link vocabulary} for the definition and its checks
  * @see {@link parseUnit} for the accepted syntax
  * @stability unstable
  * @category models
  * @since 4.2.1
  */
-export interface Vocabulary {
-  readonly dimensions: Iterable<string>
-  readonly symbols?: Readonly<Record<string, Unit>> | undefined
+export interface Vocabulary<Units extends { readonly [token: string]: Unit } = { readonly [token: string]: Unit }>
+  extends Pipeable, Inspectable
+{
+  readonly [VocabularyTypeId]: typeof VocabularyTypeId
+  readonly dimensions: ReadonlyArray<string>
+  readonly units: Units
 }
 
-interface Lexicon {
-  // Tokens to units: declared dimension names, then symbols, which take precedence
+/**
+ * The definition of a vocabulary: each base dimension name maps its symbols
+ * to their powers of ten; the key `"1"` holds dimensionless symbols.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export interface VocabularyDefinition {
+  readonly [dimension: string]: { readonly [symbol: string]: number }
+}
+
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
+interface Lexicon extends Omit<Vocabulary, "pipe"> {}
+
+// The vocabulary's own representation: its tokens, its names for writing, and its parse caches
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
+class Lexicon extends internal.Value {
+  readonly dimensions: ReadonlyArray<string>
+  readonly units: { readonly [token: string]: Unit }
+  // Tokens to units: dimension names and symbols, which are distinct
   readonly tokens: ReadonlyMap<string, Unit>
   // Units to tokens for writing, symbols first
   readonly names: ReadonlyArray<readonly [string, Unit]>
   // Parse results by input, bounded: units and quantities are immutable, so they are shared
-  readonly units: Map<string, Result.Result<Unit, QuantityError>>
-  readonly quantities: Map<string, Result.Result<Quantity, QuantityError>>
+  readonly parsedUnits = new Map<string, Result.Result<Unit, QuantityError>>()
+  readonly parsedQuantities = new Map<string, Result.Result<Quantity, QuantityError>>()
+  constructor(
+    dimensions: ReadonlyArray<string>,
+    tokens: ReadonlyMap<string, Unit>,
+    names: ReadonlyArray<readonly [string, Unit]>
+  ) {
+    super()
+    this.dimensions = dimensions
+    this.units = Object.fromEntries(tokens)
+    this.tokens = tokens
+    this.names = names
+  }
+  get [VocabularyTypeId](): typeof VocabularyTypeId {
+    return VocabularyTypeId
+  }
+  override toString() {
+    return `Vocabulary(${this.names.map(([name]) => name).join(", ")})`
+  }
+  toJSON() {
+    return {
+      _id: "Vocabulary",
+      units: Object.fromEntries(this.names.map(([name, unit]) => [name, formatUnit(unit)]))
+    }
+  }
 }
+
+// The lexicon behind a vocabulary; refuses, clearly, a plain object passed by untyped code
+const lexiconOf = (vocabulary: Vocabulary): Lexicon =>
+  vocabulary instanceof Lexicon ? vocabulary : invalid("expected a Vocabulary made by Quantity.vocabulary")
 
 const parsedLimit = 1024
-const unitsCache = (lexicon: Lexicon) => lexicon.units
-const quantitiesCache = (lexicon: Lexicon) => lexicon.quantities
+const unitsCache = (lexicon: Lexicon) => lexicon.parsedUnits
+const quantitiesCache = (lexicon: Lexicon) => lexicon.parsedQuantities
 
-const lexicons = new WeakMap<Vocabulary, Result.Result<Lexicon, QuantityError>>()
+const dimensionlessKey = "1"
 
-const makeLexicon = (vocabulary: Vocabulary): Lexicon => {
+const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
+  const fail = (message: string): never => invalid(`Invalid Vocabulary: ${message}`)
+  if (typeof definition !== "object" || definition === null) fail("expected a record of dimensions")
+  const entries = Object.entries(definition)
+  const dimensions: Array<string> = []
   const tokens = new Map<string, Unit>()
+  for (const [name] of entries) {
+    if (name === dimensionlessKey) continue
+    if (!Dimension.isValidName(name)) fail(`invalid dimension name ${JSON.stringify(name)}`)
+    dimensions.push(name)
+    tokens.set(name, uncheckedUnit(Dimension.make(name), 0))
+  }
   const names: Array<readonly [string, Unit]> = []
-  for (const [symbol, unit] of Object.entries(vocabulary.symbols ?? {})) {
-    if (!Dimension.isValidName(symbol)) invalid(`invalid symbol ${JSON.stringify(symbol)}`)
-    names.push([symbol, unit])
+  for (const [name, symbols] of entries) {
+    if (typeof symbols !== "object" || symbols === null) {
+      fail(`dimension ${JSON.stringify(name)} must map its symbols to powers of ten`)
+    }
+    const dimension = name === dimensionlessKey ? Dimension.dimensionless : Dimension.make(name)
+    for (const [symbol, scale] of Object.entries(symbols)) {
+      const quoted = JSON.stringify(symbol)
+      if (!Dimension.isValidName(symbol)) fail(`invalid symbol ${quoted}`)
+      if (tokens.has(symbol)) {
+        fail(
+          dimensions.includes(symbol)
+            ? `symbol ${quoted} is also a dimension name`
+            : `symbol ${quoted} is defined twice`
+        )
+      }
+      if (!Number.isSafeInteger(scale)) fail(`the power of ten of ${quoted} must be a safe integer, received ${scale}`)
+      const unit = uncheckedUnit(dimension, scale)
+      for (const [other, named] of names) {
+        if (named === unit) fail(`symbols ${JSON.stringify(other)} and ${quoted} name the same unit`)
+      }
+      names.push([symbol, unit])
+      tokens.set(symbol, unit)
+    }
   }
-  for (const name of vocabulary.dimensions) {
-    if (!Dimension.isValidName(name)) invalid(`invalid dimension name ${JSON.stringify(name)}`)
-    const unit = uncheckedUnit(Dimension.make(name), 0)
-    tokens.set(name, unit)
-    names.push([name, unit])
-  }
-  for (const [symbol, unit] of Object.entries(vocabulary.symbols ?? {})) tokens.set(symbol, unit)
-  return { tokens, names, units: new Map(), quantities: new Map() }
+  for (const name of dimensions) names.push([name, tokens.get(name)!])
+  return new Lexicon(dimensions, tokens, names)
 }
 
-const getLexicon = (vocabulary: Vocabulary): Result.Result<Lexicon, QuantityError> => {
-  let lexicon = lexicons.get(vocabulary)
-  if (lexicon === undefined) {
-    lexicon = attempt(() => makeLexicon(vocabulary))
-    lexicons.set(vocabulary, lexicon)
+// Compile-time checks of a literal definition; wide types pass on to the runtime checks
+type Reserved =
+  | " "
+  | "\t"
+  | "\n"
+  | "·"
+  | "*"
+  | "/"
+  | "^"
+  | "("
+  | ")"
+  | "⁰"
+  | "¹"
+  | "²"
+  | "³"
+  | "⁴"
+  | "⁵"
+  | "⁶"
+  | "⁷"
+  | "⁸"
+  | "⁹"
+  | "⁻"
+type InvalidName<N> = N extends string ? string extends N ? never
+  : N extends "" | "1" | `${string}${Reserved}${string}` ? N
+  : never
+  : never
+type Symbols<V> = { [K in keyof V]: keyof V[K] & string }[keyof V]
+type Owners<V, S> = { [K in keyof V]: S extends keyof V[K] ? K : never }[keyof V]
+type IsUnion<T, U = T> = T extends unknown ? [U] extends [T] ? false : true : never
+type Repeated<V> = { [S in Symbols<V>]: true extends IsUnion<Owners<V, S>> ? S : never }[Symbols<V>]
+type SameScale<V> = {
+  [K in keyof V]: {
+    [S in keyof V[K]]: number extends V[K][S] ? never
+      : V[K][S] extends V[K][Exclude<keyof V[K], S>] ? S & string
+      : never
+  }[keyof V[K]]
+}[keyof V]
+type NotInteger<V> = {
+  [K in keyof V]: {
+    [S in keyof V[K]]: V[K][S] extends number
+      ? `${V[K][S]}` extends `${string}.${string}` | `${string}e${string}` ? S & string : never
+      : never
+  }[keyof V[K]]
+}[keyof V]
+type Problem<K extends string, V> = [V] extends [never] ? unknown : { readonly [_ in K]: V }
+
+/**
+ * The compile-time checks `vocabulary` puts on a literal definition; each
+ * problem shows as a required property naming it.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export type VocabularyCheck<V> =
+  & Problem<"invalid dimension name", InvalidName<Exclude<keyof V, typeof dimensionlessKey>>>
+  & Problem<"invalid symbol", InvalidName<Symbols<V>>>
+  & Problem<"symbol defined twice", Repeated<V>>
+  & Problem<"symbol is also a dimension name", Symbols<V> & keyof V>
+  & Problem<"symbols naming the same unit", SameScale<V>>
+  & Problem<"power of ten that is not an integer", NotInteger<V>>
+
+/**
+ * The units of a literal definition: each symbol's and each dimension's base
+ * unit, typed with its dimension.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export type VocabularyUnits<V> =
+  & {
+    readonly [S in Symbols<V>]: Unit<
+      Owners<V, S> extends typeof dimensionlessKey ? {} : { readonly [_ in Owners<V, S> & string]: 1 }
+    >
   }
-  return lexicon
-}
+  & { readonly [K in Exclude<keyof V, typeof dimensionlessKey> & string]: Unit<{ readonly [_ in K]: 1 }> }
+
+/**
+ * Checks whether a value is a `Vocabulary`.
+ *
+ * @stability unstable
+ * @category guards
+ * @since 4.2.1
+ */
+export const isVocabulary = (u: unknown): u is Vocabulary => hasProperty(u, VocabularyTypeId)
+
+/**
+ * Defines a vocabulary: each base dimension with its symbols and their
+ * powers of ten, and dimensionless symbols under `"1"`.
+ *
+ * **Details**
+ *
+ * A symbol sits under its dimension, so it cannot use an undeclared one, and
+ * dimension names cannot repeat. For a literal definition, the remaining
+ * inconsistencies do not compile: an invalid name, a symbol defined twice or
+ * equal to a dimension name, two symbols at the same power of ten, or a power
+ * of ten that is not an integer. A definition known only at runtime is
+ * checked when the vocabulary is made, by `makeVocabulary`.
+ *
+ * **Example** (A billing vocabulary)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Quantity, Result } from "effect"
+ *
+ * const Billing = Quantity.vocabulary({
+ *   EUR: { "€": 0, "k€": 3, "ct": -2 },
+ *   seat: {},
+ *   "1": { "%": -2, "bp": -4 }
+ * })
+ *
+ * const price = Quantity.make(BigDecimal.fromStringUnsafe("12.5"), Billing.units["k€"])
+ * Quantity.formatWith(price, Billing) // => Result.succeed("12.5 k€")
+ * Quantity.formatUnit(Billing.units.seat) // => "seat"
+ * ```
+ *
+ * @see {@link makeVocabulary} for a definition known only at runtime
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.1
+ */
+export const vocabulary = <const V extends VocabularyDefinition>(
+  definition: V & VocabularyCheck<V>
+): Vocabulary<VocabularyUnits<V>> => buildVocabulary(definition) as unknown as Vocabulary<VocabularyUnits<V>>
+
+/**
+ * Makes a vocabulary from a definition known only at runtime, failing with
+ * `QuantityError` when it is inconsistent.
+ *
+ * **Details**
+ *
+ * Runs the checks `vocabulary` makes at compile time: valid names, no symbol
+ * defined twice or equal to a dimension name, no two symbols at the same
+ * power of ten, and integer powers of ten.
+ *
+ * **Example** (A vocabulary read from configuration)
+ *
+ * ```ts import.meta.vitest
+ * import { Quantity, Result } from "effect"
+ *
+ * const definition: Quantity.VocabularyDefinition = JSON.parse(`{ "EUR": { "€": 0, "eur": 0 } }`)
+ * const result = Quantity.makeVocabulary(definition)
+ * Result.isFailure(result) // => true
+ * ```
+ *
+ * @see {@link vocabulary} for a literal definition, checked at compile time
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.1
+ */
+export const makeVocabulary = (definition: VocabularyDefinition): Result.Result<Vocabulary, QuantityError> =>
+  attempt(() => buildVocabulary(definition) as unknown as Vocabulary)
 
 const readToken = (lexicon: Lexicon, token: string): Unit =>
   lexicon.tokens.get(token) ?? invalid(`unknown unit ${JSON.stringify(token)}`)
@@ -449,7 +728,7 @@ const readUnit = (lexicon: Lexicon, input: string): Unit => {
   }
 }
 
-// Fast path: a cached result, with no allocation
+// A cached result first, with no allocation
 const withLexicon = <A>(
   label: string,
   input: string,
@@ -457,30 +736,25 @@ const withLexicon = <A>(
   cache: (lexicon: Lexicon) => Map<string, Result.Result<A, QuantityError>>,
   read: (lexicon: Lexicon, input: string) => A
 ): Result.Result<A, QuantityError> => {
-  const lexicon = lexicons.get(vocabulary)
-  if (lexicon !== undefined && lexicon._tag === "Success") {
-    const cached = cache(lexicon.success).get(input)
-    if (cached !== undefined) return cached
-  }
-  return readAndCache(label, input, vocabulary, cache, read)
+  const lexicon = lexiconOf(vocabulary)
+  const cached = cache(lexicon).get(input)
+  return cached !== undefined ? cached : readAndCache(label, input, lexicon, cache, read)
 }
 
+// Kept apart from the cached path: its closure would make every call allocate a context
 const readAndCache = <A>(
   label: string,
   input: string,
-  vocabulary: Vocabulary,
+  lexicon: Lexicon,
   cache: (lexicon: Lexicon) => Map<string, Result.Result<A, QuantityError>>,
   read: (lexicon: Lexicon, input: string) => A
 ): Result.Result<A, QuantityError> => {
-  const lexicon = getLexicon(vocabulary)
+  const parsed = cache(lexicon)
   const result = Result.mapError(
-    Result.flatMap(lexicon, (lexicon) => attempt(() => read(lexicon, input))),
+    attempt(() => read(lexicon, input)),
     (error) => new QuantityError({ message: `Invalid ${label} ${JSON.stringify(input)}: ${error.message}`, input })
   )
-  if (Result.isSuccess(lexicon)) {
-    const parsed = cache(lexicon.success)
-    if (parsed.size < parsedLimit) parsed.set(input, result)
-  }
+  if (parsed.size < parsedLimit) parsed.set(input, result)
   return result
 }
 
@@ -504,17 +778,9 @@ const readAndCache = <A>(
  * **Example** (Reading finance jargon)
  *
  * ```ts import.meta.vitest
- * import { Dimension, Quantity, Result } from "effect"
+ * import { Quantity, Result } from "effect"
  *
- * const EUR = Dimension.make("EUR")
- * const vocabulary: Quantity.Vocabulary = {
- *   dimensions: ["seat"],
- *   symbols: {
- *     "€": Quantity.makeUnit(EUR),
- *     "k€": Quantity.makeUnit(EUR, 3),
- *     "%": Quantity.makeUnit(Dimension.dimensionless, -2)
- *   }
- * }
+ * const vocabulary = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, seat: {}, "1": { "%": -2 } })
  *
  * Quantity.formatUnit(Quantity.parseUnitUnsafe("k€/seat", vocabulary)) // => "EUR·seat^-1×10^3"
  * Quantity.formatUnit(Quantity.parseUnitUnsafe("€·%", vocabulary)) // => "EUR×10^-2"
@@ -598,21 +864,198 @@ const negateDigits = (d: Digits): Digits => typeof d === "number" ? (d === 0 ? 0
 // Number and bigint compare exactly with the relational operators
 const compareDigits = (x: Digits, y: Digits): -1 | 0 | 1 => x < y ? -1 : x > y ? 1 : 0
 
-// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
-interface QuantityImpl extends Quantity<any> {}
+const signDigits = (d: Digits): -1 | 0 | 1 => d > 0 ? 1 : d < 0 ? -1 : 0
+
+const absDigits = (d: Digits): Digits => d < 0 ? negateDigits(d) : d
+
+const isOdd = (d: Digits): boolean => typeof d === "number" ? d % 2 !== 0 : d % BigInt(2) !== BigInt(0)
+
+// Whether a truncated quotient moves one step away from zero under `mode`, given the
+// direction of the exact quotient and how its remainder compares with one half
+const roundsAway = (mode: BigDecimal.RoundingMode, direction: -1 | 1, half: -1 | 0 | 1, q: Digits): boolean => {
+  switch (mode) {
+    case "to-zero":
+      return false
+    case "from-zero":
+      return true
+    case "ceil":
+      return direction > 0
+    case "floor":
+      return direction < 0
+  }
+  if (half !== 0) return half > 0
+  switch (mode) {
+    case "half-ceil":
+      return direction > 0
+    case "half-floor":
+      return direction < 0
+    case "half-to-zero":
+      return false
+    case "half-from-zero":
+      return true
+    case "half-even":
+      return isOdd(q)
+    case "half-odd":
+      return !isOdd(q)
+  }
+}
+
+// The integer quotient `x / y` rounded by `mode`; `y` is not zero
+const divideDigits = (x: Digits, y: Digits, mode: BigDecimal.RoundingMode): Digits => {
+  let q: Digits
+  let r: Digits
+  let half: -1 | 0 | 1
+  if (typeof x === "number" && typeof y === "number") {
+    // `%` is exact on doubles, so the division of `x - r` by `y` is exact too
+    r = x % y
+    if (r === 0) return x / y + 0
+    q = (x - r) / y + 0
+    const twice = Math.abs(r) * 2
+    const size = Math.abs(y)
+    half = twice > size ? 1 : twice < size ? -1 : 0
+  } else {
+    const xb = toBigInt(x)
+    const yb = toBigInt(y)
+    const rb = xb % yb
+    if (rb === BigInt(0)) return demote(xb / yb)
+    q = demote(xb / yb)
+    r = rb
+    const twice = (rb < BigInt(0) ? -rb : rb) * BigInt(2)
+    const size = yb < BigInt(0) ? -yb : yb
+    half = twice > size ? 1 : twice < size ? -1 : 0
+  }
+  const direction = signDigits(r) === signDigits(y) ? 1 : -1
+  return roundsAway(mode, direction, half, q) ? addDigits(q, direction) : q
+}
+
+// Divides `x × 10^k` by `y`, rounded by `mode`; `y` is not zero
+const divideShifted = (x: Digits, k: number, y: Digits, mode: BigDecimal.RoundingMode): Digits =>
+  k >= 0 ? divideDigits(shift(x, k), y, mode) : divideDigits(x, shift(y, -k), mode)
+
+const gcdDigits = (x: Digits, y: Digits): Digits => {
+  x = absDigits(x)
+  y = absDigits(y)
+  if (typeof x === "number" && typeof y === "number") {
+    while (y !== 0) [x, y] = [y, x % y]
+    return x
+  }
+  let a = toBigInt(x)
+  let b = toBigInt(y)
+  while (b !== BigInt(0)) [a, b] = [b, a % b]
+  return demote(a)
+}
+
+let quotientDigits: Digits = 0
+
+// The exact decimal quotient `x / y`, as `quotientDigits × 10^-k` with `k` returned,
+// or `undefined` when it does not terminate (or `y` is zero)
+const divideExactly = (x: Digits, y: Digits): number | undefined => {
+  if (signDigits(y) === 0) return undefined
+  const g = gcdDigits(x, y)
+  let d = divideDigits(y, g, "to-zero")
+  // A reduced fraction terminates when its denominator is 2^a × 5^b
+  let twos = 0
+  let fives = 0
+  while (isMultiple(d, 2)) {
+    d = divideDigits(d, 2, "to-zero")
+    twos++
+  }
+  while (isMultiple(d, 5)) {
+    d = divideDigits(d, 5, "to-zero")
+    fives++
+  }
+  if (compareDigits(absDigits(d), 1) !== 0) return undefined
+  const k = Math.max(twos, fives)
+  quotientDigits = divideDigits(shift(divideDigits(x, g, "to-zero"), k), divideDigits(y, g, "to-zero"), "to-zero")
+  return k
+}
+
+const isMultiple = (d: Digits, m: number): boolean => typeof d === "number" ? d % m === 0 : d % BigInt(m) === BigInt(0)
+
+// Scratch registers, so that helpers return two values without allocating
+let alignedX: Digits = 0
+let alignedY: Digits = 0
+
+// Aligns `x × 10^xe` and `y × 10^ye` at their common exponent, which it returns
+const alignAt = (xd: Digits, xe: number, yd: Digits, ye: number): number => {
+  const e = Math.min(xe, ye)
+  alignedX = shift(xd, xe - e)
+  alignedY = shift(yd, ye - e)
+  return e
+}
+
+let strippedDigits: Digits = 0
+
+// Removes the trailing zeros of `d × 10^e`, leaving the digits in `strippedDigits`
+const strip = (d: Digits, e: number): number => {
+  if (typeof d === "bigint") {
+    while (d !== BigInt(0) && d % BigInt(10) === BigInt(0)) {
+      d = d / BigInt(10)
+      e++
+    }
+    d = demote(d)
+  }
+  if (typeof d === "number") {
+    while (d !== 0 && d % 10 === 0) {
+      d = d / 10
+      e++
+    }
+  }
+  strippedDigits = d
+  return d === 0 ? 0 : e
+}
+
+let scalarDigits: Digits = 0
+
+// Reads a scalar as digits (left in `scalarDigits`) and the exponent it returns
+const readScalar = (n: Scalar): number => {
+  if (typeof n === "number") {
+    if (Number.isSafeInteger(n)) {
+      scalarDigits = n + 0
+      return 0
+    }
+    if (!Number.isFinite(n)) invalid(`expected a finite number, received ${n}`)
+    n = BigDecimal.fromNumberUnsafe(n)
+  }
+  if (typeof n === "bigint") {
+    scalarDigits = demote(n)
+    return 0
+  }
+  scalarDigits = demote(n.value)
+  return -n.scale || 0
+}
 
 // oxlint-disable-next-line typescript/no-unsafe-declaration-merging
-class QuantityImpl {
+interface QuantityImpl extends Omit<Quantity<any>, "pipe"> {}
+
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
+class QuantityImpl extends internal.Value {
   readonly unit: Unit
   readonly digits: Digits
   readonly exponent: number
   constructor(unit: Unit, digits: Digits, exponent: number) {
+    super()
     this.unit = unit
     this.digits = digits
     this.exponent = exponent
   }
   get amount(): BigDecimal.BigDecimal {
     return BigDecimal.make(toBigInt(this.digits), -this.exponent || 0)
+  }
+  get [TypeId]() {
+    return variance
+  }
+  [Equal.symbol](that: unknown): boolean {
+    return isQuantity(that) && Equivalence(this, that)
+  }
+  [Hash.symbol](): number {
+    return hash(this)
+  }
+  override toString() {
+    return `Quantity(${format(this)})`
+  }
+  toJSON() {
+    return { _id: "Quantity", amount: BigDecimal.format(this.amount), unit: formatUnit(this.unit) }
   }
 }
 
@@ -621,38 +1064,32 @@ const unchecked = <D extends Exponents>(unit: Unit<D>, digits: Digits, exponent:
 
 // Compares `self` with `that`, both read at their exponents in units of one dimension
 const compareAt = (xd: Digits, xe: number, yd: Digits, ye: number): -1 | 0 | 1 => {
-  const e = Math.min(xe, ye)
-  return compareDigits(shift(xd, xe - e), shift(yd, ye - e))
+  alignAt(xd, xe, yd, ye)
+  return compareDigits(alignedX, alignedY)
+}
+
+// Compares the values denoted by two quantities of one dimension
+const compareValues = (self: QuantityImpl, that: QuantityImpl): -1 | 0 | 1 =>
+  self === that
+    ? 0
+    : compareAt(self.digits, self.exponent + self.unit.scale, that.digits, that.exponent + that.unit.scale)
+
+// Aligns `that` with `self` in `self`'s unit, checking the dimension; returns the common exponent
+const alignIn = (self: QuantityImpl, that: QuantityImpl): number => {
+  const unit = self.unit
+  if (unit !== that.unit) assertSameDimension(unit, that.unit)
+  return alignAt(self.digits, self.exponent, that.digits, exponentIn(that, unit))
+}
+
+// Aligns a quantum with `self`, checking that it is positive
+const alignQuantum = (self: QuantityImpl, quantum: QuantityImpl): number => {
+  const e = alignIn(self, quantum)
+  if (signDigits(alignedY) <= 0) invalid("the quantum must be positive")
+  return e
 }
 
 // The exponent of `that`'s digits once expressed in `unit`
 const exponentIn = (self: QuantityImpl, unit: Unit): number => self.exponent + self.unit.scale - unit.scale
-
-const QuantityProto: Omit<Quantity, "amount" | "unit"> = {
-  [TypeId]: variance,
-  [Equal.symbol](this: Quantity, that: unknown): boolean {
-    return isQuantity(that) && Equivalence(this, that)
-  },
-  [Hash.symbol](this: QuantityImpl): number {
-    return hash(this)
-  },
-  toString(this: Quantity) {
-    return `Quantity(${format(this)})`
-  },
-  toJSON(this: Quantity) {
-    return { _id: "Quantity", amount: BigDecimal.format(this.amount), unit: formatUnit(this.unit) }
-  },
-  [NodeInspectSymbol](this: Quantity) {
-    return this.toJSON()
-  },
-  pipe() {
-    return pipeArguments(this, arguments)
-  }
-}
-
-for (const key of Reflect.ownKeys(QuantityProto)) {
-  Object.defineProperty(QuantityImpl.prototype, key, Object.getOwnPropertyDescriptor(QuantityProto, key)!)
-}
 
 /**
  * Checks whether a value is a `Quantity`.
@@ -713,7 +1150,7 @@ const assertSameDimension = (self: Unit, that: Unit): void => {
  * import { Dimension, Quantity, Schema } from "effect"
  *
  * const EUR = Dimension.make("EUR")
- * const Price = Schema.QuantityFromString({ dimensions: ["EUR", "m"] }).pipe(
+ * const Price = Schema.QuantityFromString(Quantity.vocabulary({ EUR: {}, m: {} })).pipe(
  *   Schema.refine(Quantity.hasDimension(EUR))
  * )
  *
@@ -745,7 +1182,7 @@ export const hasDimension = <D extends Exponents>(
  * import { Dimension, Quantity, Result } from "effect"
  *
  * const EUR = Dimension.make("EUR")
- * const parsed = Quantity.parseUnsafe("12.5 EUR", { dimensions: ["EUR", "m"] })
+ * const parsed = Quantity.parseUnsafe("12.5 EUR", Quantity.vocabulary({ EUR: {}, m: {} }))
  *
  * Result.isSuccess(Quantity.refine(parsed, EUR)) // => true
  * Result.isFailure(Quantity.refine(parsed, Dimension.make("m"))) // => true
@@ -807,13 +1244,8 @@ export const convert: {
 
 // `self + sign × that`, in `self`'s unit
 const add = (self: QuantityImpl, that: QuantityImpl, negate: boolean): Quantity => {
-  const unit = self.unit
-  if (unit !== that.unit) assertSameDimension(unit, that.unit)
-  const xe = self.exponent
-  const ye = exponentIn(that, unit)
-  const e = Math.min(xe, ye)
-  const y = shift(that.digits, ye - e)
-  return unchecked(unit, addDigits(shift(self.digits, xe - e), negate ? negateDigits(y) : y), e)
+  const e = alignIn(self, that)
+  return unchecked(self.unit, addDigits(alignedX, negate ? negateDigits(alignedY) : alignedY), e)
 }
 
 /**
@@ -840,11 +1272,7 @@ const add = (self: QuantityImpl, that: QuantityImpl, negate: boolean): Quantity 
  * @category math
  * @since 4.2.1
  */
-export const sum: {
-  <B extends Exponents>(that: Quantity<B>): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Quantity<A>
-  <A extends Exponents, B extends Exponents>(self: Quantity<A>, that: Quantity<B> & SameAs<A, B>): Quantity<A>
-  <A extends Exponents, B extends Exponents>(self: Quantity<A> & SameAs<B, A>, that: Quantity<B>): Quantity<A>
-} = dual(
+export const sum: Binary<"quantity"> = dual(
   2,
   (self: Quantity, that: Quantity): Quantity => add(self as QuantityImpl, that as QuantityImpl, false)
 )
@@ -862,11 +1290,7 @@ export const sum: {
  * @category math
  * @since 4.2.1
  */
-export const subtract: {
-  <B extends Exponents>(that: Quantity<B>): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Quantity<A>
-  <A extends Exponents, B extends Exponents>(self: Quantity<A>, that: Quantity<B> & SameAs<A, B>): Quantity<A>
-  <A extends Exponents, B extends Exponents>(self: Quantity<A> & SameAs<B, A>, that: Quantity<B>): Quantity<A>
-} = dual(
+export const subtract: Binary<"quantity"> = dual(
   2,
   (self: Quantity, that: Quantity): Quantity => add(self as QuantityImpl, that as QuantityImpl, true)
 )
@@ -907,10 +1331,28 @@ export const multiply: {
 )
 
 /**
- * Divides two quantities: amounts and units divide. Returns `None` when the
- * divisor's amount is zero.
+ * Divides two quantities exactly: amounts and units divide.
  *
- * @see {@link BigDecimal.divide} for the precision of the amount
+ * **Details**
+ *
+ * Never rounds. Returns `None` when the divisor's amount is zero or when the
+ * quotient has no finite decimal form, such as `100 / 3`.
+ *
+ * **Example** (Exact division)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ *
+ * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
+ * const hundred = Quantity.make(BigDecimal.fromBigInt(100n), EUR)
+ *
+ * const eighth = Option.map(Quantity.divide(hundred, Quantity.make(BigDecimal.fromBigInt(8n), Quantity.one)), Quantity.format)
+ * eighth // => Option.some("12.5 EUR")
+ * Quantity.divide(hundred, Quantity.make(BigDecimal.fromBigInt(3n), Quantity.one)) // => Option.none()
+ * ```
+ *
+ * @see {@link divideRounded} to round the quotient explicitly
+ * @see {@link split} and {@link allocate} to share an amount without losing any of it
  * @stability unstable
  * @category math
  * @since 4.2.1
@@ -923,14 +1365,56 @@ export const divide: {
     self: Quantity<A>,
     that: Quantity<B>
   ): Option.Option<Quantity<Dimension.Divide<A, B>>>
-} = dual(
-  2,
-  (self: Quantity, that: Quantity): Option.Option<Quantity> =>
-    Option.map(
-      BigDecimal.divide(self.amount, that.amount),
-      (amount) => make(amount, divideUnit(self.unit, that.unit))
-    )
-)
+} = dual(2, (self: QuantityImpl, that: QuantityImpl): Option.Option<Quantity> => {
+  const k = divideExactly(self.digits, that.digits)
+  return k === undefined
+    ? Option.none()
+    : Option.some(unchecked(divideUnit(self.unit, that.unit), quotientDigits, self.exponent - that.exponent - k))
+})
+
+/**
+ * Divides two quantities, rounding the amount explicitly: amounts and units
+ * divide.
+ *
+ * **Details**
+ *
+ * The amount keeps `scale` decimal places and is rounded by `mode`. Returns
+ * `None` when the divisor's amount is zero.
+ *
+ * **Example** (A third of 100 €, to the cent)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ *
+ * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
+ * const hundred = Quantity.make(BigDecimal.fromBigInt(100n), EUR)
+ * const three = Quantity.make(BigDecimal.fromBigInt(3n), Quantity.one)
+ *
+ * const third = Option.map(Quantity.divideRounded(hundred, three, { scale: 2, mode: "half-even" }), Quantity.format)
+ * third // => Option.some("33.33 EUR")
+ * ```
+ *
+ * @see {@link divide} for the exact quotient
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const divideRounded: {
+  <B extends Exponents>(
+    that: Quantity<B>,
+    rounding: Rounding
+  ): <A extends Exponents>(self: Quantity<A>) => Option.Option<Quantity<Dimension.Divide<A, B>>>
+  <A extends Exponents, B extends Exponents>(
+    self: Quantity<A>,
+    that: Quantity<B>,
+    rounding: Rounding
+  ): Option.Option<Quantity<Dimension.Divide<A, B>>>
+} = dual(3, (self: QuantityImpl, that: QuantityImpl, rounding: Rounding): Option.Option<Quantity> => {
+  const scale = checkScale(rounding.scale)
+  if (signDigits(that.digits) === 0) return Option.none()
+  const digits = divideShifted(self.digits, self.exponent - that.exponent + scale, that.digits, rounding.mode)
+  return Option.some(unchecked(divideUnit(self.unit, that.unit), digits, -scale || 0))
+})
 
 /**
  * Negates the amount of a quantity.
@@ -945,6 +1429,460 @@ export const negate = <D extends Exponents>(self: Quantity<D>): Quantity<D> =>
     negateDigits((self as unknown as QuantityImpl).digits),
     (self as unknown as QuantityImpl).exponent
   )
+
+/**
+ * Returns the sign of a quantity's amount: `-1`, `0`, or `1`.
+ *
+ * @stability unstable
+ * @category predicates
+ * @since 4.2.1
+ */
+export const sign = (self: Quantity): -1 | 0 | 1 => signDigits((self as QuantityImpl).digits)
+
+/**
+ * Checks whether a quantity is zero.
+ *
+ * @stability unstable
+ * @category predicates
+ * @since 4.2.1
+ */
+export const isZero = (self: Quantity): boolean => sign(self) === 0
+
+/**
+ * Checks whether a quantity is greater than zero.
+ *
+ * @stability unstable
+ * @category predicates
+ * @since 4.2.1
+ */
+export const isPositive = (self: Quantity): boolean => sign(self) > 0
+
+/**
+ * Checks whether a quantity is less than zero.
+ *
+ * @stability unstable
+ * @category predicates
+ * @since 4.2.1
+ */
+export const isNegative = (self: Quantity): boolean => sign(self) < 0
+
+/**
+ * Returns the absolute value of a quantity, in its unit; a quantity that is
+ * not negative is returned as is.
+ *
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const abs = <D extends Exponents>(self: Quantity<D>): Quantity<D> => sign(self) < 0 ? negate(self) : self
+
+/**
+ * Multiplies a quantity by a plain number, exactly, keeping its unit.
+ *
+ * **Gotchas**
+ *
+ * A non-integer `number` is read through its shortest decimal form, so `0.1`
+ * is one tenth; pass a `BigDecimal` to avoid any doubt. Throws
+ * `QuantityError` on `NaN` and infinities.
+ *
+ * **Example** (Twelve seats at 40 €)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Quantity } from "effect"
+ *
+ * const price = Quantity.make(BigDecimal.fromBigInt(40n), Quantity.makeUnit(Dimension.make("EUR")))
+ *
+ * Quantity.format(Quantity.times(price, 12)) // => "480 EUR"
+ * ```
+ *
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const times: {
+  (factor: Scalar): <D extends Exponents>(self: Quantity<D>) => Quantity<D>
+  <D extends Exponents>(self: Quantity<D>, factor: Scalar): Quantity<D>
+} = dual(2, (self: QuantityImpl, factor: Scalar): Quantity => {
+  const e = readScalar(factor)
+  return unchecked(self.unit, multiplyDigits(self.digits, scalarDigits), self.exponent + e)
+})
+
+/**
+ * Divides two quantities of one dimension into a plain number, exactly.
+ *
+ * **Details**
+ *
+ * Never rounds. Returns `None` when `that` is zero or when the ratio has no
+ * finite decimal form.
+ *
+ * **Example** (A share of a budget)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ *
+ * const EUR = Dimension.make("EUR")
+ * const spent = Quantity.make(BigDecimal.fromStringUnsafe("1.5"), Quantity.makeUnit(EUR, 3))
+ * const budget = Quantity.make(BigDecimal.fromBigInt(6000n), Quantity.makeUnit(EUR))
+ *
+ * Option.map(Quantity.ratio(spent, budget), BigDecimal.format) // => Option.some("0.25")
+ * ```
+ *
+ * @see {@link ratioRounded} to round the ratio explicitly
+ * @see {@link isLessThan} for the runtime check of dimensions
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const ratio: Binary<"ratio"> = dual(2, (self: QuantityImpl, that: QuantityImpl) => {
+  alignIn(self, that)
+  const k = divideExactly(alignedX, alignedY)
+  return k === undefined ? Option.none() : Option.some(BigDecimal.make(toBigInt(quotientDigits), k))
+})
+
+/**
+ * Divides two quantities of one dimension into a plain number with `scale`
+ * decimal places, rounded by `mode`. Returns `None` when `that` is zero.
+ *
+ * @see {@link ratio} for the exact ratio
+ * @see {@link isLessThan} for the runtime check of dimensions
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const ratioRounded: {
+  <B extends Exponents>(
+    that: Quantity<B>,
+    rounding: Rounding
+  ): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Option.Option<BigDecimal.BigDecimal>
+  <A extends Exponents, B extends Exponents>(
+    self: Quantity<A>,
+    that: Quantity<B> & SameAs<A, B>,
+    rounding: Rounding
+  ): Option.Option<BigDecimal.BigDecimal>
+  <A extends Exponents, B extends Exponents>(
+    self: Quantity<A> & SameAs<B, A>,
+    that: Quantity<B>,
+    rounding: Rounding
+  ): Option.Option<BigDecimal.BigDecimal>
+} = dual(3, (self: QuantityImpl, that: QuantityImpl, rounding: Rounding): Option.Option<BigDecimal.BigDecimal> => {
+  const scale = checkScale(rounding.scale)
+  alignIn(self, that)
+  if (signDigits(alignedY) === 0) return Option.none()
+  return Option.some(BigDecimal.make(toBigInt(divideShifted(alignedX, scale, alignedY, rounding.mode)), scale))
+})
+
+/**
+ * Divides a quantity by another of the same dimension into a whole quotient
+ * and a remainder, without rounding.
+ *
+ * **Details**
+ *
+ * The quotient is truncated toward zero, so `self = quotient × that +
+ * remainder`, the remainder is smaller than `that` and has the sign of
+ * `self`, and it is written in `self`'s unit. Returns `None` when `that` is
+ * zero.
+ *
+ * **Example** (How many 5 € vouchers in 23 €)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ *
+ * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
+ * const result = Quantity.divideAndRemainder(
+ *   Quantity.make(BigDecimal.fromBigInt(23n), EUR),
+ *   Quantity.make(BigDecimal.fromBigInt(5n), EUR)
+ * )
+ *
+ * Option.map(result, ([n, rest]) => [n, Quantity.format(rest)]) // => Option.some([4n, "3 EUR"])
+ * ```
+ *
+ * @see {@link isLessThan} for the runtime check of dimensions
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const divideAndRemainder: Binary<"quotient"> = dual(2, (self: QuantityImpl, that: QuantityImpl) => {
+  const e = alignIn(self, that)
+  const x = alignedX
+  const y = alignedY
+  if (signDigits(y) === 0) return Option.none()
+  const q = divideDigits(x, y, "to-zero")
+  return Option.some(
+    [toBigInt(q), unchecked(self.unit, addDigits(x, negateDigits(multiplyDigits(q, y))), e)] as const
+  )
+})
+
+/**
+ * Rounds a quantity to a multiple of a quantum of the same dimension, by an
+ * explicit mode, keeping its unit.
+ *
+ * **When to use**
+ *
+ * Use to round to the cent, to 5 cents for cash, or to a 15-minute billing
+ * step: the quantum is the step, in any unit of the dimension.
+ *
+ * **Gotchas**
+ *
+ * The mode is required: no rounding happens implicitly. Throws
+ * `QuantityError` when the quantum is not positive.
+ *
+ * **Example** (Rounding to the cent)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Quantity } from "effect"
+ *
+ * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
+ * const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
+ * const price = Quantity.make(BigDecimal.fromStringUnsafe("2.345"), EUR)
+ *
+ * Quantity.format(Quantity.round(price, { quantum: cent, mode: "half-even" })) // => "2.34 EUR"
+ * ```
+ *
+ * @see {@link isLessThan} for the runtime check of dimensions
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const round: WithOptions<"round", "quantity"> = dual(
+  2,
+  (self: QuantityImpl, options: { readonly quantum: Quantity; readonly mode: BigDecimal.RoundingMode }) => {
+    const e = alignQuantum(self, options.quantum as QuantityImpl)
+    const quantum = alignedY
+    return unchecked(self.unit, multiplyDigits(divideDigits(alignedX, quantum, options.mode), quantum), e)
+  }
+)
+
+// Shares `self`, a whole number of quanta, by integer ratios (largest remainder method)
+const allocateIn = (
+  self: QuantityImpl,
+  ratios: ReadonlyArray<number | bigint>,
+  quantum: QuantityImpl
+): Array<Quantity> => {
+  const e = alignQuantum(self, quantum)
+  const x = alignedX
+  const step = alignedY
+  const units = divideDigits(x, step, "to-zero")
+  if (compareDigits(multiplyDigits(units, step), x) !== 0) invalid("the amount must be a whole number of quanta")
+  const n = ratios.length
+  const weights: Array<Digits> = new Array(n)
+  let total: Digits = 0
+  for (let i = 0; i < n; i++) {
+    const r = ratios[i]
+    if (typeof r === "bigint" ? r < BigInt(0) : !(Number.isSafeInteger(r) && r >= 0)) {
+      invalid(`ratios must be non-negative integers, received ${r}`)
+    }
+    weights[i] = typeof r === "bigint" ? demote(r) : r + 0
+    total = addDigits(total, weights[i])
+  }
+  if (signDigits(total) === 0) invalid("ratios must not all be zero")
+  const negative = signDigits(units) < 0
+  const size = negative ? negateDigits(units) : units
+  const shares: Array<Digits> = new Array(n)
+  const rests: Array<Digits> = new Array(n)
+  let left = size
+  for (let i = 0; i < n; i++) {
+    const exact = multiplyDigits(size, weights[i])
+    shares[i] = divideDigits(exact, total, "to-zero")
+    rests[i] = addDigits(exact, negateDigits(multiplyDigits(shares[i], total)))
+    left = addDigits(left, negateDigits(shares[i]))
+  }
+  // Fewer quanta are left than parts: one more to each of the largest remainders, ties to the first
+  if (signDigits(left) > 0) {
+    const order = Array.from({ length: n }, (_, i) => i).sort((i, j) => compareDigits(rests[j], rests[i]) || i - j)
+    for (let k = 0; k < Number(left); k++) shares[order[k]] = addDigits(shares[order[k]], 1)
+  }
+  return shares.map((share) => unchecked(self.unit, multiplyDigits(negative ? negateDigits(share) : share, step), e))
+}
+
+/**
+ * Shares a quantity by integer ratios into parts that are whole numbers of a
+ * quantum and sum back to it exactly.
+ *
+ * **When to use**
+ *
+ * Use to split a cost pro rata (by seats, by days, by percentages written as
+ * integers) without losing or creating a cent.
+ *
+ * **Details**
+ *
+ * Each part gets the quanta of its share rounded down; the quanta left over
+ * go one each to the parts with the largest remainders, ties to the first.
+ * Parts are written in `self`'s unit and have its sign. No other rounding
+ * happens.
+ *
+ * **Gotchas**
+ *
+ * Throws `QuantityError` when the quantum is not positive, when `self` is not
+ * a whole number of quanta (`round` it first), or when the ratios are not
+ * non-negative integers with a positive sum.
+ *
+ * **Example** (Sharing 100 € in 3 : 2 : 1, to the cent)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Quantity } from "effect"
+ *
+ * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
+ * const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
+ * const total = Quantity.make(BigDecimal.fromBigInt(100n), EUR)
+ *
+ * const shares = Quantity.allocate(total, { ratios: [3, 2, 1], quantum: cent }).map(Quantity.format)
+ * shares // => ["50 EUR", "33.33 EUR", "16.67 EUR"]
+ * ```
+ *
+ * @see {@link split} for equal parts
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const allocate: WithOptions<"allocate", "quantities"> = dual(
+  2,
+  (self: QuantityImpl, options: { readonly ratios: ReadonlyArray<number | bigint>; readonly quantum: Quantity }) =>
+    allocateIn(self, options.ratios, options.quantum as QuantityImpl)
+)
+
+/**
+ * Splits a quantity into equal parts that are whole numbers of a quantum and
+ * sum back to it exactly; the first parts take the quanta left over.
+ *
+ * **Example** (100 € in three)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Quantity } from "effect"
+ *
+ * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
+ * const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
+ * const total = Quantity.make(BigDecimal.fromBigInt(100n), EUR)
+ *
+ * const parts = Quantity.split(total, { parts: 3, quantum: cent }).map(Quantity.format)
+ * parts // => ["33.34 EUR", "33.33 EUR", "33.33 EUR"]
+ * ```
+ *
+ * @see {@link allocate} for the details and the errors
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const split: WithOptions<"split", "quantities"> = dual(
+  2,
+  (self: QuantityImpl, options: { readonly parts: number; readonly quantum: Quantity }) => {
+    const parts = options.parts
+    if (!Number.isSafeInteger(parts) || parts < 1) invalid(`parts must be a positive integer, received ${parts}`)
+    return allocateIn(self, Array.from({ length: parts }, () => 1), options.quantum as QuantityImpl)
+  }
+)
+
+/**
+ * Cuts a quantity into consecutive bands at increasing breakpoints of the
+ * same dimension, as in tiered pricing or tax brackets.
+ *
+ * **Details**
+ *
+ * With breakpoints `b1 < b2 < … < bn`, the bands are `[0, b1]`, `[b1, b2]`,
+ * …, and above `bn`: the result has `n + 1` parts, each filled only once the
+ * previous ones are full, summing back to `self` exactly. A negative quantity
+ * fills the same bands with negative parts. Parts are written in `self`'s
+ * unit. No rounding happens.
+ *
+ * **Gotchas**
+ *
+ * Throws `QuantityError` when the breakpoints are not positive and strictly
+ * increasing.
+ *
+ * **Example** (Brackets at 10 000 € and 20 000 €)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Quantity } from "effect"
+ *
+ * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
+ * const euros = (n: bigint) => Quantity.make(BigDecimal.fromBigInt(n), EUR)
+ *
+ * const bands = Quantity.partition(euros(25000n), { breakpoints: [euros(10000n), euros(20000n)] }).map(Quantity.format)
+ * bands // => ["10000 EUR", "10000 EUR", "5000 EUR"]
+ * ```
+ *
+ * @see {@link isLessThan} for the runtime check of dimensions
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const partition: WithOptions<"partition", "quantities"> = dual(
+  2,
+  (self: QuantityImpl, options: { readonly breakpoints: ReadonlyArray<Quantity> }): Array<Quantity> => {
+    const unit = self.unit
+    const negative = sign(self) < 0
+    const x = negative ? negate(self) : self
+    const zero = unchecked(unit, 0, 0)
+    const parts: Array<Quantity> = []
+    let lower: Quantity = zero
+    for (const breakpoint of options.breakpoints) {
+      const upper = convert(breakpoint, unit)
+      if (compareValues(upper as QuantityImpl, lower as QuantityImpl) <= 0) {
+        invalid("breakpoints must be positive and strictly increasing")
+      }
+      parts.push(max(subtract(min(x, upper), lower), zero))
+      lower = upper
+    }
+    parts.push(max(subtract(x, lower), zero))
+    return negative ? parts.map(negate) : parts
+  }
+)
+
+/**
+ * Scales a quantity by `part / whole` and rounds the result once, to a
+ * multiple of a quantum, by an explicit mode; the unit is kept.
+ *
+ * **When to use**
+ *
+ * Use to charge a monthly price for some of its days: computing
+ * `self × part / whole` before rounding avoids rounding twice.
+ *
+ * **Gotchas**
+ *
+ * Returns `None` when `whole` is zero. Throws `QuantityError` when the quantum
+ * is not positive.
+ *
+ * **Example** (Ten days of a 30 € month of 31 days)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ *
+ * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
+ * const monthly = Quantity.make(BigDecimal.fromBigInt(30n), EUR)
+ * const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
+ *
+ * Option.map(
+ *   Quantity.prorate(monthly, { part: 10, whole: 31, quantum: cent, mode: "half-even" }),
+ *   Quantity.format
+ * ) // => Option.some("9.68 EUR")
+ * ```
+ *
+ * @see {@link isLessThan} for the runtime check of dimensions
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const prorate: WithOptions<"prorate", "optional"> = dual(
+  2,
+  (
+    self: QuantityImpl,
+    options: {
+      readonly part: Scalar
+      readonly whole: Scalar
+      readonly quantum: Quantity
+      readonly mode: BigDecimal.RoundingMode
+    }
+  ): Option.Option<Quantity> => {
+    const pe = readScalar(options.part)
+    const pd = scalarDigits
+    const we = readScalar(options.whole)
+    const wd = scalarDigits
+    if (signDigits(wd) === 0) return Option.none()
+    const e = alignQuantum(self, options.quantum as QuantityImpl)
+    const step = alignedY
+    const k = divideShifted(multiplyDigits(alignedX, pd), pe - we, multiplyDigits(step, wd), options.mode)
+    return Option.some(unchecked(self.unit, multiplyDigits(k, step), e))
+  }
+)
 
 /**
  * Reducer that multiplies quantities, starting from `1` in the unit `one`.
@@ -1086,29 +2024,12 @@ export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Redu
  * @since 4.2.1
  */
 export const hash = (self: Quantity): number => {
-  // Hash the value in the base unit, with trailing zeros removed, so equal values hash equally
-  let d = (self as QuantityImpl).digits
-  let e = (self as QuantityImpl).exponent + (self as QuantityImpl).unit.scale
-  if (typeof d === "bigint") {
-    while (d !== BigInt(0) && d % BigInt(10) === BigInt(0)) {
-      d = d / BigInt(10)
-      e++
-    }
-    d = demote(d)
-  }
-  if (typeof d === "number") {
-    while (d !== 0 && d % 10 === 0) {
-      d = d / 10
-      e++
-    }
-  }
-  if (d === 0) e = 0
+  // The value in the base unit without trailing zeros, so equal values hash equally
+  const e = strip((self as QuantityImpl).digits, (self as QuantityImpl).exponent + self.unit.scale)
+  const d = strippedDigits
   const h = typeof d === "number" ? Hash.number(d) : Hash.string(d.toString())
   // An interned dimension carries its hash: no trip through `Hash.hash` and its cache
-  return Hash.combine(
-    ((self as QuantityImpl).unit.dimension as unknown as { readonly hash: number }).hash,
-    Hash.combine(h, e)
-  )
+  return Hash.combine((self.unit.dimension as unknown as { readonly hash: number }).hash, Hash.combine(h, e))
 }
 
 /**
@@ -1120,13 +2041,9 @@ export const hash = (self: Quantity): number => {
  * @since 4.2.1
  */
 export const Equivalence: Equ.Equivalence<Quantity> = Equ.make((self, that) =>
-  Dimension.Equivalence(self.unit.dimension, that.unit.dimension) &&
-  compareAt(
-      (self as QuantityImpl).digits,
-      (self as QuantityImpl).exponent + self.unit.scale,
-      (that as QuantityImpl).digits,
-      (that as QuantityImpl).exponent + that.unit.scale
-    ) === 0
+  self === that ||
+  (Dimension.Equivalence(self.unit.dimension, that.unit.dimension) &&
+    compareValues(self as QuantityImpl, that as QuantityImpl) === 0)
 )
 
 /**
@@ -1157,30 +2074,15 @@ export const equals: {
  * @since 4.2.1
  */
 export const Order: order.Order<Quantity> = order.make((self, that) =>
-  Dimension.Order(self.unit.dimension, that.unit.dimension) ||
-  compareAt(
-    (self as QuantityImpl).digits,
-    (self as QuantityImpl).exponent + self.unit.scale,
-    (that as QuantityImpl).digits,
-    (that as QuantityImpl).exponent + that.unit.scale
-  )
+  Dimension.Order(self.unit.dimension, that.unit.dimension) || compareValues(self as QuantityImpl, that as QuantityImpl)
 )
 
 const compareSame = (self: Quantity, that: Quantity): -1 | 0 | 1 => {
   if (self.unit !== that.unit) assertSameDimension(self.unit, that.unit)
-  return compareAt(
-    (self as QuantityImpl).digits,
-    (self as QuantityImpl).exponent + self.unit.scale,
-    (that as QuantityImpl).digits,
-    (that as QuantityImpl).exponent + that.unit.scale
-  )
+  return compareValues(self as QuantityImpl, that as QuantityImpl)
 }
 
-type Compare = {
-  <B extends Exponents>(that: Quantity<B>): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => boolean
-  <A extends Exponents, B extends Exponents>(self: Quantity<A>, that: Quantity<B> & SameAs<A, B>): boolean
-  <A extends Exponents, B extends Exponents>(self: Quantity<A> & SameAs<B, A>, that: Quantity<B>): boolean
-}
+type Compare = Binary<"boolean">
 
 /**
  * Checks whether the first quantity is less than the second; both must have
@@ -1242,11 +2144,10 @@ export const isGreaterThanOrEqualTo: Compare = dual(
  * @category math
  * @since 4.2.1
  */
-export const min: {
-  <B extends Exponents>(that: Quantity<B>): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Quantity<A>
-  <A extends Exponents, B extends Exponents>(self: Quantity<A>, that: Quantity<B> & SameAs<A, B>): Quantity<A>
-  <A extends Exponents, B extends Exponents>(self: Quantity<A> & SameAs<B, A>, that: Quantity<B>): Quantity<A>
-} = dual(2, (self: Quantity, that: Quantity) => compareSame(self, that) <= 0 ? self : that)
+export const min: Binary<"quantity"> = dual(
+  2,
+  (self: Quantity, that: Quantity) => compareSame(self, that) <= 0 ? self : that
+)
 
 /**
  * Returns the larger of two quantities of the same dimension, the first when
@@ -1257,11 +2158,10 @@ export const min: {
  * @category math
  * @since 4.2.1
  */
-export const max: {
-  <B extends Exponents>(that: Quantity<B>): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Quantity<A>
-  <A extends Exponents, B extends Exponents>(self: Quantity<A>, that: Quantity<B> & SameAs<A, B>): Quantity<A>
-  <A extends Exponents, B extends Exponents>(self: Quantity<A> & SameAs<B, A>, that: Quantity<B>): Quantity<A>
-} = dual(2, (self: Quantity, that: Quantity) => compareSame(self, that) >= 0 ? self : that)
+export const max: Binary<"quantity"> = dual(
+  2,
+  (self: Quantity, that: Quantity) => compareSame(self, that) >= 0 ? self : that
+)
 
 /**
  * Restricts a quantity to an inclusive range of the same dimension.
@@ -1271,19 +2171,7 @@ export const max: {
  * @category math
  * @since 4.2.1
  */
-export const clamp: {
-  <B extends Exponents>(
-    options: { readonly minimum: Quantity<B>; readonly maximum: Quantity<B> }
-  ): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Quantity<A>
-  <A extends Exponents, B extends Exponents>(
-    self: Quantity<A>,
-    options: { readonly minimum: Quantity<B> & SameAs<A, B>; readonly maximum: Quantity<B> & SameAs<A, B> }
-  ): Quantity<A>
-  <A extends Exponents, B extends Exponents>(
-    self: Quantity<A> & SameAs<B, A>,
-    options: { readonly minimum: Quantity<B>; readonly maximum: Quantity<B> }
-  ): Quantity<A>
-} = dual(
+export const clamp: WithOptions<"range", "quantity"> = dual(
   2,
   (self: Quantity, options: { readonly minimum: Quantity; readonly maximum: Quantity }): Quantity =>
     compareSame(self, options.minimum) < 0
@@ -1302,19 +2190,7 @@ export const clamp: {
  * @category predicates
  * @since 4.2.1
  */
-export const between: {
-  <B extends Exponents>(
-    options: { readonly minimum: Quantity<B>; readonly maximum: Quantity<B> }
-  ): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => boolean
-  <A extends Exponents, B extends Exponents>(
-    self: Quantity<A>,
-    options: { readonly minimum: Quantity<B> & SameAs<A, B>; readonly maximum: Quantity<B> & SameAs<A, B> }
-  ): boolean
-  <A extends Exponents, B extends Exponents>(
-    self: Quantity<A> & SameAs<B, A>,
-    options: { readonly minimum: Quantity<B>; readonly maximum: Quantity<B> }
-  ): boolean
-} = dual(
+export const between: WithOptions<"range", "boolean"> = dual(
   2,
   (self: Quantity, options: { readonly minimum: Quantity; readonly maximum: Quantity }): boolean =>
     compareSame(self, options.minimum) >= 0 && compareSame(self, options.maximum) <= 0
@@ -1378,6 +2254,9 @@ export const parseUnsafe: {
   (input: string, vocabulary: Vocabulary): Quantity
 } = dual(2, (input: string, vocabulary: Vocabulary): Quantity => Result.getOrThrow(parse(input, vocabulary)))
 
+const writeWith = (lexicon: Lexicon, self: Quantity): Result.Result<string, QuantityError> =>
+  attempt(() => writeQuantity(lexicon, self))
+
 const writeQuantity = (lexicon: Lexicon, self: Quantity): string => {
   for (const [name, unit] of lexicon.names) {
     if (UnitEquivalence(unit, self.unit)) return `${BigDecimal.format(self.amount)} ${name}`
@@ -1408,10 +2287,9 @@ const writeQuantity = (lexicon: Lexicon, self: Quantity): string => {
  * **Example** (Round-tripping through a vocabulary)
  *
  * ```ts import.meta.vitest
- * import { Dimension, Quantity, Result } from "effect"
+ * import { Quantity, Result } from "effect"
  *
- * const EUR = Dimension.make("EUR")
- * const vocabulary = { dimensions: ["EUR", "seat"], symbols: { "k€": Quantity.makeUnit(EUR, 3) } }
+ * const vocabulary = Quantity.vocabulary({ EUR: { "k€": 3 }, seat: {} })
  *
  * const price = Quantity.parseUnsafe("1.5 k€/seat", vocabulary)
  *
@@ -1430,5 +2308,108 @@ export const formatWith: {
 } = dual(
   2,
   (self: Quantity, vocabulary: Vocabulary): Result.Result<string, QuantityError> =>
-    Result.flatMap(getLexicon(vocabulary), (lexicon) => attempt(() => writeQuantity(lexicon, self)))
+    writeWith(lexiconOf(vocabulary), self)
 )
+
+// `self` written in `unit` of its dimension, without trailing zeros
+const inUnit = (self: QuantityImpl, unit: Unit): Quantity => {
+  const e = strip(self.digits, exponentIn(self, unit))
+  return unchecked(unit, strippedDigits, e)
+}
+
+/**
+ * Writes a quantity in the base unit of its dimension (scale `0`) with no
+ * trailing zeros: the canonical form equality and hashing use.
+ *
+ * **Example** (5 % of 1000 €)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Dimension, Quantity } from "effect"
+ *
+ * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
+ * const percent = Quantity.makeUnit(Dimension.dimensionless, -2)
+ * const fee = Quantity.multiply(
+ *   Quantity.make(BigDecimal.fromBigInt(1000n), EUR),
+ *   Quantity.make(BigDecimal.fromBigInt(5n), percent)
+ * )
+ *
+ * Quantity.format(fee) // => "5000 EUR×10^-2"
+ * Quantity.format(Quantity.normalize(fee)) // => "50 EUR"
+ * ```
+ *
+ * @stability unstable
+ * @category converting
+ * @since 4.2.1
+ */
+export const normalize = <D extends Exponents>(self: Quantity<D>): Quantity<D> =>
+  inUnit(self as unknown as QuantityImpl, uncheckedUnit(self.unit.dimension, 0)) as Quantity<D>
+
+/**
+ * Writes a quantity in the vocabulary unit that reads best: the largest unit
+ * of its dimension in which the amount is at least one, else the smallest.
+ *
+ * **Details**
+ *
+ * The value is unchanged (the result is `Equal` to `self`). Without a unit of
+ * that dimension in the vocabulary, returns the `normalize`d quantity.
+ *
+ * **Example** (Kilo-euros when they read better)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Quantity, Result } from "effect"
+ *
+ * const vocabulary = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 } })
+ * const amount = Quantity.make(BigDecimal.fromBigInt(1500n), vocabulary.units["€"])
+ *
+ * Quantity.formatWith(Quantity.toCompact(amount, vocabulary), vocabulary) // => Result.succeed("1.5 k€")
+ * ```
+ *
+ * @stability unstable
+ * @category converting
+ * @since 4.2.1
+ */
+export const toCompact: {
+  (vocabulary: Vocabulary): <D extends Exponents>(self: Quantity<D>) => Quantity<D>
+  <D extends Exponents>(self: Quantity<D>, vocabulary: Vocabulary): Quantity<D>
+} = dual(2, (self: QuantityImpl, vocabulary: Vocabulary): Quantity => {
+  const lexicon = lexiconOf(vocabulary)
+  {
+    const digits = absDigits(self.digits)
+    const exponent = self.exponent + self.unit.scale
+    let best: Unit | undefined
+    let smallest: Unit | undefined
+    for (const [, unit] of lexicon.names) {
+      if (!Dimension.Equivalence(unit.dimension, self.unit.dimension)) continue
+      if (smallest === undefined || unit.scale < smallest.scale) smallest = unit
+      // The amount is at least one in `unit` when the value is at least `10^scale`
+      if ((best === undefined || unit.scale > best.scale) && compareAt(digits, exponent, 1, unit.scale) >= 0) {
+        best = unit
+      }
+    }
+    const unit = best ?? smallest
+    return unit === undefined ? normalize(self) : inUnit(self, unit)
+  }
+})
+
+/**
+ * Totals quantities of any dimensions: one sum per dimension, in the unit the
+ * dimension first appears in, in order of first appearance.
+ *
+ * **When to use**
+ *
+ * Use to total quantities of mixed dimensions, such as an invoice in several
+ * currencies; `makeReducerSum` is for one dimension.
+ *
+ * @stability unstable
+ * @category math
+ * @since 4.2.1
+ */
+export const sumByDimension = (quantities: Iterable<Quantity>): Array<Quantity> => {
+  const totals: Array<Quantity> = []
+  for (const q of quantities) {
+    let i = 0
+    while (i < totals.length && !Dimension.Equivalence(totals[i].unit.dimension, q.unit.dimension)) i++
+    totals[i] = i === totals.length ? q : add(totals[i] as QuantityImpl, q as QuantityImpl, false)
+  }
+  return totals
+}
