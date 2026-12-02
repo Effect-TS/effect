@@ -125,7 +125,7 @@ export class PgContainer extends Context.Service<PgContainer>()("test/PgContaine
           "container-start",
           () =>
             new PostgreSqlContainer("postgres:14-alpine")
-              // Tests don't need durability; fsync makes DDL stall under host disk load.
+              // Tests don't require crash durability; skip fsync waits during table setup.
               .withCommand(["postgres", "-c", "fsync=off"])
               .withWaitStrategy(pgWaitStrategy())
               .start()
