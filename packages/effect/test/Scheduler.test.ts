@@ -250,13 +250,16 @@ describe("Scheduler", () => {
       d3.scheduleTask(() => order.push("d3"), 0)
 
       d2.flush()
+      d2.scheduleTask(() => order.push("d2-next"), 0)
       assert.deepStrictEqual(order, ["d2"])
-      assert.strictEqual(messages.length, 3)
+      assert.strictEqual(messages.length, 4)
 
       assert.throws(() => messages[0](), "boom")
       messages[1]()
+      assert.deepStrictEqual(order, ["d2", "d1"])
       messages[2]()
-      assert.deepStrictEqual(order, ["d2", "d1", "d3"])
+      messages[3]()
+      assert.deepStrictEqual(order, ["d2", "d1", "d3", "d2-next"])
     })
 
     it.each([undefined, {}])("falls back to a cancellable setTimeout (scheduler: %o)", (scheduler) => {

@@ -165,10 +165,10 @@ const makeChannel = (Ctor: typeof MessageChannel) => {
     f?.()
   }
   return (f: () => void) => {
+    channel.port2.postMessage(undefined)
     const node: ChannelNode = { f, next: undefined }
     if (tail === undefined) head = tail = node
     else tail = tail.next = node
-    channel.port2.postMessage(undefined)
     return (): void => {
       node.f = undefined
     }
