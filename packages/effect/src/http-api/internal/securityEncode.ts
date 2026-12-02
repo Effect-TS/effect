@@ -34,15 +34,9 @@ export const securityEncode = <S extends HttpApiSecurity.HttpApiSecurity>(
 }
 
 const setCookie = (header: string | undefined, name: string, value: string): string => {
-  let result = ""
-  if (header !== undefined) {
-    for (const pair of header.split(";")) {
-      const trimmed = pair.trim()
-      if (trimmed === "") continue
-      const eq = trimmed.indexOf("=")
-      if ((eq === -1 ? trimmed : trimmed.slice(0, eq).trim()) === name) continue
-      result += `${trimmed}; `
-    }
-  }
-  return `${result}${name}=${value}`
+  const pairs = (header ?? "").split(";").map((pair) => pair.trim()).filter((pair) =>
+    pair !== "" && pair.split("=", 1)[0].trim() !== name
+  )
+  pairs.push(`${name}=${value}`)
+  return pairs.join("; ")
 }

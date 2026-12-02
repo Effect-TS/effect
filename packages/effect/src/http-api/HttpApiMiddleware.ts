@@ -662,7 +662,8 @@ export const layerClient = <Id extends AnyId, S, R, EX = never, RX = never>(
  * `key` selects one declared scheme, and `credential` must produce that
  * scheme's credential type, or one that fits every scheme when `key` is a
  * union. It runs once per request and may only fail with the middleware's
- * `clientError`, and its requirements become requirements of the layer. The credential is set with `HttpApiClient.securityEncode`.
+ * `clientError`, and its requirements become requirements of the layer. The
+ * credential is set with `HttpApiClient.securityEncode`.
  *
  * **Example** (Sending an API key from the declaration)
  *
