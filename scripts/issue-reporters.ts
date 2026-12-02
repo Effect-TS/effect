@@ -84,8 +84,9 @@ export const addReporterSection = (
     return `- @${login} for ${links.join(", ")}`
   })
   const section = `${heading}\n\n${lines.join("\n")}\n`
-  const rest = changelog.slice(range.end)
-  return `${changelog.slice(0, range.start)}${entry.trimEnd()}\n\n${section}${rest === "" ? "" : `\n${rest}`}`
+  // Directly below the `## <version>` line, ahead of the release notes
+  const at = changelog.indexOf("\n", range.start + 1) + 1
+  return `${changelog.slice(0, at)}\n${section}${changelog.slice(at)}`
 }
 
 /** Runs a GitHub GraphQL query and returns its `data`. */
