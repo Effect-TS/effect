@@ -782,10 +782,8 @@ const TrackDialog = Mount.makeStream(
         if (current.modal === true) return target !== node && surrounds(target)
         return node.contains(target) || inKept(target) || !addedSince(target)
       }
-      const hasBackdrop = (): boolean =>
-        node.querySelector(
-          `[data-dialog-backdrop="${CSS.escape(args.popupId)}"]`
-        ) !== null
+      const backdrop = `[data-dialog-backdrop="${CSS.escape(args.popupId)}"]`
+      const hasBackdrop = (): boolean => node.querySelector(backdrop) !== null
       const touches = new Set<number>()
       let pressed: string | undefined
       let dismissing: number | undefined
@@ -829,16 +827,19 @@ const TrackDialog = Mount.makeStream(
           pressed = event.pointerType
         }
       }
-      // A press with any button on what surrounds the popup focuses the body,
-      // or a focusable element around the portal, and the reclaim doesn't take
-      // focus back from either. Keep focus in the modal instead, also for a
-      // touch's compatibility mousedown after a long press opened it. Presses
-      // on other elements, such as a consumer's controls beside the popup, and
-      // on a scrollbar keep their default.
+      // A press with any button on what surrounds the popup, or anywhere in
+      // the backdrop, focuses the body or a focusable element around the
+      // portal, and the reclaim doesn't take focus back from either. Keep
+      // focus in the modal instead, also for a touch's compatibility mousedown
+      // after a long press opened it. Presses on other elements, such as a
+      // consumer's controls beside the popup, and on a scrollbar keep their
+      // default.
       const onMouseDown = (event: MouseEvent) => {
         const target = event.target as Node | null
         if (
-          current.open && current.modal !== false && surrounds(target) &&
+          current.open && current.modal !== false &&
+          (surrounds(target) ||
+            isElement(target) && node.contains(target.closest(backdrop))) &&
           !onScrollbar(target, event)
         ) event.preventDefault()
       }

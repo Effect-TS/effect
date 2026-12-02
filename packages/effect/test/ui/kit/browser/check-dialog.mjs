@@ -29,17 +29,18 @@ await run("dialog", async ({ browser, expect, failures, url }) => {
       (shadow ?? document).querySelector("[data-dialog-portal]") === null
     )
 
-  // A press of any button on the backdrop, with nothing focusable around
-  // the portal, keeps focus in the open modal rather than on the body.
-  for (const button of ["left", "right"]) {
+  // A press of any button on a decorative child of the backdrop or on the
+  // viewport, with nothing focusable around the portal, keeps focus in the
+  // open modal rather than on the body.
+  for (const [where, x, button] of [["backdrop", 20, "left"], ["viewport", 780, "right"]]) {
     await opened("?backdrop")
-    await page.mouse.move(20, 20)
+    await page.mouse.move(x, 20)
     await page.mouse.down({ button })
     const focused = await page.evaluate(() => document.activeElement?.localName)
     await page.mouse.up({ button })
     expect(
       focused === "input",
-      "A " + button + " press outside a modal's popup keeps focus inside",
+      "A " + button + " press on a modal's " + where + " keeps focus inside",
       focused
     )
   }
