@@ -1284,7 +1284,6 @@ export const close = (inst: Instance): void => {
 
 const released = undefined as unknown as Instance
 
-// Released bound placements, which make `removeAll` skip a host's `clear`.
 let boundReleases = 0
 
 /** @internal */
@@ -1364,7 +1363,8 @@ const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
   for (const node of nodesOf(rec, [])) inst.tree.host.remove(parent, node)
 }
 
-// A host's `clear` would detach the nodes of a bound child that another placement still moves.
+// A bound child's old placement may hold only a placeholder while its nodes await a move.
+// Clearing the container would detach those nodes and lose keyboard focus.
 const removeAll = (inst: Instance, parent: unknown, olds: ReadonlyArray<Rec>): void => {
   const host = inst.tree.host
   const from = boundReleases
