@@ -3148,12 +3148,15 @@ interface CacheInternals {
     run: RunHandle | undefined,
     parent?: queryCore.SpanContext | undefined
   ) => Effect.Effect<any, any>
+  /**
+   * Fetches the entry when it is stale. Returns what completes once the fetch
+   * it started or joined settles, or `undefined` when it fetched nothing.
+   */
   readonly prefetch: (
     def: QueryDef,
     args: unknown,
-    fetcher: Fetcher,
-    onSettled?: (() => void) | undefined
-  ) => boolean
+    fetcher: Fetcher
+  ) => Effect.Effect<void> | undefined
   /**
    * A list's load more. `resume` gets the pages and whether there is more
    * once the walk or append reaching the next page ends. Returns the cancel.
@@ -5123,7 +5126,7 @@ const buildCache = (
   const sharedFetches = new Set<Shared>()
   // The awaited sets still waiting on an entry.
   const awaits = new Set<Await>()
-  // Prefetch settle callbacks indexed by entry so settling a page is O(1) per entry.
+  // Who hears when an entry's prefetch settles.
   const prefetchAwaits = new Map<Entry, Set<() => void>>()
   // Hydrated entries whose query hasn't registered yet.
   let raw = new Map<string, Map<string, RawTuple>>()
@@ -6398,11 +6401,11 @@ const buildCache = (
       return getStored(entry, build)
     })
 
-  const prefetch: CacheInternals["prefetch"] = (def, args, fetcher, onSettled) => {
-    if (disposed) return false
+  const prefetch: CacheInternals["prefetch"] = (def, args, fetcher) => {
+    if (disposed) return undefined
     const entry = ensureEntry(register(def), args)
     // Nothing under a live patch.
-    if (hasLive(entry)) return false
+    if (hasLive(entry)) return undefined
     // A list that holds pages, stale ones included, isn't loaded again.
     if (
       inWindow(entry) || !isStale(entry) ||
@@ -6410,21 +6413,23 @@ const buildCache = (
         entry.def.list.ops.heldPages(entry).length > 0)
     ) {
       resetIdle(entry)
-      return false
+      return undefined
     }
     if (entry.fetch !== undefined) entry.kept = true
     // A stream query's idle deadline runs while its stream opens, so it counts from the latest request.
     resetIdle(entry)
     ensureFetch(entry, "prefetch", buildOf(fetcher))
     afterQuiet(entry)
-    if (onSettled !== undefined && owesRefetch(entry)) {
-      let listeners = prefetchAwaits.get(entry)
-      if (listeners === undefined) prefetchAwaits.set(entry, listeners = new Set())
-      if (listeners.has(onSettled)) return false
-      listeners.add(onSettled)
-      return true
-    }
-    return false
+    if (!owesRefetch(entry)) return undefined
+    return Effect.callback<void>((resume) => {
+      if (disposed || !owesRefetch(entry)) return resume(Effect.void)
+      const listener = () => resume(Effect.void)
+      const listeners = prefetchAwaits.get(entry) ?? new Set()
+      prefetchAwaits.set(entry, listeners.add(listener))
+      return Effect.sync(() => {
+        listeners.delete(listener)
+      })
+    })
   }
 
   const loadMore: CacheInternals["loadMore"] = (
@@ -7331,9 +7336,9 @@ const buildCache = (
     }
     for (const fiber of Array.from(timers)) fiber.interruptUnsafe()
     timers.clear()
-    // A run's wait outlives no cache: its owner is closing too. Prefetch waiters complete so they never hang.
+    // A run's wait outlives no cache: its owner is closing too. A prefetch's waiters are let go.
     awaits.clear()
-    for (const listeners of Array.from(prefetchAwaits.values())) {
+    for (const listeners of prefetchAwaits.values()) {
       for (const listener of listeners) listener()
     }
     prefetchAwaits.clear()

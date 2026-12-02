@@ -84,61 +84,6 @@ export interface Problems {
 /** An intent is dropped when the declaration ran for the same printed route within this time. */
 const intentGuardMillis = 30_000
 
-interface Tracker {
-  readonly isDone: () => boolean
-  readonly add: () => void
-  readonly finish: () => void
-  readonly close: () => void
-  readonly wait: () => Effect.Effect<void> | undefined
-}
-
-const makeTracker = (onDone: (tracker: Tracker) => void): Tracker => {
-  let pending = 0
-  let settled = false
-  let waiters: Set<() => void> | undefined
-  const done = () => {
-    if (settled) return
-    settled = true
-    pending = 0
-    onDone(tracker)
-    if (waiters === undefined) return
-    const list = Array.from(waiters)
-    waiters = undefined
-    for (const resume of list) resume()
-  }
-  const tracker: Tracker = {
-    isDone: () => settled || pending === 0,
-    add: () => {
-      if (!settled) pending++
-    },
-    finish: () => {
-      if (settled || pending === 0) return
-      if (--pending === 0) done()
-    },
-    close: done,
-    wait: () =>
-      settled || pending === 0
-        ? undefined
-        : Effect.callback<void>((resume) => {
-          if (settled || pending === 0) {
-            resume(Effect.void)
-            return
-          }
-          const wake = () => resume(Effect.void)
-          ;(waiters ??= new Set()).add(wake)
-          return Effect.sync(() => {
-            waiters?.delete(wake)
-          })
-        })
-  }
-  return tracker
-}
-
-interface PendingTarget {
-  readonly target: Target
-  readonly trackers: Set<Tracker>
-}
-
 /**
  * Registers an instance's declaration with the Router. `declared` holds the latest `subscriptions`
  * run's map. The returned function unregisters it.
@@ -154,88 +99,35 @@ export const declare = (
 ): () => void => {
   // The printed routes the declaration ran for, and when.
   const ran = new Map<string, number>()
-  const active = new Set<Tracker>()
-  const inflight = new Map<string, Tracker>()
-  let navigated:
-    | { readonly seq: number; readonly printed: string; readonly tracker: Tracker }
-    | undefined
   let released = false
   const live = () => !released && !inst.closed && inst.failure === undefined
-  const pending: Array<PendingTarget> = []
-  const later: Later = (target, trackers) => {
-    const existing = pending.find((at) =>
-      at.target.component === target.component &&
-      at.target.page === target.page &&
-      at.target.provided === target.provided &&
-      propsEqual(at.target.props, target.props)
+  // The lazy targets waiting on their module, each with the wait of its walk once loaded.
+  const pending: Array<{ readonly target: Target; readonly walked: Promise<Effect.Effect<void>> }> = []
+  const later: Later = (target) => {
+    const same = pending.find(({ target: at }) =>
+      at.component === target.component && at.page === target.page && at.provided === target.provided &&
+      propsEqual(at.props, target.props)
     )
-    if (existing !== undefined) {
-      for (const tracker of trackers) {
-        if (!existing.trackers.has(tracker)) {
-          tracker.add()
-          existing.trackers.add(tracker)
-        }
-      }
-      return
-    }
-    const entry: PendingTarget = { target, trackers: new Set() }
-    for (const tracker of trackers) {
-      tracker.add()
-      entry.trackers.add(tracker)
-    }
-    pending.push(entry)
+    if (same !== undefined) return same.walked
     const component = target.component as Component.Lazy.Any
-    void component.preload().then(() => {
-      const at = pending.indexOf(entry)
-      if (at >= 0) pending.splice(at, 1)
-      const joined = Array.from(entry.trackers)
-      // The declarer's context may have changed while the module loaded.
-      const envCtx = inst.env.ctx
-      if (lazy.componentOf(component) === undefined || envCtx === undefined || !live()) {
-        for (const tracker of joined) tracker.finish()
-        return
-      }
-      try {
-        walkPage(problems, runtime, inst, envCtx, later, target, joined)
-      } finally {
-        for (const tracker of joined) tracker.finish()
-      }
-    })
-  }
-  const startWalk = (
-    route: { readonly _tag: string },
-    printed: string,
-    intent: boolean,
-    seq: number | undefined
-  ) => {
-    const tracker = makeTracker((done) => {
-      active.delete(done)
-      if (inflight.get(printed) === done) inflight.delete(printed)
-    })
-    active.add(tracker)
-    tracker.add()
-    let check: services.PrefetchCheck | undefined
-    try {
-      check = runDeclaration(
-        problems,
-        runtime,
-        inst,
-        declared.declaration,
-        route,
-        intent,
-        later,
-        [tracker]
-      )
-    } finally {
-      tracker.finish()
+    const at = {
+      target,
+      walked: component.preload().then(() => {
+        pending.splice(pending.indexOf(at), 1)
+        // The declarer's context may have changed while the module loaded.
+        const envCtx = inst.env.ctx
+        if (lazy.componentOf(component) === undefined || envCtx === undefined || !live()) return Effect.void
+        const waits: Array<Effect.Effect<void>> = []
+        walkPage(problems, runtime, inst, envCtx, later, target, waits)
+        return Effect.all(waits, { discard: true })
+      })
     }
-    if (!tracker.isDone()) inflight.set(printed, tracker)
-    if (seq !== undefined) navigated = { seq, printed, tracker }
-    return { check, tracker }
+    pending.push(at)
+    return at.walked
   }
   const unregister = register({
     routes: () => declared.declaration.routes,
-    run: (route, intent, seq) => {
+    run: (route, intent) => {
       if (!live()) return undefined
       const now = runtime.now()
       for (const [key, at] of ran) {
@@ -244,28 +136,26 @@ export const declare = (
       const printed = declared.declaration.routes.print(route)
       if (intent && ran.has(printed)) return undefined
       ran.set(printed, now)
-      return startWalk(route, printed, intent, intent ? undefined : seq).check
+      return runDeclaration(
+        problems,
+        runtime,
+        inst,
+        declared.declaration,
+        route,
+        intent,
+        later,
+        undefined
+      )
     },
-    await: (route, seq) => {
-      if (!live()) return undefined
-      const printed = declared.declaration.routes.print(route)
-      if (
-        navigated !== undefined && navigated.seq === seq &&
-        navigated.printed === printed
-      ) {
-        return navigated.tracker.wait()
-      }
-      const running = inflight.get(printed)
-      if (running !== undefined && !running.isDone()) return running.wait()
-      return startWalk(route, printed, true, undefined).tracker.wait()
+    await: (route) => {
+      if (!live()) return Effect.void
+      const waits: Array<Effect.Effect<void>> = []
+      runDeclaration(problems, runtime, inst, declared.declaration, route, true, later, waits)
+      return Effect.all(waits, { discard: true })
     }
   })
   return () => {
     released = true
-    for (const tracker of Array.from(active)) tracker.close()
-    active.clear()
-    inflight.clear()
-    navigated = undefined
     unregister()
   }
 }
@@ -281,7 +171,8 @@ interface Target {
   readonly provided?: boolean | undefined
 }
 
-type Later = (target: Target, trackers: ReadonlyArray<Tracker>) => void
+/** Defers a target's walk until its module loads, and returns the wait of that walk. */
+type Later = (target: Target) => Promise<Effect.Effect<void>>
 
 interface WalkedPage {
   readonly name: string
@@ -294,7 +185,8 @@ interface WalkedPage {
 
 /**
  * Runs a declaration for a route in the declarer's context: every page is walked and its queries
- * prefetched. A navigation gets the check to run once it settles.
+ * prefetched. A navigation gets the check to run once it settles. `waits` collects what completes
+ * once the walk's fetches and deferred walks settle.
  */
 const runDeclaration = (
   problems: Problems,
@@ -304,7 +196,7 @@ const runDeclaration = (
   route: { readonly _tag: string },
   intent: boolean,
   later: Later,
-  trackers: ReadonlyArray<Tracker>
+  waits: Array<Effect.Effect<void>> | undefined
 ): services.PrefetchCheck | undefined => {
   // A declarer whose own Layer is still building, or failed, sees none of its queries yet.
   const envCtx = inst.env.ctx
@@ -321,14 +213,14 @@ const runDeclaration = (
     return undefined
   }
   if (intent) {
-    for (const page of pages) walkPage(problems, runtime, inst, envCtx, later, page, trackers)
+    for (const page of pages) walkPage(problems, runtime, inst, envCtx, later, page, waits)
     return undefined
   }
   const since = runtime.since()
   // A lazy page that hasn't loaded has no name to check it by: it is left out.
   const walked: Array<WalkedPage> = []
   for (const page of pages) {
-    const done = walkPage(problems, runtime, inst, envCtx, later, page, trackers)
+    const done = walkPage(problems, runtime, inst, envCtx, later, page, waits)
     if (done !== undefined) walked.push(done)
   }
   // Records the watches of the instances created from here until the check ends.
@@ -371,20 +263,19 @@ const walkPage = (
   envCtx: Context.Context<any>,
   later: Later,
   target: Target,
-  trackers: ReadonlyArray<Tracker>
+  waits: Array<Effect.Effect<void>> | undefined
 ): WalkedPage | undefined => {
+  const defer = (target: Target) => {
+    const walked = later(target)
+    waits?.push(Effect.flatten(Effect.promise(() => walked)))
+  }
   const component = lazy.componentOf(target.component)
   if (component === undefined) {
-    later(target, trackers)
+    defer(target)
     return undefined
   }
   const name = target.page ?? component.definition.name
   const walked: WalkedPage = { name, entries: new Map() }
-  const onSettled = trackers.length > 0
-    ? () => {
-      for (const tracker of trackers) tracker.finish()
-    }
-    : undefined
   const visit = (
     component: Component.Any,
     props: unknown,
@@ -422,15 +313,12 @@ const walkPage = (
         }
         const cache = runtime.cache(envCtx)
         for (const entry of entries) {
-          const attached = cache.prefetch(
+          const wait = cache.prefetch(
             def,
             entry.args,
-            fetcher.value as (args: any) => Effect.Effect<any, any>,
-            onSettled
+            fetcher.value as (args: any) => Effect.Effect<any, any>
           )
-          if (attached) {
-            for (const tracker of trackers) tracker.add()
-          }
+          if (wait !== undefined) waits?.push(wait)
           walked.entries.set(runtime.entryKey(def.name, entry.argsKey), {
             query: def.name,
             logKey: def.logKey(entry.args, entry.argsKey)
@@ -456,7 +344,7 @@ const walkPage = (
           const resolved = lazy.componentOf(node.component)
           if (resolved !== undefined) return visit(resolved, node.props, behind)
           // Keep deferred entries out of the navigation check; the child may not mount before it runs.
-          return later({ component: node.component, props: node.props, page: name, provided: behind }, trackers)
+          return defer({ component: node.component, props: node.props, page: name, provided: behind })
       }
     }
     visitNode(

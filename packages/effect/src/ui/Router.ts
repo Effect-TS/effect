@@ -290,11 +290,10 @@ export interface Router {
    */
   readonly intent: (href: string) => Effect.Effect<void>
   /**
-   * Waits for every mounted `Router.prefetch` declaration covering `route` to
-   * finish loading its lazy components and settling its prefetched queries.
-   * Reuses an in-flight walk or the current navigation's walk for `route`;
-   * otherwise starts a walk as an intent would. Interrupting the waiter
-   * detaches it without cancelling the prefetches.
+   * Walks every mounted `Router.prefetch` declaration covering `route` as an
+   * intent would, and waits for the queries it fetched to settle and its lazy
+   * components to load and walk. Fetches and module loads already in flight are
+   * joined. Interrupting the waiter leaves the prefetches running.
    */
   readonly awaitPrefetch: (route: { readonly _tag: string }) => Effect.Effect<void>
 }
@@ -745,21 +744,12 @@ export class AwaitPrefetch extends Command.Service<AwaitPrefetch>()(
   }
 ) {
   static readonly layer = this.toLayer(
-    Effect.map(Router, (router) => {
-      const engine = engines.get(router)
-      if (engine !== undefined) {
-        return ({ route, timeout }) => engine.awaitPrefetch(route, timeout)
-      }
-      return ({ route, timeout }) => {
-        const wait = router.awaitPrefetch(route)
-        if (wait === Effect.void) return Effect.succeed("ready" as const)
-        if (timeout === undefined) return Effect.as(wait, "ready" as const)
-        if (timeout <= 0) return Effect.succeed("timedOut" as const)
-        return Effect.map(
-          Effect.timeoutOption(wait, Duration.millis(timeout)),
-          (result) => Option.isSome(result) ? "ready" as const : "timedOut" as const
-        )
-      }
+    Effect.map(Router, (router) => ({ route, timeout }) => {
+      const ready = Effect.as(router.awaitPrefetch(route), "ready" as const)
+      return timeout === undefined ? ready : Effect.timeoutOrElse(ready, {
+        duration: Duration.millis(timeout),
+        orElse: () => Effect.succeed("timedOut" as const)
+      })
     })
   )
 }
@@ -777,9 +767,9 @@ export class AwaitPrefetch extends Command.Service<AwaitPrefetch>()(
  *
  * **Details**
  *
- * Reuses an in-flight walk or the current navigation's walk for `route`, so
- * following a push starts no duplicate fetches; otherwise runs the declared
- * walk without post-navigation checks, covering Back and Forward. Completes
+ * Walks the declarations for `route` as an intent would, joining the fetches
+ * and module loads already in flight, so following a push starts no duplicate
+ * fetches, and Back and Forward, which run no declarations, are covered. Completes
  * with `"ready"` when every participating query has settled (including
  * failures) and deferred lazy pages and children have walked; queries skipped
  * because their args wait on loaded data add no wait. Returns `"timedOut"` if
@@ -804,9 +794,8 @@ export const awaitPrefetch = <U extends Routes>(
 ): Command.Issued<PrefetchOutcome, AwaitPrefetch, PrefetchOutcome, "Effect"> => {
   const millis = options?.timeout === undefined
     ? Infinity
-    : Math.max(0, Duration.toMillis(Duration.fromInputUnsafe(options.timeout)))
-  const timeout = Number.isFinite(millis) ? millis : undefined
-  return AwaitPrefetch.make(timeout === undefined ? { route } : { route, timeout })
+    : Duration.toMillis(Duration.fromInputUnsafe(options.timeout))
+  return AwaitPrefetch.make(millis === Infinity ? { route } : { route, timeout: Math.max(0, millis) })
 }
 
 /**
@@ -1814,11 +1803,6 @@ interface Engine {
   readonly hold: () => () => void
   /** Calls `f` with each location `set` moves to, synchronously. */
   readonly listen: (f: (location: Location) => void) => () => void
-  /** Awaits declared prefetches for `route` with an optional millisecond timeout. */
-  readonly awaitPrefetch: (
-    route: { readonly _tag: string },
-    timeout: number | undefined
-  ) => Effect.Effect<PrefetchOutcome>
 }
 
 interface EntryState {
@@ -2191,48 +2175,34 @@ const build = (
     }
     // The mounted `Router.prefetch` declarations.
     const declarers = new Set<services.Declarer>()
-    /** Runs every declaration covering the location's route, and returns a navigation's checks. */
-    const runDeclarations = (
+    /** Calls `f` with every declaration covering the location's route, and the route in its union. */
+    const eachDeclarer = <A>(
       location: {
         readonly route: { readonly _tag: string }
         readonly url: string
-        readonly seq?: number | undefined
       },
-      intent: boolean
-    ): Array<services.PrefetchCheck> => {
-      const checks: Array<services.PrefetchCheck> = []
+      f: (declarer: services.Declarer, route: { readonly _tag: string }) => A | undefined
+    ): Array<A> => {
+      const out: Array<A> = []
       for (const declarer of Array.from(declarers)) {
         const union = declarer.routes()
         const route = union === routes
           ? Option.some(location.route)
           : union.parse(location.url)
         if (Option.isNone(route)) continue
-        const check = declarer.run(route.value, intent, intent ? undefined : location.seq)
-        if (check !== undefined) checks.push(check)
+        const a = f(declarer, route.value)
+        if (a !== undefined) out.push(a)
       }
-      return checks
+      return out
     }
-    const startAwaitPrefetch = (
-      route: { readonly _tag: string }
-    ): Effect.Effect<void> | undefined => {
-      const printed = routes.print(route)
-      const waits: Array<Effect.Effect<void>> = []
-      for (const declarer of Array.from(declarers)) {
-        const union = declarer.routes()
-        const target = union === routes
-          ? Option.some(route)
-          : union.parse(printed)
-        if (Option.isNone(target)) continue
-        const wait = declarer.await(target.value, current.seq)
-        if (wait !== undefined) waits.push(wait)
-      }
-      if (waits.length === 0) return undefined
-      if (waits.length === 1) return waits[0]!
-      return Effect.forEach(waits, (wait) => wait, {
-        concurrency: "unbounded",
-        discard: true
-      })
-    }
+    /** Runs every declaration covering the location's route, and returns a navigation's checks. */
+    const runDeclarations = (
+      location: {
+        readonly route: { readonly _tag: string }
+        readonly url: string
+      },
+      intent: boolean
+    ): Array<services.PrefetchCheck> => eachDeclarer(location, (declarer, route) => declarer.run(route, intent))
     /** Ends the checks of a navigation that won't settle: superseded, or the Router closed. */
     const dropChecks = () => {
       if (pending === undefined) return
@@ -2798,7 +2768,13 @@ const build = (
           if (printed === routes.print(current.route)) return
           runDeclarations({ route: found.value.route, url: printed }, true)
         }),
-      awaitPrefetch: (route) => Effect.suspend(() => startAwaitPrefetch(route) ?? Effect.void)
+      awaitPrefetch: (route) =>
+        Effect.suspend(() =>
+          Effect.all(
+            eachDeclarer({ route, url: routes.print(route) }, (declarer, route) => declarer.await(route)),
+            { discard: true }
+          )
+        )
     }
     engines.set(router, {
       delivered: (seq) => {
@@ -2823,18 +2799,7 @@ const build = (
         return () => {
           listeners.delete(f)
         }
-      },
-      awaitPrefetch: (route, timeout) =>
-        Effect.suspend(() => {
-          const wait = startAwaitPrefetch(route)
-          if (wait === undefined) return Effect.succeed("ready" as const)
-          if (timeout === undefined) return Effect.as(wait, "ready" as const)
-          if (timeout <= 0) return Effect.succeed("timedOut" as const)
-          return Effect.map(
-            Effect.timeoutOption(wait, Duration.millis(timeout)),
-            (result) => Option.isSome(result) ? "ready" as const : "timedOut" as const
-          )
-        })
+      }
     })
     return Context.make(Router, router).pipe(
       Context.add(services.RootHooks, hooks)
