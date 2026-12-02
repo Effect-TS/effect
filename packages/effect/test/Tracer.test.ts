@@ -229,6 +229,37 @@ describe("Tracer", () => {
 
         strictEqual(result, 42)
       }))
+
+    it.effect("ends the span under the caller's tracer context", () => {
+      let active: string | undefined
+      const endedUnder: Array<[string, string | undefined]> = []
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options)
+          const end = span.end
+          span.end = (endTime, exit) => {
+            endedUnder.push([span.name, active])
+            end.call(span, endTime, exit)
+          }
+          return span
+        },
+        context(primitive, fiber) {
+          const previous = active
+          active = fiber.cache.span?._tag === "Span" ? fiber.cache.span.name : undefined
+          try {
+            return primitive["~effect/Effect/evaluate"](fiber)
+          } finally {
+            active = previous
+          }
+        }
+      })
+      return Effect.void.pipe(
+        Effect.withSpan("inner"),
+        Effect.withSpan("outer"),
+        Effect.withTracer(tracer),
+        Effect.map(() => deepStrictEqual(endedUnder, [["inner", "outer"], ["outer", undefined]]))
+      )
+    })
   })
 
   describe("Effect.fn", () => {

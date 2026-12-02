@@ -6443,16 +6443,17 @@ const withSpanAndFrame = <A, E, R>(
     const clock = fiber.getRef(ClockRef)
     const timingEnabled = fiber.getRef(TracerTimingEnabled)
     const context = fiber.context
+    onExitUnsafe(fiber, (exit) => {
+      fiber.setContext(context)
+      // A tracer context hook must see the restored context while the span ends
+      if (fiber.cache.tracerContext) return endSpan(span, exit, clock, timingEnabled)
+      endSpanUnsafe(span, exit, clock, timingEnabled)
+    })
     fiber.setContext(Context.add(
       Context.add(context, Tracer.ParentSpan, span),
       CurrentStackFrame,
       frame(fiber.cache.stackFrame, span)
     ))
-    onExitUnsafe(fiber, (exit) => {
-      fiber.setContext(context)
-      endSpanUnsafe(span, exit, clock, timingEnabled)
-      return undefined
-    })
     return self as any
   })
 
