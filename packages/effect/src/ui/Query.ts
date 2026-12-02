@@ -2487,7 +2487,7 @@ export interface SettableSignal extends Signal {
  * @category constructors
  * @since 4.2.0
  */
-export const makeSignal: (initial?: boolean) => SettableSignal = queryCore.makeSignal
+export const makeSignal = (initial?: boolean): SettableSignal => queryCore.makeSignal(initial)
 
 // -----------------------------------------------------------------------------
 // Problems

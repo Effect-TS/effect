@@ -126,7 +126,8 @@ const triggers = Effect.map(
 
 describe("Query", () => {
   it("makeSignal's set still delivers past a throwing listener, and rethrows its error in a microtask", () => {
-    const signal: Query.SettableSignal = Query.makeSignal(true)
+    // Through `map`, so an extra argument such as the index is ignored.
+    const [signal]: Array<Query.SettableSignal> = [true].map(Query.makeSignal)
     const seen: Array<boolean> = []
     signal.subscribe((value) => {
       if (!value) throw new Error("listener failed")
