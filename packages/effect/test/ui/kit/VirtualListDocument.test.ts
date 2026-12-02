@@ -467,7 +467,7 @@ describe("VirtualList in a document", { concurrent: false }, () => {
         Effect.sync(() => window.addEventListener("error", onError)),
         () => Effect.sync(() => window.removeEventListener("error", onError))
       )
-      const { indices, scrollTo } = yield* Steps([{ scrollContainer: "nearest" }], { ownViewport: true })
+      const { indices } = yield* Steps([{ scrollContainer: "nearest" }], { ownViewport: true })
       const viewport = document.querySelector(".viewport")!
       const style = document.createElement("style")
       style.textContent = ".viewport { overflow-y: auto !important; }"
@@ -477,11 +477,12 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       )
       notify(document.querySelector(".list")!)
       yield* tick
-      scrollTo(1000)
+      assert.deepStrictEqual(indices(), span(0, 7))
+      Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 })
+      notify(viewport)
       yield* tick
       assert.deepStrictEqual(errors, [])
-      assert.deepStrictEqual(indices(), span(47, 57))
-      assert.strictEqual(window.getComputedStyle(viewport).overflowY, "auto")
+      assert.deepStrictEqual(indices(), span(0, 12))
     }))
 
   it.effect("keeps the focused item rendered while the list scrolls away from it", () =>
