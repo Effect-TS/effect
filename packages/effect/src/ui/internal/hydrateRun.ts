@@ -100,11 +100,10 @@ const decode = (
   path: string,
   shipped?: queryCore.ShippedContext | undefined
 ): Exit.Exit<Decoded, unknown> | Fiber.Fiber<Decoded, unknown> => {
-  const page = (component: Kernel.Runnable | Component.Any, path: string) =>
-    decodePage(component as unknown as Component.Any, from[path], from["~reported"]?.[path])
-  const own = page(component, path)
+  const own = decodePage(component as unknown as Component.Any, from[path], from["~reported"]?.[path])
+  const hosted = (component as Kernel.Runnable)["~decode"]?.(path, from)
   return runCodec(Effect.provideService(
-    (component as Kernel.Runnable)["~decode"]?.(path, own, from, page) ?? own,
+    hosted ? Effect.zipWith(own, hosted, (decoded, hosted) => ({ ...decoded, hosted })) : own,
     queryCore.Shipped,
     shipped
   ))
@@ -409,7 +408,7 @@ export const make = (
         if (Exit.isExit(exit) && Exit.isSuccess(exit)) got = exit.value
       }
       if (got === undefined) return undefined
-      for (const [at, page] of got.hosted ?? []) decoded.set(at, page)
+      for (const [at, exit] of got.hosted ?? []) decoded.set(at, Exit.isSuccess(exit) ? exit.value : undefined)
       adopting.add(inst)
       if (
         inst.component.layer !== undefined ||

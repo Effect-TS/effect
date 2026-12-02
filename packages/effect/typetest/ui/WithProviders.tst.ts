@@ -82,6 +82,21 @@ describe("Component.withProviders", () => {
     expect<Component.Requirements<typeof App>>().type.toBe<Component.Shared<"Sidebar">>()
   })
 
+  it("provides only what every owner of a union entry shares", () => {
+    const Other = Component.define({
+      name: "Sidebar",
+      model: Schema.Struct({ collapsed: Schema.Boolean }),
+      message: SidebarMessage,
+      shares: { value: ({ model }) => model, receives: ["Toggled"] }
+    }).make({ init: () => ({ collapsed: true }), update: ($) => $.model })
+    const either = (flag: boolean) => Shell.pipe(Component.withProviders([flag ? Sidebar : Theme]))
+    expect<Component.Requirements<ReturnType<typeof either>>>().type.toBe<
+      Component.Shared<"Sidebar"> | Component.Shared<"Theme">
+    >()
+    const same = (flag: boolean) => Shell.pipe(Component.withProviders([flag ? Sidebar : Other, Theme]))
+    expect<Component.Requirements<ReturnType<typeof same>>>().type.toBe<never>()
+  })
+
   it("rejects a duplicate, required props, and a component that isn't an owner", () => {
     expect(Component.withProviders).type.not.toBeCallableWith([Sidebar, Sidebar])
     expect(Component.withProviders).type.not.toBeCallableWith([Required])

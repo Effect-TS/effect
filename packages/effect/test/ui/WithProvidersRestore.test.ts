@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
-import { Command, Component, Route, Router, UiSchema } from "effect/ui"
+import { Deferred, Effect, Schema, SchemaGetter } from "effect"
+import { Command, Component, type MessageLog, Route, Router, UiSchema, type View } from "effect/ui"
 import { Locator, Scene, TestHost } from "effect/ui/testing"
 
 const AppRoute = Route.union({ Home: Route.make("/"), Page: Route.make("/page") })
@@ -62,6 +62,46 @@ const App = Component.define({
 const click = (root: TestHost.TestRoot<unknown, never, unknown>, text: string) =>
   Locator.fire(root.get(Locator.text(text, { exact: true })), "click")
 
+const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 30)))
+
+// A Model that decodes once `state.gate` completes.
+const gated = <S extends Schema.Codec<any, any>>(schema: S) => {
+  const state = { gate: Effect.void as Effect.Effect<void> }
+  return {
+    state,
+    schema: schema.pipe(Schema.decode({
+      decode: SchemaGetter.transformEffect((value: S["Type"]) => Effect.as(Effect.suspend(() => state.gate), value)),
+      encode: SchemaGetter.passthrough()
+    }))
+  }
+}
+
+// Mounts `root`, runs `f` with it and saves the entry, then mounts it again as after a reload, with saved state
+// decoding a tick later.
+const twice = Effect.fnUntraced(function*<Model, Msg, V extends View.Elements, E>(
+  root: Component.Members<string, {}, Model, Msg, never, never, V, any>,
+  state: { gate: Effect.Effect<void> },
+  f: (app: TestHost.TestRoot<unknown, never, unknown>) => Effect.Effect<void, E, TestHost.TestHost>
+) {
+  const history = Router.memoryHistory("/")
+  const router = () => Router.make({ routes: AppRoute, history })
+  const mount = Effect.andThen(TestHost.mount(root, {}), (app) => Effect.as(TestHost.settle, app))
+  yield* Effect.gen(function*() {
+    yield* f(yield* mount)
+    yield* (yield* Router.Router).push(AppRoute.Page())
+    history.go(-1)
+  }).pipe(Effect.scoped, Effect.provide(router()))
+  const latch = yield* Deferred.make<void>()
+  state.gate = Deferred.await(latch)
+  return yield* Effect.gen(function*() {
+    yield* Effect.forkScoped(Effect.andThen(tick, Deferred.succeed(latch, undefined)))
+    const app = yield* mount
+    yield* tick
+    yield* TestHost.settle
+    return app
+  }).pipe(Effect.map((app) => [app.text(), app.log()] as const), Effect.scoped, Effect.provide(router()))
+})
+
 describe("restore of a hosted provider", () => {
   it.effect("Back and Forward leave a mounted host's providers alone, and a reload restores them unless restore is false", () =>
     Effect.gen(function*() {
@@ -88,6 +128,81 @@ describe("restore of a hosted provider", () => {
       }).pipe(Effect.scoped, Effect.provide(router))
       // What the entry saved when the app left it, as for the host's own Model.
       assert.strictEqual(reloaded, "Homekept 1 fresh 0")
+    }).pipe(Effect.provide(TestHost.layer())))
+
+  it.effect.each(["root", "child"] as const)(
+    "a reload restores the provider of a %s host whose Model decodes later, before the host reads it",
+    (place) =>
+      Effect.gen(function*() {
+        const { schema, state } = gated(Schema.Number)
+        const Count = Component.define({
+          name: "Count",
+          model: schema,
+          message: Bump,
+          shares: { value: ({ model }) => model, receives: ["Bumped"] }
+        }).make({ init: () => 0, update: ($) => $.model + 1 })
+        const Host = Component.define({
+          name: "Host",
+          model: Schema.Null,
+          message: Bump,
+          reads: { count: Count }
+        }).make({
+          init: () => null,
+          update: ($, message) => $.send(Count, message),
+          view: (h) => h.el("button").on("click", Bump.Bumped()).children(`count ${h.reads.count}`)
+        }).pipe(Component.withProviders([Count]))
+        const Outer = Component.define({ name: "Outer", model: Schema.Null, message: Schema.Never }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.el("main", Host(h, {}))
+        })
+        const bump = (app: TestHost.TestRoot<unknown, never, unknown>) => {
+          click(app, "count 0")
+          return TestHost.settle
+        }
+        const [text] = yield* (place === "root" ? twice(Host, state, bump) : twice(Outer, state, bump))
+        assert.strictEqual(text, "count 1")
+      }).pipe(Effect.provide(TestHost.layer()))
+  )
+
+  it.effect("a reload keeps a provider's collected reports while a reader below its host decodes", () =>
+    Effect.gen(function*() {
+      const GroupMessage = UiSchema.TaggedEnum({ ChangedOn: { on: Schema.Boolean } })
+      const Group = Component.define({
+        name: "Group",
+        model: Schema.Boolean,
+        message: GroupMessage,
+        shares: {
+          value: ({ model }) => model,
+          collects: {
+            schema: Schema.Boolean,
+            onChange: (reports) => GroupMessage.ChangedOn({ on: reports.includes(true) })
+          }
+        }
+      }).make({ init: () => false, update: (_, { on }) => on })
+      const { schema, state } = gated(Schema.Boolean)
+      const Toggle = Component.define({
+        name: "Toggle",
+        model: schema,
+        message: Bump,
+        reads: { group: { owner: Group, report: (on: boolean) => on } }
+      }).make({
+        init: () => false,
+        update: ($) => !$.model,
+        view: (h) => h.el("button").on("click", Bump.Bumped()).children(`on ${h.reads.group}`)
+      })
+      const Host = Component.define({ name: "Host", model: Schema.Null, message: Schema.Never }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.el("main", Toggle(h, {}))
+      }).pipe(Component.withProviders([Group]))
+      const [text, log] = yield* twice(Host, state, (app) => {
+        click(app, "on false")
+        return TestHost.settle
+      })
+      assert.strictEqual(text, "on true")
+      const collected = (entry: MessageLog.Entry) => entry._tag === "Update" && entry.source._tag === "Collected"
+      assert.isFalse(log.some(collected))
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("a Scene of a reader takes the providers' values, and a Scene of the host is shallow", () =>

@@ -5455,13 +5455,14 @@ export type Hosting<C, Ps extends ReadonlyArray<unknown>> = C extends Component<
   infer V,
   infer L,
   infer Sl
-> ? Component<N, P, M, Msg, E, Exclude<Requirements<C>, Shared.Of<Ps[number]>> | HostedRequirements<Ps>, V, L, Sl>
-  : Mountable<
-    Props<C>,
-    Events<C>,
-    Exclude<Requirements<C>, Shared.Of<Ps[number]>> | HostedRequirements<Ps>,
-    Slots<C>
-  >
+> ? Component<N, P, M, Msg, E, Exclude<Requirements<C>, ProvidedBy<Ps>> | HostedRequirements<Ps>, V, L, Sl>
+  : Mountable<Props<C>, Events<C>, Exclude<Requirements<C>, ProvidedBy<Ps>> | HostedRequirements<Ps>, Slots<C>>
+
+// An entry typed as a union of owners provides only what every one of them shares.
+type Sure<P> = Exclude<Shared.Of<P>, Unshared<P, Shared.Of<P>>>
+type Unshared<P, All> = P extends unknown ? Exclude<All, Shared.Of<P>> : never
+
+type ProvidedBy<Ps> = Ps extends readonly [infer Head, ...infer Tail] ? Sure<Head> | ProvidedBy<Tail> : never
 
 /**
  * What a list of providers requires: each one's requirements, less what the providers before it share.
@@ -5472,7 +5473,7 @@ export type Hosting<C, Ps extends ReadonlyArray<unknown>> = C extends Component<
  */
 export type HostedRequirements<Ps extends ReadonlyArray<unknown>, Above = never, R = never> = Ps extends
   readonly [infer Head, ...infer Tail]
-  ? HostedRequirements<Tail, Above | Shared.Of<Head>, R | Exclude<Headless.Requirements<Head>, Above>>
+  ? HostedRequirements<Tail, Above | Sure<Head>, R | Exclude<Headless.Requirements<Head>, Above>>
   : R
 
 /**
@@ -5491,7 +5492,7 @@ export type Hostable<Ps extends ReadonlyArray<unknown>, Above = never> = Ps exte
         : Shared.Of<Head> extends Above ? "Two providers have this name"
         : Head
       : "A provider's props are all optional",
-    ...Hostable<Tail, Above | Shared.Of<Head>>
+    ...Hostable<Tail, Above | Sure<Head>>
   ]
   : readonly []
 
@@ -5595,6 +5596,7 @@ export const withProviders: {
     ...component,
     hosts,
     "~decode": hostedRun.decode,
+    "~restore": hostedRun.restore,
     "~first": hostedRun.first,
     "~unhosted": component.hosts === undefined ? component["~first"] : (component as any)["~unhosted"]
   })

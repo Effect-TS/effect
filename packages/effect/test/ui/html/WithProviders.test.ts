@@ -173,6 +173,28 @@ describe("Component.withProviders", () => {
       )
     })))
 
+  it.effect("a provider's loading bound child is pending", () =>
+    provideHost(Effect.gen(function*() {
+      const Counter = Html.component({ name: "Counter", model: Schema.Null, message: Schema.Never }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.p("count")
+      })
+      const Lazy = Component.lazy("LazyCounter", () => new Promise<typeof Counter>(() => {}))
+      const Loader = Component.define({
+        name: "Loader",
+        model: Schema.Null,
+        message: Schema.Never,
+        shares: () => 1,
+        children: () => ({ counter: Component.child(Lazy, { key: "c" }) })
+      }).make({ init: () => null, update: ($) => $.model })
+      const { Shell, Sidebar } = make()
+      const root = yield* TestHost.mount(Shell.pipe(Component.withProviders([Sidebar, Loader])), {})
+      assert.deepStrictEqual(root.pending(), [
+        { _tag: "Load", path: "/App/Loader[%provider]/LazyCounter[c]", name: "LazyCounter" }
+      ])
+    })))
+
   it.effect("the server ships a provider's Model at its path, and hydration adopts it", () =>
     Effect.gen(function*() {
       const { App } = make()

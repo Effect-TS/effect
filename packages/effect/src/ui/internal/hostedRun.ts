@@ -5,13 +5,15 @@
  *
  * @internal
  */
+import * as Context from "../../Context.ts"
 import * as Effect from "../../Effect.ts"
-import * as Exit from "../../Exit.ts"
+import type * as Component from "../Component.ts"
 import * as childView from "./child.ts"
 import * as Kernel from "./kernel.ts"
 import { hostedSegment } from "./paths.ts"
+import * as services from "./services.ts"
 import * as sharedRun from "./sharedRun.ts"
-import type { Decoded } from "./stateCodec.ts"
+import { type Decoded, decodePage, type Hosted } from "./stateCodec.ts"
 
 type Inst = Kernel.Instance
 
@@ -73,28 +75,41 @@ interface Host extends Kernel.Runnable {
 }
 
 /**
- * Decodes the server state of a host's providers with its own, `own`, so none of them starts from `init` while it
- * waits. A provider whose state didn't decode is `undefined`, and starts from `init`.
+ * A host's `~decode`: decodes what `from` saved of its providers at `path`, so none of them starts from `init` while
+ * its state decodes.
  *
  * @internal
  */
 export const decode = function(
   this: Kernel.Runnable,
   path: string,
-  own: Effect.Effect<Decoded, unknown>,
-  from: object,
-  page: (provider: Kernel.Runnable, path: string) => Effect.Effect<Decoded, unknown>
-): Effect.Effect<Decoded, unknown> {
-  const hosted: Array<readonly [string, Decoded | undefined]> = []
-  return Effect.andThen(
-    Effect.forEach(this.hosts!, (provider) => {
-      const at = path + "/" + hostedSegment(provider.definition.name)
-      return Object.hasOwn(from, at)
-        ? Effect.map(Effect.exit(page(provider, at)), (exit) => {
-          hosted.push([at, Exit.isSuccess(exit) ? exit.value : undefined])
-        })
-        : Effect.void
-    }, { discard: true }),
-    Effect.map(own, (decoded) => ({ ...decoded, hosted }))
-  )
+  from: Readonly<Record<string, any>>
+): Effect.Effect<Hosted> {
+  // Read now: a router forgets what it restored while the host's own state decodes.
+  const pages: Array<readonly [string, Effect.Effect<Decoded, unknown>]> = []
+  for (const provider of this.hosts! as unknown as ReadonlyArray<Component.Any>) {
+    const at = path + "/" + hostedSegment(provider.definition.name)
+    if (provider.definition.restore !== false && Object.hasOwn(from, at)) {
+      pages.push([at, decodePage(provider, from[at], from["~reported"]?.[at])])
+    }
+  }
+  return Effect.forEach(pages, ([at, page]) => Effect.map(Effect.exit(page), (exit) => [at, exit] as const))
+}
+
+/**
+ * A root host's `~restore`: decodes what history saved of its providers, then mounts it.
+ *
+ * @internal
+ */
+export const restore = function<A, E, R>(
+  this: Kernel.Runnable,
+  path: string,
+  go: (decoded: undefined, hosted?: Hosted) => Effect.Effect<A, E, R>
+): Effect.Effect<A, E, R> {
+  return Effect.contextWith((ctx: Context.Context<never>) => {
+    const from = Context.getOrUndefined(ctx, services.RootHooks)?.entry()
+    return from === undefined
+      ? go(undefined)
+      : Effect.flatMap(decode.call(this, path, from), (hosted) => go(undefined, hosted))
+  })
 }

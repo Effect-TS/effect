@@ -24,7 +24,7 @@ import * as View from "../View.ts"
 import { propsEqual } from "./equal.ts"
 import { withScheduler } from "./fork.ts"
 import { segmentOf, slotSegment } from "./paths.ts"
-import type { Decoded } from "./stateCodec.ts"
+import type { Hosted } from "./stateCodec.ts"
 
 /** @internal */
 export interface Host<N = any> {
@@ -123,14 +123,14 @@ export interface Runnable {
   readonly layer?: unknown
   /** The providers it hosts: each starts with it, at a path beside its children. */
   readonly hosts?: ReadonlyArray<Runnable> | undefined
-  /** Set with `hosts`: decodes the providers' server state in `from` with its own, `own`. */
-  readonly "~decode"?:
-    | ((
+  /** Set with `hosts`: decodes what `from` saved of the providers of the host at `path`. */
+  readonly "~decode"?: ((path: string, from: Readonly<Record<string, unknown>>) => Effect.Effect<Hosted>) | undefined
+  /** Set with `hosts`: before the host mounts as a root, decodes what history saved of its providers. */
+  readonly "~restore"?:
+    | (<A, E, R>(
       path: string,
-      own: Effect.Effect<Decoded, unknown>,
-      from: object,
-      page: (provider: Runnable, path: string) => Effect.Effect<Decoded, unknown>
-    ) => Effect.Effect<Decoded, unknown>)
+      go: (decoded: undefined, hosted?: Hosted) => Effect.Effect<A, E, R>
+    ) => Effect.Effect<A, E, R>)
     | undefined
   readonly boot?: ((inst: Instance) => void) | undefined
   readonly "~sync"?:
