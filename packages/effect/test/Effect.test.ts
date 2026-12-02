@@ -352,6 +352,20 @@ describe("Effect", () => {
         assert.strictEqual(trace.name, "test span")
       }))
 
+    it("failure keeps the stack frame of the innermost traced call", () => {
+      const inner = Effect.fn("inner")(function*() {
+        return yield* Effect.fail("boom")
+      })
+      const outer = Effect.fn("outer")(function*() {
+        return yield* inner()
+      })
+      const exit = Effect.runSyncExit(outer())
+      assert.isTrue(Exit.isFailure(exit))
+      if (Exit.isFailure(exit)) {
+        assert.strictEqual(Context.getUnsafe(Cause.annotations(exit.cause), Cause.StackTrace).name, "inner")
+      }
+    })
+
     it("failure without a current frame has no stack annotation and reuses the original exit", () => {
       const failure = Exit.fail("boom")
       const exit = Effect.runFork(failure).pollUnsafe()
