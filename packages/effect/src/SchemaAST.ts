@@ -840,7 +840,7 @@ export const Declaration: new(
                 return parameter
             }
             const parser = compile(parameter)
-            return new Declaration(
+            const standIn = new Declaration(
               [],
               () => (input, _, options) => parser(input, options) as Effect.Effect<unknown, SchemaIssue.Issue>,
               undefined,
@@ -848,6 +848,11 @@ export const Declaration: new(
               undefined,
               parameter.context
             )
+            // Keep toType(standIn) pointing at parameter's type AST so Schema.is /
+            // Schema.asserts inside a declaration callback validate the decoded
+            // type rather than running the constructor parser.
+            types.set(standIn, toType(parameter))
+            return standIn
           })
       )
       try {

@@ -1,4 +1,4 @@
-import { Effect, Schedule, Schema, type Scope } from "effect"
+import { Effect, Exit, Schedule, Schema, type Scope } from "effect"
 import * as Activity from "effect/workflow/Activity"
 import * as Workflow from "effect/workflow/Workflow"
 import type * as WorkflowEngine from "effect/workflow/WorkflowEngine"
@@ -25,6 +25,16 @@ describe("Workflow", () => {
     expect(Notify.execute).type.toBeCallableWith({}, { discard: true, detached: true })
     expect(Notify.execute).type.not.toBeCallableWith({}, { detached: true })
     expect(Notify.execute).type.not.toBeCallableWith({}, { discard: false, detached: true })
+  })
+
+  it("Complete.Schema accepts constructor input types", () => {
+    const Defaulted = Schema.Struct({
+      a: Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed("default")))
+    })
+    const schema = Workflow.Complete.Schema({ success: Defaulted, error: Defaulted })
+
+    expect(schema.make).type.toBeCallableWith(new Workflow.Complete({ exit: Exit.succeed({}) }))
+    expect(schema.make).type.toBeCallableWith(new Workflow.Complete({ exit: Exit.fail({}) }))
   })
 })
 
