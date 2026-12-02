@@ -479,6 +479,9 @@ interface WellFormedNative {
 export const isWellFormed = (self: string): boolean =>
   (self as WellFormedNative).isWellFormed?.() ?? !loneSurrogate.test(self)
 
+/** @internal */
+export const NON_WHITESPACE_REGEXP = /\S/u
+
 /**
  * Checks whether a string contains at least one non-whitespace character.
  *
@@ -502,7 +505,7 @@ export const isWellFormed = (self: string): boolean =>
  * @category predicates
  * @since 4.2.0
  */
-export const hasNonWhitespace = (self: string): boolean => /\S/u.test(self)
+export const hasNonWhitespace = (self: string): boolean => NON_WHITESPACE_REGEXP.test(self)
 
 /**
  * Returns the JavaScript string length, measured in UTF-16 code units.
