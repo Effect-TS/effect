@@ -1038,7 +1038,7 @@ const amountPattern = ({ decimal, group, read, space: unitSpace }: Notation): Re
     ? `(?:${escapeRegExp(unitSpace)})?`
     : escapeRegExp(unitSpace)
   const edge = read.extraSpace ? `${spaceClass}*` : ""
-  return new RegExp(`^${edge}([${signs}]?)${number}${exponent}(?:${gap}(.+?))?${edge}$`, "su")
+  return new RegExp(`^${edge}([${signs}]?)${number}${exponent}(?:${gap}(\\S.*?))?${edge}$`, "su")
 }
 
 const readExponentText = (text: string, maximum: number): number => {
@@ -1057,7 +1057,7 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
   const match = lexicon.amount.exec(input)
   if (match === null) return invalid(`invalid amount ${JSON.stringify(input)}`)
   const [, sign, integer = "", fraction = "", e, power, superscript, rest] = match
-  const digits = integer.replace(/\D/g, "") + fraction
+  const digits = (lexicon.notation.group === "" ? integer : integer.replace(/\D/g, "")) + fraction
   if (digits === "") return invalid(`invalid amount ${JSON.stringify(input)}`)
   const exponent = e !== undefined
     ? readExponentText(e, read.maximumExponent)
@@ -1069,13 +1069,17 @@ const readAmount = (lexicon: Lexicon, input: string): Quantity => {
       read.maximumExponent
     )
     : 0
-  const value = BigInt(digits)
-  const amount = BigDecimal.make(sign === "-" || sign === "−" ? -value : value, fraction.length - exponent)
+  // Digits straight from the text: a number while it is exact, no BigDecimal on the way
+  const magnitude = digits.length <= 15 ? Number(digits) : demote(BigInt(digits))
+  const value = (sign === "-" || sign === "−") && magnitude !== 0 ? negateDigits(magnitude) : magnitude
+  const at = exponent - fraction.length || 0
   if (rest === undefined) {
-    return read.unitless ? make(amount, one) : invalid(`expected a unit after the amount in ${JSON.stringify(input)}`)
+    return read.unitless
+      ? unchecked(one, value, at)
+      : invalid(`expected a unit after the amount in ${JSON.stringify(input)}`)
   }
   const unit = attempt(() => readUnit(lexicon, rest))
-  if (Result.isSuccess(unit)) return make(amount, unit.success)
+  if (Result.isSuccess(unit)) return unchecked(unit.success, value, at)
   // What looks like more of the amount is reported as such, not as an unknown unit
   if (/^[\d.,'’]/.test(rest)) {
     const hint = /^\d/.test(rest) && lexicon.notation.group === "" ? ": digit groups need a profile with grouping" : ""
@@ -1194,7 +1198,10 @@ type MismatchedPreferences<Units, P> = {
 export type ProfileCheck<Units, O> =
   & Problem<
     "group and decimal separators are the same",
-    O extends { readonly group: infer G } ? Extract<G, Decimal<O>> : never
+    // Only for single known separators: wide types are checked when the profile is built
+    O extends { readonly group: infer G } ? true extends IsUnion<G> | IsUnion<O extends { readonly decimal: infer D } ? D : "."> ? never
+      : Extract<G, Decimal<O>>
+      : never
   >
   & Problem<
     "preferred unit of another dimension",
@@ -1323,10 +1330,15 @@ const readAndCache = <A>(
   read: (lexicon: Lexicon, input: string) => A
 ): Result.Result<A, QuantityError> => {
   const parsed = cache(lexicon)
-  const result = Result.mapError(
-    attempt(() => read(lexicon, input)),
-    (error) => new QuantityError({ message: `Invalid ${label} ${JSON.stringify(input)}: ${error.message}`, input })
-  )
+  let result: Result.Result<A, QuantityError>
+  // A direct try: no closures on the way
+  try {
+    result = Result.succeed(read(lexicon, input))
+  } catch (error) {
+    const message = isQuantityError(error) || Dimension.isDimensionError(error) ? error.message : undefined
+    if (message === undefined) throw error
+    result = Result.fail(new QuantityError({ message: `Invalid ${label} ${JSON.stringify(input)}: ${message}`, input }))
+  }
   if (parsed.size < parsedLimit) parsed.set(input, result)
   return result
 }
