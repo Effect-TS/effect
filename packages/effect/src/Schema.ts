@@ -6520,7 +6520,7 @@ export function toTaggedUnion<const Tag extends PropertyKey>(tag: Tag) {
       if (sentinels.length > 0) {
         const literal = sentinels.find((s) => s.key === tag)?.literal
         if (Predicate.isPropertyKey(literal)) {
-          const key = typeof literal === "number" ? globalThis.String(literal) : literal
+          const key = InternalRecord.canonicalPropertyKey(literal)
           if (discriminantKeys.has(key)) {
             throw new globalThis.Error(`Duplicate discriminant: ${globalThis.String(literal)}`)
           }

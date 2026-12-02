@@ -2950,7 +2950,7 @@ export const Objects: new(
 
     const makeFallback = (): SchemaParser.Parser => {
       const expectedKeys = new Set<PropertyKey>(
-        ast.propertySignatures.map((ps) => typeof ps.name === "number" ? globalThis.String(ps.name) : ps.name)
+        ast.propertySignatures.map((ps) => InternalRecord.canonicalPropertyKey(ps.name))
       )
       const finishIndex = (
         s: ObjectParserState,
@@ -3319,21 +3319,18 @@ export function structWithRest(ast: Objects, records: ReadonlyArray<Objects>): O
   let propertySignatures = ast.propertySignatures
   let indexSignatures = ast.indexSignatures
   let checks = ast.checks
-  const seen = new Set<string | symbol>()
-  for (const propertySignature of propertySignatures) {
-    seen.add(InternalRecord.canonicalPropertyKey(propertySignature.name))
-  }
   for (const record of records) {
-    for (const propertySignature of record.propertySignatures) {
-      const key = InternalRecord.canonicalPropertyKey(propertySignature.name)
-      if (seen.has(key)) {
-        throw new Error(`Duplicate identifier: ${formatPropertyKey(propertySignature.name)}. ts(2300)`)
-      }
-      seen.add(key)
-    }
     propertySignatures = propertySignatures.concat(record.propertySignatures)
     indexSignatures = indexSignatures.concat(record.indexSignatures)
     checks = combineChecks(checks, record.checks)
+  }
+  const seen = new Set<string | symbol>()
+  for (const propertySignature of propertySignatures) {
+    const key = InternalRecord.canonicalPropertyKey(propertySignature.name)
+    if (seen.has(key)) {
+      throw new Error(`Duplicate identifier: ${formatPropertyKey(propertySignature.name)}. ts(2300)`)
+    }
+    seen.add(key)
   }
   return new Objects(propertySignatures, indexSignatures, undefined, checks)
 }
@@ -3515,7 +3512,7 @@ const objectPrototypeKeys = new Set<PropertyKey>(Reflect.ownKeys(Object.prototyp
  * @internal
  */
 export const requiresOwnProperty = (key: PropertyKey): boolean =>
-  objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key)
+  objectPrototypeKeys.has(InternalRecord.canonicalPropertyKey(key))
 
 // Check own properties first so the name rule only runs for inherited keys.
 const hasPropertySignature = (input: object, key: PropertyKey): boolean =>
