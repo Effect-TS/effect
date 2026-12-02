@@ -28,8 +28,7 @@ const TypeId = "~effect/SemVer"
 const SemVerErrorTypeId = "~effect/SemVer/SemVerError"
 
 /**
- * Represents a semantic version: either a {@link Release} or a
- * {@link Prerelease}.
+ * A semantic version: either a {@link Release} or a {@link Prerelease}.
  *
  * **Details**
  *
@@ -65,7 +64,6 @@ export type SemVer = Release | Prerelease
 /**
  * A version without pre-release identifiers. It may have build metadata.
  *
- * @see {@link isRelease} for narrowing a `SemVer`
  * @stability unstable
  * @category models
  * @since 4.3.0
@@ -82,7 +80,6 @@ export interface Release extends Pipeable, Equal.Equal, Inspectable {
 /**
  * A version with at least one pre-release identifier.
  *
- * @see {@link isPrerelease} for narrowing a `SemVer`
  * @stability unstable
  * @category models
  * @since 4.3.0
@@ -180,8 +177,7 @@ const buildIdentifier = (identifier: string): string => {
   return identifier
 }
 
-// Indexed so the copy matches the array's length and visits sparse holes,
-// whatever its iterator yields.
+// Validate every index to reject holes and ignore custom iterators.
 const validateAll = <A>(identifiers: ReadonlyArray<A>, validate: (identifier: A) => A): Array<A> => {
   if (!Array.isArray(identifiers)) return invalid("identifiers must be an array")
   const out: Array<A> = []
@@ -363,9 +359,9 @@ export type Input = SemVer | VersionString | Components
  * patch: version.patch + 1 })` derives a validated version from an existing
  * one.
  *
- * The result is typed `Release` only when `prerelease` is explicitly `[]`
- * or `undefined`, because a value typed without `prerelease` may still carry
- * one at runtime.
+ * Pass `prerelease: []` or `prerelease: undefined` to get a `Release`.
+ * Omitting the property leaves the result typed as `SemVer`: the input's type
+ * may hide pre-release identifiers present at runtime.
  *
  * **Example** (Creating a pre-release version)
  *
@@ -522,7 +518,6 @@ export const format = (self: SemVer): string => {
 /**
  * Checks whether a version has pre-release identifiers.
  *
- * @see {@link isRelease} for the opposite check
  * @stability unstable
  * @category guards
  * @since 4.0.6
@@ -542,7 +537,6 @@ export const isPrerelease = (self: SemVer): self is Prerelease => self.prereleas
  * versions.filter(SemVer.isRelease).map(SemVer.format) // => ["1.0.0", "2.0.0+build.5"]
  * ```
  *
- * @see {@link isPrerelease} for the opposite check
  * @stability unstable
  * @category guards
  * @since 4.3.0
