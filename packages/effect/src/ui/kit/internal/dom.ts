@@ -293,9 +293,8 @@ export const keepFocus = (trigger: HTMLElement | null): void => {
   setTimeout(() => trigger.removeEventListener("mousedown", onMouseDown))
 }
 
-// A modal opened in the same render as a popup closes has already made the
-// page inert, so the popup can't return focus. The modal waits on the element
-// it took focus from, and returns focus there itself when it closes.
+// If a modal makes the popup's return target inert, the modal can take that
+// target and return focus when it closes.
 const waiting = new WeakMap<Element, (back: HTMLElement) => void>()
 
 export const awaitFinal = (

@@ -629,8 +629,6 @@ const TrackDialog = Mount.makeStream(
       let before: HTMLElement | null = isHTMLElement(active) && !focusInside
         ? active
         : null
-      // A popup closing as this dialog opens can't return focus past the inert
-      // page, so this dialog returns it there instead, ahead of `before`.
       let returned: HTMLElement | undefined
       let unwait: (() => void) | undefined
       const wait = () => {
