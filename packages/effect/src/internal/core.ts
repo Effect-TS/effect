@@ -316,10 +316,10 @@ export const causeCombine: {
     } else if (that.reasons.length === 0) {
       return self as Cause.Cause<E | E2>
     }
-    const newCause = new CauseImpl<E | E2>(
-      dedupeReasons<E | E2>(self.reasons, that.reasons)
-    )
-    return Equal.equals(self, newCause) ? self : newCause
+    const reasons = dedupeReasons<E | E2>(self.reasons, that.reasons)
+    return reasons.length === self.reasons.length && reasons.every((reason, i) => reason === self.reasons[i])
+      ? self
+      : new CauseImpl<E | E2>(reasons)
   }
 )
 
