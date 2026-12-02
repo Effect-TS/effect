@@ -92,9 +92,9 @@ const wireClient = Effect.fnUntraced(function*(serialization: Layer.Layer<RpcSer
 })
 
 export default Test.register(function*() {
-  yield* Test.suite("TestRpc")([
-    Test.suite("over the wire")([
-      Test.test("Run streams the events of a file, honouring the run options")(function*() {
+  yield* Test.suite("TestRpc")(function*() {
+    yield* Test.suite("over the wire")(function*() {
+      yield* Test.test("Run streams the events of a file, honouring the run options")(function*() {
         const client = yield* wireClient(RpcSerialization.layerJson)
         const events = yield* Stream.runCollect(client.Run({
           module: TestLoader.External.make({ url: "math.ts" }),
@@ -111,8 +111,9 @@ export default Test.register(function*() {
           "SuiteEnded 0",
           "SuiteEnded "
         ])
-      }),
-      Test.test("Run streams events that decode into the same results")(function*() {
+      })
+
+      yield* Test.test("Run streams events that decode into the same results")(function*() {
         const client = yield* wireClient(RpcSerialization.layerJson)
         const events = yield* Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "math.ts" }) }))
         const summary = events.reduce<TestExecutor.Summary<TestAnnotation.Encoded>>(
@@ -124,8 +125,9 @@ export default Test.register(function*() {
         const failure = (summary.failures[0] as TestEvent.TestEnded<TestAnnotation.Encoded>)
           .result as TestResult.Failure
         assert.include(Cause.pretty(failure.cause), "boom")
-      }),
-      Test.test("annotations are serialized with the codec of the transport, and read with it on the host")(
+      })
+
+      yield* Test.test("annotations are serialized with the codec of the transport, and read with it on the host")(
         function*() {
           for (const serialization of [RpcSerialization.layerJson, RpcSerialization.layerSchemaBinary()]) {
             const client = yield* wireClient(serialization)
@@ -154,8 +156,9 @@ export default Test.register(function*() {
             )
           }
         }
-      ),
-      Test.test("TestRunner runs files on a worker, with annotations read on the host")(function*() {
+      )
+
+      yield* Test.test("TestRunner runs files on a worker, with annotations read on the host")(function*() {
         for (const serialization of [RpcSerialization.layerJson, RpcSerialization.layerSchemaBinary()]) {
           const client = yield* wireClient(serialization)
           const summary = yield* TestRunner.run([{ id: "math.ts", isolate: false }, {
@@ -175,8 +178,9 @@ export default Test.register(function*() {
           assert.strictEqual(yield* TestAnnotation.decode(test.annotations, TestAnnotation.retried, test.codecFor), 1)
           assert.strictEqual(failedFile._tag === "File" && failedFile.file.id, "missing.ts")
         }
-      }),
-      Test.test("the settings of a run reach the tests on the worker")(function*() {
+      })
+
+      yield* Test.test("the settings of a run reach the tests on the worker")(function*() {
         const client = yield* wireClient(RpcSerialization.layerJson)
         const events = yield* Stream.runCollect(client.Run({
           module: TestLoader.External.make({ url: "settings.ts" }),
@@ -185,8 +189,9 @@ export default Test.register(function*() {
         assert.deepStrictEqual(events.map(describeEvent).filter((event) => event.startsWith("TestEnded")), [
           "TestEnded 0 Succeeded"
         ])
-      }),
-      Test.test("a LoadError reaches the host")(function*() {
+      })
+
+      yield* Test.test("a LoadError reaches the host")(function*() {
         const client = yield* wireClient(RpcSerialization.layerJson)
         const error = yield* Effect.flip(
           Stream.runCollect(client.Run({ module: TestLoader.External.make({ url: "missing.ts" }) }))
@@ -195,6 +200,6 @@ export default Test.register(function*() {
         assert.strictEqual(error.message, "could not load missing.ts")
         assert.include(String(error.cause), "no such file")
       })
-    ])
-  ])
+    })
+  })
 })

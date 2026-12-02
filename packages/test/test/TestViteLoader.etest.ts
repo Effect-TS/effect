@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url"
 const root = fileURLToPath(new URL("../fixtures/vite", import.meta.url))
 
 export default Test.register(function*() {
-  yield* Test.suite("TestViteLoader")([
-    Test.test({
+  yield* Test.suite("TestViteLoader")(function*() {
+    yield* Test.test({
       label: "loads test files with Vite's plugins and transforms, on threads and processes",
       layer: NodeTestRunner.layerThreads,
       live: true
@@ -20,13 +20,18 @@ export default Test.register(function*() {
         { id: `${root}/greeting.spec.ts`, loader, workers: NodeTestRunner.layerProcesses }
       ])
       assert.deepStrictEqual(summary, { passed: 2, failed: 0, ignored: 0, skipped: 0, excluded: 0, failures: [] })
-    }),
-    Test.test({ label: "without it, the same file does not load", layer: NodeTestRunner.layerThreads, live: true })(
+    })
+
+    yield* Test.test({
+      label: "without it, the same file does not load",
+      layer: NodeTestRunner.layerThreads,
+      live: true
+    })(
       function*() {
         const summary = yield* TestRunner.run([{ id: `${root}/greeting.spec.ts` }])
         assert.strictEqual(summary.failed, 1)
         assert.strictEqual(summary.failures[0]._tag, "File")
       }
     )
-  ])
+  })
 })

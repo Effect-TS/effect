@@ -20,33 +20,39 @@ const codecs = [
 ] as const
 
 export default Test.register(function*() {
-  yield* Test.suite("TestAnnotation")([
-    ...codecs.map(([name, codecFor, carrier]) =>
-      Test.test(`cross ${name} transports serialized, and are read with the codec they crossed with`)(function*() {
-        const encoded = yield* TestAnnotation.serialize(recorded, codecFor)
-        const received = Schema.decodeUnknownSync(carrier)(Schema.encodeSync(carrier)(encoded))
-        assert.deepStrictEqual(yield* TestAnnotation.decode(received, lastRun, codecFor), new Date(1000))
-        assert.deepStrictEqual(yield* TestAnnotation.decode(received, TestAnnotation.retried, codecFor), 0)
-      })
-    ),
-    Test.test("are serialized as each annotation's schema encodes its value")(function*() {
+  yield* Test.suite("TestAnnotation")(function*() {
+    for (
+      const spec of codecs.map(([name, codecFor, carrier]) =>
+        Test.test(`cross ${name} transports serialized, and are read with the codec they crossed with`)(function*() {
+          const encoded = yield* TestAnnotation.serialize(recorded, codecFor)
+          const received = Schema.decodeUnknownSync(carrier)(Schema.encodeSync(carrier)(encoded))
+          assert.deepStrictEqual(yield* TestAnnotation.decode(received, lastRun, codecFor), new Date(1000))
+          assert.deepStrictEqual(yield* TestAnnotation.decode(received, TestAnnotation.retried, codecFor), 0)
+        })
+      )
+    ) yield* spec
+
+    yield* Test.test("are serialized as each annotation's schema encodes its value")(function*() {
       assert.deepStrictEqual(yield* TestAnnotation.serialize(recorded, Schema.toCodecJson), {
         "test/LastRun": "1970-01-01T00:00:01.000Z"
       })
-    }),
-    Test.test("are read one at a time, so values of annotations unknown here stay as they are")(function*() {
+    })
+
+    yield* Test.test("are read one at a time, so values of annotations unknown here stay as they are")(function*() {
       const received = { "test/LastRun": "1970-01-01T00:00:01.000Z", "elsewhere/Unknown": { a: [1, 2] } }
       assert.deepStrictEqual(yield* TestAnnotation.decode(received, lastRun, Schema.toCodecJson), new Date(1000))
       const json = Schema.toCodecJson(TestAnnotation.Encoded)
       assert.deepStrictEqual(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(received)), received)
-    }),
-    Test.test("fail to be read with a SchemaError when the value does not decode")(function*() {
+    })
+
+    yield* Test.test("fail to be read with a SchemaError when the value does not decode")(function*() {
       const error = yield* Effect.flip(
         TestAnnotation.decode({ "test/LastRun": "not a date" }, lastRun, Schema.toCodecJson)
       )
       assert.isTrue(Schema.isSchemaError(error))
-    }),
-    Test.test("render what was recorded, in the order given, leaving out what renders nothing")(function*() {
+    })
+
+    yield* Test.test("render what was recorded, in the order given, leaving out what renders nothing")(function*() {
       const issue = TestAnnotation.make("test/Issue", {
         schema: Schema.String,
         initial: "",
@@ -95,5 +101,5 @@ export default Test.register(function*() {
       assert.isTrue(TestAnnotation.isTestAnnotation(issue))
       assert.isFalse(TestAnnotation.isTestAnnotation({ id: "test/Issue" }))
     })
-  ])
+  })
 })

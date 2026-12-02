@@ -1,6 +1,19 @@
 import { assert } from "@effect/vitest"
 
-import { Cause, Clock, Console, Context, Deferred, Duration, Effect, Exit, Layer, Ref, Stream } from "effect"
+import {
+  Cause,
+  Clock,
+  Console,
+  Context,
+  Deferred,
+  Duration,
+  Effect,
+  Inspectable,
+  Layer,
+  Ref,
+  Schema,
+  Stream
+} from "effect"
 
 import {
   Test,
@@ -28,13 +41,8 @@ const endedOf = (spec: Test.Spec<never>) =>
     return ended[0] as TestEvent.TestEnded
   })
 
-// Runs a spec of one test with the executor, and returns its result as an Exit
-const runCase = (spec: Test.Spec<never>) =>
-  Effect.map(
-    endedOf(spec),
-    ({ result }): Exit.Exit<TestResult.Success, TestResult.Failure> =>
-      result._tag === "Failed" ? Exit.fail(result) : Exit.succeed(result)
-  )
+// Runs a spec of one test with the executor, and returns its result
+const resultOf = (spec: Test.Spec<never>) => Effect.map(endedOf(spec), ({ result }) => result)
 
 // The tree a run of `spec` discovers before anything runs
 const discoveredOf = (spec: Test.Spec<never>) =>
@@ -43,18 +51,10 @@ const discoveredOf = (spec: Test.Spec<never>) =>
     (events) => (events[0] as TestEvent.Discovered).root
   )
 
-const failureOf = (exit: Exit.Exit<TestResult.Success, TestResult.Failure>): TestResult.Failure => {
-  assert.isTrue(Exit.isFailure(exit))
-  const failure = Cause.findErrorOption((exit as Exit.Failure<unknown, TestResult.Failure>).cause)
-  assert.isTrue(failure._tag === "Some")
-  return (failure as {
-    readonly value: TestResult.Failure
-  }).value
-}
-
-const successOf = (exit: Exit.Exit<TestResult.Success, TestResult.Failure>): TestResult.Success => {
-  assert.isTrue(Exit.isSuccess(exit), Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "")
-  return (exit as Exit.Success<TestResult.Success>).value
+// The failure of a result that has to be one
+const failureOf = (result: TestResult.Result): TestResult.Failure => {
+  assert.strictEqual(result._tag, "Failed")
+  return result as TestResult.Failure
 }
 
 // A body that fails its first `failures` runs, then passes
@@ -62,6 +62,56 @@ const failingTimes = Effect.fnUntraced(function*(failures: number) {
   const runs = yield* Ref.make(0)
   const body = Effect.flatMap(Ref.updateAndGet(runs, (n) => n + 1), (n) => n <= failures ? Effect.fail(n) : Effect.void)
   return { runs, body }
+})
+
+// Runs specs and returns the tree they were discovered as, and how each test ended
+const runOf = (spec: Test.Spec<never>) =>
+  Effect.map(Stream.runCollect(TestExecutor.stream(spec)), (events) => ({
+    root: events.flatMap((event) => event._tag === "Discovered" ? [event.root] : [])[0],
+    ended: events.flatMap((event) => event._tag === "TestEnded" ? [event] : [])
+  }))
+
+// A discovered node by its id, labels and tags, and its children
+type Shape = readonly [string, string, ReadonlyArray<string> | undefined, ReadonlyArray<Shape>]
+const nodeShape = (node: TestEvent.Node): Shape => [
+  node.id,
+  node.labels.join(" › "),
+  node._tag === "Test" ? TestAnnotation.get(node.annotations, TestAnnotation.tagged) : undefined,
+  node._tag === "Suite" ? node.children.map(nodeShape) : []
+]
+
+// What a run of specs is known by, its timestamps left out
+const shapeOf = (spec: Test.Spec<never>) =>
+  Effect.map(runOf(spec), ({ ended, root }) => ({
+    root: nodeShape(root),
+    ended: ended.map(({ id, labels, result }) => ({ id, labels, result: result._tag }))
+  }))
+
+const inputs = [1, 2, 3]
+
+const existing = Test.test("existing")(Effect.void)
+
+// The same suite twice, as a list and as a block
+const asList = Test.suite({ label: "math", tags: ["math"], timeout: "5 seconds" })([
+  Test.test("adds")(Effect.void),
+  ...inputs.map((n) => Test.test(`doubles ${n}`)(Effect.void)),
+  Test.suite("division")([Test.test({ label: "by zero", tags: ["edge"] })(Effect.void)]),
+  Test.prop("commutes")([Schema.Int, Schema.Int], ([a, b]) => a + b === b + a),
+  existing
+])
+
+const asBlock = Test.suite({ label: "math", tags: ["math"], timeout: "5 seconds" })(function*() {
+  yield* Test.test("adds")(Effect.void)
+
+  for (const n of inputs) yield* Test.test(`doubles ${n}`)(Effect.void)
+
+  yield* Test.suite("division")(function*() {
+    yield* Test.test({ label: "by zero", tags: ["edge"] })(Effect.void)
+  })
+
+  yield* Test.prop("commutes")([Schema.Int, Schema.Int], ([a, b]) => a + b === b + a)
+
+  yield* existing
 })
 
 export default Test.register(function*() {
@@ -136,26 +186,26 @@ export default Test.register(function*() {
 
       for (const [label, spec] of passing) {
         yield* Test.test(`succeeds with ${label}`)(function*() {
-          assert.strictEqual(successOf(yield* runCase(spec))._tag, "Succeeded")
+          assert.strictEqual((yield* resultOf(spec))._tag, "Succeeded")
         })
       }
 
       for (const [label, spec, expected] of failing) {
         yield* Test.test(`fails holding the cause for ${label}`)(function*() {
-          const failure = failureOf(yield* runCase(spec))
+          const failure = failureOf(yield* resultOf(spec))
           assert.strictEqual(failure._tag, "Failed")
           assert.strictEqual(Cause.squash(failure.cause), expected)
         })
       }
 
       yield* Test.test("a body interrupting itself fails the test")(function*() {
-        assert.isTrue(Cause.hasInterruptsOnly(failureOf(yield* runCase(Test.test("self")(Effect.interrupt))).cause))
+        assert.isTrue(Cause.hasInterruptsOnly(failureOf(yield* resultOf(Test.test("self")(Effect.interrupt))).cause))
       })
 
       yield* Test.test("fibers the body forked are interrupted when the run ends")(function*() {
         const interrupted = yield* Ref.make(false)
         const started = yield* Deferred.make<void>()
-        const exit = yield* runCase(
+        const result = yield* resultOf(
           Test.test("forks")(function*() {
             yield* Effect.forkChild(
               Deferred.succeed(started, undefined).pipe(
@@ -166,7 +216,7 @@ export default Test.register(function*() {
             yield* Deferred.await(started)
           })
         )
-        assert.strictEqual(successOf(exit)._tag, "Succeeded")
+        assert.strictEqual(result._tag, "Succeeded")
         assert.isTrue(yield* Ref.get(interrupted))
       })
     })
@@ -279,7 +329,9 @@ export default Test.register(function*() {
         ["an unexpected success fails", Test.test({ label: "t", failing: true })(Effect.void), false],
         [
           "failing(false) on a test turns off its suite's",
-          Test.suite({ label: "s", failing: true })([Test.test({ label: "t", failing: false })(Effect.void)]),
+          Test.suite({ label: "s", failing: true })(function*() {
+            yield* Test.test({ label: "t", failing: false })(Effect.void)
+          }),
           true
         ],
         [
@@ -302,7 +354,7 @@ export default Test.register(function*() {
 
       yield* Test.test("an ignored test stays ignored")(function*() {
         assert.strictEqual(
-          successOf(yield* runCase(Test.test({ label: "t", ignore: true, failing: true })(Effect.void)))._tag,
+          (yield* resultOf(Test.test({ label: "t", ignore: true, failing: true })(Effect.void)))._tag,
           "Ignored"
         )
       })
@@ -311,8 +363,8 @@ export default Test.register(function*() {
     yield* Test.suite("ignore")(function*() {
       yield* Test.test("an ignored test reports Ignored without running")(function*() {
         const ran = yield* Ref.make(false)
-        const exit = yield* runCase(Test.test({ label: "t", ignore: true })(Ref.set(ran, true)))
-        assert.strictEqual(successOf(exit)._tag, "Ignored")
+        const result = yield* resultOf(Test.test({ label: "t", ignore: true })(Ref.set(ran, true)))
+        assert.strictEqual(result._tag, "Ignored")
         assert.isFalse(yield* Ref.get(ran))
       })
 
@@ -342,7 +394,7 @@ export default Test.register(function*() {
       yield* Test.test("a boolean ignores the tests beneath or not")(function*() {
         const ran = yield* Ref.make(0)
         const spec = (ignore: boolean) => Test.test({ label: "t", ignore })(Ref.update(ran, (n) => n + 1))
-        assert.strictEqual(successOf(yield* runCase(spec(false)))._tag, "Succeeded")
+        assert.strictEqual((yield* resultOf(spec(false)))._tag, "Succeeded")
         assert.strictEqual((yield* endedOf(spec(true))).result._tag, "Ignored")
         assert.strictEqual(yield* Ref.get(ran), 1)
       })
@@ -370,7 +422,7 @@ export default Test.register(function*() {
       })
 
       yield* Test.test("an Effect that fails fails the test")(function*() {
-        const failure = failureOf(yield* runCase(Test.test({ label: "t", ignore: Effect.fail("nope") })(Effect.void)))
+        const failure = failureOf(yield* resultOf(Test.test({ label: "t", ignore: Effect.fail("nope") })(Effect.void)))
         assert.strictEqual(Cause.squash(failure.cause), "nope")
       })
     })
@@ -390,7 +442,7 @@ export default Test.register(function*() {
 
       yield* Test.test("fails a test that failed with both failures")(function*() {
         const spec = Test.test("t")(Effect.fail("body")).pipe(Test.afterEach(Effect.fail("after")))
-        const failure = failureOf(yield* runCase(spec))
+        const failure = failureOf(yield* resultOf(spec))
         const pretty = Cause.pretty(failure.cause)
         assert.include(pretty, "body")
         assert.include(pretty, "after")
@@ -415,14 +467,14 @@ export default Test.register(function*() {
         const spec = Test.test("t")(Effect.andThen(note("body"), Effect.fail("nope"))).pipe(
           Test.aroundEach(note("before"), note("after"))
         )
-        assert.isTrue(Exit.isFailure(yield* runCase(spec)))
+        assert.strictEqual((yield* resultOf(spec))._tag, "Failed")
         assert.deepStrictEqual(yield* Ref.get(log), ["before", "body", "after"])
       })
 
       yield* Test.test("a failing before fails the test without running it")(function*() {
         const ran = yield* Ref.make(false)
         const spec = Test.test("t")(Ref.set(ran, true)).pipe(Test.aroundEach(Effect.fail("setup"), Effect.void))
-        assert.strictEqual(Cause.squash(failureOf(yield* runCase(spec)).cause), "setup")
+        assert.strictEqual(Cause.squash(failureOf(yield* resultOf(spec)).cause), "setup")
         assert.isFalse(yield* Ref.get(ran))
       })
 
@@ -484,7 +536,7 @@ export default Test.register(function*() {
         const spec = Test.test({ label: "t", layer: Layer.effect(Counter, Effect.fail("no counter")) })(
           Effect.service(Counter)
         )
-        assert.strictEqual(Cause.squash(failureOf(yield* runCase(spec)).cause), "no counter")
+        assert.strictEqual(Cause.squash(failureOf(yield* resultOf(spec)).cause), "no counter")
       })
 
       yield* Test.test("the layers of a test can use those of its suite")(function*() {
@@ -495,6 +547,122 @@ export default Test.register(function*() {
           )
         ])
         assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
+      })
+    })
+
+    yield* Test.suite("blocks")(function*() {
+      yield* Test.test("builds the same tree, ids, labels and annotations as the list form")(function*() {
+        const list = yield* shapeOf(asList)
+        const block = yield* shapeOf(asBlock)
+        assert.deepStrictEqual(block, list)
+        assert.deepStrictEqual(Inspectable.toJson(asBlock), Inspectable.toJson(asList))
+        assert.deepStrictEqual(block.ended.map(({ id, labels }) => [id, labels.join(" › ")]), [
+          ["0", "math › adds"],
+          ["1", "math › doubles 1"],
+          ["2", "math › doubles 2"],
+          ["3", "math › doubles 3"],
+          ["4/0", "math › division › by zero"],
+          ["5", "math › commutes"],
+          ["6", "math › existing"]
+        ])
+      })
+
+      yield* Test.test("runs the block once, when the suite is built")(function*() {
+        let runs = 0
+        const spec = Test.suite("s")(function*() {
+          runs++
+
+          yield* Test.test("a")(Effect.void)
+        })
+        assert.strictEqual(runs, 1)
+        yield* runOf(spec)
+        yield* runOf(spec)
+        assert.strictEqual(runs, 1)
+      })
+
+      yield* Test.test("keeps the services the specs it yields need, for the suite to be provided with")(function*() {
+        const read = (label: string) =>
+          Test.test(label)(function*() {
+            assert.strictEqual((yield* Counter).id, 1)
+          })
+        const spec = Test.suite("s")(function*() {
+          yield* read("a")
+
+          yield* Test.suite("nested")(function*() {
+            yield* read("b")
+          })
+        })
+        const { ended } = yield* runOf(Test.suite({ layer: Layer.succeed(Counter, { id: 1 }) })([spec]))
+        assert.deepStrictEqual(ended.map((event) => event.result._tag), ["Succeeded", "Succeeded"])
+      })
+
+      yield* Test.test("throws when a block yields something other than a spec or a hook")(function*() {
+        assert.throws(
+          () =>
+            Test.suite("s")(function*() {
+              yield* Effect.void
+            } as any),
+          /a block yields specs and items only/
+        )
+      })
+    })
+
+    yield* Test.suite("hooks yielded in a block")(function*() {
+      yield* Test.test("apply to the whole suite, wherever they are yielded, in the order given")(function*() {
+        const log: Array<string> = []
+        const note = (entry: string) => Effect.sync(() => log.push(entry))
+        yield* runOf(
+          Test.suite("s")(function*() {
+            yield* Test.beforeEach(note("first"))
+
+            yield* Test.test("a")(note("a"))
+
+            yield* Test.test("b")(note("b"))
+
+            yield* Test.beforeEach(note("second"))
+          })
+        )
+        assert.deepStrictEqual(log, ["first", "second", "a", "first", "second", "b"])
+      })
+    })
+
+    yield* Test.suite("Test.register")(function*() {
+      yield* Test.test("makes the specs of a file: what it yields, with no label, at ids from 0")(function*() {
+        const specs = Test.register(function*() {
+          yield* Test.test("a")(Effect.void)
+
+          yield* Test.suite("s")(function*() {
+            yield* Test.test("b")(Effect.void)
+          })
+        })
+        assert.isTrue(Test.isRegistered(specs))
+        const { ended } = yield* runOf(specs)
+        assert.deepStrictEqual(ended.map(({ id, labels }) => [id, labels]), [["0", ["a"]], ["1/0", ["s", "b"]]])
+      })
+
+      yield* Test.test("register's options apply to every spec of the file")(function*() {
+        const { ended } = yield* runOf(
+          Test.register({ tags: ["file"] })(function*() {
+            yield* Test.test("a")(Effect.void)
+          })
+        )
+        assert.deepStrictEqual(TestAnnotation.get(ended[0].annotations, TestAnnotation.tagged), ["file"])
+      })
+
+      yield* Test.test("a suite is not registered")(function*() {
+        assert.isFalse(Test.isRegistered(Test.suite([Test.test("a")(Effect.void)])))
+      })
+
+      yield* Test.test("throws when its block yields something other than a spec or a hook")(function*() {
+        assert.throws(
+          () =>
+            Test.register(
+              function*() {
+                yield* Effect.void
+              } as any
+            ),
+          /Test.register: a block yields specs and items only/
+        )
       })
     })
   })

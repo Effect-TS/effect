@@ -35,8 +35,8 @@ const ended = (id: string, result: TestResult.Result, timestamp: number): TestEv
 })
 
 export default Test.register(function*() {
-  yield* Test.suite("TestState")([
-    Test.test("follows a file, its suites and its tests as they start and end, with when they did")(function*() {
+  yield* Test.suite("TestState")(function*() {
+    yield* Test.test("follows a file, its suites and its tests as they start and end, with when they did")(function*() {
       const events = run(
         { _tag: "SuiteStarted", id: "", labels: [], timestamp: 1 },
         started("0", 2),
@@ -70,68 +70,83 @@ export default Test.register(function*() {
       assert.strictEqual(done.endedAt, 7)
       assert.strictEqual(done.suites.get("")!.status, "ended")
       assert.strictEqual(done.tests.get("1")!.status, "ignored")
-    }),
-    Test.test("knows every test of a file once discovered, and skips the selected ones that never ran")(function*() {
-      const root: TestEvent.Node<TestAnnotation.Encoded> = {
-        _tag: "Suite",
-        id: "",
-        labels: [],
-        selected: true,
-        children: [
-          {
-            _tag: "Test",
-            id: "0",
-            labels: ["a"],
-            selected: true,
-            annotations: { "effect/testing/Tagged": ["unit"] },
-            settings: {}
-          },
-          {
-            _tag: "Suite",
-            id: "1",
-            labels: ["s"],
-            selected: true,
-            children: [{ _tag: "Test", id: "1/0", labels: ["s", "b"], selected: true, annotations: {}, settings: {} }]
-          },
-          {
-            _tag: "Suite",
-            id: "2",
-            labels: ["t"],
-            selected: false,
-            children: [{ _tag: "Test", id: "2/0", labels: ["t", "c"], selected: false, annotations: {}, settings: {} }]
-          }
-        ]
+    })
+
+    yield* Test.test("knows every test of a file once discovered, and skips the selected ones that never ran")(
+      function*() {
+        const root: TestEvent.Node<TestAnnotation.Encoded> = {
+          _tag: "Suite",
+          id: "",
+          labels: [],
+          selected: true,
+          children: [
+            {
+              _tag: "Test",
+              id: "0",
+              labels: ["a"],
+              selected: true,
+              annotations: { "effect/testing/Tagged": ["unit"] },
+              settings: {}
+            },
+            {
+              _tag: "Suite",
+              id: "1",
+              labels: ["s"],
+              selected: true,
+              children: [{ _tag: "Test", id: "1/0", labels: ["s", "b"], selected: true, annotations: {}, settings: {} }]
+            },
+            {
+              _tag: "Suite",
+              id: "2",
+              labels: ["t"],
+              selected: false,
+              children: [{
+                _tag: "Test",
+                id: "2/0",
+                labels: ["t", "c"],
+                selected: false,
+                annotations: {},
+                settings: {}
+              }]
+            }
+          ]
+        }
+        const discovered = run(
+          { _tag: "Discovered", root, timestamp: 1 },
+          { _tag: "SuiteStarted", id: "", labels: [], timestamp: 2 },
+          started("1/0", 3)
+        )
+        const running = fold(discovered).files.get(0)!
+        assert.strictEqual(running.root, root)
+        // a test is known with its annotations before it starts
+        assert.deepStrictEqual(running.tests.get("0")!.annotations, { "effect/testing/Tagged": ["unit"] })
+        // in the order of the file, whatever order they start in
+        assert.deepStrictEqual([...running.tests.values()].map((test) => [test.id, test.status]), [
+          ["0", "pending"],
+          ["1/0", "running"],
+          ["2/0", "excluded"]
+        ])
+        assert.deepStrictEqual([...running.suites.values()].map((suite) => [suite.id, suite.status]), [
+          ["", "running"],
+          ["1", "pending"],
+          ["2", "excluded"]
+        ])
+        const done = fold([
+          ...discovered,
+          { _tag: "FileEvent", job: 0, id: "a.ts", event: ended("1/0", TestResult.succeeded, 4), codecFor },
+          { _tag: "FileEnded", job: 0, id: "a.ts", timestamp: 5 }
+        ]).files.get(0)!
+        assert.deepStrictEqual([...done.tests.values()].map((test) => test.status), ["skipped", "passed", "excluded"])
+        assert.deepStrictEqual([...done.suites.values()].map((suite) => suite.status), [
+          "running",
+          "skipped",
+          "excluded"
+        ])
+        assert.strictEqual(done.status, "passed")
       }
-      const discovered = run(
-        { _tag: "Discovered", root, timestamp: 1 },
-        { _tag: "SuiteStarted", id: "", labels: [], timestamp: 2 },
-        started("1/0", 3)
-      )
-      const running = fold(discovered).files.get(0)!
-      assert.strictEqual(running.root, root)
-      // a test is known with its annotations before it starts
-      assert.deepStrictEqual(running.tests.get("0")!.annotations, { "effect/testing/Tagged": ["unit"] })
-      // in the order of the file, whatever order they start in
-      assert.deepStrictEqual([...running.tests.values()].map((test) => [test.id, test.status]), [
-        ["0", "pending"],
-        ["1/0", "running"],
-        ["2/0", "excluded"]
-      ])
-      assert.deepStrictEqual([...running.suites.values()].map((suite) => [suite.id, suite.status]), [
-        ["", "running"],
-        ["1", "pending"],
-        ["2", "excluded"]
-      ])
-      const done = fold([
-        ...discovered,
-        { _tag: "FileEvent", job: 0, id: "a.ts", event: ended("1/0", TestResult.succeeded, 4), codecFor },
-        { _tag: "FileEnded", job: 0, id: "a.ts", timestamp: 5 }
-      ]).files.get(0)!
-      assert.deepStrictEqual([...done.tests.values()].map((test) => test.status), ["skipped", "passed", "excluded"])
-      assert.deepStrictEqual([...done.suites.values()].map((suite) => suite.status), ["running", "skipped", "excluded"])
-      assert.strictEqual(done.status, "passed")
-    }),
-    Test.test("queues the files a run lists, in its order, and skips those it never started")(function*() {
+    )
+
+    yield* Test.test("queues the files a run lists, in its order, and skips those it never started")(function*() {
       const queued = [
         { _tag: "RunStarted", jobs: [{ id: "a.ts", project: "unit" }, { id: "b.ts" }], timestamp: 1 },
         { _tag: "FileStarted", job: 1, id: "b.ts", timestamp: 2 }
@@ -152,8 +167,9 @@ export default Test.register(function*() {
         ["a.ts", "skipped"],
         ["b.ts", "passed"]
       ])
-    }),
-    Test.test("fails a file when a test, a suite or the file itself fails")(function*() {
+    })
+
+    yield* Test.test("fails a file when a test, a suite or the file itself fails")(function*() {
       const failure = Cause.fail("nope")
       const cases: ReadonlyArray<readonly [string, ReadonlyArray<TestEvent.RunEvent>]> = [
         ["a test", run(started("0", 1), ended("0", TestResult.failed(failure), 2))],
@@ -164,14 +180,16 @@ export default Test.register(function*() {
         const file = fold([...events, { _tag: "FileEnded", job: 0, id: "a.ts", timestamp: 9 }]).files.get(0)!
         assert.strictEqual(file.status, "failed", label)
       }
-    }),
-    Test.test("a test whose setup failed ends without having started")(function*() {
+    })
+
+    yield* Test.test("a test whose beforeAll hook failed ends without having started")(function*() {
       const file = fold(run(ended("0", TestResult.failed(Cause.fail("setup")), 1))).files.get(0)!
       const test = file.tests.get("0")!
       assert.strictEqual(test.status, "failed")
       assert.isUndefined(test.startedAt)
-    }),
-    Test.test("updates leave the state they start from as it was")(function*() {
+    })
+
+    yield* Test.test("updates leave the state they start from as it was")(function*() {
       const before = fold(run(started("0", 1)))
       const after = TestState.update(before, {
         _tag: "FileEvent",
@@ -183,5 +201,5 @@ export default Test.register(function*() {
       assert.strictEqual(before.files.get(0)!.tests.get("0")!.status, "running")
       assert.strictEqual(after.files.get(0)!.tests.get("0")!.status, "passed")
     })
-  ])
+  })
 })

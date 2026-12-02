@@ -19,8 +19,8 @@ const drawing = (drawn: Array<number>) =>
   })
 
 export default Test.register(function*() {
-  yield* Test.suite("TestRandom")([
-    Test.test("each test draws from a seed of its own, recorded on it, and Test.seed replays it")(function*() {
+  yield* Test.suite("TestRandom")(function*() {
+    yield* Test.test("each test draws from a seed of its own, recorded on it, and Test.seed replays it")(function*() {
       const first: Array<number> = []
       const second: Array<number> = []
       const firstSeed = TestAnnotation.get((yield* endedOf(drawing(first))).annotations, TestAnnotation.seed)
@@ -32,26 +32,30 @@ export default Test.register(function*() {
       const ended = yield* endedOf(Test.suite({ seed: firstSeed! })([drawing(replayed)]))
       assert.deepStrictEqual(replayed, first)
       assert.strictEqual(TestAnnotation.get(ended.annotations, TestAnnotation.seed), firstSeed)
-    }),
-    Test.test("a test that draws nothing records no seed")(function*() {
+    })
+
+    yield* Test.test("a test that draws nothing records no seed")(function*() {
       const ended = yield* endedOf(Test.test("draws nothing")(Effect.void))
       assert.isUndefined(TestAnnotation.get(ended.annotations, TestAnnotation.seed))
-    }),
-    Test.test("the seed nearest to a test wins")(function*() {
+    })
+
+    yield* Test.test("the seed nearest to a test wins")(function*() {
       const drawn: Array<number> = []
       const spec = Test.suite({ label: "s", seed: 1 })([Test.suite({ seed: 2 })([drawing(drawn)])])
       const ended = yield* endedOf(spec)
       assert.strictEqual(TestAnnotation.get(ended.annotations, TestAnnotation.seed), 2)
-    }),
-    Test.test("values fed are drawn first, ints by nextInt and doubles by every other draw")(function*() {
+    })
+
+    yield* Test.test("values fed are drawn first, ints by nextInt and doubles by every other draw")(function*() {
       yield* TestRandom.feedInts(7, 8)
       yield* TestRandom.feedDoubles(0.5, 0.99)
       assert.strictEqual(yield* Random.nextInt, 7)
       assert.strictEqual(yield* Random.next, 0.5)
       assert.strictEqual(yield* Random.nextIntBetween(0, 9), 9)
       assert.strictEqual(yield* Random.nextInt, 8)
-    }),
-    Test.test("setSeed draws what a generator of that seed draws")(function*() {
+    })
+
+    yield* Test.test("setSeed draws what a generator of that seed draws")(function*() {
       yield* TestRandom.setSeed(42)
       assert.strictEqual(yield* TestRandom.seed, 42)
       const reseeded = [yield* Random.next, yield* Random.next]
@@ -61,10 +65,11 @@ export default Test.register(function*() {
         TestRandom.make(42)
       )
       assert.deepStrictEqual(reseeded, fresh)
-    }),
-    Test.test({ label: "live tests draw from the live generator", live: true })(function*() {
+    })
+
+    yield* Test.test({ label: "live tests draw from the live generator", live: true })(function*() {
       const exit = yield* Effect.exit(TestRandom.seed)
       assert.isTrue(Exit.hasDies(exit))
     })
-  ])
+  })
 })

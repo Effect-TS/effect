@@ -15,25 +15,28 @@ const resultsOf = (spec: Test.Spec<never>, settings: TestSettings.Overrides, pro
 const read = (name: string) => Config.option(Config.String(name))
 
 export default Test.register(function*() {
-  yield* Test.suite("TestEnvironment")([
-    Test.test("tests read their env through Config, over the process's, the nearest variable winning")(function*() {
-      const results = yield* resultsOf(
-        Test.suite({ label: "s", env: { REGION: "eu" } })([
-          Test.test({ label: "inner", env: { REGION: "us" } })(function*() {
-            assert.deepStrictEqual(yield* read("REGION"), Option.some("us"))
-            assert.deepStrictEqual(yield* read("CURRENCY"), Option.some("EUR"))
-            assert.deepStrictEqual(yield* read("HOME"), Option.some("/home/test"))
-          }),
-          Test.test("outer")(function*() {
-            assert.deepStrictEqual(yield* read("REGION"), Option.some("eu"))
-          })
-        ]),
-        { env: { REGION: "run", CURRENCY: "EUR" } },
-        { HOME: "/home/test", REGION: "process" }
-      )
-      assert.deepStrictEqual(results, [TestResult.succeeded, TestResult.succeeded])
-    }),
-    Test.test("null unsets a variable, whether outer or the process's")(function*() {
+  yield* Test.suite("TestEnvironment")(function*() {
+    yield* Test.test("tests read their env through Config, over the process's, the nearest variable winning")(
+      function*() {
+        const results = yield* resultsOf(
+          Test.suite({ label: "s", env: { REGION: "eu" } })([
+            Test.test({ label: "inner", env: { REGION: "us" } })(function*() {
+              assert.deepStrictEqual(yield* read("REGION"), Option.some("us"))
+              assert.deepStrictEqual(yield* read("CURRENCY"), Option.some("EUR"))
+              assert.deepStrictEqual(yield* read("HOME"), Option.some("/home/test"))
+            }),
+            Test.test("outer")(function*() {
+              assert.deepStrictEqual(yield* read("REGION"), Option.some("eu"))
+            })
+          ]),
+          { env: { REGION: "run", CURRENCY: "EUR" } },
+          { HOME: "/home/test", REGION: "process" }
+        )
+        assert.deepStrictEqual(results, [TestResult.succeeded, TestResult.succeeded])
+      }
+    )
+
+    yield* Test.test("null unsets a variable, whether outer or the process's")(function*() {
       const results = yield* resultsOf(
         Test.test({ label: "unset", env: { REGION: null, HOME: null } })(function*() {
           assert.isTrue(Option.isNone(yield* read("REGION")))
@@ -43,13 +46,16 @@ export default Test.register(function*() {
         { HOME: "/home/test" }
       )
       assert.deepStrictEqual(results, [TestResult.succeeded])
-    }),
-    Test.test({ label: "a step of a test changes its env in a scope of its own", env: { MODE: "test" } })(function*() {
-      const inStep = yield* read("MODE").pipe(
-        Effect.updateService(TestSettings.CurrentSettings, (settings) => ({ ...settings, env: { MODE: "step" } }))
-      )
-      assert.deepStrictEqual(inStep, Option.some("step"))
-      assert.deepStrictEqual(yield* read("MODE"), Option.some("test"))
     })
-  ])
+
+    yield* Test.test({ label: "a step of a test changes its env in a scope of its own", env: { MODE: "test" } })(
+      function*() {
+        const inStep = yield* read("MODE").pipe(
+          Effect.updateService(TestSettings.CurrentSettings, (settings) => ({ ...settings, env: { MODE: "step" } }))
+        )
+        assert.deepStrictEqual(inStep, Option.some("step"))
+        assert.deepStrictEqual(yield* read("MODE"), Option.some("test"))
+      }
+    )
+  })
 })

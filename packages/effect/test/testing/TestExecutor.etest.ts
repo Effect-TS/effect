@@ -37,7 +37,7 @@ const outputOf = (event: TestEvent.TestEnded) =>
 const tagged = (log: Array<string>) =>
   Test.suite("s")([
     Test.suite({ label: "db", tags: ["db"] })([Test.test("a")(Effect.void)]).pipe(
-      Test.beforeEach(Effect.sync(() => log.push("db setup")))
+      Test.beforeEach(Effect.sync(() => log.push("db hook")))
     ),
     Test.test({ label: "b", tags: ["unit"] })(Effect.void),
     Test.suite("more")([Test.test({ label: "c", tags: ["unit"] })(Effect.void), Test.test("d")(Effect.void)])
@@ -50,10 +50,10 @@ const selections: ReadonlyArray<
     ReadonlyArray<string>
   ]
 > = [
-  ["ids", { ids: ["0"] }, ["TestEnded 0/0 Succeeded"], ["db setup"]],
+  ["ids", { ids: ["0"] }, ["TestEnded 0/0 Succeeded"], ["db hook"]],
   ["tags", { tags: ["unit"] }, ["TestEnded 1 Succeeded", "TestEnded 2/0 Succeeded"], []],
   ["excludeTags", { excludeTags: ["db", "unit"] }, ["TestEnded 2/1 Succeeded"], []],
-  ["name", { name: "s db" }, ["TestEnded 0/0 Succeeded"], ["db setup"]]
+  ["name", { name: "s db" }, ["TestEnded 0/0 Succeeded"], ["db hook"]]
 ]
 
 // A tree of suites and tests, as `{suite children…}`, with what is not selected in parentheses
@@ -92,9 +92,9 @@ const endedResult = (
 }
 
 export default Test.register(function*() {
-  yield* Test.suite("TestExecutor")([
-    Test.suite("run")([
-      Test.test("walks a spec in order, one child at a time by default, and sums up the results")(function*() {
+  yield* Test.suite("TestExecutor")(function*() {
+    yield* Test.suite("run")(function*() {
+      yield* Test.test("walks a spec in order, one child at a time by default, and sums up the results")(function*() {
         const spec = Test.suite("s")([
           Test.test("a")(Effect.void),
           Test.suite("inner")([Test.test("b")(Effect.fail("nope"))]),
@@ -127,8 +127,9 @@ export default Test.register(function*() {
         assert.strictEqual(summary.failed, 1)
         assert.strictEqual(summary.ignored, 1)
         assert.deepStrictEqual(summary.failures.map((failure) => failure.id), ["1/0"])
-      }),
-      Test.test("runs the children of a group at once under concurrent")(function*() {
+      })
+
+      yield* Test.test("runs the children of a group at once under concurrent")(function*() {
         // Run one at a time, "waits" would never see "signals" finish
         const signal = yield* Deferred.make<void>()
         const spec = Test.suite({ label: "s", concurrency: "unbounded" })([
@@ -137,8 +138,9 @@ export default Test.register(function*() {
         ])
         const { summary } = yield* runWithEvents(spec)
         assert.strictEqual(summary.passed, 2)
-      }),
-      Test.test("the concurrency nearest to a group wins over the run's")(function*() {
+      })
+
+      yield* Test.test("the concurrency nearest to a group wins over the run's")(function*() {
         const spec = Test.suite({ label: "s", concurrency: 1 })([
           Test.test("a")(Effect.yieldNow),
           Test.test("b")(Effect.yieldNow)
@@ -150,22 +152,24 @@ export default Test.register(function*() {
           "TestStarted 1",
           "TestEnded 1 Succeeded"
         ])
-      }),
-      Test.test("gives each test its own TestClock and TestConsole")(function*() {
+      })
+
+      yield* Test.test("gives each test its own TestClock and TestConsole")(function*() {
         const now = Effect.clockWith((clock) => Effect.succeed(clock.currentTimeMillisUnsafe()))
         const spec = Test.suite("s")([
           Test.test("adjusts")(Effect.andThen(TestClock.adjust("1 hour"), Console.log("logged"))),
-          Test.test(
-            "starts at zero"
-          )(Effect.flatMap(now, (millis) => millis === 0 ? Effect.void : Effect.fail(millis))),
-          Test.test(
-            "logs nothing yet"
-          )(Effect.flatMap(TestConsole.logLines, (lines) => lines.length === 0 ? Effect.void : Effect.fail(lines)))
+          Test.test("starts at zero")(
+            Effect.flatMap(now, (millis) => millis === 0 ? Effect.void : Effect.fail(millis))
+          ),
+          Test.test("logs nothing yet")(
+            Effect.flatMap(TestConsole.logLines, (lines) => lines.length === 0 ? Effect.void : Effect.fail(lines))
+          )
         ])
         const { summary } = yield* runWithEvents(spec)
         assert.strictEqual(summary.passed, 3)
-      }),
-      Test.test("tests do not inherit the layer memo map of whatever runs them")(function*() {
+      })
+
+      yield* Test.test("tests do not inherit the layer memo map of whatever runs them")(function*() {
         let built = 0
         const counted = Layer.effectDiscard(Effect.sync(() => built++))
         // a host that already built `counted` in its memo map
@@ -175,8 +179,9 @@ export default Test.register(function*() {
         const summary = yield* TestExecutor.run(spec).pipe(Effect.provideService(Layer.CurrentMemoMap, host))
         assert.strictEqual(summary.passed, 1)
         assert.strictEqual(built, 2)
-      }),
-      Test.test("tests run without the stack frames of whatever runs them")(function*() {
+      })
+
+      yield* Test.test("tests run without the stack frames of whatever runs them")(function*() {
         const host: References.StackFrame = { name: "Host", stack: () => "at host", parent: undefined }
         const { events } = yield* runWithEvents(Test.test("fails")(Effect.fail(boom))).pipe(
           Effect.provideService(References.CurrentStackFrame, host)
@@ -186,8 +191,9 @@ export default Test.register(function*() {
         for (const reason of (result as TestResult.Failure).cause.reasons) {
           assert.isUndefined(Context.getOrUndefined(Cause.reasonAnnotations(reason), Cause.StackTrace))
         }
-      }),
-      Test.test("events are stamped with the live clock, whatever clock the tests run with")(function*() {
+      })
+
+      yield* Test.test("events are stamped with the live clock, whatever clock the tests run with")(function*() {
         const before = Date.now()
         const spec = Test.suite("s")([Test.test("a")(TestClock.adjust("1 hour"))])
         const events = yield* Stream.runCollect(TestExecutor.stream(spec))
@@ -195,11 +201,10 @@ export default Test.register(function*() {
         const timestamps = events.map((event) => event.timestamp)
         assert.isTrue(timestamps.every((timestamp) => timestamp >= before && timestamp <= after), String(timestamps))
         assert.deepStrictEqual(timestamps, [...timestamps].sort((a, b) => a - b))
-      }),
-      Test.test("Test.live runs tests with the live clock instead")(function*() {
-        const now = Test.test(
-          "is not at zero"
-        )(Effect.flatMap(
+      })
+
+      yield* Test.test("a live test runs with the live clock")(function*() {
+        const now = Test.test("is not at zero")(Effect.flatMap(
           Effect.clockWith((clock) => Effect.succeed(clock.currentTimeMillisUnsafe())),
           (millis) => millis > 0 ? Effect.void : Effect.fail(millis)
         ))
@@ -207,16 +212,18 @@ export default Test.register(function*() {
           Test.suite({ label: "s", live: true })([Test.test("sleeps")(Effect.sleep("10 millis")), now])
         )
         assert.strictEqual(summary.passed, 2)
-      }),
-      Test.test("Test.live runs hooks with the live clock too")(function*() {
+      })
+
+      yield* Test.test("a live test runs its hooks with the live clock too")(function*() {
         const times: Array<number> = []
         const now = Effect.flatMap(Clock.currentTimeMillis, (millis) => Effect.sync(() => times.push(millis)))
         const spec = Test.suite({ label: "s", live: true })([Test.test("a")(Effect.void)]).pipe(Test.beforeEach(now))
         const summary = yield* TestExecutor.run(spec)
         assert.strictEqual(summary.passed, 1)
         assert.isAbove(times[0], 0)
-      }),
-      Test.test("a failing before-hook fails every test it is on, running none of them")(function*() {
+      })
+
+      yield* Test.test("a failing before-hook fails every test it is on, running none of them")(function*() {
         let ran = false
         const spec = Test.suite("s")([
           Test.test("a")(function*() {
@@ -244,8 +251,9 @@ export default Test.register(function*() {
         assert.strictEqual(Cause.squash((endedResult(events, "1/0") as TestResult.Failure).cause), "setup")
         assert.strictEqual(summary.failed, 2)
         assert.strictEqual(summary.failures.length, 2)
-      }),
-      Test.test("interrupting a run still ends the running test and its group")(function*() {
+      })
+
+      yield* Test.test("interrupting a run still ends the running test and its group")(function*() {
         const started = yield* Deferred.make<void>()
         const events: Array<TestEvent.Event> = []
         const spec = Test.suite("s")([
@@ -264,8 +272,9 @@ export default Test.register(function*() {
           "SuiteEnded "
         ])
         assert.isTrue(Cause.hasInterrupts((endedResult(events, "0") as TestResult.Failure).cause))
-      }),
-      Test.test("bail: after that many failures nothing new starts")(function*() {
+      })
+
+      yield* Test.test("bail: after that many failures nothing new starts")(function*() {
         const spec = Test.suite("s")([
           Test.test("a")(Effect.fail("nope")),
           Test.test("b")(Effect.fail("nope")),
@@ -281,9 +290,10 @@ export default Test.register(function*() {
           "SuiteEnded "
         ])
         assert.strictEqual(summary.failed, 1)
-      }),
-      Test.suite("files")([
-        Test.test("specs given by name form one group, with their names as ids")(function*() {
+      })
+
+      yield* Test.suite("files")(function*() {
+        yield* Test.test("specs given by name form one group, with their names as ids")(function*() {
           const { trace } = yield* runWithEvents({
             addition: Test.suite("addition")([Test.test("adds")(Effect.void)]),
             division: Test.test("divides")(Effect.void)
@@ -300,34 +310,38 @@ export default Test.register(function*() {
             "SuiteEnded "
           ])
         })
-      ]),
-      Test.suite(
-        "selection"
-      )(selections.map(([label, select, ended, log]) =>
-        Test.test(`selects by ${label}, keeping ids, and skips setup with nothing selected beneath`)(function*() {
-          const entries: Array<string> = []
-          const { events, trace } = yield* runWithEvents(tagged(entries), { select })
-          assert.deepStrictEqual(trace.filter((entry) => entry.startsWith("TestEnded")), ended)
-          assert.deepStrictEqual(entries, log)
-          // every test and suite is discovered, and what is selected is exactly what runs
-          const nodes = nodesOf((events[0] as TestEvent.Discovered).root)
-          const tests = nodes.filter((node) => node._tag === "Test")
-          const suites = nodes.filter((node) => node._tag === "Suite")
-          assert.deepStrictEqual(tests.map(({ id }) => id), ["0/0", "1", "2/0", "2/1"])
-          assert.deepStrictEqual(suites.map(({ id }) => id), ["", "0", "2"])
-          assert.deepStrictEqual(
-            tests.flatMap(({ id, selected }) => selected ? [id] : []),
-            events.flatMap((event) => event._tag === "TestEnded" ? [event.id] : [])
+      })
+
+      yield* Test.suite("selection")(function*() {
+        for (const [label, select, ended, log] of selections) {
+          yield* Test.test(`selects by ${label}, keeping ids, and runs no hooks with nothing selected beneath`)(
+            function*() {
+              const entries: Array<string> = []
+              const { events, trace } = yield* runWithEvents(tagged(entries), { select })
+              assert.deepStrictEqual(trace.filter((entry) => entry.startsWith("TestEnded")), ended)
+              assert.deepStrictEqual(entries, log)
+              // every test and suite is discovered, and what is selected is exactly what runs
+              const nodes = nodesOf((events[0] as TestEvent.Discovered).root)
+              const tests = nodes.filter((node) => node._tag === "Test")
+              const suites = nodes.filter((node) => node._tag === "Suite")
+              assert.deepStrictEqual(tests.map(({ id }) => id), ["0/0", "1", "2/0", "2/1"])
+              assert.deepStrictEqual(suites.map(({ id }) => id), ["", "0", "2"])
+              assert.deepStrictEqual(
+                tests.flatMap(({ id, selected }) => selected ? [id] : []),
+                events.flatMap((event) => event._tag === "TestEnded" ? [event.id] : [])
+              )
+              assert.deepStrictEqual(
+                suites.flatMap(({ id, selected }) => selected ? [id] : []),
+                events.flatMap((event) => event._tag === "SuiteStarted" ? [event.id] : [])
+              )
+            }
           )
-          assert.deepStrictEqual(
-            suites.flatMap(({ id, selected }) => selected ? [id] : []),
-            events.flatMap((event) => event._tag === "SuiteStarted" ? [event.id] : [])
-          )
-        })
-      ))
-    ]),
-    Test.suite("suite hooks")([
-      Test.test("beforeAll and afterAll run once, within the suite's start and end")(function*() {
+        }
+      })
+    })
+
+    yield* Test.suite("suite hooks")(function*() {
+      yield* Test.test("beforeAll and afterAll run once, within the suite's start and end")(function*() {
         const log: Array<string> = []
         const note = (entry: string) => Effect.sync(() => log.push(entry))
         const spec = Test.suite("s")([Test.test("a")(Effect.void), Test.test("b")(Effect.void)]).pipe(
@@ -345,8 +359,9 @@ export default Test.register(function*() {
           "after",
           "SuiteEnded "
         ])
-      }),
-      Test.test("an outer suite's run first, and its afterAll last")(function*() {
+      })
+
+      yield* Test.test("an outer suite's run first, and its afterAll last")(function*() {
         const log: Array<string> = []
         const note = (entry: string) => Effect.sync(() => log.push(entry))
         const spec = Test.suite("outer")(function*() {
@@ -360,8 +375,9 @@ export default Test.register(function*() {
         })
         yield* TestExecutor.run(spec)
         assert.deepStrictEqual(log, ["outer before", "inner before", "test", "inner after", "outer after"])
-      }),
-      Test.test("when beforeAll fails, every test beneath fails with its cause without running")(function*() {
+      })
+
+      yield* Test.test("when beforeAll fails, every test beneath fails with its cause without running")(function*() {
         let ran = false
         const spec = Test.suite("s")([
           Test.test("a")(function*() {
@@ -386,8 +402,9 @@ export default Test.register(function*() {
         assert.isFalse(ran)
         assert.strictEqual(Cause.squash((endedResult(events, "1/0") as TestResult.Failure).cause), "setup")
         assert.strictEqual(summary.failed, 2)
-      }),
-      Test.test("when afterAll fails, the suite fails after its tests")(function*() {
+      })
+
+      yield* Test.test("when afterAll fails, the suite fails after its tests")(function*() {
         const spec = Test.suite("s")([Test.test("a")(Effect.void)]).pipe(Test.afterAll(Effect.fail("teardown")))
         const { summary, trace } = yield* runWithEvents(spec)
         assert.deepStrictEqual(trace.filter((entry) => !entry.startsWith("TestStarted")), [
@@ -398,8 +415,9 @@ export default Test.register(function*() {
           "SuiteEnded "
         ])
         assert.deepStrictEqual([summary.passed, summary.failed], [1, 1])
-      }),
-      Test.test("they do not run when nothing beneath is selected")(function*() {
+      })
+
+      yield* Test.test("they do not run when nothing beneath is selected")(function*() {
         let ran = 0
         const spec = Test.suite("s")([
           Test.suite("hooked")([Test.test("a")(Effect.void)]).pipe(Test.beforeAll(Effect.sync(() => ran++))),
@@ -407,8 +425,9 @@ export default Test.register(function*() {
         ])
         yield* TestExecutor.run(spec, { select: { ids: ["1"] } })
         assert.strictEqual(ran, 0)
-      }),
-      Test.test("they get their own instance of the suite's layer, on the live clock")(function*() {
+      })
+
+      yield* Test.test("they get their own instance of the suite's layer, on the live clock")(function*() {
         let built = 0
         const counted = Layer.effectDiscard(Effect.sync(() => built++))
         let millis = 0
@@ -420,9 +439,10 @@ export default Test.register(function*() {
         assert.strictEqual(built, 3)
         assert.isAbove(millis, 0)
       })
-    ]),
-    Test.suite("stream")([
-      Test.test("emits the events of the run")(function*() {
+    })
+
+    yield* Test.suite("stream")(function*() {
+      yield* Test.test("emits the events of the run")(function*() {
         const spec = Test.suite("s")([Test.test("a")(Effect.void), Test.test("b")(Effect.fail("nope"))])
         const events = yield* Stream.runCollect(TestExecutor.stream(spec))
         assert.deepStrictEqual(events.map((event) => event._tag), [
@@ -437,8 +457,9 @@ export default Test.register(function*() {
         const summary = events.reduce<TestExecutor.Summary>(TestExecutor.summarize, TestExecutor.emptySummary)
         assert.strictEqual(summary.passed, 1)
         assert.strictEqual(summary.failed, 1)
-      }),
-      Test.test("stopping the stream interrupts the run")(function*() {
+      })
+
+      yield* Test.test("stopping the stream interrupts the run")(function*() {
         // If the run went on, the second test would never end
         const spec = Test.suite("s")([Test.test("fails")(Effect.fail("nope")), Test.test("hangs")(Effect.never)])
         const events = yield* TestExecutor.stream(spec).pipe(
@@ -452,9 +473,10 @@ export default Test.register(function*() {
           "TestEnded"
         ])
       })
-    ]),
-    Test.suite("failOnNoTests")([
-      Test.test("specs that define no tests fail with NoTestsError")(function*() {
+    })
+
+    yield* Test.suite("failOnNoTests")(function*() {
+      yield* Test.test("specs that define no tests fail with NoTestsError")(function*() {
         for (
           const specs of [{}, Test.suite("empty")([]), { helper: Test.suite("nested")([Test.suite("empty")([])]) }]
         ) {
@@ -463,18 +485,21 @@ export default Test.register(function*() {
           const failure = summary.failures[0] as TestEvent.SuiteFailed
           assert.instanceOf(Cause.squash(failure.cause), TestExecutor.NoTestsError)
         }
-      }),
-      Test.test("is on by default, and can be turned off")(function*() {
+      })
+
+      yield* Test.test("is on by default, and can be turned off")(function*() {
         const summary = yield* TestExecutor.run({}, { failOnNoTests: false })
         assert.deepStrictEqual([summary.passed, summary.failed], [0, 0])
-      }),
-      Test.test("specs whose tests are all left out by a selection do not fail")(function*() {
+      })
+
+      yield* Test.test("specs whose tests are all left out by a selection do not fail")(function*() {
         const summary = yield* TestExecutor.run(Test.test("a")(Effect.void), { select: { tags: ["none"] } })
         assert.deepStrictEqual([summary.passed, summary.failed], [0, 0])
       })
-    ]),
-    Test.suite("output")([
-      Test.test("a test run again keeps what the run that decided its result recorded")(function*() {
+    })
+
+    yield* Test.suite("output")(function*() {
+      yield* Test.test("a test run again keeps what the run that decided its result recorded")(function*() {
         const queries = TestAnnotation.make("test/Queries", {
           schema: Schema.Number,
           initial: 0,
@@ -492,27 +517,31 @@ export default Test.register(function*() {
         assert.deepStrictEqual(outputOf(ended), ["Info run 3"])
         assert.strictEqual(TestAnnotation.get(ended.annotations, queries), 1)
         assert.strictEqual(TestAnnotation.get(ended.annotations, TestAnnotation.retried), 2)
-      }),
-      Test.test("captures each test's logs in order, and leaves its console calls to its TestConsole")(function*() {
-        const spec = Test.test("a")(function*() {
-          yield* Effect.log("one")
-          yield* Console.error("two", { n: 2 })
-          yield* Effect.logWarning("three").pipe(Effect.annotateLogs("key", "value"))
-          // the test's TestConsole still has its lines
-          const lines = yield* TestConsole.errorLines
-          if (lines.length !== 2) {
-            return yield* Effect.fail(lines)
-          }
-        })
-        const events = yield* Stream.runCollect(TestExecutor.stream(spec))
-        const ended = endedOf(events, "")
-        assert.strictEqual(ended.result._tag, "Succeeded")
-        assert.deepStrictEqual(outputOf(ended), ["Info one", "Warn three"])
-        assert.deepStrictEqual(TestAnnotation.get(ended.annotations, TestAnnotation.output)[1].annotations, {
-          key: "value"
-        })
-      }),
-      Test.test("attributes the output of tests that run at once to the test that wrote it")(function*() {
+      })
+
+      yield* Test.test("captures each test's logs in order, and leaves its console calls to its TestConsole")(
+        function*() {
+          const spec = Test.test("a")(function*() {
+            yield* Effect.log("one")
+            yield* Console.error("two", { n: 2 })
+            yield* Effect.logWarning("three").pipe(Effect.annotateLogs("key", "value"))
+            // the test's TestConsole still has its lines
+            const lines = yield* TestConsole.errorLines
+            if (lines.length !== 2) {
+              return yield* Effect.fail(lines)
+            }
+          })
+          const events = yield* Stream.runCollect(TestExecutor.stream(spec))
+          const ended = endedOf(events, "")
+          assert.strictEqual(ended.result._tag, "Succeeded")
+          assert.deepStrictEqual(outputOf(ended), ["Info one", "Warn three"])
+          assert.deepStrictEqual(TestAnnotation.get(ended.annotations, TestAnnotation.output)[1].annotations, {
+            key: "value"
+          })
+        }
+      )
+
+      yield* Test.test("attributes the output of tests that run at once to the test that wrote it")(function*() {
         const writes = (name: string) =>
           Test.test(name)(function*() {
             for (let i = 0; i < 3; i++) {
@@ -525,14 +554,16 @@ export default Test.register(function*() {
         )
         assert.deepStrictEqual(outputOf(endedOf(events, "0")), ["Info a 0", "Info a 1", "Info a 2"])
         assert.deepStrictEqual(outputOf(endedOf(events, "1")), ["Info b 0", "Info b 1", "Info b 2"])
-      }),
-      Test.test("captures logs with Test.live too")(function*() {
+      })
+
+      yield* Test.test("captures logs with Test.live too")(function*() {
         const events = yield* Stream.runCollect(
           TestExecutor.stream(Test.test({ label: "a", live: true })(Effect.log("captured")))
         )
         assert.deepStrictEqual(outputOf(endedOf(events, "")), ["Info captured"])
-      }),
-      Test.test("the output of a failing hook goes with the test it fails")(function*() {
+      })
+
+      yield* Test.test("the output of a failing hook goes with the test it fails")(function*() {
         const spec = Test.suite("s")([Test.test("a")(Effect.void)]).pipe(
           Test.beforeEach(Effect.andThen(Effect.log("connecting"), Effect.fail("no database")))
         )
@@ -540,8 +571,9 @@ export default Test.register(function*() {
         const ended = endedOf(events, "0")
         assert.strictEqual(ended.result._tag, "Failed")
         assert.deepStrictEqual(outputOf(ended), ["Info connecting"])
-      }),
-      Test.test("a run can give its tests and hooks other services than the default")(function*() {
+      })
+
+      yield* Test.test("a run can give its tests and hooks other services than the default")(function*() {
         const logs = Test.test("a")(Effect.log("logged"))
         const defaults = yield* Stream.runCollect(TestExecutor.stream(logs))
         assert.deepStrictEqual(outputOf(endedOf(defaults, "")), ["Info logged"])
@@ -549,14 +581,15 @@ export default Test.register(function*() {
         const silent = Logger.layer([])
         const without = yield* Stream.runCollect(TestExecutor.stream(logs, { services: silent }))
         assert.deepStrictEqual(outputOf(endedOf(without, "")), [])
-        const setup = Test.suite("s")([Test.test("a")(Effect.void)]).pipe(
+        const hooked = Test.suite("s")([Test.test("a")(Effect.void)]).pipe(
           Test.beforeEach(Effect.andThen(Effect.log("connecting"), Effect.fail("no database")))
         )
-        const failed = yield* Stream.runCollect(TestExecutor.stream(setup, { services: silent }))
+        const failed = yield* Stream.runCollect(TestExecutor.stream(hooked, { services: silent }))
         assert.strictEqual(endedOf(failed, "0").result._tag, "Failed")
         assert.deepStrictEqual(outputOf(endedOf(failed, "0")), [])
-      }),
-      Test.test("a test reads what it logged with TestLogger.entries")(function*() {
+      })
+
+      yield* Test.test("a test reads what it logged with TestLogger.entries")(function*() {
         const spec = Test.test("a")(function*() {
           yield* Effect.logWarning("checked")
           const entries = yield* TestLogger.entries
@@ -569,8 +602,9 @@ export default Test.register(function*() {
         // without a test logger among its loggers, reading its entries is a defect
         const without = yield* Stream.runCollect(TestExecutor.stream(spec, { services: Logger.layer([]) }))
         assert.strictEqual(endedOf(without, "").result._tag, "Failed")
-      }),
-      Test.test("what a test records while it runs is added to its result")(function*() {
+      })
+
+      yield* Test.test("what a test records while it runs is added to its result")(function*() {
         const queries = TestAnnotation.make("test/Queries", {
           schema: Schema.Number,
           initial: 0,
@@ -587,6 +621,6 @@ export default Test.register(function*() {
         // outside the runner, nothing is recorded
         yield* query
       })
-    ])
-  ])
+    })
+  })
 })

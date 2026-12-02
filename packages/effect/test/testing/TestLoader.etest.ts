@@ -56,22 +56,27 @@ const modules: Record<string, TestLoader.Answer> = {
 const { asked, layer } = loaderOf(modules)
 
 export default Test.register(function*() {
-  yield* Test.suite("TestLoader")([
-    Test.test("fromModule keeps what the default export registers, whatever else the file exports")(function*() {
+  yield* Test.suite("TestLoader")(function*() {
+    yield* Test.test("fromModule keeps what the default export registers, whatever else the file exports")(function*() {
       const a = Test.test("a")(Effect.void)
       const specs = Test.register(function*() {
         yield* a
       })
       assert.strictEqual(TestLoader.fromModule({ a, helper: () => {}, value: 1, default: specs }), specs)
-    }),
-    Test.test("fromModule throws when the default export is missing or not registered")(function*() {
+    })
+
+    yield* Test.test("fromModule throws when the default export is missing or not registered")(function*() {
       const a = Test.test("a")(Effect.void)
       for (const module of [{ a }, { default: a }, { default: Test.suite([a]) }]) {
         assert.throws(() => TestLoader.fromModule(module), /must be made by Test.register/)
       }
-    }),
-    Test.suite("layerImport")([
-      Test.test({ label: "imports an External module and keeps the specs it registers", layer: loaderOf({}).layer })(
+    })
+
+    yield* Test.suite("layerImport")(function*() {
+      yield* Test.test({
+        label: "imports an External module and keeps the specs it registers",
+        layer: loaderOf({}).layer
+      })(
         function*() {
           const importer = yield* TestLoader.Importer
           const specs = yield* importer.import(TestLoader.External.make({ url: fixture("math-specs.ts") }))
@@ -79,13 +84,17 @@ export default Test.register(function*() {
           assert.strictEqual(summary.passed, 1)
           assert.strictEqual(summary.failed, 1)
         }
-      ),
-      Test.test({ label: "fails with a LoadError when the import fails", layer: loaderOf({}).layer })(function*() {
-        const importer = yield* TestLoader.Importer
-        const error = yield* Effect.flip(importer.import(TestLoader.External.make({ url: "./does-not-exist.ts" })))
-        assert.strictEqual(error.specifier, "./does-not-exist.ts")
-      }),
-      Test.test("fails with a LoadError when the file registers no specs")(function*() {
+      )
+
+      yield* Test.test({ label: "fails with a LoadError when the import fails", layer: loaderOf({}).layer })(
+        function*() {
+          const importer = yield* TestLoader.Importer
+          const error = yield* Effect.flip(importer.import(TestLoader.External.make({ url: "./does-not-exist.ts" })))
+          assert.strictEqual(error.specifier, "./does-not-exist.ts")
+        }
+      )
+
+      yield* Test.test("fails with a LoadError when the file registers no specs")(function*() {
         const modules: Record<string, TestLoader.Answer> = {
           "/plain.ts": code(
             "/plain.ts",
@@ -98,18 +107,22 @@ export default Test.register(function*() {
           .pipe(Effect.provide(loaderOf(modules).layer))
         assert.strictEqual(error.specifier, "/plain.ts")
         assert.match(String(error.cause), /must be made by Test.register/)
-      }),
-      Test.suite("Code")([
-        Test.test({ label: "evaluates code, asking the host for each module it imports", layer: layer })(function*() {
-          const summary = yield* runCode(modules, "/virtual/entry.ts")
-          assert.strictEqual(summary.passed, 2)
-          assert.deepStrictEqual(asked, [
-            "./math.ts from /virtual/entry.ts",
-            "effect/testing from /virtual/entry.ts"
-          ])
-        })
-      ]),
-      Test.test("a module is evaluated once, however many modules import it")(function*() {
+      })
+
+      yield* Test.suite("Code")(function*() {
+        yield* Test.test({ label: "evaluates code, asking the host for each module it imports", layer: layer })(
+          function*() {
+            const summary = yield* runCode(modules, "/virtual/entry.ts")
+            assert.strictEqual(summary.passed, 2)
+            assert.deepStrictEqual(asked, [
+              "./math.ts from /virtual/entry.ts",
+              "effect/testing from /virtual/entry.ts"
+            ])
+          }
+        )
+      })
+
+      yield* Test.test("a module is evaluated once, however many modules import it")(function*() {
         const modules: Record<string, TestLoader.Answer> = {
           "/entry.ts": code(
             "/entry.ts",
@@ -135,8 +148,9 @@ export default Test.register(function*() {
         }
         const summary = yield* runCode(modules, "/entry.ts").pipe(Effect.provide(loaderOf(modules).layer))
         assert.strictEqual(summary.passed, 1)
-      }),
-      Test.test("modules that import each other see each other's exports")(function*() {
+      })
+
+      yield* Test.test("modules that import each other see each other's exports")(function*() {
         const modules: Record<string, TestLoader.Answer> = {
           "/entry.ts": code(
             "/entry.ts",
@@ -161,19 +175,21 @@ export default Test.register(function*() {
         }
         const summary = yield* runCode(modules, "/entry.ts").pipe(Effect.provide(loaderOf(modules).layer))
         assert.strictEqual(summary.passed, 1)
-      }),
-      Test.test("a module the host can't load fails with the host's LoadError")(function*() {
+      })
+
+      yield* Test.test("a module the host can't load fails with the host's LoadError")(function*() {
         const modules = { "/entry.ts": code("/entry.ts", `await __vite_ssr_import__("/missing.ts")`) }
         const error = yield* Effect.flip(runCode(modules, "/entry.ts").pipe(Effect.provide(loaderOf(modules).layer)))
         assert.strictEqual(error.specifier, "/missing.ts")
         assert.include(String(error.cause), "no such module")
-      }),
-      Test.test("code that throws fails with a LoadError of its module")(function*() {
+      })
+
+      yield* Test.test("code that throws fails with a LoadError of its module")(function*() {
         const modules = { "/entry.ts": code("/entry.ts", `throw new Error("broken")`) }
         const error = yield* Effect.flip(runCode(modules, "/entry.ts").pipe(Effect.provide(loaderOf(modules).layer)))
         assert.strictEqual(error.specifier, "/entry.ts")
         assert.include(String(error.cause), "broken")
       })
-    ])
-  ])
+    })
+  })
 })

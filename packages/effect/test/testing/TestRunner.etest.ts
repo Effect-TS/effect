@@ -95,8 +95,8 @@ const counted = () => {
 }
 
 export default Test.register(function*() {
-  yield* Test.suite("TestRunner")([
-    Test.test({
+  yield* Test.suite("TestRunner")(function*() {
+    yield* Test.test({
       label: "lists the files of a run first, then reports each file's events between its start and end",
       layer: inMemory(files)
     })(function*() {
@@ -123,8 +123,9 @@ export default Test.register(function*() {
         "FileEnded b.ts",
         "RunEnded"
       ])
-    }),
-    Test.test({
+    })
+
+    yield* Test.test({
       label: "run returns the summary, shows each event to onEvent, and reports projects",
       layer: inMemory(files)
     })(function*() {
@@ -143,8 +144,12 @@ export default Test.register(function*() {
       assert.strictEqual(failure.file.id, "b.ts")
       assert.strictEqual(failure._tag === "Test" && failure.test.id, "math/1")
       assert.sameMembers(started, ["unit", undefined])
-    }),
-    Test.test({ label: "a file run by two jobs is two files of the run, told apart by job", layer: inMemory(files) })(
+    })
+
+    yield* Test.test({
+      label: "a file run by two jobs is two files of the run, told apart by job",
+      layer: inMemory(files)
+    })(
       function*() {
         const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts"), { ...job("a.ts"), project: "other" }]))
         const state = events.reduce(TestState.update, TestState.empty)
@@ -157,8 +162,12 @@ export default Test.register(function*() {
         )
         assert.strictEqual(TestState.summarize(state).passed, 2)
       }
-    ),
-    Test.test({ label: "a file that can't be loaded fails, and the other files still run", layer: inMemory(files) })(
+    )
+
+    yield* Test.test({
+      label: "a file that can't be loaded fails, and the other files still run",
+      layer: inMemory(files)
+    })(
       function*() {
         const events = yield* Stream.runCollect(TestRunner.stream([job("missing.ts"), job("a.ts")], { maxWorkers: 1 }))
         assert.deepStrictEqual(events.slice(1, 4).map(describeEvent), [
@@ -171,8 +180,9 @@ export default Test.register(function*() {
         assert.strictEqual(summary.failed, 1)
         assert.include(Cause.pretty(summary.failures[0].file.failure!), "no such file")
       }
-    ),
-    Test.test({ label: "the runner stamps the events of files with the live clock", layer: inMemory(files) })(
+    )
+
+    yield* Test.test({ label: "the runner stamps the events of files with the live clock", layer: inMemory(files) })(
       function*() {
         const before = Date.now()
         const events = yield* Stream.runCollect(TestRunner.stream([job("a.ts")]))
@@ -180,8 +190,9 @@ export default Test.register(function*() {
         const timestamps = events.map((event) => event._tag === "FileEvent" ? event.event.timestamp : event.timestamp)
         assert.isTrue(timestamps.every((timestamp) => timestamp >= before && timestamp <= after), String(timestamps))
       }
-    ),
-    Test.test({
+    )
+
+    yield* Test.test({
       label: "when a worker fails, the tests and suites its file started end, then the file fails",
       layer: Layer.succeed(
         TestRunner.Workers,
@@ -222,8 +233,9 @@ export default Test.register(function*() {
       assert.strictEqual(ended.result._tag, "Failed")
       assert.include(Cause.pretty((ended.result as TestResult.Failure).cause), "did not finish: its file failed")
       assert.include(Cause.pretty((events[6] as TestEvent.FileFailed).cause), "worker exited")
-    }),
-    Test.test({
+    })
+
+    yield* Test.test({
       label: "a file that takes longer than its timeout fails, and its tests end",
       layer: inMemory({ "slow.ts": { hangs: Test.test("hangs")(Effect.never) } }),
       live: true
@@ -234,8 +246,9 @@ export default Test.register(function*() {
       assert.strictEqual(test._tag, "Test")
       assert.strictEqual(file._tag, "File")
       assert.include(Cause.pretty(file.file.failure!), "slow.ts took longer than 50ms")
-    }),
-    Test.test("files run at once, up to the capacity of the workers by default")(function*() {
+    })
+
+    yield* Test.test("files run at once, up to the capacity of the workers by default")(function*() {
       const bStarted = yield* Deferred.make<void>()
       const summary = yield* TestRunner.run([job("a.ts"), job("b.ts")]).pipe(Effect.provide(inMemory({
         // a waits for b, so it only passes when both run at once
@@ -243,9 +256,10 @@ export default Test.register(function*() {
         "b.ts": { starts: Test.test("starts")(Deferred.succeed(bStarted, undefined)) }
       })))
       assert.strictEqual(summary.passed, 2)
-    }),
-    Test.suite("workers")([
-      Test.test("a job is isolated by default: it gets a fresh worker, closed after it")(function*() {
+    })
+
+    yield* Test.suite("workers")(function*() {
+      yield* Test.test("a job is isolated by default: it gets a fresh worker, closed after it")(function*() {
         const { stats, workers } = counting(files)
         yield* TestRunner.run([{ id: "a.ts" }, { id: "b.ts" }], { maxWorkers: 1 }).pipe(
           Effect.provide(workers("worker"))
@@ -253,16 +267,18 @@ export default Test.register(function*() {
         assert.deepStrictEqual(stats.spawned, ["worker", "worker"])
         assert.strictEqual(stats.peak, 1)
         assert.strictEqual(stats.live, 0)
-      }),
-      Test.test("jobs that don't need isolation share workers")(function*() {
+      })
+
+      yield* Test.test("jobs that don't need isolation share workers")(function*() {
         const { stats, workers } = counting(files)
         yield* TestRunner.run([job("a.ts"), job("b.ts"), job("a.ts")], { maxWorkers: 1 }).pipe(
           Effect.provide(workers("worker"))
         )
         assert.deepStrictEqual(stats.spawned, ["worker"])
         assert.strictEqual(stats.live, 0)
-      }),
-      Test.test("a job runs on the workers of its own layer, others on the run's")(function*() {
+      })
+
+      yield* Test.test("a job runs on the workers of its own layer, others on the run's")(function*() {
         const { stats, workers } = counting(files)
         const processes = workers("process")
         yield* TestRunner.run([
@@ -271,8 +287,9 @@ export default Test.register(function*() {
           { ...job("b.ts"), workers: processes }
         ], { maxWorkers: 1 }).pipe(Effect.provide(workers("thread")))
         assert.deepStrictEqual(stats.spawned, ["thread", "process"])
-      }),
-      Test.test("at most maxWorkers live: an idle worker of other workers closes to make room")(function*() {
+      })
+
+      yield* Test.test("at most maxWorkers live: an idle worker of other workers closes to make room")(function*() {
         const { stats, workers } = counting(files)
         yield* TestRunner.run([
           job("a.ts"),
@@ -282,24 +299,29 @@ export default Test.register(function*() {
         assert.deepStrictEqual(stats.spawned, ["thread", "process", "thread"])
         assert.strictEqual(stats.peak, 1)
         assert.strictEqual(stats.live, 0)
-      }),
-      Test.test("a worker whose file failed is not reused")(function*() {
+      })
+
+      yield* Test.test("a worker whose file failed is not reused")(function*() {
         const { stats, workers } = counting(files)
         yield* TestRunner.run([job("missing.ts"), job("a.ts")], { maxWorkers: 1 }).pipe(
           Effect.provide(workers("worker"))
         )
         assert.deepStrictEqual(stats.spawned, ["worker", "worker"])
       })
-    ]),
-    Test.suite("loaders")([
-      Test.test({ label: "a job's loader answers how its worker gets the file", layer: inMemory(files) })(function*() {
-        const redirect = loaderOf((specifier) => external(specifier === "a.ts" ? "b.ts" : specifier))
-        const summary = yield* TestRunner.run([{ ...job("a.ts"), loader: redirect }])
-        assert.strictEqual(summary.passed, 1)
-        assert.strictEqual(summary.failed, 1)
-        assert.deepStrictEqual([summary.failures[0]._tag, summary.failures[0].file.id], ["Test", "a.ts"])
-      }),
-      Test.test({
+    })
+
+    yield* Test.suite("loaders")(function*() {
+      yield* Test.test({ label: "a job's loader answers how its worker gets the file", layer: inMemory(files) })(
+        function*() {
+          const redirect = loaderOf((specifier) => external(specifier === "a.ts" ? "b.ts" : specifier))
+          const summary = yield* TestRunner.run([{ ...job("a.ts"), loader: redirect }])
+          assert.strictEqual(summary.passed, 1)
+          assert.strictEqual(summary.failed, 1)
+          assert.deepStrictEqual([summary.failures[0]._tag, summary.failures[0].file.id], ["Test", "a.ts"])
+        }
+      )
+
+      yield* Test.test({
         label: "a loader layer is built once for the jobs that share it, and stays open until the run ends",
         layer: inMemory(files)
       })(function*() {
@@ -319,16 +341,18 @@ export default Test.register(function*() {
         assert.strictEqual(summary.passed, 3)
         assert.deepStrictEqual(seen, [{ built: 1, closed: 0 }, { built: 1, closed: 0 }, { built: 1, closed: 0 }])
         assert.deepStrictEqual(stats, { built: 1, closed: 1 })
-      }),
-      Test.test({ label: "Layer.fresh gives a job a loader of its own", layer: inMemory(files) })(function*() {
+      })
+
+      yield* Test.test({ label: "Layer.fresh gives a job a loader of its own", layer: inMemory(files) })(function*() {
         const { layer, stats } = counted()
         yield* TestRunner.run([
           { ...job("a.ts"), loader: layer },
           { ...job("b.ts"), loader: Layer.fresh(layer) }
         ], { maxWorkers: 1 })
         assert.deepStrictEqual(stats, { built: 2, closed: 2 })
-      }),
-      Test.test("workers are shared only between jobs with the same loader")(function*() {
+      })
+
+      yield* Test.test("workers are shared only between jobs with the same loader")(function*() {
         const { stats, workers } = counting(files)
         const other = loaderOf(external)
         yield* TestRunner.run([
@@ -338,8 +362,9 @@ export default Test.register(function*() {
           { ...job("b.ts"), loader: other }
         ], { maxWorkers: 1 }).pipe(Effect.provide(workers("worker")))
         assert.deepStrictEqual(stats.spawned, ["worker", "worker"])
-      }),
-      Test.test({
+      })
+
+      yield* Test.test({
         label: "a file whose loader fails to build fails, and the other files still run",
         layer: inMemory(files)
       })(function*() {
@@ -350,13 +375,15 @@ export default Test.register(function*() {
         assert.strictEqual(summary.failures[0]._tag, "File")
         assert.include(Cause.pretty(summary.failures[0].file.failure!), "the loader did not start")
       })
-    ]),
-    Test.test({ label: "a file that exports no tests fails", layer: inMemory({ "empty.ts": {} }) })(function*() {
+    })
+
+    yield* Test.test({ label: "a file that exports no tests fails", layer: inMemory({ "empty.ts": {} }) })(function*() {
       const summary = yield* TestRunner.run([job("empty.ts")])
       assert.strictEqual(summary.failed, 1)
       assert.strictEqual(summary.failures[0]._tag, "Suite")
-    }),
-    Test.test({
+    })
+
+    yield* Test.test({
       label: "after bail failures, no new file starts, and the files it listed but did not start are skipped",
       layer: inMemory(files)
     })(function*() {
@@ -373,5 +400,5 @@ export default Test.register(function*() {
       ])
       assert.isDefined(state.endedAt)
     })
-  ])
+  })
 })

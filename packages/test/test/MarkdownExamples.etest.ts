@@ -75,8 +75,8 @@ const markdownPlugin = (): Plugin => ({
 })
 
 export default Test.register(function*() {
-  yield* Test.suite("Markdown examples")([
-    Test.test({
+  yield* Test.suite("Markdown examples")(function*() {
+    yield* Test.test({
       label: "a discovery lists the files with examples, and a loader makes each example a test",
       layer: Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads),
       live: true
@@ -102,5 +102,5 @@ export default Test.register(function*() {
       const wrong = file.tests.get("0/1")!.result as TestResult.Failure
       assert.include(Cause.pretty(wrong.cause), `${root}/guide.md:24:`)
     })
-  ])
+  })
 })
