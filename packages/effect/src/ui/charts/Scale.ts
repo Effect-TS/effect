@@ -52,6 +52,9 @@ export interface Linear {
   readonly range: Interval
 }
 
+// Finite, and not so small that it has lost precision.
+const normal = (value: number) => Math.abs(value) >= 2 ** -1022 && Math.abs(value) < Infinity
+
 /**
  * Creates a scale that maps `domain` onto `range` along a straight line.
  *
@@ -78,36 +81,41 @@ export const linear = (domain: Interval, range: Interval): Linear => {
   const [d0, d1] = domain
   const [r0, r1] = range
   // Halved when wider than the largest number: the domain on both sides of
-  // the fraction, and the range before it's doubled back. A zero-width
-  // domain is halved too, so any finite value's distance from it is finite.
-  const half = d1 !== d0 && isFinite(d1 - d0) ? 1 : 0.5
+  // the fraction, and the range before it's doubled back.
+  const half = isFinite(d1 - d0) ? 1 : 0.5
   const double = isFinite(r1 - r0) ? 1 : 2
-  const start = r0 / double
-  const end = r1 / double
-  const span = end - start
+  let start = r0 / double
+  let end = r1 / double
   let width = d1 * half - d0 * half
-  // A zero-width domain maps to the middle, and a value that isn't finite
-  // still gives `NaN`, as `Infinity / Infinity` is `NaN`.
-  const offset = width ? 0 : (width = Infinity, 0.5)
+  // A zero-width domain maps every finite value to the middle of the range.
+  if (!width) {
+    end = start += (end - start) / 2
+    width = 1
+  }
+  const span = end - start
   return Object.assign((value: number) => {
-    // Dividing by the width, rather than multiplying by a slope, works for a
-    // domain too narrow for the slope to be finite.
-    const t = (value * half - d0 * half) / width + offset
-    // From the nearer end, so each end maps to exactly its end of the range.
-    if (isFinite(t) || !isFinite(value)) return (t < 0.5 ? start + t * span : end - (1 - t) * span) * double
-    // A finite value far outside the domain can overflow the fraction. Halving
-    // its distance from the domain keeps that finite. If dividing it by the
-    // width still overflows, it's multiplied by the span first, or by the
-    // slope when that product is too small to be exact. One of the two is.
-    const distance = value / 2 - d0 / 2
-    const fraction = distance / width
+    // Measured from the nearer end of the domain, so a value close to it keeps
+    // its precision, and each end maps to exactly its end of the range.
+    const near = Math.abs(value - d0) <= Math.abs(value - d1)
+    const from = near ? d0 : d1
+    let scale = half
+    let distance = value * scale - from * scale
+    // Halved again for a finite value far enough outside to overflow it.
+    if (!isFinite(distance)) distance = value * (scale /= 2) - from * scale
+    // An identity scale only moves the value. Otherwise the distance is
+    // multiplied by the span, then divided by the width. Where that product
+    // isn't a normal number, the fraction of the width is used, or the slope
+    // when neither is.
     const product = distance * span
-    const shift = isFinite(fraction)
+    const fraction = distance / width
+    const shift = span === width
+      ? distance
+      : !distance || !span || normal(product)
+      ? product / width
+      : normal(fraction)
       ? fraction * span
-      : Math.abs(product) < 2 ** -1022
-      ? distance * (span / width)
-      : product / width
-    return (start + shift * 2 * half) * double
+      : distance * (span / width)
+    return ((near ? start : end) + shift * (half / scale)) * double
   }, { domain, range })
 }
 

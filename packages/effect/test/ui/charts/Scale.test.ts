@@ -16,6 +16,15 @@ describe("Scale", () => {
     }))
   })
 
+  it("keeps the precision of a value near either end of the domain", () => {
+    for (const domain of [[-1e16, 0], [0, -1e16]] as const) {
+      const identity = Scale.linear(domain, domain)
+      assert.strictEqual(identity(-1), -1)
+      assert.strictEqual(Scale.invert(identity, -1), -1)
+      assert.strictEqual(Scale.linear(domain, [domain[0] * 2, domain[1] * 2])(-1), -2)
+    }
+  })
+
   it("ticks are round, evenly spaced and inside the domain", () => {
     fc.assert(fc.property(domain, count, ([min, max], count) => {
       const ticks = Scale.ticks([max, min], count)
