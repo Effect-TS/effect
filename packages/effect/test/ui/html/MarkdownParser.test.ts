@@ -729,4 +729,46 @@ describe("parseMarkdownLenient", () => {
     expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
     expect(() => Markdown.encodeDocument(document)).not.toThrow()
   })
+
+  it("parses long runs of one construct in linear time", () => {
+    // Quadratic parsing takes minutes at these lengths, so the default timeout catches it.
+    const n = 200_000
+    const text = (value: string) => ({ _tag: "Text", value })
+    const link = (url: string, value: string) => ({ _tag: "Link", url, title: Option.none(), content: [text(value)] })
+    const repeat = (count: number, ...nodes: ReadonlyArray<object>) => Array.from({ length: count }, () => nodes).flat()
+    const paragraph = (content: ReadonlyArray<object>) => [{ _tag: "Paragraph", content }]
+    const prose = (source: string) => [source, paragraph([text(source)])] as const
+    const spaces = " ".repeat(n)
+    // Each link or literal autolink once walked the open brackets before it.
+    const open = "[".repeat(2 * n)
+    const cases: ReadonlyArray<readonly [source: string, blocks: ReadonlyArray<object>]> = [
+      prose("word ".repeat(n / 5) + "end"),
+      prose("a".repeat(n)),
+      prose("a" + spaces + "b"),
+      ["# a" + spaces + "b", [{ _tag: "Heading", level: 1, content: [text("a" + spaces + "b")] }]],
+      [
+        "    a" + "\n".repeat(n) + "    b",
+        [{ _tag: "CodeBlock", language: Option.none(), meta: Option.none(), value: "a" + "\n".repeat(n) + "b" }]
+      ],
+      prose("a\n-|-" + spaces + "x"),
+      prose("a|b|c\n-|-\n".repeat(n / 10) + "end"),
+      prose("x :a" + "-".repeat(n)),
+      prose("www._".repeat(n / 5) + "x"),
+      prose("awww.".repeat(n / 5)),
+      ["www.a" + ";".repeat(n), paragraph([link("http://www.a", "www.a"), text(";".repeat(n))])],
+      [
+        open + "http://a<".repeat(n / 20),
+        paragraph([text(open), ...repeat(n / 20, link("http://a", "http://a"), text("<"))])
+      ],
+      [open + "[a](u)".repeat(n / 20), paragraph([text(open), ...repeat(n / 20, link("u", "a"))])],
+      prose("[a](b".repeat(n / 5)),
+      prose("x " + "<!--<?<![CDATA[<!a".repeat(n / 8)),
+      prose("x <br>\n".repeat(n / 7) + "x"),
+      prose(":a{".repeat(n / 3)),
+      prose("x ::a{".repeat(n / 6) + "\"}")
+    ]
+    for (const [source, blocks] of cases) {
+      expect(parseMarkdownLenient(source).document.blocks).toStrictEqual(blocks)
+    }
+  })
 })

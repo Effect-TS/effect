@@ -80,7 +80,7 @@ const reHtmlTag = new RegExp(
 const reHtmlBlock =
   /^<(?:(?:script|pre|textarea|style)(?:\s|>|$)|!--|[?]|![A-Za-z]|!\[CDATA\[|\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$))/i
 const reThematicBreak = /^(?:\*[ \t]*){3,}$|^(?:_[ \t]*){3,}$|^(?:-[ \t]*){3,}$/
-const NAME = "[^\\s\\p{P}\\p{S}](?:[^\\s\\p{P}\\p{S}]|[-_](?=[-_]*[^\\s\\p{P}\\p{S}]))*"
+const NAME = "[^\\s\\p{P}\\p{S}](?:[-_]*[^\\s\\p{P}\\p{S}])*"
 // A label's text with one level of nested brackets, and an attribute block
 // whose quoted values may hold `}`. Neither spans lines.
 const LABEL = "(?:[^[\\]\\n]|\\[[^[\\]\\n]*\\])*"
@@ -89,21 +89,23 @@ const reDirective = new RegExp(
   "^(:{2,})(" + NAME + ")(?:\\[(" + LABEL + ")\\])?(" + ATTRIBUTES + ")?[ \\t]*$",
   "u"
 )
-// Also takes a block with an unclosed quote, which `parseAttributes` reports as malformed.
-const ANY_ATTRIBUTES = "(?:" + ATTRIBUTES + "|\\{[^}\\n]*\\})"
-const reInlineIsland = new RegExp("^:(" + NAME + ")(?:\\[|(" + ANY_ATTRIBUTES + "))", "u")
-const reAttributes = new RegExp("^" + ANY_ATTRIBUTES)
+// The attribute block that may follow an inline island is scanned by `attributesEnd`.
+const reInlineIsland = new RegExp("^:(" + NAME + ")", "u")
 const reLoneInlineIsland = new RegExp("^:(" + NAME + ")[ \\t]*(?:\\n|$)", "u")
-const reMisplacedIsland = new RegExp(
-  "^:{2,}(" + NAME + ")(?:\\[" + LABEL + "\\](?:" + ATTRIBUTES + ")?|" + ATTRIBUTES + ")",
-  "u"
-)
+const reMisplacedIsland = new RegExp("^:{2,}(" + NAME + ")(\\[" + LABEL + "\\])?", "u")
 const reWordCharacter = /[^\s\p{P}\p{S}]/u
-const reAutolink = /^(https?:\/\/|www\.)((?:[^\s<\]]|\](?![([:\s]|$))*)/i
+// Text up to the next character the inline parser acts on, or the next literal autolink.
+const reText = /(?:(?!https?:\/\/|www\.)[^\n\\`*_~[\]!<&:])+/iy
+const reScheme = /https?:\/\/|www\./iy
+const reAutolinkBody = /(?:[^\s<\]]|\](?![([:\s]|$))*/y
+const reDomain = /(?:[^\s\p{P}\p{S}]|[-._])*/uy
+// Punctuation running to the end of an autolink's body, all of which is trimmed from it.
+const reTrailing = /(?:&[A-Za-z0-9]+;|[!"&',.:>?*_~;)]|\](?![([:\s]|$))*(?=[\s<]|\](?=[([:\s]|$)|$)/y
+const reIslandTrailing = /(?:&[A-Za-z0-9]+;|[!"&',.:>?*_~;)])*(?=[\s<\]]|$)/y
 const reFootnoteDefinition = /^\[\^([^\]\s]+)\]:[^\n]*(?:\n|$)/
 const reDefinition =
   /^\[((?:[^\\[\]]|\\[\s\S]){1,999})\]:[ \t]*\n?[ \t]*(?:<((?:[^<>\n\\]|\\.)*)>|([^\s<][^\s]*))(?:(?:[ \t]+|[ \t]*\n[ \t]*)("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\))[ \t]*(?:\n|$)|[ \t]*(?:\n|$))/
-const reDelimiterRow = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
+const reDelimiterRow = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$/
 const reEmailAutolink =
   /^<([a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>/
 // oxlint-disable-next-line no-control-regex
@@ -113,6 +115,15 @@ const reSpaceOrPunctuation = /[\s\p{P}\p{S}]/u
 const replacementCharacter = String.fromCharCode(0xfffd)
 
 const isSpaceOrTab = (char: string | undefined): boolean => char === " " || char === "\t"
+
+// Scans backwards: a `[...]+$` regex retries from every character of a run that ends early.
+const trimEnd = (text: string, characters: string): string => {
+  let end = text.length
+  while (end > 0 && characters.includes(text[end - 1])) {
+    end--
+  }
+  return text.slice(0, end)
+}
 
 const splitRow = (row: string): Array<string> => {
   const trimmed = row.trim().replace(/^\|/, "")
@@ -214,6 +225,8 @@ interface BlockNode {
   open: boolean
   line: number
   text: string
+  /** The last line of a paragraph, a table header candidate. */
+  lastLine: string
   level: Markdown.HeadingLevel
   fenced: boolean
   fenceLength: number
@@ -294,7 +307,6 @@ interface Bracket {
   readonly image: boolean
   /** The name of an inline island whose label this bracket opens. */
   readonly island: string | undefined
-  active: boolean
   bracketAfter: boolean
 }
 
@@ -332,6 +344,9 @@ const tidy = (nodes: ReadonlyArray<RawInline>, keepLiteral = false): Array<RawIn
   return out
 }
 
+const reEmailLocal = /[-.\w+]/
+const reEmailDomain = /[-\w]+(?:\.[-\w]+)+/y
+
 const emails = (node: RawInline): Array<RawInline> => {
   if ("content" in node && node._tag !== "Link") {
     return [{ ...node, content: node.content.flatMap(emails) }]
@@ -340,28 +355,40 @@ const emails = (node: RawInline): Array<RawInline> => {
     return [node]
   }
   const out: Array<RawInline> = []
+  const value = node.value
   let index = 0
-  for (
-    const found of node.value.matchAll(/([-.\w+]+)@([-\w]+(?:\.[-\w]+)+)/g)
-  ) {
-    const before = node.value[found.index - 1]
-    const after = node.value[found.index + found[0].length]
+  // Where the search for the next address resumes.
+  let from = 0
+  for (let at = value.indexOf("@"); at !== -1; at = value.indexOf("@", Math.max(at + 1, from))) {
+    let start = at
+    while (start > from && reEmailLocal.test(value[start - 1])) {
+      start--
+    }
+    reEmailDomain.lastIndex = at + 1
+    const domain = start < at ? reEmailDomain.exec(value)?.[0] : undefined
+    if (domain === undefined) {
+      continue
+    }
+    from = at + 1 + domain.length
+    const before = value[start - 1]
+    const after = value[from]
     if (
-      before === "/" || /[-\d_]$/.test(found[2]) || after === "-" ||
+      before === "/" || /[-\d_]$/.test(domain) || after === "-" ||
       after === "_"
     ) {
       continue
     }
-    if (found.index > index) {
-      out.push({ _tag: "Text", value: node.value.slice(index, found.index) })
+    if (start > index) {
+      out.push({ _tag: "Text", value: value.slice(index, start) })
     }
+    const address = value.slice(start, from)
     out.push({
       _tag: "Link",
-      url: "mailto:" + found[0],
+      url: "mailto:" + address,
       title: Option.none(),
-      content: [{ _tag: "Text", value: found[0] }]
+      content: [{ _tag: "Text", value: address }]
     })
-    index = found.index + found[0].length
+    index = from
   }
   if (index < node.value.length) {
     out.push({ _tag: "Text", value: node.value.slice(index) })
@@ -405,6 +432,7 @@ export const parse = (
     open: true,
     line,
     text: "",
+    lastLine: "",
     level: 1,
     fenced: false,
     fenceLength: 0,
@@ -492,11 +520,13 @@ export const parse = (
   const rest = () => line.slice(nextNonspace)
   const addLine = () => {
     const block = current()
+    let padding = ""
     if (partialTab) {
       offset += 1
-      block.text += " ".repeat(4 - (column % 4))
+      padding = " ".repeat(4 - (column % 4))
     }
-    block.text += line.slice(offset) + "\n"
+    block.lastLine = padding + line.slice(offset)
+    block.text += block.lastLine + "\n"
   }
   const isContainer = (type: BlockType) =>
     type === "document" || type === "blockquote" || type === "item" ||
@@ -516,6 +546,9 @@ export const parse = (
     block.definitions += consumed
     block.line += consumed.split("\n").length - 1
     block.text = block.text.slice(consumed.length)
+    if (block.text === "") {
+      block.lastLine = ""
+    }
   }
   const stripDefinitions = (block: BlockNode) => {
     for (;;) {
@@ -547,7 +580,8 @@ export const parse = (
       block.info = unescape(block.text.slice(0, newline).trimStart())
       block.text = block.text.slice(newline + 1)
     } else if (block.type === "code") {
-      block.text = block.text.replace(/(?:\n[ \t]*)+$/, "\n")
+      const end = trimEnd(block.text, " \t\n").length
+      block.text = block.text.slice(0, block.text.indexOf("\n", end) + 1)
     }
     tip = block.parent
   }
@@ -709,10 +743,15 @@ export const parse = (
       advanceNextNonspace()
       advanceOffset(match[0].length, false)
       closeUnmatched()
+      const text = line.slice(offset)
+      // A closing sequence is a run of `#` that follows a space or stands alone.
+      const closed = trimEnd(text, " \t")
+      const opened = trimEnd(closed, "#")
       addChild("heading", {
         level: match[0].trim().length as Markdown.HeadingLevel
-      }).text = line.slice(offset)
-        .replace(/^[ \t]*#+[ \t]*$/, "").replace(/[ \t]+#+[ \t]*$/, "")
+      }).text = opened.length < closed.length && (opened === "" || isSpaceOrTab(opened.at(-1)))
+        ? trimEnd(opened, " \t")
+        : text
       advanceToEnd()
       return LEAF
     },
@@ -834,12 +873,12 @@ export const parse = (
       ) {
         return NONE
       }
-      const paragraphLines = container.text.slice(0, -1).split("\n")
-      const header = splitRow(paragraphLines[paragraphLines.length - 1])
+      const header = splitRow(container.lastLine)
       const delimiters = splitRow(rest())
       if (header.length !== delimiters.length) {
         return NONE
       }
+      const paragraphLines = container.text.slice(0, -1).split("\n")
       closeUnmatched()
       container.text = paragraphLines.slice(0, -1).map((text) => text + "\n")
         .join("")
@@ -968,7 +1007,85 @@ export const parse = (
     let delimiters: Delimiter | null = null
     let brackets: Bracket | null = null
     let hardBreak = false
-    const lineAt = (index: number) => startLine + subject.slice(0, index).split("\n").length - 1
+    // The offsets of the subject's newlines, found on first use.
+    let newlines: Array<number> | undefined
+    const lineAt = (index: number) => {
+      if (newlines === undefined) {
+        newlines = []
+        for (let i = subject.indexOf("\n"); i !== -1; i = subject.indexOf("\n", i + 1)) {
+          newlines.push(i)
+        }
+      }
+      let low = 0
+      let high = newlines.length
+      while (low < high) {
+        const middle = (low + high) >> 1
+        if (newlines[middle] < index) {
+          low = middle + 1
+        } else {
+          high = middle
+        }
+      }
+      return startLine + low
+    }
+    // Finds the next `needle` at or after `from`. Callers only move `from` forward,
+    // so a found needle stays valid until passed and a missing one stays missing.
+    const seeker = (needle: string) => {
+      let found = -2
+      return (from: number) => found === -1 || found >= from ? found : (found = subject.indexOf(needle, from))
+    }
+    const seekComment = seeker("-->")
+    const seekInstruction = seeker("?>")
+    const seekDeclaration = seeker(">")
+    const seekCdata = seeker("]]>")
+    const seekBrace = seeker("}")
+    const seekNewline = seeker("\n")
+    // Attribute block ends, or -1, by each position a scan passed outside quotes.
+    // Scans that reach the same position end alike, so none is scanned twice.
+    const attributeEnds = new Map<number, number>()
+    // The end of the attribute block opening at `start`, whose quoted values may hold `}`, or -1.
+    const attributesEnd = (start: number): number => {
+      const scanned: Array<number> = []
+      let at = start + 1
+      let end = attributeEnds.get(at)
+      while (end === undefined) {
+        scanned.push(at)
+        const char = subject[at]
+        if (char === "\"" || char === "'") {
+          do {
+            at++
+          } while (at < subject.length && subject[at] !== char && subject[at] !== "\n")
+        }
+        if (char === "}") {
+          end = at + 1
+        } else if (at >= subject.length || subject[at] === "\n") {
+          end = -1
+        } else {
+          end = attributeEnds.get(++at)
+        }
+      }
+      for (const position of scanned) {
+        attributeEnds.set(position, end)
+      }
+      return end
+    }
+    // An inline island's attribute block. One whose quote does not close ends at
+    // its first `}`, for `parseAttributes` to report as malformed.
+    const islandAttributes = (start: number): string | undefined => {
+      if (subject[start] !== "{") {
+        return undefined
+      }
+      let end = attributesEnd(start)
+      if (end === -1) {
+        const brace = seekBrace(start)
+        const newline = seekNewline(start)
+        if (brace === -1 || (newline !== -1 && newline < brace)) {
+          return undefined
+        }
+        end = brace + 1
+      }
+      return subject.slice(start, end)
+    }
     const disallowed = (url: string, index: number): boolean => {
       if (isAllowedUrl(url)) {
         return false
@@ -978,6 +1095,14 @@ export const parse = (
       return true
     }
     let hasLiteral = false
+    // Lengths of backtick runs with no closing run of that length ahead.
+    const unclosed = new Set<number>()
+    // Links cannot nest: a link opener before the opener of the last link is inactive.
+    let linkEnd = -1
+    // Open inline island labels.
+    let islands = 0
+    // A literal autolink candidate up to this index is inside a domain already rejected.
+    let rejectedWww = -1
     const text = (value: string, literal = false): RawText => {
       const node: RawText = literal ? { _tag: "Text", value, literal } : { _tag: "Text", value }
       hasLiteral ||= literal
@@ -1045,7 +1170,11 @@ export const parse = (
       delimiters = delimiter
     }
 
-    const processEmphasis = (bottom: Delimiter | null) => {
+    // Resolves the delimiters above `bottom`, whose nodes all sit at or after `base`.
+    const processEmphasis = (bottom: Delimiter | null, base: number) => {
+      // Nodes return to `nodes` as closers reach them, so that each wrap happens at its end.
+      const pending = nodes.splice(base)
+      let read = 0
       const openersBottom: Record<string, Delimiter | null> = {}
       let closer: Delimiter | null = delimiters
       while (closer !== null && closer.previous !== bottom) {
@@ -1092,10 +1221,11 @@ export const parse = (
           closer.count -= used
           opener.node.value = opener.node.value.slice(used)
           closer.node.value = closer.node.value.slice(used)
-          const to = nodes.indexOf(closer.node)
-          const from = nodes.lastIndexOf(opener.node, to)
-          const content = nodes.splice(from + 1, to - from - 1)
-          nodes.splice(from + 1, 0, {
+          while (pending[read] !== closer.node) {
+            nodes.push(pending[read++])
+          }
+          const content = nodes.splice(nodes.lastIndexOf(opener.node) + 1)
+          nodes.push({
             _tag: closer.char === "~"
               ? "Strikethrough"
               : used === 2
@@ -1128,6 +1258,9 @@ export const parse = (
       ) {
         removeDelimiter(top)
       }
+      while (read < pending.length) {
+        nodes.push(pending[read++])
+      }
     }
 
     const spaces = () => match(/^[ \t]*(?:\n[ \t]*)?/)
@@ -1143,7 +1276,10 @@ export const parse = (
         if (char === "\\" && reEscapable.test(subject[pos + 1] ?? "")) {
           pos++
         } else if (char === "(") {
-          open++
+          // Like cmark, stops past 32 nested parentheses instead of scanning on.
+          if (++open > 32) {
+            break
+          }
         } else if (char === ")") {
           if (open === 0) {
             break
@@ -1196,15 +1332,17 @@ export const parse = (
       }
       brackets = opener.previous
       if (opener.island !== undefined) {
-        const attributes = match(reAttributes)?.[0]
+        islands--
+        const attributes = islandAttributes(pos)
+        pos += attributes?.length ?? 0
         const from = nodes.lastIndexOf(opener.node)
-        processEmphasis(opener.previousDelimiter)
+        processEmphasis(opener.previousDelimiter, from + 1)
         const content = nodes.splice(from + 1)
         nodes.pop()
         inlineIsland(opener.island, attributes, opener.index, content)
         return
       }
-      if (!opener.active) {
+      if (!opener.image && opener.index < linkEnd) {
         text("]")
         return
       }
@@ -1243,7 +1381,7 @@ export const parse = (
         return
       }
       const from = nodes.lastIndexOf(opener.node)
-      processEmphasis(opener.previousDelimiter)
+      processEmphasis(opener.previousDelimiter, from + 1)
       if (recovered || target === null) {
         text(subject.slice(afterBracket - 1, pos), true)
       } else if (opener.image) {
@@ -1266,11 +1404,7 @@ export const parse = (
         })
       }
       if (!opener.image) {
-        for (let bracket = brackets; bracket !== null; bracket = bracket.previous) {
-          if (!bracket.image && bracket.island === undefined) {
-            bracket.active = false
-          }
-        }
+        linkEnd = opener.index
       }
     }
     const openBracket = (image: boolean, island?: string) => {
@@ -1281,6 +1415,9 @@ export const parse = (
       if (brackets !== null) {
         brackets.bracketAfter = true
       }
+      if (island !== undefined) {
+        islands++
+      }
       brackets = {
         node,
         previous: brackets,
@@ -1288,7 +1425,6 @@ export const parse = (
         index: image ? index + 1 : index,
         image,
         island,
-        active: true,
         bracketAfter: false
       }
     }
@@ -1314,6 +1450,10 @@ export const parse = (
 
     const codeSpan = () => {
       const ticks = match(/^`+/)?.[0] ?? ""
+      if (unclosed.has(ticks.length)) {
+        text(ticks)
+        return
+      }
       const closing = /`+/g
       closing.lastIndex = pos
       for (
@@ -1333,6 +1473,7 @@ export const parse = (
         pos = closing.lastIndex
         return
       }
+      unclosed.add(ticks.length)
       text(ticks)
     }
     const angle = () => {
@@ -1361,7 +1502,17 @@ export const parse = (
         })
         return
       }
-      const html = match(reHtmlTag)
+      // Skips the tag regex when the terminator isn't ahead, as it would scan to the end.
+      const unterminated = subject[pos + 1] === "?"
+        ? seekInstruction(pos + 2) === -1
+        : subject[pos + 1] !== "!"
+        ? false
+        : subject.startsWith("--", pos + 2)
+        ? seekComment(pos + 2) === -1
+        : subject.startsWith("[CDATA[", pos + 2)
+        ? seekCdata(pos + 9) === -1
+        : seekDeclaration(pos + 2) === -1
+      const html = unterminated ? null : match(reHtmlTag)
       if (html !== null) {
         report("html", lineAt(start), start)
         text(html[0], true)
@@ -1370,100 +1521,135 @@ export const parse = (
       pos++
       text("<")
     }
-    // Keeps nested `[...]` pairs and ends at the unmatched `]` that closes the label.
-    const islandAutolink = () => {
-      const scheme = /^(?:https?:\/\/|www\.)/i.exec(subject.slice(pos))?.[0]
-      if (scheme === undefined) {
-        return null
+    // Rejects a candidate by its domain alone, since scanning its body first
+    // would rescan the rest of the run for every candidate in it.
+    const validDomain = (scheme: string, start: number, inIsland: boolean): boolean => {
+      const www = scheme.length === 4
+      const before = subject[start - scheme.length - 1]
+      if (
+        (before !== undefined && (www ? !reSpaceOrPunctuation.test(before) : /[A-Za-z]/.test(before))) ||
+        subject[start] === "." || start - 1 <= rejectedWww
+      ) {
+        return false
       }
-      let end = pos + scheme.length
-      for (let depth = 0; end < subject.length && !/[\s<]/.test(subject[end]); end++) {
-        if (subject[end] === "[") {
-          depth++
-        } else if (subject[end] === "]" && depth-- === 0) {
-          break
-        }
+      reDomain.lastIndex = start
+      let domain = reDomain.exec(subject)?.[0] ?? ""
+      // Trimming the body's trailing punctuation reaches the domain only when nothing else follows it.
+      const trailing = inIsland ? reIslandTrailing : reTrailing
+      trailing.lastIndex = start + domain.length
+      if (trailing.test(subject)) {
+        domain = trimEnd(domain, "._")
       }
-      return [subject.slice(pos, end), scheme, subject.slice(pos + scheme.length, end)] as const
+      const parts = (www ? "www." + domain : domain).split(".")
+      if (domain !== "" && parts.slice(-2).every((part) => !part.includes("_"))) {
+        return true
+      }
+      // A `www.` up to the second-to-last dot has the same last two segments.
+      rejectedWww = start + domain.lastIndexOf(".", domain.lastIndexOf(".") - 1)
+      return false
     }
     const literalAutolink = () => {
-      let inIsland = false
-      for (let bracket = brackets; bracket !== null && !inIsland; bracket = bracket.previous) {
-        inIsland = bracket.island !== undefined
-      }
-      const found = inIsland ? islandAutolink() : reAutolink.exec(subject.slice(pos))
-      if (found === null) {
+      const inIsland = islands > 0
+      reScheme.lastIndex = pos
+      const scheme = reScheme.exec(subject)?.[0] ?? ""
+      const start = pos + scheme.length
+      if (!validDomain(scheme, start, inIsland)) {
+        pos = start
+        text(scheme)
         return
       }
-      const www = found[1].length === 4
-      const before = subject[pos - 1]
-      let opens = found[2].split("(").length - 1
-      let closes = found[2].split(")").length - 1
-      let end = found[2].length
-      while (end > 0) {
-        const char = found[2][end - 1]
+      let end = start
+      if (inIsland) {
+        // Keeps nested `[...]` pairs and ends at the unmatched `]` that closes the label.
+        for (let depth = 0; end < subject.length && !/[\s<]/.test(subject[end]); end++) {
+          if (subject[end] === "[") {
+            depth++
+          } else if (subject[end] === "]" && depth-- === 0) {
+            break
+          }
+        }
+      } else {
+        reAutolinkBody.lastIndex = start
+        reAutolinkBody.test(subject)
+        end = reAutolinkBody.lastIndex
+      }
+      let opens = 0
+      let closes = 0
+      for (let i = start; i < end; i++) {
+        opens += subject[i] === "(" ? 1 : 0
+        closes += subject[i] === ")" ? 1 : 0
+      }
+      while (end > start) {
+        const char = subject[end - 1]
         if (char === ")" && closes > opens) {
           closes--
           end--
         } else if (char === ";") {
-          end = /&[A-Za-z0-9]+;$/.exec(found[2].slice(0, end))?.index ?? end - 1
+          // Drops an entity reference, or the `;` alone.
+          let entity = end - 1
+          while (entity > start && /[A-Za-z0-9]/.test(subject[entity - 1])) {
+            entity--
+          }
+          end = entity < end - 1 && entity > start && subject[entity - 1] === "&" ? entity - 1 : end - 1
         } else if (char !== ")" && !(inIsland && char === "]") && `!"&',.:<>?]*_~`.includes(char)) {
           end--
         } else {
           break
         }
       }
-      const body = found[2].slice(0, end)
-      const domain = (/^(?:[^\s\p{P}\p{S}]|[-._])*/u.exec(body)?.[0] ?? "")
-        .split(".")
-      const validDomain = domain[0] !== "" &&
-        (www ? ["www", ...domain] : domain).slice(-2).every((part) => !part.includes("_")) &&
-        (before === undefined ||
-          (www ? reSpaceOrPunctuation.test(before) : !/[A-Za-z]/.test(before)))
-      if (!validDomain || body === "") {
-        pos += found[1].length
-        text(found[1])
-        return
-      }
-      pos += found[1].length + body.length
+      const source = subject.slice(pos, end)
+      pos = end
       const link: RawInline = {
         _tag: "Link",
-        url: (www ? "http://" : "") + found[1] + body,
+        url: (scheme.length === 4 ? "http://" : "") + source,
         title: Option.none(),
-        content: [{ _tag: "Text", value: found[1] + body }]
+        content: [{ _tag: "Text", value: source }]
       }
       nodes.push(link)
       literalLinks.add(link)
     }
     const string = () => {
-      const chunk = /^[^\n\\`*_~[\]!<&:]+/.exec(subject.slice(pos))?.[0] ?? ""
-      const link = subject.slice(pos, pos + chunk.length + 3).search(
-        /https?:\/\/|www\./i
-      )
-      if (link === 0) {
+      reText.lastIndex = pos
+      let value = reText.exec(subject)?.[0]
+      if (value === undefined) {
         literalAutolink()
         return
       }
-      let value = link > 0 ? chunk.slice(0, link) : chunk
       pos += value.length
       if (subject[pos] === "\n") {
-        hardBreak = / {2,}$/.test(value)
-        value = value.replace(/[ \t]+$/, "")
+        hardBreak = value.endsWith("  ")
+        value = trimEnd(value, " \t")
       }
       text(value)
+    }
+    // A block island written inline, with a label, attributes or both.
+    const misplacedIsland = (start: number, after: string) => {
+      const found = reMisplacedIsland.exec(after)
+      if (found === null) {
+        return null
+      }
+      const end = start + found[0].length
+      const attributes = subject[end] === "{" ? attributesEnd(end) : -1
+      return attributes === -1 && found[2] === undefined
+        ? null
+        : { name: found[1], source: attributes === -1 ? found[0] : subject.slice(start, attributes) }
     }
     const colon = () => {
       const start = pos
       const after = subject.slice(start)
       const island = reInlineIsland.exec(after)
-      if (island !== null && island[2] === undefined) {
-        openBracket(false, island[1])
-        return
-      }
       if (island !== null) {
-        pos += island[0].length
-        inlineIsland(island[1], island[2], start, [])
-        return
+        const next = start + island[0].length
+        if (subject[next] === "[") {
+          openBracket(false, island[1])
+          return
+        }
+        const attributes = islandAttributes(next)
+        if (attributes !== undefined) {
+          pos = next + attributes.length
+          inlineIsland(island[1], attributes, start, [])
+          return
+        }
       }
       let lineStart = start
       while (isSpaceOrTab(subject[lineStart - 1])) {
@@ -1472,7 +1658,7 @@ export const parse = (
       const lone = paragraph && (lineStart === 0 || subject[lineStart - 1] === "\n")
         ? reLoneInlineIsland.exec(after)
         : null
-      const misplaced = reWordCharacter.test(subject[start - 1] ?? "") ? null : reMisplacedIsland.exec(after)
+      const misplaced = reWordCharacter.test(subject[start - 1] ?? "") ? null : misplacedIsland(start, after)
       if (lone !== null) {
         const line = lineAt(start)
         problems.push({
@@ -1489,14 +1675,13 @@ export const parse = (
         problems.push({
           line,
           column: start,
-          message: `Block island "${
-            misplaced[1]
-          }" is not on its own line (line ${line}). Block islands must be on their own line; write \`${
-            misplaced[0].replace(/^:+/, ":")
-          }\` for an inline island.`
+          message:
+            `Block island "${misplaced.name}" is not on its own line (line ${line}). Block islands must be on their own line; write \`${
+              misplaced.source.replace(/^:+/, ":")
+            }\` for an inline island.`
         })
-        pos += misplaced[0].length
-        text(misplaced[0], true)
+        pos += misplaced.source.length
+        text(misplaced.source, true)
       } else {
         pos++
         text(":")
@@ -1552,14 +1737,14 @@ export const parse = (
         string()
       }
     }
-    processEmphasis(null)
+    processEmphasis(null, 0)
     return hasLiteral ? tidy(tidy(nodes, true).flatMap(emails)) : tidy(nodes).flatMap(emails)
   }
 
   const content = (block: BlockNode, paragraph = false) => {
     const leading = /^[ \t\n]*/.exec(block.text)?.[0] ?? ""
     return parseInlines(
-      block.text.slice(leading.length).replace(/[ \t\n]+$/, ""),
+      trimEnd(block.text.slice(leading.length), " \t\n"),
       block.line + leading.split("\n").length - 1,
       paragraph
     )
