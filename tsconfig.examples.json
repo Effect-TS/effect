@@ -3,7 +3,21 @@
   "extends": "./tsconfig.base.json",
   "include": [],
   "references": [
+    { "path": "examples/ui/auth" },
+    { "path": "examples/ui/canvas-art" },
+    { "path": "examples/ui/counter" },
+    { "path": "examples/ui/counters" },
+    { "path": "examples/ui/domains" },
+    { "path": "examples/ui/file-preview" },
+    { "path": "examples/ui/interrupting-commands" },
+    { "path": "examples/ui/launch" },
     { "path": "examples/ui/native" },
-    { "path": "examples/ui/native-macos" }
+    { "path": "examples/ui/native-macos" },
+    { "path": "examples/ui/routing" },
+    { "path": "examples/ui/routing-tui" },
+    { "path": "examples/ui/snake" },
+    { "path": "examples/ui/snake-tui" },
+    { "path": "examples/ui/virtual-list" },
+    { "path": "examples/ui/web-components" }
   ]
 }

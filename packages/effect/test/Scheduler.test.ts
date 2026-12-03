@@ -219,8 +219,37 @@ describe("Scheduler", () => {
       assert.strictEqual(runs, 1)
     })
 
-    it.each([undefined, {}])("falls back to a cancellable setTimeout (scheduler: %o)", (scheduler) => {
-      vi.stubGlobal("scheduler", scheduler)
+    it("yields through MessageChannel in browsers without scheduler.postTask", () => {
+      const messages: Array<() => void> = []
+      vi.stubGlobal("scheduler", undefined)
+      vi.stubGlobal("onmessage", null)
+      vi.stubGlobal(
+        "MessageChannel",
+        class {
+          port1 = { onmessage: () => {} }
+          port2 = { postMessage: () => messages.push(() => this.port1.onmessage()) }
+        }
+      )
+      const dispatcher = new Browser.MixedScheduler().makeDispatcher()
+      const order: Array<string> = []
+      dispatcher.scheduleTask(() => order.push("a"), 0)
+      dispatcher.flush()
+      dispatcher.scheduleTask(() => order.push("b"), 0)
+      messages[0]()
+      assert.deepStrictEqual(order, ["a"])
+      messages[1]()
+      assert.deepStrictEqual(order, ["a", "b"])
+    })
+
+    // `undefined` removes the global (Bun defines `onmessage`, Cloudflare Workers do not)
+    it.each([
+      { scheduler: undefined, onmessage: undefined },
+      { scheduler: {}, onmessage: null, MessageChannel: undefined }
+    ])("falls back to a cancellable setTimeout (%o)", (globals) => {
+      for (const [name, value] of Object.entries(globals)) {
+        vi.stubGlobal(name, value)
+        if (value === undefined) delete (globalThis as any)[name]
+      }
       const setTimeout = vi.spyOn(globalThis, "setTimeout")
       const clearTimeout = vi.spyOn(globalThis, "clearTimeout")
       const dispatcher = new Browser.MixedScheduler().makeDispatcher()

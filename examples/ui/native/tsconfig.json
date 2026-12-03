@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "extends": "../../../tsconfig.base.json",
+  "extends": "../tsconfig.base.json",
   "references": [
     { "path": "../../../packages/effect" },
     { "path": "../../../packages/ui/native" }
@@ -11,12 +11,6 @@
     "../../../packages/ui/native/src/internal/reactNative.d.ts"
   ],
   "compilerOptions": {
-    "types": ["node", "@effect/ui-native/assets"],
-    "rootDir": ".",
-    "noEmit": true,
-    "declaration": false,
-    "declarationMap": false,
-    "composite": false,
-    "incremental": false
+    "types": ["node", "@effect/ui-native/assets"]
   }
 }

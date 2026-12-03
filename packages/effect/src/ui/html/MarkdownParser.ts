@@ -24,7 +24,7 @@ import * as Option from "../../Option.ts"
 import * as Result from "../../Result.ts"
 import * as Schema from "../../Schema.ts"
 import type * as SchemaIssue from "../../SchemaIssue.ts"
-import { parse, unsupported } from "./internal/markdown.ts"
+import { parse, splitFrontmatter, unsupported } from "./internal/markdown.ts"
 import type * as Markdown from "./Markdown.ts"
 
 /**
@@ -188,25 +188,6 @@ const islandCheck = (islands: Markdown.IslandDefinitions) =>
       allowedText(problem.allowed, "attributes")
     }`
     : `Invalid attributes for island "${name}" (line ${line}). ${problem.detail}`
-}
-
-const frontmatterFence = /^---[ \t]*$/
-
-const splitFrontmatter = (
-  source: string
-): { readonly lines: Array<string>; readonly body: string } | undefined => {
-  const lines = source.split(/\r\n|\n|\r/)
-  if (!frontmatterFence.test(lines[0])) {
-    return undefined
-  }
-  const end = lines.findIndex((line, index) => index > 0 && frontmatterFence.test(line))
-  if (end === -1) {
-    return undefined
-  }
-  return {
-    lines: lines.slice(1, end),
-    body: "\n".repeat(end + 1) + lines.slice(end + 1).join("\n")
-  }
 }
 
 const frontmatterEntry = /^([A-Za-z][A-Za-z0-9_-]*):(.*)$/

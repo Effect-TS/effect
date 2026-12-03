@@ -1,0 +1,1118 @@
+/* The kit wall. Each tile is drawn with the kit, and moves between
+   two states: its component's own data attributes drive it, with
+   `data-playing` on the tile for what the component doesn't mark. */
+
+@layer components {
+  .kit {
+    --kit-ease: cubic-bezier(0.16, 1, 0.3, 1);
+    --kit-line: color-mix(in oklab, var(--color-muted-foreground) 26%, transparent);
+    @apply mx-auto my-8 max-w-(--column) [p+&]:mt-[1.4em];
+  }
+
+  .kit-wall {
+    @apply m-0 grid list-none gap-x-2.5 gap-y-4 p-0;
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  }
+
+  .kit-tile {
+    @apply m-0 grid gap-1.5;
+    grid-template-rows: auto auto;
+  }
+
+  .kit-card {
+    @apply grid h-[64px] rounded-[7px] border border-border bg-card p-2 dark:border-0;
+  }
+
+  .kit-card:has(
+    .kit-sheet,
+    .kit-toasts,
+    .kit-keyboard,
+    .kit-backdrop,
+    .kit-scroll
+  ) {
+    @apply overflow-hidden;
+  }
+
+  .kit-name {
+    @apply truncate text-left font-mono text-[0.625rem] leading-tight text-foreground;
+    font-feature-settings: normal;
+  }
+
+  .kit-picture {
+    @apply relative flex min-w-0 items-center gap-1 text-[0.625rem];
+
+    * {
+      transition-duration: 0.5s;
+      transition-timing-function: var(--kit-ease);
+    }
+
+    button,
+    input {
+      @apply pointer-events-none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .kit-picture * {
+      transition-duration: 0s !important;
+      animation: none !important;
+    }
+  }
+
+  /* Pieces that the pictures share. */
+
+  .kit-bar {
+    @apply block h-1.5 flex-none rounded-full;
+    background: var(--kit-line);
+  }
+
+  .kit-bar-accent {
+    background: var(--color-accent);
+  }
+
+  .kit-row {
+    @apply flex items-center gap-1;
+  }
+
+  .kit-stack {
+    @apply flex flex-1 flex-col justify-center gap-1.5;
+  }
+
+  .kit-input {
+    @apply flex h-5 w-full min-w-0 flex-1 items-center gap-1 overflow-hidden rounded-sm border border-border bg-background px-1.5 text-[0.625rem] whitespace-nowrap text-foreground;
+    transition-property: border-color, box-shadow, opacity;
+  }
+
+  .kit-button {
+    @apply inline-flex h-[18px] items-center justify-center rounded-sm border border-border bg-background px-1.5 text-[0.625rem];
+    line-height: normal;
+    transition-property: transform, background-color, border-color, color, opacity;
+  }
+
+  .kit-button-primary {
+    @apply mx-auto border-foreground bg-foreground text-background;
+
+    [data-playing] & {
+      transform: scale(0.9);
+      opacity: 0.8;
+    }
+  }
+
+  .kit-track {
+    @apply relative h-[5px] flex-1 overflow-hidden rounded-full bg-border dark:bg-muted;
+  }
+
+  .kit-fill {
+    @apply h-full rounded-full bg-accent;
+    transition-property: width, background-color;
+    transition-duration: 1.2s !important;
+  }
+
+  /* A layer over the whole picture, the containing block of the
+     popups drawn in place inside it. */
+  .kit-overlay {
+    @apply absolute inset-0 flex flex-col justify-center gap-1;
+  }
+
+  .kit-top {
+    @apply justify-start;
+  }
+
+  .kit-overlay .kit-input {
+    @apply flex-none;
+  }
+
+  .kit-under {
+    @apply items-center justify-end;
+  }
+
+  /* A popup the kit opens in place, with `topLayer: false`: the
+     portal stays out of the overlay's flex layout, the positioner is
+     placed by the kit, and the popup gets `data-starting-style` as it
+     opens and `data-ending-style` as it closes. */
+  .kit-portal {
+    @apply contents;
+  }
+
+  .kit-positioner {
+    @apply z-1;
+  }
+
+  .kit-popup,
+  .kit-pop {
+    @apply rounded-sm border border-border bg-card;
+    box-shadow: 0 6px 16px -8px rgb(0 0 0 / 0.5);
+    transition-property: opacity, transform;
+  }
+
+  .kit-popup {
+    &[data-starting-style],
+    &[data-ending-style] {
+      @apply opacity-0;
+      transform: scale(0.92) translateY(3px);
+    }
+  }
+
+  /* A positioner the kit shows and hides with `hidden`, and no
+     transition attributes. */
+  .kit-fade {
+    transition-property: opacity, display;
+    transition-behavior: allow-discrete;
+
+    &[hidden] {
+      @apply opacity-0;
+    }
+
+    @starting-style {
+      @apply opacity-0;
+    }
+  }
+
+  /* A popup drawn with plain elements, at rest until its tile plays. */
+  .kit-pop {
+    @apply absolute z-1 opacity-0;
+    transform: scale(0.92) translateY(3px);
+
+    [data-playing] & {
+      @apply opacity-100;
+      transform: none;
+    }
+  }
+
+  .kit-backdrop {
+    @apply absolute -inset-2;
+    transition-property: background-color;
+
+    /* The kit's backdrop, open while it is shown, or the drawn one
+       while its tile plays. */
+    &[data-open],
+    [data-playing] & {
+      background: rgb(0 0 0 / 0.3);
+    }
+
+    &[data-starting-style],
+    &[data-ending-style] {
+      background: transparent;
+    }
+  }
+
+  .kit-menu {
+    @apply grid gap-1 p-1;
+
+    .kit-bar {
+      @apply h-1;
+    }
+  }
+
+  .kit-list {
+    @apply grid min-w-(--anchor-width) gap-0.5 p-0.5 text-[0.5625rem] whitespace-nowrap;
+
+    [role="listbox"] {
+      @apply grid gap-0.5;
+    }
+
+    [role="option"] {
+      @apply flex justify-between gap-1 rounded-sm px-0.5;
+    }
+
+    [data-selected] {
+      @apply bg-muted;
+    }
+  }
+
+  /* One picture each. */
+
+  .kit-accordion,
+  .kit-collapsible {
+    @apply flex w-full flex-1 flex-col self-start pt-0.5;
+
+    button {
+      @apply flex w-full items-center justify-between py-0.5;
+    }
+  }
+
+  .kit-accordion-item + .kit-accordion-item {
+    @apply border-t border-border;
+  }
+
+  .kit-chevron {
+    @apply text-muted-foreground;
+    transition-property: transform, color;
+
+    [data-panel-open] > & {
+      @apply text-foreground;
+      transform: rotate(180deg);
+    }
+  }
+
+  .kit-panel {
+    @apply overflow-hidden;
+    height: var(--collapsible-panel-height);
+    transition-property: height, opacity;
+
+    &[data-starting-style],
+    &[data-ending-style] {
+      @apply opacity-0;
+      height: 0;
+    }
+  }
+
+  .kit-panel-body {
+    @apply grid gap-[3px] pt-0.5 pb-1;
+
+    .kit-bar {
+      @apply h-1;
+    }
+  }
+
+  .kit-collapsible {
+    @apply pt-1.5;
+
+    .kit-panel-body {
+      @apply gap-1 pt-1 pb-0;
+    }
+  }
+
+  .kit-dialog {
+    @apply absolute grid gap-1 p-1;
+    top: 50%;
+    left: 50%;
+    width: 56px;
+    margin: -14px 0 0 -28px;
+  }
+
+  .kit-actions {
+    @apply flex justify-end gap-1;
+  }
+
+  .kit-key {
+    @apply h-1.5 w-3 rounded-sm;
+    background: var(--kit-line);
+  }
+
+  .kit-key-danger {
+    background: var(--color-negative);
+  }
+
+
+  .kit-avatar {
+    @apply relative grid size-[26px] place-items-center overflow-hidden rounded-full bg-muted text-[0.5625rem] leading-none font-semibold;
+  }
+
+  .kit-avatar-img {
+    @apply absolute inset-0 size-full bg-accent object-cover;
+    transition: opacity 0.45s var(--kit-ease);
+
+    @starting-style {
+      @apply opacity-0;
+    }
+  }
+
+  .kit-checkbox,
+  .kit-radio {
+    @apply grid size-3 flex-none place-items-center rounded-[3px] border border-muted-foreground text-accent-foreground;
+    transition-property: background-color, border-color;
+
+    &[data-checked] {
+      @apply border-accent bg-accent;
+    }
+  }
+
+  .kit-tick {
+    @apply grid place-items-center;
+    transition-property: opacity;
+    transition-delay: inherit;
+
+    :not([data-checked]) > & {
+      @apply opacity-0;
+    }
+  }
+
+  .kit-checkbox-group {
+    @apply mx-auto;
+
+    .kit-checkbox {
+      &:nth-child(2) {
+        transition-delay: 0.08s;
+      }
+
+      &:nth-child(3) {
+        transition-delay: 0.16s;
+      }
+
+      &:nth-child(4) {
+        transition-delay: 0.24s;
+      }
+    }
+  }
+
+  .kit-combobox {
+    @apply gap-[3px] px-[3px];
+
+    input {
+      @apply w-0 min-w-0 flex-1 bg-transparent;
+    }
+  }
+
+  .kit-chip {
+    @apply inline-flex h-[12px] max-w-8 items-center overflow-hidden rounded-[2px] bg-muted px-1 text-[0.5rem] leading-none;
+    transition-property: max-width, padding, opacity;
+
+    @starting-style {
+      @apply max-w-0 px-0 opacity-0;
+    }
+  }
+
+  .kit-context-area {
+    @apply rounded-sm border border-dashed border-border;
+  }
+
+  /* The point the context menu opens at, pressed as it opens. */
+  .kit-pointer {
+    @apply absolute size-1.5 rounded-full bg-foreground;
+    left: 30%;
+    top: 24%;
+    transition-property: transform;
+
+    [data-playing] & {
+      transform: scale(0.6);
+    }
+  }
+
+  .kit-dropdown {
+    width: 56px;
+  }
+
+  .kit-context-area .kit-menu {
+    width: 40px;
+  }
+
+  .kit-viewport {
+    @apply absolute inset-0;
+  }
+
+  .kit-sheet {
+    @apply absolute -right-1 -bottom-2 -left-1 flex h-[44px] flex-col gap-1 rounded-t-md border-x border-t border-border bg-card px-2 pt-[5px];
+    transition-property: transform;
+
+    &::before {
+      @apply mx-auto mb-1 block h-0.5 w-4 flex-none rounded-full bg-muted-foreground;
+      content: "";
+    }
+
+    .kit-bar {
+      @apply h-1;
+    }
+
+    &[data-starting-style],
+    &[data-ending-style] {
+      transform: translateY(105%);
+    }
+  }
+
+  .kit-field {
+    @apply grid min-w-0 flex-1 gap-1;
+    grid-template-rows: auto auto 0.25rem;
+
+    .kit-input {
+      @apply h-4;
+    }
+  }
+
+  .kit-input[data-invalid] {
+    border-color: var(--color-negative);
+  }
+
+  .kit-form .kit-input[data-invalid] {
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-negative) 30%, transparent);
+  }
+
+  .kit-error {
+    @apply h-1 w-0 rounded-full;
+    background: var(--color-negative);
+    transition-property: width;
+
+    [data-playing] & {
+      @apply w-[55%];
+
+      @starting-style {
+        @apply w-0;
+      }
+    }
+  }
+
+  .kit-fieldset {
+    @apply m-0 grid min-w-0 flex-1 gap-1 rounded-sm border border-border p-1;
+    transition-property: opacity;
+
+    &[data-disabled] {
+      @apply opacity-35;
+    }
+
+    .kit-input {
+      @apply h-2.5;
+    }
+  }
+
+  .kit-form {
+    @apply flex flex-1 flex-col justify-center gap-1;
+
+    .kit-input {
+      @apply h-3 w-full;
+    }
+  }
+
+  .kit-typing-wrap {
+    @apply p-0;
+
+    [data-playing] & {
+      border-color: color-mix(in oklab, var(--color-accent) 55%, var(--color-border));
+    }
+  }
+
+  .kit-typing {
+    @apply size-full min-w-0 flex-1 bg-transparent px-1.5 text-inherit;
+
+    [data-playing] & {
+      animation: kit-type 0.8s steps(14) both;
+    }
+  }
+
+  .kit-menubar {
+    @apply flex flex-1 self-start;
+
+    button {
+      @apply flex h-4 items-center rounded-sm px-1;
+      transition-property: background-color;
+
+      &[data-popup-open] {
+        @apply bg-muted;
+      }
+    }
+
+    .kit-bar {
+      @apply h-1;
+    }
+  }
+
+  .kit-meter {
+    @apply flex flex-1;
+  }
+
+  [data-playing] .kit-meter:not(.kit-progress) .kit-fill {
+    background: var(--color-accent-text);
+  }
+
+  .kit-nav,
+  .kit-tabs {
+    @apply flex-1;
+
+    ul,
+    [role="tablist"] {
+      @apply relative m-0 flex list-none gap-1.5 p-0 pb-1.5;
+    }
+
+    a,
+    button {
+      @apply block;
+    }
+  }
+
+  .kit-nav {
+    ul {
+      @apply justify-center pb-0;
+    }
+
+    a {
+      @apply relative pb-1.5;
+
+      &::after {
+        @apply absolute right-0 bottom-0 left-0 h-0.5 bg-accent;
+        content: "";
+        transform: scaleX(0);
+        transition: transform 0.5s var(--kit-ease);
+      }
+
+      &[data-active]::after {
+        transform: none;
+      }
+    }
+  }
+
+  .kit-tabs [role="tablist"] {
+    @apply border-b border-border;
+  }
+
+  .kit-indicator {
+    @apply absolute -bottom-px h-0.5 bg-accent;
+    left: var(--active-tab-left);
+    width: var(--active-tab-width);
+    transition-property: left, width;
+  }
+
+  .kit-number {
+    @apply mx-auto;
+
+    .kit-input {
+      @apply justify-between font-mono;
+
+      input {
+        @apply w-5 bg-transparent text-center;
+      }
+    }
+  }
+
+  .kit-otp {
+    @apply mx-auto flex gap-[3px];
+
+    input {
+      @apply h-[18px] w-[13px] rounded-[3px] border border-border bg-transparent text-center font-mono text-[0.5625rem] text-transparent;
+      transition-property: color, border-color;
+    }
+
+    &[data-filled] input {
+      @apply border-accent text-foreground;
+    }
+
+    &[data-filled] input:nth-child(2) {
+      transition-delay: 0.15s;
+    }
+
+    &[data-filled] input:nth-child(3) {
+      transition-delay: 0.3s;
+    }
+
+    &[data-filled] input:nth-child(4) {
+      transition-delay: 0.45s;
+    }
+  }
+
+  .kit-popover {
+    @apply grid place-items-center p-[3px];
+    width: 50px;
+  }
+
+  .kit-tooltip {
+    @apply rounded-sm bg-foreground;
+    width: 48px;
+    height: 12px;
+  }
+
+  .kit-preview {
+    @apply flex items-center gap-1 p-[3px];
+    width: 64px;
+  }
+
+  .kit-thumb {
+    @apply size-2.5 rounded-sm bg-accent;
+  }
+
+  .kit-link {
+    @apply mb-1 self-start underline decoration-border underline-offset-2;
+    transition-property: color, text-decoration-color;
+
+    [data-playing] & {
+      @apply text-accent-text decoration-accent-text;
+    }
+  }
+
+  .kit-radios {
+    @apply mx-auto gap-2;
+  }
+
+  .kit-radio {
+    @apply rounded-full;
+
+    &[data-checked] {
+      @apply bg-transparent;
+    }
+
+    span {
+      @apply size-1.5 rounded-full bg-accent;
+      transition-property: transform, opacity;
+
+      &[data-starting-style],
+      &[data-ending-style] {
+        @apply opacity-0;
+        transform: scale(0);
+      }
+    }
+  }
+
+  .kit-scroll {
+    @apply absolute -top-2 right-0 -bottom-2 left-0 overflow-hidden;
+  }
+
+  .kit-scroll-area,
+  .kit-scroll-viewport {
+    @apply h-full;
+  }
+
+  .kit-scroll-content {
+    @apply grid gap-[3px] py-2;
+  }
+
+  .kit-scrollbar {
+    @apply absolute top-1.5 right-0 bottom-1.5 w-[3px];
+  }
+
+  .kit-scroll-thumb {
+    @apply w-full rounded-full bg-muted-foreground;
+    height: var(--scroll-area-thumb-height);
+  }
+
+  .kit-virtual {
+    @apply overflow-y-scroll;
+    scrollbar-width: none;
+  }
+
+  .kit-rows {
+    @apply mt-1.5 font-mono text-[0.5rem] leading-none text-muted-foreground;
+    font-feature-settings: normal;
+    transition: none;
+
+    div {
+      @apply flex h-[12px] items-center gap-1;
+      transition: none;
+    }
+  }
+
+  .kit-virtual-grid {
+    @apply overflow-x-scroll;
+  }
+
+  .kit-cells {
+    @apply mt-1.5 font-mono text-[0.5rem] leading-none text-muted-foreground;
+    font-feature-settings: normal;
+
+    [role="cell"] {
+      @apply flex items-center;
+    }
+  }
+
+  .kit-select {
+    @apply justify-between;
+  }
+
+  .kit-separator {
+    @apply h-px;
+    background: var(--color-border);
+    transform: scaleX(0.15);
+    transition-property: transform, background-color;
+
+    [data-playing] & {
+      background: var(--color-muted-foreground);
+      transform: none;
+    }
+  }
+
+  .kit-slider {
+    @apply flex-1;
+  }
+
+  .kit-slider .kit-track {
+    @apply h-1 overflow-visible;
+  }
+
+  .kit-slider .kit-fill {
+    @apply absolute top-0 h-full;
+    left: var(--slider-indicator-start);
+    width: var(--slider-indicator-size);
+  }
+
+  .kit-slider .kit-thumb {
+    @apply absolute top-1/2 size-[11px] rounded-full bg-foreground;
+    left: var(--slider-thumb-position);
+    translate: -50% -50%;
+    transition-property: left;
+    transition-duration: 1.2s !important;
+
+    input {
+      @apply sr-only;
+    }
+  }
+
+  .kit-switch {
+    @apply relative mx-auto h-4 w-7 flex-none rounded-full border border-border bg-muted;
+    transition-property: background-color, border-color;
+
+    span {
+      @apply absolute top-px left-px size-3 rounded-full bg-foreground;
+      transition-property: transform, background-color;
+    }
+
+    &[data-checked] {
+      @apply border-accent bg-accent;
+
+      span {
+        @apply translate-x-3 bg-accent-foreground;
+      }
+    }
+  }
+
+  .kit-toasts {
+    @apply absolute -right-0.5 -bottom-0.5;
+  }
+
+  .kit-toast {
+    @apply flex h-[18px] w-[66px] items-center gap-1 rounded-sm bg-foreground px-1;
+    transition-property: transform, opacity;
+
+    i {
+      @apply size-1.5 rounded-full bg-positive;
+    }
+
+    span {
+      @apply h-1 flex-1 rounded-sm bg-background opacity-50;
+    }
+
+    &[data-starting-style],
+    &[data-ending-style] {
+      @apply opacity-0;
+      transform: translateX(calc(100% + 12px));
+    }
+  }
+
+  .kit-toggle {
+    &:first-child {
+      @apply font-bold;
+    }
+
+    &:last-child {
+      @apply italic;
+    }
+
+    &[data-pressed] {
+      @apply border-accent bg-accent text-accent-foreground;
+    }
+  }
+
+  .kit-toggle-late {
+    transition-delay: 0.2s;
+  }
+
+  .kit-segments {
+    @apply relative mx-auto flex rounded-sm border border-border;
+
+    button {
+      @apply grid h-4 w-[18px] place-items-center rounded-[3px] text-[0.5625rem] leading-none;
+      transition-property: background-color, color, box-shadow;
+    }
+
+    button[data-pressed] {
+      @apply bg-accent text-accent-foreground;
+    }
+  }
+
+  .kit-toolbar {
+    @apply border-transparent;
+
+    [data-playing] & button:nth-child(3) {
+      box-shadow: inset 0 0 0 1.5px var(--color-accent);
+    }
+  }
+
+  .kit-direction {
+    @apply flex-1;
+  }
+
+  .kit-arrow {
+    @apply inline-block text-[0.625rem];
+    transition-property: transform;
+
+    [dir="rtl"] & {
+      transform: scaleX(-1);
+    }
+  }
+
+  /* The anchor and the box sit where `Positioning.place` puts them,
+     inside a box as big as the boundary it was given. */
+  .kit-positioning {
+    @apply relative mx-auto;
+  }
+
+  .kit-anchor,
+  .kit-floating {
+    @apply absolute h-2.5 rounded-sm;
+    transition-property: left, top;
+  }
+
+  .kit-anchor {
+    @apply w-[18px] bg-accent;
+  }
+
+  .kit-floating {
+    @apply w-9 border border-border bg-card;
+  }
+
+  .kit-edge {
+    @apply absolute right-0 bottom-0 left-0 h-px opacity-0;
+    background: var(--color-negative);
+    transition-property: opacity;
+
+    [data-flipped] > & {
+      @apply opacity-70;
+    }
+  }
+
+  .kit-keyboard {
+    @apply -inset-2 px-2;
+
+    .kit-input {
+      @apply h-3.5 flex-none;
+      transition-property: transform;
+
+      [data-playing] & {
+        transform: translateY(-12px);
+      }
+    }
+  }
+
+  .kit-caret {
+    @apply inline-block h-2 w-px bg-foreground;
+    animation: kit-blink 1s steps(1) infinite;
+  }
+
+  /* The keyboard's height is the share of the screen `step` says it
+     covers. */
+  .kit-keys {
+    @apply absolute right-0 bottom-0 left-0 overflow-hidden bg-muted;
+    transition-property: height;
+
+    div {
+      @apply grid grid-cols-6 gap-1 p-1.5;
+    }
+
+    span {
+      @apply h-1.5 rounded-[1px] bg-background;
+    }
+  }
+
+  .kit-calendar {
+    @apply flex flex-1 flex-col gap-1;
+  }
+
+  .kit-calendar-head {
+    @apply flex items-center justify-between gap-1;
+
+    .kit-bar {
+      @apply h-1;
+    }
+  }
+
+  .kit-calendar-nav {
+    @apply flex gap-1 text-[0.5rem] leading-none text-muted-foreground;
+  }
+
+  .kit-calendar-grid {
+    @apply w-full border-separate border-spacing-[2px];
+
+    td {
+      @apply p-0 text-center;
+    }
+
+    button {
+      @apply block h-[5px] w-full rounded-[1px];
+      background: var(--kit-line);
+      transition-property: background-color, opacity;
+
+      &[data-outside-month] {
+        @apply opacity-25;
+      }
+
+      &[data-in-range] {
+        background: color-mix(in oklab, var(--color-accent) 32%, transparent);
+      }
+
+      &[data-selected],
+      &[data-range-start],
+      &[data-range-end] {
+        background: var(--color-accent);
+      }
+    }
+  }
+
+  .kit-datepicker-input {
+    @apply justify-between gap-1 pr-1;
+
+    input {
+      @apply w-0 min-w-0 flex-1 bg-transparent font-mono text-[0.5rem] text-foreground;
+    }
+
+    button {
+      @apply flex-none text-[0.5625rem] leading-none text-muted-foreground;
+    }
+  }
+
+  .kit-calendar-popup {
+    @apply w-[78px] p-1;
+  }
+
+  .kit-file-drop {
+    @apply relative flex flex-1 flex-col items-center justify-center gap-1 rounded-sm border border-dashed border-border py-1.5;
+    transition-property: border-color, background-color;
+
+    [data-playing] & {
+      @apply border-accent;
+      background: color-mix(in oklab, var(--color-accent) 8%, transparent);
+    }
+  }
+
+  .kit-file-chip {
+    @apply h-2.5 w-3.5 rounded-[2px] border border-border bg-background;
+    transform: translateY(-3px) scale(0.92);
+    transition-property: transform, border-color, background-color;
+
+    [data-playing] & {
+      @apply border-accent bg-accent;
+      transform: translateY(1px) scale(1);
+    }
+  }
+
+  .kit-file-trigger {
+    @apply flex items-center justify-center;
+
+    .kit-bar {
+      @apply h-1;
+    }
+  }
+
+  .kit-sortable-wrap {
+    @apply flex flex-1;
+  }
+
+  .kit-sortable {
+    @apply m-0 flex flex-1 list-none flex-col justify-center gap-1 p-0;
+  }
+
+  .kit-sortable-item {
+    @apply flex items-center gap-1.5 rounded-[3px] border border-border bg-background px-1 py-px;
+    transition-property: transform, box-shadow;
+
+    &:has(.kit-bar-accent) {
+      @apply z-1;
+
+      [data-playing] & {
+        box-shadow: 0 3px 8px -4px rgb(0 0 0 / 0.4);
+      }
+    }
+
+    .kit-bar {
+      @apply h-1;
+    }
+  }
+
+  .kit-grip {
+    @apply h-2 w-1.5 flex-none;
+    background-image: radial-gradient(var(--color-muted-foreground) 0.7px, transparent 0.7px);
+    background-size: 3px 3px;
+  }
+
+  .kit-keycap {
+    @apply inline-flex h-3.5 min-w-3.5 flex-none items-center justify-center rounded-[3px] border border-border-strong bg-background px-1 font-mono text-[0.5rem] leading-none text-muted-foreground;
+    font-feature-settings: normal;
+    transition-property: transform, border-color, color;
+
+    [data-playing] & {
+      @apply border-accent text-accent-text;
+      transform: translateY(1px);
+    }
+  }
+
+  .kit-dismissal {
+    @apply relative flex flex-1 items-end justify-end self-stretch;
+  }
+
+  .kit-layer {
+    @apply absolute flex flex-col gap-1 rounded-sm border border-border bg-background p-1;
+    transition-property: opacity, transform, border-color;
+
+    .kit-bar {
+      @apply h-1;
+    }
+  }
+
+  .kit-layer-back {
+    @apply top-0.5 left-0 w-12;
+  }
+
+  .kit-layer-front {
+    @apply top-3 left-3 w-12 border-accent bg-card;
+    box-shadow: 0 4px 10px -6px rgb(0 0 0 / 0.45);
+
+    [data-playing] & {
+      @apply opacity-0;
+      transform: translateY(-4px) scale(0.94);
+    }
+  }
+
+  .kit-swipe {
+    @apply flex flex-1 items-center self-stretch overflow-hidden;
+  }
+
+  .kit-swipe-row {
+    @apply flex flex-1 flex-col gap-1 rounded-sm border border-accent bg-card p-1;
+    transition-property: opacity, transform;
+
+    .kit-bar {
+      @apply h-1;
+    }
+
+    [data-playing] & {
+      @apply opacity-0;
+      transform: translateX(110%);
+    }
+  }
+
+  .kit-list-nav,
+  .kit-typeahead {
+    @apply flex flex-1 items-center gap-1.5;
+  }
+
+  .kit-list-nav-rows,
+  .kit-typeahead-rows {
+    @apply flex min-w-0 flex-1 flex-col gap-0.5;
+  }
+
+  .kit-list-nav-row {
+    @apply flex items-center rounded-[2px] px-1 py-[3px];
+    transition-property: background-color, opacity;
+
+    .kit-bar {
+      @apply h-1;
+    }
+
+    &[data-disabled] {
+      @apply opacity-30;
+    }
+
+    &[data-active] {
+      @apply bg-muted;
+    }
+  }
+
+  .kit-typeahead-row {
+    @apply truncate rounded-[2px] px-1 py-px text-[0.5rem] leading-tight text-muted-foreground;
+    transition-property: background-color, color;
+
+    &[data-matched] {
+      @apply bg-accent text-accent-foreground;
+    }
+  }
+}
+
+@keyframes kit-type {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes kit-blink {
+  50% {
+    opacity: 0;
+  }
+}

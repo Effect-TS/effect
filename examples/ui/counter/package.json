@@ -1,0 +1,19 @@
+{
+  "name": "counter",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "scripts": {
+    "dev": "vite"
+  },
+  "dependencies": {
+    "effect": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/ui-devtools": "workspace:*",
+    "@effect/vitest": "workspace:*",
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.0"
+  }
+}

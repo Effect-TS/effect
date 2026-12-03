@@ -1803,19 +1803,11 @@ export const transform: {
         )
     )
     if (options?.initialValueTarget) {
-      ;(atom as Mutable<Atom<B>>).initialValueTarget = getInitialValueTarget(options.initialValueTarget)
+      ;(atom as Mutable<Atom<B>>).initialValueTarget = options.initialValueTarget
     }
     return atom
   }) as any
 )
-
-const getInitialValueTarget = <A>(atom: Atom<A>): Atom<A> => {
-  let target = atom
-  while (target.initialValueTarget) {
-    target = target.initialValueTarget
-  }
-  return target
-}
 
 /**
  * Maps the current value of an atom with a pure function.
@@ -2755,18 +2747,36 @@ export const serializable: {
 export const ServerValueTypeId = "~effect-atom/atom/Atom/ServerValue" as const
 
 /**
+ * Context passed to `withServerValue` callbacks for reading atoms and
+ * inspecting the target `AtomRegistry`.
+ *
+ * @stability unstable
+ * @category context
+ * @since 4.2.0
+ */
+export interface ServerValueContext {
+  <A>(atom: Atom<A>): A
+  readonly registry: Registry.AtomRegistry
+}
+
+/**
  * Sets the value of an Atom when read on the server.
+ *
+ * **Details**
+ *
+ * The callback receives `get` to read atoms, `get.registry` to inspect the
+ * registry, and `self`, the atom being read.
  *
  * @stability unstable
  * @category transforming
  * @since 4.0.0
  */
 export const withServerValue: {
-  <A extends Atom<any>>(read: (get: <A>(atom: Atom<A>) => A) => Type<A>): (self: A) => A
-  <A extends Atom<any>>(self: A, read: (get: <A>(atom: Atom<A>) => A) => Type<A>): A
+  <A extends Atom<any>>(read: (get: ServerValueContext, self: A) => Type<A>): (self: A) => A
+  <A extends Atom<any>>(self: A, read: (get: ServerValueContext, self: A) => Type<A>): A
 } = dual(
   2,
-  <A extends Atom<any>>(self: A, read: (get: <A>(atom: Atom<A>) => A) => Type<A>): A =>
+  <A extends Atom<any>>(self: A, read: (get: ServerValueContext, self: A) => Type<A>): A =>
     Object.assign(Object.create(Object.getPrototypeOf(self)), {
       ...self,
       [ServerValueTypeId]: read
@@ -2801,8 +2811,9 @@ export const getServerValue: {
   <A>(self: Atom<A>, registry: Registry.AtomRegistry): A
 } = dual(
   2,
-  <A>(self: Atom<A>, registry: Registry.AtomRegistry): A =>
-    ServerValueTypeId in self
-      ? (self as any)[ServerValueTypeId]((atom: Atom<any>) => registry.get(atom))
-      : registry.get(self)
+  <A>(self: Atom<A>, registry: Registry.AtomRegistry): A => {
+    if (!(ServerValueTypeId in self)) return registry.get(self)
+    const get: ServerValueContext = Object.assign(<A>(atom: Atom<A>) => registry.get(atom), { registry })
+    return (self as any)[ServerValueTypeId](get, self)
+  }
 )

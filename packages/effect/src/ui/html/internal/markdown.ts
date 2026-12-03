@@ -21,6 +21,30 @@ export interface Options {
     | undefined
 }
 
+const frontmatterFence = /^---[ \t]*$/
+
+/**
+ * The caller must strip any leading BOM before splitting frontmatter.
+ *
+ * @internal
+ */
+export const splitFrontmatter = (
+  source: string
+): { readonly lines: Array<string>; readonly body: string } | undefined => {
+  const lines = source.split(/\r\n|\n|\r/)
+  if (!frontmatterFence.test(lines[0])) {
+    return undefined
+  }
+  const end = lines.findIndex((line, index) => index > 0 && frontmatterFence.test(line))
+  if (end === -1) {
+    return undefined
+  }
+  return {
+    lines: lines.slice(1, end),
+    body: "\n".repeat(end + 1) + lines.slice(end + 1).join("\n")
+  }
+}
+
 const guidance = {
   yaml:
     "Frontmatter is not supported without a `frontmatter` schema in the Markdown options. Pass one to enable it, or keep document metadata in application code.",

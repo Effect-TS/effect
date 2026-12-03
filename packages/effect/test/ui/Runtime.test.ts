@@ -4016,6 +4016,89 @@ describe("Runtime", () => {
       )
     })
 
+    it.effect("socket replaces cyclic Schema.Any values with a placeholder before capping or sending a batch", () =>
+      Effect.scoped(Effect.gen(function*() {
+        const sent: Array<MessageLog.Wire> = []
+        const ws = Layer.succeed(Socket.WebSocketConstructor, () => ({
+          readyState: 1,
+          addEventListener() {},
+          removeEventListener() {},
+          close() {},
+          send(data) {
+            sent.push(Schema.decodeUnknownSync(MessageLog.Wire)(JSON.parse(String(data))))
+          }
+        }))
+        const Editor = Component.define({
+          name: "Editor",
+          props: Schema.Struct({ label: Schema.String, handle: Schema.Any }),
+          model: Schema.Struct({ handle: Schema.Any }),
+          message: Schema.Never
+        }).make({
+          init: ($) => ({ handle: $.props.handle }),
+          update: ($) => $.model,
+          view: (h) => h.text("editor")
+        })
+        const context = yield* Layer.build(
+          MessageLog.socket("ws://log", { maxEntryBytes: 1_000 }).pipe(Layer.provide(ws))
+        )
+        const log = Context.get(context, MessageLog.MessageLog)
+        yield* TestClock.adjust(10)
+
+        const handle: Record<string, unknown> = { kind: "view", ["__proto__"]: "keep" }
+        const error = Object.assign(new Error("x"), { message: handle })
+        Object.defineProperty(error, "name", {
+          get: () => {
+            throw new Error("boom")
+          }
+        })
+        handle.error = error
+        handle.self = handle
+        log.record({
+          _tag: "Mounted",
+          seq: 1,
+          at: 0,
+          session: "s",
+          path: "/Editor",
+          instance: 1,
+          component: Editor,
+          props: { label: "main", handle },
+          model: { handle },
+          commands: [],
+          events: [],
+          adopted: false
+        })
+        log.record({
+          _tag: "SessionStarted",
+          seq: 2,
+          at: 1,
+          session: "s",
+          app: "after"
+        })
+        yield* TestClock.adjust(10)
+        yield* Effect.yieldNow
+        yield* Effect.yieldNow
+
+        const sanitized = {
+          kind: "view",
+          ["__proto__"]: "keep",
+          error: {
+            name: { "~unserialisable": "encode" },
+            message: { "~unserialisable": "cycle" }
+          },
+          self: { "~unserialisable": "cycle" }
+        }
+        assert.deepStrictEqual(sent.map((frame) => frame._tag), [
+          "Hello",
+          "Mounted",
+          "SessionStarted"
+        ])
+        const mounted = sent[1] as Extract<MessageLog.Wire, { _tag: "Mounted" }>
+        assert.deepStrictEqual(mounted.props, { label: "main", handle: sanitized })
+        assert.deepStrictEqual(mounted.model, { handle: sanitized })
+        const after = sent[2] as Extract<MessageLog.Wire, { _tag: "SessionStarted" }>
+        assert.deepStrictEqual([after.seq, after.app], [2, "after"])
+      })).pipe(Effect.provide(Logger.layer([]))))
+
     it.effect("makeEncoded queues on record, batches as Wire frames, recovers when onBatch dies, and drops after its Scope", () =>
       Effect.gen(function*() {
         const batches: Array<ReadonlyArray<MessageLog.WireEntry>> = []

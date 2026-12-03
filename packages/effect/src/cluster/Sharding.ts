@@ -1671,7 +1671,6 @@ const make = Effect.gen(function*() {
         })
       )
       const client = yield* RpcClient.makeNoSerialization(entity.protocol, {
-        spanPrefix: `${entity.type}.client`,
         disableTracing: !Context.get(entity.protocol.annotations, ClusterSchema.ClientTracingEnabled),
         supportsAck: true,
         generateRequestId: () => snowflakeGen.nextUnsafe() as any,

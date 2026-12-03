@@ -118,6 +118,21 @@ const above = (
 
 const nearest = (inst: Inst, key: Component.SharedKey.Any) => above(inst, (owner) => keyOf(definitionOf(owner)) === key)
 
+/**
+ * Reads the nearest shared owner's value at or above `inst`, or returns `undefined` if none exists.
+ *
+ * @internal
+ */
+export const peek = (
+  inst: Inst,
+  key: Component.SharedKey.Any
+): { readonly value: unknown } | undefined => {
+  const owner = inst.owning !== undefined && !inst.closed && keyOf(definitionOf(inst)) === key
+    ? inst
+    : nearest(inst, key)
+  return owner === undefined ? undefined : { value: (owner.owning as Owning).value }
+}
+
 const absent = (inst: Inst, key: Component.SharedKey.Any): string => {
   const other = above(inst, (owner) => definitionOf(owner).name === key.name)
   return other === undefined

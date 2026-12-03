@@ -155,7 +155,7 @@ export const share: {
     {},
     (registry) => registry.refresh(atom)
   )
-  const key = keyFor(name, options.schema, () => atom)
+  const key = keyFor(name, options.schema, () => atom, () => atom)
   key.atom = atom
   key.refresh = () => Refresh.make()
   if (Atom.isWritable(atom)) {
@@ -313,41 +313,53 @@ export const family: {
     }
     return at.atom
   }
-  const key = keyFor(name, options.schema, (reader) => {
-    let at = picks.get(reader)
-    if (at === undefined) {
-      const entries = Object.values(
-        (reader.component as unknown as Component.Any).definition.reads!
-      ).filter((
-        entry
-      ) => entry === key || (entry as { owner?: unknown }).owner === key)
-      if (entries.length > 1) {
-        return failed(
-          reader,
-          new Error(
-            reader.path + " reads " + name +
-              " twice. A reader picks one member of a family: share the Atom.family again under another name to read a second"
-          )
+  const twice = (reader: string) =>
+    new Error(
+      reader + " reads " + name +
+        " twice. A reader picks one member of a family: share the Atom.family again under another name to read a second"
+    )
+  const entriesOf = (definition: Component.Definition.Any) =>
+    Object.values(definition.reads!).filter((
+      entry
+    ) => entry === key || (entry as { owner?: unknown }).owner === key)
+  const key = keyFor(
+    name,
+    options.schema,
+    (reader) => {
+      let at = picks.get(reader)
+      if (at === undefined) {
+        const entries = entriesOf(
+          (reader.component as unknown as Component.Any).definition
         )
-      }
-      picks.set(
-        reader,
-        at = {
-          select: (entries[0] as any).select,
-          model: undefined,
-          props: undefined,
-          atom: undefined
+        if (entries.length > 1) {
+          return failed(reader, twice(reader.path))
         }
-      )
-      const before = reader.reselect
-      reader.reselect = () => {
-        before?.()
-        const was = at!.atom
-        if (pick(reader, at!) !== was) sharedRun.rebind(reader)
+        picks.set(
+          reader,
+          at = {
+            select: (entries[0] as any).select,
+            model: undefined,
+            props: undefined,
+            atom: undefined
+          }
+        )
+        const before = reader.reselect
+        reader.reselect = () => {
+          before?.()
+          const was = at!.atom
+          if (pick(reader, at!) !== was) sharedRun.rebind(reader)
+        }
       }
+      return pick(reader, at)
+    },
+    (definition, model, props) => {
+      const entries = entriesOf(definition)
+      if (entries.length > 1) {
+        throw twice(definition.name)
+      }
+      return family((entries[0] as any).select(model, props))
     }
-    return pick(reader, at)
-  })
+  )
   key.family = family
   key.set = (arg: unknown, value: unknown) => SetAtom.make({ arg, value })
   key.refresh = (arg: unknown) => Refresh.make({ arg })
@@ -376,7 +388,12 @@ const write = (
 const keyFor = (
   name: string,
   schema: Schema.Codec<any, any> | undefined,
-  atomOf: (reader: Kernel.Instance) => Atom.Atom<any> | undefined
+  atomOf: (reader: Kernel.Instance) => Atom.Atom<any> | undefined,
+  peekAtom: (
+    definition: Component.Definition.Any,
+    model: unknown,
+    props: unknown
+  ) => Atom.Atom<any>
 ): Component.SharedKey.Any & Record<string, unknown> => {
   // One owner per tree, registry and Atom, kept while it has a reader.
   const owners = new WeakMap<
@@ -387,6 +404,11 @@ const keyFor = (
     name,
     sharesSchema: schema,
     receives: Schema.Never,
+    "~peek": (context, definition, model, props) => {
+      const registry = Context.getOrUndefined(context, AtomRegistry.AtomRegistry)
+      if (registry === undefined) return undefined
+      return { value: registry.get(peekAtom(definition, model, props)) }
+    },
     "~owner": (reader) => {
       const atom = atomOf(reader)
       if (atom === undefined) return undefined
