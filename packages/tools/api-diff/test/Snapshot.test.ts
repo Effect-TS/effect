@@ -144,7 +144,7 @@ export declare namespace Bad {
       assert(failure.diagnostics.some((diagnostic) => diagnostic.code === "unsupported-public-declaration"))
     }).pipe(Effect.provide(MainLayer)))
 
-  it.effect("skips type-only entrypoints that declare ambient modules", () =>
+  it.effect("skips script entrypoints that only declare ambient modules", () =>
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem
       const snapshotter = yield* Snapshotter

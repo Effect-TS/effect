@@ -798,8 +798,8 @@ const extractSnapshot = (
     if (source !== undefined && !ts.isExternalModule(source)) {
       continue
     }
-    const symbol = source === undefined ? undefined : checker.getSymbolAtLocation(source)
-    if (source === undefined || symbol === undefined) {
+    const symbol = source && checker.getSymbolAtLocation(source)
+    if (symbol === undefined) {
       diagnostics.push({
         code: "missing-module-symbol",
         message: `Could not load module symbol for ${entrypoint.module}`,

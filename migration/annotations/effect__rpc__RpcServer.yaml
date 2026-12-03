@@ -54,4 +54,4 @@
   note: "Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd."
 "@effect/rpc/RpcServer#makeProtocolStdio":
   replacement: "RpcServer.makeProtocolStdio"
-  note: "Stdin and stdout now come from the Stdio service instead of options. Call it with no arguments, or pass onStdinEnd."
+  note: "Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd."

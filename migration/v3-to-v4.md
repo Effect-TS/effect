@@ -5486,7 +5486,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `Command.make` -> `Command.make`: Use the redesigned constructor with one nested config object of Argument and Flag values.
 
-- `Command.prompt` -> `Command.make(name, {}, () => Effect.flatMap(prompt, handler))`: The prompt-only constructor was removed. A v4 Prompt is an Effect, so run it in the handler of a command without flags or arguments, or use Flag.withFallbackPrompt to prompt only for a missing flag.
+- `Command.prompt` -> `Command.make(name, {}, () => Effect.flatMap(prompt, handler))`: Removed. A v4 Prompt is an Effect, so run it in the handler of a command without flags or arguments, or use Flag.withFallbackPrompt to prompt only for a missing flag.
 
 - `Command.run` -> `Command.runWith`: Use runWith for the v3-style function that accepts an argv array; use run to read arguments from Stdio.
 
@@ -5558,7 +5558,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `ConfigFile.ConfigFileError` -> `ConfigProvider.SourceError`: Use the general source error when implementing a custom file-backed provider.
 
-- `ConfigFile.Kind` -> `none`: V4 does not enumerate config file formats. Parse the file with a parser from effect/encoding, such as Yaml, Toml or Ini, or with JSON.parse, and pass the parsed value to ConfigProvider.fromUnknown. Yaml.parse and Toml.parse return a Result, so unwrap it first, for example with Effect.fromResult.
+- `ConfigFile.Kind` -> `none`: V4 has no format enum. Parse the file with JSON.parse or an effect/encoding parser such as Yaml, Toml or Ini, and pass the value to ConfigProvider.fromUnknown. Yaml.parse and Toml.parse return a Result, so unwrap it first, for example with Effect.fromResult.
 
 - `ConfigFile.layer` -> `ConfigProvider.layerAdd(customProviderEffect)`: Build the provider explicitly and add it as fallback to preserve the v3 composition order.
 
@@ -8166,7 +8166,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcServer.makeProtocolHttpRouter` -> `effect/rpc/RpcServer#makeProtocolHttp`: The separate router constructor was unified with makeProtocolHttp.
 
-- `RpcServer.makeProtocolStdio` -> `RpcServer.makeProtocolStdio`: Stdin and stdout now come from the Stdio service instead of options. Call it with no arguments, or pass onStdinEnd.
+- `RpcServer.makeProtocolStdio` -> `RpcServer.makeProtocolStdio`: Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd.
 
 - `RpcServer.makeProtocolWebsocketRouter` -> `effect/rpc/RpcServer#makeProtocolWebsocket`: Renamed after the HTTP router services were unified.
 
@@ -8342,7 +8342,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `Model.DateTimeFromDate` -> `effect/Schema#DateTimeUtcFromDate`: Moved to core Schema and retains Date to DateTime.Utc conversion.
 
-- `Model.Field` -> `effect/schema/Model#Field`: Retained after moving the model variant helpers into core Effect's unstable schema package; the variant keys are unchanged.
+- `Model.Field` -> `effect/schema/Model#Field`: Moved with the model variant helpers; the variant keys are unchanged.
 
 - `Model.Generated` -> `effect/schema/Model#GeneratedByDb`: Renamed and now read-only, with select and json variants only. Use Model.Field with select, update, and json to preserve writable v3 behavior.
 
@@ -11730,7 +11730,7 @@ FastCheck.uuid({ version: 4 })
 
 - `FiberRefsPatch.FiberRefsPatch` -> `none`: The patch data type was removed with FiberRefs; construct or merge Context values directly.
 
-- `FiberRefsPatch.Update` -> `Context.add`: FiberRefsPatch was removed along with Differ-based FiberRef updates; compute the new value and set it with Context.add.
+- `FiberRefsPatch.Update` -> `Context.add`: FiberRefsPatch was removed; compute the new value and set it with Context.add.
 
 - `FiberRefsPatch.combine` -> `Context.merge`: FiberRefsPatch was removed; merge the resulting Context values instead of combining patches.
 
