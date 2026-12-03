@@ -771,8 +771,8 @@ export interface Root<out Model, in Msg, out Events, in Props = never> {
    */
   readonly entry: <R extends Query.Query.Any>(
     read: R,
-    args: Query.Query.Args<R>
-  ) => TestQuery.Entry<Query.Query.Success<R>, Query.Query.Error<R>> | undefined
+    args: Query.Args<R>
+  ) => TestQuery.Entry<Query.Success<R>, Query.Error<R>> | undefined
   /**
    * The head the tree's last fold computed, in the root vocabulary's form,
    * whether or not the host applies it. Name the form to read it, such as

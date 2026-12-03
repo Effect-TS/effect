@@ -139,8 +139,8 @@ export interface TestQuery {
   /** The entry of a query and arguments, or `undefined` when the cache has none. */
   readonly entry: <R extends Query.Query.Any>(
     read: R,
-    args: Query.Query.Args<R>
-  ) => Entry<Query.Query.Success<R>, Query.Query.Error<R>> | undefined
+    args: Query.Args<R>
+  ) => Entry<Query.Success<R>, Query.Error<R>> | undefined
   /** The problems reported and not yet taken. */
   readonly problems: () => ReadonlyArray<Query.Problem.Any>
   /** Takes every reported problem with this tag. Throws when there is none. */
@@ -305,9 +305,9 @@ export const fetches: Effect.Effect<ReadonlyArray<Fetch>, never, TestQuery> = Te
  */
 export const entry = <R extends Query.Query.Any>(
   read: R,
-  args: Query.Query.Args<R>
+  args: Query.Args<R>
 ): Effect.Effect<
-  Entry<Query.Query.Success<R>, Query.Query.Error<R>> | undefined,
+  Entry<Query.Success<R>, Query.Error<R>> | undefined,
   never,
   TestQuery
 > => TestQuery.useSync((query) => query.entry(read, args))

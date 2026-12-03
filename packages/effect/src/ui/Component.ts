@@ -2458,8 +2458,8 @@ type ServiceOf<D> = D extends { readonly query: { readonly Identifier: infer Sel
  */
 export type QueryResultOf<D> = D extends QueryMany<infer R> ? KeyedResults<R>
   : D extends QueryOne<infer R> ?
-    R extends Query.InfiniteQuery.Any ? AsyncResult.AsyncResult<InfiniteData<R>, Query.Query.Error<R>>
-    : AsyncResult.AsyncResult<Query.Query.Success<R>, Query.Query.Error<R>>
+    R extends Query.InfiniteQuery.Any ? AsyncResult.AsyncResult<InfiniteData<R>, Query.Error<R>>
+    : Query.Result<R>
   : never
 
 /**
@@ -2478,7 +2478,7 @@ export type QueryResultOf<D> = D extends QueryMany<infer R> ? KeyedResults<R>
 export interface InfiniteData<R extends Query.InfiniteQuery.Any> {
   readonly items: ReadonlyArray<Query.InfiniteQuery.Item<R>>
   readonly pages: ReadonlyArray<Query.InfiniteQuery.Page<R>>
-  readonly more: Query.More<Query.Query.Error<R>>
+  readonly more: Query.More<Query.Error<R>>
 }
 
 /**
@@ -2491,11 +2491,8 @@ export interface InfiniteData<R extends Query.InfiniteQuery.Any> {
  * @since 4.2.0
  */
 export interface KeyedEntry<R extends Query.Query.Any> {
-  readonly args: Query.Query.Args<R>
-  readonly result: AsyncResult.AsyncResult<
-    Query.Query.Success<R>,
-    Query.Query.Error<R>
-  >
+  readonly args: Query.Args<R>
+  readonly result: Query.Result<R>
   readonly patched: boolean
 }
 
@@ -2514,7 +2511,7 @@ export interface KeyedEntry<R extends Query.Query.Any> {
  * @since 4.2.0
  */
 export interface KeyedResults<R extends Query.Query.Any> extends ReadonlyArray<KeyedEntry<R>> {
-  readonly get: (args: Query.Query.Args<R>) => Option.Option<KeyedEntry<R>>
+  readonly get: (args: Query.Args<R>) => Option.Option<KeyedEntry<R>>
 }
 
 /**
@@ -2526,11 +2523,8 @@ export interface KeyedResults<R extends Query.Query.Any> extends ReadonlyArray<K
  * @since 4.2.0
  */
 export interface KeyedChange<R extends Query.Query.Any> {
-  readonly args: Query.Query.Args<R>
-  readonly result: AsyncResult.AsyncResult<
-    Query.Query.Success<R>,
-    Query.Query.Error<R>
-  >
+  readonly args: Query.Args<R>
+  readonly result: Query.Result<R>
 }
 
 /**
@@ -2542,8 +2536,8 @@ export interface KeyedChange<R extends Query.Query.Any> {
  * @category utility types
  * @since 4.2.0
  */
-export type ArgsFor<S, M> = M extends Query.Query.Any ? ReadonlyArray<Query.Query.Args<M>>
-  : Query.Query.Args<S> | undefined
+export type ArgsFor<S, M> = M extends Query.Query.Any ? ReadonlyArray<Query.Args<M>>
+  : Query.Args<S> | undefined
 
 /**
  * A query's `onChange`: a `query` entry's gets its result as `h.queries` opens it,

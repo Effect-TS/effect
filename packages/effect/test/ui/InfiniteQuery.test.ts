@@ -124,7 +124,7 @@ const pagesLog = Effect.map(
 
 const moreOf = <R extends Query.Query.Any>(
   read: R,
-  args: Query.Query.Args<R>
+  args: Query.Args<R>
 ) =>
   Effect.map(TestQuery.entry(read, args), (entry) => {
     const more = entry?.more
