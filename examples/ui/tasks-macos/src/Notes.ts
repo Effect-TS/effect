@@ -82,8 +82,7 @@ export const task = (
   due: string | null = null
 ): Task => ({ id, text, done, due })
 
-// Due dates are relative to the day the app starts, so Today and Upcoming
-// always have something in them.
+// Seed due dates relative to launch day so Today and Upcoming start with tasks.
 export const seed = (today: Date): ReadonlyArray<Note> => [
   note({
     id: "naples",

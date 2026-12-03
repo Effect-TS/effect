@@ -1,5 +1,3 @@
-// A three-pane notes app: notebooks and tags, the tasks of the notes they
-// select, and the open note.
 import {
   AppState,
   Button,
@@ -88,7 +86,7 @@ const color = {
   fill: "rgba(255,255,255,0.08)"
 }
 
-// The height of the window's title bar row, which the traffic lights sit in.
+// Match the title bar height so header controls align with the traffic lights.
 const titlebar = 52
 
 const segmentTint = "rgba(0,0,0,0.6)"
@@ -286,11 +284,8 @@ export const App = Native.component({
   }
 })
 
-// A vertical list. Widths animate when the sidebar or the note opens or
-// closes, and AppKit would show a horizontal scroller for that moment.
+// Hide the horizontal scroller AppKit shows while pane widths animate.
 const vertical = (h: H) => h.scroll.props({ showsHorizontalScrollIndicator: false }).style({ flex: 1 })
-
-// Sidebar
 
 const sidebar = (h: H, model: Model) => {
   const notes = live(model.notes)
@@ -426,8 +421,6 @@ const sectionLabel = (h: H, text: string) =>
     paddingBottom: 6
   }).children(text)
 
-// Task list
-
 const list = (h: H, model: Model, detailOpen: boolean) => {
   const query = model.query.trim().toLowerCase()
   const groups = model.notes
@@ -541,8 +534,6 @@ const segmented = (h: H, active: Filter) =>
     onChange: ({ index }) => Message.Filtered({ filter: Filter.literals[index]! })
   })
 
-// Tasks, in the list and in the open note.
-
 const taskRow = (
   h: H,
   model: Model,
@@ -595,8 +586,6 @@ const taskRow = (
       )
     )
   )
-
-// The open note
 
 const detail = (h: H, model: Model, note: Note) => {
   const scale = textScales[model.textSize]!

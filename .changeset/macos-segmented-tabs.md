@@ -2,4 +2,4 @@
 "@effect/ui-native": patch
 ---
 
-Use AppKit’s tab role for selected segments on macOS 27, giving tabs the native selection appearance and accessibility role.
+Give non-momentary `Segmented` controls AppKit’s tab role on macOS 27 and later, with native tab selection styling and accessibility semantics.

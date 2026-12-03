@@ -13,6 +13,5 @@ export default NativeMetro.withEffectUi(
       nodeModulesPaths: [Path.join(import.meta.dirname, "node_modules")]
     }
   }),
-  // A release pre-bundles the CLI's `--entry-file`, index.js.
   { platforms: ["macos"] }
 )
