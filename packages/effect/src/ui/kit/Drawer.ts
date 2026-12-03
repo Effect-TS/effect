@@ -1702,6 +1702,12 @@ export const DrawerProvider = Html.component({
   }
 })
 
+// Nested when a drawer above is open, unless it opts out.
+const nestedIn = (
+  parent: { readonly open: boolean; readonly stacked?: boolean | undefined } | undefined,
+  props: DrawerProps
+): boolean => (parent?.stacked ?? parent?.open) === true && props.nested !== false
+
 const dialogPropsOf = Struct.omit([
   "snapPoint",
   "snapPoints",
@@ -1742,7 +1748,10 @@ export const Drawer = Html.component({
   message: DrawerMessage,
   events: DrawerEvents,
   shares: {
-    value: ({ props }) => ({ open: props.open }),
+    value: ({ props, reads }): { readonly open: boolean; readonly stacked?: boolean | undefined } => ({
+      open: props.open,
+      stacked: props.open || nestedIn(reads.parent, props)
+    }),
     collects: {
       schema: NestedReport,
       onChange: (reports) =>
@@ -1760,11 +1769,12 @@ export const Drawer = Html.component({
     parent: {
       owner: "self",
       optional: true,
-      report: (model, props) => ({
-        count: props.open ? 1 + model.nestedOpen : 0,
-        swiping: model.swiping || model.nestedSwiping,
-        height: props.open ? frontmostOf(model) : 0
-      })
+      report: (model, props) =>
+        props.nested === false ? { count: 0, swiping: false, height: 0 } : {
+          count: (props.open ? 1 : 0) + model.nestedOpen,
+          swiping: model.swiping || model.nestedSwiping,
+          height: props.open ? frontmostOf(model) : model.nestedHeight
+        }
     },
     provider: {
       owner: DrawerProvider,
@@ -1871,9 +1881,7 @@ export const Drawer = Html.component({
       drawerId,
       open,
       rest,
-      indent: p.reads.parent !== undefined
-        ? null
-        : p.reads.provider?.indent ?? null
+      indent: nestedIn(p.reads.parent, props) ? null : p.reads.provider?.indent ?? null
     }
     const frontmost = frontmostOf(model)
     const active = props.snapPoint ?? props.snapPoints?.[0]
