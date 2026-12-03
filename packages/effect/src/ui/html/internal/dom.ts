@@ -837,16 +837,8 @@ export const makeHost = (
       }
       return node.cloneNode(true)
     },
-    clone(shape, parent) {
-      if (!fits(parent!, shape)) return
-      const nodes: Array<globalThis.Node> = []
-      const add = (node: globalThis.Node) => {
-        nodes.push(node)
-        for (let kid = node.firstChild; kid !== null; kid = kid.nextSibling) add(kid)
-      }
-      add(shape.cloneNode(true))
-      return nodes
-    },
+    clone: (shape, parent) => fits(parent!, shape) ? shape.cloneNode(true) : undefined,
+    firstOf: (node) => node.firstChild!,
     createText: (text) => document.createTextNode(text),
     setText(node, text) {
       ;(node as globalThis.Text).data = text

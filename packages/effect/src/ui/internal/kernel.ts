@@ -60,8 +60,10 @@ export interface Host<N = any> {
   readonly made?: ((node: N, inst: Instance) => void) | undefined
   /** With `clone`: a private copy of a subtree `create` just built, for later elements of its shape, or `undefined` when copying it isn't the same as building it. */
   readonly shape?: ((node: N) => N | undefined) | undefined
-  /** A deep copy of `shape` and every node in it, in creation order, or `undefined` when it can't go under `parent`. */
-  readonly clone?: ((shape: N, parent?: N | undefined) => ReadonlyArray<N> | undefined) | undefined
+  /** A deep copy of `shape`, or `undefined` when it can't go under `parent`. */
+  readonly clone?: ((shape: N, parent?: N | undefined) => N | undefined) | undefined
+  /** With `clone`: a node's first child. */
+  readonly firstOf?: ((node: N) => N) | undefined
   readonly form?: ((node: N) => void) | undefined
   readonly setEvents: (node: N, record: Rec, first: boolean) => void
   readonly insert: (parent: N, node: N, before: N | null) => void
@@ -1641,8 +1643,6 @@ const setProps = (
 // its texts, so once two elements in a row are built alike, later ones of that shape are copied from the second.
 // `same` keeps to shapes whose building runs nothing but the host's node writes: equal tags and attributes, and
 // no properties, mounts or headless layers. The host's `shape` refuses the rest, such as custom elements.
-let copied = 0
-
 /** Whether `b` builds the same nodes as `a` but for its texts, and both build only nodes and attributes. */
 const same = (a: View.Node<any, any>, b: View.Node<any, any>): boolean => {
   if (a._tag !== "Element" || b._tag !== "Element") {
@@ -1674,32 +1674,27 @@ export const create = (
   inst: Instance,
   view: View.Node<any, any>,
   parent?: unknown,
-  // With a copy of the tree's shape: its nodes, in the order `create` takes them, in place of new ones.
-  nodes?: ReadonlyArray<unknown>
+  // In a copy of the tree's shape: the node of the copy that `view` takes, in place of a new one.
+  copy?: unknown
 ): Rec => {
   const host = inst.tree.host
   switch (view._tag) {
-    case "Text": {
-      if (nodes === undefined) return new Rec(view, host.createText(view.text), undefined, inst)
-      const node = nodes[copied++]
-      host.setText(node, view.text)
-      return new Rec(view, node, undefined, inst)
-    }
+    case "Text":
+      if (copy === undefined) return new Rec(view, host.createText(view.text), undefined, inst)
+      host.setText(copy, view.text)
+      return new Rec(view, copy, undefined, inst)
     case "Element": {
       const tree = inst.tree
       const before = tree.built
       if (
-        nodes === undefined && host.clone !== undefined &&
+        copy === undefined && host.clone !== undefined &&
         tree.shape !== undefined && same(tree.shape.view, view)
-      ) {
-        nodes = host.clone(tree.shape.node, parent)
-        copied = 0
-      }
+      ) copy = host.clone(tree.shape.node, parent)
       if (view.owned?.length) view = owned(inst, view, view.owned)
-      const node = nodes === undefined
+      const node = copy === undefined
         ? host.createElement(view.tag, view.props, parent)
-        : nodes[copied++]
-      if (nodes === undefined && view.attrs !== View.noFields) setAttrs(host, node, view.attrs)
+        : copy
+      if (copy === undefined && view.attrs !== View.noFields) setAttrs(host, node, view.attrs)
       const views = view.children
       let kids: Array<Rec> | undefined
       // Whether the new subtree holds no controlled property, as `restore` would find on its
@@ -1709,9 +1704,12 @@ export const create = (
       if (dev && views.length > 1) checkKeys(inst.path, views)
       if (views.length > 0) {
         kids = new Array(views.length)
+        // A copy's kids are in place: each takes the next of them.
+        let at = copy === undefined ? undefined : host.firstOf!(node)
         for (let index = 0; index < views.length; index++) {
-          const kid = kids[index] = create(inst, views[index]!, node, nodes)
-          if (nodes === undefined) place(host, node, kid, null)
+          const kid = kids[index] = create(inst, views[index]!, node, at)
+          if (at === undefined) place(host, node, kid, null)
+          else if (index + 1 < views.length) at = host.nextOf(at)
           if (!kid.plain && kid.v._tag === "Element") plain = false
         }
       }
@@ -1730,7 +1728,7 @@ export const create = (
       }
       // Two built in a row alike: the second's nodes are kept to copy for the rest.
       if (
-        nodes === undefined && host.clone !== undefined && before !== undefined &&
+        copy === undefined && host.clone !== undefined && before !== undefined &&
         same(before, view)
       ) {
         const copy = host.shape!(node)
