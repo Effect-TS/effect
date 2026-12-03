@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import * as Pool from "effect/Pool"
-import { TracerEnabled, TracerTimingEnabled } from "effect/References"
+import { TracerTimingEnabled } from "effect/References"
 import type * as Schedule from "effect/Schedule"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
@@ -236,7 +236,7 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
   const transports = Semaphore.makeUnsafe(maxConnections)
   // Root attempts ignore inherited Effect and ambient OpenTelemetry parents.
   const openConnection = Effect.provideService(PgConnection.make(options), rootConnectSpan, true)
-  const openUntraced = Effect.provideService(openConnection, TracerEnabled, false)
+  const openUntraced = Effect.withTracerEnabled(openConnection, false)
 
   // Untraced checkouts in progress, and those of them inside `Pool.get`. The
   // pool hands a new session to whichever borrower is first in its queue, so an
