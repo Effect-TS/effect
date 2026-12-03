@@ -29,7 +29,11 @@ describe("Quantity under attack", () => {
 
   it("reads what a profile allows past the default bounds", () => {
     const wide = Quantity.codec(V, { read: { maximumExponent: 100_000 } })
-    assertTrue(Result.isSuccess(Quantity.decode("1 %^50000", wide)))
+    // a unit's power of ten past the default bound, its exponents within 1000
+    assertTrue(Result.isFailure(Quantity.decode("1 k€^900", V)))
+    assertTrue(Result.isSuccess(Quantity.decode("1 k€^900", wide)))
+    // a unit's exponent is at most 1000, whatever the profile
+    assertTrue(Result.isFailure(Quantity.decode("1 %^1001", wide)))
   })
 
   it("decodes only bounded quantities from JSON", () => {

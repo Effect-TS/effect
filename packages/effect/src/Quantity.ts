@@ -2739,19 +2739,17 @@ const readExponent = (input: string): number =>
   internal.readExponent(input) ?? invalid(`invalid exponent ${JSON.stringify(input)}`)
 
 // Trailing superscript digits are an exponent: `m²`, `m⁻¹`, `m¹⁰`
-// A unit's exponent is at most 1000, or the amount's bound when a profile raises it: its power is computed before
-// its size can be bounded, and a unit written with a larger exponent is not read back
-const unitExponentLimit = (lexicon: Lexicon): number => Math.max(1000, lexicon.notation.read.maximumExponent)
+// A unit's exponent is at most 1000, whatever the profile: no physical unit has a larger one, and its power is
+// computed before its size can be bounded; a unit with a larger exponent is neither read nor written
+const maximumUnitExponent = 1000
 
-const boundedExponent = (lexicon: Lexicon, n: number): number => {
-  const maximum = unitExponentLimit(lexicon)
-  return Math.abs(n) > maximum ? invalid(`an exponent past ${maximum} in a unit`) : n
-}
+const boundedExponent = (n: number): number =>
+  Math.abs(n) > maximumUnitExponent ? invalid(`an exponent past ${maximumUnitExponent} in a unit`) : n
 
 const readFactor = (lexicon: Lexicon, factor: string): Unit => {
   const parts = factor.split("^")
   if (parts.length === 2) {
-    return raiseUnit(readToken(lexicon, parts[0]), boundedExponent(lexicon, readExponent(parts[1])))
+    return raiseUnit(readToken(lexicon, parts[0]), boundedExponent(readExponent(parts[1])))
   }
   if (parts.length > 2) return invalid(`invalid factor ${JSON.stringify(factor)}`)
   let start = factor.length
@@ -2763,7 +2761,7 @@ const readFactor = (lexicon: Lexicon, factor: string): Unit => {
     start--
   }
   if (start === factor.length) return readToken(lexicon, factor)
-  return raiseUnit(readToken(lexicon, factor.slice(0, start)), boundedExponent(lexicon, readExponent(exponent)))
+  return raiseUnit(readToken(lexicon, factor.slice(0, start)), boundedExponent(readExponent(exponent)))
 }
 
 const readProduct = (lexicon: Lexicon, input: string): Unit =>
@@ -5624,7 +5622,7 @@ const resolveUnit = (lexicon: Lexicon, unit: Unit): readonly [Unit, string | und
   // The normal form reads back when each of its names is a token for that very base dimension, its exponents
   // within the reader's bound
   for (const [name, exponent] of base.dimension.exponents) {
-    if (Math.abs(exponent) > unitExponentLimit(lexicon)) {
+    if (Math.abs(exponent) > maximumUnitExponent) {
       return invalid(`the unit ${formatUnit(unit)} has an exponent past what the codec reads`)
     }
     const named = lexicon.tokens.get(name)

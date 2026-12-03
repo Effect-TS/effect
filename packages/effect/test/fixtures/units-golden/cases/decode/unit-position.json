@@ -1,0 +1,273 @@
+{
+  "about": "A unit written before the amount: `m 5`, `km/h 90`, and a unit on both sides.",
+  "cases": [
+    {
+      "text": "€5",
+      "expect": {
+        "plain": null,
+        "en": null,
+        "fr": null,
+        "de": null,
+        "ch": null,
+        "si": null,
+        "in": null,
+        "before": null,
+        "beforeParentheses": null,
+        "parentheses": null,
+        "tight": null,
+        "fractions": null,
+        "frFractions": null,
+        "deFractionsBefore": null,
+        "base": null,
+        "compact": null,
+        "preferredKmh": null,
+        "cents": null,
+        "strict": null,
+        "frStrict": null,
+        "compound": null,
+        "spaceProduct": null,
+        "compoundSpaceProduct": null,
+        "beforeFractionsSpaceProduct": null,
+        "rejectExcess": null,
+        "short": null
+      }
+    },
+    {
+      "text": "m 5",
+      "expect": {
+        "plain": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "en": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "fr": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "de": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "ch": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "si": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "in": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "before": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "beforeParentheses": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "parentheses": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "tight": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "fractions": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "frFractions": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "deFractionsBefore": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "base": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "compact": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "preferredKmh": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "cents": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "strict": null,
+        "frStrict": null,
+        "compound": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "spaceProduct": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "compoundSpaceProduct": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "beforeFractionsSpaceProduct": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "rejectExcess": {
+          "dimension": "m",
+          "value": "5"
+        },
+        "short": {
+          "dimension": "m",
+          "value": "5"
+        }
+      }
+    },
+    {
+      "text": "km/h 90",
+      "expect": {
+        "plain": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "en": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "fr": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "de": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "ch": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "si": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "in": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "before": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "beforeParentheses": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "parentheses": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "tight": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "fractions": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "frFractions": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "deFractionsBefore": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "base": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "compact": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "preferredKmh": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "cents": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "strict": null,
+        "frStrict": null,
+        "compound": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "spaceProduct": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "compoundSpaceProduct": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "beforeFractionsSpaceProduct": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "rejectExcess": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        },
+        "short": {
+          "dimension": "m·s^-1",
+          "value": "25"
+        }
+      }
+    },
+    {
+      "text": "m 5 km",
+      "expect": {
+        "plain": null,
+        "en": null,
+        "fr": null,
+        "de": null,
+        "ch": null,
+        "si": null,
+        "in": null,
+        "before": null,
+        "beforeParentheses": null,
+        "parentheses": null,
+        "tight": null,
+        "fractions": null,
+        "frFractions": null,
+        "deFractionsBefore": null,
+        "base": null,
+        "compact": null,
+        "preferredKmh": null,
+        "cents": null,
+        "strict": null,
+        "frStrict": null,
+        "compound": null,
+        "spaceProduct": null,
+        "compoundSpaceProduct": null,
+        "beforeFractionsSpaceProduct": null,
+        "rejectExcess": null,
+        "short": null
+      }
+    }
+  ]
+}

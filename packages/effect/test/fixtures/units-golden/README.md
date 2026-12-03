@@ -1,0 +1,147 @@
+# units-golden
+
+Golden test data for reading and writing physical quantities as text: amounts with units such as `1 234,5 km`,
+`5 km/h^2`, `(12.50) €`, `1 h 30 min` or `½ h`.
+
+Each case states what a reader must make of a text (its dimension and exact value), or that it must refuse it,
+and what a writer must produce for a quantity under a given set of options. The expectations are exact: no case
+relies on floating point, and no case accepts a silent rounding.
+
+The data is public domain (CC0 1.0). Vendor it into your tests as it is, or pick the categories you support.
+
+## Layout
+
+```
+vocabulary/si.json      the units: SI base and derived units, prefixes, and non-SI units with exact factors
+options.json            the default options, and the two named readings (lenient, strict) spelled out flag by flag
+codecs.json             27 named codecs: options over the defaults
+cases/decode/*.json     texts, and what each codec reads from them
+cases/encode/*.json     quantities, and what each codec writes for them
+schema/*.schema.json    JSON Schemas of the files above
+```
+
+## Vocabulary
+
+`vocabulary/si.json` lists dimensions and their symbols, in order:
+
+```json
+{ "dimension": "m", "units": [["km", 3], ["in", "0.0254"], ["mi", "1609.344"]] },
+{ "dimension": "kg·m^2·s^-2", "units": [["J", 0], ["kWh", "3600000"]] }
+```
+
+- Order matters: when several symbols name one unit (`Hz` and `Bq`, `Gy` and `Sv`), the first is written. Lists
+  are used rather than objects because JSON object members have no order.
+- A dimension that is a name (`m`, `kg`, `s`, `A`, `K`, `mol`, `cd`) declares a base dimension. The name is
+  also the symbol of its base unit.
+- `1` is the dimensionless dimension (`%`, `‰`, `ppm`).
+- Other dimensions are given in normal form (see below).
+- A factor is either an integer `n`, meaning `10^n` base units, or a decimal string giving an exact factor.
+- Symbols may be composed when reading and writing: `km/h^2`, `kg·m/s^2`, `m²`, `m⁻¹`.
+- The micro sign `µ` (U+00B5) and the Greek mu `μ` (U+03BC) read alike. The declared spelling is the one written.
+
+## Values
+
+A decoded quantity is given as:
+
+- `dimension`: the normal form. Base names are sorted by code point and joined by `·`, exponents other than 1 are
+  written `^n`, and `1` means dimensionless. Examples: `m`, `kg·m^2·s^-2`, `A^-2·kg·m^2·s^-3`.
+- `value`: the exact value in the base unit of that dimension, as an integer or a reduced fraction. For example,
+  `90 km/h` is `{ "dimension": "m·s^-1", "value": "25" }` and `1/3 h` is `{ "dimension": "s", "value": "1200" }`.
+
+Two readings agree when their dimensions and values are equal. The unit the reader keeps internally is not
+compared.
+
+## Options
+
+A codec's options (`codecs.json`) override the defaults in `options.json`:
+
+| option      | values                                                                             | meaning                                                                                                                                  |
+| ----------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `decimal`   | `.` `,`                                                                            | the decimal mark                                                                                                                         |
+| `group`     | `""`, space, no-break space, narrow no-break space, thin space, `.`, `,`, `'`, `’` | the digit group mark; `""` for none                                                                                                      |
+| `grouping`  | `thousands`, `indian`                                                              | groups of three, or three then twos (`12,34,567`)                                                                                        |
+| `space`     | `""`, space, no-break space, narrow no-break space                                 | between amount and unit                                                                                                                  |
+| `position`  | `after`, `before`                                                                  | the unit after (`5 m`) or before (`m 5`) the amount                                                                                      |
+| `negative`  | `minus`, `parentheses`                                                             | `-5 m`, or `(5 m)`                                                                                                                       |
+| `fractions` | boolean                                                                            | write amounts with no finite decimal as fractions (`1/60 h`), and read them                                                              |
+| `precision` | `{ scale, mode, minimum? }`                                                        | round written amounts to `scale` decimals by `mode`; `minimum` decimals kept                                                             |
+| `unit`      | `as-is`, `base`, `compact`, or `{ dimension: unit }`                               | the unit written: the quantity's own, the base unit, the largest prefix keeping the amount at least 1, or a preferred unit per dimension |
+| `read`      | `lenient`, `strict`, or flags                                                      | what is read besides what is written                                                                                                     |
+
+### Readings
+
+A reading is a set of flags, either one of the two named readings or flags overriding `lenient`:
+
+| flag              | accepts                                                                                                                                                                            |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scientific`      | `5e10`, `5E-2`                                                                                                                                                                     |
+| `timesTen`        | `1.5×10^3`, `1.5×10³`                                                                                                                                                              |
+| `plus`            | a leading `+`                                                                                                                                                                      |
+| `unicodeMinus`    | `−` (U+2212) as a minus sign                                                                                                                                                       |
+| `bareFraction`    | `.5`                                                                                                                                                                               |
+| `trailingPoint`   | `5.`                                                                                                                                                                               |
+| `leadingZeros`    | `007`                                                                                                                                                                              |
+| `extraSpace`      | spaces around the text, and repeated between amount and unit                                                                                                                       |
+| `attachedUnit`    | `5m` when the codec writes `5 m`                                                                                                                                                   |
+| `lookalikes`      | any space for a space group mark, `’` for `'` and back, `–` (en dash) as a minus sign                                                                                              |
+| `ungrouped`       | integer digits without group marks when the codec groups them                                                                                                                      |
+| `unitless`        | an amount alone, read as dimensionless                                                                                                                                             |
+| `unitBefore`      | a unit before the amount when the codec writes it after                                                                                                                            |
+| `parentheses`     | a negative amount in parentheses, around the whole text or the amount alone: `(5 m)`, `(5) m`                                                                                      |
+| `anyCase`         | units in any letter case (the SI vocabulary has symbols differing only by case: that codec is refused)                                                                             |
+| `compound`        | `1 h 30 min`, `5 ft 10 in`: parts of one dimension, units decreasing, each later part less than one of the unit before, a sign only in front                                       |
+| `fractions`       | `1/3 h`, `1 1/2 h`, `½ h`, `1½ h`: proper fractions after a whole part                                                                                                             |
+| `spaceProduct`    | a space between units as their product: `9.81 m s^-2`                                                                                                                              |
+| `excessDecimals`  | `keep`, `reject` or `round` decimals beyond the precision                                                                                                                          |
+| `maximumExponent` | the largest exponent read in `e` or `×10` form; also the largest power of ten of a unit read, past the vocabulary's own (a unit's exponents are at most 1000 whatever the reading) |
+| `maximumLength`   | the longest text read, in characters; a writer refuses to write a longer one                                                                                                       |
+
+A codec always reads what it writes: a unit before the amount if it writes one there, negatives in parentheses if
+it writes them so, and fractions if it writes them.
+
+## Cases
+
+Each case file has an `about` line and a list of cases. Each case gives an expectation per codec name, where
+`null` means refused:
+
+```json
+{ "text": "1 h 70 min", "expect": { "plain": null, "compound": null } }
+{ "text": "90 km/h", "expect": { "plain": { "dimension": "m·s^-1", "value": "25" } } }
+{ "quantity": "5 km/h^2", "expect": { "plain": "5 km/h^2", "base": null, "fr": "5 km/h^2" } }
+```
+
+An encode case gives its quantity as the text the `plain` codec reads it from, so the unit it is held in is
+known: writers with `unit: "as-is"` write that unit back. Every case lists every valid codec.
+
+Decode categories: `numbers` (marks and grouping), `scientific`, `signs`, `fractions`, `compound`, `unit-position`,
+`units` (composed units, exponents), `symbols`, `malformed`.
+
+Encode categories: `simple`, `composed`, `generated` (seeded random powers and products of symbols).
+
+## Principles behind the expectations
+
+- **Exact or refused.** A text is read exactly or refused. A quantity is written exactly, rounded only by an
+  explicit `precision`, or refused (for example `5 km/h^2` in the base unit, `m·s^-2`, has no finite decimal).
+- **Writers write only what their own reader reads back**, within `maximumLength` and the exponent bounds.
+- **No ambiguity is resolved by guessing.** For example:
+  - `1,234 km` is 1 234 km where `,` groups digits, 1.234 km where it is the decimal mark, and refused where no
+    digits are grouped.
+  - `5 1/m` is refused when spaces group digits.
+  - `1 h 70 min` is refused as a compound amount.
+  - `m 5 km` has a unit on both sides and is refused.
+  - `٥ m` uses non-ASCII digits and is refused.
+- **Units are composed from symbols** of one dimension each. `km/h^2` is written `km/h^2`, never `m·s^-2×1/12960`.
+  A unit whose factor is a power of ten is never written as a negative power of a prefix (`mm^-2`).
+
+## Using the data
+
+1. Build each codec of `codecs.json` over `vocabulary/si.json`. A codec marked `"valid": false` must be refused.
+2. For each decode case and codec, read `text`. Compare the dimension and the exact value, or expect a refusal.
+3. For each encode case and codec, read `quantity` with the `plain` codec, write it with the codec, and compare
+   the text, or expect a refusal.
+
+The cases were produced and cross-checked by two independent implementations. They agree on every case.
+
+## License
+
+CC0 1.0 Universal: see `LICENSE`.
