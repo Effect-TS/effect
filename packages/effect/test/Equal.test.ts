@@ -1700,6 +1700,18 @@ describe("Equal.equals", () => {
           return this.#kind
         }
       }
+      class Interval {
+        constructor(readonly start: number) {}
+        compareBoundaryPoints() {
+          return 0
+        }
+      }
+      class NodeKinds {
+        constructor(readonly kind: number) {}
+        get DOCUMENT_NODE() {
+          return 9
+        }
+      }
       const makeForeignRecord = window.eval(
         "(node, doc) => ({ startContainer: node, nodeType: 1, ownerDocument: doc, offset: 0 })"
       ) as (node: unknown, doc: unknown) => object
@@ -1721,6 +1733,8 @@ describe("Equal.equals", () => {
       assert.isTrue(Equal.equals(new SelectionSnapshot(div, div, true), new SelectionSnapshot(div, div, true)))
       assert.isTrue(Equal.equals(new GuardedNode(document), new GuardedNode(document)))
       assert.isTrue(Equal.equals(makeForeignRecord(div, document), makeForeignRecord(div, document)))
+      assert.isTrue(Equal.equals(new Interval(0), new Interval(0)))
+      assert.isTrue(Equal.equals(new NodeKinds(1), new NodeKinds(1)))
 
       const custom = (tag: number) =>
         Object.assign(document.createElement("div"), {

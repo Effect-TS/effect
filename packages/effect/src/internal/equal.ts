@@ -42,15 +42,19 @@ export const byReferenceInstances = new WeakSet<object>()
 
 /**
  * DOM nodes and ranges compare and hash by reference: walking their properties
- * traverses the document and can throw. Every realm and DOM implementation
- * puts `DOCUMENT_NODE` on `Node.prototype` and `compareBoundaryPoints` on
- * `Range.prototype`; checking own keys avoids running getters.
+ * traverses the document and can throw. In every realm and DOM implementation,
+ * `Node.prototype` owns `DOCUMENT_NODE` and `nodeType`, and the range
+ * prototype (`AbstractRange`, or `Range` without it) owns `startOffset` and
+ * `endOffset`. Checking own keys never runs a getter.
  *
  * @internal
  */
 export const isDomReference = (u: object): boolean => {
   for (let p = Object.getPrototypeOf(u); p !== null; p = Object.getPrototypeOf(p)) {
-    if (Object.hasOwn(p, "DOCUMENT_NODE") || Object.hasOwn(p, "compareBoundaryPoints")) return true
+    if (
+      (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType")) ||
+      (Object.hasOwn(p, "startOffset") && Object.hasOwn(p, "endOffset"))
+    ) return true
   }
   return false
 }
