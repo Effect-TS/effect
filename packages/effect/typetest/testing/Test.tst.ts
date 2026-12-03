@@ -384,13 +384,3 @@ describe("hooks", () => {
     })
   })
 })
-
-describe("Test.shared", () => {
-  it("keeps what an Effect or a generator function needs, as the test still provides it", () => {
-    expect(Test.shared(Effect.service(A))).type.toBe<Effect.Effect<{ readonly a: number }, never, A>>()
-    expect(Test.shared(function*() {
-      yield* B
-      return yield* Effect.fail("no")
-    })).type.toBe<Effect.Effect<never, string, B>>()
-  })
-})

@@ -282,9 +282,6 @@ interface Position {
   readonly path: Path
   // what the shared layer of each of them provides, by its position in `path`
   readonly shared: ReadonlyArray<Context.Context<never>>
-  // the services of the nearest shared domain: of the nearest spec above with
-  // a shared layer, or of the run
-  readonly domain: Context.Context<never>
   readonly concurrency: Types.Concurrency
   readonly run: RunState
   // Set beneath a suite whose shared layer or `beforeAll` failed: nothing
@@ -345,34 +342,25 @@ const buildLocal = (
 const sharedOf = (shared: ReadonlyArray<Context.Context<never>>): Context.Context<never> =>
   shared.reduce((context, built) => Context.merge(context, built), Context.empty())
 
-// What shared work runs with: the services of its shared domain, and what
-// the shared layers of `shared` provide
-const inDomain = (
-  domain: Context.Context<never>,
+// What the hooks of a suite and dynamic suites run with: the live services
+// and the shared layers of the suites above them and their own
+const liveWithShared = (
+  run: RunState,
   shared: ReadonlyArray<Context.Context<never>>
-): Context.Context<never> => Context.add(Context.merge(domain, sharedOf(shared)), TestServices.CurrentShared, domain)
+): Effect.Effect<Context.Context<never>, unknown, Scope.Scope> =>
+  Effect.map(buildServices(run, true), (services) => Context.merge(services, sharedOf(shared)))
 
-// The shared layer of `config`, built once, for as long as the scope lasts:
-// the shared domain it opens, services of its own with the live clock,
-// console and random generator, and what it provides, built in that domain
-// with the shared layers `above`. Without one, the domain stays `domain`.
+// What the shared layer of `config` provides, built once with the live
+// services and the shared layers above it, for as long as the scope lasts
 const buildShared = (
   run: RunState,
   config: Test.Config,
-  domain: Context.Context<never>,
-  above: ReadonlyArray<Context.Context<never>>
-): Effect.Effect<
-  { readonly domain: Context.Context<never>; readonly provided: Context.Context<never> },
-  unknown,
-  Scope.Scope
-> =>
-  config.shared === undefined
-    ? Effect.succeed({ domain, provided: Context.empty() })
-    : Effect.gen(function*() {
-      const own = yield* buildServices(run, true)
-      const provided = yield* Effect.provide(Layer.build(Layer.fresh(config.shared!)), inDomain(own, above))
-      return { domain: own, provided: provided as Context.Context<never> }
-    })
+  shared: ReadonlyArray<Context.Context<never>>
+): Effect.Effect<Context.Context<never>, unknown, Scope.Scope> =>
+  config.shared === undefined ? Effect.succeed(Context.empty()) : Effect.flatMap(
+    liveWithShared(run, shared),
+    (context) => Effect.provide(Layer.build(Layer.fresh(config.shared!)), context)
+  ) as Effect.Effect<Context.Context<never>, unknown, Scope.Scope>
 
 // Runs `main` and then `afters` in the reverse order, however `main` ended,
 // interrupted included, and fails with every failure among them
@@ -426,18 +414,17 @@ const attempt = (
 // layers above it and the `each` hooks of the suites above it, the outermost
 // first; then the local layers, which only the body sees, and its body within
 // its timeout; then the `after` of its hooks, however it ended, once its
-// local layers are released. `Test.shared` reaches `domain`.
+// local layers are released
 const runOnce = (
   testCase: Test.Case<any, any>,
   path: Path,
   shared: ReadonlyArray<Context.Context<never>>,
-  domain: Context.Context<never>,
   run: RunState,
   settings: TestSettings.Settings
 ): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.scoped(withAfters((afters) =>
     Effect.gen(function*() {
-      let context = Context.add(yield* buildServices(run, settings.live), TestServices.CurrentShared, domain)
+      let context = yield* buildServices(run, settings.live)
       for (let index = 0; index < path.length; index++) {
         context = Context.merge(context, shared[index])
         for (const hook of path[index].hooks) {
@@ -488,7 +475,6 @@ const runAttempts = (
   testCase: Test.Case<any, any>,
   path: Path,
   above: ReadonlyArray<Context.Context<never>>,
-  domain: Context.Context<never>,
   run: RunState,
   runs: Runs
 ): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
@@ -496,11 +482,11 @@ const runAttempts = (
     const settings = TestSettings.override(run.settings, overridesOf(path))
     const ignored = yield* isIgnored(path).pipe(Effect.provideService(TestSettings.CurrentSettings, settings))
     if (ignored) return TestResult.ignored
-    const built = yield* buildShared(run, testCase.config, domain, above).pipe(
+    const own = yield* buildShared(run, testCase.config, above).pipe(
       Effect.provideService(TestSettings.CurrentSettings, settings),
       Effect.catchCause((cause) => Effect.fail(TestResult.failed(cause)))
     )
-    const shared = [...above, built.provided]
+    const shared = [...above, own]
     const failing = nearest(path, (config) => config.failing) === true
     const retries = Math.max(0, Math.floor(settings.retries))
     const repeats = Math.max(1, Math.floor(settings.repeats))
@@ -509,7 +495,7 @@ const runAttempts = (
       runs.repeated = repeat
       for (let retry = 0;; retry++) {
         runs.recorder = TestAnnotation.makeRecorder()
-        const once = runOnce(testCase, path, shared, built.domain, run, settings)
+        const once = runOnce(testCase, path, shared, run, settings)
         const exit = yield* Effect.exit((failing ? expectFailure(once) : once).pipe(
           Effect.provideService(TestAnnotation.CurrentRecorder, runs.recorder),
           Effect.provideService(TestSettings.CurrentSettings, settings)
@@ -640,7 +626,7 @@ const failDynamic = (at: Position, cause: Cause.Cause<unknown>): Effect.Effect<v
   )
 }
 
-// Makes a dynamic suite's spec in its shared domain, with the shared layers
+// Makes a dynamic suite's spec, with the live services and the shared layers
 // above it and its own, in a scope that stays open until what it made has run
 const makeDynamic = (spec: Test.Dynamic<any, any>, at: Position): Effect.Effect<void, never, any> => {
   const { id, labels, path, run } = at
@@ -650,10 +636,9 @@ const makeDynamic = (spec: Test.Dynamic<any, any>, at: Position): Effect.Effect<
   const settings = TestSettings.override(run.settings, overridesOf(path))
   const made = Effect.gen(function*() {
     if (yield* isIgnored(path)) return undefined
-    const built = yield* buildShared(run, spec.config, at.domain, at.shared)
-    const shared = [...at.shared, built.provided]
-    const made = yield* Effect.provide(spec.make, inDomain(built.domain, shared))
-    return { made, shared, domain: built.domain }
+    const shared = [...at.shared, yield* buildShared(run, spec.config, at.shared)]
+    const made = yield* Effect.provide(spec.make, yield* liveWithShared(run, shared))
+    return { made, shared }
   }).pipe(
     Effect.provideService(TestAnnotation.CurrentRecorder, TestAnnotation.makeRecorder()),
     Effect.provideService(TestSettings.CurrentSettings, settings)
@@ -665,14 +650,14 @@ const makeDynamic = (spec: Test.Dynamic<any, any>, at: Position): Effect.Effect<
       result === undefined
         ? run.emit({ _tag: "Discovered", root: { _tag: "Suite", id, labels, selected: true, children: [] } })
         : run.emit({ _tag: "Discovered", root: discover(result.made, id, labels, path, run.selection) }).pipe(
-          Effect.andThen(walkSelected(result.made, { ...at, shared: result.shared, domain: result.domain }))
+          Effect.andThen(walkSelected(result.made, { ...at, shared: result.shared }))
         )
   }))
 }
 
 // Sets a suite up around what `walk` runs beneath it, once: builds its shared
-// layer, in a shared domain of its own, and runs the `before` of its `all`
-// hooks in its shared domain, in a scope that stays open until the
+// layer, with the live services and the shared layers above, and runs the
+// `before` of its `all` hooks with them, in a scope that stays open until the
 // `after` of its hooks has run. When either fails, the tests beneath fail
 // with its cause without running; when an `after` fails, the suite fails.
 const setUp = (
@@ -690,10 +675,9 @@ const setUp = (
       const afters: Array<Effect.Effect<unknown, unknown, any>> = []
       let inner = at
       const before = yield* Effect.exit(Effect.gen(function*() {
-        const built = yield* buildShared(run, config, at.domain, above)
-        inner = { ...at, domain: built.domain, shared: [...above, built.provided] }
+        inner = { ...at, shared: [...above, yield* buildShared(run, config, above)] }
         if (hooks.length === 0) return
-        const context = inDomain(inner.domain, inner.shared)
+        const context = yield* liveWithShared(run, inner.shared)
         for (const hook of hooks) {
           yield* Effect.provide(hook.before, context)
           afters.push(Effect.provide(hook.after, context))
@@ -769,7 +753,7 @@ const walk = (spec: Test.Spec.Any, at: Position): Effect.Effect<void, never, any
               start = liveClock.currentTimeNanosUnsafe()
             })),
             Effect.andThen(
-              restore(runAttempts(spec, path, at.shared, at.domain, run, runs)).pipe(
+              restore(runAttempts(spec, path, at.shared, run, runs)).pipe(
                 // Runs however the test ends, including when the run is interrupted.
                 Effect.onExit((exit) =>
                   run.emit({
@@ -854,7 +838,6 @@ const walkSpecs = (
     labels: [],
     path: [],
     shared: [],
-    domain: Context.empty(),
     concurrency: options?.concurrency ?? 1,
     run,
     setupFailure: undefined,
@@ -867,15 +850,8 @@ const walkSpecs = (
   const root = entries === undefined
     ? discover(specs as Test.Spec.Any, "", [], [], run.selection)
     : discoverGroup(entries, "", [], [], run.selection)
-  const walkRoot = (at: Position) =>
-    entries === undefined ? walkSelected(specs as Test.Spec.Any, at) : walkGroup(entries, at)
-  // the shared domain of the run, which lasts as long as it does
-  const domain = Effect.scoped(Effect.matchCauseEffect(buildServices(run, true), {
-    onFailure: (cause) => walkRoot({ ...at, setupFailure: cause }),
-    onSuccess: (domain) => walkRoot({ ...at, domain })
-  }))
   return run.emit({ _tag: "Discovered", root }).pipe(
-    Effect.andThen(domain),
+    Effect.andThen(entries === undefined ? walkSelected(specs as Test.Spec.Any, at) : walkGroup(entries, at)),
     Effect.provideService(References.CurrentStackFrame, undefined),
     Effect.provideServiceEffect(Layer.CurrentMemoMap, Layer.makeMemoMap)
   )

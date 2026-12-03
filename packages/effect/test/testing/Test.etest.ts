@@ -22,7 +22,6 @@ import {
   TestConsole,
   type TestEvent,
   TestExecutor,
-  TestLogger,
   type TestResult
 } from "effect/testing"
 
@@ -629,54 +628,6 @@ export default Test.register(function*() {
           Test.test({ label: "beside", shared: Layer.succeed(Counter, { id: 4 }), local: doubled })(expect(8))
         ])
         assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
-      })
-    })
-
-    yield* Test.suite("Test.shared")(function*() {
-      // what a test sees of the logs of its domain, and of its own
-      const messages = Effect.map(TestLogger.entries, (entries) => entries.map(({ message }) => message))
-
-      yield* Test.test("runs in the domain of the shared layer, with its logger and the live clock")(function*() {
-        const seen: Array<unknown> = []
-        const spec = Test.suite({ label: "s", shared: Layer.effectDiscard(Effect.log("built")) })([
-          Test.beforeAll(Effect.log("before all")),
-          Test.test("t")(function*() {
-            yield* Effect.log("in the test")
-            yield* Test.shared(Effect.log("in the domain"))
-            seen.push(yield* Test.shared(messages), yield* messages)
-            seen.push((yield* Test.shared(Clock.currentTimeMillis)) > 0, yield* Clock.currentTimeMillis)
-          })
-        ])
-        assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
-        assert.deepStrictEqual(seen, [["built", "before all", "in the domain"], ["in the test"], true, 0])
-      })
-
-      yield* Test.test("keeps the test's layers")(function*() {
-        const spec = Test.test({ label: "t", local: Layer.succeed(Counter, { id: 3 }) })(function*() {
-          assert.strictEqual((yield* Test.shared(Counter)).id, 3)
-        })
-        assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
-      })
-
-      yield* Test.test("each spec with a shared layer opens a domain, and the rest use the nearest")(function*() {
-        const logged = (message: string) => Layer.effectDiscard(Effect.log(message))
-        const seen: Record<string, ReadonlyArray<string>> = {}
-        const read = (label: string) =>
-          Test.test(label)(function*() {
-            seen[label] = yield* Test.shared(messages)
-          })
-        const spec = Test.suite("s")([
-          Test.beforeAll(Effect.log("root")),
-          Test.suite({ shared: logged("a") })([read("a"), Test.suite("inner")([read("inner")])]),
-          Test.suite({ shared: logged("b") })([read("b")]),
-          read("top")
-        ])
-        assert.strictEqual((yield* TestExecutor.run(spec)).passed, 4)
-        assert.deepStrictEqual(seen, { a: ["a"], inner: ["a"], b: ["b"], top: ["root"] })
-      })
-
-      yield* Test.test("runs an effect as it is outside a run")(function*() {
-        assert.strictEqual(yield* Test.shared(Effect.succeed(1)), 1)
       })
     })
 

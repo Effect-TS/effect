@@ -23,7 +23,6 @@
  */
 import * as Clock from "../Clock.ts"
 import * as Console from "../Console.ts"
-import * as Context from "../Context.ts"
 import * as Layer from "../Layer.ts"
 import * as Random from "../Random.ts"
 import * as TestClock from "./TestClock.ts"
@@ -74,26 +73,4 @@ export const live: Layer.Layer<never> = Layer.mergeAll(
   Layer.succeed(Clock.Clock, Clock.Clock.defaultValue()),
   Layer.succeed(Console.Console, Console.Console.defaultValue()),
   Layer.succeed(Random.Random, Random.Random.defaultValue())
-)
-
-/**
- * The services of the shared domain a test runs in, which `Test.shared` runs
- * an `Effect` with. The runner provides it.
- *
- * **Details**
- *
- * A shared domain is what shared work runs with: the shared layers, the
- * `beforeAll` and `afterAll` hooks and the dynamic suites. Each spec with a
- * shared layer opens one, for as long as its layer lasts, and a run has one:
- * services built once for it, with the {@link live} clock, console and random
- * generator, and a `TestLogger` and environment of its own. Everything beneath
- * a spec is in the nearest domain. Outside a run, it is empty.
- *
- * @stability unstable
- * @category references
- * @since 4.1.8
- */
-export const CurrentShared: Context.Reference<Context.Context<never>> = Context.Reference(
-  "effect/testing/TestServices/CurrentShared",
-  { defaultValue: () => Context.empty() }
 )
