@@ -209,10 +209,10 @@ export const ticks = (domain: Interval, count = 5): ReadonlyArray<number> => {
  *
  * - A domain of zero width, or with `NaN` or an infinite end, comes back
  *   unchanged.
- * - With a `count` of 1, a domain around a round value, such as `[-1, 1]`,
- *   has no round widening that starts and ends on its own ticks. Its ends
- *   are widened once, to multiples of the spacing `ticks` picks for the
- *   input, so `[-1, 1]` gives `[-2, 2]`.
+ * - With a `count` of 1, the ends are widened once, to multiples of the
+ *   spacing `ticks` picks for the input, so `[999, 1001]` gives
+ *   `[998, 1002]` and `[-1, 1]` gives `[-2, 2]`. They need not land on a
+ *   tick, as no round domain around zero has one tick at each end.
  *
  * @see {@link ticks}
  * @see {@link extent}
@@ -226,20 +226,18 @@ export const nice = (domain: Interval, count = 5): Interval => {
   let min = reversed ? domain[1] : domain[0]
   let max = reversed ? domain[0] : domain[1]
   if (!(max > min) || !isFinite(max - min)) return domain
-  const result = (low: number, high: number): Interval => reversed ? [high, low] : [low, high]
-  // Widening can change the spacing, so repeat until the ends settle. If they
-  // never do, keep the first widening.
-  let first: Interval | undefined
+  // Widening can change the spacing, so repeat until the ends settle. With
+  // one tick, each pass only picks a coarser spacing, so stop after the first.
   for (let i = 0; i < 10; i++) {
     const [at, snap] = grid(min, max, count)
     const low = at(snap(min, false))
     const high = at(snap(max, true))
-    if (low === min && high === max) return result(min, max)
-    first ??= [low, high]
+    if (low === min && high === max) break
     min = low
     max = high
+    if (count <= 1) break
   }
-  return result(first![0], first![1])
+  return reversed ? [max, min] : [min, max]
 }
 
 /**

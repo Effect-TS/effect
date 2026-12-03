@@ -44,7 +44,9 @@ describe("Scale", () => {
       assert.strictEqual(ticks[0], low)
       assert.strictEqual(ticks[ticks.length - 1], high)
     }))
+    // With one tick, the ends are widened once rather than until they settle.
     assert.deepStrictEqual(Scale.nice([-1, 1], 1), [-2, 2])
+    assert.deepStrictEqual(Scale.nice([999, 1001], 1), [998, 1002])
     assert.deepStrictEqual(Scale.nice([0.87, 0.13], 10), [0.9, 0.1])
   })
 
