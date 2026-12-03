@@ -382,7 +382,7 @@ describe("VirtualList", () => {
         flow.filter(([n]) =>
           n.children.length > 0 || n.props.pointerEvents === "none" ||
           Object.keys(n.props).some((key) => key.startsWith("on"))
-        ).map(([n, frame]) => [n.tag, frame ?? [Number(n.props.top), y - Number(n.props.bottom)] as const])
+        ).map(([n, frame]) => [n.tag, frame ?? [Number(n.props.inset), y - Number(n.props.inset)] as const])
       )
     }
     // How far React Native's maintainVisibleContentPosition moves the offset
