@@ -124,10 +124,8 @@ export interface Runnable {
   ) => Next | undefined
   readonly view: Function
   readonly layer?: unknown
-  /** The providers it hosts: each starts with it, at a path beside its children. */
-  readonly hosts?: ReadonlyArray<Runnable> | undefined
-  /** The props each of `hosts` takes, from the host's props and Model. */
-  readonly hostProps?: ReadonlyArray<HostedProps | undefined> | undefined
+  /** The providers it hosts, each with what gives its props: each starts with it, at a path beside its children. */
+  readonly hosts?: ReadonlyArray<readonly [provider: Runnable, props: HostedProps | undefined]> | undefined
   /**
    * Set with `hosts`: decodes what `from` saved of the providers of the host at `path`, or `undefined` when it
    * saved none. With `history`, skips a provider with `restore: false`.

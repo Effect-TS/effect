@@ -10,7 +10,7 @@ import * as lazy from "./lazy.ts"
 import { segment } from "./paths.ts"
 import * as queryCore from "./queryCore.ts"
 import { restored } from "./sharedRun.ts"
-import { type Decoded, decodePage } from "./stateCodec.ts"
+import { decodeAt, type Decoded } from "./stateCodec.ts"
 
 /** @internal */
 export interface Adopting<N = any> {
@@ -100,7 +100,7 @@ const decode = (
   path: string,
   shipped?: queryCore.ShippedContext | undefined
 ): Exit.Exit<Decoded, unknown> | Fiber.Fiber<Decoded, unknown> => {
-  const own = decodePage(component as unknown as Component.Any, from[path], from["~reported"]?.[path])
+  const own = decodeAt(component as unknown as Component.Any, from, path)
   const hosted = (component as Kernel.Runnable)["~decode"]?.(path, from)
   return runCodec(Effect.provideService(
     hosted ? Effect.zipWith(own, hosted, (decoded, hosted) => ({ ...decoded, hosted })) : own,
