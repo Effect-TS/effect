@@ -780,6 +780,9 @@ export const round: {
   (precision: number): (self: number) => number
   (self: number, precision: number): number
 } = dual(2, (self: number, precision: number): number => {
+  if (globalThis.Number.isInteger(self) && globalThis.Number.isFinite(precision) && precision >= 0) {
+    return self
+  }
   const factor = Math.pow(10, precision)
   return Math.round(self * factor) / factor
 })

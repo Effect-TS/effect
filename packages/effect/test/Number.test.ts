@@ -465,6 +465,23 @@ describe("round", () => {
   it("follows Math.round semantics for negative halves", () => {
     assert.strictEqual(N.round(-1.25, 1), -1.2)
   })
+
+  it("preserves already integral values at non-negative precision", () => {
+    assert.strictEqual(N.round(9007199254740990, 2), 9007199254740990)
+    assert.strictEqual(N.round(-9007199254740990, 2), -9007199254740990)
+    assert.strictEqual(N.round(1e308, 2), 1e308)
+    assert.strictEqual(N.round(-1e308, 2), -1e308)
+    assertNegativeZero(N.round(-0, 2))
+    assert.strictEqual(N.round(9007199254740990, 0), 9007199254740990)
+  })
+
+  it("keeps non-finite inputs and precisions unchanged from Math.round scaling", () => {
+    assert.strictEqual(N.round(Infinity, 2), Infinity)
+    assert.strictEqual(N.round(-Infinity, 2), -Infinity)
+    assertNaN(N.round(NaN, 2))
+    assertNaN(N.round(42, Infinity))
+    assertNaN(N.round(42, NaN))
+  })
 })
 
 describe("ReducerSum", () => {
