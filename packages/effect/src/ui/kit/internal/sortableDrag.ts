@@ -157,9 +157,8 @@ const swallowClick = (view: Window | null) => {
   view.setTimeout(() => view.removeEventListener("click", swallow, { capture: true }))
 }
 
-// What a drag reports. `Started` also has where the pointer pressed and the
-// row's box, for a preview. `Dropped` is a release over a list, even at
-// `from`; any other end is `Cancelled`.
+// Unlike the public event, `Dropped` includes releases at `from`.
+// `Started` carries the pointer and row geometry for the components' preview.
 export type Drag =
   | {
     readonly _tag: "Started"
@@ -180,7 +179,7 @@ export type Drag =
     readonly id: string
     readonly from: Place
     readonly to: Place
-    // Where the row is at release, if still in the node's lists.
+    // Current position of the original element with the same row id, if still present.
     readonly at: Place | undefined
   }
   | { readonly _tag: "Cancelled"; readonly id: string }
@@ -191,16 +190,13 @@ export interface DragOptions {
 }
 
 export interface Drags {
-  // Cancels a drag still running, still swallowing its release's click, and
-  // drops a press that hasn't become a drag.
+  // Keep listening through release to suppress a cancelled drag's click.
+  // Presses below the threshold end immediately and keep their normal click.
   readonly cancel: () => void
   readonly stop: () => void
 }
 
-// Follows presses on rows of `node`'s lists until `stop`. A finger or a pen
-// drags from a handle, a mouse from anywhere in the row but its controls.
-// The landing place comes from hit-testing the pointer, since a touch's
-// events all go to the pressed element.
+// Hit-test the pointer position because captured touch events target the pressed element.
 export const followDrags = (
   node: HTMLElement,
   options: () => DragOptions,
@@ -233,8 +229,6 @@ export const followDrags = (
     let y = down.clientY
     let base = { x: 0, y: 0 }
     let from: Place = { list: "", index: 0 }
-    // Where the pressed row is now, unless it left the node's lists or the
-    // element now shows another row.
     const placeNow = (): Place | undefined => {
       const at = listAround(row)
       return row.isConnected && at !== null && owns(node, at) && row.getAttribute(itemAttribute) === id
@@ -291,7 +285,6 @@ export const followDrags = (
       base = scrolled(element)
       from = at
       pointers.set(down.pointerId, point)
-      // The row starts over its own place.
       landing = from
       const rect = element.getBoundingClientRect()
       report({

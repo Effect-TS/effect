@@ -1,40 +1,41 @@
 /**
- * Moves rows between lists by pointer, for a board whose lists are drawn by
- * separate components. `TrackDrag` goes on an element around the lists and
- * reports `Started`, then `Over` and `Out` as the row moves, then
- * `Dropped` or `Cancelled`.
+ * Tracks pointer drags within and between lists, including lists rendered
+ * by separate components. Attach `TrackDrag` around the lists and handle
+ * `Dropped` to update the app's row order.
  *
  * **Details**
  *
- * Mark each list with `Sortable.list`, each row with `Sortable.item`, both
- * set to their id, and each row's drag handle with `Sortable.handle` set to
- * `""`. Ids must be unique among the lists, and among all rows.
+ * This module provides pointer dragging only. Use `SortableGroup` when one
+ * view renders every list, or `SortableList` for a single list, to include
+ * keyboard moves, focus handling and announcements.
  *
- * The module is pointer-only. It has no keyboard moves, focus handling or
- * announcements. When one view draws every list, use `SortableGroup`, or
- * `SortableList` for a single list, which add those.
+ * Mark lists with `Sortable.list` and rows with `Sortable.item`, each set
+ * to its id. Mark drag handles with `Sortable.handle` set to `""`.
+ * List ids must be unique, as must row ids across all lists.
+ * Nested lists inside rows are excluded from the surrounding board.
  *
  * Dragging:
  *
- * - A finger or a pen drags from a handle. A mouse drags from anywhere in
- *   the row except a button, a link or a form control.
- * - A press becomes a drag after it moves 4px. The mount reports `Started`
- *   with the place the row is `from`.
- * - The mount hit-tests the pointer against the lists and reports `Over`
- *   with the place the row would land `to`, or `Out` when it is over no
- *   list. A list nested in a row belongs to that row, not to the board.
- * - Near the edge of a scrolling container or the window, the container
- *   scrolls.
- * - A release over a list away from `from` reports `Dropped`. Any other
- *   end reports `Cancelled`: a release outside every list or back at
- *   `from`, Escape, a cancelled pointer, a lost pointer capture, the
- *   window losing focus, or the row having left `from` during the drag.
- *   The click that follows a release is swallowed.
- * - Changed args cancel a drag in progress, so a model ends a drag by
- *   passing `disabled: true`.
+ * - Touch and pen drags start on handles. Mouse drags also start on the
+ *   row body, outside buttons, links and form controls.
+ * - After 4px of movement, `Started` reports the row's source `from`.
+ *   `Over` reports a new insertion position `to`; `Out` reports leaving
+ *   all visible lists.
+ * - Dragging near a scrolling container's edge or the viewport edge scrolls it.
+ * - Releasing over a list at a position other than `from` reports `Dropped`,
+ *   provided the original row element still has the same id and is at `from`.
+ *   Otherwise, the release reports `Cancelled`.
+ * - Escape, pointer cancellation, loss of pointer capture and window blur
+ *   cancel a drag. Changed args also cancel it; set `disabled: true` to
+ *   cancel from the model and prevent new drags.
  *
- * `from` and `to` follow the same rule as `SortableGroup`'s `Moved`:
- * remove the row at `from`, then insert it at `to`.
+ * The tracker suppresses the click after a drag's release, including after
+ * Escape or changed args cancel it. Presses below the drag threshold keep
+ * their ordinary click behavior.
+ *
+ * Handle `Dropped` by removing the row at `from`, then inserting it at
+ * `to`, as with `SortableGroup`'s `Moved`. The tracker does not update
+ * the app's state.
  *
  * Styling:
  *
@@ -174,7 +175,7 @@ export type Place = typeof Place.Type
 /**
  * Reports `Started` when a press becomes a drag, `Over` and `Out` as the
  * row moves over a list or out of every list, and `Dropped` or `Cancelled`
- * when it ends. Only `Dropped` moves the row.
+ * when it ends. Handle `Dropped` to update the app's row order.
  *
  * @stability unstable
  * @category schemas
@@ -237,7 +238,7 @@ const eventOf = (drag: Drag): Event => {
       return { _tag: "Started", id: drag.id, from: drag.from }
     case "Dropped": {
       const { at, from, id, to } = drag
-      // Rows moved under the drag would make `from` name another row.
+      // A changed source would make the consumer splice out the wrong row.
       return at === undefined || !samePlace(at, from) || samePlace(from, to)
         ? { _tag: "Cancelled", id }
         : { _tag: "Dropped", id, from, to }
@@ -248,9 +249,9 @@ const eventOf = (drag: Drag): Event => {
 }
 
 /**
- * Returns a stream that tracks drags of the rows in the lists under `node`
- * while running. Without `changes`, it uses fixed args; otherwise, changed
- * args cancel any drag in progress.
+ * Returns a stream of pointer drag events for lists under `node`. Tracking
+ * starts when the stream runs and stops when it closes. Without `changes`,
+ * args stay fixed; each distinct args value cancels any active drag.
  *
  * **Details**
  *

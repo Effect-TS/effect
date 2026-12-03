@@ -7,8 +7,8 @@
  * **Details**
  *
  * See `SortableList` for dragging, styling and keyboard moves within a list.
- * Every list is drawn by one `view`. For lists drawn by separate
- * components, `Sortable.TrackDrag` gives pointer drags alone.
+ * Render every list in one `view`. For lists rendered by separate
+ * components, use the pointer-only `Sortable.TrackDrag` behavior.
  *
  * Anatomy:
  *
