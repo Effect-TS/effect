@@ -422,4 +422,35 @@ describe("Route", () => {
       /no Schema for its :id param/
     )
   })
+
+  it("never parses or prints protocol-relative paths or dot-segment traversals", () => {
+    const routes = makeRoutes()
+    // Raw // collapses empty segments and redirects to a single leading slash.
+    const collapsed = Option.getOrThrow(routes.resolve("//evil.com/"))
+    assert.strictEqual(collapsed.redirected, true)
+    assert.strictEqual(routes.print(collapsed.route), "/evil.com")
+
+    // Encoded slashes or dot segments in a rest param do not match.
+    assert.isTrue(Option.isNone(routes.resolve("/%2Fevil.com/")))
+    assert.isTrue(Option.isNone(routes.resolve("/%2Fevil.com%2Fphish/")))
+    assert.isTrue(Option.isNone(routes.resolve("/files/..%2F..%2Fadmin/")))
+
+    // Printing a rest param with leading slashes or dot segments stays safe.
+    assert.strictEqual(routes.NotFound.href({ params: { "*": "/evil.com" } }), "/evil.com")
+    assert.strictEqual(
+      routes.Files.href({ params: { "*": "../../admin" } }),
+      "/files/%2E%2E/%2E%2E/admin"
+    )
+
+    // Empty leading params never produce //next.
+    const repoRoutes = Route.union({
+      Repo: Route.make("/:org/:repo", {
+        params: { org: Schema.String, repo: Schema.String }
+      })
+    })
+    assert.strictEqual(
+      repoRoutes.Repo.href({ params: { org: "", repo: "evil.com" } }),
+      "/evil.com"
+    )
+  })
 })

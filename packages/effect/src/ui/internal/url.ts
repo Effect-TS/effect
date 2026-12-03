@@ -75,16 +75,21 @@ export const withPairs = (url: string, pairs: ReadonlyArray<string>): string =>
  *
  * @internal
  */
+const safeLocalUrl = (url: string): string =>
+  url.startsWith("#") ? url : url.replace(/^\/+/, "/")
+
 export const canonical = (
   routes: Route.AnyUnion,
   resolved: Route.Resolved<{ readonly _tag: string }>,
   url: string
 ): string => {
-  if (resolved.redirected) return routes.print(resolved.route)
+  if (resolved.redirected) return safeLocalUrl(routes.print(resolved.route))
   const at = url.indexOf("?")
-  if (at < 0 || resolved.invalid.length === 0) return url
-  return withPairs(
-    url.slice(0, at),
-    pairsWithout(url, new Set(resolved.invalid))
+  if (at < 0 || resolved.invalid.length === 0) return safeLocalUrl(url)
+  return safeLocalUrl(
+    withPairs(
+      url.slice(0, at),
+      pairsWithout(url, new Set(resolved.invalid))
+    )
   )
 }

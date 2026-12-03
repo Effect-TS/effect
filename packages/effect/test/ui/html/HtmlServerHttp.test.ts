@@ -197,4 +197,35 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
     await second!.dispose()
     assert.strictEqual(other.base(), "")
   })
+
+  it("never emits an open redirect for // or %2F paths", async () => {
+    const CatchAllRoute = Route.union({
+      Home: Route.make("/"),
+      NotFound: Route.make("/*", {
+        search: { page: Schema.optional(Schema.Int) }
+      })
+    })
+    const CatchAllApp = Html.component({
+      name: "CatchAllApp",
+      props: Schema.Struct({ route: CatchAllRoute }),
+      model: Schema.Struct({}),
+      message: Schema.Never
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) => h.h1("App")
+    })
+    const catchAllPages = layerHttp(CatchAllApp, { routes: CatchAllRoute, document })
+
+    const rawDouble = await request(catchAllPages, "//evil.com/")
+    assert.strictEqual(rawDouble.status, 301)
+    assert.strictEqual(rawDouble.headers.get("location"), "/evil.com")
+
+    const encodedSlash = await request(catchAllPages, "/%2Fevil.com/")
+    assert.strictEqual(encodedSlash.status, 404)
+
+    const invalidSearch = await request(catchAllPages, "//evil.com/path?page=abc&keep=1")
+    assert.strictEqual(invalidSearch.status, 302)
+    assert.strictEqual(invalidSearch.headers.get("location"), "/evil.com/path")
+  })
 })
