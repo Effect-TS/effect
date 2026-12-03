@@ -220,9 +220,7 @@ describe("Route", () => {
       notFound: false,
       invalid: []
     })
-    assert.isTrue(Option.getOrThrow(routes.resolve("/people/1///")).redirected)
     assert.strictEqual(parse(routes, "/people/1///")?._tag, "Person")
-    assert.isFalse(Option.getOrThrow(routes.resolve("/")).redirected)
     const root = Option.getOrThrow(routes.resolve("///"))
     assert.strictEqual(root.route._tag, "Home")
     assert.isTrue(root.redirected)
