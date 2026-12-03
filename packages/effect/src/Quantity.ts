@@ -2438,6 +2438,8 @@ const rearranged = (notation: Notation, input: string): string => {
       const gap = text.slice(end, at)
       const rest = text.slice(at)
       if (!(gap === notation.space || read.extraSpace || (gap === "" && read.attachedUnit))) return input
+      // A unit on each side of the amount (`m 5 km`) is no unit before it: left for the pattern to refuse
+      if (/[^\p{Nd}\p{No}eE\s.,'’+\-−–/^×⁻()]/u.test(rest)) return input
       text = text.slice(0, signed) + rest + notation.space + text.slice(signed, end)
     }
   }
@@ -2570,7 +2572,7 @@ const vulgarFractions: ReadonlyMap<string, readonly [number, number]> = new Map(
 const readFraction = (lexicon: Lexicon, input: string): Quantity | undefined => {
   // A sign, an optional whole part, then `n/d` or a fraction character: `1/3 h`, `1 1/2 h`, `1½ h`, `½ h`
   const match =
-    /^(\s*[-−–+]?)(?:(\d+)(?:[ \u00A0\u202F](?=\d+\/)|(?=[½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒])))?(?:(\d+)\/(\d+)|([½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒]))(?![\d/])(.*)$/s
+    /^(\s*[-−–+]?)(?:(\d+)(?:[ \u00A0\u202F](?=\d+\/|[½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒])|(?=[½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒])))?(?:(\d+)\/(\d+)|([½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒]))(?![\d/])(.*)$/s
       .exec(input)
   if (match === null) return undefined
   const [, sign, whole, n, denominatorText, character, rest] = match
@@ -2583,6 +2585,17 @@ const readFraction = (lexicon: Lexicon, input: string): Quantity | undefined => 
   }
   const numerator = BigInt(whole ?? 0) * d + BigInt(vulgar === undefined ? n : vulgar[0])
   const q = readSingle(lexicon, sign + numerator + rest) as QuantityImpl
+  // The amount is the numerator alone: decimals, groups, an exponent or another fraction after the denominator
+  // (`1/3.5`, `1/3 000`, `1/3e2`, `3 4/5 6/7`, `1/3¾`) are refused, never joined to it
+  const read = BigInt(q.digits)
+  const signed = /[-−–]/.test(sign) ? -numerator : numerator
+  if (
+    q.exponent >= 0
+      ? read * BigInt(10) ** BigInt(q.exponent) !== signed
+      : read !== signed * BigInt(10) ** BigInt(-q.exponent)
+  ) {
+    return invalid(`more digits after a fraction in ${JSON.stringify(input)}`)
+  }
   const unit = q.unit as UnitImpl
   return unchecked(factoredUnit(unit.dimension, unit.scale, unit.numerator, unit.denominator * d), q.digits, q.exponent)
 }
@@ -5377,12 +5390,12 @@ const unitKey = (unit: Unit): string =>
 
 const powerExponents = [1, -1, 2, -2, 3, -3] as const
 
-// Each symbol's powers by unit, in the vocabulary's order; plain numbers left out
+// The powers of the symbols of one dimension by unit, in the vocabulary's order
 const powerIndex = (lexicon: Lexicon): Map<string, Array<readonly [string, number]>> => {
   if (lexicon.powers !== undefined) return lexicon.powers
   const index = new Map<string, Array<readonly [string, number]>>()
   for (const [symbol, unit] of lexicon.names) {
-    if (Dimension.isDimensionless(unit.dimension)) continue
+    if (pureName(unit) === undefined) continue
     for (const j of powerExponents) {
       const key = unitKey(raiseUnit(unit, j))
       const entries = index.get(key)
@@ -5393,53 +5406,49 @@ const powerIndex = (lexicon: Lexicon): Map<string, Array<readonly [string, numbe
   return lexicon.powers = index
 }
 
-const sameNames = (a: Unit, b: Unit): boolean => {
-  let count = 0
-  for (const [name] of a.dimension.exponents) {
-    count++
-    let found = false
-    for (const [other] of b.dimension.exponents) if (other === name) found = true
-    if (!found) return false
+// The one dimension of a symbol of one dimension at a positive power (`km`, `h`, `L`, `ha`, `mol`), else undefined:
+// composed units are written of these only, so that each dimension is named by one symbol (`km/h^2`, not `kV^3/J`)
+const pureName = (unit: Unit): string | undefined => {
+  let found: string | undefined = undefined
+  for (const [name, exponent] of unit.dimension.exponents) {
+    if (found !== undefined || exponent <= 0) return undefined
+    found = name
   }
-  for (const _ of b.dimension.exponents) count--
-  return count === 0
+  return found
 }
 
 const power = (symbol: string, exponent: number): string => exponent === 1 ? symbol : `${symbol}^${exponent}`
 
-// A unit written as a power of one symbol or a product or quotient of two (`km^2`, `km/h^2`, `N·m`), each symbol of
-// dimensions all the unit's, the two of different dimensions; a coherent unit keeps its normal form. Lookups in the symbols' powers: linear
+// A unit written as a power of one symbol or a product or quotient of two (`km^2`, `km/h^2`, `mol/L`), symbols of one
+// dimension each, two of different dimensions; a coherent unit keeps its normal form. Lookups in the symbols' powers:
+// linear
 const composedToken = (lexicon: Lexicon, unit: Unit): string | undefined => {
-  if (unit.scale === 0 && (unit as UnitImpl).decimal) return undefined
+  const decimal = (unit as UnitImpl).decimal
+  if (unit.scale === 0 && decimal) return undefined
   const names = new Set<string>()
   for (const [name] of unit.dimension.exponents) names.add(name)
-  const within = (other: Unit): boolean => {
-    for (const [name] of other.dimension.exponents) if (!names.has(name)) return false
-    return true
-  }
   const index = powerIndex(lexicon)
+  // A unit whose factor is a power of ten is always written exactly in its base unit: composed only as a positive
+  // power (`km^2`) or of two symbols (`mol/L`), never a negative power (`mm^-2` for `km/L`)
   for (const [symbol, j] of index.get(unitKey(unit)) ?? []) {
-    if (j !== 1 && within(lexicon.tokens.get(symbol)!)) return power(symbol, j)
+    if (j !== 1 && (j > 0 || !decimal)) return power(symbol, j)
   }
-  // Of the pairs, the plainest: smallest exponents, then no inverse symbol (`ft/s^2`, not `ft·Hz^2`), then coherent
-  // symbols (`mol/L`, not `mmol/cm^3`); the vocabulary's order last
+  // Of the pairs, the plainest: smallest exponents, then coherent symbols (`mol/L`, not `mmol/cm^3`); the
+  // vocabulary's order last
   let best: string | undefined = undefined
   let bestScore = Infinity
-  const cost = (other: Unit): number => {
-    let inverse = 1
-    for (const [, exponent] of other.dimension.exponents) if (exponent > 0) inverse = 0
-    return inverse * 10 + (other.scale === 0 && (other as UnitImpl).decimal ? 0 : 1)
-  }
   for (const [first, a] of lexicon.names) {
-    if (Dimension.isDimensionless(a.dimension) || !within(a)) continue
+    const name = pureName(a)
+    if (name === undefined || !names.has(name)) continue
     for (let i = 1; i <= 3; i++) {
       const rest = index.get(unitKey(divideUnit(unit, raiseUnit(a, i))))
       if (rest === undefined) continue
       for (const [second, j] of rest) {
         const b = lexicon.tokens.get(second)!
-        // two symbols of one set of dimensions say nothing one alone could not (`k€^2/€`, `J/N`): never
-        if (second === first || !within(b) || sameNames(a, b)) continue
-        const score = (i + Math.abs(j)) * 100 + cost(a) + cost(b)
+        // the other dimension: two symbols of one say nothing one alone could not (`k€^2/€`, `J/N`)
+        if (pureName(b) === name) continue
+        const score = (i + Math.abs(j)) * 100 + (a.scale === 0 && (a as UnitImpl).decimal ? 0 : 1) +
+          (b.scale === 0 && (b as UnitImpl).decimal ? 0 : 1)
         if (score < bestScore) {
           bestScore = score
           best = j < 0 ? `${power(first, i)}/${power(second, -j)}` : `${power(first, i)}·${power(second, j)}`

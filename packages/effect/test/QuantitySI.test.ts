@@ -215,12 +215,16 @@ describe("Quantity.decompose", () => {
       ["7 N/mm^2", { plain: "7 MPa", base: "7000000 Pa" }],
       ["9.81 kg·m/s^2", { plain: "9.81 N" }],
       ["4 J/N", { plain: "4 m" }],
-      // the same unit: the plainest symbols
-      ["12 kWh/km", { plain: "12 Wh/m", base: "43200 N" }],
+      // symbols of one dimension each, else the base unit: no `Wh/m`, `kV^3/J`, `mm^-2`
+      ["12 kWh/km", { plain: "43200 N", base: "43200 N" }],
       // a coherent unit keeps its normal form
       ["1 m/s^2", { plain: "1 m·s^-2" }],
       ["2 W/m^2", { plain: "2 kg·s^-3" }],
       ["25 m·s^-1", { plain: "25 m·s^-1", kmh: "90 km/h" }],
+      ["5 km/L", { plain: "5000000 m^-2" }],
+      ["5 hPa/kg", { plain: "500 m^-1·s^-2" }],
+      ["5 kV/µF", { plain: "5000000000 A^-3·kg^2·m^4·s^-7" }],
+      ["5 g/cm^3", { plain: "5 kg/L" }],
       // no finite decimal and two symbols of one dimension: an exact fraction, after the unit too
       ["1 yd^-1·m^-2", { plain: undefined, fractionsBefore: "m^-3 1250/1143" }],
       ["-1 yd^-1·m^-2", { fractionsBefore: "(m^-3 1250/1143)" }]

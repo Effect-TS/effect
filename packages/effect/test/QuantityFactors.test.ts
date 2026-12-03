@@ -448,4 +448,27 @@ describe("Quantity reads what people write, and nothing ambiguous", () => {
     )
     strictEqual(Quantity.format(Quantity.decodeUnsafe("10000/3 m", fr)), "10000 m×1/3")
   })
+
+  it("reads one fraction, its denominator alone: never decimals, groups, an exponent or a second fraction after it", () => {
+    for (const notation of [Quantity.notations.en, Quantity.notations.fr, Quantity.notations.de]) {
+      const codec = Quantity.codec(QuantitySI.vocabulary, { ...notation, fractions: true })
+      for (
+        const input of ["1/3.5 m", "1/3,5 m", "1/3 000 m", "1/3e2 m", "3 4/5 6/7 m", "1 2/3 4/5", "1/3¾ m", "1/3½ m"]
+      ) {
+        assertTrue(Result.isFailure(Quantity.decode(input, codec)), input)
+      }
+      // a whole part before a fraction character, with or without a space
+      for (const input of ["1 ½ m", "1½ m"]) {
+        strictEqual(Quantity.format(Quantity.decodeUnsafe(input, codec)), "3 m×0.5", input)
+      }
+    }
+    const before = Quantity.codec(QuantitySI.vocabulary, {
+      position: "before",
+      fractions: true,
+      read: { spaceProduct: true }
+    })
+    strictEqual(Quantity.format(Quantity.decodeUnsafe("m 1 ⅓", before)), "4 m×1/3")
+    // a unit on each side of the amount is refused, not read as a product
+    for (const input of ["m 5 km", "m 3/4 km"]) assertTrue(Result.isFailure(Quantity.decode(input, before)), input)
+  })
 })

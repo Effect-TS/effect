@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
 import { assertTrue } from "@effect/vitest/utils"
-import { BigDecimal, Equal, Quantity, QuantityCompiler, QuantitySI, Result } from "effect"
+import { Arbitrary, BigDecimal, Effect, Equal, Quantity, QuantityCompiler, QuantitySI, Result, Schema } from "effect"
 import * as fc from "fast-check"
 
 const runs = { numRuns: Number(process.env.QUANTITY_RUNS ?? 10000) }
@@ -530,5 +530,40 @@ describe("Quantity reading, against an independent reader", () => {
       ),
       { numRuns: Number(process.env.QUANTITY_UNIT_RUNS ?? 3000) }
     )
+  }, 600_000)
+
+  it("writes and reads back every quantity a codec's schema arbitrary generates, compiled or not", async () => {
+    const layouts: ReadonlyArray<Quantity.CodecOptions> = [
+      {},
+      Quantity.notations.fr,
+      Quantity.notations.de,
+      { ...Quantity.notations.en, position: "before", negative: "parentheses" },
+      { ...Quantity.notations.ch, space: "" },
+      Quantity.notations.in,
+      { fractions: true },
+      { ...Quantity.notations.si, fractions: true, position: "before" },
+      { precision: { scale: 3, mode: "half-even" } }
+    ]
+    for (const options of layouts) {
+      const codec = Quantity.codec(QuantitySI.vocabulary, options)
+      const compiled = Quantity.codec(QuantitySI.vocabulary, options)
+      QuantityCompiler.compile(compiled)
+      const schema = Schema.QuantityFromString(codec)
+      const encode = Schema.encodeSync(schema)
+      const decode = Schema.decodeSync(schema)
+      const result = await Effect.runPromise(Arbitrary.checkEffect(
+        Arbitrary.schema(schema),
+        (x) => {
+          const text = encode(x)
+          if (Result.getOrThrow(Quantity.encode(x, compiled)) !== text) return false
+          const back = decode(text)
+          // a precision rounds what it writes: the text then reads back as the rounded amount
+          return options.precision !== undefined || Equal.equals(back, x)
+        },
+        { runs: Number(process.env.QUANTITY_RUNS ?? 2000) }
+      ))
+      const failure = Arbitrary.formatCheckFailure(result)
+      assertTrue(failure === undefined, `${JSON.stringify(options)}: ${failure}`)
+    }
   }, 600_000)
 })

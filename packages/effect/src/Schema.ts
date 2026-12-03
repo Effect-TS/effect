@@ -17644,6 +17644,50 @@ export const QuantityFromAmount = <D extends Dimension_.Exponents>(
       })
     )
   ) as any
+// Quantities a codec writes: amounts in units of its own symbols, one or two raised to powers from -3 to 3, kept
+// when the codec writes them (a unit with no finite decimal for the amount, or none the codec can name, is left out)
+const codecQuantityArbitrary = (codec: Quantity_.Codec) => {
+  const units = (codec as unknown as { readonly units: Quantity_.UnitTable }).units
+  const symbols = Object.keys(units)
+  if (symbols.length === 0) {
+    return linkDecoding<Quantity_.Quantity>()(
+      Int.check(isBetween({ minimum: -1e12, maximum: 1e12 })),
+      SchemaGetter.transform((n: number) => Quantity_.make(BigDecimal_.fromBigInt(globalThis.BigInt(n)), Quantity_.one))
+    )
+  }
+  const Symbol = Literals(symbols as [string, ...Array<string>])
+  const Exponent = Literals([1, 2, 3, -1, -2, -3])
+  const raise = Quantity_.powUnit as (unit: Quantity_.Unit, n: number) => Quantity_.Unit
+  type Parts = {
+    readonly digits: number
+    readonly scale: number
+    readonly first: string
+    readonly exponent: number
+    readonly second?: { readonly symbol: string; readonly exponent: number }
+  }
+  const build = (parts: Parts): Quantity_.Quantity => {
+    const first = raise(units[parts.first], parts.exponent)
+    const unit = parts.second === undefined
+      ? first
+      : Quantity_.multiplyUnit(first, raise(units[parts.second.symbol], parts.second.exponent))
+    return Quantity_.make(BigDecimal_.make(globalThis.BigInt(parts.digits), parts.scale), unit)
+  }
+  return linkDecoding<Quantity_.Quantity>()(
+    Struct({
+      digits: Int.check(isBetween({ minimum: -1e12, maximum: 1e12 })),
+      scale: Int.check(isBetween({ minimum: -3, maximum: 6 })),
+      first: Symbol,
+      exponent: Exponent,
+      second: optionalKey(Struct({ symbol: Symbol, exponent: Exponent }))
+    }).check(
+      makeFilter((parts: Parts) =>
+        Result_.isSuccess(Quantity_.encode(build(parts), codec)) ? undefined : "a quantity the codec writes"
+      )
+    ),
+    SchemaGetter.transform(build)
+  )
+}
+
 /**
  * Type-level representation of {@link QuantityFromString}.
  *
@@ -17663,6 +17707,11 @@ export interface QuantityFromString extends decodeTo<Quantity, String> {
  * Decoding fails for an invalid amount, unit, or vocabulary; encoding fails
  * when the vocabulary cannot name the unit.
  *
+ * Its arbitrary generates quantities the codec writes: amounts in units made
+ * of the codec's own symbols, one or two of them raised to powers from -3 to
+ * 3 (`km`, `km^2`, `km/h^2`), so that every generated value encodes and reads
+ * back.
+ *
  * @see {@link Quantity} for a codec that needs no vocabulary
  * @stability unstable
  * @category schemas
@@ -17671,7 +17720,7 @@ export interface QuantityFromString extends decodeTo<Quantity, String> {
 export const QuantityFromString = (codec: Quantity_.Codec): QuantityFromString =>
   String.annotate({ expected: "a string that will be decoded as a Quantity" }).pipe(
     decodeTo(
-      Quantity,
+      Quantity.annotate({ toCodecArbitrary: () => codecQuantityArbitrary(codec) }),
       resultStringTransformation(Quantity_.decode(codec), Quantity_.encode(codec))
     )
   )
