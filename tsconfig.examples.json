@@ -13,6 +13,7 @@
     { "path": "examples/ui/launch" },
     { "path": "examples/ui/native" },
     { "path": "examples/ui/native-macos" },
+    { "path": "examples/ui/tasks-macos" },
     { "path": "examples/ui/routing" },
     { "path": "examples/ui/routing-tui" },
     { "path": "examples/ui/snake" },

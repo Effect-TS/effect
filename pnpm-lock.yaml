@@ -583,6 +583,46 @@ importers:
         specifier: ^26.6.11
         version: 26.6.11
 
+  examples/ui/tasks-macos:
+    dependencies:
+      '@effect/ui-native':
+        specifier: workspace:*
+        version: link:../../../packages/ui/native
+      effect:
+        specifier: workspace:*
+        version: link:../../../packages/effect
+      react:
+        specifier: 19.2.0
+        version: 19.2.0
+      react-native:
+        specifier: 0.83.10
+        version: 0.83.10(@babel/core@7.29.13(supports-color@10.2.2))(@react-native-community/cli@20.2.0(supports-color@10.2.2)(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2))(@types/react@19.3.3)(react@19.2.0)(supports-color@10.2.2)
+      react-native-macos:
+        specifier: 0.83.0
+        version: 0.83.0(@babel/core@7.29.13(supports-color@10.2.2))(@react-native-community/cli@20.2.0(supports-color@10.2.2)(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2))(@types/react@19.3.3)(react-native@0.83.10(@babel/core@7.29.13(supports-color@10.2.2))(@react-native-community/cli@20.2.0(supports-color@10.2.2)(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2))(@types/react@19.3.3)(react@19.2.0)(supports-color@10.2.2))(react@19.2.0)(supports-color@10.2.2)
+    devDependencies:
+      '@babel/core':
+        specifier: ^7.25.0
+        version: 7.29.13(supports-color@10.2.2)
+      '@babel/plugin-transform-export-namespace-from':
+        specifier: ^7.25.0
+        version: 7.29.15(@babel/core@7.29.13(supports-color@10.2.2))
+      '@babel/runtime':
+        specifier: ^7.25.0
+        version: 7.29.13
+      '@react-native-community/cli':
+        specifier: 20.2.0
+        version: 20.2.0(supports-color@10.2.2)(typescript@7.0.2)
+      '@react-native-community/cli-platform-apple':
+        specifier: 20.2.0
+        version: 20.2.0
+      '@react-native/babel-preset':
+        specifier: 0.83.10
+        version: 0.83.10(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+      '@react-native/metro-config':
+        specifier: 0.83.10
+        version: 0.83.10(@babel/core@7.29.13(supports-color@10.2.2))(supports-color@10.2.2)
+
   examples/ui/virtual-list:
     dependencies:
       effect:
