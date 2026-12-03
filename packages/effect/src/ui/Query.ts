@@ -1476,12 +1476,12 @@ export const StreamService: <Self>() => <
  *
  * **Details**
  *
- * - The entry is back where it was while its stream opened: `waiting`, stale,
- *   and a `get` waits for the next element. The next element settles it.
+ * - A `get` waits for the next element, which clears `waiting`.
+ * - The stream counts as open throughout: a patch alone doesn't reopen it,
+ *   `invalidate` restarts it, and an entry no one watches is collected after
+ *   `idleTimeToLive`.
  * - A typed failure is stored over the last value and closes the stream, as
  *   usual. A stream that completes keeps its last value.
- * - The stream stays open: `invalidate` restarts it, and an entry no one
- *   watches is collected after `idleTimeToLive`.
  * - It does nothing before the first element, in a `get` that calls the
  *   stream function for its callers alone, and in a server render.
  *
@@ -4068,13 +4068,15 @@ interface Waiter {
 }
 
 interface FetchRec {
-  trigger: Trigger
+  readonly trigger: Trigger
   readonly build: Build
   fiber: Fiber.Fiber<any, any> | undefined
   /** On an infinite query: an append of one page, instead of a walk from the first. */
   readonly append: boolean
   readonly parent: queryCore.SpanContext | undefined
   readonly watcher: string | undefined
+  /** On an open stream: `reconnecting` was called, and no element has come since. */
+  reconnecting?: true | undefined
 }
 
 /** A `loadMore` caller, waiting for the walk or append that reaches its page. */
@@ -5128,14 +5130,18 @@ const confirmHeld = (entry: Entry): void => {
 const liveOps: LiveOps = {
   body: (env, entry, fetch, build) => {
     const stream: Stream.Stream<any, any> = build.fetcher(entry.args) as any
-    // Back to opening: the next element settles the entry again.
+    // The stream stays open: only the view's `waiting` and `get` see it.
     const reconnect = (): void => {
-      if (entry.live !== fetch) return
-      entry.live = undefined
-      entry.fetch = fetch
-      fetch.trigger = "reconnect"
+      if (entry.live !== fetch || fetch.reconnecting) return
+      fetch.reconnecting = true
       env.emitFetch(entry, "reconnect", false, true, undefined, fetch.parent)
       env.emit(entry)
+    }
+    // Resumes the `get`s that joined while reconnecting.
+    const reconnected = (value: unknown): void => {
+      fetch.reconnecting = undefined
+      env.resumeAll(entry.waiters, Exit.succeed(value))
+      env.afterQuiet(entry)
     }
     return Effect.provideService(
       Effect.andThen(
@@ -5148,7 +5154,10 @@ const liveOps: LiveOps = {
               env.save(entry, result)
               entry.result = result
               confirmHeld(entry)
+              const joined = fetch.reconnecting
+              fetch.reconnecting = undefined
               env.emit(entry)
+              if (joined) reconnected(value)
               return Effect.void
             }
             if (entry.fetch !== fetch) return Effect.void
@@ -5163,15 +5172,14 @@ const liveOps: LiveOps = {
             return env.settleOnce ? Effect.interrupt : Effect.void
           })),
         Effect.suspend(() => {
-          if (entry.fetch !== fetch) return Effect.void
           // Still opening: the stream ended before its first element.
-          if (fetch.trigger !== "reconnect") {
+          if (entry.fetch === fetch) {
             return Effect.die(emptyStream(entry.def, env.logKeyOf(entry)))
           }
           // Ended while reconnecting: it completes after its last element.
-          entry.fetch = undefined
-          entry.live = fetch
-          env.resumeAll(entry.waiters, Exit.succeed((entry.result as AsyncResult.Success<any, any>).value))
+          if (entry.live === fetch && fetch.reconnecting) {
+            reconnected((entry.result as AsyncResult.Success<any, any>).value)
+          }
           return Effect.void
         })
       ),
@@ -5516,9 +5524,11 @@ const buildCache = (
   const hasLive = (entry: Entry): boolean => entry.patches.some((patch) => patch.live)
   /** Inside the fetch-free window, a hydrated entry. */
   const inWindow = (entry: Entry): boolean => windowOpen && entry.hydrated
-  /** The server value. `waiting` means only that a stored fetch is in flight, and not a list's append. */
+  /** The server value. `waiting` means a stored fetch is in flight, not a list's append, or a stream reconnects. */
   const view = (entry: Entry): AsyncResult.AsyncResult<any, any> => {
-    const waiting = entry.fetch !== undefined && !entry.fetch.append
+    const waiting = entry.fetch !== undefined
+      ? !entry.fetch.append
+      : entry.live?.reconnecting === true
     return entry.result === undefined
       ? AsyncResult.initial(waiting)
       : withWaiting(entry.result, waiting)
@@ -6424,7 +6434,8 @@ const buildCache = (
       cancelIdle(entry)
       // During a list's append, the walk it waits for is owed.
       if (entry.fetch?.append) entry.owed ??= "get"
-      ensureFetch(entry, "get", build)
+      // A reconnecting stream's next element answers it.
+      if (entry.live === undefined) ensureFetch(entry, "get", build)
       return Effect.sync(() => leave(entry, waiter))
     })
 
@@ -6485,6 +6496,7 @@ const buildCache = (
         return settledEffect(result)
       }
       const build = buildOf(fetcher)
+      if (entry.live?.reconnecting) return getStored(entry, build)
       if (hasLive(entry)) {
         resetIdle(entry)
         // A live patch only registers over a Success, and no stored fetch runs under it.
@@ -6582,8 +6594,11 @@ const buildCache = (
     entry.deferred = undefined
     entry.deferredParent = undefined
     entry.deferredWatcher = undefined
-    // A live stream closes, and a watched entry opens another.
-    if (entry.live !== undefined) dropFetch(entry)
+    // A live stream closes, and a watched entry opens another. One with `get`s waiting restarts for them.
+    if (entry.live !== undefined) {
+      if (entry.waiters.size > 0) return replaceFetch(entry, entry.live, parent)
+      dropFetch(entry)
+    }
     // In flight: interrupted and restarted, watched or not.
     if (entry.fetch !== undefined) {
       return replaceFetch(entry, entry.fetch, parent)
@@ -6641,7 +6656,8 @@ const buildCache = (
       entry.deferredWatcher = undefined
       // An invalidation held back by the patch closes an open stream now, watched or not.
       if (deferred !== undefined && entry.live !== undefined) dropFetch(entry)
-      if (entry.fetch === undefined && entry.watchers.size > 0) {
+      // `get`s that joined a reconnecting stream wait for its successor.
+      if (entry.fetch === undefined && (entry.watchers.size > 0 || entry.waiters.size > 0)) {
         if (isStale(entry) || (intervalElapsed(entry) && !paused())) {
           const build = survivingBuild(entry)
           if (build !== undefined) {

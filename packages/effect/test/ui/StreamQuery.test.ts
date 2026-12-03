@@ -255,6 +255,39 @@ describe("Stream queries", () => {
     }).pipe(provide)
   })
 
+  it.effect("a patch-only run leaves a reconnecting stream open, and an invalidation restarts it for a joined get", () => {
+    const { GetNote, provide, streams } = makeNotes()
+    return Effect.gen(function*() {
+      const { edit, seen } = yield* watchPatched(GetNote)
+      streams[0].emit("v1")
+      yield* flush
+      streams[0].reconnect()
+      yield* edit("!").run(Effect.void)
+      yield* flush
+      assert.isFalse(streams[0].closed)
+      assert.strictEqual(seen.at(-1), "v1! waiting patched")
+      streams[0].emit("v2!")
+      yield* flush
+      assert.strictEqual(seen.at(-1), "v2!")
+
+      // Unwatched: the replacement opens for the get, and ending before its first element is still a defect.
+      yield* GetNote.prefetch({ id: "2" })
+      yield* flush
+      streams[1].emit("v1")
+      yield* flush
+      streams[1].reconnect()
+      const got = yield* Effect.forkScoped(GetNote.get({ id: "2" }))
+      yield* flush
+      yield* GetNote.invalidate({ id: "2" })
+      yield* flush
+      assert.isTrue(streams[1].closed)
+      streams[2].end()
+      yield* flush
+      const exit = yield* Fiber.await(got)
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+    }).pipe(provide)
+  })
+
   it.effect("ignores polling, and closes the stream after idleTimeToLive, counting from the latest request", () => {
     const { GetNote, provide, streams } = makeNotes({
       idleTimeToLive: "10 seconds",
