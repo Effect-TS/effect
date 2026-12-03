@@ -44,7 +44,7 @@ export default Test.root("TestConfig")(function*() {
 
   yield* Test.test({
     label: "jobs discovers each project's files below its root, with what they need",
-    local: fileSystem
+    layer: fileSystem
   })(
     function*() {
       const config = yield* decode({
@@ -74,7 +74,7 @@ export default Test.root("TestConfig")(function*() {
 
   yield* Test.test({
     label: "a project's loader layer goes with its jobs, the configuration's by default",
-    local: fileSystem
+    layer: fileSystem
   })(function*() {
     const loaderOf = () =>
       Layer.succeed(TestLoader.Loader, {
@@ -95,7 +95,7 @@ export default Test.root("TestConfig")(function*() {
 
   yield* Test.test({
     label: "a project's workers layer goes with its jobs, the configuration's by default",
-    local: fileSystem
+    layer: fileSystem
   })(function*() {
     const workersOf = () => Layer.succeed(TestRunner.Workers, { capacity: 1, spawn: () => Effect.never })
     const own = workersOf()
@@ -113,7 +113,7 @@ export default Test.root("TestConfig")(function*() {
     assert.include(error.message, "a Layer of TestRunner.Workers")
   })
 
-  yield* Test.test({ label: "files is any PathFilter input, and selects only what it says", local: fileSystem })(
+  yield* Test.test({ label: "files is any PathFilter input, and selects only what it says", layer: fileSystem })(
     function*() {
       const discover = (files: PathFilter.Input) =>
         Effect.flatMap(
@@ -136,7 +136,7 @@ export default Test.root("TestConfig")(function*() {
     }
   )
 
-  yield* Test.test({ label: "discover lists what a project runs below its root, files or not", local: fileSystem })(
+  yield* Test.test({ label: "discover lists what a project runs below its root, files or not", layer: fileSystem })(
     function*() {
       const roots: Array<string> = []
       const operations = TestDiscovery.make((root) =>
@@ -182,7 +182,7 @@ export default Test.root("TestConfig")(function*() {
 
   yield* Test.test({
     label: "failOnNoTests applies to the files of every project that does not set it",
-    local: fileSystem
+    layer: fileSystem
   })(
     function*() {
       const config = yield* decode({
@@ -199,7 +199,7 @@ export default Test.root("TestConfig")(function*() {
 
   yield* Test.test({
     label: "settings apply to the tests of every project, beneath each project's own",
-    local: fileSystem
+    layer: fileSystem
   })(
     function*() {
       const config = yield* decode({
@@ -220,7 +220,7 @@ export default Test.root("TestConfig")(function*() {
 
   yield* Test.test({
     label: "env settings apply to every project, beneath each project's own variables",
-    local: fileSystem
+    layer: fileSystem
   })(function*() {
     const config = yield* decode({
       projects: [
@@ -239,7 +239,7 @@ export default Test.root("TestConfig")(function*() {
     ])
   })
 
-  yield* Test.test({ label: "a file selected by two projects is an error", local: fileSystem })(function*() {
+  yield* Test.test({ label: "a file selected by two projects is an error", layer: fileSystem })(function*() {
     const config = yield* decode({
       projects: [{ name: "unit", files: "src/**/*.test.ts" }, { name: "all", files: "**/*.test.ts" }]
     })

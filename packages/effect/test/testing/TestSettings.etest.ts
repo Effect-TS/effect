@@ -47,7 +47,7 @@ export default Test.root("TestSettings")(function*() {
     const [raised, lowered, retried] = yield* endedOf(
       Test.suite({ label: "s", timeout: 20, retries: 0 })([
         // sleeps on the live clock, as timeouts run on it
-        Test.test({ label: "raised", timeout: "1 second", local: TestServices.live })(Effect.sleep(30)),
+        Test.test({ label: "raised", timeout: "1 second", layer: TestServices.live })(Effect.sleep(30)),
         Test.test({ label: "lowered", timeout: 5 })(Effect.never),
         Test.test({ label: "retried", retries: 1 })(failingTimes(1))
       ]),

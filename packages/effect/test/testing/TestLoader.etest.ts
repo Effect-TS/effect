@@ -76,7 +76,7 @@ export default Test.root("TestLoader")(function*() {
   yield* Test.suite("layerImport")(function*() {
     yield* Test.test({
       label: "imports an External module and keeps its root suite",
-      local: loaderOf({}).layer
+      layer: loaderOf({}).layer
     })(
       function*() {
         const importer = yield* TestLoader.Importer
@@ -87,7 +87,7 @@ export default Test.root("TestLoader")(function*() {
       }
     )
 
-    yield* Test.test({ label: "fails with a LoadError when the import fails", local: loaderOf({}).layer })(
+    yield* Test.test({ label: "fails with a LoadError when the import fails", layer: loaderOf({}).layer })(
       function*() {
         const importer = yield* TestLoader.Importer
         const error = yield* Effect.flip(importer.import(TestLoader.External.make({ url: "./does-not-exist.ts" })))
@@ -111,7 +111,7 @@ export default Test.root("TestLoader")(function*() {
     })
 
     yield* Test.suite("Code")(function*() {
-      yield* Test.test({ label: "evaluates code, asking the host for each module it imports", local: layer })(
+      yield* Test.test({ label: "evaluates code, asking the host for each module it imports", layer: layer })(
         function*() {
           const summary = yield* runCode(modules, "/virtual/entry.ts")
           assert.strictEqual(summary.passed, 2)

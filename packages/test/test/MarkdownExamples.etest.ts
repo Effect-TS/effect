@@ -77,7 +77,7 @@ const markdownPlugin = (): Plugin => ({
 export default Test.root("Markdown examples")(function*() {
   yield* Test.test({
     label: "a discovery lists the files with examples, and a loader makes each example a test",
-    local: Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads, TestServices.live)
+    layer: Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads, TestServices.live)
   })(function*() {
     const config = yield* TestConfig.decode({
       projects: [{

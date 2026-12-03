@@ -66,7 +66,7 @@ export default Test.root("TestRandom")(function*() {
     assert.deepStrictEqual(reseeded, fresh)
   })
 
-  yield* Test.test({ label: "live tests draw from the live generator", local: TestServices.live })(function*() {
+  yield* Test.test({ label: "live tests draw from the live generator", layer: TestServices.live })(function*() {
     const exit = yield* Effect.exit(TestRandom.seed)
     assert.isTrue(Exit.hasDies(exit))
   })

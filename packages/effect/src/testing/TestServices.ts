@@ -10,7 +10,7 @@
  * import { Effect } from "effect"
  * import { Test, TestServices } from "effect/testing"
  *
- * export default Test.root({ label: "waits for real", local: TestServices.live })(function*() {
+ * export default Test.root({ label: "waits for real", layer: TestServices.live })(function*() {
  *   yield* Test.test("sleeps")(Effect.sleep("10 millis"))
  * })
  * ```
@@ -58,7 +58,7 @@ export const layer: Layer.Layer<TestServices> = Layer.mergeAll(
 
 /**
  * The live clock, console and random generator, which replace those of the
- * test services of what sees it, as a layer of a spec (`local` or `shared`).
+ * test services of what sees it, as the layer of a suite or a test.
  * Logs are still recorded by the `TestLogger` beneath, and the environment
  * variables of a test's settings are still read first.
  *

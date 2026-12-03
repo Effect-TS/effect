@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL("../fixtures/vite", import.meta.url))
 export default Test.root("TestViteLoader")(function*() {
   yield* Test.test({
     label: "loads test files with Vite's plugins and transforms, on threads and processes",
-    local: Layer.mergeAll(NodeTestRunner.layerThreads, TestServices.live)
+    layer: Layer.mergeAll(NodeTestRunner.layerThreads, TestServices.live)
   })(function*() {
     const loader = TestViteLoader.layer({ root })
     const summary = yield* TestRunner.run([
@@ -23,7 +23,7 @@ export default Test.root("TestViteLoader")(function*() {
 
   yield* Test.test({
     label: "without it, the same file does not load",
-    local: Layer.mergeAll(NodeTestRunner.layerThreads, TestServices.live)
+    layer: Layer.mergeAll(NodeTestRunner.layerThreads, TestServices.live)
   })(
     function*() {
       const summary = yield* TestRunner.run([{ id: `${root}/greeting.spec.ts` }])

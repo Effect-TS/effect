@@ -234,18 +234,28 @@ const sentSubjects = Effect.map(Outbox.use((outbox) => outbox.sent), (sent) => s
 
 const DAY = 24 * 60 * 60 * 1000
 
+// The app, with fakes of its own, on the database the root provides
+const app = Layer.provideMerge(Orders.layer, Layer.mergeAll(fakePayments, memoryMailer))
+
+// A test and a property test with an app of their own, built afresh for each
+// of their runs, as the layer of their options: a layer on the root would be
+// built once, for all of them
+const optionsOf = (labelOrOptions: string | Test.TestOptions) =>
+  typeof labelOrOptions === "string" ? { label: labelOrOptions } : labelOrOptions
+
+const test = (labelOrOptions: string | Test.TestOptions) => Test.test({ ...optionsOf(labelOrOptions), layer: app })
+
+const prop = (labelOrOptions: string | Test.TestOptions) => Test.prop({ ...optionsOf(labelOrOptions), layer: app })
+
 export default Test.root({
   label: "Shop",
-  // one database for the whole suite, as a test container would be: built
+  // one database for the whole file, as a test container would be: built
   // once, on the live clock, and shared by every test and hook beneath
-  shared: Database.layer,
-  // a fresh app for every run of every test, with fakes of its own, built
-  // on the database above
-  local: Layer.provideMerge(Orders.layer, Layer.mergeAll(fakePayments, memoryMailer)),
+  layer: Database.layer,
   tags: ["shop"],
   timeout: "5 seconds"
 })(function*() {
-  // the catalog, once: it sees the shared database
+  // the catalog, once: it sees the database
   yield* Test.beforeAll(Database.use((db) => db.seed(catalog)))
 
   // the tests share the database, so each starts from the catalog's stock
@@ -259,7 +269,7 @@ export default Test.root({
   })
 
   yield* Test.suite("checkout")(function*() {
-    yield* Test.test("charges the customer, takes the stock and sends a confirmation")(function*() {
+    yield* test("charges the customer, takes the stock and sends a confirmation")(function*() {
       const orders = yield* Orders
       const order = yield* orders.checkout("ada@example.com", [{ sku: "mug", quantity: 2 }, {
         sku: "tee",
@@ -274,7 +284,7 @@ export default Test.root({
       assert.deepStrictEqual(yield* sentSubjects, [`Order #${order.id} confirmed: 49 USD`])
     })
 
-    yield* Test.test("an unknown product fails it before anything is charged")(function*() {
+    yield* test("an unknown product fails it before anything is charged")(function*() {
       const error = yield* Effect.flip((yield* Orders).checkout("ada@example.com", [{ sku: "hat", quantity: 1 }]))
       assert.deepStrictEqual(error, new ProductNotFound({ sku: "hat" }))
       assert.deepStrictEqual(yield* Ledger.use((ledger) => ledger.charges), [])
@@ -292,7 +302,7 @@ export default Test.root({
     ]
 
     for (const example of short) {
-      yield* Test.test(`fails with OutOfStock for ${example.label}, and puts back what it took`)(function*() {
+      yield* test(`fails with OutOfStock for ${example.label}, and puts back what it took`)(function*() {
         const error = yield* Effect.flip((yield* Orders).checkout("ada@example.com", example.lines))
         assert.deepStrictEqual(error, new OutOfStock({ sku: example.sku, available: example.available }))
         assert.strictEqual(yield* stockOf("mug"), 10)
@@ -300,7 +310,7 @@ export default Test.root({
       })
     }
 
-    yield* Test.test("a declined payment puts the stock back and sends nothing")(function*() {
+    yield* test("a declined payment puts the stock back and sends nothing")(function*() {
       const error = yield* Effect.flip(
         (yield* Orders).checkout("declined@example.com", [{ sku: "tee", quantity: 3 }])
       )
@@ -309,7 +319,7 @@ export default Test.root({
       assert.deepStrictEqual(yield* sentSubjects, [])
     })
 
-    yield* Test.prop({ label: "never sells more than is in stock", tags: ["property"], runs: 50 })({
+    yield* prop({ label: "never sells more than is in stock", tags: ["property"], runs: 50 })({
       quantity: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 }))
     }, function*({ quantity }) {
       const before = yield* stockOf("tee")
@@ -319,7 +329,7 @@ export default Test.root({
     })
 
     // a known bug, kept as a test that is expected to fail until it is fixed
-    yield* Test.test({ label: "refuses an empty cart", failing: true })(function*() {
+    yield* test({ label: "refuses an empty cart", failing: true })(function*() {
       const exit = yield* Effect.exit((yield* Orders).checkout("ada@example.com", []))
       assert.isTrue(Exit.isFailure(exit))
     })
@@ -334,14 +344,14 @@ export default Test.root({
       return yield* Effect.exit(orders.refund(order.id))
     })
 
-    yield* Test.test("within 30 days refunds the payment, puts the stock back and tells the customer")(function*() {
+    yield* test("within 30 days refunds the payment, puts the stock back and tells the customer")(function*() {
       assert.isTrue(Exit.isSuccess(yield* refundAfter(30)))
       assert.deepStrictEqual(yield* Ledger.use((ledger) => ledger.refunds), ["pay_1"])
       assert.strictEqual(yield* stockOf("tee"), 3)
       assert.match((yield* sentSubjects)[1], /refunded: 50 USD/)
     })
 
-    yield* Test.test("after 30 days is refused, and keeps the order as it was")(function*() {
+    yield* test("after 30 days is refused, and keeps the order as it was")(function*() {
       const exit = yield* refundAfter(31)
       assert.isTrue(Exit.isFailure(exit))
       assert.deepStrictEqual(yield* Ledger.use((ledger) => ledger.refunds), [])
@@ -352,18 +362,18 @@ export default Test.root({
   // the app reads its currency from the environment: the option sets it for
   // every test beneath, and a test could override it, one variable at a time
   yield* Test.suite({ label: "in euros", env: { SHOP_CURRENCY: "EUR" } })(function*() {
-    yield* Test.test("confirms in the currency of the environment")(function*() {
+    yield* test("confirms in the currency of the environment")(function*() {
       const order = yield* (yield* Orders).checkout("linus@example.com", [{ sku: "mug", quantity: 1 }])
       assert.deepStrictEqual(yield* sentSubjects, [`Order #${order.id} confirmed: 12 EUR`])
     })
   })
 
   // a test for every product the database has in stock, known only once the
-  // run reaches it: it sees the shared database the `beforeAll` seeded
+  // run reaches it: it sees the database the `beforeAll` seeded
   yield* Test.dynamic("sells every product in stock")(function*() {
     const products = yield* Database.use((db) => db.products)
     return products.filter((product) => product.stock > 0).map((product) =>
-      Test.test(product.name)(function*() {
+      test(product.name)(function*() {
         const before = yield* stockOf(product.sku)
         yield* (yield* Orders).checkout("ada@example.com", [{ sku: product.sku, quantity: 1 }])
         assert.strictEqual(yield* stockOf(product.sku), before - 1)

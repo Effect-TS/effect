@@ -208,43 +208,41 @@ export default Test.root("TestExecutor")(function*() {
       assert.deepStrictEqual(timestamps, [...timestamps].sort((a, b) => a - b))
     })
 
-    yield* Test.test("a local layer of the live services runs the tests beneath live, not their hooks")(
+    yield* Test.test("a suite's layer of the live services runs the tests beneath and their hooks live")(
       function*() {
         const times: Array<string> = []
         const now = (what: string) =>
           Effect.flatMap(Clock.currentTimeMillis, (millis) => Effect.sync(() => times.push(`${what} ${millis > 0}`)))
         const summary = yield* TestExecutor.run(
-          Test.suite({ label: "s", local: TestServices.live })([
+          Test.suite({ label: "s", layer: TestServices.live })([
             Test.beforeEach(now("hook")),
             Test.test("sleeps")(Effect.sleep("10 millis")),
             Test.test("reads the clock")(now("test"))
           ])
         )
         assert.strictEqual(summary.passed, 2)
-        assert.deepStrictEqual(times, ["hook false", "hook false", "test true"])
+        assert.deepStrictEqual(times, ["hook true", "hook true", "test true"])
       }
     )
 
-    yield* Test.test("a shared layer of the live services runs the tests beneath and their hooks live")(
-      function*() {
-        const times: Array<string> = []
-        const now = (what: string) =>
-          Effect.flatMap(Clock.currentTimeMillis, (millis) => Effect.sync(() => times.push(`${what} ${millis > 0}`)))
-        const spec = Test.suite({ label: "s", shared: TestServices.live })([
-          Test.beforeEach(now("hook")),
-          Test.test("a")(now("test"))
-        ])
-        assert.strictEqual((yield* TestExecutor.run(spec)).passed, 1)
-        assert.deepStrictEqual(times, ["hook true", "test true"])
-      }
-    )
+    yield* Test.test("a test's layer of the live services runs the test live, not its hooks")(function*() {
+      const times: Array<string> = []
+      const now = (what: string) =>
+        Effect.flatMap(Clock.currentTimeMillis, (millis) => Effect.sync(() => times.push(`${what} ${millis > 0}`)))
+      const spec = Test.suite("s")([
+        Test.beforeEach(now("hook")),
+        Test.test({ label: "a", layer: TestServices.live })(now("test"))
+      ])
+      assert.strictEqual((yield* TestExecutor.run(spec)).passed, 1)
+      assert.deepStrictEqual(times, ["hook false", "test true"])
+    })
 
-    yield* Test.test("a test opts back out with a local layer of the test services")(function*() {
+    yield* Test.test("a test opts back out with a layer of the test services")(function*() {
       const live = Effect.map(Clock.currentTimeMillis, (millis) => millis > 0)
       const seen: Array<boolean> = []
-      const spec = Test.suite({ label: "s", local: TestServices.live })([
+      const spec = Test.suite({ label: "s", layer: TestServices.live })([
         Test.test("live")(Effect.map(live, (is) => seen.push(is))),
-        Test.test({ label: "not", local: TestServices.layer })(Effect.map(live, (is) => seen.push(is)))
+        Test.test({ label: "not", layer: TestServices.layer })(Effect.map(live, (is) => seen.push(is)))
       ])
       assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
       assert.deepStrictEqual(seen, [true, false])
@@ -458,9 +456,9 @@ export default Test.root("TestExecutor")(function*() {
       assert.strictEqual(ran, 0)
     })
 
-    yield* Test.test("they share the suite's shared layer with its tests, on the live clock")(function*() {
+    yield* Test.test("they share the suite's layer with its tests, on the live clock")(function*() {
       let built = 0
-      const shared = Layer.sync(Store, () => {
+      const layer = Layer.sync(Store, () => {
         built++
         return { entries: [] }
       })
@@ -469,7 +467,7 @@ export default Test.root("TestExecutor")(function*() {
         Effect.service(Store),
         ({ entries }) => entries.join() === "seeded" ? Effect.void : Effect.fail(entries)
       )
-      const spec = Test.suite({ label: "s", shared })([
+      const spec = Test.suite({ label: "s", layer })([
         Test.beforeAll(function*() {
           millis = yield* Clock.currentTimeMillis
           ;(yield* Store).entries.push("seeded")
@@ -600,7 +598,7 @@ export default Test.root("TestExecutor")(function*() {
 
     yield* Test.test("captures logs on the live services too")(function*() {
       const events = yield* Stream.runCollect(
-        TestExecutor.stream(Test.test({ label: "a", local: TestServices.live })(Effect.log("captured")))
+        TestExecutor.stream(Test.test({ label: "a", layer: TestServices.live })(Effect.log("captured")))
       )
       assert.deepStrictEqual(outputOf(endedOf(events, "")), ["Info captured"])
     })
