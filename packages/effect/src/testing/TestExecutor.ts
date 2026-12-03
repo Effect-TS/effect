@@ -331,15 +331,18 @@ const buildServices = (run: RunState, live: boolean): Effect.Effect<Context.Cont
     return live ? Context.merge(services, liveServices) : services
   })
 
-// `context` with the local layer of `config` built over it, seeing it
+// What the local layer of `config` provides, built with `context`
 const buildLocal = (
   config: Test.Config,
   context: Context.Context<never>
 ): Effect.Effect<Context.Context<never>, unknown, Scope.Scope> =>
-  config.local === undefined ? Effect.succeed(context) : Effect.map(
-    Effect.provide(Layer.build(Layer.fresh(config.local)), context),
-    (built) => Context.merge(context, built as Context.Context<never>)
-  )
+  config.local === undefined
+    ? Effect.succeed(Context.empty())
+    : Effect.provide(Layer.build(Layer.fresh(config.local)), context) as Effect.Effect<
+      Context.Context<never>,
+      unknown,
+      Scope.Scope
+    >
 
 // What the shared layers of a path provide, the nearest winning
 const sharedOf = (shared: ReadonlyArray<Context.Context<never>>): Context.Context<never> =>
@@ -434,7 +437,8 @@ const runOnce = (
 ): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.scoped(withAfters((afters) =>
     Effect.gen(function*() {
-      let context = yield* buildServices(run, settings.live)
+      const services = yield* buildServices(run, settings.live)
+      let context = services
       for (let index = 0; index < path.length; index++) {
         context = Context.merge(context, shared[index])
         for (const hook of path[index].hooks) {
@@ -444,10 +448,16 @@ const runOnce = (
         }
       }
       const exit = yield* Effect.scoped(Effect.gen(function*() {
-        // the local track, over the shared one
-        let local = context
-        for (const config of path) local = yield* buildLocal(config, local)
-        return yield* attempt(Effect.provide(testCase.body, local), settings.timeout)
+        // the local track, over the shared one: each local layer is built
+        // with what is declared at its node and above, the shared layers and
+        // the local ones above it, as the types check
+        let above = services
+        let locals: Context.Context<never> = Context.empty()
+        for (let index = 0; index < path.length; index++) {
+          above = Context.merge(above, shared[index])
+          locals = Context.merge(locals, yield* buildLocal(path[index], Context.merge(above, locals)))
+        }
+        return yield* attempt(Effect.provide(testCase.body, Context.merge(context, locals)), settings.timeout)
       }))
       if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause)
       return TestResult.succeeded

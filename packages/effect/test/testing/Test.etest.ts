@@ -651,6 +651,26 @@ export default Test.register(function*() {
         }
       )
 
+      yield* Test.test("a local layer is built with the layers at its node and above, never one further down")(
+        function*() {
+          class Db extends Context.Service<Db, { readonly name: string }>()("Db") {}
+          class Repo extends Context.Service<Repo, { readonly db: string }>()("Repo") {}
+          const db = (name: string) => Layer.succeed(Db, { name })
+          const repo = Layer.effect(Repo, Effect.map(Effect.service(Db), ({ name }) => ({ db: name })))
+          const seen: Array<string> = []
+          const read = (label: string) =>
+            Test.test(label)(function*() {
+              seen.push(`${label}: repo on ${(yield* Repo).db}, db ${(yield* Db).name}`)
+            })
+          const spec = Test.suite({ label: "repo", shared: db("sqlite"), local: repo })([
+            read("a"),
+            Test.suite({ label: "pg", shared: db("postgres") })([read("b")])
+          ])
+          assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
+          assert.deepStrictEqual(seen, ["a: repo on sqlite, db sqlite", "b: repo on sqlite, db postgres"])
+        }
+      )
+
       yield* Test.test("a local layer can use the layers above it and the shared layer beside it")(function*() {
         const doubled = Layer.effect(Counter, Effect.map(Effect.service(Counter), ({ id }) => ({ id: id * 2 })))
         const expect = (expected: number) =>

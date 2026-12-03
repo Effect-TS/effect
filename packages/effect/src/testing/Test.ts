@@ -167,12 +167,16 @@ const emptyConfig: Config = {
  * shared layer can only need what shared layers above it provide; a local
  * one, what any layer above it or the shared layer beside it provides.
  *
- * Layers stack in two tracks. The shared layers of a test and the suites
- * above it stack, each built with those above it, the nearest winning: the
- * hooks and dynamic suites see them. The local ones stack the same way, over
- * all the shared ones: a test sees its test services, the shared track over
- * them, and the local track over both, so a local layer wins over any shared
- * one.
+ * Every layer is built with what is declared at its suite or test and above
+ * it, as the types check: a shared layer with the shared layers above it, a
+ * local one, for each test beneath, with the shared layers beside and above
+ * it and the local layers above it, never with a layer further down.
+ *
+ * What a test sees stacks in two tracks. The shared layers of a test and the
+ * suites above it stack, the nearest winning: its hooks and the dynamic
+ * suites see them. The local ones stack the same way, over all the shared
+ * ones: a test sees its test services, the shared track over them, and the
+ * local track over both, so a local layer wins over any shared one.
  *
  * The nearest suite or test that sets a setting, `failing`, `ignore` or
  * `concurrency` wins; tags and layers add up, from the outermost.
