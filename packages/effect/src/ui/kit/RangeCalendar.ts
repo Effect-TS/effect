@@ -295,11 +295,6 @@ export const RangeCalendar = Html.component({
       : rangeOf(draft.anchor, draft.target)
     const preview = (date: DateTime.Utc) => draft === null ? undefined : RangeCalendarMessage.PreviewedDay({ date })
 
-    const gridPart = p.part(
-      "table",
-      (b) => b.attr("aria-multiselectable", "true")
-    )
-
     const cellPart = p.part(
       "td",
       (b, date: DateTime.Utc) => b.attr("aria-selected", `${inRange(date, selected)}`)
@@ -350,12 +345,7 @@ export const RangeCalendar = Html.component({
         }
         const wrap = (month: typeof calendar.months[0]) => ({
           ...month,
-          grid: View.wrapPart(
-            gridPart,
-            <B extends View.PartTarget<"table">>(
-              element: B
-            ): ReturnType<B["attr"]> => gridPart(month.grid(element))
-          ),
+          grid: p.part(month.grid, (b) => b.attr("aria-multiselectable", "true")),
           cell: View.wrapPart(
             cellPart,
             <B extends Keyed<"td">>(

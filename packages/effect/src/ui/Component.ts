@@ -1948,6 +1948,23 @@ export interface PartsHelper<Msg, Props, V extends View.Elements> {
     ) => View.ElementBuilder<Msg, R2, any, any, any>
   ): View.Part<string, Args, R2>
   /**
+   * Decorates an existing part, such as a child's, with this component's
+   * own layer, keeping the part's signature.
+   *
+   * **Details**
+   *
+   * `decorate` gets an empty builder of `base`'s tag, bound to this
+   * component's messages, plus the arguments `base` gets. When `base`
+   * returns `undefined`, so does the part, and `decorate` doesn't run.
+   */
+  part<P extends View.OptionalPart<any, any, any>, R2 = never>(
+    base: P,
+    decorate: (
+      builder: BasePartBuilder<View.Tags<V, Msg>, Msg, BaseTag<P>>,
+      ...args: BaseArgs<P>
+    ) => View.ElementBuilder<Msg, R2, any, any, any>
+  ): Decorated<P, R2>
+  /**
    * Declares a headless child that this component owns, and turns the
    * child's parts into the ones the consumer gets. `parts` returns it in
    * place of a record.
@@ -2097,6 +2114,22 @@ export declare namespace Composed {
   export type Shares<P> = P extends Composed<infer _Parts, infer _R, infer Sh> ? Sh
     : never
 }
+
+type BaseTag<P> = P extends (builder: infer B, ...args: any) => any ? PartTag<B> : never
+
+type BaseArgs<P> = P extends (builder: any, ...args: infer Args) => any ? Args : never
+
+/**
+ * `P` with the requirements of both layers. Rebuilt, not intersected, so it
+ * can't pass for `P`; distributed so each part in a union keeps its tag.
+ */
+type Decorated<P, R2> = P extends View.Part<any, any, any>
+  ? View.Part<BaseTag<P>, BaseArgs<P>, View.PartRequirements<P> | R2>
+  : View.OptionalPart<BaseTag<P>, BaseArgs<P>, View.PartRequirements<P> | R2>
+
+/** The builder for `Tag`, or the host-neutral one for a tag outside the vocabulary. */
+type BasePartBuilder<T, Msg, Tag extends string> = [Tag] extends [keyof T] ? PartBuilder<T[Tag]>
+  : View.ContainerBuilder<Msg>
 
 /**
  * The chain type of a tag's root builder: what a part's `decorate` gets.
@@ -4796,7 +4829,9 @@ const finish = (
             id: (name: string, key?: string | number) => View.idOf(owner.path, name, key),
             part: (...args: ReadonlyArray<any>) =>
               typeof args[0] === "function"
-                ? View.makePart(owner, undefined, args[0])
+                ? typeof args[1] === "function"
+                  ? View.decoratePart(owner, args[0], args[1])
+                  : View.makePart(owner, undefined, args[0])
                 : View.makePart(
                   owner,
                   typeof args[0] === "string" ? [args[0]] : args[0],
