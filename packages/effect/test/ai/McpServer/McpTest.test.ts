@@ -53,6 +53,60 @@ describe("McpTest", () => {
       assert.deepStrictEqual(result.content, [{ type: "text", text: "alice@2025-11-25" }])
     }))
 
+  it.effect("exposes tool input requests and resumes with the client's responses on 2026-07-28", () =>
+    Effect.gen(function*() {
+      const inputRequests = {
+        name: {
+          method: "elicitation/create",
+          params: {
+            message: "What is your name?",
+            requestedSchema: {
+              type: "object",
+              properties: { name: { type: "string" } },
+              required: ["name"]
+            }
+          }
+        }
+      } as const
+      const Greet = Toolkit.make(Tool.make("Greet", {
+        success: Schema.String,
+        failure: McpSchema.InputRequired,
+        failureMode: "error",
+        dependencies: [McpSchema.McpRequestContext]
+      }))
+      const registrations = McpServer.toolkit(Greet).pipe(
+        Layer.provide(Greet.toLayer({
+          Greet: Effect.fnUntraced(function*() {
+            const { inputResponses, requestState } = yield* McpSchema.McpRequestContext
+            if (requestState !== "greeting" || inputResponses?.name?.action !== "accept") {
+              return yield* Effect.fail(new McpSchema.InputRequired({ inputRequests, requestState: "greeting" }))
+            }
+            const { name } = yield* Schema.decodeUnknownEffect(Schema.Struct({ name: Schema.String }))(
+              inputResponses.name.content
+            ).pipe(Effect.orDie)
+            return `Hello, ${name}!`
+          })
+        }))
+      )
+      const client = yield* McpTest.makeClient(registrations, {
+        protocols: [McpProtocol.v2025_11_25, McpProtocol.v2026_07_28],
+        protocolVersion: "2026-07-28",
+        clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: { form: {} } })
+      })
+      const pause = yield* Effect.flip(client.callTool({ name: "Greet" }))
+      assert.instanceOf(pause, McpSchema.InputRequired)
+      if (!(pause instanceof McpSchema.InputRequired)) return
+      assert.deepStrictEqual(pause.inputRequests, inputRequests)
+      assert.strictEqual(pause.requestState, "greeting")
+      const result = yield* client.callTool({
+        name: "Greet",
+        inputResponses: { name: { action: "accept", content: { name: "Alice" } } },
+        requestState: pause.requestState
+      })
+      assert.instanceOf(result, McpSchema.CallToolResult)
+      assert.deepStrictEqual(result.content, [{ type: "text", text: "Hello, Alice!" }])
+    }))
+
   it.effect("fails with the MCP error a middleware returns", () =>
     Effect.gen(function*() {
       const Reject = McpServer.middleware<{ provides: CurrentUser }>()(() =>

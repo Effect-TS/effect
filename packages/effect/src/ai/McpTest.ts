@@ -26,6 +26,7 @@ import * as RpcSerialization from "../rpc/RpcSerialization.ts"
 import * as RpcServer from "../rpc/RpcServer.ts"
 import * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
+import * as ModernMcpSchema from "./internal/mcpSchema/v2026_07_28.ts"
 import type * as McpProtocol from "./McpProtocol.ts"
 import * as McpSchema from "./McpSchema.ts"
 import * as McpServer from "./McpServer.ts"
@@ -66,9 +67,15 @@ export interface Client {
   readonly listTools: (
     request?: typeof McpSchema.ListTools.payloadSchema.Type
   ) => Effect.Effect<McpSchema.ListToolsResult, McpSchema.McpError>
+  /**
+   * A tool call that pauses on `2026-07-28` fails with `McpSchema.InputRequired`.
+   * Supply its unchanged `requestState` and any `inputResponses` to continue.
+   */
   readonly callTool: (
-    request: typeof McpSchema.CallTool.payloadSchema.Type
-  ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.McpError>
+    request:
+      & typeof McpSchema.CallTool.payloadSchema.Type
+      & Pick<typeof ModernMcpSchema.CallTool.payloadSchema.Type, "inputResponses" | "requestState">
+  ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.McpError | McpSchema.InputRequired>
   readonly listResources: (
     request?: typeof McpSchema.ListResources.payloadSchema.Type
   ) => Effect.Effect<McpSchema.ListResourcesResult, McpSchema.McpError>
@@ -327,10 +334,15 @@ export const makeClient: <
     }
   }))
   let nextRequestId = 1
-  const rpc = yield* RpcClient.make(McpSchema.ClientRequestRpcs, {
+  const rpcOptions = {
     spanPrefix: "McpTest",
     generateRequestId: () => RpcMessage.RequestId(nextRequestId++)
-  }).pipe(Effect.provideService(RpcClient.Protocol, protocol))
+  }
+  const rpc = yield* (selected.protocolVersion === "2026-07-28"
+    ? RpcClient.make(modernClientRequestRpcs, rpcOptions)
+    : RpcClient.make(McpSchema.ClientRequestRpcs, rpcOptions)).pipe(
+      Effect.provideService(RpcClient.Protocol, protocol)
+    )
 
   let protocolVersion = selected.protocolVersion
   if (selected.runtime._tag === "Stateful") {
@@ -349,7 +361,13 @@ export const makeClient: <
     notifications,
     ping: Effect.asVoid(orDieClientError(rpc.ping(undefined))),
     listTools: (request) => orDieClientError(rpc["tools/list"](request)),
-    callTool: (request) => orDieClientError(rpc["tools/call"](request)),
+    callTool: Effect.fnUntraced(function*(request) {
+      const result = yield* orDieClientError(rpc["tools/call"](request))
+      if (result instanceof McpSchema.CallToolResult) {
+        return result
+      }
+      return yield* Effect.fail(new McpSchema.InputRequired(result))
+    }),
     listResources: (request) => orDieClientError(rpc["resources/list"](request)),
     listResourceTemplates: (request) => orDieClientError(rpc["resources/templates/list"](request)),
     readResource: (request) => orDieClientError(rpc["resources/read"](request)),
@@ -361,6 +379,18 @@ export const makeClient: <
     setLevel: (request) => Effect.asVoid(orDieClientError(rpc["logging/setLevel"](request)))
   })
 }) as any
+
+// Only the modern binding's tool call has continuation fields. Keep the public
+// result and error schemas so ordinary calls still return the same objects.
+const modernClientRequestRpcs = McpSchema.ClientRequestRpcs.omit("tools/call").add(
+  McpSchema.CallTool
+    .setPayload({
+      ...McpSchema.CallTool.payloadSchema.fields,
+      inputResponses: ModernMcpSchema.CallTool.payloadSchema.fields.inputResponses,
+      requestState: ModernMcpSchema.CallTool.payloadSchema.fields.requestState
+    })
+    .setSuccess(Schema.Union([McpSchema.CallToolResult, ModernMcpSchema.InputRequiredResult]))
+)
 
 const serialization = RpcSerialization.jsonRpc()
 
