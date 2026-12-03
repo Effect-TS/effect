@@ -1120,6 +1120,34 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(app.textContent).toBe("abcd")
       }).pipe(Effect.scoped))
 
+    it.effect("audio and video in rows built alike are each made, as a private copy would load its source", () =>
+      Effect.gen(function*() {
+        const Rows = Html.component({
+          name: "MediaRows",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) =>
+            h.div(
+              ["a", "b", "c", "d"].map((row) => h.p(h.audio.attr("src", "/a.mp3"), h.video.attr("src", "/v.mp4"), row))
+            )
+        })
+        const cloneNode = Node.prototype.cloneNode
+        let copies = 0
+        Node.prototype.cloneNode = function(this: Node, deep?: boolean) {
+          copies++
+          return cloneNode.call(this, deep)
+        }
+        yield* Effect.addFinalizer(() => Effect.sync(() => (Node.prototype.cloneNode = cloneNode)))
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Rows, {}, app)
+        expect(copies).toBe(0)
+        expect(app.querySelectorAll("audio[src='/a.mp3']").length).toBe(4)
+        expect(app.textContent).toBe("abcd")
+      }).pipe(Effect.scoped))
+
     it.effect("custom elements in rows built alike are each made, so their constructors run before their attributes are set", () =>
       Effect.gen(function*() {
         const seen: Array<boolean> = []

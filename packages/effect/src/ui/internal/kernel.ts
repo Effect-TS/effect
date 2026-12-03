@@ -1720,7 +1720,7 @@ export const create = (
         for (let index = 0; index < views.length; index++) {
           const kid = kids[index] = create(inst, views[index]!, node, at)
           if (at === undefined) place(host, node, kid, null)
-          else if (index + 1 < views.length) at = host.nextOf(at)
+          else at = host.nextOf(at)
           if (!kid.plain && kid.v._tag === "Element") plain = false
         }
       }
