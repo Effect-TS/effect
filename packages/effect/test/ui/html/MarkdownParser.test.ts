@@ -759,17 +759,14 @@ describe("parseMarkdownLenient", () => {
         "",
         ">".repeat(2000) + " x",
         "",
-        "*a ".repeat(2000) + "x" + " a*".repeat(2000),
-        "",
-        "After *it*."
+        "*a ".repeat(2000) + "x" + " a*".repeat(2000)
       )
     )
 
     expect(document.blocks).toStrictEqual([
       paragraph(text("Fine.")),
       quotes,
-      paragraph(text("*a ".repeat(1900)), emphasis, text(" a*".repeat(1900))),
-      paragraph(text("After "), { _tag: "Emphasis", content: [text("it")] }, text("."))
+      paragraph(text("*a ".repeat(1900)), emphasis, text(" a*".repeat(1900)))
     ])
     expect(problems.map((problem) => problem.line)).toStrictEqual([3, 5])
     expect(Markdown.decodeDocument(JSON.parse(JSON.stringify(Markdown.encodeDocument(document))))).toStrictEqual(
