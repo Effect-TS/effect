@@ -126,6 +126,22 @@ describe("HtmlHead", () => {
     assert.deepStrictEqual(head.body.data, { "data-page": "last" })
   })
 
+  it("conflicts sibling reducers' data by canonical data-* name only", () => {
+    const sibling = (path: string, value: string) =>
+      at(path, [
+        HtmlHead.reduce((below) => ({
+          ...below,
+          body: { ...below.body, data: { [value === "a" ? "data-THEME" : "data-theme"]: value, title: value } }
+        }))
+      ])
+    const conflicts: Array<Head.Conflict> = []
+    const head = HtmlHead.merge(at("/App", [], sibling("/App/A[a]", "a"), sibling("/App/B[b]", "b")), {
+      onConflict: (conflict) => conflicts.push(conflict)
+    })
+    assert.deepStrictEqual(conflicts.map((conflict) => conflict.slot), ["body data-theme"])
+    assert.deepStrictEqual(head.body.data, {})
+  })
+
   it("rejects the marker as a data name", () => {
     assert.throws(() => HtmlHead.htmlData("data-eui" as any, "x"), /marker/)
   })
