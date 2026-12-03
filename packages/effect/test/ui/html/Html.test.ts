@@ -388,10 +388,12 @@ describe("Html", () => {
             "--theme token": "red",
             "--x:red;background": "blue",
             ["color:red;background" as "color"]: "blue",
+            [`--${"\\111111".repeat(16)};` as "--x"]: "slow",
             "--tw\\:x": "1",
+            "--a\\31\r\nb": "2",
             marginTop: "1rem"
           }).elementAttrs.style,
-          "--tw\\:x:1;margin-top:1rem"
+          "--tw\\:x:1;--a\\31\r\nb:2;margin-top:1rem"
         )
         const Page = Html.component({
           name: "Styled",
