@@ -559,17 +559,12 @@ describe("DateTime", () => {
   })
 
   it("makeZonedUnsafe uses the host offset when no options are given", { concurrent: false }, () => {
-    const previousTZ = process.env.TZ
+    vi.stubEnv("TZ", "America/New_York")
     try {
-      process.env.TZ = "America/New_York"
       const dt = DateTime.makeZonedUnsafe(new Date("2026-01-27T17:14:06.000Z"))
       deepStrictEqual(dt.zone, DateTime.zoneMakeOffset(-5 * 60 * 60 * 1000))
     } finally {
-      if (previousTZ === undefined) {
-        delete process.env.TZ
-      } else {
-        process.env.TZ = previousTZ
-      }
+      vi.unstubAllEnvs()
     }
   })
 
@@ -762,20 +757,15 @@ describe("DateTime", () => {
       ["Tue, 27 Jan 2026 17:14:06 (xyz)", "2026-01-27T17:14:06.000Z"],
       ["2024-1-15", "2024-01-15T00:00:00.000Z"]
     ])("reads zoneless %s as UTC", { concurrent: false }, (input, expected) => {
-      const previousTZ = process.env.TZ
+      vi.stubEnv("TZ", "America/New_York")
       try {
-        process.env.TZ = "America/New_York"
         strictEqual(new Date("2026-01-27T17:14:06.000Z").getTimezoneOffset(), 300)
         deepStrictEqual(
           [DateTime.makeUnsafe(input).toJSON(), Option.map(DateTime.make(input), DateTime.formatIso)],
           [expected, Option.some(expected)]
         )
       } finally {
-        if (previousTZ === undefined) {
-          delete process.env.TZ
-        } else {
-          process.env.TZ = previousTZ
-        }
+        vi.unstubAllEnvs()
       }
     })
 
