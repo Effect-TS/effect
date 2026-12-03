@@ -223,6 +223,9 @@ const apps = [
   {
     name: "chart",
     variant: "",
+    // A package from before this entry point skips the app, so a base without
+    // it still measures the others.
+    entry: "./ui/charts",
     check: checkChart,
     prepare: single("chart.ts")
   }
@@ -242,11 +245,18 @@ async function measure() {
   const root = fs.mkdtempSync(path.join(tmpdir(), "ui-bundle-size-"))
   try {
     install(root, pack(effectDir, root), "effect")
+    const { exports } = JSON.parse(
+      fs.readFileSync(path.join(root, "node_modules/effect/package.json"), "utf8")
+    )
     const baselineInput = path.join(root, "effect-only.ts")
     fs.copyFileSync(benchmark("effect-only.ts"), baselineInput)
     const baseline = await bundle(root, baselineInput, checkBaseline)
     const results = []
     for (const app of apps) {
+      if (app.entry !== undefined && !(app.entry in exports)) {
+        console.error("Skipping " + app.name + ": the package has no " + app.entry)
+        continue
+      }
       const { input, root: appRoot } = app.prepare(root)
       const size = await bundle(appRoot, input, app.check)
       results.push({

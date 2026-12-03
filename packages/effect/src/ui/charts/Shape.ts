@@ -160,7 +160,8 @@ export const monotone: Curve = curve((points, from, to) => {
  * **Gotchas**
  *
  * - A point that is missing on either edge splits the area, with each part
- *   closed on its own.
+ *   closed on its own. A baseline list shorter than `points` is missing the
+ *   rest, and a baseline that is `NaN` or infinite draws nothing.
  *
  * @see {@link line}
  * @see {@link monotone}
@@ -177,7 +178,9 @@ export const area = (
 ): string =>
   runs(
     points.length,
-    (i) => defined(points[i]!) && (typeof baseline === "number" || defined(baseline[i]!)),
+    (i) =>
+      defined(points[i]!) &&
+      (typeof baseline === "number" ? isFinite(baseline) : i < baseline.length && defined(baseline[i]!)),
     (from, to) => {
       const top = points.slice(from, to)
       // The bottom edge runs backwards, and its `M` becomes an `L` to join it
@@ -270,8 +273,8 @@ export interface Slice {
  *
  * **Gotchas**
  *
- * - A value that is negative, zero or `NaN` gets an empty slice, so the
- *   slices still match the values by index.
+ * - A value that is negative, zero, `NaN` or infinite gets an empty slice,
+ *   so the slices still match the values by index.
  * - With no positive values, every slice is empty.
  *
  * @see {@link arc}
@@ -281,14 +284,15 @@ export interface Slice {
  * @since 4.3.0
  */
 export const pie = (values: ReadonlyArray<number>): ReadonlyArray<Slice> => {
+  const weight = (value: number) => value > 0 && value < Infinity ? value : 0
   let total = 0
-  for (const value of values) if (value > 0) total += value
+  for (const value of values) total += weight(value)
   let sum = 0
   // Dividing the running sum, so the last slice ends at exactly a full turn.
   const angle = () => total > 0 ? sum / total * TAU : 0
   return values.map((value) => {
     const start = angle()
-    if (value > 0) sum += value
+    sum += weight(value)
     return { start, end: angle() }
   })
 }

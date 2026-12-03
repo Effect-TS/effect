@@ -64,7 +64,8 @@ export interface Linear {
  *
  * - Values outside the domain map outside the range. Nothing is clamped.
  * - A domain of zero width, such as a series whose values are all the same,
- *   maps every value to the middle of the range.
+ *   maps every finite value to the middle of the range. `NaN` and infinite
+ *   values still map to `NaN`.
  *
  * @see {@link invert}
  * @see {@link nice}
@@ -79,7 +80,8 @@ export const linear = (domain: Interval, range: Interval): Linear => {
   const k = (r1 - r0) / (d1 - d0)
   const scale = isFinite(k)
     ? (value: number) => r0 + (value - d0) * k
-    : () => (r0 + r1) / 2
+    // A value that isn't finite stays `NaN`, so a gap stays a gap.
+    : (value: number) => isFinite(value) ? (r0 + r1) / 2 : NaN
   return Object.assign(scale, { domain, range })
 }
 
@@ -186,7 +188,11 @@ export const ticks = (domain: Interval, count = 5): ReadonlyArray<number> => {
   const out: Array<number> = []
   // Counting from zero, so a domain far from zero, where `first + 1` may equal
   // `first`, still ends.
-  for (let i = 0; i <= snap(max, false) - first; i++) out.push(at(first + i))
+  // Far from zero, neighbouring ticks can round to the same number. Keep one.
+  for (let i = 0; i <= snap(max, false) - first; i++) {
+    const tick = at(first + i)
+    if (tick !== out[out.length - 1]) out.push(tick)
+  }
   return out
 }
 
@@ -203,6 +209,10 @@ export const ticks = (domain: Interval, count = 5): ReadonlyArray<number> => {
  *
  * - A domain of zero width, or with `NaN` or an infinite end, comes back
  *   unchanged.
+ * - With a `count` of 1, a domain around a round value, such as `[-1, 1]`,
+ *   has no round widening that starts and ends on its own ticks. Its ends
+ *   are widened once, to multiples of the spacing `ticks` picks for the
+ *   input, so `[-1, 1]` gives `[-2, 2]`.
  *
  * @see {@link ticks}
  * @see {@link extent}
@@ -216,16 +226,20 @@ export const nice = (domain: Interval, count = 5): Interval => {
   let min = reversed ? domain[1] : domain[0]
   let max = reversed ? domain[0] : domain[1]
   if (!(max > min) || !isFinite(max - min)) return domain
-  // Widening can change the spacing, so repeat until the ends settle.
+  const result = (low: number, high: number): Interval => reversed ? [high, low] : [low, high]
+  // Widening can change the spacing, so repeat until the ends settle. If they
+  // never do, keep the first widening.
+  let first: Interval | undefined
   for (let i = 0; i < 10; i++) {
     const [at, snap] = grid(min, max, count)
     const low = at(snap(min, false))
     const high = at(snap(max, true))
-    if (low === min && high === max) break
+    if (low === min && high === max) return result(min, max)
+    first ??= [low, high]
     min = low
     max = high
   }
-  return reversed ? [max, min] : [min, max]
+  return result(first![0], first![1])
 }
 
 /**

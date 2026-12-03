@@ -17,6 +17,11 @@ describe("Shape", () => {
       assert.strictEqual(slices[slices.length - 1]!.end, TAU)
     }))
     assert.deepStrictEqual(Shape.pie([0, -1]), [{ start: 0, end: 0 }, { start: 0, end: 0 }])
+    assert.deepStrictEqual(Shape.pie([1, Infinity, 1]), [
+      { start: 0, end: Math.PI },
+      { start: Math.PI, end: Math.PI },
+      { start: Math.PI, end: TAU }
+    ])
   })
 
   it("stack totals match, with negative values stacked below zero", () => {
@@ -61,6 +66,8 @@ describe("Shape", () => {
     assert.strictEqual(Shape.area(points, 30), "M0,10L1.24,20L1.24,30L0,30ZM3,5L4,0L4,30L3,30Z")
     const below = points.map((point) => ({ x: point.x, y: 40 }))
     assert.strictEqual(Shape.area(points, below), "M0,10L1.24,20L1.24,40L0,40ZM3,5L4,0L4,40L3,40Z")
+    assert.strictEqual(Shape.area(points, below.slice(0, 2)), "M0,10L1.24,20L1.24,40L0,40Z")
+    assert.strictEqual(Shape.area(points, NaN), "")
   })
 
   it("draws a slice, and a full turn without a seam", () => {

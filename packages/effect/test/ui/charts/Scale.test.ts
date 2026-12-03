@@ -34,23 +34,29 @@ describe("Scale", () => {
   })
 
   it("nice contains its input and starts and ends on a tick", () => {
-    // With one tick, a domain that straddles zero can't start and end on it.
-    fc.assert(fc.property(domain, fc.integer({ min: 2, max: 20 }), ([min, max], count) => {
+    fc.assert(fc.property(domain, count, ([min, max], count) => {
       const [low, high] = Scale.nice([min, max], count)
       assert.isTrue(low <= min && high >= max)
+      // With one tick, a domain around a round value, such as zero, can't
+      // start and end on a tick, so it's widened once.
+      if (count === 1) return
       const ticks = Scale.ticks([low, high], count)
       assert.strictEqual(ticks[0], low)
       assert.strictEqual(ticks[ticks.length - 1], high)
     }))
+    assert.deepStrictEqual(Scale.nice([-1, 1], 1), [-2, 2])
     assert.deepStrictEqual(Scale.nice([0.87, 0.13], 10), [0.9, 0.1])
   })
 
-  it("gives one tick, the middle of the range, for a domain of zero width, and nothing for a non-finite one", () => {
+  it("handles a domain of zero width, a non-finite one, and one with fewer representable values than ticks", () => {
     assert.deepStrictEqual(Scale.ticks([5, 5]), [5])
     assert.deepStrictEqual(Scale.nice([5, 5]), [5, 5])
     assert.strictEqual(Scale.linear([5, 5], [0, 100])(5), 50)
+    assert.isNaN(Scale.linear([5, 5], [0, 100])(NaN))
     assert.deepStrictEqual(Scale.ticks([0, NaN]), [])
     assert.deepStrictEqual(Scale.ticks([0, Infinity]), [])
+    // Only two numbers are representable here, so each is one tick.
+    assert.deepStrictEqual(Scale.ticks([1e16, 1e16 + 2]), [1e16, 1e16 + 2])
   })
 
   it("extent skips values that aren't finite", () => {
