@@ -465,6 +465,11 @@ describe("round", () => {
   it("follows Math.round semantics for negative halves", () => {
     assert.strictEqual(N.round(-1.25, 1), -1.2)
   })
+
+  it("returns integers unchanged at positive precision", () => {
+    assert.strictEqual(N.round(9007199254740990, 2), 9007199254740990)
+    assert.strictEqual(N.round(1e308, 2), 1e308)
+  })
 })
 
 describe("ReducerSum", () => {
