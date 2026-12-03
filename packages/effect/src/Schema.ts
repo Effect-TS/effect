@@ -17315,7 +17315,10 @@ const quantityBound = 1000
 // An amount's text has digits: an empty text is no zero
 const QuantityAmount = String.check(isPattern(/\d/)).pipe(decodeTo(BigDecimal, bigDecimalFromString))
 const QuantityParts = Struct({
-  amount: QuantityAmount.check(makeFilter((amount: BigDecimal_.BigDecimal) => {
+  // Bounded in normal form, the form the amount's text is written and read in: `10^999` at scale -5 is written
+  // `1e+1004`, refused when read, so refused when written
+  amount: QuantityAmount.check(makeFilter((stored: BigDecimal_.BigDecimal) => {
+    const amount = BigDecimal_.normalize(stored)
     const digits = amount.value.toString()
     return Math.abs(amount.scale) <= quantityBound && digits.length - (digits[0] === "-" ? 1 : 0) <= quantityBound
       ? undefined

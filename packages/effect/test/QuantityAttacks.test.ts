@@ -326,3 +326,15 @@ describe("Quantity under attack, round 7", () => {
     assertTrue(Dimension.isValidName("é") && Dimension.isValidName("EUR"))
   })
 })
+
+describe("Quantity under attack, round 8", () => {
+  it("the JSON codec writes only amounts its reader takes, bounded in normal form", () => {
+    const json = Schema.toCodecJson(Schema.Quantity)
+    const m = Quantity.makeUnit(Dimension.make("m"))
+    const far = Quantity.make(BigDecimal.make(10n ** 999n, -5), m)
+    assertTrue(Result.isFailure(Result.try(() => Schema.encodeUnknownSync(json)(far))))
+    const near = Quantity.make(BigDecimal.make(10n ** 999n, 1), m)
+    const back = Schema.decodeUnknownSync(json)(Schema.encodeUnknownSync(json)(near))
+    assertTrue(Quantity.isQuantity(back))
+  })
+})
