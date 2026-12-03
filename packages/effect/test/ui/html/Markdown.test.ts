@@ -316,6 +316,16 @@ it.layer(TestHost.layer())("view", (it) => {
       )
     }))
 
+  it.effect("renders a lenient document parsed from source nested past the limit", () =>
+    Effect.gen(function*() {
+      const html = yield* render(MarkdownParser.parseMarkdownLenient("- ".repeat(2000) + "x").document)
+
+      assert.strictEqual(
+        html,
+        "<div>" + "<ul><li>".repeat(100) + "<p>" + "- ".repeat(1900) + "x</p>" + "</li></ul>".repeat(100) + "</div>"
+      )
+    }))
+
   it.effect("viewBlocks renders the blocks without a container", () =>
     Effect.gen(function*() {
       const document = parseMarkdown(lines("# Title", "", "Prose."))
