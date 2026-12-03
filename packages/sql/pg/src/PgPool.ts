@@ -163,10 +163,13 @@ export const PgPool = Context.Service<PgPool>("@effect/sql-pg/PgPool")
  * closes. Closing the scope shuts the pool down and releases every session.
  *
  * When tracing is enabled, each session attempt emits a root `sql.connect`
- * client span. An attempt whose session can only reach checkouts running with
- * tracing disabled emits none. With `SpanPropagationEnabled`, a statement
- * that waited for a new session gets a `db.connect` child span covering the
- * part of the connect it waited for, linked to that attempt span.
+ * client span unless, when the attempt starts, an untraced checkout is in
+ * progress and no traced checkout is counted. The pool makes this decision
+ * after taking a transport permit; later checkouts do not change it. Startup
+ * and background refills without pending checkouts use the pool's tracing
+ * setting. With `SpanPropagationEnabled`, a statement that waited for a new
+ * session gets a `db.connect` child span covering the part of the connect it
+ * waited for, linked to that attempt span.
  *
  * @stability unstable
  * @category constructors
@@ -239,15 +242,10 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
   const openConnection = Effect.provideService(PgConnection.make(options), rootConnectSpan, true)
   const openUntraced = Effect.withTracerEnabled(openConnection, false)
 
-  // An attempt drops its span while an untraced borrower is in progress and
-  // no traced borrower may be queued: the pool hands a new session to whichever
-  // borrower is first in its queue. Both counts can only err high. A traced
-  // borrower counts from before it joins the queue until after it leaves it, an
-  // untraced one until it accepts a session, which covers replacing a session
-  // it rejects. Neither counts while it uses a session, so refills nobody waits
-  // for keep the pool's setting, as do startup ones.
+  // Counts can overestimate pending checkouts, but must never miss a traced
+  // waiter. Keep untraced borrowers counted through rejected-session replacement;
+  // stop counting before user callbacks so they cannot suppress background spans.
   const borrowers = { traced: 0, untraced: 0 }
-  // Counts the fiber if its kind is `counted`, until `leave` or exit.
   const borrow = <A, E, R>(
     counted: "traced" | "untraced" | "any",
     f: (leave: () => void) => Effect.Effect<A, E, R>
