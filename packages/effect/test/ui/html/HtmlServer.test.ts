@@ -724,6 +724,31 @@ describe("HtmlServer", { concurrent: false }, () => {
       )
     }))
 
+  it.effect("applies HTML text and void rules only to elements the parser reads as HTML", () =>
+    Effect.gen(function*() {
+      const Page = Html.component({
+        name: "Foreign",
+        model: Schema.Null,
+        message: Schema.Never
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) =>
+          h.div(
+            h.svg(
+              h.el("style", "a &lt; <b>"),
+              h.el("source"),
+              h.foreignObject(h.el("style", "a < b"), h.br)
+            ),
+            h.el("math", h.el("mi", h.el("style", "a < b")), h.el("style", "a < b"))
+          )
+      })
+      const rendered = yield* HtmlServer.renderToHtml(Page, {})
+      expect(rendered.html).toBe(
+        "<!--[/Foreign--><div><svg><style>a &amp;lt; &lt;b&gt;</style><source></source><foreignObject><style>a < b</style><br></foreignObject></svg><math><mi><style>a < b</style></mi><style>a &lt; b</style></math></div><!--]/Foreign-->"
+      )
+    }))
+
   it.effect("escapes text and a textarea's value, keeps a leading newline, and selects the option whose text is the select's value", () =>
     Effect.gen(function*() {
       const Page = Html.component({

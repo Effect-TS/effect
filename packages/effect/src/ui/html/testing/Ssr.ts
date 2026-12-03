@@ -171,8 +171,11 @@ const serverNodes = (container: globalThis.Element): Array<ServerNode> => {
         continue
       }
       out.push({ node, paths: paths.slice() })
-      // A text-only element's content is rebuilt by design: only the element itself is adopted.
-      if (!server.textOnlyTags.has((node as globalThis.Element).localName)) {
+      // A text-only HTML element's content is rebuilt by design: only the element itself is adopted.
+      if (
+        (node as globalThis.Element).namespaceURI !== "http://www.w3.org/1999/xhtml" ||
+        !server.textOnlyTags.has((node as globalThis.Element).localName)
+      ) {
         visit(node)
       }
     }
