@@ -440,7 +440,7 @@ const between = (
   const host: Kernel.Host<Node> = {
     ...base,
     // Hydration takes the served nodes one by one, so it builds every one.
-    clone: undefined,
+    copies: undefined,
     createElement(tag, props, parentNode) {
       const node = take(tag)
       if (node === null) {

@@ -1047,6 +1047,9 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(kept?.isConnected).toBe(false)
       }).pipe(Effect.scoped))
 
+    // Nine alike, so the ninth is copied from the eighth.
+    const nine = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
+
     it.effect("rows built alike each keep their own nodes, texts and events, and an svg row keeps its namespace", () =>
       Effect.gen(function*() {
         const RowMessage = UiSchema.TaggedEnum({
@@ -1058,7 +1061,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           model: Schema.Struct({ rows: Schema.Array(Schema.String), picked: Schema.String }),
           message: RowMessage
         }).make({
-          init: () => ({ rows: ["a", "b", "c", "d"], picked: "" }),
+          init: () => ({ rows: [...nine], picked: "" }),
           update: ($, message) =>
             message._tag === "Set"
               ? { ...$.model, rows: message.rows }
@@ -1072,24 +1075,24 @@ describe("BrowserHost", { concurrent: false }, () => {
                   h.span.attr("aria-hidden", "true")
                 )
               )),
-              // An svg link alike the last three links before it is still made in the svg namespace.
-              h.p(h.a.class("x"), h.a.class("x"), h.a.class("x")),
-              h.svg(h.el("a").attr("class", "x"))
+              // Links copied under an svg are in its namespace, not that of the links copied before them.
+              h.p(nine.map(() => h.a.class("x"))),
+              h.svg(nine.map(() => h.el("a").attr("class", "x")))
             )
         })
         const app = yield* container
         const root = yield* BrowserHost.mountEffect(Rows, {}, app)
         const row = (name: string) => `<li class="row"><a>${name}</a><span aria-hidden="true"></span></li>`
         const list = app.querySelector("ul")!
-        expect(list.innerHTML).toBe(["a", "b", "c", "d"].map(row).join(""))
+        expect(list.innerHTML).toBe(nine.map(row).join(""))
         const links = [...list.querySelectorAll("a")]
-        expect(new Set(links).size).toBe(4)
-        for (const link of app.querySelectorAll("svg a")) {
-          expect(link.namespaceURI).toBe("http://www.w3.org/2000/svg")
-        }
-        links[3]!.click()
+        expect(new Set(links).size).toBe(9)
+        expect([...app.querySelectorAll("svg a")].map((link) => link.namespaceURI)).toEqual(
+          nine.map(() => "http://www.w3.org/2000/svg")
+        )
+        links[8]!.click()
         yield* tick
-        expect(app.querySelector("p")!.textContent).toBe("d")
+        expect(app.querySelector("p")!.textContent).toBe("i")
         root.send(RowMessage.Set({ rows: ["a", "b", "c", "e", "f"] }))
         yield* tick
         expect(list.innerHTML).toBe(["a", "b", "c", "e", "f"].map(row).join(""))
@@ -1108,7 +1111,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         }).make({
           init: () => null,
           update: ($) => $.model,
-          view: (h) => h.div(["a", "b", "c", "d"].map((row) => h.form(h.input.attr("name", "querySelectorAll"), row)))
+          view: (h) => h.div(nine.map((row) => h.form(h.input.attr("name", "querySelectorAll"), row)))
         })
         // In a browser, the control shadows the form's method. happy-dom doesn't, so the method goes here.
         const method = Object.getOwnPropertyDescriptor(Element.prototype, "querySelectorAll")!
@@ -1116,8 +1119,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         yield* Effect.addFinalizer(() => Effect.sync(() => delete (HTMLFormElement.prototype as any).querySelectorAll))
         const app = yield* container
         yield* BrowserHost.mountEffect(Forms, {}, app)
-        expect(method.value.call(app, "form").length).toBe(4)
-        expect(app.textContent).toBe("abcd")
+        expect(method.value.call(app, "form").length).toBe(9)
+        expect(app.textContent).toBe(nine.join(""))
       }).pipe(Effect.scoped))
 
     it.effect("audio and video in rows built alike are each made, as a private copy would load its source", () =>
@@ -1131,7 +1134,7 @@ describe("BrowserHost", { concurrent: false }, () => {
           update: ($) => $.model,
           view: (h) =>
             h.div(
-              ["a", "b", "c", "d"].map((row) => h.p(h.audio.attr("src", "/a.mp3"), h.video.attr("src", "/v.mp4"), row))
+              nine.map((row) => h.p(h.audio.attr("src", "/a.mp3"), h.video.attr("src", "/v.mp4"), row))
             )
         })
         const cloneNode = Node.prototype.cloneNode
@@ -1144,8 +1147,8 @@ describe("BrowserHost", { concurrent: false }, () => {
         const app = yield* container
         yield* BrowserHost.mountEffect(Rows, {}, app)
         expect(copies).toBe(0)
-        expect(app.querySelectorAll("audio[src='/a.mp3']").length).toBe(4)
-        expect(app.textContent).toBe("abcd")
+        expect(app.querySelectorAll("audio[src='/a.mp3']").length).toBe(9)
+        expect(app.textContent).toBe(nine.join(""))
       }).pipe(Effect.scoped))
 
     it.effect("custom elements in rows built alike are each made, so their constructors run before their attributes are set", () =>
@@ -1169,16 +1172,15 @@ describe("BrowserHost", { concurrent: false }, () => {
         }).make({
           init: () => null,
           update: ($) => $.model,
-          view: (h) =>
-            h.ul(["a", "b", "c", "d"].map((row) => h.li(h.el("x-sees-attributes").attr("data-row", ""), row)))
+          view: (h) => h.ul(nine.map((row) => h.li(h.el("x-sees-attributes").attr("data-row", ""), row)))
         })
         const app = yield* container
         yield* BrowserHost.mountEffect(Rows, {}, app)
-        expect(app.querySelectorAll("x-sees-attributes[data-row]").length).toBe(4)
-        expect(seen).toEqual([false, false, false, false])
+        expect(app.querySelectorAll("x-sees-attributes[data-row]").length).toBe(9)
+        expect(seen).toEqual(nine.map(() => false))
       }).pipe(Effect.scoped))
 
-    it.effect("an element alike the three before it but for the order of its attribute writes gets the attribute its own writes give", () =>
+    it.effect("an element alike the eight before it but for the order of its attribute writes gets the attribute its own writes give", () =>
       Effect.gen(function*() {
         // `TITLE` and `title` set one HTML attribute, so the later write wins.
         const Rows = Html.component({
@@ -1190,15 +1192,13 @@ describe("BrowserHost", { concurrent: false }, () => {
           update: ($) => $.model,
           view: (h) =>
             h.section(
-              h.div.attr("TITLE", "A").attr("title", "B"),
-              h.div.attr("TITLE", "A").attr("title", "B"),
-              h.div.attr("TITLE", "A").attr("title", "B"),
+              nine.slice(1).map(() => h.div.attr("TITLE", "A").attr("title", "B")),
               h.div.attr("title", "B").attr("TITLE", "A")
             )
         })
         const app = yield* container
         yield* BrowserHost.mountEffect(Rows, {}, app)
-        expect([...app.querySelectorAll("div")].map((div) => div.title)).toEqual(["B", "B", "B", "A"])
+        expect([...app.querySelectorAll("div")].map((div) => div.title)).toEqual([...nine.slice(1).map(() => "B"), "A"])
       }).pipe(Effect.scoped))
 
     it.effect("rows built alike under a custom parent that marks its first child as it is inserted don't take the mark", () =>
@@ -1222,18 +1222,14 @@ describe("BrowserHost", { concurrent: false }, () => {
         }).make({
           init: () => null,
           update: ($) => $.model,
-          view: (h) => h.el("x-marks-first").children(["a", "b", "c", "d", "e"].map((row) => h.p(h.span(row))))
+          view: (h) => h.el("x-marks-first").children(nine.map((row) => h.p(h.span(row))))
         })
         const app = yield* container
         yield* BrowserHost.mountEffect(Rows, {}, app)
-        expect([...app.querySelectorAll("p")].map((p) => p.hasAttribute("data-first"))).toEqual([
-          true,
-          false,
-          false,
-          false,
-          false
-        ])
-        expect(app.textContent).toBe("abcde")
+        expect([...app.querySelectorAll("p")].map((p) => p.hasAttribute("data-first"))).toEqual(
+          nine.map((_, index) => index === 0)
+        )
+        expect(app.textContent).toBe(nine.join(""))
       }).pipe(Effect.scoped))
 
     it.effect("an element's only child keeps its node until its key or its tag changes", () =>
