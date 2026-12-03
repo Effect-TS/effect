@@ -158,10 +158,10 @@ const emptyConfig: Config = {
  * - `tags`: tags of each test.
  * - `local`: a layer each run of each test beneath gets an instance of its
  *   own, which only the test sees.
- * - `shared`: a layer built once, with the live services, when the run
- *   reaches the suite or test, and released when it ends: every test beneath,
- *   each of its runs, and the hooks and dynamic suites beneath share it. On a
- *   test, its runs share it.
+ * - `shared`: a layer built once, when the run reaches the suite or test,
+ *   with the live clock, console and random generator and no test services,
+ *   and released when it ends: every test beneath, each of its runs, and the
+ *   hooks and dynamic suites beneath share it. On a test, its runs share it.
  *
  * The layers remove what they provide from the services the spec needs. A
  * shared layer can only need what shared layers above it provide; a local
@@ -798,11 +798,11 @@ const makeDynamic = (options: Options<any, any>, maker: Maker): Dynamic<any, any
  *
  * **Details**
  *
- * It runs once, with the live services and the shared layers above it and
- * its own, never a local one, in a `Scope` that stays open until what it
- * made has run. What it makes takes its place in the tree, its tests are discovered
- * then (`TestEvent.Discovered`), and the configuration above it applies to
- * them. When it fails, the suite fails.
+ * It runs once, with the live clock, console and random generator and the
+ * shared layers above it and its own, never a local one, in a `Scope` that
+ * stays open until what it made has run. What it makes takes its place in
+ * the tree, its tests are discovered then (`TestEvent.Discovered`), and the
+ * configuration above it applies to them. When it fails, the suite fails.
  *
  * **Example** (A test for each fixture)
  *
@@ -997,10 +997,10 @@ export const afterEach = <H extends HookBody>(body: H): Hook<HookServices<H>> =>
  * **Details**
  *
  * They run when the run reaches the suite and something beneath it is
- * selected, with the live services and the shared layers of the suite and
- * those above it, the same instances the tests get, so what `before` puts in
- * a shared service, the tests see. When `before` fails, every
- * test beneath fails without running; when `after` fails, the suite fails.
+ * selected, with the live clock, console and random generator and the
+ * shared layers of the suite and those above it, the same instances the
+ * tests get, so what `before` puts in a shared service, the tests see. When
+ * `before` fails, every test beneath fails without running; when `after` fails, the suite fails.
  * An outer suite's run first, and its `after` last.
  *
  * @stability unstable

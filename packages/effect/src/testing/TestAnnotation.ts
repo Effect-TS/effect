@@ -439,8 +439,7 @@ export interface OutputEntry extends Schema.Schema.Type<typeof OutputEntry> {}
  * **Details**
  *
  * The `TestLogger` of the test services records it
- * (`TestServices.layer`). A `beforeAll` hook records its logs too, which go
- * with the tests it fails when it fails. Logs are captured even when it runs live,
+ * (`TestServices.layer`). Logs are captured even when it runs live,
  * unless the test replaces the loggers itself. What a test writes to the
  * `Console` is not output: its `TestConsole` keeps it, for the test to check.
  *

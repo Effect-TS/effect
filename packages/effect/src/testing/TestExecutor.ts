@@ -23,6 +23,7 @@
  */
 import * as Cause from "../Cause.ts"
 import * as Clock from "../Clock.ts"
+import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
 import * as Data from "../Data.ts"
 import * as Duration from "../Duration.ts"
@@ -32,6 +33,7 @@ import * as Fiber from "../Fiber.ts"
 import * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
 import * as Queue from "../Queue.ts"
+import * as Random from "../Random.ts"
 import * as References from "../References.ts"
 import * as Schema from "../Schema.ts"
 import type * as Scope from "../Scope.ts"
@@ -242,8 +244,10 @@ export const RunOptions = Schema.Struct({
 export interface RunOptions extends Schema.Schema.Type<typeof RunOptions> {}
 
 /**
- * The services each run of a test gets, built for it alone, and that its
- * suite hooks and dynamic suites start from: `TestServices.layer` by default.
+ * The services each run of a test gets, built for it alone:
+ * `TestServices.layer` by default. Shared layers, `beforeAll` and `afterAll`
+ * hooks and dynamic suites get none of them: they run with the live clock,
+ * console and random generator.
  *
  * **Details**
  *
@@ -319,13 +323,12 @@ const recordedOf = (annotations: TestAnnotation.AnnotationMap, runs: Runs): Test
     runs.repeated
   )
 
-// The services of the run, built for one run of a test or for one dynamic
-// suite alone, with the live clock, console and random generator over them
-// when `live`
+// The services of one run of a test, built for it alone, with the live
+// clock, console and random generator over them when `live`
 const buildServices = (run: RunState, live: boolean): Effect.Effect<Context.Context<never>, unknown, Scope.Scope> =>
   Effect.gen(function*() {
     const services = yield* Layer.build(Layer.fresh(run.services))
-    return live ? Context.merge(services, yield* Layer.build(TestServices.live)) : services
+    return live ? Context.merge(services, liveServices) : services
   })
 
 // `context` with the local layer of `config` built over it, seeing it
@@ -342,25 +345,32 @@ const buildLocal = (
 const sharedOf = (shared: ReadonlyArray<Context.Context<never>>): Context.Context<never> =>
   shared.reduce((context, built) => Context.merge(context, built), Context.empty())
 
-// What the hooks of a suite and dynamic suites run with: the live services
-// and the shared layers of the suites above them and their own
-const liveWithShared = (
-  run: RunState,
-  shared: ReadonlyArray<Context.Context<never>>
-): Effect.Effect<Context.Context<never>, unknown, Scope.Scope> =>
-  Effect.map(buildServices(run, true), (services) => Context.merge(services, sharedOf(shared)))
+// The default clock, console and random generator: the live ones, set here
+// so that shared work gets them whatever runs the specs, a test included
+const liveServices: Context.Context<never> = Context.make(Clock.Clock, liveClock).pipe(
+  Context.add(Console.Console, Console.Console.defaultValue()),
+  Context.add(Random.Random, Random.Random.defaultValue())
+) as Context.Context<never>
 
-// What the shared layer of `config` provides, built once with the live
-// services and the shared layers above it, for as long as the scope lasts
+// What shared work runs with, the shared layers and the `all` hooks of a
+// suite and dynamic suites: the live clock, console and random generator,
+// and what the shared layers of `shared` provide
+const sharedContext = (shared: ReadonlyArray<Context.Context<never>>): Context.Context<never> =>
+  Context.merge(liveServices, sharedOf(shared))
+
+// What the shared layer of `config` provides, built once with the shared
+// layers above it, for as long as the scope lasts
 const buildShared = (
-  run: RunState,
   config: Test.Config,
   shared: ReadonlyArray<Context.Context<never>>
 ): Effect.Effect<Context.Context<never>, unknown, Scope.Scope> =>
-  config.shared === undefined ? Effect.succeed(Context.empty()) : Effect.flatMap(
-    liveWithShared(run, shared),
-    (context) => Effect.provide(Layer.build(Layer.fresh(config.shared!)), context)
-  ) as Effect.Effect<Context.Context<never>, unknown, Scope.Scope>
+  config.shared === undefined
+    ? Effect.succeed(Context.empty())
+    : Effect.provide(Layer.build(Layer.fresh(config.shared)), sharedContext(shared)) as Effect.Effect<
+      Context.Context<never>,
+      unknown,
+      Scope.Scope
+    >
 
 // Runs `main` and then `afters` in the reverse order, however `main` ended,
 // interrupted included, and fails with every failure among them
@@ -449,7 +459,7 @@ const isIgnored = (path: Path): Effect.Effect<boolean, TestResult.Failure> => {
   const ignore = nearest(path, (config) => config.ignore)
   return ignore === undefined || typeof ignore === "boolean"
     ? Effect.succeed(ignore === true)
-    : Effect.provide(ignore, TestServices.live).pipe(
+    : Effect.provide(ignore, liveServices).pipe(
       Effect.catchCause((cause) => Effect.fail(TestResult.failed(cause)))
     )
 }
@@ -482,7 +492,7 @@ const runAttempts = (
     const settings = TestSettings.override(run.settings, overridesOf(path))
     const ignored = yield* isIgnored(path).pipe(Effect.provideService(TestSettings.CurrentSettings, settings))
     if (ignored) return TestResult.ignored
-    const own = yield* buildShared(run, testCase.config, above).pipe(
+    const own = yield* buildShared(testCase.config, above).pipe(
       Effect.provideService(TestSettings.CurrentSettings, settings),
       Effect.catchCause((cause) => Effect.fail(TestResult.failed(cause)))
     )
@@ -626,8 +636,9 @@ const failDynamic = (at: Position, cause: Cause.Cause<unknown>): Effect.Effect<v
   )
 }
 
-// Makes a dynamic suite's spec, with the live services and the shared layers
-// above it and its own, in a scope that stays open until what it made has run
+// Makes a dynamic suite's spec, with the live clock, console and random
+// generator and the shared layers above it and its own, in a scope that
+// stays open until what it made has run
 const makeDynamic = (spec: Test.Dynamic<any, any>, at: Position): Effect.Effect<void, never, any> => {
   const { id, labels, path, run } = at
   // discovered with no children already
@@ -636,8 +647,8 @@ const makeDynamic = (spec: Test.Dynamic<any, any>, at: Position): Effect.Effect<
   const settings = TestSettings.override(run.settings, overridesOf(path))
   const made = Effect.gen(function*() {
     if (yield* isIgnored(path)) return undefined
-    const shared = [...at.shared, yield* buildShared(run, spec.config, at.shared)]
-    const made = yield* Effect.provide(spec.make, yield* liveWithShared(run, shared))
+    const shared = [...at.shared, yield* buildShared(spec.config, at.shared)]
+    const made = yield* Effect.provide(spec.make, sharedContext(shared))
     return { made, shared }
   }).pipe(
     Effect.provideService(TestAnnotation.CurrentRecorder, TestAnnotation.makeRecorder()),
@@ -656,9 +667,9 @@ const makeDynamic = (spec: Test.Dynamic<any, any>, at: Position): Effect.Effect<
 }
 
 // Sets a suite up around what `walk` runs beneath it, once: builds its shared
-// layer, with the live services and the shared layers above, and runs the
-// `before` of its `all` hooks with them, in a scope that stays open until the
-// `after` of its hooks has run. When either fails, the tests beneath fail
+// layer, with the live clock, console and random generator and the shared
+// layers above, and runs the `before` of its `all` hooks with them, in a
+// scope that stays open until the `after` of its hooks has run. When either fails, the tests beneath fail
 // with its cause without running; when an `after` fails, the suite fails.
 const setUp = (
   config: Test.Config,
@@ -675,9 +686,9 @@ const setUp = (
       const afters: Array<Effect.Effect<unknown, unknown, any>> = []
       let inner = at
       const before = yield* Effect.exit(Effect.gen(function*() {
-        inner = { ...at, shared: [...above, yield* buildShared(run, config, above)] }
+        inner = { ...at, shared: [...above, yield* buildShared(config, above)] }
         if (hooks.length === 0) return
-        const context = yield* liveWithShared(run, inner.shared)
+        const context = sharedContext(inner.shared)
         for (const hook of hooks) {
           yield* Effect.provide(hook.before, context)
           afters.push(Effect.provide(hook.after, context))
