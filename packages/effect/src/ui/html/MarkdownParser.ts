@@ -6,7 +6,8 @@
  * `:Name[label]{key="value"}` inline islands. Strict parsing reports the
  * construct and line for unsupported syntax: raw HTML, reference links and
  * images, footnotes, leaf directive labels, a block island written inside
- * a line, and URLs that fail `Markdown.isAllowedUrl`. A bare `:name` in
+ * a line, nesting more than 100 levels deep, and URLs that fail
+ * `Markdown.isAllowedUrl`. A bare `:name` in
  * prose, such as `10:30`, is text.
  *
  * `parseMarkdownLenient` recovers unsupported syntax as text and returns
@@ -281,6 +282,9 @@ const parseFrontmatter = (
  *   inside their labels still parses. Disallowed autolinks become literal text.
  * - An invalid island becomes a paragraph containing its opening line, followed
  *   by its parsed blocks and, if present, a paragraph containing its closing line.
+ * - Block quotes, list items, islands, emphasis and links nested more than
+ *   100 levels deep keep their extra markers as text, so every returned
+ *   document encodes, decodes and renders.
  * - Without a `frontmatter` schema, a frontmatter block is parsed as Markdown
  *   and reported as a problem. With a schema, the block is removed from the
  *   document; invalid fields produce a diagnostic and `frontmatter` is `None`.

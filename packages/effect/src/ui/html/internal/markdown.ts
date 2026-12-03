@@ -59,6 +59,11 @@ const guidance = {
     "Leaf directive labels (`::Name[label]`) are not supported. Pass information through attributes (`::Name{label=\"...\"}`) instead."
 }
 
+const maxNesting = 100
+
+const tooDeep = (line: number): string =>
+  `Markdown nested more than ${maxNesting} levels deep is not supported (line ${line}).`
+
 /** @internal */
 export const unsupported = (
   type: keyof typeof guidance,
@@ -212,6 +217,8 @@ interface BlockNode {
   parent: BlockNode | undefined
   children: Array<BlockNode>
   open: boolean
+  /** The number of enclosing block quotes, list items and islands, counting this one. */
+  depth: number
   line: number
   text: string
   level: Markdown.HeadingLevel
@@ -280,6 +287,7 @@ interface Delimiter {
   count: number
   readonly original: number
   readonly node: RawText
+  readonly index: number
   previous: Delimiter | null
   next: Delimiter | null
   readonly canOpen: boolean
@@ -403,6 +411,7 @@ export const parse = (
     parent,
     children: [],
     open: true,
+    depth: (parent?.depth ?? 0) + (type === "blockquote" || type === "item" || type === "directive" ? 1 : 0),
     line,
     text: "",
     level: 1,
@@ -576,6 +585,14 @@ export const parse = (
     allClosed = true
   }
 
+  // Refuses a container past the limit, so the rest of the line stays text.
+  const full = (container: BlockNode): boolean => {
+    if (container.depth < maxNesting) {
+      return false
+    }
+    problems.push({ line: lineNumber, column: offset, message: tooDeep(lineNumber) })
+    return true
+  }
   const blockquoteMarker = (): boolean => {
     if (indented || line[nextNonspace] !== ">") {
       return false
@@ -693,8 +710,8 @@ export const parse = (
   const LEAF = 2
   const LEAF_CONSUMED = 3
   const starts: ReadonlyArray<(container: BlockNode) => number> = [
-    () => {
-      if (!blockquoteMarker()) {
+    (container) => {
+      if (indented || line[nextNonspace] !== ">" || full(container) || !blockquoteMarker()) {
         return NONE
       }
       closeUnmatched()
@@ -766,7 +783,7 @@ export const parse = (
     },
     (container) => {
       const marker = indented ? null : parseListMarker(container)
-      if (marker === null) {
+      if (marker === null || full(container)) {
         return NONE
       }
       const markerOffset = indent
@@ -803,13 +820,13 @@ export const parse = (
       addChild("item", { markerOffset, padding })
       return CONTAINER
     },
-    () => {
+    (container) => {
       const match = indented ? null : reDirective.exec(rest())
-      if (match === null) {
+      const leaf = match?.[1].length === 2
+      if (match === null || (!leaf && full(container))) {
         return NONE
       }
       closeUnmatched()
-      const leaf = match[1].length === 2
       const attributes = parseAttributes(match[4])
       addChild("directive", {
         leaf,
@@ -961,9 +978,24 @@ export const parse = (
   const parseInlines = (
     subject: string,
     startLine: number,
+    budget: number,
     paragraph = false
   ): Array<RawInline> => {
     const nodes: Array<RawInline> = []
+    const depths = new Map<RawInline, number>()
+    // Records the depth of a node about to wrap `content`, or reports it as too deep.
+    const nest = (content: ReadonlyArray<RawInline>, index: number): number | undefined => {
+      let depth = 1
+      for (const node of content) {
+        depth = Math.max(depth, 1 + (depths.get(node) ?? 0))
+      }
+      if (depth <= budget) {
+        return depth
+      }
+      const line = lineAt(index)
+      problems.push({ line, column: index, message: tooDeep(line) })
+      return undefined
+    }
     let pos = 0
     let delimiters: Delimiter | null = null
     let brackets: Bracket | null = null
@@ -1008,6 +1040,7 @@ export const parse = (
         pos++
       }
       const count = pos - start
+      const index = start
       const previousCode = subject.charCodeAt(start - 1)
       const before = start === 0
         ? "\n"
@@ -1034,6 +1067,7 @@ export const parse = (
         count,
         original: count,
         node,
+        index,
         previous: delimiters,
         next: null,
         canOpen: char === "_" ? left && (!right || beforePunctuation) : left,
@@ -1082,7 +1116,10 @@ export const parse = (
           }
         }
         const currentCloser: Delimiter = closer
-        if (found && opener !== null) {
+        const to = found ? nodes.indexOf(closer.node) : -1
+        const from = found && opener !== null ? nodes.lastIndexOf(opener.node, to) : -1
+        const depth = from === -1 ? undefined : nest(nodes.slice(from + 1, to), closer.index)
+        if (opener !== null && depth !== undefined) {
           const used = closer.char === "~"
             ? closer.count
             : closer.count >= 2 && opener.count >= 2
@@ -1092,17 +1129,17 @@ export const parse = (
           closer.count -= used
           opener.node.value = opener.node.value.slice(used)
           closer.node.value = closer.node.value.slice(used)
-          const to = nodes.indexOf(closer.node)
-          const from = nodes.lastIndexOf(opener.node, to)
           const content = nodes.splice(from + 1, to - from - 1)
-          nodes.splice(from + 1, 0, {
+          const wrapper: RawInline = {
             _tag: closer.char === "~"
               ? "Strikethrough"
               : used === 2
               ? "Strong"
               : "Emphasis",
             content
-          })
+          }
+          depths.set(wrapper, depth)
+          nodes.splice(from + 1, 0, wrapper)
           while (closer.previous !== null && closer.previous !== opener) {
             removeDelimiter(closer.previous)
           }
@@ -1244,7 +1281,8 @@ export const parse = (
       }
       const from = nodes.lastIndexOf(opener.node)
       processEmphasis(opener.previousDelimiter)
-      if (recovered || target === null) {
+      const depth = recovered || target === null || opener.image ? 0 : nest(nodes.slice(from + 1), opener.index)
+      if (recovered || target === null || depth === undefined) {
         text(subject.slice(afterBracket - 1, pos), true)
       } else if (opener.image) {
         const content = nodes.splice(from + 1)
@@ -1258,12 +1296,14 @@ export const parse = (
       } else {
         const content = nodes.splice(from + 1)
         nodes.pop()
-        nodes.push({
+        const link: RawInline = {
           _tag: "Link",
           url: target.url,
           title: Option.fromNullOr(target.title),
           content: withoutLiteralLinks(content)
-        })
+        }
+        depths.set(link, depth)
+        nodes.push(link)
       }
       if (!opener.image) {
         for (let bracket = brackets; bracket !== null; bracket = bracket.previous) {
@@ -1304,11 +1344,16 @@ export const parse = (
       const problem = attributes === undefined
         ? `Malformed attributes ${source} on inline island "${name}" (line ${line}). Write each attribute as name="value", separated by spaces.`
         : options.island?.(name, attributes, line, true)
-      if (problem === undefined) {
-        nodes.push({ _tag: "InlineIsland", name, attributes: attributes ?? {}, content })
-      } else {
+      if (problem !== undefined) {
         problems.push({ line, column: start, message: problem })
+      }
+      const depth = problem === undefined ? nest(content, start) : undefined
+      if (depth === undefined) {
         text(subject.slice(start, pos), true)
+      } else {
+        const island: RawInline = { _tag: "InlineIsland", name, attributes: attributes ?? {}, content }
+        depths.set(island, depth)
+        nodes.push(island)
       }
     }
 
@@ -1561,17 +1606,19 @@ export const parse = (
     return parseInlines(
       block.text.slice(leading.length).replace(/[ \t\n]+$/, ""),
       block.line + leading.split("\n").length - 1,
+      maxNesting - block.depth,
       paragraph
     )
   }
   const row = (
     cells: ReadonlyArray<string>,
-    line: number
+    line: number,
+    budget: number
   ): Markdown.TableRow => ({
     _tag: "TableRow",
     cells: cells.map((cell) => ({
       _tag: "TableCell",
-      content: parseInlines(cell, line)
+      content: parseInlines(cell, line, budget)
     }))
   })
   const toListItem = (item: BlockNode): Markdown.ListItem => {
@@ -1627,9 +1674,9 @@ export const parse = (
         return {
           _tag: "Table",
           alignments: block.alignments,
-          headerRow: row(block.header, block.line),
+          headerRow: row(block.header, block.line, maxNesting - block.depth),
           bodyRows: block.text.split("\n").slice(0, -1).map((text, index) =>
-            row(splitRow(text), block.line + 2 + index)
+            row(splitRow(text), block.line + 2 + index, maxNesting - block.depth)
           )
         }
       case "directive": {
@@ -1649,7 +1696,7 @@ export const parse = (
           ? []
           : [{
             _tag: "Paragraph",
-            content: parseInlines(block.label, block.line)
+            content: parseInlines(block.label, block.line, maxNesting - block.depth)
           }]
         return {
           _tag: "Island",
