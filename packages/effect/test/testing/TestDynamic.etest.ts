@@ -146,8 +146,8 @@ export default Test.register(function*() {
       assert.strictEqual(renderNode((events[0] as TestEvent.Discovered).root), "{ 0 {1}}")
     })
 
-    yield* Test.test("the layer of its options gives it the services it makes its spec with")(function*() {
-      const spec = Test.dynamic({ label: "fixtures", layer: Layer.succeed(Fixtures, { names: ["one", "two"] }) })(
+    yield* Test.test("the shared layer of its options gives it the services it makes its spec with")(function*() {
+      const spec = Test.dynamic({ label: "fixtures", shared: Layer.succeed(Fixtures, { names: ["one", "two"] }) })(
         function*() {
           const { names } = yield* Fixtures
           return Test.suite(names.map((name) => Test.test(name)(Effect.void)))

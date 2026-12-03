@@ -64,6 +64,23 @@ const failingTimes = Effect.fnUntraced(function*(failures: number) {
   return { runs, body }
 })
 
+// A suite of two tests, the first failing once and retried, reading a
+// `Counter` that numbers the instances of its layer, given as `options`
+const countedSuite = Effect.fnUntraced(function*(
+  options: (layer: Layer.Layer<Counter>) => Test.Options<Layer.Layer<Counter>, Layer.Layer<Counter>>
+) {
+  const counted = yield* Ref.make(0)
+  const layer = Layer.effect(Counter, Effect.map(Ref.updateAndGet(counted, (n) => n + 1), (id) => ({ id })))
+  const seen: Array<number> = []
+  const { body } = yield* failingTimes(1)
+  const read = Effect.map(Effect.service(Counter), ({ id }) => seen.push(id))
+  const spec: Test.Spec<never> = Test.suite({ label: "s", ...options(layer) })([
+    Test.test({ label: "a", retries: 1 })(Effect.andThen(read, body)),
+    Test.test("b")(read)
+  ])
+  return { counted, seen, spec }
+})
+
 // Runs specs and returns the tree they were discovered as, and how each test ended
 const runOf = (spec: Test.Spec<never>) =>
   Effect.map(Stream.runCollect(TestExecutor.stream(spec)), (events) => ({
@@ -317,7 +334,7 @@ export default Test.register(function*() {
         let built = 0
         const counted = Layer.effectDiscard(Effect.sync(() => built++))
         const { body } = yield* failingTimes(1)
-        const spec = Test.test({ label: "flaky", retries: 1, layer: counted })(body)
+        const spec = Test.test({ label: "flaky", retries: 1, local: counted })(body)
         assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
         assert.strictEqual(built, 2)
       })
@@ -374,7 +391,7 @@ export default Test.register(function*() {
           Test.beforeEach(Effect.sync(() => ran.push("hook"))),
           Test.test({
             label: "t",
-            layer: Layer.effectDiscard(Effect.sync(() => ran.push("layer"))),
+            local: Layer.effectDiscard(Effect.sync(() => ran.push("layer"))),
             ignore: true
           })(Effect.void)
         ])
@@ -525,8 +542,8 @@ export default Test.register(function*() {
         assert.deepStrictEqual(log, ["before", "after", "before", "after"])
       })
 
-      yield* Test.test("see the layer of the suite they are yielded in")(function*() {
-        const spec = Test.suite({ label: "s", layer: Layer.succeed(Counter, { id: 3 }) })(function*() {
+      yield* Test.test("see the shared layer of their suite")(function*() {
+        const spec = Test.suite({ label: "s", shared: Layer.succeed(Counter, { id: 3 }) })(function*() {
           yield* Test.beforeEach(
             Effect.flatMap(Effect.service(Counter), ({ id }) => id === 3 ? Effect.void : Effect.fail(id))
           )
@@ -535,36 +552,82 @@ export default Test.register(function*() {
         })
         assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
       })
+
+      yield* Test.test("do not see a local layer, which only the test sees")(function*() {
+        const seen: Array<boolean> = []
+        const spec = Test.suite({ label: "s", local: Layer.succeed(Counter, { id: 3 }) })([
+          Test.beforeEach(Effect.map(Effect.serviceOption(Counter), (counter) => seen.push(counter._tag === "Some"))),
+          Test.test("t")(Effect.map(Effect.serviceOption(Counter), (counter) => seen.push(counter._tag === "Some")))
+        ])
+        assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
+        assert.deepStrictEqual(seen, [false, true])
+      })
     })
 
     yield* Test.suite("layers")(function*() {
-      yield* Test.test("provide builds the layer for each test")(function*() {
-        const built = yield* Ref.make(0)
-        const layer = Layer.effect(Counter, Effect.map(Ref.updateAndGet(built, (n) => n + 1), (id) => ({ id })))
+      yield* Test.test("a local layer is built for each run of each test")(function*() {
+        const { counted, seen, spec } = yield* countedSuite((layer) => ({ local: layer }))
+        assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
+        assert.deepStrictEqual(seen, [1, 2, 3])
+        assert.strictEqual(yield* Ref.get(counted), 3)
+      })
+
+      yield* Test.test("a shared layer is built once, for every run of every test beneath")(function*() {
+        const { counted, seen, spec } = yield* countedSuite((layer) => ({ shared: layer }))
+        assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
+        assert.deepStrictEqual(seen, [1, 1, 1])
+        assert.strictEqual(yield* Ref.get(counted), 1)
+      })
+
+      yield* Test.test("a shared layer of a test is shared by its runs only")(function*() {
+        const counted = yield* Ref.make(0)
+        const layer = Layer.effect(Counter, Effect.map(Ref.updateAndGet(counted, (n) => n + 1), (id) => ({ id })))
         const seen: Array<number> = []
-        const spec = Test.suite({ label: "s", layer: layer })([
-          Test.test("a")(Effect.map(Effect.service(Counter), (c) => seen.push(c.id))),
-          Test.test("b")(Effect.map(Effect.service(Counter), (c) => seen.push(c.id)))
+        const { body } = yield* failingTimes(1)
+        const read = Effect.map(Effect.service(Counter), ({ id }) => seen.push(id))
+        const spec = Test.suite("s")([
+          Test.test({ label: "a", shared: layer, retries: 1 })(Effect.andThen(read, body)),
+          Test.test({ label: "b", shared: layer })(read)
         ])
         assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
-        assert.deepStrictEqual(seen, [1, 2])
+        assert.deepStrictEqual(seen, [1, 1, 2])
+      })
+
+      yield* Test.test("a shared layer is built with the live services")(function*() {
+        const now = Layer.effect(Counter, Effect.map(Clock.currentTimeMillis, (id) => ({ id })))
+        const spec = Test.test({ label: "t", shared: now })(
+          Effect.flatMap(Effect.service(Counter), ({ id }) => id > 0 ? Effect.void : Effect.fail(id))
+        )
+        assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
+      })
+
+      yield* Test.test("a shared layer that fails to build fails every test beneath")(function*() {
+        const spec = Test.suite({ label: "s", shared: Layer.effect(Counter, Effect.fail("no counter")) })([
+          Test.test("a")(Effect.service(Counter)),
+          Test.test("b")(Effect.service(Counter))
+        ])
+        const summary = yield* TestExecutor.run(spec)
+        assert.strictEqual(summary.failed, 2)
       })
 
       yield* Test.test("a layer that fails to build fails the test")(function*() {
-        const spec = Test.test({ label: "t", layer: Layer.effect(Counter, Effect.fail("no counter")) })(
+        const spec = Test.test({ label: "t", local: Layer.effect(Counter, Effect.fail("no counter")) })(
           Effect.service(Counter)
         )
         assert.strictEqual(Cause.squash(failureOf(yield* resultOf(spec)).cause), "no counter")
       })
 
-      yield* Test.test("the layers of a test can use those of its suite")(function*() {
+      yield* Test.test("a local layer can use the layers above it and the shared layer beside it")(function*() {
         const doubled = Layer.effect(Counter, Effect.map(Effect.service(Counter), ({ id }) => ({ id: id * 2 })))
-        const spec = Test.suite({ label: "s", layer: Layer.succeed(Counter, { id: 3 }) })([
-          Test.test({ label: "t", layer: doubled })(
-            Effect.flatMap(Effect.service(Counter), ({ id }) => id === 6 ? Effect.void : Effect.fail(id))
-          )
+        const expect = (expected: number) =>
+          Effect.flatMap(Effect.service(Counter), ({ id }) => id === expected ? Effect.void : Effect.fail(id))
+        const spec = Test.suite("s")([
+          Test.suite({ local: Layer.succeed(Counter, { id: 3 }) })([
+            Test.test({ label: "above", local: doubled })(expect(6))
+          ]),
+          Test.test({ label: "beside", shared: Layer.succeed(Counter, { id: 4 }), local: doubled })(expect(8))
         ])
-        assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
+        assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
       })
     })
 
@@ -610,7 +673,7 @@ export default Test.register(function*() {
             yield* read("b")
           })
         })
-        const { ended } = yield* runOf(Test.suite({ layer: Layer.succeed(Counter, { id: 1 }) })([spec]))
+        const { ended } = yield* runOf(Test.suite({ local: Layer.succeed(Counter, { id: 1 }) })([spec]))
         assert.deepStrictEqual(ended.map((event) => event.result._tag), ["Succeeded", "Succeeded"])
       })
 

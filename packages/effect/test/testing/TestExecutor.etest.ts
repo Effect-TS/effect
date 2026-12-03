@@ -28,6 +28,10 @@ import {
 
 const boom = new Error("boom")
 
+class Store extends Context.Service<Store, {
+  readonly entries: Array<string>
+}>()("Store") {}
+
 const endedOf = (events: ReadonlyArray<TestEvent.Event>, id: string) =>
   events.find((event) => event._tag === "TestEnded" && event.id === id) as TestEvent.TestEnded
 const outputOf = (event: TestEvent.TestEnded) =>
@@ -432,17 +436,27 @@ export default Test.register(function*() {
         assert.strictEqual(ran, 0)
       })
 
-      yield* Test.test("they get their own instance of the suite's layer, on the live clock")(function*() {
+      yield* Test.test("they share the suite's shared layer with its tests, on the live clock")(function*() {
         let built = 0
-        const counted = Layer.effectDiscard(Effect.sync(() => built++))
+        const shared = Layer.sync(Store, () => {
+          built++
+          return { entries: [] }
+        })
         let millis = 0
-        const spec = Test.suite({ label: "s", layer: counted })([
-          Test.beforeAll(Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sync(() => millis = now))),
-          Test.test("a")(Effect.void),
-          Test.test("b")(Effect.void)
+        const read = Effect.flatMap(
+          Effect.service(Store),
+          ({ entries }) => entries.join() === "seeded" ? Effect.void : Effect.fail(entries)
+        )
+        const spec = Test.suite({ label: "s", shared })([
+          Test.beforeAll(function*() {
+            millis = yield* Clock.currentTimeMillis
+            ;(yield* Store).entries.push("seeded")
+          }),
+          Test.test("a")(read),
+          Test.test("b")(read)
         ])
         assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
-        assert.strictEqual(built, 3)
+        assert.strictEqual(built, 1)
         assert.isAbove(millis, 0)
       })
     })

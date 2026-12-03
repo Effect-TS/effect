@@ -11,7 +11,7 @@ export default Test.register(function*() {
   yield* Test.suite("TestViteLoader")(function*() {
     yield* Test.test({
       label: "loads test files with Vite's plugins and transforms, on threads and processes",
-      layer: NodeTestRunner.layerThreads,
+      local: NodeTestRunner.layerThreads,
       live: true
     })(function*() {
       const loader = TestViteLoader.layer({ root })
@@ -24,7 +24,7 @@ export default Test.register(function*() {
 
     yield* Test.test({
       label: "without it, the same file does not load",
-      layer: NodeTestRunner.layerThreads,
+      local: NodeTestRunner.layerThreads,
       live: true
     })(
       function*() {

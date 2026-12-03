@@ -8,15 +8,18 @@ class UserNotFound extends Data.TaggedError("UserNotFound")<{
   readonly id: number
 }> {}
 
-// The backend the cache looks users up in: an in-memory store that counts
-// how often it was asked. Each test gets one of its own (`Test.provide`).
+const fixtures: ReadonlyMap<number, string> = new Map([[1, "ada"], [2, "grace"], [3, "linus"]])
+
+// The backend the cache looks users up in: an in-memory store, with the
+// fixtures in it, that counts how often it was asked. Each test gets one of
+// its own (a `local` layer).
 class Users extends Context.Service<Users, {
   readonly find: (id: number) => Effect.Effect<string, UserNotFound>
   readonly save: (id: number, name: string) => Effect.Effect<void>
   readonly lookups: Effect.Effect<number>
 }>()("Users") {
   static readonly layer = Layer.sync(Users, () => {
-    const store = new Map<number, string>()
+    const store = new Map(fixtures)
     let lookups = 0
     return Users.of({
       find: (id) =>
@@ -30,8 +33,6 @@ class Users extends Context.Service<Users, {
     })
   })
 }
-
-const fixtures: ReadonlyMap<number, string> = new Map([[1, "ada"], [2, "grace"], [3, "linus"]])
 
 const lookups = Users.use((users) => users.lookups)
 
@@ -61,22 +62,11 @@ const makeCache = (options: {
 export default Test.register(function*() {
   yield* Test.suite({
     label: "Cache",
-    layer: Users.layer,
+    local: Users.layer,
     tags: ["unit"],
     concurrency: "unbounded",
     timeout: "5 seconds"
   })(function*() {
-    // every test starts with the fixtures in its store
-    yield* Test.beforeEach(function*() {
-      const users = yield* Users
-      for (const [id, name] of fixtures) yield* users.save(id, name)
-    })
-
-    // what each test asked the backend, in its output
-    yield* Test.afterEach(function*() {
-      yield* Effect.logDebug(`${yield* lookups} lookups`)
-    })
-
     // no test may log a warning or worse
     yield* Test.afterEach(function*() {
       const entries = yield* TestLogger.entries

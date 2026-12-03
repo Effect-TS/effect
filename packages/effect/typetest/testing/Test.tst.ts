@@ -42,9 +42,9 @@ describe("Test.fn", () => {
 })
 
 describe("Test.dynamic", () => {
-  it("needs the services of the Effect or generator function and of the spec it makes", () => {
+  it("needs the services of the spec it makes, and those of the Effect or generator function as shared", () => {
     expect(Test.dynamic("effect")(A.useSync(() => Test.test("b")(B.useSync((b) => b.b))))).type.toBe<
-      Test.Spec<A | B>
+      Test.Spec<B, A>
     >()
     expect(
       Test.dynamic("generator")(function*() {
@@ -55,17 +55,17 @@ describe("Test.dynamic", () => {
           yield* Test.test("none")(Effect.void)
         })
       })
-    ).type.toBe<Test.Spec<A | C>>()
+    ).type.toBe<Test.Spec<C, A>>()
     expect(Test.dynamic("nothing")(Effect.succeed(Test.test("t")(Effect.void)))).type.toBe<Test.Spec<never>>()
     expect(Test.dynamic("failing")(Effect.fail("no fixtures"))).type.toBe<Test.Spec<never>>()
   })
 
   it("takes the same without a label", () => {
-    expect(Test.dynamic(A.useSync(() => Test.test("b")(B.useSync((b) => b.b))))).type.toBe<Test.Spec<A | B>>()
+    expect(Test.dynamic(A.useSync(() => Test.test("b")(B.useSync((b) => b.b))))).type.toBe<Test.Spec<B, A>>()
     expect(Test.dynamic(function*() {
       yield* A
       return Test.suite([Test.test("c")(C.useSync((c) => c.c))])
-    })).type.toBe<Test.Spec<A | C>>()
+    })).type.toBe<Test.Spec<C, A>>()
   })
 
   it("needs the services of every spec of an iterable it makes", () => {
@@ -163,16 +163,16 @@ describe("Test.suite with a block", () => {
     expect(Test.suite("empty")(function*() {})).type.toBe<Test.Spec<never>>()
   })
 
-  it("takes hooks among its specs, and the layer of its options covers both", () => {
+  it("takes hooks among its specs, whose services are shared services", () => {
     const layer = Layer.effect(A, B.useSync((b) => ({ a: b.b })))
     expect(
       Test.suite("s")(function*() {
         yield* Test.beforeEach(Effect.service(C))
         yield* Test.test("a")(Effect.service(A))
       })
-    ).type.toBe<Test.Spec<A | C>>()
+    ).type.toBe<Test.Spec<A, C>>()
     expect(
-      Test.suite({ label: "s", timeout: "1 second", layer: layer })(function*() {
+      Test.suite({ label: "s", timeout: "1 second", local: layer })(function*() {
         yield* Test.test("a")(Effect.service(A))
       })
     ).type.toBe<Test.Spec<B>>()
@@ -225,30 +225,61 @@ describe("options", () => {
     ).type.toBe<Test.Spec<A>>()
   })
 
-  it("a layer removes what it provides and adds what it needs", () => {
-    const layer = Layer.effect(A, B.useSync((b) => ({ a: b.b })))
+  it("a local layer removes what it provides from what the tests need, and adds what it needs", () => {
+    const local = Layer.effect(A, B.useSync((b) => ({ a: b.b })))
     expect(
-      Test.suite({ label: "s", layer })([Test.test("a")(Effect.service(A)), Test.test("c")(Effect.service(C))])
+      Test.suite({ label: "s", local })([Test.test("a")(Effect.service(A)), Test.test("c")(Effect.service(C))])
     ).type.toBe<Test.Spec<B | C>>()
-    expect(Test.test({ label: "a", layer })(Effect.service(A))).type.toBe<Test.Spec<B>>()
-    expect(Test.dynamic({ label: "d", layer })(Effect.succeed([Test.test("a")(Effect.service(A))]))).type.toBe<
+    expect(Test.test({ label: "a", local })(Effect.service(A))).type.toBe<Test.Spec<B>>()
+    expect(Test.dynamic({ label: "d", local })(Effect.succeed([Test.test("a")(Effect.service(A))]))).type.toBe<
       Test.Spec<B>
     >()
     expect(
-      Test.prop({ label: "p", layer })([Schema.Int], function*() {
+      Test.prop({ label: "p", local })([Schema.Int], function*() {
         yield* A
       })
     ).type.toBe<Test.Spec<B>>()
   })
 
-  it("register's layer provides for the whole file, which then needs nothing", () => {
+  it("a local layer does not provide for hooks or dynamic suites, even of suites beneath", () => {
+    const local = Layer.succeed(A, { a: 1 })
+    expect(Test.suite({ label: "s", local })([Test.beforeEach(Effect.service(A))])).type.toBe<Test.Spec<never, A>>()
+    expect(Test.suite({ label: "s", local })([Test.suite("inner")([Test.beforeAll(Effect.service(A))])])).type
+      .toBe<Test.Spec<never, A>>()
+    expect(Test.dynamic({ label: "d", local })(Effect.as(Effect.service(A), []))).type.toBe<Test.Spec<never, A>>()
+  })
+
+  it("a shared layer provides for tests, hooks and dynamic suites, and its needs are shared services", () => {
+    const shared = Layer.effect(A, B.useSync((b) => ({ a: b.b })))
     expect(
-      Test.register({ layer: Layer.succeed(A, { a: 1 }) })(function*() {
+      Test.suite({ label: "s", shared })([Test.beforeEach(Effect.service(A)), Test.test("a")(Effect.service(A))])
+    ).type.toBe<Test.Spec<never, B>>()
+    expect(Test.dynamic({ label: "d", shared })(Effect.as(Effect.service(A), []))).type.toBe<Test.Spec<never, B>>()
+    expect(Test.test({ label: "a", shared })(Effect.service(A))).type.toBe<Test.Spec<never, B>>()
+  })
+
+  it("a local layer can need what the shared layer beside it provides", () => {
+    const shared = Layer.succeed(B, { b: 1 })
+    const local = Layer.effect(A, B.useSync((b) => ({ a: b.b })))
+    expect(Test.test({ label: "a", shared, local })(Effect.service(A))).type.toBe<Test.Spec<never>>()
+  })
+
+  it("register's layers provide for the whole file, which then needs nothing", () => {
+    expect(
+      Test.register({ shared: Layer.succeed(A, { a: 1 }) })(function*() {
         yield* Test.beforeEach(Effect.service(A))
         yield* Test.test("a")(Effect.service(A))
       })
     ).type.toBe<Test.Registered>()
-    expect(Test.register({ layer: Layer.succeed(A, { a: 1 }) })).type.not.toBeCallableWith(function*() {
+    expect(
+      Test.register({ local: Layer.succeed(A, { a: 1 }) })(function*() {
+        yield* Test.test("a")(Effect.service(A))
+      })
+    ).type.toBe<Test.Registered>()
+    expect(Test.register({ local: Layer.succeed(A, { a: 1 }) })).type.not.toBeCallableWith(function*() {
+      yield* Test.beforeEach(Effect.service(A))
+    })
+    expect(Test.register({ shared: Layer.succeed(A, { a: 1 }) })).type.not.toBeCallableWith(function*() {
       yield* Test.test("b")(Effect.service(B))
     })
   })
@@ -262,7 +293,7 @@ describe("Test.register", () => {
   it("takes specs that need no services, and makes the specs of a file", () => {
     expect(Test.register(function*() {
       yield* Test.test("a")(Effect.void)
-      yield* Test.suite({ label: "s", layer: Layer.succeed(A, { a: 1 }) })([Test.test("b")(Effect.service(A))])
+      yield* Test.suite({ label: "s", local: Layer.succeed(A, { a: 1 }) })([Test.test("b")(Effect.service(A))])
     })).type.toBe<Test.Registered>()
   })
 
@@ -304,12 +335,12 @@ describe("declaring with a label or options", () => {
 })
 
 describe("hooks", () => {
-  it("go in the list of a suite, adding what they need", () => {
+  it("go in the list of a suite, adding what they need as shared services", () => {
     const t = Test.test("t")(Effect.service(A))
     expect(Test.suite([Test.beforeEach(Effect.service(B)), t, Test.afterEach(Effect.service(C))])).type.toBe<
-      Test.Spec<A | B | C>
+      Test.Spec<A, B | C>
     >()
-    expect(Test.suite([t, Test.aroundAll(Effect.service(B), Effect.void)])).type.toBe<Test.Spec<A | B>>()
+    expect(Test.suite([t, Test.aroundAll(Effect.service(B), Effect.void)])).type.toBe<Test.Spec<A, B>>()
   })
 
   it("do not pipe onto a spec", () => {
@@ -329,20 +360,20 @@ describe("hooks", () => {
     expect(Test.afterEach(function*() {})).type.toBe<Test.Hook<never>>()
   })
 
-  it("are yielded in a block, and the suite's layer covers them", () => {
+  it("are yielded in a block, and the suite's shared layer covers them", () => {
     expect(
-      Test.suite({ label: "s", layer: Layer.succeed(B, { b: 1 }) })(function*() {
+      Test.suite({ label: "s", shared: Layer.succeed(B, { b: 1 }) })(function*() {
         yield* Test.beforeEach(Effect.service(B))
         yield* Test.beforeAll(Effect.service(C))
         yield* Test.test("a")(Effect.service(A))
       })
-    ).type.toBe<Test.Spec<A | C>>()
+    ).type.toBe<Test.Spec<A, C>>()
   })
 
-  it("the layer of a suite's options covers the hooks of its list", () => {
+  it("the shared layer of a suite's options covers the hooks of its list", () => {
     const layerA = Layer.succeed(A, { a: 1 })
     expect(
-      Test.suite({ label: "s", layer: layerA })([Test.beforeEach(Effect.service(A)), Test.test("t")(Effect.void)])
+      Test.suite({ label: "s", shared: layerA })([Test.beforeEach(Effect.service(A)), Test.test("t")(Effect.void)])
     ).type.toBe<Test.Spec<never>>()
   })
 
