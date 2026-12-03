@@ -60,7 +60,11 @@ export interface Host<N = any> {
   readonly made?: ((node: N, inst: Instance) => void) | undefined
   readonly form?: ((node: N) => void) | undefined
   readonly setEvents: (node: N, record: Rec, first: boolean) => void
-  readonly insert: (parent: N, node: N, before: N | null) => void
+  /**
+   * `built` is `true` when `create` puts a node it just made into the element it is building,
+   * before that element is in the document: nothing moves and no focus can be lost.
+   */
+  readonly insert: (parent: N, node: N, before: N | null, built?: boolean) => void
   readonly remove: (parent: N, node: N) => void
   readonly clear?: ((parent: N) => void) | undefined
   readonly parentOf: (node: N) => N
@@ -1380,9 +1384,11 @@ export const place = (
   host: Host,
   parent: unknown,
   rec: Rec,
-  before: unknown
+  before: unknown,
+  // `create` placing a kid it built: a text or element kid is a new node. A child's nodes may not be.
+  built?: boolean
 ): void => {
-  if (rec.node !== undefined) host.insert(parent, rec.node, before)
+  if (rec.node !== undefined) host.insert(parent, rec.node, before, built)
   else if (rec.kids === undefined) {
     place(host, parent, rec.inst.rendered!, before)
   } else {for (let index = 0; index < rec.kids.length; index++) {
@@ -1654,7 +1660,7 @@ export const create = (
         kids = new Array(views.length)
         for (let index = 0; index < views.length; index++) {
           const kid = kids[index] = create(inst, views[index]!, node)
-          place(host, node, kid, null)
+          place(host, node, kid, null, true)
           if (!kid.plain && kid.v._tag === "Element") plain = false
         }
       }

@@ -186,8 +186,11 @@ export const makeHost = (
     ? (f) => view.requestAnimationFrame(f)
     : (f) => setTimeout(f, 0)
 
+  const activeIn = (node: globalThis.Node) =>
+    (node.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null
+
   const focusedState = (element: any) =>
-    element.getRootNode().activeElement === element
+    activeIn(element) === element
       ? fieldStateOf(element)
       : undefined
 
@@ -970,9 +973,10 @@ export const makeHost = (
       // `dragend` brings `dragstart` with it.
       if (eventOptions.dragstart !== undefined) listen("dragend")
     },
-    insert(parent: Node, node, before) {
-      // Most inserted nodes are new, so `isConnected` is read once for them.
-      if (node.isConnected) {
+    insert(parent: Node, node, before, built) {
+      // A node built into a new element is new, so it has nothing to move or refocus. Most other
+      // inserted nodes are new too, so `isConnected` is read once for them.
+      if (!built && node.isConnected) {
         // A connected node moves, within its parent or to another: it keeps its state and focus.
         if (parent.isConnected) {
           // A form control named `moveBefore` shadows the method.
@@ -980,8 +984,7 @@ export const makeHost = (
             parent.moveBefore(node, before)
             return
           }
-          const focused = (node.getRootNode() as Document | ShadowRoot)
-            .activeElement as HTMLElement | null
+          const focused = activeIn(node)
           parent.insertBefore(node, before)
           // Do not override focus set by a blur handler.
           if (
@@ -992,7 +995,7 @@ export const makeHost = (
           return
         }
         // One moved into a new element, as one wrapped around it, takes its focus back once that element is in.
-        const focused = (node.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null
+        const focused = activeIn(node)
         if (node.contains(focused)) refocus = focused!
       }
       parent.insertBefore(node, before)
@@ -1003,8 +1006,9 @@ export const makeHost = (
     },
     remove(parent, node) {
       if (shown.size > 0) closeShownIn(node, true)
-      const focused = (node.getRootNode() as Document | ShadowRoot).activeElement
-      if (focused !== null && node.contains(focused)) refocus = focused as HTMLElement
+      // `contains(null)` is false.
+      const focused = activeIn(node)
+      if (node.contains(focused)) refocus = focused!
       parent.removeChild(node)
     },
     clear(parent) {
