@@ -98,7 +98,7 @@ export const line: Curve = curve(straight)
  *
  * **When to use**
  *
- * Use for points sorted by `x`. Each segment only rises or only falls,
+ * Use with points sorted by `x`. Each segment only rises or only falls,
  * preserving the data's peaks and troughs.
  *
  * **Gotchas**
