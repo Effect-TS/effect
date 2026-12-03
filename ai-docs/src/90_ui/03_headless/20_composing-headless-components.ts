@@ -60,11 +60,9 @@ export const TagPicker = Html.component({
       parts: (listbox) => ({
         // Pass the Listbox's parts through as they are, beside our own.
         ...listbox,
-        // `p.part(base, decorate)` adds a layer of our own on top of a
-        // Listbox part. It keeps the part's signature, tag check and
-        // arguments, and anything `decorate` adds, handlers included,
-        // belongs to the TagPicker.
-        // Only add a restriction: `disabled(false)` would undo a caller's own.
+        // `p.part(base, decorate)` layers our own attributes and handlers on
+        // a Listbox part and keeps its signature. Only add restrictions:
+        // `disabled(false)` would undo a caller's `disabled(true)`.
         trigger: p.part(listbox.trigger, (b) => offered.length === 0 ? b.disabled(true) : b),
         tags: p.props.options.filter((option) => picked.has(option.id)),
         announced: model.announced,

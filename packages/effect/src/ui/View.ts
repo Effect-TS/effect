@@ -1202,8 +1202,7 @@ export const makePart = (
 }
 
 /**
- * A part that applies `base`, then a part of `owner` made from `decorate`
- * to what `base` returned, unless that's `undefined`.
+ * Applies `base`, then `owner`'s `decorate` layer unless `base` returned `undefined`.
  *
  * @internal
  */

@@ -1948,16 +1948,14 @@ export interface PartsHelper<Msg, Props, V extends View.Elements> {
     ) => View.ElementBuilder<Msg, R2, any, any, any>
   ): View.Part<string, Args, R2>
   /**
-   * A part that applies `base`, such as a child's part, and then decorates
-   * what it returned as this component's own layer. It takes and returns
-   * what `base` does, so a wrapper restates no signature.
+   * Decorates an existing part, such as a child's, with this component's
+   * own layer, keeping the part's signature.
    *
    * **Details**
    *
    * `decorate` gets an empty builder of `base`'s tag, bound to this
-   * component's message type, and the arguments after the consumer's
-   * builder, which `base` gets too. When `base` returns `undefined`, so
-   * does the part, and `decorate` doesn't run.
+   * component's messages, plus the arguments `base` gets. When `base`
+   * returns `undefined`, so does the part, and `decorate` doesn't run.
    */
   part<P extends View.OptionalPart<any, any, any>, R2 = never>(
     base: P,
@@ -2117,22 +2115,19 @@ export declare namespace Composed {
     : never
 }
 
-/** The tag a decorated part takes. */
 type BaseTag<P> = P extends (builder: infer B, ...args: any) => any ? PartTag<B> : never
 
-/** What a decorated part takes after the builder. */
 type BaseArgs<P> = P extends (builder: any, ...args: infer Args) => any ? Args : never
 
 /**
- * A decorated part: `P`'s signature, with the requirements of both layers.
- * Rebuilt rather than intersected with `P`, which it could then pass for,
- * and distributed so a union of parts keeps each one's tag and arguments.
+ * `P` with the requirements of both layers. Rebuilt, not intersected, so it
+ * can't pass for `P`; distributed so each part in a union keeps its tag.
  */
 type Decorated<P, R2> = P extends View.Part<any, any, any>
   ? View.Part<BaseTag<P>, BaseArgs<P>, View.PartRequirements<P> | R2>
   : View.OptionalPart<BaseTag<P>, BaseArgs<P>, View.PartRequirements<P> | R2>
 
-/** The builder of a decorated part's tag, or the host-neutral one when the tag isn't in the vocabulary. */
+/** The builder for `Tag`, or the host-neutral one for a tag outside the vocabulary. */
 type BasePartBuilder<T, Msg, Tag extends string> = [Tag] extends [keyof T] ? PartBuilder<T[Tag]>
   : View.ContainerBuilder<Msg>
 

@@ -58,17 +58,14 @@ export const TextField = <M>(h: Html.H<M>, options: {
       )
   })
 
-// To keep the kit's call shape, define a headless component over the kit
-// one and decorate its parts with `p.part(base, decorate)`. `AppDialog`
-// takes and gives what `Dialog` does, so the caller writes its own markup
-// and owns `open`, but every part already carries the app's classes. A
-// caller's own classes are added to them, not replaced.
+// To keep the kit's call shape, wrap it in a headless component and decorate
+// its parts with `p.part(base, decorate)`. Callers use `AppDialog` exactly
+// like `Dialog`, and their classes are added to the app's, not replaced.
 export const AppDialog = Html.component({
   name: "AppDialog",
   props: DialogProps,
   model: Schema.Null,
-  // The Dialog's events come to this component's `update` as messages,
-  // which emits them on unchanged.
+  // The Dialog's events arrive as messages and are emitted unchanged.
   message: DialogEvents,
   events: DialogEvents
 }).make({
@@ -81,8 +78,7 @@ export const AppDialog = Html.component({
       parts: (dialog) => ({
         ...dialog,
         trigger: p.part(dialog.trigger, (b) => b.class("button")),
-        // `backdrop` and `portal` return `undefined` while they're not
-        // drawn, and so do the decorated parts.
+        // Still `undefined` while the dialog isn't drawn.
         backdrop: p.part(dialog.backdrop, (b) => b.class("dialog-backdrop")),
         viewport: p.part(dialog.viewport, (b) => b.class("dialog-viewport")),
         popup: p.part(dialog.popup, (b) => b.class("dialog-popup")),
@@ -157,7 +153,6 @@ export const NoteSettings = Html.component({
         checked: model.shared,
         onToggle: (shared) => NoteSettingsMessage.ToggledSharedSwitch({ shared })
       }),
-      // Called like `Dialog`, with no classes to repeat.
       AppDialog(h, {
         props: { open: model.help },
         onEmit: {
@@ -166,8 +161,7 @@ export const NoteSettings = Html.component({
           Settled: () => undefined
         },
         view: (dialog) =>
-          // A view draws one node, so the trigger and the portal share a
-          // `display: contents` wrapper.
+          // A view returns one node, so the trigger and portal share a wrapper.
           h.div.style({ display: "contents" }).children(
             dialog.trigger(h.button).children("Help"),
             dialog.portal(h.div)?.children(
