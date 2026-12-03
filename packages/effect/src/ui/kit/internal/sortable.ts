@@ -17,7 +17,7 @@ import * as View from "../../View.ts"
 import * as ListNavigation from "../ListNavigation.ts"
 import { flag, type Keyed, noSelect, ownStyle } from "./attributes.ts"
 import { type Directed, isRtl, rightToLeft, watchDirectionWhile } from "./direction.ts"
-import { elementOf, rootOf } from "./dom.ts"
+import { composedParent, elementOf, isElement, rootOf } from "./dom.ts"
 
 export const Place = Schema.Struct({ list: Schema.String, index: Schema.Number })
 
@@ -408,12 +408,21 @@ const listAt = (node: Element, hit: Element | undefined): Element | undefined =>
   return undefined
 }
 
+// The element above `node`, past the host of a shadow root, so a scroller
+// outside the root counts.
+const above = (node: Element): Element | null => {
+  for (let at = composedParent(node); at !== null; at = composedParent(at)) {
+    if (isElement(at)) return at
+  }
+  return null
+}
+
 // The scroll offsets of every element above `node`, summed, so the
 // dragged row can make up for content that scrolled under it.
 const scrolled = (node: Element): { x: number; y: number } => {
   let x = 0
   let y = 0
-  for (let at = node.parentElement; at !== null; at = at.parentElement) {
+  for (let at = above(node); at !== null; at = above(at)) {
     x += at.scrollLeft
     y += at.scrollTop
   }
@@ -428,13 +437,16 @@ const overflows = (element: Element): boolean => {
     (scrolls(style?.overflowX) && element.scrollWidth > element.clientWidth)
 }
 
-// How far to scroll toward an edge the pointer at `at` is near, faster nearer.
-const toward = (start: number, end: number, at: number): number =>
-  at - start < edge
-    ? -Math.ceil(maxScroll * (1 - (at - start) / edge))
-    : end - at < edge
-    ? Math.ceil(maxScroll * (1 - (end - at) / edge))
+// How far to scroll toward an edge the pointer at `at` is near, faster
+// nearer. In a short scroller each edge gets half.
+const toward = (start: number, end: number, at: number): number => {
+  const zone = Math.min(edge, (end - start) / 2)
+  return at - start < zone
+    ? -Math.ceil(maxScroll * (1 - (at - start) / zone))
+    : end - at < zone
+    ? Math.ceil(maxScroll * (1 - (end - at) / zone))
     : 0
+}
 
 // Scrolls the innermost scroller around `from` that holds the pointer near
 // one of its edges, the viewport last. Returns whether anything scrolled.
@@ -443,7 +455,7 @@ const scrollNear = (from: Element, x: number, y: number): boolean => {
   const view = document.defaultView
   if (view === null) return false
   const page = document.scrollingElement
-  for (let at: Element | null = from; at !== null; at = at.parentElement) {
+  for (let at: Element | null = from; at !== null; at = above(at)) {
     const viewport = at === page
     if (!viewport && !overflows(at)) continue
     const rect: Box = viewport

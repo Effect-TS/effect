@@ -178,4 +178,39 @@ describe("SortableGroup in a document", { concurrent: false }, () => {
         to: { list: "doing", index: 0 }
       })
     }).pipe(Effect.scoped))
+
+  it.effect("a drag near the bottom of a short scroller outside the group's shadow root scrolls it down", () =>
+    Effect.gen(function*() {
+      // A 40px scroller around a shadow root, holding 200px of content.
+      const scroller = yield* container
+      scroller.style.overflowY = "auto"
+      let scrolledTo = 0
+      Object.defineProperties(scroller, {
+        clientHeight: { value: 40 },
+        scrollHeight: { value: 200 },
+        scrollTop: { get: () => scrolledTo }
+      })
+      scroller.scrollBy = ((_x: number, y: number) => {
+        scrolledTo = Math.min(160, Math.max(0, scrolledTo + y))
+      }) as typeof scroller.scrollBy
+      const frames: Array<FrameRequestCallback> = []
+      const requestFrame = window.requestAnimationFrame
+      window.requestAnimationFrame = (frame) => frames.push(frame)
+      yield* Effect.addFinalizer(() => Effect.sync(() => (window.requestAnimationFrame = requestFrame)))
+      const shadow = scroller.attachShadow({ mode: "open" })
+      shadow.elementsFromPoint = () => []
+      yield* BrowserHost.mountEffect(Board, {}, shadow.appendChild(document.createElement("div")))
+      yield* tick
+
+      const place = yield* layout
+      place(scroller, 0, 0, 200, 40)
+      const handleA = byId("handle-a", shadow as unknown as Document)
+      pointer(handleA, "pointerdown", 100, 10)
+      pointer(handleA, "pointermove", 100, 39)
+      frames.shift()!(0)
+      assert.strictEqual(scrolledTo, 19)
+      // The row keeps up with the content that scrolled under it.
+      assert.strictEqual(byId("a", shadow as unknown as Document).style.getPropertyValue("--sortable-drag-y"), "48px")
+      pointer(handleA, "pointerup", 100, 39)
+    }).pipe(Effect.scoped))
 })
