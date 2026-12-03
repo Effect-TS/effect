@@ -3025,7 +3025,9 @@ const maximumShift = 1_000_000
 
 const shift = (d: Digits, k: number): Digits => {
   if (k === 0) return d
-  if (k > maximumShift && signDigits(d) !== 0) {
+  // Zero aligned is zero, at any distance: no power of ten is built for it
+  if (signDigits(d) === 0) return 0
+  if (k > maximumShift) {
     throw new QuantityError({ message: `an exact result past ${maximumShift} digits, from amounts that far apart` })
   }
   if (typeof d === "number" && k < 16) {

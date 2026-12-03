@@ -338,3 +338,15 @@ describe("Quantity under attack, round 8", () => {
     assertTrue(Quantity.isQuantity(back))
   })
 })
+
+describe("Quantity under attack, round 9", () => {
+  it("zero aligns with any amount at once, however far its exponent", () => {
+    const eur = Quantity.makeUnit(Dimension.make("EUR"))
+    const tiny = Quantity.make(BigDecimal.make(1n, 1e9), eur)
+    const zero = Quantity.make(BigDecimal.make(0n, 0), eur)
+    const start = performance.now()
+    assertTrue(Quantity.equals(Quantity.sum(tiny, zero), tiny))
+    assertTrue(Quantity.equals(Quantity.subtract(zero, tiny), Quantity.negate(tiny)))
+    assertTrue(performance.now() - start < 1000)
+  })
+})
