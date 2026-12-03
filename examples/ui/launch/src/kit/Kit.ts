@@ -67,23 +67,28 @@ const Tile = (
   model: KitModel
 ) => {
   const playing = isPlaying(model, name)
-  return h.li.key(name).class("kit-tile").attr(
-    "data-playing",
-    playing ? "" : undefined
-  ).on("pointerenter", KitMessage.EnteredTile({ name })).on(
-    "click",
-    KitMessage.EnteredTile({ name })
-  ).children(
-    // Screen readers use the name below; previews cannot take focus.
-    h.div.class("kit-card").attr("aria-hidden", "true").attr(
-      "inert",
-      ""
-    ).children(
-      // Drawn again only when the tile starts or stops playing.
-      h.div.class("kit-picture").children(h.lazy(tile, name, playing))
-    ),
-    h.span.class("kit-name").children(name)
-  )
+  return h.li
+    .key(name)
+    .class("kit-tile")
+    .attr("data-playing", playing ? "" : undefined)
+    .on("pointerenter", KitMessage.EnteredTile({ name }))
+    .on("click", KitMessage.EnteredTile({ name }))
+    .children(
+      // Screen readers use the name below; previews cannot take focus.
+      h.div
+        .class("kit-card")
+        .attr("aria-hidden", "true")
+        .attr("inert", "")
+        .children(
+          // Drawn again only when the tile starts or stops playing.
+          h.div
+            .class("kit-picture")
+            .children(h.lazy(tile, name, playing))
+        ),
+      h.span
+        .class("kit-name")
+        .children(name)
+    )
 }
 
 /** Animated previews of every UI kit module. */
@@ -115,12 +120,12 @@ export const Kit = Html.component({
     )
   ],
   view: (h, model) =>
-    h.figure.class("kit").attr(
-      "aria-label",
-      "The modules of the UI kit"
-    ).children(
-      h.ul.class("kit-wall").children(
-        modules.map((name) => Tile(h, name, model))
+    h.figure
+      .class("kit")
+      .attr("aria-label", "The modules of the UI kit")
+      .children(
+        h.ul
+          .class("kit-wall")
+          .children(modules.map((name) => Tile(h, name, model)))
       )
-    )
 })

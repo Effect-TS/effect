@@ -16,44 +16,58 @@ export const ShellDemo = Html.component({
     ClickedAppend: ($) => $.evolve({ count: (count) => count + 1 })
   },
   view: (h, model) =>
-    h.div.class("shell").children(
-      h.aside.class("sidebar").children(
-        h.strong.children("Inbox"),
-        h.button.attr("id", "jump").on("click", ShellMessage.ClickedJump())
-          .children("Jump to 5,000"),
-        h.button.attr("id", "append").on("click", ShellMessage.ClickedAppend())
-          .children("Append a row")
-      ),
-      h.main.class("main").children(
-        h.h1.children("Messages"),
-        h.p.children(
-          "The list scrolls with this <main>, which it doesn't render."
-        ),
-        VirtualList(h, {
-          props: {
-            count: model.count,
-            itemSize: 40,
-            scrollContainer: "nearest",
-            followEnd: true,
-            scrollTo: model.jump === 0
-              ? undefined
-              : {
-                target: VirtualListScrollTarget.Index({ index: 5000 }),
-                id: model.jump
-              }
-          },
-          view: (virtualList) =>
-            virtualList.list(h.ul.class("rows")).children(
-              virtualList.items.map((index) =>
-                virtualList.item({
-                  element: h.li.class("row").key(String(index)),
-                  index
-                }).children(
-                  h.button.class("row-button").children("Message " + index)
+    h.div
+      .class("shell")
+      .children(
+        h.aside
+          .class("sidebar")
+          .children(
+            h.strong.children("Inbox"),
+            h.button
+              .attr("id", "jump")
+              .on("click", ShellMessage.ClickedJump())
+              .children("Jump to 5,000"),
+            h.button
+              .attr("id", "append")
+              .on("click", ShellMessage.ClickedAppend())
+              .children("Append a row")
+          ),
+        h.main
+          .class("main")
+          .children(
+            h.h1.children("Messages"),
+            h.p.children(
+              "The list scrolls with this <main>, which it doesn't render."
+            ),
+            VirtualList(h, {
+              props: {
+                count: model.count,
+                itemSize: 40,
+                scrollContainer: "nearest",
+                followEnd: true,
+                scrollTo: model.jump === 0
+                  ? undefined
+                  : {
+                    target: VirtualListScrollTarget.Index({ index: 5000 }),
+                    id: model.jump
+                  }
+              },
+              view: (virtualList) =>
+                virtualList.list(h.ul.class("rows")).children(
+                  virtualList.items.map((index) =>
+                    virtualList.item({
+                      element: h.li
+                        .class("row")
+                        .key(String(index)),
+                      index
+                    }).children(
+                      h.button
+                        .class("row-button")
+                        .children("Message " + index)
+                    )
+                  )
                 )
-              )
-            )
-        })
+            })
+          )
       )
-    )
 })

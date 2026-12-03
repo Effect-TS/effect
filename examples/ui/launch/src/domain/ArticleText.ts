@@ -141,11 +141,10 @@ export const toMarkdown = (source: string, snippets: Snippets) => {
   const dates = byline(meta).map(({ label, text }) =>
     `${label} ${text}`
   )
-  return source
-    .replace(
-      /^---\n[^]*?\n---\n/,
-      () => `# ${meta.title}\n\n${dates.join(" · ")}\n`
-    )
+  return source.replace(
+    /^---\n[^]*?\n---\n/,
+    () => `# ${meta.title}\n\n${dates.join(" · ")}\n`
+  )
     .replace(
       /^:::(\w+)(?:\{(.*)\})?\n([^]*?)\n:::$/gm,
       (_, name, text, body) => island(name, text, body)

@@ -41,26 +41,36 @@ export const Posts = Html.component({
       debounce: "300 millis"
     }
   }
-}).make({
-  init: () => ({ search: "" }),
-  update: { UpdatedSearch: ($, { search }) => $.evolve({ search }) },
-  view: (h, model) =>
-    h.div.children(
-      h.input.attr("aria-label", "Search posts").value(model.search)
-        .on("input", ({ value }) =>
-          PostsMessage.UpdatedSearch({ search: value })),
-      AsyncResult.match(h.queries.posts, {
-        onInitial: () =>
-          h.p.children("Loading posts"),
-        onFailure: () => h.p.children("Could not load posts"),
-        // waiting covers both a refetch and a changed search, including debounce.
-        onSuccess: ({ value, waiting }) =>
-          h.ul.attr("aria-busy", `${waiting}`).children(
-            value.map((post) =>
-              h.li.key(post.id).children(post.title)
-            )
-          )
-      })
-    )
-  // SearchPosts.layer needs PostsApi, which the app provides.
-}).pipe(Component.provide(SearchPosts.layer))
+})
+  .make({
+    init: () => ({ search: "" }),
+    update: {
+      UpdatedSearch: ($, { search }) => $.evolve({ search })
+    },
+    view: (h, model) =>
+      h.div.children(
+        h.input
+          .attr("aria-label", "Search posts")
+          .value(model.search)
+          .on("input", ({ value }) =>
+            PostsMessage.UpdatedSearch({ search: value })),
+        AsyncResult.match(h.queries.posts, {
+          onInitial: () =>
+            h.p.children("Loading posts"),
+          onFailure: () => h.p.children("Could not load posts"),
+          // waiting covers both a refetch and a changed search, including debounce.
+          onSuccess: ({ value, waiting }) =>
+            h.ul
+              .attr("aria-busy", `${waiting}`)
+              .children(
+                value.map((post) =>
+                  h.li
+                    .key(post.id)
+                    .children(post.title)
+                )
+              )
+        })
+      )
+    // SearchPosts.layer needs PostsApi, which the app provides.
+  })
+  .pipe(Component.provide(SearchPosts.layer))

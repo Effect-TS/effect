@@ -55,24 +55,29 @@ export const Permalink = Html.component({
       : status === "Failed"
       ? "Couldn't copy link"
       : ""
-    return h.button.class(
-      "mr-[0.35em] inline-flex size-[0.75em] flex-none translate-y-[0.06em]",
-      "rounded-sm text-subtle-foreground hover:text-foreground",
-      "focus-visible:text-foreground focus-visible:outline-accent",
-      "motion-safe:transition-colors motion-safe:duration-150",
-      "min-[64rem]:absolute min-[64rem]:top-[0.3em]",
-      "min-[64rem]:right-full min-[64rem]:translate-y-0"
-    ).attrs({
-      type: "button",
-      "aria-label": label,
-      title: feedback || label
-    }).on("click", PermalinkMessage.ClickedCopy()).children(
-      Icon(h, status === "Copied" ? "check" : "link", {
-        class: "size-full"
-      }),
-      h.span.class("sr-only").attr("role", "status").children(
-        feedback
+    return h.button
+      .class(
+        "mr-[0.35em] inline-flex size-[0.75em] flex-none translate-y-[0.06em]",
+        "rounded-sm text-subtle-foreground hover:text-foreground",
+        "focus-visible:text-foreground focus-visible:outline-accent",
+        "motion-safe:transition-colors motion-safe:duration-150",
+        "min-[64rem]:absolute min-[64rem]:top-[0.3em]",
+        "min-[64rem]:right-full min-[64rem]:translate-y-0"
       )
-    )
+      .attrs({
+        type: "button",
+        "aria-label": label,
+        title: feedback || label
+      })
+      .on("click", PermalinkMessage.ClickedCopy())
+      .children(
+        Icon(h, status === "Copied" ? "check" : "link", {
+          class: "size-full"
+        }),
+        h.span
+          .class("sr-only")
+          .attr("role", "status")
+          .children(feedback)
+      )
   }
 })

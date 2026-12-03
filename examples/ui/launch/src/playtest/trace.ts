@@ -144,7 +144,9 @@ const elementsOf = (
       depth,
       tag: node.tag,
       text: node.children.every((child) => child._tag === "Text")
-        ? node.children.map((child) => child.text).join("")
+        ? node.children
+          .map((child) => child.text)
+          .join("")
         : "",
       value,
       type: node.attrs.type ?? null,
@@ -230,11 +232,13 @@ export const record = <
           nodes: play.root.container.children.flatMap((child) =>
             elementsOf(child, 0, target, options.tone)
           ),
-          pending: play.root.pending().flatMap((pending) =>
-            pending._tag === "Command"
-              ? [{ name: pending.name, status: pending.status }]
-              : []
-          )
+          pending: play.root
+            .pending()
+            .flatMap((pending) =>
+              pending._tag === "Command"
+                ? [{ name: pending.name, status: pending.status }]
+                : []
+            )
         }
         return {
           ...seen,

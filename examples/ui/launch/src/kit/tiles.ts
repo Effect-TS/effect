@@ -86,9 +86,11 @@ import {
 type Picture = <M>(h: Html.H<M>, on: boolean) => View.Content<M>
 
 const bar = <M>(h: Html.H<M>, width: number, accent = false) =>
-  h.span.class(accent ? "kit-bar kit-bar-accent" : "kit-bar").style({
-    width: `${width}px`
-  })
+  h.span
+    .class(accent ? "kit-bar kit-bar-accent" : "kit-bar")
+    .style({
+      width: `${width}px`
+    })
 
 const lines = <M>(h: Html.H<M>, widths: ReadonlyArray<number>) =>
   widths.map((width) => bar(h, width))
@@ -140,13 +142,15 @@ const monthGrid = <M>(
   month.grid(h.table.class("kit-calendar-grid")).children(
     h.tbody.children(
       weeks.map((week, row) =>
-        h.tr.key(String(row)).children(
-          week.map((date) =>
-            month.cell({ element: h.td, date }).children(
-              month.day({ element: h.button, date })
+        h.tr
+          .key(String(row))
+          .children(
+            week.map((date) =>
+              month.cell({ element: h.td, date }).children(
+                month.day({ element: h.button, date })
+              )
             )
           )
-        )
       )
     )
   )
@@ -157,13 +161,17 @@ const calendarPicture = <M>(
 ) => {
   const [month] = calendar.months
   return calendar.root(h.div.class("kit-calendar")).children(
-    h.div.class("kit-calendar-head").children(
-      month.heading(h.span).children(bar(h, 24)),
-      h.span.class("kit-calendar-nav").children(
-        calendar.previous(h.button).children("‹"),
-        calendar.next(h.button).children("›")
-      )
-    ),
+    h.div
+      .class("kit-calendar-head")
+      .children(
+        month.heading(h.span).children(bar(h, 24)),
+        h.span
+          .class("kit-calendar-nav")
+          .children(
+            calendar.previous(h.button).children("‹"),
+            calendar.next(h.button).children("›")
+          )
+      ),
     monthGrid(h, month)
   )
 }
@@ -253,7 +261,10 @@ const ToastPoster = Html.component({
       (on) => Stream.make(ToastPosterMessage.ChangedOn({ on }))
     )
   ],
-  view: (h) => h.div.class("kit-stack").children(lines(h, [44, 30]))
+  view: (h) =>
+    h.div
+      .class("kit-stack")
+      .children(lines(h, [44, 30]))
 })
 
 // The Toaster's toast comes from a service, not from below the provider:
@@ -288,20 +299,24 @@ const ToasterTile = Component.provide(
       ToastProvider(h, {
         props: { topLayer: false, timeout: 0 },
         view: (toastProvider) =>
-          h.div.class("kit-overlay").children(
-            ToasterRelay(h, {}),
-            h.div.class("kit-stack").children(lines(h, [52, 36])),
-            toastProvider.viewport(h.div.class("kit-toasts"))
-              .children(
-                toastProvider.toasts.map((toast) =>
-                  toastProvider.root({
-                    element: h.div.class("kit-toast"),
-                    toast
-                  })
-                    .children(h.i, h.span)
+          h.div
+            .class("kit-overlay")
+            .children(
+              ToasterRelay(h, {}),
+              h.div
+                .class("kit-stack")
+                .children(lines(h, [52, 36])),
+              toastProvider.viewport(h.div.class("kit-toasts"))
+                .children(
+                  toastProvider.toasts.map((toast) =>
+                    toastProvider.root({
+                      element: h.div.class("kit-toast"),
+                      toast
+                    })
+                      .children(h.i, h.span)
+                  )
                 )
-              )
-          )
+            )
       })
   }),
   Toaster.layer
@@ -329,9 +344,9 @@ const pictures: Record<Module, Picture> = {
                     })
                   ),
                   item.panel(h.div.class("kit-panel"))?.children(
-                    h.div.class("kit-panel-body").children(
-                      lines(h, [58, 42])
-                    )
+                    h.div
+                      .class("kit-panel-body")
+                      .children(lines(h, [58, 42]))
                   )
                 )
             })
@@ -339,17 +354,23 @@ const pictures: Record<Module, Picture> = {
         )
     }),
   AlertDialog: (h) =>
-    h.div.class("kit-overlay").children(
-      lines(h, [60, 44]),
-      h.div.class("kit-backdrop"),
-      h.div.class("kit-pop kit-dialog").children(
-        bar(h, 36),
-        h.div.class("kit-actions").children(
-          h.span.class("kit-key"),
-          h.span.class("kit-key kit-key-danger")
-        )
-      )
-    ),
+    h.div
+      .class("kit-overlay")
+      .children(
+        lines(h, [60, 44]),
+        h.div.class("kit-backdrop"),
+        h.div
+          .class("kit-pop kit-dialog")
+          .children(
+            bar(h, 36),
+            h.div
+              .class("kit-actions")
+              .children(
+                h.span.class("kit-key"),
+                h.span.class("kit-key kit-key-danger")
+              )
+          )
+      ),
   Autocomplete: (h, on) =>
     Autocomplete(h, {
       key: "Autocomplete",
@@ -363,28 +384,30 @@ const pictures: Record<Module, Picture> = {
       },
       onEmit: none,
       view: (autocomplete) =>
-        h.div.class("kit-overlay kit-top").children(
-          h.div.class("kit-input kit-typing-wrap").attr(
-            "id",
-            "kit-autocomplete-input"
-          ).children(
-            autocomplete.input(h.input.class("kit-typing"))
-          ),
-          autocomplete.positioner(h.div.class("kit-positioner"))
-            .children(
-              autocomplete.popup(h.div.class("kit-popup kit-list"))
-                .children(
-                  autocomplete.list(h.div).children(
-                    autocomplete.items.map(({ label, value }) =>
-                      autocomplete.item({ element: h.div, value })
-                        .children(
-                          label
-                        )
+        h.div
+          .class("kit-overlay kit-top")
+          .children(
+            h.div
+              .class("kit-input kit-typing-wrap")
+              .attr("id", "kit-autocomplete-input")
+              .children(
+                autocomplete.input(h.input.class("kit-typing"))
+              ),
+            autocomplete.positioner(h.div.class("kit-positioner"))
+              .children(
+                autocomplete.popup(h.div.class("kit-popup kit-list"))
+                  .children(
+                    autocomplete.list(h.div).children(
+                      autocomplete.items.map(({ label, value }) =>
+                        autocomplete.item({ element: h.div, value })
+                          .children(
+                            label
+                          )
+                      )
                     )
                   )
-                )
-            )
-        )
+              )
+          )
     }),
   Avatar: (h, on) =>
     Avatar(h, {
@@ -393,16 +416,17 @@ const pictures: Record<Module, Picture> = {
       view: (avatar) =>
         avatar.root(h.span.class("kit-avatar mx-auto")).children(
           avatar.image(
-            h.img.class("kit-avatar-img").attr("alt", "")
+            h.img
+              .class("kit-avatar-img")
+              .attr("alt", "")
           ),
           avatar.fallback(h.span)?.children("MB")
         )
     }),
   Button: (h) =>
-    Button(h, {}).class("kit-button kit-button-primary mx-auto")
-      .children(
-        "Deploy"
-      ),
+    Button(h, {})
+      .class("kit-button kit-button-primary mx-auto")
+      .children("Deploy"),
   Calendar: (h, on) =>
     Calendar(h, {
       key: "Calendar",
@@ -477,9 +501,9 @@ const pictures: Record<Module, Picture> = {
             Icon(h, "chevron", { class: "kit-chevron size-2" })
           ),
           collapsible.panel(h.div.class("kit-panel"))?.children(
-            h.div.class("kit-panel-body").children(
-              lines(h, [64, 48])
-            )
+            h.div
+              .class("kit-panel-body")
+              .children(lines(h, [64, 48]))
           )
         )
     }),
@@ -503,40 +527,43 @@ const pictures: Record<Module, Picture> = {
       },
       onEmit: none,
       view: (combobox) =>
-        h.div.class("kit-overlay kit-top").children(
-          combobox.chips(
-            h.div.class("kit-input kit-combobox").attr(
-              "id",
-              "kit-combobox-chips"
-            )
-          ).children(
-            combobox.selectedItems.map(({ label, value }) =>
-              combobox.chip({
-                element: h.div.class("kit-chip"),
-                value
-              })
-                .children(label)
+        h.div
+          .class("kit-overlay kit-top")
+          .children(
+            combobox.chips(
+              h.div
+                .class("kit-input kit-combobox")
+                .attr("id", "kit-combobox-chips")
+            ).children(
+              combobox.selectedItems.map(({ label, value }) =>
+                combobox.chip({
+                  element: h.div.class("kit-chip"),
+                  value
+                })
+                  .children(label)
+              ),
+              combobox.input(h.input)
             ),
-            combobox.input(h.input)
-          ),
-          combobox.positioner(h.div.class("kit-positioner")).children(
-            combobox.popup(h.div.class("kit-popup kit-list"))
+            combobox.positioner(h.div.class("kit-positioner"))
               .children(
-                combobox.list(h.div).children(
-                  combobox.items.map(({ label, value }) =>
-                    combobox.item({ element: h.div, value }).children(
-                      label,
-                      combobox.itemIndicator({
-                        element: h.span,
-                        value
-                      })
-                        ?.children("✓")
+                combobox.popup(h.div.class("kit-popup kit-list"))
+                  .children(
+                    combobox.list(h.div).children(
+                      combobox.items.map(({ label, value }) =>
+                        combobox.item({ element: h.div, value })
+                          .children(
+                            label,
+                            combobox.itemIndicator({
+                              element: h.span,
+                              value
+                            })
+                              ?.children("✓")
+                          )
+                      )
                     )
                   )
-                )
               )
           )
-        )
     }),
   ContextMenu: (h, on) =>
     ContextMenu(h, {
@@ -553,10 +580,9 @@ const pictures: Record<Module, Picture> = {
           h.div.class("kit-overlay kit-context-area")
         )
           .children(
-            h.span.class("kit-pointer").attr(
-              "id",
-              "kit-context-point"
-            ),
+            h.span
+              .class("kit-pointer")
+              .attr("id", "kit-context-point"),
             contextMenu.positioner(h.div.class("kit-positioner"))
               .children(
                 contextMenu.popup(h.div.class("kit-popup kit-menu"))
@@ -580,14 +606,15 @@ const pictures: Record<Module, Picture> = {
       },
       onEmit: none,
       view: (dateField) =>
-        h.div.class("kit-input kit-typing-wrap").children(
-          dateField.input(
-            h.input.class("kit-typing").attr(
-              "placeholder",
-              dateField.pattern
+        h.div
+          .class("kit-input kit-typing-wrap")
+          .children(
+            dateField.input(
+              h.input
+                .class("kit-typing")
+                .attr("placeholder", dateField.pattern)
             )
           )
-        )
     }),
   DatePicker: (h, on) =>
     DatePicker(h, {
@@ -604,23 +631,27 @@ const pictures: Record<Module, Picture> = {
       onEmit: none,
       view: (datePicker) => {
         const [month] = datePicker.months
-        return h.div.class("kit-overlay kit-top").children(
-          h.div.class("kit-input kit-datepicker-input").children(
-            datePicker.input(h.input),
-            datePicker.trigger(h.button).children("▾")
-          ),
-          datePicker.positioner(
-            h.div.class("kit-positioner kit-fade")
-          ).children(
-            datePicker.popup(
-              h.div.class("kit-popup kit-calendar-popup")
+        return h.div
+          .class("kit-overlay kit-top")
+          .children(
+            h.div
+              .class("kit-input kit-datepicker-input")
+              .children(
+                datePicker.input(h.input),
+                datePicker.trigger(h.button).children("▾")
+              ),
+            datePicker.positioner(
+              h.div.class("kit-positioner kit-fade")
             ).children(
-              datePicker.root(h.div.class("kit-calendar")).children(
-                monthGrid(h, month, month.weeks.slice(0, 4))
+              datePicker.popup(
+                h.div.class("kit-popup kit-calendar-popup")
+              ).children(
+                datePicker.root(h.div.class("kit-calendar")).children(
+                  monthGrid(h, month, month.weeks.slice(0, 4))
+                )
               )
             )
           )
-        )
       }
     }),
   Dialog: (h, on) =>
@@ -629,17 +660,19 @@ const pictures: Record<Module, Picture> = {
       props: { open: on, ...quietDialog },
       onEmit: none,
       view: (dialog) =>
-        h.div.class("kit-overlay").children(
-          lines(h, [50, 64]),
-          dialog.portal(h.div.class("kit-portal"))?.children(
-            dialog.backdrop(h.div.class("kit-backdrop")),
-            dialog.popup(h.div.class("kit-popup kit-dialog"))
-              .children(
-                bar(h, 40, true),
-                bar(h, 30)
-              )
+        h.div
+          .class("kit-overlay")
+          .children(
+            lines(h, [50, 64]),
+            dialog.portal(h.div.class("kit-portal"))?.children(
+              dialog.backdrop(h.div.class("kit-backdrop")),
+              dialog.popup(h.div.class("kit-popup kit-dialog"))
+                .children(
+                  bar(h, 40, true),
+                  bar(h, 30)
+                )
+            )
           )
-        )
     }),
   Drawer: (h, on) =>
     Drawer(h, {
@@ -647,18 +680,20 @@ const pictures: Record<Module, Picture> = {
       props: { open: on, ...quietDialog },
       onEmit: none,
       view: (drawer) =>
-        h.div.class("kit-overlay").children(
-          lines(h, [56, 40]),
-          drawer.portal(h.div.class("kit-portal"))?.children(
-            drawer.viewport(h.div.class("kit-viewport")).children(
-              drawer.popup(h.div.class("kit-sheet")).children(
-                bar(h, 34, true),
-                bar(h, 54),
-                bar(h, 40)
+        h.div
+          .class("kit-overlay")
+          .children(
+            lines(h, [56, 40]),
+            drawer.portal(h.div.class("kit-portal"))?.children(
+              drawer.viewport(h.div.class("kit-viewport")).children(
+                drawer.popup(h.div.class("kit-sheet")).children(
+                  bar(h, 34, true),
+                  bar(h, 54),
+                  bar(h, 40)
+                )
               )
             )
           )
-        )
     }),
   Field: (h, on) =>
     Field(h, {
@@ -712,23 +747,35 @@ const pictures: Record<Module, Picture> = {
         )
     }),
   Input: (h, on) =>
-    h.div.class("kit-input kit-typing-wrap").children(
-      Input(h, { props: { value: on ? "Hello, kit" : "" } })
-        .class("kit-typing")
-    ),
+    h.div
+      .class("kit-input kit-typing-wrap")
+      .children(
+        Input(h, { props: { value: on ? "Hello, kit" : "" } })
+          .class("kit-typing")
+      ),
   ListNavigation: (h, on) => {
     const active = listActive(on)
-    return h.div.class("kit-list-nav").children(
-      h.div.class("kit-list-nav-rows").children(
-        listItems.map(({ disabled, id, width }) =>
-          h.div.key(id).class("kit-list-nav-row").attrs({
-            "data-active": id === active ? "" : undefined,
-            "data-disabled": disabled ? "" : undefined
-          }).children(bar(h, width, id === active))
-        )
-      ),
-      h.span.class("kit-keycap").children("↓")
-    )
+    return h.div
+      .class("kit-list-nav")
+      .children(
+        h.div
+          .class("kit-list-nav-rows")
+          .children(
+            listItems.map(({ disabled, id, width }) =>
+              h.div
+                .key(id)
+                .class("kit-list-nav-row")
+                .attrs({
+                  "data-active": id === active ? "" : undefined,
+                  "data-disabled": disabled ? "" : undefined
+                })
+                .children(bar(h, width, id === active))
+            )
+          ),
+        h.span
+          .class("kit-keycap")
+          .children("↓")
+      )
   },
   Menu: (h, on) =>
     Menu(h, {
@@ -743,22 +790,26 @@ const pictures: Record<Module, Picture> = {
       },
       onEmit: none,
       view: (menu) =>
-        h.div.class("kit-overlay kit-top").children(
-          menu.trigger({
-            element: h.button.class("kit-button self-start")
-          })
-            .children("Edit ▾"),
-          menu.positioner(h.div.class("kit-positioner")).children(
-            menu.popup(h.div.class("kit-popup kit-menu kit-dropdown"))
-              .children(
-                menuItems.map(({ value }, index) =>
-                  menu.item({ element: h.div, value }).children(
-                    bar(h, [40, 30, 44][index]!, index === 1)
+        h.div
+          .class("kit-overlay kit-top")
+          .children(
+            menu.trigger({
+              element: h.button.class("kit-button self-start")
+            })
+              .children("Edit ▾"),
+            menu.positioner(h.div.class("kit-positioner")).children(
+              menu.popup(
+                h.div.class("kit-popup kit-menu kit-dropdown")
+              )
+                .children(
+                  menuItems.map(({ value }, index) =>
+                    menu.item({ element: h.div, value }).children(
+                      bar(h, [40, 30, 44][index]!, index === 1)
+                    )
                   )
                 )
-              )
+            )
           )
-        )
     }),
   Menubar: (h, on) =>
     Menubar(h, {
@@ -834,35 +885,40 @@ const pictures: Record<Module, Picture> = {
       props: { value: on ? "0" : null, ...inTile, sideOffset: 4 },
       onEmit: none,
       view: (navigationMenu) =>
-        h.div.class("kit-overlay kit-top").children(
-          navigationMenu.root(h.nav.class("kit-nav")).children(
-            navigationMenu.list(h.ul).children(
-              ["0", "1"].map((value) =>
-                navigationMenu.item(h.li.key(value)).children(
-                  navigationMenu.trigger({ element: h.button, value })
-                    .children(bar(h, 20))
-                )
-              )
-            ),
-            navigationMenu.portal(h.div.class("kit-portal"))
-              ?.children(
-                navigationMenu.positioner(
-                  h.div.class("kit-positioner")
-                )
-                  .children(
-                    navigationMenu.popup(
-                      h.div.class("kit-popup kit-preview")
-                    )
-                      .children(
-                        navigationMenu.viewport(h.div).children(
-                          h.span.class("kit-thumb"),
-                          bar(h, 34)
-                        )
-                      )
+        h.div
+          .class("kit-overlay kit-top")
+          .children(
+            navigationMenu.root(h.nav.class("kit-nav")).children(
+              navigationMenu.list(h.ul).children(
+                ["0", "1"].map((value) =>
+                  navigationMenu.item(h.li.key(value)).children(
+                    navigationMenu.trigger({
+                      element: h.button,
+                      value
+                    })
+                      .children(bar(h, 20))
                   )
-              )
+                )
+              ),
+              navigationMenu.portal(h.div.class("kit-portal"))
+                ?.children(
+                  navigationMenu.positioner(
+                    h.div.class("kit-positioner")
+                  )
+                    .children(
+                      navigationMenu.popup(
+                        h.div.class("kit-popup kit-preview")
+                      )
+                        .children(
+                          navigationMenu.viewport(h.div).children(
+                            h.span.class("kit-thumb"),
+                            bar(h, 34)
+                          )
+                        )
+                    )
+                )
+            )
           )
-        )
     }),
   NumberField: (h, on) =>
     NumberField(h, {
@@ -904,17 +960,19 @@ const pictures: Record<Module, Picture> = {
       },
       onEmit: none,
       view: (popover) =>
-        h.div.class("kit-overlay kit-under").children(
-          popover.trigger({ element: h.button.class("kit-button") })
-            .children("Share"),
-          popover.portal(h.div.class("kit-portal"))?.children(
-            popover.positioner(h.div.class("kit-positioner"))
-              .children(
-                popover.popup(h.div.class("kit-popup kit-popover"))
-                  .children(bar(h, 40))
-              )
+        h.div
+          .class("kit-overlay kit-under")
+          .children(
+            popover.trigger({ element: h.button.class("kit-button") })
+              .children("Share"),
+            popover.portal(h.div.class("kit-portal"))?.children(
+              popover.positioner(h.div.class("kit-positioner"))
+                .children(
+                  popover.popup(h.div.class("kit-popup kit-popover"))
+                    .children(bar(h, 40))
+                )
+            )
           )
-        )
     }),
   PreviewCard: (h, on) =>
     PreviewCard(h, {
@@ -928,23 +986,24 @@ const pictures: Record<Module, Picture> = {
       },
       onEmit: none,
       view: (previewCard) =>
-        h.div.class("kit-overlay kit-under").children(
-          previewCard.trigger({
-            element: h.a.class("kit-link").attr(
-              "href",
-              "#effect-ui-kit"
-            )
-          }).children("effect.website"),
-          previewCard.portal(h.div.class("kit-portal"))?.children(
-            previewCard.positioner(h.div.class("kit-positioner"))
-              .children(
-                previewCard.popup(
-                  h.div.class("kit-popup kit-preview")
+        h.div
+          .class("kit-overlay kit-under")
+          .children(
+            previewCard.trigger({
+              element: h.a
+                .class("kit-link")
+                .attr("href", "#effect-ui-kit")
+            }).children("effect.website"),
+            previewCard.portal(h.div.class("kit-portal"))?.children(
+              previewCard.positioner(h.div.class("kit-positioner"))
+                .children(
+                  previewCard.popup(
+                    h.div.class("kit-popup kit-preview")
+                  )
+                    .children(h.span.class("kit-thumb"), bar(h, 34))
                 )
-                  .children(h.span.class("kit-thumb"), bar(h, 34))
-              )
+            )
           )
-        )
     }),
   Progress: (h, on) =>
     Progress(h, {
@@ -997,22 +1056,26 @@ const pictures: Record<Module, Picture> = {
       view: (scrollArea) =>
         // The root writes its own `position: relative`, so a layer
         // around it holds it to the picture.
-        h.div.class("kit-scroll").children(
-          scrollArea.root(h.div.class("kit-scroll-area")).children(
-            scrollArea.viewport(h.div.class("kit-scroll-viewport"))
-              .onMount(ScrollTo({ top: on ? 24 : 0 }))
-              .children(
-                scrollArea.content(h.div.class("kit-scroll-content"))
-                  .children(
-                    lines(h, [60, 44, 56, 38, 60, 48, 52, 40, 58])
+        h.div
+          .class("kit-scroll")
+          .children(
+            scrollArea.root(h.div.class("kit-scroll-area")).children(
+              scrollArea.viewport(h.div.class("kit-scroll-viewport"))
+                .onMount(ScrollTo({ top: on ? 24 : 0 }))
+                .children(
+                  scrollArea.content(
+                    h.div.class("kit-scroll-content")
                   )
-              ),
-            scrollArea.scrollbar({
-              element: h.div.class("kit-scrollbar"),
-              thumb: h.div.class("kit-scroll-thumb")
-            })
+                    .children(
+                      lines(h, [60, 44, 56, 38, 60, 48, 52, 40, 58])
+                    )
+                ),
+              scrollArea.scrollbar({
+                element: h.div.class("kit-scrollbar"),
+                thumb: h.div.class("kit-scroll-thumb")
+              })
+            )
           )
-        )
     }),
   Select: (h, on) =>
     Select(h, {
@@ -1027,31 +1090,36 @@ const pictures: Record<Module, Picture> = {
       },
       onEmit: none,
       view: (select) =>
-        h.div.class("kit-overlay kit-top").children(
-          select.trigger(h.button.class("kit-input kit-select"))
-            .children(
-              select.value(h.span),
-              select.icon(h.span).children("▾")
-            ),
-          select.positioner(h.div.class("kit-positioner")).children(
-            select.popup(h.div.class("kit-popup kit-list")).children(
-              regions.map(({ label, value }) =>
-                select.item({ element: h.div, value }).children(
-                  select.itemText(h.div).children(label),
-                  select.itemIndicator({ element: h.span, value })
-                    ?.children("✓")
+        h.div
+          .class("kit-overlay kit-top")
+          .children(
+            select.trigger(h.button.class("kit-input kit-select"))
+              .children(
+                select.value(h.span),
+                select.icon(h.span).children("▾")
+              ),
+            select.positioner(h.div.class("kit-positioner")).children(
+              select.popup(h.div.class("kit-popup kit-list"))
+                .children(
+                  regions.map(({ label, value }) =>
+                    select.item({ element: h.div, value }).children(
+                      select.itemText(h.div).children(label),
+                      select.itemIndicator({ element: h.span, value })
+                        ?.children("✓")
+                    )
+                  )
                 )
-              )
             )
           )
-        )
     }),
   Separator: (h) =>
-    h.div.class("kit-stack").children(
-      bar(h, 50),
-      Separator(h, {}).class("kit-separator"),
-      bar(h, 36)
-    ),
+    h.div
+      .class("kit-stack")
+      .children(
+        bar(h, 50),
+        Separator(h, {}).class("kit-separator"),
+        bar(h, 36)
+      ),
   Slider: (h, on) =>
     Slider(h, {
       key: "Slider",
@@ -1116,27 +1184,31 @@ const pictures: Record<Module, Picture> = {
       // The rows keep their place in the DOM and slide to their slot in
       // `items`, so the swap animates instead of jumping.
       view: (sortableList) =>
-        h.div.class("kit-sortable-wrap").children(
-          sortableList.list(h.ul.class("kit-sortable")).children(
-            sortableRows.map(({ accent, id, width }, index) =>
-              sortableList.item({
-                element: h.li.class("kit-sortable-item").style({
-                  transform: `translateY(calc(${
-                    items.indexOf(id) - index
-                  } * (100% + 0.25rem)))`
-                }),
-                id
-              }).children(
-                sortableList.handle({
-                  element: h.button.class("kit-grip"),
+        h.div
+          .class("kit-sortable-wrap")
+          .children(
+            sortableList.list(h.ul.class("kit-sortable")).children(
+              sortableRows.map(({ accent, id, width }, index) =>
+                sortableList.item({
+                  element: h.li
+                    .class("kit-sortable-item")
+                    .style({
+                      transform: `translateY(calc(${
+                        items.indexOf(id) - index
+                      } * (100% + 0.25rem)))`
+                    }),
                   id
-                }),
-                bar(h, width, accent)
+                }).children(
+                  sortableList.handle({
+                    element: h.button.class("kit-grip"),
+                    id
+                  }),
+                  bar(h, width, accent)
+                )
               )
-            )
-          ),
-          sortableList.status(h.div.class("sr-only"))
-        )
+            ),
+            sortableList.status(h.div.class("sr-only"))
+          )
     })
   },
   Switch: (h, on) =>
@@ -1175,45 +1247,50 @@ const pictures: Record<Module, Picture> = {
       },
       onEmit: none,
       view: (timeField) =>
-        h.div.class("kit-input kit-typing-wrap").children(
-          timeField.input(
-            h.input.class("kit-typing").attr(
-              "placeholder",
-              timeField.pattern
+        h.div
+          .class("kit-input kit-typing-wrap")
+          .children(
+            timeField.input(
+              h.input
+                .class("kit-typing")
+                .attr("placeholder", timeField.pattern)
             )
           )
-        )
     }),
   Toast: (h, on) =>
     ToastProvider(h, {
       key: "Toast",
       props: { topLayer: false, timeout: 0 },
       view: (toastProvider) =>
-        h.div.class("kit-overlay").children(
-          ToastPoster(h, { props: { on } }),
-          toastProvider.viewport(h.div.class("kit-toasts")).children(
-            toastProvider.toasts.map((toast) =>
-              toastProvider.root({
-                element: h.div.class("kit-toast"),
-                toast
-              })
-                .children(h.i, h.span)
-            )
+        h.div
+          .class("kit-overlay")
+          .children(
+            ToastPoster(h, { props: { on } }),
+            toastProvider.viewport(h.div.class("kit-toasts"))
+              .children(
+                toastProvider.toasts.map((toast) =>
+                  toastProvider.root({
+                    element: h.div.class("kit-toast"),
+                    toast
+                  })
+                    .children(h.i, h.span)
+                )
+              )
           )
-        )
     }),
   Toaster: (h, on) =>
     ToasterTile(h, { key: "Toaster", props: { on } }),
   Toggle: (h, on) =>
-    h.div.class("kit-row mx-auto").children(
-      Toggle(h, { props: { pressed: on } }).class(
-        "kit-button kit-toggle"
-      )
-        .children("B"),
-      Toggle(h, { props: { pressed: on } }).class(
-        "kit-button kit-toggle kit-toggle-late"
-      ).children("I")
-    ),
+    h.div
+      .class("kit-row mx-auto")
+      .children(
+        Toggle(h, { props: { pressed: on } })
+          .class("kit-button kit-toggle")
+          .children("B"),
+        Toggle(h, { props: { pressed: on } })
+          .class("kit-button kit-toggle kit-toggle-late")
+          .children("I")
+      ),
   ToggleGroup: (h, on) =>
     ToggleGroup(h, {
       key: "ToggleGroup",
@@ -1252,66 +1329,88 @@ const pictures: Record<Module, Picture> = {
       props: { open: on, ...inTile, sideOffset: 4 },
       onEmit: none,
       view: (tooltip) =>
-        h.div.class("kit-overlay kit-under").children(
-          tooltip.trigger(h.button.class("kit-button")).children(
-            Icon(h, "copy", { class: "size-2.5" })
-          ),
-          tooltip.positioner(h.div.class("kit-positioner kit-fade"))
-            .children(tooltip.popup(h.div.class("kit-tooltip")))
-        )
+        h.div
+          .class("kit-overlay kit-under")
+          .children(
+            tooltip.trigger(h.button.class("kit-button")).children(
+              Icon(h, "copy", { class: "size-2.5" })
+            ),
+            tooltip.positioner(h.div.class("kit-positioner kit-fade"))
+              .children(tooltip.popup(h.div.class("kit-tooltip")))
+          )
     }),
   DirectionProvider: (h, on) =>
     DirectionProvider(h, {
       props: { direction: on ? "rtl" : "ltr" },
       view: (provider) =>
-        h.div.class("kit-row kit-direction").attr(
-          "dir",
-          provider.direction
-        )
+        h.div
+          .class("kit-row kit-direction")
+          .attr("dir", provider.direction)
           .children(
-            h.span.class("kit-arrow").children("→"),
+            h.span
+              .class("kit-arrow")
+              .children("→"),
             bar(h, 30, true),
             bar(h, 18)
           )
     }),
   Dismissal: (h) =>
-    h.div.class("kit-dismissal").children(
-      h.div.class("kit-layer kit-layer-back").children(bar(h, 28)),
-      h.div.class("kit-layer kit-layer-front").children(
-        bar(h, 24, true),
-        bar(h, 16)
+    h.div
+      .class("kit-dismissal")
+      .children(
+        h.div
+          .class("kit-layer kit-layer-back")
+          .children(bar(h, 28)),
+        h.div
+          .class("kit-layer kit-layer-front")
+          .children(bar(h, 24, true), bar(h, 16)),
+        h.span
+          .class("kit-keycap")
+          .children("esc")
       ),
-      h.span.class("kit-keycap").children("esc")
-    ),
   Sortable: (h) =>
-    h.div.class("kit-sortable-board").children(
-      h.div.class("kit-sortable-column").children(
-        bar(h, 20),
-        bar(h, 14)
+    h.div
+      .class("kit-sortable-board")
+      .children(
+        h.div
+          .class("kit-sortable-column")
+          .children(bar(h, 20), bar(h, 14)),
+        h.div.class("kit-sortable-column"),
+        h.div
+          .class("kit-sortable-card")
+          .children(bar(h, 18, true))
       ),
-      h.div.class("kit-sortable-column"),
-      h.div.class("kit-sortable-card").children(bar(h, 18, true))
-    ),
   Swipe: (h) =>
-    h.div.class("kit-swipe").children(
-      h.div.class("kit-swipe-row").children(
-        bar(h, 24, true),
-        bar(h, 16)
-      )
-    ),
+    h.div
+      .class("kit-swipe")
+      .children(
+        h.div
+          .class("kit-swipe-row")
+          .children(bar(h, 24, true), bar(h, 16))
+      ),
   Typeahead: (h, on) => {
     const matched = typeaheadMatch(on)
-    return h.div.class("kit-typeahead").children(
-      h.div.class("kit-typeahead-rows").children(
-        typeaheadItems.map(({ label }, index) =>
-          h.div.key(label).class("kit-typeahead-row").attr(
-            "data-matched",
-            index === matched ? "" : undefined
-          ).children(label)
-        )
-      ),
-      h.span.class("kit-keycap").children(typeaheadKey)
-    )
+    return h.div
+      .class("kit-typeahead")
+      .children(
+        h.div
+          .class("kit-typeahead-rows")
+          .children(
+            typeaheadItems.map(({ label }, index) =>
+              h.div
+                .key(label)
+                .class("kit-typeahead-row")
+                .attr(
+                  "data-matched",
+                  index === matched ? "" : undefined
+                )
+                .children(label)
+            )
+          ),
+        h.span
+          .class("kit-keycap")
+          .children(typeaheadKey)
+      )
   },
   Positioning: (h, on) => {
     const { anchor, box, side } = floating(on)
@@ -1321,16 +1420,20 @@ const pictures: Record<Module, Picture> = {
       left: `${rect.x}px`,
       top: `${rect.y}px`
     })
-    return h.div.class("kit-positioning").attr(
-      "data-flipped",
-      side === "bottom" ? undefined : ""
-    ).style({
-      width: `${stage.width}px`,
-      height: `${stage.height}px`
-    })
+    return h.div
+      .class("kit-positioning")
+      .attr("data-flipped", side === "bottom" ? undefined : "")
+      .style({
+        width: `${stage.width}px`,
+        height: `${stage.height}px`
+      })
       .children(
-        h.span.class("kit-anchor").style(at(anchor)),
-        h.span.class("kit-floating").style(at(box)),
+        h.span
+          .class("kit-anchor")
+          .style(at(anchor)),
+        h.span
+          .class("kit-floating")
+          .style(at(box)),
         h.span.class("kit-edge")
       )
   },
@@ -1383,16 +1486,23 @@ const pictures: Record<Module, Picture> = {
           )
     }),
   VirtualKeyboard: (h, on) =>
-    h.div.class("kit-overlay kit-keyboard").children(
-      h.div.class("kit-input").children(h.span.class("kit-caret")),
-      // The keyboard covers as much of the picture as the band it
-      // leaves would of the phone's screen.
-      h.div.class("kit-keys").style({
-        height: `${Math.round(keyboardCover(on) * 100)}%`
-      }).children(
-        h.div.children(Array.from({ length: 12 }, () => h.span))
-      )
-    ),
+    h.div
+      .class("kit-overlay kit-keyboard")
+      .children(
+        h.div
+          .class("kit-input")
+          .children(h.span.class("kit-caret")),
+        // The keyboard covers as much of the picture as the band it
+        // leaves would of the phone's screen.
+        h.div
+          .class("kit-keys")
+          .style({
+            height: `${Math.round(keyboardCover(on) * 100)}%`
+          })
+          .children(
+            h.div.children(Array.from({ length: 12 }, () => h.span))
+          )
+      ),
   VirtualList: (h, on) =>
     VirtualList(h, {
       key: "VirtualList",

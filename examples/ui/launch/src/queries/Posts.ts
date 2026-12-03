@@ -22,7 +22,9 @@ export class PostsApi extends Context.Service<PostsApi, {
     search: (search) =>
       Effect.succeed(
         posts.filter((post) =>
-          post.title.toLowerCase().includes(search.toLowerCase())
+          post.title
+            .toLowerCase()
+            .includes(search.toLowerCase())
         )
       ).pipe(Effect.delay("300 millis"))
   })

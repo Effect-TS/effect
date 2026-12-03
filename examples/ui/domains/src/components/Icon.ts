@@ -43,9 +43,9 @@ const Svg = <M>(
   attributes: Readonly<Record<string, string>>,
   shapes: ReadonlyArray<Shape>
 ) =>
-  h.el("svg").attrs({ "aria-hidden": "true", ...attributes }).children(
-    shapes.map(([tag, shape]) => h.el(tag).attrs(shape))
-  )
+  h.el("svg")
+    .attrs({ "aria-hidden": "true", ...attributes })
+    .children(shapes.map(([tag, shape]) => h.el(tag).attrs(shape)))
 
 export const Logo = <M>(h: Html.H<M>) =>
   Svg(h, {

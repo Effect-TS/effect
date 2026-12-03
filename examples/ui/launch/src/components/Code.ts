@@ -10,12 +10,17 @@ const Line = <M>(
   tokens: ReadonlyArray<Token>,
   index: number
 ) =>
-  h.span.key(String(index)).class("block px-3.5").children(
-    tokens.map((token) =>
-      h.span.style({ color: token.color }).children(token.text)
-    ),
-    "\n"
-  )
+  h.span
+    .key(String(index))
+    .class("block px-3.5")
+    .children(
+      tokens.map((token) =>
+        h.span
+          .style({ color: token.color })
+          .children(token.text)
+      ),
+      "\n"
+    )
 
 const Lines = <M>(
   h: Html.H<M>,
@@ -33,7 +38,10 @@ const wrapped = "wrap-anywhere whitespace-pre-wrap"
 const Body = <M>(
   h: Html.H<M>,
   lines: ReadonlyArray<View.Content<M>>
-) => h.pre.class(body, wrapped).children(h.code.children(lines))
+) =>
+  h.pre
+    .class(body, wrapped)
+    .children(h.code.children(lines))
 
 // A run of lines in a file with folds. An empty run draws nothing.
 const Run = <M>(
@@ -42,7 +50,10 @@ const Run = <M>(
   lines: ReadonlyArray<View.Content<M>>
 ) =>
   lines.length > 0 &&
-  h.pre.key(key).class(wrapped).children(h.code.children(lines))
+  h.pre
+    .key(key)
+    .class(wrapped)
+    .children(h.code.children(lines))
 
 const Window = <M>(
   h: Html.H<M>,
@@ -50,22 +61,28 @@ const Window = <M>(
   demo: View.Input<M>,
   body: View.Content<M>
 ) =>
-  h.div.class(
-    // Clipped, not hidden: a hidden overflow would stop the pinned
-    // button of an open file from following the page.
-    "code-window relative overflow-clip rounded-lg border",
-    "border-border"
-  )
+  h.div
+    .class(
+      // Clipped, not hidden: a hidden overflow would stop the pinned
+      // button of an open file from following the page.
+      "code-window relative overflow-clip rounded-lg border",
+      "border-border"
+    )
     .children(
-      h.p.class(
-        "flex items-center justify-between gap-3 border-b border-border bg-muted px-3.5 py-2.5",
-        "font-mono text-[12px]/[normal] text-pretty",
-        "text-muted-foreground font-features-[normal]"
-      ).children(
-        h.span.class("text-foreground").children(name),
-        h.span.class("text-[10px] tracking-widest uppercase")
-          .children("TypeScript")
-      ),
+      h.p
+        .class(
+          "flex items-center justify-between gap-3 border-b border-border bg-muted px-3.5 py-2.5",
+          "font-mono text-[12px]/[normal] text-pretty",
+          "text-muted-foreground font-features-[normal]"
+        )
+        .children(
+          h.span
+            .class("text-foreground")
+            .children(name),
+          h.span
+            .class("text-[10px] tracking-widest uppercase")
+            .children("TypeScript")
+        ),
       demo,
       body
     )
@@ -73,7 +90,9 @@ const Window = <M>(
 const indent = (tokens: ReadonlyArray<Token>) =>
   Math.max(
     0,
-    tokens.map((token) => token.text).join("").search(/\S/)
+    tokens.map((token) => token.text)
+      .join("")
+      .search(/\S/)
   )
 
 const count = ({ end, start }: Fold) =>
@@ -103,61 +122,66 @@ export const CodeWindow = Html.component({
     const { folds, lines } = h.props.snippet
     // The folds are buttons between runs of code, so the file is
     // several pre elements rather than one.
-    return h.div.class(body, "font-mono").children(
-      folds.flatMap((fold, index) => [
-        Run(
-          h,
-          `run-${index}`,
-          Lines(h, lines, folds[index - 1]?.end ?? 0, fold.start)
-        ),
-        Collapsible(h, {
-          key: `fold-${index}`,
-          props: { open: model.expanded.includes(index) },
-          onEmit: {
-            Toggled: () => CodeWindowMessage.ClickedFold({ index }),
-            Settled: () => undefined
-          },
-          view: (collapsible) =>
-            collapsible.root(h.div).children(
-              collapsible.trigger(
-                h.button.attr(
-                  "aria-label",
-                  `${fold.label} body, ${count(fold)}`
-                ).style({
-                  "--indent": `${indent(lines[fold.start])}ch`
-                }).class(
-                  "flex w-full cursor-pointer items-center gap-1.5",
-                  "ps-[calc(0.875rem+var(--indent))] pe-3.5 text-start",
-                  "text-muted-foreground select-none",
-                  "hover:bg-muted hover:text-foreground",
-                  "aria-[expanded=false]:bg-muted",
-                  "aria-[expanded=false]:hover:bg-border",
-                  "focus-visible:-outline-offset-2",
-                  "before:size-3.5 before:flex-none before:bg-current",
-                  "before:content-['']",
-                  "before:[mask:var(--icon-chevron)_center/contain_no-repeat]",
-                  "before:transform-[rotate(-90deg)]",
-                  "aria-expanded:before:transform-none",
-                  "motion-safe:before:transition-[transform]",
-                  "motion-safe:before:duration-150"
-                )
-              ).children(count(fold)),
-              collapsible.panel(h.div)?.children(
-                Run(
-                  h,
-                  "body",
-                  Lines(h, lines, fold.start, fold.end)
+    return h.div
+      .class(body, "font-mono")
+      .children(
+        folds.flatMap((fold, index) => [
+          Run(
+            h,
+            `run-${index}`,
+            Lines(h, lines, folds[index - 1]?.end ?? 0, fold.start)
+          ),
+          Collapsible(h, {
+            key: `fold-${index}`,
+            props: { open: model.expanded.includes(index) },
+            onEmit: {
+              Toggled: () => CodeWindowMessage.ClickedFold({ index }),
+              Settled: () => undefined
+            },
+            view: (collapsible) =>
+              collapsible.root(h.div).children(
+                collapsible.trigger(
+                  h.button
+                    .attr(
+                      "aria-label",
+                      `${fold.label} body, ${count(fold)}`
+                    )
+                    .style({
+                      "--indent": `${indent(lines[fold.start])}ch`
+                    })
+                    .class(
+                      "flex w-full cursor-pointer items-center gap-1.5",
+                      "ps-[calc(0.875rem+var(--indent))] pe-3.5 text-start",
+                      "text-muted-foreground select-none",
+                      "hover:bg-muted hover:text-foreground",
+                      "aria-[expanded=false]:bg-muted",
+                      "aria-[expanded=false]:hover:bg-border",
+                      "focus-visible:-outline-offset-2",
+                      "before:size-3.5 before:flex-none before:bg-current",
+                      "before:content-['']",
+                      "before:[mask:var(--icon-chevron)_center/contain_no-repeat]",
+                      "before:transform-[rotate(-90deg)]",
+                      "aria-expanded:before:transform-none",
+                      "motion-safe:before:transition-[transform]",
+                      "motion-safe:before:duration-150"
+                    )
+                ).children(count(fold)),
+                collapsible.panel(h.div)?.children(
+                  Run(
+                    h,
+                    "body",
+                    Lines(h, lines, fold.start, fold.end)
+                  )
                 )
               )
-            )
-        })
-      ]),
-      Run(
-        h,
-        "rest",
-        Lines(h, lines, folds.at(-1)?.end ?? 0, lines.length)
+          })
+        ]),
+        Run(
+          h,
+          "rest",
+          Lines(h, lines, folds.at(-1)?.end ?? 0, lines.length)
+        )
       )
-    )
   }
 })
 
@@ -211,54 +235,60 @@ export const CodePreview = Html.component({
       Settled: () => undefined
     }
     const props = { open: isOpen, hiddenUntilFound: true }
-    return h.div.class(body, "font-mono").children(
-      // At the top of the window, above its file name.
-      h.span.ref(Top).class(
-        "absolute top-0 scroll-mt-[calc(var(--nav-bar)+1rem)]"
-      ),
-      start > 0 &&
+    return h.div
+      .class(body, "font-mono")
+      .children(
+        // At the top of the window, above its file name.
+        h.span
+          .ref(Top)
+          .class(
+            "absolute top-0 scroll-mt-[calc(var(--nav-bar)+1rem)]"
+          ),
+        start > 0 &&
+          Collapsible(h, {
+            key: "imports",
+            props,
+            onEmit,
+            view: (collapsible) =>
+              collapsible.root(h.div).children(
+                collapsible.panel(h.div)?.children(
+                  Run(h, "lines", Lines(h, lines, 0, start))
+                )
+              )
+          }),
+        Run(h, "preview", Lines(h, lines, start, end)),
         Collapsible(h, {
-          key: "imports",
+          key: "rest",
           props,
           onEmit,
           view: (collapsible) =>
             collapsible.root(h.div).children(
               collapsible.panel(h.div)?.children(
-                Run(h, "lines", Lines(h, lines, 0, start))
-              )
-            )
-        }),
-      Run(h, "preview", Lines(h, lines, start, end)),
-      Collapsible(h, {
-        key: "rest",
-        props,
-        onEmit,
-        view: (collapsible) =>
-          collapsible.root(h.div).children(
-            collapsible.panel(h.div)?.children(
-              Run(h, "lines", Lines(h, lines, end, lines.length))
-            ),
-            // Closed, the button sits on the last lines of the
-            // preview, which fade out under it. Open, it stays
-            // pinned to the bottom of the screen while the rest of
-            // the file is in view.
-            h.div.class(
-              "flex justify-center",
-              isOpen
-                ? "pointer-events-none sticky bottom-4 pt-3"
-                : "relative -mt-24 h-24 items-end bg-linear-to-b from-transparent to-card to-80%"
-            ).children(
-              collapsible.trigger(
-                h.button.class(
-                  pill,
-                  isOpen &&
-                    "pointer-events-auto [box-shadow:0_2px_10px_var(--color-ring)]"
+                Run(h, "lines", Lines(h, lines, end, lines.length))
+              ),
+              // Closed, the button sits on the last lines of the
+              // preview, which fade out under it. Open, it stays
+              // pinned to the bottom of the screen while the rest of
+              // the file is in view.
+              h.div
+                .class(
+                  "flex justify-center",
+                  isOpen
+                    ? "pointer-events-none sticky bottom-4 pt-3"
+                    : "relative -mt-24 h-24 items-end bg-linear-to-b from-transparent to-card to-80%"
                 )
-              ).children(isOpen ? "Hide code" : "Show code")
+                .children(
+                  collapsible.trigger(
+                    h.button.class(
+                      pill,
+                      isOpen &&
+                        "pointer-events-auto [box-shadow:0_2px_10px_var(--color-ring)]"
+                    )
+                  ).children(isOpen ? "Hide code" : "Show code")
+                )
             )
-          )
-      })
-    )
+        })
+      )
   }
 })
 

@@ -61,29 +61,31 @@ export const ProgressDemo = Html.component({
       ? model.offset / (model.length - model.height)
       : 0
     return h.div.children(
-      h.div.class("toolbar fixed").children(
-        h.button.attr("id", "toggle-tracking").on(
-          "click",
-          ProgressMessage.ToggledTracking()
-        ).children(
-          model.track ? "Stop tracking" : "Track the scroll"
+      h.div
+        .class("toolbar fixed")
+        .children(
+          h.button
+            .attr("id", "toggle-tracking")
+            .on("click", ProgressMessage.ToggledTracking())
+            .children(model.track ? "Stop tracking" : "Track the scroll"),
+          h.span
+            .attr("id", "status")
+            .attrs({
+              "data-offset": String(model.offset),
+              "data-scrolled": String(model.scrolled),
+              "data-moves": String(model.moves),
+              "data-scrolling": String(model.scrolling),
+              "data-stops": String(model.stops)
+            })
+            .children(`${Math.round(progress * 100)}% read, ${model.stops} scrolls finished`),
+          h.div
+            .class("progress")
+            .children(
+              h.div
+                .class("progress-bar")
+                .attr("style", `width:${(progress * 100).toFixed(2)}%`)
+            )
         ),
-        h.span.attr("id", "status").attrs({
-          "data-offset": String(model.offset),
-          "data-scrolled": String(model.scrolled),
-          "data-moves": String(model.moves),
-          "data-scrolling": String(model.scrolling),
-          "data-stops": String(model.stops)
-        }).children(
-          `${Math.round(progress * 100)}% read, ${model.stops} scrolls finished`
-        ),
-        h.div.class("progress").children(
-          h.div.class("progress-bar").attr(
-            "style",
-            `width:${(progress * 100).toFixed(2)}%`
-          )
-        )
-      ),
       VirtualList(h, {
         props: { count: 2000, itemSize: 72, trackScroll: model.track },
         onEmit: {
@@ -91,14 +93,15 @@ export const ProgressDemo = Html.component({
         },
         view: (virtualList) =>
           virtualList.list(
-            h.div.class("article").attr(
-              "data-scrolling",
-              String(virtualList.scrolling)
-            )
+            h.div
+              .class("article")
+              .attr("data-scrolling", String(virtualList.scrolling))
           ).children(
             virtualList.items.map((index) =>
               virtualList.item({
-                element: h.div.class("paragraph").key(String(index)),
+                element: h.div
+                  .class("paragraph")
+                  .key(String(index)),
                 index
               }).children(
                 h.p.children(
