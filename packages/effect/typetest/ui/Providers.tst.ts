@@ -232,6 +232,8 @@ class Failing extends Context.Service<Failing, {}>()("Failing") {
   static readonly layer = Layer.effect(Failing, Effect.fail("boom" as const))
 }
 
+type Repeat<A, N extends number, T extends ReadonlyArray<A> = []> = T["length"] extends N ? T : Repeat<A, N, [...T, A]>
+
 describe("Component.provide with Layers and providers", () => {
   it("keeps what a provider requires when only another list of a union provides it", () => {
     const flag = Math.random() > 0.5
@@ -250,6 +252,22 @@ describe("Component.provide with Layers and providers", () => {
       flag ? Load.layer : Layer.merge(Load.layer, Layer.succeed(Failing, {}))
     ])
     expect<Component.Requirements<typeof both>>().type.toBe<never>()
+  })
+
+  it("discharges only what a required position provides, since a spread may be empty", () => {
+    const layers: ReadonlyArray<typeof Load.layer> = []
+    const spread = Component.provide(Empty, [Loaded, ...layers])
+    expect<Component.Requirements<typeof spread>>().type.toBe<Load>()
+    const after = Component.provide(Empty, [Loaded, ...layers, Load.layer])
+    expect<Component.Requirements<typeof after>>().type.toBe<never>()
+    const before = Component.provide(Empty, [Load.layer, ...layers, Loaded])
+    expect<Component.Requirements<typeof before>>().type.toBe<never>()
+  })
+
+  it("checks a long list of Layers", () => {
+    const layers = [] as unknown as Repeat<typeof Load.layer, 60>
+    const App = Component.provide(Empty, [Loaded, ...layers])
+    expect<Component.Requirements<typeof App>>().type.toBe<never>()
   })
 
   it("reads providers listed with props in ProvidedList", () => {

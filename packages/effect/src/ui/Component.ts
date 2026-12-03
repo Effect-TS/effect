@@ -5682,9 +5682,13 @@ type ListRequirements<R, L> = L extends unknown ?
     | ProvideInput.Services<L>
   : never
 
-// Per entry, only what every Layer it may be provides, so a conditional entry never discharges a requirement.
-type LayersProvide<L> = L extends readonly [infer Head, ...infer Tail] ? CommonSuccess<Head> | LayersProvide<Tail>
-  : ProvideInput.Success<L>
+// Only what each required entry surely provides: a spread may be empty, and a conditional entry may be either Layer.
+// Accumulated in `A`, so long lists stay in tail position.
+type LayersProvide<L, A = never> = L extends readonly [infer Head, ...infer Tail] ?
+  LayersProvide<Tail, A | CommonSuccess<Head>>
+  : L extends readonly [...infer Init, infer Last] ? LayersProvide<Init, A | CommonSuccess<Last>>
+  : L extends ReadonlyArray<unknown> ? A
+  : A | ProvideInput.Success<L>
 
 // The providers of a list, in order, unwrapped from `{ provider, props }`. Checked whole, so an entry typed as a
 // union of a Layer and a provider is neither.
