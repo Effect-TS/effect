@@ -87,14 +87,15 @@ const reDirective = new RegExp(
   "^(:{2,})(" + NAME + ")(?:\\[(" + LABEL + ")\\])?(" + ATTRIBUTES + ")?[ \\t]*$",
   "u"
 )
-const reInlineIsland = new RegExp("^:(" + NAME + ")", "u")
-const reLoneInlineIsland = new RegExp("^:(" + NAME + ")[ \\t]*(?:\\n|$)", "u")
-const reMisplacedIsland = new RegExp("^:{2,}(" + NAME + ")(\\[" + LABEL + "\\])?", "u")
+const reInlineIsland = new RegExp(":(" + NAME + ")", "uy")
+const reLineEnd = /[ \t]*(?:\n|$)/y
+const reMisplacedIsland = new RegExp(":{2,}(" + NAME + ")(\\[" + LABEL + "\\])?", "uy")
 const reWordCharacter = /[^\s\p{P}\p{S}]/u
 // Text up to the next character the inline parser acts on, or the next literal autolink.
 const reText = /(?:[^\n\\`*_~[\]!<&:hw]+|(?!https?:\/\/|www\.)[hw])+/iy
 const reScheme = /https?:\/\/|www\./iy
 const reAutolinkBody = /(?:[^\s<\]]|\](?![([:\s]|$))*/y
+const reAutolinkRun = /[^\s<]*/y
 const reDomain = /(?:[^\s\p{P}\p{S}]|[-._])*/uy
 // Trailing punctuation and entity references are excluded from autolinks.
 const TRAILING = "&[A-Za-z0-9]+;|[!\"&',.:>?*_~;)]"
@@ -111,6 +112,9 @@ const reUriAutolink = /^<([A-Za-z][A-Za-z0-9.+-]{1,31}:[^<>\x00-\x20]*)>/
 const rePunctuation = /^[\p{P}\p{S}]/u
 const reSpaceOrPunctuation = /[\s\p{P}\p{S}]/u
 const replacementCharacter = String.fromCharCode(0xfffd)
+
+const malformedAttributes = (source: string | undefined, noun: string, name: string, line: number): string =>
+  `Malformed attributes ${source} on ${noun} "${name}" (line ${line}). Write each attribute as name="value", separated by spaces.`
 
 const isSpaceOrTab = (char: string | undefined): boolean => char === " " || char === "\t"
 
@@ -879,9 +883,7 @@ export const parse = (
         attributes: attributes ?? {},
         source: rest().trimEnd(),
         problem: attributes === undefined
-          ? `Malformed attributes ${match[4]} on island "${
-            match[2]
-          }" (line ${lineNumber}). Write each attribute as name="value", separated by spaces.`
+          ? malformedAttributes(match[4], "island", match[2], lineNumber)
           : undefined
       })
       advanceToEnd()
@@ -1480,7 +1482,7 @@ export const parse = (
       const line = lineAt(start)
       const attributes = parseAttributes(source)
       const problem = attributes === undefined
-        ? `Malformed attributes ${source} on inline island "${name}" (line ${line}). Write each attribute as name="value", separated by spaces.`
+        ? malformedAttributes(source, "inline island", name, line)
         : options.island?.(name, attributes, line, true)
       if (problem !== undefined) {
         problems.push({ line, column: start, message: problem })
@@ -1617,7 +1619,8 @@ export const parse = (
       let end = start
       if (inIsland) {
         // Keeps nested `[...]` pairs and ends at the unmatched `]` that closes the label.
-        for (let depth = 0; end < subject.length && !/[\s<]/.test(subject[end]); end++) {
+        const limit = start + execAt(reAutolinkRun, start)![0].length
+        for (let depth = 0; end < limit; end++) {
           if (subject[end] === "[") {
             depth++
           } else if (subject[end] === "]" && depth-- === 0) {
@@ -1676,8 +1679,8 @@ export const parse = (
       text(value)
     }
     // A block island written inline, with a label, attributes or both.
-    const misplacedIsland = (start: number, after: string) => {
-      const found = reMisplacedIsland.exec(after)
+    const misplacedIsland = (start: number) => {
+      const found = execAt(reMisplacedIsland, start)
       if (found === null) {
         return null
       }
@@ -1687,58 +1690,57 @@ export const parse = (
         ? null
         : { name: found[1], source: attributes === -1 ? found[0] : subject.slice(start, attributes) }
     }
+    // Reports a mistyped island and keeps its source as text.
+    const mistyped = (source: string, message: (line: number) => string) => {
+      const line = lineAt(pos)
+      problems.push({ line, column: pos, message: message(line) })
+      pos += source.length
+      text(source, true)
+    }
     const colon = () => {
       const start = pos
-      const after = subject.slice(start)
-      const island = reInlineIsland.exec(after)
+      const island = execAt(reInlineIsland, start)
       if (island !== null) {
-        const next = start + island[0].length
+        const [source, name] = island
+        const next = start + source.length
         if (subject[next] === "[") {
-          openBracket(false, island[1])
+          openBracket(false, name)
           return
         }
         const attributes = islandAttributes(next)
         if (attributes !== undefined) {
           pos = next + attributes.length
-          inlineIsland(island[1], attributes, start)
+          inlineIsland(name, attributes, start)
+          return
+        }
+        let lineStart = start
+        while (isSpaceOrTab(subject[lineStart - 1])) {
+          lineStart--
+        }
+        if (
+          paragraph && (lineStart === 0 || subject[lineStart - 1] === "\n") && execAt(reLineEnd, next) !== null
+        ) {
+          mistyped(
+            source,
+            (line) =>
+              `A line holding only "${source}" looks like a mistyped island (line ${line}). Write \`::${name}\` for a block island, or \`${source}{}\` for an inline island.`
+          )
           return
         }
       }
-      let lineStart = start
-      while (isSpaceOrTab(subject[lineStart - 1])) {
-        lineStart--
-      }
-      const lone = paragraph && (lineStart === 0 || subject[lineStart - 1] === "\n")
-        ? reLoneInlineIsland.exec(after)
-        : null
-      const misplaced = reWordCharacter.test(subject[start - 1] ?? "") ? null : misplacedIsland(start, after)
-      if (lone !== null) {
-        const line = lineAt(start)
-        problems.push({
-          line,
-          column: start,
-          message: `A line holding only ":${lone[1]}" looks like a mistyped island (line ${line}). Write \`::${
-            lone[1]
-          }\` for a block island, or \`:${lone[1]}{}\` for an inline island.`
-        })
-        pos += lone[0].trimEnd().length
-        text(subject.slice(start, pos), true)
-      } else if (misplaced !== null) {
-        const line = lineAt(start)
-        problems.push({
-          line,
-          column: start,
-          message:
+      const misplaced = reWordCharacter.test(subject[start - 1] ?? "") ? null : misplacedIsland(start)
+      if (misplaced !== null) {
+        mistyped(
+          misplaced.source,
+          (line) =>
             `Block island "${misplaced.name}" is not on its own line (line ${line}). Block islands must be on their own line; write \`${
               misplaced.source.replace(/^:+/, ":")
             }\` for an inline island.`
-        })
-        pos += misplaced.source.length
-        text(misplaced.source, true)
-      } else {
-        pos++
-        text(":")
+        )
+        return
       }
+      pos++
+      text(":")
     }
 
     while (pos < subject.length) {
