@@ -215,6 +215,18 @@ export default Test.register(function*() {
         })
       }
 
+      yield* Test.test("a body or hook that is a service, which is an Effect, runs as one")(function*() {
+        const spec = Test.suite({ label: "s", local: Layer.succeed(Counter, { id: 1 }) })([
+          Test.test("t")(Counter)
+        ])
+        assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
+        const hooked = Test.suite({ label: "s", shared: Layer.succeed(Counter, { id: 1 }) })([
+          Test.beforeEach(Counter),
+          Test.test("t")(Effect.void)
+        ])
+        assert.strictEqual((yield* endedOf(hooked)).result._tag, "Succeeded")
+      })
+
       yield* Test.test("a body interrupting itself fails the test")(function*() {
         assert.isTrue(Cause.hasInterruptsOnly(failureOf(yield* resultOf(Test.test("self")(Effect.interrupt))).cause))
       })

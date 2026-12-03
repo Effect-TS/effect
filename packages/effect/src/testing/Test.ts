@@ -554,7 +554,7 @@ export const test = <L extends Layer.Any = never, S extends Layer.Any = never>(
     make<Case<any, any>>({
       _tag: "Case",
       label: options.label,
-      body: Effect.asVoid(typeof body === "function" ? Effect.gen(body) : body),
+      body: Effect.asVoid(Effect.isEffect(body) ? body : Effect.gen(body as () => Generator<any, unknown, never>)),
       config: configure(emptyConfig, options)
     })) as TestBody<L, S>
 }
@@ -785,7 +785,7 @@ const makeDynamic = (options: Options<any, any>, maker: Maker): Dynamic<any, any
     _tag: "Dynamic",
     label: options.label,
     make: Effect.map(
-      typeof maker === "function" ? Effect.gen(maker) : maker,
+      Effect.isEffect(maker) ? maker : Effect.gen(maker),
       (made): Spec.Any => isSpec(made) ? made : makeSuite({}, Array.from(made))
     ),
     config: configure(emptyConfig, options)
@@ -916,7 +916,7 @@ export type HookServices<H> = Exclude<
 >
 
 const hookEffect = (body: HookBody): Effect.Effect<unknown, unknown, any> =>
-  typeof body === "function" ? Effect.gen(body) : body
+  Effect.isEffect(body) ? body : Effect.gen(body as () => Generator<Effect.Effect<any, any, any>, unknown, never>)
 
 const HookProto = {
   [HookTypeId]: { _R: identity },
