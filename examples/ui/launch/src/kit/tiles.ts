@@ -1283,6 +1283,15 @@ const pictures: Record<Module, Picture> = {
       ),
       h.span.class("kit-keycap").children("esc")
     ),
+  Sortable: (h) =>
+    h.div.class("kit-sortable-board").children(
+      h.div.class("kit-sortable-column").children(
+        bar(h, 20),
+        bar(h, 14)
+      ),
+      h.div.class("kit-sortable-column"),
+      h.div.class("kit-sortable-card").children(bar(h, 18, true))
+    ),
   Swipe: (h) =>
     h.div.class("kit-swipe").children(
       h.div.class("kit-swipe-row").children(

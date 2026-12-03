@@ -252,6 +252,12 @@ export * from "./Separator.ts"
  * @since 4.2.0
  */
 export * from "./Slider.ts"
+
+/**
+ * @stability unstable
+ * @since 4.2.0
+ */
+export * as Sortable from "./Sortable.ts"
 export * from "./SortableGroup.ts"
 export * from "./SortableList.ts"
 
