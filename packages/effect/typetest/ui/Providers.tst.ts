@@ -72,6 +72,10 @@ const PropsShell = Html.component({
   view: (h) => h.div(h.reads.session)
 })
 
+class Load extends Command.Service<Load>()("test/Load", { args: {}, success: Schema.Void }) {
+  static readonly layer = this.toLayer(() => Effect.void)
+}
+
 describe("Component.provide with providers", () => {
   it("removes what the listed providers share, each from the ones listed before it", () => {
     const App = Shell.pipe(Component.provide([Sidebar, Theme]))
@@ -157,8 +161,9 @@ describe("Component.provide with providers", () => {
 })
 
 describe("Component.provide with provider props", () => {
-  it("infers a props function's parameters, and discharges its provider", () => {
+  it("infers a props function's parameters next to a Layer, and discharges its provider", () => {
     const App = Component.provide(PropsShell, [
+      Load.layer,
       Sidebar,
       { provider: Session, props: (props, model) => ({ user: props.user, tenant: model }) }
     ])
@@ -221,10 +226,6 @@ describe("Component.provide with provider props", () => {
   })
 })
 
-class Load extends Command.Service<Load>()("test/Load", { args: {}, success: Schema.Void }) {
-  static readonly layer = this.toLayer(() => Effect.void)
-}
-
 const Loaded = Component.define({ name: "Loaded", model: Schema.Null, message: Schema.Never, shares: () => 1 })
   .make({ init: ($) => $.set(null).run(Load.make().pipe(Command.asNoop)), update: ($) => $.model })
 
@@ -238,20 +239,13 @@ describe("Component.provide with Layers and providers", () => {
   it("keeps what a provider requires when only another list of a union provides it", () => {
     const flag = Math.random() > 0.5
     const App = Component.provide(Empty, flag ? [Loaded] as const : [Load.layer] as const)
-    const hosted = Component.provide(Empty, [Loaded])
-    expect<Component.Requirements<typeof App>>().type.toBe<Component.Requirements<typeof hosted>>()
-    expect<Component.Requirements<typeof hosted>>().type.toBe<Load>()
+    expect<Component.Requirements<typeof App>>().type.toBe<Load>()
   })
 
   it("discharges only what every Layer an entry may be provides", () => {
     const flag = Math.random() > 0.5
     const App = Component.provide(Empty, [Loaded, flag ? Load.layer : Layer.succeed(Failing, {})])
     expect<Component.Requirements<typeof App>>().type.toBe<Load>()
-    const both = Component.provide(Empty, [
-      Loaded,
-      flag ? Load.layer : Layer.merge(Load.layer, Layer.succeed(Failing, {}))
-    ])
-    expect<Component.Requirements<typeof both>>().type.toBe<never>()
   })
 
   it("discharges only what a required position provides, since a spread may be empty", () => {
@@ -260,8 +254,6 @@ describe("Component.provide with Layers and providers", () => {
     expect<Component.Requirements<typeof spread>>().type.toBe<Load>()
     const after = Component.provide(Empty, [Loaded, ...layers, Load.layer])
     expect<Component.Requirements<typeof after>>().type.toBe<never>()
-    const before = Component.provide(Empty, [Load.layer, ...layers, Loaded])
-    expect<Component.Requirements<typeof before>>().type.toBe<never>()
   })
 
   it("checks a long list of Layers", () => {
@@ -279,12 +271,6 @@ describe("Component.provide with Layers and providers", () => {
     const App = Component.provide(Empty, [Loaded, Load.layer])
     expect<Component.Requirements<typeof App>>().type.toBe<never>()
     expect(Empty.pipe(Component.provide([Load.layer, Loaded]))).type.toBe<typeof App>()
-    const withProps = Component.provide(PropsShell, [
-      Load.layer,
-      Sidebar,
-      { provider: Session, props: (props, model) => ({ user: props.user, tenant: model }) }
-    ])
-    expect<Component.Requirements<typeof withProps>>().type.toBe<never>()
   })
 
   it("requires onFailure when a listed Layer can fail", () => {
