@@ -47,6 +47,7 @@
  * @since 4.1.3
  */
 import * as Cloudflare from "@alchemy.run/cloudflare"
+import type { SqliteClientConfig } from "@effect/sql-sqlite-do/SqliteClient"
 import type * as Entity from "effect/cluster/Entity"
 import type { Sharding } from "effect/cluster/Sharding"
 import type * as Duration from "effect/Duration"
@@ -121,6 +122,11 @@ export interface MakeOptions<ROut, E, RIn> {
    */
   readonly keepAliveHeartbeat?: Duration.Input | undefined
   /**
+   * Options for each entity's `DurableObjectSqlClient`, as in
+   * `CloudflareCluster.LayerOptions`.
+   */
+  readonly durableObjectSqlClient?: Omit<SqliteClientConfig, "db" | "storage"> | undefined
+  /**
    * Restricts all four cluster Durable Object bindings to a Cloudflare
    * jurisdiction (for example `"eu"`). Opting in does not migrate existing
    * objects or remove unrestricted twins with the same name. Falls back to
@@ -172,6 +178,7 @@ const makeUnsafe = Effect.fnUntraced(function*(options: MakeOptions<any, any, an
     layer: options.layer,
     env,
     keepAliveHeartbeat: options.keepAliveHeartbeat,
+    durableObjectSqlClient: options.durableObjectSqlClient,
     jurisdiction: options.jurisdiction
   })
 })

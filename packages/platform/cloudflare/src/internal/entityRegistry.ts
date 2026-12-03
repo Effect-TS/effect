@@ -1,4 +1,5 @@
 /** @internal */
+import type { SqliteClientConfig } from "@effect/sql-sqlite-do/SqliteClient"
 import type * as Entity from "effect/cluster/Entity"
 import type * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
@@ -16,6 +17,8 @@ export interface EntityRegistration {
   readonly context: Context.Context<never>
   /** Interval of the keep-alive heartbeat alarm, in milliseconds. */
   readonly keepAliveHeartbeat: number
+  /** Options for the entity's `DurableObjectSqlClient`. */
+  readonly durableObjectSqlClient?: Omit<SqliteClientConfig, "db" | "storage"> | undefined
 }
 
 const registry = makeRegistry<EntityRegistration>()
