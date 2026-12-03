@@ -1,38 +1,66 @@
 {
   "plain": {
+    "features": [
+      "lenient"
+    ],
     "options": {}
   },
   "en": {
+    "features": [
+      "lenient",
+      "marks"
+    ],
     "options": {
       "decimal": ".",
       "group": ","
     }
   },
   "fr": {
+    "features": [
+      "lenient",
+      "marks"
+    ],
     "options": {
       "decimal": ",",
       "group": " "
     }
   },
   "de": {
+    "features": [
+      "lenient",
+      "marks"
+    ],
     "options": {
       "decimal": ",",
       "group": "."
     }
   },
   "ch": {
+    "features": [
+      "lenient",
+      "marks"
+    ],
     "options": {
       "decimal": ".",
       "group": "'"
     }
   },
   "si": {
+    "features": [
+      "lenient",
+      "marks"
+    ],
     "options": {
       "decimal": ".",
       "group": " "
     }
   },
   "in": {
+    "features": [
+      "indian",
+      "lenient",
+      "marks"
+    ],
     "options": {
       "decimal": ".",
       "group": ",",
@@ -40,6 +68,11 @@
     }
   },
   "before": {
+    "features": [
+      "lenient",
+      "marks",
+      "unit-before"
+    ],
     "options": {
       "decimal": ".",
       "group": ",",
@@ -47,6 +80,12 @@
     }
   },
   "beforeParentheses": {
+    "features": [
+      "lenient",
+      "marks",
+      "parentheses",
+      "unit-before"
+    ],
     "options": {
       "decimal": ".",
       "group": ",",
@@ -55,21 +94,38 @@
     }
   },
   "parentheses": {
+    "features": [
+      "lenient",
+      "parentheses"
+    ],
     "options": {
       "negative": "parentheses"
     }
   },
   "tight": {
+    "features": [
+      "lenient",
+      "tight"
+    ],
     "options": {
       "space": ""
     }
   },
   "fractions": {
+    "features": [
+      "fractions",
+      "lenient"
+    ],
     "options": {
       "fractions": true
     }
   },
   "frFractions": {
+    "features": [
+      "fractions",
+      "lenient",
+      "marks"
+    ],
     "options": {
       "decimal": ",",
       "group": " ",
@@ -77,6 +133,13 @@
     }
   },
   "deFractionsBefore": {
+    "features": [
+      "fractions",
+      "lenient",
+      "marks",
+      "parentheses",
+      "unit-before"
+    ],
     "options": {
       "decimal": ",",
       "group": ".",
@@ -86,16 +149,28 @@
     }
   },
   "base": {
+    "features": [
+      "lenient",
+      "unit-choice"
+    ],
     "options": {
       "unit": "base"
     }
   },
   "compact": {
+    "features": [
+      "lenient",
+      "unit-choice"
+    ],
     "options": {
       "unit": "compact"
     }
   },
   "preferredKmh": {
+    "features": [
+      "lenient",
+      "preferred"
+    ],
     "options": {
       "unit": {
         "m·s^-1": "km/h"
@@ -103,6 +178,10 @@
     }
   },
   "cents": {
+    "features": [
+      "lenient",
+      "precision"
+    ],
     "options": {
       "precision": {
         "scale": 2,
@@ -111,11 +190,18 @@
     }
   },
   "strict": {
+    "features": [
+      "strict"
+    ],
     "options": {
       "read": "strict"
     }
   },
   "frStrict": {
+    "features": [
+      "marks",
+      "strict"
+    ],
     "options": {
       "decimal": ",",
       "group": " ",
@@ -123,6 +209,10 @@
     }
   },
   "compound": {
+    "features": [
+      "compound",
+      "lenient"
+    ],
     "options": {
       "read": {
         "compound": true
@@ -130,6 +220,10 @@
     }
   },
   "spaceProduct": {
+    "features": [
+      "lenient",
+      "space-product"
+    ],
     "options": {
       "read": {
         "spaceProduct": true
@@ -137,6 +231,11 @@
     }
   },
   "compoundSpaceProduct": {
+    "features": [
+      "compound",
+      "lenient",
+      "space-product"
+    ],
     "options": {
       "read": {
         "compound": true,
@@ -145,6 +244,12 @@
     }
   },
   "beforeFractionsSpaceProduct": {
+    "features": [
+      "fractions",
+      "lenient",
+      "space-product",
+      "unit-before"
+    ],
     "options": {
       "position": "before",
       "fractions": true,
@@ -154,6 +259,10 @@
     }
   },
   "rejectExcess": {
+    "features": [
+      "lenient",
+      "precision"
+    ],
     "options": {
       "precision": {
         "scale": 2,
@@ -165,6 +274,10 @@
     }
   },
   "short": {
+    "features": [
+      "bounds",
+      "lenient"
+    ],
     "options": {
       "read": {
         "maximumLength": 12
@@ -172,6 +285,10 @@
     }
   },
   "anyCase": {
+    "features": [
+      "any-case",
+      "lenient"
+    ],
     "options": {
       "read": {
         "anyCase": true
@@ -180,6 +297,12 @@
     "valid": false
   },
   "strictMinuteFractions": {
+    "features": [
+      "fractions",
+      "marks",
+      "preferred",
+      "strict"
+    ],
     "options": {
       "decimal": ".",
       "group": ",",
@@ -191,6 +314,10 @@
     }
   },
   "preferredInverse": {
+    "features": [
+      "lenient",
+      "preferred"
+    ],
     "options": {
       "unit": {
         "s^-1": "1/s"

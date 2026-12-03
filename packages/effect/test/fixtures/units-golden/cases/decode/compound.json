@@ -1,5 +1,6 @@
 {
   "about": "Compound amounts: `1 h 30 min`, `1 km 200 m`, units decreasing, later parts less than one of the unit before.",
+  "features": [],
   "cases": [
     {
       "text": "1 h 30 min",

@@ -1,5 +1,8 @@
 {
   "about": "Quantities in composed units (`km/h^2`, `mol/L`, `kV/µF`): written composed of symbols, or in the base unit, or refused when no finite decimal or no readable text exists.",
+  "features": [
+    "composed-units"
+  ],
   "cases": [
     {
       "quantity": "0.5 mi/h",

@@ -1,5 +1,6 @@
 {
   "about": "Decimal and group marks, digit grouping (thousands, Indian), leading zeros and trailing points.",
+  "features": [],
   "cases": [
     {
       "text": "1.5 kWh",

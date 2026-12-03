@@ -8,15 +8,19 @@ and what a writer must produce for a quantity under a given set of options. The 
 relies on floating point, and no case accepts a silent rounding.
 
 The data is public domain (CC0 1.0). Vendor it into your tests as it is, or pick the categories you support.
+It is also a conformance suite: run the cases, check your results with `conformance/check.mjs`, and register your
+implementation at the level it reaches (see [Conformance](#conformance)).
 
 ## Layout
 
 ```
 vocabulary/si.json      the units: SI base and derived units, prefixes, and non-SI units with exact factors
 options.json            the default options, and the two named readings (lenient, strict) spelled out flag by flag
-codecs.json             29 named codecs: options over the defaults
+codecs.json             29 named codecs: options over the defaults, and the features they need
 cases/decode/*.json     texts, and what each codec reads from them
 cases/encode/*.json     quantities, and what each codec writes for them
+conformance/            features, levels, and check.mjs (Node 18+, no dependencies)
+implementations/        registered implementations: their claims and results
 schema/*.schema.json    JSON Schemas of the files above
 ```
 
@@ -141,6 +145,33 @@ Encode categories: `simple`, `composed`, `generated` (seeded random powers and p
    the text, or expect a refusal.
 
 The cases were produced and cross-checked by two independent implementations. They agree on every case.
+
+## Conformance
+
+Not every implementation needs every notation. Conformance is graded in levels, separately for reading
+(`decode`) and writing (`encode`), so a parser that only reads is conformant at its level.
+
+| level | name      | features (`conformance/features.json`)                                                                                                |
+| ----- | --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | strict    | the strict reading, decimal and group marks                                                                                           |
+| 2     | lenient   | + the lenient reading, length and exponent bounds                                                                                     |
+| 3     | notations | + Indian grouping, units before the amount, parentheses, no space, precision, base and compact units, preferred units, composed units |
+| 4     | full      | + fractions, compound amounts, space products, any-case reading                                                                       |
+
+Each codec lists the features its options need, and an encode file may add one (`composed-units`). A case needs
+the features of its codec and of its file. A level is reached when every case those features cover passes,
+including making or refusing the codecs themselves.
+
+To check an implementation:
+
+1. Run every case and write a results file (`schema/results.schema.json`). For each codec, record `made`,
+   `refused` or `unsupported`. For each text or quantity, record what was read or written, or `null` when it
+   was refused.
+2. Run `node conformance/check.mjs results.json`. It prints the level reached in each direction and the
+   failures blocking the next level.
+
+Registered implementations live in `implementations/`, where CI checks their claimed levels against their
+results whenever cases or results change. To register yours, see `implementations/README.md`.
 
 ## License
 

@@ -1,5 +1,6 @@
 {
   "about": "Composed units: powers, products and quotients (`m^2`, `m²`, `km/h^2`, `kg·m/s^2`), spaces as products, malformed exponents.",
+  "features": [],
   "cases": [
     {
       "text": "90 km/h",

@@ -1,5 +1,6 @@
 {
   "about": "Exponents: `1e3`, `1E-3`, `5×10^3`, and their bounds.",
+  "features": [],
   "cases": [
     {
       "text": "1e3 m",

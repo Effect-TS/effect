@@ -1,5 +1,8 @@
 {
   "about": "Quantities in random powers and products of symbols (seeded), written by every codec.",
+  "features": [
+    "composed-units"
+  ],
   "cases": [
     {
       "quantity": "132.416 Ω^2·m^2",

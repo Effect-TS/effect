@@ -1,5 +1,6 @@
 {
   "about": "Quantities in one symbol (or none), written with each codec's marks, layout, precision and unit choice.",
+  "features": [],
   "cases": [
     {
       "quantity": "5 m",

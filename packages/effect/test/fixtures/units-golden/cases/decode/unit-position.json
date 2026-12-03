@@ -1,5 +1,6 @@
 {
   "about": "A unit written before the amount: `m 5`, `km/h 90`, and a unit on both sides.",
+  "features": [],
   "cases": [
     {
       "text": "€5",

@@ -1,5 +1,6 @@
 {
   "about": "Signs and accounting parentheses: `-`, `+`, `−`, `–`, `(5 m)`, `(5) m`.",
+  "features": [],
   "cases": [
     {
       "text": "-5 m",
