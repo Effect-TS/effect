@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema } from "effect"
-import { Command, UiSchema } from "effect/ui"
+import { Command, UiSchema, View } from "effect/ui"
 import { Html, HtmlServer, Markdown, MarkdownParser } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -338,6 +338,74 @@ it.layer(TestHost.layer())("view", (it) => {
         "<article><h1>Title</h1><p>Prose.</p></article>"
       )
     }))
+})
+
+describe("viewBlocks", () => {
+  const h = View.makeHelper<never, {}, Html.Elements>({}, Html.vocabulary)
+
+  const configs: Array<[string, Markdown.ViewConfig<never>]> = [
+    ["without a view", {}],
+    ["with invalid attributes", {
+      islands: Markdown.islandsFor(
+        { BlockSlot: Schema.Struct({ level: Schema.String }) },
+        { BlockSlot: (h, { level }) => h.span.children(level) }
+      )
+    }],
+    ["returning undefined", { islands: { BlockSlot: () => undefined } }]
+  ]
+
+  it.each(configs)("preserves the slot of an island %s", (_name, config) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    try {
+      const document = parseMarkdown(
+        lines("# Title", "", "::BlockSlot", "", "First paragraph.", "", "Second paragraph.")
+      )
+      const nodes = Markdown.viewBlocks(h, document, config)
+
+      expect(nodes).toHaveLength(document.blocks.length)
+      assert.deepStrictEqual(nodes[1], View.text(""))
+      assert.deepStrictEqual(nodes.map((node) => View.textOf(View.toNode(node))), [
+        "Title",
+        "",
+        "First paragraph.",
+        "Second paragraph."
+      ])
+      assert.deepStrictEqual(View.children(nodes).map(View.textOf), [
+        "Title",
+        "First paragraph.",
+        "Second paragraph."
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it("keeps whole-document occurrence indices when an island renders nothing", () => {
+    const codeIndices: Array<number> = []
+    const islandIndices: Array<number> = []
+    const document = parseMarkdown(
+      lines("```ts", "first", "```", "", "::Hidden", "", "::Hidden", "", "```ts", "second", "```")
+    )
+    const nodes = Markdown.viewBlocks(h, document, {
+      views: {
+        CodeBlock: (h, code, index) => {
+          codeIndices.push(index)
+          return Markdown.defaultViews.CodeBlock(h, code, index)
+        }
+      },
+      islands: {
+        Hidden: (h, _attributes, _content, index) => {
+          islandIndices.push(index)
+          return index === 0 ? undefined : h.aside.children("Shown")
+        }
+      }
+    })
+
+    expect(nodes).toHaveLength(document.blocks.length)
+    assert.deepStrictEqual(codeIndices, [0, 1])
+    assert.deepStrictEqual(islandIndices, [0, 1])
+    assert.deepStrictEqual(nodes.map((node) => View.textOf(View.toNode(node))), ["first", "", "Shown", "second"])
+  })
 })
 
 const CounterMessage = UiSchema.TaggedEnum({ Incremented: {} })
