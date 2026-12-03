@@ -1706,6 +1706,15 @@ describe("Equal.equals", () => {
           return 0
         }
       }
+      class SourceSpan {
+        constructor(readonly start: number, readonly length: number) {}
+        get startOffset() {
+          return this.start
+        }
+        get endOffset() {
+          return this.start + this.length
+        }
+      }
       class NodeKinds {
         constructor(readonly kind: number) {}
         get DOCUMENT_NODE() {
@@ -1735,6 +1744,7 @@ describe("Equal.equals", () => {
       assert.isTrue(Equal.equals(makeForeignRecord(div, document), makeForeignRecord(div, document)))
       assert.isTrue(Equal.equals(new Interval(0), new Interval(0)))
       assert.isTrue(Equal.equals(new NodeKinds(1), new NodeKinds(1)))
+      assert.isTrue(Equal.equals(new SourceSpan(8, 3), new SourceSpan(8, 3)))
 
       const custom = (tag: number) =>
         Object.assign(document.createElement("div"), {
