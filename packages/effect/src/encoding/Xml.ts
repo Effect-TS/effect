@@ -315,14 +315,11 @@ export interface Element {
  *
  * **Details**
  *
- * An element whose start tag declares namespaces links its `declarations`,
- * from prefix to namespace name, to the bindings in scope at its parent.
- * Other elements share the bindings of their parent, so keeping them costs
- * nothing per element. The chain covers every ancestor that declares
- * namespaces, including those outside a collected tree, and a lookup walks
- * one link per such ancestor. The default namespace is under the
- * prefix `""`, where `""` means none. The `xml` prefix is always bound and is
- * not listed.
+ * `declarations` maps prefixes to namespace URIs; `parent` links to inherited
+ * bindings, including those from outside the collected tree. Elements without
+ * declarations share their parent's bindings. Lookups use the nearest declaration.
+ * The key `""` denotes the default namespace; an empty URI clears it.
+ * The `xml` prefix is always bound and is not listed.
  *
  * @see {@link resolveQName} for resolving a qualified name in a value
  * @see {@link attribute} for reading an attribute by namespace
@@ -337,11 +334,7 @@ export interface Namespaces {
 }
 
 /**
- * Name resolved by `resolveQName`.
- *
- * **Details**
- *
- * `namespace` is `""` for a name in no namespace.
+ * Name returned by `resolveQName`, with `namespace: ""` when no namespace applies.
  *
  * @stability experimental
  * @category models
@@ -549,9 +542,8 @@ export const decode = <IE = never, Done = unknown>(options?: DecodeOptions): Cha
  * paths start at the root, an element nested in a matched element is part of
  * its tree and is not emitted separately.
  *
- * From events decoded with `namespaces: "strict"`, each element carries the
- * `namespaces` in scope at it, including those declared by ancestors outside
- * its tree, so that `resolveQName` and `attribute` work on it.
+ * With events decoded using `namespaces: "strict"`, each element's `namespaces`
+ * includes bindings inherited from ancestors outside the collected tree.
  *
  * **Gotchas**
  *
@@ -624,21 +616,20 @@ export const elements = <IE = never, Done = unknown>(
 }
 
 /**
- * Reads an attribute of an element by namespace and local name.
+ * Returns an attribute's value by namespace URI and local name, or `undefined`
+ * if absent.
  *
  * **Details**
  *
- * With `namespace` `""`, finds the attribute without a prefix, since such an
- * attribute is in no namespace whatever the default namespace. With
- * `http://www.w3.org/2000/xmlns/`, finds a namespace declaration of the
- * element itself, under the local name `xmlns` for the default namespace.
- * Otherwise finds the attribute whose prefix is bound to `namespace` where
- * the element is. Returns `undefined` when there is none.
+ * Matches prefixed attributes by their bound namespace URI. Unprefixed
+ * attributes use `namespace: ""`, regardless of the default namespace.
+ * Use `http://www.w3.org/2000/xmlns/` to read the element's own namespace
+ * declarations, with local name `xmlns` for the default declaration.
  *
  * **Gotchas**
  *
- * - An element without `namespaces` throws: collect it from events decoded
- *   with `namespaces: "strict"`.
+ * - Requires an element collected from events decoded with `namespaces: "strict"`.
+ *   Throws if the element has no `namespaces`.
  *
  * **Example** (Reading `xsi:type`)
  *
@@ -673,7 +664,7 @@ export const attribute = (element: Element, namespace: string, localName: string
     return Object.hasOwn(attributes, name) ? attributes[name] : undefined
   }
   if (namespace === "") {
-    // A default namespace declaration is in the xmlns namespace, not in no namespace
+    // The xmlns attribute belongs to the xmlns namespace
     return localName !== "xmlns" && !localName.includes(":") && Object.hasOwn(attributes, localName)
       ? attributes[localName]
       : undefined
@@ -690,21 +681,18 @@ export const attribute = (element: Element, namespace: string, localName: string
 }
 
 /**
- * Resolves a qualified name written in an attribute value or text, such as
- * `xsi:type="tns:Order"` or a SOAP fault code, against the namespace bindings
- * in scope at an element.
+ * Resolves a qualified name in a value, such as `tns:Order`, using an element's
+ * namespace bindings. Returns `undefined` for an invalid name or undeclared prefix.
  *
  * **Details**
  *
- * Leading and trailing whitespace is ignored, as XML Schema does for
- * `xs:QName`. A name without a prefix is in the default namespace, unlike an
- * attribute name. Returns `undefined` when `value` is not a qualified name or
- * its prefix is not declared.
+ * Ignores leading and trailing XML whitespace. An unprefixed value uses the
+ * default namespace, unlike an unprefixed attribute name.
  *
  * **Gotchas**
  *
- * - An element without `namespaces` throws: collect it from events decoded
- *   with `namespaces: "strict"`.
+ * - Requires an element collected from events decoded with `namespaces: "strict"`.
+ *   Throws if the element has no `namespaces`.
  *
  * @see {@link attribute} for reading an attribute by namespace
  *
@@ -2346,8 +2334,7 @@ const declare = (
   for (const name in attributes) {
     if (!Object.hasOwn(attributes, name)) continue
     const prefix = name === "xmlns" ? "" : name.startsWith("xmlns:") ? name.slice(6) : undefined
-    // The xml and xmlns prefixes are reserved, so declarations of them are not
-    // listed
+    // Omit the reserved xml and xmlns prefixes
     if (prefix === undefined || prefix === "xml" || prefix === "xmlns") continue
     declarations ??= new Attributes()
     declarations[copyString(prefix)] = copyString(attributes[name])
@@ -2381,8 +2368,7 @@ class Collector implements Machine<Event, Element> {
   private matched = 0
   // The element being collected and its open descendants
   private readonly stack: Array<MutableElement> = []
-  // The namespace bindings in scope at each open element, for events with
-  // namespaces, or undefined when there are none
+  // One scope entry per open element; also tracks depth through skipped subtrees
   private readonly scopes: Array<Namespaces | undefined> = []
   private size = 0
   private readonly path: ReadonlyArray<Segment>
@@ -2407,7 +2393,7 @@ class Collector implements Machine<Event, Element> {
         const parent = this.scopes[depth - 1]
         const collecting = this.stack.length > 0
         if (!collecting && (this.matched !== depth || !matches(this.path[depth], event))) {
-          // Nothing in this element is collected, so its declarations are not needed
+          // Skip declarations for subtrees outside the selected path
           this.scopes.push(parent)
           return
         }

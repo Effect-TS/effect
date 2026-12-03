@@ -631,18 +631,18 @@ describe("Xml", () => {
           `<a xmlns="urn:d" i:type="t:Order" xml:lang="en" n="1"><c xmlns="" xmlns:t="urn:u"/><b/></a></r>`
         const [a] = yield* elements(xml, ["r", "a"], { namespaces: "strict" })
         const [c, b] = a.children as ReadonlyArray<Xml.Element>
-        // Bindings declared by ancestors outside the collected tree are in scope
+        // Inherit bindings from outside the collected tree
         assert.deepStrictEqual(Xml.resolveQName(b, " t:Item\n"), { namespace: "urn:t", localName: "Item" })
         assert.deepStrictEqual(Xml.resolveQName(b, "Item"), { namespace: "urn:d", localName: "Item" })
         assert.deepStrictEqual(Xml.resolveQName(c, "t:Item"), { namespace: "urn:u", localName: "Item" })
         assert.deepStrictEqual(Xml.resolveQName(c, "Item"), { namespace: "", localName: "Item" })
         assert.isUndefined(Xml.resolveQName(b, "p:Item"))
-        // Attributes are found by namespace whatever their prefix
+        // Match attributes by namespace URI
         assert.strictEqual(Xml.attribute(a, xsi, "type"), "t:Order")
         assert.strictEqual(Xml.attribute(a, "http://www.w3.org/XML/1998/namespace", "lang"), "en")
         assert.strictEqual(Xml.attribute(a, "", "n"), "1")
         assert.isUndefined(Xml.attribute(a, "urn:d", "n"))
-        // Declarations are in the xmlns namespace, and inherited ones are not attributes
+        // Read only element-local declarations in the xmlns namespace
         const xmlns = "http://www.w3.org/2000/xmlns/"
         assert.strictEqual(Xml.attribute(a, xmlns, "xmlns"), "urn:d")
         assert.strictEqual(Xml.attribute(c, xmlns, "t"), "urn:u")

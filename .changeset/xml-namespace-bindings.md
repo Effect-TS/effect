@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add the namespace bindings in scope to elements collected by `Xml.elements`, and `Xml.attribute` and `Xml.resolveQName` for reading attributes and qualified names by namespace.
+Preserve inherited namespace bindings on elements collected by `Xml.elements` after decoding with `namespaces: "strict"`. Add `Xml.attribute` to read attributes by namespace URI and local name, and `Xml.resolveQName` to resolve qualified names in values; both require strict decoding.
