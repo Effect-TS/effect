@@ -15,8 +15,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({ Toggled: {} })
 
 // A provider is an ordinary owner: a headless component with `shares`.
 // `Component.define` with no `elements` keeps it host-neutral, so one
-// definition works under an HTML root and an OpenTUI one. Nobody passes it
-// props, so all of them must be optional.
+// definition works under an HTML root and an OpenTUI one. Its props are
+// all optional, so it can be listed alone.
 //
 // It has no `restore`, so the default applies: its Model is saved with each
 // history entry, as the host's is (see "What Back and forward restore").
@@ -83,14 +83,53 @@ const Shell = Html.component({
 // the providers share leaves the host's requirements, so `App` requires
 // nothing; take `Sidebar` out of the list and mounting `App` fails to
 // type-check. A provider can read the ones listed before it, not after.
-// Duplicate names, required props and components without `shares` are type
-// errors.
+// Duplicate names and components without `shares` are type errors.
 //
 // When the root also provides Layers, put `withProviders` first, so the
 // Layer covers what the providers' Commands and Subscriptions require:
 // `Shell.pipe(Component.withProviders([Theme, Sidebar]), Component.provide(layer))`.
 // At runtime providers use the host's services in either order.
 export const App = Shell.pipe(Component.withProviders([Sidebar]))
+
+// A provider can take props from the host. List it with a function of the
+// host's props and Model that returns them, the parameters
+// `Component.provide`'s `key` takes. A provider with a required prop must be
+// listed this way: listed alone it is a type error.
+export const Session = Component.define({
+  name: "Session",
+  props: Schema.Struct({ user: Schema.String }),
+  model: Schema.Null,
+  message: Schema.Never,
+  shares: ({ props }) => props.user
+}).make({ init: () => null, update: ($) => $.model })
+
+export const Greeting = Html.component({
+  name: "Greeting",
+  model: Schema.Null,
+  message: Schema.Never,
+  reads: { session: Session }
+}).make({ init: () => null, update: ($) => $.model, view: (h) => h.p(`Signed in as ${h.reads.session}`) })
+
+const SignedInShell = Html.component({
+  name: "SignedInShell",
+  props: Schema.Struct({ user: Schema.String }),
+  model: Schema.Null,
+  message: Schema.Never
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) => h.div(h.header(SidebarToggle(h, {}), Greeting(h, {})), SidebarNav(h, {}))
+})
+
+// The function runs at the host's `init`, after each of its updates and
+// when its props change. When it returns other props, `Session` keeps its
+// Model and only its readers re-render. A function that throws fails the
+// host. `withProviders(component, providers)` infers the parameters; in a
+// pipe, annotate them: `(props: { readonly user: string }) => ...`.
+export const SignedInApp = Component.withProviders(SignedInShell, [
+  Sidebar,
+  [Session, (props) => ({ user: props.user })]
+])
 
 // A provider lives as long as its host, the mount for a root. It isn't dropped
 // when its last reader unmounts. A keyed `Component.provide` on the host

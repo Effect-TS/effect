@@ -18,6 +18,9 @@ const Flag = Component.define({
   shares: ({ model }) => model
 }).make({ init: () => true, update: ($) => $.model })
 
+const Plain = Component.define({ name: "Plain", model: Schema.Null, message: Schema.Never })
+  .make({ init: () => null, update: ($) => $.model, parts: () => ({}) })
+
 const Shell = Html.component({
   name: "Shell",
   props: Schema.Struct({ user: Schema.String }),
@@ -31,9 +34,18 @@ const Shell = Html.component({
 })
 
 describe("Component.withProviders props", () => {
-  // SPIKE: open item. Unannotated `(props, model)` isn't inferred here yet: the list check stops `Es` from being
-  // inferred when an entry holds a context-sensitive function. Annotated parameters work in both forms.
-  it("the data-first form takes annotated parameters, and discharges the provider", () => {
+  it("the data-first form infers the parameters, and discharges the provider", () => {
+    const App = Component.withProviders(Shell, [Flag, [
+      Session,
+      (props, model) => ({ user: props.user, tenant: model })
+    ]])
+    expect<Component.Requirements<typeof App>>().type.toBe<never>()
+    expect<Component.Props<typeof App>>().type.toBe<{ readonly user: string }>()
+    const Only = Component.withProviders(Shell, [[Session, (props, model) => ({ user: props.user, tenant: model })]])
+    expect<Component.Requirements<typeof Only>>().type.toBe<Component.Shared<"Flag">>()
+  })
+
+  it("the data-first form takes annotated parameters", () => {
     const App = Component.withProviders(Shell, [
       Flag,
       [Session, (props: { readonly user: string }, model: string) => ({ user: props.user, tenant: model })]
@@ -48,6 +60,26 @@ describe("Component.withProviders props", () => {
       [Session, (props: { readonly user: string }, model: string) => ({ user: props.user, tenant: model })]
     ]))
     expect<Component.Requirements<typeof App>>().type.toBe<never>()
+  })
+
+  it("rejects a curried props function whose parameters don't take the component's", () => {
+    const hosting = Component.withProviders([
+      [Session, (props: { readonly nope: string }, model: string) => ({ user: props.nope, tenant: model })]
+    ])
+    expect(hosting).type.not.toBeCallableWith(Shell)
+  })
+
+  it("rejects a non-owner in a list with props", () => {
+    expect(Component.withProviders).type.not.toBeCallableWith(Shell, [
+      Plain,
+      [Session, (props: { readonly user: string }, model: string) => ({ user: props.user, tenant: model })]
+    ])
+  })
+
+  it("rejects a union of lists when either holds a provider with required props", () => {
+    const providers = Math.random() > 0.5 ? [Flag] as const : [Session] as const
+    expect(Component.withProviders).type.not.toBeCallableWith(providers)
+    expect(Component.withProviders).type.not.toBeCallableWith(Shell, providers)
   })
 
   it("rejects wrong or missing props", () => {
