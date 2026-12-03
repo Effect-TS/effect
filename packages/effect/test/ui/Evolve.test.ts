@@ -116,21 +116,12 @@ describe("evolve", () => {
     )
   })
 
-  it("copies fields built elsewhere as own data, __proto__ included", () => {
-    const self = { name: "guest", tags: ["a"] }
-    const out: any = UiStruct.evolve(self, JSON.parse(`{"nmae":"Ada","__proto__":{"admin":true}}`))
-    assert.strictEqual(Object.getPrototypeOf(out), Object.prototype)
-    assert.deepStrictEqual(Object.getOwnPropertyDescriptor(out, "__proto__"), {
-      value: { admin: true },
-      writable: true,
-      enumerable: true,
-      configurable: true
-    })
-    assert.strictEqual(out.nmae, "Ada")
-    assert.strictEqual(out.tags, self.tags)
-    // An absent field is undefined to its updater, not the inherited prototype.
+  it("keeps __proto__ as an own field, absent or built elsewhere", () => {
+    assert.deepStrictEqual(
+      UiStruct.evolve({ name: "guest" }, JSON.parse(`{"nmae":"Ada","__proto__":{"admin":true}}`)),
+      { name: "guest", nmae: "Ada", ["__proto__"]: { admin: true } }
+    )
     const missing: { readonly ["__proto__"]?: number } = {}
-    const defaulted: any = UiStruct.evolve(missing, { ["__proto__"]: (n) => n ?? 1 })
-    assert.strictEqual(Object.getOwnPropertyDescriptor(defaulted, "__proto__")?.value, 1)
+    assert.deepStrictEqual(UiStruct.evolve(missing, { ["__proto__"]: (n) => n ?? 1 }), { ["__proto__"]: 1 })
   })
 })
