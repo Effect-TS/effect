@@ -1414,8 +1414,11 @@ const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
 const removeAll = (inst: Instance, parent: unknown, olds: ReadonlyArray<Rec>): void => {
   const host = inst.tree.host
   const from = boundReleases
-  for (let index = 0; index < olds.length; index++) {
-    release(inst, olds[index]!)
+  // Nothing to release without a mount or a child, as in a list of plain rows.
+  if (inst.live > 0) {
+    for (let index = 0; index < olds.length; index++) {
+      release(inst, olds[index]!)
+    }
   }
   if (host.clear !== undefined && boundReleases === from) {
     host.clear(parent)
