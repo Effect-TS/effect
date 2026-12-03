@@ -1,5 +1,5 @@
-import { type Effect, Layer, Schema, type Scope } from "effect"
-import { Component, UiSchema } from "effect/ui"
+import { Context, Effect, Layer, Schema, type Scope } from "effect"
+import { Command, Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { describe, expect, it } from "tstyche"
 
@@ -72,27 +72,27 @@ const PropsShell = Html.component({
   view: (h) => h.div(h.reads.session)
 })
 
-describe("Component.withProviders", () => {
+describe("Component.provide with providers", () => {
   it("removes what the listed providers share, each from the ones listed before it", () => {
-    const App = Shell.pipe(Component.withProviders([Sidebar, Theme]))
+    const App = Shell.pipe(Component.provide([Sidebar, Theme]))
     expect<Component.Requirements<typeof App>>().type.toBe<never>()
-    expect(Component.withProviders(Shell, [Sidebar, Theme])).type.toBe<typeof App>()
+    expect(Component.provide(Shell, [Sidebar, Theme])).type.toBe<typeof App>()
     expect(BrowserHost.mountEffect(App, {}, document.body)).type.toBeAssignableTo<
       Effect.Effect<unknown, never, Scope.Scope>
     >()
-    const missing = Shell.pipe(Component.withProviders([Sidebar]))
+    const missing = Shell.pipe(Component.provide([Sidebar]))
     expect<Component.Requirements<typeof missing>>().type.toBe<Component.Shared<"Theme">>()
-    const reversed = Shell.pipe(Component.withProviders([Theme, Sidebar]))
+    const reversed = Shell.pipe(Component.provide([Theme, Sidebar]))
     expect<Component.Requirements<typeof reversed>>().type.toBe<Component.Shared<"Sidebar">>()
   })
 
   it("provides only what every member of a union entry or list shares", () => {
     const flag = Math.random() > 0.5
-    const entry = Shell.pipe(Component.withProviders([flag ? Sidebar : Theme]))
+    const entry = Shell.pipe(Component.provide([flag ? Sidebar : Theme]))
     expect<Component.Requirements<typeof entry>>().type.toBe<
       Component.Shared<"Sidebar"> | Component.Shared<"Theme">
     >()
-    const list = Shell.pipe(Component.withProviders(flag ? [Sidebar, Theme] as const : [Theme, Sidebar] as const))
+    const list = Shell.pipe(Component.provide(flag ? [Sidebar, Theme] as const : [Theme, Sidebar] as const))
     expect<Component.Requirements<typeof list>>().type.toBe<Component.Shared<"Sidebar">>()
     // Readers find an owner by its key, so two owners with the same key are interchangeable.
     const Collapsed = Schema.Struct({ collapsed: Schema.Boolean })
@@ -119,13 +119,13 @@ describe("Component.withProviders", () => {
       update: ($) => $.model,
       view: (h) => h.div(String(h.reads.sidebar.collapsed))
     })
-    const same = KeyedShell.pipe(Component.withProviders([flag ? keyed(false) : keyed(true)]))
+    const same = KeyedShell.pipe(Component.provide([flag ? keyed(false) : keyed(true)]))
     expect<Component.Requirements<typeof same>>().type.toBe<never>()
   })
 
   it("keeps what the providers of a widened array require", () => {
     const providers: ReadonlyArray<typeof Theme> = [Theme]
-    const App = Empty.pipe(Component.withProviders(providers))
+    const App = Empty.pipe(Component.provide(providers))
     expect<Component.Requirements<typeof App>>().type.toBe<Component.Shared<"Sidebar">>()
   })
 
@@ -134,57 +134,66 @@ describe("Component.withProviders", () => {
     expect(Component.provide(either, Layer.empty)).type.toBeAssignableTo<
       Component.Provided<typeof Empty, never, never> | Component.Provided<typeof Reader, never, never>
     >()
-    expect(Component.withProviders(either, [Sidebar])).type.toBeAssignableTo<
+    expect(Component.provide(either, [Sidebar])).type.toBeAssignableTo<
       Component.Hosting<typeof Empty, [typeof Sidebar]> | Component.Hosting<typeof Reader, [typeof Sidebar]>
     >()
   })
 
   it("rejects a duplicate, required props, a non-owner and a lazy host", () => {
     const flag = Math.random() > 0.5
-    expect(Component.withProviders).type.not.toBeCallableWith([Sidebar, Sidebar])
-    expect(Component.withProviders).type.not.toBeCallableWith([Session])
-    expect(Component.withProviders).type.not.toBeCallableWith([Plain])
-    expect(Component.withProviders).type.not.toBeCallableWith([flag ? Sidebar : Plain])
-    expect(Component.withProviders).type.not.toBeCallableWith([flag ? Sidebar : Session])
-    expect(Component.withProviders).type.not.toBeCallableWith(flag ? [Sidebar] as const : [Session] as const)
+    expect(Component.provide).type.not.toBeCallableWith([Sidebar, Sidebar])
+    expect(Component.provide).type.not.toBeCallableWith([Session])
+    expect(Component.provide).type.not.toBeCallableWith([Plain])
+    expect(Component.provide).type.not.toBeCallableWith([flag ? Sidebar : Plain])
+    expect(Component.provide).type.not.toBeCallableWith([flag ? Sidebar : Session])
+    expect(Component.provide).type.not.toBeCallableWith(flag ? [Sidebar] as const : [Session] as const)
     const LazyShell = Component.lazy("Shell", () => Promise.resolve(Shell))
-    expect(Component.withProviders).type.not.toBeCallableWith(LazyShell, [Sidebar])
+    expect(Component.provide).type.not.toBeCallableWith(LazyShell, [Sidebar])
     const named = (name: string) =>
       Component.define({ name, model: Schema.Null, message: Schema.Never, shares: () => 1 })
         .make({ init: () => null, update: ($) => $.model })
-    expect(Component.withProviders).type.toBeCallableWith([named("A"), named("B")])
+    expect(Component.provide).type.toBeCallableWith([named("A"), named("B")])
   })
 })
 
-describe("Component.withProviders props", () => {
+describe("Component.provide with provider props", () => {
   it("infers a props function's parameters, and discharges its provider", () => {
-    const App = Component.withProviders(PropsShell, [
+    const App = Component.provide(PropsShell, [
       Sidebar,
-      [Session, (props, model) => ({ user: props.user, tenant: model })]
+      { provider: Session, props: (props, model) => ({ user: props.user, tenant: model }) }
     ])
     expect<Component.Requirements<typeof App>>().type.toBe<never>()
     expect<Component.Props<typeof App>>().type.toBe<{ readonly user: string }>()
-    const curried = PropsShell.pipe(Component.withProviders([
+    const curried = PropsShell.pipe(Component.provide([
       Sidebar,
-      [Session, (props: { readonly user: string }, model: string) => ({ user: props.user, tenant: model })]
+      {
+        provider: Session,
+        props: (props: { readonly user: string }, model: string) => ({ user: props.user, tenant: model })
+      }
     ]))
     expect<Component.Requirements<typeof curried>>().type.toBe<never>()
   })
 
   it("rejects props functions that don't fit the host or the provider", () => {
-    const hosting = Component.withProviders([
-      [Session, (props: { readonly nope: string }, model: string) => ({ user: props.nope, tenant: model })]
+    const hosting = Component.provide([
+      {
+        provider: Session,
+        props: (props: { readonly nope: string }, model: string) => ({ user: props.nope, tenant: model })
+      }
     ])
     expect(hosting).type.not.toBeCallableWith(PropsShell)
-    expect(Component.withProviders).type.not.toBeCallableWith(PropsShell, [Session])
-    expect(Component.withProviders).type.not.toBeCallableWith(PropsShell, [
-      [Session, (props: { readonly user: string }) => ({ user: props.user })]
+    expect(Component.provide).type.not.toBeCallableWith(PropsShell, [Session])
+    expect(Component.provide).type.not.toBeCallableWith(PropsShell, [
+      { provider: Session, props: (props: { readonly user: string }) => ({ user: props.user }) }
     ])
-    expect(Component.withProviders).type.not.toBeCallableWith(PropsShell, [
+    expect(Component.provide).type.not.toBeCallableWith(PropsShell, [
       Plain,
-      [Session, (props: { readonly user: string }, model: string) => ({ user: props.user, tenant: model })]
+      {
+        provider: Session,
+        props: (props: { readonly user: string }, model: string) => ({ user: props.user, tenant: model })
+      }
     ])
-    expect(Component.withProviders).type.not.toBeCallableWith(PropsShell, [Sidebar, [Sidebar, () => ({})]])
+    expect(Component.provide).type.not.toBeCallableWith(PropsShell, [Sidebar, { provider: Sidebar, props: () => ({}) }])
   })
 
   it("a props function for a union entry gives props every member takes", () => {
@@ -203,11 +212,57 @@ describe("Component.withProviders props", () => {
       shares: ({ props }) => props.amount
     }).make({ init: () => null, update: ($) => $.model })
     const flag = Math.random() > 0.5
-    expect(Component.withProviders).type.not.toBeCallableWith(PropsShell, [
-      [flag ? ById : ByAmount, () => ({ id: "a" })]
+    expect(Component.provide).type.not.toBeCallableWith(PropsShell, [
+      { provider: flag ? ById : ByAmount, props: () => ({ id: "a" }) }
     ])
-    expect(Component.withProviders).type.toBeCallableWith(PropsShell, [
-      flag ? [ById, () => ({ id: "a" })] as const : [ByAmount, () => ({ amount: 1 })] as const
+    expect(Component.provide).type.toBeCallableWith(PropsShell, [
+      flag ? { provider: ById, props: () => ({ id: "a" }) } : { provider: ByAmount, props: () => ({ amount: 1 }) }
     ])
+  })
+})
+
+class Load extends Command.Service<Load>()("test/Load", { args: {}, success: Schema.Void }) {
+  static readonly layer = this.toLayer(() => Effect.void)
+}
+
+const Loaded = Component.define({ name: "Loaded", model: Schema.Null, message: Schema.Never, shares: () => 1 })
+  .make({ init: ($) => $.set(null).run(Load.make().pipe(Command.asNoop)), update: ($) => $.model })
+
+class Failing extends Context.Service<Failing, {}>()("Failing") {
+  static readonly layer = Layer.effect(Failing, Effect.fail("boom" as const))
+}
+
+describe("Component.provide with Layers and providers", () => {
+  it("discharges what a provider requires with a Layer listed anywhere", () => {
+    const App = Component.provide(Empty, [Loaded, Load.layer])
+    expect<Component.Requirements<typeof App>>().type.toBe<never>()
+    expect(Empty.pipe(Component.provide([Load.layer, Loaded]))).type.toBe<typeof App>()
+    const withProps = Component.provide(PropsShell, [
+      Load.layer,
+      Sidebar,
+      { provider: Session, props: (props, model) => ({ user: props.user, tenant: model }) }
+    ])
+    expect<Component.Requirements<typeof withProps>>().type.toBe<never>()
+  })
+
+  it("requires onFailure when a listed Layer can fail", () => {
+    const App = Component.provide(Reader, [Failing.layer, Sidebar, Theme], {
+      onFailure: () => SidebarMessage.Toggled()
+    })
+    expect<Component.Requirements<typeof App>>().type.toBe<never>()
+    expect(Component.provide).type.not.toBeCallableWith(Reader, [Failing.layer, Sidebar, Theme])
+    expect(Component.provide).type.not.toBeCallableWith([Failing.layer, Sidebar])
+    expect(Component.provide).type.not.toBeCallableWith([
+      Failing.layer,
+      {
+        provider: Session,
+        props: (props: { readonly user: string }, model: string) => ({ user: props.user, tenant: model })
+      }
+    ])
+  })
+
+  it("rejects a provider outside a list", () => {
+    expect(Component.provide).type.not.toBeCallableWith(Shell, Sidebar)
+    expect(Component.provide).type.not.toBeCallableWith(Sidebar)
   })
 })

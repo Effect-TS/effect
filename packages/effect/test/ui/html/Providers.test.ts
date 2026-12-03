@@ -70,7 +70,7 @@ const make = (model: Schema.Codec<boolean, any> = Schema.Boolean, restore?: fals
       return h.main(Plain(h, {}))
     }
   })
-  const App = Shell.pipe(Component.withProviders([Sidebar]))
+  const App = Shell.pipe(Component.provide([Sidebar]))
   return { Sidebar, Toggle, Plain, Shell, App, renders, inits: () => inits }
 }
 
@@ -186,7 +186,7 @@ const makeSession = () => {
   return { Session, Shell, events, renders }
 }
 
-describe("Component.withProviders", () => {
+describe("Component.provide with providers", () => {
   it.effect("a reader below the host reads and sends, only readers re-render, and no child path moves", () =>
     provideHost(Effect.gen(function*() {
       const { App, renders, Sidebar } = make()
@@ -262,9 +262,9 @@ describe("Component.withProviders", () => {
       }).pipe(Effect.scoped)
   )
 
-  it.effect("provide in either order gives a provider the host's services, and the host reads its own", () =>
+  it.effect("a Layer in any position gives a provider the host's services, and the host reads its own", () =>
     provideHost(Effect.gen(function*() {
-      for (const order of ["provide outside", "providers outside"] as const) {
+      for (const order of ["same call", "provide outside", "providers outside"] as const) {
         const { Reader, Rooms } = makeRooms([])
         const Shell = Html.component({
           name: "App",
@@ -276,10 +276,15 @@ describe("Component.withProviders", () => {
           update: ($) => $.model,
           view: (h) => h.main(h.b(`host:${h.reads.rooms.join("")}`), Reader(h, {}))
         })
-        const inside = Shell.pipe(Component.withProviders([Rooms]), Component.provide(greeting("x")))
-        // The types still ask for `Show` here: `provide` ran before the providers' requirements were added.
-        const outside = Shell.pipe(Component.provide(greeting("x")), Component.withProviders([Rooms]))
-        const App = order === "provide outside" ? inside : outside as unknown as typeof inside
+        const same = Component.provide(Shell, [Rooms, greeting("x")])
+        const inside = Shell.pipe(Component.provide([Rooms]), Component.provide(greeting("x")))
+        // The types still ask for `Show` here: the Layer was provided before the providers' requirements were added.
+        const outside = Shell.pipe(Component.provide(greeting("x")), Component.provide([Rooms]))
+        const App = order === "same call"
+          ? same
+          : order === "provide outside"
+          ? inside
+          : outside as unknown as typeof same
         const root = yield* TestHost.mount(App, {})
         yield* TestHost.settle
         assert.include(root.text(), "host:x")
@@ -307,7 +312,7 @@ describe("Component.withProviders", () => {
           view: (h) => h.main(h.b(`host:${h.reads.rooms.join("")}`), Reader(h, {}))
         })
       const App = Shell.pipe(
-        Component.withProviders([Rooms]),
+        Component.provide([Rooms]),
         Component.provide({ key: (_: {}, model: string) => model, layer: greeting })
       )
       const root = yield* TestHost.mount(App, {})
@@ -367,7 +372,7 @@ describe("Component.withProviders", () => {
             Reader(h, { key: "outer", props: { id: "outer" } }),
             Count(h, { view: () => h.div(Reader(h, { key: "inner", props: { id: "inner" } })) })
           )
-      }).pipe(Component.withProviders([Count, Double]))
+      }).pipe(Component.provide([Count, Double]))
       const App = Html.component({ name: "App", model: Schema.Null, message: Schema.Never }).make({
         init: () => null,
         update: ($) => $.model,
@@ -394,7 +399,7 @@ describe("Component.withProviders", () => {
       const Second = owner("Second")
       const App = Html.component({ name: "App", model: Schema.Null, message: Schema.Never })
         .make({ init: () => null, update: ($) => $.model, view: (h) => h.p("app") })
-        .pipe(Component.withProviders([owner("First"), Second]))
+        .pipe(Component.provide([owner("First"), Second]))
       const testHost = yield* TestHost.TestHost
       const root = yield* runtime.mount(App, {}, testHost.host.createElement("#app", {}))
       const host = root.instance as unknown as Kernel.Instance
@@ -426,20 +431,23 @@ describe("Component.withProviders", () => {
         update: ($) => $.model,
         view: (h) => h.p(`${h.reads.count}:${h.reads.double}`)
       })
-      const App = Shell.pipe(Component.withProviders([Double]), Component.withProviders([Count]))
+      const App = Shell.pipe(Component.provide([Double]), Component.provide([Count]))
       const root = yield* TestHost.mount(App, {})
       yield* TestHost.settle
       assert.strictEqual(root.text(), "10:20")
       assert.throws(
-        () => Shell.pipe(Component.withProviders([Count]), Component.withProviders([owner("Count")])),
-        "Component.withProviders: two providers are named Count"
+        () => Shell.pipe(Component.provide([Count]), Component.provide([owner("Count")])),
+        "Component.provide: two providers are named Count"
       )
     })))
 
   it.effect("a provider takes props from the host's props and Model, at init and as they change", () =>
     provideHost(Effect.gen(function*() {
       const { Session, Shell, events, renders } = makeSession()
-      const App = Component.withProviders(Shell, [[Session, (props, model) => ({ user: props.user, tenant: model })]])
+      const App = Component.provide(Shell, [{
+        provider: Session,
+        props: (props, model) => ({ user: props.user, tenant: model })
+      }])
       const root = yield* TestHost.mount(App, { user: "u1" })
       yield* TestHost.settle
       click(root, "rename")
@@ -470,10 +478,13 @@ describe("Component.withProviders", () => {
   it.effect("a props function that throws fails its host in update", () =>
     provideHost(Effect.gen(function*() {
       const { Session, Shell } = makeSession()
-      const App = Component.withProviders(Shell, [[Session, (props, model) => {
-        if (model === "globex") throw new Error("boom")
-        return { user: props.user, tenant: model }
-      }]])
+      const App = Component.provide(Shell, [{
+        provider: Session,
+        props: (props, model) => {
+          if (model === "globex") throw new Error("boom")
+          return { user: props.user, tenant: model }
+        }
+      }])
       const Outer = Html.component({ name: "Outer", model: Schema.Null, message: Schema.Never }).make({
         init: () => null,
         update: ($) => $.model,
@@ -510,7 +521,7 @@ describe("Component.withProviders", () => {
         reads: { tenant: Tenant }
       }).make({ init: () => "a", update: (_, tenant) => tenant, view: (h) => h.p(`tenant:${h.reads.tenant}`) })
       const App = Shell.pipe(
-        Component.withProviders([[Tenant, (_: {}, model: string) => ({ tenant: model })]]),
+        Component.provide([{ provider: Tenant, props: (_: {}, model: string) => ({ tenant: model }) }]),
         Component.provide({ key: (_: {}, model: string) => model, layer: () => Layer.empty })
       )
       const root = yield* TestHost.mount(App, {})
@@ -545,7 +556,7 @@ describe("Component.withProviders", () => {
         })
           .make({ init: () => null, update: ($) => $.model })
         // An edit that adds a provider can't swap in place: the running host never starts it.
-        const next = { App: Shell.pipe(Component.withProviders([Sidebar, Theme])) }
+        const next = { App: Shell.pipe(Component.provide([Sidebar, Theme])) }
         assert.isFalse(hooks[Symbol.for("effect/ui/hot/swap")]({ App }, next, ["App"]))
         hooks[Symbol.for("effect/ui/hot")]()
       }))

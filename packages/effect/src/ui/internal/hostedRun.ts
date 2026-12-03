@@ -1,6 +1,6 @@
 /**
  * Starts headless providers before the host binds its reads.
- * Imported only by `Component.withProviders` so other apps can omit this module.
+ * Used by `Component.provide` for lists that hold providers.
  *
  * @internal
  */
@@ -17,7 +17,7 @@ import { decodeAt, type Decoded, type Hosted } from "./stateCodec.ts"
 
 type Inst = Kernel.Instance
 
-// `withProviders` sets its hooks as the host's own, over the prototype's, which they run after them.
+// `provide` sets its hooks as the host's own, over the prototype's, which they run after them.
 interface Host extends Kernel.Runnable {
   readonly hosts: NonNullable<Kernel.Runnable["hosts"]>
 }

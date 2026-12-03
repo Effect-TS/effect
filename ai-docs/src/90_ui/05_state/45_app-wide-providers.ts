@@ -1,8 +1,8 @@
 /**
- * @title App-wide state with Component.withProviders
+ * @title App-wide state with Component.provide
  *
- * Share app-wide state by hosting headless owners on the root with
- * `Component.withProviders`. Readers use `reads` and `$.send` as usual.
+ * Share app-wide state by listing headless owners as providers in the root's
+ * `Component.provide`. Readers use `reads` and `$.send` as usual.
  */
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
@@ -84,13 +84,13 @@ const Shell = Html.component({
 // mounting Shell fails to type-check.
 // Duplicate names and components without `shares` are type errors.
 //
-// When the root also provides Layers, put `withProviders` first, so the
-// Layer covers what the providers' Commands and Subscriptions require:
-// `Shell.pipe(Component.withProviders([Theme, Sidebar]), Component.provide(layer))`.
-// At runtime providers use the host's services in either order.
-export const App = Shell.pipe(Component.withProviders([Sidebar]))
+// The same list takes the root's Layers, in any position. Providers run on
+// the host's services, so a Layer in the list covers what the providers'
+// Commands and Subscriptions require:
+// `Component.provide(Shell, [Theme, Sidebar, layer])`.
+export const App = Shell.pipe(Component.provide([Sidebar]))
 
-// Supply required or derived props with [Provider, (props, model) => providerProps].
+// Supply required or derived props with { provider, props: (props, model) => providerProps }.
 // The function receives the host's props and Model. Session requires a user,
 // so listing Session alone is a type error.
 export const Session = Component.define({
@@ -123,11 +123,11 @@ const SignedInShell = Html.component({
 // when its props change. `Session` keeps its Model when its props change;
 // a new user changes its shared value and re-renders its readers.
 // A function that throws fails the host.
-// `withProviders(component, providers)` infers the parameters; in a
-// pipe, annotate them: `(props: { readonly user: string }) => ...`.
-export const SignedInApp = Component.withProviders(SignedInShell, [
+// `provide(component, list)` infers the parameters; in a pipe, annotate
+// them: `(props: { readonly user: string }) => ...`.
+export const SignedInApp = Component.provide(SignedInShell, [
   Sidebar,
-  [Session, (props) => ({ user: props.user })]
+  { provider: Session, props: (props) => ({ user: props.user }) }
 ])
 
 // A provider lives as long as its host, the mount for a root. It isn't dropped
