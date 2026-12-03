@@ -62,6 +62,8 @@ describe("SemVer", () => {
     deepStrictEqual(version.prerelease, ["beta", 2])
     assertTrue(Equal.equals(version, $("1.0.0-beta.2+001")))
     strictEqual(fmt(SemVer.make({ ...version, patch: 1, prerelease: [] })), "1.0.1+001")
+    const emptyIterator = Object.assign(["rc"], { [Symbol.iterator]: () => [].values() })
+    deepStrictEqual(SemVer.make({ major: 1, minor: 0, patch: 0, prerelease: emptyIterator }).prerelease, ["rc"])
     for (
       const components of [
         { major: -1, minor: 0, patch: 0 },
@@ -69,7 +71,10 @@ describe("SemVer", () => {
         { major: 0, minor: 0, patch: Number.MAX_SAFE_INTEGER + 1 },
         { major: 0, minor: 0, patch: 0, prerelease: ["01"] },
         { major: 0, minor: 0, patch: 0, prerelease: ["a.b"] },
-        { major: 0, minor: 0, patch: 0, build: [""] }
+        { major: 0, minor: 0, patch: 0, build: [""] },
+        { major: 0, minor: 0, patch: 0, prerelease: new globalThis.Array<string>(1) },
+        { major: 0, minor: 0, patch: 0, build: new globalThis.Array<string>(1) },
+        { major: 0, minor: 0, patch: 0, prerelease: "rc" as any }
       ]
     ) {
       throws(() => SemVer.make(components), (error) => {
@@ -92,6 +97,8 @@ describe("SemVer", () => {
     assertFalse(SemVer.isSemVer({ major: 1, minor: 2, patch: 3, prerelease: [], build: [] }))
     assertTrue(SemVer.isPrerelease($("1.2.3-0")))
     assertFalse(SemVer.isPrerelease($("1.2.3+build")))
+    assertTrue(SemVer.isRelease($("1.2.3+build")))
+    assertFalse(SemVer.isRelease($("1.2.3-0")))
     assertTrue(SemVer.hasBuild($("1.2.3+build")))
     assertFalse(SemVer.hasBuild($("1.2.3-0")))
     assertTrue(SemVer.isInitialDevelopment($("0.9.9")))
@@ -141,6 +148,8 @@ describe("SemVer", () => {
     strictEqual(fmt(SemVer.release($("1.2.3-rc.1+b"))), "1.2.3")
     throws(() => SemVer.withPrerelease($("1.2.3"), ["01"]))
     throws(() => SemVer.withBuild($("1.2.3"), ["a.b"]))
+    throws(() => SemVer.withPrerelease($("1.2.3"), new globalThis.Array<string>(1)))
+    throws(() => SemVer.withBuild($("1.2.3"), new globalThis.Array<string>(1)))
   })
 
   it("bump follows npm semantics", () => {
