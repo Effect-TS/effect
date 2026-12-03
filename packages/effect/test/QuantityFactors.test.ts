@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
 import { assertFalse, assertTrue, strictEqual } from "@effect/vitest/utils"
-import { BigDecimal, Dimension, Equal, Option, Quantity, Result, Schema } from "effect"
+import { BigDecimal, Dimension, Equal, Option, Quantity, QuantitySI, Result, Schema } from "effect"
 import * as fc from "fast-check"
 import { assertUndefined, defined } from "./utils/outcome.ts"
 
@@ -400,7 +400,9 @@ describe("Quantity reads what people write, and nothing ambiguous", () => {
         fc.integer({ min: 2, max: 99 }),
         fc.constantFrom(...characters),
         (w, n, d, [c, cn, cd]) => {
-          same(`${w} ${n}/${d} h`, `${w * d + n}/${d} h`)
+          // a whole part before a proper fraction only (`10 000/3` grouped by spaces is no mixed number)
+          if (n < d) same(`${w} ${n}/${d} h`, `${w * d + n}/${d} h`)
+          else assertFalse(ok(`${w} ${n}/${d} h`, fractions), `${w} ${n}/${d} h`)
           same(`${w}${c} h`, `${w * cd + cn}/${cd} h`)
           same(`-${w}${c} h`, `-${w * cd + cn}/${cd} h`)
         }
@@ -434,5 +436,16 @@ describe("Quantity reads what people write, and nothing ambiguous", () => {
     strictEqual(Result.getOrThrow(Quantity.encode(Quantity.decodeUnsafe("5 μm", lenient), V)), "5 µm")
     same("–5 m", "-5 m", lenient)
     assertFalse(ok("–5 m", strict))
+  })
+
+  it("reads a whole part only before a proper fraction: digits grouped by spaces are no mixed number", () => {
+    const fr = Quantity.codec(QuantitySI.vocabulary, { ...Quantity.notations.fr, fractions: true })
+    for (const input of ["10 000/3 m", "2 500/3 m", "1 5/3 m", "1 0/3 m"]) {
+      assertTrue(Result.isFailure(Quantity.decode(input, fr)), input)
+    }
+    assertTrue(
+      Equal.equals(Quantity.decodeUnsafe("1 1/2 m", fr), Quantity.decodeUnsafe("1.5 m", QuantitySI.vocabulary))
+    )
+    strictEqual(Quantity.format(Quantity.decodeUnsafe("10000/3 m", fr)), "10000 m×1/3")
   })
 })

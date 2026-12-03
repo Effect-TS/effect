@@ -2577,6 +2577,10 @@ const readFraction = (lexicon: Lexicon, input: string): Quantity | undefined => 
   const vulgar = character === undefined ? undefined : vulgarFractions.get(character)!
   const d = BigInt(vulgar === undefined ? denominatorText : vulgar[1])
   if (d === BigInt(0)) return invalid(`a zero denominator in ${JSON.stringify(input)}`)
+  // After a whole part, a proper fraction only: `10 000/3` grouped by spaces is no `10 0/3`
+  if (whole !== undefined && vulgar === undefined && (n.charCodeAt(0) === 48 || BigInt(n) >= d)) {
+    return invalid(`a whole part before an improper fraction in ${JSON.stringify(input)}`)
+  }
   const numerator = BigInt(whole ?? 0) * d + BigInt(vulgar === undefined ? n : vulgar[0])
   const q = readSingle(lexicon, sign + numerator + rest) as QuantityImpl
   const unit = q.unit as UnitImpl
