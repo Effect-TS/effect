@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		2F1A98C88FD49D7D804AD27D /* libPods-EffectUi-macOS.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F332A6EDBD555E5A798CA955 /* libPods-EffectUi-macOS.a */; };
 		5142014D2437B4B30078DB4F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5142014C2437B4B30078DB4F /* AppDelegate.swift */; };
+		E1F0A0012F00000000000002 /* AppBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1F0A0012F00000000000001 /* AppBadge.swift */; };
 		514201522437B4B40078DB4F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 514201512437B4B40078DB4F /* Assets.xcassets */; };
 		577214AA65387806F5066709 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 21E25A188419C5B3026AC268 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
@@ -18,6 +19,7 @@
 		21E25A188419C5B3026AC268 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		514201492437B4B30078DB4F /* EffectUi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EffectUi.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5142014C2437B4B30078DB4F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		E1F0A0012F00000000000001 /* AppBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBadge.swift; sourceTree = "<group>"; };
 		514201512437B4B40078DB4F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		514201562437B4B40078DB4F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		514201592437B4B40078DB4F /* EffectUi.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = EffectUi.entitlements; sourceTree = "<group>"; };
@@ -61,6 +63,7 @@
 			isa = PBXGroup;
 			children = (
 				5142014C2437B4B30078DB4F /* AppDelegate.swift */,
+				E1F0A0012F00000000000001 /* AppBadge.swift */,
 				514201512437B4B40078DB4F /* Assets.xcassets */,
 				514201562437B4B40078DB4F /* Info.plist */,
 				514201592437B4B40078DB4F /* EffectUi.entitlements */,
@@ -258,6 +261,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5142014D2437B4B30078DB4F /* AppDelegate.swift in Sources */,
+				E1F0A0012F00000000000002 /* AppBadge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

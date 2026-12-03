@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Effect UI Native",
+    "name": "Effect UI Example",
     "slug": "effect-ui-native",
     "scheme": "effect-ui",
     "version": "1.0.0",
@@ -9,7 +9,8 @@
     "newArchEnabled": true,
     "plugins": [
       "./plugins/withWorkspaceSources.cjs",
-      "./plugins/withPointerEvents.cjs"
+      "./plugins/withPointerEvents.cjs",
+      "./plugins/withAppBadge.cjs"
     ],
     "android": {
       "package": "dev.effect.ui.example"

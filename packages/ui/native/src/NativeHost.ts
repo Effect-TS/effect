@@ -359,6 +359,7 @@ export const make = (options: Options): {
     }
     pending = undefined
     n.kidsChanged = false
+    if (n.kind.children?.(view) === false) return n.shadow = shadow
     const textual = n.kind.text === true
     if (n.lead !== undefined) appendChild(shadow, build(n.lead, n.tag))
     for (let k = n.first; k !== undefined; k = k.next) {

@@ -252,6 +252,12 @@ static char EffectUIHostFlavorKey;
   BOOL _needsMeasure;
 }
 
+// Register the kit's own views, such as `Glass`, before React Native starts.
++ (void)load
+{
+  [EffectUIKit registerViews];
+}
+
 + (void)installName:(NSString *)name props:(NSArray<NSString *> *)props
 {
   NSString *className = [@"EffectUIHost_" stringByAppendingString:name];
@@ -371,6 +377,12 @@ static char EffectUIHostFlavorKey;
   }
   _reported = size;
   _state->updateState(HostState{static_cast<Float>(size.width), static_cast<Float>(size.height)});
+}
+
+- (void)handleCommand:(const NSString *)commandName args:(const NSArray *)args
+{
+  [_slot command:(NSString *)commandName args:(NSArray *)args];
+  [super handleCommand:commandName args:args];
 }
 
 - (void)emit:(NSString *)name payload:(NSDictionary<NSString *, id> *)payload
