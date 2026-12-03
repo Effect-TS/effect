@@ -67,9 +67,10 @@
  * `WRANGLER_BUILD_CONDITIONS=workerd,worker,browser,production`, which
  * replaces Wrangler's default list, so keep its three defaults.
  *
- * The server build leaves `effect` to Node, so start the built server with
- * `NODE_ENV=production` to render what the production client renders.
- * `vite build` sets it for the prerender.
+ * By default the server build leaves `effect` to Node, which doesn't set the
+ * condition, so start the built server with `NODE_ENV=production` to render
+ * what the production client renders. `vite build` sets it for the
+ * prerender.
  *
  * **Gotchas**
  *
