@@ -25,6 +25,7 @@
 {"text":"","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"m","codec":"plain","features":["lenient"],"expect":null}
 {"text":"m","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"m","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -52,6 +53,7 @@
 {"text":"m","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"m","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"m","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"m","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"٥ m","codec":"plain","features":["lenient"],"expect":null}
 {"text":"٥ m","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"٥ m","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -79,6 +81,7 @@
 {"text":"٥ m","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"٥ m","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"٥ m","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"٥ m","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"５ m","codec":"plain","features":["lenient"],"expect":null}
 {"text":"５ m","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"５ m","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -106,3 +109,4 @@
 {"text":"５ m","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"５ m","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"５ m","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"５ m","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}

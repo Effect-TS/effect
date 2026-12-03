@@ -324,5 +324,34 @@
       }
     },
     "valid": false
+  },
+  "compactWhole": {
+    "features": [
+      "lenient",
+      "precision",
+      "unit-choice"
+    ],
+    "options": {
+      "unit": "compact",
+      "precision": {
+        "scale": 0,
+        "mode": "half-even"
+      }
+    }
+  },
+  "compactTens": {
+    "features": [
+      "lenient",
+      "precision",
+      "unit-choice"
+    ],
+    "options": {
+      "unit": "compact",
+      "precision": {
+        "scale": -1,
+        "mode": "half-even"
+      }
+    },
+    "valid": false
   }
 }

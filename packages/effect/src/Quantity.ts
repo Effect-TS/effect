@@ -1972,6 +1972,11 @@ const buildCodec = (lexicon: Lexicon, options: CodecOptions): Lexicon => {
     if (minimum !== undefined && !(Number.isSafeInteger(minimum) && minimum <= precision.scale)) {
       fail(`the minimum number of decimals ${minimum} must be an integer of at most ${precision.scale}`)
     }
+    // A compact unit holds an amount of at least one: rounded to tens or coarser it may become zero, written in the
+    // base unit, where it is no longer zero: no unit would write the value the same way twice
+    if (notation.unit === "compact" && precision.scale < 0) {
+      fail(`a compact unit rounds to whole units or finer, not to a precision of scale ${precision.scale}`)
+    }
   }
   const precision = notation.precision
   if (isPrecision(precision)) checkPrecision(precision)
@@ -3185,9 +3190,13 @@ let strippedDigits: Digits = 0
 // Removes the trailing zeros of `d × 10^e`, leaving the digits in `strippedDigits`
 const strip = (d: Digits, e: number): number => {
   if (typeof d === "bigint") {
-    while (d !== BigInt(0) && d % BigInt(10) === BigInt(0)) {
-      d = d / BigInt(10)
-      e++
+    // The zeros counted in its decimal text, read once: dividing by ten zero by zero costs the square of the digits
+    if (d % BigInt(10) === BigInt(0) && d !== BigInt(0)) {
+      const text = d.toString()
+      let end = text.length
+      while (text.charCodeAt(end - 1) === 48) end--
+      e += text.length - end
+      d = BigInt(text.slice(0, end))
     }
     d = demote(d)
   }
@@ -3907,13 +3916,15 @@ export const pow: {
     }
     if (n < 0 && signDigits(self.digits) === 0) return "division-by-zero"
     const k = Math.abs(n)
-    const exponent = self.exponent * k
-    if (!Number.isSafeInteger(exponent)) return "out-of-range"
     // An exact power past a million digits is out of range, not computed for seconds
-    if (k > 1 && magnitudeLog(self.digits) * k > maximumShift) return "out-of-range"
+    // Its trailing zeros go to the exponent first: `10^k` is one digit, not k + 1
+    const baseExponent = strip(self.digits, self.exponent)
+    const exponent = baseExponent * k
+    if (!Number.isSafeInteger(exponent)) return "out-of-range"
+    if (k > 1 && magnitudeLog(strippedDigits) * k > maximumShift) return "out-of-range"
     // Square and multiply: about log2(k) products of digits
     let digits: Digits = 1
-    let base: Digits = self.digits
+    let base: Digits = strippedDigits
     for (let e = k; e > 0; e = Math.floor(e / 2)) {
       if (e % 2 === 1) digits = multiplyDigits(digits, base)
       if (e > 1) base = multiplyDigits(base, base)
@@ -5394,21 +5405,34 @@ export const toCompact: {
 const compactUnit = (lexicon: Lexicon, self: QuantityImpl): Unit | undefined => {
   // Zero has no magnitude to fit: written in its base unit (`0 m`, not `0 nm`)
   if (signDigits(self.digits) === 0) return undefined
+  const unit = self.unit as UnitImpl
+  // A unit with no family in the vocabulary (`kWh/km`) is written in its base unit and read back in it: the compact
+  // unit is chosen in the base unit's family (`N`, `kN`), as it will be once read back
+  return compactIn(lexicon, self, unit.numerator, unit.denominator) ??
+    (unit.numerator === BigInt(1) && unit.denominator === BigInt(1)
+      ? undefined
+      : compactIn(lexicon, self, BigInt(1), BigInt(1)))
+}
+
+// The compact unit of `self` among the vocabulary's units of factor `numerator / denominator × 10^k`
+const compactIn = (lexicon: Lexicon, self: QuantityImpl, numerator: bigint, denominator: bigint): Unit | undefined => {
   const magnitude = unchecked(self.unit, absDigits(self.digits), self.exponent) as QuantityImpl
   let best: QuantityImpl | undefined
   let smallest: QuantityImpl | undefined
   for (const [, unit] of lexicon.names) {
     if (!Dimension.Equivalence(unit.dimension, self.unit.dimension)) continue
     const impl = unit as UnitImpl
-    // Only the quantity's prefixes: units that differ from its own by a power of ten, so compacting never
-    // changes the system of units (metres stay metric, feet imperial) and is always exact
-    if (
-      impl.numerator !== (self.unit as UnitImpl).numerator || impl.denominator !== (self.unit as UnitImpl).denominator
-    ) {
-      continue
-    }
+    // Only one family's prefixes: units that differ by a power of ten, so compacting never changes the system of
+    // units (metres stay metric, feet imperial) and is always exact
+    if (impl.numerator !== numerator || impl.denominator !== denominator) continue
     // One of the unit, compared by value
     const one = unchecked(unit, 1, 0) as QuantityImpl
+    if (smallest === undefined || compareValues(one, smallest) < 0) smallest = one
+    if ((best === undefined || compareValues(one, best) > 0) && compareValues(magnitude, one) >= 0) best = one
+  }
+  // The base unit is of its own family, written in its dimension's normal form when no symbol names it (`m^3`)
+  if (numerator === BigInt(1) && denominator === BigInt(1)) {
+    const one = unchecked(uncheckedUnit(self.unit.dimension, 0), 1, 0) as QuantityImpl
     if (smallest === undefined || compareValues(one, smallest) < 0) smallest = one
     if ((best === undefined || compareValues(one, best) > 0) && compareValues(magnitude, one) >= 0) best = one
   }
@@ -5789,7 +5813,27 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
   }
   const usual = !before && !parentheses
   return (self) => {
-    const chosen = unitOf(self)
+    let chosen = unitOf(self)
+    // A compact unit is the compact unit of the amount written, rounded: `999.6 m` to no decimals is `1 km`, not
+    // `1000 m`, which would be written `1 km` once read back; an amount rounded to zero goes to the base unit
+    // A precision counts decimals of the unit written, so another unit rounds anew: chosen again until the unit
+    // is the compact unit of its own rounded amount (6.05 mm to tens is 10 mm, then 0.605 cm to tens is 0 cm, then 0 m)
+    if (choice === "compact") {
+      const precision = precisionFor(notation, chosen.dimension)
+      // At most two steps: a compact amount is at least one, and stays so rounded to a scale of zero or more
+      for (let step = 0; precision !== undefined && step < 3; step++) {
+        const rounded = unchecked(
+          chosen,
+          roundedIn(self, chosen as UnitImpl, precision.scale, precision.mode),
+          -precision.scale
+        )
+        const again = signDigits((rounded as QuantityImpl).digits) === 0
+          ? uncheckedUnit(chosen.dimension, 0)
+          : compactUnit(lexicon, rounded as QuantityImpl) ?? uncheckedUnit(chosen.dimension, 0)
+        if ((again as UnitImpl).scale === (chosen as UnitImpl).scale) break
+        chosen = again
+      }
+    }
     let entry = resolved.get(chosen)
     if (entry === undefined) {
       const [unit, token] = resolveUnit(lexicon, chosen)

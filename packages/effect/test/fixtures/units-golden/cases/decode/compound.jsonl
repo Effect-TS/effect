@@ -25,6 +25,7 @@
 {"text":"1 h 30 min","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"1 h 30 min","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"1 h 30 min","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"1 h 30 min","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"1 h 59 min","codec":"plain","features":["lenient"],"expect":null}
 {"text":"1 h 59 min","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"1 h 59 min","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -52,6 +53,7 @@
 {"text":"1 h 59 min","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"1 h 59 min","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"1 h 59 min","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"1 h 59 min","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"1 km 200 m","codec":"plain","features":["lenient"],"expect":null}
 {"text":"1 km 200 m","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"1 km 200 m","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -79,6 +81,7 @@
 {"text":"1 km 200 m","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"1 km 200 m","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"1 km 200 m","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"1 km 200 m","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"1 h -30 min","codec":"plain","features":["lenient"],"expect":null}
 {"text":"1 h -30 min","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"1 h -30 min","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -106,6 +109,7 @@
 {"text":"1 h -30 min","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"1 h -30 min","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"1 h -30 min","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"1 h -30 min","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"1 h 30.5 min","codec":"plain","features":["lenient"],"expect":null}
 {"text":"1 h 30.5 min","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"1 h 30.5 min","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -133,6 +137,7 @@
 {"text":"1 h 30.5 min","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"1 h 30.5 min","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"1 h 30.5 min","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"1 h 30.5 min","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"1 h 70 min","codec":"plain","features":["lenient"],"expect":null}
 {"text":"1 h 70 min","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"1 h 70 min","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -160,6 +165,7 @@
 {"text":"1 h 70 min","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"1 h 70 min","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"1 h 70 min","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"1 h 70 min","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"1 m 2 s","codec":"plain","features":["lenient"],"expect":null}
 {"text":"1 m 2 s","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"1 m 2 s","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -187,6 +193,7 @@
 {"text":"1 m 2 s","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"1 m 2 s","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"1 m 2 s","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"1 m 2 s","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"1 m s 30 min","codec":"plain","features":["lenient"],"expect":null}
 {"text":"1 m s 30 min","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"1 m s 30 min","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -214,6 +221,7 @@
 {"text":"1 m s 30 min","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"1 m s 30 min","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"1 m s 30 min","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"1 m s 30 min","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"1 h 30 min s","codec":"plain","features":["lenient"],"expect":null}
 {"text":"1 h 30 min s","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"1 h 30 min s","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -241,6 +249,7 @@
 {"text":"1 h 30 min s","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"1 h 30 min s","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"1 h 30 min s","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"1 h 30 min s","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"1 km 200 m s","codec":"plain","features":["lenient"],"expect":null}
 {"text":"1 km 200 m s","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"1 km 200 m s","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -268,6 +277,7 @@
 {"text":"1 km 200 m s","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"1 km 200 m s","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"1 km 200 m s","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"1 km 200 m s","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"1 h 30 s min","codec":"plain","features":["lenient"],"expect":null}
 {"text":"1 h 30 s min","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"1 h 30 s min","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -295,3 +305,4 @@
 {"text":"1 h 30 s min","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"1 h 30 s min","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"1 h 30 s min","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"1 h 30 s min","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}

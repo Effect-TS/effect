@@ -17660,11 +17660,29 @@ export const QuantityFromAmount = <D extends Dimension_.Exponents>(
                 options
               )
             )
-            : Effect.succeed(BigDecimal_.format(converted.amount))
+            : encodedAmount(quantity, converted.amount, options)
         }
       })
     )
   ) as any
+// An amount's text, or a failure when the decoder would refuse it (`BigDecimal.fromString` reads exponents in a
+// narrower range than `BigDecimal.format` writes): a writer never writes what its reader refuses
+const encodedAmount = (
+  quantity: Quantity_.Quantity,
+  amount: BigDecimal_.BigDecimal,
+  options: SchemaAST.ParseOptions
+) => {
+  const text = BigDecimal_.format(amount)
+  return Option_.isSome(BigDecimal_.fromString(text))
+    ? Effect.succeed(text)
+    : Effect.fail(
+      new SchemaIssue.InvalidValue(
+        { message: `${Quantity_.format(quantity)}: its amount ${text} would not be read back` },
+        quantity,
+        options
+      )
+    )
+}
 // Quantities a codec writes: amounts in units of its own symbols, one or two raised to powers from -3 to 3, kept
 // when the codec writes them (a unit with no finite decimal for the amount, or none the codec can name, is left out)
 const codecQuantityArbitrary = (codec: Quantity_.Codec) => {

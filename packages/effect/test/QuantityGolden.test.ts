@@ -107,6 +107,22 @@ describe("Quantity against the units-golden dataset", () => {
     })
   }
 
+  it("reads back every text it writes, and writes it again the same: fixed points", () => {
+    const wrong: Array<string> = []
+    for (const [, cases] of caseFiles("encode")) {
+      for (const { quantity, codec: name, expect: text } of cases) {
+        if (text === null) continue
+        const codec = codecs.get(name)!
+        const back = Quantity.decode(text, codec)
+        const again = Result.isSuccess(back) ? Quantity.encode(back.success, codec) : undefined
+        if (again === undefined || !Result.isSuccess(again) || again.success !== text) {
+          wrong.push(`${name} ${JSON.stringify(quantity)}: ${JSON.stringify(text)} is not a fixed point`)
+        }
+      }
+    }
+    deepStrictEqual(wrong, [])
+  })
+
   it("keeps within the complexity bounds of cases/complexity.jsonl", () => {
     const plain = codecs.get("plain")!
     const over: Array<string> = []

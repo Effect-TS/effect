@@ -250,3 +250,46 @@ describe("Quantity under attack, round 4", () => {
     assertTrue(Result.isSuccess(Quantity.makeVocabulary({ L: { "é": 0, "Å": 1 } })))
   })
 })
+
+describe("Quantity under attack, round 5", () => {
+  const L = Quantity.vocabulary({ m: { km: 3, mm: -3 }, N: { kN: 3 }, J: { kWh: "3600000" } })
+  const unit = (s: string) => Result.getOrThrow(Quantity.parseUnit(s, L))
+  const q = (amount: string, s: string) => Quantity.make(BigDecimal.fromStringUnsafe(amount), unit(s))
+
+  it("schema amounts are written only when they read back", () => {
+    const schema = Schema.QuantityFromAmount(unit("m"))
+    const far = Quantity.make(BigDecimal.make(7n, 400000), unit("m"))
+    assertTrue(Result.isFailure(Result.try(() => Schema.encodeSync(schema)(far))))
+    deepStrictEqualText(Schema.encodeSync(schema)(q("1.5", "m")), "1.5")
+  })
+
+  it("powers of amounts with trailing zeros stay small, and later operations fast", () => {
+    const r = fast("pow", () => Quantity.pow(q("10", "m"), 1_000_000))
+    assertTrue(Quantity.isDefined(r))
+    if (Quantity.isDefined(r)) {
+      fast("format", () => Quantity.format(r))
+      fast("sum", () => Quantity.sum(r, r))
+    }
+    const huge = Quantity.make(BigDecimal.make(10n ** 100000n, 0), unit("m"))
+    fast("format of a long amount", () => Quantity.format(huge))
+  })
+
+  it("compact units are the compact units of the amounts written: fixed points", () => {
+    const whole = Result.getOrThrow(
+      Quantity.makeCodec(L, { unit: "compact", precision: { scale: 0, mode: "half-even" } })
+    )
+    deepStrictEqualText(Result.getOrThrow(Quantity.encode(q("999.6", "m"), whole)), "1 km")
+    deepStrictEqualText(Result.getOrThrow(Quantity.encode(q("0.0004", "mm"), whole)), "0 m")
+    const compact = Result.getOrThrow(Quantity.makeCodec(L, { unit: "compact" }))
+    const perKm = Result.getOrThrow(Quantity.decode("12 kWh/km", compact))
+    const written = Result.getOrThrow(Quantity.encode(perKm, compact))
+    const again = Result.getOrThrow(Quantity.encode(Result.getOrThrow(Quantity.decode(written, compact)), compact))
+    deepStrictEqualText(again, written)
+    const tens = Quantity.makeCodec(L, { unit: "compact", precision: { scale: -1, mode: "half-even" } })
+    assertTrue(Result.isFailure(tens))
+  })
+})
+
+function deepStrictEqualText(a: string, b: string) {
+  assertTrue(a === b, `${JSON.stringify(a)} !== ${JSON.stringify(b)}`)
+}

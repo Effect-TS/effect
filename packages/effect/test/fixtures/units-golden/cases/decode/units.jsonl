@@ -25,6 +25,7 @@
 {"text":"90 km/h","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m·s^-1","value":"25"}}
 {"text":"90 km/h","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m·s^-1","value":"25"}}
 {"text":"90 km/h","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":{"dimension":"m·s^-1","value":"25"}}
 {"text":"5 m x","codec":"plain","features":["lenient"],"expect":null}
 {"text":"5 m x","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"5 m x","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -52,6 +53,7 @@
 {"text":"5 m x","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"5 m x","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"5 m x","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 m x","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"5 m^2","codec":"plain","features":["lenient"],"expect":{"dimension":"m^2","value":"5"}}
 {"text":"5 m^2","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
 {"text":"5 m^2","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
@@ -79,6 +81,7 @@
 {"text":"5 m^2","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m^2","value":"5"}}
 {"text":"5 m^2","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m^2","value":"5"}}
 {"text":"5 m^2","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":{"dimension":"m^2","value":"5"}}
 {"text":"5 m²","codec":"plain","features":["lenient"],"expect":{"dimension":"m^2","value":"5"}}
 {"text":"5 m²","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
 {"text":"5 m²","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
@@ -106,6 +109,7 @@
 {"text":"5 m²","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m^2","value":"5"}}
 {"text":"5 m²","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m^2","value":"5"}}
 {"text":"5 m²","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":{"dimension":"m^2","value":"5"}}
 {"text":"5 m⁻¹","codec":"plain","features":["lenient"],"expect":{"dimension":"m^-1","value":"5"}}
 {"text":"5 m⁻¹","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m^-1","value":"5"}}
 {"text":"5 m⁻¹","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m^-1","value":"5"}}
@@ -133,6 +137,7 @@
 {"text":"5 m⁻¹","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m^-1","value":"5"}}
 {"text":"5 m⁻¹","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m^-1","value":"5"}}
 {"text":"5 m⁻¹","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":{"dimension":"m^-1","value":"5"}}
 {"text":"5 s⁻","codec":"plain","features":["lenient"],"expect":null}
 {"text":"5 s⁻","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"5 s⁻","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -160,6 +165,7 @@
 {"text":"5 s⁻","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"5 s⁻","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"5 s⁻","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 s⁻","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"5 m²⁻","codec":"plain","features":["lenient"],"expect":null}
 {"text":"5 m²⁻","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"5 m²⁻","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -187,6 +193,7 @@
 {"text":"5 m²⁻","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"5 m²⁻","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"5 m²⁻","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 m²⁻","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"5 m^-","codec":"plain","features":["lenient"],"expect":null}
 {"text":"5 m^-","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"5 m^-","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -214,6 +221,7 @@
 {"text":"5 m^-","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"5 m^-","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"5 m^-","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 m^-","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"5 m^1001","codec":"plain","features":["lenient"],"expect":null}
 {"text":"5 m^1001","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"5 m^1001","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -241,6 +249,7 @@
 {"text":"5 m^1001","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"5 m^1001","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"5 m^1001","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 m^1001","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"5 km/h^2","codec":"plain","features":["lenient"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
 {"text":"5 km/h^2","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
 {"text":"5 km/h^2","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
@@ -268,6 +277,7 @@
 {"text":"5 km/h^2","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
 {"text":"5 km/h^2","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
 {"text":"5 km/h^2","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
 {"text":"5 km/h²","codec":"plain","features":["lenient"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
 {"text":"5 km/h²","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
 {"text":"5 km/h²","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
@@ -295,6 +305,7 @@
 {"text":"5 km/h²","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
 {"text":"5 km/h²","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
 {"text":"5 km/h²","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
 {"text":"5 kg·m/s^2","codec":"plain","features":["lenient"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
 {"text":"5 kg·m/s^2","codec":"en","features":["lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
 {"text":"5 kg·m/s^2","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
@@ -322,6 +333,7 @@
 {"text":"5 kg·m/s^2","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
 {"text":"5 kg·m/s^2","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
 {"text":"5 kg·m/s^2","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
 {"text":"5 kg*m/s^2","codec":"plain","features":["lenient"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
 {"text":"5 kg*m/s^2","codec":"en","features":["lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
 {"text":"5 kg*m/s^2","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
@@ -349,6 +361,7 @@
 {"text":"5 kg*m/s^2","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
 {"text":"5 kg*m/s^2","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
 {"text":"5 kg*m/s^2","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
 {"text":"5 m/s/s","codec":"plain","features":["lenient"],"expect":null}
 {"text":"5 m/s/s","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"5 m/s/s","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -376,6 +389,7 @@
 {"text":"5 m/s/s","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"5 m/s/s","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"5 m/s/s","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 m/s/s","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"5 m·s^-2","codec":"plain","features":["lenient"],"expect":{"dimension":"m·s^-2","value":"5"}}
 {"text":"5 m·s^-2","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"5"}}
 {"text":"5 m·s^-2","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"5"}}
@@ -403,6 +417,7 @@
 {"text":"5 m·s^-2","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m·s^-2","value":"5"}}
 {"text":"5 m·s^-2","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m·s^-2","value":"5"}}
 {"text":"5 m·s^-2","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":{"dimension":"m·s^-2","value":"5"}}
 {"text":"5 J/N","codec":"plain","features":["lenient"],"expect":{"dimension":"m","value":"5"}}
 {"text":"5 J/N","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m","value":"5"}}
 {"text":"5 J/N","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m","value":"5"}}
@@ -430,6 +445,7 @@
 {"text":"5 J/N","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m","value":"5"}}
 {"text":"5 J/N","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m","value":"5"}}
 {"text":"5 J/N","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":{"dimension":"m","value":"5"}}
 {"text":"5 N m","codec":"plain","features":["lenient"],"expect":null}
 {"text":"5 N m","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"5 N m","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -457,6 +473,7 @@
 {"text":"5 N m","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"5 N m","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"5 N m","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 N m","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"5 m s","codec":"plain","features":["lenient"],"expect":null}
 {"text":"5 m s","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"5 m s","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -484,6 +501,7 @@
 {"text":"5 m s","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"5 m s","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"5 m s","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 m s","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"5 kg m/s^2","codec":"plain","features":["lenient"],"expect":null}
 {"text":"5 kg m/s^2","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"5 kg m/s^2","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -511,6 +529,7 @@
 {"text":"5 kg m/s^2","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"5 kg m/s^2","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"5 kg m/s^2","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 kg m/s^2","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"5 mi/h","codec":"plain","features":["lenient"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
 {"text":"5 mi/h","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
 {"text":"5 mi/h","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
@@ -538,6 +557,7 @@
 {"text":"5 mi/h","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
 {"text":"5 mi/h","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
 {"text":"5 mi/h","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
 {"text":"5 k m","codec":"plain","features":["lenient"],"expect":null}
 {"text":"5 k m","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"5 k m","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -565,6 +585,7 @@
 {"text":"5 k m","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"5 k m","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"5 k m","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 k m","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"5 m^3/h","codec":"plain","features":["lenient"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
 {"text":"5 m^3/h","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
 {"text":"5 m^3/h","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
@@ -592,6 +613,7 @@
 {"text":"5 m^3/h","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
 {"text":"5 m^3/h","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
 {"text":"5 m^3/h","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
 {"text":"5 m^2^3","codec":"plain","features":["lenient"],"expect":null}
 {"text":"5 m^2^3","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"5 m^2^3","codec":"fr","features":["lenient","marks"],"expect":null}
@@ -619,6 +641,7 @@
 {"text":"5 m^2^3","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"5 m^2^3","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"5 m^2^3","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 m^2^3","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"1 234 m","codec":"plain","features":["lenient"],"expect":null}
 {"text":"1 234 m","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"1 234 m","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m","value":"1234"}}
@@ -646,6 +669,7 @@
 {"text":"1 234 m","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"1 234 m","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"1 234 m","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"1 234 m","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"1 234 m","codec":"plain","features":["lenient"],"expect":null}
 {"text":"1 234 m","codec":"en","features":["lenient","marks"],"expect":null}
 {"text":"1 234 m","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m","value":"1234"}}
@@ -673,6 +697,7 @@
 {"text":"1 234 m","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
 {"text":"1 234 m","codec":"short","features":["bounds","lenient"],"expect":null}
 {"text":"1 234 m","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"1 234 m","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":null}
 {"text":"5·10^3 m","codec":"plain","features":["lenient"],"expect":{"dimension":"m","value":"5000"}}
 {"text":"5·10^3 m","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m","value":"5000"}}
 {"text":"5·10^3 m","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m","value":"5000"}}
@@ -700,6 +725,7 @@
 {"text":"5·10^3 m","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m","value":"5000"}}
 {"text":"5·10^3 m","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m","value":"5000"}}
 {"text":"5·10^3 m","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5·10^3 m","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":{"dimension":"m","value":"5000"}}
 {"text":"5*10^3 m","codec":"plain","features":["lenient"],"expect":{"dimension":"m","value":"5000"}}
 {"text":"5*10^3 m","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m","value":"5000"}}
 {"text":"5*10^3 m","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m","value":"5000"}}
@@ -727,3 +753,4 @@
 {"text":"5*10^3 m","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m","value":"5000"}}
 {"text":"5*10^3 m","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m","value":"5000"}}
 {"text":"5*10^3 m","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5*10^3 m","codec":"compactWhole","features":["lenient","precision","unit-choice"],"expect":{"dimension":"m","value":"5000"}}
