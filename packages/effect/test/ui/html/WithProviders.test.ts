@@ -4,6 +4,7 @@ import { Context, Deferred, Effect, Fiber, Layer, Schema, SchemaGetter } from "e
 import { Command, Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import * as Kernel from "effect/ui/internal/kernel"
+import * as runtime from "effect/ui/internal/runtime"
 import * as sharedRun from "effect/ui/internal/sharedRun"
 import { Locator, Story, TestHost } from "effect/ui/testing"
 
@@ -395,18 +396,13 @@ describe("Component.withProviders", () => {
       const App = Html.component({ name: "App", model: Schema.Null, message: Schema.Never })
         .make({ init: () => null, update: ($) => $.model, view: (h) => h.p("app") })
         .pipe(Component.withProviders([First, Second]))
-      let host: Kernel.Instance | undefined
-      const runnable = App as unknown as { "~first": (this: unknown, inst: Kernel.Instance) => void }
-      const first = runnable["~first"]
-      runnable["~first"] = function(inst) {
-        host = inst
-        first.call(this, inst)
-      }
-      yield* TestHost.mount(App, {})
+      const testHost = yield* TestHost.TestHost
+      const root = yield* runtime.mount(App, {}, testHost.host.createElement("#app", {}))
+      const host = root.instance as unknown as Kernel.Instance
       yield* TestHost.settle
-      Kernel.close(host!.hosted![0]!)
-      assert.isUndefined(sharedRun.peek(host!, First.definition as never))
-      assert.deepStrictEqual(sharedRun.peek(host!, Second.definition as never), { value: 1 })
+      Kernel.close(host.hosted![0]!)
+      assert.isUndefined(sharedRun.peek(host, First.definition as never))
+      assert.deepStrictEqual(sharedRun.peek(host, Second.definition as never), { value: 1 })
     })))
 
   it.effect("starts the providers of a later call first, and throws for two with one name", () =>

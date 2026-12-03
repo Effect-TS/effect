@@ -211,9 +211,7 @@ export const first = (inst: Inst): void => {
     inst.owning = owning
     const owners = sharedOf(inst.tree).owners
     const prefix = readersPrefix(inst)
-    const at = owners.get(prefix)
-    if (at === undefined) owners.set(prefix, new Set([inst]))
-    else at.add(inst)
+    owners.set(prefix, (owners.get(prefix) ?? new Set()).add(inst))
     refresh(inst, undefined)
     if (saved?.collected !== undefined && !saved.held) due(inst)
   }
