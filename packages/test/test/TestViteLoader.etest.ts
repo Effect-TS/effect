@@ -2,7 +2,8 @@ import { assert } from "@effect/vitest"
 
 import * as NodeTestRunner from "@effect/platform-node/NodeTestRunner"
 import { TestViteLoader } from "@effect/test"
-import { Test, TestRunner } from "effect/testing"
+import { Layer } from "effect"
+import { Test, TestRunner, TestServices } from "effect/testing"
 import { fileURLToPath } from "node:url"
 
 const root = fileURLToPath(new URL("../fixtures/vite", import.meta.url))
@@ -11,8 +12,7 @@ export default Test.register(function*() {
   yield* Test.suite("TestViteLoader")(function*() {
     yield* Test.test({
       label: "loads test files with Vite's plugins and transforms, on threads and processes",
-      local: NodeTestRunner.layerThreads,
-      live: true
+      local: Layer.mergeAll(NodeTestRunner.layerThreads, TestServices.live)
     })(function*() {
       const loader = TestViteLoader.layer({ root })
       const summary = yield* TestRunner.run([
@@ -24,8 +24,7 @@ export default Test.register(function*() {
 
     yield* Test.test({
       label: "without it, the same file does not load",
-      local: NodeTestRunner.layerThreads,
-      live: true
+      local: Layer.mergeAll(NodeTestRunner.layerThreads, TestServices.live)
     })(
       function*() {
         const summary = yield* TestRunner.run([{ id: `${root}/greeting.spec.ts` }])

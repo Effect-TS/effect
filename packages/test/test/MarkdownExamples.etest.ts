@@ -9,7 +9,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as NodeTestRunner from "@effect/platform-node/NodeTestRunner"
 import { TestViteLoader } from "@effect/test"
 import { Cause, Effect, FileSystem, Layer, Path, Stream } from "effect"
-import { Test, TestConfig, TestDiscovery, type TestResult, TestRunner, TestState } from "effect/testing"
+import { Test, TestConfig, TestDiscovery, type TestResult, TestRunner, TestServices, TestState } from "effect/testing"
 import { readFile } from "node:fs/promises"
 import { basename } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -78,8 +78,7 @@ export default Test.register(function*() {
   yield* Test.suite("Markdown examples")(function*() {
     yield* Test.test({
       label: "a discovery lists the files with examples, and a loader makes each example a test",
-      local: Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads),
-      live: true
+      local: Layer.mergeAll(NodeServices.layer, NodeTestRunner.layerThreads, TestServices.live)
     })(function*() {
       const config = yield* TestConfig.decode({
         projects: [{

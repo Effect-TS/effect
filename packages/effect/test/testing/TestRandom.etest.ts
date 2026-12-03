@@ -2,7 +2,7 @@ import { assert } from "@effect/vitest"
 
 import { Effect, Exit, Random, Stream } from "effect"
 
-import { Test, TestAnnotation, type TestEvent, TestExecutor, TestRandom } from "effect/testing"
+import { Test, TestAnnotation, type TestEvent, TestExecutor, TestRandom, TestServices } from "effect/testing"
 
 // Runs a spec of one test and returns how it ended
 const endedOf = (spec: Test.Spec<never>) =>
@@ -67,7 +67,7 @@ export default Test.register(function*() {
       assert.deepStrictEqual(reseeded, fresh)
     })
 
-    yield* Test.test({ label: "live tests draw from the live generator", live: true })(function*() {
+    yield* Test.test({ label: "live tests draw from the live generator", local: TestServices.live })(function*() {
       const exit = yield* Effect.exit(TestRandom.seed)
       assert.isTrue(Exit.hasDies(exit))
     })

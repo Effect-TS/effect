@@ -439,8 +439,8 @@ export interface OutputEntry extends Schema.Schema.Type<typeof OutputEntry> {}
  * **Details**
  *
  * The `TestLogger` of the test services records it
- * (`TestServices.layer`). Logs are captured even when it runs live,
- * unless the test replaces the loggers itself. What a test writes to the
+ * (`TestServices.layer`). Logs are captured even when it runs on the live
+ * clock (`TestServices.live`), unless the test replaces the loggers itself. What a test writes to the
  * `Console` is not output: its `TestConsole` keeps it, for the test to check.
  *
  * @stability unstable

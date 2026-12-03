@@ -323,13 +323,9 @@ const recordedOf = (annotations: TestAnnotation.AnnotationMap, runs: Runs): Test
     runs.repeated
   )
 
-// The services of one run of a test, built for it alone, with the live
-// clock, console and random generator over them when `live`
-const buildServices = (run: RunState, live: boolean): Effect.Effect<Context.Context<never>, unknown, Scope.Scope> =>
-  Effect.gen(function*() {
-    const services = yield* Layer.build(Layer.fresh(run.services))
-    return live ? Context.merge(services, liveServices) : services
-  })
+// The services of one run of a test, built for it alone
+const buildServices = (run: RunState): Effect.Effect<Context.Context<never>, unknown, Scope.Scope> =>
+  Layer.build(Layer.fresh(run.services))
 
 // What the local layer of `config` provides, built with `context`
 const buildLocal = (
@@ -437,7 +433,7 @@ const runOnce = (
 ): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.scoped(withAfters((afters) =>
     Effect.gen(function*() {
-      const services = yield* buildServices(run, settings.live)
+      const services = yield* buildServices(run)
       let context = services
       for (let index = 0; index < path.length; index++) {
         context = Context.merge(context, shared[index])

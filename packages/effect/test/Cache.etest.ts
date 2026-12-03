@@ -2,7 +2,7 @@ import { assert } from "@effect/vitest"
 
 import { Cache, Config, Context, Data, Duration, Effect, Exit, Fiber, Layer, LogLevel, Option, Schema } from "effect"
 
-import { Test, TestClock, TestLogger } from "effect/testing"
+import { Test, TestClock, TestLogger, TestServices } from "effect/testing"
 
 class UserNotFound extends Data.TaggedError("UserNotFound")<{
   readonly id: number
@@ -170,7 +170,7 @@ export default Test.register(function*() {
       }
 
       // on the live clock, so it can be late: retried before it fails
-      yield* Test.test({ label: "expires in real time too", live: true, retries: 2 })(function*() {
+      yield* Test.test({ label: "expires in real time too", local: TestServices.live, retries: 2 })(function*() {
         const cache = yield* makeCache({ timeToLive: "20 millis" })
         yield* Cache.get(cache, 1)
         yield* Effect.sleep("40 millis")

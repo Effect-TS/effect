@@ -178,6 +178,22 @@ const emptyConfig: Config = {
  * ones: a test sees its test services, the shared track over them, and the
  * local track over both, so a local layer wins over any shared one.
  *
+ * Tests run with their test services, and shared work with the live clock,
+ * console and random generator, unless a layer provides others: a layer of
+ * `TestServices.live` runs what sees it on the live ones.
+ *
+ * - `local: TestServices.live`: the tests beneath run live, their hooks not.
+ * - `shared: TestServices.live`: the tests beneath and their hooks run live.
+ * - `Layer.provideMerge(Db.layer, TestServices.live)`: `Db` is built on the
+ *   live clock, and what sees the layer runs live too.
+ * - `Layer.provide(Db.layer, TestServices.live)`: only `Db` is built on the
+ *   live clock.
+ *
+ * A shared layer that provides a clock, a console or a random generator
+ * replaces those of every test beneath, which then share it: provide one a
+ * shared layer is built with by `Layer.provide`, not `Layer.provideMerge`, to
+ * keep it to that layer.
+ *
  * The nearest suite or test that sets a setting, `failing`, `ignore` or
  * `concurrency` wins; tags and layers add up, from the outermost.
  *
@@ -194,7 +210,6 @@ export interface Options<L extends Layer.Any = never, S extends Layer.Any = neve
   readonly shrinks?: number | undefined
   readonly size?: number | undefined
   readonly env?: Readonly<Record<string, string | null>> | undefined
-  readonly live?: boolean | undefined
   readonly seed?: number | undefined
   readonly failing?: boolean | undefined
   readonly ignore?: boolean | Effect.Effect<boolean, unknown> | undefined
@@ -225,7 +240,6 @@ const overridesOf = (options: Options<any, any>): TestSettings.Overrides => {
   if (options.shrinks !== undefined) overrides.shrinks = options.shrinks
   if (options.size !== undefined) overrides.size = options.size
   if (options.env !== undefined) overrides.env = options.env
-  if (options.live !== undefined) overrides.live = options.live
   if (options.seed !== undefined) overrides.seed = options.seed
   return overrides
 }

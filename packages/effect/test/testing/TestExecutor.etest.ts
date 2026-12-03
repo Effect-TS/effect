@@ -23,7 +23,8 @@ import {
   type TestEvent,
   TestExecutor,
   TestLogger,
-  type TestResult
+  type TestResult,
+  TestServices
 } from "effect/testing"
 
 const boom = new Error("boom")
@@ -208,24 +209,46 @@ export default Test.register(function*() {
         assert.deepStrictEqual(timestamps, [...timestamps].sort((a, b) => a - b))
       })
 
-      yield* Test.test("a live test runs with the live clock")(function*() {
-        const now = Test.test("is not at zero")(Effect.flatMap(
-          Effect.clockWith((clock) => Effect.succeed(clock.currentTimeMillisUnsafe())),
-          (millis) => millis > 0 ? Effect.void : Effect.fail(millis)
-        ))
-        const summary = yield* TestExecutor.run(
-          Test.suite({ label: "s", live: true })([Test.test("sleeps")(Effect.sleep("10 millis")), now])
-        )
-        assert.strictEqual(summary.passed, 2)
-      })
+      yield* Test.test("a local layer of the live services runs the tests beneath live, not their hooks")(
+        function*() {
+          const times: Array<string> = []
+          const now = (what: string) =>
+            Effect.flatMap(Clock.currentTimeMillis, (millis) => Effect.sync(() => times.push(`${what} ${millis > 0}`)))
+          const summary = yield* TestExecutor.run(
+            Test.suite({ label: "s", local: TestServices.live })([
+              Test.beforeEach(now("hook")),
+              Test.test("sleeps")(Effect.sleep("10 millis")),
+              Test.test("reads the clock")(now("test"))
+            ])
+          )
+          assert.strictEqual(summary.passed, 2)
+          assert.deepStrictEqual(times, ["hook false", "hook false", "test true"])
+        }
+      )
 
-      yield* Test.test("a live test runs its hooks with the live clock too")(function*() {
-        const times: Array<number> = []
-        const now = Effect.flatMap(Clock.currentTimeMillis, (millis) => Effect.sync(() => times.push(millis)))
-        const spec = Test.suite({ label: "s", live: true })([Test.beforeEach(now), Test.test("a")(Effect.void)])
-        const summary = yield* TestExecutor.run(spec)
-        assert.strictEqual(summary.passed, 1)
-        assert.isAbove(times[0], 0)
+      yield* Test.test("a shared layer of the live services runs the tests beneath and their hooks live")(
+        function*() {
+          const times: Array<string> = []
+          const now = (what: string) =>
+            Effect.flatMap(Clock.currentTimeMillis, (millis) => Effect.sync(() => times.push(`${what} ${millis > 0}`)))
+          const spec = Test.suite({ label: "s", shared: TestServices.live })([
+            Test.beforeEach(now("hook")),
+            Test.test("a")(now("test"))
+          ])
+          assert.strictEqual((yield* TestExecutor.run(spec)).passed, 1)
+          assert.deepStrictEqual(times, ["hook true", "test true"])
+        }
+      )
+
+      yield* Test.test("a test opts back out with a local layer of the test services")(function*() {
+        const live = Effect.map(Clock.currentTimeMillis, (millis) => millis > 0)
+        const seen: Array<boolean> = []
+        const spec = Test.suite({ label: "s", local: TestServices.live })([
+          Test.test("live")(Effect.map(live, (is) => seen.push(is))),
+          Test.test({ label: "not", local: TestServices.layer })(Effect.map(live, (is) => seen.push(is)))
+        ])
+        assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
+        assert.deepStrictEqual(seen, [true, false])
       })
 
       yield* Test.test("a failing before-hook fails every test it is on, running none of them")(function*() {
@@ -576,9 +599,9 @@ export default Test.register(function*() {
         assert.deepStrictEqual(outputOf(endedOf(events, "1")), ["Info b 0", "Info b 1", "Info b 2"])
       })
 
-      yield* Test.test("captures logs with Test.live too")(function*() {
+      yield* Test.test("captures logs on the live services too")(function*() {
         const events = yield* Stream.runCollect(
-          TestExecutor.stream(Test.test({ label: "a", live: true })(Effect.log("captured")))
+          TestExecutor.stream(Test.test({ label: "a", local: TestServices.live })(Effect.log("captured")))
         )
         assert.deepStrictEqual(outputOf(endedOf(events, "")), ["Info captured"])
       })

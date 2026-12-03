@@ -1,18 +1,17 @@
 /**
  * The services tests run with. The runner builds them for every run of every
  * test, so tests that run at once never share a clock, a console or a random
- * generator; specs do not provide them. A test runs with {@link live} ones
- * instead when its settings say so (`live: true`), and a dynamic suite makes
- * its tests with the live ones.
+ * generator; specs do not provide them. A layer of a spec that provides the
+ * {@link live} ones runs what sees it on them instead.
  *
  * **Example** (A suite on the live clock)
  *
  * ```ts
  * import { Effect } from "effect"
- * import { Test } from "effect/testing"
+ * import { Test, TestServices } from "effect/testing"
  *
  * export default Test.register(function*() {
- *   yield* Test.suite({ label: "waits for real", live: true })(function*() {
+ *   yield* Test.suite({ label: "waits for real", local: TestServices.live })(function*() {
  *     yield* Test.test("sleeps")(Effect.sleep("10 millis"))
  *   })
  * })
@@ -61,9 +60,9 @@ export const layer: Layer.Layer<TestServices> = Layer.mergeAll(
 
 /**
  * The live clock, console and random generator, which replace those of the
- * test services of a test whose settings say so (`live: true`). Logs are still
- * recorded by the `TestLogger` beneath, and the environment variables of a
- * test's settings are still read first.
+ * test services of what sees it, as a layer of a spec (`local` or `shared`).
+ * Logs are still recorded by the `TestLogger` beneath, and the environment
+ * variables of a test's settings are still read first.
  *
  * @stability unstable
  * @category layers

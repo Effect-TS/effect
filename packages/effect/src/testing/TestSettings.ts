@@ -29,7 +29,6 @@ import * as Struct from "../Struct.ts"
  * - `env`: environment variables the test reads through `Config`, over those
  *   of the process; `null` unsets one. Unlike the other settings, which a
  *   nearer one replaces, `env` is overridden one variable at a time.
- * - `live`: the test runs with the live clock, console and random generator.
  * - `seed`: the seed of the test's random generator (`TestRandom`); a new one
  *   for every run when `undefined`.
  *
@@ -45,7 +44,6 @@ export const Settings = Schema.Struct({
   shrinks: Schema.Number,
   size: Schema.Number,
   env: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
-  live: Schema.Boolean,
   seed: Schema.UndefinedOr(Schema.Number)
 })
 
@@ -61,7 +59,7 @@ export interface Settings extends Schema.Schema.Type<typeof Settings> {}
 /**
  * The settings every test starts with: no timeout, no retries, one run,
  * property checks of 100 values, shrinking up to 100 times, of size 10, no
- * environment variables but the process's, the test services, and a new seed
+ * environment variables but the process's, and a new seed
  * for every run.
  *
  * @stability unstable
@@ -76,7 +74,6 @@ export const defaults: Settings = {
   shrinks: 100,
   size: 10,
   env: {},
-  live: false,
   seed: undefined
 }
 

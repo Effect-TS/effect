@@ -12,6 +12,7 @@ import {
   type TestResult,
   TestRpc,
   TestRunner,
+  TestServices,
   TestState
 } from "effect/testing"
 
@@ -237,8 +238,7 @@ export default Test.register(function*() {
 
     yield* Test.test({
       label: "a file that takes longer than its timeout fails, and its tests end",
-      local: inMemory({ "slow.ts": { hangs: Test.test("hangs")(Effect.never) } }),
-      live: true
+      local: Layer.mergeAll(inMemory({ "slow.ts": { hangs: Test.test("hangs")(Effect.never) } }), TestServices.live)
     })(function*() {
       const summary = yield* TestRunner.run([{ ...job("slow.ts"), timeout: "50 millis" }])
       assert.strictEqual(summary.failed, 2)

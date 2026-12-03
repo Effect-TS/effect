@@ -2,7 +2,15 @@ import { assert } from "@effect/vitest"
 
 import { Cause, Duration, Effect, Schema, Stream } from "effect"
 
-import { Test, TestAnnotation, TestEvent, TestExecutor, type TestResult, TestSettings } from "effect/testing"
+import {
+  Test,
+  TestAnnotation,
+  TestEvent,
+  TestExecutor,
+  type TestResult,
+  TestServices,
+  TestSettings
+} from "effect/testing"
 
 // Runs specs with the given settings, and returns how each test ended
 const endedOf = (spec: Test.Spec<never>, settings: TestSettings.Overrides) =>
@@ -40,7 +48,7 @@ export default Test.register(function*() {
       const [raised, lowered, retried] = yield* endedOf(
         Test.suite({ label: "s", timeout: 20, retries: 0 })([
           // sleeps on the live clock, as timeouts run on it
-          Test.test({ label: "raised", timeout: "1 second", live: true })(Effect.sleep(30)),
+          Test.test({ label: "raised", timeout: "1 second", local: TestServices.live })(Effect.sleep(30)),
           Test.test({ label: "lowered", timeout: 5 })(Effect.never),
           Test.test({ label: "retried", retries: 1 })(failingTimes(1))
         ]),

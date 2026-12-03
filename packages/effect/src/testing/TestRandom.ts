@@ -115,8 +115,8 @@ const withState = <A>(name: string, f: (state: State) => A): Effect.Effect<A> =>
  * **Details**
  *
  * It reads the current `Random.Random`, as `TestClock.adjust` reads the
- * current clock, and dies when it is not a test random generator: when the
- * test runs live.
+ * current clock, and dies when it is not a test random generator: when a
+ * layer gives the test the live one (`TestServices.live`).
  *
  * @stability unstable
  * @category accessors

@@ -22,7 +22,8 @@ import {
   TestConsole,
   type TestEvent,
   TestExecutor,
-  type TestResult
+  type TestResult,
+  TestServices
 } from "effect/testing"
 
 const boom = new Error("boom")
@@ -266,7 +267,7 @@ export default Test.register(function*() {
       yield* Test.test("the timeout nearest to the test wins")(function*() {
         // sleeps on the live clock, as timeouts run on it
         const raised = Test.suite({ label: "s", timeout: 5 })([
-          Test.test({ label: "t", timeout: "1 second", live: true })(Effect.sleep(30))
+          Test.test({ label: "t", timeout: "1 second", local: TestServices.live })(Effect.sleep(30))
         ])
         const lowered = Test.suite({ label: "s", timeout: "1 hour" })([
           Test.test({ label: "t", timeout: 5 })(Effect.never)

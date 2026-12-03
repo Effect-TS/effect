@@ -219,7 +219,6 @@ describe("options", () => {
         failing: true,
         ignore: Effect.succeed(false),
         tags: ["slow"],
-        live: true,
         seed: 1
       })(Effect.service(A))
     ).type.toBe<Test.Spec<A>>()
