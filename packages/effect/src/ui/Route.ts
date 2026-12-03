@@ -845,7 +845,7 @@ const build = (
     }
     if (!path.startsWith("/")) path = `/${path}`
     let end = path.length
-    while (end > 1 && path.charCodeAt(end - 1) === 47) end--
+    while (end > 1 && path[end - 1] === "/") end--
     const trimmed = path.slice(0, end)
     const input: Array<string> = []
     let malformed = false
