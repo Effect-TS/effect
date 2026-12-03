@@ -1849,7 +1849,7 @@ export interface PartsContext {
  * @category models
  * @since 4.2.0
  */
-export type SharedLookup = (owner: Shared.Provider, optional?: boolean) => unknown
+export type SharedLookup = (provider: Shared.Provider, optional?: boolean) => unknown
 
 /**
  * What a reader's `$.reads` holds: each provider's value by the local name its
