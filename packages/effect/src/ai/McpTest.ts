@@ -74,7 +74,10 @@ export interface Client {
   readonly callTool: (
     request:
       & typeof McpSchema.CallTool.payloadSchema.Type
-      & Pick<typeof ModernMcpSchema.CallTool.payloadSchema.Type, "inputResponses" | "requestState">
+      & {
+        readonly inputResponses?: Readonly<Record<string, McpSchema.McpInputResponse>> | undefined
+        readonly requestState?: string | undefined
+      }
   ) => Effect.Effect<McpSchema.CallToolResult, McpSchema.McpError | McpSchema.InputRequired>
   readonly listResources: (
     request?: typeof McpSchema.ListResources.payloadSchema.Type
@@ -362,7 +365,11 @@ export const makeClient: <
     ping: Effect.asVoid(orDieClientError(rpc.ping(undefined))),
     listTools: (request) => orDieClientError(rpc["tools/list"](request)),
     callTool: Effect.fnUntraced(function*(request) {
-      const result = yield* orDieClientError(rpc["tools/call"](request))
+      const inputResponses = protocolVersion === "2026-07-28" ? request.inputResponses : undefined
+      if (inputResponses !== undefined && !isModernInputResponses(inputResponses)) {
+        return yield* Effect.fail(new McpSchema.InvalidParams({ message: "Invalid tool input responses" }))
+      }
+      const result = yield* orDieClientError(rpc["tools/call"]({ ...request, inputResponses }))
       if (result instanceof McpSchema.CallToolResult) {
         return result
       }
@@ -391,6 +398,8 @@ const modernClientRequestRpcs = McpSchema.ClientRequestRpcs.omit("tools/call").a
     })
     .setSuccess(Schema.Union([McpSchema.CallToolResult, ModernMcpSchema.InputRequiredResult]))
 )
+
+const isModernInputResponses = Schema.is(ModernMcpSchema.InputResponses)
 
 const serialization = RpcSerialization.jsonRpc()
 
