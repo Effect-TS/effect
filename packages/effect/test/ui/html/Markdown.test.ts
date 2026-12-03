@@ -227,6 +227,42 @@ it.layer(TestHost.layer())("view", (it) => {
       assert.deepStrictEqual(received, [0, 1])
     }))
 
+  it.effect("renders inline islands in prose and table cells, counting occurrences with block islands", () =>
+    Effect.gen(function*() {
+      const warn = yield* spyWarn
+      const definitions = { Tip: Schema.Struct({ text: Schema.String }) }
+      const received: Array<number> = []
+      const tip = Markdown.islandsFor(definitions, {
+        Tip: (h, { text }, content, occurrenceIndex) => {
+          received.push(occurrenceIndex)
+          return h.abbr.attr("title", text).children(content)
+        }
+      })
+      const html = yield* render(
+        parseMarkdown(
+          lines(
+            "::Tip{text=\"a\"}",
+            "",
+            "Kill :Tip[the *mangler*]{text=\"b\"} or press :Kbd[Shift].",
+            "",
+            "| Enemy |",
+            "| --- |",
+            "| :Tip{text=\"c\"} |"
+          ),
+          { islands: definitions, inlineIslands: { ...definitions, Kbd: Schema.Struct({}) } }
+        ),
+        { islands: tip, inlineIslands: tip }
+      )
+
+      assert.strictEqual(
+        html,
+        "<div><abbr title=\"a\"></abbr><p>Kill <abbr title=\"b\">the <em>mangler</em></abbr> or press .</p>" +
+          "<table><thead><tr><th>Enemy</th></tr></thead><tbody><tr><td><abbr title=\"c\"></abbr></td></tr></tbody></table></div>"
+      )
+      assert.deepStrictEqual(received, [0, 1, 2])
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("\"Kbd\""))
+    }))
+
   it.effect("warns once and renders nothing for unregistered islands, including inherited object properties", () =>
     Effect.gen(function*() {
       const warn = yield* spyWarn
