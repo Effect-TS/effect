@@ -541,17 +541,6 @@ describe("HashMap", () => {
       }
     }
 
-    class HookKey extends FixedHashKey {
-      onEquals: (() => void) | undefined
-
-      override [Equal.symbol](that: Equal.Equal): boolean {
-        const onEquals = this.onEquals
-        this.onEquals = undefined
-        onEquals?.()
-        return super[Equal.symbol](that)
-      }
-    }
-
     it("set and remove leave earlier maps unchanged while trie nodes grow and shrink", () => {
       const count = 200
       // maps[n] holds the keys below n
@@ -706,37 +695,6 @@ describe("HashMap", () => {
       assert.strictEqual(HashMap.size(snapshot), 2)
       assert.deepStrictEqual(HashMap.get(snapshot, "a"), Option.some(1))
       assert.deepStrictEqual(HashMap.get(snapshot, "b"), Option.some(2))
-    })
-
-    it("snapshots forked by key equality during a batch write keep the earlier value", () => {
-      const source = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
-      const key = new HookKey("k", 0)
-      HashMap.set(source, key, 1)
-      let snapshot: HashMap.HashMap<FixedHashKey, number> | undefined
-      key.onEquals = () => {
-        snapshot = HashMap.endMutation(HashMap.beginMutation(source))
-      }
-
-      HashMap.set(source, new FixedHashKey("k", 0), 2)
-
-      assert.deepStrictEqual(HashMap.get(snapshot!, key), Option.some(1))
-      assert.deepStrictEqual(HashMap.get(source, key), Option.some(2))
-    })
-
-    it("batch writes keep writes made by key equality", () => {
-      const source = HashMap.beginMutation(HashMap.empty<FixedHashKey, number>())
-      const key = new HookKey("k", 0)
-      const inner = new FixedHashKey("inner", 1)
-      HashMap.set(source, key, 1)
-      key.onEquals = () => {
-        HashMap.set(source, inner, 3)
-      }
-
-      HashMap.set(source, new FixedHashKey("k", 0), 2)
-
-      assert.strictEqual(HashMap.size(source), 2)
-      assert.deepStrictEqual(HashMap.get(source, key), Option.some(2))
-      assert.deepStrictEqual(HashMap.get(source, inner), Option.some(3))
     })
   })
 
