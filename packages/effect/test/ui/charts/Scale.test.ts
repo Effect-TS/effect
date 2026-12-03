@@ -82,6 +82,10 @@ describe("Scale", () => {
     assert.deepStrictEqual([-1e308, 0, 1e308].map((position) => Scale.invert(wide, position)), [0, 0.5, 1])
     assert.deepStrictEqual(Scale.ticks([-1e308, 1e308], 4), [-1e308, -5e307, 0, 5e307, 1e308])
     assert.deepStrictEqual(Scale.ticks([0, Number.MAX_VALUE], 1), [0, 1e308])
+    // A finite value far outside the domain still maps, though the fraction overflows.
+    assert.strictEqual(Scale.linear([1e308, 1e308], [0, 100])(-1e308), 50)
+    assert.strictEqual(Scale.linear([0, 1e-310], [0, 1e-310])(1), 1)
+    assert.closeTo(Scale.linear([1e308, 1.1e308], [0, 1])(-1e308), -20, 1e-12)
     // No finite round value lies past the largest number, so that end stays.
     assert.deepStrictEqual(Scale.nice([1e308, Number.MAX_VALUE], 4), [1e308, Number.MAX_VALUE])
   })

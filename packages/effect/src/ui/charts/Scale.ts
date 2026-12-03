@@ -78,8 +78,9 @@ export const linear = (domain: Interval, range: Interval): Linear => {
   const [d0, d1] = domain
   const [r0, r1] = range
   // Halved when wider than the largest number: the domain on both sides of
-  // the fraction, and the range before it's doubled back.
-  const half = isFinite(d1 - d0) ? 1 : 0.5
+  // the fraction, and the range before it's doubled back. A zero-width
+  // domain is halved too, so any finite value's distance from it is finite.
+  const half = d1 !== d0 && isFinite(d1 - d0) ? 1 : 0.5
   const double = isFinite(r1 - r0) ? 1 : 2
   const start = r0 / double
   const end = r1 / double
@@ -93,7 +94,20 @@ export const linear = (domain: Interval, range: Interval): Linear => {
     // domain too narrow for the slope to be finite.
     const t = (value * half - d0 * half) / width + offset
     // From the nearer end, so each end maps to exactly its end of the range.
-    return (t < 0.5 ? start + t * span : end - (1 - t) * span) * double
+    if (isFinite(t) || !isFinite(value)) return (t < 0.5 ? start + t * span : end - (1 - t) * span) * double
+    // A finite value far outside the domain can overflow the fraction. Halving
+    // its distance from the domain keeps that finite. If dividing it by the
+    // width still overflows, it's multiplied by the span first, or by the
+    // slope when that product is too small to be exact. One of the two is.
+    const distance = value / 2 - d0 / 2
+    const fraction = distance / width
+    const product = distance * span
+    const shift = isFinite(fraction)
+      ? fraction * span
+      : Math.abs(product) < 2 ** -1022
+      ? distance * (span / width)
+      : product / width
+    return (start + shift * 2 * half) * double
   }, { domain, range })
 }
 
