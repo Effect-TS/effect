@@ -141,7 +141,7 @@ describe("QuantityPoint: affine operations are natural for affine conversions", 
     QuantityPoint.makeScale(Quantity.divideUnit(K, by("3")), Quantity.make(n("-7"), K), "°X")
   ]
   const scale = fc.constantFrom(...scales)
-  const point = fc.tuple(decimal, scale).map(([a, sc]) => QuantityPoint.make(a, sc))
+  const point = fc.tuple(decimal, scale).map(([a, sc]) => QuantityPoint.makeUnsafe(a, sc))
   const difference = fc.tuple(decimal, fc.constantFrom(K, degreeF)).map(([a, u]) => Quantity.make(a, u))
 
   it("the scales of a dimension form a groupoid", () => {

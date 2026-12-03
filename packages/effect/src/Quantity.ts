@@ -473,6 +473,7 @@ class UnitImpl extends internal.Value {
   }
 }
 
+const bigZero = BigInt(0)
 const bigOne = BigInt(1)
 const bigTen = BigInt(10)
 
@@ -497,36 +498,73 @@ const uncheckedUnit = <D extends Exponents>(dimension: Dimension.Dimension<D>, s
   return self as any
 }
 
+// The most bits a unit's factor has, numerator and denominator together (about 20,000 digits): a unit is a
+// physical scale, and a larger factor (`eV^999·eV^999·…`) would cost seconds to compute before any check
+const maximumFactorBits = 65_536
+
+const bitLength = (n: bigint): number => n === bigZero ? 0 : (n < bigZero ? -n : n).toString(16).length * 4
+
+const checkFactorBits = (bits: number): void => {
+  if (bits > maximumFactorBits) {
+    throw new QuantityError({ message: `a unit's factor past ${maximumFactorBits} bits` })
+  }
+}
+
+// Zero bits a power of two's hexadecimal leaves unused in its top digit
+const lowZeroBits = (power: bigint): number => {
+  const top = power.toString(16).charCodeAt(0)
+  return top === 49 ? 3 : top === 50 ? 2 : top === 52 ? 1 : 0
+}
+
+// The fives of n divided out, by squares of five first; the quotient left in `removedFives`
+let removedFives = bigOne
+const removeFives = (n: bigint): number => {
+  let count = 0
+  const powers: Array<bigint> = [BigInt(5)]
+  while (n % powers[powers.length - 1] === bigZero) {
+    n /= powers[powers.length - 1]
+    count += 2 ** (powers.length - 1)
+    powers.push(powers[powers.length - 1] * powers[powers.length - 1])
+  }
+  for (let i = powers.length - 1; i >= 0; i--) {
+    if (n % powers[i] === bigZero) {
+      n /= powers[i]
+      count += 2 ** i
+    }
+  }
+  removedFives = n
+  return count
+}
+
 const factoredUnit = <D extends Exponents>(
   dimension: Dimension.Dimension<D>,
   scale: number,
   numerator: bigint,
   denominator: bigint
 ): Unit<D> => {
+  checkFactorBits(bitLength(numerator) + bitLength(denominator))
   {
     // One form per factor: reduced, the denominator coprime to 10 (its twos and fives moved to the numerator
     // and the scale), the numerator without trailing zeros
     const g = gcd(numerator, denominator)
     numerator /= g
     denominator /= g
-    let twos = 0
-    let fives = 0
-    while (denominator % BigInt(2) === BigInt(0)) {
-      denominator /= BigInt(2)
-      twos++
-    }
-    while (denominator % BigInt(5) === BigInt(0)) {
-      denominator /= BigInt(5)
-      fives++
-    }
+    // Counted, not divided out one at a time: a factor may have thousands of them
+    const twos = bitLength(denominator & -denominator) - 1 - lowZeroBits(denominator & -denominator)
+    denominator >>= BigInt(twos)
+    const fives = removeFives(denominator)
+    denominator = removedFives
     const k = Math.max(twos, fives)
     if (k > 0) {
       numerator *= BigInt(2) ** BigInt(k - twos) * BigInt(5) ** BigInt(k - fives)
       scale -= k
     }
-    while (numerator % bigTen === BigInt(0)) {
-      numerator /= bigTen
-      scale++
+    const text = numerator.toString()
+    let zeros = 0
+    while (zeros < text.length - 1 && text.charCodeAt(text.length - 1 - zeros) === 48) zeros++
+    if (zeros > 0) {
+      numerator /= bigTen ** BigInt(zeros)
+      scale += zeros
     }
   }
   if (numerator === bigOne && denominator === bigOne) return uncheckedUnit(dimension, scale)
@@ -649,7 +687,11 @@ export const multiplyUnit: {
   const scale = checkScale(self.scale + that.scale)
   const product = (self.decimal && that.decimal
     ? uncheckedUnit(dimension, scale)
-    : factoredUnit(dimension, scale, self.numerator * that.numerator, self.denominator * that.denominator)) as UnitImpl
+    : (checkFactorBits(
+      bitLength(self.numerator) + bitLength(that.numerator) + bitLength(self.denominator) +
+        bitLength(that.denominator) - 8
+    ),
+      factoredUnit(dimension, scale, self.numerator * that.numerator, self.denominator * that.denominator))) as UnitImpl
   if (products === undefined) products = self.products = new Map()
   if (products.size < productLimit) products.set(that, product)
   return product
@@ -680,9 +722,10 @@ const raiseUnit = (self: Unit, n: number): Unit => {
   const [numerator, denominator] = n < 0 ? [impl.denominator, impl.numerator] : [impl.numerator, impl.denominator]
   const dimension = powDimension(self.dimension, n)
   const scale = checkScale(n * self.scale) || 0
-  return impl.decimal
-    ? uncheckedUnit(dimension, scale)
-    : factoredUnit(dimension, scale, numerator ** k, denominator ** k)
+  if (impl.decimal) return uncheckedUnit(dimension, scale)
+  // Bounded before the power is computed
+  checkFactorBits((bitLength(numerator) + bitLength(denominator) - 8) * Math.abs(n))
+  return factoredUnit(dimension, scale, numerator ** k, denominator ** k)
 }
 
 // Dimension constructors on names and exponents this module has already checked, or read inside a Result
@@ -1315,15 +1358,27 @@ export const makeVocabulary = (definition: VocabularyDefinition): Result.Result<
   attempt(() => buildVocabulary(definition) as unknown as Vocabulary<UnitTable>)
 
 // The definition a lexicon was built from: its dimensions, then each symbol under its dimension
-const definitionOf = (lexicon: Lexicon): { [dimension: string]: { [symbol: string]: number } } => {
-  const definition: { [dimension: string]: { [symbol: string]: number } } = {}
+const definitionOf = (lexicon: Lexicon): { [dimension: string]: { [symbol: string]: number | string } } => {
+  const definition: { [dimension: string]: { [symbol: string]: number | string } } = {}
   for (const dimension of lexicon.dimensions) definition[dimension] = {}
   for (const [token, unit] of lexicon.tokens) {
     if (lexicon.dimensions.includes(token)) continue
-    const dimension = Dimension.isDimensionless(unit.dimension) ? dimensionlessKey : Dimension.format(unit.dimension)
-    ;(definition[dimension] ??= {})[token] = unit.scale
+    const dimension = Dimension.isDimensionless(unit.dimension) ? dimensionlessKey : Dimension.format(unit.dimension) // Its exact factor: a power of ten as its exponent, any other as a reduced fraction (`3600`, `1609344/1000`)
+    ;(definition[dimension] ??= {})[token] = (unit as UnitImpl).decimal ? unit.scale : factorText(unit)
   }
   return definition
+}
+
+// A unit's factor as a reduced fraction of integers, its power of ten included
+const factorText = (unit: Unit): string => {
+  let p = unit.numerator
+  let q = unit.denominator
+  if (unit.scale >= 0) p *= BigInt(10) ** BigInt(unit.scale)
+  else q *= BigInt(10) ** BigInt(-unit.scale)
+  let a = p
+  let b = q
+  while (b !== BigInt(0)) [a, b] = [b, a % b]
+  return q / a === BigInt(1) ? `${p / a}` : `${p / a}/${q / a}`
 }
 
 const sameNotation = (x: Notation, y: Notation): boolean =>
@@ -1912,6 +1967,10 @@ const buildCodec = (lexicon: Lexicon, options: CodecOptions): Lexicon => {
   const unit = notation.unit
   if (typeof unit === "object") {
     for (const [dimension, token] of Object.entries(unit)) {
+      // Written next to the amount, a unit starting like a number reads as more of it (`5 1/s`, `51/s`)
+      if (/^[\p{Nd}\p{No}+\-−–.,'’()]/u.test(token)) {
+        fail(`the unit ${JSON.stringify(token)} starts like a number; write it with negative powers (\`s^-1\`)`)
+      }
       const preferred = namedUnit(lexicon, token)
       if (preferred === undefined) fail(`unknown unit ${JSON.stringify(token)}`)
       // a dimension in its normal form (`m·s^-1`), as units are keyed when written
@@ -2301,7 +2360,10 @@ const withinPrecision = (lexicon: Lexicon, self: QuantityImpl): Quantity => {
   const excess = lexicon.notation.read.excessDecimals
   if (excess === "keep") return self
   const precision = precisionFor(lexicon.notation, self.unit.dimension)
-  if (precision === undefined || strip(self.digits, self.exponent) >= -precision.scale) return self
+  // Zero is within every precision, tens and hundreds included
+  if (
+    precision === undefined || signDigits(self.digits) === 0 || strip(self.digits, self.exponent) >= -precision.scale
+  ) return self
   if (excess === "reject") return invalid(`more than ${precision.scale} decimals`)
   const digits = divideShifted(self.digits, self.exponent + precision.scale, 1, precision.mode)
   return unchecked(self.unit, digits, -precision.scale)
@@ -2522,6 +2584,11 @@ const readCompound = (lexicon: Lexicon, parts: ReadonlyArray<string>, shown: str
     ) {
       return invalid(`the units of ${JSON.stringify(shown)} must decrease`)
     }
+    // A later part is less than one of the unit before: `1 h 70 min` is no compound amount
+    const magnitude = unchecked(smaller.unit, absDigits(smaller.digits), smaller.exponent) as QuantityImpl
+    if (!(compareValues(magnitude, unchecked(larger.unit, 1, 0) as QuantityImpl) < 0)) {
+      return invalid(`a part of ${JSON.stringify(shown)} is not less than one of the unit before it`)
+    }
   }
   // The parts after the first carry no sign: they add to its magnitude
   for (let i = values.length - 2; i > 0; i--) total = add(total, values[i], false) as QuantityImpl
@@ -2627,6 +2694,13 @@ const readMatched = (lexicon: Lexicon, input: string, shown: string): Quantity =
       ? withinPrecision(lexicon, unchecked(one, value, at) as QuantityImpl)
       : invalid(`expected a unit after the amount in ${JSON.stringify(shown)}`)
   }
+  // With spaces as group marks, a digit after the space may be more of the amount: `5 1/m` is refused
+  if (
+    isDigitCode(rest.charCodeAt(0)) && lexicon.notation.group !== "" &&
+    isSpaceCode(lexicon.notation.group.charCodeAt(0))
+  ) {
+    return invalid(`a unit starting with a digit after an amount grouped by spaces in ${JSON.stringify(shown)}`)
+  }
   // Units repeat far more than amounts: the unit's text is looked up in the unit cache first
   const cached = unitsCache(lexicon).get(rest)
   if (cached !== undefined && Result.isSuccess(cached)) {
@@ -2665,9 +2739,20 @@ const readExponent = (input: string): number =>
   internal.readExponent(input) ?? invalid(`invalid exponent ${JSON.stringify(input)}`)
 
 // Trailing superscript digits are an exponent: `m²`, `m⁻¹`, `m¹⁰`
+// A unit's exponent is at most 1000, or the amount's bound when a profile raises it: its power is computed before
+// its size can be bounded, and a unit written with a larger exponent is not read back
+const unitExponentLimit = (lexicon: Lexicon): number => Math.max(1000, lexicon.notation.read.maximumExponent)
+
+const boundedExponent = (lexicon: Lexicon, n: number): number => {
+  const maximum = unitExponentLimit(lexicon)
+  return Math.abs(n) > maximum ? invalid(`an exponent past ${maximum} in a unit`) : n
+}
+
 const readFactor = (lexicon: Lexicon, factor: string): Unit => {
   const parts = factor.split("^")
-  if (parts.length === 2) return raiseUnit(readToken(lexicon, parts[0]), readExponent(parts[1]))
+  if (parts.length === 2) {
+    return raiseUnit(readToken(lexicon, parts[0]), boundedExponent(lexicon, readExponent(parts[1])))
+  }
   if (parts.length > 2) return invalid(`invalid factor ${JSON.stringify(factor)}`)
   let start = factor.length
   let exponent = ""
@@ -2678,7 +2763,7 @@ const readFactor = (lexicon: Lexicon, factor: string): Unit => {
     start--
   }
   if (start === factor.length) return readToken(lexicon, factor)
-  return raiseUnit(readToken(lexicon, factor.slice(0, start)), readExponent(exponent))
+  return raiseUnit(readToken(lexicon, factor.slice(0, start)), boundedExponent(lexicon, readExponent(exponent)))
 }
 
 const readProduct = (lexicon: Lexicon, input: string): Unit =>
@@ -2904,8 +2989,14 @@ const demote = (d: bigint): Digits => d <= maxSafe && d >= minSafe ? Number(d) :
 const toBigInt = (d: Digits): bigint => typeof d === "bigint" ? d : BigInt(d)
 
 // `d × 10^k` for `k >= 0`
+// The most zeros an exact sum aligns its amounts with: past it, the exact result would have millions of digits
+const maximumShift = 1_000_000
+
 const shift = (d: Digits, k: number): Digits => {
   if (k === 0) return d
+  if (k > maximumShift && signDigits(d) !== 0) {
+    throw new QuantityError({ message: `an exact result past ${maximumShift} digits, from amounts that far apart` })
+  }
   if (typeof d === "number" && k < 16) {
     const r = d * powersOfTen[k]
     if (Number.isSafeInteger(r)) return r
@@ -3159,9 +3250,30 @@ const unchecked = <D extends Exponents>(unit: Unit<D>, digits: Digits, exponent:
 
 // Compares `self` with `that`, both read at their exponents in units of one dimension
 const compareAt = (xd: Digits, xe: number, yd: Digits, ye: number): -1 | 0 | 1 => {
+  // By sign, then by order of magnitude when they differ: amounts far apart compare at once, never aligned
+  const sx = signDigits(xd)
+  const sy = signDigits(yd)
+  if (sx !== sy) return sx < sy ? -1 : 1
+  if (sx === 0) return 0
+  if (Math.abs(xe - ye) > 15) {
+    const mx = digitCount(xd) + xe
+    const my = digitCount(yd) + ye
+    if (mx !== my) return (mx < my ? -sx : sx) as -1 | 1
+  }
   alignAt(xd, xe, yd, ye)
   return compareDigits(alignedX, alignedY)
 }
+
+// About log10 of an amount's magnitude, 0 for 0 and ±1
+const magnitudeLog = (d: Digits): number => {
+  if (typeof d === "number") return d === 0 ? 0 : Math.log10(Math.abs(d))
+  const text = (d < 0 ? -d : d).toString()
+  return text.length - 1 + Math.log10(Number(`0.${text.slice(0, 15)}`) * 10)
+}
+
+// The number of decimal digits of an amount's magnitude
+const digitCount = (d: Digits): number =>
+  (typeof d === "number" ? String(Math.abs(d)) : (d < 0 ? -d : d).toString()).length
 
 // Compares the values denoted by two quantities of one dimension
 const compareValues = (self: QuantityImpl, that: QuantityImpl): -1 | 0 | 1 => {
@@ -3739,10 +3851,15 @@ export const pow: {
 } = dual(
   2,
   (self: QuantityImpl, n: number): Outcome<Quantity, "division-by-zero" | "non-terminating" | "out-of-range"> => {
+    if (!Number.isSafeInteger(n)) {
+      throw new QuantityError({ message: `a quantity is raised to an integer power, not ${n}` })
+    }
     if (n < 0 && signDigits(self.digits) === 0) return "division-by-zero"
     const k = Math.abs(n)
     const exponent = self.exponent * k
     if (!Number.isSafeInteger(exponent)) return "out-of-range"
+    // An exact power past a million digits is out of range, not computed for seconds
+    if (k > 1 && magnitudeLog(self.digits) * k > maximumShift) return "out-of-range"
     // Square and multiply: about log2(k) products of digits
     let digits: Digits = 1
     let base: Digits = self.digits
@@ -3750,7 +3867,14 @@ export const pow: {
       if (e % 2 === 1) digits = multiplyDigits(digits, base)
       if (e > 1) base = multiplyDigits(base, base)
     }
-    const unit = raiseUnit(self.unit, n)
+    let unit: Unit
+    try {
+      unit = raiseUnit(self.unit, n)
+    } catch (error) {
+      // A unit whose factor is too large to raise exactly
+      if (isQuantityError(error)) return "out-of-range"
+      throw error
+    }
     if (n >= 0) return unchecked(unit, digits, exponent)
     const shift = divideExactly(1, digits)
     return shift === undefined ? "non-terminating" : unchecked(unit, quotientDigits, -exponent - shift)
@@ -3904,8 +4028,12 @@ export const times: {
   <D extends Exponents, const N extends number>(self: Quantity<D>, factor: N & Factor<N>): Quantity<D>
 } = dual(
   2,
-  (self: QuantityImpl, factor: number): Quantity =>
-    unchecked(self.unit, multiplyDigits(self.digits, factor), self.exponent)
+  (self: QuantityImpl, factor: number): Quantity => {
+    if (!Number.isSafeInteger(factor)) {
+      throw new QuantityError({ message: `a quantity is multiplied by a safe integer, not ${factor}` })
+    }
+    return unchecked(self.unit, multiplyDigits(self.digits, factor), self.exponent)
+  }
 )
 
 /**
@@ -5209,6 +5337,8 @@ export const toCompact: {
 // The largest unit of the vocabulary in which the amount is at least one, else the smallest
 // The largest of the quantity's prefixes in the vocabulary in which its amount is at least one, else the smallest
 const compactUnit = (lexicon: Lexicon, self: QuantityImpl): Unit | undefined => {
+  // Zero has no magnitude to fit: written in its base unit (`0 m`, not `0 nm`)
+  if (signDigits(self.digits) === 0) return undefined
   const magnitude = unchecked(self.unit, absDigits(self.digits), self.exponent) as QuantityImpl
   let best: QuantityImpl | undefined
   let smallest: QuantityImpl | undefined
@@ -5308,6 +5438,8 @@ const writeAmount = (digits: Digits, exponent: number, notation: Notation): stri
       ? `-${integer}${notation.decimal}${splitFraction}`
       : `${integer}${notation.decimal}${splitFraction}`
   }
+  // Zero rounded to tens or more is written once: `0`, not `00`
+  if (exponent > 0 && signDigits(digits) === 0) return "0"
   const negative = digits < 0
   const text = String(negative ? -digits : digits)
   const length = text.length
@@ -5360,10 +5492,23 @@ export const format = (self: Quantity): string => {
 const writeWith = (lexicon: Lexicon, self: Quantity): Result.Result<string, QuantityError> => {
   // A direct try: no closure or options object on the way
   try {
-    return Result.succeed(writeQuantity(lexicon, self))
+    const text = writeQuantity(lexicon, self)
+    // Never a text the codec's own reader refuses for its length
+    const maximum = lexicon.notation.read.maximumLength
+    return text.length > maximum
+      ? Result.fail(
+        new QuantityError({
+          message: `the text is ${text.length} characters long, more than the ${maximum} the codec reads`
+        })
+      )
+      : Result.succeed(text)
   } catch (error) {
     if (isQuantityError(error)) return Result.fail(error)
     if (Dimension.isDimensionError(error)) return Result.fail(new QuantityError({ message: error.message }))
+    // An amount too large to write at all (`1e-1000000000 m` in its base unit)
+    if (error instanceof RangeError) {
+      return Result.fail(new QuantityError({ message: `too large to write: ${error.message}` }))
+    }
     throw error
   }
 }
@@ -5462,15 +5607,26 @@ const composedToken = (lexicon: Lexicon, unit: Unit): string | undefined => {
 // The unit to write `unit` in and its token: its own, else a power, product or quotient of symbols, else the base
 // unit's, else the dimension's normal form
 const resolveUnit = (lexicon: Lexicon, unit: Unit): readonly [Unit, string | undefined] => {
-  const token = tokenOf(lexicon, unit)
-  if (token !== undefined) return [unit, token]
-  const composed = composedToken(lexicon, unit)
-  if (composed !== undefined) return [unit, composed]
+  // Only what the codec's own reader takes: a unit within its power-of-ten bound, an amount alone if it reads one
+  const maximum = Math.max(lexicon.notation.read.maximumExponent, lexicon.largestScale)
+  if (Math.abs(unit.scale) <= maximum) {
+    const token = tokenOf(lexicon, unit)
+    if (token !== undefined) return [unit, token]
+    const composed = composedToken(lexicon, unit)
+    if (composed !== undefined) return [unit, composed]
+  }
   const base = uncheckedUnit(unit.dimension, 0)
   const baseToken = tokenOf(lexicon, base)
+  if (baseToken === undefined && Dimension.isDimensionless(base.dimension) && !lexicon.notation.read.unitless) {
+    return invalid("the codec reads no amount without a unit, and the vocabulary has no symbol for one")
+  }
   if (baseToken !== undefined || Dimension.isDimensionless(base.dimension)) return [base, baseToken]
-  // The normal form reads back when each of its names is a token for that very base dimension
-  for (const [name] of base.dimension.exponents) {
+  // The normal form reads back when each of its names is a token for that very base dimension, its exponents
+  // within the reader's bound
+  for (const [name, exponent] of base.dimension.exponents) {
+    if (Math.abs(exponent) > unitExponentLimit(lexicon)) {
+      return invalid(`the unit ${formatUnit(unit)} has an exponent past what the codec reads`)
+    }
     const named = lexicon.tokens.get(name)
     if (
       named === undefined || named.scale !== 0 || !(named as UnitImpl).decimal ||
@@ -5493,7 +5649,7 @@ const plainAmount = (decimal: string) => (digits: Digits, exponent: number): str
   const negative = digits < 0
   const text = String(negative ? -digits : digits)
   const sign = negative ? "-" : ""
-  if (exponent > 0) return sign + text + "0".repeat(exponent)
+  if (exponent > 0) return signDigits(digits) === 0 ? "0" : sign + text + "0".repeat(exponent)
   const whole = text.length + exponent
   return whole > 0
     ? sign + text.slice(0, whole) + decimal + text.slice(whole)
@@ -5621,9 +5777,11 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
  * **Details**
  *
  * A unit that one of the vocabulary's symbols or dimension names stands for
- * is written with it, symbols first. Any other unit is written in the base
- * unit of its dimension, with the dimension's normal form, which needs every
- * base dimension declared.
+ * is written with it, symbols first; else a power of one symbol or two
+ * symbols of different dimensions (`km/h^2`, `k€/seat`), the plainest. Any
+ * other unit is written in the base unit of its dimension, with the
+ * dimension's normal form, which needs every base dimension declared. Only
+ * text the codec's own reader takes is written.
  *
  * **Example** (Round-tripping through a vocabulary)
  *
@@ -5634,7 +5792,7 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
  *
  * const price = Quantity.decodeUnsafe("1.5 k€/seat", vocabulary)
  *
- * Result.getOrThrow(Quantity.encode(price, vocabulary)) // => "1500 EUR·seat^-1"
+ * Result.getOrThrow(Quantity.encode(price, vocabulary)) // => "1.5 k€/seat"
  * Result.getOrThrow(Quantity.encode(Quantity.decodeUnsafe("2 k€", vocabulary), vocabulary)) // => "2 k€"
  * ```
  *

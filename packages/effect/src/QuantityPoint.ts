@@ -27,7 +27,7 @@
  * @since 4.2.1
  */
 import * as BigDecimal from "./BigDecimal.ts"
-import type * as Dimension from "./Dimension.ts"
+import * as Dimension from "./Dimension.ts"
 import * as Equal from "./Equal.ts"
 import { dual } from "./Function.ts"
 import * as Hash from "./Hash.ts"
@@ -58,6 +58,8 @@ export interface Scale<out D extends Exponents = Exponents> extends Pipeable, In
   readonly unit: Quantity.Unit<D>
   readonly origin: Quantity.Quantity<D>
   readonly symbol: string
+  /** The lowest point of the scale, as a quantity from the dimension's zero, if it has one (`0 K`). */
+  readonly lowest?: Quantity.Quantity<D> | undefined
 }
 
 /**
@@ -86,10 +88,12 @@ class ScaleImpl {
   readonly unit: Quantity.Unit
   readonly origin: Quantity.Quantity
   readonly symbol: string
-  constructor(unit: Quantity.Unit, origin: Quantity.Quantity, symbol: string) {
+  readonly lowest: Quantity.Quantity | undefined
+  constructor(unit: Quantity.Unit, origin: Quantity.Quantity, symbol: string, lowest: Quantity.Quantity | undefined) {
     this.unit = unit
     this.origin = origin
     this.symbol = symbol
+    this.lowest = lowest
   }
   get [ScaleTypeId]() {
     return variance
@@ -163,7 +167,14 @@ export const isScale = (u: unknown): u is Scale => hasProperty(u, ScaleTypeId)
 
 /**
  * Creates an affine scale from the unit of its degrees, its zero as a
- * quantity of the dimension, and the symbol its points are written with.
+ * quantity of the dimension, and the symbol its points are written with;
+ * optionally its lowest point, as a quantity from the dimension's zero
+ * (`0 K` for temperatures): no point of the scale is below it.
+ *
+ * **Details**
+ *
+ * Throws `QuantityError` when the origin or the lowest point is not of the
+ * unit's dimension (reachable only from untyped code).
  *
  * **Example** (Kelvin, Celsius, and Fahrenheit)
  *
@@ -176,15 +187,17 @@ export const isScale = (u: unknown): u is Scale => hasProperty(u, ScaleTypeId)
  * const nine = Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(9n), Quantity.one))
  * if (!Quantity.isDefined(fiveKelvin) || !Quantity.isDefined(nine)) throw new Error("not positive")
  * const degreeF = Quantity.divideUnit(fiveKelvin, nine)
- * const kelvin = QuantityPoint.makeScale(K, Quantity.make(BigDecimal.fromBigInt(0n), K), "K")
- * const celsius = QuantityPoint.makeScale(K, Quantity.make(BigDecimal.fromStringUnsafe("273.15"), K), "°C")
- * const fahrenheit = QuantityPoint.makeScale(degreeF, Quantity.make(BigDecimal.fromStringUnsafe("459.67"), degreeF), "°F")
+ * const zero = { lowest: Quantity.make(BigDecimal.fromBigInt(0n), K) }
+ * const kelvin = QuantityPoint.makeScale(K, Quantity.make(BigDecimal.fromBigInt(0n), K), "K", zero)
+ * const celsius = QuantityPoint.makeScale(K, Quantity.make(BigDecimal.fromStringUnsafe("273.15"), K), "°C", zero)
+ * const fahrenheit = QuantityPoint.makeScale(degreeF, Quantity.make(BigDecimal.fromStringUnsafe("459.67"), degreeF), "°F", zero)
  *
- * const boiling = QuantityPoint.make(BigDecimal.fromBigInt(100n), celsius)
+ * const boiling = QuantityPoint.makeUnsafe(BigDecimal.fromBigInt(100n), celsius)
  * const inFahrenheit = QuantityPoint.convert(boiling, fahrenheit)
  * Quantity.isDefined(inFahrenheit) && QuantityPoint.format(inFahrenheit) // => "212 °F"
  * const inKelvin = QuantityPoint.convert(boiling, kelvin)
  * Quantity.isDefined(inKelvin) && QuantityPoint.format(inKelvin) // => "373.15 K"
+ * QuantityPoint.make(BigDecimal.fromBigInt(-300n), celsius) // => "out-of-domain"
  * ```
  *
  * @stability unstable
@@ -194,8 +207,25 @@ export const isScale = (u: unknown): u is Scale => hasProperty(u, ScaleTypeId)
 export const makeScale = <D extends Exponents>(
   unit: Quantity.Unit<D>,
   origin: Quantity.Quantity<NoInfer<D>>,
-  symbol: string
-): Scale<D> => new ScaleImpl(unit, origin, symbol) as unknown as Scale<D>
+  symbol: string,
+  options?: { readonly lowest?: Quantity.Quantity<NoInfer<D>> | undefined } | undefined
+): Scale<D> => {
+  const lowest = options?.lowest
+  for (const [name, q] of [["origin", origin], ["lowest point", lowest]] as const) {
+    if (q !== undefined && !Dimension.equals(q.unit.dimension, unit.dimension)) {
+      throw new Quantity.QuantityError({
+        message: `the ${name} ${Quantity.format(q)} is not of the dimension of ${Quantity.formatUnit(unit)}`
+      })
+    }
+  }
+  return new ScaleImpl(unit, origin, symbol, lowest) as unknown as Scale<D>
+}
+
+// A point on a scale, its offset from the scale's origin given, unless below the scale's lowest point
+const pointIn = (scale: Scale, offset: Quantity.Quantity): Quantity.Outcome<Point, "out-of-domain"> => {
+  const point = pointOn(scale, offset)
+  return scale.lowest !== undefined && Quantity.Order(absolute(point), scale.lowest) < 0 ? "out-of-domain" : point
+}
 
 // A point on a scale, its offset from the scale's origin given
 const pointOn = (scale: Scale, offset: Quantity.Quantity): Point => new PointImpl(scale, offset) as unknown as Point
@@ -204,14 +234,42 @@ const pointOn = (scale: Scale, offset: Quantity.Quantity): Point => new PointImp
 const fromOrigin = (self: Point, scale: Scale): Quantity.Quantity => unchecked.subtract(absolute(self), scale.origin)
 
 /**
- * Creates a point from an amount of a scale's degrees.
+ * Creates a point from an amount of a scale's degrees: `"out-of-domain"`
+ * below the scale's lowest point (`-300 °C`).
  *
+ * @see {@link makeUnsafe} for a point known to be on its scale
  * @stability unstable
  * @category constructors
  * @since 4.2.1
  */
-export const make = <D extends Exponents>(amount: BigDecimal.BigDecimal, scale: Scale<D>): Point<D> =>
-  pointOn(scale, Quantity.make(amount, scale.unit)) as Point<D>
+export const make = <D extends Exponents>(
+  amount: BigDecimal.BigDecimal,
+  scale: Scale<D>
+): Quantity.Outcome<Point<D>, "out-of-domain"> =>
+  pointIn(scale, Quantity.make(amount, scale.unit)) as Quantity.Outcome<Point<D>, "out-of-domain">
+
+/**
+ * Creates a point from an amount of a scale's degrees, throwing
+ * `QuantityError` below the scale's lowest point.
+ *
+ * **When to use**
+ *
+ * Use for constants known to be on their scale.
+ *
+ * @see {@link make} for points that may be below the scale's lowest point
+ * @stability unstable
+ * @category constructors
+ * @since 4.2.1
+ */
+export const makeUnsafe = <D extends Exponents>(amount: BigDecimal.BigDecimal, scale: Scale<D>): Point<D> => {
+  const point = make(amount, scale)
+  if (typeof point === "string") {
+    throw new Quantity.QuantityError({
+      message: `${BigDecimal.format(amount)} ${scale.symbol} is below the lowest point of its scale`
+    })
+  }
+  return point
+}
 
 /**
  * The point as a quantity from the dimension's zero: `20 °C` is `293.15 K`.
@@ -264,7 +322,7 @@ export const difference: {
 
 /**
  * Moves a point by a quantity of its dimension: `20 °C` moved by `10 K` is
- * `30 °C`.
+ * `30 °C`; `"out-of-domain"` below the scale's lowest point.
  *
  * @stability unstable
  * @category math
@@ -273,20 +331,21 @@ export const difference: {
 export const translate: {
   <E extends Exponents>(
     by: Quantity.Quantity<E>
-  ): <D extends Exponents>(self: Point<D> & Dimension.SameAs<E, D>) => Point<D>
+  ): <D extends Exponents>(self: Point<D> & Dimension.SameAs<E, D>) => Quantity.Outcome<Point<D>, "out-of-domain">
   <D extends Exponents, E extends Exponents>(
     self: Point<D>,
     by: Quantity.Quantity<E> & Dimension.SameAs<D, E>
-  ): Point<D>
+  ): Quantity.Outcome<Point<D>, "out-of-domain">
 } = dual(
   2,
-  (self: Point, by: Quantity.Quantity): Point => pointOn(self.scale, unchecked.sum(self.offset, by))
+  (self: Point, by: Quantity.Quantity): Quantity.Outcome<Point, "out-of-domain"> =>
+    pointIn(self.scale, unchecked.sum(self.offset, by))
 )
 
 /**
  * Expresses a point on another scale of its dimension, exactly:
  * `"non-terminating"` when its amount has no finite decimal there (`100 °F`
- * in Celsius).
+ * in Celsius), `"out-of-domain"` below that scale's lowest point.
  *
  * @stability unstable
  * @category converting
@@ -295,22 +354,25 @@ export const translate: {
 export const convert: {
   <E extends Exponents>(
     scale: Scale<E>
-  ): <D extends Exponents>(self: Point<D> & Dimension.SameAs<E, D>) => Quantity.Outcome<Point<D>, "non-terminating">
+  ): <D extends Exponents>(
+    self: Point<D> & Dimension.SameAs<E, D>
+  ) => Quantity.Outcome<Point<D>, "non-terminating" | "out-of-domain">
   <D extends Exponents, E extends Exponents>(
     self: Point<D>,
     scale: Scale<E> & Dimension.SameAs<D, E>
-  ): Quantity.Outcome<Point<D>, "non-terminating">
+  ): Quantity.Outcome<Point<D>, "non-terminating" | "out-of-domain">
 } = dual(
   2,
-  (self: Point, scale: Scale): Quantity.Outcome<Point, "non-terminating"> => {
+  (self: Point, scale: Scale): Quantity.Outcome<Point, "non-terminating" | "out-of-domain"> => {
     const offset = unchecked.convert(fromOrigin(self, scale), scale.unit)
-    return typeof offset === "string" ? offset : pointOn(scale, offset)
+    return typeof offset === "string" ? offset : pointIn(scale, offset)
   }
 )
 
 /**
  * Expresses a point on another scale of its dimension, rounded to `scale`
- * decimals of its degrees with `mode`.
+ * decimals of its degrees with `mode`: `"out-of-domain"` when the rounded
+ * point is below that scale's lowest point (`-459.67 °F` to whole degrees).
  *
  * @stability unstable
  * @category converting
@@ -320,16 +382,16 @@ export const convertRounded: {
   <E extends Exponents>(
     scale: Scale<E>,
     rounding: Quantity.Rounding
-  ): <D extends Exponents>(self: Point<D> & Dimension.SameAs<E, D>) => Point<D>
+  ): <D extends Exponents>(self: Point<D> & Dimension.SameAs<E, D>) => Quantity.Outcome<Point<D>, "out-of-domain">
   <D extends Exponents, E extends Exponents>(
     self: Point<D>,
     scale: Scale<E> & Dimension.SameAs<D, E>,
     rounding: Quantity.Rounding
-  ): Point<D>
+  ): Quantity.Outcome<Point<D>, "out-of-domain">
 } = dual(
   3,
-  (self: Point, scale: Scale, rounding: Quantity.Rounding): Point =>
-    pointOn(scale, unchecked.convertRounded(fromOrigin(self, scale), scale.unit, rounding))
+  (self: Point, scale: Scale, rounding: Quantity.Rounding): Quantity.Outcome<Point, "out-of-domain"> =>
+    pointIn(scale, unchecked.convertRounded(fromOrigin(self, scale), scale.unit, rounding))
 )
 
 /**

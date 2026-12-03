@@ -36,7 +36,7 @@ describe("Quantity outcomes", () => {
     isReason(Quantity.decompose(metres("1"), [QuantitySI.units.ft, QuantitySI.units.in]), "non-terminating")
     // 1 °F is -17.2222… °C
     isReason(
-      QuantityPoint.convert(QuantityPoint.make(n("1"), QuantitySI.fahrenheit), QuantitySI.celsius),
+      QuantityPoint.convert(QuantityPoint.makeUnsafe(n("1"), QuantitySI.fahrenheit), QuantitySI.celsius),
       "non-terminating"
     )
   })

@@ -356,7 +356,8 @@ describe("Quantity compound amounts with factors", () => {
     fc.assert(
       fc.property(fc.constantFrom(...units), fc.constantFrom(...units), fc.nat(1000), fc.nat(1000), (a, b, x, y) => {
         const result = Quantity.decode(`${x} ${a} ${y} ${b}`, compound)
-        strictEqual(Result.isSuccess(result), value[a] > value[b])
+        // decreasing units, and a later part less than one of the unit before (`1 h 70 min` is refused)
+        strictEqual(Result.isSuccess(result), value[a] > value[b] && y * value[b] < value[a] - 1e-9)
         if (Result.isSuccess(result)) {
           const length = (text: string) => Result.getOrThrow(Quantity.refine(read(text), Dimension.make("m")))
           assertTrue(Quantity.equals(result.success, Quantity.sum(length(`${x} ${a}`), length(`${y} ${b}`))))

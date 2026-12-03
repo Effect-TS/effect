@@ -154,6 +154,13 @@ export const compile = (encoder: Quantity.Encoder): void => {
   }
 }
 
+// A notation's options as text, its keys sorted: what a generated writer was made for
+const notationKey = (notation: unknown): string =>
+  JSON.stringify(notation, (_, value) =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().filter((k) => value[k] !== undefined).map((k) => [k, value[k]]))
+      : value)
+
 /**
  * Generates the source of a JavaScript module that installs compiled writers
  * for encoders, with no dynamic code at runtime.
@@ -188,7 +195,9 @@ const writers = [
 ${writers.join(",\n")}
 ]
 
-export const install = (encoders) => installCompiled(encoders, writers)
+const notations = ${JSON.stringify(encoders.map((encoder) => notationKey(Quantity.compilerAccess(encoder).notation)))}
+
+export const install = (encoders) => installCompiled(encoders, writers, notations)
 `
 }
 
@@ -199,7 +208,8 @@ export const install = (encoders) => installCompiled(encoders, writers)
  * **Gotchas**
  *
  * The encoders must be those the module was generated for, in the same
- * order: fails with `QuantityError` when their number differs.
+ * order: fails with `QuantityError`, installing nothing, when their number
+ * or, given `notations`, one of their notations differs.
  *
  * @stability unstable
  * @category compiling
@@ -208,7 +218,9 @@ export const install = (encoders) => installCompiled(encoders, writers)
 export const installCompiled = (
   encoders: ReadonlyArray<Quantity.Encoder>,
   // The generated module's functions: their parameters are internal to Quantity
-  writers: ReadonlyArray<((runtime: never, lexicon: never) => unknown) | undefined>
+  writers: ReadonlyArray<((runtime: never, lexicon: never) => unknown) | undefined>,
+  // The notations the writers were generated for, as the module records them
+  notations?: ReadonlyArray<string> | undefined
 ): Result.Result<void, Quantity.QuantityError> => {
   if (encoders.length !== writers.length) {
     return Result.fail(
@@ -216,6 +228,18 @@ export const installCompiled = (
         message: `the module compiled ${writers.length} encoders, received ${encoders.length}`
       })
     )
+  }
+  // Each encoder's notation is the one its writer was generated for: swapped encoders would write each other's
+  if (notations !== undefined) {
+    for (let i = 0; i < encoders.length; i++) {
+      if (notations[i] !== notationKey(Quantity.compilerAccess(encoders[i]).notation)) {
+        return Result.fail(
+          new Quantity.QuantityError({
+            message: `encoder ${i} is not the one the module compiled: regenerate it, or pass the encoders in order`
+          })
+        )
+      }
+    }
   }
   for (let i = 0; i < encoders.length; i++) {
     const writer = writers[i]

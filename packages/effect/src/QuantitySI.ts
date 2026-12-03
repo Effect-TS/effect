@@ -117,6 +117,9 @@ export const units = /* @__PURE__ */ unitsOf(vocabulary)
 // Units made apart from the vocabulary, so that the scales and durations do not keep it in a bundle
 const K = /* @__PURE__ */ Quantity.makeUnit(/* @__PURE__ */ Dimension.make("K"))
 
+// No temperature is below absolute zero: the lowest point of every temperature scale
+const absoluteZero = /* @__PURE__ */ { lowest: /* @__PURE__ */ Quantity.make(BigDecimal.fromBigInt(BigInt(0)), K) }
+
 /**
  * The Kelvin scale: points of absolute temperature.
  *
@@ -127,7 +130,8 @@ const K = /* @__PURE__ */ Quantity.makeUnit(/* @__PURE__ */ Dimension.make("K"))
 export const kelvin: QuantityPoint.Scale<{ readonly K: 1 }> = /* @__PURE__ */ QuantityPoint.makeScale(
   K,
   Quantity.make(BigDecimal.fromBigInt(BigInt(0)), K),
-  "K"
+  "K",
+  absoluteZero
 )
 
 /**
@@ -140,7 +144,8 @@ export const kelvin: QuantityPoint.Scale<{ readonly K: 1 }> = /* @__PURE__ */ Qu
 export const celsius: QuantityPoint.Scale<{ readonly K: 1 }> = /* @__PURE__ */ QuantityPoint.makeScale(
   K,
   Quantity.make(BigDecimal.fromStringUnsafe("273.15"), K),
-  "°C"
+  "°C",
+  absoluteZero
 )
 
 // The degree Fahrenheit: 5/9 of a kelvin
@@ -161,7 +166,8 @@ const degreeFahrenheit = /* @__PURE__ */ Quantity.divideUnit(
 export const fahrenheit: QuantityPoint.Scale<{ readonly K: 1 }> = /* @__PURE__ */ QuantityPoint.makeScale(
   degreeFahrenheit,
   Quantity.make(BigDecimal.fromStringUnsafe("459.67"), degreeFahrenheit),
-  "°F"
+  "°F",
+  absoluteZero
 )
 
 const nanosecond = /* @__PURE__ */ Quantity.makeUnit(/* @__PURE__ */ Dimension.make("s"), -9)
@@ -191,6 +197,9 @@ export const fromDuration = (
   return Option.isSome(nanos) ? Quantity.make(BigDecimal.fromBigInt(nanos.value), nanosecond) : "out-of-range"
 }
 
+// A duration's nanoseconds fit 64 bits
+const maxNanos = BigInt("9223372036854775807")
+
 /**
  * A quantity of time as a `Duration`, exactly: `"out-of-range"` when it is
  * not a whole number of nanoseconds, which a `Duration` cannot hold (round it
@@ -217,5 +226,8 @@ export const toDuration = (
   const inNanos = Quantity.convert(quantity, nanosecond)
   if (typeof inNanos === "string") return "out-of-range"
   const amount = BigDecimal.normalize(inNanos.amount)
-  return amount.scale > 0 ? "out-of-range" : Duration.nanos(amount.value * BigInt(10) ** BigInt(-amount.scale))
+  if (amount.scale > 0 || -amount.scale > 20) return "out-of-range"
+  const nanos = amount.value * BigInt(10) ** BigInt(-amount.scale)
+  // A duration's nanoseconds fit 64 bits: past them it is out of its range, not infinite
+  return nanos > maxNanos || nanos < -maxNanos ? "out-of-range" : Duration.nanos(nanos)
 }

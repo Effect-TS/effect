@@ -101,12 +101,12 @@ describe("QuantitySI", () => {
   })
 
   it("puts the temperature scales at their fixed points", () => {
-    const c = (s: string) => QuantityPoint.make(BigDecimal.fromStringUnsafe(s), QuantitySI.celsius)
-    const f = (s: string) => QuantityPoint.make(BigDecimal.fromStringUnsafe(s), QuantitySI.fahrenheit)
+    const c = (s: string) => QuantityPoint.makeUnsafe(BigDecimal.fromStringUnsafe(s), QuantitySI.celsius)
+    const f = (s: string) => QuantityPoint.makeUnsafe(BigDecimal.fromStringUnsafe(s), QuantitySI.fahrenheit)
     assertTrue(Equal.equals(c("0"), f("32")))
     assertTrue(Equal.equals(c("100"), f("212")))
     assertTrue(Equal.equals(c("-40"), f("-40")))
-    assertTrue(Equal.equals(c("-273.15"), QuantityPoint.make(BigDecimal.fromBigInt(0n), QuantitySI.kelvin)))
+    assertTrue(Equal.equals(c("-273.15"), QuantityPoint.makeUnsafe(BigDecimal.fromBigInt(0n), QuantitySI.kelvin)))
     assertTrue(
       Quantity.equals(QuantityPoint.difference(c("30"), f("68")), read("10 K") as Quantity.Quantity<{ readonly K: 1 }>)
     )

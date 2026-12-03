@@ -17312,8 +17312,10 @@ export const DimensionFromString: DimensionFromString = DimensionString.pipe(
 )
 // Bounds on decoded quantities, so that untrusted input cannot make arithmetic build huge numbers
 const quantityBound = 1000
+// An amount's text has digits: an empty text is no zero
+const QuantityAmount = String.check(isPattern(/\d/)).pipe(decodeTo(BigDecimal, bigDecimalFromString))
 const QuantityParts = Struct({
-  amount: BigDecimal.check(makeFilter((amount: BigDecimal_.BigDecimal) => {
+  amount: QuantityAmount.check(makeFilter((amount: BigDecimal_.BigDecimal) => {
     const digits = amount.value.toString()
     return Math.abs(amount.scale) <= quantityBound && digits.length - (digits[0] === "-" ? 1 : 0) <= quantityBound
       ? undefined
@@ -17623,7 +17625,8 @@ export const QuantityFromAmount = <D extends Dimension_.Exponents>(
       }),
       SchemaTransformation.transformEffect<Quantity_.Quantity<D>, string>({
         decode: (text, options) => {
-          const amount = BigDecimal_.fromString(text)
+          // An empty text, or one without digits, is no zero
+          const amount = /\d/.test(text) ? BigDecimal_.fromString(text) : Option_.none()
           return Option_.isNone(amount)
             ? Effect.fail(new SchemaIssue.InvalidValue({ expected: "a decimal amount" }, text, options))
             : Effect.succeed(Quantity_.make(amount.value, unit))
