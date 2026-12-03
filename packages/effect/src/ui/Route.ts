@@ -526,11 +526,9 @@ const parseSearch = (input: string): RawSearch | undefined => {
     const value = decodeSearchComponent(at < 0 ? "" : pair.slice(at + 1))
     if (key === undefined || value === undefined) return undefined
     const found = Object.hasOwn(search, key) ? search[key] : undefined
-    search[key] = found === undefined
-      ? value
-      : typeof found === "string"
-      ? [found, value]
-      : [...found, value]
+    if (found === undefined) search[key] = value
+    else if (typeof found === "string") search[key] = [found, value]
+    else found.push(value)
   }
   return search
 }
@@ -846,9 +844,9 @@ const build = (
       path = path.slice(prefix.length)
     }
     if (!path.startsWith("/")) path = `/${path}`
-    const trimmed = path.length > 1 && path.endsWith("/")
-      ? path.replace(/\/+$/, "") || "/"
-      : path
+    let end = path.length
+    while (end > 1 && path[end - 1] === "/") end--
+    const trimmed = path.slice(0, end)
     const input: Array<string> = []
     let malformed = false
     if (trimmed !== "/") {
