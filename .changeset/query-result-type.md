@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add `Query.Query.Result<R>` in `effect/ui` to name a query's `AsyncResult` type in one expression.
+Add `Query.Query.Result<R>` to `effect/ui` for a query's `AsyncResult` type.
