@@ -1396,7 +1396,7 @@ describe("BrowserHost", { concurrent: false }, () => {
       }).pipe(Effect.scoped))
 
     it.effect(
-      "skips a subtree it gives again with no controlled properties, restores one that gains them, and lets the old one go",
+      "skips a subtree it gives again with no controlled properties from the first render, restores one that gains them, and lets the old one go",
       () =>
         Effect.gen(function*() {
           const RowDef = Html.component({
@@ -1429,8 +1429,9 @@ describe("BrowserHost", { concurrent: false }, () => {
             root.send(LazyMessage.Tick())
             return tick
           })
-          yield* next
+          // Not even the first render after the row is built looks at it again.
           reads = 0
+          yield* next
           yield* next
           assert.strictEqual(app.querySelector("p")!.textContent, "2")
           assert.strictEqual(reads, 0)

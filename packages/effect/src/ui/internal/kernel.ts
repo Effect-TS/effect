@@ -1393,7 +1393,7 @@ export const place = (
 // Released first: a bound child it places keeps its nodes until the flush ends, for a placement later in the flush.
 const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
   release(inst, rec)
-  for (const node of nodesOf(rec, [])) inst.tree.host.remove(parent, node)
+  unplace(inst.tree.host, parent, rec)
 }
 
 // A bound child's old placement may hold only a placeholder while its nodes await a move.
@@ -1615,12 +1615,18 @@ const setAttrs = (
   for (const name in attrs) host.setAttr(node, name, attrs[name])
 }
 
+/** Sets an element's properties, and returns whether any of them is controlled. */
 const setProps = (
   host: Host,
   node: unknown,
   props: Readonly<Record<string, unknown>>
-): void => {
-  for (const name in props) host.setProp(node, name, props[name])
+): boolean => {
+  let controlled = false
+  for (const name in props) {
+    host.setProp(node, name, props[name])
+    if (host.controlled?.has(name)) controlled = true
+  }
+  return controlled
 }
 
 /** @internal */
@@ -1639,16 +1645,25 @@ export const create = (
       if (view.attrs !== View.noFields) setAttrs(host, node, view.attrs)
       const views = view.children
       let kids: Array<Rec> | undefined
+      // Whether the new subtree holds no controlled property, as `restore` would find on its
+      // first scan. Known here for a check per node, it spares that scan, which otherwise
+      // walks every unchanged row of a list on the first render after the list is created.
+      let plain = true
       if (dev && views.length > 1) checkKeys(inst.path, views)
       if (views.length > 0) {
         kids = new Array(views.length)
         for (let index = 0; index < views.length; index++) {
-          place(host, node, kids[index] = create(inst, views[index]!, node), null)
+          const kid = kids[index] = create(inst, views[index]!, node)
+          place(host, node, kid, null)
+          if (!kid.plain && kid.v._tag === "Element") plain = false
         }
       }
-      if (view.props !== View.noFields) setProps(host, node, view.props)
+      if (view.props !== View.noFields && setProps(host, node, view.props)) {
+        plain = false
+      }
       host.made?.(node, inst)
       const rec = new Rec(view, node, kids, inst)
+      rec.plain = plain
       if (
         view.handlers !== View.noFields || view.eventOptions !== View.noFields
       ) host.setEvents(node, rec, true)
@@ -1820,16 +1835,11 @@ const refreshed = {}
 // its element ancestors, clearing `plain` so the next restore scans them again.
 const restore = (host: Host, rec: Rec): boolean => {
   if (rec.plain) return false
-  const view = rec.v as View.Element<any, any>
   let found = false
-  const kids = rec.kids
-  if (kids !== undefined) {
-    for (let index = 0; index < kids.length; index++) {
-      const kid = kids[index]!
-      if (kid.v._tag === "Element" && restore(host, kid)) found = true
-    }
+  for (const kid of rec.kids ?? none) {
+    if (kid.v._tag === "Element" && restore(host, kid)) found = true
   }
-  const props = view.props
+  const props = (rec.v as View.Element<any, any>).props
   for (const name in props) {
     if (host.controlled!.has(name)) {
       host.setProp(rec.node, name, props[name])
@@ -1930,16 +1940,8 @@ const patchElement = (
     removeAll(inst, node, olds)
     rec.kids = undefined
   } else if (views.length === 1 && olds.length === 1) {
-    const old = olds[0]!
-    const next = views[0]!
-    if (next._tag === "Text" && old.v._tag === "Text") {
-      if (old.v.text !== next.text) host.setText(old.node, next.text)
-      old.v = next
-    } else if (
-      next._tag === "Element" && old.v !== next && pairs(old.v, next)
-    ) {
-      patchElement(inst, old, old.v as View.Element<any, any>, next)
-    } else olds[0] = patch(inst, old, next)
+    // An only child, as most elements have, skips `patchList`'s bookkeeping.
+    olds[0] = patch(inst, olds[0]!, views[0]!)
   } else rec.kids = patchList(inst, node, olds, views, null, true)
   // After the children, so a select's value wins over its options'.
   if (

@@ -971,31 +971,34 @@ export const makeHost = (
       if (eventOptions.dragstart !== undefined) listen("dragend")
     },
     insert(parent: Node, node, before) {
-      // A connected node moves, within its parent or to another: it keeps its state and focus.
-      if (!node.isConnected || !parent.isConnected) {
+      // Most inserted nodes are new, so `isConnected` is read once for them.
+      if (node.isConnected) {
+        // A connected node moves, within its parent or to another: it keeps its state and focus.
+        if (parent.isConnected) {
+          // A form control named `moveBefore` shadows the method.
+          if (typeof parent.moveBefore === "function") {
+            parent.moveBefore(node, before)
+            return
+          }
+          const focused = (node.getRootNode() as Document | ShadowRoot)
+            .activeElement as HTMLElement | null
+          parent.insertBefore(node, before)
+          // Do not override focus set by a blur handler.
+          if (
+            document.activeElement === document.body && node.contains(focused)
+          ) {
+            focused!.focus({ preventScroll: true })
+          }
+          return
+        }
         // One moved into a new element, as one wrapped around it, takes its focus back once that element is in.
-        if (node.isConnected) {
-          const focused = (node.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null
-          if (node.contains(focused)) refocus = focused!
-        }
-        parent.insertBefore(node, before)
-        if (refocus?.isConnected) {
-          if (document.activeElement === document.body) refocus.focus({ preventScroll: true })
-          refocus = undefined
-        }
-      } // A form control named `moveBefore` shadows the method.
-      else if (typeof parent.moveBefore === "function") {
-        parent.moveBefore(node, before)
-      } else {
-        const focused = (node.getRootNode() as Document | ShadowRoot)
-          .activeElement as HTMLElement | null
-        parent.insertBefore(node, before)
-        // Do not override focus set by a blur handler.
-        if (
-          document.activeElement === document.body && node.contains(focused)
-        ) {
-          focused!.focus({ preventScroll: true })
-        }
+        const focused = (node.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null
+        if (node.contains(focused)) refocus = focused!
+      }
+      parent.insertBefore(node, before)
+      if (refocus?.isConnected) {
+        if (document.activeElement === document.body) refocus.focus({ preventScroll: true })
+        refocus = undefined
       }
     },
     remove(parent, node) {
