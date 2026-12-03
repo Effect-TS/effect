@@ -1,6 +1,7 @@
 // A three-pane notes app: notebooks and tags, the tasks of the notes they
 // select, and the open note.
 import {
+  AppState,
   Button,
   Css,
   Glass,
@@ -13,8 +14,11 @@ import {
   WindowDragArea
 } from "@effect/ui-native/kit"
 import * as Native from "@effect/ui-native/Native"
+import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Schema from "effect/Schema"
+import * as Stream from "effect/Stream"
+import * as Subscription from "effect/ui/Subscription"
 import * as UiSchema from "effect/ui/UiSchema"
 import { type Block, formatDue, isoDate, Note, note, notebooks, seed, type Task, task } from "./Notes.ts"
 
@@ -34,6 +38,7 @@ const Filter = Schema.Literals(["All", "Today", "Upcoming"])
 type Filter = typeof Filter.Type
 
 const Message = UiSchema.TaggedEnum({
+  DayChanged: { today: Schema.String },
   Selected: { scope: Scope },
   ClickedQuickNote: {},
   Searched: { value: Schema.String },
@@ -174,6 +179,18 @@ const updateNote = (
   f: (note: Note) => Note
 ) => notes.map((note) => note.id === id ? f(note) : note)
 
+const currentDay = () => Message.DayChanged({ today: isoDate(new Date()) })
+
+const midnight = Subscription.make(
+  "local-midnight",
+  Stream.fromEffectRepeat(Effect.gen(function*() {
+    const now = new Date()
+    const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+    yield* Effect.sleep(nextMidnight.getTime() - now.getTime())
+    return currentDay()
+  }))
+)
+
 export const App = Native.component({
   name: "App",
   model: Model,
@@ -195,7 +212,12 @@ export const App = Native.component({
       created: 0
     }
   },
+  subscriptions: () => [
+    midnight,
+    AppState.onChange((state) => state === "active" ? currentDay() : undefined)
+  ],
   update: {
+    DayChanged: ($, { today }) => today === $.model.today ? $ : $.evolve({ today }),
     Selected: ($, { scope }) => $.evolve({ scope }),
     ClickedQuickNote: ($) => {
       const id = `quick-${$.model.created}`
@@ -456,7 +478,7 @@ const list = (h: H, model: Model, detailOpen: boolean) => {
                   paddingTop: 40,
                   textAlign: "center"
                 }).children(
-                  model.query === "" ? "Nothing here" : "No matches"
+                  query === "" ? "Nothing here" : "No matches"
                 )
               ]
               : groups.map(({ note, tasks }) => group(h, model, note, tasks)))

@@ -172,10 +172,12 @@ export default defineConfig({
       ...project("@effect/ui-opentui", "packages/ui/opentui", isNode && uiTestsEnabled, {
         test: { execArgv: ["--experimental-ffi"] }
       }),
-      ...project("examples/ui/native-macos", "examples/ui/native-macos", isNode && uiTestsEnabled, {
-        root: "examples/ui/native-macos",
-        plugins: [NativeVitest.plugin({ platform: "macos" })]
-      }),
+      ...["examples/ui/native-macos", "examples/ui/tasks-macos"].flatMap((root) =>
+        project(root, root, isNode && uiTestsEnabled, {
+          root,
+          plugins: [NativeVitest.plugin({ platform: "macos" })]
+        })
+      ),
       // The example apps keep their tests beside their sources. The terminal ones run OpenTUI.
       ...project("examples/ui", "examples/ui", isNode && uiTestsEnabled, {
         test: { include: ["*/src/**/*.test.ts"], execArgv: ["--experimental-ffi"] }
