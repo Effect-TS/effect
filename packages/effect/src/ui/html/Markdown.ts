@@ -919,7 +919,7 @@ export const islandsFor = <
  * @category views
  * @since 4.2.0
  */
-export const viewBlocks = <Msg, R = never, InlineR = never>(
+export const viewBlocks = <Msg, R = never, InlineR = R>(
   h: Html.H<Msg>,
   document: Document,
   config: ViewConfig<Msg, R, InlineR> = {}
@@ -1033,7 +1033,7 @@ export const viewBlocks = <Msg, R = never, InlineR = never>(
  * @category views
  * @since 4.2.0
  */
-export const view = <Msg, R = never, InlineR = never>(
+export const view = <Msg, R = never, InlineR = R>(
   h: Html.H<Msg>,
   document: Document,
   config?: ViewConfig<Msg, R, InlineR>

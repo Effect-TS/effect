@@ -89,14 +89,18 @@ const reDirective = new RegExp(
   "^(:{2,})(" + NAME + ")(?:\\[(" + LABEL + ")\\])?(" + ATTRIBUTES + ")?[ \\t]*$",
   "u"
 )
-const reInlineIsland = new RegExp("^:(" + NAME + ")(?:\\[|(" + ATTRIBUTES + "))", "u")
-const reAttributes = new RegExp("^" + ATTRIBUTES)
+// Also takes a block with an unclosed quote, which `parseAttributes` reports as malformed.
+const ANY_ATTRIBUTES = "(?:" + ATTRIBUTES + "|\\{[^}\\n]*\\})"
+const reInlineIsland = new RegExp("^:(" + NAME + ")(?:\\[|(" + ANY_ATTRIBUTES + "))", "u")
+const reAttributes = new RegExp("^" + ANY_ATTRIBUTES)
 const reLoneInlineIsland = new RegExp("^:(" + NAME + ")[ \\t]*(?:\\n|$)", "u")
 const reMisplacedIsland = new RegExp(
   "^:{2,}(" + NAME + ")(?:\\[" + LABEL + "\\](?:" + ATTRIBUTES + ")?|" + ATTRIBUTES + ")",
   "u"
 )
 const reWordCharacter = /[^\s\p{P}\p{S}]/u
+const reAutolink = /^(https?:\/\/|www\.)((?:[^\s<\]]|\](?![([:\s]|$))*)/i
+const reIslandAutolink = /^(https?:\/\/|www\.)([^\s<\]]*)/i
 const reFootnoteDefinition = /^\[\^([^\]\s]+)\]:[^\n]*(?:\n|$)/
 const reDefinition =
   /^\[((?:[^\\[\]]|\\[\s\S]){1,999})\]:[ \t]*\n?[ \t]*(?:<((?:[^<>\n\\]|\\.)*)>|([^\s<][^\s]*))(?:(?:[ \t]+|[ \t]*\n[ \t]*)("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\))[ \t]*(?:\n|$)|[ \t]*(?:\n|$))/
@@ -1368,9 +1372,12 @@ export const parse = (
       text("<")
     }
     const literalAutolink = () => {
-      const found = /^(https?:\/\/|www\.)((?:[^\s<\]]|\](?![([:\s]|$))*)/i.exec(
-        subject.slice(pos)
-      )
+      let inIsland = false
+      for (let bracket = brackets; bracket !== null && !inIsland; bracket = bracket.previous) {
+        inIsland = bracket.island !== undefined
+      }
+      // Any `]` closes an island label, so it ends the URL there.
+      const found = (inIsland ? reIslandAutolink : reAutolink).exec(subject.slice(pos))
       if (found === null) {
         return
       }
@@ -1452,8 +1459,8 @@ export const parse = (
         ? reLoneInlineIsland.exec(after)
         : null
       const misplaced = reWordCharacter.test(subject[start - 1] ?? "") ? null : reMisplacedIsland.exec(after)
-      const line = lineAt(start)
       if (lone !== null) {
+        const line = lineAt(start)
         problems.push({
           line,
           column: start,
@@ -1464,6 +1471,7 @@ export const parse = (
         pos += lone[0].trimEnd().length
         text(subject.slice(start, pos), true)
       } else if (misplaced !== null) {
+        const line = lineAt(start)
         problems.push({
           line,
           column: start,

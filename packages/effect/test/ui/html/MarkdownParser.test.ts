@@ -103,7 +103,9 @@ describe("parseMarkdown", () => {
           "",
           "| Enemy | Weakness |",
           "| --- | --- |",
-          "| :ZombieTooltip[the *mangler*]{zombie=\"mangler\"} | Fire |"
+          "| :ZombieTooltip[the *mangler*]{zombie=\"mangler\"} | Fire |",
+          "",
+          ":Kbd[https://example.com]{}"
         ),
         {
           inlineIslands: {
@@ -150,6 +152,17 @@ describe("parseMarkdown", () => {
             cell(text("Fire"))
           ]
         }]
+      },
+      {
+        _tag: "Paragraph",
+        content: [
+          island("Kbd", {}, {
+            _tag: "Link",
+            url: "https://example.com",
+            title: Option.none(),
+            content: [text("https://example.com")]
+          })
+        ]
       }
     ])
   })
@@ -343,8 +356,15 @@ describe("parseMarkdown", () => {
       .toThrowError(
         "Unknown attribute \"zombi\" for inline island \"ZombieTooltip\" (line 1). Allowed attributes: zombie."
       )
-    expect(() => parseMarkdown("A :ZombieTooltip{zombie=} here.", { inlineIslands }))
-      .toThrowError(/Malformed attributes/)
+    for (
+      const source of [
+        "A :ZombieTooltip{zombie=} here.",
+        "A :ZombieTooltip{zombie=\"x}.",
+        "A :ZombieTooltip[a]{zombie=\"x}."
+      ]
+    ) {
+      expect(() => parseMarkdown(source, { inlineIslands })).toThrowError(/Malformed attributes/)
+    }
     expect(() => parseMarkdown("Press :Kbd{} now.", { islands }))
       .toThrowError(/Unknown inline island "Kbd"/)
   })
