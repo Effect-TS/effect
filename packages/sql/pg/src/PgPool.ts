@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import * as Pool from "effect/Pool"
-import { TracerTimingEnabled } from "effect/References"
+import { TracerEnabled, TracerTimingEnabled } from "effect/References"
 import type * as Schedule from "effect/Schedule"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
@@ -162,9 +162,10 @@ export const PgPool = Context.Service<PgPool>("@effect/sql-pg/PgPool")
  * closes. Closing the scope shuts the pool down and releases every session.
  *
  * When tracing is enabled, each session attempt emits a root `sql.connect`
- * client span. With `SpanPropagationEnabled`, a statement that waited for a
- * new session gets a `db.connect` child span covering the part of the connect
- * it waited for, linked to that attempt span.
+ * client span. An attempt whose session can only reach checkouts running with
+ * tracing disabled emits none. With `SpanPropagationEnabled`, a statement
+ * that waited for a new session gets a `db.connect` child span covering the
+ * part of the connect it waited for, linked to that attempt span.
  *
  * @stability unstable
  * @category constructors
@@ -235,13 +236,34 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
   const transports = Semaphore.makeUnsafe(maxConnections)
   // Root attempts ignore inherited Effect and ambient OpenTelemetry parents.
   const openConnection = Effect.provideService(PgConnection.make(options), rootConnectSpan, true)
+  const openUntraced = Effect.provideService(openConnection, TracerEnabled, false)
+
+  // Untraced checkouts in progress, and those of them inside `Pool.get`. The
+  // pool hands a new session to whichever borrower is first in its queue, so an
+  // attempt only drops its span when every queued borrower is untraced.
+  // Startup and background refills have no checkout and keep the pool's setting.
+  const untraced = { checkouts: 0, queued: 0 }
+  const countUntraced = <A, E, R>(
+    key: keyof typeof untraced,
+    effect: Effect.Effect<A, E, R>
+  ): Effect.Effect<A, E, R> =>
+    Effect.withFiber((fiber) =>
+      fiber.cache.tracerEnabled ? effect : Effect.uninterruptibleMask((restore) => {
+        untraced[key]++
+        return Effect.onExit(restore(effect), () => Effect.sync(() => untraced[key]--))
+      })
+    )
   const acquire = Effect.uninterruptibleMask((restore) => {
     // Closed once: on connect failure/interruption or when the transport closes.
     const permit = Scope.makeUnsafe()
     return Effect.onError(
       Effect.flatMap(restore(Scope.provide(transports.takeScoped(1), permit)), () => {
         const startTime = clock.currentTimeNanosUnsafe()
-        return Effect.map(restore(openConnection), (connection) => {
+        // `pool` is unassigned during startup, which no checkout can be waiting on.
+        const open = untraced.checkouts > 0 && pool.state.waiters.size <= untraced.queued
+          ? openUntraced
+          : openConnection
+        return Effect.map(restore(open), (connection) => {
           const internals = connectionInternals(connection)
           const connectSpan = internals.connectSpan
           internals.connectSpan = undefined
@@ -275,6 +297,7 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
     timeToLive: options.idleTimeout ?? Duration.seconds(60),
     timeToLiveStrategy: "usage"
   })
+  const poolGet = countUntraced("queued", Pool.get(pool))
 
   const expired = (connection: PgConnection.PgConnection): boolean => {
     if (connectionInternals(connection).deadError() !== undefined) return true
@@ -305,7 +328,7 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
   // One checkout attempt (`undefined` if rejected). Closes the attempt scope
   // before retrying so the rejected transport frees its slot first.
   const attempt = withChildScope((scope, restore) =>
-    Effect.flatMap(restore(Scope.provide(Pool.get(pool), scope)), (connection) =>
+    Effect.flatMap(restore(Scope.provide(poolGet, scope)), (connection) =>
       expired(connection)
         ? Effect.andThen(Pool.invalidate(pool, connection), Effect.as(Scope.close(scope, Exit.void), undefined))
         : Effect.succeed(connection))
@@ -329,12 +352,13 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
   // released before the next attempt.
   const first: Effect.Effect<PgConnection.PgConnection, SqlError, Scope.Scope> = connectionTTL !== undefined
     ? Effect.flatMap(attempt, (connection) => connection === undefined ? retry : Effect.succeed(connection))
-    : Effect.flatMap(Pool.get(pool), (connection) =>
+    : Effect.flatMap(poolGet, (connection) =>
       expired(connection)
         ? Effect.andThen(Pool.invalidate(pool, connection), retry)
         : Effect.succeed(connection))
-  const checkout: Effect.Effect<PgConnection.PgConnection, SqlError, Scope.Scope> = Effect.suspend(() =>
-    deadConnections.size > 0 ? retry : first
+  const checkout: Effect.Effect<PgConnection.PgConnection, SqlError, Scope.Scope> = countUntraced(
+    "checkouts",
+    Effect.suspend(() => deadConnections.size > 0 ? retry : first)
   )
 
   const acquireTimedOut = () =>
@@ -376,11 +400,15 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
 
   // `Pool.use` cannot retry checkout without wrapping `f` or bound its wait,
   // so it is used only when neither applies and no connection awaits retirement.
+  // Untraced checkouts take `get` so their tracing setting reaches `acquire`.
   const use = <A, E, R>(
     f: (connection: PgConnection.PgConnection) => Effect.Effect<A, E, R>
   ): Effect.Effect<A, E | SqlError, R> =>
-    Effect.suspend(() => {
-      if (connectRetry !== undefined || acquireTimeout !== undefined || deadConnections.size > 0) {
+    Effect.withFiber((fiber) => {
+      if (
+        !fiber.cache.tracerEnabled || connectRetry !== undefined || acquireTimeout !== undefined ||
+        deadConnections.size > 0
+      ) {
         return Effect.scoped(Effect.flatMap(get, f))
       }
       const run = (connection: PgConnection.PgConnection) =>
