@@ -114,7 +114,7 @@ describe("shared state", () => {
       message: TipMessage,
       reads: {
         provider: TipsProvider,
-        maybe: { owner: TipsProvider, optional: true }
+        maybe: { provider: TipsProvider, optional: true }
       }
     })
     def.update(($) => {
@@ -137,7 +137,7 @@ describe("shared state", () => {
       message: TipMessage,
       reads: {
         provider: {
-          owner: TipsProvider,
+          provider: TipsProvider,
           onChange: ({ open }) => open === null ? undefined : TipMessage.Enter({ id: open })
         }
       }
@@ -393,7 +393,7 @@ describe("shared state", () => {
       name: "Reader",
       model: Schema.Null,
       message: TipsMessage,
-      reads: { bar: { owner: BarKey, optional: true } }
+      reads: { bar: { provider: BarKey, optional: true } }
     }).make({
       init: () => null,
       update: ($) => $.send(Bar, enter),
@@ -403,7 +403,7 @@ describe("shared state", () => {
       name: "Reader",
       model: Schema.Null,
       message: TipsMessage,
-      reads: { bar: { owner: Bar, optional: true } }
+      reads: { bar: { provider: Bar, optional: true } }
     }).make({
       init: () => null,
       update: ($) => $.send(BarKey, enter),
@@ -413,7 +413,7 @@ describe("shared state", () => {
       name: "Reader",
       model: Schema.Null,
       message: TipsMessage,
-      reads: { bar: { owner: BarKey, optional: true } }
+      reads: { bar: { provider: BarKey, optional: true } }
     }).make({
       init: () => null,
       update: ($) => $.send(OtherBar, enter),
@@ -449,7 +449,7 @@ describe("a component that reads its own kind", () => {
       },
       reads: {
         parent: {
-          owner: "self",
+          provider: "self",
           optional: true,
           report: (below, props) => {
             expect(below).type.toBe<number>()
@@ -492,12 +492,12 @@ describe("a component that reads its own kind", () => {
       },
       reads: {
         tips: TipsProvider,
-        maybe: { owner: TipsProvider, optional: true }
+        maybe: { provider: TipsProvider, optional: true }
       }
     })
     expect(above.reads!.tips).type.toBe<typeof TipsProvider>()
     expect(above.reads!.maybe).type.toBe<{
-      owner: typeof TipsProvider
+      provider: typeof TipsProvider
       optional: true
     }>()
     Component.define({
@@ -505,7 +505,7 @@ describe("a component that reads its own kind", () => {
       props: Schema.Struct({ disabled: Schema.Boolean }),
       model: Schema.Null,
       message: NestMessage,
-      reads: { parent: { owner: "self", optional: true } },
+      reads: { parent: { provider: "self", optional: true } },
       shares: {
         value: ({ model, props, reads }) => {
           expect(model).type.toBe<null>()
@@ -526,7 +526,7 @@ describe("a component that reads its own kind", () => {
         expect(reads.parent).type.toBe<{ disabled: boolean } | undefined>()
         return { disabled: reads.parent?.disabled === true }
       },
-      reads: { parent: { owner: "self", optional: true } }
+      reads: { parent: { provider: "self", optional: true } }
     })
     Component.define({
       name: "Neither",
@@ -536,7 +536,7 @@ describe("a component that reads its own kind", () => {
         // @ts-expect-error Give shares a schema, or annotate what value returns, to read its own kind in it
         disabled: reads.parent?.disabled === true
       }),
-      reads: { parent: { owner: "self", optional: true } }
+      reads: { parent: { provider: "self", optional: true } }
     })
   })
 
@@ -546,7 +546,7 @@ describe("a component that reads its own kind", () => {
       model: Schema.Null,
       message: NestMessage,
       shares: () => ({ open: true }),
-      reads: { parent: { owner: "self" as const } }
+      reads: { parent: { provider: "self" as const } }
     })
     expect(Component.define).type.not.toBeCallableWith({
       name: "Uncollected",
@@ -555,7 +555,7 @@ describe("a component that reads its own kind", () => {
       shares: () => ({ open: true }),
       reads: {
         parent: {
-          owner: "self" as const,
+          provider: "self" as const,
           optional: true as const,
           report: () => 1
         }
@@ -565,7 +565,7 @@ describe("a component that reads its own kind", () => {
       name: "Bare",
       model: Schema.Null,
       message: NestMessage,
-      reads: { parent: { owner: "self", optional: true } }
+      reads: { parent: { provider: "self", optional: true } }
     })
     expect(Bare.make).type.not.toBeCallableWith({
       init: () => null,

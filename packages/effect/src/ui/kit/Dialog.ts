@@ -1354,7 +1354,7 @@ export const Dialog = Html.component({
   },
   reads: {
     parent: {
-      owner: "self",
+      provider: "self",
       optional: true,
       report: (
         model,

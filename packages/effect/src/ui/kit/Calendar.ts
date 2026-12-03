@@ -450,7 +450,7 @@ export const Calendar = Html.component({
   message: CalendarMessage,
   events: CalendarEvents,
   reads: {
-    provider: { owner: DirectionProvider, optional: true }
+    provider: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({

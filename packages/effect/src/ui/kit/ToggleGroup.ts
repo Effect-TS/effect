@@ -368,8 +368,8 @@ export const makeToggleGroup = <V extends string>(
     events,
     restore: false,
     reads: {
-      provider: { owner: DirectionProvider, optional: true },
-      toolbar: { owner: ToolbarKey, optional: true }
+      provider: { provider: DirectionProvider, optional: true },
+      toolbar: { provider: ToolbarKey, optional: true }
     }
   }).make({
     init: () => ({ active: null, rtl: false }),

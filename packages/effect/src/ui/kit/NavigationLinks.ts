@@ -169,7 +169,7 @@ export const NavigationLinks = Html.component({
   model: Schema.Struct({}),
   message: Schema.Never,
   reads: {
-    provider: { owner: DirectionProvider, optional: true }
+    provider: { provider: DirectionProvider, optional: true }
   }
 }).make({
   init: () => ({}),

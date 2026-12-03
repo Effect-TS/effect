@@ -1767,7 +1767,7 @@ export const Drawer = Html.component({
   },
   reads: {
     parent: {
-      owner: "self",
+      provider: "self",
       optional: true,
       report: (model, props) =>
         props.nested === false ? { count: 0, swiping: false, height: 0 } : {
@@ -1777,7 +1777,7 @@ export const Drawer = Html.component({
         }
     },
     provider: {
-      owner: DrawerProvider,
+      provider: DrawerProvider,
       optional: true,
       report: (_, props) => props.open
     }

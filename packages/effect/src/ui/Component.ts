@@ -287,28 +287,28 @@ export interface Next<out Model, out Msg, out Events, out R = never> {
   readonly events: ReadonlyArray<Events>
   /** The load mores and resets of infinite queries `update` issued, in order. */
   readonly lists?: ReadonlyArray<ListIssue> | undefined
-  /** The messages `update` sent to owners above it, in order. */
+  /** The messages `update` sent to providers above it, in order. */
   readonly sends?: ReadonlyArray<Send> | undefined
   /** The types of the view transition `update` asked for, when it asked for one. */
   readonly viewTransition?: ReadonlyArray<string> | undefined
 }
 
 /**
- * A message issued by `$.send`, paired with its owner component or shared
- * key. The nearest matching owner above the sender receives it.
+ * A message issued by `$.send`, paired with its provider component or shared
+ * key. The nearest matching provider above the sender receives it.
  *
  * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export interface Send {
-  readonly owner: Shared.Owner
+  readonly owner: Shared.Provider
   readonly message: unknown
 }
 
 /**
- * What `$.send` takes for an owner that receives `Rcv`: one of those
- * messages. An owner whose `Rcv` is `unknown` or `any` takes nothing: a
+ * What `$.send` takes for a provider that receives `Rcv`: one of those
+ * messages. A provider whose `Rcv` is `unknown` or `any` takes nothing: a
  * message checked against it would be checked against nothing.
  */
 type SendMessage<Rcv> = unknown extends Rcv ? never : Rcv
@@ -332,25 +332,25 @@ export const SharedTypeId = "~effect/ui/Component/Shared" as const
 export type SharedTypeId = typeof SharedTypeId
 
 /**
- * The requirement that reading or sending to an owner of shared state puts
+ * The requirement that reading or sending to a provider of shared state puts
  * in a component's `R`: `Component.Shared<"Provider">`.
  *
  * **When to use**
  *
  * Use to name the requirement in an annotation, or to check that a
- * component needs an owner above it.
+ * component needs a provider above it.
  *
  * **Details**
  *
- * An owner is a headless component with `shares`. A component that lists it
- * in `reads` to read its value, or that calls `$.send(Owner, message)`,
- * carries `Shared.Of<typeof Owner>`. Declaring the reader inside the owner's
- * `view` closure removes it, so a reader with no owner above it doesn't
- * compile. Listing the owner as a provider in `provide` removes it; a Layer
+ * A provider is a headless component with `shares`. A component that lists it
+ * in `reads` to read its value, or that calls `$.send(Provider, message)`,
+ * carries `Shared.Of<typeof Provider>`. Declaring the reader inside the provider's
+ * `view` closure removes it, so a reader with no provider above it doesn't
+ * compile. Hosting the provider with `provide` removes it; a Layer
  * never does.
  *
  * Names are the type-level key. At runtime a reader still needs the exact
- * owner, or the `SharedKey` it adopts, not just a component with the same
+ * provider, or the `SharedKey` it adopts, not just a component with the same
  * name.
  *
  * @stability experimental
@@ -371,7 +371,7 @@ export interface Shared<in out Name extends string> {
  */
 export declare namespace Shared {
   /**
-   * The named requirement of an owner, or `never` for a component that isn't an owner.
+   * The named requirement of a provider, or `never` for a component that isn't a provider.
    *
    * @stability experimental
    * @category utility types
@@ -391,7 +391,7 @@ export declare namespace Shared {
   export type Any = Shared<any>
 
   /**
-   * The value an owner shares: what its `shares` returns.
+   * The value a provider shares: what its `shares` returns.
    *
    * @stability experimental
    * @category utility types
@@ -411,7 +411,7 @@ export declare namespace Shared {
     : never
 
   /**
-   * The messages an owner receives, which `$.send(Owner, message)` takes.
+   * The messages a provider receives, which `$.send(Provider, message)` takes.
    *
    * @stability experimental
    * @category utility types
@@ -422,8 +422,8 @@ export declare namespace Shared {
     : never
 
   /**
-   * What each reader reports to an owner: the type of the `schema` its
-   * `shares` has under `collects`. `never` for an owner that collects
+   * What each reader reports to a provider: the type of the `schema` its
+   * `shares` has under `collects`. `never` for a provider that collects
    * nothing.
    *
    * @stability experimental
@@ -444,27 +444,27 @@ export declare namespace Shared {
     : never
 
   /**
-   * What names an owner in `reads`, `$.send` and the testing steps: the
-   * owner component, or the `SharedKey` it adopts.
+   * What names a provider in `reads`, `$.send` and the testing steps: the
+   * provider component, or the `SharedKey` it adopts.
    *
    * @stability experimental
    * @category models
    * @since 4.2.0
    */
-  export type Owner = Headless.Any | SharedKey.Any
+  export type Provider = Headless.Any | SharedKey.Any
 }
 
 /**
- * An owner identity created by `Component.sharedKey`. Readers use it in
- * `reads` and `$.send` without importing the owner component.
+ * A provider identity created by `Component.sharedKey`. Readers use it in
+ * `reads` and `$.send` without importing the provider component.
  *
  * **Details**
  *
- * The owner adopts the key through `shares.key`. Reads and sends targeting
- * either the component or its key resolve to the same owner instance.
+ * The provider adopts the key through `shares.key`. Reads and sends targeting
+ * either the component or its key resolve to the same provider instance.
  *
- * `R` is what reading the key requires: `Shared<Name>`, an owner above,
- * unless the owner is outside the tree, as `UiAtom.share`'s needs only an
+ * `R` is what reading the key requires: `Shared<Name>`, a provider above,
+ * unless the provider is outside the tree, as `UiAtom.share`'s needs only an
  * `AtomRegistry`.
  *
  * @stability experimental
@@ -498,8 +498,8 @@ export interface SharedKey<
  */
 export declare namespace SharedKey {
   /**
-   * What the runtime identifies an owner by: a shared key, or the definition
-   * of an owner that adopts none.
+   * What the runtime identifies a provider by: a shared key, or the definition
+   * of a provider that adopts none.
    *
    * @stability experimental
    * @category models
@@ -510,11 +510,11 @@ export declare namespace SharedKey {
     readonly sharesSchema: Schema.Codec<any, any> | undefined
     readonly receives: Schema.Codec<any, any>
     /**
-     * Finds a reader's owner when it isn't in the tree, in place of the nearest one above.
+     * Finds a reader's provider when it isn't in the tree, in place of the nearest one above.
      *
      * @internal
      */
-    readonly "~owner"?:
+    readonly "~provider"?:
       | ((reader: Kernel.Instance) => Kernel.Instance | undefined)
       | undefined
     /**
@@ -547,21 +547,21 @@ export declare namespace SharedKey {
 }
 
 /**
- * Creates an owner identity from its name, shared-value schema and optional
+ * Creates a provider identity from its name, shared-value schema and optional
  * message and report schemas. `receives` selects the accepted message tags.
  *
  * **Details**
  *
  * Keep the key in a separate module so readers can import it without
- * bundling the owner component. The owner adopts it through `shares.key`;
+ * bundling the provider component. The provider adopts it through `shares.key`;
  * its name, shared value, received messages and collected reports must
- * match the key's types. Also supply the owner's `shares.schema`.
+ * match the key's types. Also supply the provider's `shares.schema`.
  *
  * `reports` supplies the reader's `report` type but is not stored at runtime.
  * In a story, required reads of a key need `.shared(Key, value)` because
- * the key has no owner implementation to initialize.
+ * the key has no provider implementation to initialize.
  *
- * **Example** (An owner and an optional reader joined by a key)
+ * **Example** (A provider and an optional reader joined by a key)
  *
  * ```ts import.meta.vitest
  * import { Component, UiSchema } from "effect/ui"
@@ -588,7 +588,7 @@ export declare namespace SharedKey {
  *   name: "Item",
  *   model: Schema.Null,
  *   message: UiSchema.TaggedEnum({ Clicked: {} }),
- *   reads: { bar: { owner: BarKey, optional: true } }
+ *   reads: { bar: { provider: BarKey, optional: true } }
  * }).make({
  *   init: () => null,
  *   update: ($) => $.send(BarKey, BarMessage.Pinged()),
@@ -634,24 +634,24 @@ export const sharedKey: {
   }) satisfies SharedKey.Any
 
 /**
- * One entry of a reader's `reads` option: the owner, or the owner with what
+ * One entry of a reader's `reads` option: the provider, or the provider with what
  * else the reader declares about it.
  *
  * **Details**
  *
- * `Owner` alone is short for `{ owner: Owner }`. With `optional: true` the
- * reader works with no owner above it: the read is `undefined` there, and the
- * reader carries no `Shared.Of<typeof Owner>`. `report` is what the reader
- * tells the owner, from its own Model and props, for an owner whose
+ * `Provider` alone is short for `{ provider: Provider }`. With `optional: true` the
+ * reader works with no provider above it: the read is `undefined` there, and the
+ * reader carries no `Shared.Of<typeof Provider>`. `report` is what the reader
+ * tells the provider, from its own Model and props, for a provider whose
  * `shares` has `collects`. Its third argument is the reader's `id`, the
  * same as `p.id` and `h.id`, so a report can name an element of the
- * reader, such as one the owner points at with `aria-controls`. `onChange`
+ * reader, such as one the provider points at with `aria-controls`. `onChange`
  * returns a message for a new shared value, or `undefined` to send none.
- * An owner may be listed under more than one name, but only one of them may
+ * A provider may be listed under more than one name, but only one of them may
  * have an `onChange`: `define` throws otherwise. `select` picks the member
  * of a key such as `UiAtom.family`'s.
  *
- * `owner: "self"` names the component being defined, which can't name
+ * `provider: "self"` names the component being defined, which can't name
  * itself yet: an instance reads the nearest instance of its own kind above
  * it, as a nested menu or dialog reads the one it's in. Such an entry is
  * `optional: true`, since the outermost instance has none above it, and the
@@ -659,30 +659,30 @@ export const sharedKey: {
  * with `$.send("self", message)`.
  *
  * `report`, `onChange` and `select` are typed by `define`, which knows the reader's
- * Model and props and the owner's value. Here they're `unknown`.
+ * Model and props and the provider's value. Here they're `unknown`.
  *
  * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export type SharedRead =
-  | Shared.Owner
+  | Shared.Provider
   | {
-    readonly owner: Shared.Owner
+    readonly provider: Shared.Provider
     readonly optional?: boolean | undefined
     readonly report?: unknown
     readonly onChange?: unknown
     readonly select?: unknown
   }
   | {
-    readonly owner: "self"
+    readonly provider: "self"
     readonly optional: true
     readonly report?: unknown
     readonly onChange?: unknown
   }
 
 /**
- * What a reader's `reads` option lists: owners, by the local name `h.reads`
+ * What a reader's `reads` option lists: providers, by the local name `h.reads`
  * and `p.reads` read them under.
  *
  * @stability experimental
@@ -692,34 +692,34 @@ export type SharedRead =
 export type SharedReads = { readonly [name: string]: SharedRead }
 
 /**
- * The owner an entry of `reads` names.
+ * The provider an entry of `reads` names.
  *
  * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
-export type SharedOwner<E> = E extends { readonly owner: infer O } ? O : E
+export type SharedProvider<E> = E extends { readonly provider: infer O } ? O : E
 
 // Whether an entry of `reads` is `optional: true`.
 type IsOptional<E> = E extends { readonly optional: true } ? true : false
 
 /**
- * Each owner's current value under the local name a reader's `reads`
- * lists it by, or `undefined` for an optional owner that isn't above.
+ * Each provider's current value under the local name a reader's `reads`
+ * lists it by, or `undefined` for an optional provider that isn't above.
  *
  * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
 export type SharedValues<SR> = {
-  readonly [K in keyof SR]: IsOptional<SR[K]> extends true ? Shared.Value<SharedOwner<SR[K]>> | undefined
-    : Shared.Value<SharedOwner<SR[K]>>
+  readonly [K in keyof SR]: IsOptional<SR[K]> extends true ? Shared.Value<SharedProvider<SR[K]>> | undefined
+    : Shared.Value<SharedProvider<SR[K]>>
 }
 
 /**
  * What `h` in `view` and `p` in `parts` gain for a component that reads
- * shared state: `reads`, each owner's current value under its local name,
- * or `undefined` for an optional owner that isn't above.
+ * shared state: `reads`, each provider's current value under its local name,
+ * or `undefined` for an optional provider that isn't above.
  *
  * @stability experimental
  * @category utility types
@@ -729,7 +729,7 @@ export type SharedHelpers<SR> = [keyof SR] extends [never] ? {}
   : { readonly reads: SharedValues<SR> }
 
 /**
- * Adds `collected` to `update`, `parts` and `shares.value` for owners with
+ * Adds `collected` to `update`, `parts` and `shares.value` for providers with
  * `collects`: the last settled reports, one per mounted reader, in no
  * promised order.
  *
@@ -742,7 +742,7 @@ export type CollectedHelpers<Rp> = [Rp] extends [never] ? {}
 
 /**
  * The requirements a component's `reads` option adds: one
- * `Shared.Of<typeof Owner>` per owner it reads, optional ones aside.
+ * `Shared.Of<typeof Provider>` per provider it reads, optional ones aside.
  *
  * @stability experimental
  * @category utility types
@@ -750,15 +750,15 @@ export type CollectedHelpers<Rp> = [Rp] extends [never] ? {}
  */
 export type SharedRequirements<SR> = {
   readonly [K in keyof SR]: IsOptional<SR[K]> extends true ? never
-    : Shared.Of<SharedOwner<SR[K]>>
+    : Shared.Of<SharedProvider<SR[K]>>
 }[keyof SR]
 
-// A send keeps its target in the step's `R` until `make` has dropped the sends to optional owners.
+// A send keeps its target in the step's `R` until `make` has dropped the sends to optional providers.
 type SendTarget<O> = {
   readonly "~effect/ui/Component/SendTarget": Types.Invariant<O>
 }
 
-// The `SharedKey` an owner adopts, or the owner itself when it adopts none, so a send and a read agree
+// The `SharedKey` a provider adopts, or the provider itself when it adopts none, so a send and a read agree
 // whichever of the two they name.
 type KeyOf<O> = O extends Headless<
   infer _P,
@@ -774,13 +774,13 @@ type KeyOf<O> = O extends Headless<
   : O
 
 type OptionalTargets<SR> = {
-  readonly [K in keyof SR]: IsOptional<SR[K]> extends true ? SendTarget<KeyOf<SharedOwner<SR[K]>>>
+  readonly [K in keyof SR]: IsOptional<SR[K]> extends true ? SendTarget<KeyOf<SharedProvider<SR[K]>>>
     : never
 }[keyof SR]
 
 type NamedRequirement<R> = R extends SendTarget<infer O> ? Shared.Of<O> : R
 
-// What a component's own steps require. A send to an optional owner needs none above, and only these steps
+// What a component's own steps require. A send to an optional provider needs none above, and only these steps
 // drop it. A step annotated with just `Shared<Name>` has lost its target, so it stays required.
 type OwnStepRequirements<U, SR> = NamedRequirement<
   Exclude<RawStepRequirements<U>, OptionalTargets<SR>>
@@ -862,7 +862,7 @@ export interface Step<
 > extends InitStep<Model, Msg, Events, R> {
   /** The load mores and resets issued, in order. */
   readonly lists: ReadonlyArray<ListIssue>
-  /** The messages sent to owners above, in order. */
+  /** The messages sent to providers above, in order. */
   readonly sends: ReadonlyArray<Send>
   /**
    * The types of the view transition `viewTransition` asked for, `[]` for
@@ -912,22 +912,22 @@ export interface Step<
    */
   reset(name: InfiniteNames<L>): Step<Model, Msg, Events, R, L>
   /**
-   * Sends `message` to the nearest instance of `owner` above this one, as
-   * this `update` applies, before its emits are delivered. `owner` is a
+   * Sends `message` to the nearest instance of `provider` above this one, as
+   * this `update` applies, before its emits are delivered. `provider` is a
    * headless component with `shares`, or a `SharedKey`, and `message` one of
    * the messages it `receives`.
    *
    * **Details**
    *
    * The sender needs no `reads` declaration: the step carries
-   * `Shared.Of<typeof owner>` in `R`, as `run` carries a Command's
-   * requirements, so the sender compiles only where an owner is above it.
+   * `Shared.Of<typeof provider>` in `R`, as `run` carries a Command's
+   * requirements, so the sender compiles only where a provider is above it.
    * A sender whose updates send in more than 100 rounds in one flush
-   * fails: an owner and a reader whose updates answer each other would
+   * fails: a provider and a reader whose updates answer each other would
    * loop.
    */
-  send<O extends Shared.Owner>(
-    owner: O,
+  send<O extends Shared.Provider>(
+    provider: O,
     message: NoInfer<SendMessage<Shared.Receives<O>>>
   ): Step<Model, Msg, Events, R | (Shared.Of<O> & SendTarget<KeyOf<O>>), L>
   /**
@@ -1008,23 +1008,23 @@ export interface Step<
  * `Cur` is the message being handled: the whole message type in an update
  * function, and one tag's member in a slice for that tag. `$.combine` takes
  * functions over it. `SR` is what the component's `reads` lists, and `Rp`
- * what the readers of an owner whose `shares` has `collects` report.
+ * what the readers of a provider whose `shares` has `collects` report.
  *
  * `$.props` is what the Models above the instance give it now, whether or
  * not the flush that renders them has run: an ancestor waiting to render
  * renders before a message reaches the instance. One that no longer
  * renders the instance removes it then, and the message is dropped.
  *
- * `$.reads` follows the same rule: each owner's value from its Model as
+ * `$.reads` follows the same rule: each provider's value from its Model as
  * this `update` runs, which the reader's view may not have rendered yet. A
- * reader that sends to its owner still reads the old value in that
+ * reader that sends to its provider still reads the old value in that
  * `update`, since the send applies after it returns. An `onChange` message
  * says a value changed, and `$.reads` holds the current one: when another
- * reader answers the owner within the same round, `$.reads` is already
+ * reader answers the provider within the same round, `$.reads` is already
  * newer than the `onChange` message being handled.
  *
  * `$.collected` holds the reports from the last settled render pass. A
- * reader's change earlier in the same step is not available yet. An owner
+ * reader's change earlier in the same step is not available yet. A provider
  * that needs that change can receive it in the reader's message or react
  * through `collects.onChange`, whose `update` sees the new reports.
  *
@@ -1056,16 +1056,16 @@ interface UpdateBase<
   readonly props: Props
   /** The queries' results, as `h.queries` shows them for the Model before this `update`. */
   readonly queries: QueryResults<L>
-  /** Each owner's current value, by the name `reads` lists it under, as `h.reads` reads it. */
+  /** Each provider's current value, by the name `reads` lists it under, as `h.reads` reads it. */
   readonly reads: SharedValues<SR>
-  /** Sends `message` to the nearest instance of `owner` above this one, as `Step`'s `send` does. */
-  send<O extends Shared.Owner>(
-    owner: O,
+  /** Sends `message` to the nearest instance of `provider` above this one, as `Step`'s `send` does. */
+  send<O extends Shared.Provider>(
+    provider: O,
     message: NoInfer<SendMessage<Shared.Receives<O>>>
   ): Step<Model, Msg, Events, Shared.Of<O> & SendTarget<KeyOf<O>>, L>
   /**
    * Sends `message` to the nearest instance of this component above this
-   * one, the instance a `reads` entry with `owner: "self"` reads, as this
+   * one, the instance a `reads` entry with `provider: "self"` reads, as this
    * `update` applies, before its emits are delivered. `message` is one of
    * the messages this component `receives`.
    *
@@ -1074,7 +1074,7 @@ interface UpdateBase<
    * Only a component whose `reads` has an entry for `"self"` can send to
    * itself: in any other, `message` is `never`. The send adds nothing to
    * `R`. The outermost instance has none above it, so its send is dropped
-   * and logged as `SendDropped`, as a send to any optional owner is. A step
+   * and logged as `SendDropped`, as a send to any optional provider is. A step
    * records the send as one to this component, which `Story` and `Scene`
    * acknowledge with `sent(Component, message)`.
    *
@@ -1082,7 +1082,7 @@ interface UpdateBase<
    * first: `$.send("self", message).set(next)`.
    */
   send(
-    owner: "self",
+    provider: "self",
     message: SendMessage<SelfReceives<SR>>
   ): Step<Model, Msg, Events, never, L>
   /**
@@ -1167,7 +1167,7 @@ const StepProto = {
   reset(this: Step<any, any, any, any>, name: string) {
     return stepWith(this, { lists: [...this.lists, { name, op: "reset" }] })
   },
-  send(this: Step<any, any, any, any>, owner: Shared.Owner, message: unknown) {
+  send(this: Step<any, any, any, any>, owner: Shared.Provider, message: unknown) {
     return stepWith(this, { sends: [...this.sends, { owner, message }] })
   },
   viewTransition(
@@ -1228,7 +1228,7 @@ type AnyUpdate$ = Update<any, any, any, any> & {
 
 const UpdateProto = {
   ...StepProto,
-  send(this: AnyUpdate$, target: Shared.Owner | "self", message: unknown) {
+  send(this: AnyUpdate$, target: Shared.Provider | "self", message: unknown) {
     return StepProto.send.call(
       this,
       target === "self" ? this["~self"] as unknown as Headless.Any : target,
@@ -1415,8 +1415,8 @@ export declare namespace Mountable {
     readonly init: (props: Props) => Next<any, any, Events, R>
     /**
      * `queries` is the instance's query results. Without it every result is empty. `shared` is what
-     * `$.reads` holds, by local name. Without it, reading a required owner's value throws.
-     * `collected` is what an owner's `$.collected` holds. Without it, no reports.
+     * `$.reads` holds, by local name. Without it, reading a required provider's value throws.
+     * `collected` is what a provider's `$.collected` holds. Without it, no reports.
      */
     readonly update: (
       model: any,
@@ -1436,7 +1436,7 @@ export declare namespace Mountable {
       queries?: Results | undefined,
       /** The instance's path, which `h.id` derives ids from. Without it, the root path `/<name>`. */
       path?: string | undefined,
-      /** Answers `h.reads`: an owner's current value. Without it, a component that reads shared state throws. */
+      /** Answers `h.reads`: a provider's current value. Without it, a component that reads shared state throws. */
       shared?: SharedLookup | undefined,
       /** Where `h.lazy` keeps its nodes between renders. Without it, `h.lazy` builds every time. */
       lazy?: View.LazyStore | undefined
@@ -1734,8 +1734,8 @@ export interface Headless<
    * Declares a child of this component in a parent's view, from the parent's
    * `h`. `view` is the child's whole view, built from its parts. Its
    * requirements, the view's and the fallback's surface in the parent's.
-   * For an owner of shared state, the view's `Shared.Of<typeof Owner>` is
-   * removed: the readers and senders in it have this owner above them.
+   * For a provider of shared state, the view's `Shared.Of<typeof Provider>` is
+   * removed: the readers and senders in it have this provider above them.
    */
   <Msg, RV = never, RF = never>(
     h: View.HelperBase<Msg, unknown>,
@@ -1776,9 +1776,9 @@ export interface Headless<
   readonly message: Schema.Codec<Msg, any>
   readonly events: Schema.Codec<Events, any>
   /**
-   * The Schema of the messages an owner takes from the components below it,
+   * The Schema of the messages a provider takes from the components below it,
    * the cases of `message` listed in `receives`. `Schema.Never` for a
-   * component that isn't an owner.
+   * component that isn't a provider.
    */
   readonly receives: Schema.Codec<Rcv, any>
   readonly init: (props: Props) => Next<any, any, Events, R>
@@ -1834,25 +1834,25 @@ export interface PartsContext {
     | ((name: string, groupKey: string | undefined) => boolean)
     | undefined
   readonly queries?: Results | undefined
-  /** Answers `p.reads`: an owner's current value. Without it, a component that reads shared state throws. */
+  /** Answers `p.reads`: a provider's current value. Without it, a component that reads shared state throws. */
   readonly shared?: SharedLookup | undefined
-  /** What an owner's `p.collected` holds. Without it, no reports. */
+  /** What a provider's `p.collected` holds. Without it, no reports. */
   readonly collected?: ReadonlyArray<unknown> | undefined
 }
 
 /**
  * How a host answers `h.reads` and `p.reads`: the current value of the
- * owner the reader lists, from the nearest instance above it in a running
+ * provider the reader lists, from the nearest instance above it in a running
  * tree, or from what a story was given.
  *
  * @stability experimental
  * @category models
  * @since 4.2.0
  */
-export type SharedLookup = (owner: Shared.Owner, optional?: boolean) => unknown
+export type SharedLookup = (owner: Shared.Provider, optional?: boolean) => unknown
 
 /**
- * What a reader's `$.reads` holds: each owner's value by the local name its
+ * What a reader's `$.reads` holds: each provider's value by the local name its
  * `reads` lists it under. The runtime records it on each `Update`, so a
  * replay hands it back.
  *
@@ -1876,7 +1876,7 @@ export declare namespace Headless {
    * @since 4.2.0
    */
   // `any` doesn't stand in for `never` in an invariant parameter, so one that receives nothing is listed apart.
-  // What an owner shares is contravariant: `never` takes every owner, and every component that isn't one.
+  // What a provider shares is contravariant: `never` takes every provider, and every component that isn't one.
   export type Any =
     | Headless<any, any, any, any, any, never>
     | Headless<any, any, any, any, never, never>
@@ -2107,7 +2107,7 @@ export declare namespace Composed {
    */
   export type Requirements<P> = P extends Composed<infer _Parts, infer R, infer _Sh> ? R : never
   /**
-   * The shared state of the owners declared with `p.child`, which every
+   * The shared state of the providers declared with `p.child`, which every
    * reader in the consumer's `view` has above it.
    *
    * @category utility types
@@ -2679,27 +2679,27 @@ const makeComponent = (
  */
 export const isHeadless = (u: unknown): u is Headless.Any => Predicate.hasProperty(u, HeadlessTypeId)
 
-// Only a headless component can own shared state: it wraps its readers with its `view` closure.
-type OwnersAreHeadless<SV> = [SV] extends [never] ? unknown : {
+// Only a headless component can provide shared state: it wraps its readers with its `view` closure.
+type ProvidersAreHeadless<SV> = [SV] extends [never] ? unknown : {
   readonly "Only a headless component can share state: finish it without view": never
 }
 
-type OnlyOwnersOmitParts<Sl, SV> = [Sl] extends [never] ? [SV] extends [never] ? { readonly parts: never } : unknown
+type OnlyProvidersOmitParts<Sl, SV> = [Sl] extends [never] ? [SV] extends [never] ? { readonly parts: never } : unknown
   : { readonly parts: never }
 
-// The owners `reads` lists: none when it's left out, and `SR` is still exactly its constraint. A map with
+// The providers `reads` lists: none when it's left out, and `SR` is still exactly its constraint. A map with
 // a string index of its own is kept.
 type Listed<SR> = (<T>() => T extends SR ? 1 : 2) extends (<T>() => T extends SharedReads ? 1 : 2) ? {} : SR
 
 type ReportId = PartsHelper<never, unknown, any>["id"]
 
-// One entry of `reads`, for the owner inferred for it: `report` and `onChange` take their parameter types from
-// here. `E` is the owner when the entry is written as one, and this checks it against the owner. An entry for
+// One entry of `reads`, for the provider inferred for it: `report` and `onChange` take their parameter types from
+// here. `E` is the provider when the entry is written as one, and this checks it against the provider. An entry for
 // `"self"` reads the component's own `shares`, `SV` and `Rp`, and is optional.
-type SharedEntry<E, O, Model, Props, Msg, SV, Rp> = [E] extends [Shared.Owner] ? [SelectArg<O>] extends [never] ? O
-  : "This owner picks a member for each reader: read it with { owner, select }"
+type SharedEntry<E, O, Model, Props, Msg, SV, Rp> = [E] extends [Shared.Provider] ? [SelectArg<O>] extends [never] ? O
+  : "This provider picks a member for each reader: read it with { provider, select }"
   : [O] extends ["self"] ? {
-      readonly owner: O
+      readonly provider: O
       readonly optional: true
       readonly report?:
         | ([Rp] extends [never] ? "This component collects no reports: its shares has no collects"
@@ -2709,13 +2709,13 @@ type SharedEntry<E, O, Model, Props, Msg, SV, Rp> = [E] extends [Shared.Owner] ?
     }
   :
     & {
-      readonly owner: O
+      readonly provider: O
       readonly optional?:
         | ([Shared.Of<O>] extends [Shared.Any] ? boolean
-          : "This owner is never missing: it isn't above the reader")
+          : "This provider is never missing: it isn't above the reader")
         | undefined
       readonly report?:
-        | ([Shared.Report<O>] extends [never] ? "This owner collects no reports: its shares has no collects"
+        | ([Shared.Report<O>] extends [never] ? "This provider collects no reports: its shares has no collects"
           : (model: Model, props: Props, id: ReportId) => Shared.Report<O>)
         | undefined
       readonly onChange?:
@@ -2724,7 +2724,7 @@ type SharedEntry<E, O, Model, Props, Msg, SV, Rp> = [E] extends [Shared.Owner] ?
     }
     & ([SelectArg<O>] extends [never] ? {
         readonly select?:
-          | "This owner has no members to pick: select is for keys such as UiAtom.family's"
+          | "This provider has no members to pick: select is for keys such as UiAtom.family's"
           | undefined
       }
       : { readonly select: (model: Model, props: Props) => SelectArg<O> })
@@ -2754,49 +2754,50 @@ type SharesValue<Model, Props, SO, SOpt, SA, SV, Rp> = (
     & CollectedHelpers<Rp>
 ) => SV
 
-// An owner listed in `reads` is a headless component with `shares`, or the component itself. `make` checks
+// A provider listed in `reads` is a headless component with `shares`, or the component itself. `make` checks
 // that one which reads itself shares: `SV` here would be fixed before `shares` is inferred.
-type OwnersOnly<SO> = {
+type ProvidersOnly<SO> = {
   readonly [K in keyof SO]: [SO[K]] extends ["self"] ? unknown
     : [Shared.Of<SO[K]>] extends [never] ? {
-        readonly owner: "A component in reads must be a headless component with shares"
+        readonly provider: "A component in reads must be a headless component with shares"
       }
     : unknown
 }
 
 // Whether `reads`, as `define` keeps it, has an entry for `"self"`.
 type ReadsSelf<SR> = {
-  readonly [K in keyof SR]: SR[K] extends { readonly owner: infer O } ? "self" extends O ? true : never
+  readonly [K in keyof SR]: SR[K] extends { readonly provider: infer O } ? "self" extends O ? true : never
     : never
 }[keyof SR]
 
 type SelfReceives<SR> = {
-  readonly [K in keyof SR]: SR[K] extends { readonly owner: infer O } ?
+  readonly [K in keyof SR]: SR[K] extends { readonly provider: infer O } ?
     "self" extends O ? Shared.Receives<Exclude<O, "self">> : never
     : never
 }[keyof SR]
 
-// A component that reads its own kind must be an owner itself.
+// A component that reads its own kind must be a provider itself.
 type SelfShares<SR, SV> = [ReadsSelf<SR>] extends [never] ? unknown
   : [SV] extends [never] ? {
       readonly "A component that reads its own kind must share state: add shares": never
     }
   : unknown
 
-// The component being defined, as a `"self"` entry of `reads` names it: an owner with its own props, events,
+// The component being defined, as a `"self"` entry of `reads` names it: a provider with its own props, events,
 // receives, shared value and reports, so the read is typed by its `shares`.
-type SelfOwner<Name extends string, Props, Events, Rcv, SV, Rp> =
+type SelfProvider<Name extends string, Props, Events, Rcv, SV, Rp> =
   | Headless<Props, Events, unknown, never, Rcv, Shared<Name>, SV, Rp>
   | "self"
 
 // `reads` as `define` keeps it, each `"self"` entry naming the component.
 type ResolveSelf<SR, S> = {
-  readonly [K in keyof SR]: SR[K] extends { readonly owner: "self" } ? Omit<SR[K], "owner"> & { readonly owner: S }
+  readonly [K in keyof SR]: SR[K] extends { readonly provider: "self" } ?
+    Omit<SR[K], "provider"> & { readonly provider: S }
     : SR[K]
 }
 
 /**
- * What an owner collects from the readers that report to it, the `collects`
+ * What a provider collects from the readers that report to it, the `collects`
  * of its `shares`: the Schema of one report, and the message to send when
  * the reports change, if any.
  *
@@ -2888,9 +2889,9 @@ export interface Definition<
   readonly elements: View.Vocabulary<V> | undefined
   /** The names of the slots a parent may fill. */
   readonly slots: ReadonlyArray<Sl>
-  /** The owners whose shared state the component reads, by local name. */
+  /** The providers whose shared state the component reads, by local name. */
   readonly reads: SR | undefined
-  /** What an owner shares with the components below it, from its Model, props and reads: the `value` of `shares`. */
+  /** What a provider shares with the components below it, from its Model, props and reads: the `value` of `shares`. */
   readonly shares:
     | ((
       $:
@@ -2902,11 +2903,11 @@ export interface Definition<
         & CollectedHelpers<Rp>
     ) => SV)
     | undefined
-  /** The Schema of what an owner shares: the `schema` of `shares`. */
+  /** The Schema of what a provider shares: the `schema` of `shares`. */
   readonly sharesSchema: Schema.Codec<SV, any> | undefined
-  /** What an owner collects from the readers below it: the `collects` of `shares`. */
+  /** What a provider collects from the readers below it: the `collects` of `shares`. */
   readonly collects: SharesCollects<Msg, Rp> | undefined
-  /** The `SharedKey` an owner adopts: the `key` of `shares`. */
+  /** The `SharedKey` a provider adopts: the `key` of `shares`. */
   readonly sharedKey: SharedKey.Any | undefined
   /** What history restore saves of an instance: `false` for nothing, or the Model to save. */
   readonly restore: false | ((model: Model, props: Props) => Model) | undefined
@@ -3026,7 +3027,7 @@ export interface Definition<
           ) => ReadonlyArray<View.HeadEntry<never>>)
           | undefined
       }
-      & OwnersAreHeadless<SV>
+      & ProvidersAreHeadless<SV>
   ): Logic<
     Name,
     Props,
@@ -3121,7 +3122,7 @@ export interface Definition<
     L
   >
   /**
-   * Finishes a headless owner with no parts of its own. The caller's `view`
+   * Finishes a headless provider with no parts of its own. The caller's `view`
    * closure receives `{}`.
    */
   make<
@@ -3156,7 +3157,7 @@ export interface Definition<
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
-      & OnlyOwnersOmitParts<Sl, SV>
+      & OnlyProvidersOmitParts<Sl, SV>
       & SelfShares<SR, SV>
   ): Headless<
     Props,
@@ -3216,7 +3217,7 @@ export interface Definition<
           ) => ReadonlyArray<View.HeadEntry<V>>)
           | undefined
       }
-      & OwnersAreHeadless<SV>
+      & ProvidersAreHeadless<SV>
       & SelfShares<SR, SV>
   ): Component<
     Name,
@@ -3407,9 +3408,9 @@ export declare namespace Definition {
     readonly queries: unknown
     readonly elements: View.Vocabulary<any> | undefined
     readonly slots: ReadonlyArray<string>
-    /** The owners whose shared state the component reads, by local name. */
+    /** The providers whose shared state the component reads, by local name. */
     readonly reads: SharedReads | undefined
-    /** What the component shares as an owner, or `undefined` when it isn't one. */
+    /** What the component shares as a provider, or `undefined` when it isn't one. */
     readonly shares:
       | (($: {
         readonly model: any
@@ -3429,7 +3430,7 @@ export declare namespace Definition {
           | undefined
       }
       | undefined
-    /** The `SharedKey` the component adopts as an owner, or `undefined` when it is its own key. */
+    /** The `SharedKey` the component adopts as a provider, or `undefined` when it is its own key. */
     readonly sharedKey: SharedKey.Any | undefined
     /** What history restore saves of an instance: `false` for nothing, or the Model to save. */
     readonly restore: false | ((model: any, props: any) => unknown) | undefined
@@ -3727,7 +3728,7 @@ export interface DefineOptions<
   Tags extends TagOf<Msg>,
   Sl extends string,
   SR extends SharedReads,
-  SO extends { readonly [name: string]: Shared.Owner | Any | "self" },
+  SO extends { readonly [name: string]: Shared.Provider | Any | "self" },
   SOpt,
   SV,
   Rp,
@@ -3743,7 +3744,7 @@ export interface DefineOptions<
   readonly events?: Schema.Codec<Events, any> | undefined
   /**
    * The queries the component shows, by name. `args` can access `$.reads` and reruns
-   * when an owner's shared value changes.
+   * when a provider's shared value changes.
    */
   readonly queries?:
     | (
@@ -3783,16 +3784,16 @@ export interface DefineOptions<
   /** The names of the slots a parent may fill, each placed in `view` with `h.slots.<name>`. None by default. */
   readonly slots?: ReadonlyArray<Sl> | undefined
   /**
-   * The owners whose shared state the component reads, by the name `h.reads`, `p.reads` and `$.reads` use:
-   * each an owner, or `{ owner, optional, report, onChange }`. With `optional`, the read is
-   * `undefined` when no owner is above, and a send to it is dropped. `report` is what this
-   * component tells an owner whose `shares` has `collects`, from its Model, props and `id`.
-   * When the shared value changes, `onChange` runs once per owner round before
+   * The providers whose shared state the component reads, by the name `h.reads`, `p.reads` and `$.reads` use:
+   * each a provider, or `{ provider, optional, report, onChange }`. With `optional`, the read is
+   * `undefined` when no provider is above, and a send to it is dropped. `report` is what this
+   * component tells a provider whose `shares` has `collects`, from its Model, props and `id`.
+   * When the shared value changes, `onChange` runs once per provider round before
    * the next render, with the latest value.
    * It returns a message or `undefined` to send none.
-   * One `onChange` per owner: `define` throws for an owner listed twice with one each.
+   * One `onChange` per provider: `define` throws for a provider listed twice with one each.
    * `select` picks the member of a key such as `UiAtom.family`'s, from the Model and props.
-   * `owner: "self"` reads the nearest instance of this component above, and is `optional: true`;
+   * `provider: "self"` reads the nearest instance of this component above, and is `optional: true`;
    * write `shares` before `reads`, so `report` and `onChange` are typed by it.
    */
   readonly reads?:
@@ -3800,9 +3801,9 @@ export interface DefineOptions<
       & SR
       & {
         readonly [K in keyof SOpt]:
-          | (SOpt[K] & Shared.Owner)
+          | (SOpt[K] & Shared.Provider)
           | {
-            readonly owner: unknown
+            readonly provider: unknown
             readonly optional?: SOpt[K] | undefined
           }
       }
@@ -3817,44 +3818,44 @@ export interface DefineOptions<
           NoInfer<Rp>
         >
       }
-      & NoInfer<OwnersOnly<SO>>
+      & NoInfer<ProvidersOnly<SO>>
     )
     | undefined
   /**
-   * Makes a headless component an owner: what it shares with the components below it, and what
-   * it collects from them. A function is short for `{ value }`. Every owner update re-runs the owner's
+   * Makes a headless component a provider: what it shares with the components below it, and what
+   * it collects from them. A function is short for `{ value }`. Every provider update re-runs the provider's
    * closure, so put normal components directly under it, and every reader re-renders when the
    * value changes, so keep it small. `schema` encodes the value in a reader's `Update` on the
    * Wire. Without it the value is sent best effort, as `MessageLog.structural` encodes it.
    *
    * **Details**
    *
-   * `value` takes `{ model, props, reads }`, with `reads` as `p.reads` holds them, so an owner can
-   * share what it derives from the owners above it. To read its own kind there, give `schema` or
+   * `value` takes `{ model, props, reads }`, with `reads` as `p.reads` holds them, so a provider can
+   * share what it derives from the providers above it. To read its own kind there, give `schema` or
    * annotate what `value` returns. With `collects`, it takes `collected` too.
    */
   readonly shares?:
     | SharesValue<Model, Props, SO, SOpt, SA, SV, never>
     | {
-      /** What the readers below read, from the owner's Model, props, reads and `collected`. */
+      /** What the readers below read, from the provider's Model, props, reads and `collected`. */
       readonly value: SharesValue<Model, Props, SO, SOpt, SA, SV, Rc>
       /** The Schema of the value. */
       readonly schema?: Schema.Codec<SV, any> | undefined
       /**
-       * The tags of `message` the components below may send the owner with `$.send(Owner, message)`.
+       * The tags of `message` the components below may send the provider with `$.send(Provider, message)`.
        * None by default.
        */
       readonly receives?: ReadonlyArray<Tags> | undefined
       /**
-       * The `SharedKey` readers name the owner by, so they needn't import it. It must have the
-       * owner's name, `schema`, `receives` and `collects.schema`; give `schema` too.
+       * The `SharedKey` readers name the provider by, so they needn't import it. It must have the
+       * provider's name, `schema`, `receives` and `collects.schema`; give `schema` too.
        */
       readonly key?:
         | (SK & NoInfer<SharedKey<Name, SV, Tagged<Msg, Tags>, Rp>>)
         | undefined
       /**
-       * What the owner collects from the readers below it: what each one's `report` returns. The
-       * owner reads the reports as `collected` in `value`, `p` and `$`, one per mounted reader, in
+       * What the provider collects from the readers below it: what each one's `report` returns. The
+       * provider reads the reports as `collected` in `value`, `p` and `$`, one per mounted reader, in
        * no promised order, as the last render pass settled them.
        */
       readonly collects?:
@@ -3946,7 +3947,7 @@ type Defined<
   Sl,
   ResolveSelf<
     Listed<SR>,
-    SelfOwner<Name, Props, Events, Tagged<Msg, Tags>, SV, Rp>
+    SelfProvider<Name, Props, Events, Tagged<Msg, Tags>, SV, Rp>
   >,
   SV,
   Rp,
@@ -4025,7 +4026,7 @@ export interface Define<V extends View.Elements> {
     const Tags extends TagOf<Msg> = never,
     const Sl extends string = never,
     SR extends SharedReads = SharedReads,
-    SO extends { readonly [name: string]: Shared.Owner | Any | "self" } = {},
+    SO extends { readonly [name: string]: Shared.Provider | Any | "self" } = {},
     SOpt = {},
     SV = never,
     Rp = never,
@@ -4363,9 +4364,9 @@ export const define = <
   const Sl extends string = never,
   // What `reads` lists, as written; defaults to its constraint so `Listed<SR>` detects omission.
   SR extends SharedReads = SharedReads,
-  // Each `reads` entry's owner, inferred before `shares`, `report` and `onChange`.
-  SO extends { readonly [name: string]: Shared.Owner | Any | "self" } = {},
-  // Each entry's `optional`, or its owner when written as shorthand.
+  // Each `reads` entry's provider, inferred before `shares`, `report` and `onChange`.
+  SO extends { readonly [name: string]: Shared.Provider | Any | "self" } = {},
+  // Each entry's `optional`, or its provider when written as shorthand.
   SOpt = {},
   SV = never,
   Rp = never,
@@ -5321,9 +5322,9 @@ type ErasedHandler<C, M, F, E> = Erased<C> extends true ? unknown extends F ? Er
  * - A provider failure or a throwing `props` function also fails the host.
  * - In a pipe, annotate a `props` function's parameters: only
  *   `provide(component, list)` infers them.
- * - An owner with the same key rendered in the view wins below it.
+ * - A provider with the same key rendered in the view wins below it.
  * - `collects` works on a provider, but every reader in the app reporting to
- *   one owner is costly.
+ *   one provider is costly.
  *
  * **Example** (Sharing Command Layers across rows, and a per-instance store)
  *
@@ -5640,7 +5641,7 @@ export const provide: {
     : go(args[0], args[1], args[2])
 }) as any
 
-// An entry typed as a union of owners provides only what every one of them shares.
+// An entry typed as a union of providers provides only what every one of them shares.
 type Sure<P> = Exclude<Shared.Of<P>, Unshared<P, Shared.Of<P>>>
 type Unshared<P, All> = P extends unknown ? Exclude<All, Shared.Of<P>> : never
 
@@ -5706,12 +5707,13 @@ type Unwrap<E> = E extends { readonly provider: infer P } ? P : E
  */
 export type Hostable<Ps> = {
   readonly [K in keyof Ps]: [Ps[K]] extends [Layer.Any] ? unknown
-    : [Unowned<Ps[K]>] extends [never] ? Unique<Ps, K>
-    : Unowned<Ps[K]>
+    : [NotProvider<Ps[K]>] extends [never] ? Unique<Ps, K>
+    : NotProvider<Ps[K]>
 }
 
-// Checked per member, so an entry typed as a union fails when any of its owners would.
-type Unowned<P> = P extends unknown ? [Shared.Of<P>] extends [never] ? "A provider is an owner: it has shares" : never
+// Checked per member, so an entry typed as a union fails when any of its providers would.
+type NotProvider<P> = P extends unknown ?
+  [Shared.Of<P>] extends [never] ? "A provider is a headless component with shares" : never
   : never
 
 // A name widened to `string` can't be told apart: the runtime throws for a duplicate.
@@ -5736,7 +5738,7 @@ export type ProvideEntries<HostProps, HostModel, Es> = {
   ]: (Es[K] & Layer.Any) | OptionalProps<Es[K]> | HostedWith<HostProps, HostModel, Es[K]>
 }
 
-// Per member, so a props function for an entry typed as a union gives props every one of its owners takes.
+// Per member, so a props function for an entry typed as a union gives props every one of its providers takes.
 type HostedWith<HostProps, HostModel, P> = P extends unknown ? [P] extends [Layer.Any] ? never
   : { readonly provider: P; readonly props: (props: HostProps, model: HostModel) => Props<P> }
   : never
@@ -5752,12 +5754,12 @@ type ProvideEntry<HostProps, HostModel> =
   | Headless.Any
   | { readonly provider: Headless.Any; readonly props: (props: HostProps, model: HostModel) => unknown }
 
-// A plain list: every provider is an owner whose props are all optional. Checked over the whole list, so a union
+// A plain list: every provider's props are all optional. Checked over the whole list, so a union
 // of lists fails when any of them would.
 type Plain<Ps extends ReadonlyArray<unknown>> = [Unplain<Ps[number]>] extends [never] ? unknown
   : ReadonlyArray<Unplain<Ps[number]>>
 type Unplain<P> =
-  | Unowned<P>
+  | NotProvider<P>
   | ([RequiredProps<P>] extends [never] ? never
     : "A provider's props are all optional, or it is listed as { provider, props }")
 

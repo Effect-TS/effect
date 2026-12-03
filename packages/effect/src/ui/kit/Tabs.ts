@@ -857,7 +857,7 @@ export const makeTabs = <V extends string>(
     message: TabsMessage,
     events,
     reads: {
-      provider: { owner: DirectionProvider, optional: true }
+      provider: { provider: DirectionProvider, optional: true }
     },
     restore: false
   }).make({

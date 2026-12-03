@@ -114,7 +114,7 @@ export interface Record<
   readonly emitted: ReadonlyArray<Events>
   /**
    * The `$.send`s no `sent` step acknowledged yet, oldest first. A test
-   * runs no owner, so nothing receives them.
+   * runs no provider, so nothing receives them.
    */
   readonly sent: ReadonlyArray<Component.Send>
   /**
@@ -144,9 +144,9 @@ export interface Record<
    */
   readonly bound: () => ReadonlyArray<BoundInfo>
   /**
-   * What the component reports to each owner its `reads` lists with a
-   * `report`, by the name it lists the owner under, from the current Model
-   * and props. An optional owner with no value given is absent, and has no
+   * What the component reports to each provider its `reads` lists with a
+   * `report`, by the name it lists the provider under, from the current Model
+   * and props. An optional provider with no value given is absent, and has no
    * report.
    */
   readonly reports: { readonly [name: string]: unknown }
@@ -202,7 +202,7 @@ export type BoundExpected =
   | { readonly key?: string | undefined; readonly props?: unknown }
   | ReadonlyArray<string | { readonly key: string; readonly props?: unknown }>
 
-/** What `$.send` takes for an owner that receives `Rcv`: nothing when it takes any message. */
+/** What `$.send` takes for a provider that receives `Rcv`: nothing when it takes any message. */
 type SendMessage<Rcv> = unknown extends Rcv ? never : Rcv
 
 /**
@@ -403,53 +403,53 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
    * named query is disabled, or a keyed entry's args aren't ones the query
    * returns.
    *
-   * `shared` sets the values owners share, as `shared` steps would, but
+   * `shared` sets the values providers share, as `shared` steps would, but
    * sends no `onChange` message: `[[TooltipProvider, value], [ThemeProvider,
    * value]]`. Values given before and not listed are kept.
    */
-  given<const O extends ReadonlyArray<Component.Shared.Owner> = []>(
+  given<const O extends ReadonlyArray<Component.Shared.Provider> = []>(
     model:
       | Component.Model<C>
       | ((model: Component.Model<C>) => Component.Model<C>),
     queries?: Given<C>,
     shared?: {
       readonly [K in keyof O]: readonly [
-        owner: O[K],
+        provider: O[K],
         value: Component.Shared.Value<O[K]>
       ]
     }
   ): this
   /**
-   * Sets the value `owner` shares with the component, in place of the one it
+   * Sets the value `provider` shares with the component, in place of the one it
    * would see otherwise.
    *
    * **Details**
    *
-   * `owner` is a headless component with `shares`, or its `SharedKey`.
-   * The value is keyed by owner, not by a reader's local name, so one step
+   * `provider` is a headless component with `shares`, or its `SharedKey`.
+   * The value is keyed by provider, not by a reader's local name, so one step
    * reaches the scene's component and every headless child it expands. The value
    * is kept until the next `shared` step or `given` that sets one for
-   * `owner`.
+   * `provider`.
    *
-   * Without it, a reader sees the value of the nearest `owner` in the
+   * Without it, a reader sees the value of the nearest `provider` in the
    * scene's own view, or else, for an `optional` read, `undefined`, and
    * for a required one `shares({ model: init(props).model, props, reads })` with no props
-   * when every prop of `owner` is optional. Required reads of a key have no
+   * when every prop of `provider` is optional. Required reads of a key have no
    * default. If a required value is still missing, rendering throws and
    * asks for a `shared` step. Consecutive `shared` steps can supply several
-   * owners before rendering.
+   * providers before rendering.
    *
-   * When the component had a value for `owner`, given before or the
+   * When the component had a value for `provider`, given before or the
    * default of a required read, and this one differs, each `onChange` its
-   * `reads` lists for `owner` sends its message, and the step is a
-   * message step. A first value of an optional owner sends nothing: in an
-   * app the owner is found once, when the reader mounts. The test never
-   * runs `owner`'s `update`: what the component sends it must be
-   * acknowledged with `sent`, and a send to an optional owner with no value
+   * `reads` lists for `provider` sends its message, and the step is a
+   * message step. A first value of an optional provider sends nothing: in an
+   * app the provider is found once, when the reader mounts. The test never
+   * runs `provider`'s `update`: what the component sends it must be
+   * acknowledged with `sent`, and a send to an optional provider with no value
    * given is dropped.
    */
-  shared<O extends Component.Shared.Owner>(
-    owner: O,
+  shared<O extends Component.Shared.Provider>(
+    provider: O,
     value: Component.Shared.Value<O>
   ): this
   /**
@@ -591,11 +591,11 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
   ): this
   /**
    * Acknowledges the oldest `$.send` no step acknowledged yet, after
-   * asserting it went to the nearest `owner` above with `message`,
-   * compared with the owner's `receives` Schema.
+   * asserting it went to the nearest `provider` above with `message`,
+   * compared with the provider's `receives` Schema.
    */
-  sent<O extends Component.Shared.Owner>(
-    owner: O,
+  sent<O extends Component.Shared.Provider>(
+    provider: O,
     message: NoInfer<SendMessage<Component.Shared.Receives<O>>>
   ): this
   /**

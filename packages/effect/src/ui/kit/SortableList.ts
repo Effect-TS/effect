@@ -299,7 +299,7 @@ export const SortableList = Html.component({
   events: SortableListEvents,
   restore: false,
   reads: {
-    provider: { owner: DirectionProvider, optional: true }
+    provider: { provider: DirectionProvider, optional: true }
   }
 }).make({
   init: Sortable.init,

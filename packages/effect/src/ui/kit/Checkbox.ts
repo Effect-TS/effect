@@ -342,7 +342,7 @@ export const Checkbox = Html.component({
   events: CheckboxEvents,
   reads: {
     group: {
-      owner: CheckboxGroupKey,
+      provider: CheckboxGroupKey,
       optional: true,
       report: (_model, props, id) =>
         isMember(props)

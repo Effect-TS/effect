@@ -841,7 +841,7 @@ type MenuUpdate =
   & {
     readonly reads: Shared
     send(
-      owner: "self",
+      provider: "self",
       message: Extract<MenuMessage, { readonly _tag: "RequestedCloseByChild" }>
     ): Base
   }
@@ -2578,7 +2578,7 @@ export const Menu = Html.component({
   },
   reads: {
     parent: {
-      owner: "self",
+      provider: "self",
       optional: true,
       report: (_model, props) => ({
         item: props.parentItem ?? "",
@@ -2587,7 +2587,7 @@ export const Menu = Html.component({
       onChange: (parent) => MenuMessage.ChangedParent({ parent })
     },
     menubar: {
-      owner: MenubarKey,
+      provider: MenubarKey,
       optional: true,
       report: (model, props) => ({
         open: props.open,
@@ -2597,8 +2597,8 @@ export const Menu = Html.component({
       }),
       onChange: (menubar) => MenuMessage.ChangedMenubar({ menubar })
     },
-    toolbar: { owner: ToolbarKey, optional: true },
-    provider: { owner: DirectionProvider, optional: true }
+    toolbar: { provider: ToolbarKey, optional: true },
+    provider: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({

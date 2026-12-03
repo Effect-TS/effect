@@ -1460,7 +1460,7 @@ type PageRequirement<P> = P extends Page<infer R> ? R : never
  * unless a `Component.provide` sits between the page and the component that
  * needs it.
  *
- * Shared reads use owners at or above the declarer. Shared atoms use the
+ * Shared reads use providers at or above the declarer. Shared atoms use the
  * declarer's `AtomRegistry`. If a required atom read has no registry, the walk
  * skips its reader without an error behind `Component.provide`, or throws
  * otherwise. A throw from `init`, a shared read, a query or `view` stops
@@ -1923,8 +1923,8 @@ const commandLayers = Layer.mergeAll(
  * its Commands, but a restored instance skips those marked with
  * `Command.skipOnRestore`. A component's `restore` option in
  * `Component.define` keeps it out of the snapshot, or saves another Model in
- * place of its own. An owner of shared state whose `shares` has `collects`
- * also saves the message its readers' reports last sent, and a restored owner
+ * place of its own. A provider of shared state whose `shares` has `collects`
+ * also saves the message its readers' reports last sent, and a restored provider
  * compares their reports with it.
  *
  * A restored query result seeds the cache when its entry is cold, as after a

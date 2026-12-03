@@ -1,8 +1,8 @@
 /**
- * Shares effect's Atoms with components, as owners of shared state.
+ * Shares effect's Atoms with components, as providers of shared state.
  *
  * `share` turns an Atom into a `SharedKey`. A component lists it in `reads`
- * like any other owner and re-renders when the Atom changes. `set` and
+ * like any other provider and re-renders when the Atom changes. `set` and
  * `refresh` write it with a silent Command. The value comes from the reader's
  * `AtomRegistry`, where the Atom stays mounted while a reader is. `family`
  * does the same for an `Atom.family`, with each reader picking its member.
@@ -67,7 +67,7 @@ export type Write = Command.Issued<
 
 /**
  * An Atom shared with `share`: the `SharedKey` a reader lists in `reads`,
- * which requires `AtomRegistry` rather than an owner above.
+ * which requires `AtomRegistry` rather than a provider above.
  *
  * @stability experimental
  * @category models
@@ -105,13 +105,13 @@ export interface Writable<in out Name extends string, in out R, in out W> extend
  *
  * **Details**
  *
- * `name` names the owner in the log and in `Story`'s `shared` step, and
+ * `name` names the provider in the log and in `Story`'s `shared` step, and
  * prefixes the Commands `${name}.set` and `${name}.refresh`. `schema`
  * encodes the value in a reader's `Update`. Without one, and always for the
  * `set` args (an Atom may take a different type from the one it reads),
  * values are encoded as `MessageLog.structural` does.
  *
- * There is no owner above the reader. A reader reads the `AtomRegistry` in
+ * There is no provider above the reader. A reader reads the `AtomRegistry` in
  * its own services, and `set` writes the issuer's, so subtrees given
  * different registries stay apart. While a Layer above the reader is still
  * building, the reader reads the registry above that Layer, then moves to the
@@ -249,7 +249,7 @@ export interface WritableFamily<
  *   props: Schema.Struct({ id: Schema.String }),
  *   model: Schema.Null,
  *   message: Message,
- *   reads: { todo: { owner: Todos, select: (_model, props) => props.id } }
+ *   reads: { todo: { provider: Todos, select: (_model, props) => props.id } }
  * }).make({
  *   init: () => null,
  *   update: ($) =>
@@ -321,7 +321,7 @@ export const family: {
   const entriesOf = (definition: Component.Definition.Any) =>
     Object.values(definition.reads!).filter((
       entry
-    ) => entry === key || (entry as { owner?: unknown }).owner === key)
+    ) => entry === key || (entry as { provider?: unknown }).provider === key)
   const key = keyFor(
     name,
     options.schema,
@@ -395,7 +395,7 @@ const keyFor = (
     props: unknown
   ) => Atom.Atom<any>
 ): Component.SharedKey.Any & Record<string, unknown> => {
-  // One owner per tree, registry and Atom, kept while it has a reader.
+  // One provider per tree, registry and Atom, kept while it has a reader.
   const owners = new WeakMap<
     Kernel.Tree,
     WeakMap<AtomRegistry.AtomRegistry, Map<Atom.Atom<any>, Kernel.Instance>>
@@ -409,7 +409,7 @@ const keyFor = (
       if (registry === undefined) return undefined
       return { value: registry.get(peekAtom(definition, model, props)) }
     },
-    "~owner": (reader) => {
+    "~provider": (reader) => {
       const atom = atomOf(reader)
       if (atom === undefined) return undefined
       // Read the registry from the services the reader's Commands run with, skipping Layers still building.
@@ -469,7 +469,7 @@ const keyFor = (
   }
 }
 
-// Just enough of an instance for sharedRun: an owner with no reads whose shares is the Atom's value.
+// Just enough of an instance for sharedRun: a provider with no reads whose shares is the Atom's value.
 // Its subscription closes, and `owners` drops it, when its last reader leaves.
 const ownerIn = (
   name: string,

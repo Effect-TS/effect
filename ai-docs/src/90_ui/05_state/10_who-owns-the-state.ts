@@ -15,12 +15,12 @@ import { Html } from "effect/ui/html"
 // - Observing a value doesn't move ownership. Part values, shared reads,
 //   reports and events let others observe it.
 //
-// | Direction            | A current value                | A request or something that happened |
-// | -------------------- | ------------------------------ | ------------------------------------ |
-// | Parent to child      | props                          | props                                |
-// | Child to parent      | a headless child's part values | `events`                             |
-// | Owner to descendants | `shares`                       | `reads.onChange`                     |
-// | Descendant to owner  | `report` and `collects`        | `receives` and `$.send(Owner)`       |
+// | Direction               | A current value                | A request or something that happened |
+// | ----------------------- | ------------------------------ | ------------------------------------ |
+// | Parent to child         | props                          | props                                |
+// | Child to parent         | a headless child's part values | `events`                             |
+// | Provider to descendants | `shares`                       | `reads.onChange`                     |
+// | Descendant to provider  | `report` and `collects`        | `receives` and `$.send(Provider)`    |
 //
 // A send happens once: it isn't withdrawn when the sender unmounts, and isn't
 // replayed when the receiver remounts. A report goes away with its reader.

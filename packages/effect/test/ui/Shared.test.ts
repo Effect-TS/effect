@@ -312,7 +312,7 @@ describe("shared state in a Scene", () => {
         name: "Label",
         model: Schema.Null,
         message: TipMessage,
-        reads: { provider: { owner: TipsProvider, optional: true } }
+        reads: { provider: { provider: TipsProvider, optional: true } }
       }).make({
         init: () => null,
         update: ($) => $.model,
@@ -470,7 +470,7 @@ const makeReader = (answer: (told: boolean) => boolean) =>
     message: ReaderMessage,
     reads: {
       group: {
-        owner: Group,
+        provider: Group,
         report: (on) => on,
         onChange: (value) => ReaderMessage.ChangedGroup({ ...value })
       }
@@ -553,7 +553,7 @@ const Field = Component.define({
   name: "Field",
   model: Schema.Boolean,
   message: FieldMessage,
-  reads: { form: { owner: Dirty, report: (dirty) => dirty } }
+  reads: { form: { provider: Dirty, report: (dirty) => dirty } }
 }).make({
   init: () => false,
   update: ($, message) =>
@@ -596,7 +596,7 @@ describe("optional owners, reports and onChange", () => {
         name: "Lone",
         model: Schema.Null,
         message: TipMessage,
-        reads: { provider: { owner: TipsProvider, optional: true } }
+        reads: { provider: { provider: TipsProvider, optional: true } }
       }).make({
         init: () => null,
         update: ($, message) => $.send(TipsProvider, message),
@@ -624,7 +624,7 @@ describe("optional owners, reports and onChange", () => {
         props: Schema.Struct({ open: Schema.Boolean }),
         model: Schema.Null,
         message: Schema.Never,
-        reads: { group: { owner: Group, report: (_, props) => props.open } }
+        reads: { group: { provider: Group, report: (_, props) => props.open } }
       }).make({
         init: () => null,
         update: ($) => $.model,
@@ -721,7 +721,7 @@ describe("optional owners, reports and onChange", () => {
         model: Schema.Null,
         message: Schema.Never,
         reads: {
-          controls: { owner: Controls, report: (_, __, id) => id("box") }
+          controls: { provider: Controls, report: (_, __, id) => id("box") }
         }
       }).make({
         init: () => null,
@@ -860,7 +860,7 @@ describe("shared state in update", () => {
     name: "Watch",
     model: Schema.Array(Schema.Number),
     message: WatchMessage,
-    reads: { clock: Clock, tips: { owner: TipsProvider, optional: true } }
+    reads: { clock: Clock, tips: { provider: TipsProvider, optional: true } }
   }).make({
     init: () => [],
     update: ($) =>
@@ -958,7 +958,7 @@ describe("onChange rounds and declarations", () => {
         message: ReaderMessage,
         reads: {
           group: {
-            owner: Group,
+            provider: Group,
             onChange: (value) => ReaderMessage.ChangedGroup({ ...value })
           }
         }
@@ -1026,8 +1026,8 @@ describe("onChange rounds and declarations", () => {
           model: Schema.Null,
           message: ReaderMessage,
           reads: {
-            a: { owner: Group, onChange },
-            b: { owner: Group, optional: true, onChange }
+            a: { provider: Group, onChange },
+            b: { provider: Group, optional: true, onChange }
           }
         }),
       "Twice lists Group under a and b, each with an onChange"
@@ -1037,9 +1037,9 @@ describe("onChange rounds and declarations", () => {
       model: Schema.Null,
       message: ReaderMessage,
       reads: {
-        a: { owner: Group, onChange },
+        a: { provider: Group, onChange },
         b: Group,
-        c: { owner: Group, report: () => true }
+        c: { provider: Group, report: () => true }
       }
     })
   })
@@ -1052,7 +1052,7 @@ describe("optional owners, reports and onChange in a Story", () => {
     message: ReaderMessage,
     reads: {
       group: {
-        owner: Group,
+        provider: Group,
         optional: true,
         report: (on) => on,
         onChange: (value) => ReaderMessage.ChangedGroup({ ...value })
@@ -1134,7 +1134,7 @@ describe("a component that reads its own kind", () => {
     },
     reads: {
       parent: {
-        owner: "self",
+        provider: "self",
         optional: true,
         report: (below, props) => (props.open ? 1 + below : 0)
       }
@@ -1248,7 +1248,7 @@ describe("a component that reads its own kind", () => {
     model: Schema.Number,
     message: MenuMessage,
     shares: { value: ({ model: picked }) => picked, receives: ["Picked"] },
-    reads: { parent: { owner: "self", optional: true } }
+    reads: { parent: { provider: "self", optional: true } }
   }).make({
     init: () => 0,
     update: ($, message) =>
@@ -1329,7 +1329,7 @@ describe("a component that reads its own kind", () => {
       schema: Schema.String,
       receives: ["Renamed"]
     },
-    reads: { parent: { owner: "self", optional: true } }
+    reads: { parent: { provider: "self", optional: true } }
   }).make({
     init: () => "",
     update: ($) => $.model + "!",
@@ -1340,7 +1340,7 @@ describe("a component that reads its own kind", () => {
     name: "Where",
     model: Schema.Null,
     message: Saw,
-    reads: { path: { owner: Path, onChange: (path) => Saw.Saw({ path }) } }
+    reads: { path: { provider: Path, onChange: (path) => Saw.Saw({ path }) } }
   }).make({
     init: () => null,
     update: ($) => $.model,
@@ -1437,7 +1437,7 @@ describe("a component that reads its own kind", () => {
     }).pipe(Effect.scoped))
 
   it("rejects a read of its own kind that isn't optional, or in a component that shares nothing", () => {
-    const self = { owner: "self", optional: true } as const
+    const self = { provider: "self", optional: true } as const
     assert.throws(
       () =>
         Component.define({
@@ -1455,7 +1455,7 @@ describe("a component that reads its own kind", () => {
           model: Schema.Null,
           message: Schema.Never,
           shares: () => null,
-          reads: { parent: { owner: "self" } } as any
+          reads: { parent: { provider: "self" } } as any
         }),
       /Required reads its own kind under parent, and the outermost one has none above it: add optional: true/
     )
@@ -1484,7 +1484,7 @@ describe("shared keys", () => {
         name: "Badge",
         model: Schema.Null,
         message: Schema.Never,
-        reads: { banner: { owner: BannerKey, optional: true } }
+        reads: { banner: { provider: BannerKey, optional: true } }
       }).make({
         init: () => null,
         update: ($) => $.model,

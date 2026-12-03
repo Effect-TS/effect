@@ -207,7 +207,7 @@ describe("restore of a hosted provider", () => {
         name: "Toggle",
         model: schema,
         message: Bump,
-        reads: { group: { owner: Group, report: (on: boolean) => on } }
+        reads: { group: { provider: Group, report: (on: boolean) => on } }
       }).make({
         init: () => false,
         update: ($) => !$.model,

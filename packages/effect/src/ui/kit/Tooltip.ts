@@ -703,7 +703,7 @@ export const Tooltip = Html.component({
   // while it shows, and hears when the shown tooltips change.
   reads: {
     provider: {
-      owner: TooltipProvider,
+      provider: TooltipProvider,
       optional: true,
       report: (model, props) => (shownBy(props) ? model.turn : null),
       onChange: (value) =>

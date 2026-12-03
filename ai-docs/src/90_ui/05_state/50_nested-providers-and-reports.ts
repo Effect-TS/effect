@@ -1,7 +1,7 @@
 /**
- * @title Nested owners, optional reads and reports
+ * @title Nested providers, optional reads and reports
  *
- * Owners that read their own kind, derived shares, optional readers and
+ * Providers that read their own kind, derived shares, optional readers and
  * `collects` reports.
  */
 import { Schema } from "effect"
@@ -20,21 +20,21 @@ export const SettingsGroup = Html.component({
   // Write `shares` before `reads`, so a `"self"` entry is typed by it.
   shares: {
     // `value` takes `{ model, props, reads }`, so it can derive from the
-    // owner above. One that reads its own kind refers to its own type, so it
+    // provider above. One that reads its own kind refers to its own type, so it
     // needs a `schema` (or an annotated return).
     value: ({ props, reads }) => ({
       disabled: props.disabled === true || reads.parent?.disabled === true
     }),
     schema: Schema.Struct({ disabled: Schema.Boolean }),
-    // What each reader reports. The owner reads them as `collected`, one per
+    // What each reader reports. The provider reads them as `collected`, one per
     // mounted reader, so nothing is copied into the Model. Add `onChange` here
     // for a message when the reports change.
     collects: { schema: Schema.Boolean }
   },
-  // `owner: "self"` reads the nearest SettingsGroup above this one. The
+  // `provider: "self"` reads the nearest SettingsGroup above this one. The
   // outermost group has none, so the entry is `optional: true` and
   // `reads.parent` can be `undefined`.
-  reads: { parent: { owner: "self", optional: true } }
+  reads: { parent: { provider: "self", optional: true } }
 }).make({
   init: () => null,
   update: ($) => $.model,
@@ -63,8 +63,8 @@ export const SettingEvents = UiSchema.TaggedEnum({
 // `Component.Shared<"SettingsGroup">` requirement.
 //
 // `report` gets the reader's Model, props and `id`, and only compiles for an
-// owner whose `shares` has `collects`. A report that answers the shared
-// value with a change of its own can loop; the owner fails past 100 rounds.
+// provider whose `shares` has `collects`. A report that answers the shared
+// value with a change of its own can loop; the provider fails past 100 rounds.
 export const Setting = Html.component({
   name: "Setting",
   props: Schema.Struct({ label: Schema.String, on: Schema.Boolean }),
@@ -73,7 +73,7 @@ export const Setting = Html.component({
   events: SettingEvents,
   reads: {
     group: {
-      owner: SettingsGroup,
+      provider: SettingsGroup,
       optional: true,
       report: (_model, props) => props.on
     }
@@ -142,5 +142,5 @@ export const SyncSettings = Html.component({
   }
 })
 
-// To read an owner without importing it (so an optional read doesn't bundle
+// To read a provider without importing it (so an optional read doesn't bundle
 // it), share a `Component.sharedKey` module and adopt it with `shares.key`.

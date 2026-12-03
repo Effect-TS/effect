@@ -365,12 +365,12 @@ export interface Hydration<Node> {
  * `~props` holds the root's props, encoded with its props Schema, from a
  * render with `includeProps: true`. Use `HtmlHydrate.decodeProps` to read them.
  *
- * `~reported` holds, by path, an owner's reports from its readers, encoded
- * with its `collects.schema`, unless it has none. An owner that adopts its
+ * `~reported` holds, by path, a provider's reports from its readers, encoded
+ * with its `collects.schema`, unless it has none. A provider that adopts its
  * Model starts from them, so its first render matches the server's and its
  * `collects.onChange` runs only if the client's reports differ, even with no
- * reader left to report. The comparison waits until nothing below the owner
- * is still building its Layer to adopt. An owner whose `collects.schema` holds
+ * reader left to report. The comparison waits until nothing below the provider
+ * is still building its Layer to adopt. A provider whose `collects.schema` holds
  * a `Schema.Redacted` can't ship them, so it's deferred with its subtree.
  *
  * **Gotchas**

@@ -1,7 +1,7 @@
 /**
  * @title App-wide state with Component.provide
  *
- * Share app-wide state by listing headless owners as providers in the root's
+ * Share app-wide state by hosting providers on the root with
  * `Component.provide`. Readers use `reads` and `$.send` as usual.
  */
 import { assert, describe, it } from "@effect/vitest"
@@ -13,9 +13,9 @@ import { Story } from "effect/ui/testing"
 
 export const SidebarMessage = UiSchema.TaggedEnum({ Toggled: {} })
 
-// A provider is an ordinary owner: a headless component with `shares`.
-// `Component.define` with no `elements` keeps it host-neutral, so one
-// definition works under an HTML root and an OpenTUI one. Its props are
+// A hosted provider is defined like any other: a headless component with
+// `shares`. `Component.define` with no `elements` keeps it host-neutral, so
+// one definition works under an HTML root and an OpenTUI one. Its props are
 // all optional, so it can be listed alone.
 //
 // It has no `restore`, so the default applies: its Model is saved with each
@@ -30,8 +30,8 @@ export const Sidebar = Component.define({
   update: { Toggled: ($) => $.evolve({ collapsed: (collapsed) => !collapsed }) }
 })
 
-// Readers use the same API for hosted owners and owners rendered above them.
-// Toggling the sidebar changes its shared value and re-renders its readers.
+// Readers use the same API for hosted providers and providers rendered above
+// them. Toggling the sidebar changes its shared value and re-renders its readers.
 export const SidebarToggle = Html.component({
   name: "SidebarToggle",
   model: Schema.Null,
@@ -129,21 +129,22 @@ export const SignedInApp = Component.provide(SignedInShell, [
   { provider: Session, props: (props) => ({ user: props.user }) }
 ])
 
-// A provider lives as long as its host, the mount for a root. It isn't dropped
-// when its last reader unmounts. A keyed `Component.provide` on the host
-// that swaps services restarts it from `init` along with the host's children.
-// If it fails, the host fails: the host's parent shows the host's fallback,
-// and a root crashes the mount. An owner with the same name rendered lower in
-// the tree wins below it, as the nearest owner always does.
+// A hosted provider lives as long as its host, the mount for a root. It isn't
+// dropped when its last reader unmounts. A keyed `Component.provide` on the
+// host that swaps services restarts it from `init` along with the host's
+// children. If it fails, the host fails: the host's parent shows the host's
+// fallback, and a root crashes the mount. A provider with the same name
+// rendered lower in the tree wins below it, as the nearest provider always
+// does.
 //
-// The server renders providers and ships their Model in the page state, and
-// hydration adopts it. In the message log a provider has its own path,
+// The server renders hosted providers and ships their Model in the page
+// state, and hydration adopts it. In the message log a hosted provider has its own path,
 // `/Shell/Sidebar[%provider]`, so `Story.fromLog` and devtools treat it like
-// any owner, and the host's children keep their paths.
+// any provider, and the host's children keep their paths.
 //
-// `collects` and `report` work as on any owner, but a hosted owner that
+// `collects` and `report` work as on any provider, but a hosted provider that
 // collects reports from every reader aggregates them across the app. Keep
-// `collects` on owners of one subtree to limit that work. Use a Query for
+// `collects` on providers of one subtree to limit that work. Use a Query for
 // data from the server.
 
 // In an app: `SidebarToggle.scene.test.ts`. No provider runs in a Scene:

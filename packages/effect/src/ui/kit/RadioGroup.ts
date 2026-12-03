@@ -493,7 +493,7 @@ export const makeRadioGroup = <V extends string>(
     message: RadioGroupMessage,
     events,
     reads: {
-      provider: { owner: DirectionProvider, optional: true }
+      provider: { provider: DirectionProvider, optional: true }
     },
     restore: false
   }).make({

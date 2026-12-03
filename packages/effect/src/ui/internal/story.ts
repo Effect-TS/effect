@@ -397,7 +397,7 @@ export const endKeptSharing = (story: State<any, any, any, any>): State<any, any
  */
 export const withShared = (
   story: State<any, any, any, any>,
-  entries: ReadonlyArray<readonly [Component.Shared.Owner, unknown]>,
+  entries: ReadonlyArray<readonly [Component.Shared.Provider, unknown]>,
   step: string
 ): Owners | undefined => {
   const before = sharedGiven.get(story)
@@ -419,14 +419,14 @@ export const withShared = (
  * It stands above the story, so it reads only the given values.
  */
 const sharedDefault = (
-  owner: Component.Shared.Owner,
+  owner: Component.Shared.Provider,
   given: Owners | undefined
 ): unknown => {
   const name = sharedReads.keyOf(owner).name
   const props = {}
   if (typeof owner !== "function") {
     throw new MissingShared(
-      `Scene: the scene reads the shared state of ${name} by its key, so there is no owner to start and no default. Give it with .shared(key, value)`
+      `Scene: the scene reads the shared state of ${name} by its key, so there is no provider to start and no default. Give it with .shared(key, value)`
     )
   }
   if (!Schema.is(owner.props)(props)) {
@@ -464,7 +464,7 @@ const sharedBefore = (
   const given = sharedGiven.get(story)
   if (given?.has(read.key)) return { value: given.get(read.key) }
   if (read.optional) return undefined
-  return orMissing(() => ({ value: sharedDefault(read.owner, given) }), undefined)
+  return orMissing(() => ({ value: sharedDefault(read.provider, given) }), undefined)
 }
 
 /**
@@ -476,7 +476,7 @@ const sharedBefore = (
  */
 export const sharedMessages = (
   story: State<any, any, any, any>,
-  owner: Component.Shared.Owner,
+  owner: Component.Shared.Provider,
   value: unknown
 ): ReadonlyArray<unknown> => {
   const messages: Array<unknown> = []
@@ -932,7 +932,7 @@ export const stableRootShared = (
   story: State<any, any, any, any>
 ): Component.SharedLookup => {
   const lookup = rootShared(sharedGiven.get(story))
-  const cached = new Map<Component.Shared.Owner, unknown>()
+  const cached = new Map<Component.Shared.Provider, unknown>()
   return (owner, optional) => {
     if (optional === true) return lookup(owner, true)
     if (cached.has(owner)) return cached.get(owner)
@@ -2070,7 +2070,7 @@ const describeEvent = (
 ): string => show(story.component.events, event)
 
 const describeSend = (send: Component.Send): string =>
-  `${show(send.owner.receives, send.message)} to the owner ${sharedReads.keyOf(send.owner).name}`
+  `${show(send.owner.receives, send.message)} to the provider ${sharedReads.keyOf(send.owner).name}`
 
 /** Whether a Command's mode lets a message arrive while it runs: what such a mode is for. */
 const exempt = (entry: Pending<any>): boolean =>
@@ -2426,7 +2426,7 @@ export const acknowledgeEmitted = <Props, Model, Msg, Events>(
  */
 export const acknowledgeSent = <Props, Model, Msg, Events>(
   story: State<Props, Model, Msg, Events>,
-  owner: Component.Shared.Owner,
+  owner: Component.Shared.Provider,
   message: unknown,
   step: string
 ): State<Props, Model, Msg, Events> => {

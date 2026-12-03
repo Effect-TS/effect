@@ -141,11 +141,11 @@ export interface Issued {
  * `onChange`, pointing at the `QueryChanged` entry it saw. `Emit` is a
  * child's emit, pointing at the child's entry. `Failure` is a parent's
  * `onFailure` for a child that failed, pointing at the child's `Failed`
- * entry. `Send` is a descendant's `$.send` to an owner of shared state,
+ * entry. `Send` is a descendant's `$.send` to a provider of shared state,
  * pointing at the sender's entry. `Shared` is a
- * reader's `onChange` for its owner's shared value: the name the reader's
- * `reads` lists the owner under, the owner's path, and the owner's entry
- * that last changed the value. `Collected` is an owner's `collects.onChange` for
+ * reader's `onChange` for its provider's shared value: the name the reader's
+ * `reads` lists the provider under, the provider's path, and the provider's entry
+ * that last changed the value. `Collected` is a provider's `collects.onChange` for
  * a change in its readers' reports. `Mount` is an
  * `onMount` result, pointing at its `MountStarted` entry and carrying the
  * mount's name and the args its element last rendered with. `Dispatch` is
@@ -221,7 +221,7 @@ export type Source =
  * `started` names its `MountStarted` entry. A `FetchStarted` with trigger
  * `"watch"` names the fact whose render declared the query's args. A
  * reader's shared `onChange` `Update` names the fact that changed the
- * owner's value, and an owner's `collects.onChange` `Update` the fact that
+ * provider's value, and a provider's `collects.onChange` `Update` the fact that
  * last changed a report.
  *
  * The `seq` it holds may be of an entry a ring buffer has dropped.
@@ -303,13 +303,13 @@ export interface Update extends InstanceBase {
   readonly queries?: Component.Results | undefined
   /**
    * The shared values `update` read as `$.reads`, by the local name its
-   * `reads` lists each owner under: what `Story.fromLog` gives it back.
+   * `reads` lists each provider under: what `Story.fromLog` gives it back.
    * Only a component that reads shared state has them.
    */
   readonly shared?: Component.SharedRecord | undefined
   /**
    * The reports `update` read as `$.collected`: what `Story.fromLog` gives
-   * it back. Only an owner whose `shares` has `collects` has them.
+   * it back. Only a provider whose `shares` has `collects` has them.
    */
   readonly collected?: ReadonlyArray<unknown> | undefined
   /**
@@ -801,9 +801,9 @@ export interface CommandDropped extends InstanceBase {
 }
 
 /**
- * A `$.send` that reached no owner: the sender's `reads` lists the owner
+ * A `$.send` that reached no provider: the sender's `reads` lists the provider
  * as `optional`, and no instance of it is above the sender. `path` is the
- * sender's, `owner` the name of the owner, and `issued` the sender's
+ * sender's, `owner` the name of the provider, and `issued` the sender's
  * `Update` entry and the send's index in its `sends`.
  *
  * @stability experimental
@@ -1161,10 +1161,10 @@ const RunWire = {
  * **Details**
  *
  * Models, messages, props and events are encoded through the component's
- * Schemas, and a send's message through its owner's `receives`.
+ * Schemas, and a send's message through its provider's `receives`.
  * A shared value a reader's `Update` holds is encoded through the
- * `schema` of its owner's `shares`, or structurally without one, and an
- * owner's reports through its `collects.schema`. Command
+ * `schema` of its provider's `shares`, or structurally without one, and an
+ * provider's reports through its `collects.schema`. Command
  * args and a mount's args are encoded through the definition's `args`
  * Schema, field by field, and a field that doesn't encode falls back to a structural
  * encoding, best effort: a value with no JSON form becomes
@@ -1879,8 +1879,8 @@ const encodeGroup = (command: Command.Command<any, any>): string | null => {
 }
 
 /**
- * Encodes a `$.send` as the owner's name and the message. The
- * message goes through the owner's `receives` Schema the way `encodeArgs`
+ * Encodes a `$.send` as the provider's name and the message. The
+ * message goes through the provider's `receives` Schema the way `encodeArgs`
  * encodes Command args: redacted, with a structural fallback for what doesn't
  * encode.
  *

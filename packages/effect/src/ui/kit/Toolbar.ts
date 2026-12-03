@@ -439,7 +439,7 @@ export const Toolbar = Html.component({
     schema: ToolbarShared
   },
   reads: {
-    provider: { owner: DirectionProvider, optional: true }
+    provider: { provider: DirectionProvider, optional: true }
   }
 }).make({
   init: () => ({ active: null, rtl: false }),

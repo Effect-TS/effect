@@ -20,7 +20,7 @@ const Counter = Component.define({
   message: Message,
   reads: {
     count: {
-      owner: Count,
+      provider: Count,
       onChange: (count) => Message.Changed({ count })
     }
   }
@@ -269,7 +269,7 @@ const TodoView = Component.define({
   }),
   message: TodoMessage,
   reads: {
-    todo: { owner: Todos, select: (model, props) => model.pinned ?? props.id }
+    todo: { provider: Todos, select: (model, props) => model.pinned ?? props.id }
   }
 }).make({
   init: () => ({ pinned: null, toggles: 0 }),

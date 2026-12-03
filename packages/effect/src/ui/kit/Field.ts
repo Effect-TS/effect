@@ -376,7 +376,7 @@ export const Field = Html.component({
   message: FieldMessage,
   reads: {
     fieldset: {
-      owner: Fieldset,
+      provider: Fieldset,
       optional: true,
       onChange: (value) => FieldMessage.ChangedFieldset({ disabled: value.disabled })
     }

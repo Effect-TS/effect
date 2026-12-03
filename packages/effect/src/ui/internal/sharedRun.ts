@@ -154,7 +154,7 @@ const bindAll = (inst: Inst): boolean => {
   for (const read of readsOf(definitionOf(inst))) {
     const owned = read.key
     const was = reading.owners.get(owned)
-    const owner = owned["~owner"]?.(inst) ?? nearest(inst, owned)
+    const owner = owned["~provider"]?.(inst) ?? nearest(inst, owned)
     if (owner === was && (owner !== undefined || read.optional)) continue
     Kernel.markDirty(inst)
     if (was !== undefined) {
@@ -436,7 +436,7 @@ const send = (
       sharedOf(inst.tree).sends,
       inst,
       "send",
-      " sent to its owners " + max +
+      " sent to its providers " + max +
         " times in one flush. Updates that answer each other loop: answer a send with state, or send from a user event."
     )
   ) return

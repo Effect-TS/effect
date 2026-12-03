@@ -886,7 +886,7 @@ export const Slider = Html.component({
   message: SliderMessage,
   events: SliderEvents,
   reads: {
-    provider: { owner: DirectionProvider, optional: true }
+    provider: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({
