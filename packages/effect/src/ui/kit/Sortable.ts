@@ -27,8 +27,9 @@
  *   scrolls.
  * - A release over a list away from `from` reports `Dropped`. Any other
  *   end reports `Cancelled`: a release outside every list or back at
- *   `from`, Escape, a cancelled pointer, a lost pointer capture, or the
- *   window losing focus. The click that follows a release is swallowed.
+ *   `from`, Escape, a cancelled pointer, a lost pointer capture, the
+ *   window losing focus, or the row having left `from` during the drag.
+ *   The click that follows a release is swallowed.
  * - Changed args cancel a drag in progress, so a model ends a drag by
  *   passing `disabled: true`.
  *

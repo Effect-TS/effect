@@ -32,7 +32,7 @@ const Column = Html.component({
 const Columns = Schema.Array(Schema.Struct({ id: Schema.String, cards: Schema.Array(Schema.String) }))
 type Columns = typeof Columns.Type
 
-const Message = UiSchema.TaggedEnum({ Dragged: { event: Sortable.Event } })
+const Message = UiSchema.TaggedEnum({ Dragged: { event: Sortable.Event }, Locked: {} })
 
 const moveCard = (columns: Columns, from: Sortable.Place, to: Sortable.Place): Columns => {
   const next = columns.map((column) => ({ ...column, cards: [...column.cards] }))
@@ -43,7 +43,7 @@ const moveCard = (columns: Columns, from: Sortable.Place, to: Sortable.Place): C
 
 const Board = Html.component({
   name: "Board",
-  model: Schema.Struct({ columns: Columns, log: Schema.Array(Schema.String) }),
+  model: Schema.Struct({ columns: Columns, log: Schema.Array(Schema.String), locked: Schema.Boolean }),
   message: Message
 }).make({
   init: () => ({
@@ -52,18 +52,20 @@ const Board = Html.component({
       { id: "doing", cards: [] },
       { id: "done", cards: ["c", "d"] }
     ],
-    log: []
+    log: [],
+    locked: false
   }),
   update: {
     Dragged: ($, { event }) =>
       $.evolve({
         columns: event._tag === "Dropped" ? moveCard($.model.columns, event.from, event.to) : $.model.columns,
         log: [...$.model.log, event._tag + ":" + event.id]
-      })
+      }),
+    Locked: ($) => $.evolve({ locked: true })
   },
   view: (h, model) =>
     h.div
-      .onMount(Sortable.TrackDrag({}).pipe(Mount.map((event) => Message.Dragged({ event }))))
+      .onMount(Sortable.TrackDrag({ disabled: model.locked }).pipe(Mount.map((event) => Message.Dragged({ event }))))
       .children(model.columns.map((column) => Column(h, { key: column.id, props: column })))
 })
 
@@ -118,5 +120,34 @@ describe("Sortable in a document", { concurrent: false }, () => {
       yield* tick
       assert.strictEqual(root.model()!.log.at(-1), "Cancelled:c")
       assert.deepStrictEqual(cards(), { todo: [], doing: ["a"], done: ["c", "b", "d"] })
+
+      // Rows reordered under a drag would make its `from` name another row,
+      // so its release cancels.
+      lay()
+      pointer(handleC, "pointerdown", 390, 210)
+      pointer(handleC, "pointermove", 150, 220)
+      root.send(Message.Dragged({
+        event: { _tag: "Dropped", id: "b", from: { list: "done", index: 1 }, to: { list: "done", index: 0 } }
+      }))
+      yield* tick
+      pointer(handleC, "pointerup", 150, 220)
+      yield* tick
+      assert.strictEqual(root.model()!.log.at(-1), "Cancelled:c")
+      assert.deepStrictEqual(cards(), { todo: [], doing: ["a"], done: ["b", "c", "d"] })
+
+      // Changed args cancel a drag, and its release still doesn't click.
+      lay()
+      // "a" is drawn by another column now.
+      const movedA = byId("handle-a")
+      let clicks = 0
+      movedA.addEventListener("click", () => clicks++)
+      pointer(movedA, "pointerdown", 270, 210)
+      pointer(movedA, "pointermove", 270, 300)
+      root.send(Message.Locked())
+      yield* tick
+      assert.strictEqual(root.model()!.log.at(-1), "Cancelled:a")
+      pointer(movedA, "pointerup", 270, 300)
+      movedA.dispatchEvent(new PointerEvent("click", { bubbles: true, cancelable: true, detail: 1 }))
+      assert.strictEqual(clicks, 0)
     }).pipe(Effect.scoped))
 })

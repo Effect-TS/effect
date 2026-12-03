@@ -144,6 +144,7 @@ export const offset = (node: HTMLElement, x: number, y: number) => {
 interface Press {
   phase: "pressed" | "dragging" | "escaped"
   readonly end: (dropped: boolean) => void
+  readonly abandon: () => void
 }
 
 const swallowClick = (view: Window | null) => {
@@ -183,7 +184,8 @@ export interface DragOptions {
 }
 
 export interface Drags {
-  // Ends a drag still running, unless Escape already ended it.
+  // Cancels a drag still running, still swallowing its release's click, and
+  // drops a press that hasn't become a drag.
   readonly cancel: () => void
   readonly stop: () => void
 }
@@ -224,6 +226,14 @@ export const followDrags = (
     let y = down.clientY
     let base = { x: 0, y: 0 }
     let from: Place = { list: "", index: 0 }
+    // Where the pressed row is now, unless it left the node's lists or the
+    // element now shows another row.
+    const placeNow = (): Place | undefined => {
+      const at = listAround(row)
+      return row.isConnected && at !== null && owns(node, at) && row.getAttribute(itemAttribute) === id
+        ? { list: at.getAttribute(listAttribute)!, index: rowsOf(at).indexOf(row) }
+        : undefined
+    }
     let landing: Place | undefined
     let under: Element | undefined
     let frame = 0
@@ -264,10 +274,12 @@ export const followDrags = (
       follow()
       frame = view?.requestAnimationFrame(scroll) ?? 0
     }
-    const start = () => {
+    const start = (): boolean => {
+      const at = placeNow()
+      if (at === undefined) return false
       self.phase = "dragging"
       base = scrolled(element)
-      from = { list: list.getAttribute(listAttribute)!, index: rowsOf(list).indexOf(row) }
+      from = at
       // The row starts over its own place.
       landing = from
       const rect = element.getBoundingClientRect()
@@ -304,6 +316,7 @@ export const followDrags = (
         event.stopPropagation()
         abandon()
       }, { ...signal, capture: true })
+      return true
     }
     const settle = () => {
       if (frame !== 0) view?.cancelAnimationFrame(frame)
@@ -327,9 +340,15 @@ export const followDrags = (
       settle()
       press = undefined
       if (self.phase !== "dragging") return
-      report(dropped && landing !== undefined ? { _tag: "Dropped", id, from, to: landing } : { _tag: "Cancelled", id })
+      // Rows that moved under the drag would make `from` name another row.
+      const now = dropped ? placeNow() : undefined
+      report(
+        landing !== undefined && now !== undefined && samePlace(now, from)
+          ? { _tag: "Dropped", id, from, to: landing }
+          : { _tag: "Cancelled", id }
+      )
     }
-    const self: Press = { phase: "pressed", end }
+    const self: Press = { phase: "pressed", end, abandon }
 
     document.addEventListener("pointermove", (moved) => {
       if (moved.pointerId !== down.pointerId) return
@@ -340,7 +359,7 @@ export const followDrags = (
       y = moved.clientY
       if (self.phase === "pressed") {
         if (Math.max(Math.abs(x - down.clientX), Math.abs(y - down.clientY)) < slop) return
-        start()
+        if (!start()) return end(false)
       }
       follow()
       if (frame === 0) frame = view?.requestAnimationFrame(scroll) ?? 0
@@ -373,7 +392,8 @@ export const followDrags = (
   node.addEventListener("pointerdown", onDown)
   return {
     cancel: () => {
-      if (press?.phase !== "escaped") press?.end(false)
+      if (press?.phase === "dragging") press.abandon()
+      else if (press?.phase === "pressed") press.end(false)
     },
     stop: () => {
       node.removeEventListener("pointerdown", onDown)
