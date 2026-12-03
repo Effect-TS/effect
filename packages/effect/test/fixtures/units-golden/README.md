@@ -17,8 +17,9 @@ implementation at the level it reaches (see [Conformance](#conformance)).
 vocabulary/si.json      the units: SI base and derived units, prefixes, and non-SI units with exact factors
 options.json            the default options, and the two named readings (lenient, strict) spelled out flag by flag
 codecs.json             29 named codecs: options over the defaults, and the features they need
-cases/decode/*.json     texts, and what each codec reads from them
-cases/encode/*.json     quantities, and what each codec writes for them
+cases/decode/*.jsonl    texts, and what each codec reads from them: one case per line
+cases/encode/*.jsonl    quantities, and what each codec writes for them: one case per line
+cases/categories.json   what each case file holds
 conformance/            features, levels, and check.mjs (Node 18+, no dependencies)
 implementations/        registered implementations: their claims and results
 schema/*.schema.json    JSON Schemas of the files above
@@ -105,22 +106,23 @@ it writes them so, and fractions if it writes them.
 
 ## Cases
 
-Each case file has an `about` line and a list of cases. Each case gives an expectation per codec name, where
-`null` means refused:
+Cases are JSON lines, one case per line: an input, a codec, the features the case needs, and the expectation,
+where `null` means refused. Each line stands alone, so cases can be streamed, filtered by codec or feature, and
+joined with results without reading the rest:
 
-```json
-{ "text": "1 h 70 min", "expect": { "plain": null, "compound": null } }
-{ "text": "90 km/h", "expect": { "plain": { "dimension": "m·s^-1", "value": "25" } } }
-{ "quantity": "5 km/h^2", "expect": { "plain": "5 km/h^2", "base": null, "fr": "5 km/h^2" } }
+```jsonl
+{"text":"1 h 70 min","codec":"compound","features":["compound","lenient"],"expect":null}
+{"text":"90 km/h","codec":"plain","features":["lenient"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"quantity":"5 km/h^2","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":null}
 ```
 
 An encode case gives its quantity as the text the `plain` codec reads it from, so the unit it is held in is
-known: writers with `unit: "as-is"` write that unit back. Every case lists every valid codec.
+known: writers with `unit: "as-is"` write that unit back. Every input is run by every valid codec.
 
-Decode categories: `numbers` (marks and grouping), `scientific`, `signs`, `fractions`, `compound`, `unit-position`,
+Decode files: `numbers` (marks and grouping), `scientific`, `signs`, `fractions`, `compound`, `unit-position`,
 `units` (composed units, exponents), `symbols`, `malformed`.
 
-Encode categories: `simple`, `composed`, `generated` (seeded random powers and products of symbols).
+Encode files: `simple`, `composed`, `generated` (seeded random powers and products of symbols).
 
 ## Principles behind the expectations
 
@@ -158,16 +160,17 @@ Not every implementation needs every notation. Conformance is graded in levels, 
 | 3     | notations | + Indian grouping, units before the amount, parentheses, no space, precision, base and compact units, preferred units, composed units |
 | 4     | full      | + fractions, compound amounts, space products, any-case reading                                                                       |
 
-Each codec lists the features its options need, and an encode file may add one (`composed-units`). A case needs
-the features of its codec and of its file. A level is reached when every case those features cover passes,
+Each codec lists the features its options need, and each case lists the features it needs: its codec's, plus
+`composed-units` for encode cases in composed units. A level is reached when every case those features cover passes,
 including making or refusing the codecs themselves.
 
 To check an implementation:
 
-1. Run every case and write a results file (`schema/results.schema.json`). For each codec, record `made`,
-   `refused` or `unsupported`. For each text or quantity, record what was read or written, or `null` when it
-   was refused.
-2. Run `node conformance/check.mjs results.json`. It prints the level reached in each direction and the
+1. Run every case and write a results file of JSON lines (`schema/result.schema.json`): one line per codec,
+   `{"codec":"fr","made":"made"}` (or `refused`, `unsupported`), and one line per case run, the case's input
+   and codec with what came out in `got`: `{"text":"1,5 km","codec":"fr","got":{"dimension":"m","value":"1500"}}`,
+   `{"quantity":"1500 m","codec":"fr","got":"1 500 m"}`, `null` when refused. Leave out what you do not run.
+2. Run `node conformance/check.mjs results.jsonl`. It prints the level reached in each direction and the
    failures blocking the next level.
 
 Registered implementations live in `implementations/`, where CI checks their claimed levels against their

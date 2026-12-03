@@ -1,0 +1,621 @@
+{"text":"90 km/h","codec":"plain","features":["lenient"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"de","features":["lenient","marks"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"ch","features":["lenient","marks"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"si","features":["lenient","marks"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"in","features":["indian","lenient","marks"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"before","features":["lenient","marks","unit-before"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"parentheses","features":["lenient","parentheses"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"tight","features":["lenient","tight"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"fractions","features":["fractions","lenient"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"frFractions","features":["fractions","lenient","marks"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"base","features":["lenient","unit-choice"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"compact","features":["lenient","unit-choice"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"preferredKmh","features":["lenient","preferred"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"cents","features":["lenient","precision"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"strict","features":["strict"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"frStrict","features":["marks","strict"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"compound","features":["compound","lenient"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"90 km/h","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m·s^-1","value":"25"}}
+{"text":"5 m x","codec":"plain","features":["lenient"],"expect":null}
+{"text":"5 m x","codec":"en","features":["lenient","marks"],"expect":null}
+{"text":"5 m x","codec":"fr","features":["lenient","marks"],"expect":null}
+{"text":"5 m x","codec":"de","features":["lenient","marks"],"expect":null}
+{"text":"5 m x","codec":"ch","features":["lenient","marks"],"expect":null}
+{"text":"5 m x","codec":"si","features":["lenient","marks"],"expect":null}
+{"text":"5 m x","codec":"in","features":["indian","lenient","marks"],"expect":null}
+{"text":"5 m x","codec":"before","features":["lenient","marks","unit-before"],"expect":null}
+{"text":"5 m x","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 m x","codec":"parentheses","features":["lenient","parentheses"],"expect":null}
+{"text":"5 m x","codec":"tight","features":["lenient","tight"],"expect":null}
+{"text":"5 m x","codec":"fractions","features":["fractions","lenient"],"expect":null}
+{"text":"5 m x","codec":"frFractions","features":["fractions","lenient","marks"],"expect":null}
+{"text":"5 m x","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 m x","codec":"base","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 m x","codec":"compact","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 m x","codec":"preferredKmh","features":["lenient","preferred"],"expect":null}
+{"text":"5 m x","codec":"cents","features":["lenient","precision"],"expect":null}
+{"text":"5 m x","codec":"strict","features":["strict"],"expect":null}
+{"text":"5 m x","codec":"frStrict","features":["marks","strict"],"expect":null}
+{"text":"5 m x","codec":"compound","features":["compound","lenient"],"expect":null}
+{"text":"5 m x","codec":"spaceProduct","features":["lenient","space-product"],"expect":null}
+{"text":"5 m x","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":null}
+{"text":"5 m x","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":null}
+{"text":"5 m x","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
+{"text":"5 m x","codec":"short","features":["bounds","lenient"],"expect":null}
+{"text":"5 m x","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 m^2","codec":"plain","features":["lenient"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"de","features":["lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"ch","features":["lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"si","features":["lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"in","features":["indian","lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"before","features":["lenient","marks","unit-before"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"parentheses","features":["lenient","parentheses"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"tight","features":["lenient","tight"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"fractions","features":["fractions","lenient"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"frFractions","features":["fractions","lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"base","features":["lenient","unit-choice"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"compact","features":["lenient","unit-choice"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"preferredKmh","features":["lenient","preferred"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"cents","features":["lenient","precision"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"strict","features":["strict"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"frStrict","features":["marks","strict"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"compound","features":["compound","lenient"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m^2","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"plain","features":["lenient"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"de","features":["lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"ch","features":["lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"si","features":["lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"in","features":["indian","lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"before","features":["lenient","marks","unit-before"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"parentheses","features":["lenient","parentheses"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"tight","features":["lenient","tight"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"fractions","features":["fractions","lenient"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"frFractions","features":["fractions","lenient","marks"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"base","features":["lenient","unit-choice"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"compact","features":["lenient","unit-choice"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"preferredKmh","features":["lenient","preferred"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"cents","features":["lenient","precision"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"strict","features":["strict"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"frStrict","features":["marks","strict"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"compound","features":["compound","lenient"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m²","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m^2","value":"5"}}
+{"text":"5 m⁻¹","codec":"plain","features":["lenient"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"de","features":["lenient","marks"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"ch","features":["lenient","marks"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"si","features":["lenient","marks"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"in","features":["indian","lenient","marks"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"before","features":["lenient","marks","unit-before"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"parentheses","features":["lenient","parentheses"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"tight","features":["lenient","tight"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"fractions","features":["fractions","lenient"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"frFractions","features":["fractions","lenient","marks"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"base","features":["lenient","unit-choice"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"compact","features":["lenient","unit-choice"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"preferredKmh","features":["lenient","preferred"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"cents","features":["lenient","precision"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"strict","features":["strict"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"frStrict","features":["marks","strict"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"compound","features":["compound","lenient"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 m⁻¹","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m^-1","value":"5"}}
+{"text":"5 s⁻","codec":"plain","features":["lenient"],"expect":null}
+{"text":"5 s⁻","codec":"en","features":["lenient","marks"],"expect":null}
+{"text":"5 s⁻","codec":"fr","features":["lenient","marks"],"expect":null}
+{"text":"5 s⁻","codec":"de","features":["lenient","marks"],"expect":null}
+{"text":"5 s⁻","codec":"ch","features":["lenient","marks"],"expect":null}
+{"text":"5 s⁻","codec":"si","features":["lenient","marks"],"expect":null}
+{"text":"5 s⁻","codec":"in","features":["indian","lenient","marks"],"expect":null}
+{"text":"5 s⁻","codec":"before","features":["lenient","marks","unit-before"],"expect":null}
+{"text":"5 s⁻","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 s⁻","codec":"parentheses","features":["lenient","parentheses"],"expect":null}
+{"text":"5 s⁻","codec":"tight","features":["lenient","tight"],"expect":null}
+{"text":"5 s⁻","codec":"fractions","features":["fractions","lenient"],"expect":null}
+{"text":"5 s⁻","codec":"frFractions","features":["fractions","lenient","marks"],"expect":null}
+{"text":"5 s⁻","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 s⁻","codec":"base","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 s⁻","codec":"compact","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 s⁻","codec":"preferredKmh","features":["lenient","preferred"],"expect":null}
+{"text":"5 s⁻","codec":"cents","features":["lenient","precision"],"expect":null}
+{"text":"5 s⁻","codec":"strict","features":["strict"],"expect":null}
+{"text":"5 s⁻","codec":"frStrict","features":["marks","strict"],"expect":null}
+{"text":"5 s⁻","codec":"compound","features":["compound","lenient"],"expect":null}
+{"text":"5 s⁻","codec":"spaceProduct","features":["lenient","space-product"],"expect":null}
+{"text":"5 s⁻","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":null}
+{"text":"5 s⁻","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":null}
+{"text":"5 s⁻","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
+{"text":"5 s⁻","codec":"short","features":["bounds","lenient"],"expect":null}
+{"text":"5 s⁻","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 m²⁻","codec":"plain","features":["lenient"],"expect":null}
+{"text":"5 m²⁻","codec":"en","features":["lenient","marks"],"expect":null}
+{"text":"5 m²⁻","codec":"fr","features":["lenient","marks"],"expect":null}
+{"text":"5 m²⁻","codec":"de","features":["lenient","marks"],"expect":null}
+{"text":"5 m²⁻","codec":"ch","features":["lenient","marks"],"expect":null}
+{"text":"5 m²⁻","codec":"si","features":["lenient","marks"],"expect":null}
+{"text":"5 m²⁻","codec":"in","features":["indian","lenient","marks"],"expect":null}
+{"text":"5 m²⁻","codec":"before","features":["lenient","marks","unit-before"],"expect":null}
+{"text":"5 m²⁻","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 m²⁻","codec":"parentheses","features":["lenient","parentheses"],"expect":null}
+{"text":"5 m²⁻","codec":"tight","features":["lenient","tight"],"expect":null}
+{"text":"5 m²⁻","codec":"fractions","features":["fractions","lenient"],"expect":null}
+{"text":"5 m²⁻","codec":"frFractions","features":["fractions","lenient","marks"],"expect":null}
+{"text":"5 m²⁻","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 m²⁻","codec":"base","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 m²⁻","codec":"compact","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 m²⁻","codec":"preferredKmh","features":["lenient","preferred"],"expect":null}
+{"text":"5 m²⁻","codec":"cents","features":["lenient","precision"],"expect":null}
+{"text":"5 m²⁻","codec":"strict","features":["strict"],"expect":null}
+{"text":"5 m²⁻","codec":"frStrict","features":["marks","strict"],"expect":null}
+{"text":"5 m²⁻","codec":"compound","features":["compound","lenient"],"expect":null}
+{"text":"5 m²⁻","codec":"spaceProduct","features":["lenient","space-product"],"expect":null}
+{"text":"5 m²⁻","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":null}
+{"text":"5 m²⁻","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":null}
+{"text":"5 m²⁻","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
+{"text":"5 m²⁻","codec":"short","features":["bounds","lenient"],"expect":null}
+{"text":"5 m²⁻","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 m^-","codec":"plain","features":["lenient"],"expect":null}
+{"text":"5 m^-","codec":"en","features":["lenient","marks"],"expect":null}
+{"text":"5 m^-","codec":"fr","features":["lenient","marks"],"expect":null}
+{"text":"5 m^-","codec":"de","features":["lenient","marks"],"expect":null}
+{"text":"5 m^-","codec":"ch","features":["lenient","marks"],"expect":null}
+{"text":"5 m^-","codec":"si","features":["lenient","marks"],"expect":null}
+{"text":"5 m^-","codec":"in","features":["indian","lenient","marks"],"expect":null}
+{"text":"5 m^-","codec":"before","features":["lenient","marks","unit-before"],"expect":null}
+{"text":"5 m^-","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 m^-","codec":"parentheses","features":["lenient","parentheses"],"expect":null}
+{"text":"5 m^-","codec":"tight","features":["lenient","tight"],"expect":null}
+{"text":"5 m^-","codec":"fractions","features":["fractions","lenient"],"expect":null}
+{"text":"5 m^-","codec":"frFractions","features":["fractions","lenient","marks"],"expect":null}
+{"text":"5 m^-","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 m^-","codec":"base","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 m^-","codec":"compact","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 m^-","codec":"preferredKmh","features":["lenient","preferred"],"expect":null}
+{"text":"5 m^-","codec":"cents","features":["lenient","precision"],"expect":null}
+{"text":"5 m^-","codec":"strict","features":["strict"],"expect":null}
+{"text":"5 m^-","codec":"frStrict","features":["marks","strict"],"expect":null}
+{"text":"5 m^-","codec":"compound","features":["compound","lenient"],"expect":null}
+{"text":"5 m^-","codec":"spaceProduct","features":["lenient","space-product"],"expect":null}
+{"text":"5 m^-","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":null}
+{"text":"5 m^-","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":null}
+{"text":"5 m^-","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
+{"text":"5 m^-","codec":"short","features":["bounds","lenient"],"expect":null}
+{"text":"5 m^-","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 m^1001","codec":"plain","features":["lenient"],"expect":null}
+{"text":"5 m^1001","codec":"en","features":["lenient","marks"],"expect":null}
+{"text":"5 m^1001","codec":"fr","features":["lenient","marks"],"expect":null}
+{"text":"5 m^1001","codec":"de","features":["lenient","marks"],"expect":null}
+{"text":"5 m^1001","codec":"ch","features":["lenient","marks"],"expect":null}
+{"text":"5 m^1001","codec":"si","features":["lenient","marks"],"expect":null}
+{"text":"5 m^1001","codec":"in","features":["indian","lenient","marks"],"expect":null}
+{"text":"5 m^1001","codec":"before","features":["lenient","marks","unit-before"],"expect":null}
+{"text":"5 m^1001","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 m^1001","codec":"parentheses","features":["lenient","parentheses"],"expect":null}
+{"text":"5 m^1001","codec":"tight","features":["lenient","tight"],"expect":null}
+{"text":"5 m^1001","codec":"fractions","features":["fractions","lenient"],"expect":null}
+{"text":"5 m^1001","codec":"frFractions","features":["fractions","lenient","marks"],"expect":null}
+{"text":"5 m^1001","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 m^1001","codec":"base","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 m^1001","codec":"compact","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 m^1001","codec":"preferredKmh","features":["lenient","preferred"],"expect":null}
+{"text":"5 m^1001","codec":"cents","features":["lenient","precision"],"expect":null}
+{"text":"5 m^1001","codec":"strict","features":["strict"],"expect":null}
+{"text":"5 m^1001","codec":"frStrict","features":["marks","strict"],"expect":null}
+{"text":"5 m^1001","codec":"compound","features":["compound","lenient"],"expect":null}
+{"text":"5 m^1001","codec":"spaceProduct","features":["lenient","space-product"],"expect":null}
+{"text":"5 m^1001","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":null}
+{"text":"5 m^1001","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":null}
+{"text":"5 m^1001","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
+{"text":"5 m^1001","codec":"short","features":["bounds","lenient"],"expect":null}
+{"text":"5 m^1001","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 km/h^2","codec":"plain","features":["lenient"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"de","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"ch","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"si","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"in","features":["indian","lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"before","features":["lenient","marks","unit-before"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"parentheses","features":["lenient","parentheses"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"tight","features":["lenient","tight"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"fractions","features":["fractions","lenient"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"frFractions","features":["fractions","lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"base","features":["lenient","unit-choice"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"compact","features":["lenient","unit-choice"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"preferredKmh","features":["lenient","preferred"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"cents","features":["lenient","precision"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"strict","features":["strict"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"frStrict","features":["marks","strict"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"compound","features":["compound","lenient"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h^2","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"plain","features":["lenient"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"de","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"ch","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"si","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"in","features":["indian","lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"before","features":["lenient","marks","unit-before"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"parentheses","features":["lenient","parentheses"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"tight","features":["lenient","tight"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"fractions","features":["fractions","lenient"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"frFractions","features":["fractions","lenient","marks"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"base","features":["lenient","unit-choice"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"compact","features":["lenient","unit-choice"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"preferredKmh","features":["lenient","preferred"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"cents","features":["lenient","precision"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"strict","features":["strict"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"frStrict","features":["marks","strict"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"compound","features":["compound","lenient"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 km/h²","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m·s^-2","value":"1/2592"}}
+{"text":"5 kg·m/s^2","codec":"plain","features":["lenient"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"en","features":["lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"de","features":["lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"ch","features":["lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"si","features":["lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"in","features":["indian","lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"before","features":["lenient","marks","unit-before"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"parentheses","features":["lenient","parentheses"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"tight","features":["lenient","tight"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"fractions","features":["fractions","lenient"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"frFractions","features":["fractions","lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"base","features":["lenient","unit-choice"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"compact","features":["lenient","unit-choice"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"preferredKmh","features":["lenient","preferred"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"cents","features":["lenient","precision"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"strict","features":["strict"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"frStrict","features":["marks","strict"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"compound","features":["compound","lenient"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg·m/s^2","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"plain","features":["lenient"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"en","features":["lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"de","features":["lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"ch","features":["lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"si","features":["lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"in","features":["indian","lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"before","features":["lenient","marks","unit-before"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"parentheses","features":["lenient","parentheses"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"tight","features":["lenient","tight"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"fractions","features":["fractions","lenient"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"frFractions","features":["fractions","lenient","marks"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"base","features":["lenient","unit-choice"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"compact","features":["lenient","unit-choice"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"preferredKmh","features":["lenient","preferred"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"cents","features":["lenient","precision"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"strict","features":["strict"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"frStrict","features":["marks","strict"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"compound","features":["compound","lenient"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg*m/s^2","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 m/s/s","codec":"plain","features":["lenient"],"expect":null}
+{"text":"5 m/s/s","codec":"en","features":["lenient","marks"],"expect":null}
+{"text":"5 m/s/s","codec":"fr","features":["lenient","marks"],"expect":null}
+{"text":"5 m/s/s","codec":"de","features":["lenient","marks"],"expect":null}
+{"text":"5 m/s/s","codec":"ch","features":["lenient","marks"],"expect":null}
+{"text":"5 m/s/s","codec":"si","features":["lenient","marks"],"expect":null}
+{"text":"5 m/s/s","codec":"in","features":["indian","lenient","marks"],"expect":null}
+{"text":"5 m/s/s","codec":"before","features":["lenient","marks","unit-before"],"expect":null}
+{"text":"5 m/s/s","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 m/s/s","codec":"parentheses","features":["lenient","parentheses"],"expect":null}
+{"text":"5 m/s/s","codec":"tight","features":["lenient","tight"],"expect":null}
+{"text":"5 m/s/s","codec":"fractions","features":["fractions","lenient"],"expect":null}
+{"text":"5 m/s/s","codec":"frFractions","features":["fractions","lenient","marks"],"expect":null}
+{"text":"5 m/s/s","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 m/s/s","codec":"base","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 m/s/s","codec":"compact","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 m/s/s","codec":"preferredKmh","features":["lenient","preferred"],"expect":null}
+{"text":"5 m/s/s","codec":"cents","features":["lenient","precision"],"expect":null}
+{"text":"5 m/s/s","codec":"strict","features":["strict"],"expect":null}
+{"text":"5 m/s/s","codec":"frStrict","features":["marks","strict"],"expect":null}
+{"text":"5 m/s/s","codec":"compound","features":["compound","lenient"],"expect":null}
+{"text":"5 m/s/s","codec":"spaceProduct","features":["lenient","space-product"],"expect":null}
+{"text":"5 m/s/s","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":null}
+{"text":"5 m/s/s","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":null}
+{"text":"5 m/s/s","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
+{"text":"5 m/s/s","codec":"short","features":["bounds","lenient"],"expect":null}
+{"text":"5 m/s/s","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 m·s^-2","codec":"plain","features":["lenient"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"de","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"ch","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"si","features":["lenient","marks"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"in","features":["indian","lenient","marks"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"before","features":["lenient","marks","unit-before"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"parentheses","features":["lenient","parentheses"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"tight","features":["lenient","tight"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"fractions","features":["fractions","lenient"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"frFractions","features":["fractions","lenient","marks"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"base","features":["lenient","unit-choice"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"compact","features":["lenient","unit-choice"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"preferredKmh","features":["lenient","preferred"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"cents","features":["lenient","precision"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"strict","features":["strict"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"frStrict","features":["marks","strict"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"compound","features":["compound","lenient"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 m·s^-2","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m·s^-2","value":"5"}}
+{"text":"5 J/N","codec":"plain","features":["lenient"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"de","features":["lenient","marks"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"ch","features":["lenient","marks"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"si","features":["lenient","marks"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"in","features":["indian","lenient","marks"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"before","features":["lenient","marks","unit-before"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"parentheses","features":["lenient","parentheses"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"tight","features":["lenient","tight"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"fractions","features":["fractions","lenient"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"frFractions","features":["fractions","lenient","marks"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"base","features":["lenient","unit-choice"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"compact","features":["lenient","unit-choice"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"preferredKmh","features":["lenient","preferred"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"cents","features":["lenient","precision"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"strict","features":["strict"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"frStrict","features":["marks","strict"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"compound","features":["compound","lenient"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 J/N","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m","value":"5"}}
+{"text":"5 N m","codec":"plain","features":["lenient"],"expect":null}
+{"text":"5 N m","codec":"en","features":["lenient","marks"],"expect":null}
+{"text":"5 N m","codec":"fr","features":["lenient","marks"],"expect":null}
+{"text":"5 N m","codec":"de","features":["lenient","marks"],"expect":null}
+{"text":"5 N m","codec":"ch","features":["lenient","marks"],"expect":null}
+{"text":"5 N m","codec":"si","features":["lenient","marks"],"expect":null}
+{"text":"5 N m","codec":"in","features":["indian","lenient","marks"],"expect":null}
+{"text":"5 N m","codec":"before","features":["lenient","marks","unit-before"],"expect":null}
+{"text":"5 N m","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 N m","codec":"parentheses","features":["lenient","parentheses"],"expect":null}
+{"text":"5 N m","codec":"tight","features":["lenient","tight"],"expect":null}
+{"text":"5 N m","codec":"fractions","features":["fractions","lenient"],"expect":null}
+{"text":"5 N m","codec":"frFractions","features":["fractions","lenient","marks"],"expect":null}
+{"text":"5 N m","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 N m","codec":"base","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 N m","codec":"compact","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 N m","codec":"preferredKmh","features":["lenient","preferred"],"expect":null}
+{"text":"5 N m","codec":"cents","features":["lenient","precision"],"expect":null}
+{"text":"5 N m","codec":"strict","features":["strict"],"expect":null}
+{"text":"5 N m","codec":"frStrict","features":["marks","strict"],"expect":null}
+{"text":"5 N m","codec":"compound","features":["compound","lenient"],"expect":null}
+{"text":"5 N m","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"kg·m^2·s^-2","value":"5"}}
+{"text":"5 N m","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"kg·m^2·s^-2","value":"5"}}
+{"text":"5 N m","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"kg·m^2·s^-2","value":"5"}}
+{"text":"5 N m","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
+{"text":"5 N m","codec":"short","features":["bounds","lenient"],"expect":null}
+{"text":"5 N m","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 m s","codec":"plain","features":["lenient"],"expect":null}
+{"text":"5 m s","codec":"en","features":["lenient","marks"],"expect":null}
+{"text":"5 m s","codec":"fr","features":["lenient","marks"],"expect":null}
+{"text":"5 m s","codec":"de","features":["lenient","marks"],"expect":null}
+{"text":"5 m s","codec":"ch","features":["lenient","marks"],"expect":null}
+{"text":"5 m s","codec":"si","features":["lenient","marks"],"expect":null}
+{"text":"5 m s","codec":"in","features":["indian","lenient","marks"],"expect":null}
+{"text":"5 m s","codec":"before","features":["lenient","marks","unit-before"],"expect":null}
+{"text":"5 m s","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 m s","codec":"parentheses","features":["lenient","parentheses"],"expect":null}
+{"text":"5 m s","codec":"tight","features":["lenient","tight"],"expect":null}
+{"text":"5 m s","codec":"fractions","features":["fractions","lenient"],"expect":null}
+{"text":"5 m s","codec":"frFractions","features":["fractions","lenient","marks"],"expect":null}
+{"text":"5 m s","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 m s","codec":"base","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 m s","codec":"compact","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 m s","codec":"preferredKmh","features":["lenient","preferred"],"expect":null}
+{"text":"5 m s","codec":"cents","features":["lenient","precision"],"expect":null}
+{"text":"5 m s","codec":"strict","features":["strict"],"expect":null}
+{"text":"5 m s","codec":"frStrict","features":["marks","strict"],"expect":null}
+{"text":"5 m s","codec":"compound","features":["compound","lenient"],"expect":null}
+{"text":"5 m s","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"m·s","value":"5"}}
+{"text":"5 m s","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"m·s","value":"5"}}
+{"text":"5 m s","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"m·s","value":"5"}}
+{"text":"5 m s","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
+{"text":"5 m s","codec":"short","features":["bounds","lenient"],"expect":null}
+{"text":"5 m s","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 kg m/s^2","codec":"plain","features":["lenient"],"expect":null}
+{"text":"5 kg m/s^2","codec":"en","features":["lenient","marks"],"expect":null}
+{"text":"5 kg m/s^2","codec":"fr","features":["lenient","marks"],"expect":null}
+{"text":"5 kg m/s^2","codec":"de","features":["lenient","marks"],"expect":null}
+{"text":"5 kg m/s^2","codec":"ch","features":["lenient","marks"],"expect":null}
+{"text":"5 kg m/s^2","codec":"si","features":["lenient","marks"],"expect":null}
+{"text":"5 kg m/s^2","codec":"in","features":["indian","lenient","marks"],"expect":null}
+{"text":"5 kg m/s^2","codec":"before","features":["lenient","marks","unit-before"],"expect":null}
+{"text":"5 kg m/s^2","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 kg m/s^2","codec":"parentheses","features":["lenient","parentheses"],"expect":null}
+{"text":"5 kg m/s^2","codec":"tight","features":["lenient","tight"],"expect":null}
+{"text":"5 kg m/s^2","codec":"fractions","features":["fractions","lenient"],"expect":null}
+{"text":"5 kg m/s^2","codec":"frFractions","features":["fractions","lenient","marks"],"expect":null}
+{"text":"5 kg m/s^2","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 kg m/s^2","codec":"base","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 kg m/s^2","codec":"compact","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 kg m/s^2","codec":"preferredKmh","features":["lenient","preferred"],"expect":null}
+{"text":"5 kg m/s^2","codec":"cents","features":["lenient","precision"],"expect":null}
+{"text":"5 kg m/s^2","codec":"strict","features":["strict"],"expect":null}
+{"text":"5 kg m/s^2","codec":"frStrict","features":["marks","strict"],"expect":null}
+{"text":"5 kg m/s^2","codec":"compound","features":["compound","lenient"],"expect":null}
+{"text":"5 kg m/s^2","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg m/s^2","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg m/s^2","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"kg·m·s^-2","value":"5"}}
+{"text":"5 kg m/s^2","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
+{"text":"5 kg m/s^2","codec":"short","features":["bounds","lenient"],"expect":null}
+{"text":"5 kg m/s^2","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 mi/h","codec":"plain","features":["lenient"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"de","features":["lenient","marks"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"ch","features":["lenient","marks"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"si","features":["lenient","marks"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"in","features":["indian","lenient","marks"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"before","features":["lenient","marks","unit-before"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"parentheses","features":["lenient","parentheses"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"tight","features":["lenient","tight"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"fractions","features":["fractions","lenient"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"frFractions","features":["fractions","lenient","marks"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"base","features":["lenient","unit-choice"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"compact","features":["lenient","unit-choice"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"preferredKmh","features":["lenient","preferred"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"cents","features":["lenient","precision"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"strict","features":["strict"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"frStrict","features":["marks","strict"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"compound","features":["compound","lenient"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 mi/h","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m·s^-1","value":"1397/625"}}
+{"text":"5 k m","codec":"plain","features":["lenient"],"expect":null}
+{"text":"5 k m","codec":"en","features":["lenient","marks"],"expect":null}
+{"text":"5 k m","codec":"fr","features":["lenient","marks"],"expect":null}
+{"text":"5 k m","codec":"de","features":["lenient","marks"],"expect":null}
+{"text":"5 k m","codec":"ch","features":["lenient","marks"],"expect":null}
+{"text":"5 k m","codec":"si","features":["lenient","marks"],"expect":null}
+{"text":"5 k m","codec":"in","features":["indian","lenient","marks"],"expect":null}
+{"text":"5 k m","codec":"before","features":["lenient","marks","unit-before"],"expect":null}
+{"text":"5 k m","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 k m","codec":"parentheses","features":["lenient","parentheses"],"expect":null}
+{"text":"5 k m","codec":"tight","features":["lenient","tight"],"expect":null}
+{"text":"5 k m","codec":"fractions","features":["fractions","lenient"],"expect":null}
+{"text":"5 k m","codec":"frFractions","features":["fractions","lenient","marks"],"expect":null}
+{"text":"5 k m","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 k m","codec":"base","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 k m","codec":"compact","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 k m","codec":"preferredKmh","features":["lenient","preferred"],"expect":null}
+{"text":"5 k m","codec":"cents","features":["lenient","precision"],"expect":null}
+{"text":"5 k m","codec":"strict","features":["strict"],"expect":null}
+{"text":"5 k m","codec":"frStrict","features":["marks","strict"],"expect":null}
+{"text":"5 k m","codec":"compound","features":["compound","lenient"],"expect":null}
+{"text":"5 k m","codec":"spaceProduct","features":["lenient","space-product"],"expect":null}
+{"text":"5 k m","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":null}
+{"text":"5 k m","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":null}
+{"text":"5 k m","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
+{"text":"5 k m","codec":"short","features":["bounds","lenient"],"expect":null}
+{"text":"5 k m","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}
+{"text":"5 m^3/h","codec":"plain","features":["lenient"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"en","features":["lenient","marks"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"fr","features":["lenient","marks"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"de","features":["lenient","marks"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"ch","features":["lenient","marks"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"si","features":["lenient","marks"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"in","features":["indian","lenient","marks"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"before","features":["lenient","marks","unit-before"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"parentheses","features":["lenient","parentheses"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"tight","features":["lenient","tight"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"fractions","features":["fractions","lenient"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"frFractions","features":["fractions","lenient","marks"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"base","features":["lenient","unit-choice"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"compact","features":["lenient","unit-choice"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"preferredKmh","features":["lenient","preferred"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"cents","features":["lenient","precision"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"strict","features":["strict"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"frStrict","features":["marks","strict"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"compound","features":["compound","lenient"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"spaceProduct","features":["lenient","space-product"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"rejectExcess","features":["lenient","precision"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"short","features":["bounds","lenient"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^3/h","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":{"dimension":"m^3·s^-1","value":"1/720"}}
+{"text":"5 m^2^3","codec":"plain","features":["lenient"],"expect":null}
+{"text":"5 m^2^3","codec":"en","features":["lenient","marks"],"expect":null}
+{"text":"5 m^2^3","codec":"fr","features":["lenient","marks"],"expect":null}
+{"text":"5 m^2^3","codec":"de","features":["lenient","marks"],"expect":null}
+{"text":"5 m^2^3","codec":"ch","features":["lenient","marks"],"expect":null}
+{"text":"5 m^2^3","codec":"si","features":["lenient","marks"],"expect":null}
+{"text":"5 m^2^3","codec":"in","features":["indian","lenient","marks"],"expect":null}
+{"text":"5 m^2^3","codec":"before","features":["lenient","marks","unit-before"],"expect":null}
+{"text":"5 m^2^3","codec":"beforeParentheses","features":["lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 m^2^3","codec":"parentheses","features":["lenient","parentheses"],"expect":null}
+{"text":"5 m^2^3","codec":"tight","features":["lenient","tight"],"expect":null}
+{"text":"5 m^2^3","codec":"fractions","features":["fractions","lenient"],"expect":null}
+{"text":"5 m^2^3","codec":"frFractions","features":["fractions","lenient","marks"],"expect":null}
+{"text":"5 m^2^3","codec":"deFractionsBefore","features":["fractions","lenient","marks","parentheses","unit-before"],"expect":null}
+{"text":"5 m^2^3","codec":"base","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 m^2^3","codec":"compact","features":["lenient","unit-choice"],"expect":null}
+{"text":"5 m^2^3","codec":"preferredKmh","features":["lenient","preferred"],"expect":null}
+{"text":"5 m^2^3","codec":"cents","features":["lenient","precision"],"expect":null}
+{"text":"5 m^2^3","codec":"strict","features":["strict"],"expect":null}
+{"text":"5 m^2^3","codec":"frStrict","features":["marks","strict"],"expect":null}
+{"text":"5 m^2^3","codec":"compound","features":["compound","lenient"],"expect":null}
+{"text":"5 m^2^3","codec":"spaceProduct","features":["lenient","space-product"],"expect":null}
+{"text":"5 m^2^3","codec":"compoundSpaceProduct","features":["compound","lenient","space-product"],"expect":null}
+{"text":"5 m^2^3","codec":"beforeFractionsSpaceProduct","features":["fractions","lenient","space-product","unit-before"],"expect":null}
+{"text":"5 m^2^3","codec":"rejectExcess","features":["lenient","precision"],"expect":null}
+{"text":"5 m^2^3","codec":"short","features":["bounds","lenient"],"expect":null}
+{"text":"5 m^2^3","codec":"strictMinuteFractions","features":["fractions","marks","preferred","strict"],"expect":null}

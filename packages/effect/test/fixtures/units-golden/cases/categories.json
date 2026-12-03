@@ -1,0 +1,18 @@
+{
+  "decode": {
+    "symbols": "Symbols: prefixes, non-SI units with exact factors, the micro sign and the Greek mu, case, unknown symbols.",
+    "signs": "Signs and accounting parentheses: `-`, `+`, `−`, `–`, `(5 m)`, `(5) m`.",
+    "numbers": "Decimal and group marks, digit grouping (thousands, Indian), leading zeros and trailing points.",
+    "units": "Composed units: powers, products and quotients (`m^2`, `m²`, `km/h^2`, `kg·m/s^2`), spaces as products, malformed exponents.",
+    "scientific": "Exponents: `1e3`, `1E-3`, `5×10^3`, and their bounds.",
+    "unit-position": "A unit written before the amount: `m 5`, `km/h 90`, and a unit on both sides.",
+    "malformed": "Texts with no amount, or with digits of other scripts: refused.",
+    "compound": "Compound amounts: `1 h 30 min`, `1 km 200 m`, units decreasing, later parts less than one of the unit before.",
+    "fractions": "Fractions: `1/3 h`, mixed numbers `1 1/2 h`, vulgar fraction characters `½`, and malformed ones."
+  },
+  "encode": {
+    "simple": "Quantities in one symbol (or none), written with each codec's marks, layout, precision and unit choice.",
+    "composed": "Quantities in composed units (`km/h^2`, `mol/L`, `kV/µF`): written composed of symbols, or in the base unit, or refused when no finite decimal or no readable text exists.",
+    "generated": "Quantities in random powers and products of symbols (seeded), written by every codec."
+  }
+}

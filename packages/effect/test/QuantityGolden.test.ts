@@ -9,9 +9,15 @@ import { fileURLToPath } from "node:url"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "units-golden")
 const json = (path: string): any => JSON.parse(readFileSync(join(root, path), "utf8"))
+// Cases are JSON lines, one case per line
 const caseFiles = (kind: "decode" | "encode") =>
-  readdirSync(join(root, "cases", kind)).filter((f) => f.endsWith(".json")).sort().map((f) =>
-    [f, json(`cases/${kind}/${f}`)] as const
+  readdirSync(join(root, "cases", kind)).filter((f) => f.endsWith(".jsonl")).sort().map((f) =>
+    [
+      f,
+      readFileSync(join(root, "cases", kind, f), "utf8").split("\n").filter((l) => l !== "").map((l): any =>
+        JSON.parse(l)
+      )
+    ] as const
   )
 
 const options = json("options.json")
@@ -61,36 +67,31 @@ describe("Quantity against the units-golden dataset", () => {
     deepStrictEqual(codecs.size + refusedCodecs.length, Object.keys(json("codecs.json")).length)
   })
 
-  for (const [file, { cases }] of caseFiles("decode")) {
+  for (const [file, cases] of caseFiles("decode")) {
     it(`reads the texts of ${file}`, () => {
       const wrong: Array<string> = []
-      for (const { text, expect } of cases) {
-        for (const [name, want] of Object.entries<any>(expect)) {
-          const r = Quantity.decode(text, codecs.get(name)!)
-          const got = Result.isSuccess(r)
-            ? { dimension: Dimension.format(r.success.unit.dimension) || "1", value: exact(r.success) }
-            : null
-          if (JSON.stringify(got) !== JSON.stringify(want)) {
-            wrong.push(`${name} ${JSON.stringify(text)}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
-          }
+      for (const { text, codec: name, expect: want } of cases) {
+        const r = Quantity.decode(text, codecs.get(name)!)
+        const got = Result.isSuccess(r)
+          ? { dimension: Dimension.format(r.success.unit.dimension) || "1", value: exact(r.success) }
+          : null
+        if (JSON.stringify(got) !== JSON.stringify(want)) {
+          wrong.push(`${name} ${JSON.stringify(text)}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
         }
       }
       deepStrictEqual(wrong, [])
     })
   }
 
-  for (const [file, { cases }] of caseFiles("encode")) {
+  for (const [file, cases] of caseFiles("encode")) {
     it(`writes the quantities of ${file}`, () => {
       const plain = codecs.get("plain")!
       const wrong: Array<string> = []
-      for (const { quantity, expect } of cases) {
-        const x = Quantity.decodeUnsafe(quantity, plain)
-        for (const [name, want] of Object.entries<any>(expect)) {
-          const r = Quantity.encode(x, codecs.get(name)!)
-          const got = Result.isSuccess(r) ? r.success : null
-          if (got !== want) {
-            wrong.push(`${name} ${JSON.stringify(quantity)}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
-          }
+      for (const { quantity, codec: name, expect: want } of cases) {
+        const r = Quantity.encode(Quantity.decodeUnsafe(quantity, plain), codecs.get(name)!)
+        const got = Result.isSuccess(r) ? r.success : null
+        if (got !== want) {
+          wrong.push(`${name} ${JSON.stringify(quantity)}: ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
         }
       }
       deepStrictEqual(wrong, [])

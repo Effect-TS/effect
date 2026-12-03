@@ -1,0 +1,864 @@
+{"quantity":"0.5 mi/h","codec":"plain","features":["composed-units","lenient"],"expect":"0.5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"en","features":["composed-units","lenient","marks"],"expect":"0.5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"fr","features":["composed-units","lenient","marks"],"expect":"0,5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"de","features":["composed-units","lenient","marks"],"expect":"0,5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"ch","features":["composed-units","lenient","marks"],"expect":"0.5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"si","features":["composed-units","lenient","marks"],"expect":"0.5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"0.5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"mi/h 0.5"}
+{"quantity":"0.5 mi/h","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"mi/h 0.5"}
+{"quantity":"0.5 mi/h","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"0.5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"tight","features":["composed-units","lenient","tight"],"expect":"0.5mi/h"}
+{"quantity":"0.5 mi/h","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"0.5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"0,5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"mi/h 0,5"}
+{"quantity":"0.5 mi/h","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"0.22352 m·s^-1"}
+{"quantity":"0.5 mi/h","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"0.22352 m·s^-1"}
+{"quantity":"0.5 mi/h","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"0.804672 km/h"}
+{"quantity":"0.5 mi/h","codec":"cents","features":["composed-units","lenient","precision"],"expect":"0.50 mi/h"}
+{"quantity":"0.5 mi/h","codec":"strict","features":["composed-units","strict"],"expect":"0.5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"0,5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"compound","features":["composed-units","compound","lenient"],"expect":"0.5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"0.5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"0.5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"mi/h 0.5"}
+{"quantity":"0.5 mi/h","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"0.50 mi/h"}
+{"quantity":"0.5 mi/h","codec":"short","features":["bounds","composed-units","lenient"],"expect":"0.5 mi/h"}
+{"quantity":"0.5 mi/h","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"0.5 mi/h"}
+{"quantity":"60 km/min","codec":"plain","features":["composed-units","lenient"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"en","features":["composed-units","lenient","marks"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"fr","features":["composed-units","lenient","marks"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"de","features":["composed-units","lenient","marks"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"ch","features":["composed-units","lenient","marks"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"si","features":["composed-units","lenient","marks"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"km/min 60"}
+{"quantity":"60 km/min","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"km/min 60"}
+{"quantity":"60 km/min","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"tight","features":["composed-units","lenient","tight"],"expect":"60km/min"}
+{"quantity":"60 km/min","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"km/min 60"}
+{"quantity":"60 km/min","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"1000 m·s^-1"}
+{"quantity":"60 km/min","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"1000 m·s^-1"}
+{"quantity":"60 km/min","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"3600 km/h"}
+{"quantity":"60 km/min","codec":"cents","features":["composed-units","lenient","precision"],"expect":"60.00 km/min"}
+{"quantity":"60 km/min","codec":"strict","features":["composed-units","strict"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"compound","features":["composed-units","compound","lenient"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"km/min 60"}
+{"quantity":"60 km/min","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"60.00 km/min"}
+{"quantity":"60 km/min","codec":"short","features":["bounds","composed-units","lenient"],"expect":"60 km/min"}
+{"quantity":"60 km/min","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"60 km/min"}
+{"quantity":"90 km/h","codec":"plain","features":["composed-units","lenient"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"en","features":["composed-units","lenient","marks"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"fr","features":["composed-units","lenient","marks"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"de","features":["composed-units","lenient","marks"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"ch","features":["composed-units","lenient","marks"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"si","features":["composed-units","lenient","marks"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"km/h 90"}
+{"quantity":"90 km/h","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"km/h 90"}
+{"quantity":"90 km/h","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"tight","features":["composed-units","lenient","tight"],"expect":"90km/h"}
+{"quantity":"90 km/h","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"km/h 90"}
+{"quantity":"90 km/h","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"25 m·s^-1"}
+{"quantity":"90 km/h","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"25 m·s^-1"}
+{"quantity":"90 km/h","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"cents","features":["composed-units","lenient","precision"],"expect":"90.00 km/h"}
+{"quantity":"90 km/h","codec":"strict","features":["composed-units","strict"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"compound","features":["composed-units","compound","lenient"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"km/h 90"}
+{"quantity":"90 km/h","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"90.00 km/h"}
+{"quantity":"90 km/h","codec":"short","features":["bounds","composed-units","lenient"],"expect":"90 km/h"}
+{"quantity":"90 km/h","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"90 km/h"}
+{"quantity":"25 m·s^-1","codec":"plain","features":["composed-units","lenient"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"en","features":["composed-units","lenient","marks"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"fr","features":["composed-units","lenient","marks"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"de","features":["composed-units","lenient","marks"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"ch","features":["composed-units","lenient","marks"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"si","features":["composed-units","lenient","marks"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"m·s^-1 25"}
+{"quantity":"25 m·s^-1","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"m·s^-1 25"}
+{"quantity":"25 m·s^-1","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"tight","features":["composed-units","lenient","tight"],"expect":"25m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"m·s^-1 25"}
+{"quantity":"25 m·s^-1","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"90 km/h"}
+{"quantity":"25 m·s^-1","codec":"cents","features":["composed-units","lenient","precision"],"expect":"25.00 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"strict","features":["composed-units","strict"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"compound","features":["composed-units","compound","lenient"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"m·s^-1 25"}
+{"quantity":"25 m·s^-1","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"25.00 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"short","features":["bounds","composed-units","lenient"],"expect":"25 m·s^-1"}
+{"quantity":"25 m·s^-1","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"25 m·s^-1"}
+{"quantity":"5 km/h^2","codec":"plain","features":["composed-units","lenient"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"en","features":["composed-units","lenient","marks"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"fr","features":["composed-units","lenient","marks"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"de","features":["composed-units","lenient","marks"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"ch","features":["composed-units","lenient","marks"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"si","features":["composed-units","lenient","marks"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"km/h^2 5"}
+{"quantity":"5 km/h^2","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"km/h^2 5"}
+{"quantity":"5 km/h^2","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"tight","features":["composed-units","lenient","tight"],"expect":"5km/h^2"}
+{"quantity":"5 km/h^2","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"km/h^2 5"}
+{"quantity":"5 km/h^2","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":null}
+{"quantity":"5 km/h^2","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":null}
+{"quantity":"5 km/h^2","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"cents","features":["composed-units","lenient","precision"],"expect":"5.00 km/h^2"}
+{"quantity":"5 km/h^2","codec":"strict","features":["composed-units","strict"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"compound","features":["composed-units","compound","lenient"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"km/h^2 5"}
+{"quantity":"5 km/h^2","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"5.00 km/h^2"}
+{"quantity":"5 km/h^2","codec":"short","features":["bounds","composed-units","lenient"],"expect":"5 km/h^2"}
+{"quantity":"5 km/h^2","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"plain","features":["composed-units","lenient"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"en","features":["composed-units","lenient","marks"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"fr","features":["composed-units","lenient","marks"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"de","features":["composed-units","lenient","marks"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"ch","features":["composed-units","lenient","marks"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"si","features":["composed-units","lenient","marks"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"-km/h^2 5"}
+{"quantity":"-5 km/h^2","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"(km/h^2 5)"}
+{"quantity":"-5 km/h^2","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"(5 km/h^2)"}
+{"quantity":"-5 km/h^2","codec":"tight","features":["composed-units","lenient","tight"],"expect":"-5km/h^2"}
+{"quantity":"-5 km/h^2","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"(km/h^2 5)"}
+{"quantity":"-5 km/h^2","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":null}
+{"quantity":"-5 km/h^2","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":null}
+{"quantity":"-5 km/h^2","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"cents","features":["composed-units","lenient","precision"],"expect":"-5.00 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"strict","features":["composed-units","strict"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"compound","features":["composed-units","compound","lenient"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"-km/h^2 5"}
+{"quantity":"-5 km/h^2","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"-5.00 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"short","features":["bounds","composed-units","lenient"],"expect":"-5 km/h^2"}
+{"quantity":"-5 km/h^2","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"-5 km/h^2"}
+{"quantity":"3 km^2","codec":"plain","features":["composed-units","lenient"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"en","features":["composed-units","lenient","marks"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"fr","features":["composed-units","lenient","marks"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"de","features":["composed-units","lenient","marks"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"ch","features":["composed-units","lenient","marks"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"si","features":["composed-units","lenient","marks"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"km^2 3"}
+{"quantity":"3 km^2","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"km^2 3"}
+{"quantity":"3 km^2","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"tight","features":["composed-units","lenient","tight"],"expect":"3km^2"}
+{"quantity":"3 km^2","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"km^2 3"}
+{"quantity":"3 km^2","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"3000000 m^2"}
+{"quantity":"3 km^2","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"300 ha"}
+{"quantity":"3 km^2","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"cents","features":["composed-units","lenient","precision"],"expect":"3.00 km^2"}
+{"quantity":"3 km^2","codec":"strict","features":["composed-units","strict"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"compound","features":["composed-units","compound","lenient"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"km^2 3"}
+{"quantity":"3 km^2","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"3.00 km^2"}
+{"quantity":"3 km^2","codec":"short","features":["bounds","composed-units","lenient"],"expect":"3 km^2"}
+{"quantity":"3 km^2","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"3 km^2"}
+{"quantity":"1 km^3","codec":"plain","features":["composed-units","lenient"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"en","features":["composed-units","lenient","marks"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"fr","features":["composed-units","lenient","marks"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"de","features":["composed-units","lenient","marks"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"ch","features":["composed-units","lenient","marks"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"si","features":["composed-units","lenient","marks"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"km^3 1"}
+{"quantity":"1 km^3","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"km^3 1"}
+{"quantity":"1 km^3","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"tight","features":["composed-units","lenient","tight"],"expect":"1km^3"}
+{"quantity":"1 km^3","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"km^3 1"}
+{"quantity":"1 km^3","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"1000000000 m^3"}
+{"quantity":"1 km^3","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"1000000000000 L"}
+{"quantity":"1 km^3","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"cents","features":["composed-units","lenient","precision"],"expect":"1.00 km^3"}
+{"quantity":"1 km^3","codec":"strict","features":["composed-units","strict"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"compound","features":["composed-units","compound","lenient"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"km^3 1"}
+{"quantity":"1 km^3","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"1.00 km^3"}
+{"quantity":"1 km^3","codec":"short","features":["bounds","composed-units","lenient"],"expect":"1 km^3"}
+{"quantity":"1 km^3","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"1 km^3"}
+{"quantity":"2.5 mol/L","codec":"plain","features":["composed-units","lenient"],"expect":"2.5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"en","features":["composed-units","lenient","marks"],"expect":"2.5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"fr","features":["composed-units","lenient","marks"],"expect":"2,5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"de","features":["composed-units","lenient","marks"],"expect":"2,5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"ch","features":["composed-units","lenient","marks"],"expect":"2.5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"si","features":["composed-units","lenient","marks"],"expect":"2.5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"2.5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"mol/L 2.5"}
+{"quantity":"2.5 mol/L","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"mol/L 2.5"}
+{"quantity":"2.5 mol/L","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"2.5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"tight","features":["composed-units","lenient","tight"],"expect":"2.5mol/L"}
+{"quantity":"2.5 mol/L","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"2.5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"2,5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"mol/L 2,5"}
+{"quantity":"2.5 mol/L","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"2500 m^-3·mol"}
+{"quantity":"2.5 mol/L","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"2500 m^-3·mol"}
+{"quantity":"2.5 mol/L","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"2.5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"cents","features":["composed-units","lenient","precision"],"expect":"2.50 mol/L"}
+{"quantity":"2.5 mol/L","codec":"strict","features":["composed-units","strict"],"expect":"2.5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"2,5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"compound","features":["composed-units","compound","lenient"],"expect":"2.5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"2.5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"2.5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"mol/L 2.5"}
+{"quantity":"2.5 mol/L","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"2.50 mol/L"}
+{"quantity":"2.5 mol/L","codec":"short","features":["bounds","composed-units","lenient"],"expect":"2.5 mol/L"}
+{"quantity":"2.5 mol/L","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"2.5 mol/L"}
+{"quantity":"3 mmol/L","codec":"plain","features":["composed-units","lenient"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"en","features":["composed-units","lenient","marks"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"fr","features":["composed-units","lenient","marks"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"de","features":["composed-units","lenient","marks"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"ch","features":["composed-units","lenient","marks"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"si","features":["composed-units","lenient","marks"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"m^-3·mol 3"}
+{"quantity":"3 mmol/L","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"m^-3·mol 3"}
+{"quantity":"3 mmol/L","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"tight","features":["composed-units","lenient","tight"],"expect":"3m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"m^-3·mol 3"}
+{"quantity":"3 mmol/L","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"cents","features":["composed-units","lenient","precision"],"expect":"3.00 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"strict","features":["composed-units","strict"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"compound","features":["composed-units","compound","lenient"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"m^-3·mol 3"}
+{"quantity":"3 mmol/L","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"3.00 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"short","features":["bounds","composed-units","lenient"],"expect":"3 m^-3·mol"}
+{"quantity":"3 mmol/L","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"3 m^-3·mol"}
+{"quantity":"1 ft/s^2","codec":"plain","features":["composed-units","lenient"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"en","features":["composed-units","lenient","marks"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"fr","features":["composed-units","lenient","marks"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"de","features":["composed-units","lenient","marks"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"ch","features":["composed-units","lenient","marks"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"si","features":["composed-units","lenient","marks"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"ft/s^2 1"}
+{"quantity":"1 ft/s^2","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"ft/s^2 1"}
+{"quantity":"1 ft/s^2","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"tight","features":["composed-units","lenient","tight"],"expect":"1ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"ft/s^2 1"}
+{"quantity":"1 ft/s^2","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"0.3048 m·s^-2"}
+{"quantity":"1 ft/s^2","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"0.3048 m·s^-2"}
+{"quantity":"1 ft/s^2","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"cents","features":["composed-units","lenient","precision"],"expect":"1.00 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"strict","features":["composed-units","strict"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"compound","features":["composed-units","compound","lenient"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"ft/s^2 1"}
+{"quantity":"1 ft/s^2","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"1.00 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"short","features":["bounds","composed-units","lenient"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft/s^2","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"1 ft/s^2"}
+{"quantity":"1 ft^3/min","codec":"plain","features":["composed-units","lenient"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"en","features":["composed-units","lenient","marks"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"fr","features":["composed-units","lenient","marks"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"de","features":["composed-units","lenient","marks"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"ch","features":["composed-units","lenient","marks"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"si","features":["composed-units","lenient","marks"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"ft^3/min 1"}
+{"quantity":"1 ft^3/min","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"ft^3/min 1"}
+{"quantity":"1 ft^3/min","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"tight","features":["composed-units","lenient","tight"],"expect":"1ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"ft^3/min 1"}
+{"quantity":"1 ft^3/min","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"0.0004719474432 m^3·s^-1"}
+{"quantity":"1 ft^3/min","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"0.0004719474432 m^3·s^-1"}
+{"quantity":"1 ft^3/min","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"cents","features":["composed-units","lenient","precision"],"expect":"1.00 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"strict","features":["composed-units","strict"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"compound","features":["composed-units","compound","lenient"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"ft^3/min 1"}
+{"quantity":"1 ft^3/min","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"1.00 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"short","features":["bounds","composed-units","lenient"],"expect":"1 ft^3/min"}
+{"quantity":"1 ft^3/min","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"1 ft^3/min"}
+{"quantity":"1 ha/h","codec":"plain","features":["composed-units","lenient"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"en","features":["composed-units","lenient","marks"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"fr","features":["composed-units","lenient","marks"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"de","features":["composed-units","lenient","marks"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"ch","features":["composed-units","lenient","marks"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"si","features":["composed-units","lenient","marks"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"ha/h 1"}
+{"quantity":"1 ha/h","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"ha/h 1"}
+{"quantity":"1 ha/h","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"tight","features":["composed-units","lenient","tight"],"expect":"1ha/h"}
+{"quantity":"1 ha/h","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"ha/h 1"}
+{"quantity":"1 ha/h","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":null}
+{"quantity":"1 ha/h","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":null}
+{"quantity":"1 ha/h","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"cents","features":["composed-units","lenient","precision"],"expect":"1.00 ha/h"}
+{"quantity":"1 ha/h","codec":"strict","features":["composed-units","strict"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"compound","features":["composed-units","compound","lenient"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"ha/h 1"}
+{"quantity":"1 ha/h","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"1.00 ha/h"}
+{"quantity":"1 ha/h","codec":"short","features":["bounds","composed-units","lenient"],"expect":"1 ha/h"}
+{"quantity":"1 ha/h","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"1 ha/h"}
+{"quantity":"1 h^-1","codec":"plain","features":["composed-units","lenient"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"en","features":["composed-units","lenient","marks"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"fr","features":["composed-units","lenient","marks"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"de","features":["composed-units","lenient","marks"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"ch","features":["composed-units","lenient","marks"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"si","features":["composed-units","lenient","marks"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"h^-1 1"}
+{"quantity":"1 h^-1","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"h^-1 1"}
+{"quantity":"1 h^-1","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"tight","features":["composed-units","lenient","tight"],"expect":"1h^-1"}
+{"quantity":"1 h^-1","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"h^-1 1"}
+{"quantity":"1 h^-1","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":null}
+{"quantity":"1 h^-1","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":null}
+{"quantity":"1 h^-1","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"cents","features":["composed-units","lenient","precision"],"expect":"1.00 h^-1"}
+{"quantity":"1 h^-1","codec":"strict","features":["composed-units","strict"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"compound","features":["composed-units","compound","lenient"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"h^-1 1"}
+{"quantity":"1 h^-1","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"1.00 h^-1"}
+{"quantity":"1 h^-1","codec":"short","features":["bounds","composed-units","lenient"],"expect":"1 h^-1"}
+{"quantity":"1 h^-1","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"1 h^-1"}
+{"quantity":"7 N/mm^2","codec":"plain","features":["composed-units","lenient"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"en","features":["composed-units","lenient","marks"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"fr","features":["composed-units","lenient","marks"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"de","features":["composed-units","lenient","marks"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"ch","features":["composed-units","lenient","marks"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"si","features":["composed-units","lenient","marks"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"MPa 7"}
+{"quantity":"7 N/mm^2","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"MPa 7"}
+{"quantity":"7 N/mm^2","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"tight","features":["composed-units","lenient","tight"],"expect":"7MPa"}
+{"quantity":"7 N/mm^2","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"MPa 7"}
+{"quantity":"7 N/mm^2","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"7000000 Pa"}
+{"quantity":"7 N/mm^2","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"cents","features":["composed-units","lenient","precision"],"expect":"7.00 MPa"}
+{"quantity":"7 N/mm^2","codec":"strict","features":["composed-units","strict"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"compound","features":["composed-units","compound","lenient"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"MPa 7"}
+{"quantity":"7 N/mm^2","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"7.00 MPa"}
+{"quantity":"7 N/mm^2","codec":"short","features":["bounds","composed-units","lenient"],"expect":"7 MPa"}
+{"quantity":"7 N/mm^2","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"7 MPa"}
+{"quantity":"9.81 kg·m/s^2","codec":"plain","features":["composed-units","lenient"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"en","features":["composed-units","lenient","marks"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"fr","features":["composed-units","lenient","marks"],"expect":"9,81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"de","features":["composed-units","lenient","marks"],"expect":"9,81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"ch","features":["composed-units","lenient","marks"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"si","features":["composed-units","lenient","marks"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"N 9.81"}
+{"quantity":"9.81 kg·m/s^2","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"N 9.81"}
+{"quantity":"9.81 kg·m/s^2","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"tight","features":["composed-units","lenient","tight"],"expect":"9.81N"}
+{"quantity":"9.81 kg·m/s^2","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"9,81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"N 9,81"}
+{"quantity":"9.81 kg·m/s^2","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"cents","features":["composed-units","lenient","precision"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"strict","features":["composed-units","strict"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"9,81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"compound","features":["composed-units","compound","lenient"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"N 9.81"}
+{"quantity":"9.81 kg·m/s^2","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"short","features":["bounds","composed-units","lenient"],"expect":"9.81 N"}
+{"quantity":"9.81 kg·m/s^2","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"9.81 N"}
+{"quantity":"4 J/N","codec":"plain","features":["composed-units","lenient"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"en","features":["composed-units","lenient","marks"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"fr","features":["composed-units","lenient","marks"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"de","features":["composed-units","lenient","marks"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"ch","features":["composed-units","lenient","marks"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"si","features":["composed-units","lenient","marks"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"m 4"}
+{"quantity":"4 J/N","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"m 4"}
+{"quantity":"4 J/N","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"tight","features":["composed-units","lenient","tight"],"expect":"4m"}
+{"quantity":"4 J/N","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"m 4"}
+{"quantity":"4 J/N","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"cents","features":["composed-units","lenient","precision"],"expect":"4.00 m"}
+{"quantity":"4 J/N","codec":"strict","features":["composed-units","strict"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"compound","features":["composed-units","compound","lenient"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"m 4"}
+{"quantity":"4 J/N","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"4.00 m"}
+{"quantity":"4 J/N","codec":"short","features":["bounds","composed-units","lenient"],"expect":"4 m"}
+{"quantity":"4 J/N","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"4 m"}
+{"quantity":"12 kWh/km","codec":"plain","features":["composed-units","lenient"],"expect":"43200 N"}
+{"quantity":"12 kWh/km","codec":"en","features":["composed-units","lenient","marks"],"expect":"43,200 N"}
+{"quantity":"12 kWh/km","codec":"fr","features":["composed-units","lenient","marks"],"expect":"43 200 N"}
+{"quantity":"12 kWh/km","codec":"de","features":["composed-units","lenient","marks"],"expect":"43.200 N"}
+{"quantity":"12 kWh/km","codec":"ch","features":["composed-units","lenient","marks"],"expect":"43'200 N"}
+{"quantity":"12 kWh/km","codec":"si","features":["composed-units","lenient","marks"],"expect":"43 200 N"}
+{"quantity":"12 kWh/km","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"43,200 N"}
+{"quantity":"12 kWh/km","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"N 43,200"}
+{"quantity":"12 kWh/km","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"N 43,200"}
+{"quantity":"12 kWh/km","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"43200 N"}
+{"quantity":"12 kWh/km","codec":"tight","features":["composed-units","lenient","tight"],"expect":"43200N"}
+{"quantity":"12 kWh/km","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"43200 N"}
+{"quantity":"12 kWh/km","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"43 200 N"}
+{"quantity":"12 kWh/km","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"N 43.200"}
+{"quantity":"12 kWh/km","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"43200 N"}
+{"quantity":"12 kWh/km","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"43200 N"}
+{"quantity":"12 kWh/km","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"43200 N"}
+{"quantity":"12 kWh/km","codec":"cents","features":["composed-units","lenient","precision"],"expect":"43200.00 N"}
+{"quantity":"12 kWh/km","codec":"strict","features":["composed-units","strict"],"expect":"43200 N"}
+{"quantity":"12 kWh/km","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"43 200 N"}
+{"quantity":"12 kWh/km","codec":"compound","features":["composed-units","compound","lenient"],"expect":"43200 N"}
+{"quantity":"12 kWh/km","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"43200 N"}
+{"quantity":"12 kWh/km","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"43200 N"}
+{"quantity":"12 kWh/km","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"N 43200"}
+{"quantity":"12 kWh/km","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"43200.00 N"}
+{"quantity":"12 kWh/km","codec":"short","features":["bounds","composed-units","lenient"],"expect":"43200 N"}
+{"quantity":"12 kWh/km","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"43,200 N"}
+{"quantity":"1 m/s^2","codec":"plain","features":["composed-units","lenient"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"en","features":["composed-units","lenient","marks"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"fr","features":["composed-units","lenient","marks"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"de","features":["composed-units","lenient","marks"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"ch","features":["composed-units","lenient","marks"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"si","features":["composed-units","lenient","marks"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"m·s^-2 1"}
+{"quantity":"1 m/s^2","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"m·s^-2 1"}
+{"quantity":"1 m/s^2","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"tight","features":["composed-units","lenient","tight"],"expect":"1m·s^-2"}
+{"quantity":"1 m/s^2","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"m·s^-2 1"}
+{"quantity":"1 m/s^2","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"cents","features":["composed-units","lenient","precision"],"expect":"1.00 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"strict","features":["composed-units","strict"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"compound","features":["composed-units","compound","lenient"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"m·s^-2 1"}
+{"quantity":"1 m/s^2","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"1.00 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"short","features":["bounds","composed-units","lenient"],"expect":"1 m·s^-2"}
+{"quantity":"1 m/s^2","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"1 m·s^-2"}
+{"quantity":"2 W/m^2","codec":"plain","features":["composed-units","lenient"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"en","features":["composed-units","lenient","marks"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"fr","features":["composed-units","lenient","marks"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"de","features":["composed-units","lenient","marks"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"ch","features":["composed-units","lenient","marks"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"si","features":["composed-units","lenient","marks"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"kg·s^-3 2"}
+{"quantity":"2 W/m^2","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"kg·s^-3 2"}
+{"quantity":"2 W/m^2","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"tight","features":["composed-units","lenient","tight"],"expect":"2kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"kg·s^-3 2"}
+{"quantity":"2 W/m^2","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"cents","features":["composed-units","lenient","precision"],"expect":"2.00 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"strict","features":["composed-units","strict"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"compound","features":["composed-units","compound","lenient"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"kg·s^-3 2"}
+{"quantity":"2 W/m^2","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"2.00 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"short","features":["bounds","composed-units","lenient"],"expect":"2 kg·s^-3"}
+{"quantity":"2 W/m^2","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"2 kg·s^-3"}
+{"quantity":"3 kg/m^3","codec":"plain","features":["composed-units","lenient"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"en","features":["composed-units","lenient","marks"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"fr","features":["composed-units","lenient","marks"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"de","features":["composed-units","lenient","marks"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"ch","features":["composed-units","lenient","marks"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"si","features":["composed-units","lenient","marks"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"kg·m^-3 3"}
+{"quantity":"3 kg/m^3","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"kg·m^-3 3"}
+{"quantity":"3 kg/m^3","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"tight","features":["composed-units","lenient","tight"],"expect":"3kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"kg·m^-3 3"}
+{"quantity":"3 kg/m^3","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"cents","features":["composed-units","lenient","precision"],"expect":"3.00 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"strict","features":["composed-units","strict"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"compound","features":["composed-units","compound","lenient"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"kg·m^-3 3"}
+{"quantity":"3 kg/m^3","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"3.00 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"short","features":["bounds","composed-units","lenient"],"expect":"3 kg·m^-3"}
+{"quantity":"3 kg/m^3","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"3 kg·m^-3"}
+{"quantity":"5 km/L","codec":"plain","features":["composed-units","lenient"],"expect":"5000000 m^-2"}
+{"quantity":"5 km/L","codec":"en","features":["composed-units","lenient","marks"],"expect":"5,000,000 m^-2"}
+{"quantity":"5 km/L","codec":"fr","features":["composed-units","lenient","marks"],"expect":"5 000 000 m^-2"}
+{"quantity":"5 km/L","codec":"de","features":["composed-units","lenient","marks"],"expect":"5.000.000 m^-2"}
+{"quantity":"5 km/L","codec":"ch","features":["composed-units","lenient","marks"],"expect":"5'000'000 m^-2"}
+{"quantity":"5 km/L","codec":"si","features":["composed-units","lenient","marks"],"expect":"5 000 000 m^-2"}
+{"quantity":"5 km/L","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"50,00,000 m^-2"}
+{"quantity":"5 km/L","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"m^-2 5,000,000"}
+{"quantity":"5 km/L","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"m^-2 5,000,000"}
+{"quantity":"5 km/L","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"5000000 m^-2"}
+{"quantity":"5 km/L","codec":"tight","features":["composed-units","lenient","tight"],"expect":"5000000m^-2"}
+{"quantity":"5 km/L","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"5000000 m^-2"}
+{"quantity":"5 km/L","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"5 000 000 m^-2"}
+{"quantity":"5 km/L","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"m^-2 5.000.000"}
+{"quantity":"5 km/L","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"5000000 m^-2"}
+{"quantity":"5 km/L","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"5000000 m^-2"}
+{"quantity":"5 km/L","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"5000000 m^-2"}
+{"quantity":"5 km/L","codec":"cents","features":["composed-units","lenient","precision"],"expect":"5000000.00 m^-2"}
+{"quantity":"5 km/L","codec":"strict","features":["composed-units","strict"],"expect":"5000000 m^-2"}
+{"quantity":"5 km/L","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"5 000 000 m^-2"}
+{"quantity":"5 km/L","codec":"compound","features":["composed-units","compound","lenient"],"expect":"5000000 m^-2"}
+{"quantity":"5 km/L","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"5000000 m^-2"}
+{"quantity":"5 km/L","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"5000000 m^-2"}
+{"quantity":"5 km/L","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"m^-2 5000000"}
+{"quantity":"5 km/L","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"5000000.00 m^-2"}
+{"quantity":"5 km/L","codec":"short","features":["bounds","composed-units","lenient"],"expect":"5000000 m^-2"}
+{"quantity":"5 km/L","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"5,000,000 m^-2"}
+{"quantity":"5 hPa/kg","codec":"plain","features":["composed-units","lenient"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"en","features":["composed-units","lenient","marks"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"fr","features":["composed-units","lenient","marks"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"de","features":["composed-units","lenient","marks"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"ch","features":["composed-units","lenient","marks"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"si","features":["composed-units","lenient","marks"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"m^-1·s^-2 500"}
+{"quantity":"5 hPa/kg","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"m^-1·s^-2 500"}
+{"quantity":"5 hPa/kg","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"tight","features":["composed-units","lenient","tight"],"expect":"500m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"m^-1·s^-2 500"}
+{"quantity":"5 hPa/kg","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"cents","features":["composed-units","lenient","precision"],"expect":"500.00 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"strict","features":["composed-units","strict"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"compound","features":["composed-units","compound","lenient"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"m^-1·s^-2 500"}
+{"quantity":"5 hPa/kg","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"500.00 m^-1·s^-2"}
+{"quantity":"5 hPa/kg","codec":"short","features":["bounds","composed-units","lenient"],"expect":null}
+{"quantity":"5 hPa/kg","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"500 m^-1·s^-2"}
+{"quantity":"5 kV/µF","codec":"plain","features":["composed-units","lenient"],"expect":"5000000000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"en","features":["composed-units","lenient","marks"],"expect":"5,000,000,000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"fr","features":["composed-units","lenient","marks"],"expect":"5 000 000 000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"de","features":["composed-units","lenient","marks"],"expect":"5.000.000.000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"ch","features":["composed-units","lenient","marks"],"expect":"5'000'000'000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"si","features":["composed-units","lenient","marks"],"expect":"5 000 000 000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"5,00,00,00,000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"A^-3·kg^2·m^4·s^-7 5,000,000,000"}
+{"quantity":"5 kV/µF","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"A^-3·kg^2·m^4·s^-7 5,000,000,000"}
+{"quantity":"5 kV/µF","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"5000000000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"tight","features":["composed-units","lenient","tight"],"expect":"5000000000A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"5000000000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"5 000 000 000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"A^-3·kg^2·m^4·s^-7 5.000.000.000"}
+{"quantity":"5 kV/µF","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"5000000000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"5000000000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"5000000000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"cents","features":["composed-units","lenient","precision"],"expect":"5000000000.00 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"strict","features":["composed-units","strict"],"expect":"5000000000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"5 000 000 000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"compound","features":["composed-units","compound","lenient"],"expect":"5000000000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"5000000000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"5000000000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"A^-3·kg^2·m^4·s^-7 5000000000"}
+{"quantity":"5 kV/µF","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"5000000000.00 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 kV/µF","codec":"short","features":["bounds","composed-units","lenient"],"expect":null}
+{"quantity":"5 kV/µF","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"5,000,000,000 A^-3·kg^2·m^4·s^-7"}
+{"quantity":"5 Wh·J","codec":"plain","features":["composed-units","lenient"],"expect":"18000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"en","features":["composed-units","lenient","marks"],"expect":"18,000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"fr","features":["composed-units","lenient","marks"],"expect":"18 000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"de","features":["composed-units","lenient","marks"],"expect":"18.000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"ch","features":["composed-units","lenient","marks"],"expect":"18'000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"si","features":["composed-units","lenient","marks"],"expect":"18 000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"18,000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"kg^2·m^4·s^-4 18,000"}
+{"quantity":"5 Wh·J","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"kg^2·m^4·s^-4 18,000"}
+{"quantity":"5 Wh·J","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"18000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"tight","features":["composed-units","lenient","tight"],"expect":"18000kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"18000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"18 000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"kg^2·m^4·s^-4 18.000"}
+{"quantity":"5 Wh·J","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"18000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"18000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"18000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"cents","features":["composed-units","lenient","precision"],"expect":"18000.00 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"strict","features":["composed-units","strict"],"expect":"18000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"18 000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"compound","features":["composed-units","compound","lenient"],"expect":"18000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"18000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"18000 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"kg^2·m^4·s^-4 18000"}
+{"quantity":"5 Wh·J","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"18000.00 kg^2·m^4·s^-4"}
+{"quantity":"5 Wh·J","codec":"short","features":["bounds","composed-units","lenient"],"expect":null}
+{"quantity":"5 Wh·J","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"18,000 kg^2·m^4·s^-4"}
+{"quantity":"5 N/nm","codec":"plain","features":["composed-units","lenient"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"en","features":["composed-units","lenient","marks"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"fr","features":["composed-units","lenient","marks"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"de","features":["composed-units","lenient","marks"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"ch","features":["composed-units","lenient","marks"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"si","features":["composed-units","lenient","marks"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"g/µs^2 5"}
+{"quantity":"5 N/nm","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"g/µs^2 5"}
+{"quantity":"5 N/nm","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"tight","features":["composed-units","lenient","tight"],"expect":"5g/µs^2"}
+{"quantity":"5 N/nm","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"g/µs^2 5"}
+{"quantity":"5 N/nm","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"5000000000 kg·s^-2"}
+{"quantity":"5 N/nm","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"5000000000 kg·s^-2"}
+{"quantity":"5 N/nm","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"cents","features":["composed-units","lenient","precision"],"expect":"5.00 g/µs^2"}
+{"quantity":"5 N/nm","codec":"strict","features":["composed-units","strict"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"compound","features":["composed-units","compound","lenient"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"g/µs^2 5"}
+{"quantity":"5 N/nm","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"5.00 g/µs^2"}
+{"quantity":"5 N/nm","codec":"short","features":["bounds","composed-units","lenient"],"expect":"5 g/µs^2"}
+{"quantity":"5 N/nm","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"5 g/µs^2"}
+{"quantity":"5 g/cm^3","codec":"plain","features":["composed-units","lenient"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"en","features":["composed-units","lenient","marks"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"fr","features":["composed-units","lenient","marks"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"de","features":["composed-units","lenient","marks"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"ch","features":["composed-units","lenient","marks"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"si","features":["composed-units","lenient","marks"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"kg/L 5"}
+{"quantity":"5 g/cm^3","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"kg/L 5"}
+{"quantity":"5 g/cm^3","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"tight","features":["composed-units","lenient","tight"],"expect":"5kg/L"}
+{"quantity":"5 g/cm^3","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"kg/L 5"}
+{"quantity":"5 g/cm^3","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"5000 kg·m^-3"}
+{"quantity":"5 g/cm^3","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"5000 kg·m^-3"}
+{"quantity":"5 g/cm^3","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"cents","features":["composed-units","lenient","precision"],"expect":"5.00 kg/L"}
+{"quantity":"5 g/cm^3","codec":"strict","features":["composed-units","strict"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"compound","features":["composed-units","compound","lenient"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"kg/L 5"}
+{"quantity":"5 g/cm^3","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"5.00 kg/L"}
+{"quantity":"5 g/cm^3","codec":"short","features":["bounds","composed-units","lenient"],"expect":"5 kg/L"}
+{"quantity":"5 g/cm^3","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"5 kg/L"}
+{"quantity":"5 L/min","codec":"plain","features":["composed-units","lenient"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"en","features":["composed-units","lenient","marks"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"fr","features":["composed-units","lenient","marks"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"de","features":["composed-units","lenient","marks"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"ch","features":["composed-units","lenient","marks"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"si","features":["composed-units","lenient","marks"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"L/min 5"}
+{"quantity":"5 L/min","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"L/min 5"}
+{"quantity":"5 L/min","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"tight","features":["composed-units","lenient","tight"],"expect":"5L/min"}
+{"quantity":"5 L/min","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"L/min 5"}
+{"quantity":"5 L/min","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":null}
+{"quantity":"5 L/min","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":null}
+{"quantity":"5 L/min","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"cents","features":["composed-units","lenient","precision"],"expect":"5.00 L/min"}
+{"quantity":"5 L/min","codec":"strict","features":["composed-units","strict"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"compound","features":["composed-units","compound","lenient"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"L/min 5"}
+{"quantity":"5 L/min","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"5.00 L/min"}
+{"quantity":"5 L/min","codec":"short","features":["bounds","composed-units","lenient"],"expect":"5 L/min"}
+{"quantity":"5 L/min","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"5 L/min"}
+{"quantity":"5 kW·h","codec":"plain","features":["composed-units","lenient"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"en","features":["composed-units","lenient","marks"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"fr","features":["composed-units","lenient","marks"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"de","features":["composed-units","lenient","marks"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"ch","features":["composed-units","lenient","marks"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"si","features":["composed-units","lenient","marks"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"kWh 5"}
+{"quantity":"5 kW·h","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"kWh 5"}
+{"quantity":"5 kW·h","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"tight","features":["composed-units","lenient","tight"],"expect":"5kWh"}
+{"quantity":"5 kW·h","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"kWh 5"}
+{"quantity":"5 kW·h","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"18000000 J"}
+{"quantity":"5 kW·h","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"cents","features":["composed-units","lenient","precision"],"expect":"5.00 kWh"}
+{"quantity":"5 kW·h","codec":"strict","features":["composed-units","strict"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"compound","features":["composed-units","compound","lenient"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"kWh 5"}
+{"quantity":"5 kW·h","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"5.00 kWh"}
+{"quantity":"5 kW·h","codec":"short","features":["bounds","composed-units","lenient"],"expect":"5 kWh"}
+{"quantity":"5 kW·h","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"5 kWh"}
+{"quantity":"1 yd^-1·m^-2","codec":"plain","features":["composed-units","lenient"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"en","features":["composed-units","lenient","marks"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"fr","features":["composed-units","lenient","marks"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"de","features":["composed-units","lenient","marks"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"ch","features":["composed-units","lenient","marks"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"si","features":["composed-units","lenient","marks"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"tight","features":["composed-units","lenient","tight"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"1250/1143 m^-3"}
+{"quantity":"1 yd^-1·m^-2","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"1250/1143 m^-3"}
+{"quantity":"1 yd^-1·m^-2","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"m^-3 1250/1143"}
+{"quantity":"1 yd^-1·m^-2","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"cents","features":["composed-units","lenient","precision"],"expect":"1.09 m^-3"}
+{"quantity":"1 yd^-1·m^-2","codec":"strict","features":["composed-units","strict"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"frStrict","features":["composed-units","marks","strict"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"compound","features":["composed-units","compound","lenient"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"m^-3 1250/1143"}
+{"quantity":"1 yd^-1·m^-2","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"1.09 m^-3"}
+{"quantity":"1 yd^-1·m^-2","codec":"short","features":["bounds","composed-units","lenient"],"expect":null}
+{"quantity":"1 yd^-1·m^-2","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"1250/1143 m^-3"}
+{"quantity":"-1 yd^-1·m^-2","codec":"plain","features":["composed-units","lenient"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"en","features":["composed-units","lenient","marks"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"fr","features":["composed-units","lenient","marks"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"de","features":["composed-units","lenient","marks"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"ch","features":["composed-units","lenient","marks"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"si","features":["composed-units","lenient","marks"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"tight","features":["composed-units","lenient","tight"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"-1250/1143 m^-3"}
+{"quantity":"-1 yd^-1·m^-2","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"-1250/1143 m^-3"}
+{"quantity":"-1 yd^-1·m^-2","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"(m^-3 1250/1143)"}
+{"quantity":"-1 yd^-1·m^-2","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"cents","features":["composed-units","lenient","precision"],"expect":"-1.09 m^-3"}
+{"quantity":"-1 yd^-1·m^-2","codec":"strict","features":["composed-units","strict"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"frStrict","features":["composed-units","marks","strict"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"compound","features":["composed-units","compound","lenient"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"-m^-3 1250/1143"}
+{"quantity":"-1 yd^-1·m^-2","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"-1.09 m^-3"}
+{"quantity":"-1 yd^-1·m^-2","codec":"short","features":["bounds","composed-units","lenient"],"expect":null}
+{"quantity":"-1 yd^-1·m^-2","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"-1250/1143 m^-3"}
+{"quantity":"5 s^-1","codec":"plain","features":["composed-units","lenient"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"en","features":["composed-units","lenient","marks"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"fr","features":["composed-units","lenient","marks"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"de","features":["composed-units","lenient","marks"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"ch","features":["composed-units","lenient","marks"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"si","features":["composed-units","lenient","marks"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"in","features":["composed-units","indian","lenient","marks"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"before","features":["composed-units","lenient","marks","unit-before"],"expect":"Hz 5"}
+{"quantity":"5 s^-1","codec":"beforeParentheses","features":["composed-units","lenient","marks","parentheses","unit-before"],"expect":"Hz 5"}
+{"quantity":"5 s^-1","codec":"parentheses","features":["composed-units","lenient","parentheses"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"tight","features":["composed-units","lenient","tight"],"expect":"5Hz"}
+{"quantity":"5 s^-1","codec":"fractions","features":["composed-units","fractions","lenient"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"frFractions","features":["composed-units","fractions","lenient","marks"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"deFractionsBefore","features":["composed-units","fractions","lenient","marks","parentheses","unit-before"],"expect":"Hz 5"}
+{"quantity":"5 s^-1","codec":"base","features":["composed-units","lenient","unit-choice"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"compact","features":["composed-units","lenient","unit-choice"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"preferredKmh","features":["composed-units","lenient","preferred"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"cents","features":["composed-units","lenient","precision"],"expect":"5.00 Hz"}
+{"quantity":"5 s^-1","codec":"strict","features":["composed-units","strict"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"frStrict","features":["composed-units","marks","strict"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"compound","features":["composed-units","compound","lenient"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"spaceProduct","features":["composed-units","lenient","space-product"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"compoundSpaceProduct","features":["composed-units","compound","lenient","space-product"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"beforeFractionsSpaceProduct","features":["composed-units","fractions","lenient","space-product","unit-before"],"expect":"Hz 5"}
+{"quantity":"5 s^-1","codec":"rejectExcess","features":["composed-units","lenient","precision"],"expect":"5.00 Hz"}
+{"quantity":"5 s^-1","codec":"short","features":["bounds","composed-units","lenient"],"expect":"5 Hz"}
+{"quantity":"5 s^-1","codec":"strictMinuteFractions","features":["composed-units","fractions","marks","preferred","strict"],"expect":"5 Hz"}
