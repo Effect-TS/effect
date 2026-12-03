@@ -196,9 +196,10 @@ const fired = (
  * keeps the first copy of a duplicated attribute, so the shell's copy would
  * hide the framework's. `warn` reports a shell that conflicts with the head
  * on the first sync, and defaults to `console.warn`. The check also runs in
- * production; it looks at the shell once, and `warn: () => {}` silences it. Every host on one document shares one
- * baseline of the shell's values, captured by the first, so a second mount
- * doesn't take the first one's title for the shell's.
+ * production; it looks at the shell once, and `warn: () => {}` silences it.
+ * Every host on one document shares one baseline of the shell's values,
+ * captured by the first, so a second mount doesn't take the first one's title
+ * for the shell's.
  *
  * @stability experimental
  * @category constructors
