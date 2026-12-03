@@ -1284,8 +1284,7 @@ export const close = (inst: Instance): void => {
 
 const released = undefined as unknown as Instance
 
-// Counts bound children whose nodes a release kept, to move them: a host's `clear` would drop them.
-let kept = 0
+let boundReleases = 0
 
 /** @internal */
 export const release = (owner: Instance, rec: Rec): void => {
@@ -1293,9 +1292,10 @@ export const release = (owner: Instance, rec: Rec): void => {
   const view = rec.v
   const kids = rec.kids
   if (view._tag === "Child") {
-    if ((view.bound as Placing | undefined)?.release(owner, rec)) {
-      kept++
-      return
+    const bound = view.bound as Placing | undefined
+    if (bound !== undefined) {
+      boundReleases++
+      if (bound.release(owner, rec)) return
     }
     if (kids === undefined) return close(rec.inst)
     if (rec.inst === owner) {
@@ -1361,6 +1361,23 @@ export const place = (
 const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
   release(inst, rec)
   for (const node of nodesOf(rec, [])) inst.tree.host.remove(parent, node)
+}
+
+// A bound child's old placement may hold only a placeholder while its nodes await a move.
+// Clearing the container would detach those nodes and lose keyboard focus.
+const removeAll = (inst: Instance, parent: unknown, olds: ReadonlyArray<Rec>): void => {
+  const host = inst.tree.host
+  const from = boundReleases
+  for (let index = 0; index < olds.length; index++) {
+    release(inst, olds[index]!)
+  }
+  if (host.clear !== undefined && boundReleases === from) {
+    host.clear(parent)
+  } else {
+    for (let index = 0; index < olds.length; index++) {
+      unplace(host, parent, olds[index]!)
+    }
+  }
 }
 
 /** @internal */
@@ -1877,14 +1894,7 @@ const patchElement = (
       rec.kids = kids
     }
   } else if (views.length === 0) {
-    const from = kept
-    for (let index = 0; index < olds.length; index++) {
-      release(inst, olds[index]!)
-    }
-    if (host.clear !== undefined && kept === from) host.clear(node)
-    else {for (let index = 0; index < olds.length; index++) {
-        unplace(host, node, olds[index]!)
-      }}
+    removeAll(inst, node, olds)
     rec.kids = undefined
   } else if (views.length === 1 && olds.length === 1) {
     const old = olds[0]!
@@ -2010,14 +2020,8 @@ const patchList = (
       : patch(inst, olds[source - 1]!, views[index]!)
   }
   if (gone !== undefined) {
-    if (whole && gone.length === olds.length && host.clear !== undefined) {
-      const from = kept
-      for (let index = 0; index < olds.length; index++) {
-        release(inst, olds[index]!)
-      }
-      if (kept === from) host.clear(parent)
-      else for (const old of olds) unplace(host, parent, old)
-    } else for (const old of gone) remove(inst, parent, old)
+    if (whole && gone.length === olds.length) removeAll(inst, parent, olds)
+    else for (const old of gone) remove(inst, parent, old)
   }
   for (let index = end + 1; index < views.length; index++) {
     out[index] = patch(
