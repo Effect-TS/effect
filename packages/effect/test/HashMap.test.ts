@@ -682,6 +682,20 @@ describe("HashMap", () => {
         }
       }
     })
+
+    it("finalized nested snapshots ignore later writes to the source batch", () => {
+      const source = HashMap.beginMutation(HashMap.empty<string, number>())
+      HashMap.set(source, "a", 1)
+      HashMap.set(source, "b", 2)
+      const snapshot = HashMap.endMutation(HashMap.beginMutation(source))
+
+      HashMap.set(source, "a", 10)
+      HashMap.remove(source, "b")
+
+      assert.strictEqual(HashMap.size(snapshot), 2)
+      assert.deepStrictEqual(HashMap.get(snapshot, "a"), Option.some(1))
+      assert.deepStrictEqual(HashMap.get(snapshot, "b"), Option.some(2))
+    })
   })
 
   describe("type guards", () => {
