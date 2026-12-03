@@ -2,7 +2,7 @@
 import { Effect } from "effect"
 import { Test } from "effect/testing"
 
-export default Test.register(function*() {
+export default Test.root(function*() {
   yield* Test.suite("addition")([Test.test("adds")(Effect.void)])
 
   yield* Test.test("divides by zero")(Effect.fail("not a number"))

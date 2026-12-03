@@ -4,7 +4,7 @@
  * options (its settings, tags and layers) and as hooks, and `TestExecutor`
  * resolves what applies to each test, the nearest winning, and runs it.
  *
- * A test file's specs are what its default export registers ({@link register}),
+ * A test file's specs are its default export, its root suite ({@link root}),
  * which must provide every service they need.
  *
  * **Example** (A test file)
@@ -13,14 +13,12 @@
  * import { Effect } from "effect"
  * import { Test } from "effect/testing"
  *
- * export default Test.register(function*() {
- *   yield* Test.suite({ label: "math", timeout: "5 seconds" })(function*() {
- *     yield* Test.test("adds")(function*() {
- *       if (1 + 1 !== 2) throw new Error("expected 2")
- *     })
- *
- *     yield* Test.test({ label: "flaky", retries: 2 })(Effect.void)
+ * export default Test.root({ label: "math", timeout: "5 seconds" })(function*() {
+ *   yield* Test.test("adds")(function*() {
+ *     if (1 + 1 !== 2) throw new Error("expected 2")
  *   })
+ *
+ *   yield* Test.test({ label: "flaky", retries: 2 })(Effect.void)
  * })
  * ```
  *
@@ -45,7 +43,7 @@ const TypeId = "~effect/testing/Test/Spec"
 
 const HookTypeId = "~effect/testing/Test/Hook"
 
-const RegisteredTypeId = "~effect/testing/Test/Registered"
+const RootTypeId = "~effect/testing/Test/Root"
 
 // -----------------------------------------------------------------------------
 // Configuration
@@ -498,11 +496,8 @@ const childrenOf = (
   return { specs, hooks }
 }
 
-const makeSuite = (options: Options<any, any>, children: Children): Suite<any, any> => {
-  const { hooks, specs } = childrenOf(
-    options.label === undefined ? "Test.suite" : `Test.suite("${options.label}")`,
-    children
-  )
+const makeSuite = (options: Options<any, any>, children: Children, name = "Test.suite"): Suite<any, any> => {
+  const { hooks, specs } = childrenOf(options.label === undefined ? name : `${name}("${options.label}")`, children)
   return make<Suite<any, any>>({
     _tag: "Suite",
     label: options.label,
@@ -683,43 +678,44 @@ export const suite: {
     : (children: Children) => makeSuite(optionsOf(arg as string | Options<any, any>), children)
 
 /**
- * The specs of a test file, as {@link register} makes them.
+ * The root suite of a test file, as {@link root} makes it.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface Registered extends Suite<never, never> {
-  readonly [RegisteredTypeId]: typeof RegisteredTypeId
+export interface Root extends Suite<never, never> {
+  readonly [RootTypeId]: typeof RootTypeId
 }
 
 /**
- * What {@link register} takes: a block whose specs and hooks need no
- * services but those the layers of its options provide: the local layer `L`
- * to tests, the shared layer `S` to everything.
+ * What {@link root} takes after its options: a list or a block whose specs
+ * and hooks need no services but those the layers of the options provide:
+ * the local layer `L` to tests, the shared layer `S` to everything.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface RegisterBody<L extends Layer.Any = never, S extends Layer.Any = never> {
+export interface RootBody<L extends Layer.Any = never, S extends Layer.Any = never> {
+  <const C extends ReadonlyArray<Child<Layer.Success<L> | Layer.Success<S>, Layer.Success<S>>>>(children: C): Root
   <Y extends Child<Layer.Success<L> | Layer.Success<S>, Layer.Success<S>>>(
     block: () => Generator<Y, void, never>
-  ): Registered
+  ): Root
 }
 
 /**
- * Registers the specs of a test file, which it exports as its default export,
- * with options for all of them when given them first.
+ * The root suite of a test file, which it exports as its default export: a
+ * {@link suite} of the file's specs and hooks, from a list or a block, under a
+ * label and with options when given them first.
  *
  * **Details**
  *
- * The block yields the file's specs and hooks, as a block of {@link suite}
- * does, and runs once, when the file is loaded. Each spec it yields must have
- * every service it needs provided, by its own layers or by the layers of the
- * options: one that still needs a service is a type error, and so is a local
- * layer that needs more than the shared layer provides, or a shared layer
- * that needs anything. The runner reads a file's default export only
+ * A block runs once, when the file is loaded. Every spec and hook of the root
+ * must have every service it needs provided, by its own layers or by those of
+ * the root's options: one that still needs a service is a type error, and so
+ * is a local layer that needs more than the shared layer provides, or a shared
+ * layer that needs anything. The runner reads a file's default export only
  * (`TestLoader.fromModule`), so a file can export anything else.
  *
  * **Example** (A test file)
@@ -728,7 +724,7 @@ export interface RegisterBody<L extends Layer.Any = never, S extends Layer.Any =
  * import { Effect } from "effect"
  * import { Test } from "effect/testing"
  *
- * export default Test.register(function*() {
+ * export default Test.root({ label: "math", timeout: "5 seconds" })(function*() {
  *   yield* Test.test("adds")(Effect.void)
  *
  *   yield* Test.suite("division")(function*() {
@@ -741,35 +737,28 @@ export interface RegisterBody<L extends Layer.Any = never, S extends Layer.Any =
  * @category constructors
  * @since 4.1.8
  */
-export const register: {
-  <Y extends Child<never>>(block: () => Generator<Y, void, never>): Registered
+export const root: {
+  <const C extends ReadonlyArray<Child<never, never>>>(children: C): Root
+  <Y extends Child<never, never>>(block: () => Generator<Y, void, never>): Root
   <S extends Layer.Layer<any, any, never> = never, L extends Layer.Layer<any, any, Layer.Success<S>> = never>(
-    options: Omit<Options<L, S>, "label">
-  ): RegisterBody<L, S>
-} = (arg: (() => Generator<Child.Any, void, never>) | Options<any, any>): any => {
-  const build = (options: Options<any, any>, block: () => Generator<Child.Any, void, never>): Registered => {
-    const { hooks, specs } = childrenOf("Test.register", block)
-    return make<Registered>({
-      _tag: "Suite",
-      label: undefined,
-      children: specs,
-      config: { ...configure(emptyConfig, options), hooks },
-      [RegisteredTypeId]: RegisteredTypeId
-    })
-  }
-  return typeof arg === "function" ?
-    build({}, arg) :
-    (block: () => Generator<Child.Any, void, never>) => build({ ...arg, label: undefined }, block)
+    labelOrOptions: string | Options<L, S>
+  ): RootBody<L, S>
+} = (arg: Children | string | Options<any, any>): any => {
+  const build = (options: Options<any, any>, children: Children): Root =>
+    Object.assign(makeSuite(options, children, "Test.root"), { [RootTypeId]: RootTypeId }) as Root
+  return typeof arg === "function" || Array.isArray(arg)
+    ? build({}, arg as Children)
+    : (children: Children) => build(optionsOf(arg as string | Options<any, any>), children)
 }
 
 /**
- * Checks whether a value is the specs of a test file ({@link register}).
+ * Checks whether a value is the root suite of a test file ({@link root}).
  *
  * @stability unstable
  * @category guards
  * @since 4.1.8
  */
-export const isRegistered = (u: unknown): u is Registered => Predicate.hasProperty(u, RegisteredTypeId)
+export const isRoot = (u: unknown): u is Root => Predicate.hasProperty(u, RootTypeId)
 
 // What a dynamic spec makes: one spec, or an iterable of specs
 type Made = Spec.Any | Iterable<Spec.Any>
@@ -837,7 +826,7 @@ const makeDynamic = (options: Options<any, any>, maker: Maker): Dynamic<any, any
  *
  * declare const listFixtures: Effect.Effect<ReadonlyArray<string>>
  *
- * export default Test.register(function*() {
+ * export default Test.root(function*() {
  *   yield* Test.dynamic("fixtures")(function*() {
  *     const names = yield* listFixtures
  *     return names.map((name) => Test.test(name)(Effect.void))

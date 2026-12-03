@@ -263,22 +263,22 @@ describe("options", () => {
     expect(Test.test({ label: "a", shared, local })(Effect.service(A))).type.toBe<Test.Spec<never>>()
   })
 
-  it("register's layers provide for the whole file, which then needs nothing", () => {
+  it("the root's layers provide for the whole file, which then needs nothing", () => {
     expect(
-      Test.register({ shared: Layer.succeed(A, { a: 1 }) })(function*() {
+      Test.root({ shared: Layer.succeed(A, { a: 1 }) })(function*() {
         yield* Test.beforeEach(Effect.service(A))
         yield* Test.test("a")(Effect.service(A))
       })
-    ).type.toBe<Test.Registered>()
+    ).type.toBe<Test.Root>()
     expect(
-      Test.register({ local: Layer.succeed(A, { a: 1 }) })(function*() {
+      Test.root({ local: Layer.succeed(A, { a: 1 }) })(function*() {
         yield* Test.test("a")(Effect.service(A))
       })
-    ).type.toBe<Test.Registered>()
-    expect(Test.register({ local: Layer.succeed(A, { a: 1 }) })).type.not.toBeCallableWith(function*() {
+    ).type.toBe<Test.Root>()
+    expect(Test.root({ local: Layer.succeed(A, { a: 1 }) })).type.not.toBeCallableWith(function*() {
       yield* Test.beforeEach(Effect.service(A))
     })
-    expect(Test.register({ shared: Layer.succeed(A, { a: 1 }) })).type.not.toBeCallableWith(function*() {
+    expect(Test.root({ shared: Layer.succeed(A, { a: 1 }) })).type.not.toBeCallableWith(function*() {
       yield* Test.test("b")(Effect.service(B))
     })
   })
@@ -288,19 +288,24 @@ describe("options", () => {
   })
 })
 
-describe("Test.register", () => {
-  it("takes specs that need no services, and makes the specs of a file", () => {
-    expect(Test.register(function*() {
+describe("Test.root", () => {
+  it("takes specs that need no services, in a block or a list, and makes the root of a file", () => {
+    expect(Test.root(function*() {
       yield* Test.test("a")(Effect.void)
       yield* Test.suite({ label: "s", local: Layer.succeed(A, { a: 1 }) })([Test.test("b")(Effect.service(A))])
-    })).type.toBe<Test.Registered>()
+    })).type.toBe<Test.Root>()
+    expect(Test.root([Test.test("a")(Effect.void)])).type.toBe<Test.Root>()
+    expect(Test.root("file")([Test.test("a")(Effect.void)])).type.toBe<Test.Root>()
+    expect(Test.root({ label: "file", local: Layer.succeed(A, { a: 1 }) })([Test.test("a")(Effect.service(A))])).type
+      .toBe<Test.Root>()
+    expect(Test.root).type.not.toBeCallableWith([Test.test("a")(Effect.service(A))])
   })
 
   it("rejects a spec that still needs a service, and a yielded Effect", () => {
-    expect(Test.register).type.not.toBeCallableWith(function*() {
+    expect(Test.root).type.not.toBeCallableWith(function*() {
       yield* Test.test("a")(Effect.service(A))
     })
-    expect(Test.register).type.not.toBeCallableWith(function*() {
+    expect(Test.root).type.not.toBeCallableWith(function*() {
       yield* Effect.void
     })
   })
@@ -376,8 +381,8 @@ describe("hooks", () => {
     ).type.toBe<Test.Spec<never>>()
   })
 
-  it("register rejects a hook that still needs a service", () => {
-    expect(Test.register).type.not.toBeCallableWith(function*() {
+  it("the root rejects a hook that still needs a service", () => {
+    expect(Test.root).type.not.toBeCallableWith(function*() {
       yield* Test.beforeEach(Effect.service(A))
       yield* Test.test("a")(Effect.void)
     })

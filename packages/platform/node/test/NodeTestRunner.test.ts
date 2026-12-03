@@ -46,7 +46,7 @@ describe("NodeTestRunner", () => {
               code: [
                 `const math = await __vite_ssr_import__("./math.ts")`,
                 `const { Test } = await __vite_ssr_import__("effect/testing")`,
-                `const __vite_ssr_export_default__ = Test.register(function*() {`,
+                `const __vite_ssr_export_default__ = Test.root(function*() {`,
                 `  yield* Test.test("adds")(function*() {`,
                 `    if (math.add(1, 2) !== 3) throw new Error("1 + 2 is not 3")`,
                 `  })`,

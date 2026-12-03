@@ -10,10 +10,8 @@
  * import { Effect } from "effect"
  * import { Test, TestServices } from "effect/testing"
  *
- * export default Test.register(function*() {
- *   yield* Test.suite({ label: "waits for real", local: TestServices.live })(function*() {
- *     yield* Test.test("sleeps")(Effect.sleep("10 millis"))
- *   })
+ * export default Test.root({ label: "waits for real", local: TestServices.live })(function*() {
+ *   yield* Test.test("sleeps")(Effect.sleep("10 millis"))
  * })
  * ```
  *

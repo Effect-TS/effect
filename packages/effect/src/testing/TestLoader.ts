@@ -2,8 +2,8 @@
  * Loads the modules of test files. On the host, the {@link Loader} answers how
  * a worker gets each module: by importing it ({@link External}) or by
  * evaluating code ({@link Code}). On a worker, an {@link Importer} gets each
- * test file as its loader answered, and a file's specs are what its default
- * export registers ({@link fromModule}).
+ * test file as its loader answered, and a file's specs are its default
+ * export, its root suite ({@link fromModule}).
  *
  * **Example** (A loader that serves a module from memory)
  *
@@ -154,13 +154,14 @@ export const native: Loader["Service"] = Loader.of({
 export const layerNative: Layer.Layer<Loader> = Layer.succeed(Loader, native)
 
 /**
- * The specs of a test file: its default export, which `Test.register` made.
+ * The specs of a test file: its default export, the root suite `Test.root`
+ * made.
  *
  * **Details**
  *
  * Its other exports are not specs of the file, whatever they are. Throws a
  * `TypeError` when the default export is missing or was not made by
- * `Test.register`.
+ * `Test.root`.
  *
  * **Example** (Running a test file)
  *
@@ -178,10 +179,10 @@ export const layerNative: Layer.Layer<Loader> = Layer.succeed(Loader, native)
  * @category files
  * @since 4.1.8
  */
-export const fromModule = (module: object): Test.Registered => {
+export const fromModule = (module: object): Test.Root => {
   const specs: unknown = (module as { readonly default?: unknown }).default
-  if (Test.isRegistered(specs)) return specs
-  throw new TypeError("The default export of a test file must be made by Test.register")
+  if (Test.isRoot(specs)) return specs
+  throw new TypeError("The default export of a test file must be made by Test.root")
 }
 
 /**
@@ -193,7 +194,7 @@ export const fromModule = (module: object): Test.Registered => {
  * @since 4.1.8
  */
 export class Importer extends Context.Service<Importer, {
-  readonly import: (module: Answer) => Effect.Effect<Test.Registered, LoadError>
+  readonly import: (module: Answer) => Effect.Effect<Test.Root, LoadError>
 }>()("effect/testing/TestLoader/Importer") {}
 
 const toLoadError = (specifier: string, cause: unknown): LoadError =>
@@ -201,8 +202,7 @@ const toLoadError = (specifier: string, cause: unknown): LoadError =>
 
 /**
  * Makes an {@link Importer} that gets a file as its loader answered, and keeps
- * the specs it registers ({@link fromModule}). A file that registers none
- * fails to load.
+ * its root suite ({@link fromModule}). A file without one fails to load.
  *
  * **Details**
  *
