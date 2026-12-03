@@ -16,7 +16,7 @@ const updatesAt = (log: ReadonlyArray<MessageLog.Entry>, path: string) =>
 
 const TipMessage = UiSchema.TaggedEnum({ Enter: { id: Schema.String } })
 
-/** An owner: which tip is open. Its `label` prop is shared too. */
+/** A provider: which tip is open. Its `label` prop is shared too. */
 const TipsProvider = Component.define({
   name: "TipsProvider",
   props: Schema.Struct({ label: Schema.optional(Schema.String) }),
@@ -87,7 +87,7 @@ const App = Component.define({
 })
 
 describe("shared state", () => {
-  it.effect("a reader reads its owner's value, and its send reaches the owner as a logged update", () =>
+  it.effect("a reader reads its provider's value, and its send reaches the provider as a logged update", () =>
     provideHost(Effect.gen(function*() {
       const root = yield* TestHost.mount(App, {})
       yield* TestHost.settle
@@ -107,7 +107,7 @@ describe("shared state", () => {
       })
     })))
 
-  it.effect("re-renders the readers when the owner's props change what it shares", () =>
+  it.effect("re-renders the readers when the provider's props change what it shares", () =>
     provideHost(Effect.gen(function*() {
       const root = yield* TestHost.mount(App, {})
       yield* TestHost.settle
@@ -180,7 +180,7 @@ describe("shared state", () => {
       assert.strictEqual(root.text(), "1tick")
     })))
 
-  it.effect("fails an owner whose shares throws, with source shares", () =>
+  it.effect("fails a provider whose shares throws, with source shares", () =>
     provideHost(Effect.gen(function*() {
       const BrokenProvider = Component.define({
         name: "BrokenProvider",
@@ -211,7 +211,7 @@ describe("shared state", () => {
       assert.deepStrictEqual(failed.map((entry) => entry.in), ["shares"])
     })))
 
-  it.effect("passes an empty parts object to the view closure of an owner without parts", () =>
+  it.effect("passes an empty parts object to the view closure of a provider without parts", () =>
     provideHost(Effect.gen(function*() {
       let received: unknown
       const Host = Component.define({
@@ -236,8 +236,8 @@ describe("shared state", () => {
 
   it.effect("finishes a definition without parts when its shares is conditionally absent", () =>
     provideHost(Effect.gen(function*() {
-      const MaybeOwner = Component.define({
-        name: "MaybeOwner",
+      const MaybeProvider = Component.define({
+        name: "MaybeProvider",
         model: Schema.Null,
         message: Schema.Never,
         shares: undefined as (() => number) | undefined
@@ -254,7 +254,7 @@ describe("shared state", () => {
         init: () => null,
         update: ($) => $.model,
         view: (h) =>
-          MaybeOwner(h, {
+          MaybeProvider(h, {
             view: (parts) => {
               received = parts
               return h.el("p")
@@ -268,7 +268,7 @@ describe("shared state", () => {
 })
 
 describe("shared state in a Scene", () => {
-  it.effect("gives a reader the default of an owner whose props are optional, and keeps its sends in sent", () =>
+  it.effect("gives a reader the default of a provider whose props are optional, and keeps its sends in sent", () =>
     Effect.gen(function*() {
       const scene = yield* Scene.make(Tip, { id: "a" })
       scene.click("a:closed")
@@ -279,11 +279,11 @@ describe("shared state in a Scene", () => {
         ]
       )
       scene.sent(TipsProvider, { _tag: "Enter", id: "a" })
-      // The scene never runs the owner's update.
+      // The scene never runs the provider's update.
       assert.strictEqual(Locator.textOf(scene.root), "a:closed")
     }))
 
-  it.effect("reads the expanded Model of an owner in the scene's own view", () =>
+  it.effect("reads the expanded Model of a provider in the scene's own view", () =>
     Effect.gen(function*() {
       const scene = yield* Scene.make(App, {})
       scene.givenChild(TipsProvider, "tips", "a")
@@ -291,7 +291,7 @@ describe("shared state in a Scene", () => {
       assert.strictEqual(Locator.textOf(scene.root), "a")
     }))
 
-  it.effect("gives slot content the owners above its slot, not one the receiver's view wraps it in", () =>
+  it.effect("gives slot content the providers above its slot, not one the receiver's view wraps it in", () =>
     Effect.gen(function*() {
       const Frame = Component.define({
         name: "Frame",
@@ -353,7 +353,7 @@ describe("shared state in a Scene", () => {
       assert.strictEqual(Locator.textOf(scene.root), "none")
     }))
 
-  it("gives the parts of a headless reader the shared value, from an owner declared with p.child too", () => {
+  it("gives the parts of a headless reader the shared value, from a provider declared with p.child too", () => {
     assert.deepStrictEqual(Story.parts(Trigger, { model: null, props: {} }), {
       open: null,
       label: ""
@@ -378,7 +378,7 @@ describe("shared state in a Scene", () => {
   })
 
   it.effect(
-    "takes the values of owners with required props from shared steps or given, and throws naming a missing one",
+    "takes the values of providers with required props from shared steps or given, and throws naming a missing one",
     () =>
       Effect.gen(function*() {
         const required = (name: string) =>
@@ -427,14 +427,14 @@ describe("shared state in a Scene", () => {
   )
 })
 
-// -- optional owners, reports and onChange ------------------------------------
+// -- optional providers, reports and onChange ---------------------------------
 
 const GroupMessage = UiSchema.TaggedEnum({
   ChangedOn: { on: Schema.Boolean },
   Bumped: {}
 })
 
-/** An owner that is on while any reader reports `true`, and counts bumps. */
+/** A provider that is on while any reader reports `true`, and counts bumps. */
 const Group = Component.define({
   name: "Group",
   model: Schema.Struct({ on: Schema.Boolean, bumps: Schema.Number }),
@@ -531,7 +531,7 @@ const reader = group + "/Reader[r]"
 
 const DirtyMessage = UiSchema.TaggedEnum({ Pinged: {} })
 
-/** An owner with no copy of its reports: dirty while any field is. Its Model is what each ping saw. */
+/** A provider with no copy of its reports: dirty while any field is. Its Model is what each ping saw. */
 const Dirty = Component.define({
   name: "Dirty",
   model: Schema.Array(Schema.Boolean),
@@ -589,8 +589,8 @@ const Form = Component.define({
     })
 })
 
-describe("optional owners, reports and onChange", () => {
-  it.effect("an optional reader with no owner reads undefined, and its send to the owner is dropped", () =>
+describe("optional providers, reports and onChange", () => {
+  it.effect("an optional reader with no provider reads undefined, and its send to the provider is dropped", () =>
     provideHost(Effect.gen(function*() {
       const Lone = Component.define({
         name: "Lone",
@@ -617,7 +617,7 @@ describe("optional owners, reports and onChange", () => {
       ])
     })))
 
-  it.effect("an owner's onChange runs whenever its readers' reports change, even to the same message", () =>
+  it.effect("a provider's onChange runs whenever its readers' reports change, even to the same message", () =>
     provideHost(Effect.gen(function*() {
       const Toggle = Component.define({
         name: "Toggle",
@@ -668,7 +668,7 @@ describe("optional owners, reports and onChange", () => {
       )
     })))
 
-  it.effect("an owner reads its settled reports as collected in shares, parts and update, and replays them", () =>
+  it.effect("a provider reads its settled reports as collected in shares, parts and update, and replays them", () =>
     provideHost(Effect.gen(function*() {
       const root = yield* TestHost.mount(Form, {})
       yield* TestHost.settle
@@ -676,7 +676,7 @@ describe("optional owners, reports and onChange", () => {
       click(root, "change")
       yield* TestHost.settle
       assert.strictEqual(root.text(), "dirty []changepingreads dirty")
-      // An owner-only update sees the reports, and can't leave a stale copy of them.
+      // A provider-only update sees the reports, and can't leave a stale copy of them.
       click(root, "ping")
       yield* TestHost.settle
       assert.strictEqual(root.text(), "dirty [true]changepingreads dirty")
@@ -763,7 +763,7 @@ describe("optional owners, reports and onChange", () => {
       })
     })))
 
-  it.effect("a reader's onChange gets the new value, pointing at the owner's entry that changed it", () =>
+  it.effect("a reader's onChange gets the new value, pointing at the provider's entry that changed it", () =>
     provideHost(Effect.gen(function*() {
       const root = yield* TestHost.mount(
         makePage(makeReader((told) => told)),
@@ -801,7 +801,7 @@ describe("optional owners, reports and onChange", () => {
       assert.strictEqual(told.causedBy, clicked.seq)
     })))
 
-  it.effect("a report and a shared value that answer each other fail the owner", () =>
+  it.effect("a report and a shared value that answer each other fail the provider", () =>
     provideHost(Effect.gen(function*() {
       // Reports the opposite of what it's told, so equality never stops the pair.
       const root = yield* TestHost.mount(
@@ -900,7 +900,7 @@ describe("shared state in update", () => {
       })
   })
 
-  it.effect("reads the owner's value as update runs, logs it, and replays it from entries and Wire frames", () =>
+  it.effect("reads the provider's value as update runs, logs it, and replays it from entries and Wire frames", () =>
     provideHost(Effect.gen(function*() {
       const root = yield* TestHost.mount(Face, {})
       yield* TestHost.settle
@@ -949,7 +949,7 @@ describe("shared state in update", () => {
 })
 
 describe("onChange rounds and declarations", () => {
-  it.effect("a reader that changes the owner mid-round leaves the next reader's message pointing at its value's entry", () =>
+  it.effect("a reader that changes the provider mid-round leaves the next reader's message pointing at its value's entry", () =>
     provideHost(Effect.gen(function*() {
       // Answers the first bump with another, inside the round that tells it.
       const Replier = Component.define({
@@ -1017,7 +1017,7 @@ describe("onChange rounds and declarations", () => {
       )
     })))
 
-  it("rejects two onChange for one owner, and takes aliases with one", () => {
+  it("rejects two onChange for one provider, and takes aliases with one", () => {
     const onChange = (value: { on: boolean; bumps: number }) => ReaderMessage.ChangedGroup({ ...value })
     assert.throws(
       () =>
@@ -1045,7 +1045,7 @@ describe("onChange rounds and declarations", () => {
   })
 })
 
-describe("optional owners, reports and onChange in a Story", () => {
+describe("optional providers, reports and onChange in a Story", () => {
   const OptionalReader = Component.define({
     name: "OptionalReader",
     model: Schema.Boolean,
@@ -1071,7 +1071,7 @@ describe("optional owners, reports and onChange in a Story", () => {
       )
   })
 
-  it.effect("an optional owner is absent until given: no report, and a send to it is dropped", () =>
+  it.effect("an optional provider is absent until given: no report, and a send to it is dropped", () =>
     Effect.gen(function*() {
       const scene = yield* Scene.make(OptionalReader, {})
       assert.strictEqual(Locator.textOf(scene.root), "alone")
@@ -1083,7 +1083,7 @@ describe("optional owners, reports and onChange in a Story", () => {
   it.effect("a shared step sends onChange when it changes a value the story had, and not for the first one", () =>
     Effect.gen(function*() {
       const story = yield* Story.make(OptionalReader, {})
-      // The first value of an optional owner: the reader mounted with it, so nothing is sent.
+      // The first value of an optional provider: the reader mounted with it, so nothing is sent.
       story.shared(Group, { on: true, bumps: 0 })
       assert.strictEqual(story.model, false)
       assert.deepStrictEqual(story.current.reports, { group: false })
@@ -1098,7 +1098,7 @@ describe("optional owners, reports and onChange in a Story", () => {
       assert.strictEqual(story.model, false)
     }))
 
-  it.effect("collected gives the owner its reports, and sends its collects.onChange when they change", () =>
+  it.effect("collected gives the provider its reports, and sends its collects.onChange when they change", () =>
     Effect.gen(function*() {
       const dirty = yield* Scene.make(Dirty, {}, {
         view: (dirty, h) => h.el("p", dirty.any ? "dirty" : "clean")
@@ -1383,7 +1383,7 @@ describe("a component that reads its own kind", () => {
       })
   })
 
-  it.effect("an owner derives its value from the one above it, and its reader's onChange gets only the final value", () =>
+  it.effect("a provider derives its value from the one above it, and its reader's onChange gets only the final value", () =>
     Effect.forEach(
       [[true, "/a!/b!"], [false, "/a!/b"]] as const,
       ([follow, renamed]) =>
@@ -1406,13 +1406,13 @@ describe("a component that reads its own kind", () => {
         }))
     ))
 
-  it.effect("in a scene, an owner derives its value from the one above it", () =>
+  it.effect("in a scene, a provider derives its value from the one above it", () =>
     Effect.gen(function*() {
       const scene = yield* Scene.make(Paths, { follow: true })
       scene.expect(Locator.text("/a/b")).toExist()
     }).pipe(Effect.scoped))
 
-  it.effect("in a scene, an owner's default derives its value from the values given", () =>
+  it.effect("in a scene, a provider's default derives its value from the values given", () =>
     Effect.gen(function*() {
       const Label = Component.define({
         name: "Label",
@@ -1463,7 +1463,7 @@ describe("a component that reads its own kind", () => {
 })
 
 describe("shared keys", () => {
-  it.effect("a reader with an optional shared key reads undefined with no owner and the owner's value below one that adopts the key", () =>
+  it.effect("a reader with an optional shared key reads undefined with no provider and the provider's value below one that adopts the key", () =>
     provideHost(Effect.gen(function*() {
       const BannerKey = Component.sharedKey({
         name: "Banner",

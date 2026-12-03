@@ -737,7 +737,7 @@ export const makeCombobox = <V extends string>(
     message: Engine.Message,
     events,
     reads: {
-      provider: { provider: DirectionProvider, optional: true }
+      direction: { provider: DirectionProvider, optional: true }
     },
     restore: false
   }).make({

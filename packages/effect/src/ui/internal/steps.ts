@@ -157,13 +157,13 @@ export abstract class Cursor {
     if (this.state.ack.acted) engine.checkGivenQueries(this.state, state, step)
     return this.replace(this.settled(state, step))
   }
-  shared(owner: Component.Shared.Provider, value: unknown): this {
+  shared(provider: Component.Shared.Provider, value: unknown): this {
     const step = this.name("shared")
     const given = (state: engine.State<any, any, any, any>) =>
       engine.update(state, {
-        shared: engine.withShared(state, [[owner, value]], step)
+        shared: engine.withShared(state, [[provider, value]], step)
       })
-    const messages = engine.sharedMessages(this.state, owner, value)
+    const messages = engine.sharedMessages(this.state, provider, value)
     if (messages.length === 0) {
       const state = given(this.state)
       const pruned = engine.pruneSharing(state, this.module)
@@ -389,9 +389,9 @@ export abstract class Cursor {
       engine.acknowledgeEmitted(this.state, events, this.name("emitted"))
     )
   }
-  sent(owner: Component.Shared.Provider, message: unknown): this {
+  sent(provider: Component.Shared.Provider, message: unknown): this {
     return this.replace(
-      engine.acknowledgeSent(this.state, owner, message, this.name("sent"))
+      engine.acknowledgeSent(this.state, provider, message, this.name("sent"))
     )
   }
   keepPending(target: Steps.Target | string): this {

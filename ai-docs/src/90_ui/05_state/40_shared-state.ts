@@ -45,7 +45,7 @@ const TooltipMessage = UiSchema.TaggedEnum({
   BlurredTooltip: { id: Schema.String }
 })
 
-// A reader. `h.reads.provider` in `view` and `$.reads.provider` in `update`
+// A reader. `h.reads.tooltips` in `view` and `$.reads.tooltips` in `update`
 // are the nearest TooltipProvider's value. Read it there rather than copy it
 // into the Model. Reading or sending puts
 // `Component.Shared<"TooltipProvider">` in the requirements: the reader
@@ -57,14 +57,14 @@ export const Tooltip = Html.component({
   props: Schema.Struct({ label: Schema.String, tip: Schema.String }),
   model: Schema.Null,
   message: TooltipMessage,
-  reads: { provider: TooltipProvider }
+  reads: { tooltips: TooltipProvider }
 }).make({
   init: () => null,
   // A blur of a tooltip that isn't open would change nothing, so skip the
   // send. `$.reads` is the value as this `update` runs: after a send it still
   // holds the old value until the provider's `update` has run.
   update: ($, message) =>
-    message._tag === "BlurredTooltip" && $.reads.provider.open !== message.id
+    message._tag === "BlurredTooltip" && $.reads.tooltips.open !== message.id
       ? $.model
       : $.send(TooltipProvider, message),
   view: (h) => {
@@ -75,7 +75,7 @@ export const Tooltip = Html.component({
         .on("focus", TooltipMessage.FocusedTooltip({ id }))
         .on("blur", TooltipMessage.BlurredTooltip({ id }))
         .children(h.props.label),
-      h.reads.provider.open === id &&
+      h.reads.tooltips.open === id &&
         h.span.id(id).attr("role", "tooltip").children(h.props.tip)
     )
   }

@@ -702,7 +702,7 @@ export const Tooltip = Html.component({
   // A TooltipProvider above, if there is one. Each tooltip tells it its turn
   // while it shows, and hears when the shown tooltips change.
   reads: {
-    provider: {
+    group: {
       provider: TooltipProvider,
       optional: true,
       report: (model, props) => (shownBy(props) ? model.turn : null),
@@ -732,7 +732,7 @@ export const Tooltip = Html.component({
         return entered.run(Command.interrupt(WaitBeforeClosing))
       }
       // A provider's group is open, or closed less than `timeout` ago.
-      if ($.reads.provider?.instant === true) {
+      if ($.reads.group?.instant === true) {
         return entered.evolve({ instant: "delay" }).run(
           Command.interrupt(WaitBeforeOpening)
         ).emit(requestedOpen)
@@ -836,7 +836,7 @@ export const Tooltip = Html.component({
           "data-side": side,
           "data-align": align
         })
-    const group = p.reads.provider
+    const group = p.reads.group
     // Closed while another tooltip of the group shows: this one was replaced.
     const instantBy = !shown && group?.open === true ? "delay" : model.instant
     const instant = <B extends Attributed<B>>(builder: B): B =>

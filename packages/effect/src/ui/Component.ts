@@ -1167,8 +1167,8 @@ const StepProto = {
   reset(this: Step<any, any, any, any>, name: string) {
     return stepWith(this, { lists: [...this.lists, { name, op: "reset" }] })
   },
-  send(this: Step<any, any, any, any>, owner: Shared.Provider, message: unknown) {
-    return stepWith(this, { sends: [...this.sends, { owner, message }] })
+  send(this: Step<any, any, any, any>, provider: Shared.Provider, message: unknown) {
+    return stepWith(this, { sends: [...this.sends, { owner: provider, message }] })
   },
   viewTransition(
     this: Step<any, any, any, any>,
@@ -2640,7 +2640,7 @@ const HeadlessProto = Object.assign(Object.create(Function.prototype), {
           running,
           queries,
           shared,
-          collected: (inst as unknown as Kernel.Instance).owning?.collected
+          collected: (inst as unknown as Kernel.Instance).providing?.collected
         }),
         inst.at.v.view!,
         failed

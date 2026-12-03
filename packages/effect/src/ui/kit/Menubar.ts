@@ -346,7 +346,7 @@ export const Menubar = Html.component({
     }
   },
   reads: {
-    provider: { provider: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({
@@ -390,7 +390,7 @@ export const Menubar = Html.component({
         at: start === null ? -1 : triggers.indexOf(start),
         last: triggers.length - 1,
         orientation: orientationOf(props),
-        rtl: rightToLeft($.reads.provider, $.model.rtl),
+        rtl: rightToLeft($.reads.direction, $.model.rtl),
         loop: props.loopFocus !== false ? "wrap" : "none"
       })
       const target = index === undefined ? undefined : triggers[index]

@@ -1163,7 +1163,7 @@ const RunWire = {
  * Models, messages, props and events are encoded through the component's
  * Schemas, and a send's message through its provider's `receives`.
  * A shared value a reader's `Update` holds is encoded through the
- * `schema` of its provider's `shares`, or structurally without one, and an
+ * `schema` of its provider's `shares`, or structurally without one, and a
  * provider's reports through its `collects.schema`. Command
  * args and a mount's args are encoded through the definition's `args`
  * Schema, field by field, and a field that doesn't encode falls back to a structural

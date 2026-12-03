@@ -688,7 +688,7 @@ export const NavigationMenu = Html.component({
   message: NavigationMenuMessage,
   events: NavigationMenuEvents,
   reads: {
-    provider: { provider: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({
@@ -958,7 +958,7 @@ export const NavigationMenu = Html.component({
           TrackNavigationList({
             scope,
             vertical: props.orientation === "vertical",
-            rtl: provided(p.reads.provider)
+            rtl: provided(p.reads.direction)
           })
         )),
       item: p.part("li", (b) => b),

@@ -645,7 +645,7 @@ export const Autocomplete = Html.component({
   message: Engine.Message,
   events: AutocompleteEvents,
   reads: {
-    provider: { provider: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({

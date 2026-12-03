@@ -352,7 +352,7 @@ type ToolbarUpdate =
 const keysOf = ($: ToolbarUpdate) =>
   ListNavigation.arrowKeys(
     $.props.orientation ?? "horizontal",
-    rightToLeft($.reads.provider, $.model.rtl)
+    rightToLeft($.reads.direction, $.model.rtl)
   )
 
 const targetOf = (
@@ -365,7 +365,7 @@ const targetOf = (
     at: items.findIndex((item) => item.value === value),
     last: items.length - 1,
     orientation: $.props.orientation ?? "horizontal",
-    rtl: rightToLeft($.reads.provider, $.model.rtl),
+    rtl: rightToLeft($.reads.direction, $.model.rtl),
     loop: $.props.loopFocus !== false ? "wrap" : "none"
   })
   const target = index === undefined ? undefined : items[index]
@@ -439,7 +439,7 @@ export const Toolbar = Html.component({
     schema: ToolbarShared
   },
   reads: {
-    provider: { provider: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   }
 }).make({
   init: () => ({ active: null, rtl: false }),
@@ -635,7 +635,7 @@ export const Toolbar = Html.component({
           "data-orientation": orientation,
           "data-disabled": flag(disabled)
         })
-        return p.reads.provider !== undefined ? root : root.onMount(
+        return p.reads.direction !== undefined ? root : root.onMount(
           TrackDirection().pipe(
             Mount.map((rtl) => ToolbarMessage.FoundDirection({ rtl }))
           )

@@ -396,7 +396,7 @@ const keyFor = (
   ) => Atom.Atom<any>
 ): Component.SharedKey.Any & Record<string, unknown> => {
   // One provider per tree, registry and Atom, kept while it has a reader.
-  const owners = new WeakMap<
+  const providers = new WeakMap<
     Kernel.Tree,
     WeakMap<AtomRegistry.AtomRegistry, Map<Atom.Atom<any>, Kernel.Instance>>
   >()
@@ -448,61 +448,61 @@ const keyFor = (
           )
         )
       }
-      let byRegistry = owners.get(reader.tree)
+      let byRegistry = providers.get(reader.tree)
       if (byRegistry === undefined) {
-        owners.set(reader.tree, byRegistry = new WeakMap())
+        providers.set(reader.tree, byRegistry = new WeakMap())
       }
       let byAtom = byRegistry.get(registry)
       if (byAtom === undefined) byRegistry.set(registry, byAtom = new Map())
-      let owner = byAtom.get(atom)
-      if (owner === undefined) {
+      let provider = byAtom.get(atom)
+      if (provider === undefined) {
         // Opened here rather than in `bindAll`, so an Atom that throws fails this reader, not its parent.
         try {
-          owner = ownerIn(name, reader.tree, registry, atom, byAtom)
+          provider = providerIn(name, reader.tree, registry, atom, byAtom)
         } catch (error) {
           return failed(reader, error)
         }
-        byAtom.set(atom, owner)
+        byAtom.set(atom, provider)
       }
-      return owner
+      return provider
     }
   }
 }
 
 // Just enough of an instance for sharedRun: a provider with no reads whose shares is the Atom's value.
-// Its subscription closes, and `owners` drops it, when its last reader leaves.
-const ownerIn = (
+// Its subscription closes, and `providers` drops it, when its last reader leaves.
+const providerIn = (
   name: string,
   tree: Kernel.Tree,
   registry: AtomRegistry.AtomRegistry,
   atom: Atom.Atom<any>,
-  owners: Map<Atom.Atom<any>, Kernel.Instance>
+  providers: Map<Atom.Atom<any>, Kernel.Instance>
 ): Kernel.Instance => {
-  const owning: sharedRun.Owning = {
+  const providing: sharedRun.Providing = {
     value: registry.get(atom),
     readers: new Readers(() => {
       close()
-      owners.delete(atom)
+      providers.delete(atom)
     }),
     seq: undefined,
     round: false,
     collected: noReports,
     held: false
   }
-  const owner = {
+  const provider = {
     tree,
     path: name,
     closed: false,
-    owning,
+    providing,
     component: {
       definition: { name, shares: () => registry.get(atom) }
     }
   } as unknown as Kernel.Instance
   const close = registry.subscribe(
     atom,
-    () => follow(tree)(() => sharedRun.sync(owner, undefined, undefined))
+    () => follow(tree)(() => sharedRun.sync(provider, undefined, undefined))
   )
-  return owner
+  return provider
 }
 
 const failed = (reader: Kernel.Instance, error: unknown): undefined => {

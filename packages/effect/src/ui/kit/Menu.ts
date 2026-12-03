@@ -833,7 +833,7 @@ type Base = Component.Step<MenuModel, MenuMessage, MenuEvents, never>
 interface Shared {
   readonly parent?: ParentState | undefined
   readonly menubar?: MenubarShared | undefined
-  readonly provider?: { readonly direction: string } | undefined
+  readonly direction?: { readonly direction: string } | undefined
 }
 
 type MenuUpdate =
@@ -887,7 +887,7 @@ const barOf = ({ props, reads }: Reads): MenubarShared | undefined =>
 
 // The CSS `direction` a menu, its parent or its menubar found, unless a
 // `DirectionProvider` decides.
-const rtlOf = ({ reads }: { readonly reads: Shared }, css: boolean) => rightToLeft(reads.provider, css)
+const rtlOf = ({ reads }: { readonly reads: Shared }, css: boolean) => rightToLeft(reads.direction, css)
 
 const disabledOf = (input: Reads): boolean => {
   const parent = parentOf(input)
@@ -2598,7 +2598,7 @@ export const Menu = Html.component({
       onChange: (menubar) => MenuMessage.ChangedMenubar({ menubar })
     },
     toolbar: { provider: ToolbarKey, optional: true },
-    provider: { provider: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({
@@ -3319,7 +3319,7 @@ export const Menu = Html.component({
           closeMethod: model.closeMethod,
           hoverClose: open && hovered,
           rtl: cssRtl,
-          provider: provided(p.reads.provider),
+          provider: provided(p.reads.direction),
           trigger: activeTrigger,
           popupId,
           inputId: filtering ? inputId : null,

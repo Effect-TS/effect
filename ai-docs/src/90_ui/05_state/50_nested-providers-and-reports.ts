@@ -62,7 +62,7 @@ export const SettingEvents = UiSchema.TaggedEnum({
 // dropped (logged as `SendDropped`), and the setting carries no
 // `Component.Shared<"SettingsGroup">` requirement.
 //
-// `report` gets the reader's Model, props and `id`, and only compiles for an
+// `report` gets the reader's Model, props and `id`, and only compiles for a
 // provider whose `shares` has `collects`. A report that answers the shared
 // value with a change of its own can loop; the provider fails past 100 rounds.
 export const Setting = Html.component({

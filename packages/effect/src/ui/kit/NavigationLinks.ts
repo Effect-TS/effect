@@ -169,7 +169,7 @@ export const NavigationLinks = Html.component({
   model: Schema.Struct({}),
   message: Schema.Never,
   reads: {
-    provider: { provider: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   }
 }).make({
   init: () => ({}),
@@ -189,7 +189,7 @@ export const NavigationLinks = Html.component({
             TrackArrowKeys({
               scope,
               vertical: p.props.orientation === "vertical",
-              rtl: provided(p.reads.provider)
+              rtl: provided(p.reads.direction)
             })
           )
       ),

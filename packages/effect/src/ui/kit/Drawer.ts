@@ -1776,7 +1776,7 @@ export const Drawer = Html.component({
           height: props.open ? frontmostOf(model) : model.nestedHeight
         }
     },
-    provider: {
+    drawers: {
       provider: DrawerProvider,
       optional: true,
       report: (_, props) => props.open
@@ -1881,7 +1881,7 @@ export const Drawer = Html.component({
       drawerId,
       open,
       rest,
-      indent: nestedIn(p.reads.parent, props) ? null : p.reads.provider?.indent ?? null
+      indent: nestedIn(p.reads.parent, props) ? null : p.reads.drawers?.indent ?? null
     }
     const frontmost = frontmostOf(model)
     const active = props.snapPoint ?? props.snapPoints?.[0]

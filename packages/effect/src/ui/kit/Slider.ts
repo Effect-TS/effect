@@ -636,7 +636,7 @@ const released: SliderModel = {
 
 const settingsIn = (
   $: { readonly props: SliderProps; readonly model: SliderModel } & Directed
-): Settings => settingsOf($.props, rightToLeft($.reads.provider, $.model.rtl))
+): Settings => settingsOf($.props, rightToLeft($.reads.direction, $.model.rtl))
 
 // -- the pointer -------------------------------------------------------------
 
@@ -886,7 +886,7 @@ export const Slider = Html.component({
   message: SliderMessage,
   events: SliderEvents,
   reads: {
-    provider: { provider: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   },
   restore: false
 }).make({
@@ -1024,7 +1024,7 @@ export const Slider = Html.component({
             pressed: dragging ? model.pressed : -1,
             disabled: s.disabled,
             vertical: s.vertical,
-            css: p.reads.provider === undefined
+            css: p.reads.direction === undefined
           })
         )),
       track: p.part(state),

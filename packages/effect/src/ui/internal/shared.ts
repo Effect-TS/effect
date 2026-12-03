@@ -101,7 +101,7 @@ export const values = (
 }
 
 /**
- * An owner's reports before any reader has reported.
+ * A provider's reports before any reader has reported.
  *
  * @internal
  */
@@ -122,11 +122,11 @@ export const reportsSchemaOf = (
 }
 
 /**
- * What an owner shares, reading the owners above it through `lookup` and its readers' reports as `collected`.
+ * What a provider shares, reading the providers above it through `lookup` and its readers' reports as `collected`.
  *
  * @internal
  */
-export const ownerValue = (
+export const providerValue = (
   definition: Component.Definition.Any,
   model: unknown,
   props: unknown,

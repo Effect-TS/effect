@@ -262,7 +262,7 @@ export const SortableGroup = Html.component({
   events: SortableGroupEvents,
   restore: false,
   reads: {
-    provider: { provider: DirectionProvider, optional: true }
+    direction: { provider: DirectionProvider, optional: true }
   }
 }).make({
   init: Sortable.init,
