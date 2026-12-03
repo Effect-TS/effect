@@ -376,6 +376,53 @@ describe("PgPool connection spans", () => {
     }
   )
 
+  it.effect("opens a session without a connection span only for untraced checkouts", () => {
+    const { named, tracer } = recording()
+    return Effect.gen(function*() {
+      const untraced = (pool: PgPool.PgPool, f: () => Effect.Effect<void> = () => Effect.void) =>
+        pool.use(f).pipe(Effect.withTracerEnabled(false))
+
+      // A cold connect, then the replacement of the session past its TTL.
+      const ttl = yield* PgPool.make({ username: "test", connectionTTL: "1 second", stream: emptyQueryStream })
+      yield* untraced(ttl)
+      yield* TestClock.adjust("2 seconds")
+      yield* untraced(ttl)
+
+      // A traced borrower queued behind an untraced one may receive the replacement.
+      const pool = yield* PgPool.make({ username: "test", maxConnections: 1, stream: emptyQueryStream })
+      const held = yield* Latch.make()
+      const retire = yield* Latch.make()
+      const holder = yield* Effect.forkChild(
+        pool.use((connection) => Effect.andThen(held.open, Effect.andThen(retire.await, pool.invalidate(connection))))
+          .pipe(Effect.withTracerEnabled(false))
+      )
+      yield* held.await
+      const borrowers = yield* Effect.forkChild(
+        Effect.all([untraced(pool), pool.use(() => Effect.void)], { concurrency: "unbounded" })
+      )
+      while ((yield* pool.stats).pending < 2) yield* Effect.yieldNow
+      yield* retire.open
+      yield* Fiber.join(holder)
+      yield* Fiber.join(borrowers)
+      assert.strictEqual(named("sql.connect").length, 1)
+
+      // A refill nobody waits for keeps its span while an untraced callback holds a session.
+      const warm = yield* PgPool.make({ username: "test", minConnections: 2, stream: emptyQueryStream })
+      while ((yield* warm.stats).idle < 2) yield* Effect.yieldNow
+      const opened = named("sql.connect").length
+      const busy = yield* Latch.make()
+      const done = yield* Latch.make()
+      const user = yield* Effect.forkChild(untraced(warm, () => Effect.andThen(busy.open, done.await)))
+      yield* busy.await
+      yield* warm.invalidate(yield* Effect.scoped(warm.get))
+      while ((yield* warm.stats).idle < 1) yield* Effect.yieldNow
+      const refilled = named("sql.connect").length - opened
+      yield* done.open
+      yield* Fiber.join(user)
+      assert.strictEqual(refilled, 1)
+    }).pipe(Effect.withTracer(tracer))
+  })
+
   it.effect("overrides queryTextValues span names with SpanNameGenerator while keeping attributes", () => {
     const { spans, tracer } = recording()
     return Effect.gen(function*() {
