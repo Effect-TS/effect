@@ -740,12 +740,13 @@ describe("HtmlServer", { concurrent: false }, () => {
               h.el("source"),
               h.foreignObject(h.el("style", "a < b"), h.br)
             ),
-            h.el("math", h.el("mi", h.el("style", "a < b")), h.el("style", "a < b"))
+            h.el("math", h.el("mi", h.el("style", "a < b")), h.el("style", "a < b")),
+            h.el("SVG", h.el("style", "a &lt; b"))
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
       expect(rendered.html).toBe(
-        "<!--[/Foreign--><div><svg><style>a &amp;lt; &lt;b&gt;</style><source></source><foreignObject><style>a < b</style><br></foreignObject></svg><math><mi><style>a < b</style></mi><style>a &lt; b</style></math></div><!--]/Foreign-->"
+        "<!--[/Foreign--><div><svg><style>a &amp;lt; &lt;b&gt;</style><source></source><foreignObject><style>a < b</style><br></foreignObject></svg><math><mi><style>a < b</style></mi><style>a &lt; b</style></math><SVG><style>a &amp;lt; b</style></SVG></div><!--]/Foreign-->"
       )
     }))
 

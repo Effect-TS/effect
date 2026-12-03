@@ -65,24 +65,27 @@ const MathText = 3
 /** An `annotation-xml` that isn't an HTML integration point: MathML content, but `svg` is SVG. */
 const Annotation = 4
 
-/** The namespace the parser gives `tag` in `content`: `HtmlContent`, `SvgContent` or `MathContent`. */
-const namespaceOf = (content: number, tag: string): number => {
+/**
+ * The namespace the parser gives an element in `content`: `HtmlContent`, `SvgContent` or `MathContent`.
+ * `name` is the tag in ASCII lowercase, as the parser reads it.
+ */
+const namespaceOf = (content: number, name: string): number => {
   if (content === SvgContent || content === MathContent) return content
-  if (content === Annotation) return tag === "svg" ? SvgContent : MathContent
-  if (content === MathText && (tag === "mglyph" || tag === "malignmark")) return MathContent
-  return tag === "svg" ? SvgContent : tag === "math" ? MathContent : HtmlContent
+  if (content === Annotation) return name === "svg" ? SvgContent : MathContent
+  if (content === MathText && (name === "mglyph" || name === "malignmark")) return MathContent
+  return name === "svg" ? SvgContent : name === "math" ? MathContent : HtmlContent
 }
 
-/** How the parser reads the children of a foreign element. */
+/** How the parser reads the children of a foreign element, `name` being its tag in ASCII lowercase. */
 const foreignContent = (
   namespace: number,
-  tag: string,
+  name: string,
   attrs: Readonly<Record<string, string>>
 ): number => {
   if (namespace === SvgContent) {
-    return elements.svgHtmlIntegrationPoint(tag) ? HtmlContent : SvgContent
+    return name === "foreignobject" || name === "desc" || name === "title" ? HtmlContent : SvgContent
   }
-  switch (tag) {
+  switch (name) {
     case "mi":
     case "mo":
     case "mn":
@@ -91,8 +94,8 @@ const foreignContent = (
       return MathText
     case "annotation-xml": {
       let encoding = ""
-      for (const name in attrs) {
-        if (elements.attributeName(name, false) === "encoding") encoding = elements.asciiLower(attrs[name]!)
+      for (const key in attrs) {
+        if (elements.attributeName(key, false) === "encoding") encoding = elements.asciiLower(attrs[key]!)
       }
       return encoding === "text/html" || encoding === "application/xhtml+xml" ? HtmlContent : Annotation
     }
@@ -329,8 +332,9 @@ const write = (tape: ReadonlyArray<any>): string => {
         bare = false
         contents.push(content)
         if (skips) break
-        const namespace = namespaceOf(content, tag)
-        content = namespace === HtmlContent ? HtmlContent : foreignContent(namespace, tag, attrs)
+        const name = elements.asciiLower(tag)
+        const namespace = namespaceOf(content, name)
+        content = namespace === HtmlContent ? HtmlContent : foreignContent(namespace, name, attrs)
         const plain = plainAttributes(tag, attrs, props)
         // Most elements: foreign, or outside a select and closed by their closing tag.
         if (namespace !== HtmlContent || (selectValue === undefined && !framed.has(tag))) {

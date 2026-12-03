@@ -32,10 +32,6 @@ export const svgTags = [
 /** @internal */
 export const svgTagSet: ReadonlySet<string> = new Set(svgTags)
 
-/** SVG elements whose children the HTML parser reads as HTML. @internal */
-export const svgHtmlIntegrationPoint = (tag: string): boolean =>
-  tag === "foreignObject" || tag === "desc" || tag === "title"
-
 /** @internal */
 export const isCustomTag = (tag: string): boolean => tag.includes("-")
 
