@@ -1047,7 +1047,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(kept?.isConnected).toBe(false)
       }).pipe(Effect.scoped))
 
-    // Nine alike, so the ninth is copied from the eighth.
+    // Nine alike, so the first is built and the rest are copied from it.
     const nine = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
 
     it.effect("rows built alike each keep their own nodes, texts and events, and an svg row keeps its namespace", () =>
@@ -1100,6 +1100,14 @@ describe("BrowserHost", { concurrent: false }, () => {
         list.querySelectorAll("a")[4]!.click()
         yield* tick
         expect(app.querySelector("p")!.textContent).toBe("f")
+        // New rows added to the list are copied too.
+        const next = nine.map((name) => name + name)
+        root.send(RowMessage.Set({ rows: next }))
+        yield* tick
+        expect(list.innerHTML).toBe(next.map(row).join(""))
+        list.querySelectorAll("a")[8]!.click()
+        yield* tick
+        expect(app.querySelector("p")!.textContent).toBe("ii")
       }).pipe(Effect.scoped))
 
     it.effect("forms built alike are each made, even with a control named after a DOM method", () =>
@@ -1180,7 +1188,7 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(seen).toEqual(nine.map(() => false))
       }).pipe(Effect.scoped))
 
-    it.effect("an element alike the eight before it but for the order of its attribute writes gets the attribute its own writes give", () =>
+    it.effect("an element alike those before it but for the order of its attribute writes gets the attribute its own writes give", () =>
       Effect.gen(function*() {
         // `TITLE` and `title` set one HTML attribute, so the later write wins.
         const Rows = Html.component({

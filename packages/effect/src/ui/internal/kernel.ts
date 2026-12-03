@@ -58,11 +58,12 @@ export interface Host<N = any> {
     | undefined
   readonly setProp: (node: N, name: string, value: unknown) => void
   readonly made?: ((node: N, inst: Instance) => void) | undefined
-  /** Whether a deep copy of an element built from `view` is the same as building another like it: see `same`. */
-  readonly copies?: ((view: View.Element<any, any>) => boolean) | undefined
-  /** With `copies`: a deep copy of `node`. */
-  readonly clone?: ((node: N) => N) | undefined
-  /** With `copies`: a node's first child. */
+  /**
+   * A deep copy of `node`. Given the `view` that built it, none if a copy is not the same as building another
+   * like it: see `same`.
+   */
+  readonly clone?: ((node: N, view?: View.Node<any, any>) => N | undefined) | undefined
+  /** With `clone`: a node's first child. */
   readonly firstOf?: ((node: N) => N) | undefined
   readonly form?: ((node: N) => void) | undefined
   readonly setEvents: (node: N, record: Rec, first: boolean) => void
@@ -324,8 +325,6 @@ export interface Tree {
   readonly context?: Context.Context<any> | undefined
   closing?: Set<Fiber.Fiber<any, any>> | undefined
   building?: Set<{ readonly flush: number }> | undefined
-  /** What `create` built last in the flush: see `same`. */
-  shapes?: Shapes | undefined
   flush?: (() => number) | undefined
   builds?: number | undefined
   failedBuild?: number | undefined
@@ -944,8 +943,6 @@ export const flush = (
   try {
     flushNow(tree, from)
   } finally {
-    // Shapes are kept for the flush that built them only, so they hold no old view.
-    tree.shapes = undefined
     leave(tree)
   }
 }
@@ -1625,27 +1622,18 @@ const setProps = (
 }
 
 // Copying repeated shapes. A list's items, such as a table's rows, are mostly built from one shape. Making,
-// filling and inserting each of their nodes costs more than one deep copy of a finished item and setting its
-// texts, so once eight elements in a row are built alike under one parent, later ones alike there are copied
-// from the eighth. A copy costs about a third of building, and a shorter run, such as a group of rows, may end
-// before its copy is used.
+// filling and inserting each of their nodes costs more than a deep copy of a finished item and setting its
+// texts, but taking the copy to make them from costs about as much as building one. So while a list's new items
+// are created in order, an item followed by more than `copied` items alike it is copied by the host as it is
+// built, before it is inserted, and the items alike it after it are made from that copy.
 // `same` keeps to shapes whose building runs nothing but the host's node writes: equal tags and attributes, and
-// no properties, mounts or headless layers. The host's `copies` refuses the rest, such as custom elements.
+// no properties, mounts or headless layers. The host's `clone` refuses the rest, such as custom elements.
 
-/** @internal */
-export interface Shapes {
-  /** The element built last, and the parent it was built under. */
-  built?: View.Element<any, any>
-  parent?: unknown
-  /** How many in a row were built alike under `parent`, ending with `built`. */
-  alike?: number
-  /** A copy of the eighth built alike, while the elements after it are alike. */
-  copy?: unknown
-}
+const copied = 4
 
 /** Whether `b` builds the same nodes as `a` but for its texts, and builds only nodes and attributes. */
-const same = (a: View.Node<any, any> | undefined, b: View.Node<any, any>): boolean => {
-  if (a?._tag !== "Element" || b._tag !== "Element") return a?._tag === "Text" && b._tag === "Text"
+const same = (a: View.Node<any, any>, b: View.Node<any, any>): boolean => {
+  if (a._tag !== "Element" || b._tag !== "Element") return a._tag === "Text" && b._tag === "Text"
   if (
     a.tag !== b.tag || a.children.length !== b.children.length ||
     b.props !== View.noFields || b.mount !== undefined || b.owned?.length
@@ -1663,6 +1651,38 @@ const same = (a: View.Node<any, any> | undefined, b: View.Node<any, any>): boole
   return true
 }
 
+/** Creates new items of `views`, up to `last`, under `parent`: by index and in order, copying repeated shapes. */
+const creator = (
+  inst: Instance,
+  parent: unknown,
+  views: ReadonlyArray<View.Node<any, any>>,
+  last: number
+) => {
+  const host = inst.tree.host
+  // The items before `scanned` are known not to start a run worth a copy.
+  let scanned = 0
+  // The item kept, and a copy of it as it was built.
+  let kept!: View.Node<any, any>
+  let copy: unknown
+  return (index: number): Rec => {
+    const view = views[index]!
+    // The scan checked the kept item against those after it, so `same` checks only the items copied.
+    // Hydration may take `clone` away meanwhile, and then the item is built.
+    if (copy !== undefined && same(kept, view)) return create(inst, view, parent, host.clone?.(copy))
+    copy = undefined
+    const rec = create(inst, view, parent)
+    if (index >= scanned) {
+      scanned = index + 1
+      while (scanned <= last && scanned - index <= copied && same(views[scanned]!, view)) scanned++
+      if (scanned - index > copied) {
+        kept = view
+        copy = host.clone?.(rec.node, view)
+      }
+    }
+    return rec
+  }
+}
+
 /** Builds `views` under `node`, or, from `at` on, fills in the nodes of a copy that are already there. */
 const createKids = (
   inst: Instance,
@@ -1672,8 +1692,9 @@ const createKids = (
 ): Array<Rec> | undefined => {
   if (views.length === 0) return
   const kids: Array<Rec> = new Array(views.length)
+  const next = at === undefined && views.length > copied && creator(inst, node, views, views.length - 1)
   for (let index = 0; index < views.length; index++) {
-    const kid = kids[index] = create(inst, views[index]!, node, at)
+    const kid = kids[index] = next ? next(index) : create(inst, views[index]!, node, at)
     if (at === undefined) place(inst.tree.host, node, kid, null)
     else at = inst.tree.host.nextOf(at)
   }
@@ -1685,7 +1706,7 @@ export const create = (
   inst: Instance,
   view: View.Node<any, any>,
   parent?: unknown,
-  // In a copy of the tree's shape: the node of the copy that `view` takes, in place of a new one.
+  // In a copy: the node of the copy that `view` takes, in place of a new one.
   copy?: unknown
 ): Rec => {
   const host = inst.tree.host
@@ -1695,26 +1716,9 @@ export const create = (
       else host.setText(copy, view.text)
       return new Rec(view, copy, undefined, inst)
     case "Element": {
-      const shapes = inst.tree.shapes ??= {}
-      // How many elements in a row are built alike under `parent`, with this one, if it isn't a copy.
-      let alike = 0
-      if (copy === undefined) {
-        alike = 1
-        // Hydration takes `copies` away while it adopts served nodes, which may be mid-flush.
-        if (host.copies !== undefined && shapes.parent === parent && same(shapes.built, view)) {
-          if (shapes.copy === undefined) alike = shapes.alike! + 1
-          else {
-            copy = host.clone!(shapes.copy)
-            alike = 0
-          }
-        }
-      }
       if (view.owned?.length) view = owned(inst, view, view.owned)
-      let node = copy
-      if (node === undefined) {
-        node = host.createElement(view.tag, view.props, parent)
-        if (view.attrs !== View.noFields) setAttrs(host, node, view.attrs)
-      }
+      const node = copy ?? host.createElement(view.tag, view.props, parent)
+      if (copy === undefined && view.attrs !== View.noFields) setAttrs(host, node, view.attrs)
       const views = view.children
       if (dev && views.length > 1) checkKeys(inst.path, views)
       // A copy's kids are in place.
@@ -1733,13 +1737,6 @@ export const create = (
         inst.live++
         ;(view.mount as unknown as Attachable)["~attach"](rec)
       }
-      if (alike > 0) {
-        shapes.alike = alike
-        // The eighth built in a row alike: its nodes are kept to copy for the rest.
-        shapes.copy = alike === 8 && host.copies?.(view) ? host.clone!(node) : undefined
-      }
-      shapes.built = view
-      shapes.parent = parent
       return rec
     }
     case "Child": {
@@ -2111,10 +2108,11 @@ const patchList = (
       else last = to
     } else (gone ??= []).push(old)
   }
+  const next = creator(inst, parent, views, end)
   for (let index = start; index <= end; index++) {
     const source = sources === undefined ? 0 : sources[index - start]!
     out[index] = source === 0
-      ? create(inst, views[index]!, parent)
+      ? next(index)
       : patch(inst, olds[source - 1]!, views[index]!)
   }
   if (gone !== undefined) {
