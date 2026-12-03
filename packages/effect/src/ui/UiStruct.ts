@@ -63,7 +63,8 @@ const applyFields = (self: any, fields: Record<PropertyKey, unknown>) => {
   let out = self
   for (const key of Reflect.ownKeys(fields)) {
     const field = fields[key]
-    const previous = self[key]
+    // An absent field is undefined, not what `Object.prototype` holds under its name.
+    const previous = Object.hasOwn(self, key) ? self[key] : undefined
     const value = typeof field === "function" ? field(previous) : field
     if (!Object.is(value, previous)) {
       if (out === self) out = { ...self }

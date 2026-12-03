@@ -128,5 +128,9 @@ describe("evolve", () => {
     })
     assert.strictEqual(out.nmae, "Ada")
     assert.strictEqual(out.tags, self.tags)
+    // An absent field is undefined to its updater, not the inherited prototype.
+    const missing: { readonly ["__proto__"]?: number } = {}
+    const defaulted: any = UiStruct.evolve(missing, { ["__proto__"]: (n) => n ?? 1 })
+    assert.strictEqual(Object.getOwnPropertyDescriptor(defaulted, "__proto__")?.value, 1)
   })
 })
