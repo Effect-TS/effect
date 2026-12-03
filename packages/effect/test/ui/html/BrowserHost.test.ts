@@ -4738,6 +4738,50 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.isTrue(submit.defaultPrevented)
       }).pipe(Effect.scoped))
 
+    it.effect("sets added attributes before removing dropped ones during a patch", () =>
+      Effect.gen(function*() {
+        const Link = Html.component({
+          name: "Link",
+          model: Schema.Boolean,
+          message: Schema.Boolean
+        }).make({
+          init: () => true,
+          update: (_, linked) => linked,
+          view: (h, linked) =>
+            linked
+              ? h.a.attr("href", "#target").children("Target")
+              : h.a.attr("tabindex", "-1").children("Target")
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Link, {}, app)
+        const link = app.querySelector("a")!
+        const steps: Array<string> = []
+        const focusableDuringPatch: Array<boolean> = []
+        const setAttr = link.setAttribute.bind(link)
+        const removeAttr = link.removeAttribute.bind(link)
+        link.setAttribute = (name: string, value: string) => {
+          setAttr(name, value)
+          steps.push(`set:${name}=${value}`)
+          focusableDuringPatch.push(link.hasAttribute("href") || link.hasAttribute("tabindex"))
+        }
+        link.removeAttribute = (name: string) => {
+          removeAttr(name)
+          steps.push(`remove:${name}`)
+          focusableDuringPatch.push(link.hasAttribute("href") || link.hasAttribute("tabindex"))
+        }
+        root.send(false)
+        yield* tick
+        assert.deepStrictEqual(steps, ["set:tabindex=-1", "remove:href"])
+        assert.deepStrictEqual(focusableDuringPatch, [true, true])
+
+        steps.length = 0
+        focusableDuringPatch.length = 0
+        root.send(true)
+        yield* tick
+        assert.deepStrictEqual(steps, ["set:href=#target", "remove:tabindex"])
+        assert.deepStrictEqual(focusableDuringPatch, [true, true])
+      }).pipe(Effect.scoped))
+
     it.effect("preserves SVG namespaces across descendants, HTML integration points, updates, and bound children", () =>
       Effect.gen(function*() {
         const SVG = "http://www.w3.org/2000/svg"

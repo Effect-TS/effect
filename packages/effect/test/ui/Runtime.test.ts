@@ -693,7 +693,7 @@ describe("Runtime", () => {
         )
       })))
 
-    it.effect("attributes that went are removed before the ones that changed are set", () =>
+    it.effect("attributes that changed are set before the ones that went are removed", () =>
       provideHost(Effect.gen(function*() {
         const Attrs = Component.define({
           name: "Attrs",
@@ -719,10 +719,10 @@ describe("Runtime", () => {
         root.send(1)
         yield* TestHost.settle
         assert.deepStrictEqual(attrs(), [
-          "attr <p> title=(removed)",
-          "attr <p> constructor=(removed)",
           "attr <p> id=\"b\"",
-          "attr <p> lang=\"en\""
+          "attr <p> lang=\"en\"",
+          "attr <p> title=(removed)",
+          "attr <p> constructor=(removed)"
         ])
         testHost.host.clearOperations()
         root.send(2)

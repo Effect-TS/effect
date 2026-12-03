@@ -1864,15 +1864,18 @@ const patchAttrs = (
     before = host.normalizeAttrs(node, before)
     attrs = host.normalizeAttrs(node, attrs)
   }
-  for (const name in before) {
-    if (typeof attrs[name] !== "string") {
-      host.setAttr(node, name, undefined, before[name])
-    }
-  }
+  // Set added and changed attributes before removing dropped ones so swapping
+  // focusable attributes (such as `href` and `tabindex` on `<a>`) does not
+  // leave the element momentarily unfocusable.
   for (const name in attrs) {
     const value = attrs[name]
     const previous = before[name]
     if (previous !== value) host.setAttr(node, name, value, previous)
+  }
+  for (const name in before) {
+    if (typeof attrs[name] !== "string") {
+      host.setAttr(node, name, undefined, before[name])
+    }
   }
 }
 
