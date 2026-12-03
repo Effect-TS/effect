@@ -30,6 +30,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     reactNativeDelegate = delegate
     reactNativeFactory = factory
     super.init()
+    // Before React Native starts. The shared app renders it on Controls.
+    EffectUI.register("AppBadge", props: ["count", "badgeColor"]) { AppBadge($0) }
   }
 }
 

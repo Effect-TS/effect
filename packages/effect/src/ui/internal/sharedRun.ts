@@ -102,8 +102,9 @@ const within = (inst: Inst, top: Inst): boolean => {
  */
 export const readersPrefix = (owner: Inst): string => (owner.scope ?? owner.path) + "/"
 
-// Slot paths are prefixes of the reader's path, so searching its prefixes also finds owners across slots.
-// Search longest first to find the nearest matching owner.
+// Slot paths are prefixes of the reader's path, so searching its prefixes longest first finds the nearest owner.
+// A remount starts before the old instance closes, so at one prefix the later owner at the same path wins, and
+// owners at the reader's own path are skipped.
 const above = (
   inst: Inst,
   test: (owner: Inst) => boolean
@@ -112,9 +113,14 @@ const above = (
   const path = inst.path + "/"
   for (let end = path.length; end > 1; end = path.lastIndexOf("/", end - 2) + 1) {
     const at = owners.get(path.slice(0, end))
-    if (at !== undefined) {
-      for (const owner of at) if (!owner.closed && owner !== inst && test(owner)) return owner
+    if (at === undefined) continue
+    let found: Inst | undefined
+    for (const owner of at) {
+      if (
+        !owner.closed && owner.path !== inst.path && (found === undefined || owner.path === found.path) && test(owner)
+      ) found = owner
     }
+    if (found !== undefined) return found
   }
 }
 

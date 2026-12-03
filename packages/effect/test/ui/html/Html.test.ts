@@ -383,6 +383,16 @@ describe("Html", () => {
           }).elementAttrs.style,
           "-webkit-line-clamp:2;float:left;--Accent:red"
         )
+        assert.strictEqual(
+          h.div.style({
+            "--theme token": "red",
+            ["color:red;background" as "color"]: "blue",
+            "--tw\\:x": "1",
+            "--größe": "2",
+            marginTop: "1rem"
+          }).elementAttrs.style,
+          "--größe:2;margin-top:1rem"
+        )
         const Page = Html.component({
           name: "Styled",
           model: Schema.Null,

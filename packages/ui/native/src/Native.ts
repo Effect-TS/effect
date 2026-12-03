@@ -15,6 +15,7 @@ import * as Data from "effect/Data"
 import * as Component from "effect/ui/Component"
 import * as Renderer from "effect/ui/Renderer"
 import * as View from "effect/ui/View"
+import { hostedEvents } from "./internal/hosted.ts"
 import { kinds } from "./internal/kinds.ts"
 import type { NativeNode, UIManager } from "./NativeHost.ts"
 
@@ -1460,6 +1461,12 @@ export interface ViewKind {
     | undefined
   /** Whether raw text may sit directly inside this view (nesting uses virtual text). */
   readonly text?: boolean | undefined
+  /**
+   * Whether to mount native views for the node's children; defaults to `true`.
+   * Returning `false` keeps children in the element tree but treats them as
+   * unmounted, preventing animation bindings. Use this for platform fallbacks.
+   */
+  readonly children?: ((host: ViewHost) => boolean) | undefined
   /** Inner content container created automatically for children, as in `scroll`. */
   readonly content?:
     | Pick<ViewKind, "viewName" | "defaults" | "events">
@@ -1536,10 +1543,6 @@ export const defineView = /* @__NO_SIDE_EFFECTS__ */ <
   const builder = make()
   kinds.set(builder.tag, kind)
   return builder
-}
-
-const hostedEvents: ViewKind["events"] = {
-  topHostedEvent: (node, event: { name: string; payload: unknown }, host) => host.fire(node, event.name, event.payload)
 }
 
 /**

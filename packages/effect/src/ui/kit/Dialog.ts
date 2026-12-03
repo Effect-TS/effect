@@ -178,7 +178,9 @@
  *
  * **Nesting**
  *
- * A dialog drawn inside another one's popup is nested. It finds the dialog
+ * A dialog drawn in an open dialog's view, in its popup or beside it, is
+ * nested, even with a closed dialog in between. Under a closed dialog it is
+ * not. It finds the dialog
  * above it by itself: the outer popup gets `data-nested-dialog-open` and
  * `--nested-dialogs`, the inner one `data-nested`, and only the inner one hears
  * Escape, outside presses and Android's back gesture. Two dialogs under one
@@ -505,6 +507,14 @@ type DialogUpdate = Component.Update<
 >
 
 const topmost = (model: DialogModel): boolean => model.nestedOpen === 0
+
+// What a dialog shares: `stacked` when it or one above it is open. A value
+// with `open` alone, such as a test's, counts as stacked when open.
+type Shared = { readonly open: boolean; readonly stacked?: boolean | undefined }
+
+// Nested when a dialog above is open, unless it opts out.
+const stacked = (parent: Shared | undefined, props: { readonly nested?: boolean | undefined }): boolean =>
+  (parent?.stacked ?? parent?.open) === true && props.nested !== false
 
 const dismiss = (
   $: DialogUpdate,
@@ -1330,7 +1340,10 @@ export const Dialog = Html.component({
   message: DialogMessage,
   events: DialogEvents,
   shares: {
-    value: ({ props }) => ({ open: props.open }),
+    value: ({ props, reads }): Shared => ({
+      open: props.open,
+      stacked: props.open || stacked(reads.parent, props)
+    }),
     collects: {
       schema: Schema.Number,
       onChange: (counts) =>
@@ -1346,7 +1359,7 @@ export const Dialog = Html.component({
       report: (
         model,
         props
-      ) => (props.open && props.nested !== false ? 1 + model.nestedOpen : 0)
+      ) => (props.nested === false ? 0 : (props.open ? 1 : 0) + model.nestedOpen)
     }
   },
   restore: false
@@ -1414,7 +1427,7 @@ export const Dialog = Html.component({
     const open = props.open
     const shown = open || model.mounted
     const transitionStatus: DialogTransitionStatus = statusOf(model, props)
-    const nested = p.reads.parent !== undefined && props.nested !== false
+    const nested = stacked(p.reads.parent, props)
     const nestedDialogs = model.nestedOpen
     const openMethod = open ? props.openMethod ?? model.openMethod : null
     const activeTrigger = props.triggerId ?? model.trigger
