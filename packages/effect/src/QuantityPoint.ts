@@ -120,9 +120,13 @@ class ScaleImpl {
 class PointImpl {
   readonly scale: Scale
   readonly offset: Quantity.Quantity
+  // The point denoted, worked out once when the point is made: a point too far from its scale's origin to be
+  // denoted exactly is refused then, so equality, hashing and order never fail
+  readonly denoted: Quantity.Quantity
   constructor(scale: Scale, offset: Quantity.Quantity) {
     this.scale = scale
     this.offset = offset
+    this.denoted = unchecked.sum(offset, scale.origin)
   }
   get [TypeId]() {
     return variance
@@ -279,7 +283,7 @@ export const makeUnsafe = <D extends Exponents>(amount: BigDecimal.BigDecimal, s
  * @since 4.2.1
  */
 export const absolute = <D extends Exponents>(self: Point<D>): Quantity.Quantity<D> =>
-  unchecked.sum(self.offset, self.scale.origin) as Quantity.Quantity<D>
+  (self as unknown as PointImpl).denoted as Quantity.Quantity<D>
 
 /**
  * The amount of the scale's degrees the point is at, when it has a finite

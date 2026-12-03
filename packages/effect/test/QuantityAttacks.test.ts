@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
 import { assertTrue } from "@effect/vitest/utils"
-import { BigDecimal, Dimension, Quantity, Result, Schema } from "effect"
+import { BigDecimal, Dimension, Equal, Hash, Quantity, QuantityPoint, Result, Schema } from "effect"
 
 const V = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, m: {}, "1": { "%": -2 } })
 const fast = <A>(label: string, f: () => A): A => {
@@ -348,5 +348,32 @@ describe("Quantity under attack, round 9", () => {
     assertTrue(Quantity.equals(Quantity.sum(tiny, zero), tiny))
     assertTrue(Quantity.equals(Quantity.subtract(zero, tiny), Quantity.negate(tiny)))
     assertTrue(performance.now() - start < 1000)
+  })
+})
+
+describe("Quantity under attack, round 10", () => {
+  const k = Quantity.makeUnit(Dimension.make("K"))
+  it("zero aligns at once with an amount in a unit far from its own", () => {
+    const far = Quantity.make(BigDecimal.make(1n, 0), Quantity.makeUnit(Dimension.make("K"), Quantity.toScale(1e9)))
+    const zero = Quantity.make(BigDecimal.make(0n, 0), k)
+    assertTrue(Quantity.equals(Quantity.sum(far, zero), far))
+  })
+  it("a product's exponent past a safe integer is refused with a QuantityError", () => {
+    const y = Quantity.make(BigDecimal.make(1n, Number.MAX_SAFE_INTEGER), Quantity.one)
+    let thrown: unknown
+    try {
+      Quantity.multiply(y, y)
+    } catch (e) {
+      thrown = e
+    }
+    assertTrue(Quantity.isQuantityError(thrown))
+  })
+  it("a point too far from its scale's origin is refused when made; equality and hashing never fail", () => {
+    const scale = QuantityPoint.makeScale(k, Quantity.make(BigDecimal.make(1n, -5_000_000), k), "o")
+    assertTrue(Result.isFailure(Result.try(() => QuantityPoint.makeUnsafe(BigDecimal.make(1n, 0), scale))))
+    const near = QuantityPoint.makeScale(k, Quantity.make(BigDecimal.make(27315n, 2), k), "°C")
+    const p = QuantityPoint.makeUnsafe(BigDecimal.make(1n, 0), near)
+    const q = QuantityPoint.makeUnsafe(BigDecimal.make(1n, 0), near)
+    assertTrue(Equal.equals(p, q) && Hash.hash(p) === Hash.hash(q))
   })
 })

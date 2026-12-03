@@ -3181,6 +3181,17 @@ let alignedY: Digits = 0
 
 // Aligns `x × 10^xe` and `y × 10^ye` at their common exponent, which it returns
 const alignAt = (xd: Digits, xe: number, yd: Digits, ye: number): number => {
+  // Zero is zero at any exponent: aligned with the other amount as it is, however far apart they are written
+  if (signDigits(yd) === 0) {
+    alignedX = xd
+    alignedY = 0
+    return xe
+  }
+  if (signDigits(xd) === 0) {
+    alignedX = 0
+    alignedY = yd
+    return ye
+  }
   const e = Math.min(xe, ye)
   alignedX = shift(xd, xe - e)
   alignedY = shift(yd, ye - e)
@@ -3280,6 +3291,14 @@ class QuantityImpl extends internal.Value {
   toJSON() {
     return { _id: "Quantity", amount: BigDecimal.format(this.amount), unit: formatUnit(this.unit) }
   }
+}
+
+// An amount's exponent from a product or quotient, refused past a safe integer: a decimal amount's scale is one
+const safeExponent = (exponent: number): number => {
+  if (!Number.isSafeInteger(exponent)) {
+    throw new QuantityError({ message: `an amount's exponent past ${Number.MAX_SAFE_INTEGER}` })
+  }
+  return exponent
 }
 
 const unchecked = <D extends Exponents>(unit: Unit<D>, digits: Digits, exponent: number): Quantity<D> =>
@@ -3819,7 +3838,7 @@ export const multiply: {
     unchecked(
       multiplyUnit(self.unit, that.unit),
       multiplyDigits((self as QuantityImpl).digits, (that as QuantityImpl).digits),
-      (self as QuantityImpl).exponent + (that as QuantityImpl).exponent
+      safeExponent((self as QuantityImpl).exponent + (that as QuantityImpl).exponent)
     )
 )
 
@@ -3867,7 +3886,7 @@ export const divide: {
   const k = divideExactly(self.digits, that.digits)
   return k === undefined
     ? "non-terminating"
-    : unchecked(divideUnit(self.unit, that.unit), quotientDigits, self.exponent - that.exponent - k)
+    : unchecked(divideUnit(self.unit, that.unit), quotientDigits, safeExponent(self.exponent - that.exponent - k))
 })
 
 /**
