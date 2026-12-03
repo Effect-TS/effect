@@ -413,8 +413,13 @@ const attempt = <A>(evaluate: () => A): Result.Result<A, QuantityError> =>
     }
   })
 
+// The largest exponent of an amount, and the largest scale of a unit: two of them added stay a safe integer
+const maximumExponent = 2 ** 50
+
 const checkScale = (scale: number): number =>
-  Number.isSafeInteger(scale) ? scale : invalid(`scale must be a safe integer, received ${scale}`)
+  Number.isSafeInteger(scale) && Math.abs(scale) <= maximumExponent
+    ? scale
+    : invalid(`scale must be an integer within ±${maximumExponent}, received ${scale}`)
 
 const variance = { _D: (_: never) => _ }
 
@@ -503,6 +508,9 @@ const uncheckedUnit = <D extends Exponents>(dimension: Dimension.Dimension<D>, s
 const maximumFactorBits = 65_536
 
 const bitLength = (n: bigint): number => n === bigZero ? 0 : (n < bigZero ? -n : n).toString(16).length * 4
+
+// A lower bound on `floor(log2 n)` for `n >= 1`: `bitLength` counts whole hexadecimal digits, up to three bits over
+const leastLog2 = (n: bigint): number => n > bigOne ? Math.max(1, bitLength(n) - 4) : 0
 
 const checkFactorBits = (bits: number): void => {
   if (bits > maximumFactorBits) {
@@ -683,7 +691,7 @@ export const multiplyUnit: {
   let products = self.products
   const cached = products?.get(that)
   if (cached !== undefined) return cached
-  const dimension = Dimension.multiply(self.dimension, that.dimension)
+  const dimension = withinDimension(() => Dimension.multiply(self.dimension, that.dimension))
   const scale = checkScale(self.scale + that.scale)
   const product = (self.decimal && that.decimal
     ? uncheckedUnit(dimension, scale)
@@ -723,12 +731,23 @@ const raiseUnit = (self: Unit, n: number): Unit => {
   const impl = self as UnitImpl
   const k = BigInt(Math.abs(n))
   const [numerator, denominator] = n < 0 ? [impl.denominator, impl.numerator] : [impl.numerator, impl.denominator]
-  const dimension = powDimension(self.dimension, n)
+  const dimension = withinDimension(() => powDimension(self.dimension, n))
   const scale = checkScale(n * self.scale) || 0
   if (impl.decimal) return uncheckedUnit(dimension, scale)
-  // Bounded before the power is computed
-  checkFactorBits((bitLength(numerator) + bitLength(denominator) - 8) * Math.abs(n))
+  // Bounded before the power is computed, by a lower bound on its bits: an integer of two or more at least doubles
+  // with each power
+  checkFactorBits((leastLog2(numerator) + leastLog2(denominator)) * Math.abs(n))
   return factoredUnit(dimension, scale, numerator ** k, denominator ** k)
+}
+
+// A dimension worked out for a unit: a dimension's exponent past the safe integers is the unit's error
+const withinDimension = <A>(f: () => A): A => {
+  try {
+    return f()
+  } catch (e) {
+    if (Dimension.isDimensionError(e)) throw new QuantityError({ message: e.message })
+    throw e
+  }
 }
 
 // Dimension constructors on names and exponents this module has already checked, or read inside a Result
@@ -3293,16 +3312,14 @@ class QuantityImpl extends internal.Value {
   }
 }
 
-// An amount's exponent from a product or quotient, refused past a safe integer: a decimal amount's scale is one
-const safeExponent = (exponent: number): number => {
-  if (!Number.isSafeInteger(exponent)) {
-    throw new QuantityError({ message: `an amount's exponent past ${Number.MAX_SAFE_INTEGER}` })
+// Every quantity is made here: its amount's exponent within ±2^50, so that the sum or difference of two
+// exponents, a unit's scale added, or a carry stays a safe integer, and every quantity can be written
+const unchecked = <D extends Exponents>(unit: Unit<D>, digits: Digits, exponent: number): Quantity<D> => {
+  if (exponent > maximumExponent || exponent < -maximumExponent) {
+    throw new QuantityError({ message: `an amount's exponent past ±${maximumExponent}` })
   }
-  return exponent
+  return new QuantityImpl(unit, digits, exponent) as any
 }
-
-const unchecked = <D extends Exponents>(unit: Unit<D>, digits: Digits, exponent: number): Quantity<D> =>
-  new QuantityImpl(unit, digits, exponent) as any
 
 // Compares `self` with `that`, both read at their exponents in units of one dimension
 const compareAt = (xd: Digits, xe: number, yd: Digits, ye: number): -1 | 0 | 1 => {
@@ -3838,7 +3855,7 @@ export const multiply: {
     unchecked(
       multiplyUnit(self.unit, that.unit),
       multiplyDigits((self as QuantityImpl).digits, (that as QuantityImpl).digits),
-      safeExponent((self as QuantityImpl).exponent + (that as QuantityImpl).exponent)
+      (self as QuantityImpl).exponent + (that as QuantityImpl).exponent
     )
 )
 
@@ -3886,7 +3903,7 @@ export const divide: {
   const k = divideExactly(self.digits, that.digits)
   return k === undefined
     ? "non-terminating"
-    : unchecked(divideUnit(self.unit, that.unit), quotientDigits, safeExponent(self.exponent - that.exponent - k))
+    : unchecked(divideUnit(self.unit, that.unit), quotientDigits, self.exponent - that.exponent - k)
 })
 
 /**

@@ -368,7 +368,7 @@ describe("Quantity under attack, round 10", () => {
     assertTrue(Quantity.equals(Quantity.sum(far, zero), far))
   })
   it("a product's exponent past a safe integer is refused with a QuantityError", () => {
-    const y = Quantity.make(BigDecimal.make(1n, Number.MAX_SAFE_INTEGER), Quantity.one)
+    const y = Quantity.make(BigDecimal.make(1n, 2 ** 50), Quantity.one)
     let thrown: unknown
     try {
       Quantity.multiply(y, y)
@@ -384,5 +384,55 @@ describe("Quantity under attack, round 10", () => {
     const p = QuantityPoint.makeUnsafe(BigDecimal.make(1n, 0), near)
     const q = QuantityPoint.makeUnsafe(BigDecimal.make(1n, 0), near)
     assertTrue(Equal.equals(p, q) && Hash.hash(p) === Hash.hash(q))
+  })
+})
+
+describe("Quantity under attack, round 11", () => {
+  const m = Quantity.makeUnit(Dimension.make("m"))
+  const quantityError = (f: () => unknown): boolean => {
+    try {
+      f()
+      return false
+    } catch (e) {
+      return Quantity.isQuantityError(e)
+    }
+  }
+  it("amount exponents and unit scales stay within ±2^50, so every quantity made can be written", () => {
+    const at = (digits: bigint, exponent: number) => Quantity.make(BigDecimal.make(digits, -exponent), m)
+    const edge = at(1n, 2 ** 50)
+    // Results at the edge are written, or refused with a QuantityError: never a quantity that cannot be written
+    for (
+      const f of [
+        () => Quantity.times(edge, 10),
+        () => Quantity.sum(at(5n, 2 ** 50), at(5n, 2 ** 50)),
+        () => Quantity.timesNumber(at(1n, -(2 ** 50)), 0.5),
+        () => Quantity.multiply(edge, edge),
+        () => Quantity.normalize(edge)
+      ]
+    ) {
+      let written: boolean
+      try {
+        const result: unknown = f()
+        // An outcome reason is no quantity: only quantities are written
+        written = !Quantity.isQuantity(result) || Quantity.format(result).length > 0
+      } catch (e) {
+        written = Quantity.isQuantityError(e)
+      }
+      assertTrue(written)
+    }
+    assertTrue(quantityError(() => at(1n, 2 ** 50 + 1)))
+    const far = Quantity.toScale(2 ** 51)
+    assertTrue(Quantity.isDefined(far) && quantityError(() => Quantity.makeUnit(Dimension.make("m"), far)))
+  })
+  it("a unit's power is bounded before it is computed, small factors included", () => {
+    const three = Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(3n), m))
+    if (!Quantity.isDefined(three)) throw new Error("3 m defines a unit")
+    const start = performance.now()
+    assertTrue(quantityError(() => Quantity.powUnit(three, 1_000_000_000)))
+    assertTrue(performance.now() - start < 1000)
+  })
+  it("a dimension's exponent past the safe integers is a QuantityError in unit arithmetic", () => {
+    const huge = Quantity.makeUnit(Result.getOrThrow(Dimension.parse("m^9007199254740991")))
+    assertTrue(quantityError(() => Quantity.multiplyUnit(huge, m)))
   })
 })
