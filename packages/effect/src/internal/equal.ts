@@ -40,44 +40,20 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
 /** @internal */
 export const byReferenceInstances = new WeakSet<object>()
 
-const ownValue = (o: object, key: PropertyKey): unknown => Object.getOwnPropertyDescriptor(o, key)?.value
-
-const hasGetter = (o: object, key: PropertyKey): boolean => Object.getOwnPropertyDescriptor(o, key)?.get !== undefined
-
-const isNodePrototype = (p: object): boolean =>
-  ownValue(p, "ELEMENT_NODE") === 1 && ownValue(p, "DOCUMENT_NODE") === 9 && hasGetter(p, "ownerDocument")
-
-const isRangePrototype = (p: object): boolean => {
-  const tag = ownValue(p, Symbol.toStringTag)
-  return (tag === "AbstractRange" || tag === "Range" || typeof ownValue(p, "compareBoundaryPoints") === "function") &&
-    hasGetter(p, "endContainer") && hasGetter(p, "startOffset") && hasGetter(p, "endOffset") &&
-    hasGetter(p, "collapsed")
-}
-
-// Checks whether `u` inherits a DOM accessor `key` from a matching interface
-// prototype. Only descriptors are read, so no application getter runs.
-const inheritsDomAccessor = (u: object, key: string, isInterface: (p: object) => boolean): boolean => {
-  for (
-    let p = Object.getPrototypeOf(u);
-    p !== null && Object.getPrototypeOf(p) !== null;
-    p = Object.getPrototypeOf(p)
-  ) {
-    if (hasGetter(p, key) && isInterface(p)) return true
-  }
-  return false
-}
-
 /**
  * DOM nodes and ranges compare and hash by reference: walking their properties
- * traverses the document and can throw. Detection inspects the prototype chain
- * rather than `globalThis`, so nodes and ranges from other realms, detached
- * documents and JavaScript DOM implementations all match.
+ * traverses the document and can throw. Every realm and DOM implementation
+ * puts `DOCUMENT_NODE` on `Node.prototype` and `compareBoundaryPoints` on
+ * `Range.prototype`; checking own keys avoids running getters.
  *
  * @internal
  */
-export const isDomReference = (u: object): boolean =>
-  ("nodeType" in u && inheritsDomAccessor(u, "nodeType", isNodePrototype)) ||
-  ("startContainer" in u && inheritsDomAccessor(u, "startContainer", isRangePrototype))
+export const isDomReference = (u: object): boolean => {
+  for (let p = Object.getPrototypeOf(u); p !== null; p = Object.getPrototypeOf(p)) {
+    if (Object.hasOwn(p, "DOCUMENT_NODE") || Object.hasOwn(p, "compareBoundaryPoints")) return true
+  }
+  return false
+}
 
 /** @internal */
 export const objectKind = (u: object): number =>
