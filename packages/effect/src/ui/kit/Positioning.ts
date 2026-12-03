@@ -1681,14 +1681,18 @@ export const trackPosition = (
       const dpr = view.devicePixelRatio || 1
       const snap = (start: number, length: number) =>
         (Math.round((start + length) * dpr) - Math.round(start * dpr)) / dpr
+      // A popup at a fractional device-pixel offset draws its text and borders
+      // blurred, so its corner lands on a whole device pixel, as Floating UI's
+      // `roundByDPR` does.
+      const pixel = (value: number) => Math.round(value * dpr) / dpr
       const next = new Map<string, string>([
         [
           "left",
-          (placed.x - (side === "right" ? bridge : 0)) + "px"
+          pixel(placed.x - (side === "right" ? bridge : 0)) + "px"
         ],
         [
           "top",
-          (placed.y - (side === "bottom" ? bridge : 0)) + "px"
+          pixel(placed.y - (side === "bottom" ? bridge : 0)) + "px"
         ],
         ["--anchor-width", snap(anchorRect.x, anchorRect.width) + "px"],
         ["--anchor-height", snap(anchorRect.y, anchorRect.height) + "px"],

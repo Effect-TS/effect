@@ -187,6 +187,24 @@ describe("trackPosition in a document", { concurrent: false }, () => {
       assert.isFalse(placements[0]?.anchorHidden)
     }).pipe(Effect.scoped))
 
+  it.effect("lands left and top on whole device pixels", () =>
+    Effect.gen(function*() {
+      const at = { anchor: { x: 300.3, y: 200.6, width: 0, height: 0 } }
+      const one = yield* track(false, at)
+      assert.strictEqual(one.node.style.left, "300px")
+      assert.strictEqual(one.node.style.top, "201px")
+      Object.defineProperty(window, "devicePixelRatio", {
+        configurable: true,
+        value: 2
+      })
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => delete (window as any).devicePixelRatio)
+      )
+      const two = yield* track(false, at)
+      assert.strictEqual(two.node.style.left, "300.5px")
+      assert.strictEqual(two.node.style.top, "200.5px")
+    }).pipe(Effect.scoped))
+
   it.effect("a scroll inside the positioner doesn't place it again, and one outside does", () =>
     Effect.gen(function*() {
       const { node } = yield* track(false)
