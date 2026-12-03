@@ -5558,7 +5558,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `ConfigFile.ConfigFileError` -> `ConfigProvider.SourceError`: Use the general source error when implementing a custom file-backed provider.
 
-- `ConfigFile.Kind` -> `none`: V4 does not enumerate config file formats. Parse the file with a parser from effect/encoding, such as Yaml, Toml or Ini, or with JSON.parse, then pass the value to ConfigProvider.fromUnknown.
+- `ConfigFile.Kind` -> `none`: V4 does not enumerate config file formats. Parse the file with a parser from effect/encoding, such as Yaml, Toml or Ini, or with JSON.parse, and pass the parsed value to ConfigProvider.fromUnknown. Yaml.parse and Toml.parse return a Result, so unwrap it first, for example with Effect.fromResult.
 
 - `ConfigFile.layer` -> `ConfigProvider.layerAdd(customProviderEffect)`: Build the provider explicitly and add it as fallback to preserve the v3 composition order.
 
@@ -6700,7 +6700,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `Undici.Response` -> `undici.Response`: Import Undici's named Response directly; clone is a method and Response.redirect status is optional in Undici 8.
 
-- `Undici.RetryHandler` -> `undici.RetryHandler`: Import the upstream RetryHandler directly. Its constructor is unchanged; Undici 8 adds the retryOptions.resume flag and also retries QUERY requests and UND\_ERR\_SOCKET errors by default.
+- `Undici.RetryHandler` -> `Undici.RetryHandler`: Still re-exported with the same constructor. Undici 8 adds the retryOptions.resume flag and retries QUERY requests by default.
 
 - `Undici.SpecIterable` -> `undici.SpecIterable`: Import the upstream type directly; its iterator returns SpecIterableIterator in Undici 8.
 
