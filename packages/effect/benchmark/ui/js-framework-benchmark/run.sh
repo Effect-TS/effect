@@ -26,10 +26,20 @@ if [ ! -d "$dir/.git" ]; then
   git clone --filter=blob:none --sparse https://github.com/krausest/js-framework-benchmark.git "$dir"
 fi
 cd "$dir"
-git checkout --quiet --force "$HARNESS_REV"
+git checkout --quiet "$HARNESS_REV"
 sparse=('/*' '!/frameworks/')
 for f in "${frameworks[@]}"; do sparse+=("/frameworks/keyed/$f/"); done
 git sparse-checkout set --no-cone "${sparse[@]}"
+
+server=
+foldkit_dirty=0
+cleanup() {
+  if [ -n "$server" ]; then kill -- -"$server" 2>/dev/null || true; fi
+  if [ "$foldkit_dirty" = 1 ]; then
+    git -C "$dir" checkout --quiet -- frameworks/keyed/foldkit/package.json frameworks/keyed/foldkit/package-lock.json
+  fi
+}
+trap cleanup EXIT
 
 # The root package.json only holds lint tools, whose peer ranges conflict.
 npm ci --legacy-peer-deps
@@ -50,6 +60,7 @@ for f in "${frameworks[@]}"; do
       ;;
     foldkit)
       # The harness entry, moved to the latest Foldkit and the Effect release of the published results.
+      foldkit_dirty=1
       (cd "$entry" && npm install --save-exact foldkit@0.171.0 effect@4.1.6 @effect/platform-browser@4.1.6)
       ;;
     *) (cd "$entry" && npm ci) ;;
@@ -60,7 +71,6 @@ done
 # In its own process group, so that stopping it stops npm's children too.
 setsid bash -c 'cd server && exec npm start' &
 server=$!
-trap 'kill -- -$server' EXIT
 until curl -sf localhost:8080/ls > /dev/null; do sleep 1; done
 
 cd webdriver-ts
