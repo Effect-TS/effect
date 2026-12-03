@@ -558,12 +558,20 @@ describe("DateTime", () => {
     deepStrictEqual(d1, d2)
   })
 
-  // doesnt work in CI
-  it.skip("makeZonedUnsafe no options", () => {
-    const date = new Date("2024-07-21T20:12:34.112Z")
-    ;(date as any).getTimezoneOffset = () => -60
-    const dt = DateTime.makeZonedUnsafe(date)
-    deepStrictEqual(dt.zone, DateTime.zoneMakeOffset(60 * 60 * 1000))
+  it("makeZonedUnsafe uses the host offset when no options are given", { concurrent: false }, () => {
+    vi.stubEnv("TZ", "America/New_York")
+    try {
+      deepStrictEqual(
+        DateTime.makeZonedUnsafe(new Date("2026-01-27T17:14:06.000Z")).zone,
+        DateTime.zoneMakeOffset(-5 * 60 * 60 * 1000)
+      )
+      deepStrictEqual(
+        DateTime.makeZonedUnsafe(new Date("2026-07-27T17:14:06.000Z")).zone,
+        DateTime.zoneMakeOffset(-4 * 60 * 60 * 1000)
+      )
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it("accepts GMT as a named timezone", () => {
@@ -755,20 +763,15 @@ describe("DateTime", () => {
       ["Tue, 27 Jan 2026 17:14:06 (xyz)", "2026-01-27T17:14:06.000Z"],
       ["2024-1-15", "2024-01-15T00:00:00.000Z"]
     ])("reads zoneless %s as UTC", { concurrent: false }, (input, expected) => {
-      const previousTZ = process.env.TZ
+      vi.stubEnv("TZ", "America/New_York")
       try {
-        process.env.TZ = "America/New_York"
         strictEqual(new Date("2026-01-27T17:14:06.000Z").getTimezoneOffset(), 300)
         deepStrictEqual(
           [DateTime.makeUnsafe(input).toJSON(), Option.map(DateTime.make(input), DateTime.formatIso)],
           [expected, Option.some(expected)]
         )
       } finally {
-        if (previousTZ === undefined) {
-          delete process.env.TZ
-        } else {
-          process.env.TZ = previousTZ
-        }
+        vi.unstubAllEnvs()
       }
     })
 
