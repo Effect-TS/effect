@@ -103,7 +103,7 @@ const within = (inst: Inst, top: Inst): boolean => {
 export const readersPrefix = (owner: Inst): string => (owner.scope ?? owner.path) + "/"
 
 // The nearest owner whose readers `inst` is among. A remount starts the new instance before it closes the old
-// one at the same path, so the later of the two wins, and neither reads the other.
+// one at the same path. `owners` keeps start order, so the later of the two wins, and neither reads the other.
 const above = (
   inst: Inst,
   test: (owner: Inst) => boolean
