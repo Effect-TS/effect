@@ -111,12 +111,10 @@ describe("Sink", () => {
         const error = new Error("destination failed")
         const pending = yield* Deferred.make<void>()
         let controller!: WritableStreamDefaultController
-        let pulls = 0
         let cancels = 0
         const readable = new ReadableStream<string>({
-          pull(controller) {
-            if (++pulls === 1) controller.enqueue("one")
-            else Deferred.doneUnsafe(pending, Effect.void)
+          pull() {
+            Deferred.doneUnsafe(pending, Effect.void)
           },
           cancel() {
             cancels++
