@@ -13,8 +13,7 @@ export { modules }
 const tickMs = 650
 const playFor = 3
 
-const gcd = (a: number, b: number): number =>
-  b === 0 ? a : gcd(b, a % b)
+const gcd = (a: number, b: number): number => b === 0 ? a : gcd(b, a % b)
 
 const stride = Array.from(
   { length: modules.length },

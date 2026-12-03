@@ -65,8 +65,7 @@ describe("AgentPrompts", () => {
         .click(copy)
         .expectExact(
           CopyPrompt.make({
-            text:
-              "Read https://example.com/article.md and this project"
+            text: "Read https://example.com/article.md and this project"
           })
         )
         .resolve(CopyPrompt, AgentPromptsMessage.FailedCopyPrompt())

@@ -123,9 +123,7 @@ const Lane = (
                 index - 1 !== shown && "invisible",
                 s === undefined && "text-muted-foreground"
               )
-              .children(
-                s === undefined ? "Waiting for the Message." : s.text
-              )
+              .children(s === undefined ? "Waiting for the Message." : s.text)
           )
         )
     )
@@ -161,8 +159,7 @@ export const Diagram = Html.component({
           endOf($.props.scenario, $.model.choice)
         )
       }),
-    ClickedPause: ($) =>
-      $.evolve({ player: P.pause($.model.player) }),
+    ClickedPause: ($) => $.evolve({ player: P.pause($.model.player) }),
     ClickedBack: ($) => $.evolve({ player: P.back($.model.player) }),
     ClickedNext: ($) =>
       $.evolve({
@@ -171,8 +168,7 @@ export const Diagram = Html.component({
           endOf($.props.scenario, $.model.choice)
         )
       }),
-    ClickedReset: ($) =>
-      $.evolve({ player: P.reset($.model.player) }),
+    ClickedReset: ($) => $.evolve({ player: P.reset($.model.player) }),
     Scrubbed: ($, { value }) =>
       $.evolve({
         player: P.seek(

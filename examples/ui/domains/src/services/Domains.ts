@@ -1,4 +1,9 @@
-import { type Domain, type DomainSearch, searchSample, SearchUnavailable } from "#domain/Domain"
+import {
+  type Domain,
+  type DomainSearch,
+  searchSample,
+  SearchUnavailable
+} from "#domain/Domain"
 import { Context, Effect, Layer } from "effect"
 import { HttpApiClient } from "effect/http-api"
 import { DomainsApi } from "../api/DomainsApi.ts"

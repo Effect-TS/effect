@@ -43,14 +43,12 @@ const failUnless = (holds: boolean) =>
  */
 const steps: ReadonlyArray<Step<Play, Services>> = [
   {
-    source:
-      "yield* play.type(HtmlLocator.label(\"Email\"), alice.email)",
+    source: "yield* play.type(HtmlLocator.label(\"Email\"), alice.email)",
     target: ["email", email],
     run: (play) => play.type(email, alice.email)
   },
   {
-    source:
-      "yield* play.type(HtmlLocator.label(\"Password\"), \"password\")",
+    source: "yield* play.type(HtmlLocator.label(\"Password\"), \"password\")",
     target: ["password", password],
     run: (play) => play.type(password, "password")
   },
@@ -72,14 +70,12 @@ const steps: ReadonlyArray<Step<Play, Services>> = [
     run: (play) => play.expect(welcome).toExist()
   },
   {
-    source:
-      "assert.deepStrictEqual(yield* storedSession, Option.some(alice))",
+    source: "assert.deepStrictEqual(yield* storedSession, Option.some(alice))",
     checks: true,
     run: () =>
       Effect.flatMap(
         storedSession,
-        (session) =>
-          failUnless(Equal.equals(session, Option.some(alice)))
+        (session) => failUnless(Equal.equals(session, Option.some(alice)))
       )
   },
   {

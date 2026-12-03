@@ -27,7 +27,9 @@ export const Counter = Html.component({
   },
   view: (h, model) =>
     h.div
-      .class("flex items-center gap-3 rounded-lg border border-gray-200 px-4 py-3")
+      .class(
+        "flex items-center gap-3 rounded-lg border border-gray-200 px-4 py-3"
+      )
       .children(
         Button(h, { onPress: CounterMessage.ClickedDecrement() })
           .attr("aria-label", "Decrement")

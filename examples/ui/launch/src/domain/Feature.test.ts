@@ -35,9 +35,7 @@ describe("Feature", () => {
 
   it("draws a list with icons only when every bullet has one", () => {
     const mixed = lists.filter((list) => {
-      const cards = list.items.filter((item) =>
-        fromItem(item) !== undefined
-      )
+      const cards = list.items.filter((item) => fromItem(item) !== undefined)
       return cards.length > 0 && cards.length < list.items.length
     })
     assert.deepStrictEqual(mixed, [])

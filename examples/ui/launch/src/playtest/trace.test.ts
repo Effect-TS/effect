@@ -47,9 +47,7 @@ const rowOf = (entry: Entry) => [entry.at, entry.kind, entry.name]
 describe("the Play test figure's traces", () => {
   it("run the lines of the tests in the listings, in order", () => {
     for (const id of ["counter", "signIn", "snake"] as const) {
-      const lines = listings[id].split("\n").map((line) =>
-        line.trim()
-      )
+      const lines = listings[id].split("\n").map((line) => line.trim())
         .filter((line) => line.includes("yield*"))
       assert.deepStrictEqual(lines, scenarios[id].sources, id)
       assert.strictEqual(
@@ -257,8 +255,7 @@ describe("the Play test figure's traces", () => {
       assert.deepStrictEqual(board(frames[0]), [[[20, 400]], 1, 2, 1])
       assert.deepStrictEqual(board(frames[5]), [[[20, 400]], 1, 3, 1])
       // Paused, it is where it was ten seconds earlier.
-      const cells = (frame: Frame) =>
-        frame.nodes.flatMap((node) => node.cells)
+      const cells = (frame: Frame) => frame.nodes.flatMap((node) => node.cells)
       assert.deepStrictEqual(cells(frames[9]), cells(frames[7]))
     }))
 })

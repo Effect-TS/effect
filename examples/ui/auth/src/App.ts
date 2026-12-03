@@ -29,7 +29,8 @@ const guard = (route: AppRoute, session: Option.Option<Session>): AppModel =>
       })
   })
 
-const redirected = (model: AppModel, route: AppRoute) => model.route._tag !== route._tag
+const redirected = (model: AppModel, route: AppRoute) =>
+  model.route._tag !== route._tag
 
 const AppProps = Schema.Struct({
   route: AppRoute,
@@ -65,7 +66,8 @@ export class SaveSession extends Command.Service<SaveSession>()(
       store.set(session).pipe(
         Effect.match({
           onSuccess: () => Component.noop,
-          onFailure: (error) => AppMessage.FailedSaveSession({ error: error.message })
+          onFailure: (error) =>
+            AppMessage.FailedSaveSession({ error: error.message })
         })
       )
     )
@@ -81,7 +83,8 @@ export class ClearSession extends Command.Service<ClearSession>()(
       store.remove.pipe(
         Effect.match({
           onSuccess: () => Component.noop,
-          onFailure: (error) => AppMessage.FailedClearSession({ error: error.message })
+          onFailure: (error) =>
+            AppMessage.FailedClearSession({ error: error.message })
         })
       )
     )
@@ -92,13 +95,16 @@ export class LogError extends Command.Service<LogError>()(
   "auth/LogError",
   { args: { entries: Schema.Array(Schema.String) } }
 ) {
-  static readonly layer = this.toLayer(({ entries }) => Console.error(...entries))
+  static readonly layer = this.toLayer(({ entries }) =>
+    Console.error(...entries)
+  )
 }
 
 const AppNavigation = Router.navigable(AppRoute)
 
 // The guard's route is a runtime value, so it uses `Router.replace`.
-const redirectTo = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop)
+const redirectTo = (route: AppRoute) =>
+  Router.replace(AppRoute, route).pipe(Command.asNoop)
 
 export const AppNoDeps = Html.component({
   name: "App",
@@ -143,9 +149,11 @@ export const AppNoDeps = Html.component({
           .pipe(Command.asNoop)
       ),
 
-    FailedSaveSession: ($, { error }) => $.run(LogError.make({ entries: ["Failed to save session:", error] })),
+    FailedSaveSession: ($, { error }) =>
+      $.run(LogError.make({ entries: ["Failed to save session:", error] })),
 
-    FailedClearSession: ($, { error }) => $.run(LogError.make({ entries: ["Failed to clear session:", error] }))
+    FailedClearSession: ($, { error }) =>
+      $.run(LogError.make({ entries: ["Failed to clear session:", error] }))
   },
 
   subscriptions: ({ model }) => [

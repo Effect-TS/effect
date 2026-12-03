@@ -49,8 +49,7 @@ const AddToCart = Html.component({
   update: {
     // Sends the Message to the nearest CartProvider above. Sending
     // needs no reads entry.
-    ClickedAdd: ($) =>
-      $.send(CartProvider, CartMessage.RequestedAddItem())
+    ClickedAdd: ($) => $.send(CartProvider, CartMessage.RequestedAddItem())
   },
   view: (h) =>
     h.button

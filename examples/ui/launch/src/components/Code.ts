@@ -142,10 +142,7 @@ export const CodeWindow = Html.component({
               collapsible.root(h.div).children(
                 collapsible.trigger(
                   h.button
-                    .attr(
-                      "aria-label",
-                      `${fold.label} body, ${count(fold)}`
-                    )
+                    .attr("aria-label", `${fold.label} body, ${count(fold)}`)
                     .style({
                       "--indent": `${indent(lines[fold.start])}ch`
                     })
@@ -241,9 +238,7 @@ export const CodePreview = Html.component({
         // At the top of the window, above its file name.
         h.span
           .ref(Top)
-          .class(
-            "absolute top-0 scroll-mt-[calc(var(--nav-bar)+1rem)]"
-          ),
+          .class("absolute top-0 scroll-mt-[calc(var(--nav-bar)+1rem)]"),
         start > 0 &&
           Collapsible(h, {
             key: "imports",

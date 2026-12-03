@@ -45,7 +45,9 @@ export const SettingsPage = <M>(h: Html.H<M>, options: {
             .class("text-xl font-semibold text-gray-800 mb-4")
             .children("Actions"),
           Button(h, { onPress: options.onSignOut })
-            .class("px-6 py-3 bg-red-500 text-white font-medium rounded-lg hover:bg-red-600 transition cursor-pointer")
+            .class(
+              "px-6 py-3 bg-red-500 text-white font-medium rounded-lg hover:bg-red-600 transition cursor-pointer"
+            )
             .children("Sign Out")
         )
     )

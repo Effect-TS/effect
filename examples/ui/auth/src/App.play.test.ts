@@ -25,7 +25,8 @@ const AppTest = (url: string) =>
 
 const storedSession = SessionStore.use((store) => store.get)
 
-const storeSession = (session: Session) => SessionStore.use((store) => store.set(session))
+const storeSession = (session: Session) =>
+  SessionStore.use((store) => store.set(session))
 
 const currentUrl = Effect.map(Router.Router, (router) => router.location().url)
 

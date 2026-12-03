@@ -265,5 +265,4 @@ export const record = <
     return frames
   })
 
-export const formatMs = (ms: number) =>
-  `${ms.toLocaleString("en-US")} ms`
+export const formatMs = (ms: number) => `${ms.toLocaleString("en-US")} ms`

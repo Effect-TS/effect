@@ -45,8 +45,7 @@ describe("declaration", () => {
 
 describe("withImports", () => {
   it("keeps only the imports and specifiers referenced in the excerpt", () => {
-    const file =
-      `import { assert, describe, it } from "@effect/vitest"
+    const file = `import { assert, describe, it } from "@effect/vitest"
 import { Counter } from "./Counter.ts"
 import { Counter as Unused } from "./Other.ts"
 

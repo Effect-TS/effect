@@ -50,9 +50,7 @@ export const LauncherPointer = <M>(
                       class: "launcher-pointer-head",
                       viewBox: "0 0 26 15"
                     })
-                    .children(
-                      h.path.attr("d", "M 1 1 L 13 15 L 25 1")
-                    )
+                    .children(h.path.attr("d", "M 1 1 L 13 15 L 25 1"))
                 )
             )
         ),

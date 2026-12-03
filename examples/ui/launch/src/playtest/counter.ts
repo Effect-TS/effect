@@ -86,9 +86,7 @@ export const run: Effect.Effect<ReadonlyArray<Frame>> = record({
       {
         part: "command",
         label: "DelayReset",
-        value: pending.some((command) =>
-            command.name === "DelayReset"
-          )
+        value: pending.some((command) => command.name === "DelayReset")
           ? "Running"
           : "Not running"
       }

@@ -85,10 +85,7 @@ export const Segmented = <M, A extends string>(
               group.radio({
                 element: h.button
                   .key(item)
-                  .class(
-                    segment,
-                    options.mono === false && "font-sans"
-                  ),
+                  .class(segment, options.mono === false && "font-sans"),
                 value: item
               }).children(options.text?.(item) ?? item)
             )

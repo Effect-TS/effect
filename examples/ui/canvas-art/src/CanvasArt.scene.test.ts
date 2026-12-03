@@ -3,7 +3,13 @@ import { Effect } from "effect"
 import { Canvas } from "effect/ui/html"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
-import { CANVAS_HEIGHT, CANVAS_WIDTH, CanvasArt, CanvasArtMessage, GenerateBall } from "./CanvasArt.ts"
+import {
+  CANVAS_HEIGHT,
+  CANVAS_WIDTH,
+  CanvasArt,
+  CanvasArtMessage,
+  GenerateBall
+} from "./CanvasArt.ts"
 
 const background = Canvas.Rect({
   x: 0,

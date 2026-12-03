@@ -85,7 +85,8 @@ const ChatDemoNoDeps = Html.component({
             scrollTo: { target: VirtualListScrollTarget.End() }
           },
           onEmit: {
-            Scrolled: ({ first }) => first < 20 ? ChatMessage.ApproachedStart() : undefined
+            Scrolled: ({ first }) =>
+              first < 20 ? ChatMessage.ApproachedStart() : undefined
           },
           view: (virtualList) =>
             virtualList.viewport(

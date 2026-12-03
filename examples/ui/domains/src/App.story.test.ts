@@ -7,7 +7,8 @@ import { Story } from "effect/ui/testing"
 import { AppMessage, AppNoDeps } from "./App.ts"
 import { AppRoute } from "./routes.ts"
 
-const search = (q?: string) => AppRoute.Search({ search: q === undefined ? {} : { q } })
+const search = (q?: string) =>
+  AppRoute.Search({ search: q === undefined ? {} : { q } })
 const top = (label: string) => searchSample({ label, ...topRange })
 const firstPage = (label: string) => ({ label, ...rangeOfPage(0) })
 

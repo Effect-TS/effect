@@ -40,7 +40,9 @@ export const HeaderDemo = Html.component({
             .attr("style", `height:${model.tall ? 600 : 100}px`)
             .children(
               h.h1.children("Rows under a header"),
-              h.p.children("Scroll down, then grow the header without scrolling.")
+              h.p.children(
+                "Scroll down, then grow the header without scrolling."
+              )
             )
           const list = virtualList.list(h.ul.class("rows")).children(
             virtualList.items.map((index) =>

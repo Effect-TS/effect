@@ -26,7 +26,10 @@ const NavLink = LoggedInDef.fragment(
       h.a
         .attr("href", LoggedInRoute[tag].href())
         .attr("aria-current", active ? "page" : undefined)
-        .class("hover:bg-blue-600 font-medium px-3 py-1 rounded transition", active && "bg-blue-700/50")
+        .class(
+          "hover:bg-blue-600 font-medium px-3 py-1 rounded transition",
+          active && "bg-blue-700/50"
+        )
         .children(tag)
     )
   }

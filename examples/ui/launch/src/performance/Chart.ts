@@ -145,9 +145,7 @@ const Full = <M>(
     })
     .children(
       h.table
-        .class(
-          "w-full min-w-160 border-collapse text-[0.8125rem] tabular-nums"
-        )
+        .class("w-full min-w-160 border-collapse text-[0.8125rem] tabular-nums")
         .children(
           h.caption
             .class("pb-3 text-start text-[0.9375rem] font-semibold")
@@ -176,9 +174,7 @@ const Full = <M>(
             rows.map((row) =>
               h.tr
                 .key(row.benchmark)
-                .class(
-                  "not-first:*:border-t not-first:*:border-border"
-                )
+                .class("not-first:*:border-t not-first:*:border-border")
                 .children(
                   Label(h, row),
                   columns.map((framework) =>
@@ -213,8 +209,7 @@ export const AllResults = Html.component({
     Collapsible(h, {
       props: { open: model.isOpen, hiddenUntilFound: true },
       onEmit: {
-        Toggled: ({ open }) =>
-          AllResultsMessage.ToggledResults({ open }),
+        Toggled: ({ open }) => AllResultsMessage.ToggledResults({ open }),
         Settled: () => undefined
       },
       view: (collapsible) =>
