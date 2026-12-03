@@ -652,7 +652,7 @@ export const identity = (entry: Meta | Link | JsonLd): string => {
 
 /**
  * The attributes of a meta or link tag, in a stable order, without the
- * marker.
+ * marker. A link's `nonce` and event attributes are left out.
  *
  * @stability unstable
  * @category utils

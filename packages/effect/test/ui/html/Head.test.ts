@@ -69,6 +69,41 @@ describe("BrowserHost head", { concurrent: false }, () => {
     }
   })
 
+  it("omits link event attributes, nonce and non-data document attributes in serialization and adoption", async () => {
+    const stylesheet = { rel: "stylesheet", href: "/theme.css", onLoad: "alert(1)", NONCE: "n" }
+    const entries = [
+      HtmlHead.link(stylesheet),
+      HtmlHead.reduce((below) => ({
+        ...below,
+        html: { ...below.html, data: { ...below.html.data, "data-theme": "dark", title: "x", "data-": "x" } },
+        body: { ...below.body, data: { ...below.body.data, "data-theme": "dark", title: "x", "data-": "x" } }
+      }))
+    ]
+    const rendered = await render(entries)
+    expect(rendered.head).toBe("<link rel=\"stylesheet\" href=\"/theme.css\" data-eui>")
+    expect(rendered.htmlAttributes).toBe("data-theme=\"dark\" data-eui=\"data-theme\"")
+    expect(rendered.bodyAttributes).toBe(rendered.htmlAttributes)
+    for (const hydrate of [false, true]) {
+      const target = new DOMParser().parseFromString(
+        hydrate
+          ? `<html ${rendered.htmlAttributes}><head>${rendered.head}</head><body ${rendered.bodyAttributes}></body></html>`
+          : "<html><head></head><body></body></html>",
+        "text/html"
+      )
+      const before = target.head.firstElementChild
+      const host = BrowserHost.makeHost(target, { warn: () => {} })
+      hosts.push(host)
+      host.head!(HtmlHead.merge({ entries, children: [] }))
+      const link = target.head.querySelector("link")!
+      if (hydrate) expect(link).toBe(before)
+      expect(link.getAttributeNames()).toEqual(["rel", "href", "data-eui"])
+      for (const element of [target.documentElement, target.body]) {
+        expect(element.getAttributeNames()).toEqual(["data-theme", "data-eui"])
+        expect(element.getAttribute("data-eui")).toBe("data-theme")
+      }
+    }
+  })
+
   it("validates head tag and document data names before serialization, adoption and updates", async () => {
     const unsafe = [
       "x onclick",
