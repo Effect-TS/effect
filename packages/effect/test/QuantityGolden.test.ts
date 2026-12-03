@@ -2,6 +2,7 @@
 // read and quantities written by named codecs over the SI vocabulary, with their exact expectations
 import { describe, it } from "@effect/vitest"
 import { assertTrue, deepStrictEqual } from "@effect/vitest/utils"
+import type { BigDecimal } from "effect"
 import { Dimension, Quantity, QuantitySI, Result } from "effect"
 import { readdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -180,6 +181,99 @@ describe("Quantity against the units-golden dataset", () => {
         got = merged(a, b) === merged(b, a) ? merged(a, b) : "order-dependent"
       }
       if (got !== c.expect) wrong.push(`${c.about}: ${got}, want ${c.expect}`)
+    }
+    assertTrue(lines.length > 0)
+    deepStrictEqual(wrong, [])
+  })
+
+  it("computes every operation of cases/operations.jsonl exactly, or refuses it by meaning", () => {
+    const plain = codecs.get("plain")!
+    const read = (t: string): any => Quantity.decodeUnsafe(t, plain)
+    const valueOf = (x: Quantity.Quantity) => ({
+      dimension: Dimension.format(x.unit.dimension) || "1",
+      value: exact(x)
+    })
+    // A dimensionless decimal's exact value, as the dataset writes values
+    const decimalOf = (d: BigDecimal.BigDecimal) => {
+      let n = d.value
+      let m = 1n
+      if (d.scale >= 0) m = 10n ** BigInt(d.scale)
+      else n *= 10n ** BigInt(-d.scale)
+      const g = gcd(n, m) || 1n
+      return { dimension: "1", value: m / g === 1n ? `${n / g}` : `${n / g}/${m / g}` }
+    }
+    const outcome = <A>(r: Quantity.Outcome<A>, f: (a: A) => unknown): unknown => Quantity.isDefined(r) ? f(r) : r
+    const shares = (r: Quantity.Outcome<ReadonlyArray<Quantity.Quantity>>) => outcome(r, (l) => l.map(valueOf))
+    const sameDimension = (a: Quantity.Quantity, b: Quantity.Quantity) =>
+      Dimension.equals(a.unit.dimension, b.unit.dimension)
+    // Every order of a list
+    const orders = <A>(xs: ReadonlyArray<A>): Array<Array<A>> =>
+      xs.length === 0 ?
+        [[]] :
+        orders(xs.slice(1)).flatMap((p) =>
+          Array.from({ length: p.length + 1 }, (_, i) => [...p.slice(0, i), xs[0], ...p.slice(i)])
+        )
+    // An operation case's outcome: `refused` across dimensions, where the types refuse the operation
+    const operate = (c: any): unknown => {
+      const xs = c.args.map(read)
+      const [a, b] = xs
+      if (
+        ["sum", "subtract", "compare", "min", "max", "ratio", "round", "allocate", "split", "sumAll"].includes(c.op)
+      ) {
+        if (!xs.every((x: Quantity.Quantity) => sameDimension(x, a))) return "refused"
+      }
+      const unit = c.unit === undefined ? undefined : read(`1 ${c.unit}`).unit
+      if (unit !== undefined && !Dimension.equals(unit.dimension, a.unit.dimension)) return "refused"
+      switch (c.op) {
+        case "sum":
+          return valueOf(Quantity.sum(a, b))
+        case "subtract":
+          return valueOf(Quantity.subtract(a, b))
+        case "multiply":
+          return valueOf(Quantity.multiply(a, b))
+        case "divide":
+          return outcome(Quantity.divide(a, b), valueOf)
+        case "convert":
+          return outcome(Quantity.convert(a, unit), valueOf)
+        case "convertRounded":
+          return outcome(Quantity.convertRounded(a, unit, { scale: c.scale, mode: c.mode }), valueOf)
+        case "compare":
+          return Quantity.Order(a, b)
+        case "min":
+          return valueOf(Quantity.min(a, b))
+        case "max":
+          return valueOf(Quantity.max(a, b))
+        case "ratio":
+          return outcome(Quantity.ratio(a, b), decimalOf)
+        case "pow":
+          return outcome((Quantity.pow as any)(a, c.n), valueOf)
+        case "round":
+          return outcome(Quantity.round(a, { quantum: b, mode: c.mode }), valueOf)
+        case "allocate":
+          return shares(Quantity.allocate(a, { ratios: c.ratios, quantum: b }))
+        case "split":
+          return shares(Quantity.split(a, { parts: c.parts, quantum: b }))
+        case "sumAll": {
+          // the total in every order of the terms: one value, or `order-dependent`
+          const totals = orders(xs).map((o) => JSON.stringify(valueOf(Quantity.sumAll(o as any))))
+          return totals.every((t) => t === totals[0]) ? JSON.parse(totals[0]) : "order-dependent"
+        }
+      }
+      return `unknown operation ${c.op}`
+    }
+    const lines = readFileSync(join(root, "cases", "operations.jsonl"), "utf8").split("\n").filter((l) => l !== "")
+    const wrong: Array<string> = []
+    for (const line of lines) {
+      const c = JSON.parse(line)
+      let got: unknown
+      try {
+        got = operate(c)
+      } catch (e) {
+        got = `threw ${String(e)}`
+      }
+      if (JSON.stringify(got) !== JSON.stringify(c.expect)) {
+        wrong.push(`${c.about}: ${JSON.stringify(got)}, want ${JSON.stringify(c.expect)}`)
+      }
     }
     assertTrue(lines.length > 0)
     deepStrictEqual(wrong, [])
