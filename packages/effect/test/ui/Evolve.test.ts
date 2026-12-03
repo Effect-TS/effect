@@ -115,4 +115,18 @@ describe("evolve", () => {
       }
     )
   })
+
+  it("copies fields built elsewhere as own data, __proto__ included", () => {
+    const self = { name: "guest", tags: ["a"] }
+    const out: any = UiStruct.evolve(self, JSON.parse(`{"nmae":"Ada","__proto__":{"admin":true}}`))
+    assert.strictEqual(Object.getPrototypeOf(out), Object.prototype)
+    assert.deepStrictEqual(Object.getOwnPropertyDescriptor(out, "__proto__"), {
+      value: { admin: true },
+      writable: true,
+      enumerable: true,
+      configurable: true
+    })
+    assert.strictEqual(out.nmae, "Ada")
+    assert.strictEqual(out.tags, self.tags)
+  })
 })
