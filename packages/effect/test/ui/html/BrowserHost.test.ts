@@ -1178,6 +1178,64 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(seen).toEqual([false, false, false, false])
       }).pipe(Effect.scoped))
 
+    it.effect("an element alike the three before it but for the order of its attribute writes gets the attribute its own writes give", () =>
+      Effect.gen(function*() {
+        // `TITLE` and `title` set one HTML attribute, so the later write wins.
+        const Rows = Html.component({
+          name: "AttributeOrder",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) =>
+            h.section(
+              h.div.attr("TITLE", "A").attr("title", "B"),
+              h.div.attr("TITLE", "A").attr("title", "B"),
+              h.div.attr("TITLE", "A").attr("title", "B"),
+              h.div.attr("title", "B").attr("TITLE", "A")
+            )
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Rows, {}, app)
+        expect([...app.querySelectorAll("div")].map((div) => div.title)).toEqual(["B", "B", "B", "A"])
+      }).pipe(Effect.scoped))
+
+    it.effect("rows built alike under a custom parent that marks its first child as it is inserted don't take the mark", () =>
+      Effect.gen(function*() {
+        if (customElements.get("x-marks-first") === undefined) {
+          customElements.define(
+            "x-marks-first",
+            class extends HTMLElement {
+              override insertBefore<T extends Node>(node: T, before: Node | null): T {
+                super.insertBefore(node, before)
+                if (this.firstChild === (node as Node)) (node as unknown as Element).setAttribute("data-first", "")
+                return node
+              }
+            }
+          )
+        }
+        const Rows = Html.component({
+          name: "MarkedRows",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.el("x-marks-first").children(["a", "b", "c", "d", "e"].map((row) => h.p(h.span(row))))
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Rows, {}, app)
+        expect([...app.querySelectorAll("p")].map((p) => p.hasAttribute("data-first"))).toEqual([
+          true,
+          false,
+          false,
+          false,
+          false
+        ])
+        expect(app.textContent).toBe("abcde")
+      }).pipe(Effect.scoped))
+
     it.effect("an element's only child keeps its node until its key or its tag changes", () =>
       Effect.gen(function*() {
         // The rows are the child's tag, its key and its text.

@@ -834,8 +834,7 @@ export const makeHost = (
       return element
     },
     form,
-    shape: (node, view) => copyable(view) ? node.cloneNode(true) : undefined,
-    clone: (shape, parent) => fits(parent!, shape) ? shape.cloneNode(true) : undefined,
+    clone: (node, parent, view) => (view ? copyable(view) : fits(parent!, node)) ? node.cloneNode(true) : undefined,
     firstOf: (node) => node.firstChild!,
     createText: (text) => document.createTextNode(text),
     setText(node, text) {

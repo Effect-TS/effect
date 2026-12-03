@@ -2203,11 +2203,8 @@ export class Lazies {
     // When most go, the rest move to a new Map: a Map keeps its size after deletes.
     if (this.used * 4 <= entries.size) {
       const kept = new Map<unknown, LazyEntry>()
-      // None used, as when a list is cleared, keeps none: no need to look.
-      if (this.used > 0) {
-        for (const [key, entry] of entries) {
-          if (entry.round === round) kept.set(key, entry)
-        }
+      for (const [key, entry] of entries) {
+        if (entry.round === round) kept.set(key, entry)
       }
       this.entries = kept
       return
