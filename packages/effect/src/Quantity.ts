@@ -5854,10 +5854,10 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
     // `1000 m`, which would be written `1 km` once read back; an amount rounded to zero goes to the base unit
     // A precision counts decimals of the unit written, so another unit rounds anew: chosen again until the unit
     // is the compact unit of its own rounded amount (6.05 mm to tens is 10 mm, then 0.605 cm to tens is 0 cm, then 0 m)
-    if (choice === "compact") {
-      const precision = precisionFor(notation, chosen.dimension)
+    const precision = choice === "compact" ? precisionFor(notation, chosen.dimension) : undefined
+    if (precision !== undefined) {
       // At most two steps: a compact amount is at least one, and stays so rounded to a scale of zero or more
-      for (let step = 0; precision !== undefined && step < 3; step++) {
+      for (let step = 0; step < 3; step++) {
         const rounded = unchecked(
           chosen,
           roundedIn(self, chosen as UnitImpl, precision.scale, precision.mode),

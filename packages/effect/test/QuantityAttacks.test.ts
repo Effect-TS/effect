@@ -194,7 +194,9 @@ describe("Quantity under attack, round 3", () => {
 describe("Quantity under attack, round 4", () => {
   const L = Quantity.vocabulary({ L: { m: 0, km: 3, ft: "0.3048", mi: "1609.344" }, T: { s: 0 } })
   const unit = (s: string) => Result.getOrThrow(Quantity.parseUnit(s, L))
-  const q = (amount: BigDecimal.BigDecimal, s: string) => Quantity.make(amount, unit(s))
+  // Lengths, their dimension known at compile time
+  const q = (amount: BigDecimal.BigDecimal, s: string) =>
+    Result.getOrThrow(Quantity.refine(Quantity.make(amount, unit(s)), Dimension.make("L")))
   const one = q(BigDecimal.fromBigInt(1n), "m")
 
   it("split refuses more parts than a result can hold, instead of exhausting memory", () => {
@@ -218,13 +220,18 @@ describe("Quantity under attack, round 4", () => {
 
   it("convertRounded refuses a rounding scale past the digits it can align, whatever its sign", () => {
     for (const scale of [1_000_001, -1_000_001, 9e15]) {
-      const r = Result.try(() => Quantity.convertRounded(one, unit("km"), { scale, mode: "floor" }))
+      const r = Result.try(() =>
+        Quantity.convertRounded(one, Result.getOrThrow(Quantity.refineUnit(unit("km"), Dimension.make("L"))), {
+          scale,
+          mode: "floor"
+        })
+      )
       assertTrue(Result.isFailure(r) && Quantity.isQuantityError(r.failure), `${scale}`)
     }
   })
 
   it("bound checks fail quantities of another dimension than the bound's", () => {
-    const seconds = q(BigDecimal.fromBigInt(5n), "s")
+    const seconds = Quantity.make(BigDecimal.fromBigInt(5n), unit("s"))
     for (
       const check of [
         Schema.isGreaterThanQuantity(one),
@@ -254,7 +261,9 @@ describe("Quantity under attack, round 4", () => {
 describe("Quantity under attack, round 5", () => {
   const L = Quantity.vocabulary({ m: { km: 3, mm: -3 }, N: { kN: 3 }, J: { kWh: "3600000" } })
   const unit = (s: string) => Result.getOrThrow(Quantity.parseUnit(s, L))
-  const q = (amount: string, s: string) => Quantity.make(BigDecimal.fromStringUnsafe(amount), unit(s))
+  // Lengths, their dimension known at compile time
+  const q = (amount: string, s: string) =>
+    Result.getOrThrow(Quantity.refine(Quantity.make(BigDecimal.fromStringUnsafe(amount), unit(s)), Dimension.make("m")))
 
   it("schema amounts are written only when they read back", () => {
     const schema = Schema.QuantityFromAmount(unit("m"))
@@ -268,7 +277,7 @@ describe("Quantity under attack, round 5", () => {
     assertTrue(Quantity.isDefined(r))
     if (Quantity.isDefined(r)) {
       fast("format", () => Quantity.format(r))
-      fast("sum", () => Quantity.sum(r, r))
+      fast("twice", () => Quantity.times(r, 2))
     }
     const huge = Quantity.make(BigDecimal.make(10n ** 100000n, 0), unit("m"))
     fast("format of a long amount", () => Quantity.format(huge))
@@ -354,7 +363,7 @@ describe("Quantity under attack, round 9", () => {
 describe("Quantity under attack, round 10", () => {
   const k = Quantity.makeUnit(Dimension.make("K"))
   it("zero aligns at once with an amount in a unit far from its own", () => {
-    const far = Quantity.make(BigDecimal.make(1n, 0), Quantity.makeUnit(Dimension.make("K"), Quantity.toScale(1e9)))
+    const far = Quantity.make(BigDecimal.make(1n, 0), Quantity.makeUnit(Dimension.make("K"), 1_000_000_000))
     const zero = Quantity.make(BigDecimal.make(0n, 0), k)
     assertTrue(Quantity.equals(Quantity.sum(far, zero), far))
   })
