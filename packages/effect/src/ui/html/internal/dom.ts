@@ -28,6 +28,13 @@ export const fits = (parent: globalThis.Node, node: globalThis.Node): boolean =>
   ((node as globalThis.Element).localName === "svg" || inSvg(parent)) ===
     ((node as globalThis.Element).namespaceURI === SVG)
 
+// A copy is the same as building only if building runs nothing but node writes: a custom element's
+// constructor and callbacks would run in another order, and a form is registered as it is made. Read
+// from the view, as a form's named controls shadow its DOM methods.
+const copyable = (view: View.Node<any, any>): boolean =>
+  view._tag !== "Element" ||
+  !isCustomTag(view.tag) && view.tag.toLowerCase() !== "form" && view.children.every(copyable)
+
 /** @internal */
 export const attributeOf = (
   element: globalThis.Element,
@@ -785,6 +792,8 @@ export const makeHost = (
     }
   }
 
+  let inert: Document | undefined
+
   const form = (node: globalThis.Node) => {
     forms.add(node)
     listen("submit")
@@ -826,18 +835,12 @@ export const makeHost = (
       return element
     },
     form,
-    // A copy is the same as building only if building runs nothing: a custom element's constructor and
-    // callbacks would run in another order, and a form is registered as it is made.
-    shape(node) {
-      for (const element of [node as globalThis.Element, ...(node as globalThis.Element).querySelectorAll("*")]) {
-        if (
-          isCustomTag(element.localName) || element.localName === "form" ||
-          element.hasAttribute("is")
-        ) return
-      }
-      return node.cloneNode(true)
-    },
-    clone: (shape, parent) => fits(parent!, shape) ? shape.cloneNode(true) : undefined,
+    // The copy is made in a document of its own, where nothing in it loads, such as an audio's source.
+    shape: (node, view) =>
+      copyable(view)
+        ? (inert ??= document.implementation.createHTMLDocument()).importNode(node, true)
+        : undefined,
+    clone: (shape, parent) => fits(parent!, shape) ? document.importNode(shape, true) : undefined,
     firstOf: (node) => node.firstChild!,
     createText: (text) => document.createTextNode(text),
     setText(node, text) {

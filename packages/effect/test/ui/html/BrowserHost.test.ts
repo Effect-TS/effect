@@ -1072,8 +1072,8 @@ describe("BrowserHost", { concurrent: false }, () => {
                   h.span.attr("aria-hidden", "true")
                 )
               )),
-              // An svg link alike the last two links before it is still made in the svg namespace.
-              h.p(h.a.class("x"), h.a.class("x")),
+              // An svg link alike the last three links before it is still made in the svg namespace.
+              h.p(h.a.class("x"), h.a.class("x"), h.a.class("x")),
               h.svg(h.el("a").attr("class", "x"))
             )
         })
@@ -1097,6 +1097,27 @@ describe("BrowserHost", { concurrent: false }, () => {
         list.querySelectorAll("a")[4]!.click()
         yield* tick
         expect(app.querySelector("p")!.textContent).toBe("f")
+      }).pipe(Effect.scoped))
+
+    it.effect("forms built alike are each made, even with a control named after a DOM method", () =>
+      Effect.gen(function*() {
+        const Forms = Html.component({
+          name: "AlikeForms",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) => h.div(["a", "b", "c", "d"].map((row) => h.form(h.input.attr("name", "querySelectorAll"), row)))
+        })
+        // In a browser, the control shadows the form's method. happy-dom doesn't, so the method goes here.
+        const method = Object.getOwnPropertyDescriptor(Element.prototype, "querySelectorAll")!
+        Object.defineProperty(HTMLFormElement.prototype, "querySelectorAll", { configurable: true, value: undefined })
+        yield* Effect.addFinalizer(() => Effect.sync(() => delete (HTMLFormElement.prototype as any).querySelectorAll))
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Forms, {}, app)
+        expect(method.value.call(app, "form").length).toBe(4)
+        expect(app.textContent).toBe("abcd")
       }).pipe(Effect.scoped))
 
     it.effect("custom elements in rows built alike are each made, so their constructors run before their attributes are set", () =>
