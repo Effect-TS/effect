@@ -3321,13 +3321,32 @@ class QuantityImpl extends internal.Value {
   }
 }
 
-// Every quantity is made here: its amount's exponent within ±2^50, so that the sum or difference of two
-// exponents, a unit's scale added, or a carry stays a safe integer, and every quantity can be written
+// Every quantity is made here, its value's exponent within ±2^50: the exponent of its normal form in the base unit
+// (`exponent + scale`, plus the trailing zeros of the digits times the unit's numerator), so that equal values,
+// however written, are made or refused alike, and sums of exponents stay safe integers
 const unchecked = <D extends Exponents>(unit: Unit<D>, digits: Digits, exponent: number): Quantity<D> => {
-  if (exponent > maximumExponent || exponent < -maximumExponent) {
-    throw new QuantityError({ message: `an amount's exponent past ±${maximumExponent}` })
-  }
+  const k = exponent + unit.scale
+  // Far inside the bound no count of trailing zeros can reach it: the normal form is only worked out near it
+  if (k > halfExponent || k < -halfExponent) checkValueExponent(unit as unknown as UnitImpl, digits, exponent, k)
   return new QuantityImpl(unit, digits, exponent) as any
+}
+
+const halfExponent = 2 ** 49
+
+const checkValueExponent = (unit: UnitImpl, digits: Digits, exponent: number, k: number): void => {
+  // Zero has no magnitude: its exponent is only kept a safe integer
+  if (signDigits(digits) === 0) {
+    if (Math.abs(exponent) <= 2 * maximumExponent) return
+  } else if (Math.abs(k + trailingZeros(multiplyDigits(digits, unit.numerator))) <= maximumExponent) return
+  throw new QuantityError({ message: `a value's exponent past ±${maximumExponent}` })
+}
+
+// The trailing zeros of nonzero digits, counted in their decimal text once
+const trailingZeros = (d: Digits): number => {
+  const text = String(d)
+  let end = text.length
+  while (end > 1 && text.charCodeAt(end - 1) === 48) end--
+  return text.length - end
 }
 
 // Compares `self` with `that`, both read at their exponents in units of one dimension

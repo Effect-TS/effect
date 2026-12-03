@@ -483,3 +483,37 @@ describe("Quantity under attack, round 13", () => {
     }
   })
 })
+
+describe("Quantity under attack, round 14", () => {
+  it("equal values are made or refused alike, however their digits and units write them", () => {
+    const m = Quantity.makeUnit(Dimension.make("m"))
+    const km = Quantity.makeUnit(Dimension.make("m"), 3)
+    const L = 2 ** 50
+    const fate = (f: () => unknown): string => {
+      try {
+        f()
+        return "made"
+      } catch (e) {
+        return Quantity.isQuantityError(e) ? "refused" : "untyped"
+      }
+    }
+    const edge = Quantity.make(BigDecimal.make(1n, -L), m)
+    // 10^(L+1) m, written four ways: refused alike
+    for (
+      const f of [
+        () => Quantity.make(BigDecimal.make(1n, -(L + 1)), m),
+        () => Quantity.make(BigDecimal.make(10n, -L), m),
+        () => Quantity.times(edge, 10),
+        () => Quantity.make(BigDecimal.make(1n, -(L - 2)), km)
+      ]
+    ) assertTrue(fate(f) === "refused")
+    // 10^L m, written three ways: made alike
+    for (
+      const f of [
+        () => edge,
+        () => Quantity.make(BigDecimal.make(1000n, -(L - 3)), m),
+        () => Quantity.make(BigDecimal.make(1n, -(L - 3)), km)
+      ]
+    ) assertTrue(fate(f) === "made")
+  })
+})
