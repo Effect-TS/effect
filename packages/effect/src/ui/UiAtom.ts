@@ -469,8 +469,7 @@ const keyFor = (
   }
 }
 
-// Just enough of an instance for sharedRun: a provider with no reads whose shares is the Atom's value.
-// Its subscription closes, and `providers` drops it, when its last reader leaves.
+// The synthetic provider stays subscribed until its last reader leaves.
 const providerIn = (
   name: string,
   tree: Kernel.Tree,

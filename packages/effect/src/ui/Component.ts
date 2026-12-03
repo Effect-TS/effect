@@ -307,9 +307,7 @@ export interface Send {
 }
 
 /**
- * What `$.send` takes for a provider that receives `Rcv`: one of those
- * messages. A provider whose `Rcv` is `unknown` or `any` takes nothing: a
- * message checked against it would be checked against nothing.
+ * Rejects `unknown` and `any`, which cannot validate a message sent to a provider.
  */
 type SendMessage<Rcv> = unknown extends Rcv ? never : Rcv
 
@@ -332,13 +330,7 @@ export const SharedTypeId = "~effect/ui/Component/Shared" as const
 export type SharedTypeId = typeof SharedTypeId
 
 /**
- * The requirement that reading or sending to a provider of shared state puts
- * in a component's `R`: `Component.Shared<"Provider">`.
- *
- * **When to use**
- *
- * Use to name the requirement in an annotation, or to check that a
- * component needs a provider above it.
+ * Marks a component's requirement for a shared-state provider in its `R` type.
  *
  * **Details**
  *
@@ -463,9 +455,8 @@ export declare namespace Shared {
  * The provider adopts the key through `shares.key`. Reads and sends targeting
  * either the component or its key resolve to the same provider instance.
  *
- * `R` is what reading the key requires: `Shared<Name>`, a provider above,
- * unless the provider is outside the tree, as `UiAtom.share`'s needs only an
- * `AtomRegistry`.
+ * `R` describes the reader's requirements. It defaults to `Shared<Name>`;
+ * keys from `UiAtom.share` require `AtomRegistry` instead.
  *
  * @stability experimental
  * @category models
@@ -634,16 +625,14 @@ export const sharedKey: {
   }) satisfies SharedKey.Any
 
 /**
- * One entry of a reader's `reads` option: the provider, or the provider with what
- * else the reader declares about it.
+ * A `reads` entry naming a provider and configuring how the component reads it.
  *
  * **Details**
  *
- * `Provider` alone is short for `{ provider: Provider }`. With `optional: true` the
- * reader works with no provider above it: the read is `undefined` there, and the
- * reader carries no `Shared.Of<typeof Provider>`. `report` is what the reader
- * tells the provider, from its own Model and props, for a provider whose
- * `shares` has `collects`. Its third argument is the reader's `id`, the
+ * `Provider` alone is short for `{ provider: Provider }`. With `optional: true`,
+ * the read adds no `Shared.Of<typeof Provider>` requirement and yields `undefined`
+ * when the provider is missing. `report` derives a report from the reader's Model and props
+ * for a provider with `shares.collects`. Its third argument is the reader's `id`, the
  * same as `p.id` and `h.id`, so a report can name an element of the
  * reader, such as one the provider points at with `aria-controls`. `onChange`
  * returns a message for a new shared value, or `undefined` to send none.
@@ -651,9 +640,8 @@ export const sharedKey: {
  * have an `onChange`: `define` throws otherwise. `select` picks the member
  * of a key such as `UiAtom.family`'s.
  *
- * `provider: "self"` names the component being defined, which can't name
- * itself yet: an instance reads the nearest instance of its own kind above
- * it, as a nested menu or dialog reads the one it's in. Such an entry is
+ * `provider: "self"` reads the nearest ancestor of the same component,
+ * as a nested menu or dialog reads the one it's in. Such an entry is
  * `optional: true`, since the outermost instance has none above it, and the
  * component must share state itself. Its `update` sends to that instance
  * with `$.send("self", message)`.
@@ -2776,7 +2764,6 @@ type SelfReceives<SR> = {
     : never
 }[keyof SR]
 
-// A component that reads its own kind must be a provider itself.
 type SelfShares<SR, SV> = [ReadsSelf<SR>] extends [never] ? unknown
   : [SV] extends [never] ? {
       readonly "A component that reads its own kind must share state: add shares": never

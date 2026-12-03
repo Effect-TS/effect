@@ -11,7 +11,6 @@ import type * as Component from "../Component.ts"
 export interface Read {
   /** The local name `h.reads`, `p.reads` and `$.reads` read the provider under. */
   readonly name: string
-  /** The provider component or key, as `reads` names it. */
   readonly provider: Component.Shared.Provider
   /** What the runtime matches the provider by. */
   readonly key: Component.SharedKey.Any
@@ -100,11 +99,7 @@ export const values = (
   return out
 }
 
-/**
- * A provider's reports before any reader has reported.
- *
- * @internal
- */
+/** @internal */
 export const noReports: ReadonlyArray<never> = []
 
 const reportSchemas = new WeakMap<object, Schema.Codec<any, any>>()
@@ -121,11 +116,7 @@ export const reportsSchemaOf = (
   return schema
 }
 
-/**
- * What a provider shares, reading the providers above it through `lookup` and its readers' reports as `collected`.
- *
- * @internal
- */
+/** @internal */
 export const providerValue = (
   definition: Component.Definition.Any,
   model: unknown,

@@ -144,10 +144,8 @@ export interface Record<
    */
   readonly bound: () => ReadonlyArray<BoundInfo>
   /**
-   * What the component reports to each provider its `reads` lists with a
-   * `report`, by the name it lists the provider under, from the current Model
-   * and props. An optional provider with no value given is absent, and has no
-   * report.
+   * Reports derived from the current Model and props, keyed by local read name.
+   * Omits optional providers with no supplied value.
    */
   readonly reports: { readonly [name: string]: unknown }
 }
@@ -202,7 +200,7 @@ export type BoundExpected =
   | { readonly key?: string | undefined; readonly props?: unknown }
   | ReadonlyArray<string | { readonly key: string; readonly props?: unknown }>
 
-/** What `$.send` takes for a provider that receives `Rcv`: nothing when it takes any message. */
+/** Rejects `unknown` and `any`, which cannot validate a message sent to a provider. */
 type SendMessage<Rcv> = unknown extends Rcv ? never : Rcv
 
 /**
@@ -420,8 +418,7 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
     }
   ): this
   /**
-   * Sets the value `provider` shares with the component, in place of the one it
-   * would see otherwise.
+   * Overrides the value `provider` shares with the component.
    *
    * **Details**
    *
