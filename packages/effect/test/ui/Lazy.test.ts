@@ -5,7 +5,7 @@ import { Component, type MessageLog, Mount, Renderer, UiSchema } from "effect/ui
 import { HtmlServer } from "effect/ui/html"
 import { Locator, Scene, TestHost } from "effect/ui/testing"
 import { Frame } from "./fixtures/prefetch.ts"
-import { Tiny } from "./fixtures/vocabulary.ts"
+import { Tiny, type TinyField } from "./fixtures/vocabulary.ts"
 import { Dialog } from "./html/fixtures/headless.ts"
 
 const PageEvents = UiSchema.TaggedEnum({ Saved: { title: Schema.String } })
@@ -370,9 +370,9 @@ describe("Component.lazy", () => {
     const Probe = Mount.make(
       "Probe",
       { beforeCommit: true },
-      (node: TestHost.TestNode) =>
+      (node: TinyField) =>
         Effect.sync(() => {
-          placed.push(topOf(node))
+          placed.push(topOf(node as unknown as TestHost.TestNode))
         }).pipe(Effect.as(Component.noop))
     )
     const Field = Component.define({
