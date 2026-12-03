@@ -372,10 +372,8 @@ const ATTR_DB_OPERATION_NAME = "db.operation.name"
 export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) {
   const transactionService = options.transactionService ?? TransactionConnection(clientIdCounter++)
   const isTransaction = options.isTransaction
-  // The database can end a transaction by itself, as SQLite does on an
-  // `ON CONFLICT ROLLBACK` failure. A later statement would then autocommit.
   const endedByDatabase = (conn: Connection.Connection) => isTransaction !== undefined && !isTransaction(conn)
-  // Checks Effect's lifetime first: the connection of an ended transaction may already be closed.
+  // Check Effect's transaction lifetime before asking the driver: the connection may already be closed.
   const transactionConnection = (transaction: TransactionConnection.Service) =>
     hasEnded(afterCommitBuffers.get(transaction)) || endedByDatabase(transaction[0])
       ? transactionEnded
@@ -409,7 +407,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
     // Unlike the client's own, a provided statement isn't fixed, so it isn't prepared.
     begin: options.begin ??
       ((conn, statement) => statement === undefined ? control(conn, beginTransaction) : unprepared(conn, statement)),
-    // A SAVEPOINT outside a transaction would start one of its own.
+    // In SQLite, SAVEPOINT outside a transaction starts a new transaction.
     savepoint: (conn, id) => endedByDatabase(conn) ? transactionEnded : control(conn, savepoint(`effect_sql_${id}`)),
     releaseSavepoint: releaseSavepoint
       ? (conn, id) => cleanup(conn, releaseSavepoint(`effect_sql_${id}`))
