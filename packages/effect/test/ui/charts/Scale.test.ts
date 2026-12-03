@@ -76,6 +76,16 @@ describe("Scale", () => {
     assert.isTrue(low <= min && high >= max)
   })
 
+  it("handles a domain or range wider than the largest number", () => {
+    const wide = Scale.linear([0, 1], [-1e308, 1e308])
+    assert.deepStrictEqual([0, 0.5, 1].map(wide), [-1e308, 0, 1e308])
+    assert.deepStrictEqual([-1e308, 0, 1e308].map((position) => Scale.invert(wide, position)), [0, 0.5, 1])
+    assert.deepStrictEqual(Scale.ticks([-1e308, 1e308], 4), [-1e308, -5e307, 0, 5e307, 1e308])
+    assert.deepStrictEqual(Scale.ticks([0, Number.MAX_VALUE], 1), [0, 1e308])
+    // No finite round value lies past the largest number, so that end stays.
+    assert.deepStrictEqual(Scale.nice([1e308, Number.MAX_VALUE], 4), [1e308, Number.MAX_VALUE])
+  })
+
   it("extent skips values that aren't finite", () => {
     assert.deepStrictEqual(Scale.extent([3, NaN, -1, Infinity, 7]), [-1, 7])
     assert.deepStrictEqual(Scale.extent([{ v: 2 }, { v: 9 }], (d) => d.v), [2, 9])
@@ -93,6 +103,8 @@ describe("Scale", () => {
     // One band with no outer gap fills the range, as there's no neighbour to leave a gap for.
     const single = Scale.band(1, [0, 100], { inner: 0.5, outer: 0 })
     assert.deepStrictEqual([single(0), single.width], [0, 100])
+    const solid = Scale.band(1, [0, 100], { inner: 1, outer: 0 })
+    assert.deepStrictEqual([solid(0), solid.width], [0, 100])
   })
 
   it("nearest finds the closest sorted value", () => {

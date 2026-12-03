@@ -77,14 +77,24 @@ export interface Linear {
 export const linear = (domain: Interval, range: Interval): Linear => {
   const [d0, d1] = domain
   const [r0, r1] = range
-  const span = r1 - r0
-  let width = d1 - d0
-  // Dividing by the width, rather than multiplying by a slope, works for a
-  // domain too narrow for the slope to be a finite number. A zero-width domain
-  // maps to the middle, and a value that isn't finite still gives `NaN`, as
-  // `Infinity / Infinity` is `NaN`.
-  const origin = width ? r0 : (width = Infinity, (r0 + r1) / 2)
-  return Object.assign((value: number) => origin + (value - d0) / width * span, { domain, range })
+  // Halved when wider than the largest number: the domain on both sides of
+  // the fraction, and the range before it's doubled back.
+  const half = isFinite(d1 - d0) ? 1 : 0.5
+  const double = isFinite(r1 - r0) ? 1 : 2
+  const start = r0 / double
+  const end = r1 / double
+  const span = end - start
+  let width = d1 * half - d0 * half
+  // A zero-width domain maps to the middle, and a value that isn't finite
+  // still gives `NaN`, as `Infinity / Infinity` is `NaN`.
+  const offset = width ? 0 : (width = Infinity, 0.5)
+  return Object.assign((value: number) => {
+    // Dividing by the width, rather than multiplying by a slope, works for a
+    // domain too narrow for the slope to be finite.
+    const t = (value * half - d0 * half) / width + offset
+    // From the nearer end, so each end maps to exactly its end of the range.
+    return (t < 0.5 ? start + t * span : end - (1 - t) * span) * double
+  }, { domain, range })
 }
 
 /**
@@ -143,9 +153,13 @@ export const extent: {
 // Returns the tick value at an integer index, and a snap from a value to the
 // index at or past it in the given direction.
 const grid = (min: number, max: number, count: number) => {
+  const parts = Math.max(1, count)
+  // Each end is divided on its own for a domain wider than the largest number.
+  const part = isFinite(max - min) ? (max - min) / parts : max / parts - min / parts
   // No finer than the doubles around the domain, so an index stays below
   // 2 ** 53, and never 0, so a domain of a few subnormals still gets a step.
-  const raw = Math.max((max - min) / Math.max(1, count), Math.max(-min, max) * 2 ** -52, Number.MIN_VALUE)
+  // At most 1e308, so the step is finite.
+  const raw = Math.min(1e308, Math.max(part, Math.max(-min, max) * 2 ** -52, Number.MIN_VALUE))
   const log = Math.log10(raw)
   const power = Math.floor(log)
   const error = 10 ** (log - power)
@@ -191,7 +205,7 @@ const grid = (min: number, max: number, count: number) => {
 export const ticks = (domain: Interval, count = 5): ReadonlyArray<number> => {
   const min = Math.min(domain[0], domain[1])
   const max = Math.max(domain[0], domain[1])
-  if (!isFinite(max - min)) return []
+  if (!isFinite(min) || !isFinite(max)) return []
   if (min === max) return [min]
   const [at, snap] = grid(min, max, count)
   const out: Array<number> = []
@@ -221,6 +235,8 @@ export const ticks = (domain: Interval, count = 5): ReadonlyArray<number> => {
  *   spacing `ticks` picks for the input, so `[999, 1001]` gives
  *   `[998, 1002]` and `[-1, 1]` gives `[-2, 2]`. They need not land on a
  *   tick, as no round domain around zero has one tick at each end.
+ * - Near the largest number, an end with no finite round value beyond it
+ *   stays where it is, so `[1e308, Number.MAX_VALUE]` keeps its upper end.
  *
  * @see {@link ticks}
  * @see {@link extent}
@@ -233,13 +249,18 @@ export const nice = (domain: Interval, count = 5): Interval => {
   const reversed = domain[1] < domain[0]
   let min = reversed ? domain[1] : domain[0]
   let max = reversed ? domain[0] : domain[1]
-  if (!(max > min) || !isFinite(max - min)) return domain
+  if (!(max > min) || !isFinite(min) || !isFinite(max)) return domain
   // Widening can change the spacing, so repeat until the ends settle. With
   // one tick, each pass only picks a coarser spacing, so widen once.
   for (let i = count > 1 ? 10 : 1; i--;) {
     const [at, snap] = grid(min, max, count)
-    const low = at(snap(min, false))
-    const high = at(snap(max, true))
+    // An end with no finite tick past it stays where it is.
+    const outward = (end: number, up: boolean) => {
+      const tick = at(snap(end, up))
+      return isFinite(tick) ? tick : end
+    }
+    const low = outward(min, false)
+    const high = outward(max, true)
     if (low === min && high === max) break
     min = low
     max = high
@@ -296,8 +317,11 @@ export const band = (count: number, range: Interval, options?: {
 }): Band => {
   const inner = options?.inner ?? 0.2
   const outer = options?.outer ?? inner
-  const step = (range[1] - range[0]) / (Math.max(count, 1) - inner + 2 * outer)
-  const width = step * (1 - inner)
+  const steps = Math.max(count, 1) - inner + 2 * outer
+  // A lone band with no outer gap fills the range whatever `inner` is, so at
+  // `inner: 1`, where there's no step to divide by, it fills it too.
+  const step = (range[1] - range[0]) / (steps || 1)
+  const width = step * (steps ? 1 - inner : 1)
   // In a reversed range, each band starts one band width lower, so it still
   // runs from `scale(i)` up to `scale(i) + width`.
   const start = range[0] + step * outer + Math.min(0, width)
