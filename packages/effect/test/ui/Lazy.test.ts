@@ -1,10 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Component, type MessageLog, UiSchema } from "effect/ui"
+import { Component, type MessageLog, Mount, Renderer, UiSchema } from "effect/ui"
 import { HtmlServer } from "effect/ui/html"
 import { Locator, Scene, TestHost } from "effect/ui/testing"
 import { Frame } from "./fixtures/prefetch.ts"
+import { Tiny } from "./fixtures/vocabulary.ts"
 import { Dialog } from "./html/fixtures/headless.ts"
 
 const PageEvents = UiSchema.TaggedEnum({ Saved: { title: Schema.String } })
@@ -356,6 +357,54 @@ describe("Component.lazy", () => {
       const rendered = yield* HtmlServer.renderToHtml(makeApp(LazyPage), {})
       assert.include(rendered.html, "page:a")
     }))
+
+  it.effect("a lazy child's beforeCommit mount starts once its node is in the tree", () => {
+    // A modal dialog's mount marks the page around its node inert; a node not yet placed would
+    // leave the dialog inside what it marked.
+    const placed: Array<string | undefined> = []
+    const topOf = (node: TestHost.TestNode): string | undefined => {
+      let at = node
+      while (at.parent !== undefined) at = at.parent
+      return at._tag === "Element" ? at.tag : undefined
+    }
+    const Probe = Mount.make(
+      "Probe",
+      { beforeCommit: true },
+      (node: TestHost.TestNode) =>
+        Effect.sync(() => {
+          placed.push(topOf(node))
+        }).pipe(Effect.as(Component.noop))
+    )
+    const Field = Component.define({
+      name: "Field",
+      model: Schema.Null,
+      message: Schema.Never,
+      elements: Tiny
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.box(h.field.onMount(Probe()))
+    })
+    const LazyField = Component.lazy("LazyField", () => later(Field))
+    const App = Component.define({
+      name: "App",
+      model: Schema.Null,
+      message: Schema.Never,
+      elements: Tiny
+    }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.box(LazyField(h, {}))
+    })
+    return Effect.gen(function*() {
+      yield* TestHost.mount(App, {})
+      yield* TestHost.settle
+      assert.deepStrictEqual(placed, ["#root"])
+    }).pipe(
+      Effect.provide(Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })),
+      provideHost
+    )
+  })
 
   it("a Scene names the child by the lazy component", () => {
     const LazyPage = Component.lazy("LazyPage", () => later(Page))
