@@ -44,13 +44,6 @@ const elements = (
     Stream.runCollect
   )
 
-const strictElements = (xml: string, path: ReadonlyArray<string>) =>
-  Stream.make(xml).pipe(
-    Stream.pipeThroughChannel(Xml.decodeString({ namespaces: "strict" })),
-    Stream.pipeThroughChannel(Xml.elements(path)),
-    Stream.runCollect
-  )
-
 const failure = <A>(effect: Effect.Effect<A, Xml.XmlError>) =>
   Effect.map(Effect.flip(effect), (error) => [error.kind, error.line, error.column])
 
@@ -636,7 +629,7 @@ describe("Xml", () => {
         const xsi = "http://www.w3.org/2001/XMLSchema-instance"
         const xml = `<r xmlns:i="${xsi}" xmlns:t="urn:t">` +
           `<a xmlns="urn:d" i:type="t:Order" xml:lang="en" n="1"><c xmlns="" xmlns:t="urn:u"/><b/></a></r>`
-        const [a] = yield* strictElements(xml, ["r", "a"])
+        const [a] = yield* elements(xml, ["r", "a"], { namespaces: "strict" })
         const [c, b] = a.children as ReadonlyArray<Xml.Element>
         // Bindings declared by ancestors outside the collected tree are in scope
         assert.deepStrictEqual(Xml.resolveQName(b, " t:Item\n"), { namespace: "urn:t", localName: "Item" })

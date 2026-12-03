@@ -666,7 +666,7 @@ export const elements = <IE = never, Done = unknown>(
  * @since 4.2.1
  */
 export const attribute = (element: Element, namespace: string, localName: string): string | undefined => {
-  const namespaces = namespacesOf(element, "attribute")
+  const namespaces = namespacesOf(element)
   const attributes = element.attributes
   if (namespace === xmlnsNamespace) {
     const name = localName === "xmlns" ? localName : `xmlns:${localName}`
@@ -713,24 +713,20 @@ export const attribute = (element: Element, namespace: string, localName: string
  * @since 4.2.1
  */
 export const resolveQName = (element: Element, value: string): QName | undefined => {
-  const namespaces = namespacesOf(element, "resolveQName")
+  const namespaces = namespacesOf(element)
   let end = value.length
   while (end > 0 && isSpace(value.charCodeAt(end - 1))) end--
   const name = value.slice(skipSpace(value, 0, end), end)
-  const colon = name.indexOf(":")
-  if (colon === -1) {
-    return isName(name) ? { namespace: lookupNamespace(namespaces, "") ?? "", localName: name } : undefined
-  }
-  const prefix = name.slice(0, colon)
-  const localName = name.slice(colon + 1)
-  if (!isName(prefix) || !isName(localName) || localName.includes(":")) return undefined
-  const namespace = lookupNamespace(namespaces, prefix)
-  return namespace === undefined ? undefined : { namespace, localName }
+  const colon = isName(name) ? qnameColon(name) : -2
+  if (colon === -2) return undefined
+  if (colon === -1) return { namespace: lookupNamespace(namespaces, "") ?? "", localName: name }
+  const namespace = lookupNamespace(namespaces, name.slice(0, colon))
+  return namespace === undefined ? undefined : { namespace, localName: name.slice(colon + 1) }
 }
 
-const namespacesOf = (element: Element, name: string): Namespaces => {
+const namespacesOf = (element: Element): Namespaces => {
   if (element.namespaces === undefined) {
-    throw new Error(`Xml.${name}: element <${element.name}> has no namespaces: decode with namespaces: "strict"`)
+    throw new Error(`Xml: element <${element.name}> has no namespaces: decode with namespaces: "strict"`)
   }
   return element.namespaces
 }
@@ -1074,6 +1070,16 @@ const scanName = (s: string, i: number, end: number): number => {
 
 // Name characters exclude every invalid character but unpaired surrogates
 const isName = (s: string): boolean => s.length > 0 && scanName(s, 0, s.length) === s.length && isWellFormed(s)
+
+// Returns the index of the colon in a name, -1 when it has none, or -2 when it
+// is not a qualified name
+const qnameColon = (name: string): number => {
+  const colon = name.indexOf(":")
+  return colon !== -1 && (colon === 0 || colon === name.length - 1 || name.indexOf(":", colon + 1) !== -1 ||
+      !isNameStartCode(name.charCodeAt(colon + 1))) ?
+    -2 :
+    colon
+}
 
 const skipSpace = (s: string, i: number, end: number): number => {
   while (i < end && isSpace(s.charCodeAt(i))) i++
@@ -1914,15 +1920,9 @@ class Parser {
     return scope
   }
 
-  // Returns the index of the colon in a qualified name, or -1 when it has none
   private qnameColon(kind: "element" | "attribute", name: string, i: number): number {
-    const colon = name.indexOf(":")
-    if (
-      colon !== -1 && (colon === 0 || colon === name.length - 1 || name.indexOf(":", colon + 1) !== -1 ||
-        !isNameStartCode(name.charCodeAt(colon + 1)))
-    ) {
-      throw this.syntax(`${kind} name ${name} is not a qualified name`, i)
-    }
+    const colon = qnameColon(name)
+    if (colon === -2) throw this.syntax(`${kind} name ${name} is not a qualified name`, i)
     return colon
   }
 
@@ -2338,7 +2338,10 @@ interface MutableElement extends Element {
 const noNamespaces: Namespaces = Object.freeze({ declarations: emptyAttributes, parent: undefined })
 
 // Declarations are copied, as they can outlive the chunk of their tag
-const declare = (parent: Namespaces, attributes: Readonly<Record<string, string>>): Namespaces => {
+const declare = (
+  parent: Namespaces | undefined,
+  attributes: Readonly<Record<string, string>>
+): Namespaces | undefined => {
   let declarations: Record<string, string> | undefined
   for (const name in attributes) {
     if (!Object.hasOwn(attributes, name)) continue
@@ -2346,10 +2349,10 @@ const declare = (parent: Namespaces, attributes: Readonly<Record<string, string>
     // The xml and xmlns prefixes are reserved, so declarations of them are not
     // listed
     if (prefix === undefined || prefix === "xml" || prefix === "xmlns") continue
-    declarations ??= Object.create(null) as Record<string, string>
+    declarations ??= new Attributes()
     declarations[copyString(prefix)] = copyString(attributes[name])
   }
-  return declarations === undefined ? parent : { declarations, parent: parent === noNamespaces ? undefined : parent }
+  return declarations === undefined ? parent : { declarations, parent }
 }
 
 // `string` is "*" or a literal name; `namespace: undefined` matches any namespace
@@ -2374,14 +2377,13 @@ const matches = (segment: Segment, event: StartElement): boolean =>
 
 class Collector implements Machine<Event, Element> {
   out: Array<Element> = []
-  private depth = 0
   // Number of open elements, from the root, that match the path
   private matched = 0
   // The element being collected and its open descendants
   private readonly stack: Array<MutableElement> = []
   // The namespace bindings in scope at each open element, for events with
-  // namespaces
-  private readonly scopes: Array<Namespaces> = []
+  // namespaces, or undefined when there are none
+  private readonly scopes: Array<Namespaces | undefined> = []
   private size = 0
   private readonly path: ReadonlyArray<Segment>
   private readonly maxElementSize: number
@@ -2401,12 +2403,17 @@ class Collector implements Machine<Event, Element> {
             `start tag <${event.name}> without localName for a path in Clark notation: decode with namespaces: "strict"`
           )
         }
-        const parent = this.scopes.length === 0 ? noNamespaces : this.scopes[this.scopes.length - 1]
+        const depth = this.scopes.length
+        const parent = this.scopes[depth - 1]
+        const collecting = this.stack.length > 0
+        if (!collecting && (this.matched !== depth || !matches(this.path[depth], event))) {
+          // Nothing in this element is collected, so its declarations are not needed
+          this.scopes.push(parent)
+          return
+        }
         const scope = event.localName === undefined ? parent : declare(parent, event.attributes)
         this.scopes.push(scope)
-        const depth = this.depth++
-        if (this.stack.length === 0) {
-          if (this.matched !== depth || !matches(this.path[depth], event)) return
+        if (!collecting) {
           if (++this.matched < this.path.length) return
           this.size = 0
         }
@@ -2414,7 +2421,7 @@ class Collector implements Machine<Event, Element> {
           { name: event.name, attributes: event.attributes, children: [] },
           event
         )
-        if (event.localName !== undefined) element.namespaces = scope
+        if (event.localName !== undefined) element.namespaces = scope ?? noNamespaces
         if (this.stack.length > 0) this.stack[this.stack.length - 1].children.push(element)
         this.stack.push(element)
         let size = event.name.length
@@ -2423,13 +2430,12 @@ class Collector implements Machine<Event, Element> {
         return
       }
       case "EndElement": {
-        if (this.depth === 0) throw invalidEvent(`end tag </${event.name}> without a start tag`)
+        if (this.scopes.length === 0) throw invalidEvent(`end tag </${event.name}> without a start tag`)
         if (this.stack.length > 0) {
           const element = this.stack.pop()!
           if (this.stack.length === 0) this.out.push(element)
         }
-        if (this.matched === this.depth) this.matched--
-        this.depth--
+        if (this.matched === this.scopes.length) this.matched--
         this.scopes.pop()
         return
       }
@@ -2446,7 +2452,7 @@ class Collector implements Machine<Event, Element> {
   }
 
   end(): void {
-    if (this.depth > 0) throw invalidEvent("events ended inside an element")
+    if (this.scopes.length > 0) throw invalidEvent("events ended inside an element")
   }
 
   private grow(size: number): void {
