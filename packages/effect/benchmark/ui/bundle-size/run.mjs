@@ -138,6 +138,25 @@ async function checkMenu(chunks) {
   })
 }
 
+async function checkChart(chunks) {
+  await inWindow(async (window, document) => {
+    document.body.innerHTML = "<div id=\"app\"></div>"
+    await evaluate(window, chunks)
+    const bars = () => document.querySelectorAll("#app rect").length
+    assert.equal(bars(), 4, "the bar chart did not draw its bars")
+    assert.deepEqual(
+      [...document.querySelectorAll("#app text")].map((tick) => tick.textContent),
+      ["0", "10", "20", "30", "40", "50"],
+      "the value axis did not draw its ticks"
+    )
+    const line = document.querySelectorAll("#app path")[1]
+    assert.match(line?.getAttribute("d") ?? "", /^M[\d.,]+(C[\d., ]+){3}$/, "the line is not smoothed")
+    document.querySelector("#app button").click()
+    await window.happyDOM.waitUntilComplete()
+    assert.equal(bars(), 5, "the chart did not redraw with the new value")
+  })
+}
+
 async function bundle(root, input, check) {
   // `mode` and `format` are Vite's defaults, pinned because the report states them.
   const { output } = await build({
@@ -200,6 +219,12 @@ const apps = [
     variant: "",
     check: checkMenu,
     prepare: single("menu.ts")
+  },
+  {
+    name: "chart",
+    variant: "",
+    check: checkChart,
+    prepare: single("chart.ts")
   }
 ].filter((app) => only === undefined || only.includes(app.name))
 for (const name of only ?? []) {

@@ -1,0 +1,77 @@
+import { assert, describe, it } from "@effect/vitest"
+import { Scale } from "effect/ui/charts"
+import * as fc from "fast-check"
+
+const finite = fc.double({ min: -1e6, max: 1e6, noNaN: true })
+const domain = fc.tuple(finite, fc.double({ min: 1e-3, max: 1e6, noNaN: true }))
+  .map(([start, width]): Scale.Interval => [start, start + width])
+const count = fc.integer({ min: 1, max: 20 })
+
+describe("Scale", () => {
+  it("invert undoes linear", () => {
+    fc.assert(fc.property(domain, domain, finite, (domain, range, value) => {
+      const scale = Scale.linear(domain, range)
+      const back = Scale.invert(scale, scale(value))
+      assert.isTrue(Math.abs(back - value) <= 1e-6 * Math.max(1, Math.abs(value), domain[1] - domain[0]))
+    }))
+  })
+
+  it("ticks are round, evenly spaced and inside the domain", () => {
+    fc.assert(fc.property(domain, count, ([min, max], count) => {
+      const ticks = Scale.ticks([max, min], count)
+      assert.isTrue(ticks.every((tick) => tick >= min && tick <= max))
+      if (ticks.length < 2) return
+      const power = 10 ** Math.floor(Math.log10(ticks[1]! - ticks[0]!))
+      const mantissa = (ticks[1]! - ticks[0]!) / power
+      assert.isTrue([1, 2, 5, 10].some((round) => Math.abs(mantissa - round) < 1e-4))
+      const step = Math.round(mantissa) * power
+      ticks.forEach((tick, i) => {
+        const index = tick / step
+        assert.isTrue(Math.abs(index - Math.round(index)) <= 1e-9 * Math.max(1, Math.abs(index)))
+        assert.isTrue(Math.abs(index - ticks[0]! / step - i) <= 1e-9 * Math.max(1, Math.abs(index)))
+      })
+    }))
+  })
+
+  it("nice contains its input and starts and ends on a tick", () => {
+    // With one tick, a domain that straddles zero can't start and end on it.
+    fc.assert(fc.property(domain, fc.integer({ min: 2, max: 20 }), ([min, max], count) => {
+      const [low, high] = Scale.nice([min, max], count)
+      assert.isTrue(low <= min && high >= max)
+      const ticks = Scale.ticks([low, high], count)
+      assert.strictEqual(ticks[0], low)
+      assert.strictEqual(ticks[ticks.length - 1], high)
+    }))
+    assert.deepStrictEqual(Scale.nice([0.87, 0.13], 10), [0.9, 0.1])
+  })
+
+  it("gives one tick, the middle of the range, for a domain of zero width, and nothing for a non-finite one", () => {
+    assert.deepStrictEqual(Scale.ticks([5, 5]), [5])
+    assert.deepStrictEqual(Scale.nice([5, 5]), [5, 5])
+    assert.strictEqual(Scale.linear([5, 5], [0, 100])(5), 50)
+    assert.deepStrictEqual(Scale.ticks([0, NaN]), [])
+    assert.deepStrictEqual(Scale.ticks([0, Infinity]), [])
+  })
+
+  it("extent skips values that aren't finite", () => {
+    assert.deepStrictEqual(Scale.extent([3, NaN, -1, Infinity, 7]), [-1, 7])
+    assert.deepStrictEqual(Scale.extent([{ v: 2 }, { v: 9 }], (d) => d.v), [2, 9])
+    assert.deepStrictEqual(Scale.extent([]), [0, 0])
+  })
+
+  it("band splits the range with separate inner and outer gaps", () => {
+    const flush = Scale.band(4, [0, 70], { inner: 0.5, outer: 0 })
+    assert.deepStrictEqual([0, 1, 2, 3].map(flush), [0, 20, 40, 60])
+    assert.deepStrictEqual([flush.step, flush.width], [20, 10])
+    const inset = Scale.band(2, [0, 100], { inner: 0.5, outer: 0.25 })
+    assert.deepStrictEqual([inset(0), inset(1), inset.width], [12.5, 62.5, 25])
+  })
+
+  it("nearest finds the closest sorted value", () => {
+    assert.strictEqual(Scale.nearest([0, 10, 20], 14), 1)
+    assert.strictEqual(Scale.nearest([0, 10, 20], 16), 2)
+    assert.strictEqual(Scale.nearest([0, 10, 20], -5), 0)
+    assert.strictEqual(Scale.nearest([{ x: 0 }, { x: 10 }], 7, (d) => d.x), 1)
+    assert.strictEqual(Scale.nearest([], 3), -1)
+  })
+})

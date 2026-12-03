@@ -1,0 +1,315 @@
+/**
+ * Scales map data values to positions, and pick the round values an axis
+ * labels.
+ *
+ * Everything here is a plain function of numbers. It reads no DOM and
+ * imports nothing from the rest of `effect/ui`, so it runs on the server and
+ * feeds SVG, `Canvas` and the non-browser hosts alike. Each function is its
+ * own export, so a chart bundles only the ones it calls.
+ *
+ * A value axis usually takes four steps: find the data's `extent`, widen it
+ * to round values with `nice`, map it onto the plot with `linear`, and
+ * label it with `ticks`. A category axis uses `band` instead.
+ *
+ * **Example** (Laying out a value axis)
+ *
+ * ```ts
+ * import { Scale } from "effect/ui/charts"
+ *
+ * const samples = [3, 41, 17, 28]
+ * const domain = Scale.nice([0, Scale.extent(samples)[1]])
+ * const y = Scale.linear(domain, [240, 0])
+ * const labels = Scale.ticks(domain).map((tick) => ({ tick, y: y(tick) }))
+ * ```
+ *
+ * @stability unstable
+ * @since 4.3.0
+ */
+
+/**
+ * A pair of numbers that bounds a domain or a range.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export type Interval = readonly [number, number]
+
+/**
+ * A linear scale, called with a domain value to get its position in the
+ * range.
+ *
+ * @see {@link linear}
+ * @see {@link invert}
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface Linear {
+  (value: number): number
+  readonly domain: Interval
+  readonly range: Interval
+}
+
+/**
+ * Creates a scale that maps `domain` onto `range` along a straight line.
+ *
+ * **When to use**
+ *
+ * Use when laying out a value axis. Give the range high to low, such as
+ * `[height, 0]`, so larger values sit higher up the screen.
+ *
+ * **Gotchas**
+ *
+ * - Values outside the domain map outside the range. Nothing is clamped.
+ * - A domain of zero width, such as a series whose values are all the same,
+ *   maps every value to the middle of the range.
+ *
+ * @see {@link invert}
+ * @see {@link nice}
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.3.0
+ */
+export const linear = (domain: Interval, range: Interval): Linear => {
+  const [d0, d1] = domain
+  const [r0, r1] = range
+  const k = (r1 - r0) / (d1 - d0)
+  const scale = isFinite(k)
+    ? (value: number) => r0 + (value - d0) * k
+    : () => (r0 + r1) / 2
+  return Object.assign(scale, { domain, range })
+}
+
+/**
+ * Returns the domain value at a position in a scale's range, undoing
+ * `linear`.
+ *
+ * **When to use**
+ *
+ * Use to turn a pointer position back into a data value, for a crosshair or a
+ * brush.
+ *
+ * @see {@link linear}
+ * @see {@link nearest}
+ *
+ * @stability unstable
+ * @category combinators
+ * @since 4.3.0
+ */
+export const invert = (scale: Linear, position: number): number => linear(scale.range, scale.domain)(position)
+
+/**
+ * Returns the smallest and largest finite values, read with `f` when it is
+ * given.
+ *
+ * **Gotchas**
+ *
+ * - `NaN` and infinite values are skipped, so a missing datum doesn't
+ *   stretch the axis.
+ * - A list with no finite values gives `[0, 0]`.
+ *
+ * @see {@link nice}
+ *
+ * @stability unstable
+ * @category getters
+ * @since 4.3.0
+ */
+export const extent: {
+  (values: ReadonlyArray<number>): Interval
+  <A>(items: ReadonlyArray<A>, f: (item: A, index: number) => number): Interval
+} = <A>(items: ReadonlyArray<A>, f?: (item: A, index: number) => number): Interval => {
+  let min = Infinity
+  let max = -Infinity
+  for (let i = 0; i < items.length; i++) {
+    const value = f ? f(items[i]!, i) : items[i] as number
+    if (isFinite(value)) {
+      if (value < min) min = value
+      if (value > max) max = value
+    }
+  }
+  return min > max ? [0, 0] : [min, max]
+}
+
+// A step of 1, 2 or 5 times a power of ten that splits [min, max] into about
+// `count` parts. Steps below 1 are kept as their reciprocal and divided by,
+// so tick 3 of a 0.1 step is exactly 0.3 rather than 0.30000000000000004.
+// Returns the tick value at an integer index, and a snap from a value to the
+// index at or past it in the given direction.
+const grid = (min: number, max: number, count: number) => {
+  const raw = (max - min) / Math.max(1, count)
+  const power = Math.floor(Math.log10(raw))
+  const error = raw / 10 ** power
+  const factor = error >= 7.07 ? 10 : error >= 3.16 ? 5 : error >= 1.41 ? 2 : 1
+  const inverse = power < 0 ? 10 ** -power / factor : 0
+  const step = factor * 10 ** power
+  const at = (index: number) => inverse ? index / inverse : index * step
+  // Rounding first, then one step, absorbs the error in `value / step`.
+  const snap = (value: number, up: boolean) => {
+    const index = Math.round(inverse ? value * inverse : value / step)
+    return up ? index + +(at(index) < value) : index - +(at(index) > value)
+  }
+  return [at, snap] as const
+}
+
+/**
+ * Returns round, evenly spaced values inside `domain`, about `count` of
+ * them, in ascending order.
+ *
+ * **Details**
+ *
+ * The spacing is 1, 2 or 5 times a power of ten, whichever comes closest to
+ * `count` ticks, so the actual number varies. Each tick is a whole multiple
+ * of the spacing. Give the domain to `nice` first, and the first and last
+ * ticks land on its ends.
+ *
+ * **Gotchas**
+ *
+ * - A domain of zero width gives its one value.
+ * - A domain with `NaN` or an infinite end gives no ticks.
+ *
+ * @see {@link nice}
+ *
+ * @stability unstable
+ * @category getters
+ * @since 4.3.0
+ */
+export const ticks = (domain: Interval, count = 5): ReadonlyArray<number> => {
+  const min = Math.min(domain[0], domain[1])
+  const max = Math.max(domain[0], domain[1])
+  if (!isFinite(max - min)) return []
+  if (min === max) return [min]
+  const [at, snap] = grid(min, max, count)
+  const first = snap(min, true)
+  const out: Array<number> = []
+  // Counting from zero, so a domain far from zero, where `first + 1` may equal
+  // `first`, still ends.
+  for (let i = 0; i <= snap(max, false) - first; i++) out.push(at(first + i))
+  return out
+}
+
+/**
+ * Widens `domain` outwards to round values, so an axis starts and ends on a
+ * tick.
+ *
+ * **Details**
+ *
+ * The ends are whole multiples of the spacing `ticks` picks for the same
+ * `count`. A reversed domain stays reversed.
+ *
+ * **Gotchas**
+ *
+ * - A domain of zero width, or with `NaN` or an infinite end, comes back
+ *   unchanged.
+ *
+ * @see {@link ticks}
+ * @see {@link extent}
+ *
+ * @stability unstable
+ * @category combinators
+ * @since 4.3.0
+ */
+export const nice = (domain: Interval, count = 5): Interval => {
+  const reversed = domain[1] < domain[0]
+  let min = reversed ? domain[1] : domain[0]
+  let max = reversed ? domain[0] : domain[1]
+  if (!(max > min) || !isFinite(max - min)) return domain
+  // Widening can change the spacing, so repeat until the ends settle.
+  for (let i = 0; i < 10; i++) {
+    const [at, snap] = grid(min, max, count)
+    const low = at(snap(min, false))
+    const high = at(snap(max, true))
+    if (low === min && high === max) break
+    min = low
+    max = high
+  }
+  return reversed ? [max, min] : [min, max]
+}
+
+/**
+ * A band scale, called with a category's index to get the start of its band.
+ *
+ * @see {@link band}
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface Band {
+  (index: number): number
+  /** The width of one band. */
+  readonly width: number
+  /** The distance from the start of one band to the start of the next. */
+  readonly step: number
+}
+
+/**
+ * Splits `range` into `count` equal bands, one per category, with gaps
+ * between them and at both ends.
+ *
+ * **When to use**
+ *
+ * Use when laying out a category axis, such as the bars of a bar chart. For
+ * grouped bars, split each band again with `outer: 0`.
+ *
+ * **Details**
+ *
+ * `inner` is the gap between bands and `outer` the gap before the first and
+ * after the last, both as a fraction of `step`. `inner` defaults to `0.2` and
+ * `outer` to `inner`. The centre of band `i` is `scale(i) + scale.width / 2`.
+ *
+ * @see {@link linear}
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.3.0
+ */
+export const band = (count: number, range: Interval, options?: {
+  readonly inner?: number | undefined
+  readonly outer?: number | undefined
+}): Band => {
+  const inner = options?.inner ?? 0.2
+  const outer = options?.outer ?? inner
+  const step = (range[1] - range[0]) / Math.max(1, count - inner + 2 * outer)
+  const start = range[0] + step * outer
+  return Object.assign((index: number) => start + step * index, {
+    width: step * (1 - inner),
+    step
+  })
+}
+
+/**
+ * Returns the index of the item nearest `value`, or `-1` when there are no
+ * items.
+ *
+ * **When to use**
+ *
+ * Use to find the datum under the pointer: `invert` the pointer's position,
+ * then look it up in the data's x values.
+ *
+ * **Gotchas**
+ *
+ * - The items must be sorted by ascending value, as it binary searches them.
+ *
+ * @see {@link invert}
+ *
+ * @stability unstable
+ * @category getters
+ * @since 4.3.0
+ */
+export const nearest: {
+  (values: ArrayLike<number>, value: number): number
+  <A>(items: ArrayLike<A>, value: number, f: (item: A) => number): number
+} = <A>(items: ArrayLike<A>, value: number, f?: (item: A) => number): number => {
+  const get = (index: number) => f ? f(items[index]!) : items[index] as number
+  let low = 0
+  let high = items.length - 1
+  while (high - low > 1) {
+    const middle = (low + high) >> 1
+    if (get(middle) < value) low = middle
+    else high = middle
+  }
+  return high < 0 ? -1 : high > low && get(high) - value < value - get(low) ? high : low
+}
