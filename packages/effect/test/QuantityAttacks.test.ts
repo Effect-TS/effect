@@ -464,3 +464,22 @@ describe("Quantity under attack, round 12", () => {
     assertTrue(performance.now() - start < 1000)
   })
 })
+
+describe("Quantity under attack, round 13", () => {
+  const m = Quantity.makeUnit(Dimension.make("m"))
+  it("a codec refuses an amount whose text would pass its length before writing any of it", () => {
+    const codec = Quantity.codec(Quantity.vocabulary({ m: {} }), Quantity.notations.fr)
+    const start = performance.now()
+    assertTrue(Result.isFailure(Quantity.encode(Quantity.make(BigDecimal.make(1n, 2 ** 30), m), codec)))
+    assertTrue(Result.isFailure(Quantity.encode(Quantity.make(BigDecimal.make(1n, -(2 ** 30)), m), codec)))
+    assertTrue(performance.now() - start < 1000)
+  })
+  it("sumAll gives one outcome in every order of its terms", () => {
+    const a = Quantity.make(BigDecimal.make(1n, -2_000_000), m)
+    const b = Quantity.make(BigDecimal.make(1n, 0), m)
+    const c = Quantity.negate(a)
+    for (const order of [[a, b, c], [a, c, b], [b, a, c], [c, b, a]] as const) {
+      assertTrue(Quantity.equals(Quantity.sumAll(order), b))
+    }
+  })
+})

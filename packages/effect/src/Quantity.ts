@@ -577,7 +577,11 @@ const factoredUnit = <D extends Exponents>(
     }
   }
   if (numerator === bigOne && denominator === bigOne) return uncheckedUnit(dimension, scale)
-  checkScale(scale)
+  // Inverting a factor moves its powers of two and five into the scale: kept within the bound with room for them,
+  // so every unit's inverse can be made
+  if (Math.abs(scale) + bitLength(numerator) + bitLength(denominator) > maximumExponent) {
+    invalid(`scale must be an integer within ±${maximumExponent} with room for its factor, received ${scale}`)
+  }
   // A fraction is written whole, its power of ten multiplied in (`5/18`): its digits are bounded with the factor's
   if (denominator !== bigOne) checkFactorBits(bitLength(numerator) + bitLength(denominator) + Math.abs(scale) * 4)
   const key = `${scale}:${numerator}/${denominator}`
@@ -4899,64 +4903,94 @@ export const makeReducerSum = <D extends Exponents>(unit: Unit<D>): Reducer.Redu
     // Accumulates in locals: one quantity is allocated for the whole collection
     (collection) => {
       const values = (Array.isArray(collection) ? collection : Array.from(collection)) as ReadonlyArray<QuantityImpl>
-      const target = unit as unknown as UnitImpl
-      // Fast path: plain-number digits, aligned by powers of ten while they stay safe integers
-      let digits: Digits = 0
-      let exponent = 0
-      let i = 0
-      if (
-        values.length > 0 && target.decimal && (values[0].unit as UnitImpl).decimal
-      ) {
-        const first = values[0]
-        if (first.unit !== unit) assertSameDimension(unit, first.unit)
-        exponent = exponentIn(first, unit)
-        let acc = 0
-        for (; i < values.length; i++) {
-          const q = values[i]
-          let d = q.digits
-          if (typeof d !== "number") break
-          let e: number
-          if (q.unit === unit) e = q.exponent
-          else if (q.unit.dimension === unit.dimension && (q.unit as UnitImpl).decimal) {
-            e = q.exponent + q.unit.scale - unit.scale
-          } else break
-          if (e !== exponent) {
-            if (e > exponent) {
-              if (e - exponent > 15) break
-              d = d * powersOfTen[e - exponent]
-              if (!Number.isSafeInteger(d)) break
-            } else {
-              if (exponent - e > 15) break
-              const scaled = acc * powersOfTen[exponent - e]
-              if (!Number.isSafeInteger(scaled)) break
-              acc = scaled
-              exponent = e
-            }
-          }
-          const r = acc + d
-          if (!Number.isSafeInteger(r)) break
-          acc = r
-        }
-        digits = acc
+      try {
+        return sumInto(unit, values)
+      } catch (error) {
+        // Refused for amounts too far apart: summed again by clusters of nearby exponents, the clusters that cancel
+        // left out, so the sum is refused only when its exact value is too wide to hold, in any order of the terms
+        if (!isQuantityError(error) || values.length < 3) throw error
+        return sumByClusters(unit, values)
       }
-      // General path: align exponents, widen to bigint when needed
-      for (; i < values.length; i++) {
-        const q = values[i]
-        if (q.unit !== unit) assertSameDimension(unit, q.unit)
-        // A unit with a factor: the rest summed by `add`, in the common unit
-        if (!((q.unit as UnitImpl).decimal && target.decimal)) {
-          let acc = unchecked(unit, digits, exponent) as unknown as QuantityImpl
-          for (; i < values.length; i++) acc = add(acc, values[i], false) as QuantityImpl
-          return acc as unknown as Quantity<D>
-        }
-        const e = exponentIn(q, unit)
-        const min = Math.min(exponent, e)
-        digits = addDigits(shift(digits, exponent - min), shift(q.digits, e - min))
-        exponent = min
-      }
-      return unchecked(unit, digits, exponent)
     }
   )
+
+// The exponent of a quantity's amount in its dimension's base unit, near enough to cluster amounts by
+const magnitudeOf = (q: QuantityImpl): number => q.exponent + q.unit.scale
+
+// A sum taken cluster by cluster: amounts sorted by exponent, a new cluster wherever two are further apart than an
+// exact sum aligns; each cluster summed, those summing to zero dropped, the others summed
+const sumByClusters = <D extends Exponents>(unit: Unit<D>, values: ReadonlyArray<QuantityImpl>): Quantity<D> => {
+  const sorted = [...values].sort((x, y) => magnitudeOf(x) - magnitudeOf(y))
+  const sums: Array<QuantityImpl> = []
+  let start = 0
+  for (let i = 1; i <= sorted.length; i++) {
+    if (i === sorted.length || magnitudeOf(sorted[i]) - magnitudeOf(sorted[i - 1]) > maximumShift) {
+      const sum = sumInto(unit, sorted.slice(start, i)) as unknown as QuantityImpl
+      if (signDigits(sum.digits) !== 0) sums.push(sum)
+      start = i
+    }
+  }
+  return sums.length === 0 ? unchecked(unit, 0, 0) : sumInto(unit, sums)
+}
+
+// The sum of quantities in `unit`, accumulated in locals
+const sumInto = <D extends Exponents>(unit: Unit<D>, values: ReadonlyArray<QuantityImpl>): Quantity<D> => {
+  const target = unit as unknown as UnitImpl
+  // Fast path: plain-number digits, aligned by powers of ten while they stay safe integers
+  let digits: Digits = 0
+  let exponent = 0
+  let i = 0
+  if (
+    values.length > 0 && target.decimal && (values[0].unit as UnitImpl).decimal
+  ) {
+    const first = values[0]
+    if (first.unit !== unit) assertSameDimension(unit, first.unit)
+    exponent = exponentIn(first, unit)
+    let acc = 0
+    for (; i < values.length; i++) {
+      const q = values[i]
+      let d = q.digits
+      if (typeof d !== "number") break
+      let e: number
+      if (q.unit === unit) e = q.exponent
+      else if (q.unit.dimension === unit.dimension && (q.unit as UnitImpl).decimal) {
+        e = q.exponent + q.unit.scale - unit.scale
+      } else break
+      if (e !== exponent) {
+        if (e > exponent) {
+          if (e - exponent > 15) break
+          d = d * powersOfTen[e - exponent]
+          if (!Number.isSafeInteger(d)) break
+        } else {
+          if (exponent - e > 15) break
+          const scaled = acc * powersOfTen[exponent - e]
+          if (!Number.isSafeInteger(scaled)) break
+          acc = scaled
+          exponent = e
+        }
+      }
+      const r = acc + d
+      if (!Number.isSafeInteger(r)) break
+      acc = r
+    }
+    digits = acc
+  }
+  // General path: align exponents, widen to bigint when needed
+  for (; i < values.length; i++) {
+    const q = values[i]
+    if (q.unit !== unit) assertSameDimension(unit, q.unit)
+    // A unit with a factor: the rest summed by `add`, in the common unit
+    if (!((q.unit as UnitImpl).decimal && target.decimal)) {
+      let acc = unchecked(unit, digits, exponent) as unknown as QuantityImpl
+      for (; i < values.length; i++) acc = add(acc, values[i], false) as QuantityImpl
+      return acc as unknown as Quantity<D>
+    }
+    // Aligned as two amounts are: a zero total takes the next amount's exponent, however far
+    exponent = alignAt(digits, exponent, q.digits, exponentIn(q, unit))
+    digits = addDigits(alignedX, alignedY)
+  }
+  return unchecked(unit, digits, exponent)
+}
 /**
  * Sums a non-empty collection of quantities of one dimension, in the unit of
  * the first: one quantity allocated for the whole collection.
@@ -5562,6 +5596,15 @@ const writeAmount = (digits: Digits, exponent: number, notation: Notation): stri
   }
   // Zero rounded to tens or more is written once: `0`, not `00`
   if (exponent > 0 && signDigits(digits) === 0) return "0"
+  // The text holds at least `|exponent|` digits, zeros or decimals: one past what the codec reads is refused before
+  // any is written (`1e1073741824 m` would build a billion characters)
+  if (Math.abs(exponent) >= notation.read.maximumLength) {
+    throw new QuantityError({
+      message: `the text is more than ${
+        Math.abs(exponent)
+      } characters long, more than the ${notation.read.maximumLength} the codec reads`
+    })
+  }
   const negative = digits < 0
   const text = String(negative ? -digits : digits)
   const length = text.length
