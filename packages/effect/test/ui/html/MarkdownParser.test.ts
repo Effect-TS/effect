@@ -95,6 +95,7 @@ describe("parseMarkdown", () => {
       ...content: ReadonlyArray<object>
     ) => ({ _tag: "InlineIsland", name, attributes, content })
     const cell = (...content: ReadonlyArray<object>) => ({ _tag: "TableCell", content })
+    const url = (value: string) => ({ _tag: "Link", url: value, title: Option.none(), content: [text(value)] })
 
     expect(
       parseMarkdown(
@@ -105,7 +106,7 @@ describe("parseMarkdown", () => {
           "| --- | --- |",
           "| :ZombieTooltip[the *mangler*]{zombie=\"mangler\"} | Fire |",
           "",
-          ":Kbd[https://example.com]{}"
+          ":Kbd[https://example.com]{} :Kbd[https://example.com/?ids[]=1]{}"
         ),
         {
           inlineIslands: {
@@ -156,12 +157,9 @@ describe("parseMarkdown", () => {
       {
         _tag: "Paragraph",
         content: [
-          island("Kbd", {}, {
-            _tag: "Link",
-            url: "https://example.com",
-            title: Option.none(),
-            content: [text("https://example.com")]
-          })
+          island("Kbd", {}, url("https://example.com")),
+          text(" "),
+          island("Kbd", {}, url("https://example.com/?ids[]=1"))
         ]
       }
     ])

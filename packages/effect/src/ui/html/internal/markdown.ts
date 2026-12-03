@@ -100,7 +100,8 @@ const reMisplacedIsland = new RegExp(
 )
 const reWordCharacter = /[^\s\p{P}\p{S}]/u
 const reAutolink = /^(https?:\/\/|www\.)((?:[^\s<\]]|\](?![([:\s]|$))*)/i
-const reIslandAutolink = /^(https?:\/\/|www\.)([^\s<\]]*)/i
+// Keeps `[...]` pairs and ends at the `]` that closes the label.
+const reIslandAutolink = /^(https?:\/\/|www\.)((?:[^\s<[\]]|\[[^\s<[\]]*\]|\[)*)/i
 const reFootnoteDefinition = /^\[\^([^\]\s]+)\]:[^\n]*(?:\n|$)/
 const reDefinition =
   /^\[((?:[^\\[\]]|\\[\s\S]){1,999})\]:[ \t]*\n?[ \t]*(?:<((?:[^<>\n\\]|\\.)*)>|([^\s<][^\s]*))(?:(?:[ \t]+|[ \t]*\n[ \t]*)("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\))[ \t]*(?:\n|$)|[ \t]*(?:\n|$))/
@@ -1376,7 +1377,6 @@ export const parse = (
       for (let bracket = brackets; bracket !== null && !inIsland; bracket = bracket.previous) {
         inIsland = bracket.island !== undefined
       }
-      // Any `]` closes an island label, so it ends the URL there.
       const found = (inIsland ? reIslandAutolink : reAutolink).exec(subject.slice(pos))
       if (found === null) {
         return
@@ -1393,7 +1393,7 @@ export const parse = (
           end--
         } else if (char === ";") {
           end = /&[A-Za-z0-9]+;$/.exec(found[2].slice(0, end))?.index ?? end - 1
-        } else if (char !== ")" && `!"&',.:<>?]*_~`.includes(char)) {
+        } else if (char !== ")" && !(inIsland && char === "]") && `!"&',.:<>?]*_~`.includes(char)) {
           end--
         } else {
           break
