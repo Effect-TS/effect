@@ -127,12 +127,14 @@ const Link = <M>(
   className: string,
   key: string
 ) =>
-  h.path.key(key).attrs({
-    d,
-    class: className,
-    fill: "none",
-    "stroke-linejoin": "round"
-  })
+  h.path
+    .key(key)
+    .attrs({
+      d,
+      class: className,
+      fill: "none",
+      "stroke-linejoin": "round"
+    })
 
 const dotClass = (carries: Carries) =>
   // Foreground, not accent, so the dot shows over a node that is
@@ -151,11 +153,13 @@ const Packet = <M>(
   key: string
 ) => {
   const carries = track[0]?.carries ?? "message"
-  return h.circle.key(key).attrs({
-    ...dotAttrs(carries),
-    class: Html.classNames("diagram-packet", dotClass(carries)),
-    style: `offset-path: path("${trackPath(track)}")`
-  })
+  return h.circle
+    .key(key)
+    .attrs({
+      ...dotAttrs(carries),
+      class: Html.classNames("diagram-packet", dotClass(carries)),
+      style: `offset-path: path("${trackPath(track)}")`
+    })
 }
 
 export interface TreeOptions {
@@ -219,12 +223,14 @@ const restsOf = (
 
 // A dot at rest, where the packet that brought it stopped.
 const Resting = <M>(h: Html.H<M>, rest: Rest, index: number) =>
-  h.circle.key(`rest-${index}`).attrs({
-    ...dotAttrs(rest.carries),
-    cx: String(at[rest.name].x),
-    cy: String(at[rest.name].y),
-    class: dotClass(rest.carries)
-  })
+  h.circle
+    .key(`rest-${index}`)
+    .attrs({
+      ...dotAttrs(rest.carries),
+      cx: String(at[rest.name].x),
+      cy: String(at[rest.name].y),
+      class: dotClass(rest.carries)
+    })
 
 // The tree of one side: Root, A under it, A1 and A2 under A.
 export const Tree = <M>(h: Html.H<M>, options: TreeOptions) => {
@@ -235,96 +241,112 @@ export const Tree = <M>(h: Html.H<M>, options: TreeOptions) => {
   const travels = !still && (step?.moves.length ?? 0) > 0
   const past = still && step ? [...options.past, step] : options.past
   const moving = still ? undefined : step
-  const showDirect = side.steps("A1").concat(side.steps("A2"))
+  const showDirect = side.steps("A1")
+    .concat(side.steps("A2"))
     .some((s) => s.moves.some(isDirect))
-  return h.div.class(
-    "@container/tree relative mx-auto aspect-[320/246] w-full",
-    "max-w-[400px]"
-  ).children(
-    h.svg.attrs({
-      viewBox: `0 0 ${width} ${height}`,
-      // Nothing is drawn above Root's top edge, where a link that
-      // starts there would otherwise show as a sliver.
-      class:
-        "absolute inset-0 size-full [clip-path:inset(3.6%_0_0_0)]",
-      "aria-hidden": "true"
-    }).children(
-      Link(
-        h,
-        "M160 8 V93 M160 93 V168 H80 V178 M160 168 H240 V178",
-        "stroke-border-strong",
-        "edges"
-      ).attr("stroke-width", "1.5"),
-      showDirect &&
-        Link(
-          h,
-          "M160 8 C50 40 20 120 80 178 M160 8 C270 40 300 120 240 178",
-          "stroke-border-strong",
-          "direct"
-        ).attrs({ "stroke-width": "1.5", "stroke-dasharray": "4 4" }),
-      past.flatMap((s, i) =>
-        s.moves.map((move, j) =>
+  return h.div
+    .class(
+      "@container/tree relative mx-auto aspect-[320/246] w-full",
+      "max-w-[400px]"
+    )
+    .children(
+      h.svg
+        .attrs({
+          viewBox: `0 0 ${width} ${height}`,
+          // Nothing is drawn above Root's top edge, where a link that
+          // starts there would otherwise show as a sliver.
+          class:
+            "absolute inset-0 size-full [clip-path:inset(3.6%_0_0_0)]",
+          "aria-hidden": "true"
+        })
+        .children(
           Link(
             h,
-            path(move),
-            // As strong as the link being drawn. A link that dimmed the
-            // moment its step ended read as a flash.
-            strokeOf[move.carries],
-            `past-${i}-${j}`
-          ).attr("stroke-width", "2.5")
-        )
-      ),
-      moving?.moves.map((move, j) =>
-        Link(
-          h,
-          path(move),
-          Html.classNames(strokeOf[move.carries], "diagram-draw"),
-          `${key}-now-${j}`
-        ).attrs({ "stroke-width": "2.5", pathLength: "1" })
-      )
-    ),
-    names.map((name) => {
-      const status = statusOf(step, name)
-      const badge = statusText(step, name)
-      const attrs = {
-        "data-node": name,
-        "data-status": status === "idle" ? undefined : status,
-        "data-plain": side.plain.includes(name) ? "" : undefined,
-        "data-dim": options.dim?.(name) ? "" : undefined
-      }
-      const place = {
-        left: `${(at[name].x / width) * 100}%`,
-        top: `${(at[name].y / height) * 100}%`
-      }
-      return h.div.class(nodeClass).key(name).attrs(attrs)
-        .style(place).children(
-          h.span.class(
-            "font-mono text-[0.8125rem]/[1.35] font-semibold",
-            "font-features-[normal]"
-          ).attr("data-part", "name").children(
-            displayName(side, name)
+            "M160 8 V93 M160 93 V168 H80 V178 M160 168 H240 V178",
+            "stroke-border-strong",
+            "edges"
+          ).attr("stroke-width", "1.5"),
+          showDirect &&
+            Link(
+              h,
+              "M160 8 C50 40 20 120 80 178 M160 8 C270 40 300 120 240 178",
+              "stroke-border-strong",
+              "direct"
+            ).attrs({
+              "stroke-width": "1.5",
+              "stroke-dasharray": "4 4"
+            }),
+          past.flatMap((s, i) =>
+            s.moves.map((move, j) =>
+              Link(
+                h,
+                path(move),
+                // As strong as the link being drawn. A link that dimmed the
+                // moment its step ended read as a flash.
+                strokeOf[move.carries],
+                `past-${i}-${j}`
+              ).attr("stroke-width", "2.5")
+            )
           ),
-          h.span.class(
-            "max-w-full truncate text-[0.625rem]/[1.3]",
-            status === "update"
-              ? "text-inherit"
-              : "text-muted-foreground"
-          ).attr("data-part", "role").children(
-            badge ?? side.roles[name]
+          moving?.moves.map((move, j) =>
+            Link(
+              h,
+              path(move),
+              Html.classNames(strokeOf[move.carries], "diagram-draw"),
+              `${key}-now-${j}`
+            ).attrs({ "stroke-width": "2.5", pathLength: "1" })
           )
+        ),
+      names.map((name) => {
+        const status = statusOf(step, name)
+        const badge = statusText(step, name)
+        const attrs = {
+          "data-node": name,
+          "data-status": status === "idle" ? undefined : status,
+          "data-plain": side.plain.includes(name) ? "" : undefined,
+          "data-dim": options.dim?.(name) ? "" : undefined
+        }
+        const place = {
+          left: `${(at[name].x / width) * 100}%`,
+          top: `${(at[name].y / height) * 100}%`
+        }
+        return h.div
+          .class(nodeClass)
+          .key(name)
+          .attrs(attrs)
+          .style(place)
+          .children(
+            h.span
+              .class(
+                "font-mono text-[0.8125rem]/[1.35] font-semibold",
+                "font-features-[normal]"
+              )
+              .attr("data-part", "name")
+              .children(displayName(side, name)),
+            h.span
+              .class(
+                "max-w-full truncate text-[0.625rem]/[1.3]",
+                status === "update"
+                  ? "text-inherit"
+                  : "text-muted-foreground"
+              )
+              .attr("data-part", "role")
+              .children(badge ?? side.roles[name])
+          )
+      }),
+      h.svg
+        .attrs({
+          viewBox: `0 0 ${width} ${height}`,
+          class:
+            "pointer-events-none absolute inset-0 z-1 size-full overflow-visible",
+          "aria-hidden": "true"
+        })
+        .children(
+          travels
+            ? tracks(moving?.moves ?? []).map((track, i) =>
+              Packet(h, track, `${key}-packet-${i}`)
+            )
+            : rests.map((rest, i) => Resting(h, rest, i))
         )
-    }),
-    h.svg.attrs({
-      viewBox: `0 0 ${width} ${height}`,
-      class:
-        "pointer-events-none absolute inset-0 z-1 size-full overflow-visible",
-      "aria-hidden": "true"
-    }).children(
-      travels
-        ? tracks(moving?.moves ?? []).map((track, i) =>
-          Packet(h, track, `${key}-packet-${i}`)
-        )
-        : rests.map((rest, i) => Resting(h, rest, i))
     )
-  )
 }

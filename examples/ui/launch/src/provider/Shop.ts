@@ -53,6 +53,7 @@ const AddToCart = Html.component({
       $.send(CartProvider, CartMessage.RequestedAddItem())
   },
   view: (h) =>
-    h.button.on("click", AddToCartMessage.ClickedAdd())
+    h.button
+      .on("click", AddToCartMessage.ClickedAdd())
       .children("Add to cart")
 })

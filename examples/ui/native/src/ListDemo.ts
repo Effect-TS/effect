@@ -37,9 +37,13 @@ const pressable = (h: Native.H<Message>, message: Message, text: string) =>
   Pressable(h, {
     onPress: message,
     props: { pressedStyle: { backgroundColor: "#374151" } }
-  }).style(button).children(
-    h.text.style({ color: "white", fontSize: 13 }).children(text)
-  )
+  })
+    .style(button)
+    .children(
+      h.text
+        .style({ color: "white", fontSize: 13 })
+        .children(text)
+    )
 
 export const ListDemo = Native.component({
   name: "ListDemo",
@@ -78,99 +82,108 @@ export const ListDemo = Native.component({
   },
   view: (h, model) => {
     const { keys, sticky } = model
-    return h.view.style({ flex: 1 }).children(
-      h.view.style({
-        flexDirection: "row",
-        flexWrap: "wrap",
-        gap: 6,
-        paddingHorizontal: 12,
-        paddingBottom: 8
-      }).children(
-        pressable(
-          h,
-          Message.Jumped({
-            target: Virtualizer.ScrollTarget.Index({ index: 0 })
-          }),
-          "Top"
-        ),
-        pressable(
-          h,
-          Message.Jumped({
-            target: Virtualizer.ScrollTarget.Key({ key: "5000" })
-          }),
-          "Row 5000"
-        ),
-        pressable(
-          h,
-          Message.Jumped({ target: Virtualizer.ScrollTarget.End() }),
-          "End"
-        ),
-        pressable(h, Message.Prepended(), "Prepend 20"),
-        pressable(h, Message.Appended(), "Append 20"),
-        pressable(h, Message.Grew(), model.tall ? "Shrink" : "Grow")
-      ),
-      VirtualList(h, {
-        props: {
-          keys,
-          itemSize: 48,
-          sticky,
-          followEnd: true,
-          ...(model.scrollTo === null ? {} : { scrollTo: model.scrollTo })
-        },
-        onEmit: {
-          Scrolled: ({ atEnd, atStart, first, last, scrolling }) =>
-            Message.Scrolled({
-              seen: `rows ${model.rows[first] ?? first}-${model.rows[last] ?? last}${atStart ? " start" : ""}${
-                atEnd ? " end" : ""
-              }${scrolling ? " scrolling" : ""}`
-            })
-        },
-        view: (list) =>
-          h.view.style({ flex: 1 }).children(
-            h.text.style({
-              fontSize: 13,
-              color: "#374151",
-              paddingHorizontal: 12
-            })
-              .children(
-                `${model.seen} | ${list.items.length} rendered of ${list.count}`
-              ),
-            list.list(h.scroll.style({ flex: 1 })).children(
-              list.items.map((index) => {
-                const row = model.rows[index]!
-                const header = row % section === 0
-                return list.item({
-                  element: h.view.key(keys[index]!).style(
-                    header
-                      ? {
-                        backgroundColor: "#1f2937",
-                        paddingVertical: 10,
-                        paddingHorizontal: 16
-                      }
-                      : {
-                        paddingVertical: model.tall ? 24 : 10,
-                        paddingHorizontal: 16,
-                        borderBottomWidth: 1,
-                        borderColor: "#e5e7eb",
-                        backgroundColor: row < 0 ? "#fef3c7" : "white"
-                      }
-                  ),
-                  index
-                }).children(
-                  h.text.style({
-                    fontSize: header ? 15 : 16,
-                    fontWeight: header ? "bold" : "normal",
-                    color: header ? "white" : "#111827"
-                  }).children(
-                    header
-                      ? `Section ${row / section}`
-                      : `Row ${row}${row % 5 === 0 ? "\nwith a second line\nand a third" : ""}`
-                  )
-                )
+    return h.view
+      .style({ flex: 1 })
+      .children(
+        h.view
+          .style({
+            flexDirection: "row",
+            flexWrap: "wrap",
+            gap: 6,
+            paddingHorizontal: 12,
+            paddingBottom: 8
+          })
+          .children(
+            pressable(
+              h,
+              Message.Jumped({
+                target: Virtualizer.ScrollTarget.Index({ index: 0 })
+              }),
+              "Top"
+            ),
+            pressable(
+              h,
+              Message.Jumped({
+                target: Virtualizer.ScrollTarget.Key({ key: "5000" })
+              }),
+              "Row 5000"
+            ),
+            pressable(
+              h,
+              Message.Jumped({ target: Virtualizer.ScrollTarget.End() }),
+              "End"
+            ),
+            pressable(h, Message.Prepended(), "Prepend 20"),
+            pressable(h, Message.Appended(), "Append 20"),
+            pressable(h, Message.Grew(), model.tall ? "Shrink" : "Grow")
+          ),
+        VirtualList(h, {
+          props: {
+            keys,
+            itemSize: 48,
+            sticky,
+            followEnd: true,
+            ...(model.scrollTo === null ? {} : { scrollTo: model.scrollTo })
+          },
+          onEmit: {
+            Scrolled: ({ atEnd, atStart, first, last, scrolling }) =>
+              Message.Scrolled({
+                seen: `rows ${model.rows[first] ?? first}-${model.rows[last] ?? last}${atStart ? " start" : ""}${
+                  atEnd ? " end" : ""
+                }${scrolling ? " scrolling" : ""}`
               })
-            )
-          )
-      })
-    )
+          },
+          view: (list) =>
+            h.view
+              .style({ flex: 1 })
+              .children(
+                h.text
+                  .style({
+                    fontSize: 13,
+                    color: "#374151",
+                    paddingHorizontal: 12
+                  })
+                  .children(`${model.seen} | ${list.items.length} rendered of ${list.count}`),
+                list.list(h.scroll.style({ flex: 1 })).children(
+                  list.items.map((index) => {
+                    const row = model.rows[index]!
+                    const header = row % section === 0
+                    return list.item({
+                      element: h.view
+                        .key(keys[index]!)
+                        .style(
+                          header
+                            ? {
+                              backgroundColor: "#1f2937",
+                              paddingVertical: 10,
+                              paddingHorizontal: 16
+                            }
+                            : {
+                              paddingVertical: model.tall ? 24 : 10,
+                              paddingHorizontal: 16,
+                              borderBottomWidth: 1,
+                              borderColor: "#e5e7eb",
+                              backgroundColor: row < 0 ? "#fef3c7" : "white"
+                            }
+                        ),
+                      index
+                    }).children(
+                      h.text
+                        .style({
+                          fontSize: header ? 15 : 16,
+                          fontWeight: header ? "bold" : "normal",
+                          color: header ? "white" : "#111827"
+                        })
+                        .children(
+                          header
+                            ? `Section ${row / section}`
+                            : `Row ${row}${row % 5 === 0 ? "\nwith a second line\nand a third" : ""}`
+                        )
+                    )
+                  })
+                )
+              )
+        })
+      )
   }
 })

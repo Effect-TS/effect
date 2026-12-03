@@ -75,23 +75,28 @@ export const Icon = <M>(
     readonly filled?: boolean | undefined
   } = {}
 ) =>
-  h.svg.class("flex-none", options.class ?? "size-4").attrs({
-    viewBox: "0 0 24 24",
-    fill: options.filled === true ? "currentColor" : "none",
-    stroke: "currentColor",
-    "stroke-width": "2",
-    "stroke-linecap": "round",
-    "stroke-linejoin": "round",
-    "aria-hidden": "true"
-  }).children(
-    icons[name].map(([tag, attrs], index) =>
-      h.el(tag).key(String(index)).attrs(
-        Object.fromEntries(
-          Object.entries(attrs).map(([key, value]) => [
-            key,
-            String(value)
-          ])
-        )
+  h.svg
+    .class("flex-none", options.class ?? "size-4")
+    .attrs({
+      viewBox: "0 0 24 24",
+      fill: options.filled === true ? "currentColor" : "none",
+      stroke: "currentColor",
+      "stroke-width": "2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    })
+    .children(
+      icons[name].map(([tag, attrs], index) =>
+        h.el(tag)
+          .key(String(index))
+          .attrs(
+            Object.fromEntries(
+              Object.entries(attrs).map(([key, value]) => [
+                key,
+                String(value)
+              ])
+            )
+          )
       )
     )
-  )

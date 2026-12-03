@@ -130,13 +130,17 @@ export const AppNoDeps = Html.component({
       $.set(AppModel.LoggedIn({ route: LoggedInRoute.Dashboard(), session }))
         .run(
           SaveSession.make({ session }),
-          AppNavigation.Dashboard.replace().pipe(Command.asNoop)
+          AppNavigation.Dashboard
+            .replace()
+            .pipe(Command.asNoop)
         ),
 
     SignedOut: ($) =>
       $.set(AppModel.LoggedOut({ route: LoggedOutRoute.Home() })).run(
         ClearSession.make(),
-        AppNavigation.Home.replace().pipe(Command.asNoop)
+        AppNavigation.Home
+          .replace()
+          .pipe(Command.asNoop)
       ),
 
     FailedSaveSession: ($, { error }) => $.run(LogError.make({ entries: ["Failed to save session:", error] })),
@@ -161,22 +165,24 @@ export const AppNoDeps = Html.component({
   ],
 
   view: (h, model) =>
-    h.div.class("min-h-screen bg-gray-100").children(
-      AppModel.match(model, {
-        LoggedOut: ({ route }) =>
-          LoggedOut(h, {
-            props: { route },
-            onEmit: {
-              SignedIn: ({ session }) => AppMessage.SignedIn({ session })
-            }
-          }),
-        LoggedIn: ({ route, session }) =>
-          LoggedIn(h, {
-            props: { route, session },
-            onEmit: { SignedOut: () => AppMessage.SignedOut() }
-          })
-      })
-    )
+    h.div
+      .class("min-h-screen bg-gray-100")
+      .children(
+        AppModel.match(model, {
+          LoggedOut: ({ route }) =>
+            LoggedOut(h, {
+              props: { route },
+              onEmit: {
+                SignedIn: ({ session }) => AppMessage.SignedIn({ session })
+              }
+            }),
+          LoggedIn: ({ route, session }) =>
+            LoggedIn(h, {
+              props: { route, session },
+              onEmit: { SignedOut: () => AppMessage.SignedOut() }
+            })
+        })
+      )
 })
 
 export const App = AppNoDeps.pipe(

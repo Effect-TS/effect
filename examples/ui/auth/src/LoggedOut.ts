@@ -27,21 +27,23 @@ export const LoggedOut = Html.component({
   update: ($, { session }) => $.emit(LoggedOutEvents.SignedIn({ session })),
 
   view: (h) =>
-    h.div.class("py-8").children(
-      LoggedOutRoute.match(h.props.route, {
-        Home: () => HomePage(h),
-        Login: () =>
-          LoginPage(h, {
-            onEmit: {
-              SignedIn: ({ session }) => LoggedOutMessage.SignedInLogin({ session })
-            }
-          }),
-        NotFound: (route) =>
-          NotFound(h, {
-            path: route.params["*"],
-            backHref: LoggedOutRoute.Home.href(),
-            backText: "Go Home"
-          })
-      })
-    )
+    h.div
+      .class("py-8")
+      .children(
+        LoggedOutRoute.match(h.props.route, {
+          Home: () => HomePage(h),
+          Login: () =>
+            LoginPage(h, {
+              onEmit: {
+                SignedIn: ({ session }) => LoggedOutMessage.SignedInLogin({ session })
+              }
+            }),
+          NotFound: (route) =>
+            NotFound(h, {
+              path: route.params["*"],
+              backHref: LoggedOutRoute.Home.href(),
+              backText: "Go Home"
+            })
+        })
+      )
 })

@@ -18,10 +18,14 @@ export const test = (title: string): Excerpt => (source) => {
     index > start && line.trim() !== "" && line.search(/\S/) <= indent
   )
   const closes = next >= 0 && lines[next].search(/\S/) === indent &&
-    lines[next].trimStart().startsWith("}")
+    lines[next]
+      .trimStart()
+      .startsWith("}")
   const end = next < 0 ? lines.length : closes ? next + 1 : next
-  return lines.slice(start, end).map((line) => line.slice(indent))
-    .join("\n").trimEnd()
+  return lines.slice(start, end)
+    .map((line) => line.slice(indent))
+    .join("\n")
+    .trimEnd()
 }
 
 /** A top-level `const` declaration, up to the blank line after it. */
@@ -67,8 +71,7 @@ const filterImport = (
       .exec(statement.replace(/\s+/g, " ").trim())
   if (named !== null) {
     const [, typeKeyword = "", rawSpecifiers = "", from = ""] = named
-    const kept = rawSpecifiers
-      .split(",")
+    const kept = rawSpecifiers.split(",")
       .map((item) => item.trim())
       .filter((item) =>
         item !== "" && isReferenced(body, localName(item))

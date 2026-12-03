@@ -55,57 +55,62 @@ const ChatDemoNoDeps = Html.component({
       { length: total - model.start + model.sent },
       (_, i) => "m" + (model.start + i)
     )
-    return h.div.class("page").children(
-      h.div.class("toolbar").children(
-        h.button.attr("id", "send").on("click", ChatMessage.ClickedSend())
+    return h.div
+      .class("page")
+      .children(
+        h.div
+          .class("toolbar")
           .children(
-            "Send a message"
-          ),
-        h.span.attr("id", "status").attr("data-start", String(model.start))
-          .attr(
-            "data-loading",
-            String(model.loading)
-          ).children(
-            model.start === 0
-              ? "All messages loaded"
-              : `Loaded from message ${model.start}`
-          )
-      ),
-      VirtualList(h, {
-        props: {
-          itemSize: 48,
-          keys: ids,
-          reserveStart: model.start === 0 ? 0 : reserve,
-          contentAlignment: "end",
-          followEnd: true,
-          scrollTo: { target: VirtualListScrollTarget.End() }
-        },
-        onEmit: {
-          Scrolled: ({ first }) => first < 20 ? ChatMessage.ApproachedStart() : undefined
-        },
-        view: (virtualList) =>
-          virtualList.viewport(
-            h.div.class("scroller chat").attr(
-              "data-at-start",
-              String(virtualList.atStart)
-            )
-          )
-            .children(
-              virtualList.list(h.ol.class("messages")).children(
-                virtualList.items.map((index) => {
-                  const number = model.start + index
-                  return virtualList.item({
-                    element: h.li.class("message").key(ids[index]!),
-                    index
-                  }).children(
-                    h.strong.children("Message " + number),
-                    h.p.children(textOf(number))
-                  )
-                })
+            h.button
+              .attr("id", "send")
+              .on("click", ChatMessage.ClickedSend())
+              .children("Send a message"),
+            h.span
+              .attr("id", "status")
+              .attr("data-start", String(model.start))
+              .attr("data-loading", String(model.loading))
+              .children(
+                model.start === 0
+                  ? "All messages loaded"
+                  : `Loaded from message ${model.start}`
               )
+          ),
+        VirtualList(h, {
+          props: {
+            itemSize: 48,
+            keys: ids,
+            reserveStart: model.start === 0 ? 0 : reserve,
+            contentAlignment: "end",
+            followEnd: true,
+            scrollTo: { target: VirtualListScrollTarget.End() }
+          },
+          onEmit: {
+            Scrolled: ({ first }) => first < 20 ? ChatMessage.ApproachedStart() : undefined
+          },
+          view: (virtualList) =>
+            virtualList.viewport(
+              h.div
+                .class("scroller chat")
+                .attr("data-at-start", String(virtualList.atStart))
             )
-      })
-    )
+              .children(
+                virtualList.list(h.ol.class("messages")).children(
+                  virtualList.items.map((index) => {
+                    const number = model.start + index
+                    return virtualList.item({
+                      element: h.li
+                        .class("message")
+                        .key(ids[index]!),
+                      index
+                    }).children(
+                      h.strong.children("Message " + number),
+                      h.p.children(textOf(number))
+                    )
+                  })
+                )
+              )
+        })
+      )
   }
 })
 

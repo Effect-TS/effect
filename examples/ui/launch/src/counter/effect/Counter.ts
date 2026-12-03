@@ -22,18 +22,24 @@ export const Counter = Html.component({
     ClickedIncrement: ($) => ({ count: $.model.count + 1 })
   },
   view: (h, model) =>
-    h.div.class("counter").children(
-      h.span.class("counter-label").children(h.props.label),
-      h.button
-        .class("counter-button")
-        .attr("aria-label", "Decrement")
-        .on("click", CounterMessage.ClickedDecrement())
-        .children("-"),
-      h.output.class("counter-value").children(String(model.count)),
-      h.button
-        .class("counter-button")
-        .attr("aria-label", "Increment")
-        .on("click", CounterMessage.ClickedIncrement())
-        .children("+")
-    )
+    h.div
+      .class("counter")
+      .children(
+        h.span
+          .class("counter-label")
+          .children(h.props.label),
+        h.button
+          .class("counter-button")
+          .attr("aria-label", "Decrement")
+          .on("click", CounterMessage.ClickedDecrement())
+          .children("-"),
+        h.output
+          .class("counter-value")
+          .children(String(model.count)),
+        h.button
+          .class("counter-button")
+          .attr("aria-label", "Increment")
+          .on("click", CounterMessage.ClickedIncrement())
+          .children("+")
+      )
 })

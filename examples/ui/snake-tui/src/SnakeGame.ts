@@ -49,36 +49,41 @@ export const SnakeGame = OpenTui.component(SnakeGameLogic, {
   update: { PressedQuit: ($) => $.run(OpenTuiCommand.quit()) },
   subscriptions: () => [OpenTuiSubscription.shortcuts(KEYS)],
   view: (h, model) =>
-    h.box.style({
-      flexDirection: "column",
-      padding: 1,
-      gap: 1,
-      width: Position.GRID_SIZE * 2 + 4
-    }).children(
-      h.text.style({ fg: ANSI.default }).children(
-        h.b("Snake"),
-        `  Score: ${model.points}  High: ${model.highScore}`
-      ),
-      h.text.style({ fg: ANSI.default }).children(
-        GAME_STATE_TEXT[model.gameState]
-      ),
-      h.box.style({
-        border: true,
-        borderColor: ANSI.brightBlack,
+    h.box
+      .style({
         flexDirection: "column",
-        width: Position.GRID_SIZE * 2 + 2,
-        height: Position.GRID_SIZE + 2
-      }).children(
-        Array.makeBy(Position.GRID_SIZE, (y) =>
-          h.text(
-            Array.makeBy(Position.GRID_SIZE, (x) => {
-              const glyph = cellGlyph({ x, y }, model)
-              return h.span.style({ fg: glyph.fg }).children(glyph.char)
-            })
-          ))
-      ),
-      h.text.style({ fg: ANSI.brightBlack }).children(
-        "Arrows/WASD: move  SPACE: start/pause  R: restart  Q: quit"
+        padding: 1,
+        gap: 1,
+        width: Position.GRID_SIZE * 2 + 4
+      })
+      .children(
+        h.text
+          .style({ fg: ANSI.default })
+          .children(h.b("Snake"), `  Score: ${model.points}  High: ${model.highScore}`),
+        h.text
+          .style({ fg: ANSI.default })
+          .children(GAME_STATE_TEXT[model.gameState]),
+        h.box
+          .style({
+            border: true,
+            borderColor: ANSI.brightBlack,
+            flexDirection: "column",
+            width: Position.GRID_SIZE * 2 + 2,
+            height: Position.GRID_SIZE + 2
+          })
+          .children(
+            Array.makeBy(Position.GRID_SIZE, (y) =>
+              h.text(
+                Array.makeBy(Position.GRID_SIZE, (x) => {
+                  const glyph = cellGlyph({ x, y }, model)
+                  return h.span
+                    .style({ fg: glyph.fg })
+                    .children(glyph.char)
+                })
+              ))
+          ),
+        h.text
+          .style({ fg: ANSI.brightBlack })
+          .children("Arrows/WASD: move  SPACE: start/pause  R: restart  Q: quit")
       )
-    )
 })

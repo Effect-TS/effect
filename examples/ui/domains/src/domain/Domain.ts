@@ -63,7 +63,10 @@ export const DomainLabel = Schema.String.check(
 )
 
 export const normalizeLabel = (query: string): string =>
-  query.trim().toLowerCase().replace(/^https?:\/\//, "").split(/[./]/)[0] ?? ""
+  query.trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .split(/[./]/)[0] ?? ""
 
 export const labelOf = (query: string): string | undefined => {
   const label = normalizeLabel(query)
@@ -100,18 +103,20 @@ export type DomainSearch = typeof DomainSearch.Type
 export const searchSample = (
   { label, limit, offset }: DomainSearch
 ): ReadonlyArray<Domain> =>
-  domainCandidates(label).slice(offset, offset + limit).map((domain) => {
-    if (takenLabels.includes(label) && takenTlds.includes(domain.tld)) {
-      return Domain.cases.Unavailable.make(domain)
-    }
-    const price = samplePrices[domain.tld] ?? 19.99
-    return Domain.cases.Available.make({
-      ...domain,
-      price,
-      renewalPrice: price,
-      years: 1,
-      isPremium: false
+  domainCandidates(label)
+    .slice(offset, offset + limit)
+    .map((domain) => {
+      if (takenLabels.includes(label) && takenTlds.includes(domain.tld)) {
+        return Domain.cases.Unavailable.make(domain)
+      }
+      const price = samplePrices[domain.tld] ?? 19.99
+      return Domain.cases.Available.make({
+        ...domain,
+        price,
+        renewalPrice: price,
+        years: 1,
+        isPremium: false
+      })
     })
-  })
 
 export class SearchUnavailable extends Schema.TaggedError<SearchUnavailable>()("SearchUnavailable", {}) {}

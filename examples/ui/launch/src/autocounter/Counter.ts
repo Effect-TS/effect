@@ -68,35 +68,48 @@ export const Counter = Html.component({
     )
   ],
   view: (h, model) =>
-    h.div.class("counter").children(
-      h.output.class("counter-value").children(String(model.count)),
-      // Button is a view function from the UI kit, not a Component.
-      // It returns a <button> builder, and a press sends onPress.
-      Button(h, {
-        onPress: CounterMessage.ClickedAdd({ amount: -1 })
-      })
-        .class("counter-button counter-add")
-        .children("−1"),
-      Button(h, { onPress: CounterMessage.ClickedAdd({ amount: 1 }) })
-        .class("counter-button counter-add")
-        .children("+1"),
-      Button(h, {
-        props: {
-          // h.isRunning is true while a DelayReset Command is
-          // running. The runtime tracks that, so the Model doesn't
-          // need a flag for it.
-          disabled: h.isRunning(DelayReset),
-          // Keeps keyboard focus on the button while it's disabled.
-          focusableWhenDisabled: true
-        },
-        onPress: CounterMessage.ClickedResetAfterDelay()
-      }).class("counter-button counter-reset").children(
-        h.isRunning(DelayReset) ? "Resetting" : "Reset in 1 second"
-      ),
-      Button(h, { onPress: CounterMessage.ClickedToggleAutoCount() })
-        .class(
-          "counter-button",
-          model.isAutoCounting ? "counter-stop" : "counter-start"
-        ).children(model.isAutoCounting ? "Stop" : "Auto-count")
-    )
+    h.div
+      .class("counter")
+      .children(
+        h.output
+          .class("counter-value")
+          .children(String(model.count)),
+        // Button is a view function from the UI kit, not a Component.
+        // It returns a <button> builder, and a press sends onPress.
+        Button(h, {
+          onPress: CounterMessage.ClickedAdd({ amount: -1 })
+        })
+          .class("counter-button counter-add")
+          .children("−1"),
+        Button(h, {
+          onPress: CounterMessage.ClickedAdd({ amount: 1 })
+        })
+          .class("counter-button counter-add")
+          .children("+1"),
+        Button(h, {
+          props: {
+            // h.isRunning is true while a DelayReset Command is
+            // running. The runtime tracks that, so the Model doesn't
+            // need a flag for it.
+            disabled: h.isRunning(DelayReset),
+            // Keeps keyboard focus on the button while it's disabled.
+            focusableWhenDisabled: true
+          },
+          onPress: CounterMessage.ClickedResetAfterDelay()
+        })
+          .class("counter-button counter-reset")
+          .children(
+            h.isRunning(DelayReset)
+              ? "Resetting"
+              : "Reset in 1 second"
+          ),
+        Button(h, {
+          onPress: CounterMessage.ClickedToggleAutoCount()
+        })
+          .class(
+            "counter-button",
+            model.isAutoCounting ? "counter-stop" : "counter-start"
+          )
+          .children(model.isAutoCounting ? "Stop" : "Auto-count")
+      )
 })
