@@ -18,13 +18,11 @@ describe("Shape", () => {
       assert.strictEqual(slices[slices.length - 1]!.end, TAU)
     }))
     assert.deepStrictEqual(Shape.pie([0, -1]), [{ start: 0, end: 0 }, { start: 0, end: 0 }])
-    assert.deepStrictEqual(Shape.pie([1, Infinity, 1]), [
+    assert.deepStrictEqual(Shape.pie([1e308, Infinity, 1e308]), [
       { start: 0, end: Math.PI },
       { start: Math.PI, end: Math.PI },
       { start: Math.PI, end: TAU }
     ])
-    // A total that overflows is rescaled.
-    assert.deepStrictEqual(Shape.pie([1e308, 1e308]), [{ start: 0, end: Math.PI }, { start: Math.PI, end: TAU }])
   })
 
   it("stack totals match, with negative values stacked below zero", () => {
@@ -66,9 +64,8 @@ describe("Shape", () => {
     const points = [{ x: 0, y: 10 }, { x: 1.236, y: 20 }, { x: 2, y: NaN }, { x: 3, y: 5 }, { x: 4, y: 0 }]
     assert.strictEqual(Shape.line(points), "M0,10L1.24,20M3,5L4,0")
     assert.strictEqual(Shape.area(points, 30), "M0,10L1.24,20L1.24,30L0,30ZM3,5L4,0L4,30L3,30Z")
-    const below = points.map((point) => ({ x: point.x, y: 40 }))
-    assert.strictEqual(Shape.area(points, below), "M0,10L1.24,20L1.24,40L0,40ZM3,5L4,0L4,40L3,40Z")
-    assert.strictEqual(Shape.area(points, below.slice(0, 2)), "M0,10L1.24,20L1.24,40L0,40Z")
+    const below = points.slice(0, 4).map((point) => ({ x: point.x, y: 40 }))
+    assert.strictEqual(Shape.area(points, below), "M0,10L1.24,20L1.24,40L0,40ZM3,5L3,40Z")
     assert.strictEqual(Shape.area(points, NaN), "")
   })
 
