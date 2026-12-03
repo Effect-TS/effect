@@ -1667,23 +1667,65 @@ describe("Equal.equals", () => {
     })
   })
 
-  // A happy-dom window is a foreign realm here, so globalThis.Node does not match its nodes.
-  it("compares DOM nodes and ranges by reference", async () => {
+  it("compares DOM nodes and ranges by reference while preserving ordinary objects", async () => {
     const window = new Window()
     const other = new Window()
-    const { document } = window
-    const detached = document.implementation.createHTMLDocument()
-    const pairs = [
-      [document, other.document],
-      [document.createElement("div"), document.createElement("div")],
-      [detached.createElement("div"), detached.createElement("div")],
-      [document.createRange(), document.createRange()]
-    ]
-    for (const [a, b] of pairs) {
-      assert.isTrue(Equal.equals({ a }, { a }))
-      assert.isFalse(Equal.equals({ a }, { a: b }))
+    try {
+      const { document } = window
+      const detached = document.implementation.createHTMLDocument()
+      const div = document.createElement("div")
+      class Bookmark {
+        constructor(readonly startContainer: unknown, readonly offset: number) {}
+      }
+      class FakeNode {
+        constructor(readonly nodeType: number, readonly ownerDocument: unknown) {}
+      }
+      const makeForeignRecord = window.eval(
+        "(node, doc) => ({ startContainer: node, nodeType: 1, ownerDocument: doc, offset: 0 })"
+      ) as (node: unknown, doc: unknown) => object
+
+      const checkAll = () => {
+        const pairs = [
+          [document, other.document],
+          [document.createElement("div"), document.createElement("div")],
+          [detached.createElement("div"), detached.createElement("div")],
+          [document.createRange(), other.document.createRange()],
+          [detached.createRange(), detached.createRange()]
+        ]
+        for (const [a, b] of pairs) {
+          assert.isTrue(Equal.equals({ a }, { a }))
+          assert.isFalse(Equal.equals({ a }, { a: b }))
+        }
+        assert.isTrue(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 0)))
+        assert.isFalse(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 1)))
+        assert.isTrue(Equal.equals(new FakeNode(1, document), new FakeNode(1, document)))
+        assert.isTrue(Equal.equals(makeForeignRecord(div, document), makeForeignRecord(div, document)))
+      }
+
+      // Without DOM globals (foreign DOM in Node)
+      checkAll()
+
+      // With DOM globals (same-realm, cross-realm, and detached)
+      vi.stubGlobal("Node", window.Node)
+      vi.stubGlobal("Range", window.Range)
+      checkAll()
+
+      const custom = (tag: number) =>
+        Object.assign(document.createElement("div"), {
+          tag,
+          [Equal.symbol](that: any) {
+            return that?.tag === tag
+          },
+          [Hash.symbol]() {
+            return tag
+          }
+        })
+      assert.isTrue(Equal.equals(custom(1), custom(1)))
+      assert.isFalse(Equal.equals(custom(1), custom(2)))
+    } finally {
+      vi.unstubAllGlobals()
+      await window.happyDOM.close()
+      await other.happyDOM.close()
     }
-    await window.happyDOM.close()
-    await other.happyDOM.close()
   })
 })

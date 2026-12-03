@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { assert, describe, it, vi } from "@effect/vitest"
 import { Chunk, Equal, Graph, Hash, HashMap, HashSet, Trie } from "effect"
 import { Window } from "happy-dom"
 
@@ -258,15 +258,31 @@ describe("Hash", () => {
     })
   })
 
-  it("hashes DOM nodes by reference unless they implement Hash", async () => {
+  it("hashes DOM nodes and ranges by reference unless they implement Hash", async () => {
     const window = new Window()
-    const a = window.document.createElement("div")
-    const b = window.document.createElement("div")
-    assert.strictEqual(Hash.hash({ a }), Hash.hash({ a }))
-    assert.notStrictEqual(Hash.hash(a), Hash.hash(b))
-    const custom = Object.assign(window.document.createElement("div"), { [Hash.symbol]: () => 42 })
-    assert.strictEqual(Hash.hash(custom), 42)
-    await window.happyDOM.close()
+    try {
+      const node = window.document.createElement("div")
+      const range = window.document.createRange()
+      const detached = window.document.implementation.createHTMLDocument().createElement("div")
+      const random = vi.spyOn(Math, "random").mockReturnValue(0)
+      try {
+        assert.strictEqual(Hash.hash(node), Hash.random(node))
+        assert.strictEqual(Hash.hash(range), Hash.random(range))
+        assert.strictEqual(Hash.hash(detached), Hash.random(detached))
+        assert.strictEqual(Hash.hash({ node }), Hash.hash({ node }))
+      } finally {
+        random.mockRestore()
+      }
+      class Bookmark {
+        constructor(readonly startContainer: unknown, readonly offset: number) {}
+      }
+      const bookmark = new Bookmark(node, 0)
+      assert.strictEqual(Hash.hash(bookmark), Hash.structure(bookmark))
+      const custom = Object.assign(window.document.createElement("div"), { [Hash.symbol]: () => 42 })
+      assert.strictEqual(Hash.hash(custom), 42)
+    } finally {
+      await window.happyDOM.close()
+    }
   })
 
   describe("Error objects", () => {

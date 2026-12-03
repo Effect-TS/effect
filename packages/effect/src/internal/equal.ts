@@ -40,21 +40,119 @@ export const getAllObjectKeys = (obj: object): Array<PropertyKey> | Set<Property
 /** @internal */
 export const byReferenceInstances = new WeakSet<object>()
 
-const isDomNode = (u: any): boolean =>
-  typeof u === "object" && u !== null && "nodeType" in u && "ownerDocument" in u &&
-  (u.ownerDocument ?? u).nodeType === 9
+const emptyObject = {}
+
+const getAccessor = (proto: object, key: string): ((this: unknown) => unknown) | undefined => {
+  for (let p: object | null = proto; p !== null && Object.getPrototypeOf(p) !== null; p = Object.getPrototypeOf(p)) {
+    const desc = Object.getOwnPropertyDescriptor(p, key)
+    if (desc !== undefined) return desc.get
+  }
+  return undefined
+}
+
+const checkNodeGetter = (getter: (this: unknown) => unknown, u: object): boolean => {
+  try {
+    return typeof getter.call(u) === "number"
+  } catch {
+    return false
+  }
+}
+
+const checkRangeGetter = (getter: (this: unknown) => unknown, u: object): boolean => {
+  try {
+    const container = getter.call(u)
+    return typeof container === "object" && container !== null
+  } catch {
+    return false
+  }
+}
+
+let cachedNodeCtor: unknown
+let cachedNodeGetter: ((this: unknown) => unknown) | undefined
+const getGlobalNodeGetter = (): ((this: unknown) => unknown) | undefined => {
+  const ctor = (globalThis as any).Node
+  if (ctor !== cachedNodeCtor) {
+    cachedNodeCtor = ctor
+    const getter = typeof ctor === "function" && ctor.prototype != null && ctor.prototype.DOCUMENT_NODE === 9
+      ? getAccessor(ctor.prototype, "nodeType")
+      : undefined
+    cachedNodeGetter = getter !== undefined && !checkNodeGetter(getter, emptyObject) ? getter : undefined
+  }
+  return cachedNodeGetter
+}
+
+let cachedRangeCtor: unknown
+let cachedRangeGetter: ((this: unknown) => unknown) | undefined
+const getGlobalRangeGetter = (): ((this: unknown) => unknown) | undefined => {
+  const ctor = (globalThis as any).AbstractRange ?? (globalThis as any).Range
+  if (ctor !== cachedRangeCtor) {
+    cachedRangeCtor = ctor
+    const getter = typeof ctor === "function" && ctor.prototype != null
+      ? getAccessor(ctor.prototype, "startContainer")
+      : undefined
+    cachedRangeGetter = getter !== undefined && !checkRangeGetter(getter, emptyObject) ? getter : undefined
+  }
+  return cachedRangeGetter
+}
+
+const isForeignDomNode = (u: object, proto: object): boolean => {
+  for (let p: object | null = proto; p !== null && Object.getPrototypeOf(p) !== null; p = Object.getPrototypeOf(p)) {
+    const getter = Object.getOwnPropertyDescriptor(p, "nodeType")?.get
+    if (getter !== undefined) {
+      return (p as any).ELEMENT_NODE === 1 &&
+        (p as any).DOCUMENT_NODE === 9 &&
+        Object.getOwnPropertyDescriptor(p, "ownerDocument")?.get !== undefined &&
+        checkNodeGetter(getter, u) &&
+        !checkNodeGetter(getter, emptyObject)
+    }
+  }
+  return false
+}
+
+const isForeignDomRange = (u: object, proto: object): boolean => {
+  for (let p: object | null = proto; p !== null && Object.getPrototypeOf(p) !== null; p = Object.getPrototypeOf(p)) {
+    const getter = Object.getOwnPropertyDescriptor(p, "startContainer")?.get
+    if (getter !== undefined) {
+      const tag = (p as any)[Symbol.toStringTag]
+      return (tag === "AbstractRange" || tag === "Range" ||
+        typeof Object.getOwnPropertyDescriptor(p, "compareBoundaryPoints")?.value === "function") &&
+        Object.getOwnPropertyDescriptor(p, "endContainer")?.get !== undefined &&
+        Object.getOwnPropertyDescriptor(p, "startOffset")?.get !== undefined &&
+        Object.getOwnPropertyDescriptor(p, "endOffset")?.get !== undefined &&
+        Object.getOwnPropertyDescriptor(p, "collapsed")?.get !== undefined &&
+        checkRangeGetter(getter, u) &&
+        !checkRangeGetter(getter, emptyObject)
+    }
+  }
+  return false
+}
 
 /**
  * DOM nodes and ranges compare and hash by reference: walking their properties
- * traverses the document and can throw. Duck typed to also match nodes from
- * other realms and detached documents.
+ * traverses the document and can throw. Uses DOM brand checks so nodes and
+ * ranges from other realms and detached documents match without misclassifying
+ * ordinary objects.
  *
  * @internal
  */
 export const isDomReference = (u: object): boolean => {
   const proto = Object.getPrototypeOf(u)
-  return proto !== Object.prototype && proto !== null &&
-    (isDomNode(u) || ("startContainer" in u && isDomNode(u.startContainer)))
+  if (proto === null || proto === Object.prototype || Object.getPrototypeOf(proto) === null) {
+    return false
+  }
+  if ("nodeType" in u && "ownerDocument" in u) {
+    const getter = getGlobalNodeGetter()
+    if (getter !== undefined ? checkNodeGetter(getter, u) : isForeignDomNode(u, proto)) {
+      return true
+    }
+  }
+  if ("startContainer" in u && "endContainer" in u && "collapsed" in u) {
+    const getter = getGlobalRangeGetter()
+    if (getter !== undefined ? checkRangeGetter(getter, u) : isForeignDomRange(u, proto)) {
+      return true
+    }
+  }
+  return false
 }
 
 /** @internal */
