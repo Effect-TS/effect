@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Look up an `effect/ui` reader's shared-state owner from the reader's own path instead of scanning every owner in the tree, so mounting many owners and sending to one stay fast.
+Use the reader's path to find shared-state owners when binding `reads` and handling `$.send` in `effect/ui`, avoiding a scan of every owner in the tree.

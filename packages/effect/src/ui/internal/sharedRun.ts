@@ -21,7 +21,6 @@ interface Reading {
 }
 
 interface Shared {
-  // By `readersPrefix`, so a reader finds its owners from its own path.
   readonly owners: Map<string, Set<Inst>>
   readonly readers: Set<Inst>
   readonly hidden: WeakSet<Inst>
@@ -103,8 +102,8 @@ const within = (inst: Inst, top: Inst): boolean => {
  */
 export const readersPrefix = (owner: Inst): string => (owner.scope ?? owner.path) + "/"
 
-// The nearest owner whose readers `inst` is among. Every slot `inst` or its ancestors were placed in is a prefix of its
-// path, so its owners are at the prefixes of its path that end in "/", the nearest the longest.
+// Slot paths are prefixes of the reader's path, so searching its prefixes also finds owners across slots.
+// Search longest first to find the nearest matching owner.
 const above = (
   inst: Inst,
   test: (owner: Inst) => boolean
@@ -244,7 +243,6 @@ const leave = (inst: Inst): void => {
   const shared = sharedOf(inst.tree)
   shared.readers.delete(inst)
   if (inst.owning !== undefined) {
-    // A host's providers share its prefix: the others stay.
     const prefix = readersPrefix(inst)
     const at = shared.owners.get(prefix)
     if (at?.delete(inst) && at.size === 0) shared.owners.delete(prefix)
