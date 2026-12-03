@@ -1,14 +1,15 @@
 import { describe, it } from "@effect/vitest"
-import { assertFalse, assertNone, assertTrue, deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
-import { BigDecimal, Dimension, Equal, Option, Quantity, Result } from "effect"
+import { assertFalse, assertTrue, deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
+import { BigDecimal, Dimension, Equal, Quantity, Result } from "effect"
 import * as fc from "fast-check"
+import { assertUndefined, defined } from "./utils/outcome.ts"
 
 const EUR = Dimension.make("EUR")
 const euro = Quantity.makeUnit(EUR)
 const finance = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, seat: {}, "1": { "%": -2 } })
 const q = (input: string) => Quantity.decodeUnsafe(input, finance)
 const euros = (amount: string, scale = 0) =>
-  Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, Option.getOrThrow(Quantity.toScale(scale))))
+  Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, defined(Quantity.toScale(scale))))
 const isQuantityError = (error: unknown): undefined => {
   assertTrue(Quantity.isQuantityError(error))
 }
@@ -126,7 +127,7 @@ const digits = fc.oneof(
 const quantity = fc
   .record({ digits, decimals: fc.integer({ min: -3, max: 6 }), scale: fc.integer({ min: -3, max: 3 }) })
   .map(({ decimals, digits, scale }) =>
-    Quantity.make(BigDecimal.make(digits, decimals), Quantity.makeUnit(EUR, Option.getOrThrow(Quantity.toScale(scale))))
+    Quantity.make(BigDecimal.make(digits, decimals), Quantity.makeUnit(EUR, defined(Quantity.toScale(scale))))
   )
 const positive = fc
   .record({
@@ -135,7 +136,7 @@ const positive = fc
     scale: fc.integer({ min: -3, max: 3 })
   })
   .map(({ decimals, digits, scale }) =>
-    Quantity.make(BigDecimal.make(digits, decimals), Quantity.makeUnit(EUR, Option.getOrThrow(Quantity.toScale(scale))))
+    Quantity.make(BigDecimal.make(digits, decimals), Quantity.makeUnit(EUR, defined(Quantity.toScale(scale))))
   )
 const scalar: fc.Arbitrary<Quantity.Scalar> = fc.oneof(
   fc.integer({ min: -1000, max: 1000 }),
@@ -179,14 +180,14 @@ describe("Quantity operations", () => {
         fc.property(quantity, scalar, (x, n) => {
           // each kind of factor has its function
           const r = typeof n === "number"
-            ? Option.getOrThrow(Quantity.timesNumber(x, n))
+            ? defined(Quantity.timesNumber(x, n))
             : typeof n === "bigint"
             ? Quantity.timesBigInt(x, n)
             : Quantity.timesBigDecimal(x, n)
           assertTrue(sameValue(r, mul(value(x), ofScalar(n))))
           assertTrue(r.unit === x.unit)
           const curried = typeof n === "number"
-            ? Option.getOrThrow(Quantity.timesNumber(n)(x))
+            ? defined(Quantity.timesNumber(n)(x))
             : typeof n === "bigint"
             ? Quantity.timesBigInt(n)(x)
             : Quantity.timesBigDecimal(n)(x)
@@ -212,7 +213,7 @@ describe("Quantity operations", () => {
             fc.integer({ min: -1e9, max: 1e9 }).map((i) => i / 7)
           ),
           (n) => {
-            const q = Option.getOrThrow(Quantity.timesNumber(one, n))
+            const q = defined(Quantity.timesNumber(one, n))
             assertTrue(BigDecimal.equals(q.amount, BigDecimal.fromNumberUnsafe(n)), String(n))
           }
         ),
@@ -224,11 +225,11 @@ describe("Quantity operations", () => {
       assertTrue(Equal.equals(Quantity.times(euros("30"), 2), euros("60")))
       assertTrue(Equal.equals(Quantity.timesBigDecimal(euros("30"), BigDecimal.fromStringUnsafe("0.1")), euros("3")))
       // a number known only at runtime: Option, None when not finite
-      assertNone(Quantity.timesNumber(euros("1"), Number.NaN))
-      assertNone(Quantity.timesNumber(euros("1"), Infinity))
-      assertNone(Quantity.timesNumber(euros("1"), -Infinity))
+      assertUndefined(Quantity.timesNumber(euros("1"), Number.NaN))
+      assertUndefined(Quantity.timesNumber(euros("1"), Infinity))
+      assertUndefined(Quantity.timesNumber(euros("1"), -Infinity))
       const runtime: number = JSON.parse("0.1")
-      assertTrue(Equal.equals(Option.getOrThrow(Quantity.timesNumber(euros("30"), runtime)), euros("3")))
+      assertTrue(Equal.equals(defined(Quantity.timesNumber(euros("30"), runtime)), euros("3")))
       // untyped code reaching times with them is a defect
       throws(() => Quantity.times(euros("1"), Number.NaN as any))
     })
@@ -238,7 +239,7 @@ describe("Quantity operations", () => {
     it("rounds to a multiple of the quantum, as the reference does", () => {
       fc.assert(
         fc.property(quantity, positive, mode, (x, quantum, mode) => {
-          const r = Option.getOrThrow(Quantity.round(x, { quantum, mode }))
+          const r = defined(Quantity.round(x, { quantum, mode }))
           const k = roundRational(div(value(x), value(quantum)), mode)
           assertTrue(sameValue(r, mul(ofInt(k), value(quantum))))
           assertTrue(r.unit === x.unit)
@@ -257,7 +258,7 @@ describe("Quantity operations", () => {
             BigDecimal.make(x.amount.value, x.amount.scale - x.unit.scale),
             { scale, mode }
           )
-          assertTrue(sameValue(Option.getOrThrow(Quantity.round(x, { quantum, mode })), ofDecimal(expected)))
+          assertTrue(sameValue(defined(Quantity.round(x, { quantum, mode })), ofDecimal(expected)))
         }),
         runs
       )
@@ -266,7 +267,7 @@ describe("Quantity operations", () => {
     it("rounds half the way by the mode", () => {
       const cent = euros("0.01")
       const at = (amount: string, mode: BigDecimal.RoundingMode) =>
-        Quantity.format(Option.getOrThrow(Quantity.round(euros(amount), { quantum: cent, mode })))
+        Quantity.format(defined(Quantity.round(euros(amount), { quantum: cent, mode })))
       strictEqual(at("2.345", "half-even"), "2.34 EUR")
       strictEqual(at("2.355", "half-even"), "2.36 EUR")
       strictEqual(at("-2.345", "half-from-zero"), "-2.35 EUR")
@@ -275,7 +276,7 @@ describe("Quantity operations", () => {
       // cash rounding to 5 cents
       strictEqual(
         Quantity.format(
-          Option.getOrThrow(Quantity.round(euros("1.12"), { quantum: euros("0.05"), mode: "half-from-zero" }))
+          defined(Quantity.round(euros("1.12"), { quantum: euros("0.05"), mode: "half-from-zero" }))
         ),
         "1.1 EUR"
       )
@@ -283,7 +284,7 @@ describe("Quantity operations", () => {
 
     it("returns None for a quantum that is not positive", () => {
       for (const quantum of [euros("0"), euros("-0.01")]) {
-        assertNone(Quantity.round(euros("1"), { quantum, mode: "floor" }))
+        assertUndefined(Quantity.round(euros("1"), { quantum, mode: "floor" }))
       }
       // dimensions that differ cannot be written typed: untyped, they are a defect
       throws(() => Quantity.round(q("1 €") as any, { quantum: q("1 seat") as any, mode: "floor" }), isQuantityError)
@@ -297,36 +298,36 @@ describe("Quantity operations", () => {
           const r = Quantity.divide(x, y)
           const exact = y.amount.value === 0n ? undefined : div(ofDecimal(x.amount), ofDecimal(y.amount))
           if (exact === undefined || !terminates(exact)) {
-            assertNone(r)
+            assertUndefined(r)
           } else {
-            assertTrue(Option.isSome(r))
-            strictEqual(cmp(ofDecimal(r.value.amount), exact), 0)
-            assertTrue(Equal.equals(r.value.unit, Quantity.divideUnit(x.unit, y.unit)))
+            assertTrue(Quantity.isDefined(r))
+            strictEqual(cmp(ofDecimal(r.amount), exact), 0)
+            assertTrue(Equal.equals(r.unit, Quantity.divideUnit(x.unit, y.unit)))
           }
         }),
         runs
       )
-      assertNone(Quantity.divide(euros("100"), q("3")))
-      assertTrue(Equal.equals(Quantity.divide(euros("100"), q("8")), Option.some(euros("12.5"))))
+      assertUndefined(Quantity.divide(euros("100"), q("3")))
+      assertTrue(Equal.equals(Quantity.divide(euros("100"), q("8")), euros("12.5")))
     })
 
     it("rounds explicitly with divideRounded", () => {
       fc.assert(
         fc.property(quantity, quantity, fc.integer({ min: -2, max: 8 }), mode, (x, y, scale, mode) => {
           const r = Quantity.divideRounded(x, y, { scale, mode })
-          if (y.amount.value === 0n) return assertNone(r)
-          assertTrue(Option.isSome(r))
+          if (y.amount.value === 0n) return assertUndefined(r)
+          assertTrue(Quantity.isDefined(r))
           const k = roundRational(
             mul(div(ofDecimal(x.amount), ofDecimal(y.amount)), ofDecimal(BigDecimal.make(1n, -scale))),
             mode
           )
-          strictEqual(cmp(ofDecimal(r.value.amount), ofDecimal(BigDecimal.make(k, scale))), 0)
+          strictEqual(cmp(ofDecimal(r.amount), ofDecimal(BigDecimal.make(k, scale))), 0)
           assertTrue(Equal.equals(Quantity.divideRounded(y, { scale, mode })(x), r))
         }),
         runs
       )
       const third = Quantity.divideRounded(euros("100"), q("3"), { scale: 2, mode: "half-even" })
-      assertTrue(Equal.equals(third, Option.some(euros("33.33"))))
+      assertTrue(Equal.equals(third, euros("33.33")))
     })
   })
 
@@ -337,16 +338,16 @@ describe("Quantity operations", () => {
           const zero = value(y).n === 0n
           const exact = zero ? undefined : div(value(x), value(y))
           const r = Quantity.ratio(x, y)
-          if (exact === undefined || !terminates(exact)) assertNone(r)
-          else strictEqual(cmp(ofDecimal(Option.getOrThrow(r)), exact), 0)
+          if (exact === undefined || !terminates(exact)) assertUndefined(r)
+          else strictEqual(cmp(ofDecimal(defined(r)), exact), 0)
           const rounded = Quantity.ratioRounded(x, y, { scale, mode })
-          if (exact === undefined) return assertNone(rounded)
+          if (exact === undefined) return assertUndefined(rounded)
           const k = roundRational(mul(exact, ofDecimal(BigDecimal.make(1n, -scale))), mode)
-          strictEqual(cmp(ofDecimal(Option.getOrThrow(rounded)), ofDecimal(BigDecimal.make(k, scale))), 0)
+          strictEqual(cmp(ofDecimal(defined(rounded)), ofDecimal(BigDecimal.make(k, scale))), 0)
         }),
         runs
       )
-      deepStrictEqual(Quantity.ratio(euros("1.5", 3), euros("6000")), Option.some(BigDecimal.make(25n, 2)))
+      deepStrictEqual(Quantity.ratio(euros("1.5", 3), euros("6000")), BigDecimal.make(25n, 2))
       throws(() => Quantity.ratio(q("1 €") as any, q("1 seat") as any), isQuantityError)
     })
   })
@@ -356,9 +357,9 @@ describe("Quantity operations", () => {
       fc.assert(
         fc.property(quantity, quantity, (x, y) => {
           const r = Quantity.divideAndRemainder(x, y)
-          if (value(y).n === 0n) return assertNone(r)
-          assertTrue(Option.isSome(r))
-          const [quotient, remainder] = r.value
+          if (value(y).n === 0n) return assertUndefined(r)
+          assertTrue(Quantity.isDefined(r))
+          const [quotient, remainder] = r
           assertTrue(remainder.unit === x.unit)
           strictEqual(cmp(value(x), add(mul(ofInt(quotient), value(y)), value(remainder))), 0)
           assertTrue(cmp(abs(value(remainder)), abs(value(y))) < 0)
@@ -366,7 +367,7 @@ describe("Quantity operations", () => {
         }),
         runs
       )
-      const [bags, left] = Option.getOrThrow(Quantity.divideAndRemainder(euros("23"), euros("5")))
+      const [bags, left] = defined(Quantity.divideAndRemainder(euros("23"), euros("5")))
       strictEqual(bags, 4n)
       assertTrue(Equal.equals(left, euros("3")))
     })
@@ -386,7 +387,7 @@ describe("Quantity operations", () => {
       fc.assert(
         fc.property(multiple, ratios, ([quantum, k], rs) => {
           const x = Quantity.timesBigInt(quantum, k)
-          const parts = Option.getOrThrow(Quantity.allocate(x, { ratios: rs, quantum }))
+          const parts = defined(Quantity.allocate(x, { ratios: rs, quantum }))
           strictEqual(parts.length, rs.length)
           const total = rs.reduce<bigint>((a, r) => a + BigInt(r), 0n)
           let sum: Rational = ofInt(0n)
@@ -406,7 +407,7 @@ describe("Quantity operations", () => {
 
     it("gives the leftover quanta to the largest remainders, ties to the first", () => {
       const shares = (amount: string, ratios: Array<number>) =>
-        Option.getOrThrow(Quantity.allocate(euros(amount), { ratios, quantum: euros("0.01") })).map(Quantity.format)
+        defined(Quantity.allocate(euros(amount), { ratios, quantum: euros("0.01") })).map(Quantity.format)
       deepStrictEqual(shares("100", [1, 1, 1]), ["33.34 EUR", "33.33 EUR", "33.33 EUR"])
       deepStrictEqual(shares("0.05", [3, 7]), ["0.02 EUR", "0.03 EUR"])
       deepStrictEqual(shares("-100", [1, 1, 1]), ["-33.34 EUR", "-33.33 EUR", "-33.33 EUR"])
@@ -415,27 +416,27 @@ describe("Quantity operations", () => {
     it("returns None for bad ratios, a quantum that is not positive, an amount not a whole number of quanta", () => {
       const quantum = euros("0.01")
       for (const rs of [[], [0, 0], [-1, 2], [1.5, 1], [NaN, 1]]) {
-        assertNone(Quantity.allocate(euros("1"), { ratios: rs, quantum }))
+        assertUndefined(Quantity.allocate(euros("1"), { ratios: rs, quantum }))
       }
-      assertNone(Quantity.allocate(euros("1"), { ratios: [1], quantum: euros("0") }))
-      assertNone(Quantity.allocate(euros("1"), { ratios: [1], quantum: euros("-0.01") }))
-      assertNone(Quantity.allocate(euros("1.005"), { ratios: [1, 1], quantum }))
+      assertUndefined(Quantity.allocate(euros("1"), { ratios: [1], quantum: euros("0") }))
+      assertUndefined(Quantity.allocate(euros("1"), { ratios: [1], quantum: euros("-0.01") }))
+      assertUndefined(Quantity.allocate(euros("1.005"), { ratios: [1, 1], quantum }))
     })
 
     it("splits into equal parts, the first ones taking the leftover", () => {
       fc.assert(
         fc.property(multiple, fc.integer({ min: 1, max: 12 }), ([quantum, k], n) => {
           const x = Quantity.timesBigInt(quantum, k)
-          const parts = Option.getOrThrow(Quantity.split(x, { parts: n, quantum }))
+          const parts = defined(Quantity.split(x, { parts: n, quantum }))
           const allocated = Quantity.allocate(x, { ratios: Array.from({ length: n }, () => 1), quantum })
-          assertTrue(Equal.equals(parts, Option.getOrThrow(allocated)))
+          assertTrue(Equal.equals(parts, defined(allocated)))
           const sorted = parts.map(value).sort(cmp)
           assertTrue(cmp(sub(sorted[sorted.length - 1], sorted[0]), value(quantum)) <= 0)
         }),
         runs
       )
       for (const parts of [0, -1, 1.5, NaN]) {
-        assertNone(Quantity.split(euros("1"), { parts, quantum: euros("0.01") }))
+        assertUndefined(Quantity.split(euros("1"), { parts, quantum: euros("0.01") }))
       }
     })
   })
@@ -450,7 +451,7 @@ describe("Quantity operations", () => {
       )
       fc.assert(
         fc.property(quantity, breakpoints, (x, bps) => {
-          const parts = Option.getOrThrow(Quantity.partition(x, { breakpoints: bps }))
+          const parts = defined(Quantity.partition(x, { breakpoints: bps }))
           strictEqual(parts.length, bps.length + 1)
           let sum: Rational = ofInt(0n)
           let lower: Rational = ofInt(0n)
@@ -473,12 +474,12 @@ describe("Quantity operations", () => {
         runs
       )
       const tax = Quantity.partition(euros("25000"), { breakpoints: [euros("10000"), euros("20000")] })
-      deepStrictEqual(Option.getOrThrow(tax).map(Quantity.format), ["10000 EUR", "10000 EUR", "5000 EUR"])
+      deepStrictEqual(defined(tax).map(Quantity.format), ["10000 EUR", "10000 EUR", "5000 EUR"])
     })
 
     it("returns None for breakpoints that do not increase from zero", () => {
       for (const bps of [[euros("0")], [euros("2"), euros("1")], [euros("1"), euros("1")], [euros("-1")]]) {
-        assertNone(Quantity.partition(euros("5"), { breakpoints: bps }))
+        assertUndefined(Quantity.partition(euros("5"), { breakpoints: bps }))
       }
     })
   })
@@ -488,16 +489,16 @@ describe("Quantity operations", () => {
       fc.assert(
         fc.property(quantity, scalar, scalar, positive, mode, (x, part, whole, quantum, mode) => {
           const r = Quantity.prorate(x, { part, whole, quantum, mode })
-          if (ofScalar(whole).n === 0n) return assertNone(r)
+          if (ofScalar(whole).n === 0n) return assertUndefined(r)
           const k = roundRational(div(div(mul(value(x), ofScalar(part)), ofScalar(whole)), value(quantum)), mode)
-          assertTrue(Option.isSome(r))
-          assertTrue(sameValue(r.value, mul(ofInt(k), value(quantum))))
-          assertTrue(r.value.unit === x.unit)
+          assertTrue(Quantity.isDefined(r))
+          assertTrue(sameValue(r, mul(ofInt(k), value(quantum))))
+          assertTrue(r.unit === x.unit)
         }),
         runs
       )
       const tenDays = Quantity.prorate(euros("30"), { part: 10, whole: 31, quantum: euros("0.01"), mode: "half-even" })
-      assertTrue(Equal.equals(tenDays, Option.some(euros("9.68"))))
+      assertTrue(Equal.equals(tenDays, euros("9.68")))
     })
   })
 
@@ -558,7 +559,7 @@ describe("Quantity operations", () => {
             Quantity.prorate(x, { part: 2, whole: 3, quantum, mode })
           )
           same(Quantity.partition({ breakpoints: [quantum] })(x), Quantity.partition(x, { breakpoints: [quantum] }))
-          const whole = Option.getOrThrow(Quantity.round(x, { quantum, mode }))
+          const whole = defined(Quantity.round(x, { quantum, mode }))
           same(
             Quantity.allocate({ ratios: [1, 2], quantum })(whole),
             Quantity.allocate(whole, { ratios: [1, 2], quantum })
@@ -591,11 +592,11 @@ describe("Quantity names of the numeric modules", () => {
             "to-zero"
           ]] as const
         ) {
-          const expected = Option.getOrThrow(Quantity.round(x, { quantum, mode }))
-          assertTrue(Equal.equals(Option.getOrThrow(f(x, quantum)), expected))
-          assertTrue(Equal.equals(Option.getOrThrow(f(quantum)(x)), expected))
+          const expected = defined(Quantity.round(x, { quantum, mode }))
+          assertTrue(Equal.equals(defined(f(x, quantum)), expected))
+          assertTrue(Equal.equals(defined(f(quantum)(x)), expected))
         }
-        assertNone(Quantity.floor(x, Quantity.negate(quantum)))
+        assertUndefined(Quantity.floor(x, Quantity.negate(quantum)))
       }),
       runs
     )
@@ -606,8 +607,8 @@ describe("Quantity names of the numeric modules", () => {
       fc.property(quantity, quantity, (x, y) => {
         const both = Quantity.divideAndRemainder(x, y)
         const r = Quantity.remainder(x, y)
-        assertTrue(Option.isSome(both) === Option.isSome(r))
-        if (Option.isSome(both) && Option.isSome(r)) assertTrue(Equal.equals(r.value, both.value[1]))
+        assertTrue(Quantity.isDefined(both) === Quantity.isDefined(r))
+        if (Quantity.isDefined(both) && Quantity.isDefined(r)) assertTrue(Equal.equals(r, both[1]))
       }),
       runs
     )

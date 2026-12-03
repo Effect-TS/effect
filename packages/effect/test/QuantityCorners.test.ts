@@ -1,6 +1,7 @@
 import { describe, it } from "@effect/vitest"
 import { assertTrue, strictEqual, throws } from "@effect/vitest/utils"
-import { type BigDecimal, Dimension, Option, Order, Quantity, Result } from "effect"
+import { type BigDecimal, Dimension, Order, Quantity, Result } from "effect"
+import { defined } from "./utils/outcome.ts"
 
 const V = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, m: {} })
 const q = (s: string) => Quantity.decodeUnsafe(s, V)
@@ -17,11 +18,10 @@ const failsWith = (input: string, text: string) => {
 
 describe("Quantity corner cases", () => {
   it("divides with remainder at any signs, truncating toward zero", () => {
-    const show = (x: string, y: string) =>
-      Option.getOrThrow(Option.map(
-        Quantity.divideAndRemainder(eur(x), eur(y)),
-        ([n, r]) => `${n} r ${Quantity.format(r)}`
-      ))
+    const show = (x: string, y: string) => {
+      const [n, r] = defined(Quantity.divideAndRemainder(eur(x), eur(y)))
+      return `${n} r ${Quantity.format(r)}`
+    }
     strictEqual(show("7 €", "2 €"), "3 r 1 EUR")
     strictEqual(show("-7 €", "2 €"), "-3 r -1 EUR")
     strictEqual(show("7 €", "-2 €"), "-3 r 1 EUR")

@@ -31,11 +31,12 @@
  * **Example** (Reading and converting SI quantities)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Equal, Option, Quantity, QuantitySI } from "effect"
+ * import { BigDecimal, Equal, Quantity, QuantitySI } from "effect"
  *
  * const { km, h, m, s } = QuantitySI.units
  * const speed = Quantity.make(BigDecimal.fromBigInt(90n), Quantity.divideUnit(km, h))
- * Option.map(Quantity.convert(speed, Quantity.divideUnit(m, s)), Quantity.format) // => Option.some("25 m·s^-1")
+ * const inSI = Quantity.convert(speed, Quantity.divideUnit(m, s))
+ * Quantity.isDefined(inSI) && Quantity.format(inSI) // => "25 m·s^-1"
  *
  * // text reads with the same vocabulary
  * Equal.equals(Quantity.decodeUnsafe("90 km/h", QuantitySI.vocabulary), speed) // => true
@@ -144,8 +145,9 @@ export const celsius: QuantityPoint.Scale<{ readonly K: 1 }> = /* @__PURE__ */ Q
 
 // The degree Fahrenheit: 5/9 of a kelvin
 const degreeFahrenheit = /* @__PURE__ */ Quantity.divideUnit(
-  Option.getOrThrow(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(BigInt(5)), K))),
-  Option.getOrThrow(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(BigInt(9)), Quantity.one)))
+  // Positive amounts: defined units
+  Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(BigInt(5)), K)) as Quantity.Unit<{ readonly K: 1 }>,
+  Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(BigInt(9)), Quantity.one)) as Quantity.Unit<{}>
 )
 
 /**
@@ -165,46 +167,55 @@ export const fahrenheit: QuantityPoint.Scale<{ readonly K: 1 }> = /* @__PURE__ *
 const nanosecond = /* @__PURE__ */ Quantity.makeUnit(/* @__PURE__ */ Dimension.make("s"), -9)
 
 /**
- * A `Duration` as a quantity of seconds, exactly; `None` for an infinite
- * duration.
+ * A `Duration` as a quantity of seconds, exactly; `"out-of-range"` for an
+ * infinite duration, which no quantity holds.
  *
  * **Example** (A duration in seconds)
  *
  * ```ts import.meta.vitest
- * import { Duration, Option, Quantity, QuantitySI } from "effect"
+ * import { Duration, Quantity, QuantitySI } from "effect"
  *
- * Option.map(QuantitySI.fromDuration(Duration.millis(1500)), Quantity.format) // => Option.some("1500000000 s×10^-9")
+ * const time = QuantitySI.fromDuration(Duration.millis(1500))
+ * Quantity.isDefined(time) && Quantity.format(time) // => "1500000000 s×10^-9"
+ * QuantitySI.fromDuration(Duration.infinity) // => "out-of-range"
  * ```
  *
  * @stability unstable
  * @category durations
  * @since 4.2.1
  */
-export const fromDuration = (duration: Duration.Duration): Option.Option<Quantity.Quantity<{ readonly s: 1 }>> =>
-  Option.map(Duration.toNanos(duration), (nanos) => Quantity.make(BigDecimal.fromBigInt(nanos), nanosecond))
+export const fromDuration = (
+  duration: Duration.Duration
+): Quantity.Outcome<Quantity.Quantity<{ readonly s: 1 }>, "out-of-range"> => {
+  const nanos = Duration.toNanos(duration)
+  return Option.isSome(nanos) ? Quantity.make(BigDecimal.fromBigInt(nanos.value), nanosecond) : "out-of-range"
+}
 
 /**
- * A quantity of time as a `Duration`, exactly: `None` when it is not a whole
- * number of nanoseconds, which a `Duration` cannot hold (round it first, as
- * with `Quantity.round`).
+ * A quantity of time as a `Duration`, exactly: `"out-of-range"` when it is
+ * not a whole number of nanoseconds, which a `Duration` cannot hold (round it
+ * first, as with `Quantity.round`).
  *
  * **Example** (Ninety minutes as a duration)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Duration, Option, Quantity, QuantitySI } from "effect"
+ * import { BigDecimal, Duration, Quantity, QuantitySI } from "effect"
  *
  * const time = Quantity.make(BigDecimal.fromBigInt(90n), QuantitySI.units.min)
- * Option.map(QuantitySI.toDuration(time), Duration.toMinutes) // => Option.some(90)
+ * const duration = QuantitySI.toDuration(time)
+ * Quantity.isDefined(duration) && Duration.toMinutes(duration) // => 90
  * ```
  *
  * @stability unstable
  * @category durations
  * @since 4.2.1
  */
-export const toDuration = (quantity: Quantity.Quantity<{ readonly s: 1 }>): Option.Option<Duration.Duration> =>
-  Option.flatMap(Quantity.convert(quantity, nanosecond), (inNanos) => {
-    const amount = BigDecimal.normalize(inNanos.amount)
-    return amount.scale > 0
-      ? Option.none()
-      : Option.some(Duration.nanos(amount.value * BigInt(10) ** BigInt(-amount.scale)))
-  })
+export const toDuration = (
+  quantity: Quantity.Quantity<{ readonly s: 1 }>
+): Quantity.Outcome<Duration.Duration, "out-of-range"> => {
+  // A duration holds whole nanoseconds: a time with no exact count of them is out of its range
+  const inNanos = Quantity.convert(quantity, nanosecond)
+  if (typeof inNanos === "string") return "out-of-range"
+  const amount = BigDecimal.normalize(inNanos.amount)
+  return amount.scale > 0 ? "out-of-range" : Duration.nanos(amount.value * BigInt(10) ** BigInt(-amount.scale))
+}

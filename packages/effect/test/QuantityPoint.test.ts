@@ -1,7 +1,8 @@
 import { describe, it } from "@effect/vitest"
-import { assertNone, assertTrue, strictEqual } from "@effect/vitest/utils"
-import { BigDecimal, Dimension, Equal, Hash, Option, Quantity, QuantityPoint } from "effect"
+import { assertTrue, strictEqual } from "@effect/vitest/utils"
+import { BigDecimal, Dimension, Equal, Hash, Quantity, QuantityPoint } from "effect"
 import * as fc from "fast-check"
+import { assertUndefined, defined } from "./utils/outcome.ts"
 
 type Rational = readonly [bigint, bigint]
 const gcd = (a: bigint, b: bigint): bigint => {
@@ -33,10 +34,10 @@ const absolute = (p: QuantityPoint.Point): Rational => add(value(p.offset), valu
 const n = (s: string) => BigDecimal.fromStringUnsafe(s)
 const K = Quantity.makeUnit(Dimension.make("K"))
 const define = (amount: string, unit: Quantity.Unit<{ readonly K: 1 }>) =>
-  Option.getOrThrow(Quantity.defineUnit(Quantity.make(n(amount), unit)))
-const ninth = Option.getOrThrow(Quantity.defineUnit(Quantity.make(n("9"), Quantity.one)))
+  defined(Quantity.defineUnit(Quantity.make(n(amount), unit)))
+const ninth = defined(Quantity.defineUnit(Quantity.make(n("9"), Quantity.one)))
 const degreeF = Quantity.divideUnit(define("5", K), ninth)
-const third = Quantity.divideUnit(K, Option.getOrThrow(Quantity.defineUnit(Quantity.make(n("3"), Quantity.one))))
+const third = Quantity.divideUnit(K, defined(Quantity.defineUnit(Quantity.make(n("3"), Quantity.one))))
 const kelvin = QuantityPoint.makeScale(K, Quantity.make(n("0"), K), "K")
 const celsius = QuantityPoint.makeScale(K, Quantity.make(n("273.15"), K), "°C")
 const fahrenheit = QuantityPoint.makeScale(degreeF, Quantity.make(n("459.67"), degreeF), "°F")
@@ -57,7 +58,7 @@ describe("QuantityPoint", () => {
     assertTrue(Equal.equals(c("-40"), f("-40")))
     assertTrue(Equal.equals(c("-273.15"), QuantityPoint.make(n("0"), kelvin)))
     strictEqual(Hash.hash(c("0")), Hash.hash(f("32")))
-    assertNone(QuantityPoint.convert(f("100"), celsius))
+    assertUndefined(QuantityPoint.convert(f("100"), celsius))
     strictEqual(
       QuantityPoint.format(QuantityPoint.convertRounded(f("100"), celsius, { scale: 2, mode: "half-even" })),
       "37.78 °C"
@@ -86,10 +87,10 @@ describe("QuantityPoint", () => {
         reduce([factor(scale.unit)[1], factor(scale.unit)[0]])
       )
       const converted = QuantityPoint.convert(p, scale)
-      strictEqual(Option.isSome(converted), terminates(degrees))
-      if (Option.isSome(converted)) {
-        assertTrue(Equal.equals(converted.value, p))
-        assertTrue(converted.value.scale === scale)
+      strictEqual(Quantity.isDefined(converted), terminates(degrees))
+      if (Quantity.isDefined(converted)) {
+        assertTrue(Equal.equals(converted, p))
+        assertTrue(converted.scale === scale)
       }
       const rounded = QuantityPoint.convertRounded(p, scale, { scale: 2, mode: "floor" })
       const error = add(absolute(p), neg(absolute(rounded)))

@@ -1,7 +1,8 @@
 import { describe, it } from "@effect/vitest"
 import { assertTrue, strictEqual } from "@effect/vitest/utils"
-import { BigDecimal, Dimension, Equal, Option, Quantity, Result } from "effect"
+import { BigDecimal, Dimension, Equal, Quantity, Result } from "effect"
 import * as fc from "fast-check"
+import { defined } from "./utils/outcome.ts"
 
 const Billing = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 }, seat: {}, "1": { "%": -2 } })
 const fr = Quantity.codec(Billing, { decimal: ",", group: " " })
@@ -11,7 +12,7 @@ const ch = Quantity.codec(Billing, { decimal: ".", group: "'" })
 
 const EUR = Dimension.make("EUR")
 const euros = (amount: string, scale = 0) =>
-  Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, Option.getOrThrow(Quantity.toScale(scale))))
+  Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, defined(Quantity.toScale(scale))))
 const write = (q: Quantity.Quantity, vocabulary: Quantity.Encoder) => Result.getOrThrow(Quantity.encode(q, vocabulary))
 const reads = (input: string, vocabulary: Quantity.Decoder, expected: Quantity.Quantity) => {
   const result = Quantity.decode(input, vocabulary)
@@ -137,7 +138,7 @@ describe("Quantity codecs", () => {
       .map(({ decimals, digits, scale }) =>
         Quantity.make(
           BigDecimal.make(digits, decimals),
-          Quantity.makeUnit(EUR, Option.getOrThrow(Quantity.toScale(scale)))
+          Quantity.makeUnit(EUR, defined(Quantity.toScale(scale)))
         )
       )
     const profiles = [
@@ -173,7 +174,7 @@ describe("Quantity codecs", () => {
       fc.assert(fc.property(quantity, (x) => {
         const back = Quantity.decodeUnsafe(write(x, cents), cents)
         const quantum = Quantity.make(BigDecimal.make(1n, 2), x.unit)
-        assertTrue(Equal.equals(back, Option.getOrThrow(Quantity.round(x, { quantum, mode: rounding.mode }))))
+        assertTrue(Equal.equals(back, defined(Quantity.round(x, { quantum, mode: rounding.mode }))))
       }))
     })
   })

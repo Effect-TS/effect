@@ -6,13 +6,14 @@
  */
 import { describe, it } from "@effect/vitest"
 import { assertTrue, strictEqual } from "@effect/vitest/utils"
-import { BigDecimal, Dimension, Equal, Option, Quantity, QuantityPoint } from "effect"
+import { BigDecimal, Dimension, Equal, Quantity, QuantityPoint } from "effect"
 import * as fc from "fast-check"
+import { andThen, defined } from "./utils/outcome.ts"
 
 const n = (s: string) => BigDecimal.fromStringUnsafe(s)
 const define = <D extends Dimension.Exponents>(amount: string, unit: Quantity.Unit<D>) =>
-  Option.getOrThrow(Quantity.defineUnit(Quantity.make(n(amount), unit)))
-const by = (k: string) => Option.getOrThrow(Quantity.defineUnit(Quantity.make(n(k), Quantity.one)))
+  defined(Quantity.defineUnit(Quantity.make(n(amount), unit)))
+const by = (k: string) => defined(Quantity.defineUnit(Quantity.make(n(k), Quantity.one)))
 
 const m = Quantity.makeUnit(Dimension.make("m"))
 const s = Quantity.makeUnit(Dimension.make("s"))
@@ -39,28 +40,28 @@ const same = (x: Quantity.Quantity, y: Quantity.Quantity) =>
 
 describe("Quantity: the units of a dimension form a groupoid", () => {
   it("identity: converting to its own unit changes nothing", () => {
-    fc.assert(fc.property(length, (q) => same(Option.getOrThrow(Quantity.convert(q, q.unit)), q)))
+    fc.assert(fc.property(length, (q) => same(defined(Quantity.convert(q, q.unit)), q)))
   })
 
   it("composition: through a unit, or straight, gives the same result", () => {
     fc.assert(fc.property(length, lengthUnit, lengthUnit, (q, u, v) => {
-      const through = Option.flatMap(Quantity.convert(q, u), (a) => Quantity.convert(a, v))
-      if (Option.isSome(through)) same(Option.getOrThrow(Quantity.convert(q, v)), through.value)
+      const through = andThen(Quantity.convert(q, u), (a) => Quantity.convert(a, v))
+      if (Quantity.isDefined(through)) same(defined(Quantity.convert(q, v)), through)
     }))
   })
 
   it("inverses: converting back gives the quantity back", () => {
     fc.assert(fc.property(length, lengthUnit, (q, u) => {
       const there = Quantity.convert(q, u)
-      if (Option.isSome(there)) same(Option.getOrThrow(Quantity.convert(there.value, q.unit)), q)
+      if (Quantity.isDefined(there)) same(defined(Quantity.convert(there, q.unit)), q)
     }))
   })
 
   it("exactness is a property of the value, not of the route", () => {
     fc.assert(fc.property(length, lengthUnit, lengthUnit, (q, u, v) => {
       const a = Quantity.convert(q, u)
-      if (Option.isSome(a)) {
-        strictEqual(Option.isSome(Quantity.convert(a.value, v)), Option.isSome(Quantity.convert(q, v)))
+      if (Quantity.isDefined(a)) {
+        strictEqual(Quantity.isDefined(Quantity.convert(a, v)), Quantity.isDefined(Quantity.convert(q, v)))
       }
     }))
   })
@@ -71,21 +72,21 @@ describe("Quantity: linear operations are natural for conversions", () => {
     fc.assert(fc.property(length, length, lengthUnit, fc.integer({ min: -50, max: 50 }), (a, b, u, k) => {
       const ca = Quantity.convert(a, u)
       const cb = Quantity.convert(b, u)
-      if (Option.isNone(ca) || Option.isNone(cb)) return
+      if (!Quantity.isDefined(ca) || !Quantity.isDefined(cb)) return
       assertTrue(
-        Quantity.equals(Option.getOrThrow(Quantity.convert(Quantity.sum(a, b), u)), Quantity.sum(ca.value, cb.value))
+        Quantity.equals(defined(Quantity.convert(Quantity.sum(a, b), u)), Quantity.sum(ca, cb))
       )
       assertTrue(
         Quantity.equals(
-          Option.getOrThrow(Quantity.convert(Quantity.subtract(a, b), u)),
-          Quantity.subtract(ca.value, cb.value)
+          defined(Quantity.convert(Quantity.subtract(a, b), u)),
+          Quantity.subtract(ca, cb)
         )
       )
       same(
-        Option.getOrThrow(Quantity.convert(Quantity.timesBigInt(a, BigInt(k)), u)),
-        Quantity.timesBigInt(ca.value, BigInt(k))
+        defined(Quantity.convert(Quantity.timesBigInt(a, BigInt(k)), u)),
+        Quantity.timesBigInt(ca, BigInt(k))
       )
-      strictEqual(Quantity.Order(a, b), Quantity.Order(ca.value, cb.value))
+      strictEqual(Quantity.Order(a, b), Quantity.Order(ca, cb))
     }))
   })
 })
@@ -95,11 +96,11 @@ describe("Quantity: products are a functor", () => {
     fc.assert(fc.property(length, duration, lengthUnit, timeUnit, (a, b, u, v) => {
       const ca = Quantity.convert(a, u)
       const cb = Quantity.convert(b, v)
-      if (Option.isNone(ca) || Option.isNone(cb)) return
+      if (!Quantity.isDefined(ca) || !Quantity.isDefined(cb)) return
       const product = Quantity.multiply(a, b)
       same(
-        Option.getOrThrow(Quantity.convert(product, Quantity.multiplyUnit(u, v))),
-        Quantity.multiply(ca.value, cb.value)
+        defined(Quantity.convert(product, Quantity.multiplyUnit(u, v))),
+        Quantity.multiply(ca, cb)
       )
       // identity and composition of units
       assertTrue(Quantity.UnitEquivalence(Quantity.multiplyUnit(u, Quantity.one), u))
@@ -118,14 +119,14 @@ describe("Quantity: equality is a congruence", () => {
   it("equal operands give equal results", () => {
     fc.assert(fc.property(length, length, lengthUnit, duration, (a, b, u, t) => {
       const a2 = Quantity.convert(a, u)
-      if (Option.isNone(a2)) return
+      if (!Quantity.isDefined(a2)) return
       // a and a2 are equal values in different units
-      assertTrue(Equal.equals(a, a2.value))
-      assertTrue(Quantity.equals(Quantity.sum(a, b), Quantity.sum(a2.value, b)))
-      assertTrue(Quantity.equals(Quantity.sum(b, a), Quantity.sum(b, a2.value)))
-      assertTrue(Quantity.equals(Quantity.multiply(a, t), Quantity.multiply(a2.value, t)))
-      strictEqual(Quantity.Order(a, b), Quantity.Order(a2.value, b))
-      strictEqual(Quantity.hash(a), Quantity.hash(a2.value))
+      assertTrue(Equal.equals(a, a2))
+      assertTrue(Quantity.equals(Quantity.sum(a, b), Quantity.sum(a2, b)))
+      assertTrue(Quantity.equals(Quantity.sum(b, a), Quantity.sum(b, a2)))
+      assertTrue(Quantity.equals(Quantity.multiply(a, t), Quantity.multiply(a2, t)))
+      strictEqual(Quantity.Order(a, b), Quantity.Order(a2, b))
+      strictEqual(Quantity.hash(a), Quantity.hash(a2))
     }))
   })
 })
@@ -145,14 +146,14 @@ describe("QuantityPoint: affine operations are natural for affine conversions", 
 
   it("the scales of a dimension form a groupoid", () => {
     fc.assert(fc.property(point, scale, scale, (p, x, y) => {
-      assertTrue(Equal.equals(Option.getOrThrow(QuantityPoint.convert(p, p.scale)), p))
-      const through = Option.flatMap(QuantityPoint.convert(p, x), (a) => QuantityPoint.convert(a, y))
-      if (Option.isSome(through)) {
-        assertTrue(Equal.equals(Option.getOrThrow(QuantityPoint.convert(p, y)), through.value))
+      assertTrue(Equal.equals(defined(QuantityPoint.convert(p, p.scale)), p))
+      const through = andThen(QuantityPoint.convert(p, x), (a) => QuantityPoint.convert(a, y))
+      if (Quantity.isDefined(through)) {
+        assertTrue(Equal.equals(defined(QuantityPoint.convert(p, y)), through))
       }
       const there = QuantityPoint.convert(p, x)
-      if (Option.isSome(there)) {
-        assertTrue(Equal.equals(Option.getOrThrow(QuantityPoint.convert(there.value, p.scale)), p))
+      if (Quantity.isDefined(there)) {
+        assertTrue(Equal.equals(defined(QuantityPoint.convert(there, p.scale)), p))
       }
     }))
   })
@@ -161,10 +162,10 @@ describe("QuantityPoint: affine operations are natural for affine conversions", 
     fc.assert(fc.property(point, point, difference, scale, (p, q, d, x) => {
       const cp = QuantityPoint.convert(p, x)
       const cq = QuantityPoint.convert(q, x)
-      if (Option.isNone(cp) || Option.isNone(cq)) return
-      assertTrue(Quantity.equals(QuantityPoint.difference(cp.value, cq.value), QuantityPoint.difference(p, q)))
-      assertTrue(Equal.equals(QuantityPoint.translate(cp.value, d), QuantityPoint.translate(p, d)))
-      strictEqual(QuantityPoint.Order(cp.value, cq.value), QuantityPoint.Order(p, q))
+      if (!Quantity.isDefined(cp) || !Quantity.isDefined(cq)) return
+      assertTrue(Quantity.equals(QuantityPoint.difference(cp, cq), QuantityPoint.difference(p, q)))
+      assertTrue(Equal.equals(QuantityPoint.translate(cp, d), QuantityPoint.translate(p, d)))
+      strictEqual(QuantityPoint.Order(cp, cq), QuantityPoint.Order(p, q))
     }))
   })
 })
@@ -232,39 +233,39 @@ describe("Quantity.pow", () => {
       if (n >= 0) {
         let product: Quantity.Quantity = Quantity.make(BigDecimal.fromBigInt(1n), Quantity.one)
         for (let i = 0; i < n; i++) product = Quantity.multiply(product, a)
-        eq(Option.getOrThrow(power(a, n)), product)
+        eq(defined(power(a, n)), product)
         // (ab)^n = a^n b^n
         eq(
-          Option.getOrThrow(power(Quantity.multiply(a, b), n)),
-          Quantity.multiply(Option.getOrThrow(power(a, n)), Option.getOrThrow(power(b, n)))
+          defined(power(Quantity.multiply(a, b), n)),
+          Quantity.multiply(defined(power(a, n)), defined(power(b, n)))
         )
       }
       // (a^m)^n = a^(mn), whenever both sides are defined
-      const left = Option.flatMap(power(a, m), (x) => power(x, n))
+      const left = andThen(power(a, m), (x) => power(x, n))
       const right = power(a, m * n)
-      if (Option.isSome(left) && Option.isSome(right)) eq(left.value, right.value)
+      if (Quantity.isDefined(left) && Quantity.isDefined(right)) eq(left, right)
       // a^n × a^-n = 1 when the inverse is exact
       const direct = power(a, n)
       const inverse = power(a, -n)
-      if (Option.isSome(direct) && Option.isSome(inverse)) {
-        eq(Quantity.multiply(direct.value, inverse.value), Quantity.make(BigDecimal.fromBigInt(1n), Quantity.one))
+      if (Quantity.isDefined(direct) && Quantity.isDefined(inverse)) {
+        eq(Quantity.multiply(direct, inverse), Quantity.make(BigDecimal.fromBigInt(1n), Quantity.one))
       }
     }))
   })
   it("is None only for a negative power of zero or an inverse with no finite decimal", () => {
     const m = Quantity.makeUnit(Dimension.make("m"))
     const of = (n: bigint) => Quantity.make(BigDecimal.fromBigInt(n), m)
-    assertTrue(Option.isNone(Quantity.pow(of(0n), -1)))
-    assertTrue(Option.isNone(Quantity.pow(of(3n), -1)))
+    assertTrue(!Quantity.isDefined(Quantity.pow(of(0n), -1)))
+    assertTrue(!Quantity.isDefined(Quantity.pow(of(3n), -1)))
     assertTrue(
       Quantity.equals(
-        Option.getOrThrow(Quantity.pow(of(0n), 0)),
+        defined(Quantity.pow(of(0n), 0)),
         Quantity.make(BigDecimal.fromBigInt(1n), Quantity.one)
       )
     )
     assertTrue(
       Quantity.equals(
-        Option.getOrThrow(Quantity.pow(of(8n), -1)),
+        defined(Quantity.pow(of(8n), -1)),
         Quantity.make(BigDecimal.fromStringUnsafe("0.125"), Quantity.invertUnit(m))
       )
     )

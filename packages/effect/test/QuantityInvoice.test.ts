@@ -4,7 +4,8 @@
  */
 import { describe, it } from "@effect/vitest"
 import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { BigDecimal, Dimension, Option, Quantity, Result, Schema } from "effect"
+import { BigDecimal, Dimension, Quantity, Result, Schema } from "effect"
+import { defined } from "./utils/outcome.ts"
 
 // What the application talks about: euros, seats, and rates in percent
 const Billing = Quantity.vocabulary({ EUR: { "€": 0 }, seat: {}, "1": { "%": -2 } })
@@ -40,14 +41,14 @@ describe("an invoice, end to end", () => {
     const total = Quantity.sum(net, Quantity.multiply(net, line.vat))
     // Exact until now; rounded once, to the cent, by an explicit mode
     const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), Billing.units["€"])
-    const due = Option.getOrThrow(Quantity.round(total, { quantum: cent, mode: "half-even" }))
+    const due = defined(Quantity.round(total, { quantum: cent, mode: "half-even" }))
 
     const write = (q: Quantity.Quantity) => Result.getOrThrow(Quantity.encode(q, french))
     strictEqual(write(gross), "1\u202F476,00 €")
     strictEqual(write(due), "1\u202F549,80 €")
 
     // Billed over three months, to the cent, the parts summing to the total exactly
-    const months = Option.getOrThrow(Quantity.allocate(due, { ratios: [1, 1, 1], quantum: cent }))
+    const months = defined(Quantity.allocate(due, { ratios: [1, 1, 1], quantum: cent }))
     deepStrictEqual(months.map(write), ["516,60 €", "516,60 €", "516,60 €"])
     strictEqual(write(Quantity.sumAll([months[0], ...months.slice(1)])), write(due))
 
@@ -66,7 +67,7 @@ describe("Quantity: exchange rates are quantities, not unit factors", () => {
     assertTrue(Quantity.equals(dollars, Quantity.make(BigDecimal.fromStringUnsafe("216.5"), USD)))
     // back through the inverse rate, exactly when it has a finite decimal, explicitly rounded otherwise
     const back = Quantity.divide(dollars, rate)
-    assertTrue(Option.isSome(back) && Quantity.equals(back.value, price))
+    assertTrue(Quantity.isDefined(back) && Quantity.equals(back, price))
     // @ts-expect-error a currency is not a unit of another: no rate, no conversion
     void (() => Quantity.convert(price, USD))
     // @ts-expect-error euros and dollars do not add

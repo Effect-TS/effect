@@ -1,7 +1,8 @@
 import { describe, it } from "@effect/vitest"
-import { assertNone, assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { BigDecimal, Duration, Equal, Option, Quantity, QuantityPoint, QuantitySI, Result } from "effect"
+import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
+import { BigDecimal, Duration, Equal, Quantity, QuantityPoint, QuantitySI, Result } from "effect"
 import * as fc from "fast-check"
+import { assertUndefined, defined } from "./utils/outcome.ts"
 
 const u = QuantitySI.units
 const { divideUnit: div, multiplyUnit: mul, powUnit: pow } = Quantity
@@ -76,24 +77,24 @@ describe("QuantitySI", () => {
   it("converts Durations exactly, both ways", () => {
     fc.assert(fc.property(fc.bigInt({ min: -(10n ** 18n), max: 10n ** 18n }), (nanos) => {
       const duration = Duration.nanos(nanos)
-      const time = Option.getOrThrow(QuantitySI.fromDuration(duration))
+      const time = defined(QuantitySI.fromDuration(duration))
       assertTrue(Equal.equals(time, Quantity.make(BigDecimal.make(nanos, 9), u.s)))
-      assertTrue(Duration.equals(Option.getOrThrow(QuantitySI.toDuration(time)), duration))
+      assertTrue(Duration.equals(defined(QuantitySI.toDuration(time)), duration))
     }))
-    assertNone(QuantitySI.fromDuration(Duration.infinity))
+    assertUndefined(QuantitySI.fromDuration(Duration.infinity))
     // a third of a second is no whole number of nanoseconds
-    assertNone(
+    assertUndefined(
       QuantitySI.toDuration(
         Quantity.make(
           BigDecimal.fromBigInt(1n),
-          div(u.s, Option.getOrThrow(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(3n), Quantity.one))))
+          div(u.s, defined(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(3n), Quantity.one))))
         )
       )
     )
-    assertNone(QuantitySI.toDuration(Quantity.make(BigDecimal.fromStringUnsafe("0.5"), u.ns)))
+    assertUndefined(QuantitySI.toDuration(Quantity.make(BigDecimal.fromStringUnsafe("0.5"), u.ns)))
     assertTrue(
       Duration.equals(
-        Option.getOrThrow(QuantitySI.toDuration(Quantity.make(BigDecimal.fromBigInt(2n), u.h))),
+        defined(QuantitySI.toDuration(Quantity.make(BigDecimal.fromBigInt(2n), u.h))),
         Duration.hours(2)
       )
     )
@@ -149,7 +150,7 @@ describe("Quantity.decompose", () => {
       .map(([digits, scale]) => BigDecimal.make(digits, scale))
     fc.assert(fc.property(decimal, (amount) => {
       const q = Quantity.make(amount, s)
-      const parts = Option.getOrThrow(Quantity.decompose(q, [h, min, s]))
+      const parts = defined(Quantity.decompose(q, [h, min, s]))
       assertTrue(Equal.equals(Quantity.sumAll(parts), q))
       for (const [i, part] of parts.entries()) {
         const sign = Quantity.sign(part)
@@ -159,9 +160,9 @@ describe("Quantity.decompose", () => {
     }))
   })
   it("reads feet and inches, refuses units that do not decrease or an inexact rest", () => {
-    const parts = Option.getOrThrow(Quantity.decompose(Quantity.make(BigDecimal.fromBigInt(70n), inch), [ft, inch]))
+    const parts = defined(Quantity.decompose(Quantity.make(BigDecimal.fromBigInt(70n), inch), [ft, inch]))
     deepStrictEqual(parts.map((p) => Result.getOrThrow(Quantity.encode(p, QuantitySI.vocabulary))), ["5 ft", "10 in"])
-    assertTrue(Option.isNone(Quantity.decompose(Quantity.make(BigDecimal.fromBigInt(70n), inch), [inch, ft])))
-    assertTrue(Option.isNone(Quantity.decompose(Quantity.make(BigDecimal.fromBigInt(1n), u.m), [ft, inch]))) // 1 m is 3 ft and 428/127 in
+    assertTrue(!Quantity.isDefined(Quantity.decompose(Quantity.make(BigDecimal.fromBigInt(70n), inch), [inch, ft])))
+    assertTrue(!Quantity.isDefined(Quantity.decompose(Quantity.make(BigDecimal.fromBigInt(1n), u.m), [ft, inch]))) // 1 m is 3 ft and 428/127 in
   })
 })

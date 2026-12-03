@@ -20,8 +20,8 @@
  * either, and they convert differently.
  *
  * Everything is exact, as in `Quantity`: a conversion whose result has no
- * finite decimal (`100 °F` in Celsius) is `None`, and `convertRounded` rounds
- * explicitly.
+ * finite decimal (`100 °F` in Celsius) is `"non-terminating"`, and
+ * `convertRounded` rounds explicitly.
  *
  * @stability unstable
  * @since 4.2.1
@@ -33,7 +33,6 @@ import { dual } from "./Function.ts"
 import * as Hash from "./Hash.ts"
 import type { Inspectable } from "./Inspectable.ts"
 import * as unchecked from "./internal/quantity.ts"
-import * as Option from "./Option.ts"
 import * as order from "./Order.ts"
 import type { Pipeable } from "./Pipeable.ts"
 import { pipeArguments } from "./Pipeable.ts"
@@ -169,20 +168,23 @@ export const isScale = (u: unknown): u is Scale => hasProperty(u, ScaleTypeId)
  * **Example** (Kelvin, Celsius, and Fahrenheit)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity, QuantityPoint } from "effect"
+ * import { BigDecimal, Dimension, Quantity, QuantityPoint } from "effect"
  *
  * const K = Quantity.makeUnit(Dimension.make("K"))
- * const degreeF = Quantity.defineUnit(Quantity.make(BigDecimal.fromStringUnsafe("5"), K)).pipe(
- *   Option.map((five) => Quantity.divideUnit(five, Option.getOrThrow(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(9n), Quantity.one))))),
- *   Option.getOrThrow
- * )
+ * // 5/9 K: positive amounts define units
+ * const fiveKelvin = Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(5n), K))
+ * const nine = Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(9n), Quantity.one))
+ * if (!Quantity.isDefined(fiveKelvin) || !Quantity.isDefined(nine)) throw new Error("not positive")
+ * const degreeF = Quantity.divideUnit(fiveKelvin, nine)
  * const kelvin = QuantityPoint.makeScale(K, Quantity.make(BigDecimal.fromBigInt(0n), K), "K")
  * const celsius = QuantityPoint.makeScale(K, Quantity.make(BigDecimal.fromStringUnsafe("273.15"), K), "°C")
  * const fahrenheit = QuantityPoint.makeScale(degreeF, Quantity.make(BigDecimal.fromStringUnsafe("459.67"), degreeF), "°F")
  *
  * const boiling = QuantityPoint.make(BigDecimal.fromBigInt(100n), celsius)
- * Option.map(QuantityPoint.convert(boiling, fahrenheit), QuantityPoint.format) // => Option.some("212 °F")
- * Option.map(QuantityPoint.convert(boiling, kelvin), QuantityPoint.format) // => Option.some("373.15 K")
+ * const inFahrenheit = QuantityPoint.convert(boiling, fahrenheit)
+ * Quantity.isDefined(inFahrenheit) && QuantityPoint.format(inFahrenheit) // => "212 °F"
+ * const inKelvin = QuantityPoint.convert(boiling, kelvin)
+ * Quantity.isDefined(inKelvin) && QuantityPoint.format(inKelvin) // => "373.15 K"
  * ```
  *
  * @stability unstable
@@ -230,8 +232,10 @@ export const absolute = <D extends Exponents>(self: Point<D>): Quantity.Quantity
  * @category getters
  * @since 4.2.1
  */
-export const amount = (self: Point): Option.Option<BigDecimal.BigDecimal> =>
-  Option.map(unchecked.convert(self.offset, self.scale.unit), (q) => q.amount)
+export const amount = (self: Point): Quantity.Outcome<BigDecimal.BigDecimal, "non-terminating"> => {
+  const offset = unchecked.convert(self.offset, self.scale.unit)
+  return typeof offset === "string" ? offset : offset.amount
+}
 
 /**
  * The difference between two points of one dimension, a quantity: `30 °C`
@@ -280,8 +284,9 @@ export const translate: {
 )
 
 /**
- * Expresses a point on another scale of its dimension, exactly: `None` when
- * its amount has no finite decimal there (`100 °F` in Celsius).
+ * Expresses a point on another scale of its dimension, exactly:
+ * `"non-terminating"` when its amount has no finite decimal there (`100 °F`
+ * in Celsius).
  *
  * @stability unstable
  * @category converting
@@ -290,15 +295,17 @@ export const translate: {
 export const convert: {
   <E extends Exponents>(
     scale: Scale<E>
-  ): <D extends Exponents>(self: Point<D> & Dimension.SameAs<E, D>) => Option.Option<Point<D>>
+  ): <D extends Exponents>(self: Point<D> & Dimension.SameAs<E, D>) => Quantity.Outcome<Point<D>, "non-terminating">
   <D extends Exponents, E extends Exponents>(
     self: Point<D>,
     scale: Scale<E> & Dimension.SameAs<D, E>
-  ): Option.Option<Point<D>>
+  ): Quantity.Outcome<Point<D>, "non-terminating">
 } = dual(
   2,
-  (self: Point, scale: Scale): Option.Option<Point> =>
-    Option.map(unchecked.convert(fromOrigin(self, scale), scale.unit), (offset) => pointOn(scale, offset))
+  (self: Point, scale: Scale): Quantity.Outcome<Point, "non-terminating"> => {
+    const offset = unchecked.convert(fromOrigin(self, scale), scale.unit)
+    return typeof offset === "string" ? offset : pointOn(scale, offset)
+  }
 )
 
 /**
@@ -379,7 +386,7 @@ export const isGreaterThan: {
  */
 export const format = (self: Point): string => {
   const value = amount(self)
-  return Option.isSome(value)
-    ? `${BigDecimal.format(value.value)} ${self.scale.symbol}`
+  return typeof value !== "string"
+    ? `${BigDecimal.format(value)} ${self.scale.symbol}`
     : `0 ${self.scale.symbol} + ${Quantity.format(self.offset)}`
 }

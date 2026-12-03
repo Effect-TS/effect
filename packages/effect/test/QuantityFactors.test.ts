@@ -1,7 +1,8 @@
 import { describe, it } from "@effect/vitest"
-import { assertFalse, assertNone, assertTrue, strictEqual } from "@effect/vitest/utils"
+import { assertFalse, assertTrue, strictEqual } from "@effect/vitest/utils"
 import { BigDecimal, Dimension, Equal, Option, Quantity, Result, Schema } from "effect"
 import * as fc from "fast-check"
+import { assertUndefined, defined } from "./utils/outcome.ts"
 
 // Exact rationals: the oracle
 type Rational = readonly [bigint, bigint]
@@ -30,7 +31,7 @@ const terminates = ([, d]: Rational) => {
 }
 
 const define = <D extends Dimension.Exponents>(amount: string, unit: Quantity.Unit<D>) =>
-  Option.getOrThrow(Quantity.defineUnit(Quantity.make(BigDecimal.fromStringUnsafe(amount), unit)))
+  defined(Quantity.defineUnit(Quantity.make(BigDecimal.fromStringUnsafe(amount), unit)))
 const m = Quantity.makeUnit(Dimension.make("m"))
 const s = Quantity.makeUnit(Dimension.make("s"))
 const km = Quantity.makeUnit(Dimension.make("m"), 3)
@@ -62,16 +63,16 @@ const unit = fc.tuple(
 )
   .map(([n, d, scale]) =>
     Quantity.divideUnit(
-      Option.getOrThrow(Quantity.defineUnit(Quantity.make(BigDecimal.make(n, -scale), m))),
-      Option.getOrThrow(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(d), Quantity.one)))
+      defined(Quantity.defineUnit(Quantity.make(BigDecimal.make(n, -scale), m))),
+      defined(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(d), Quantity.one)))
     )
   )
 const mode = fc.constantFrom<BigDecimal.RoundingMode>("floor", "ceil", "half-even", "half-ceil", "to-zero", "from-zero")
 
 describe("Quantity units with factors", () => {
   it("defines units by positive quantities only", () => {
-    assertNone(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(0n), m)))
-    assertNone(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(-1n), m)))
+    assertUndefined(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(0n), m)))
+    assertUndefined(Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(-1n), m)))
     // the same factor is the same unit, however it was reached
     assertTrue(Quantity.UnitEquivalence(define("1000", m), km))
     assertTrue(Quantity.UnitEquivalence(define("1", m), m))
@@ -126,15 +127,15 @@ describe("Quantity units with factors", () => {
     fc.assert(fc.property(length, fc.constantFrom(...lengthUnits), (x, unit) => {
       const converted = Quantity.convert(x, unit)
       const amount = mul(value(x), reduce([factor(unit)[1], factor(unit)[0]]))
-      strictEqual(Option.isSome(converted), terminates(amount))
-      if (Option.isSome(converted)) {
-        assertTrue(Quantity.UnitEquivalence(converted.value.unit, unit))
-        strictEqual(cmp(value(converted.value), value(x)), 0)
+      strictEqual(Quantity.isDefined(converted), terminates(amount))
+      if (Quantity.isDefined(converted)) {
+        assertTrue(Quantity.UnitEquivalence(converted.unit, unit))
+        strictEqual(cmp(value(converted), value(x)), 0)
       }
     }))
     const one = Quantity.make(BigDecimal.fromBigInt(1n), minute)
-    assertNone(Quantity.convert(one, hour))
-    assertTrue(Option.isSome(Quantity.convert(Quantity.make(BigDecimal.fromBigInt(90n), minute), hour)))
+    assertUndefined(Quantity.convert(one, hour))
+    assertTrue(Quantity.isDefined(Quantity.convert(Quantity.make(BigDecimal.fromBigInt(90n), minute), hour)))
   })
 
   it("converts with explicit rounding, within one step", () => {
@@ -147,7 +148,7 @@ describe("Quantity units with factors", () => {
       if (mode === "floor") assertTrue(cmp(value(rounded), value(x)) <= 0)
       if (mode === "ceil") assertTrue(cmp(value(rounded), value(x)) >= 0)
       const exact = Quantity.convert(x, unit)
-      if (Option.isSome(exact) && exact.value.amount.scale <= 2) assertTrue(Quantity.equals(rounded, exact.value))
+      if (Quantity.isDefined(exact) && exact.amount.scale <= 2) assertTrue(Quantity.equals(rounded, exact))
     }))
   })
 
@@ -169,12 +170,12 @@ describe("Quantity units with factors", () => {
 
   it("defines a unit whose one is the defining quantity", () => {
     fc.assert(fc.property(positiveLength, (q) => {
-      const unit = Option.getOrThrow(Quantity.defineUnit(q))
+      const unit = defined(Quantity.defineUnit(q))
       assertTrue(Quantity.equals(Quantity.make(BigDecimal.fromBigInt(1n), unit), q))
       strictEqual(cmp(factor(unit), value(q)), 0)
     }))
     fc.assert(fc.property(length, (q) => {
-      strictEqual(Option.isSome(Quantity.defineUnit(q)), q.amount.value > 0n)
+      strictEqual(Quantity.isDefined(Quantity.defineUnit(q)), q.amount.value > 0n)
     }))
   })
 
@@ -216,10 +217,10 @@ describe("Quantity units with factors", () => {
     const distance = Quantity.make(BigDecimal.fromBigInt(90n), km)
     const time = Quantity.make(BigDecimal.fromStringUnsafe("1.5"), hour)
     const speed = Quantity.divide(distance, time)
-    assertTrue(Option.isSome(speed))
-    if (Option.isSome(speed)) {
-      assertTrue(Quantity.equals(speed.value, Quantity.make(BigDecimal.fromBigInt(60n), kmh)))
-      assertFalse(Option.isSome(Quantity.convert(speed.value, ms)))
+    assertTrue(Quantity.isDefined(speed))
+    if (Quantity.isDefined(speed)) {
+      assertTrue(Quantity.equals(speed, Quantity.make(BigDecimal.fromBigInt(60n), kmh)))
+      assertFalse(Quantity.isDefined(Quantity.convert(speed, ms)))
     }
   })
 })

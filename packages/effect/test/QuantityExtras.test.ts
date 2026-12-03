@@ -1,8 +1,9 @@
 import { describe, it } from "@effect/vitest"
 import { assertFalse, assertTrue, strictEqual } from "@effect/vitest/utils"
-import { BigDecimal, Dimension, Option, Quantity, Result, Schema } from "effect"
+import { BigDecimal, Dimension, Quantity, Result, Schema } from "effect"
 import { TestSchema } from "effect/testing"
 import * as fc from "fast-check"
+import { defined } from "./utils/outcome.ts"
 
 const m = Dimension.make("m")
 const units = [-3, -2, 0, 3].map((scale) => Quantity.makeUnit(m, scale as 0))
@@ -71,7 +72,7 @@ describe("Quantity schema extras", () => {
 
   it("generates values for every schema, within the bounds of its checks", async () => {
     const m = Quantity.makeUnit(Dimension.make("m"))
-    const ft = Option.getOrThrow(Quantity.defineUnit(Quantity.make(BigDecimal.fromStringUnsafe("0.3048"), m)))
+    const ft = defined(Quantity.defineUnit(Quantity.make(BigDecimal.fromStringUnsafe("0.3048"), m)))
     const metres = (amount: string) => Quantity.make(BigDecimal.fromStringUnsafe(amount), m)
     await new TestSchema.Asserts(Schema.QuantityFromAmount(EUR)).arbitrary().verifyGeneration()
     await new TestSchema.Asserts(Schema.QuantityFromAmount(EUR).check(Schema.isPositiveQuantity())).arbitrary()

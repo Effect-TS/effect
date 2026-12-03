@@ -17328,11 +17328,12 @@ const QuantityParts = Struct({
 })
 // The unit `numerator / denominator × 10^scale` of the dimension's base unit, made with public operations
 const unitFromParts = (dimension: Dimension_.Dimension, scale: number, factor: string | undefined): Quantity_.Unit => {
-  const unit = Quantity_.makeUnit(dimension, Option_.getOrThrow(Quantity_.toScale(scale)))
+  // The scale and factors were checked by the parts' schema
+  const unit = Quantity_.makeUnit(dimension, Quantity_.toScale(scale) as Quantity_.Scale)
   if (factor === undefined) return unit
   const [numerator, denominator = "1"] = factor.split("/")
   const by = (n: string, of: Quantity_.Unit) =>
-    Option_.getOrThrow(Quantity_.defineUnit(Quantity_.make(BigDecimal_.fromBigInt(globalThis.BigInt(n)), of)))
+    Quantity_.defineUnit(Quantity_.make(BigDecimal_.fromBigInt(globalThis.BigInt(n)), of)) as Quantity_.Unit
   return Quantity_.divideUnit(by(numerator, unit), by(denominator, Quantity_.one)) as Quantity_.Unit
 }
 const quantityFromParts = SchemaTransformation.transform<Quantity_.Quantity, typeof QuantityParts.Type>({
@@ -17363,8 +17364,8 @@ const boundedQuantityArbitrary = (
   const unit = fixed ?? (constraint.minimum ?? constraint.maximum)!.unit
   const inUnit = (bound: Quantity_.Quantity, mode: "ceil" | "floor") => {
     const exact = uncheckedQuantity.convert(bound, unit)
-    return Option_.isSome(exact)
-      ? exact.value.amount
+    return typeof exact !== "string"
+      ? exact.amount
       : uncheckedQuantity.convertRounded(bound, unit, { scale: 12, mode }).amount
   }
   const checks: Array<SchemaAST.Check<BigDecimal_.BigDecimal>> = []
@@ -17630,7 +17631,7 @@ export const QuantityFromAmount = <D extends Dimension_.Exponents>(
         // Writes the amount exactly, or fails: an amount with no finite decimal in the unit is not rounded
         encode: (quantity, options) => {
           const converted = uncheckedQuantity.convert(quantity, unit)
-          return Option_.isNone(converted)
+          return typeof converted === "string"
             ? Effect.fail(
               new SchemaIssue.InvalidValue(
                 { message: `${Quantity_.format(quantity)} has no finite decimal in ${Quantity_.formatUnit(unit)}` },
@@ -17638,7 +17639,7 @@ export const QuantityFromAmount = <D extends Dimension_.Exponents>(
                 options
               )
             )
-            : Effect.succeed(BigDecimal_.format(converted.value.amount))
+            : Effect.succeed(BigDecimal_.format(converted.amount))
         }
       })
     )

@@ -1,5 +1,4 @@
 import { BigDecimal, Dimension, pipe, Quantity, Result, Schema } from "effect"
-import type { Option } from "effect"
 import { describe, expect, it } from "tstyche"
 
 const EUR = Quantity.makeUnit(Dimension.make("EUR"))
@@ -18,7 +17,10 @@ describe("Quantity", () => {
     expect(price).type.toBe<Quantity.Quantity<{ readonly EUR: 1; readonly seat: -1 }>>()
     expect(Quantity.multiply(price, seats)).type.toBe<Quantity.Quantity<{ readonly EUR: 1 }>>()
     expect(Quantity.divide(euros, seats)).type.toBe<
-      Option.Option<Quantity.Quantity<{ readonly EUR: 1; readonly seat: -1 }>>
+      Quantity.Outcome<
+        Quantity.Quantity<{ readonly EUR: 1; readonly seat: -1 }>,
+        "division-by-zero" | "non-terminating"
+      >
     >()
     expect(Quantity.powUnit(m, 2)).type.toBe<Quantity.Unit<{ readonly m: 2 }>>()
     expect(Quantity.one).type.toBe<Quantity.Unit<{}>>()
@@ -30,7 +32,7 @@ describe("Quantity", () => {
     >()
     expect(euros.pipe(Quantity.subtract(euros))).type.toBe<Quantity.Quantity<{ readonly EUR: 1 }>>()
     expect(Quantity.convert(euros, Quantity.makeUnit(Dimension.make("EUR"), 3))).type.toBe<
-      Option.Option<Quantity.Quantity<{ readonly EUR: 1 }>>
+      Quantity.Outcome<Quantity.Quantity<{ readonly EUR: 1 }>, "non-terminating">
     >()
     expect(Quantity.isLessThan(euros, euros)).type.toBe<boolean>()
     expect(Quantity.clamp(euros, { minimum: euros, maximum: euros })).type.toBe<
@@ -70,10 +72,12 @@ describe("Quantity", () => {
     expect(Quantity.max(euros, Quantity.make(amount, kilo))).type.toBe<R>()
     expect(Quantity.max(Quantity.make(amount, kilo), Quantity.make(amount, EUR))).type.toBe<R>()
     expect(Quantity.max(fresh(), euros)).type.toBe<R>()
-    expect(Quantity.convert(Quantity.make(amount, kilo), EUR)).type.toBe<Option.Option<R>>()
-    expect(Quantity.convert(euros, Quantity.makeUnit(Dimension.make("EUR"), 3))).type.toBe<Option.Option<R>>()
+    expect(Quantity.convert(Quantity.make(amount, kilo), EUR)).type.toBe<Quantity.Outcome<R, "non-terminating">>()
+    expect(Quantity.convert(euros, Quantity.makeUnit(Dimension.make("EUR"), 3))).type.toBe<
+      Quantity.Outcome<R, "non-terminating">
+    >()
     expect(Quantity.convert(Quantity.make(amount, kilo), Quantity.makeUnit(Dimension.make("EUR"), -3))).type.toBe<
-      Option.Option<R>
+      Quantity.Outcome<R, "non-terminating">
     >()
     expect(Quantity.isLessThan(Quantity.make(amount, kilo), euros)).type.toBe<boolean>()
     expect(Quantity.isGreaterThanOrEqualTo(euros, Quantity.make(amount, kilo))).type.toBe<boolean>()
@@ -215,32 +219,40 @@ describe("Quantity operations", () => {
   const perSeat = Quantity.make(amount, Quantity.divideUnit(EUR, seat))
   it("keeps the dimension, in either argument position and data-last", () => {
     // `None` where the parameters cannot be honoured: a quantum that is not positive, bad ratios or parts
-    expect(Quantity.round(euros, { quantum: cent, mode: "half-even" })).type.toBe<Option.Option<R>>()
+    expect(Quantity.round(euros, { quantum: cent, mode: "half-even" })).type.toBe<
+      Quantity.Outcome<R, "out-of-domain">
+    >()
     expect(Quantity.round(Quantity.make(amount, kilo), { quantum: Quantity.make(amount, EUR), mode: "floor" })).type
-      .toBe<Option.Option<R>>()
-    expect(pipe(euros, Quantity.round({ quantum: cent, mode: "ceil" }))).type.toBe<Option.Option<R>>()
-    expect(Quantity.allocate(euros, { ratios: [1, 2n], quantum: cent })).type.toBe<Option.Option<Array<R>>>()
+      .toBe<Quantity.Outcome<R, "out-of-domain">>()
+    expect(pipe(euros, Quantity.round({ quantum: cent, mode: "ceil" }))).type.toBe<
+      Quantity.Outcome<R, "out-of-domain">
+    >()
+    expect(Quantity.allocate(euros, { ratios: [1, 2n], quantum: cent })).type.toBe<
+      Quantity.Outcome<Array<R>, "division-by-zero" | "out-of-domain">
+    >()
     expect(Quantity.split(Quantity.make(amount, kilo), { parts: 3, quantum: cent })).type.toBe<
-      Option.Option<Array<R>>
+      Quantity.Outcome<Array<R>, "division-by-zero" | "out-of-domain">
     >()
     expect(Quantity.partition(euros, { breakpoints: [cent, Quantity.make(amount, kilo)] })).type.toBe<
-      Option.Option<Array<R>>
+      Quantity.Outcome<Array<R>, "out-of-domain">
     >()
     expect(Quantity.prorate(euros, { part: 10, whole: 31n, quantum: cent, mode: "half-even" })).type.toBe<
-      Option.Option<R>
+      Quantity.Outcome<R, "division-by-zero" | "out-of-domain">
     >()
     expect(Quantity.divideAndRemainder(euros, Quantity.make(amount, kilo))).type.toBe<
-      Option.Option<readonly [quotient: bigint, remainder: R]>
+      Quantity.Outcome<readonly [quotient: bigint, remainder: R], "division-by-zero">
     >()
-    expect(Quantity.ratio(Quantity.make(amount, kilo), euros)).type.toBe<Option.Option<BigDecimal.BigDecimal>>()
+    expect(Quantity.ratio(Quantity.make(amount, kilo), euros)).type.toBe<
+      Quantity.Outcome<BigDecimal.BigDecimal, "division-by-zero" | "non-terminating">
+    >()
     expect(Quantity.ratioRounded(euros, cent, { scale: 2, mode: "half-even" })).type.toBe<
-      Option.Option<BigDecimal.BigDecimal>
+      Quantity.Outcome<BigDecimal.BigDecimal, "division-by-zero" | "out-of-range">
     >()
     expect(Quantity.times(euros, 3)).type.toBe<R>()
     expect(Quantity.abs(euros)).type.toBe<R>()
     expect(Quantity.normalize(euros)).type.toBe<R>()
     expect(Quantity.divideRounded(euros, seats, { scale: 2, mode: "floor" })).type.toBe<
-      Option.Option<Quantity.Quantity<{ readonly EUR: 1; readonly seat: -1 }>>
+      Quantity.Outcome<Quantity.Quantity<{ readonly EUR: 1; readonly seat: -1 }>, "division-by-zero" | "out-of-range">
     >()
   })
   it("rejects quanta, breakpoints, and operands of another dimension", () => {
@@ -393,14 +405,16 @@ describe("Quantity: no undesirable state", () => {
     expect(Quantity.times).type.not.toBeCallableWith(euros, 2n)
     expect(Quantity.timesBigInt(euros, 2n)).type.toBe<Quantity.Quantity<{ readonly EUR: 1 }>>()
     expect(Quantity.timesBigDecimal(euros, amount)).type.toBe<Quantity.Quantity<{ readonly EUR: 1 }>>()
-    expect(Quantity.timesNumber(euros, runtime)).type.toBe<Option.Option<Quantity.Quantity<{ readonly EUR: 1 }>>>()
+    expect(Quantity.timesNumber(euros, runtime)).type.toBe<
+      Quantity.Outcome<Quantity.Quantity<{ readonly EUR: 1 }>, "out-of-domain">
+    >()
   })
 
   it("builds units of integer scales only", () => {
     expect(Quantity.makeUnit(Dimension.make("EUR"), 3)).type.toBe<Quantity.Unit<{ readonly EUR: 1 }>>()
     expect(Quantity.makeUnit).type.not.toBeCallableWith(Dimension.make("EUR"), 0.5)
     expect(Quantity.makeUnit).type.not.toBeCallableWith(Dimension.make("EUR"), runtime)
-    expect(Quantity.toScale(runtime)).type.toBe<Option.Option<Quantity.Scale>>()
+    expect(Quantity.toScale(runtime)).type.toBe<Quantity.Outcome<Quantity.Scale, "out-of-domain">>()
     expect(Quantity.makeUnit).type.toBeCallableWith(Dimension.make("EUR"), 3 as Quantity.Scale)
     expect(EUR.scale).type.toBe<Quantity.Scale>()
     expect(Quantity.powUnit).type.not.toBeCallableWith(EUR, runtime)
@@ -416,9 +430,13 @@ describe("Quantity.sumAll", () => {
   })
 
   it("rounds and divides with the names of the numeric modules", () => {
-    expect(Quantity.floor(euros, euros)).type.toBe<Option.Option<Quantity.Quantity<{ readonly EUR: 1 }>>>()
+    expect(Quantity.floor(euros, euros)).type.toBe<
+      Quantity.Outcome<Quantity.Quantity<{ readonly EUR: 1 }>, "out-of-domain">
+    >()
     expect(Quantity.ceil).type.not.toBeCallableWith(euros, metres)
-    expect(Quantity.remainder(euros, euros)).type.toBe<Option.Option<Quantity.Quantity<{ readonly EUR: 1 }>>>()
+    expect(Quantity.remainder(euros, euros)).type.toBe<
+      Quantity.Outcome<Quantity.Quantity<{ readonly EUR: 1 }>, "division-by-zero">
+    >()
     expect(Quantity.truncate).type.not.toBeCallableWith(parsed, parsed)
   })
 })
@@ -471,7 +489,7 @@ describe("Quantity.defineUnit and convertRounded", () => {
   it("keeps the dimension of the defining quantity", () => {
     const m = Quantity.makeUnit(Dimension.make("m"))
     const mile = Quantity.defineUnit(Quantity.make(BigDecimal.fromStringUnsafe("1609.344"), m))
-    expect(mile).type.toBe<Option.Option<Quantity.Unit<{ readonly m: 1 }>>>()
+    expect(mile).type.toBe<Quantity.Outcome<Quantity.Unit<{ readonly m: 1 }>, "out-of-domain">>()
     const metres = Quantity.make(BigDecimal.fromBigInt(1n), m)
     expect(Quantity.convertRounded(metres, m, { scale: 2, mode: "half-even" })).type.toBe<
       Quantity.Quantity<{ readonly m: 1 }>
@@ -487,9 +505,15 @@ describe("pow", () => {
   const m = Quantity.makeUnit(Dimension.make("m"))
   const three = Quantity.make(BigDecimal.fromBigInt(3n), m)
   it("raises the dimension", () => {
-    expect(Quantity.pow(three, 2)).type.toBe<Option.Option<Quantity.Quantity<{ readonly m: 2 }>>>()
-    expect(Quantity.pow(three, -1)).type.toBe<Option.Option<Quantity.Quantity<{ readonly m: -1 }>>>()
-    expect(three.pipe(Quantity.pow(3))).type.toBe<Option.Option<Quantity.Quantity<{ readonly m: 3 }>>>()
+    expect(Quantity.pow(three, 2)).type.toBe<
+      Quantity.Outcome<Quantity.Quantity<{ readonly m: 2 }>, "division-by-zero" | "non-terminating" | "out-of-range">
+    >()
+    expect(Quantity.pow(three, -1)).type.toBe<
+      Quantity.Outcome<Quantity.Quantity<{ readonly m: -1 }>, "division-by-zero" | "non-terminating" | "out-of-range">
+    >()
+    expect(three.pipe(Quantity.pow(3))).type.toBe<
+      Quantity.Outcome<Quantity.Quantity<{ readonly m: 3 }>, "division-by-zero" | "non-terminating" | "out-of-range">
+    >()
   })
   it("refuses non-integer and runtime exponents", () => {
     expect(Quantity.pow).type.not.toBeCallableWith(three, 1.5)

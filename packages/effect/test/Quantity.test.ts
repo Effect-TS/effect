@@ -1,7 +1,8 @@
 import { describe, it } from "@effect/vitest"
-import { assertFalse, assertNone, assertTrue, deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
-import { Array, BigDecimal, Dimension, Equal, Hash, Option, Quantity, Result } from "effect"
+import { assertFalse, assertTrue, deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
+import { Array, BigDecimal, Dimension, Equal, Hash, Quantity, Result } from "effect"
 import * as fc from "fast-check"
+import { assertUndefined, defined } from "./utils/outcome.ts"
 
 // Generated names and exponents are valid
 const fromExponents = Dimension.fromExponents as (exponents: Dimension.Exponents) => Dimension.Dimension
@@ -20,7 +21,7 @@ const fmt = (input: string) => Quantity.formatUnit(unit(input))
 // Untyped quantities, as read from text
 const q = (input: string) => Quantity.decodeUnsafe(input, finance)
 const euros = (amount: string, scale = 0) =>
-  Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, Option.getOrThrow(Quantity.toScale(scale))))
+  Quantity.make(BigDecimal.fromStringUnsafe(amount), Quantity.makeUnit(EUR, defined(Quantity.toScale(scale))))
 const isMismatch = (error: unknown): undefined => {
   assertTrue(Quantity.isQuantityError(error))
 }
@@ -55,7 +56,7 @@ describe("Quantity", () => {
     strictEqual(result.failure.input, "mm")
     strictEqual(result.failure.message, `Invalid Unit "mm": unknown unit "mm"`)
     // a scale known only at runtime is checked once, by toScale
-    assertTrue(Option.isNone(Quantity.toScale(0.5)))
+    assertTrue(!Quantity.isDefined(Quantity.toScale(0.5)))
     // untyped code reaching makeUnit with one is a defect
     throws(() => Quantity.makeUnit(EUR, 0.5 as any), isMismatch)
   })
@@ -120,7 +121,7 @@ describe("Quantity", () => {
     }).map(({ amount, decimals, exponents, scale }) =>
       Quantity.make(
         BigDecimal.make(amount, decimals),
-        Quantity.makeUnit(fromExponents(exponents), Option.getOrThrow(Quantity.toScale(scale)))
+        Quantity.makeUnit(fromExponents(exponents), defined(Quantity.toScale(scale)))
       )
     )
     fc.assert(fc.property(arb, (quantity) => {
@@ -151,12 +152,12 @@ describe("Quantity", () => {
 
   it("converts exactly between units of one dimension", () => {
     strictEqual(
-      BigDecimal.format(Option.getOrThrow(Quantity.convert(euros("1.25", 3), Quantity.makeUnit(EUR))).amount),
+      BigDecimal.format(defined(Quantity.convert(euros("1.25", 3), Quantity.makeUnit(EUR))).amount),
       "1250"
     )
     const percent = Result.getOrThrow(Quantity.refine(q("0.25 %"), Dimension.dimensionless))
     const bp = Result.getOrThrow(Quantity.refineUnit(unit("bp"), Dimension.dimensionless))
-    strictEqual(BigDecimal.format(Option.getOrThrow(Quantity.convert(percent, bp)).amount), "25")
+    strictEqual(BigDecimal.format(defined(Quantity.convert(percent, bp)).amount), "25")
     assertTrue(Result.isFailure(Quantity.refineUnit(unit("m"), Dimension.dimensionless)))
     // unknown dimensions are refused at compile time; untyped, differing ones are a defect
     throws(() => Quantity.convert(q("1 €") as any, unit("m") as any), isMismatch)
@@ -176,8 +177,8 @@ describe("Quantity", () => {
   it("multiplies and divides amounts with their units", () => {
     strictEqual(Quantity.format(Quantity.multiply(q("40 €/seat"), q("12 seat"))), "480 EUR")
     const perSeat = Quantity.divide(q("480 €"), q("12 seat"))
-    assertTrue(perSeat._tag === "Some" && Equal.equals(perSeat.value, q("40 €/seat")))
-    assertNone(Quantity.divide(q("1 €"), q("0 seat")))
+    assertTrue(Quantity.isDefined(perSeat) && Equal.equals(perSeat, q("40 €/seat")))
+    assertUndefined(Quantity.divide(q("1 €"), q("0 seat")))
   })
 
   it("orders quantities by dimension, then by value", () => {
@@ -221,7 +222,7 @@ describe("Quantity", () => {
       .map(({ decimals, digits, scale }) =>
         Quantity.make(
           BigDecimal.make(digits, decimals),
-          Quantity.makeUnit(EUR, Option.getOrThrow(Quantity.toScale(scale)))
+          Quantity.makeUnit(EUR, defined(Quantity.toScale(scale)))
         )
       )
     const base = (x: Quantity.Quantity) => BigDecimal.make(x.amount.value, x.amount.scale - x.unit.scale)
@@ -234,7 +235,7 @@ describe("Quantity", () => {
         strictEqual(Quantity.Order(x, y), BigDecimal.Order(base(x), base(y)))
         strictEqual(Quantity.equals(x, y), BigDecimal.equals(base(x), base(y)))
         // the same value written with other digits, exponent, and unit hashes equally
-        const z = Option.getOrThrow(Quantity.convert(
+        const z = defined(Quantity.convert(
           Quantity.make(BigDecimal.make(x.amount.value * 1000n, x.amount.scale + 3), x.unit),
           Quantity.makeUnit(x.unit.dimension, -3)
         ))

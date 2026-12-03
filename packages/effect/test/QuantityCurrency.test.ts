@@ -6,7 +6,8 @@
  */
 import { describe, it } from "@effect/vitest"
 import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { BigDecimal, type Dimension, Option, pipe, Quantity, Result } from "effect"
+import { BigDecimal, type Dimension, pipe, Quantity, Result } from "effect"
+import { defined } from "./utils/outcome.ts"
 
 // Currencies: ISO codes are the dimensions; symbols and their aliases read the same unit
 const Money = Quantity.vocabulary({
@@ -66,13 +67,13 @@ describe("money, as an example of Quantity", () => {
     strictEqual(written(inDollars, us), "$216.49")
     // rounding to the cent explicitly, rather than when writing
     const cents = amount("0.01", usd)
-    const rounded = Option.getOrThrow(Quantity.round(inDollars, { quantum: cents, mode: "half-even" }))
+    const rounded = defined(Quantity.round(inDollars, { quantum: cents, mode: "half-even" }))
     strictEqual(BigDecimal.format(rounded.amount), "216.49")
   })
 
   it("splits a bill to the cent, losing nothing", () => {
     const bill = amount("100", eur)
-    const shares = Option.getOrThrow(Quantity.allocate(bill, { ratios: [1, 1, 1], quantum: amount("0.01", eur) }))
+    const shares = defined(Quantity.allocate(bill, { ratios: [1, 1, 1], quantum: amount("0.01", eur) }))
     deepStrictEqual(shares.map((share) => written(share, france)), ["33,34 €", "33,33 €", "33,33 €"])
     assertTrue(Quantity.equals(Quantity.makeReducerSum(eur).combineAll(shares), bill))
   })

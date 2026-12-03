@@ -26,8 +26,9 @@
  * No value is rounded unless a function says so. Converting between units
  * that differ by a power of ten always succeeds; other factors can leave an
  * amount with no finite decimal (1 minute is 1/60 hour), so `convert` returns
- * `None` there, and `convertRounded`, `round`, or a codec's `precision` round
- * explicitly. Writers fail rather than round when no precision is given.
+ * `"non-terminating"` there, and `convertRounded`, `round`, or a codec's
+ * `precision` round explicitly. Operations not defined for every input return
+ * their value or the reason they have none (`Outcome`), allocating nothing. Writers fail rather than round when no precision is given.
  *
  * Adding or subtracting quantities in two units of one dimension gives a
  * result in the first operand's unit when every amount of the second
@@ -108,7 +109,7 @@ type Unknown<A> = string extends keyof A ? true
  * **Gotchas**
  *
  * Quantities are exact: there is no infinite or not-a-number quantity. A
- * `number` that is `NaN` or infinite makes `prorate` return `None`.
+ * `number` that is `NaN` or infinite makes `prorate` return `"out-of-domain"`.
  *
  * @stability unstable
  * @category models
@@ -131,7 +132,7 @@ type Factor<N> = IntegerLiteral<N, "use timesNumber", "use timesBigDecimal">
  * Where and how to round a result: `scale` is the number of decimal places
  * kept in the amount (negative to round to tens, hundreds, …), and `mode` is
  * required, so every rounding is explicit. A scale that is not a safe
- * integer makes the division return `None`.
+ * integer makes the division return `"out-of-range"`.
  *
  * @stability unstable
  * @category models
@@ -142,15 +143,102 @@ export interface Rounding {
   readonly mode: BigDecimal.RoundingMode
 }
 
+/**
+ * Why an operation has no result, named by its meaning.
+ *
+ * **Details**
+ *
+ * - `"division-by-zero"`: the value does not exist (`x / 0`, a negative
+ *   power of zero, shares of a zero total).
+ * - `"non-terminating"`: the exact value exists but its decimal expansion
+ *   never ends (`1 / 3`, one minute in hours): round it explicitly.
+ * - `"out-of-domain"`: an argument outside the operation's domain (a
+ *   quantum or unit factor that is not positive, negative ratios, bounds out
+ *   of order).
+ * - `"out-of-range"`: the result exceeds what a quantity holds (a scale past
+ *   the safe integers).
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export type Undefined = "division-by-zero" | "non-terminating" | "out-of-domain" | "out-of-range"
+
+/**
+ * The result of an operation that is not defined for every input: the value,
+ * or the reason it has none, as a string literal. Nothing is allocated for
+ * either; each operation's type names exactly the reasons it can return.
+ *
+ * **When to use**
+ *
+ * Use to read a partial operation's result without allocating: narrow it
+ * with `isDefined` (or `typeof result === "string"`), or turn it into an
+ * `Option` or a `Result` with `toOption` and `toResult` where a pipeline
+ * wants one.
+ *
+ * **Example** (A division, its reason, and as an Option)
+ *
+ * ```ts import.meta.vitest
+ * import { BigDecimal, Option, Quantity, QuantitySI } from "effect"
+ *
+ * const { m, s } = QuantitySI.units
+ * const metres = (n: bigint) => Quantity.make(BigDecimal.fromBigInt(n), m)
+ * const seconds = (n: bigint) => Quantity.make(BigDecimal.fromBigInt(n), s)
+ *
+ * const speed = Quantity.divide(metres(10n), seconds(4n))
+ * Quantity.isDefined(speed) ? Quantity.format(speed) : speed // => "2.5 m·s^-1"
+ * Quantity.divide(metres(1n), seconds(0n)) // => "division-by-zero"
+ * Quantity.divide(metres(1n), seconds(3n)) // => "non-terminating"
+ * Option.isSome(Quantity.toOption(speed)) // => true
+ * ```
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.2.1
+ */
+export type Outcome<A, R extends Undefined = Undefined> = A | R
+
+/**
+ * Checks whether an outcome holds a value rather than a reason.
+ *
+ * @stability unstable
+ * @category guards
+ * @since 4.2.1
+ */
+export const isDefined = <A, R extends Undefined>(outcome: Outcome<A, R>): outcome is A => typeof outcome !== "string"
+
+/**
+ * An outcome as an `Option`: `Some` of its value, `None` for a reason.
+ *
+ * @stability unstable
+ * @category converting
+ * @since 4.2.1
+ */
+export const toOption = <A, R extends Undefined>(outcome: Outcome<A, R>): Option.Option<A> =>
+  typeof outcome === "string" ? Option.none() : Option.some(outcome as A)
+
+/**
+ * An outcome as a `Result`: its value, or its reason as the failure.
+ *
+ * @stability unstable
+ * @category converting
+ * @since 4.2.1
+ */
+export const toResult = <A, R extends Undefined>(outcome: Outcome<A, R>): Result.Result<A, R> =>
+  typeof outcome === "string" ? Result.fail(outcome as R) : Result.succeed(outcome as A)
+
 // What an operation on quantities of one dimension returns, by name
 interface Results<A extends Exponents> {
   readonly quantity: Quantity<A>
   readonly quantities: Array<Quantity<A>>
   readonly boolean: boolean
-  readonly ratio: Option.Option<BigDecimal.BigDecimal>
-  readonly quotient: Option.Option<readonly [quotient: bigint, remainder: Quantity<A>]>
-  readonly optional: Option.Option<Quantity<A>>
-  readonly optionalQuantities: Option.Option<Array<Quantity<A>>>
+  readonly ratio: Outcome<BigDecimal.BigDecimal, "division-by-zero" | "non-terminating">
+  readonly quotient: Outcome<readonly [quotient: bigint, remainder: Quantity<A>], "division-by-zero">
+  readonly remainder: Outcome<Quantity<A>, "division-by-zero">
+  readonly rounded: Outcome<Quantity<A>, "out-of-domain">
+  readonly prorated: Outcome<Quantity<A>, "division-by-zero" | "out-of-domain">
+  readonly allocated: Outcome<Array<Quantity<A>>, "division-by-zero" | "out-of-domain">
+  readonly partitioned: Outcome<Array<Quantity<A>>, "out-of-domain">
 }
 
 // Options of an operation, by name; `C` is the compile-time check put on their quantities
@@ -232,19 +320,19 @@ export interface Unit<out D extends Exponents = Exponents> extends Pipeable, Equ
 export type Scale = Brand.Branded<number, "effect/Quantity/Scale">
 
 /**
- * Checks a number known only at runtime as a scale: `None` unless it is a safe
- * integer.
+ * Checks a number known only at runtime as a scale: `"out-of-domain"` unless
+ * it is a safe integer.
  *
  * **Example** (A scale read from configuration)
  *
  * ```ts import.meta.vitest
- * import { Dimension, Option, Quantity } from "effect"
+ * import { Dimension, Quantity } from "effect"
  *
  * const scale: number = JSON.parse("3")
  *
- * const unit = Option.map(Quantity.toScale(scale), (s) => Quantity.makeUnit(Dimension.make("EUR"), s))
- * Option.map(unit, Quantity.formatUnit) // => Option.some("EUR×10^3")
- * Quantity.toScale(0.5) // => Option.none()
+ * const checked = Quantity.toScale(scale)
+ * Quantity.isDefined(checked) && Quantity.formatUnit(Quantity.makeUnit(Dimension.make("EUR"), checked)) // => "EUR×10^3"
+ * Quantity.toScale(0.5) // => "out-of-domain"
  * ```
  *
  * @see {@link makeUnit} for making a unit of it
@@ -252,8 +340,8 @@ export type Scale = Brand.Branded<number, "effect/Quantity/Scale">
  * @category constructors
  * @since 4.2.1
  */
-export const toScale = (n: number): Option.Option<Scale> =>
-  Number.isSafeInteger(n) ? Option.some((n + 0) as Scale) : Option.none()
+export const toScale = (n: number): Outcome<Scale, "out-of-domain"> =>
+  Number.isSafeInteger(n) ? (n + 0) as Scale : "out-of-domain"
 
 // A scale argument: a checked Scale, or an integer literal
 type ScaleArgument<S> = S extends Brand.Brand<"effect/Quantity/Scale"> ? unknown
@@ -491,7 +579,7 @@ export const makeUnit = <D extends Exponents, const S extends number = 0>(
 
 /**
  * Defines a unit as a positive quantity of its dimension: a mile is
- * `1609.344 m`, an hour `3600 s`, a pound `0.45359237 kg`. `None` when the
+ * `1609.344 m`, an hour `3600 s`, a pound `0.45359237 kg`. `"out-of-domain"` when the
  * quantity is not positive.
  *
  * **Details**
@@ -500,18 +588,20 @@ export const makeUnit = <D extends Exponents, const S extends number = 0>(
  * defined this way compose like any other: a kilometre per hour is
  * `divideUnit(km, hour)`, whose factor is `5/18` of `m/s`. Conversions
  * between them are exact when the amount has a finite decimal in the target
- * unit, and `None` otherwise (see `convert`).
+ * unit, and `"non-terminating"` otherwise (see `convert`).
  *
  * **Example** (Miles and hours)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const m = Quantity.makeUnit(Dimension.make("m"))
- * const mile = Quantity.defineUnit(Quantity.make(BigDecimal.fromStringUnsafe("1609.344"), m)).pipe(Option.getOrThrow)
+ * const mile = Quantity.defineUnit(Quantity.make(BigDecimal.fromStringUnsafe("1609.344"), m))
+ * if (!Quantity.isDefined(mile)) throw new Error(mile) // a positive amount defines a unit
  * const twoMiles = Quantity.make(BigDecimal.fromBigInt(2n), mile)
  *
- * Option.map(Quantity.convert(twoMiles, m), Quantity.format) // => Option.some("3218.688 m")
+ * const inMetres = Quantity.convert(twoMiles, m)
+ * Quantity.isDefined(inMetres) && Quantity.format(inMetres) // => "3218.688 m"
  * Quantity.formatUnit(mile) // => "m×1609.344"
  * ```
  *
@@ -520,18 +610,16 @@ export const makeUnit = <D extends Exponents, const S extends number = 0>(
  * @category constructors
  * @since 4.2.1
  */
-export const defineUnit = <D extends Exponents>(quantity: Quantity<D>): Option.Option<Unit<D>> => {
+export const defineUnit = <D extends Exponents>(quantity: Quantity<D>): Outcome<Unit<D>, "out-of-domain"> => {
   const self = quantity as unknown as QuantityImpl
-  if (signDigits(self.digits) <= 0) return Option.none()
+  if (signDigits(self.digits) <= 0) return "out-of-domain"
   const unit = self.unit as UnitImpl
-  return Option.some(
-    factoredUnit(
-      unit.dimension,
-      self.exponent + unit.scale,
-      toBigInt(self.digits) * unit.numerator,
-      unit.denominator
-    ) as unknown as Unit<D>
-  )
+  return factoredUnit(
+    unit.dimension,
+    self.exponent + unit.scale,
+    toBigInt(self.digits) * unit.numerator,
+    unit.denominator
+  ) as unknown as Unit<D>
 }
 
 /**
@@ -3287,14 +3375,15 @@ export const refine: {
  * **Example** (Converting to a parsed unit)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity, Result } from "effect"
+ * import { BigDecimal, Dimension, Quantity, Result } from "effect"
  *
  * const EUR = Dimension.make("EUR")
  * const Billing = Quantity.vocabulary({ EUR: { "€": 0, "k€": 3 } })
  * const thousands = Result.getOrThrow(Quantity.refineUnit(Result.getOrThrow(Quantity.parseUnit("k€", Billing)), EUR))
  * const price = Quantity.make(BigDecimal.fromStringUnsafe("1250"), Billing.units["€"])
  *
- * Option.map(Quantity.convert(price, thousands), Quantity.format) // => Option.some("1.25 EUR×10^3")
+ * const converted = Quantity.convert(price, thousands)
+ * Quantity.isDefined(converted) && Quantity.format(converted) // => "1.25 EUR×10^3"
  * ```
  *
  * @see {@link refine} for quantities
@@ -3315,13 +3404,13 @@ export const refineUnit: {
 
 /**
  * Expresses a quantity in another unit of the same dimension, exactly:
- * `None` when the amount has no finite decimal in that unit.
+ * `"non-terminating"` when the amount has no finite decimal in that unit.
  *
  * **Details**
  *
  * Between units that differ by a power of ten (`k€` and `€`, `km` and `m`)
  * the conversion always succeeds. Other factors can leave an amount with no
- * finite decimal: 1 minute is 1/60 hour, so `convert` gives `None` rather
+ * finite decimal: 1 minute is 1/60 hour, so `convert` gives `"non-terminating"` rather
  * than rounding it. `convertRounded` rounds, explicitly. A unit of another
  * dimension is a compile-time error.
  *
@@ -3334,17 +3423,16 @@ export const refineUnit: {
  * **Example** (Converting kilo-euros to euros, and minutes to hours)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity, QuantitySI } from "effect"
  *
  * const EUR = Dimension.make("EUR")
  * const price = Quantity.make(BigDecimal.fromStringUnsafe("1.25"), Quantity.makeUnit(EUR, 3))
- * Option.map(Quantity.convert(price, Quantity.makeUnit(EUR)), Quantity.format) // => Option.some("1250 EUR")
+ * const converted = Quantity.convert(price, Quantity.makeUnit(EUR))
+ * Quantity.isDefined(converted) && Quantity.format(converted) // => "1250 EUR"
  *
- * const s = Quantity.makeUnit(Dimension.make("s"))
- * const minute = Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(60n), s)).pipe(Option.getOrThrow)
- * const hour = Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(3600n), s)).pipe(Option.getOrThrow)
- * Quantity.convert(Quantity.make(BigDecimal.fromBigInt(90n), minute), hour).pipe(Option.isSome) // => true
- * Quantity.convert(Quantity.make(BigDecimal.fromBigInt(1n), minute), hour).pipe(Option.isNone) // => true
+ * const { min, h } = QuantitySI.units
+ * Quantity.isDefined(Quantity.convert(Quantity.make(BigDecimal.fromBigInt(90n), min), h)) // => true
+ * Quantity.convert(Quantity.make(BigDecimal.fromBigInt(1n), min), h) // => "non-terminating"
  * ```
  *
  * @see {@link convertRounded} to round to a number of decimals
@@ -3355,19 +3443,19 @@ export const refineUnit: {
 export const convert: {
   <B extends Exponents>(
     unit: Unit<B>
-  ): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Option.Option<Quantity<A>>
+  ): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Outcome<Quantity<A>, "non-terminating">
   <A extends Exponents, B extends Exponents>(
     self: Quantity<A>,
     unit: Unit<B> & SameAs<A, B>
-  ): Option.Option<Quantity<A>>
+  ): Outcome<Quantity<A>, "non-terminating">
   <A extends Exponents, B extends Exponents>(
     self: Quantity<A> & SameAs<B, A>,
     unit: Unit<B>
-  ): Option.Option<Quantity<A>>
-} = dual(2, (self: QuantityImpl, unit: Unit): Option.Option<Quantity> => {
+  ): Outcome<Quantity<A>, "non-terminating">
+} = dual(2, (self: QuantityImpl, unit: Unit): Outcome<Quantity, "non-terminating"> => {
   assertSameDimension(self.unit, unit)
   const e = convertDigits(self.digits, self.exponent, self.unit as UnitImpl, unit as UnitImpl)
-  return e === undefined ? Option.none() : Option.some(unchecked(unit, convertedDigits, e))
+  return e === undefined ? "non-terminating" : unchecked(unit, convertedDigits, e)
 })
 
 /**
@@ -3378,11 +3466,9 @@ export const convert: {
  * **Example** (Minutes in hours, to the hundredth)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Quantity, QuantitySI } from "effect"
  *
- * const s = Quantity.makeUnit(Dimension.make("s"))
- * const minute = Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(60n), s)).pipe(Option.getOrThrow)
- * const hour = Quantity.defineUnit(Quantity.make(BigDecimal.fromBigInt(3600n), s)).pipe(Option.getOrThrow)
+ * const { min: minute, h: hour } = QuantitySI.units
  * const ten = Quantity.make(BigDecimal.fromBigInt(10n), minute)
  *
  * BigDecimal.format(Quantity.convertRounded(ten, hour, { scale: 2, mode: "half-even" }).amount) // => "0.17"
@@ -3538,20 +3624,22 @@ export const multiply: {
  *
  * **Details**
  *
- * Never rounds. Returns `None` when the divisor's amount is zero or when the
- * quotient has no finite decimal form, such as `100 / 3`.
+ * Never rounds. Returns `"division-by-zero"` when the divisor's amount is
+ * zero, and `"non-terminating"` when the quotient has no finite decimal form,
+ * such as `100 / 3`.
  *
  * **Example** (Exact division)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
  * const hundred = Quantity.make(BigDecimal.fromBigInt(100n), EUR)
  *
- * const eighth = Option.map(Quantity.divide(hundred, Quantity.make(BigDecimal.fromBigInt(8n), Quantity.one)), Quantity.format)
- * eighth // => Option.some("12.5 EUR")
- * Quantity.divide(hundred, Quantity.make(BigDecimal.fromBigInt(3n), Quantity.one)) // => Option.none()
+ * const eighth = Quantity.divide(hundred, Quantity.make(BigDecimal.fromBigInt(8n), Quantity.one))
+ * Quantity.isDefined(eighth) && Quantity.format(eighth) // => "12.5 EUR"
+ * Quantity.divide(hundred, Quantity.make(BigDecimal.fromBigInt(3n), Quantity.one)) // => "non-terminating"
+ * Quantity.divide(hundred, Quantity.make(BigDecimal.fromBigInt(0n), Quantity.one)) // => "division-by-zero"
  * ```
  *
  * @see {@link divideRounded} to round the quotient explicitly
@@ -3563,16 +3651,19 @@ export const multiply: {
 export const divide: {
   <B extends Exponents>(
     that: Quantity<B>
-  ): <A extends Exponents>(self: Quantity<A>) => Option.Option<Quantity<Dimension.Divide<A, B>>>
+  ): <A extends Exponents>(
+    self: Quantity<A>
+  ) => Outcome<Quantity<Dimension.Divide<A, B>>, "division-by-zero" | "non-terminating">
   <A extends Exponents, B extends Exponents>(
     self: Quantity<A>,
     that: Quantity<B>
-  ): Option.Option<Quantity<Dimension.Divide<A, B>>>
-} = dual(2, (self: QuantityImpl, that: QuantityImpl): Option.Option<Quantity> => {
+  ): Outcome<Quantity<Dimension.Divide<A, B>>, "division-by-zero" | "non-terminating">
+} = dual(2, (self: QuantityImpl, that: QuantityImpl): Outcome<Quantity, "division-by-zero" | "non-terminating"> => {
+  if (signDigits(that.digits) === 0) return "division-by-zero"
   const k = divideExactly(self.digits, that.digits)
   return k === undefined
-    ? Option.none()
-    : Option.some(unchecked(divideUnit(self.unit, that.unit), quotientDigits, self.exponent - that.exponent - k))
+    ? "non-terminating"
+    : unchecked(divideUnit(self.unit, that.unit), quotientDigits, self.exponent - that.exponent - k)
 })
 
 /**
@@ -3582,18 +3673,23 @@ export const divide: {
  * **Details**
  *
  * Exact like `divide`: a negative power is the inverse of the positive one,
- * `None` when that has no finite decimal (`(3 m)^-1`) or is zero. Any
+ * `"non-terminating"` when that has no finite decimal (`(3 m)^-1`),
+ * `"division-by-zero"` for a negative power of zero, and `"out-of-range"`
+ * when the exponent of the result passes the safe integers. Any
  * quantity to the power `0` is the dimensionless `1`, zero included, as for
  * `bigint`.
  *
  * **Example** (The area of a square, and a frequency from a period)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Option, Quantity, QuantitySI } from "effect"
+ * import { BigDecimal, Quantity, QuantitySI } from "effect"
  *
  * const { m, ms } = QuantitySI.units
- * Option.map(Quantity.pow(Quantity.make(BigDecimal.fromBigInt(3n), m), 2), Quantity.format) // => Option.some("9 m^2")
- * Option.map(Quantity.pow(Quantity.make(BigDecimal.fromBigInt(4n), ms), -1), Quantity.format) // => Option.some("0.25 s^-1×10^3")
+ * const area = Quantity.pow(Quantity.make(BigDecimal.fromBigInt(3n), m), 2)
+ * Quantity.isDefined(area) && Quantity.format(area) // => "9 m^2"
+ * const frequency = Quantity.pow(Quantity.make(BigDecimal.fromBigInt(4n), ms), -1)
+ * Quantity.isDefined(frequency) && Quantity.format(frequency) // => "0.25 s^-1×10^3"
+ * Quantity.pow(Quantity.make(BigDecimal.fromBigInt(0n), ms), -1) // => "division-by-zero"
  * ```
  *
  * @stability unstable
@@ -3603,27 +3699,33 @@ export const divide: {
 export const pow: {
   <const N extends number>(
     n: N & IntegerLiteral<N, "quantities are raised to literal powers", "quantities are raised to integer powers">
-  ): <A extends Exponents>(self: Quantity<A>) => Option.Option<Quantity<Dimension.Pow<A, N>>>
+  ): <A extends Exponents>(
+    self: Quantity<A>
+  ) => Outcome<Quantity<Dimension.Pow<A, N>>, "division-by-zero" | "non-terminating" | "out-of-range">
   <A extends Exponents, const N extends number>(
     self: Quantity<A>,
     n: N & IntegerLiteral<N, "quantities are raised to literal powers", "quantities are raised to integer powers">
-  ): Option.Option<Quantity<Dimension.Pow<A, N>>>
-} = dual(2, (self: QuantityImpl, n: number): Option.Option<Quantity> => {
-  const k = Math.abs(n)
-  const exponent = self.exponent * k
-  if (!Number.isSafeInteger(exponent)) return Option.none()
-  // Square and multiply: about log2(k) products of digits
-  let digits: Digits = 1
-  let base: Digits = self.digits
-  for (let e = k; e > 0; e = Math.floor(e / 2)) {
-    if (e % 2 === 1) digits = multiplyDigits(digits, base)
-    if (e > 1) base = multiplyDigits(base, base)
+  ): Outcome<Quantity<Dimension.Pow<A, N>>, "division-by-zero" | "non-terminating" | "out-of-range">
+} = dual(
+  2,
+  (self: QuantityImpl, n: number): Outcome<Quantity, "division-by-zero" | "non-terminating" | "out-of-range"> => {
+    if (n < 0 && signDigits(self.digits) === 0) return "division-by-zero"
+    const k = Math.abs(n)
+    const exponent = self.exponent * k
+    if (!Number.isSafeInteger(exponent)) return "out-of-range"
+    // Square and multiply: about log2(k) products of digits
+    let digits: Digits = 1
+    let base: Digits = self.digits
+    for (let e = k; e > 0; e = Math.floor(e / 2)) {
+      if (e % 2 === 1) digits = multiplyDigits(digits, base)
+      if (e > 1) base = multiplyDigits(base, base)
+    }
+    const unit = raiseUnit(self.unit, n)
+    if (n >= 0) return unchecked(unit, digits, exponent)
+    const shift = divideExactly(1, digits)
+    return shift === undefined ? "non-terminating" : unchecked(unit, quotientDigits, -exponent - shift)
   }
-  const unit = raiseUnit(self.unit, n)
-  if (n >= 0) return Option.some(unchecked(unit, digits, exponent))
-  const shift = divideExactly(1, digits)
-  return shift === undefined ? Option.none() : Option.some(unchecked(unit, quotientDigits, -exponent - shift))
-})
+)
 
 /**
  * Divides two quantities, rounding the amount explicitly: amounts and units
@@ -3632,19 +3734,19 @@ export const pow: {
  * **Details**
  *
  * The amount keeps `scale` decimal places and is rounded by `mode`. Returns
- * `None` when the divisor's amount is zero.
+ * `"division-by-zero"` when the divisor's amount is zero.
  *
  * **Example** (A third of 100 €, to the cent)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
  * const hundred = Quantity.make(BigDecimal.fromBigInt(100n), EUR)
  * const three = Quantity.make(BigDecimal.fromBigInt(3n), Quantity.one)
  *
- * const third = Option.map(Quantity.divideRounded(hundred, three, { scale: 2, mode: "half-even" }), Quantity.format)
- * third // => Option.some("33.33 EUR")
+ * const third = Quantity.divideRounded(hundred, three, { scale: 2, mode: "half-even" })
+ * Quantity.isDefined(third) && Quantity.format(third) // => "33.33 EUR"
  * ```
  *
  * @see {@link divide} for the exact quotient
@@ -3656,19 +3758,29 @@ export const divideRounded: {
   <B extends Exponents>(
     that: Quantity<B>,
     rounding: Rounding
-  ): <A extends Exponents>(self: Quantity<A>) => Option.Option<Quantity<Dimension.Divide<A, B>>>
+  ): <A extends Exponents>(
+    self: Quantity<A>
+  ) => Outcome<Quantity<Dimension.Divide<A, B>>, "division-by-zero" | "out-of-range">
   <A extends Exponents, B extends Exponents>(
     self: Quantity<A>,
     that: Quantity<B>,
     rounding: Rounding
-  ): Option.Option<Quantity<Dimension.Divide<A, B>>>
-} = dual(3, (self: QuantityImpl, that: QuantityImpl, rounding: Rounding): Option.Option<Quantity> => {
-  const scale = rounding.scale
-  if (!Number.isSafeInteger(scale) || signDigits(that.digits) === 0) return Option.none()
-  checkMode(rounding.mode)
-  const digits = divideShifted(self.digits, self.exponent - that.exponent + scale, that.digits, rounding.mode)
-  return Option.some(unchecked(divideUnit(self.unit, that.unit), digits, -scale || 0))
-})
+  ): Outcome<Quantity<Dimension.Divide<A, B>>, "division-by-zero" | "out-of-range">
+} = dual(
+  3,
+  (
+    self: QuantityImpl,
+    that: QuantityImpl,
+    rounding: Rounding
+  ): Outcome<Quantity, "division-by-zero" | "out-of-range"> => {
+    const scale = rounding.scale
+    if (signDigits(that.digits) === 0) return "division-by-zero"
+    if (!Number.isSafeInteger(scale)) return "out-of-range"
+    checkMode(rounding.mode)
+    const digits = divideShifted(self.digits, self.exponent - that.exponent + scale, that.digits, rounding.mode)
+    return unchecked(divideUnit(self.unit, that.unit), digits, -scale || 0)
+  }
+)
 
 /**
  * Negates the amount of a quantity.
@@ -3822,8 +3934,8 @@ export const timesBigDecimal: {
 
 /**
  * Multiplies a quantity by a `number` known only at runtime, exactly,
- * keeping its unit; `None` when the number is `NaN` or infinite, as no
- * quantity is.
+ * keeping its unit; `"out-of-domain"` when the number is `NaN` or infinite,
+ * as no quantity is.
  *
  * **When to use**
  *
@@ -3838,13 +3950,14 @@ export const timesBigDecimal: {
  * **Example** (A factor read at runtime)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const price = Quantity.make(BigDecimal.fromBigInt(40n), Quantity.makeUnit(Dimension.make("EUR")))
  * const seats: number = JSON.parse("12")
  *
- * Option.map(Quantity.timesNumber(price, seats), Quantity.format) // => Option.some("480 EUR")
- * Quantity.timesNumber(price, Number.NaN) // => Option.none()
+ * const total = Quantity.timesNumber(price, seats)
+ * Quantity.isDefined(total) && Quantity.format(total) // => "480 EUR"
+ * Quantity.timesNumber(price, Number.NaN) // => "out-of-domain"
  * ```
  *
  * @see {@link times} for an integer literal
@@ -3853,13 +3966,13 @@ export const timesBigDecimal: {
  * @since 4.2.1
  */
 export const timesNumber: {
-  (factor: number): <D extends Exponents>(self: Quantity<D>) => Option.Option<Quantity<D>>
-  <D extends Exponents>(self: Quantity<D>, factor: number): Option.Option<Quantity<D>>
-} = dual(2, (self: QuantityImpl, factor: number): Option.Option<Quantity> => {
+  (factor: number): <D extends Exponents>(self: Quantity<D>) => Outcome<Quantity<D>, "out-of-domain">
+  <D extends Exponents>(self: Quantity<D>, factor: number): Outcome<Quantity<D>, "out-of-domain">
+} = dual(2, (self: QuantityImpl, factor: number): Outcome<Quantity, "out-of-domain"> => {
   const e = readScalar(factor)
   return e === undefined
-    ? Option.none()
-    : Option.some(unchecked(self.unit, multiplyDigits(self.digits, scalarDigits), self.exponent + e))
+    ? "out-of-domain"
+    : unchecked(self.unit, multiplyDigits(self.digits, scalarDigits), self.exponent + e)
 })
 
 /**
@@ -3867,19 +3980,20 @@ export const timesNumber: {
  *
  * **Details**
  *
- * Never rounds. Returns `None` when `that` is zero or when the ratio has no
- * finite decimal form.
+ * Never rounds. Returns `"division-by-zero"` when `that` is zero, and
+ * `"non-terminating"` when the ratio has no finite decimal form.
  *
  * **Example** (A share of a budget)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const EUR = Dimension.make("EUR")
  * const spent = Quantity.make(BigDecimal.fromStringUnsafe("1.5"), Quantity.makeUnit(EUR, 3))
  * const budget = Quantity.make(BigDecimal.fromBigInt(6000n), Quantity.makeUnit(EUR))
  *
- * Option.map(Quantity.ratio(spent, budget), BigDecimal.format) // => Option.some("0.25")
+ * const share = Quantity.ratio(spent, budget)
+ * Quantity.isDefined(share) && BigDecimal.format(share) // => "0.25"
  * ```
  *
  * @see {@link ratioRounded} to round the ratio explicitly
@@ -3890,13 +4004,15 @@ export const timesNumber: {
  */
 export const ratio: Binary<"ratio"> = dual(2, (self: QuantityImpl, that: QuantityImpl) => {
   alignIn(self, that)
+  if (signDigits(alignedY) === 0) return "division-by-zero"
   const k = divideExactly(alignedX, alignedY)
-  return k === undefined ? Option.none() : Option.some(BigDecimal.make(toBigInt(quotientDigits), k))
+  return k === undefined ? "non-terminating" : BigDecimal.make(toBigInt(quotientDigits), k)
 })
 
 /**
  * Divides two quantities of one dimension into a plain number with `scale`
- * decimal places, rounded by `mode`. Returns `None` when `that` is zero.
+ * decimal places, rounded by `mode`. Returns `"division-by-zero"` when `that`
+ * is zero, and `"out-of-range"` for a scale that is not a safe integer.
  *
  * @see {@link ratio} for the exact ratio
  * @see {@link isLessThan} for the runtime check of dimensions
@@ -3908,39 +4024,46 @@ export const ratioRounded: {
   <B extends Exponents>(
     that: Quantity<B>,
     rounding: Rounding
-  ): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Option.Option<BigDecimal.BigDecimal>
+  ): <A extends Exponents>(
+    self: Quantity<A> & SameAs<B, A>
+  ) => Outcome<BigDecimal.BigDecimal, "division-by-zero" | "out-of-range">
   <A extends Exponents, B extends Exponents>(
     self: Quantity<A>,
     that: Quantity<B> & SameAs<A, B>,
     rounding: Rounding
-  ): Option.Option<BigDecimal.BigDecimal>
+  ): Outcome<BigDecimal.BigDecimal, "division-by-zero" | "out-of-range">
   <A extends Exponents, B extends Exponents>(
     self: Quantity<A> & SameAs<B, A>,
     that: Quantity<B>,
     rounding: Rounding
-  ): Option.Option<BigDecimal.BigDecimal>
-} = dual(3, (self: QuantityImpl, that: QuantityImpl, rounding: Rounding): Option.Option<BigDecimal.BigDecimal> => {
-  const scale = rounding.scale
-  if (!Number.isSafeInteger(scale)) return Option.none()
-  alignIn(self, that)
-  if (signDigits(alignedY) === 0) return Option.none()
-  checkMode(rounding.mode)
-  return Option.some(BigDecimal.make(toBigInt(divideShifted(alignedX, scale, alignedY, rounding.mode)), scale))
-})
+  ): Outcome<BigDecimal.BigDecimal, "division-by-zero" | "out-of-range">
+} = dual(
+  3,
+  (
+    self: QuantityImpl,
+    that: QuantityImpl,
+    rounding: Rounding
+  ): Outcome<BigDecimal.BigDecimal, "division-by-zero" | "out-of-range"> => {
+    const scale = rounding.scale
+    if (!Number.isSafeInteger(scale)) return "out-of-range"
+    alignIn(self, that)
+    if (signDigits(alignedY) === 0) return "division-by-zero"
+    checkMode(rounding.mode)
+    return BigDecimal.make(toBigInt(divideShifted(alignedX, scale, alignedY, rounding.mode)), scale)
+  }
+)
 
 // The truncated quotient and the remainder, typed without the compile-time dimension check (checked at runtime)
 const quotientAndRemainder = (
   self: QuantityImpl,
   that: QuantityImpl
-): Option.Option<readonly [bigint, Quantity]> => {
+): Outcome<readonly [bigint, Quantity], "division-by-zero"> => {
   const e = alignIn(self, that)
   const x = alignedX
   const y = alignedY
-  if (signDigits(y) === 0) return Option.none()
+  if (signDigits(y) === 0) return "division-by-zero"
   const q = divideDigits(x, y, "to-zero")
-  return Option.some(
-    [toBigInt(q), unchecked(alignedUnit, addDigits(x, negateDigits(multiplyDigits(q, y))), e)] as const
-  )
+  return [toBigInt(q), unchecked(alignedUnit, addDigits(x, negateDigits(multiplyDigits(q, y))), e)] as const
 }
 
 /**
@@ -3952,12 +4075,13 @@ const quotientAndRemainder = (
  * The quotient is truncated toward zero, so `self = quotient × that +
  * remainder`, the remainder is smaller than `that` and has the sign of
  * `self`, and it is written in the unit a sum of the two would be (`self`'s
- * when `that` converts into it exactly). Returns `None` when `that` is zero.
+ * when `that` converts into it exactly). Returns `"division-by-zero"` when
+ * `that` is zero.
  *
  * **Example** (How many 5 € vouchers in 23 €)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
  * const result = Quantity.divideAndRemainder(
@@ -3965,7 +4089,7 @@ const quotientAndRemainder = (
  *   Quantity.make(BigDecimal.fromBigInt(5n), EUR)
  * )
  *
- * Option.map(result, ([n, rest]) => [n, Quantity.format(rest)]) // => Option.some([4n, "3 EUR"])
+ * Quantity.isDefined(result) && [result[0], Quantity.format(result[1])] // => [4n, "3 EUR"]
  * ```
  *
  * @see {@link isLessThan} for the runtime check of dimensions
@@ -3978,8 +4102,9 @@ export const divideAndRemainder: Binary<"quotient"> = dual(2, quotientAndRemaind
 /**
  * Splits a quantity into whole amounts of decreasing units and an exact
  * rest in the last: `90 min` in hours and minutes is `1 h` and `30 min`,
- * `70 in` in feet and inches `5 ft` and `10 in`. `None` when the units do
- * not decrease, or when the rest has no finite decimal in the last unit.
+ * `70 in` in feet and inches `5 ft` and `10 in`. `"out-of-domain"` when the
+ * units do not decrease, `"non-terminating"` when the rest has no finite
+ * decimal in the last unit.
  *
  * **Details**
  *
@@ -3990,13 +4115,13 @@ export const divideAndRemainder: Binary<"quotient"> = dual(2, quotientAndRemaind
  * **Example** (A duration in hours and minutes)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Option, Quantity, QuantitySI } from "effect"
+ * import { BigDecimal, Quantity, QuantitySI } from "effect"
  *
  * const { h, min, s } = QuantitySI.units
  * const time = Quantity.make(BigDecimal.fromBigInt(5430n), s)
  *
  * const parts = Quantity.decompose(time, [h, min, s])
- * Option.map(parts, (ps) => ps.map((p) => p.amount.value)) // => Option.some([1n, 30n, 30n])
+ * Quantity.isDefined(parts) && parts.map((p) => p.amount.value) // => [1n, 30n, 30n]
  * ```
  *
  * @stability unstable
@@ -4006,49 +4131,59 @@ export const divideAndRemainder: Binary<"quotient"> = dual(2, quotientAndRemaind
 export const decompose: {
   <B extends Exponents>(
     units: readonly [Unit<B>, ...Array<Unit<B>>]
-  ): <A extends Exponents>(self: Quantity<A> & SameAs<B, A>) => Option.Option<[Quantity<A>, ...Array<Quantity<A>>]>
+  ): <A extends Exponents>(
+    self: Quantity<A> & SameAs<B, A>
+  ) => Outcome<[Quantity<A>, ...Array<Quantity<A>>], "out-of-domain" | "non-terminating">
   <A extends Exponents, B extends Exponents>(
     self: Quantity<A> & SameAs<B, A>,
     units: readonly [Unit<B>, ...Array<Unit<B>>]
-  ): Option.Option<[Quantity<A>, ...Array<Quantity<A>>]>
-} = dual(2, (self: QuantityImpl, units: ReadonlyArray<Unit>): Option.Option<Array<Quantity>> => {
-  const parts: Array<Quantity> = []
-  let rest: QuantityImpl = self
-  for (let i = 0; i < units.length; i++) {
-    const unit = units[i]
-    assertSameDimension(self.unit, unit)
-    const oneOf = unchecked(unit, 1, 0) as QuantityImpl
-    if (i > 0 && compareValues(unchecked(units[i - 1], 1, 0) as QuantityImpl, oneOf) <= 0) return Option.none()
-    if (i === units.length - 1) {
-      const e = convertDigits(rest.digits, rest.exponent, rest.unit as UnitImpl, unit as UnitImpl)
-      if (e === undefined) return Option.none()
-      parts.push(unchecked(unit, convertedDigits, e))
-    } else {
-      const e = alignIn(rest, oneOf)
-      const whole = divideDigits(alignedX, alignedY, "to-zero")
-      const restUnit = alignedUnit
-      parts.push(unchecked(unit, whole, 0))
-      rest = unchecked(restUnit, addDigits(alignedX, negateDigits(multiplyDigits(whole, alignedY))), e) as QuantityImpl
+  ): Outcome<[Quantity<A>, ...Array<Quantity<A>>], "out-of-domain" | "non-terminating">
+} = dual(
+  2,
+  (self: QuantityImpl, units: ReadonlyArray<Unit>): Outcome<Array<Quantity>, "out-of-domain" | "non-terminating"> => {
+    const parts: Array<Quantity> = []
+    let rest: QuantityImpl = self
+    for (let i = 0; i < units.length; i++) {
+      const unit = units[i]
+      assertSameDimension(self.unit, unit)
+      const oneOf = unchecked(unit, 1, 0) as QuantityImpl
+      if (i > 0 && compareValues(unchecked(units[i - 1], 1, 0) as QuantityImpl, oneOf) <= 0) return "out-of-domain"
+      if (i === units.length - 1) {
+        const e = convertDigits(rest.digits, rest.exponent, rest.unit as UnitImpl, unit as UnitImpl)
+        if (e === undefined) return "non-terminating"
+        parts.push(unchecked(unit, convertedDigits, e))
+      } else {
+        const e = alignIn(rest, oneOf)
+        const whole = divideDigits(alignedX, alignedY, "to-zero")
+        const restUnit = alignedUnit
+        parts.push(unchecked(unit, whole, 0))
+        rest = unchecked(
+          restUnit,
+          addDigits(alignedX, negateDigits(multiplyDigits(whole, alignedY))),
+          e
+        ) as QuantityImpl
+      }
     }
+    return parts
   }
-  return Option.some(parts)
-})
+)
 
 /**
  * The remainder of the division of a quantity by another of the same
- * dimension, with the sign of the first, in the unit of the finer; `None`
- * when the divisor is zero.
+ * dimension, with the sign of the first, in the unit of the finer;
+ * `"division-by-zero"` when the divisor is zero.
  *
  * **Example** (What is left after whole boxes)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const kg = Quantity.makeUnit(Dimension.make("kg"))
  * const stock = Quantity.make(BigDecimal.fromStringUnsafe("17.5"), kg)
  * const box = Quantity.make(BigDecimal.fromBigInt(4n), kg)
  *
- * Option.map(Quantity.remainder(stock, box), Quantity.format) // => Option.some("1.5 kg")
+ * const rest = Quantity.remainder(stock, box)
+ * Quantity.isDefined(rest) && Quantity.format(rest) // => "1.5 kg"
  * ```
  *
  * @see {@link divideAndRemainder} for the quotient too
@@ -4056,9 +4191,12 @@ export const decompose: {
  * @category math
  * @since 4.2.1
  */
-export const remainder: Binary<"optional"> = dual(
+export const remainder: Binary<"remainder"> = dual(
   2,
-  (self: QuantityImpl, that: QuantityImpl) => Option.map(quotientAndRemainder(self, that), (result) => result[1])
+  (self: QuantityImpl, that: QuantityImpl) => {
+    const result = quotientAndRemainder(self, that)
+    return typeof result === "string" ? result : result[1]
+  }
 )
 
 /**
@@ -4072,19 +4210,20 @@ export const remainder: Binary<"optional"> = dual(
  *
  * **Gotchas**
  *
- * The mode is required: no rounding happens implicitly. Returns `None` when
- * the quantum is not positive.
+ * The mode is required: no rounding happens implicitly. Returns
+ * `"out-of-domain"` when the quantum is not positive.
  *
  * **Example** (Rounding to the cent)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
  * const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
  * const price = Quantity.make(BigDecimal.fromStringUnsafe("2.345"), EUR)
  *
- * Option.map(Quantity.round(price, { quantum: cent, mode: "half-even" }), Quantity.format) // => Option.some("2.34 EUR")
+ * const rounded = Quantity.round(price, { quantum: cent, mode: "half-even" })
+ * Quantity.isDefined(rounded) && Quantity.format(rounded) // => "2.34 EUR"
  * ```
  *
  * @see {@link isLessThan} for the runtime check of dimensions
@@ -4092,42 +4231,44 @@ export const remainder: Binary<"optional"> = dual(
  * @category math
  * @since 4.2.1
  */
-export const round: WithOptions<"round", "optional"> = dual(
+export const round: WithOptions<"round", "rounded"> = dual(
   2,
   (self: QuantityImpl, options: { readonly quantum: Quantity; readonly mode: BigDecimal.RoundingMode }) => {
     const e = alignQuantum(self, options.quantum as QuantityImpl)
-    if (e === undefined) return Option.none()
+    if (e === undefined) return "out-of-domain"
     const quantum = alignedY
     checkMode(options.mode)
-    return Option.some(
-      unchecked(alignedUnit, multiplyDigits(divideDigits(alignedX, quantum, options.mode), quantum), e)
-    )
+    return unchecked(alignedUnit, multiplyDigits(divideDigits(alignedX, quantum, options.mode), quantum), e)
   }
 )
 
-const roundBy =
-  (mode: BigDecimal.RoundingMode) => (self: QuantityImpl, quantum: QuantityImpl): Option.Option<Quantity> => {
-    const e = alignQuantum(self, quantum)
-    if (e === undefined) return Option.none()
-    const step = alignedY
-    return Option.some(unchecked(alignedUnit, multiplyDigits(divideDigits(alignedX, step, mode), step), e))
-  }
+const roundBy = (mode: BigDecimal.RoundingMode) =>
+(
+  self: QuantityImpl,
+  quantum: QuantityImpl
+): Outcome<Quantity, "out-of-domain"> => {
+  const e = alignQuantum(self, quantum)
+  if (e === undefined) return "out-of-domain"
+  const step = alignedY
+  return unchecked(alignedUnit, multiplyDigits(divideDigits(alignedX, step, mode), step), e)
+}
 
 /**
  * Rounds a quantity down to a multiple of a quantum of the same dimension,
- * toward negative infinity, keeping its unit; `None` when the quantum is not
+ * toward negative infinity, keeping its unit; `"out-of-domain"` when the quantum is not
  * positive.
  *
  * **Example** (Whole hours worked)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const h = Quantity.makeUnit(Dimension.make("h"))
  * const hour = Quantity.make(BigDecimal.fromBigInt(1n), h)
  *
  * const worked = Quantity.make(BigDecimal.fromStringUnsafe("7.8"), h)
- * Option.map(Quantity.floor(worked, hour), Quantity.format) // => Option.some("7 h")
+ * const billed = Quantity.floor(worked, hour)
+ * Quantity.isDefined(billed) && Quantity.format(billed) // => "7 h"
  * ```
  *
  * @see {@link round} for any rounding mode
@@ -4135,23 +4276,24 @@ const roundBy =
  * @category math
  * @since 4.2.1
  */
-export const floor: Binary<"optional"> = dual(2, roundBy("floor"))
+export const floor: Binary<"rounded"> = dual(2, roundBy("floor"))
 
 /**
  * Rounds a quantity up to a multiple of a quantum of the same dimension,
- * toward positive infinity, keeping its unit; `None` when the quantum is not
+ * toward positive infinity, keeping its unit; `"out-of-domain"` when the quantum is not
  * positive.
  *
  * **Example** (Billing started quarters of an hour)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const min = Quantity.makeUnit(Dimension.make("min"))
  * const quarter = Quantity.make(BigDecimal.fromBigInt(15n), min)
  *
  * const call = Quantity.make(BigDecimal.fromBigInt(31n), min)
- * Option.map(Quantity.ceil(call, quarter), Quantity.format) // => Option.some("45 min")
+ * const billed = Quantity.ceil(call, quarter)
+ * Quantity.isDefined(billed) && Quantity.format(billed) // => "45 min"
  * ```
  *
  * @see {@link round} for any rounding mode
@@ -4159,22 +4301,24 @@ export const floor: Binary<"optional"> = dual(2, roundBy("floor"))
  * @category math
  * @since 4.2.1
  */
-export const ceil: Binary<"optional"> = dual(2, roundBy("ceil"))
+export const ceil: Binary<"rounded"> = dual(2, roundBy("ceil"))
 
 /**
  * Rounds a quantity toward zero to a multiple of a quantum of the same
- * dimension, keeping its unit; `None` when the quantum is not positive.
+ * dimension, keeping its unit; `"out-of-domain"` when the quantum is not
+ * positive.
  *
  * **Example** (Dropping fractions of a cent)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
  * const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
  *
  * const refund = Quantity.make(BigDecimal.fromStringUnsafe("-2.349"), EUR)
- * Option.map(Quantity.truncate(refund, cent), Quantity.format) // => Option.some("-2.34 EUR")
+ * const truncated = Quantity.truncate(refund, cent)
+ * Quantity.isDefined(truncated) && Quantity.format(truncated) // => "-2.34 EUR"
  * ```
  *
  * @see {@link round} for any rounding mode
@@ -4182,31 +4326,31 @@ export const ceil: Binary<"optional"> = dual(2, roundBy("ceil"))
  * @category math
  * @since 4.2.1
  */
-export const truncate: Binary<"optional"> = dual(2, roundBy("to-zero"))
+export const truncate: Binary<"rounded"> = dual(2, roundBy("to-zero"))
 
 // Shares `self`, a whole number of quanta, by integer ratios (largest remainder method)
 const allocateIn = (
   self: QuantityImpl,
   ratios: ReadonlyArray<number | bigint>,
   quantum: QuantityImpl
-): Option.Option<Array<Quantity>> => {
+): Outcome<Array<Quantity>, "division-by-zero" | "out-of-domain"> => {
   const e = alignQuantum(self, quantum)
-  if (e === undefined) return Option.none()
+  if (e === undefined) return "out-of-domain"
   const unit = alignedUnit
   const x = alignedX
   const step = alignedY
   const units = divideDigits(x, step, "to-zero")
-  if (compareDigits(multiplyDigits(units, step), x) !== 0) return Option.none()
+  if (compareDigits(multiplyDigits(units, step), x) !== 0) return "out-of-domain"
   const n = ratios.length
   const weights: Array<Digits> = new Array(n)
   let total: Digits = 0
   for (let i = 0; i < n; i++) {
     const r = ratios[i]
-    if (typeof r === "bigint" ? r < BigInt(0) : !(Number.isSafeInteger(r) && r >= 0)) return Option.none()
+    if (typeof r === "bigint" ? r < BigInt(0) : !(Number.isSafeInteger(r) && r >= 0)) return "out-of-domain"
     weights[i] = typeof r === "bigint" ? demote(r) : r + 0
     total = addDigits(total, weights[i])
   }
-  if (signDigits(total) === 0) return Option.none()
+  if (signDigits(total) === 0) return "division-by-zero"
   const negative = signDigits(units) < 0
   const size = negative ? negateDigits(units) : units
   const shares: Array<Digits> = new Array(n)
@@ -4223,9 +4367,7 @@ const allocateIn = (
     const order = Array.from({ length: n }, (_, i) => i).sort((i, j) => compareDigits(rests[j], rests[i]) || i - j)
     for (let k = 0; k < Number(left); k++) shares[order[k]] = addDigits(shares[order[k]], 1)
   }
-  return Option.some(
-    shares.map((share) => unchecked(unit, multiplyDigits(negative ? negateDigits(share) : share, step), e))
-  )
+  return shares.map((share) => unchecked(unit, multiplyDigits(negative ? negateDigits(share) : share, step), e))
 }
 
 /**
@@ -4246,21 +4388,21 @@ const allocateIn = (
  *
  * **Gotchas**
  *
- * Returns `None` when the quantum is not positive, when `self` is not a
- * whole number of quanta (`round` it first), or when the ratios are not
- * non-negative integers with a positive sum.
+ * Returns `"out-of-domain"` when the quantum is not positive, when `self` is
+ * not a whole number of quanta (`round` it first), or when a ratio is not a
+ * non-negative integer; `"division-by-zero"` when the ratios sum to zero.
  *
  * **Example** (Sharing 100 € in 3 : 2 : 1, to the cent)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
  * const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
  * const total = Quantity.make(BigDecimal.fromBigInt(100n), EUR)
  *
  * const shares = Quantity.allocate(total, { ratios: [3, 2, 1], quantum: cent })
- * Option.map(shares, (parts) => parts.map(Quantity.format)) // => Option.some(["50 EUR", "33.33 EUR", "16.67 EUR"])
+ * Quantity.isDefined(shares) && shares.map(Quantity.format) // => ["50 EUR", "33.33 EUR", "16.67 EUR"]
  * ```
  *
  * @see {@link split} for equal parts
@@ -4268,7 +4410,7 @@ const allocateIn = (
  * @category math
  * @since 4.2.1
  */
-export const allocate: WithOptions<"allocate", "optionalQuantities"> = dual(
+export const allocate: WithOptions<"allocate", "allocated"> = dual(
   2,
   (self: QuantityImpl, options: { readonly ratios: ReadonlyArray<number | bigint>; readonly quantum: Quantity }) =>
     allocateIn(self, options.ratios, options.quantum as QuantityImpl)
@@ -4281,14 +4423,14 @@ export const allocate: WithOptions<"allocate", "optionalQuantities"> = dual(
  * **Example** (100 € in three)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
  * const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
  * const total = Quantity.make(BigDecimal.fromBigInt(100n), EUR)
  *
  * const parts = Quantity.split(total, { parts: 3, quantum: cent })
- * Option.map(parts, (parts) => parts.map(Quantity.format)) // => Option.some(["33.34 EUR", "33.33 EUR", "33.33 EUR"])
+ * Quantity.isDefined(parts) && parts.map(Quantity.format) // => ["33.34 EUR", "33.33 EUR", "33.33 EUR"]
  * ```
  *
  * @see {@link allocate} for the details and the errors
@@ -4296,11 +4438,11 @@ export const allocate: WithOptions<"allocate", "optionalQuantities"> = dual(
  * @category math
  * @since 4.2.1
  */
-export const split: WithOptions<"split", "optionalQuantities"> = dual(
+export const split: WithOptions<"split", "allocated"> = dual(
   2,
   (self: QuantityImpl, options: { readonly parts: number; readonly quantum: Quantity }) => {
     const parts = options.parts
-    if (!Number.isSafeInteger(parts) || parts < 1) return Option.none()
+    if (!Number.isSafeInteger(parts) || parts < 1) return "out-of-domain"
     return allocateIn(self, Array.from({ length: parts }, () => 1), options.quantum as QuantityImpl)
   }
 )
@@ -4319,19 +4461,19 @@ export const split: WithOptions<"split", "optionalQuantities"> = dual(
  *
  * **Gotchas**
  *
- * Returns `None` when the breakpoints are not positive and strictly
- * increasing.
+ * Returns `"out-of-domain"` when the breakpoints are not positive and
+ * strictly increasing.
  *
  * **Example** (Brackets at 10 000 € and 20 000 €)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
  * const euros = (n: bigint) => Quantity.make(BigDecimal.fromBigInt(n), EUR)
  *
  * const bands = Quantity.partition(euros(25000n), { breakpoints: [euros(10000n), euros(20000n)] })
- * Option.map(bands, (parts) => parts.map(Quantity.format)) // => Option.some(["10000 EUR", "10000 EUR", "5000 EUR"])
+ * Quantity.isDefined(bands) && bands.map(Quantity.format) // => ["10000 EUR", "10000 EUR", "5000 EUR"]
  * ```
  *
  * @see {@link isLessThan} for the runtime check of dimensions
@@ -4339,9 +4481,12 @@ export const split: WithOptions<"split", "optionalQuantities"> = dual(
  * @category math
  * @since 4.2.1
  */
-export const partition: WithOptions<"partition", "optionalQuantities"> = dual(
+export const partition: WithOptions<"partition", "partitioned"> = dual(
   2,
-  (self: QuantityImpl, options: { readonly breakpoints: ReadonlyArray<Quantity> }): Option.Option<Array<Quantity>> => {
+  (
+    self: QuantityImpl,
+    options: { readonly breakpoints: ReadonlyArray<Quantity> }
+  ): Outcome<Array<Quantity>, "out-of-domain"> => {
     const unit = self.unit
     const negative = sign(self) < 0
     const x = (negative ? negate(self) : self) as QuantityImpl
@@ -4357,12 +4502,12 @@ export const partition: WithOptions<"partition", "optionalQuantities"> = dual(
       // In `self`'s unit when exact, so the bands share it
       const e = convertDigits(breakpoint.digits, breakpoint.exponent, breakpoint.unit as UnitImpl, unit as UnitImpl)
       const upper = e === undefined ? breakpoint : unchecked(unit, convertedDigits, e) as QuantityImpl
-      if (compareValues(upper, lower) <= 0) return Option.none()
+      if (compareValues(upper, lower) <= 0) return "out-of-domain"
       parts.push(high(minus(low(x, upper), lower), zero))
       lower = upper
     }
     parts.push(high(minus(x, lower), zero))
-    return Option.some(negative ? parts.map(negate) : parts)
+    return negative ? parts.map(negate) : parts
   }
 )
 
@@ -4377,21 +4522,21 @@ export const partition: WithOptions<"partition", "optionalQuantities"> = dual(
  *
  * **Gotchas**
  *
- * Returns `None` when `whole` is zero or the quantum is not positive.
+ * Returns `"division-by-zero"` when `whole` is zero, and `"out-of-domain"`
+ * when the quantum is not positive or `part` or `whole` is not a finite
+ * number.
  *
  * **Example** (Ten days of a 30 € month of 31 days)
  *
  * ```ts import.meta.vitest
- * import { BigDecimal, Dimension, Option, Quantity } from "effect"
+ * import { BigDecimal, Dimension, Quantity } from "effect"
  *
  * const EUR = Quantity.makeUnit(Dimension.make("EUR"))
  * const monthly = Quantity.make(BigDecimal.fromBigInt(30n), EUR)
  * const cent = Quantity.make(BigDecimal.fromStringUnsafe("0.01"), EUR)
  *
- * Option.map(
- *   Quantity.prorate(monthly, { part: 10, whole: 31, quantum: cent, mode: "half-even" }),
- *   Quantity.format
- * ) // => Option.some("9.68 EUR")
+ * const tenDays = Quantity.prorate(monthly, { part: 10, whole: 31, quantum: cent, mode: "half-even" })
+ * Quantity.isDefined(tenDays) && Quantity.format(tenDays) // => "9.68 EUR"
  * ```
  *
  * @see {@link isLessThan} for the runtime check of dimensions
@@ -4399,7 +4544,7 @@ export const partition: WithOptions<"partition", "optionalQuantities"> = dual(
  * @category math
  * @since 4.2.1
  */
-export const prorate: WithOptions<"prorate", "optional"> = dual(
+export const prorate: WithOptions<"prorate", "prorated"> = dual(
   2,
   (
     self: QuantityImpl,
@@ -4409,18 +4554,19 @@ export const prorate: WithOptions<"prorate", "optional"> = dual(
       readonly quantum: Quantity
       readonly mode: BigDecimal.RoundingMode
     }
-  ): Option.Option<Quantity> => {
+  ): Outcome<Quantity, "division-by-zero" | "out-of-domain"> => {
     const pe = readScalar(options.part)
     const pd = scalarDigits
     const we = readScalar(options.whole)
     const wd = scalarDigits
-    if (pe === undefined || we === undefined || signDigits(wd) === 0) return Option.none()
+    if (pe === undefined || we === undefined) return "out-of-domain"
+    if (signDigits(wd) === 0) return "division-by-zero"
     const e = alignQuantum(self, options.quantum as QuantityImpl)
-    if (e === undefined) return Option.none()
+    if (e === undefined) return "out-of-domain"
     const step = alignedY
     checkMode(options.mode)
     const k = divideShifted(multiplyDigits(alignedX, pd), pe - we, multiplyDigits(step, wd), options.mode)
-    return Option.some(unchecked(alignedUnit, multiplyDigits(k, step), e))
+    return unchecked(alignedUnit, multiplyDigits(k, step), e)
   }
 )
 
