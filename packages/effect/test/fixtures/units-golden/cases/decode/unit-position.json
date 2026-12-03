@@ -29,7 +29,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -132,7 +133,8 @@
         "short": {
           "dimension": "m",
           "value": "5"
-        }
+        },
+        "strictMinuteFractions": null
       }
     },
     {
@@ -235,7 +237,8 @@
         "short": {
           "dimension": "m·s^-1",
           "value": "25"
-        }
+        },
+        "strictMinuteFractions": null
       }
     },
     {
@@ -266,7 +269,252 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
+      }
+    },
+    {
+      "text": "cm3",
+      "expect": {
+        "plain": null,
+        "en": null,
+        "fr": null,
+        "de": null,
+        "ch": null,
+        "si": null,
+        "in": null,
+        "before": null,
+        "beforeParentheses": null,
+        "parentheses": null,
+        "tight": {
+          "dimension": "m",
+          "value": "3/100"
+        },
+        "fractions": null,
+        "frFractions": null,
+        "deFractionsBefore": null,
+        "base": null,
+        "compact": null,
+        "preferredKmh": null,
+        "cents": null,
+        "strict": null,
+        "frStrict": null,
+        "compound": null,
+        "spaceProduct": null,
+        "compoundSpaceProduct": null,
+        "beforeFractionsSpaceProduct": null,
+        "rejectExcess": null,
+        "short": null,
+        "strictMinuteFractions": null
+      }
+    },
+    {
+      "text": "ms2",
+      "expect": {
+        "plain": null,
+        "en": null,
+        "fr": null,
+        "de": null,
+        "ch": null,
+        "si": null,
+        "in": null,
+        "before": null,
+        "beforeParentheses": null,
+        "parentheses": null,
+        "tight": {
+          "dimension": "s",
+          "value": "1/500"
+        },
+        "fractions": null,
+        "frFractions": null,
+        "deFractionsBefore": null,
+        "base": null,
+        "compact": null,
+        "preferredKmh": null,
+        "cents": null,
+        "strict": null,
+        "frStrict": null,
+        "compound": null,
+        "spaceProduct": null,
+        "compoundSpaceProduct": null,
+        "beforeFractionsSpaceProduct": null,
+        "rejectExcess": null,
+        "short": null,
+        "strictMinuteFractions": null
+      }
+    },
+    {
+      "text": "m2",
+      "expect": {
+        "plain": null,
+        "en": null,
+        "fr": null,
+        "de": null,
+        "ch": null,
+        "si": null,
+        "in": null,
+        "before": null,
+        "beforeParentheses": null,
+        "parentheses": null,
+        "tight": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "fractions": null,
+        "frFractions": null,
+        "deFractionsBefore": null,
+        "base": null,
+        "compact": null,
+        "preferredKmh": null,
+        "cents": null,
+        "strict": null,
+        "frStrict": null,
+        "compound": null,
+        "spaceProduct": null,
+        "compoundSpaceProduct": null,
+        "beforeFractionsSpaceProduct": null,
+        "rejectExcess": null,
+        "short": null,
+        "strictMinuteFractions": null
+      }
+    },
+    {
+      "text": "kg5",
+      "expect": {
+        "plain": null,
+        "en": null,
+        "fr": null,
+        "de": null,
+        "ch": null,
+        "si": null,
+        "in": null,
+        "before": null,
+        "beforeParentheses": null,
+        "parentheses": null,
+        "tight": {
+          "dimension": "kg",
+          "value": "5"
+        },
+        "fractions": null,
+        "frFractions": null,
+        "deFractionsBefore": null,
+        "base": null,
+        "compact": null,
+        "preferredKmh": null,
+        "cents": null,
+        "strict": null,
+        "frStrict": null,
+        "compound": null,
+        "spaceProduct": null,
+        "compoundSpaceProduct": null,
+        "beforeFractionsSpaceProduct": null,
+        "rejectExcess": null,
+        "short": null,
+        "strictMinuteFractions": null
+      }
+    },
+    {
+      "text": "m 2",
+      "expect": {
+        "plain": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "en": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "fr": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "de": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "ch": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "si": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "in": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "before": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "beforeParentheses": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "parentheses": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "tight": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "fractions": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "frFractions": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "deFractionsBefore": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "base": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "compact": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "preferredKmh": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "cents": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "strict": null,
+        "frStrict": null,
+        "compound": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "spaceProduct": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "compoundSpaceProduct": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "beforeFractionsSpaceProduct": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "rejectExcess": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "short": {
+          "dimension": "m",
+          "value": "2"
+        },
+        "strictMinuteFractions": null
       }
     }
   ]

@@ -14,7 +14,7 @@ The data is public domain (CC0 1.0). Vendor it into your tests as it is, or pick
 ```
 vocabulary/si.json      the units: SI base and derived units, prefixes, and non-SI units with exact factors
 options.json            the default options, and the two named readings (lenient, strict) spelled out flag by flag
-codecs.json             27 named codecs: options over the defaults
+codecs.json             29 named codecs: options over the defaults
 cases/decode/*.json     texts, and what each codec reads from them
 cases/encode/*.json     quantities, and what each codec writes for them
 schema/*.schema.json    JSON Schemas of the files above

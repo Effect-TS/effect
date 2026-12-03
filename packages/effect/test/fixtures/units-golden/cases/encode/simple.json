@@ -29,7 +29,8 @@
         "compoundSpaceProduct": "5 m",
         "beforeFractionsSpaceProduct": "m 5",
         "rejectExcess": "5.00 m",
-        "short": "5 m"
+        "short": "5 m",
+        "strictMinuteFractions": "5 m"
       }
     },
     {
@@ -60,7 +61,8 @@
         "compoundSpaceProduct": "-5 m",
         "beforeFractionsSpaceProduct": "-m 5",
         "rejectExcess": "-5.00 m",
-        "short": "-5 m"
+        "short": "-5 m",
+        "strictMinuteFractions": "-5 m"
       }
     },
     {
@@ -91,7 +93,8 @@
         "compoundSpaceProduct": "1234567.5 km",
         "beforeFractionsSpaceProduct": "km 1234567.5",
         "rejectExcess": "1234567.50 km",
-        "short": "1234567.5 km"
+        "short": "1234567.5 km",
+        "strictMinuteFractions": "1,234,567.5 km"
       }
     },
     {
@@ -122,7 +125,8 @@
         "compoundSpaceProduct": "1.5 km",
         "beforeFractionsSpaceProduct": "km 1.5",
         "rejectExcess": "1.50 km",
-        "short": "1.5 km"
+        "short": "1.5 km",
+        "strictMinuteFractions": "1.5 km"
       }
     },
     {
@@ -153,7 +157,8 @@
         "compoundSpaceProduct": "1.25 m",
         "beforeFractionsSpaceProduct": "m 1.25",
         "rejectExcess": "1.25 m",
-        "short": "1.25 m"
+        "short": "1.25 m",
+        "strictMinuteFractions": "1.25 m"
       }
     },
     {
@@ -184,7 +189,8 @@
         "compoundSpaceProduct": "1 ft",
         "beforeFractionsSpaceProduct": "ft 1",
         "rejectExcess": "1.00 ft",
-        "short": "1 ft"
+        "short": "1 ft",
+        "strictMinuteFractions": "1 ft"
       }
     },
     {
@@ -215,7 +221,8 @@
         "compoundSpaceProduct": "1 min",
         "beforeFractionsSpaceProduct": "min 1",
         "rejectExcess": "1.00 min",
-        "short": "1 min"
+        "short": "1 min",
+        "strictMinuteFractions": "1 min"
       }
     },
     {
@@ -246,7 +253,8 @@
         "compoundSpaceProduct": "100 min",
         "beforeFractionsSpaceProduct": "min 100",
         "rejectExcess": "100.00 min",
-        "short": "100 min"
+        "short": "100 min",
+        "strictMinuteFractions": "100 min"
       }
     },
     {
@@ -277,7 +285,8 @@
         "compoundSpaceProduct": "0.001 m",
         "beforeFractionsSpaceProduct": "m 0.001",
         "rejectExcess": "0.00 m",
-        "short": "0.001 m"
+        "short": "0.001 m",
+        "strictMinuteFractions": "0.001 m"
       }
     },
     {
@@ -308,7 +317,8 @@
         "compoundSpaceProduct": "0 m",
         "beforeFractionsSpaceProduct": "m 0",
         "rejectExcess": "0.00 m",
-        "short": "0 m"
+        "short": "0 m",
+        "strictMinuteFractions": "0 m"
       }
     },
     {
@@ -339,7 +349,8 @@
         "compoundSpaceProduct": "-0.5 m",
         "beforeFractionsSpaceProduct": "-m 0.5",
         "rejectExcess": "-0.50 m",
-        "short": "-0.5 m"
+        "short": "-0.5 m",
+        "strictMinuteFractions": "-0.5 m"
       }
     },
     {
@@ -370,7 +381,8 @@
         "compoundSpaceProduct": "1000000 m",
         "beforeFractionsSpaceProduct": "m 1000000",
         "rejectExcess": "1000000.00 m",
-        "short": "1000000 m"
+        "short": "1000000 m",
+        "strictMinuteFractions": "1,000,000 m"
       }
     },
     {
@@ -401,7 +413,8 @@
         "compoundSpaceProduct": "10000000 m",
         "beforeFractionsSpaceProduct": "m 10000000",
         "rejectExcess": "10000000.00 m",
-        "short": "10000000 m"
+        "short": "10000000 m",
+        "strictMinuteFractions": "10,000,000 m"
       }
     },
     {
@@ -432,7 +445,8 @@
         "compoundSpaceProduct": "5 %",
         "beforeFractionsSpaceProduct": "% 5",
         "rejectExcess": "5.00 %",
-        "short": "5 %"
+        "short": "5 %",
+        "strictMinuteFractions": "5 %"
       }
     },
     {
@@ -463,7 +477,8 @@
         "compoundSpaceProduct": "7",
         "beforeFractionsSpaceProduct": "7",
         "rejectExcess": "7.00",
-        "short": "7"
+        "short": "7",
+        "strictMinuteFractions": "7"
       }
     },
     {
@@ -494,7 +509,8 @@
         "compoundSpaceProduct": "1 mi",
         "beforeFractionsSpaceProduct": "mi 1",
         "rejectExcess": "1.00 mi",
-        "short": "1 mi"
+        "short": "1 mi",
+        "strictMinuteFractions": "1 mi"
       }
     },
     {
@@ -525,7 +541,40 @@
         "compoundSpaceProduct": "1 kWh",
         "beforeFractionsSpaceProduct": "kWh 1",
         "rejectExcess": "1.00 kWh",
-        "short": "1 kWh"
+        "short": "1 kWh",
+        "strictMinuteFractions": "1 kWh"
+      }
+    },
+    {
+      "quantity": "1234567 s",
+      "expect": {
+        "plain": "1234567 s",
+        "en": "1,234,567 s",
+        "fr": "1 234 567 s",
+        "de": "1.234.567 s",
+        "ch": "1'234'567 s",
+        "si": "1 234 567 s",
+        "in": "12,34,567 s",
+        "before": "s 1,234,567",
+        "beforeParentheses": "s 1,234,567",
+        "parentheses": "1234567 s",
+        "tight": "1234567s",
+        "fractions": "1234567 s",
+        "frFractions": "1 234 567 s",
+        "deFractionsBefore": "s 1.234.567",
+        "base": "1234567 s",
+        "compact": "1234567 s",
+        "preferredKmh": "1234567 s",
+        "cents": "1234567.00 s",
+        "strict": "1234567 s",
+        "frStrict": "1 234 567 s",
+        "compound": "1234567 s",
+        "spaceProduct": "1234567 s",
+        "compoundSpaceProduct": "1234567 s",
+        "beforeFractionsSpaceProduct": "s 1234567",
+        "rejectExcess": "1234567.00 s",
+        "short": "1234567 s",
+        "strictMinuteFractions": "1234567/60 min"
       }
     }
   ]

@@ -29,7 +29,8 @@
         "compoundSpaceProduct": "0.5 mi/h",
         "beforeFractionsSpaceProduct": "mi/h 0.5",
         "rejectExcess": "0.50 mi/h",
-        "short": "0.5 mi/h"
+        "short": "0.5 mi/h",
+        "strictMinuteFractions": "0.5 mi/h"
       }
     },
     {
@@ -60,7 +61,8 @@
         "compoundSpaceProduct": "60 km/min",
         "beforeFractionsSpaceProduct": "km/min 60",
         "rejectExcess": "60.00 km/min",
-        "short": "60 km/min"
+        "short": "60 km/min",
+        "strictMinuteFractions": "60 km/min"
       }
     },
     {
@@ -91,7 +93,8 @@
         "compoundSpaceProduct": "90 km/h",
         "beforeFractionsSpaceProduct": "km/h 90",
         "rejectExcess": "90.00 km/h",
-        "short": "90 km/h"
+        "short": "90 km/h",
+        "strictMinuteFractions": "90 km/h"
       }
     },
     {
@@ -122,7 +125,8 @@
         "compoundSpaceProduct": "25 m·s^-1",
         "beforeFractionsSpaceProduct": "m·s^-1 25",
         "rejectExcess": "25.00 m·s^-1",
-        "short": "25 m·s^-1"
+        "short": "25 m·s^-1",
+        "strictMinuteFractions": "25 m·s^-1"
       }
     },
     {
@@ -153,7 +157,8 @@
         "compoundSpaceProduct": "5 km/h^2",
         "beforeFractionsSpaceProduct": "km/h^2 5",
         "rejectExcess": "5.00 km/h^2",
-        "short": "5 km/h^2"
+        "short": "5 km/h^2",
+        "strictMinuteFractions": "5 km/h^2"
       }
     },
     {
@@ -184,7 +189,8 @@
         "compoundSpaceProduct": "-5 km/h^2",
         "beforeFractionsSpaceProduct": "-km/h^2 5",
         "rejectExcess": "-5.00 km/h^2",
-        "short": "-5 km/h^2"
+        "short": "-5 km/h^2",
+        "strictMinuteFractions": "-5 km/h^2"
       }
     },
     {
@@ -215,7 +221,8 @@
         "compoundSpaceProduct": "3 km^2",
         "beforeFractionsSpaceProduct": "km^2 3",
         "rejectExcess": "3.00 km^2",
-        "short": "3 km^2"
+        "short": "3 km^2",
+        "strictMinuteFractions": "3 km^2"
       }
     },
     {
@@ -246,7 +253,8 @@
         "compoundSpaceProduct": "1 km^3",
         "beforeFractionsSpaceProduct": "km^3 1",
         "rejectExcess": "1.00 km^3",
-        "short": "1 km^3"
+        "short": "1 km^3",
+        "strictMinuteFractions": "1 km^3"
       }
     },
     {
@@ -277,7 +285,8 @@
         "compoundSpaceProduct": "2.5 mol/L",
         "beforeFractionsSpaceProduct": "mol/L 2.5",
         "rejectExcess": "2.50 mol/L",
-        "short": "2.5 mol/L"
+        "short": "2.5 mol/L",
+        "strictMinuteFractions": "2.5 mol/L"
       }
     },
     {
@@ -308,7 +317,8 @@
         "compoundSpaceProduct": "3 m^-3·mol",
         "beforeFractionsSpaceProduct": "m^-3·mol 3",
         "rejectExcess": "3.00 m^-3·mol",
-        "short": "3 m^-3·mol"
+        "short": "3 m^-3·mol",
+        "strictMinuteFractions": "3 m^-3·mol"
       }
     },
     {
@@ -339,7 +349,8 @@
         "compoundSpaceProduct": "1 ft/s^2",
         "beforeFractionsSpaceProduct": "ft/s^2 1",
         "rejectExcess": "1.00 ft/s^2",
-        "short": "1 ft/s^2"
+        "short": "1 ft/s^2",
+        "strictMinuteFractions": "1 ft/s^2"
       }
     },
     {
@@ -370,7 +381,8 @@
         "compoundSpaceProduct": "1 ft^3/min",
         "beforeFractionsSpaceProduct": "ft^3/min 1",
         "rejectExcess": "1.00 ft^3/min",
-        "short": "1 ft^3/min"
+        "short": "1 ft^3/min",
+        "strictMinuteFractions": "1 ft^3/min"
       }
     },
     {
@@ -401,7 +413,8 @@
         "compoundSpaceProduct": "1 ha/h",
         "beforeFractionsSpaceProduct": "ha/h 1",
         "rejectExcess": "1.00 ha/h",
-        "short": "1 ha/h"
+        "short": "1 ha/h",
+        "strictMinuteFractions": "1 ha/h"
       }
     },
     {
@@ -432,7 +445,8 @@
         "compoundSpaceProduct": "1 h^-1",
         "beforeFractionsSpaceProduct": "h^-1 1",
         "rejectExcess": "1.00 h^-1",
-        "short": "1 h^-1"
+        "short": "1 h^-1",
+        "strictMinuteFractions": "1 h^-1"
       }
     },
     {
@@ -463,7 +477,8 @@
         "compoundSpaceProduct": "7 MPa",
         "beforeFractionsSpaceProduct": "MPa 7",
         "rejectExcess": "7.00 MPa",
-        "short": "7 MPa"
+        "short": "7 MPa",
+        "strictMinuteFractions": "7 MPa"
       }
     },
     {
@@ -494,7 +509,8 @@
         "compoundSpaceProduct": "9.81 N",
         "beforeFractionsSpaceProduct": "N 9.81",
         "rejectExcess": "9.81 N",
-        "short": "9.81 N"
+        "short": "9.81 N",
+        "strictMinuteFractions": "9.81 N"
       }
     },
     {
@@ -525,7 +541,8 @@
         "compoundSpaceProduct": "4 m",
         "beforeFractionsSpaceProduct": "m 4",
         "rejectExcess": "4.00 m",
-        "short": "4 m"
+        "short": "4 m",
+        "strictMinuteFractions": "4 m"
       }
     },
     {
@@ -556,7 +573,8 @@
         "compoundSpaceProduct": "43200 N",
         "beforeFractionsSpaceProduct": "N 43200",
         "rejectExcess": "43200.00 N",
-        "short": "43200 N"
+        "short": "43200 N",
+        "strictMinuteFractions": "43,200 N"
       }
     },
     {
@@ -587,7 +605,8 @@
         "compoundSpaceProduct": "1 m·s^-2",
         "beforeFractionsSpaceProduct": "m·s^-2 1",
         "rejectExcess": "1.00 m·s^-2",
-        "short": "1 m·s^-2"
+        "short": "1 m·s^-2",
+        "strictMinuteFractions": "1 m·s^-2"
       }
     },
     {
@@ -618,7 +637,8 @@
         "compoundSpaceProduct": "2 kg·s^-3",
         "beforeFractionsSpaceProduct": "kg·s^-3 2",
         "rejectExcess": "2.00 kg·s^-3",
-        "short": "2 kg·s^-3"
+        "short": "2 kg·s^-3",
+        "strictMinuteFractions": "2 kg·s^-3"
       }
     },
     {
@@ -649,7 +669,8 @@
         "compoundSpaceProduct": "3 kg·m^-3",
         "beforeFractionsSpaceProduct": "kg·m^-3 3",
         "rejectExcess": "3.00 kg·m^-3",
-        "short": "3 kg·m^-3"
+        "short": "3 kg·m^-3",
+        "strictMinuteFractions": "3 kg·m^-3"
       }
     },
     {
@@ -680,7 +701,8 @@
         "compoundSpaceProduct": "5000000 m^-2",
         "beforeFractionsSpaceProduct": "m^-2 5000000",
         "rejectExcess": "5000000.00 m^-2",
-        "short": "5000000 m^-2"
+        "short": "5000000 m^-2",
+        "strictMinuteFractions": "5,000,000 m^-2"
       }
     },
     {
@@ -711,7 +733,8 @@
         "compoundSpaceProduct": "500 m^-1·s^-2",
         "beforeFractionsSpaceProduct": "m^-1·s^-2 500",
         "rejectExcess": "500.00 m^-1·s^-2",
-        "short": null
+        "short": null,
+        "strictMinuteFractions": "500 m^-1·s^-2"
       }
     },
     {
@@ -742,7 +765,8 @@
         "compoundSpaceProduct": "5000000000 A^-3·kg^2·m^4·s^-7",
         "beforeFractionsSpaceProduct": "A^-3·kg^2·m^4·s^-7 5000000000",
         "rejectExcess": "5000000000.00 A^-3·kg^2·m^4·s^-7",
-        "short": null
+        "short": null,
+        "strictMinuteFractions": "5,000,000,000 A^-3·kg^2·m^4·s^-7"
       }
     },
     {
@@ -773,7 +797,8 @@
         "compoundSpaceProduct": "18000 kg^2·m^4·s^-4",
         "beforeFractionsSpaceProduct": "kg^2·m^4·s^-4 18000",
         "rejectExcess": "18000.00 kg^2·m^4·s^-4",
-        "short": null
+        "short": null,
+        "strictMinuteFractions": "18,000 kg^2·m^4·s^-4"
       }
     },
     {
@@ -804,7 +829,8 @@
         "compoundSpaceProduct": "5 g/µs^2",
         "beforeFractionsSpaceProduct": "g/µs^2 5",
         "rejectExcess": "5.00 g/µs^2",
-        "short": "5 g/µs^2"
+        "short": "5 g/µs^2",
+        "strictMinuteFractions": "5 g/µs^2"
       }
     },
     {
@@ -835,7 +861,8 @@
         "compoundSpaceProduct": "5 kg/L",
         "beforeFractionsSpaceProduct": "kg/L 5",
         "rejectExcess": "5.00 kg/L",
-        "short": "5 kg/L"
+        "short": "5 kg/L",
+        "strictMinuteFractions": "5 kg/L"
       }
     },
     {
@@ -866,7 +893,8 @@
         "compoundSpaceProduct": "5 L/min",
         "beforeFractionsSpaceProduct": "L/min 5",
         "rejectExcess": "5.00 L/min",
-        "short": "5 L/min"
+        "short": "5 L/min",
+        "strictMinuteFractions": "5 L/min"
       }
     },
     {
@@ -897,7 +925,8 @@
         "compoundSpaceProduct": "5 kWh",
         "beforeFractionsSpaceProduct": "kWh 5",
         "rejectExcess": "5.00 kWh",
-        "short": "5 kWh"
+        "short": "5 kWh",
+        "strictMinuteFractions": "5 kWh"
       }
     },
     {
@@ -928,7 +957,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": "m^-3 1250/1143",
         "rejectExcess": "1.09 m^-3",
-        "short": null
+        "short": null,
+        "strictMinuteFractions": "1250/1143 m^-3"
       }
     },
     {
@@ -959,7 +989,40 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": "-m^-3 1250/1143",
         "rejectExcess": "-1.09 m^-3",
-        "short": null
+        "short": null,
+        "strictMinuteFractions": "-1250/1143 m^-3"
+      }
+    },
+    {
+      "quantity": "5 s^-1",
+      "expect": {
+        "plain": "5 Hz",
+        "en": "5 Hz",
+        "fr": "5 Hz",
+        "de": "5 Hz",
+        "ch": "5 Hz",
+        "si": "5 Hz",
+        "in": "5 Hz",
+        "before": "Hz 5",
+        "beforeParentheses": "Hz 5",
+        "parentheses": "5 Hz",
+        "tight": "5Hz",
+        "fractions": "5 Hz",
+        "frFractions": "5 Hz",
+        "deFractionsBefore": "Hz 5",
+        "base": "5 Hz",
+        "compact": "5 Hz",
+        "preferredKmh": "5 Hz",
+        "cents": "5.00 Hz",
+        "strict": "5 Hz",
+        "frStrict": "5 Hz",
+        "compound": "5 Hz",
+        "spaceProduct": "5 Hz",
+        "compoundSpaceProduct": "5 Hz",
+        "beforeFractionsSpaceProduct": "Hz 5",
+        "rejectExcess": "5.00 Hz",
+        "short": "5 Hz",
+        "strictMinuteFractions": "5 Hz"
       }
     }
   ]

@@ -134,3 +134,59 @@ describe("Quantity under attack, round 2", () => {
     fast("eV product", () => assertTrue(Result.isFailure(Quantity.decode(text, J))))
   })
 })
+
+describe("Quantity under attack, round 3", () => {
+  const SIV = Quantity.vocabulary({ m: { cm: -2, km: 3 }, s: { ms: -3, min: "60" }, EUR: { "€": 0 } })
+
+  it("refuses symbols and dimension names that would read as part of an amount", () => {
+    for (
+      const definition of [{ GAS: { CO2: 0 } }, { L: { e3: 3 } }, { L: { "m-1": 0 } }, { CO2: {} }, { L: { "2x": 0 } }]
+    ) {
+      assertTrue(Result.isFailure(Quantity.makeVocabulary(definition)), JSON.stringify(definition))
+    }
+  })
+
+  it("reads a unit attached before the amount only when it cannot be a power", () => {
+    for (const text of ["cm3", "ms2", "m2", "-m5"]) assertTrue(Result.isFailure(Quantity.decode(text, SIV)), text)
+    assertTrue(Result.isSuccess(Quantity.decode("m 2", SIV)))
+    assertTrue(Result.isSuccess(Quantity.decode("€12", SIV)))
+  })
+
+  it("refuses a grouped integer starting with 0", () => {
+    const en = Quantity.codec(SIV, Quantity.notations.en)
+    for (const text of ["0,500 m", "00,500 m", "01,234 m"]) {
+      assertTrue(Result.isFailure(Quantity.decode(text, en)), text)
+    }
+    assertTrue(Result.isSuccess(Quantity.decode("0.5 m", en)))
+    assertTrue(Result.isFailure(Quantity.decode("0.500 m", Quantity.codec(SIV, Quantity.notations.de))))
+  })
+
+  it("reads the fractions a strict codec writes", () => {
+    const c = Quantity.codec(SIV, {
+      ...Quantity.notations.en,
+      fractions: true,
+      unit: { s: "min" },
+      read: Quantity.readings.strict
+    })
+    const written = Quantity.encode(Quantity.decodeUnsafe("1234567 s", SIV), c)
+    assertTrue(Result.isSuccess(written) && Result.isSuccess(Quantity.decode(written.success, c)))
+  })
+
+  it("refuses any-case reading where symbols share a capital", () => {
+    for (const symbols of [{ "ς": 0, "σ": 3 }, { "ß": 0, ss: 3 }, { "ı": 0, i: 3 }, { "θ": 0, "ϑ": 3 }]) {
+      const V = Quantity.vocabulary({ L: symbols } as any)
+      assertTrue(
+        Result.isFailure(Quantity.makeCodec(V as any, { read: { anyCase: true } } as any)),
+        JSON.stringify(symbols)
+      )
+    }
+  })
+
+  it("raises units to integer powers only, failing with QuantityError", () => {
+    const m = Quantity.makeUnit(Dimension.make("m"))
+    for (const n of [1.5, NaN, Infinity]) {
+      const r = Result.try(() => Quantity.powUnit(m, n as 2))
+      assertTrue(Result.isFailure(r) && Quantity.isQuantityError(r.failure))
+    }
+  })
+})

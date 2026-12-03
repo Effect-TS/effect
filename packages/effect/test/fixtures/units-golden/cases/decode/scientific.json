@@ -101,7 +101,8 @@
         "short": {
           "dimension": "m",
           "value": "1000"
-        }
+        },
+        "strictMinuteFractions": null
       }
     },
     {
@@ -201,7 +202,8 @@
         "short": {
           "dimension": "m",
           "value": "1/1000"
-        }
+        },
+        "strictMinuteFractions": null
       }
     },
     {
@@ -292,7 +294,8 @@
         "short": {
           "dimension": "m",
           "value": "150"
-        }
+        },
+        "strictMinuteFractions": null
       }
     },
     {
@@ -395,7 +398,8 @@
         "short": {
           "dimension": "m",
           "value": "5000"
-        }
+        },
+        "strictMinuteFractions": null
       }
     }
   ]

@@ -92,6 +92,10 @@
         "short": {
           "dimension": "kg·m^2·s^-2",
           "value": "5400000"
+        },
+        "strictMinuteFractions": {
+          "dimension": "kg·m^2·s^-2",
+          "value": "5400000"
         }
       }
     },
@@ -184,6 +188,10 @@
           "value": "7250"
         },
         "short": {
+          "dimension": "kg·m^-1·s^-2",
+          "value": "7250"
+        },
+        "strictMinuteFractions": {
           "dimension": "kg·m^-1·s^-2",
           "value": "7250"
         }
@@ -280,6 +288,10 @@
         "short": {
           "dimension": "A^-2·kg·m^2·s^-3",
           "value": "1/2"
+        },
+        "strictMinuteFractions": {
+          "dimension": "A^-2·kg·m^2·s^-3",
+          "value": "1/2"
         }
       }
     },
@@ -323,7 +335,11 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": {
+          "dimension": "m",
+          "value": "2469/2"
+        }
       }
     },
     {
@@ -360,7 +376,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -397,7 +414,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -434,7 +452,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -468,7 +487,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -502,7 +522,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -542,7 +563,11 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": {
+          "dimension": "m",
+          "value": "1234567"
+        }
       }
     },
     {
@@ -600,7 +625,11 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": {
+          "dimension": "m",
+          "value": "1234000"
+        }
       }
     },
     {
@@ -697,6 +726,10 @@
         "short": {
           "dimension": "m",
           "value": "1234"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m",
+          "value": "1234"
         }
       }
     },
@@ -743,7 +776,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -834,7 +868,8 @@
         "short": {
           "dimension": "m",
           "value": "1/2"
-        }
+        },
+        "strictMinuteFractions": null
       }
     },
     {
@@ -865,7 +900,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -968,7 +1004,8 @@
         "short": {
           "dimension": "m",
           "value": "5"
-        }
+        },
+        "strictMinuteFractions": null
       }
     },
     {
@@ -1065,6 +1102,10 @@
         "short": {
           "dimension": "m^-1",
           "value": "5"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m^-1",
+          "value": "5"
         }
       }
     },
@@ -1157,6 +1198,10 @@
           "value": "5/4"
         },
         "short": {
+          "dimension": "m",
+          "value": "5/4"
+        },
+        "strictMinuteFractions": {
           "dimension": "m",
           "value": "5/4"
         }
@@ -1256,6 +1301,10 @@
         "short": {
           "dimension": "m",
           "value": "251/200"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m",
+          "value": "251/200"
         }
       }
     },
@@ -1345,6 +1394,10 @@
         },
         "rejectExcess": null,
         "short": {
+          "dimension": "m",
+          "value": "251/200"
+        },
+        "strictMinuteFractions": {
           "dimension": "m",
           "value": "251/200"
         }
@@ -1438,6 +1491,10 @@
         "short": {
           "dimension": "m",
           "value": "1/1000000"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m",
+          "value": "1/1000000"
         }
       }
     },
@@ -1469,7 +1526,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -1500,7 +1558,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -1540,7 +1599,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -1577,7 +1637,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -1614,7 +1675,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -1654,7 +1716,11 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": {
+          "dimension": "m",
+          "value": "2000001/2"
+        }
       }
     },
     {
@@ -1688,7 +1754,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -1728,7 +1795,273 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
+      }
+    },
+    {
+      "text": "0,500 m",
+      "expect": {
+        "plain": null,
+        "en": null,
+        "fr": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "de": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "ch": null,
+        "si": null,
+        "in": null,
+        "before": null,
+        "beforeParentheses": null,
+        "parentheses": null,
+        "tight": null,
+        "fractions": null,
+        "frFractions": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "deFractionsBefore": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "base": null,
+        "compact": null,
+        "preferredKmh": null,
+        "cents": null,
+        "strict": null,
+        "frStrict": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "compound": null,
+        "spaceProduct": null,
+        "compoundSpaceProduct": null,
+        "beforeFractionsSpaceProduct": null,
+        "rejectExcess": null,
+        "short": null,
+        "strictMinuteFractions": null
+      }
+    },
+    {
+      "text": "00,500 m",
+      "expect": {
+        "plain": null,
+        "en": null,
+        "fr": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "de": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "ch": null,
+        "si": null,
+        "in": null,
+        "before": null,
+        "beforeParentheses": null,
+        "parentheses": null,
+        "tight": null,
+        "fractions": null,
+        "frFractions": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "deFractionsBefore": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "base": null,
+        "compact": null,
+        "preferredKmh": null,
+        "cents": null,
+        "strict": null,
+        "frStrict": null,
+        "compound": null,
+        "spaceProduct": null,
+        "compoundSpaceProduct": null,
+        "beforeFractionsSpaceProduct": null,
+        "rejectExcess": null,
+        "short": null,
+        "strictMinuteFractions": null
+      }
+    },
+    {
+      "text": "01,234 m",
+      "expect": {
+        "plain": null,
+        "en": null,
+        "fr": {
+          "dimension": "m",
+          "value": "617/500"
+        },
+        "de": {
+          "dimension": "m",
+          "value": "617/500"
+        },
+        "ch": null,
+        "si": null,
+        "in": null,
+        "before": null,
+        "beforeParentheses": null,
+        "parentheses": null,
+        "tight": null,
+        "fractions": null,
+        "frFractions": {
+          "dimension": "m",
+          "value": "617/500"
+        },
+        "deFractionsBefore": {
+          "dimension": "m",
+          "value": "617/500"
+        },
+        "base": null,
+        "compact": null,
+        "preferredKmh": null,
+        "cents": null,
+        "strict": null,
+        "frStrict": null,
+        "compound": null,
+        "spaceProduct": null,
+        "compoundSpaceProduct": null,
+        "beforeFractionsSpaceProduct": null,
+        "rejectExcess": null,
+        "short": null,
+        "strictMinuteFractions": null
+      }
+    },
+    {
+      "text": "0,500,000 m",
+      "expect": {
+        "plain": null,
+        "en": null,
+        "fr": null,
+        "de": null,
+        "ch": null,
+        "si": null,
+        "in": null,
+        "before": null,
+        "beforeParentheses": null,
+        "parentheses": null,
+        "tight": null,
+        "fractions": null,
+        "frFractions": null,
+        "deFractionsBefore": null,
+        "base": null,
+        "compact": null,
+        "preferredKmh": null,
+        "cents": null,
+        "strict": null,
+        "frStrict": null,
+        "compound": null,
+        "spaceProduct": null,
+        "compoundSpaceProduct": null,
+        "beforeFractionsSpaceProduct": null,
+        "rejectExcess": null,
+        "short": null,
+        "strictMinuteFractions": null
+      }
+    },
+    {
+      "text": "0.500 m",
+      "expect": {
+        "plain": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "en": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "fr": null,
+        "de": null,
+        "ch": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "si": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "in": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "before": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "beforeParentheses": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "parentheses": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "tight": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "fractions": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "frFractions": null,
+        "deFractionsBefore": null,
+        "base": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "compact": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "preferredKmh": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "cents": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "strict": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "frStrict": null,
+        "compound": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "spaceProduct": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "compoundSpaceProduct": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "beforeFractionsSpaceProduct": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "rejectExcess": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "short": {
+          "dimension": "m",
+          "value": "1/2"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m",
+          "value": "1/2"
+        }
       }
     }
   ]

@@ -107,6 +107,10 @@
         "short": {
           "dimension": "m",
           "value": "5"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m",
+          "value": "5"
         }
       }
     },
@@ -214,6 +218,10 @@
           "value": "0"
         },
         "short": {
+          "dimension": "m",
+          "value": "0"
+        },
+        "strictMinuteFractions": {
           "dimension": "m",
           "value": "0"
         }
@@ -325,6 +333,10 @@
         "short": {
           "dimension": "kg·m·s^-2",
           "value": "3"
+        },
+        "strictMinuteFractions": {
+          "dimension": "kg·m·s^-2",
+          "value": "3"
         }
       }
     },
@@ -434,6 +446,10 @@
         "short": {
           "dimension": "mol",
           "value": "3/250"
+        },
+        "strictMinuteFractions": {
+          "dimension": "mol",
+          "value": "3/250"
         }
       }
     },
@@ -537,7 +553,8 @@
         "short": {
           "dimension": "m",
           "value": "5"
-        }
+        },
+        "strictMinuteFractions": null
       }
     },
     {
@@ -640,7 +657,8 @@
         "short": {
           "dimension": "m",
           "value": "5"
-        }
+        },
+        "strictMinuteFractions": null
       }
     },
     {
@@ -671,7 +689,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -702,7 +721,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -811,6 +831,10 @@
         "short": {
           "dimension": "1",
           "value": "5"
+        },
+        "strictMinuteFractions": {
+          "dimension": "1",
+          "value": "5"
         }
       }
     },
@@ -842,7 +866,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -949,6 +974,10 @@
           "value": "1/200000"
         },
         "short": {
+          "dimension": "m",
+          "value": "1/200000"
+        },
+        "strictMinuteFractions": {
           "dimension": "m",
           "value": "1/200000"
         }
@@ -1060,6 +1089,10 @@
         "short": {
           "dimension": "m",
           "value": "1/200000"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m",
+          "value": "1/200000"
         }
       }
     },
@@ -1169,6 +1202,10 @@
         "short": {
           "dimension": "A^-2·kg·m^2·s^-3",
           "value": "5000"
+        },
+        "strictMinuteFractions": {
+          "dimension": "A^-2·kg·m^2·s^-3",
+          "value": "5000"
         }
       }
     },
@@ -1200,7 +1237,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -1303,7 +1341,8 @@
           "dimension": "m",
           "value": "123456789012345678901234567890"
         },
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -1410,6 +1449,10 @@
           "value": "381/250"
         },
         "short": {
+          "dimension": "m",
+          "value": "381/250"
+        },
+        "strictMinuteFractions": {
           "dimension": "m",
           "value": "381/250"
         }
@@ -1521,6 +1564,10 @@
         "short": {
           "dimension": "m^2",
           "value": "50000"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m^2",
+          "value": "50000"
         }
       }
     },
@@ -1628,6 +1675,10 @@
           "value": "1/200"
         },
         "short": {
+          "dimension": "m^3",
+          "value": "1/200"
+        },
+        "strictMinuteFractions": {
           "dimension": "m^3",
           "value": "1/200"
         }
@@ -1739,6 +1790,10 @@
         "short": {
           "dimension": "kg·m^-1·s^-2",
           "value": "500000"
+        },
+        "strictMinuteFractions": {
+          "dimension": "kg·m^-1·s^-2",
+          "value": "500000"
         }
       }
     },
@@ -1846,6 +1901,10 @@
           "value": "5000"
         },
         "short": {
+          "dimension": "kg",
+          "value": "5000"
+        },
+        "strictMinuteFractions": {
           "dimension": "kg",
           "value": "5000"
         }
@@ -1957,6 +2016,10 @@
         "short": {
           "dimension": "s",
           "value": "300"
+        },
+        "strictMinuteFractions": {
+          "dimension": "s",
+          "value": "300"
         }
       }
     },
@@ -2064,6 +2127,10 @@
           "value": "432000"
         },
         "short": {
+          "dimension": "s",
+          "value": "432000"
+        },
+        "strictMinuteFractions": {
           "dimension": "s",
           "value": "432000"
         }
@@ -2175,6 +2242,10 @@
         "short": {
           "dimension": "s^-1",
           "value": "5"
+        },
+        "strictMinuteFractions": {
+          "dimension": "s^-1",
+          "value": "5"
         }
       }
     },
@@ -2282,6 +2353,10 @@
           "value": "5"
         },
         "short": {
+          "dimension": "s^-1",
+          "value": "5"
+        },
+        "strictMinuteFractions": {
           "dimension": "s^-1",
           "value": "5"
         }
@@ -2393,6 +2468,10 @@
         "short": {
           "dimension": "1",
           "value": "1/20"
+        },
+        "strictMinuteFractions": {
+          "dimension": "1",
+          "value": "1/20"
         }
       }
     },
@@ -2502,7 +2581,75 @@
         "short": {
           "dimension": "1",
           "value": "1/200"
+        },
+        "strictMinuteFractions": {
+          "dimension": "1",
+          "value": "1/200"
         }
+      }
+    },
+    {
+      "text": "5 Σ",
+      "expect": {
+        "plain": null,
+        "en": null,
+        "fr": null,
+        "de": null,
+        "ch": null,
+        "si": null,
+        "in": null,
+        "before": null,
+        "beforeParentheses": null,
+        "parentheses": null,
+        "tight": null,
+        "fractions": null,
+        "frFractions": null,
+        "deFractionsBefore": null,
+        "base": null,
+        "compact": null,
+        "preferredKmh": null,
+        "cents": null,
+        "strict": null,
+        "frStrict": null,
+        "compound": null,
+        "spaceProduct": null,
+        "compoundSpaceProduct": null,
+        "beforeFractionsSpaceProduct": null,
+        "rejectExcess": null,
+        "short": null,
+        "strictMinuteFractions": null
+      }
+    },
+    {
+      "text": "5 e3",
+      "expect": {
+        "plain": null,
+        "en": null,
+        "fr": null,
+        "de": null,
+        "ch": null,
+        "si": null,
+        "in": null,
+        "before": null,
+        "beforeParentheses": null,
+        "parentheses": null,
+        "tight": null,
+        "fractions": null,
+        "frFractions": null,
+        "deFractionsBefore": null,
+        "base": null,
+        "compact": null,
+        "preferredKmh": null,
+        "cents": null,
+        "strict": null,
+        "frStrict": null,
+        "compound": null,
+        "spaceProduct": null,
+        "compoundSpaceProduct": null,
+        "beforeFractionsSpaceProduct": null,
+        "rejectExcess": null,
+        "short": null,
+        "strictMinuteFractions": null
       }
     }
   ]

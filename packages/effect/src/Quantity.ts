@@ -713,7 +713,10 @@ export const powUnit: {
     self: Unit<A>,
     n: N & IntegerLiteral<N, "units are raised to literal powers", "units are raised to integer powers">
   ): Unit<Dimension.Pow<A, N>>
-} = dual(2, (self: Unit, n: number): Unit => raiseUnit(self, n))
+} = dual(2, (self: Unit, n: number): Unit => {
+  if (!Number.isSafeInteger(n)) throw new QuantityError({ message: `a unit is raised to an integer power, not ${n}` })
+  return raiseUnit(self, n)
+})
 
 // A unit raised to an exponent read at runtime, already checked; `|| 0` turns -0 into 0
 const raiseUnit = (self: Unit, n: number): Unit => {
@@ -1050,6 +1053,11 @@ const quantitiesCache = (lexicon: Lexicon): Map<string, Result.Result<Quantity, 
 const dimensionlessKey = "1"
 
 // A token of a vocabulary: a valid name that is not only digits, which digit groups would make ambiguous
+// Characters of numbers and their layout: digits, signs, marks, parentheses, fraction characters, spaces
+const numberCharacters = /[\p{Nd}\p{No}\s.,'’+\-−–×()\u200b\ufeff]/u
+
+const numberLike = (symbol: string): boolean => numberCharacters.test(symbol)
+
 const isToken = (name: string): boolean => Dimension.isValidName(name) && !/^\d+$/.test(name)
 
 // The unit of a factor written `"1609.344"` or `"1/3"`; undefined when the text is not a positive one
@@ -1096,6 +1104,8 @@ const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
   for (const [name] of entries) {
     if (name === dimensionlessKey || isDerivedKey(name)) continue
     if (!isToken(name)) fail(`invalid dimension name ${JSON.stringify(name)}`)
+    // A dimension name is also its base unit's symbol: none reads as part of an amount
+    if (numberLike(name)) fail(`dimension name ${JSON.stringify(name)} holds a character of numbers`)
     dimensions.push(name)
     tokens.set(name, uncheckedUnit(dimensionNamed(name), 0))
   }
@@ -1112,6 +1122,8 @@ const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
     for (const [symbol, scale] of Object.entries(symbols)) {
       const quoted = JSON.stringify(symbol)
       if (!isToken(symbol)) fail(`invalid symbol ${quoted}`)
+      // Next to an amount, such a symbol reads as part of it: `5e3` for 5 of `e3`, `CO2 5` with the unit before
+      if (numberLike(symbol)) fail(`symbol ${quoted} holds a character of numbers: it would read as part of an amount`)
       if (tokens.has(symbol)) {
         fail(
           dimensions.includes(symbol)
@@ -1401,10 +1413,14 @@ const sameOptions = (x: unknown, y: unknown): boolean => {
 }
 
 // Tokens of different units that differ only by letter case: a codec reading in any case cannot tell them apart
+// A symbol's case-folded key: upper then lower case, so that every symbol of one capital (`ς` and `σ` of `Σ`, `ß`
+// and `ss` of `SS`, `ı` and `i` of `I`) folds alike, and reading any of them is seen as ambiguous
+const caseKey = (token: string): string => token.toUpperCase().toLowerCase()
+
 const caseCollision = (tokens: ReadonlyMap<string, Unit>): string | undefined => {
   const seen = new Map<string, readonly [string, Unit]>()
   for (const [token, unit] of tokens) {
-    const key = token.toLowerCase()
+    const key = caseKey(token)
     const other = seen.get(key)
     if (other !== undefined && other[1] !== unit && !UnitEquivalence(other[1], unit)) {
       return `${JSON.stringify(other[0])} and ${JSON.stringify(token)} differ only by case`
@@ -2320,15 +2336,17 @@ const amountPattern = ({ decimal, group, grouping, read, space: unitSpace }: Not
     ? "['’]"
     : escapeRegExp(group)
   const head = read.leadingZeros ? "\\d" : "[1-9]"
+  // A grouped integer starts with 1 to 9 whatever the reading: `0,500` is no thousand but a decimal in another
+  // notation, refused rather than read 1000 times too large
   const plainInteger = read.leadingZeros ? "\\d+" : "(?:0|[1-9]\\d*)"
   const integer = separator === undefined
     ? plainInteger
     : grouping === "indian"
     // Groups of two, then the last three digits
-    ? `(?:${head}\\d?(?:${separator}\\d{2})*${separator}\\d{3}${
+    ? `(?:[1-9]\\d?(?:${separator}\\d{2})*${separator}\\d{3}${
       read.ungrouped ? `|${plainInteger}` : `|${head}\\d{0,2}|0`
     })`
-    : `(?:${head}\\d{0,2}(?:${separator}\\d{3})+${read.ungrouped ? `|${plainInteger}` : `|${head}\\d{0,2}|0`})`
+    : `(?:[1-9]\\d{0,2}(?:${separator}\\d{3})+${read.ungrouped ? `|${plainInteger}` : `|${head}\\d{0,2}|0`})`
   const number = `((?:${integer})${read.bareFraction ? "?" : ""})(?:${escapeRegExp(decimal)}(\\d${
     read.trailingPoint ? "*" : "+"
   }))?`
@@ -2401,7 +2419,7 @@ const readSimple = (lexicon: Lexicon, input: string): Quantity | undefined => {
       count++
       run++
     } else if (c === group) {
-      if (grouped ? run !== 3 : run < 1 || run > 3) return undefined
+      if (grouped ? run !== 3 : run < 1 || run > 3 || input.charCodeAt(start) === 48) return undefined
       grouped = true
       run = 0
     } else break
@@ -2500,6 +2518,9 @@ const rearranged = (notation: Notation, input: string): string => {
       const gap = text.slice(end, at)
       const rest = text.slice(at)
       if (!(gap === notation.space || read.extraSpace || (gap === "" && read.attachedUnit))) return input
+      // Attached, a unit ending in a letter reads as a power, unless the codec writes it so: `cm3` is no 3 cm but a
+      // cube, `m2` no 2 m but a square; `€12` is twelve euros
+      if (gap === "" && notation.space !== "" && /[\p{L}\p{M}]$/u.test(text.slice(signed, end))) return input
       // A unit on each side of the amount (`m 5 km`) is no unit before it: left for the pattern to refuse
       if (/[^\p{Nd}\p{No}eE\s.,'’+\-−–/^×⁻()]/u.test(rest)) return input
       text = text.slice(0, signed) + rest + notation.space + text.slice(signed, end)
@@ -2651,7 +2672,8 @@ const readFraction = (lexicon: Lexicon, input: string): Quantity | undefined => 
     return invalid(`a whole part before an improper fraction in ${JSON.stringify(input)}`)
   }
   const numerator = BigInt(whole ?? 0) * d + BigInt(vulgar === undefined ? n : vulgar[0])
-  const q = readSingle(lexicon, sign + numerator + rest) as QuantityImpl
+  // Read as the codec writes an integer, grouped: a strict codec takes it (`1234567/60 min`)
+  const q = readSingle(lexicon, sign + groupDigits(`${numerator}`, lexicon.notation) + rest) as QuantityImpl
   // The amount is the numerator alone: decimals, groups, an exponent or another fraction after the denominator
   // (`1/3.5`, `1/3 000`, `1/3e2`, `3 4/5 6/7`, `1/3¾`) are refused, never joined to it
   const read = BigInt(q.digits)
@@ -2722,14 +2744,14 @@ const readMatched = (lexicon: Lexicon, input: string, shown: string): Quantity =
 
 const readToken = (lexicon: Lexicon, token: string): Unit =>
   lexicon.tokens.get(token) ??
-    (lexicon.notation.read.anyCase ? foldedTokens(lexicon).get(token.toLowerCase()) : undefined) ??
+    (lexicon.notation.read.anyCase ? foldedTokens(lexicon).get(caseKey(token)) : undefined) ??
     invalid(`unknown unit ${JSON.stringify(token)}`)
 
 const foldedTokens = (lexicon: Lexicon): Map<string, Unit> => {
   if (lexicon.folded !== undefined) return lexicon.folded
   const folded = new Map<string, Unit>()
   for (const [token, unit] of lexicon.tokens) {
-    const key = token.toLowerCase()
+    const key = caseKey(token)
     if (!folded.has(key)) folded.set(key, unit)
   }
   return lexicon.folded = folded

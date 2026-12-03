@@ -107,6 +107,10 @@
         "short": {
           "dimension": "m·s^-1",
           "value": "25"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m·s^-1",
+          "value": "25"
         }
       }
     },
@@ -138,7 +142,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -245,6 +250,10 @@
           "value": "5"
         },
         "short": {
+          "dimension": "m^2",
+          "value": "5"
+        },
+        "strictMinuteFractions": {
           "dimension": "m^2",
           "value": "5"
         }
@@ -356,6 +365,10 @@
         "short": {
           "dimension": "m^2",
           "value": "5"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m^2",
+          "value": "5"
         }
       }
     },
@@ -465,6 +478,10 @@
         "short": {
           "dimension": "m^-1",
           "value": "5"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m^-1",
+          "value": "5"
         }
       }
     },
@@ -496,7 +513,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -527,7 +545,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -558,7 +577,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -589,7 +609,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -696,6 +717,10 @@
           "value": "1/2592"
         },
         "short": {
+          "dimension": "m·s^-2",
+          "value": "1/2592"
+        },
+        "strictMinuteFractions": {
           "dimension": "m·s^-2",
           "value": "1/2592"
         }
@@ -807,6 +832,10 @@
         "short": {
           "dimension": "m·s^-2",
           "value": "1/2592"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m·s^-2",
+          "value": "1/2592"
         }
       }
     },
@@ -914,6 +943,10 @@
           "value": "5"
         },
         "short": {
+          "dimension": "kg·m·s^-2",
+          "value": "5"
+        },
+        "strictMinuteFractions": {
           "dimension": "kg·m·s^-2",
           "value": "5"
         }
@@ -1025,6 +1058,10 @@
         "short": {
           "dimension": "kg·m·s^-2",
           "value": "5"
+        },
+        "strictMinuteFractions": {
+          "dimension": "kg·m·s^-2",
+          "value": "5"
         }
       }
     },
@@ -1056,7 +1093,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -1163,6 +1201,10 @@
           "value": "5"
         },
         "short": {
+          "dimension": "m·s^-2",
+          "value": "5"
+        },
+        "strictMinuteFractions": {
           "dimension": "m·s^-2",
           "value": "5"
         }
@@ -1274,6 +1316,10 @@
         "short": {
           "dimension": "m",
           "value": "5"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m",
+          "value": "5"
         }
       }
     },
@@ -1314,7 +1360,8 @@
           "value": "5"
         },
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -1354,7 +1401,8 @@
           "value": "5"
         },
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -1394,7 +1442,8 @@
           "value": "5"
         },
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -1503,6 +1552,10 @@
         "short": {
           "dimension": "m·s^-1",
           "value": "1397/625"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m·s^-1",
+          "value": "1397/625"
         }
       }
     },
@@ -1534,7 +1587,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     },
     {
@@ -1643,6 +1697,10 @@
         "short": {
           "dimension": "m^3·s^-1",
           "value": "1/720"
+        },
+        "strictMinuteFractions": {
+          "dimension": "m^3·s^-1",
+          "value": "1/720"
         }
       }
     },
@@ -1674,7 +1732,8 @@
         "compoundSpaceProduct": null,
         "beforeFractionsSpaceProduct": null,
         "rejectExcess": null,
-        "short": null
+        "short": null,
+        "strictMinuteFractions": null
       }
     }
   ]

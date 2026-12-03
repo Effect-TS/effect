@@ -178,5 +178,24 @@
       }
     },
     "valid": false
+  },
+  "strictMinuteFractions": {
+    "options": {
+      "decimal": ".",
+      "group": ",",
+      "fractions": true,
+      "unit": {
+        "s": "min"
+      },
+      "read": "strict"
+    }
+  },
+  "preferredInverse": {
+    "options": {
+      "unit": {
+        "s^-1": "1/s"
+      }
+    },
+    "valid": false
   }
 }

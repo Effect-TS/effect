@@ -73,6 +73,8 @@ const rearrange = (input: string, n: Notation): string => {
       const rest = s.slice(k)
       if (!amountAt(rest, isSign(rest[0]) ? 1 : 0)) return input
       if (!(gap === n.space || read.extraSpace || (gap === "" && read.attachedUnit))) return input
+      // attached, a unit ending in a letter would be a power (`cm3`), unless the codec writes it so
+      if (gap === "" && n.space !== "" && /[\p{L}\p{M}]$/u.test(unit)) return input
       s = s.slice(0, from) + rest + n.space + unit
     }
   }
@@ -154,7 +156,8 @@ const core = (
     if (separators.length > 0 && !read.ungrouped && integer.length > 3) return undefined
     if (!read.leadingZeros && head === "0" && integer.length > 1) return undefined
   }
-  if (grouped && !read.leadingZeros && head === "0") return undefined
+  // a grouped integer starts with 1 to 9 whatever the reading: `0,500` is refused
+  if (grouped && head === "0") return undefined
   let fraction = ""
   let hasPoint = false
   if (s[i] === decimal) {
