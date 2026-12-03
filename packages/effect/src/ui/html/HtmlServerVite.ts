@@ -62,7 +62,10 @@
  * when `effect` resolves with the `production` import condition. Only the
  * condition drops their code from a bundle. Vite and webpack set it for
  * production client builds. Node, esbuild and Bun need it passed, as in
- * `node -C production` or `--conditions=production`.
+ * `node -C production` or `--conditions=production`. `wrangler deploy`
+ * sets `NODE_ENV` to `production` but not the condition. Pass it with
+ * `WRANGLER_BUILD_CONDITIONS=workerd,worker,browser,production`, which
+ * replaces Wrangler's default list, so keep its three defaults.
  *
  * The server build leaves `effect` to Node, so start the built server with
  * `NODE_ENV=production` to render what the production client renders.
