@@ -1116,7 +1116,14 @@ const start = (inst: Instance, parent?: unknown): Rec | undefined => {
  *
  * @internal
  */
-export const bindChild = (owner: Instance, rec: Rec, component: Runnable, env: Env, path?: string): Instance => {
+export const bindChild = (
+  owner: Instance,
+  rec: Rec,
+  component: Runnable,
+  env: Env,
+  path?: string,
+  scope?: string
+): Instance => {
   const outer = slot
   slot = undefined
   busy++
@@ -1130,6 +1137,7 @@ export const bindChild = (owner: Instance, rec: Rec, component: Runnable, env: E
       env
     )
     child.named = path
+    child.scope = scope
     owner.live++
     if (dev) noteMounted(child)
     const booted = boot(child)

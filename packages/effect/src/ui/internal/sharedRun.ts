@@ -21,7 +21,8 @@ interface Reading {
 }
 
 interface Shared {
-  readonly owners: Set<Inst>
+  // By `readersPrefix`, so a reader finds its owners from its own path.
+  readonly owners: Map<string, Array<Inst>>
   readonly readers: Set<Inst>
   readonly hidden: WeakSet<Inst>
   readonly rounds: Array<Inst>
@@ -36,7 +37,7 @@ const sharedOf = (tree: Kernel.Tree): Shared => {
   let shared = tree.shared as Shared | undefined
   if (shared === undefined) {
     const made: Shared = shared = {
-      owners: new Set(),
+      owners: new Map(),
       readers: new Set(),
       hidden: new WeakSet(),
       rounds: [],
@@ -102,29 +103,18 @@ const within = (inst: Inst, top: Inst): boolean => {
  */
 export const readersPrefix = (owner: Inst): string => (owner.scope ?? owner.path) + "/"
 
-// The nearest owner whose readers `inst` is among.
+// The nearest owner whose readers `inst` is among. Every slot `inst` or its ancestors were placed in is a prefix of its
+// path, so its owners are at the prefixes of its path that end in "/", the nearest the longest.
 const above = (
   inst: Inst,
   test: (owner: Inst) => boolean
 ): Inst | undefined => {
-  let found: Inst | undefined
-  let depth = 0
-  const paths = [inst.path + "/"]
-  for (let at = inst.parent; at !== undefined; at = at.parent) {
-    if (at.under !== undefined) paths.push(at.under + "/")
+  const owners = sharedOf(inst.tree).owners
+  const path = inst.path + "/"
+  for (let end = path.length; end > 1; end = path.lastIndexOf("/", end - 2) + 1) {
+    const owner = owners.get(path.slice(0, end))?.find((owner) => !owner.closed && owner !== inst && test(owner))
+    if (owner !== undefined) return owner
   }
-  if (inst.under !== undefined) paths.push(inst.under + "/")
-  for (const owner of sharedOf(inst.tree).owners) {
-    const prefix = readersPrefix(owner)
-    if (
-      !owner.closed && owner !== inst && prefix.length > depth && paths.some((path) => path.startsWith(prefix)) &&
-      test(owner)
-    ) {
-      found = owner
-      depth = prefix.length
-    }
-  }
-  return found
 }
 
 const nearest = (inst: Inst, key: Component.SharedKey.Any) => above(inst, (owner) => keyOf(definitionOf(owner)) === key)
@@ -217,7 +207,9 @@ export const first = (inst: Inst): void => {
       held: saved?.held ?? false
     }
     inst.owning = owning
-    sharedOf(inst.tree).owners.add(inst)
+    const owners = sharedOf(inst.tree).owners
+    const prefix = readersPrefix(inst)
+    owners.set(prefix, [...owners.get(prefix) ?? [], inst])
     refresh(inst, undefined)
     if (saved?.collected !== undefined && !saved.held) due(inst)
   }
@@ -249,7 +241,13 @@ const leave = (inst: Inst): void => {
   }
   const shared = sharedOf(inst.tree)
   shared.readers.delete(inst)
-  if (inst.owning !== undefined) shared.owners.delete(inst)
+  if (inst.owning !== undefined) {
+    // A host's providers share its prefix: the others stay.
+    const prefix = readersPrefix(inst)
+    const left = shared.owners.get(prefix)?.filter((owner) => owner !== inst)
+    if (left?.length) shared.owners.set(prefix, left)
+    else shared.owners.delete(prefix)
+  }
 }
 
 /** @internal */
