@@ -241,6 +241,22 @@ describe("Component.provide with Layers and providers", () => {
     expect<Component.Requirements<typeof hosted>>().type.toBe<Load>()
   })
 
+  it("discharges only what every Layer an entry may be provides", () => {
+    const flag = Math.random() > 0.5
+    const App = Component.provide(Empty, [Loaded, flag ? Load.layer : Layer.succeed(Failing, {})])
+    expect<Component.Requirements<typeof App>>().type.toBe<Load>()
+    const both = Component.provide(Empty, [
+      Loaded,
+      flag ? Load.layer : Layer.merge(Load.layer, Layer.succeed(Failing, {}))
+    ])
+    expect<Component.Requirements<typeof both>>().type.toBe<never>()
+  })
+
+  it("reads providers listed with props in ProvidedList", () => {
+    const entries = [{ provider: Loaded, props: () => ({}) }] as const
+    expect<Component.Requirements<Component.ProvidedList<typeof Empty, typeof entries>>>().type.toBe<Load>()
+  })
+
   it("discharges what a provider requires with a Layer listed anywhere", () => {
     const App = Component.provide(Empty, [Loaded, Load.layer])
     expect<Component.Requirements<typeof App>>().type.toBe<never>()

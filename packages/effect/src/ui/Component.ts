@@ -5677,18 +5677,24 @@ export type ProvidedList<C, L> = C extends unknown ? Requiring<C, ListRequiremen
 type ListRequirements<R, L> = L extends unknown ?
     | Exclude<
       Exclude<R, ProvidedBy<Providers<L>>> | HostedRequirements<Providers<L>>,
-      Exclude<ProvideInput.Success<L>, RuntimeService>
+      Exclude<LayersProvide<L>, RuntimeService>
     >
     | ProvideInput.Services<L>
   : never
 
-// The providers of a list, in order. Checked whole, so an entry typed as a union of a Layer and a provider is
-// neither.
+// Per entry, only what every Layer it may be provides, so a conditional entry never discharges a requirement.
+type LayersProvide<L> = L extends readonly [infer Head, ...infer Tail] ? CommonSuccess<Head> | LayersProvide<Tail>
+  : ProvideInput.Success<L>
+
+// The providers of a list, in order, unwrapped from `{ provider, props }`. Checked whole, so an entry typed as a
+// union of a Layer and a provider is neither.
 type Providers<L> = L extends readonly [infer Head, ...infer Tail]
-  ? [Head] extends [Layer.Any] ? Providers<Tail> : [Head, ...Providers<Tail>]
+  ? [Head] extends [Layer.Any] ? Providers<Tail> : [Unwrap<Head>, ...Providers<Tail>]
   : L extends ReadonlyArray<infer E> ?
-    [Exclude<E, Layer.Any>] extends [never] ? [] : ReadonlyArray<Exclude<E, Layer.Any>>
+    [Exclude<E, Layer.Any>] extends [never] ? [] : ReadonlyArray<Unwrap<Exclude<E, Layer.Any>>>
   : []
+
+type Unwrap<E> = E extends { readonly provider: infer P } ? P : E
 
 /**
  * Checks the providers of a list given to `provide`: each must be an owner, and no two may share a name. An entry
