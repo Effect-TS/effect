@@ -95,7 +95,6 @@ const reWordCharacter = /[^\s\p{P}\p{S}]/u
 const reText = /(?:[^\n\\`*_~[\]!<&:hw]+|(?!https?:\/\/|www\.)[hw])+/iy
 const reScheme = /https?:\/\/|www\./iy
 const reAutolinkBody = /(?:[^\s<\]]|\](?![([:\s]|$))*/y
-const reAutolinkRun = /[^\s<]*/y
 const reDomain = /(?:[^\s\p{P}\p{S}]|[-._])*/uy
 // Trailing punctuation and entity references are excluded from autolinks.
 const TRAILING = "&[A-Za-z0-9]+;|[!\"&',.:>?*_~;)]"
@@ -1619,8 +1618,7 @@ export const parse = (
       let end = start
       if (inIsland) {
         // Keeps nested `[...]` pairs and ends at the unmatched `]` that closes the label.
-        const limit = start + execAt(reAutolinkRun, start)![0].length
-        for (let depth = 0; end < limit; end++) {
+        for (let depth = 0; end < subject.length && !/[\s<]/.test(subject[end]); end++) {
           if (subject[end] === "[") {
             depth++
           } else if (subject[end] === "]" && depth-- === 0) {
