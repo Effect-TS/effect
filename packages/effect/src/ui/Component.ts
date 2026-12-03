@@ -5682,13 +5682,13 @@ export type HostedRequirements<Ps extends ReadonlyArray<unknown>, Above = never,
   : R | Exclude<Headless.Requirements<Ps[number]>, Above>
 
 // What a list given to `provide` returns: hosts its providers, then provides its Layers, which the providers see.
-type ProvidedList<C, L> = Provided<
-  WithHosts<C, Providers<L>>,
-  ProvideInput.Success<L>,
-  ProvideInput.Services<L>
->
+type ProvidedList<C, L> = C extends unknown ? Requiring<C, ListRequirements<Requirements<C>, L>> : never
 
-type WithHosts<C, Ps> = Ps extends readonly [] ? C : Ps extends ReadonlyArray<unknown> ? Hosting<C, Ps> : never
+// Per alternative of a union of lists, so a Layer in one never discharges a provider in another.
+type ListRequirements<R, L> = L extends unknown ?
+    | Exclude<Remaining<R, Providers<L>>, Exclude<ProvideInput.Success<L>, RuntimeService>>
+    | ProvideInput.Services<L>
+  : never
 
 // The providers of a list, in order. Checked whole, so an entry typed as a union of a Layer and a provider is
 // neither.

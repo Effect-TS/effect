@@ -233,6 +233,14 @@ class Failing extends Context.Service<Failing, {}>()("Failing") {
 }
 
 describe("Component.provide with Layers and providers", () => {
+  it("keeps what a provider requires when only another list of a union provides it", () => {
+    const flag = Math.random() > 0.5
+    const App = Component.provide(Empty, flag ? [Loaded] as const : [Load.layer] as const)
+    const hosted = Component.provide(Empty, [Loaded])
+    expect<Component.Requirements<typeof App>>().type.toBe<Component.Requirements<typeof hosted>>()
+    expect<Component.Requirements<typeof hosted>>().type.toBe<Load>()
+  })
+
   it("discharges what a provider requires with a Layer listed anywhere", () => {
     const App = Component.provide(Empty, [Loaded, Load.layer])
     expect<Component.Requirements<typeof App>>().type.toBe<never>()
