@@ -13,7 +13,7 @@ import { segment } from "./paths.ts"
 import type * as componentQueries from "./queries.ts"
 import * as queryCore from "./queryCore.ts"
 import type * as services from "./services.ts"
-import { restored as release } from "./sharedRun.ts"
+import { readersPrefix, restored as release } from "./sharedRun.ts"
 import { type Decoded, decodePage, encodePage, type Hosted, stateCodecOf } from "./stateCodec.ts"
 
 /** @internal */
@@ -214,10 +214,9 @@ export const make = (options: Options): StateRestore => {
   const waitingFor = new Map<Kernel.Rec, Held>()
   // Restored owners keep their saved reports while a child that may read them still decodes its state.
   let owners: Array<Kernel.Instance> = []
-  // Match sharedRun's owner lookup: a reader in slot content is placed outside its saved path, and a hosted
-  // provider's readers are below its host.
+  // Match sharedRun's owner lookup: a reader in slot content is placed outside its saved path.
   const below = (owner: Kernel.Instance, held: Held) => {
-    const prefix = (owner.scope ?? owner.path) + "/"
+    const prefix = readersPrefix(owner)
     const within = (slot: string | undefined) => slot !== undefined && (slot + "/").startsWith(prefix)
     if (held.path.startsWith(prefix) || within(held.under)) return true
     for (let at: Kernel.Instance | undefined = held.owner; at; at = at.parent) {
@@ -284,10 +283,10 @@ export const make = (options: Options): StateRestore => {
   }
   const taken = new Map<string, Exit.Exit<Decoded, SchemaIssue.Issue>>()
   // A host's providers start with it, so each takes what decoded with the host.
-  const take = (hosted: Hosted | undefined) => {
-    for (const [at, exit] of hosted ?? []) taken.set(at, exit as Exit.Exit<Decoded, SchemaIssue.Issue>)
+  const take = (hosted: Hosted) => {
+    for (const [at, exit] of hosted) taken.set(at, exit as Exit.Exit<Decoded, SchemaIssue.Issue>)
   }
-  take(options.hosted)
+  if (options.hosted !== undefined) take(options.hosted)
   const hold: StateRestore["hold"] = (owner, rec, at, resolved) => {
     const view = rec.v as View.Child<any, any>
     const component = resolved as unknown as Component.Any
@@ -311,17 +310,13 @@ export const make = (options: Options): StateRestore => {
     const current = entry()
     const hosted = current && (component as unknown as Kernel.Runnable)["~decode"]?.(path, current, true)
     if (found === undefined && hosted === undefined) return undefined
-    const decoded = runCodec(Effect.zip(
-      found === undefined ? Effect.undefined : Effect.exit(decodePage(component, found.state, found.reported)),
-      hosted ?? Effect.undefined
-    ))
-    const keep = (
-      exit: Exit.Exit<readonly [Exit.Exit<Decoded, SchemaIssue.Issue> | undefined, Hosted | undefined]>
-    ) => {
-      if (Exit.isFailure(exit)) return
-      const [own, hosted] = exit.value
-      if (own !== undefined) taken.set(path, own)
-      take(hosted)
+    const own = found &&
+      Effect.map(Effect.exit(decodePage(component, found.state, found.reported)), (exit): Hosted => [[path, exit]])
+    const decoded = runCodec(
+      own && hosted ? Effect.zipWith(own, hosted, (own, hosted) => [...own, ...hosted]) : (own ?? hosted)!
+    )
+    const keep = (exit: Exit.Exit<Hosted>) => {
+      if (Exit.isSuccess(exit)) take(exit.value)
     }
     if (Exit.isExit(decoded)) {
       keep(decoded)

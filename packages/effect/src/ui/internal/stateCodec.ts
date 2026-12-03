@@ -174,3 +174,10 @@ export const decodePage = (
       }))
   )
 }
+
+/** @internal */
+export const decodeAt = (
+  component: Component.Any,
+  from: Readonly<Record<string, any>>,
+  path: string
+): Effect.Effect<Decoded, SchemaIssue.Issue> => decodePage(component, from[path], from["~reported"]?.[path])

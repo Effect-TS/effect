@@ -95,8 +95,14 @@ const within = (inst: Inst, top: Inst): boolean => {
   return false
 }
 
-// The nearest owner whose readers `inst` is among: those below it, or below its `scope` and the host itself for
-// a hosted provider.
+/**
+ * Where the readers of `owner` are: below it, or for a hosted provider below its host, the host included.
+ *
+ * @internal
+ */
+export const readersPrefix = (owner: Inst): string => (owner.scope ?? owner.path) + "/"
+
+// The nearest owner whose readers `inst` is among.
 const above = (
   inst: Inst,
   test: (owner: Inst) => boolean
@@ -109,7 +115,7 @@ const above = (
   }
   if (inst.under !== undefined) paths.push(inst.under + "/")
   for (const owner of sharedOf(inst.tree).owners) {
-    const prefix = (owner.scope ?? owner.path) + "/"
+    const prefix = readersPrefix(owner)
     if (
       !owner.closed && owner !== inst && prefix.length > depth && paths.some((path) => path.startsWith(prefix)) &&
       test(owner)

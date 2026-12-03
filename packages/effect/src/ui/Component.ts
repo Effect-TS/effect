@@ -4892,7 +4892,10 @@ export interface LocalOption {
  * @category utility types
  * @since 4.2.0
  */
-export type Provided<C, ROut, RIn> = C extends Component<
+export type Provided<C, ROut, RIn> = Requiring<C, Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn>
+
+// `C` requiring `R` instead, with everything else kept.
+type Requiring<C, R> = C extends Component<
   infer N,
   infer P,
   infer M,
@@ -4902,23 +4905,8 @@ export type Provided<C, ROut, RIn> = C extends Component<
   infer V,
   infer L,
   infer Sl
-> ? Component<
-    N,
-    P,
-    M,
-    Msg,
-    E,
-    Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn,
-    V,
-    L,
-    Sl
-  >
-  : Mountable<
-    Props<C>,
-    Events<C>,
-    Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn,
-    Slots<C>
-  >
+> ? Component<N, P, M, Msg, E, R, V, L, Sl>
+  : Mountable<Props<C>, Events<C>, R, Slots<C>>
 
 /**
  * Services that `provide` cannot remove from a component's requirements because
@@ -5445,18 +5433,7 @@ export const provide: {
  * @category utility types
  * @since 4.2.0
  */
-export type Hosting<C, Ps extends ReadonlyArray<unknown>> = C extends Component<
-  infer N,
-  infer P,
-  infer M,
-  infer Msg,
-  infer E,
-  infer _R,
-  infer V,
-  infer L,
-  infer Sl
-> ? Component<N, P, M, Msg, E, Remaining<Requirements<C>, Ps>, V, L, Sl>
-  : Mountable<Props<C>, Events<C>, Remaining<Requirements<C>, Ps>, Slots<C>>
+export type Hosting<C, Ps extends ReadonlyArray<unknown>> = Requiring<C, Remaining<Requirements<C>, Ps>>
 
 // A union of lists is one list or another: what each leaves, together.
 type Remaining<R, Ps extends ReadonlyArray<unknown>> = Ps extends unknown
@@ -5525,7 +5502,10 @@ type HostedWith<HostProps, HostModel, P> = P extends unknown
 
 // `P` when every member's props are all optional, else `never`. The checked type holds no `P`, or inference
 // would read the entry into it.
-type OptionalProps<P> = [P extends unknown ? {} extends Props<P> ? never : true : never] extends [never] ? P : never
+type OptionalProps<P> = [RequiredProps<P>] extends [never] ? P : never
+
+// `true` for a member with a required prop.
+type RequiredProps<P> = P extends unknown ? {} extends Props<P> ? never : true : never
 
 type HostedEntry<HostProps, HostModel> =
   | Headless.Any
@@ -5535,10 +5515,10 @@ type HostedEntry<HostProps, HostModel> =
 // of lists fails when any of them would.
 type Plain<Ps extends ReadonlyArray<unknown>> = [Unplain<Ps[number]>] extends [never] ? unknown
   : ReadonlyArray<Unplain<Ps[number]>>
-type Unplain<P> = P extends unknown ? [Shared.Of<P>] extends [never] ? "A provider is an owner: it has shares"
-  : {} extends Props<P> ? never
-  : "A provider's props are all optional, or it is listed with a function that returns them"
-  : never
+type Unplain<P> =
+  | Unowned<P>
+  | ([RequiredProps<P>] extends [never] ? never
+    : "A provider's props are all optional, or it is listed with a function that returns them")
 
 // The curried form: the props functions, annotated by hand, must take the component's props and Model.
 type HostTakes<C, HostProps, HostModel> = [Props<C>] extends [HostProps] ? KeyTakes<C, HostModel>
@@ -5684,32 +5664,26 @@ export const withProviders: {
 } = ((...args: ReadonlyArray<any>): any => {
   if (args.length === 1) return (component: Any) => (withProviders as any)(component, args[0])
   const component = args[0] as Any & Kernel.Runnable
-  const entries = args[1] as ReadonlyArray<Kernel.Runnable | readonly [Kernel.Runnable, Kernel.HostedProps]>
   // Applied again, the new providers start first, so the ones applied before can read them, as with `provide`.
-  const hosts = [...entries.map((entry) => Array.isArray(entry) ? entry[0] : entry), ...(component.hosts ?? [])]
-  const hostProps = [
-    ...entries.map((entry) => Array.isArray(entry) ? entry[1] : undefined),
-    ...(component.hostProps ?? [])
+  const hosts: NonNullable<Kernel.Runnable["hosts"]> = [
+    ...(args[1] as ReadonlyArray<any>).map((entry) =>
+      Array.isArray(entry) ? entry as never : [entry, undefined] as const
+    ),
+    ...(component.hosts ?? [])
   ]
-  const given = hostProps.some((props) => props !== undefined)
   const names = new Set<string>()
-  for (const { definition: { name } } of hosts) {
+  for (const [{ definition: { name } }] of hosts) {
     if (names.has(name)) throw new Error(`Component.withProviders: two providers are named ${name}`)
     names.add(name)
   }
   return makeComponent(Object.getPrototypeOf(component), {
     ...component,
     hosts,
-    hostProps,
     // Only a host that gives a provider props follows its own updates with theirs.
-    "~sync": given ? hostedRun.sync : component["~sync"],
-    "~unsynced": component.hostProps?.some((props) => props !== undefined)
-      ? (component as any)["~unsynced"]
-      : component["~sync"],
+    "~sync": hosts.some(([, props]) => props !== undefined) ? hostedRun.sync : component["~sync"],
     "~decode": hostedRun.decode,
     "~restore": hostedRun.restore,
-    "~first": hostedRun.first,
-    "~unhosted": component.hosts === undefined ? component["~first"] : (component as any)["~unhosted"]
+    "~first": hostedRun.first
   })
 }) as never
 
