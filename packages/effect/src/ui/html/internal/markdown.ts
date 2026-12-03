@@ -74,11 +74,8 @@ const reEscapedOrEntity = new RegExp("\\\\(" + ESCAPABLE + ")|" + ENTITY, "g")
 const reEscapable = new RegExp("^" + ESCAPABLE)
 const TAG_NAME = "[A-Za-z][A-Za-z0-9-]*"
 const ATTRIBUTE = "(?:\\s+[a-zA-Z_:][a-zA-Z0-9:._-]*(?:\\s*=\\s*(?:[^\"'=<>`\\x00-\\x20]+|'[^']*'|\"[^\"]*\"))?)"
-const reHtmlTag = new RegExp(
-  "^(?:<" + TAG_NAME + ATTRIBUTE +
-    "*\\s*/?>|</" + TAG_NAME +
-    "\\s*>|<!-->|<!--->|<!--[\\s\\S]*?-->|<[?][\\s\\S]*?[?]>|<![A-Za-z]+[^>]*>|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>)"
-)
+// Comments, processing instructions, declarations and CDATA are found by `angle`.
+const reHtmlTag = new RegExp("^(?:<" + TAG_NAME + ATTRIBUTE + "*\\s*/?>|</" + TAG_NAME + "\\s*>)")
 const reHtmlBlock =
   /^<(?:(?:script|pre|textarea|style)(?:\s|>|$)|!--|[?]|![A-Za-z]|!\[CDATA\[|\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$))/i
 const reThematicBreak = /^(?:\*[ \t]*){3,}$|^(?:_[ \t]*){3,}$|^(?:-[ \t]*){3,}$/
@@ -97,13 +94,14 @@ const reLoneInlineIsland = new RegExp("^:(" + NAME + ")[ \\t]*(?:\\n|$)", "u")
 const reMisplacedIsland = new RegExp("^:{2,}(" + NAME + ")(\\[" + LABEL + "\\])?", "u")
 const reWordCharacter = /[^\s\p{P}\p{S}]/u
 // Text up to the next character the inline parser acts on, or the next literal autolink.
-const reText = /(?:(?!https?:\/\/|www\.)[^\n\\`*_~[\]!<&:])+/iy
+const reText = /(?:[^\n\\`*_~[\]!<&:hw]+|(?!https?:\/\/|www\.)[hw])+/iy
 const reScheme = /https?:\/\/|www\./iy
 const reAutolinkBody = /(?:[^\s<\]]|\](?![([:\s]|$))*/y
 const reDomain = /(?:[^\s\p{P}\p{S}]|[-._])*/uy
 // Punctuation running to the end of an autolink's body, all of which is trimmed from it.
-const reTrailing = /(?:&[A-Za-z0-9]+;|[!"&',.:>?*_~;)]|\](?![([:\s]|$))*(?=[\s<]|\](?=[([:\s]|$)|$)/y
-const reIslandTrailing = /(?:&[A-Za-z0-9]+;|[!"&',.:>?*_~;)])*(?=[\s<\]]|$)/y
+const TRAILING = "&[A-Za-z0-9]+;|[!\"&',.:>?*_~;)]"
+const reTrailing = new RegExp(`(?:${TRAILING}|\\](?![([:\\s]|$))*(?=[\\s<]|\\](?=[([:\\s]|$)|$)`, "y")
+const reIslandTrailing = new RegExp(`(?:${TRAILING})*(?=[\\s<\\]]|$)`, "y")
 const reFootnoteDefinition = /^\[\^([^\]\s]+)\]:[^\n]*(?:\n|$)/
 const reDefinition =
   /^\[((?:[^\\[\]]|\\[\s\S]){1,999})\]:[ \t]*\n?[ \t]*(?:<((?:[^<>\n\\]|\\.)*)>|([^\s<][^\s]*))(?:(?:[ \t]+|[ \t]*\n[ \t]*)("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\))[ \t]*(?:\n|$)|[ \t]*(?:\n|$))/
@@ -233,7 +231,10 @@ interface BlockNode {
   depth: number
   line: number
   text: string
-  /** The last line of a paragraph, a table header candidate. */
+  /**
+   * The last line of a paragraph, a table header candidate. Reading it back
+   * from `text` would flatten the concatenated string on every line.
+   */
   lastLine: string
   level: Markdown.HeadingLevel
   fenced: boolean
@@ -399,8 +400,8 @@ const emails = (node: RawInline): Array<RawInline> => {
     })
     index = from
   }
-  if (index < node.value.length) {
-    out.push({ _tag: "Text", value: node.value.slice(index) })
+  if (index < value.length) {
+    out.push({ _tag: "Text", value: value.slice(index) })
   }
   return out
 }
@@ -1031,11 +1032,10 @@ export const parse = (
     const nest = (
       content: ReadonlyArray<RawInline>,
       index: number,
-      start = 0,
-      end = content.length
+      start = 0
     ): number | undefined => {
       let depth = 1
-      for (let i = start; i < end; i++) {
+      for (let i = start; i < content.length; i++) {
         depth = Math.max(depth, 1 + (depths.get(content[i]) ?? 0))
       }
       if (blockDepth + depth <= maxNesting) {
@@ -1051,12 +1051,7 @@ export const parse = (
     // The offsets of the subject's newlines, found on first use.
     let newlines: Array<number> | undefined
     const lineAt = (index: number) => {
-      if (newlines === undefined) {
-        newlines = []
-        for (let i = subject.indexOf("\n"); i !== -1; i = subject.indexOf("\n", i + 1)) {
-          newlines.push(i)
-        }
-      }
+      newlines ??= Array.from(subject.matchAll(/\n/g), (found) => found.index)
       let low = 0
       let high = newlines.length
       while (low < high) {
@@ -1071,16 +1066,15 @@ export const parse = (
     }
     // Finds the next `needle` at or after `from`. Callers only move `from` forward,
     // so a found needle stays valid until passed and a missing one stays missing.
-    const seeker = (needle: string) => {
-      let found = -2
-      return (from: number) => found === -1 || found >= from ? found : (found = subject.indexOf(needle, from))
+    const sought: Record<string, number> = {}
+    const seek = (needle: string, from: number): number => {
+      const found = sought[needle] ?? -2
+      return found === -1 || found >= from ? found : (sought[needle] = subject.indexOf(needle, from))
     }
-    const seekComment = seeker("-->")
-    const seekInstruction = seeker("?>")
-    const seekDeclaration = seeker(">")
-    const seekCdata = seeker("]]>")
-    const seekBrace = seeker("}")
-    const seekNewline = seeker("\n")
+    const execAt = (pattern: RegExp, index: number) => {
+      pattern.lastIndex = index
+      return pattern.exec(subject)
+    }
     // Attribute block ends, or -1, by each position a scan passed outside quotes.
     // Scans that reach the same position end alike, so none is scanned twice.
     const attributeEnds = new Map<number, number>()
@@ -1118,8 +1112,8 @@ export const parse = (
       }
       let end = attributesEnd(start)
       if (end === -1) {
-        const brace = seekBrace(start)
-        const newline = seekNewline(start)
+        const brace = seek("}", start)
+        const newline = seek("\n", start)
         if (brace === -1 || (newline !== -1 && newline < brace)) {
           return undefined
         }
@@ -1136,14 +1130,14 @@ export const parse = (
       return true
     }
     let hasLiteral = false
-    // The start of the last backtick run of each length, from the first scan that found no closer.
+    // The start of the last backtick run of each length, found on first use.
     let lastRuns: Map<number, number> | undefined
     // Links cannot nest: a link opener before the opener of the last link is inactive.
     let linkEnd = -1
     // Open inline island labels.
     let islands = 0
     // A literal autolink candidate up to this index is inside a domain already rejected.
-    let rejectedWww = -1
+    let rejectedDomain = -1
     const text = (value: string, literal = false): RawText => {
       const node: RawText = literal ? { _tag: "Text", value, literal } : { _tag: "Text", value }
       hasLiteral ||= literal
@@ -1511,12 +1505,17 @@ export const parse = (
 
     const codeSpan = () => {
       const ticks = match(/^`+/)?.[0] ?? ""
-      // No run of this length ahead means no closer, so only scans that consume a code span remain.
-      if (lastRuns !== undefined && (lastRuns.get(ticks.length) ?? -1) < pos) {
+      if (lastRuns === undefined) {
+        lastRuns = new Map()
+        for (const run of subject.matchAll(/`+/g)) {
+          lastRuns.set(run[0].length, run.index)
+        }
+      }
+      // Without a run of this length ahead there is no closer, so every scan below finds one.
+      if ((lastRuns.get(ticks.length) ?? -1) < pos) {
         text(ticks)
         return
       }
-      const runs = new Map<number, number>()
       const closing = /`+/g
       closing.lastIndex = pos
       for (
@@ -1525,7 +1524,6 @@ export const parse = (
         found = closing.exec(subject)
       ) {
         if (found[0].length !== ticks.length) {
-          runs.set(found[0].length, found.index)
           continue
         }
         const value = subject.slice(pos, found.index).replace(/\n/g, " ")
@@ -1537,7 +1535,6 @@ export const parse = (
         pos = closing.lastIndex
         return
       }
-      lastRuns = runs
       text(ticks)
     }
     const angle = () => {
@@ -1566,20 +1563,26 @@ export const parse = (
         })
         return
       }
-      // Skips the tag regex when the terminator isn't ahead, as it would scan to the end.
-      const unterminated = subject[pos + 1] === "?"
-        ? seekInstruction(pos + 2) === -1
+      // Comments, processing instructions, CDATA and declarations end at their first terminator.
+      const through = (terminator: string, from: number) => {
+        const found = seek(terminator, from)
+        return found === -1 ? undefined : subject.slice(pos, found + terminator.length)
+      }
+      const html = subject[pos + 1] === "?"
+        ? through("?>", pos + 2)
         : subject[pos + 1] !== "!"
-        ? false
+        ? match(reHtmlTag)?.[0]
         : subject.startsWith("--", pos + 2)
-        ? seekComment(pos + 2) === -1
+        ? through("-->", pos + 2)
         : subject.startsWith("[CDATA[", pos + 2)
-        ? seekCdata(pos + 9) === -1
-        : seekDeclaration(pos + 2) === -1
-      const html = unterminated ? null : match(reHtmlTag)
-      if (html !== null) {
+        ? through("]]>", pos + 9)
+        : /[A-Za-z]/.test(subject[pos + 2] ?? "")
+        ? through(">", pos + 2)
+        : undefined
+      if (html !== undefined) {
+        pos = start + html.length
         report("html", lineAt(start), start)
-        text(html[0], true)
+        text(html, true)
         return
       }
       pos++
@@ -1592,30 +1595,28 @@ export const parse = (
       const before = subject[start - scheme.length - 1]
       if (
         (before !== undefined && (www ? !reSpaceOrPunctuation.test(before) : /[A-Za-z]/.test(before))) ||
-        subject[start] === "." || start - 1 <= rejectedWww
+        subject[start] === "." || start - 1 <= rejectedDomain
       ) {
         return false
       }
-      reDomain.lastIndex = start
-      let domain = reDomain.exec(subject)?.[0] ?? ""
+      let domain = execAt(reDomain, start)?.[0] ?? ""
       // Trimming the body's trailing punctuation reaches the domain only when nothing else follows it.
       const trailing = inIsland ? reIslandTrailing : reTrailing
-      trailing.lastIndex = start + domain.length
-      if (trailing.test(subject)) {
+      if (execAt(trailing, start + domain.length) !== null) {
         domain = trimEnd(domain, "._")
       }
-      const parts = (www ? "www." + domain : domain).split(".")
-      if (domain !== "" && parts.slice(-2).every((part) => !part.includes("_"))) {
+      // The last two segments, where `www` has no `_`.
+      const tail = domain.lastIndexOf(".", domain.lastIndexOf(".") - 1)
+      if (domain !== "" && !domain.includes("_", tail + 1)) {
         return true
       }
       // A `www.` up to the second-to-last dot has the same last two segments.
-      rejectedWww = start + domain.lastIndexOf(".", domain.lastIndexOf(".") - 1)
+      rejectedDomain = start + tail
       return false
     }
     const literalAutolink = () => {
       const inIsland = islands > 0
-      reScheme.lastIndex = pos
-      const scheme = reScheme.exec(subject)?.[0] ?? ""
+      const scheme = execAt(reScheme, pos)?.[0] ?? ""
       const start = pos + scheme.length
       if (!validDomain(scheme, start, inIsland)) {
         pos = start
@@ -1633,9 +1634,7 @@ export const parse = (
           }
         }
       } else {
-        reAutolinkBody.lastIndex = start
-        reAutolinkBody.test(subject)
-        end = reAutolinkBody.lastIndex
+        end = start + execAt(reAutolinkBody, start)![0].length
       }
       let opens = 0
       let closes = 0
@@ -1673,8 +1672,7 @@ export const parse = (
       literalLinks.add(link)
     }
     const string = () => {
-      reText.lastIndex = pos
-      let value = reText.exec(subject)?.[0]
+      let value = execAt(reText, pos)?.[0]
       if (value === undefined) {
         literalAutolink()
         return
