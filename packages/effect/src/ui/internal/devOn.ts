@@ -5,7 +5,21 @@ import { checkChildPaths, checkContentPaths, checkFallbackPaths, childName, type
 import * as queryCore from "./queryCore.ts"
 import { InterruptedByRemount } from "./remount.ts"
 
-export const dev: boolean = true
+declare const process: {
+  readonly env: Record<string, string | undefined>
+}
+
+/**
+ * Off when `NODE_ENV` is `production`. Bundlers only replace the bare
+ * `process.env.NODE_ENV`, and a browser without `process` stays on.
+ */
+export const dev: boolean = (() => {
+  try {
+    return process.env.NODE_ENV !== "production"
+  } catch {
+    return true
+  }
+})()
 
 export const checkKeys = (
   path: string,

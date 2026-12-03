@@ -53,6 +53,21 @@
  * but in dev Vite sets `BASE_URL` to the URL's path, such as `"/static/"`,
  * and routes use that path as their base.
  *
+ * **Development mode**
+ *
+ * By default `effect/ui` checks each view for mistakes, such as two
+ * siblings with one key, and fails the instance that makes one. In the
+ * browser it also runs the hot-reload runtime, which keeps each root's
+ * state across a reload. Both are off when `NODE_ENV` is `production`, or
+ * when `effect` resolves with the `production` import condition. Only the
+ * condition drops their code from a bundle. Vite and webpack set it for
+ * production client builds. Node, esbuild and Bun need it passed, as in
+ * `node -C production` or `--conditions=production`.
+ *
+ * The server build leaves `effect` to Node, so start the built server with
+ * `NODE_ENV=production` to render what the production client renders.
+ * `vite build` sets it for the prerender.
+ *
  * **Gotchas**
  *
  * Every prerendered page is filled from the root `index.html`. With a
