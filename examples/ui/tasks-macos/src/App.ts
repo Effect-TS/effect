@@ -219,6 +219,7 @@ export const App = Native.component({
         scope: Scope.Inbox(),
         filter: "All",
         open: id,
+        draft: "",
         created: (n) => n + 1
       })
     },
@@ -256,7 +257,7 @@ export const App = Native.component({
           updateNote(notes, open, (n) => ({
             ...n,
             tasks: [...n.tasks, {
-              id: `${open}-${$.model.created}`,
+              id: `task-${$.model.created}`,
               text,
               done: false,
               due: null
