@@ -80,7 +80,7 @@
  * if (!/<div class="fill"[^>]* style="[^"]*width:40%"/.test(html)) throw new Error("the indicator isn't 40% wide")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -105,7 +105,7 @@ import { fillValue, indicatorSize, nvdaLabel, percentText, placeInRange } from "
  *   `aria-valuetext` is omitted and `value` shows nothing. Build your own
  *   text, such as `"3 of 5 files"`, in the view from your Model.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -119,7 +119,7 @@ export const ProgressProps = Schema.Struct({
 /**
  * The props of a `Progress`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -129,7 +129,7 @@ export type ProgressProps = typeof ProgressProps.Type
  * Where the task is: `"progressing"` below `max`, `"complete"` at
  * `max`, and `"indeterminate"` while the value is unknown.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -185,7 +185,7 @@ const resolve = (props: ProgressProps) => {
  * width and the root's hidden span are added when the element is built,
  * after everything the consumer chained.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

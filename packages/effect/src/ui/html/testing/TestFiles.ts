@@ -45,7 +45,7 @@
  * }).pipe(Effect.provide(Layer.merge(TestHost.layer(), TestFiles.layer)), Effect.scoped, Effect.runPromise)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Context from "../../../Context.ts"
@@ -56,7 +56,7 @@ import * as HtmlFiles from "../HtmlFiles.ts"
 /**
  * The `TestFiles` service: the fake's control.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -72,7 +72,7 @@ export interface TestFiles {
 /**
  * The `TestFiles` service.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -90,7 +90,7 @@ interface Pending {
 /**
  * Makes a fake picker and its control. `layer` provides a new one per build.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -127,7 +127,7 @@ export const make = (): HtmlFiles.Files & TestFiles => {
 /**
  * Provides a fake `HtmlFiles.Files` with its control, `TestFiles`.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -143,7 +143,7 @@ export const layer: Layer.Layer<TestFiles> = Layer.effectContext(
 /**
  * Settles the pending picks with `files`, as the user choosing them.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
@@ -154,7 +154,7 @@ export const choose = (
 /**
  * Settles the pending picks with no files, as the user dismissing the picker.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
@@ -165,7 +165,7 @@ export const dismiss: Effect.Effect<void, never, TestFiles> = TestFiles.useSync(
 /**
  * Files requested for download, oldest first. No browser download occurs.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */

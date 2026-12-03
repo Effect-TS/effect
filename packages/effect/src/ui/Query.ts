@@ -49,7 +49,7 @@
  * await Effect.runPromise(program) // => ["User 1", "User 1", "User 1", 1]
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Cause from "../Cause.ts"
@@ -88,7 +88,7 @@ import { holdsRedacted, redactAST } from "./internal/schemaRedact.ts"
 /**
  * Identifies a query: a class made by `Service`.
  *
- * @stability unstable
+ * @stability experimental
  * @category type IDs
  * @since 4.2.0
  */
@@ -97,7 +97,7 @@ export const TypeId: TypeId = "~effect/ui/Query"
 /**
  * Identifies a query: a class made by `Service`.
  *
- * @stability unstable
+ * @stability experimental
  * @category type IDs
  * @since 4.2.0
  */
@@ -114,7 +114,7 @@ export type TypeId = "~effect/ui/Query"
  * spelt as a Duration string such as `"500 millis"`: a bare number under 1000
  * is rejected, since `refetchInterval: 5` is a 5 ms poll written by mistake.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -129,7 +129,7 @@ export type RefetchInterval<Args, A, E> =
  * What every query has in common: its name, and the types of its arguments,
  * its result and its error.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -140,7 +140,7 @@ export interface Query<in out Args, in out A, in out E> {
 /**
  * Helper types for `Query`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Query {
@@ -168,7 +168,7 @@ export declare namespace Query {
 /**
  * The arguments of a query.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -178,7 +178,7 @@ export type Args<R> = R extends Query<infer Args, infer _A, infer _E> ? Args
 /**
  * The success value of a query.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -188,7 +188,7 @@ export type Success<R> = R extends Query<infer _Args, infer A, infer _E> ? A
 /**
  * The error of a query.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -199,7 +199,7 @@ export type Error<R> = R extends Query<infer _Args, infer _A, infer E> ? E
  * The `AsyncResult` read by `peek` or emitted by `changes`. For infinite queries,
  * the success value is a page array; components use `Component.InfiniteData<R>`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -213,7 +213,7 @@ export type Result<R> = AsyncResult.AsyncResult<Success<R>, Error<R>>
  * A `Context.Service` holding the query's fetcher. Attach one with `toLayer`;
  * static methods look up the cache and require the query when they may fetch.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -345,7 +345,7 @@ export interface Service<
 /**
  * Helper types for `Service`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Service {
@@ -479,7 +479,7 @@ export declare namespace Service {
  * await Effect.runPromise(GetUserName.get({ id: "1" }).pipe(Effect.provide(layer))) // => "user-1"
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -722,7 +722,7 @@ const fetcherOf = (
 /**
  * Identifies an infinite query: a class made by `InfiniteService`.
  *
- * @stability unstable
+ * @stability experimental
  * @category type IDs
  * @since 4.2.0
  */
@@ -731,7 +731,7 @@ export const InfiniteTypeId: InfiniteTypeId = "~effect/ui/Query/Infinite"
 /**
  * Identifies an infinite query: a class made by `InfiniteService`.
  *
- * @stability unstable
+ * @stability experimental
  * @category type IDs
  * @since 4.2.0
  */
@@ -742,7 +742,7 @@ export type InfiniteTypeId = "~effect/ui/Query/Infinite"
  * array. Its result is the page array, so `peek`, `changes` and `get`
  * return the pages, and a patch maps them one page at a time.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -755,7 +755,7 @@ export interface InfiniteQuery<in out Args, in out Page, in out Item, in out E>
 /**
  * Helper types for `InfiniteQuery`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace InfiniteQuery {
@@ -810,7 +810,7 @@ export declare namespace InfiniteQuery {
  *   The next load more, or the next refetch from page 1, clears it, and so
  *   does the last watcher leaving.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -824,7 +824,7 @@ export type More<E> =
  * What an infinite query's `loadMore` resolves with: every page held once the
  * load ended, and whether there is a next one.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -843,7 +843,7 @@ export interface LoadedMore<Page> {
  * The fetcher returns one page; `get` returns the page array. It has the
  * statics of a query, except `set`, and adds `loadMore`, `reset` and `items`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1063,7 +1063,7 @@ export interface InfiniteService<
  * await Effect.runPromise(program) // => [["message 0", "message 1"], true]
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -1214,7 +1214,7 @@ export const infiniteItems = (
  * has the statics of a query except `set`, since the stream is the entry's
  * only writer.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1407,7 +1407,7 @@ export interface StreamService<
  * await Effect.runPromise(program) // => ["Draft", "Final"]
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -1466,7 +1466,7 @@ export const StreamService: <Self>() => <
  * A declared invalidation tag. A tag is a plain name, so two
  * `Query.Tag("users")` calls are one tag.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1483,7 +1483,7 @@ export interface Tag {
  * Use to invalidate several queries together, such as everything that shows a
  * user, without naming each query where the invalidation happens.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -1492,7 +1492,7 @@ export const Tag = (name: string): Tag => ({ _tag: "Tag", name })
 /**
  * One entry of a query, as an invalidation target. Built by a query's `entry`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1505,7 +1505,7 @@ export interface EntryTarget<R extends Query.Any = Query.Any> {
 /**
  * What a run invalidates: a whole query, one entry or a tag.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1523,7 +1523,7 @@ export type Target = Query.Any | EntryTarget | Tag
  * stream sends an element. A failure, an interrupt or a defect drops it at
  * once.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1547,7 +1547,7 @@ export type Patch<R extends Query.Any = Query.Any> =
  * A write of a run's result into one entry, built by a query's `set`. A
  * Command's `writes` is the only place one is used.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1585,7 +1585,7 @@ export interface Write<R extends Query.Any = Query.Any> {
  * Query.applyPatches(patches, GetCount, { id: "b" }, 1) // => 1
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category utils
  * @since 4.2.0
  */
@@ -1640,7 +1640,7 @@ export const applyPatches = <R extends Query.Any>(
  * Query.invalidatesEntry({ invalidates: [GetUser.entry({ id: "1" })] }, GetUser, { id: "2" }) // => false
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category utils
  * @since 4.2.0
  */
@@ -1681,7 +1681,7 @@ export const invalidatesEntry = <R extends Query.Any>(
  *
  * It is also the `trigger` attribute of the fetch's span.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1700,7 +1700,7 @@ export type Trigger =
  * A boolean a host reports, with a synchronous getter and a listener. It is
  * state, not a pulse: the cache reads the level as well as its edges.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1722,7 +1722,7 @@ export interface Signal {
  * meanwhile. While it's false, intervals don't fire. The cache reads it once,
  * when it's built. A custom host can provide it with `makeSignal`.
  *
- * @stability unstable
+ * @stability experimental
  * @category references
  * @since 4.2.0
  */
@@ -1741,7 +1741,7 @@ export const Visibility: Context.Reference<Signal> = queryCore.Visibility
  * reads it once, when it's built. A custom host can provide it with
  * `makeSignal`.
  *
- * @stability unstable
+ * @stability experimental
  * @category references
  * @since 4.2.0
  */
@@ -1752,7 +1752,7 @@ export const Connectivity: Context.Reference<Signal> = queryCore.Connectivity
  * definition wins: it pins the Schemas, the stale and idle times, the interval
  * and the tags.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1765,7 +1765,7 @@ export class DuplicateName extends Data.TaggedClass("DuplicateName")<{
  * A function-form `refetchInterval` threw. The entry has no interval until
  * its next settle. `error` is what was thrown.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1780,7 +1780,7 @@ export class IntervalThrew extends Data.TaggedClass("IntervalThrew")<{
  * A function-form `refetchInterval` returned zero, a negative, or a bare
  * number under 1000. The entry has no interval until its next settle.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1794,7 +1794,7 @@ export class IntervalInvalid extends Data.TaggedClass("IntervalInvalid")<{
  * One entry's fetch was restarted 10 times in a row with no settle between.
  * Nothing changes; it's reported once per streak.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1809,7 +1809,7 @@ export class FetchRestarted extends Data.TaggedClass("FetchRestarted")<{
  * equal to one the walk already used. Nothing changes; it's reported once per
  * walk.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1823,7 +1823,7 @@ export class PageRepeated extends Data.TaggedClass("PageRepeated")<{
  * A page of a list holds two items with one `key`. The first survives in
  * `items`. A duplicate across two pages is left out without a report.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1837,7 +1837,7 @@ export class DuplicateKeyInPage extends Data.TaggedClass("DuplicateKeyInPage")<{
  * A patch made a value the query's `success` Schema rejects, the first time it
  * was applied. The value is used as is.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1874,7 +1874,7 @@ export class PatchInvalid extends Data.TaggedClass("PatchInvalid")<{
  * give the query a `success` Schema that encodes the value. A value the Schema
  * can't encode is not checked.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1889,7 +1889,7 @@ export class PatchMutated extends Data.TaggedClass("PatchMutated")<{
  * A run wrote an entry that existed when it started and that neither its
  * `invalidates` nor a patch covers. The write applies.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1904,7 +1904,7 @@ export class UncoveredWrite extends Data.TaggedClass("UncoveredWrite")<{
  * A query's own `invalidate` was called on a per-request server cache, where
  * an entry settles once. Nothing changes.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1917,7 +1917,7 @@ export class InvalidateIgnored extends Data.TaggedClass("InvalidateIgnored")<{
  * An entry failed to encode when the server cache was serialised. It is left
  * out, and the client fetches it.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1931,7 +1931,7 @@ export class EncodeFailed extends Data.TaggedClass("EncodeFailed")<{
  * The serialised cache the client hydrates from isn't the expected shape. It
  * is ignored whole.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1944,7 +1944,7 @@ export class HydrationMalformed extends Data.TaggedClass("HydrationMalformed")<{
  * registered. The entry is cold. `logKey` is there only when the arguments
  * decoded.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1960,7 +1960,7 @@ export class HydrationDecodeFailed extends Data.TaggedClass("HydrationDecodeFail
  * A query declared `reactivityKeys` in a cache built without
  * `Reactivity.Reactivity`. Reported once per query; nothing registers.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -1978,7 +1978,7 @@ export class ReactivityMissing extends Data.TaggedClass("ReactivityMissing")<{
  * built with every `Schema.Redacted` argument redacted. It never carries a
  * value or the key itself.
  *
- * @stability unstable
+ * @stability experimental
  * @category problems
  * @since 4.2.0
  */
@@ -2001,7 +2001,7 @@ export type Problem =
 /**
  * Helper types for `Problem`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Problem {
@@ -2032,7 +2032,7 @@ export declare namespace Problem {
  * Every check runs in every build. The cache reads the sink once, when it's
  * built, and swallows anything the sink throws.
  *
- * @stability unstable
+ * @stability experimental
  * @category references
  * @since 4.2.0
  */
@@ -2041,7 +2041,7 @@ export const Problems: Context.Reference<(problem: Problem.Any) => void> = query
 /**
  * The cache service used by queries.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -2071,7 +2071,7 @@ export class Cache extends Context.Service<Cache, {
  *
  * Throws on a negative `idleTimeToLive`.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -2446,7 +2446,7 @@ const argsEncoder = (ast: SchemaAST.AST): (args: unknown) => unknown => {
 /**
  * A `Signal` whose value can be changed with `set`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2501,7 +2501,7 @@ export interface SettableSignal extends Signal {
  * )
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

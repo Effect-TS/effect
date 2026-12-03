@@ -254,7 +254,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -294,7 +294,7 @@ import { frameOf, settling, statusOf, transitionAttrs } from "./internal/transit
  * How a dialog limits the page behind it: `true` for a modal, `"trap-focus"`
  * to keep focus inside but leave the page usable, `false` for neither.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -306,7 +306,7 @@ export const DialogModal = Schema.Union([
 /**
  * How a dialog limits the page behind it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -316,7 +316,7 @@ export type DialogModal = typeof DialogModal.Type
  * How the user opened or closed a dialog. `keyboard` covers Enter and Space
  * on a button and Escape.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -330,7 +330,7 @@ export const DialogInteraction = Schema.Literals([
 /**
  * How the user opened or closed a dialog.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -375,7 +375,7 @@ export type DialogInteraction = typeof DialogInteraction.Type
  *   layer, and makes it non-modal, as the module's **In place** describes.
  *   `true` when left out.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -398,7 +398,7 @@ export const DialogProps = Schema.Struct({
 /**
  * The props of a `Dialog`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -410,7 +410,7 @@ export type DialogProps = typeof DialogProps.Type
  * `modal: false`, or a close request from the browser, such as Android's back
  * gesture.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -426,7 +426,7 @@ export const DialogDismissReason = Schema.Literals([
 /**
  * Why a dialog asks to close.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -438,7 +438,7 @@ export type DialogDismissReason = typeof DialogDismissReason.Type
  * with the reason. The consumer decides whether to change `open`. `Settled`
  * reports that the transitions and animations of an open or a close finished.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -451,7 +451,7 @@ export const DialogEvents = UiSchema.TaggedEnum({
 /**
  * What a `Dialog` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -461,7 +461,7 @@ export type DialogEvents = typeof DialogEvents.Type
  * Where a dialog is in its open or close transition: `starting` for the first
  * frame after it opens, `ending` while it closes, and `null` otherwise.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1175,7 +1175,7 @@ const triggerAttrs = <B extends Attributed<B>>(
  * A press on a `DialogTrigger`: the trigger's `id`, if it has one, and how
  * the user pressed it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1188,7 +1188,7 @@ export interface DialogTriggerPress {
  * A `<button>` builder: what `DialogTrigger` accepts as `element`, from the
  * caller's `h.button`, and what it returns.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1203,7 +1203,7 @@ export type DialogTriggerElement<Msg, R = never> = Html.Element<
 /**
  * The props of a `DialogTrigger`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1236,7 +1236,7 @@ export interface DialogTriggerProps {
  * Given `onPress`, a click handler of the caller's own, set on `element` or
  * chained after the call, throws at render: pass the message as `onPress`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -1329,7 +1329,7 @@ export const DialogTrigger = <Msg, R = never>(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

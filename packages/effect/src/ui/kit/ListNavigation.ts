@@ -31,7 +31,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -40,7 +40,7 @@ import type * as Html from "../html/Html.ts"
 /**
  * The axis a list runs along, which decides which arrow keys move through it.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -49,7 +49,7 @@ export const Orientation = Schema.Literals(["horizontal", "vertical"])
 /**
  * The axis a list runs along.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -65,7 +65,7 @@ export type Orientation = typeof Orientation.Type
  * - `"escape"`: return `-1` past either end, so a highlight can clear before
  *   entering the other end on the next press.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -74,7 +74,7 @@ export const Loop = Schema.Literals(["none", "wrap", "escape"])
 /**
  * What `step` and `target` do at the ends of a list.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -83,7 +83,7 @@ export type Loop = typeof Loop.Type
 /**
  * The `KeyboardEvent.key` names for moving forward and backward along an axis.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -95,7 +95,7 @@ export interface ArrowKeys {
 /**
  * The subset of `Html.KeyPayload` that `isKey` inspects.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -117,7 +117,7 @@ export type KeyEvent = Pick<
  *   `"horizontal"`. `false` by default.
  * - `loop`: `"wrap"` by default.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -132,7 +132,7 @@ export interface TargetOptions {
 /**
  * Returns `true` when an item is defined and not disabled.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -144,7 +144,7 @@ export const available = <
  * Returns the `next` and `previous` arrow key names for an `orientation` and
  * reading direction.
  *
- * @stability unstable
+ * @stability experimental
  * @category navigation
  * @since 4.2.0
  */
@@ -164,7 +164,7 @@ export const arrowKeys = (
  * `loop` at the ends. Returns `-1` when `last < 0` or when `loop` is
  * `"escape"` and the step leaves the list.
  *
- * @stability unstable
+ * @stability experimental
  * @category navigation
  * @since 4.2.0
  */
@@ -197,7 +197,7 @@ export const step = (
  * `rtl` is `true` for `"horizontal"`). Returns `-1` when the list is empty
  * (`last < 0`) or when `loop` is `"escape"` and the press leaves the list.
  *
- * @stability unstable
+ * @stability experimental
  * @category navigation
  * @since 4.2.0
  */
@@ -226,7 +226,7 @@ export const target = (
  * Use it in a view or `parts` `keydown` handler with `{ preventDefault: true }`
  * to cancel the browser default only for matching keys.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */

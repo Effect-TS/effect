@@ -163,7 +163,7 @@
  * if (!input[0].includes('value="40"') || !html.includes("--slider-thumb-position:40%")) throw new Error("the thumb isn't at 40")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -207,7 +207,7 @@ type Value = typeof Value.Type
  *   drag goes on with the other thumb; `"none"` stops at it.
  * - `disabled`: disables every input, and the slider emits nothing.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -228,7 +228,7 @@ export const SliderProps = Schema.Struct({
 /**
  * The props of a `Slider`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -239,7 +239,7 @@ export type SliderProps = typeof SliderProps.Type
  * `Committed` reports the value once a drag or a key press is done. `value` is
  * a number when the `value` prop is, and an array otherwise.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -251,7 +251,7 @@ export const SliderEvents = UiSchema.TaggedEnum({
 /**
  * What a `Slider` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -875,7 +875,7 @@ const hidden =
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

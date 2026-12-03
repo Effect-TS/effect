@@ -33,7 +33,7 @@
  * ]
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as Cause from "../Cause.ts"
@@ -49,7 +49,7 @@ subscriptions.load(subscriptionRun.sync)
 /**
  * Identifies a Subscription.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -58,7 +58,7 @@ export const TypeId = "~effect/ui/Subscription" as const
 /**
  * Identifies a Subscription.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -82,7 +82,7 @@ export type TypeId = typeof TypeId
  * ends stays stopped until its key leaves and comes back. Reconnect logic
  * lives in the Stream. `R` joins the component's requirements.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -97,7 +97,7 @@ export interface Subscription<out Msg, out R = never> {
 /**
  * The primitives a Subscription may depend on. They're joined into the key.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -106,7 +106,7 @@ export type Dep = string | number | boolean | null
 /**
  * One dependency or a tuple of them.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -115,7 +115,7 @@ export type Deps = Dep | ReadonlyArray<Dep>
 /**
  * The requirements of a Subscription, or of a union of them.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -146,7 +146,7 @@ export type Requirements<S> = S extends Subscription<infer _Msg, infer R> ? R
  * Subscription.keyOf("page:null") // => "page::null"
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -187,7 +187,7 @@ export const keyOf: (name: string, deps?: Deps) => string = subscriptions.keyOf
  * room.deps // => ["42"]
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -237,7 +237,7 @@ const directState = Symbol.for("effect/ui/Subscription/directState")
  * instance, or a component above it, is a kept child that isn't drawn, so a
  * host's input source can skip it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -268,7 +268,7 @@ export interface DirectControls<State, Msg> {
  * `controls.enter((latest) => ...)` so a listener never closes over stale
  * handlers or Model values.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

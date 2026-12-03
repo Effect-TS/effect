@@ -122,7 +122,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as fs from "node:fs/promises"
@@ -136,7 +136,7 @@ import { pathToFileURL } from "node:url"
 /**
  * The options of `plugin`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -157,7 +157,7 @@ export interface Options {
  * The subset of a Vite plugin that `plugin` returns. It is assignable to
  * Vite's `Plugin` without importing `vite`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -269,7 +269,7 @@ const declaration = [
 /**
  * Creates the Vite plugin.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

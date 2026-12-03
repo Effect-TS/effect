@@ -107,7 +107,7 @@
  * if (!html.includes('aria-label="doing"')) throw new Error("the empty list isn't drawn")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -129,7 +129,7 @@ import * as ListNavigation from "./ListNavigation.ts"
  * - `orientation`: how rows run within a list, `"vertical"` by default or
  *   `"horizontal"`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -142,7 +142,7 @@ export const SortableGroupProps = Schema.Struct({
 /**
  * The props of a `SortableGroup`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -151,7 +151,7 @@ export type SortableGroupProps = typeof SortableGroupProps.Type
 /**
  * A place in a group: a list's `id` and an `index` in it.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -160,7 +160,7 @@ export const SortableGroupPlace = Sortable.Place
 /**
  * A place in a group.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -171,7 +171,7 @@ export type SortableGroupPlace = typeof SortableGroupPlace.Type
  * then into `to.list` at `to.index`. Nothing is emitted when the row lands
  * where it started.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -182,7 +182,7 @@ export const SortableGroupEvents = UiSchema.TaggedEnum({
 /**
  * What a `SortableGroup` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -191,7 +191,7 @@ export type SortableGroupEvents = typeof SortableGroupEvents.Type
 /**
  * The row being moved, its source `from`, and its proposed destination `to`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -206,7 +206,7 @@ export interface SortableGroupMove {
  * proposed destination; afterward, it is the row's current list.
  * `position` is 1-based and `count` includes the moved row.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -250,7 +250,7 @@ const engine = Sortable.make(
  * during a move by handle. The group follows the nearest `DirectionProvider`
  * or, without one, the root's CSS `direction`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

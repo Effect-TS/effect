@@ -41,7 +41,7 @@
  * console.log(HtmlLocator.nameOf(tree, HtmlLocator.getByRole(tree, "textbox"))) // "New todo"
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import { matcher, own } from "../../internal/attrs.ts"
@@ -591,7 +591,7 @@ const levelOf = <N>(reader: Reader<N>, node: N): number | undefined => {
  * hidden and inert elements for inspection; simulated user actions still
  * refuse inert targets.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -660,7 +660,7 @@ const select = <N>(
  * Every element under `root`, `root` included, with role `role` and matching
  * `options`, in document order.
  *
- * @stability unstable
+ * @stability experimental
  * @category queries
  * @since 4.2.0
  */
@@ -681,7 +681,7 @@ export const queryAllByRole: {
  * The one element under `root` with role `role` and matching `options`.
  * Throws when there's none or several, listing the roles and names there are.
  *
- * @stability unstable
+ * @stability experimental
  * @category queries
  * @since 4.2.0
  */
@@ -714,7 +714,7 @@ const describeIndex = <N>(index: Index<N>): string => {
  * and attributes, else `undefined`. `root` is the tree it's in, which decides
  * the role of `header` and `footer`.
  *
- * @stability unstable
+ * @stability experimental
  * @category getters
  * @since 4.2.0
  */
@@ -729,7 +729,7 @@ export const roleOf: {
  * its content for roles named by their content, then `title` and
  * `placeholder`.
  *
- * @stability unstable
+ * @stability experimental
  * @category getters
  * @since 4.2.0
  */
@@ -746,7 +746,7 @@ export const nameOf: {
  * A `Locator` for elements with role `role` and matching `options`, to
  * combine with `Locator.inside` and the other locators.
  *
- * @stability unstable
+ * @stability experimental
  * @category locators
  * @since 4.2.0
  */
@@ -786,7 +786,7 @@ export const role = (
  * console.log(Locator.get(tree, HtmlLocator.label("Zip code")) === tree.children[1]) // true
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category locators
  * @since 4.2.0
  */
@@ -853,7 +853,7 @@ const isLabelable = <N>(reader: Reader<N>, node: N): boolean => {
 /**
  * The elements whose `placeholder` is `text`.
  *
- * @stability unstable
+ * @stability experimental
  * @category locators
  * @since 4.2.0
  */
@@ -875,7 +875,7 @@ export const placeholder = (text: string): Locator.Locator => Locator.attr("plac
  * console.log(HtmlLocator.dialogState(dialog)) // "modal"
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category getters
  * @since 4.2.0
  */
@@ -915,7 +915,7 @@ export const dialogState = (node: unknown): "closed" | "open" | "modal" => {
  * ```
  *
  * @see {@link checked} for a checkbox or radio button
- * @stability unstable
+ * @stability experimental
  * @category getters
  * @since 4.2.0
  */
@@ -948,7 +948,7 @@ export const value = (node: unknown): string | undefined => {
  * ```
  *
  * @see {@link value} for a field's text
- * @stability unstable
+ * @stability experimental
  * @category getters
  * @since 4.2.0
  */
@@ -969,7 +969,7 @@ export const checked = (node: unknown): boolean | undefined => isChecked(readerO
  * console.log(HtmlLocator.popoverState(menu)) // "closed"
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category getters
  * @since 4.2.0
  */
@@ -1066,7 +1066,7 @@ const refuseInert = (step: string, element: globalThis.Element): void => {
  * checkbox or radio button changes and fires `input` and `change`.
  * Throws on an inert element.
  *
- * @stability unstable
+ * @stability experimental
  * @category actions
  * @since 4.2.0
  */
@@ -1079,7 +1079,7 @@ export const click = (element: globalThis.Element): void => {
  * Types into a text field as the user would: replaces its value with `value`
  * and fires `input`, then `change`. Throws on an inert element.
  *
- * @stability unstable
+ * @stability experimental
  * @category actions
  * @since 4.2.0
  */
@@ -1104,7 +1104,7 @@ export const type = (element: globalThis.Element, value: string): void => {
  * Presses `key` on `element`: fires `keydown`, then `keyup`. Throws on an
  * inert element.
  *
- * @stability unstable
+ * @stability experimental
  * @category actions
  * @since 4.2.0
  */
@@ -1138,7 +1138,7 @@ export const keydown = (
  * Submits `form`, or the form `element` belongs to, as pressing Enter in it
  * would. Throws on an inert element.
  *
- * @stability unstable
+ * @stability experimental
  * @category actions
  * @since 4.2.0
  */

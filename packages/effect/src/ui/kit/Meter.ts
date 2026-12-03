@@ -79,7 +79,7 @@
  * if (!/<div class="fill"[^>]* style="[^"]*width:75%"/.test(html)) throw new Error("the indicator isn't 75% wide")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -102,7 +102,7 @@ import { fillValue, indicatorSize, nvdaLabel, percentText, placeInRange } from "
  *   server and in the browser. Build your own text, such as
  *   `"12 of 16 GB"`, in the view from your Model.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -116,7 +116,7 @@ export const MeterProps = Schema.Struct({
 /**
  * The props of a `Meter`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -148,7 +148,7 @@ export type MeterProps = typeof MeterProps.Type
  * width and the root's hidden span are added when the element is built,
  * after everything the consumer chained.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

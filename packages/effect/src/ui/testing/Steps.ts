@@ -31,7 +31,7 @@
  *   a query with no result it would disable, or unacknowledged outputs.
  *   Before any acting step it replaces what `init` produced.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type { Pipeable } from "../../Pipeable.ts"
@@ -51,7 +51,7 @@ import type * as Query from "../Query.ts"
  * waits for the queries in `awaiting`, and under `mode: "queue"` a
  * message also waits for the earlier ones of its group.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -71,7 +71,7 @@ export interface Pending<Msg> {
  * `queries`, at the args it returned when the run resolved. A `queryMany`
  * query has one per awaited key.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -85,7 +85,7 @@ export interface AwaitedQuery {
  * Immutable: every step replaces the cursor's record with a new one. Each
  * kind's record extends it with what that kind can see.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -157,7 +157,7 @@ export interface Record<
  * for the current Model and props, `undefined` when it is disabled. A
  * `queryMany` query's args are its unique args, in order.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -172,7 +172,7 @@ export interface QueryInfo {
  * entry that binds it, the name of what it's bound to, its key, the path the
  * runtime starts it at and the props its binding passes.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -194,7 +194,7 @@ export interface BoundInfo {
  * `Component.childMany` entry lists its keys in order, each a key or an
  * object that also checks its props.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -209,7 +209,7 @@ type SendMessage<Rcv> = unknown extends Rcv ? never : Rcv
  * The query results `given` starts from, by query name: a Success value, a
  * infinite query's page array, or a keyed query's entries.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -228,7 +228,7 @@ type QueryOf<D> = D extends Component.QueryOne<infer R> ? R
  * One key of a `queryMany` query for `loadedMany`: its args and a Success
  * value or a typed failure.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -249,7 +249,7 @@ export type KeyedLoad<R extends Query.Query.Any> =
  * A pending Command's definition, or an issued Command to also match the
  * arguments.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -262,7 +262,7 @@ export type Target =
  * A stream Command's definition, or an issued stream Command: what `next` and
  * `end` take.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -280,7 +280,7 @@ type AnyComponent =
  * The type of `current.component` in a test. Preserves a headless component's
  * type so the record does not expose a `view` it cannot render.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -334,7 +334,7 @@ export type RecordComponent<C extends AnyComponent> = C extends Component.Headle
  * }).pipe(Effect.scoped, Effect.runSync)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -639,7 +639,7 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
 /**
  * Helper types for `Steps`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Steps {
@@ -647,7 +647,7 @@ export declare namespace Steps {
    * A cursor over any component, of any kind of test, for steps shared
    * across components and kinds.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */

@@ -142,7 +142,7 @@
  * if (!/<button[^>]* role="menuitem"[^>]*>Edit</.test(html)) throw new Error("the trigger isn't a menubar item")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -181,7 +181,7 @@ import * as ListNavigation from "./ListNavigation.ts"
  * - `loopFocus`: the arrow keys wrap from the last trigger to the first.
  *   True when left out.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -195,7 +195,7 @@ export const MenubarProps = Schema.Struct({
 /**
  * The props of a `Menubar`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -319,7 +319,7 @@ const TrackMenubar = Mount.makeStream(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

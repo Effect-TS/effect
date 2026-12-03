@@ -125,7 +125,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -148,7 +148,7 @@ import * as ListNavigation from "./ListNavigation.ts"
 /**
  * The direction a toolbar's items run in, which picks its arrow keys.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -157,7 +157,7 @@ export const ToolbarOrientation = Schema.Literals(["horizontal", "vertical"])
 /**
  * The direction a toolbar's items run in.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -176,7 +176,7 @@ export type ToolbarOrientation = typeof ToolbarOrientation.Type
  * - `group`: the `value` of the entry in `groups` whose `group` part is drawn
  *   around the item, so a disabled group disables it.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -190,7 +190,7 @@ export const ToolbarItem = Schema.Struct({
 /**
  * One item of a toolbar.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -200,7 +200,7 @@ export type ToolbarItem = typeof ToolbarItem.Type
  * One group of a toolbar: the `value` its `group` part is drawn with, and
  * whether it disables the items inside.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -212,7 +212,7 @@ export const ToolbarGroup = Schema.Struct({
 /**
  * One group of a toolbar.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -232,7 +232,7 @@ export type ToolbarGroup = typeof ToolbarGroup.Type
  * - `loopFocus`: the arrow keys wrap from the last item to the first and
  *   back. On by default.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -247,7 +247,7 @@ export const ToolbarProps = Schema.Struct({
 /**
  * The props of a `Toolbar`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -417,7 +417,7 @@ const moveTo = ($: ToolbarUpdate, target: ToolbarItem) =>
  * or `Select` its `orientation`. It follows the nearest
  * `DirectionProvider` above it or, without one, the root's CSS `direction`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
