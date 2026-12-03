@@ -30,11 +30,12 @@ export const fits = (parent: globalThis.Node, node: globalThis.Node): boolean =>
 
 // A copy is the same as building only if building runs nothing but node writes: a custom element's
 // constructor and callbacks would run in another order, a form is registered as it is made, and an
-// audio or video loads its source as it is made, even unconnected, so the private copy would load it
-// once more. Read from the view, as a form's named controls shadow its DOM methods.
-const copies = (view: View.Node<any, any>): boolean =>
-  view._tag !== "Element" ||
-  !isCustomTag(view.tag) && !/^(?:form|audio|video)$/i.test(view.tag) && view.children.every(copies)
+// audio or video loads its source as it is made, even unconnected, so the copy would load it once more.
+const copier: Kernel.Copier<globalThis.Node> = {
+  copies: (tag) => !isCustomTag(tag) && !/^(?:form|audio|video)$/i.test(tag),
+  clone: (node) => node.cloneNode(true),
+  firstOf: (node) => node.firstChild!
+}
 
 /** @internal */
 export const attributeOf = (
@@ -834,8 +835,7 @@ export const makeHost = (
       return element
     },
     form,
-    clone: (node, view) => view && !copies(view) ? undefined : node.cloneNode(true),
-    firstOf: (node) => node.firstChild!,
+    copier,
     createText: (text) => document.createTextNode(text),
     setText(node, text) {
       ;(node as globalThis.Text).data = text
@@ -984,30 +984,17 @@ export const makeHost = (
       if (eventOptions.dragstart !== undefined) listen("dragend")
     },
     insert(parent: Node, node, before) {
-      // Most inserted nodes are new, so `isConnected` is read once for them.
+      // A connected node moves, within its parent or to another: it keeps its state and focus.
       if (node.isConnected) {
-        // A connected node moves, within its parent or to another: it keeps its state and focus.
-        if (parent.isConnected) {
-          // A form control named `moveBefore` shadows the method.
-          if (typeof parent.moveBefore === "function") {
-            parent.moveBefore(node, before)
-            return
-          }
-          const focused = activeIn(node)
-          parent.insertBefore(node, before)
-          // Do not override focus set by a blur handler.
-          if (
-            document.activeElement === document.body && node.contains(focused)
-          ) {
-            focused!.focus({ preventScroll: true })
-          }
-          return
-        }
-        // One moved into a new element, as one wrapped around it, takes its focus back once that element is in.
+        // A form control named `moveBefore` shadows the method.
+        if (parent.isConnected && typeof parent.moveBefore === "function") return parent.moveBefore(node, before)
+        // Otherwise it takes its focus back once it is in again, as one moved into a new element is once
+        // that element is in.
         const focused = activeIn(node)
         if (node.contains(focused)) refocus = focused!
       }
       parent.insertBefore(node, before)
+      // Do not override focus set by a blur handler.
       if (refocus?.isConnected) {
         if (document.activeElement === document.body) refocus.focus({ preventScroll: true })
         refocus = undefined

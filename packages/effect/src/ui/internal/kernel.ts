@@ -58,13 +58,7 @@ export interface Host<N = any> {
     | undefined
   readonly setProp: (node: N, name: string, value: unknown) => void
   readonly made?: ((node: N, inst: Instance) => void) | undefined
-  /**
-   * A deep copy of `node`. Given the `view` that built it, none if a copy is not the same as building another
-   * like it: see `same`.
-   */
-  readonly clone?: ((node: N, view?: View.Node<any, any>) => N | undefined) | undefined
-  /** With `clone`: a node's first child. */
-  readonly firstOf?: ((node: N) => N) | undefined
+  readonly copier?: Copier<N> | undefined
   readonly form?: ((node: N) => void) | undefined
   readonly setEvents: (node: N, record: Rec, first: boolean) => void
   readonly insert: (parent: N, node: N, before: N | null) => void
@@ -85,6 +79,20 @@ export interface Host<N = any> {
   readonly server?: Server | undefined
   readonly inert?: boolean | undefined
   readonly skipped?: ((path: string) => void) | undefined
+}
+
+/**
+ * How a host copies nodes, so a list can make items from a copy of one built alike: see `alike`.
+ *
+ * @internal
+ */
+export interface Copier<N = any> {
+  /** Whether building an element of `tag` runs nothing but node writes, so a copy of one can stand in for it. */
+  readonly copies: (tag: string) => boolean
+  /** A deep copy of `node`. */
+  readonly clone: (node: N) => N
+  /** The first child of `node`, a copy, to fill in its kids. */
+  readonly firstOf: (node: N) => N
 }
 
 /** @internal */
@@ -1383,9 +1391,7 @@ export const place = (
   if (rec.node !== undefined) host.insert(parent, rec.node, before)
   else if (rec.kids === undefined) {
     place(host, parent, rec.inst.rendered!, before)
-  } else {for (let index = 0; index < rec.kids.length; index++) {
-      place(host, parent, rec.kids[index]!, before)
-    }}
+  } else for (const kid of rec.kids) place(host, parent, kid, before)
 }
 
 // Released first: a bound child it places keeps its nodes until the flush ends, for a placement later in the flush.
@@ -1399,25 +1405,16 @@ const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
 const removeAll = (inst: Instance, parent: unknown, olds: ReadonlyArray<Rec>): void => {
   const host = inst.tree.host
   const from = boundReleases
-  for (let index = 0; index < olds.length; index++) {
-    release(inst, olds[index]!)
-  }
-  if (host.clear !== undefined && boundReleases === from) {
-    host.clear(parent)
-  } else {
-    for (let index = 0; index < olds.length; index++) {
-      unplace(host, parent, olds[index]!)
-    }
-  }
+  for (const old of olds) release(inst, old)
+  if (host.clear !== undefined && boundReleases === from) host.clear(parent)
+  else for (const old of olds) unplace(host, parent, old)
 }
 
 /** @internal */
 export const nodesOf = (rec: Rec, out: Array<unknown>): Array<unknown> => {
   if (rec.node !== undefined) out.push(rec.node)
   else if (rec.kids === undefined) nodesOf(rec.inst.rendered!, out)
-  else {for (let index = 0; index < rec.kids.length; index++) {
-      nodesOf(rec.kids[index]!, out)
-    }}
+  else for (const kid of rec.kids) nodesOf(kid, out)
   return out
 }
 
@@ -1572,7 +1569,7 @@ const refresh = (receiver: Instance, placed: Placed): void => {
   const declarer = receiver.parent!
   const host = receiver.tree.host
   const olds = rec.kids!
-  const after = host.nextOf(nodesOf(rec, []).at(-1))
+  const after = host.nextOf(nodesOf(olds[olds.length - 1]!, []).at(-1))
   const outer = slot
   const fallbacks = shown
   slot = receiver.path + "/" + slotSegment(view.name)
@@ -1624,19 +1621,25 @@ const setProps = (
 // Copying repeated shapes. A list's items, such as a table's rows, are mostly built from one shape. Making,
 // filling and inserting each of their nodes costs more than a deep copy of a finished item and setting its
 // texts, but taking the copy to make them from costs about as much as building one. So while a list's new items
-// are created in order, an item followed by more than `copied` items alike it is copied by the host as it is
-// built, before it is inserted, and the items alike it after it are made from that copy.
-// `same` keeps to shapes whose building runs nothing but the host's node writes: equal tags and attributes, and
-// no properties, mounts or headless layers. The host's `clone` refuses the rest, such as custom elements.
+// are created in order, an item followed by more than `copied` items alike is copied as it is built, before
+// it is inserted, and the items alike after it are filled in from copies of that copy.
+// The whole decision is here: an item is copied when the host has a `Copier` (hydration's host has none, as
+// it adopts the server's nodes), and `alike` given that copier holds for it and each of the items after it.
+// That is, every element of theirs is `writesOnly` and of a tag the copier `copies`, so a copy is the same as
+// building. The copier is read once per list: a swap by hydration while a list is built is undone before its
+// next item, but for hydration's end, which only adds one.
 
 const copied = 4
 
-/** Whether `b` builds the same nodes as `a` but for its texts, and builds only nodes and attributes. */
-const same = (a: View.Node<any, any>, b: View.Node<any, any>): boolean => {
+/**
+ * Whether `a` and `b` build the same nodes but for their texts, by building only writes: equal tags and
+ * attributes, and `writesOnly`. Given the host's `copier`, also whether it copies each of their tags.
+ */
+const alike = (a: View.Node<any, any>, b: View.Node<any, any>, copier?: Copier): boolean => {
   if (a._tag !== "Element" || b._tag !== "Element") return a._tag === "Text" && b._tag === "Text"
   if (
-    a.tag !== b.tag || a.children.length !== b.children.length ||
-    b.props !== View.noFields || b.mount !== undefined || b.owned?.length
+    a.tag !== b.tag || a.children.length !== b.children.length || !writesOnly(a) || !writesOnly(b) ||
+    copier !== undefined && !copier.copies(a.tag)
   ) return false
   // In write order: two names, such as `TITLE` and `title`, may set one attribute, and the later write wins.
   const names = Object.keys(b.attrs)
@@ -1646,37 +1649,40 @@ const same = (a: View.Node<any, any>, b: View.Node<any, any>): boolean => {
   }
   if (index !== names.length) return false
   for (let index = 0; index < a.children.length; index++) {
-    if (!same(a.children[index]!, b.children[index]!)) return false
+    if (!alike(a.children[index]!, b.children[index]!, copier)) return false
   }
   return true
 }
 
-/** Creates new items of `views`, up to `last`, under `parent`: by index and in order, copying repeated shapes. */
+/** Whether building `view` runs nothing but node writes: no properties, mounts or headless layers. */
+const writesOnly = (view: View.Element<any, any>): boolean =>
+  view.props === View.noFields && view.mount === undefined && !view.owned?.length
+
+/** Creates the new items of `views`, up to `last`, under `parent`: by index and in order, copying repeated shapes. */
 const creator = (
   inst: Instance,
   parent: unknown,
   views: ReadonlyArray<View.Node<any, any>>,
   last: number
-) => {
-  const host = inst.tree.host
+): (index: number) => Rec => {
+  const copier = inst.tree.host.copier
   // The items before `scanned` are known not to start a run worth a copy.
   let scanned = 0
-  // The item kept, and a copy of it as it was built.
-  let kept!: View.Node<any, any>
+  // The item copied, and the copy of its nodes as built.
+  let kept: View.Node<any, any> | undefined
   let copy: unknown
-  return (index: number): Rec => {
+  return (index) => {
     const view = views[index]!
-    // The scan checked the kept item against those after it, so `same` checks only the items copied.
-    // Hydration may take `clone` away meanwhile, and then the item is built.
-    if (copy !== undefined && same(kept, view)) return create(inst, view, parent, host.clone?.(copy))
-    copy = undefined
+    // Only a host with a copier keeps an item, below.
+    if (kept !== undefined && alike(kept, view)) return create(inst, view, parent, copier!.clone(copy))
+    kept = undefined
     const rec = create(inst, view, parent)
-    if (index >= scanned) {
+    if (copier !== undefined && index >= scanned) {
       scanned = index + 1
-      while (scanned <= last && scanned - index <= copied && same(views[scanned]!, view)) scanned++
+      while (scanned <= last && scanned - index <= copied && alike(view, views[scanned]!, copier)) scanned++
       if (scanned - index > copied) {
         kept = view
-        copy = host.clone?.(rec.node, view)
+        copy = copier.clone(rec.node)
       }
     }
     return rec
@@ -1706,7 +1712,7 @@ export const create = (
   inst: Instance,
   view: View.Node<any, any>,
   parent?: unknown,
-  // In a copy: the node of the copy that `view` takes, in place of a new one.
+  // In a copy made by `creator`: the node of the copy that `view` takes, in place of a new one.
   copy?: unknown
 ): Rec => {
   const host = inst.tree.host
@@ -1722,7 +1728,7 @@ export const create = (
       const views = view.children
       if (dev && views.length > 1) checkKeys(inst.path, views)
       // A copy's kids are in place.
-      const kids = createKids(inst, node, views, copy && host.firstOf!(node))
+      const kids = createKids(inst, node, views, copy && host.copier!.firstOf(node))
       if (view.props !== View.noFields) setProps(host, node, view.props)
       host.made?.(node, inst)
       const rec = new Rec(view, node, kids, inst)
@@ -2057,8 +2063,7 @@ const patchList = (
   }
   if (out === olds) {
     if (start > end) return out
-    out = new Array(views.length)
-    for (let index = 0; index < start; index++) out[index] = olds[index]!
+    out = olds.slice(0, start)
   }
   while (
     start <= oldEnd && start <= end &&
