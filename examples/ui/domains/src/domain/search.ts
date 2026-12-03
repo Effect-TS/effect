@@ -1,5 +1,5 @@
-import { type Domain, labelOf, type SearchUnavailable } from "#domain/Domain"
 import { AsyncResult } from "effect/reactivity"
+import { type Domain, labelOf, type SearchUnavailable } from "./Domain.ts"
 
 export type DomainsResult = AsyncResult.AsyncResult<
   ReadonlyArray<Domain>,

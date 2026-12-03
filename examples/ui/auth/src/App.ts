@@ -1,11 +1,15 @@
-import { Session } from "#domain/Session"
 import { Console, Effect, Option, Schema } from "effect"
 import { Command, Component, Head, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { SessionStore } from "./auth/services/SessionStore.ts"
-import { LoggedIn } from "./LoggedIn.ts"
-import { LoggedOut } from "./LoggedOut.ts"
+import { LoggedInLayout } from "./components/LoggedInLayout.ts"
+import { Session } from "./domain/Session.ts"
+import { DashboardPage } from "./pages/dashboard/DashboardPage.ts"
+import { HomePage } from "./pages/HomePage.ts"
+import { LoginPage } from "./pages/login/LoginPage.ts"
+import { NotFound } from "./pages/NotFound.ts"
+import { SettingsPage } from "./pages/settings/SettingsPage.ts"
 import { AppRoute, LoggedInRoute, LoggedOutRoute } from "./routes.ts"
+import { SessionStore } from "./session/SessionStore.ts"
 
 export const AppModel = UiSchema.TaggedEnum({
   LoggedOut: { route: LoggedOutRoute },
@@ -178,17 +182,43 @@ export const AppNoDeps = Html.component({
       .children(
         AppModel.match(model, {
           LoggedOut: ({ route }) =>
-            LoggedOut(h, {
-              props: { route },
-              onEmit: {
-                SignedIn: ({ session }) => AppMessage.SignedIn({ session })
-              }
-            }),
+            h.div
+              .class("py-8")
+              .children(
+                LoggedOutRoute.match(route, {
+                  Home: () => HomePage(h),
+                  Login: () =>
+                    LoginPage(h, {
+                      onEmit: {
+                        SignedIn: ({ session }) =>
+                          AppMessage.SignedIn({ session })
+                      }
+                    }),
+                  NotFound: (route) =>
+                    NotFound(h, {
+                      path: route.params["*"],
+                      backHref: LoggedOutRoute.Home.href(),
+                      backText: "Go Home"
+                    })
+                })
+              ),
           LoggedIn: ({ route, session }) =>
-            LoggedIn(h, {
-              props: { route, session },
-              onEmit: { SignedOut: () => AppMessage.SignedOut() }
-            })
+            LoggedInLayout(h, { route, session }).children(
+              LoggedInRoute.match(route, {
+                Dashboard: () => DashboardPage(h, session),
+                Settings: () =>
+                  SettingsPage(h, {
+                    session,
+                    onSignOut: AppMessage.SignedOut()
+                  }),
+                NotFound: (route) =>
+                  NotFound(h, {
+                    path: route.params["*"],
+                    backHref: LoggedInRoute.Dashboard.href(),
+                    backText: "Go to Dashboard"
+                  })
+              })
+            )
         })
       )
 })

@@ -1,4 +1,3 @@
-import { Domain, DomainSearch, SearchUnavailable } from "#domain/Domain"
 import { Schema } from "effect"
 import {
   HttpApi,
@@ -6,6 +5,7 @@ import {
   HttpApiGroup,
   HttpApiSchema
 } from "effect/http-api"
+import { Domain, DomainSearch, SearchUnavailable } from "./Domain.ts"
 
 export class DomainsApi extends HttpApi.make("domains").add(
   HttpApiGroup.make("domains").add(

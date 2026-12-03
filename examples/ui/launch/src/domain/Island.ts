@@ -1,5 +1,5 @@
 import { DateTime, Schema, Struct } from "effect"
-import { ScenarioName } from "../diagram/scenarios.ts"
+import { ScenarioName } from "./scenarios.ts"
 import { Snippets } from "./Snippet.ts"
 
 const Code = Schema.Literals(Struct.keys(Snippets.fields))

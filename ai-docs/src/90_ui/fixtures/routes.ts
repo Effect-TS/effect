@@ -1,6 +1,6 @@
-import { NoteSort } from "#domain/Note"
 import { Effect, Schema } from "effect"
 import { Route } from "effect/ui"
+import { NoteSort } from "./domain/Note.ts"
 
 // A route union is a `Schema.TaggedUnion` with a parser and a printer that
 // agree. Params and search are decoded through their Schemas, and `/*` is the

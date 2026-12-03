@@ -1,7 +1,7 @@
+import { type Module, modules } from "#domain/KitModules"
 import { Effect, Schema, Stream } from "effect"
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { type Module, modules } from "./components.ts"
 import { tile } from "./tiles.ts"
 
 export { modules }
@@ -34,12 +34,12 @@ const prefersReducedMotion = () =>
 
 const ModuleName = Schema.Literals(modules)
 
-export const KitMessage = UiSchema.TaggedEnum({
+export const ShowcaseMessage = UiSchema.TaggedEnum({
   Ticked: {},
   EnteredTile: { name: ModuleName },
   FinishedHoverPlay: { name: ModuleName }
 })
-type KitMessage = typeof KitMessage.Type
+type ShowcaseMessage = typeof ShowcaseMessage.Type
 
 const KitModel = Schema.Struct({
   step: Schema.Number,
@@ -53,7 +53,7 @@ export const FinishHoverPlay = Command.make(
   { args: { name: ModuleName } },
   ({ name }) =>
     Effect.sleep(`${tickMs * playFor} millis`).pipe(
-      Effect.as(KitMessage.FinishedHoverPlay({ name }))
+      Effect.as(ShowcaseMessage.FinishedHoverPlay({ name }))
     )
 )
 
@@ -61,7 +61,7 @@ const isPlaying = (model: KitModel, name: Module) =>
   model.hovered.includes(name) || playingAt(model.step).includes(name)
 
 const Tile = (
-  h: Html.H<KitMessage>,
+  h: Html.H<ShowcaseMessage>,
   name: Module,
   model: KitModel
 ) => {
@@ -70,8 +70,8 @@ const Tile = (
     .key(name)
     .class("kit-tile")
     .attr("data-playing", playing ? "" : undefined)
-    .on("pointerenter", KitMessage.EnteredTile({ name }))
-    .on("click", KitMessage.EnteredTile({ name }))
+    .on("pointerenter", ShowcaseMessage.EnteredTile({ name }))
+    .on("click", ShowcaseMessage.EnteredTile({ name }))
     .children(
       // Screen readers use the name below; previews cannot take focus.
       h.div
@@ -91,10 +91,10 @@ const Tile = (
 }
 
 /** Animated previews of every UI kit module. */
-export const Kit = Html.component({
-  name: "Kit",
+export const Showcase = Html.component({
+  name: "Showcase",
   model: KitModel,
-  message: KitMessage
+  message: ShowcaseMessage
 }).make({
   init: () => ({ step: -1, hovered: [] }),
   update: {
@@ -114,7 +114,7 @@ export const Kit = Html.component({
       "tick",
       Stream.tick(`${tickMs} millis`).pipe(
         Stream.filter(() => !prefersReducedMotion()),
-        Stream.map(() => KitMessage.Ticked())
+        Stream.map(() => ShowcaseMessage.Ticked())
       )
     )
   ],

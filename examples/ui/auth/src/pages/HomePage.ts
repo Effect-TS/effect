@@ -1,5 +1,5 @@
+import { LoggedOutRoute } from "#routes"
 import type { Html } from "effect/ui/html"
-import { LoggedOutRoute } from "../routes.ts"
 
 const FeatureCard = <M>(h: Html.H<M>, title: string, description: string) =>
   h.div

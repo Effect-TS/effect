@@ -5,10 +5,10 @@
  * `withParentSpan`.
  */
 import { Note } from "#domain/Note"
+import { Notes } from "#notes/services/Notes"
 import { Effect, Schema } from "effect"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Notes } from "../fixtures/notes/services/Notes.ts"
 
 // Each Command run gets its own span, with its work and RPCs as children. A
 // workflow spread over several runs, such as "check, ask, then rename", is

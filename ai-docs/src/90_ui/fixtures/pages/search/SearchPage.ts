@@ -1,11 +1,11 @@
 import { type NoteResults, NoteSort } from "#domain/Note"
-import { SearchNotes } from "#queries/SearchNotes"
+import { SearchNotes } from "#notes/queries/SearchNotes"
+import { Notes } from "#notes/services/Notes"
+import { AppRoute } from "#routes"
 import { Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Head, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Notes } from "../../notes/services/Notes.ts"
-import { AppRoute } from "../../routes.ts"
 
 // A one-case subset of the union types the page's props. Its values are
 // route values of `AppRoute`, so the page can pass its route to

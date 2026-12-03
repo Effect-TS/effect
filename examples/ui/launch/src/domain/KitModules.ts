@@ -1,5 +1,5 @@
 // The modules of effect/ui/kit: every component in Base UI, and a few
-// of the kit's own. components.test.ts checks this list against the
+// of the kit's own. KitModules.test.ts checks this list against the
 // package's source.
 export const modules = [
   "Accordion",

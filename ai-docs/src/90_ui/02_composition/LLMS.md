@@ -22,6 +22,4 @@ events to its own messages. Each component provides its own Layers with
 - **[Splitting a page into its own chunk with Component.lazy](./60_code-splitting.ts)**:
   Load a page from its own chunk with `Component.lazy`, with a fallback and
   preloading.
-- **[Organizing an Effect UI app](./70_project-structure.ts)**:
-  Folder layout, `#domain` and `#queries` imports, and where Commands and
-  Layers live.
+- **[Organizing an Effect UI app](./70_project-structure.ts)**: Folder layout, subpath imports, and where Commands and Layers live.

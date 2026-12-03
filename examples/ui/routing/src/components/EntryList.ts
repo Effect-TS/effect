@@ -1,6 +1,6 @@
 import { FileTreeEntry, formatFileSize } from "#domain/FileTree"
+import { AppRoute } from "#routes"
 import type { Html } from "effect/ui/html"
-import { AppRoute } from "../routes.ts"
 
 export const filesUrl = (path: ReadonlyArray<string>) =>
   AppRoute.Files.href({ params: { "*": path.join("/") } })

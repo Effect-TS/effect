@@ -11,7 +11,7 @@ import { ScenarioId, scenarios } from "./scenarios.ts"
 import { Frame } from "./trace.ts"
 import { Wireframe } from "./Wireframe.ts"
 
-export const PlayTestMessage = UiSchema.TaggedEnum({
+export const PlaytestMessage = UiSchema.TaggedEnum({
   SelectedScenario: { id: ScenarioId },
   CompletedRun: { scenario: ScenarioId, frames: Schema.Array(Frame) },
   Scrubbed: { value: Schema.Number },
@@ -20,19 +20,19 @@ export const PlayTestMessage = UiSchema.TaggedEnum({
   ClickedFold: { index: Schema.Number },
   Ticked: {}
 })
-type PlayTestMessage = typeof PlayTestMessage.Type
+type PlaytestMessage = typeof PlaytestMessage.Type
 
 /** Runs a real Play test, and hands back the state after each line. */
-export const RunPlayTest = Command.make(
-  "RunPlayTest",
+export const RunPlaytest = Command.make(
+  "RunPlaytest",
   { args: { scenario: ScenarioId } },
   ({ scenario }) =>
     scenarios[scenario].run.pipe(
-      Effect.map((frames) => PlayTestMessage.CompletedRun({ scenario, frames }))
+      Effect.map((frames) => PlaytestMessage.CompletedRun({ scenario, frames }))
     )
 )
 
-const PlayTestModel = Schema.Struct({
+const PlaytestModel = Schema.Struct({
   selected: ScenarioId,
   frames: Schema.Array(Frame),
   cache: Schema.Record(Schema.String, Schema.Array(Frame)),
@@ -42,9 +42,9 @@ const PlayTestModel = Schema.Struct({
   runs: Schema.Number,
   expandedFolds: Schema.Array(Schema.Number)
 })
-type PlayTestModel = typeof PlayTestModel.Type
+type PlaytestModel = typeof PlaytestModel.Type
 
-const lastOf = (model: PlayTestModel) => model.frames.length - 1
+const lastOf = (model: PlaytestModel) => model.frames.length - 1
 
 const mono = "font-mono font-features-[normal] [font-variant-ligatures:none]"
 
@@ -52,7 +52,7 @@ const mono = "font-mono font-features-[normal] [font-variant-ligatures:none]"
 // TestClock. Before the first line, these are the values it starts
 // with.
 const Facts = (
-  h: Html.H<PlayTestMessage>,
+  h: Html.H<PlaytestMessage>,
   frames: ReadonlyArray<Frame>,
   position: number | null
 ) =>
@@ -82,7 +82,7 @@ const Facts = (
       )
     )
 
-const Bar = (h: Html.H<PlayTestMessage>, name: string, tag: string) =>
+const Bar = (h: Html.H<PlaytestMessage>, name: string, tag: string) =>
   h.p
     .class(
       "flex items-center justify-between gap-3 border-b border-border",
@@ -114,7 +114,7 @@ const foldLineCount = (
 }
 
 const Line = (
-  h: Html.H<PlayTestMessage>,
+  h: Html.H<PlaytestMessage>,
   tokens: Snippet["lines"][number],
   index: number,
   shown: number | undefined
@@ -138,7 +138,7 @@ const Line = (
     )
 
 const Run = (
-  h: Html.H<PlayTestMessage>,
+  h: Html.H<PlaytestMessage>,
   key: string,
   lines: Snippet["lines"],
   start: number,
@@ -158,10 +158,10 @@ const Run = (
     )
 
 const Lines = (
-  h: Html.H<PlayTestMessage>,
+  h: Html.H<PlaytestMessage>,
   snippet: Snippet,
   sources: ReadonlyArray<string>,
-  model: PlayTestModel
+  model: PlaytestModel
 ) => {
   const { expandedFolds, position } = model
   const current = position === null ? undefined : sources[position]
@@ -208,7 +208,7 @@ const Lines = (
             key: `${snippet.id}-fold-${index}`,
             props: { open: expandedFolds.includes(index) },
             onEmit: {
-              Toggled: () => PlayTestMessage.ClickedFold({ index }),
+              Toggled: () => PlaytestMessage.ClickedFold({ index }),
               Settled: () => undefined
             },
             view: (collapsible) =>
@@ -263,7 +263,7 @@ const cell = "col-start-1 row-start-1"
 // Every frame is drawn in one cell, so the tallest sets the height and
 // nothing moves from one line to the next.
 const Stage = (
-  h: Html.H<PlayTestMessage>,
+  h: Html.H<PlaytestMessage>,
   frames: ReadonlyArray<Frame>,
   position: number | null
 ) =>
@@ -289,8 +289,8 @@ const Stage = (
     )
 
 const Controls = (
-  h: Html.H<PlayTestMessage>,
-  model: PlayTestModel,
+  h: Html.H<PlaytestMessage>,
+  model: PlaytestModel,
   sources: ReadonlyArray<string>
 ) => {
   const isLoaded = model.frames.length > 0
@@ -313,8 +313,8 @@ const Controls = (
     .children(
       Button(h, {
         onPress: model.isPlaying
-          ? PlayTestMessage.ClickedPause()
-          : PlayTestMessage.ClickedPlay(),
+          ? PlaytestMessage.ClickedPause()
+          : PlaytestMessage.ClickedPlay(),
         props: { disabled: !isLoaded, focusableWhenDisabled: true }
       })
         .class(
@@ -345,21 +345,21 @@ const Controls = (
             value: shown,
             cells: sources.length,
             disabled: !isLoaded,
-            onMove: (value) => PlayTestMessage.Scrubbed({ value })
+            onMove: (value) => PlaytestMessage.Scrubbed({ value })
           })
         )
     )
 }
 
-export const PlayTest = Html.component({
-  name: "PlayTest",
+export const Playtest = Html.component({
+  name: "Playtest",
   props: Schema.Struct({
     tests: Schema.Array(
       Schema.Struct({ id: ScenarioId, snippet: Snippet })
     )
   }),
-  model: PlayTestModel,
-  message: PlayTestMessage
+  model: PlaytestModel,
+  message: PlaytestMessage
 }).make({
   init: ($) => {
     const selected = $.props.tests[0]?.id ?? "counter"
@@ -372,7 +372,7 @@ export const PlayTest = Html.component({
       runs: 0,
       expandedFolds: []
     }).run(
-      ...$.props.tests.map(({ id }) => RunPlayTest.make({ scenario: id }))
+      ...$.props.tests.map(({ id }) => RunPlaytest.make({ scenario: id }))
     )
   },
   update: {
@@ -386,7 +386,7 @@ export const PlayTest = Html.component({
         expandedFolds: []
       })
       return cached === undefined
-        ? next.run(RunPlayTest.make({ scenario: id }))
+        ? next.run(RunPlaytest.make({ scenario: id }))
         : next
     },
     CompletedRun: ($, { frames, scenario }) =>
@@ -439,7 +439,7 @@ export const PlayTest = Html.component({
       () =>
         Stream.tick("1400 millis").pipe(
           Stream.drop(1),
-          Stream.map(() => PlayTestMessage.Ticked())
+          Stream.map(() => PlaytestMessage.Ticked())
         )
     )
   ],
@@ -463,7 +463,7 @@ export const PlayTest = Html.component({
               const id = tests.find((test) => test.id === value)?.id
               return id === undefined
                 ? undefined
-                : PlayTestMessage.SelectedScenario({ id })
+                : PlaytestMessage.SelectedScenario({ id })
             }
           },
           view: (tabs) =>

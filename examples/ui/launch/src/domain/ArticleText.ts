@@ -1,7 +1,7 @@
 import { Option, Schema } from "effect"
 import { MarkdownParser } from "effect/ui/html"
-import { architectureDescription, scenarios } from "../diagram/scenarios.ts"
-import { modules } from "../kit/components.ts"
+import { byline, Frontmatter, Islands } from "./Island.ts"
+import { modules } from "./KitModules.ts"
 import {
   columns,
   format,
@@ -11,8 +11,8 @@ import {
   script,
   summary,
   value
-} from "../performance/Results.ts"
-import { byline, Frontmatter, Islands } from "./Island.ts"
+} from "./Results.ts"
+import { architectureDescription, scenarios } from "./scenarios.ts"
 import type { Snippet, Snippets } from "./Snippet.ts"
 
 const attributes = (text: string) =>

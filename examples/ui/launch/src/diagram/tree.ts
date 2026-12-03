@@ -1,5 +1,3 @@
-import { Array, Option } from "effect"
-import { Html } from "effect/ui/html"
 import {
   type Carries,
   displayName,
@@ -8,7 +6,9 @@ import {
   names,
   type Side,
   type Step
-} from "./scenarios.ts"
+} from "#domain/scenarios"
+import { Array, Option } from "effect"
+import { Html } from "effect/ui/html"
 
 // The tree is drawn in a 320 by 246 box: SVG for the links and the
 // packets that travel along them, HTML for the nodes, placed by
