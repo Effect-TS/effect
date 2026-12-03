@@ -106,9 +106,12 @@ const pattern = (
   }, message]
 }
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+// Each pattern stops at the first dot after a character, so a rejection does
+// not retry every dot and runs in linear time. The optional protocol needs no
+// pattern of its own: it is part of the text before the dot.
+const EMAIL = /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/
 const STRICT_URL = /^https?:\/\/.+/
-const PERMISSIVE_URL = /^(https?:\/\/)?\S+\.\S+$/
+const PERMISSIVE_URL = /^\S[^\s.]*\.\S+$/
 
 /**
  * Foldkit's rules, with its patterns and default messages.
