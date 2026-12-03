@@ -142,14 +142,14 @@ class HtmlScheduler implements Scheduler.Scheduler, Scheduler.SchedulerDispatche
   readonly budget: number
   private queue: Array<Bucket> = []
   private deadline = -Infinity
-  private active: Task | undefined = undefined
-  private keep: number | undefined = undefined
+  private active: Task | undefined
+  private keep: number | undefined
   private sampled = -1
   private sampledAt = 0
   private sampledTime = 0
   private stride = 1
   private readonly pending = new Set<Lane>()
-  private channel: MessageChannel | undefined = undefined
+  private channel: MessageChannel | undefined
 
   constructor(budget: number) {
     this.budget = budget

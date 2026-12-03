@@ -32,6 +32,7 @@ import {
   View
 } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
+import * as url from "effect/ui/html/internal/url"
 import { ssr } from "effect/ui/html/testing"
 import { Story, TestHost } from "effect/ui/testing"
 import { describe, vi } from "vitest"
@@ -319,6 +320,51 @@ describe("HtmlServer", { concurrent: false }, () => {
         }
       }
     }).pipe(Effect.scoped))
+
+  // The browser host skips the URL check for a name a script URL on `set` passes.
+  it("a script URL on set is blocked for every attribute name any element checks", () => {
+    const tags = [
+      "a",
+      "img",
+      "form",
+      "button",
+      "object",
+      "iframe",
+      "use",
+      "image",
+      "set",
+      "animate",
+      "ANIMATETRANSFORM",
+      "x-el"
+    ]
+    const names = [
+      "href",
+      "Href",
+      "src",
+      "action",
+      "formaction",
+      "xlink:href",
+      "XLINK:HREF",
+      "data",
+      "values",
+      "VALUES",
+      "to",
+      "from",
+      "By",
+      "xlin\u212A:href",
+      "class",
+      "id",
+      "title",
+      "style",
+      "aria-hidden",
+      "attributename"
+    ]
+    for (const name of names) {
+      expect(url.blockedAttribute("set", name, "javascript:"), name).toBe(
+        tags.some((tag) => url.blockedAttribute(tag, name, "javascript:alert(1)"))
+      )
+    }
+  })
 
   it.effect("drops animation values with blocked URLs on the server, fresh client, hydration and update", () =>
     Effect.gen(function*() {

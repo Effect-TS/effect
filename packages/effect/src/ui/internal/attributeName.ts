@@ -32,7 +32,7 @@ export const attributeName = (
     : svg
     ? name
     : asciiLower(name)
-  remember(svg ? svgNames : htmlNames, name, out)
+  remember(svg ? svgNames : htmlNames, name, out ?? null)
   return out
 }
 
@@ -42,11 +42,14 @@ const htmlNames = new Map<string, string | null>()
 const svgNames = new Map<string, string | null>()
 const maxNames = 1024
 
-const remember = (
-  names: Map<string, string | null>,
-  name: string,
-  out: string | undefined
-): void => {
+/**
+ * Caches `out` for `name` in `names`, emptying a full cache first, and
+ * returns it.
+ *
+ * @internal
+ */
+export const remember = <A>(names: Map<string, A>, name: string, out: A): A => {
   if (names.size >= maxNames) names.clear()
-  names.set(name, out ?? null)
+  names.set(name, out)
+  return out
 }

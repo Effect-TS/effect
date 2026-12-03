@@ -3,14 +3,15 @@ import {
   checkDeclarer,
   checkFallback,
   checkKeys,
-  checkPaths,
-  checkPlaced,
   checkRemounts,
   checkShown,
+  checkSlot,
+  checkView,
   dev,
   lostIn,
   noteCleared,
-  noteMounted
+  noteMounted,
+  recheckParent
 } from "#ui/dev"
 import * as Cause from "../../Cause.ts"
 import * as Context from "../../Context.ts"
@@ -406,15 +407,15 @@ export class Instance {
   declare readonly depth: number
   declare props: unknown
   declare env: Env
-  model: unknown = undefined
-  rendered: Rec | undefined = undefined
+  model: unknown
+  rendered: Rec | undefined
   dirty = false
   closed = false
-  failure: Cause.Cause<unknown> | undefined = undefined
+  failure: Cause.Cause<unknown> | undefined
   live = 0
-  lazy: unknown = undefined
-  placed: Map<string, Placed> | undefined = undefined
-  closers: Array<() => void> | undefined = undefined
+  lazy: unknown
+  placed: Map<string, Placed> | undefined
+  closers: Array<() => void> | undefined
   declare runs: Runs | undefined
   declare results: unknown
   declare hold: ((go: () => void) => boolean) | undefined
@@ -431,7 +432,7 @@ export class Instance {
   declare hosted: Array<Instance> | undefined
   /** For a hosted provider, its host's path: its readers are below it, and the host is one too. */
   declare scope: string | undefined
-  named: string | undefined = undefined
+  named: string | undefined
   constructor(
     tree: Tree,
     component: Runnable,
@@ -649,7 +650,7 @@ export const fail = (
     else {
       inst.rendered = undefined
       at.kids = [fallback]
-      if (dev) tree.schedule(() => recheck(inst.parent!))
+      if (dev) recheckParent(inst, fail)
     }
   }
   const view = at?.v as View.Child<any, any> | undefined
@@ -669,23 +670,6 @@ export const fail = (
 const upOf = (inst: Instance): Instance =>
   ((inst.at!.v as View.Child<any, any>).owner as Instance | undefined) ??
     inst.parent!
-
-const recheckPlaced = (author: Instance): void => {
-  try {
-    checkPlaced(author)
-  } catch (error) {
-    fail(author, "view", Cause.die(error))
-  }
-}
-
-const recheck = (inst: Instance): void => {
-  if (inst.closed || inst.rendered === undefined) return
-  try {
-    checkShown(inst.path, [inst.rendered])
-  } catch (error) {
-    fail(inst, "view", Cause.die(error))
-  }
-}
 
 const orphans = (from: number): void => {
   for (let index = from; index < born.length; index += 2) {
@@ -1019,10 +1003,7 @@ const viewOf = (inst: Instance): View.Node<any, any> | undefined => {
   try {
     const tree = draw(inst, inst.component, inst)
     if (from !== undefined) slow!.view!(from, inst)
-    if (dev && tree !== undefined) {
-      const author = checkPaths(inst, tree)
-      if (author !== undefined) inst.tree.schedule(() => recheckPlaced(author))
-    }
+    if (dev && tree !== undefined) checkView(inst, tree, fail)
     return tree
   } catch (error) {
     fail(inst, "view", Cause.die(error))
@@ -1567,9 +1548,7 @@ export const failLater = (inst: Instance, error: unknown): void =>
   inst.tree.schedule(() => fail(inst, "view", Cause.die(error)))
 
 const slotOf = (receiver: Instance, name: string): unknown =>
-  receiver.at === undefined
-    ? undefined
-    : (receiver.at.v as View.Child<any, any>).slots?.[name]
+  receiver.at && (receiver.at.v as View.Child<any, any>).slots?.[name]
 
 const refresh = (receiver: Instance, placed: Placed): void => {
   const rec = placed.rec
@@ -1598,13 +1577,7 @@ const refresh = (receiver: Instance, placed: Placed): void => {
       views,
       after
     )
-    if (dev && shown !== fallbacks) {
-      try {
-        checkShown(slot, kids, true)
-      } catch (error) {
-        failLater(declarer, error)
-      }
-    }
+    if (dev && shown !== fallbacks) checkSlot(slot, kids, declarer, failLater)
   } finally {
     slot = outer
   }

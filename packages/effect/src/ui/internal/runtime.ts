@@ -676,9 +676,7 @@ const start = (
   )
   const fallback = options?.fallback
   let frozen = false
-  let recorded = traced === undefined
-    ? undefined
-    : new Map<queryCore.Cache, () => void>()
+  let recorded = traced && new Map<queryCore.Cache, () => void>()
   const recordFetch = (event: any) => {
     if (!frozen) recording.tree({ _tag: "FetchStarted", ...event })
   }
@@ -883,9 +881,7 @@ const findIn = (
 ): Kernel.Instance | undefined => {
   if (inst.closed) return undefined
   if (numberOf(inst) === born) return inst
-  const found = inst.rendered === undefined
-    ? undefined
-    : findInRec(inst.rendered, born, numberOf)
+  const found = inst.rendered && findInRec(inst.rendered, born, numberOf)
   if (found !== undefined) return found
   for (const child of Kernel.unplaced(inst)) {
     const found = findIn(child, born, numberOf)

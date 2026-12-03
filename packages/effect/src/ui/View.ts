@@ -1385,7 +1385,7 @@ export class ElementBuilder<
    *
    * @since 4.2.0
    */
-  readonly elementKey: string | undefined = undefined
+  readonly elementKey: string | undefined
   /**
    * The attributes set with `attr` or `attrs`.
    *
@@ -1415,13 +1415,13 @@ export class ElementBuilder<
    *
    * @since 4.2.0
    */
-  readonly refKey: string | undefined = undefined
+  readonly refKey: string | undefined
   /**
    * The work set with `onMount`, if any.
    *
    * @since 4.2.0
    */
-  readonly mount: Mount<Msg> | undefined = undefined
+  readonly mount: Mount<Msg> | undefined
   /**
    * The layers added by the parts of headless components.
    *
@@ -1435,26 +1435,26 @@ export class ElementBuilder<
    *
    * @since 4.2.0
    */
-  readonly content: ReadonlyArray<Node<Msg, any>> | undefined = undefined
+  readonly content: ReadonlyArray<Node<Msg, any>> | undefined
   /**
    * The functions set with `forward`, in the order they were set.
    *
    * @since 4.2.0
    */
-  readonly hooks: ReadonlyArray<Forward> | undefined = undefined
+  readonly hooks: ReadonlyArray<Forward> | undefined
   /**
    * While a part's forward hook runs, the index of that part's owned layer.
    *
    * @internal
    */
-  readonly [partForwardLayer]: number | undefined = undefined
+  readonly [partForwardLayer]: number | undefined
   /**
    * On the blank builder a part decorates, the attributes the part
    * removed. `undefined` on every other builder.
    *
    * @since 4.2.0
    */
-  readonly removals: ReadonlyArray<string> | undefined = undefined
+  readonly removals: ReadonlyArray<string> | undefined
   /**
    * Phantom: the requirements of the element's mount, which surface in the
    * component's.

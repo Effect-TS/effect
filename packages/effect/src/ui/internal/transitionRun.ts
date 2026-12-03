@@ -4,7 +4,7 @@ import * as Kernel from "./kernel.ts"
 class Running implements Kernel.Transitions {
   readonly tree: Kernel.Tree
   readonly start: (update: () => void, types: ReadonlyArray<string>) => void
-  types: Set<string> | undefined = undefined
+  types: Set<string> | undefined
   holding = false
   starting = false
   stilled = 0

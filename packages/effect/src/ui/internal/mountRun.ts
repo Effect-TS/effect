@@ -16,13 +16,13 @@ import { Refs } from "./services.ts"
 class Running {
   readonly rec: Kernel.Rec
   mount: Mount.Any
-  args: mountArgs.MountArgs | undefined = undefined
-  private published: unknown = undefined
-  private pending: Array<() => void> | undefined = undefined
+  args: mountArgs.MountArgs | undefined
+  private published: unknown
+  private pending: Array<() => void> | undefined
   private readonly from: <A>(f: () => A) => A
-  fiber: Fiber.Fiber<unknown, unknown> | undefined = undefined
-  cut: (<A>(f: () => A) => A) | undefined = undefined
-  ctx: Context.Context<any> | undefined = undefined
+  fiber: Fiber.Fiber<unknown, unknown> | undefined
+  cut: (<A>(f: () => A) => A) | undefined
+  ctx: Context.Context<any> | undefined
   readonly scope = Scope.makeUnsafe("sequential")
   constructor(rec: Kernel.Rec, mount: Mount.Any, from: <A>(f: () => A) => A) {
     this.rec = rec

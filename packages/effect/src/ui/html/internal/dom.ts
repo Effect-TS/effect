@@ -1,3 +1,4 @@
+import { remember } from "../../internal/attributeName.ts"
 import * as Kernel from "../../internal/kernel.ts"
 import * as transitionRun from "../../internal/transitionRun.ts"
 import type * as View from "../../View.ts"
@@ -128,6 +129,19 @@ const canonicalAttrs = (
   }
   return out
 }
+
+// Whether `setAttr` writes attribute `name` as it is: a name HTML keeps as it is, that no URL
+// check can block and that isn't `style`, `popover` or what shows a placed popover. Most names
+// are, and their writes skip the per-write checks, about 5% of building a table's rows. Asked
+// once per name: a page uses a few dozen, and the cache is bounded as a name can come from data.
+const plainNames = new Map<string, boolean>()
+const isPlain = (name: string): boolean =>
+  plainNames.get(name) ?? remember(
+    plainNames,
+    name,
+    attributeName(name, false) === name && name !== "style" && name !== "popover" && name !== "open" &&
+      name !== "hidden" && !url.blockedAttribute("set", name, "javascript:")
+  )
 
 const ignore = () => {}
 
@@ -842,49 +856,52 @@ export const makeHost = (
     },
     setAttr(node, name, value, previous) {
       const element = node as HTMLElement
-      const normalized = attributeOf(element, name)
-      if (normalized === undefined) return
-      if (
-        inPlace.has(node) &&
-        (normalized === "popover" || normalized === shownBy(node))
-      ) {
-        if (normalized !== "popover") inPlace.set(node, value ?? null)
-        return
-      }
-      if (
-        value !== undefined &&
-        url.blockedAttribute(element.localName, normalized, value)
-      ) {
-        value = undefined
-      }
-      if (
-        normalized !== "style" || element.style === undefined ||
-        element.getAttribute("style") === (previous ?? null)
-      ) {
-        if (value === undefined) element.removeAttribute(normalized)
-        else element.setAttribute(normalized, value)
-        return
-      }
-      const style = element.style
-      const before = scratch ??= document.createElement("div").style
-      before.cssText = previous ?? ""
-      const kept: Array<string> = []
-      for (let index = 0; index < style.length; index++) {
-        const property = style[index]!
-        const own = style.getPropertyValue(property)
-        const priority = style.getPropertyPriority(property)
+      let normalized: string | undefined = name
+      if (!isPlain(name)) {
+        normalized = attributeOf(element, name)
+        if (normalized === undefined) return
         if (
-          own !== before.getPropertyValue(property) ||
-          priority !== before.getPropertyPriority(property)
+          inPlace.has(node) &&
+          (normalized === "popover" || normalized === shownBy(node))
         ) {
-          kept.push(property, own, priority)
+          if (normalized !== "popover") inPlace.set(node, value ?? null)
+          return
+        }
+        if (
+          value !== undefined &&
+          url.blockedAttribute(element.localName, normalized, value)
+        ) {
+          value = undefined
+        }
+        if (
+          normalized === "style" && element.style !== undefined &&
+          element.getAttribute("style") !== (previous ?? null)
+        ) {
+          const style = element.style
+          const before = scratch ??= document.createElement("div").style
+          before.cssText = previous ?? ""
+          const kept: Array<string> = []
+          for (let index = 0; index < style.length; index++) {
+            const property = style[index]!
+            const own = style.getPropertyValue(property)
+            const priority = style.getPropertyPriority(property)
+            if (
+              own !== before.getPropertyValue(property) ||
+              priority !== before.getPropertyPriority(property)
+            ) {
+              kept.push(property, own, priority)
+            }
+          }
+          if (value === undefined) element.removeAttribute("style")
+          else element.setAttribute("style", value)
+          for (let index = 0; index < kept.length; index += 3) {
+            style.setProperty(kept[index]!, kept[index + 1]!, kept[index + 2])
+          }
+          return
         }
       }
-      if (value === undefined) element.removeAttribute("style")
-      else element.setAttribute("style", value)
-      for (let index = 0; index < kept.length; index += 3) {
-        style.setProperty(kept[index]!, kept[index + 1]!, kept[index + 2])
-      }
+      if (value === undefined) element.removeAttribute(normalized)
+      else element.setAttribute(normalized, value)
     },
     setProp(node, name, value) {
       const element = node as any
@@ -1073,7 +1090,7 @@ export const makeHost = (
         holdNode(element)
       }
     },
-    head: sync === undefined ? undefined : (head) => sync.sync(head as never),
+    head: sync && ((head) => sync.sync(head as never)),
     transitions: transitionRun.make(start),
     dispose() {
       transition?.skipTransition()

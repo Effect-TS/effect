@@ -2572,14 +2572,8 @@ export const isComponent = (
   u: unknown
 ): u is Mountable<any, any, any> => Predicate.hasProperty(u, TypeId)
 
-// A component is a function, so the prototypes keep `call`, `apply` and `bind`.
-const Proto = Object.assign(Object.create(Function.prototype), {
-  [TypeId]: {
-    _Props: (_: never) => _,
-    _Events: (_: never) => _,
-    _R: (_: never) => _,
-    _Sl: (_: never) => _
-  },
+// The methods components and headless components share.
+const CommonProto = {
   pipe() {
     return Pipeable.pipeArguments(this, arguments)
   },
@@ -2608,7 +2602,17 @@ const Proto = Object.assign(Object.create(Function.prototype), {
     if (this.elements?.head !== undefined) heads.trackFold(inst as never)
     this["~bound"]?.(inst as never)
   }
-})
+}
+
+// A component is a function, so the prototypes keep `call`, `apply` and `bind`.
+const Proto = Object.assign(Object.create(Function.prototype), {
+  [TypeId]: {
+    _Props: (_: never) => _,
+    _Events: (_: never) => _,
+    _R: (_: never) => _,
+    _Sl: (_: never) => _
+  }
+}, CommonProto)
 
 const sharing = ({ definition }: Any): boolean => definition.shares !== undefined || definition.reads !== undefined
 
@@ -2623,10 +2627,7 @@ const HeadlessProto = Object.assign(Object.create(Function.prototype), {
     _SV: (_: never) => _,
     _Rp: (_: never) => _
   },
-  pipe: Proto.pipe,
-  "~sync": Proto["~sync"],
-  "~render": Proto["~render"],
-  "~first": Proto["~first"],
+  ...CommonProto,
   "~owned": owned,
   "~content"(
     this: Headless.Any,
@@ -2664,15 +2665,7 @@ const makeComponent = (
 ): any => {
   const component = (_h: unknown, options: childCore.Options) => childCore.make(component as any, options)
   Object.setPrototypeOf(component, proto)
-  for (const key of Object.keys(fields)) {
-    Object.defineProperty(component, key, {
-      value: fields[key],
-      enumerable: true,
-      writable: true,
-      configurable: true
-    })
-  }
-  return component
+  return Object.assign(component, fields)
 }
 
 /**

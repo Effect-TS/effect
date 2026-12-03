@@ -1,3 +1,4 @@
+import * as Cause from "../../Cause.ts"
 import type * as View from "../View.ts"
 import { servicesOf } from "./fork.ts"
 import type { Instance, Rec, Tree } from "./kernel.ts"
@@ -6,6 +7,45 @@ import * as queryCore from "./queryCore.ts"
 import { InterruptedByRemount } from "./remount.ts"
 
 export const dev: boolean = true
+
+type Fail = (inst: Instance, where: "view", cause: Cause.Cause<unknown>) => void
+
+// Runs `check`, failing `inst`'s view with what it throws.
+const guard = (inst: Instance, fail: Fail, check: () => void): void => {
+  try {
+    check()
+  } catch (error) {
+    fail(inst, "view", Cause.die(error))
+  }
+}
+
+// Checks the paths in the view `inst` drew, and later where their author placed them.
+export const checkView = (inst: Instance, tree: View.Node<any, any>, fail: Fail): void => {
+  const author = checkPaths(inst, tree)
+  if (author !== undefined) inst.tree.schedule(() => guard(author, fail, () => checkPlaced(author)))
+}
+
+// Later checks what the parent of the failed `inst` shows.
+export const recheckParent = (inst: Instance, fail: Fail): void =>
+  inst.tree.schedule(() => {
+    const parent = inst.parent!
+    if (parent.closed || parent.rendered === undefined) return
+    guard(parent, fail, () => checkShown(parent.path, [parent.rendered!]))
+  })
+
+// Checks a refreshed slot's content, failing its declarer later with what it throws.
+export const checkSlot = (
+  path: string,
+  kids: ReadonlyArray<Rec>,
+  declarer: Instance,
+  failLater: (inst: Instance, error: unknown) => void
+): void => {
+  try {
+    checkShown(path, kids, true)
+  } catch (error) {
+    failLater(declarer, error)
+  }
+}
 
 export const checkKeys = (
   path: string,
