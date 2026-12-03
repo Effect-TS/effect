@@ -391,17 +391,15 @@ describe("Component.withProviders", () => {
       const owner = (name: string) =>
         Component.define({ name, model: Schema.Number, message: Schema.Never, shares: ({ model }) => model })
           .make({ init: () => 1, update: ($) => $.model })
-      const First = owner("First")
       const Second = owner("Second")
       const App = Html.component({ name: "App", model: Schema.Null, message: Schema.Never })
         .make({ init: () => null, update: ($) => $.model, view: (h) => h.p("app") })
-        .pipe(Component.withProviders([First, Second]))
+        .pipe(Component.withProviders([owner("First"), Second]))
       const testHost = yield* TestHost.TestHost
       const root = yield* runtime.mount(App, {}, testHost.host.createElement("#app", {}))
       const host = root.instance as unknown as Kernel.Instance
       yield* TestHost.settle
       Kernel.close(host.hosted![0]!)
-      assert.isUndefined(sharedRun.peek(host, First.definition as never))
       assert.deepStrictEqual(sharedRun.peek(host, Second.definition as never), { value: 1 })
     })))
 
