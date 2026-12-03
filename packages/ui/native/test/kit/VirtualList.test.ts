@@ -358,7 +358,6 @@ describe("VirtualList", () => {
 
   it("keeps native's anchor in place after a scroll past every rendered row, and on a footer as rows above it grow", async () => {
     const keys = Array.from({ length: 1000 }, (_, i) => "k" + i)
-    // Rows lay out 40 tall, or 90 every fifth, and the list estimates 40.
     const list = await setup({ keys, itemSize: 40 }, { footer: 600 })
     let grown = -1
     const sizeOf = (n: FakeFabric.ShadowNode) => {
@@ -368,8 +367,7 @@ describe("VirtualList", () => {
       const index = Number(text)
       return (index % 5 === 0 ? 90 : 40) + (index === grown ? 80 : 0)
     }
-    // The frames of the views Fabric keeps, by tag: it flattens an empty view
-    // without handlers. An absolute view spans its insets of the content.
+    // Model Fabric flattening the empty spacers but keeping the extent.
     const frames = () => {
       let y = 0
       const flow = list.content().children.map((n) => {
@@ -385,9 +383,8 @@ describe("VirtualList", () => {
         ).map(([n, frame]) => [n.tag, frame ?? [Number(n.props.inset), y - Number(n.props.inset)] as const])
       )
     }
-    // How far React Native's maintainVisibleContentPosition moves the offset
-    // across a change: by the move of the first view that ends past it, or of
-    // the last. Android reads a deleted view that was recycled as at 0.
+    // Native adjusts the offset by the anchor's movement. Android recycling
+    // resets a deleted anchor's origin to 0.
     const anchored = async (offset: number, change: () => Promise<void>) => {
       const all = [...frames()]
       const [tag, [start]] = all.find(([, [, end]]) => end > offset) ?? all.at(-1)!
@@ -401,7 +398,6 @@ describe("VirtualList", () => {
     const offset = 20 + 498 * 40
     assert.strictEqual(await anchored(offset, () => list.scrollTo(offset, 40620)), 0)
     assert.include(list.children(), " 498 ")
-    // Inside the footer, a row above it that grows 80 moves it down 80.
     await list.scrollTo(40120, 40620)
     const footer = frames().get(list.content().children.at(-1)!.tag)![0]
     assert.strictEqual(
