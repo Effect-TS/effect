@@ -2459,7 +2459,7 @@ type ServiceOf<D> = D extends { readonly query: { readonly Identifier: infer Sel
 export type QueryResultOf<D> = D extends QueryMany<infer R> ? KeyedResults<R>
   : D extends QueryOne<infer R> ?
     R extends Query.InfiniteQuery.Any ? AsyncResult.AsyncResult<InfiniteData<R>, Query.Query.Error<R>>
-    : AsyncResult.AsyncResult<Query.Query.Success<R>, Query.Query.Error<R>>
+    : Query.Query.Result<R>
   : never
 
 /**
@@ -2492,10 +2492,7 @@ export interface InfiniteData<R extends Query.InfiniteQuery.Any> {
  */
 export interface KeyedEntry<R extends Query.Query.Any> {
   readonly args: Query.Query.Args<R>
-  readonly result: AsyncResult.AsyncResult<
-    Query.Query.Success<R>,
-    Query.Query.Error<R>
-  >
+  readonly result: Query.Query.Result<R>
   readonly patched: boolean
 }
 
@@ -2527,10 +2524,7 @@ export interface KeyedResults<R extends Query.Query.Any> extends ReadonlyArray<K
  */
 export interface KeyedChange<R extends Query.Query.Any> {
   readonly args: Query.Query.Args<R>
-  readonly result: AsyncResult.AsyncResult<
-    Query.Query.Success<R>,
-    Query.Query.Error<R>
-  >
+  readonly result: Query.Query.Result<R>
 }
 
 /**

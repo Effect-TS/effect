@@ -174,7 +174,7 @@ export declare namespace Query {
     : never
 
   /**
-   * The result of a query.
+   * The success value of a query.
    *
    * @category utility types
    * @since 4.2.0
@@ -190,6 +190,15 @@ export declare namespace Query {
    */
   export type Error<R> = R extends Query<infer _Args, infer _A, infer E> ? E
     : never
+
+  /**
+   * The `AsyncResult` of a query: its success and error wrapped in
+   * `AsyncResult.AsyncResult`.
+   *
+   * @category utility types
+   * @since 4.2.0
+   */
+  export type Result<R> = AsyncResult.AsyncResult<Success<R>, Error<R>>
 }
 
 /**

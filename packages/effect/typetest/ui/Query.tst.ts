@@ -190,6 +190,18 @@ describe("Query", () => {
     expect(GetUser.error).type.toBe<typeof NotFound>()
     expect(Count.args).type.toBe<Schema.String>()
   })
+
+  it("Query.Result matches the AsyncResult from peek", () => {
+    expect<Query.Query.Result<typeof GetUser>>().type.toBe<
+      AsyncResult.AsyncResult<User, NotFound>
+    >()
+    expect<Query.Query.Result<typeof GetUser>>().type.toBe<
+      Effect.Success<ReturnType<typeof GetUser.peek>>
+    >()
+    expect<Query.Query.Result<typeof Count>>().type.toBe<
+      Effect.Success<ReturnType<typeof Count.peek>>
+    >()
+  })
 })
 
 const Page = Schema.Struct({
