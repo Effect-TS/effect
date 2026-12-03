@@ -1704,49 +1704,23 @@ describe("Equal.equals", () => {
         "(node, doc) => ({ startContainer: node, nodeType: 1, ownerDocument: doc, offset: 0 })"
       ) as (node: unknown, doc: unknown) => object
 
-      const checkAll = () => {
-        const pairs = [
-          [document, other.document],
-          [document.createElement("div"), document.createElement("div")],
-          [detached.createElement("div"), detached.createElement("div")],
-          [document.createRange(), other.document.createRange()],
-          [detached.createRange(), detached.createRange()]
-        ]
-        for (const [a, b] of pairs) {
-          assert.isTrue(Equal.equals({ a }, { a }))
-          assert.isFalse(Equal.equals({ a }, { a: b }))
-        }
-        assert.isTrue(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 0)))
-        assert.isFalse(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 1)))
-        assert.isTrue(Equal.equals(new FakeNode(1, document), new FakeNode(1, document)))
-        assert.isTrue(Equal.equals(new SelectionSnapshot(div, div, true), new SelectionSnapshot(div, div, true)))
-        assert.isTrue(Equal.equals(new GuardedNode(document), new GuardedNode(document)))
-        assert.isTrue(Equal.equals(makeForeignRecord(div, document), makeForeignRecord(div, document)))
+      const pairs = [
+        [document, other.document],
+        [document.createElement("div"), document.createElement("div")],
+        [detached.createElement("div"), detached.createElement("div")],
+        [document.createRange(), other.document.createRange()],
+        [detached.createRange(), detached.createRange()]
+      ]
+      for (const [a, b] of pairs) {
+        assert.isTrue(Equal.equals({ a }, { a }))
+        assert.isFalse(Equal.equals({ a }, { a: b }))
       }
-
-      // Without DOM globals (foreign DOM in Node)
-      checkAll()
-
-      // With matching DOM globals (same-realm, cross-realm, and detached)
-      vi.stubGlobal("Node", window.Node)
-      vi.stubGlobal("Range", window.Range)
-      checkAll()
-
-      // With incompatible DOM globals (e.g. JS DOM implementation inside a browser)
-      class OtherDomNode {
-        get nodeType() {
-          throw new TypeError("Illegal invocation")
-        }
-      }
-      ;(OtherDomNode.prototype as any).DOCUMENT_NODE = 9
-      class OtherDomRange {
-        get startContainer() {
-          throw new TypeError("Illegal invocation")
-        }
-      }
-      vi.stubGlobal("Node", OtherDomNode)
-      vi.stubGlobal("Range", OtherDomRange)
-      checkAll()
+      assert.isTrue(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 0)))
+      assert.isFalse(Equal.equals(new Bookmark(div, 0), new Bookmark(div, 1)))
+      assert.isTrue(Equal.equals(new FakeNode(1, document), new FakeNode(1, document)))
+      assert.isTrue(Equal.equals(new SelectionSnapshot(div, div, true), new SelectionSnapshot(div, div, true)))
+      assert.isTrue(Equal.equals(new GuardedNode(document), new GuardedNode(document)))
+      assert.isTrue(Equal.equals(makeForeignRecord(div, document), makeForeignRecord(div, document)))
 
       const custom = (tag: number) =>
         Object.assign(document.createElement("div"), {
@@ -1761,7 +1735,6 @@ describe("Equal.equals", () => {
       assert.isTrue(Equal.equals(custom(1), custom(1)))
       assert.isFalse(Equal.equals(custom(1), custom(2)))
     } finally {
-      vi.unstubAllGlobals()
       await window.happyDOM.close()
       await other.happyDOM.close()
     }
