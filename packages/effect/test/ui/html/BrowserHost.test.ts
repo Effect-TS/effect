@@ -4263,6 +4263,70 @@ describe("BrowserHost", { concurrent: false }, () => {
         assert.deepStrictEqual(root.model()?.seen, [1, 2])
       }).pipe(Effect.scoped))
 
+    it.effect("preserves Mount-managed DOM nodes when emptying or replacing rendered children", () =>
+      Effect.gen(function*() {
+        let adopted: HTMLElement | undefined
+        const AttachAside = Mount.make(
+          "AttachAside",
+          { args: {} },
+          (host: HTMLElement) =>
+            Effect.acquireRelease(
+              Effect.sync(() => {
+                adopted = document.createElement("aside")
+                adopted.textContent = "external"
+                host.prepend(adopted)
+                return Component.noop
+              }),
+              () => Effect.sync(() => adopted?.remove())
+            )
+        )
+        const Mode = Schema.Literals(["two", "empty", "replaced"])
+        const Box = Html.component({
+          name: "Box",
+          model: Mode,
+          message: Mode
+        }).make({
+          init: () => "two" as const,
+          update: (_, next) => next,
+          view: (h, mode) =>
+            h.div.onMount(AttachAside()).children(
+              mode === "two"
+                ? [h.span.key("a").children("a"), h.span.key("b").children("b")]
+                : mode === "replaced"
+                ? [h.p.key("c").children("c"), h.p.key("d").children("d")]
+                : []
+            )
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Box, {}, app)
+        yield* tick
+        const host = app.querySelector("div")!
+        assert.isDefined(adopted)
+        assert.strictEqual(adopted!.parentNode, host)
+        assert.strictEqual(host.querySelectorAll("span").length, 2)
+
+        // Emptying rendered children (N -> 0) removes only rendered children.
+        root.send("empty")
+        yield* tick
+        assert.strictEqual(adopted!.parentNode, host)
+        assert.isTrue(adopted!.isConnected)
+        assert.strictEqual(host.querySelectorAll("span").length, 0)
+        assert.deepStrictEqual(Array.from(host.children), [adopted!])
+
+        // Repopulating then replacing all rendered children (N -> M) keeps the Mount node connected.
+        root.send("two")
+        yield* tick
+        assert.strictEqual(adopted!.parentNode, host)
+        assert.strictEqual(host.querySelectorAll("span").length, 2)
+
+        root.send("replaced")
+        yield* tick
+        assert.strictEqual(adopted!.parentNode, host)
+        assert.isTrue(adopted!.isConnected)
+        assert.strictEqual(host.querySelectorAll("span").length, 0)
+        assert.strictEqual(host.querySelectorAll("p").length, 2)
+      }).pipe(Effect.scoped))
+
     const Field = Html.ref("Field", "input")
     const Missing = Html.ref("Missing", "input")
     const Message = UiSchema.TaggedEnum({

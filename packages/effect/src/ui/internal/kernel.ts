@@ -1396,15 +1396,21 @@ const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
   for (const node of nodesOf(rec, [])) inst.tree.host.remove(parent, node)
 }
 
-// A bound child's old placement may hold only a placeholder while its nodes await a move.
-// Clearing the container would detach those nodes and lose keyboard focus.
-const removeAll = (inst: Instance, parent: unknown, olds: ReadonlyArray<Rec>): void => {
+// A bound child's old placement may hold only a placeholder while its nodes await a move,
+// and an element with a Mount may hold DOM nodes the Mount placed itself.
+// Clearing the container wholesale would detach those nodes.
+const removeAll = (
+  inst: Instance,
+  parent: unknown,
+  olds: ReadonlyArray<Rec>,
+  canClear = true
+): void => {
   const host = inst.tree.host
   const from = boundReleases
   for (let index = 0; index < olds.length; index++) {
     release(inst, olds[index]!)
   }
-  if (host.clear !== undefined && boundReleases === from) {
+  if (canClear && host.clear !== undefined && boundReleases === from) {
     host.clear(parent)
   } else {
     for (let index = 0; index < olds.length; index++) {
@@ -1918,6 +1924,7 @@ const patchElement = (
   const views = view.children
   const olds = rec.kids
   if (dev && views.length > 1) checkKeys(inst.path, views)
+  const canClear = prev.mount === undefined && view.mount === undefined
   if (olds === undefined) {
     if (views.length > 0) {
       const kids: Array<Rec> = new Array(views.length)
@@ -1927,7 +1934,7 @@ const patchElement = (
       rec.kids = kids
     }
   } else if (views.length === 0) {
-    removeAll(inst, node, olds)
+    removeAll(inst, node, olds, canClear)
     rec.kids = undefined
   } else if (views.length === 1 && olds.length === 1) {
     const old = olds[0]!
@@ -1940,7 +1947,7 @@ const patchElement = (
     ) {
       patchElement(inst, old, old.v as View.Element<any, any>, next)
     } else olds[0] = patch(inst, old, next)
-  } else rec.kids = patchList(inst, node, olds, views, null, true)
+  } else rec.kids = patchList(inst, node, olds, views, null, canClear)
   // After the children, so a select's value wins over its options'.
   if (
     prev.props !== view.props ||
