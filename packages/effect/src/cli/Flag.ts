@@ -1300,7 +1300,7 @@ export const orElseResult: {
  * import { Schema } from "effect"
  * import { Flag } from "effect/cli"
  *
- * const isEmail = Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, {
+ * const isEmail = Schema.isPattern(/^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/, {
  *   message: "Must be a valid email address"
  * })
  *

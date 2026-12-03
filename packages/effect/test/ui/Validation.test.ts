@@ -192,6 +192,20 @@ describe("Validation", () => {
     )
   })
 
+  it("checks email and bare domain shapes in linear time", () => {
+    const [email] = Rule.email()
+    const [url] = Rule.url({ requireProtocol: false })
+    for (const value of ["a@example.com", "a@.b..c"]) assert.isTrue(email(value, {}), value)
+    for (const value of ["a@b.", "a@b@c.d"]) assert.isFalse(email(value, {}), value)
+    for (const value of ["example.com", "..a"]) assert.isTrue(url(value, {}), value)
+    for (const value of ["example", ".a", "a b.c"]) assert.isFalse(url(value, {}), value)
+    const dots = ".".repeat(40_000)
+    const start = performance.now()
+    assert.isFalse(email("a@" + dots + "@", {}))
+    assert.isFalse(url(dots + " ", {}))
+    assert.isTrue(performance.now() - start < 500)
+  })
+
   it("shows a field by its mode, and every field after a submit", () => {
     const shown = (mode: Validation.Mode) => {
       const Form = Validation.make({

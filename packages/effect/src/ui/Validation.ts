@@ -106,9 +106,11 @@ const pattern = (
   }, message]
 }
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+// EMAIL and PERMISSIVE_URL exclude dots from the repeated prefix so rejection
+// cannot retry each dot as the separator and take quadratic time.
+const EMAIL = /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/
 const STRICT_URL = /^https?:\/\/.+/
-const PERMISSIVE_URL = /^(https?:\/\/)?\S+\.\S+$/
+const PERMISSIVE_URL = /^\S[^\s.]*\.\S+$/
 
 /**
  * Foldkit's rules, with its patterns and default messages.
