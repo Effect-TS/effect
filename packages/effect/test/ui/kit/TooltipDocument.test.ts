@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Tooltip } from "effect/ui/kit"
-import { byId, container, mouse, popovers, press, retarget, tick } from "./utils/document.ts"
+import { byId, click, container, mouse, popovers, press, retarget, tick } from "./utils/document.ts"
 
 const rects = new Map<
   string,
@@ -240,6 +240,44 @@ const mountPage = Effect.fnUntraced(
 )
 
 const style = (name: string) => byId("positioner").style.getPropertyValue(name)
+
+const RowMessage = UiSchema.TaggedEnum({
+  ClickedRow: {},
+  RequestedOpen: {},
+  RequestedClose: {}
+})
+
+// A clickable row around a tooltip trigger with no click handler of its own.
+const Row = Html.component({
+  name: "Row",
+  props: Schema.Struct({ closeOnClick: Schema.Boolean }),
+  model: Schema.Struct({ open: Schema.Boolean, rowClicks: Schema.Number }),
+  message: RowMessage
+}).make({
+  init: () => ({ open: false, rowClicks: 0 }),
+  update: {
+    ClickedRow: ($) => ({ ...$.model, rowClicks: $.model.rowClicks + 1 }),
+    RequestedOpen: ($) => ({ ...$.model, open: true }),
+    RequestedClose: ($) => ({ ...$.model, open: false })
+  },
+  view: (h, model) =>
+    h.div.attr("id", "row").on("click", RowMessage.ClickedRow()).children(
+      Tooltip(h, {
+        props: { open: model.open, closeOnClick: h.props.closeOnClick },
+        onEmit: (event) =>
+          event._tag === "RequestedOpen"
+            ? RowMessage.RequestedOpen()
+            : RowMessage.RequestedClose(),
+        view: (tooltip) =>
+          h.div.children(
+            tooltip.trigger(h.button.attr("id", "trigger")).children("file.md"),
+            tooltip.positioner(h.div.attr("id", "positioner")).children(
+              tooltip.popup(h.div.attr("id", "popup")).children("file.md")
+            )
+          )
+      })
+    )
+})
 
 describe("Tooltip in a document", { concurrent: false }, () => {
   it.effect("a diagonal move from a narrow trigger to a wider popup keeps it open, while leaving away closes it", () =>
@@ -559,5 +597,25 @@ describe("Tooltip in a document", { concurrent: false }, () => {
       assert.strictEqual(style("padding-top"), "")
       assert.strictEqual(style("padding-bottom"), "8px")
       assert.strictEqual(style("top"), "592px")
+    }).pipe(Effect.scoped))
+
+  it.effect("without closeOnClick, a click on the trigger reaches a clickable ancestor", () =>
+    Effect.gen(function*() {
+      yield* popovers
+      yield* geometry
+      const clicksWith = Effect.fnUntraced(function*(closeOnClick: boolean) {
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Row, { closeOnClick }, app)
+        yield* tick
+        click(byId("trigger"))
+        yield* tick
+        const clicks = root.model()!.rowClicks
+        app.remove()
+        return clicks
+      })
+      // With closeOnClick (the default) the trigger handles the click to close
+      // the tooltip, and the host does not send it on to the row.
+      assert.strictEqual(yield* clicksWith(true), 0)
+      assert.strictEqual(yield* clicksWith(false), 1)
     }).pipe(Effect.scoped))
 })

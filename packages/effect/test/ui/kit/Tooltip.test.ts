@@ -419,8 +419,10 @@ describe("Tooltip", () => {
         .emitted({ _tag: "RequestedClose" })
       scene.fire(trigger, "mousedown")
       assert.deepStrictEqual(scene.current.emitted, [])
+      // Without closeOnClick the trigger takes no click at all, so the click
+      // is left for its own handler or a clickable ancestor.
       scene.props({ open: true, closeOnClick: false })
-        .fire(trigger, "click")
+      assert.throws(() => scene.fire(trigger, "click"), /nothing handles "click"/)
       assert.deepStrictEqual(scene.current.emitted, [])
     }))
 
