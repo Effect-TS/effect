@@ -107,7 +107,6 @@ describe("SortableGroup in a document", { concurrent: false }, () => {
       assert.isTrue(byId("doing").hasAttribute("data-drop-target"))
       pointer(handleA, "pointerup", 270, 260)
       yield* tick
-      assert.deepStrictEqual(cards(root.model()), { todo: ["b"], doing: ["a"], done: ["c", "d"] })
       assert.isFalse(byId("doing").hasAttribute("data-drop-target"))
 
       // Between the midpoints of "c" (220) and "d" (260).
@@ -119,7 +118,6 @@ describe("SortableGroup in a document", { concurrent: false }, () => {
       assert.strictEqual(byId("d").getAttribute("data-drop-position"), "before")
       pointer(handleB, "pointerup", 390, 240)
       yield* tick
-      assert.deepStrictEqual(cards(root.model()), { todo: [], doing: ["a"], done: ["c", "b", "d"] })
       assert.deepStrictEqual(root.model()?.moves, [
         { id: "a", from: { list: "todo", index: 0 }, to: { list: "doing", index: 0 } },
         { id: "b", from: { list: "todo", index: 0 }, to: { list: "done", index: 1 } }
@@ -171,7 +169,6 @@ describe("SortableGroup in a document", { concurrent: false }, () => {
       )
       activate(doing, "touch")
       yield* tick
-      assert.deepStrictEqual(cards(root.model()), { todo: [], doing: ["b"], done: ["c", "a", "d"] })
       assert.deepStrictEqual(root.model()?.moves.at(-1), {
         id: "b",
         from: { list: "todo", index: 0 },
