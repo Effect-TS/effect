@@ -135,7 +135,7 @@ describe("Component.provide with providers", () => {
       Component.Provided<typeof Empty, never, never> | Component.Provided<typeof Reader, never, never>
     >()
     expect(Component.provide(either, [Sidebar])).type.toBeAssignableTo<
-      Component.Hosting<typeof Empty, [typeof Sidebar]> | Component.Hosting<typeof Reader, [typeof Sidebar]>
+      Component.ProvidedList<typeof Empty, [typeof Sidebar]> | Component.ProvidedList<typeof Reader, [typeof Sidebar]>
     >()
   })
 

@@ -4982,11 +4982,7 @@ export type RuntimeService =
  */
 export type ProvideInput =
   | Layer.Any
-  | ReadonlyArray<
-    | Layer.Any
-    | Headless.Any
-    | { readonly provider: Headless.Any; readonly props: (props: any, model: any) => unknown }
-  >
+  | ReadonlyArray<ProvideEntry<any, any>>
   | ((props: any) => Layer.Any)
   | ProvideKeyed<any, any, any, Layer.Any>
 
@@ -5511,7 +5507,7 @@ export const provide: {
     component: C & KeyTakes<C, Model>
   ) => Provided<C, CommonSuccess<L>, AnyServices<L>>
   // A list whose providers all take optional props is its own overload, so a union of lists is still inferred.
-  <const L extends Layer.Any | ReadonlyArray<Layer.Any | Headless.Any> & Hostable<L> & Plain<L>>(
+  <const L extends Layer.Any | ReadonlyArray<Layer.Any | Headless.Any> & Hostable<L> & Plain<Providers<L>>>(
     layer: L & CurriedCantFail<L>,
     options?: LocalOption
   ): <C extends Mountable.Any>(component: C) => ProvidedList<C, L>
@@ -5555,7 +5551,7 @@ export const provide: {
   ): Provided<C, CommonSuccess<L>, AnyServices<L>>
   <
     C extends Mountable.Any,
-    const L extends Layer.Any | ReadonlyArray<Layer.Any | Headless.Any> & Hostable<L> & Plain<L>,
+    const L extends Layer.Any | ReadonlyArray<Layer.Any | Headless.Any> & Hostable<L> & Plain<Providers<L>>,
     M = never,
     F = unknown
   >(
@@ -5576,7 +5572,7 @@ export const provide: {
   // Fallback diagnostic: name the Layer error when required options are missing.
   <
     C extends Mountable.Any,
-    const L extends Layer.Any | ReadonlyArray<Layer.Any | Headless.Any> & Hostable<L> & Plain<L>
+    const L extends Layer.Any | ReadonlyArray<Layer.Any | Headless.Any> & Hostable<L> & Plain<Providers<L>>
   >(
     component: C,
     layer: L & RequiresOnFailure<L>
@@ -5588,10 +5584,12 @@ export const provide: {
     options?: Partial<ProvideOptions<any, any>>
   ): Any => {
     if (Array.isArray(given)) {
-      const layers = given.filter(Layer.isLayer)
-      if (layers.length < given.length) {
+      const layers: Array<Layer.Any> = []
+      const providers: Array<unknown> = []
+      for (const entry of given) (Layer.isLayer(entry) ? layers : providers).push(entry as never)
+      if (providers.length > 0) {
         // Hosted first, so the providers run on the services of the Layers listed with them.
-        component = hostProviders(component as Any & Kernel.Runnable, given.filter((entry) => !Layer.isLayer(entry)))
+        component = hostProviders(component as Any & Kernel.Runnable, providers)
         if (layers.length === 0) return component
         given = layers
       }
@@ -5646,23 +5644,6 @@ export const provide: {
     : go(args[0], args[1], args[2])
 }) as any
 
-/**
- * The component `provide` returns for a list of providers: `C`, no longer requiring what the providers share, and
- * requiring what they require instead. A provider reads the ones listed before it.
- *
- * @stability experimental
- * @category utility types
- * @since 4.2.0
- */
-export type Hosting<C, Ps extends ReadonlyArray<unknown>> = C extends unknown
-  ? Requiring<C, Remaining<Requirements<C>, Ps>>
-  : never
-
-// Distribute over list unions so each alternative retains its requirements.
-type Remaining<R, Ps extends ReadonlyArray<unknown>> = Ps extends unknown
-  ? Exclude<R, ProvidedBy<Ps>> | HostedRequirements<Ps>
-  : never
-
 // An entry typed as a union of owners provides only what every one of them shares.
 type Sure<P> = Exclude<Shared.Of<P>, Unshared<P, Shared.Of<P>>>
 type Unshared<P, All> = P extends unknown ? Exclude<All, Shared.Of<P>> : never
@@ -5681,12 +5662,23 @@ export type HostedRequirements<Ps extends ReadonlyArray<unknown>, Above = never,
   ? HostedRequirements<Tail, Above | Sure<Head>, R | Exclude<Headless.Requirements<Head>, Above>>
   : R | Exclude<Headless.Requirements<Ps[number]>, Above>
 
-// What a list given to `provide` returns: hosts its providers, then provides its Layers, which the providers see.
-type ProvidedList<C, L> = C extends unknown ? Requiring<C, ListRequirements<Requirements<C>, L>> : never
+/**
+ * The component `provide` returns for a list: `C` hosting the list's providers, then given its Layers, which the
+ * providers see. It no longer requires what the providers share or the Layers provide, and requires what they
+ * require instead. A provider reads the ones listed before it.
+ *
+ * @stability experimental
+ * @category utility types
+ * @since 4.2.0
+ */
+export type ProvidedList<C, L> = C extends unknown ? Requiring<C, ListRequirements<Requirements<C>, L>> : never
 
 // Per alternative of a union of lists, so a Layer in one never discharges a provider in another.
 type ListRequirements<R, L> = L extends unknown ?
-    | Exclude<Remaining<R, Providers<L>>, Exclude<ProvideInput.Success<L>, RuntimeService>>
+    | Exclude<
+      Exclude<R, ProvidedBy<Providers<L>>> | HostedRequirements<Providers<L>>,
+      Exclude<ProvideInput.Success<L>, RuntimeService>
+    >
     | ProvideInput.Services<L>
   : never
 
@@ -5755,13 +5747,12 @@ type ProvideEntry<HostProps, HostModel> =
 
 // A plain list: every provider is an owner whose props are all optional. Checked over the whole list, so a union
 // of lists fails when any of them would.
-type Plain<Ps> = [Unplain<Ps[number & keyof Ps]>] extends [never] ? unknown
-  : ReadonlyArray<Unplain<Ps[number & keyof Ps]>>
-type Unplain<P> = P extends Layer.Any ? never
-  :
-    | Unowned<P>
-    | ([RequiredProps<P>] extends [never] ? never
-      : "A provider's props are all optional, or it is listed as { provider, props }")
+type Plain<Ps extends ReadonlyArray<unknown>> = [Unplain<Ps[number]>] extends [never] ? unknown
+  : ReadonlyArray<Unplain<Ps[number]>>
+type Unplain<P> =
+  | Unowned<P>
+  | ([RequiredProps<P>] extends [never] ? never
+    : "A provider's props are all optional, or it is listed as { provider, props }")
 
 // The curried form: the props functions, annotated by hand, must take the component's props and Model.
 type HostTakes<C, HostProps, HostModel> = [Props<C>] extends [HostProps] ? KeyTakes<C, HostModel>
