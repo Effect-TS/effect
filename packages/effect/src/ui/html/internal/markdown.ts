@@ -1333,11 +1333,12 @@ export const parse = (
       }
     }
     // An island that fails its check keeps its source, from `start` to `pos`, as text.
+    // Only a labelled island, with `content`, counts toward the nesting budget.
     const inlineIsland = (
       name: string,
       source: string | undefined,
       start: number,
-      content: Array<RawInline>
+      content?: Array<RawInline>
     ) => {
       const line = lineAt(start)
       const attributes = parseAttributes(source)
@@ -1347,11 +1348,11 @@ export const parse = (
       if (problem !== undefined) {
         problems.push({ line, column: start, message: problem })
       }
-      const depth = problem === undefined ? nest(content, start) : undefined
+      const depth = problem !== undefined ? undefined : content === undefined ? 0 : nest(content, start)
       if (depth === undefined) {
         text(subject.slice(start, pos), true)
       } else {
-        const island: RawInline = { _tag: "InlineIsland", name, attributes: attributes ?? {}, content }
+        const island: RawInline = { _tag: "InlineIsland", name, attributes: attributes ?? {}, content: content ?? [] }
         depths.set(island, depth)
         nodes.push(island)
       }
@@ -1507,7 +1508,7 @@ export const parse = (
       }
       if (island !== null) {
         pos += island[0].length
-        inlineIsland(island[1], island[2], start, [])
+        inlineIsland(island[1], island[2], start)
         return
       }
       let lineStart = start

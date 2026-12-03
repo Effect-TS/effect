@@ -513,9 +513,9 @@ describe("parseMarkdown", () => {
     const emphasis = (depth: number) => "*a ".repeat(depth) + "x" + " a*".repeat(depth)
     const tooDeep = { _tag: "ParseError", line: 3, message: expect.stringContaining("more than 100 levels") }
 
-    expect(() => parseMarkdown(">".repeat(100) + " x")).not.toThrow()
+    expect(() => parseMarkdown(">".repeat(100) + " :Badge{}")).not.toThrow()
     expect(() => parseMarkdown("- ".repeat(60) + emphasis(40))).not.toThrow()
-    for (const deep of [">".repeat(101) + " x", "- ".repeat(60) + emphasis(41)]) {
+    for (const deep of [">".repeat(101) + " x", ">".repeat(100) + " :Badge[x]", "- ".repeat(60) + emphasis(41)]) {
       expect(() => parseMarkdown(lines("Fine.", "", deep))).toThrowError(expect.objectContaining(tooDeep))
     }
   })
