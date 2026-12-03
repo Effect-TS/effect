@@ -13,6 +13,9 @@
  * that module's types. `index.html` holds the static markup and the
  * `<!--app-html-->` marker where the page goes.
  *
+ * To use a CSP nonce, configure Vite's `html.cspNonce` with a placeholder
+ * and pass the response's nonce to `document(rendered, { nonce })`.
+ *
  * In dev, Vite answers module, asset and `/@vite` requests first, and every
  * other request goes to the server entry. The template is `index.html`
  * after Vite's HTML transforms. Editing a module or `index.html` reloads
@@ -168,6 +171,9 @@ export interface Plugin {
     config: unknown,
     env: { readonly isPreview?: boolean | undefined }
   ): object
+  configResolved(config: {
+    readonly html?: { readonly cspNonce?: string | undefined } | undefined
+  }): void
   resolveId(source: string): string | undefined
   load(this: LoadContext, id: string): Promise<string | undefined>
   configureServer(server: DevServer): () => void
@@ -276,6 +282,7 @@ const declaration = [
 export const plugin = (options: Options): Plugin => {
   const origin = options.origin ?? "http://localhost"
   let devServer: DevServer | undefined
+  let cspNonce: string | undefined
   // The app's `index.html` in dev, and the client build's in a build.
   let templateFile = ""
   // Closes each dev server, by its client environment. A restart
@@ -310,13 +317,17 @@ export const plugin = (options: Options): Plugin => {
         }
       }
     }),
+    configResolved(config) {
+      cspNonce = config.html?.cspNonce
+    },
     resolveId: (source) => source === documentId || source === serverId ? `\0${source}` : undefined,
     async load(id) {
       if (id === `\0${documentId}`) {
         return [
           `import { document as fill } from "effect/ui/html/HtmlServer"`,
           `const template = ${JSON.stringify(await template(this))}`,
-          `export const document = (rendered) => fill(template, rendered)`
+          `const noncePlaceholder = ${JSON.stringify(cspNonce)}`,
+          `export const document = (rendered, options) => fill(template, rendered, options && { noncePlaceholder, ...options })`
         ].join("\n")
       }
       if (id === `\0${serverId}`) {

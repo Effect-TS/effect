@@ -247,6 +247,21 @@ export const serializeState = (state: Renderer.State): string =>
   )
 
 /**
+ * Content Security Policy (CSP) options for {@link document}.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface DocumentOptions {
+  /** The per-response nonce used in the response's CSP header. An empty value is treated as omitted. */
+  readonly nonce?: string | undefined
+
+  /** A unique placeholder in quoted attribute values in the static template, such as Vite's `html.cspNonce`. */
+  readonly noncePlaceholder?: string | undefined
+}
+
+/**
  * Fills an HTML template with a rendered page.
  *
  * **When to use**
@@ -260,6 +275,11 @@ export const serializeState = (state: Renderer.State): string =>
  * and `<body>` tag names, puts `head` before `</head>`, replaces the
  * `<!--app-html-->` marker with `html`, and adds the state as
  * `<script type="application/json" id="state">` before `</body>`.
+ *
+ * A non-empty `options.nonce` adds an escaped `nonce` attribute to the state
+ * script. When `options.noncePlaceholder` is also non-empty, the escaped
+ * nonce replaces that token in the static template before the rendered
+ * markup, attributes or state are inserted.
  *
  * **Gotchas**
  *
@@ -293,22 +313,29 @@ export const serializeState = (state: Renderer.State): string =>
  */
 export const document = (
   template: string,
-  rendered: Rendered<unknown>
+  rendered: Rendered<unknown>,
+  options?: DocumentOptions
 ): string => {
-  if (!template.includes(appMarker)) {
+  const nonce = options?.nonce
+  // The template may use either kind of quote around attribute values.
+  const escapedNonce = nonce === undefined || nonce === ""
+    ? undefined
+    : server.escapeAttribute(nonce).replaceAll("'", "&#39;")
+  const placeholder = options?.noncePlaceholder
+  let html = escapedNonce !== undefined && placeholder !== undefined && placeholder !== ""
+    ? template.replaceAll(placeholder, () => escapedNonce)
+    : template
+  if (!html.includes(appMarker)) {
     throw new Error(`The document template has no ${appMarker} marker`)
   }
-  let html = withAttributes(
-    template,
-    /<html(?=[\s/>])/i,
-    rendered.htmlAttributes
-  )
+  html = withAttributes(html, /<html(?=[\s/>])/i, rendered.htmlAttributes)
   html = withAttributes(html, /<body(?=[\s/>])/i, rendered.bodyAttributes)
   html = insertBefore(html, "</head>", rendered.head)
+  const nonceAttribute = escapedNonce === undefined ? "" : ` nonce="${escapedNonce}"`
   html = insertBefore(
     html,
     "</body>",
-    `<script type="application/json" id="state">${serializeState(rendered.state)}</script>`
+    `<script${nonceAttribute} type="application/json" id="state">${serializeState(rendered.state)}</script>`
   )
   // Last, so no search above runs over the app's markup.
   return html.replace(appMarker, () => rendered.html)
