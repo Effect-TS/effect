@@ -6,7 +6,7 @@ import { TestClock } from "effect/testing"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { readFileSync } from "node:fs"
-import { PlayTest } from "./PlayTest.ts"
+import { Playtest } from "./Playtest.ts"
 
 const read = (path: string) =>
   readFileSync(new URL(path, import.meta.url), "utf8")
@@ -29,7 +29,7 @@ const tests = [
           declaration("count"),
           test("resets one second after the click")
         )
-      )(read("../autocounter/Counter.play.test.ts"))
+      )(read("../components/Counter.play.test.ts"))
     )
   },
   {
@@ -83,7 +83,7 @@ const loaded = Effect.fnUntraced(function*(
   }
 })
 
-const mounted = HtmlPlay.make(PlayTest, { tests })
+const mounted = HtmlPlay.make(Playtest, { tests })
 
 const mount = Effect.gen(function*() {
   const view = yield* mounted
@@ -92,7 +92,7 @@ const mount = Effect.gen(function*() {
 })
 
 it.layer(TestHost.layer(), { buildPerTest: true })(
-  "PlayTest",
+  "Playtest",
   (it) => {
     it.effect("runs the real test one line at a time with the slider", () =>
       Effect.gen(function*() {

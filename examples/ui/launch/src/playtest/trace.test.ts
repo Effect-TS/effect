@@ -16,7 +16,7 @@ const listings = {
       declaration("count"),
       test("resets one second after the click")
     )
-  )(read("../autocounter/Counter.play.test.ts")),
+  )(read("../components/Counter.play.test.ts")),
   signIn: withImports(
     all(
       declaration("alice"),

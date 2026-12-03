@@ -1,6 +1,6 @@
 import { App, appProps } from "auth/src/App.ts"
-import { SessionStore } from "auth/src/auth/services/SessionStore.ts"
 import { AppRoute } from "auth/src/routes.ts"
+import { SessionStore } from "auth/src/session/SessionStore.ts"
 import { Effect, Equal, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { TestClock } from "effect/testing"

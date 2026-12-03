@@ -1,17 +1,17 @@
 import { srOnly } from "#components/Classes"
 import { Scrubber } from "#components/Scrubber"
-import { Schema } from "effect"
-import { UiSchema } from "effect/ui"
-import { Html } from "effect/ui/html"
-import { panel, SenderPicker, Transport } from "./controls.ts"
-import * as P from "./player.ts"
 import {
   Name,
   ScenarioName,
   scenarios,
   type Side,
   type Step
-} from "./scenarios.ts"
+} from "#domain/scenarios"
+import { Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { panel, SenderPicker, Transport } from "./controls.ts"
+import * as P from "./player.ts"
 import { Tree } from "./tree.ts"
 
 // Position -1 is before anything is sent, 0..steps.length-1 are the

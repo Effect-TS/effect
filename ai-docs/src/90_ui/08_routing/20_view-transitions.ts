@@ -3,12 +3,12 @@
  *
  * Slide pages in the direction of navigation with `$.viewTransition`.
  */
+import { NotePage } from "#pages/notes/NotePage"
+import { NotesIndex } from "#pages/NotesIndex"
+import { SearchPage } from "#pages/search/SearchPage"
 import { Schema } from "effect"
 import { Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { NotePage } from "../fixtures/pages/notes/NotePage.ts"
-import { NotesIndex } from "../fixtures/pages/NotesIndex.ts"
-import { SearchPage } from "../fixtures/pages/search/SearchPage.ts"
 import { AppRoute } from "../fixtures/routes.ts"
 
 type AppRoute = typeof AppRoute.Type

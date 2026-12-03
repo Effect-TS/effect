@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { modules, playingAt } from "./Kit.ts"
+import { modules, playingAt } from "./Showcase.ts"
 
 describe("kit wall", () => {
   it("plays no more than three tiles at a time", () => {

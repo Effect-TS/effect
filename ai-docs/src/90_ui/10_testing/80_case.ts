@@ -4,13 +4,13 @@
  * Name component states once with `Case`, for Plays and the browser workbench.
  */
 import type { Note } from "#domain/Note"
+import { NoteEditorMessage, NoteEditorNoDeps, SaveNote } from "#notes/components/NoteEditor"
+import { Notes } from "#notes/services/Notes"
 import { layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { Component } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Case, TestHost } from "effect/ui/testing"
-import { NoteEditorMessage, NoteEditorNoDeps, SaveNote } from "../fixtures/notes/components/NoteEditor.ts"
-import { Notes } from "../fixtures/notes/services/Notes.ts"
 
 const note: Note = { id: "n1", title: "Shopping", body: "Milk" }
 const body = HtmlLocator.role("textbox", { name: "Body" })

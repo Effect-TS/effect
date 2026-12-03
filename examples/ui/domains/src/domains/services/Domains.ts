@@ -4,9 +4,9 @@ import {
   searchSample,
   SearchUnavailable
 } from "#domain/Domain"
+import { DomainsApi } from "#domain/DomainsApi"
 import { Context, Effect, Layer } from "effect"
 import { HttpApiClient } from "effect/http-api"
-import { DomainsApi } from "../api/DomainsApi.ts"
 
 export class Domains extends Context.Service<Domains, {
   search(

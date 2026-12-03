@@ -1,7 +1,7 @@
 import { Note, NoteLoadError, NoteNotFound, NotesTag } from "#domain/Note"
 import { Effect, Schema } from "effect"
 import { Query } from "effect/ui"
-import { Notes } from "../notes/services/Notes.ts"
+import { Notes } from "../services/Notes.ts"
 
 // Queries cache one entry per args; `toLayer` captures `Notes` at Layer build.
 // `SaveNote` invalidates `NotesTag`, so a save refetches it.

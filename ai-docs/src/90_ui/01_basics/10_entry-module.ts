@@ -17,7 +17,7 @@ import { BrowserHost } from "effect/ui/html"
 //   `make` call. Its definition, `NoteEditorDef`, types the update slices,
 //   fragments and view that are written apart and joined by `make`.
 import type { Note } from "#domain/Note"
-import { NoteEditor } from "../fixtures/notes/components/NoteEditor.ts"
+import { NoteEditor } from "#notes/components/NoteEditor"
 
 const scratchpad: Note = { id: "scratchpad", title: "Scratchpad", body: "" }
 

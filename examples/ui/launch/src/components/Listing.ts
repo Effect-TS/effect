@@ -1,9 +1,9 @@
-import { caption } from "#components/Classes"
-import { Code } from "#components/Code"
 import * as Preview from "#domain/Preview"
 import { type Snippet, textOf } from "#domain/Snippet"
 import type { View } from "effect/ui"
 import type { Html, Markdown } from "effect/ui/html"
+import { caption } from "./Classes.ts"
+import { Code } from "./Code.ts"
 
 const listing = [
   "mx-auto max-w-(--column)",

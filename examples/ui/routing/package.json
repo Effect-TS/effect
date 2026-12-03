@@ -4,9 +4,7 @@
   "type": "module",
   "version": "0.0.0",
   "imports": {
-    "#components/*": "./src/components/*.ts",
-    "#domain/*": "./src/domain/*.ts",
-    "#queries/*": "./src/queries/*.ts"
+    "#*": "./src/*.ts"
   },
   "scripts": {
     "dev": "vite"
