@@ -116,6 +116,7 @@ import * as Stream from "../../Stream.ts"
 import * as Mount from "../Mount.ts"
 import {
   type Drag,
+  type DragOptions,
   followDrags,
   handleAttribute,
   itemAttribute,
@@ -225,12 +226,22 @@ export type TrackDragArgs = typeof TrackDragArgs.Type
 
 const sameArgs = Schema.toEquivalence(TrackDragArgs)
 
+const optionsOf = (args: TrackDragArgs): DragOptions => ({
+  disabled: args.disabled === true,
+  horizontal: args.orientation === "horizontal"
+})
+
 const eventOf = (drag: Drag): Event => {
   switch (drag._tag) {
     case "Started":
       return { _tag: "Started", id: drag.id, from: drag.from }
-    case "Dropped":
-      return samePlace(drag.from, drag.to) ? { _tag: "Cancelled", id: drag.id } : drag
+    case "Dropped": {
+      const { at, from, id, to } = drag
+      // Rows moved under the drag would make `from` name another row.
+      return at === undefined || !samePlace(at, from) || samePlace(from, to)
+        ? { _tag: "Cancelled", id }
+        : { _tag: "Dropped", id, from, to }
+    }
     default:
       return drag
   }
@@ -257,12 +268,9 @@ export const trackDrag = (
 ): Stream.Stream<Event> =>
   Stream.callback<Event>((queue) => {
     let current = args
-    const options = () => ({
-      disabled: current.disabled === true,
-      horizontal: current.orientation === "horizontal"
-    })
+    let options = optionsOf(args)
     return Effect.acquireRelease(
-      Effect.sync(() => followDrags(node, options, (drag) => Queue.offerUnsafe(queue, eventOf(drag)))).pipe(
+      Effect.sync(() => followDrags(node, () => options, (drag) => Queue.offerUnsafe(queue, eventOf(drag)))).pipe(
         Effect.tap((drags) =>
           changes === undefined
             ? Effect.void
@@ -270,6 +278,7 @@ export const trackDrag = (
               Effect.sync(() => {
                 if (sameArgs(next, current)) return
                 current = next
+                options = optionsOf(next)
                 drags.cancel()
               })))
         )

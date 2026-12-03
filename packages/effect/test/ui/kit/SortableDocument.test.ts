@@ -4,12 +4,14 @@ import { Effect, Schema } from "effect"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Sortable } from "effect/ui/kit"
-import { byId, container, layout, pointer, tick } from "./utils/document.ts"
+import { activate, byId, container, layout, pointer, tick } from "./utils/document.ts"
+
+const Cards = Schema.Struct({ id: Schema.String, cards: Schema.Array(Schema.String) })
 
 // Each column is a component of its own, so no single view draws the board.
 const Column = Html.component({
   name: "Column",
-  props: Schema.Struct({ id: Schema.String, cards: Schema.Array(Schema.String) }),
+  props: Cards,
   model: Schema.Null,
   message: Schema.Never
 }).make({
@@ -29,7 +31,7 @@ const Column = Html.component({
     )
 })
 
-const Columns = Schema.Array(Schema.Struct({ id: Schema.String, cards: Schema.Array(Schema.String) }))
+const Columns = Schema.Array(Cards)
 type Columns = typeof Columns.Type
 
 const Message = UiSchema.TaggedEnum({ Dragged: { event: Sortable.Event }, Locked: {} })
@@ -147,7 +149,7 @@ describe("Sortable in a document", { concurrent: false }, () => {
       yield* tick
       assert.strictEqual(root.model()!.log.at(-1), "Cancelled:a")
       pointer(movedA, "pointerup", 270, 300)
-      movedA.dispatchEvent(new PointerEvent("click", { bubbles: true, cancelable: true, detail: 1 }))
+      activate(movedA, "touch")
       assert.strictEqual(clicks, 0)
     }).pipe(Effect.scoped))
 })

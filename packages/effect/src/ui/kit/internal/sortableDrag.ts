@@ -175,7 +175,14 @@ export type Drag =
   }
   | { readonly _tag: "Over"; readonly id: string; readonly to: Place }
   | { readonly _tag: "Out"; readonly id: string }
-  | { readonly _tag: "Dropped"; readonly id: string; readonly from: Place; readonly to: Place }
+  | {
+    readonly _tag: "Dropped"
+    readonly id: string
+    readonly from: Place
+    readonly to: Place
+    // Where the row is at release, if still in the node's lists.
+    readonly at: Place | undefined
+  }
   | { readonly _tag: "Cancelled"; readonly id: string }
 
 export interface DragOptions {
@@ -236,6 +243,8 @@ export const followDrags = (
     }
     let landing: Place | undefined
     let under: Element | undefined
+    // The pointer's latest position, which the preview reads.
+    const point = { x, y }
     let frame = 0
 
     const land = () => {
@@ -265,7 +274,8 @@ export const followDrags = (
     const follow = () => {
       land()
       const now = scrolled(element)
-      pointers.set(down.pointerId, { x, y })
+      point.x = x
+      point.y = y
       offset(element, x - down.clientX + now.x - base.x, y - down.clientY + now.y - base.y)
     }
     const scroll = () => {
@@ -280,6 +290,7 @@ export const followDrags = (
       self.phase = "dragging"
       base = scrolled(element)
       from = at
+      pointers.set(down.pointerId, point)
       // The row starts over its own place.
       landing = from
       const rect = element.getBoundingClientRect()
@@ -340,11 +351,9 @@ export const followDrags = (
       settle()
       press = undefined
       if (self.phase !== "dragging") return
-      // Rows that moved under the drag would make `from` name another row.
-      const now = dropped ? placeNow() : undefined
       report(
-        landing !== undefined && now !== undefined && samePlace(now, from)
-          ? { _tag: "Dropped", id, from, to: landing }
+        dropped && landing !== undefined
+          ? { _tag: "Dropped", id, from, to: landing, at: placeNow() }
           : { _tag: "Cancelled", id }
       )
     }
@@ -391,10 +400,7 @@ export const followDrags = (
 
   node.addEventListener("pointerdown", onDown)
   return {
-    cancel: () => {
-      if (press?.phase === "dragging") press.abandon()
-      else if (press?.phase === "pressed") press.end(false)
-    },
+    cancel: () => press?.phase === "pressed" ? press.end(false) : press?.abandon(),
     stop: () => {
       node.removeEventListener("pointerdown", onDown)
       press?.end(false)
