@@ -1,7 +1,7 @@
-import { AnthropicClient } from "@effect/ai-anthropic"
+import { AnthropicClient, Generated } from "@effect/ai-anthropic"
 import * as Errors from "@effect/ai-anthropic/internal/errors"
 import { assert, describe, it } from "@effect/vitest"
-import { Context, Duration, Effect, Layer, Redacted, type Schema, Stream } from "effect"
+import { Context, Duration, Effect, Layer, Redacted, Schema, Stream } from "effect"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 
 describe("AnthropicClient", () => {
@@ -225,6 +225,44 @@ describe("AnthropicClient", () => {
 
   it.effect("decodes refusal stop details without fallback keys", () => {
     const stopDetails = { type: "refusal", category: "cyber", explanation: "Refused for cyber harm." } as const
+    return Effect.gen(function*() {
+      const client = yield* AnthropicClient.AnthropicClient
+      const [, stream] = yield* client.createMessageStream({
+        payload: {
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 1,
+          messages: [{ role: "user", content: "hello" }]
+        }
+      })
+      const events = yield* Stream.runCollect(stream)
+
+      assert.deepStrictEqual(
+        events.flatMap((event) => event.type === "message_delta" ? [event.delta.stop_details] : []),
+        [stopDetails]
+      )
+    }).pipe(Effect.provide(makeTestLayer({
+      _tag: "Sse",
+      events: [
+        {
+          type: "message_delta",
+          delta: { stop_reason: "refusal", stop_sequence: null, stop_details: stopDetails },
+          usage: { output_tokens: 1 }
+        },
+        { type: "message_stop" }
+      ]
+    })))
+  })
+
+  it.effect("decodes unknown refusal categories in stop details and fallback triggers", () => {
+    const stopDetails = { type: "refusal", category: "some_new_category", explanation: null } as const
+    const fallbackTrigger = { type: "refusal", category: "some_new_category" } as const
+    assert.deepStrictEqual(Schema.decodeUnknownSync(Generated.RefusalStopDetails)(stopDetails), stopDetails)
+    assert.deepStrictEqual(Schema.decodeUnknownSync(Generated.BetaRefusalStopDetails)(stopDetails), stopDetails)
+    assert.deepStrictEqual(
+      Schema.decodeUnknownSync(Generated.BetaFallbackRefusalTrigger)(fallbackTrigger),
+      fallbackTrigger
+    )
+
     return Effect.gen(function*() {
       const client = yield* AnthropicClient.AnthropicClient
       const [, stream] = yield* client.createMessageStream({
