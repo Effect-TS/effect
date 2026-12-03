@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-`Html.style()` now omits properties with unescaped ASCII whitespace or punctuation other than `-` and `_` in their names, preventing keys from adding declarations. CSS escapes remain supported.
+`Html.style()` now omits properties whose names contain ASCII characters other than letters, digits, `-` and `_`, including CSS escapes, so a key can no longer add declarations.

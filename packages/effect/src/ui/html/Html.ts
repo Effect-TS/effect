@@ -1136,10 +1136,11 @@ export class VoidElement<
    * **Details**
    *
    * Values are strings with explicit units. Skips `false`, `null`, `undefined`
-   * and `""`. Omits properties with unescaped ASCII whitespace or punctuation
-   * other than `-` and `_` in their names. Each call replaces the previous
-   * style; an empty result removes the attribute. Merge objects with spread to
-   * keep earlier declarations. Use `attr("style", text)` for raw CSS.
+   * and `""`. Omits properties whose names contain ASCII characters other
+   * than letters, digits, `-` and `_`, including CSS escapes such as
+   * `CSS.escape` output. Each call replaces the previous style; an empty
+   * result removes the attribute. Merge objects with spread to keep earlier
+   * declarations. Use `attr("style", text)` for raw CSS.
    *
    * Declarations written through `element.style` (such as from `onMount`)
    * whose value or priority differs from the previous view's survive when the
