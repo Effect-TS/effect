@@ -84,7 +84,7 @@
  * if (!/<button class="switch"[^>]* role="switch"/.test(html)) throw new Error("the root isn't a styled switch")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as Html from "../html/Html.ts"
@@ -108,7 +108,7 @@ import { field } from "./internal/field.ts"
  *   `uncheckedValue`, or nothing when it is unset. A disabled switch, or
  *   one without a `name`, submits nothing.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -125,7 +125,7 @@ export interface SwitchProps {
 /**
  * A button the switch's root accepts, from the consumer's `h.button`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -140,7 +140,7 @@ export type SwitchButton<Msg, R = never> = Html.Element<
 /**
  * A span the switch's thumb accepts, from the consumer's `h.span`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -168,7 +168,7 @@ export type SwitchSpan<Msg, R = never> = Html.Element<
  * the handler was set before the part or chained after it. Without
  * `onToggle` the switch sets none, and the consumer's click handler stays.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -227,7 +227,7 @@ const state = <B extends Attributed<B>>(
  * leaves absent, so a `disabled` on the consumer's button is removed unless
  * the `disabled` prop is set.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

@@ -77,7 +77,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -106,7 +106,7 @@ const threshold = 60
  *   the visual viewport's height yet, so the page is still moving. A scroll
  *   started now may restart when it settles.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -120,7 +120,7 @@ export const Band = Schema.Struct({
 /**
  * The band of the screen the keyboard leaves visible.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -140,7 +140,7 @@ export type Band = typeof Band.Type
  * - `android`: the browser runs on Android.
  * - `focused`: a text field has focus.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -168,7 +168,7 @@ export interface Sample {
  * - `keyboardHeight`: `visualHeight * scale` when the keyboard was last
  *   seen, or `null` while none is.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -182,7 +182,7 @@ export interface State {
  * What `step` returns: the next `State`, and the band, or `null` while no
  * keyboard is up.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -195,7 +195,7 @@ export interface Step {
  * The `State` to start from, taken from the layout viewport's size before
  * any keyboard is up.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -215,7 +215,7 @@ export const initialState = (
  * Pass the returned `state` to the next call. The module's JSDoc lists how a
  * keyboard is told apart from a resize.
  *
- * @stability unstable
+ * @stability experimental
  * @category detecting
  * @since 4.2.0
  */
@@ -312,7 +312,7 @@ const editingHost = (element: HTMLElement): HTMLElement => {
  * `tel`, `password` or `number`, a `<textarea>`, or an editable element.
  * Focusing one opens the software keyboard.
  *
- * @stability unstable
+ * @stability experimental
  * @category detecting
  * @since 4.2.0
  */
@@ -343,7 +343,7 @@ const sameBand = Schema.toEquivalence(Schema.NullOr(Band))
  * It writes nothing. Pass it to `Mount.makeStream` to build a mount that
  * does more with the band than `TrackKeyboard`.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */
@@ -439,7 +439,7 @@ const insetProperty = "--keyboard-inset"
  * A `Scene` has no viewport, so send a band there with
  * `mounted(VirtualKeyboard.TrackKeyboard, band)`.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */

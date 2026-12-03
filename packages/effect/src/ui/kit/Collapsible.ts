@@ -126,7 +126,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -162,7 +162,7 @@ import { buildOwn } from "./internal/tree.ts"
  *   `false` once that animation ends, and the panel closes and the collapsible
  *   emits `Settled`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -179,7 +179,7 @@ export const CollapsibleProps = Schema.Struct({
 /**
  * The props of a `Collapsible`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -189,7 +189,7 @@ export type CollapsibleProps = typeof CollapsibleProps.Type
  * Why a collapsible asks to open or close: a press on its trigger, or a
  * find-in-page match in its hidden panel.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -201,7 +201,7 @@ export const CollapsibleToggleReason = Schema.Literals([
 /**
  * Why a collapsible asks to open or close.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -212,7 +212,7 @@ export type CollapsibleToggleReason = typeof CollapsibleToggleReason.Type
  * back as the `open` prop. `Settled` reports that the transitions and
  * animations of an open or a close finished.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -224,7 +224,7 @@ export const CollapsibleEvents = UiSchema.TaggedEnum({
 /**
  * What a `Collapsible` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -234,7 +234,7 @@ export type CollapsibleEvents = typeof CollapsibleEvents.Type
  * Where a panel is in its open or close transition: `starting` for the first
  * frame after it opens, `ending` while it closes, and `null` otherwise.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -437,7 +437,7 @@ const TrackPanel = Mount.makeStream(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

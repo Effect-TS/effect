@@ -33,7 +33,7 @@
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Cause from "../Cause.ts"
@@ -54,7 +54,7 @@ import * as sharedRun from "./internal/sharedRun.ts"
  * A silent Command that writes an Atom in the issuing component's
  * `AtomRegistry`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -69,7 +69,7 @@ export type Write = Command.Issued<
  * An Atom shared with `share`: the `SharedKey` a reader lists in `reads`,
  * which requires `AtomRegistry` rather than an owner above.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -90,7 +90,7 @@ export interface Shared<in out Name extends string, in out A> extends
 /**
  * A writable Atom shared with `share`, which `set` writes.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -123,7 +123,7 @@ export interface Writable<in out Name extends string, in out R, in out W> extend
  *
  * In a `Story` or `Scene`, give a reader the value with `.shared(Key, value)`.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -173,7 +173,7 @@ export const share: {
 /**
  * An `Atom.family` shared with `family`, whose readers each pick a member.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -195,7 +195,7 @@ export interface Family<in out Name extends string, in out Arg, in out A> extend
 /**
  * A family of writable Atoms shared with `family`, which `set` writes.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -259,7 +259,7 @@ export interface WritableFamily<
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

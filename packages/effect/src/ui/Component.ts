@@ -57,7 +57,7 @@
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as Context from "../Context.ts"
@@ -94,7 +94,7 @@ import * as View from "./View.ts"
 /**
  * Identifies a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -103,7 +103,7 @@ export const TypeId = "~effect/ui/Component" as const
 /**
  * Identifies a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -112,7 +112,7 @@ export type TypeId = typeof TypeId
 /**
  * Identifies `Component.noop`.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -121,7 +121,7 @@ export const NoopTypeId = "~effect/ui/Component/Noop" as const
 /**
  * Identifies `Component.noop`.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -137,7 +137,7 @@ export type NoopTypeId = typeof NoopTypeId
  * so a Command body such as `Effect.map(effect, () => Component.noop)` would
  * be rejected. An interface doesn't widen.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -148,7 +148,7 @@ export interface Noop {
 /**
  * Identifies the `Component.Noop` Schema.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -157,7 +157,7 @@ export const NoopSchemaTypeId = "~effect/ui/Component/NoopSchema" as const
 /**
  * Identifies the `Component.Noop` Schema.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -173,7 +173,7 @@ export type NoopSchemaTypeId = typeof NoopSchemaTypeId
  * `Schema.suspend(() => Component.Noop)`, isn't, so its body must return
  * `Component.noop` itself.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -184,7 +184,7 @@ export interface NoopSchema extends Schema.declare<Noop> {
 /**
  * Schema for `Component.noop`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -233,7 +233,7 @@ export const Noop: NoopSchema = internalNoop.noopSchema
  *   ))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -249,7 +249,7 @@ export const noop: Noop = internalNoop.noop
  * other branch, and misses a copy of the value made by another copy of
  * `effect`.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -258,7 +258,7 @@ export const isNoop: (u: unknown) => u is Noop = internalNoop.isNoop
 /**
  * Identifies a step.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -267,7 +267,7 @@ export const StepTypeId = "~effect/ui/Component/Step" as const
 /**
  * Identifies a step.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -277,7 +277,7 @@ export type StepTypeId = typeof StepTypeId
  * What the runtime reads after `init` or `update`: the next Model, the
  * Commands to run and what to emit to the parent.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -297,7 +297,7 @@ export interface Next<out Model, out Msg, out Events, out R = never> {
  * A message issued by `$.send`, paired with its owner component or shared
  * key. The nearest matching owner above the sender receives it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -316,7 +316,7 @@ type SendMessage<Rcv> = unknown extends Rcv ? never : Rcv
 /**
  * Identifies the requirement a reader or sender of shared state carries.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -325,7 +325,7 @@ export const SharedTypeId = "~effect/ui/Component/Shared" as const
 /**
  * Identifies the requirement a reader or sender of shared state carries.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -353,7 +353,7 @@ export type SharedTypeId = typeof SharedTypeId
  * owner, or the `SharedKey` it adopts, not just a component with the same
  * name.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -366,14 +366,14 @@ export interface Shared<in out Name extends string> {
 /**
  * Types for shared state.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Shared {
   /**
    * The named requirement of an owner, or `never` for a component that isn't an owner.
    *
-   * @stability unstable
+   * @stability experimental
    * @category utility types
    * @since 4.2.0
    */
@@ -384,7 +384,7 @@ export declare namespace Shared {
   /**
    * Any shared-state requirement.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -393,7 +393,7 @@ export declare namespace Shared {
   /**
    * The value an owner shares: what its `shares` returns.
    *
-   * @stability unstable
+   * @stability experimental
    * @category utility types
    * @since 4.2.0
    */
@@ -413,7 +413,7 @@ export declare namespace Shared {
   /**
    * The messages an owner receives, which `$.send(Owner, message)` takes.
    *
-   * @stability unstable
+   * @stability experimental
    * @category utility types
    * @since 4.2.0
    */
@@ -426,7 +426,7 @@ export declare namespace Shared {
    * `shares` has under `collects`. `never` for an owner that collects
    * nothing.
    *
-   * @stability unstable
+   * @stability experimental
    * @category utility types
    * @since 4.2.0
    */
@@ -447,7 +447,7 @@ export declare namespace Shared {
    * What names an owner in `reads`, `$.send` and the testing steps: the
    * owner component, or the `SharedKey` it adopts.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -467,7 +467,7 @@ export declare namespace Shared {
  * unless the owner is outside the tree, as `UiAtom.share`'s needs only an
  * `AtomRegistry`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -493,7 +493,7 @@ export interface SharedKey<
 /**
  * Types for shared keys.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace SharedKey {
@@ -501,7 +501,7 @@ export declare namespace SharedKey {
    * What the runtime identifies an owner by: a shared key, or the definition
    * of an owner that adopts none.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -537,7 +537,7 @@ export declare namespace SharedKey {
    * A key with members, such as `UiAtom.family`'s: a `reads` entry for it
    * needs `select`, returning an `Arg` from the reader's Model and props.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -596,7 +596,7 @@ export declare namespace SharedKey {
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -661,7 +661,7 @@ export const sharedKey: {
  * `report`, `onChange` and `select` are typed by `define`, which knows the reader's
  * Model and props and the owner's value. Here they're `unknown`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -685,7 +685,7 @@ export type SharedRead =
  * What a reader's `reads` option lists: owners, by the local name `h.reads`
  * and `p.reads` read them under.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -694,7 +694,7 @@ export type SharedReads = { readonly [name: string]: SharedRead }
 /**
  * The owner an entry of `reads` names.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -707,7 +707,7 @@ type IsOptional<E> = E extends { readonly optional: true } ? true : false
  * Each owner's current value under the local name a reader's `reads`
  * lists it by, or `undefined` for an optional owner that isn't above.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -721,7 +721,7 @@ export type SharedValues<SR> = {
  * shared state: `reads`, each owner's current value under its local name,
  * or `undefined` for an optional owner that isn't above.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -733,7 +733,7 @@ export type SharedHelpers<SR> = [keyof SR] extends [never] ? {}
  * `collects`: the last settled reports, one per mounted reader, in no
  * promised order.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -744,7 +744,7 @@ export type CollectedHelpers<Rp> = [Rp] extends [never] ? {}
  * The requirements a component's `reads` option adds: one
  * `Shared.Of<typeof Owner>` per owner it reads, optional ones aside.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -790,7 +790,7 @@ type OwnStepRequirements<U, SR> = NamedRequirement<
  * A `$.loadMore(name)` or `$.reset(name)` an `update` issued, by query
  * name.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -803,7 +803,7 @@ export interface ListIssue {
  * What `$.set` in `init` returns: a step without `loadMore` and `reset`,
  * which `init` can't issue.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -849,7 +849,7 @@ export interface InitStep<
  * with different requirements give the union. Returning a bare Model from
  * `update` is also fine.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1028,7 +1028,7 @@ export interface Step<
  * that needs that change can receive it in the reader's message or react
  * through `collects.onChange`, whose `update` sees the new reports.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1118,7 +1118,7 @@ interface UpdateBase<
 /**
  * `$` in `init`: there's no Model yet, so `set` comes first.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1131,7 +1131,7 @@ export interface Init<in out Model, in out Msg, in out Events, out Props> {
 /**
  * The requirements of a step, or `never` for a bare Model.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -1327,7 +1327,7 @@ const noEffects: ReadonlyArray<never> = Object.freeze([])
 /**
  * Returns `true` if `u` is a step.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -1356,7 +1356,7 @@ const toNext = (result: unknown): Next<any, any, any, any> =>
  * A component with `message: Schema.Never` is a valid child, because
  * `update` takes `msg: never`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1371,7 +1371,7 @@ export interface Mountable<
  * An instance's query results, by query name. Opaque: only the runtime and
  * `Story` build and read them.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1380,7 +1380,7 @@ export type Results = { readonly [name: string]: unknown }
 /**
  * Helper types for `Mountable`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Mountable {
@@ -1564,7 +1564,7 @@ export declare namespace Mountable {
 /**
  * A component definition.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1583,7 +1583,7 @@ export interface Component<
 /**
  * What a component has: a `Component` without its call signature.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1648,7 +1648,7 @@ export interface Members<
 /**
  * The type id of a headless component.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -1657,7 +1657,7 @@ export const HeadlessTypeId = "~effect/ui/Component/Headless" as const
 /**
  * The type id of a headless component.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -1712,7 +1712,7 @@ export type HeadlessTypeId = typeof HeadlessTypeId
  * small normal component of its own. `Router.prefetch` doesn't walk into
  * closures, so it never prefetches the queries of children declared there.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1824,7 +1824,7 @@ export interface Headless<
  * the layers, and the instance's path. Plain data, so a story builds it with
  * no runtime.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1845,7 +1845,7 @@ export interface PartsContext {
  * owner the reader lists, from the nearest instance above it in a running
  * tree, or from what a story was given.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1856,7 +1856,7 @@ export type SharedLookup = (owner: Shared.Owner, optional?: boolean) => unknown
  * `reads` lists it under. The runtime records it on each `Update`, so a
  * replay hands it back.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -1865,7 +1865,7 @@ export type SharedRecord = { readonly [name: string]: unknown }
 /**
  * Helper types for `Headless`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Headless {
@@ -1902,7 +1902,7 @@ export declare namespace Headless {
  * `p` in a headless component's `parts`: the props, the instance's ids, and
  * `part`, which declares a decorator for one tag.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2052,7 +2052,7 @@ export interface PartsHelper<Msg, Props, V extends View.Elements> {
 /**
  * The type id of what `p.child` returns.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -2061,7 +2061,7 @@ export const ComposedTypeId: "~effect/ui/Component/Composed" = childCore.Compose
 /**
  * The type id of what `p.child` returns.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -2072,7 +2072,7 @@ export type ComposedTypeId = typeof ComposedTypeId
  * parts the consumer gets inside it. `make` unwraps it, so the component's
  * parts are `Parts`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2087,7 +2087,7 @@ export interface Composed<out Parts, out R = never, out Sh = never> {
 /**
  * Helper types for `Composed`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Composed {
@@ -2136,7 +2136,7 @@ type BasePartBuilder<T, Msg, Tag extends string> = [Tag] extends [keyof T] ? Par
 /**
  * The chain type of a tag's root builder: what a part's `decorate` gets.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2146,7 +2146,7 @@ export type PartBuilder<T> = T extends { readonly attr: (...args: any) => infer 
  * The tag a tag's builder declares, which a part checks: `string` for a
  * vocabulary that doesn't declare its tags.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2164,7 +2164,7 @@ export type PartTag<T> = T extends { readonly "~Tag"?: infer Tag extends string 
  * optimistic patch the server hasn't confirmed. It is per entry, not per
  * instance. `queryMany` entries have no `patched` flag.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2182,7 +2182,7 @@ export type QueryHelpers<L> = [keyof L] extends [never] ? {} : {
  * An outlet is opaque. It renders nothing when the parent passed nothing,
  * and the view can't tell whether it did.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2208,7 +2208,7 @@ type SlotRequirements<SC> = SC extends unknown ? View.Requirements<SC[keyof SC]>
 /**
  * Any component.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2217,7 +2217,7 @@ export type Any = Mountable<any, any, any>
 /**
  * The props of a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2230,7 +2230,7 @@ export type Props<C> = C extends Mountable.Members<infer P, infer _Events, infer
  * Accepts plain props or an Effect that produces them. Effects must satisfy
  * the error type `E`, even when `Props` is `{}`, `object`, `any` or `unknown`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2262,7 +2262,7 @@ type PlainProps<Props> = unknown extends Props ? Primitive | AnyObject
 /**
  * The events of a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2274,7 +2274,7 @@ export type Events<C> = C extends Mountable.Members<infer _Props, infer E, infer
 /**
  * The requirements of a component: the Commands and feature services it uses.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2285,7 +2285,7 @@ export type Requirements<C> = C extends Mountable.Members<infer _Props, infer _E
 /**
  * The Model of a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2305,7 +2305,7 @@ export type Model<C> = C extends Members<
 /**
  * The message type of a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2325,7 +2325,7 @@ export type Message<C> = C extends Members<
 /**
  * The names of the slots a component declares, `never` for one without slots.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2337,7 +2337,7 @@ export type Slots<C> = C extends Mountable.Members<infer _Props, infer _Events, 
  * A `query` entry of `queries`, as the types see it: one query, or a list
  * of pages when the query is a `Query.InfiniteService`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2350,7 +2350,7 @@ export interface QueryOne<out R extends Query.Query.Any> {
  * A `queryMany` entry of `queries`, as the types see it: one query at many
  * args.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2363,7 +2363,7 @@ export interface QueryMany<out R extends Query.Query.Any> {
  * A component's queries, as the types see them: per name in `queries`, a
  * `QueryOne` or a `QueryMany`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2383,7 +2383,7 @@ type DropPrevious<M> = [M] extends [Query.Query.Any] ?
 /**
  * The queries of a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2393,7 +2393,7 @@ export type Queries<C> = C extends { readonly "~L"?: infer L } ? [L] extends [Qu
 /**
  * The names of single and infinite query entries, used as keys in `h.patched`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2404,7 +2404,7 @@ export type SingleNames<L> =
 /**
  * The names of the infinite queries: `$.loadMore` and `$.reset` take one.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2418,7 +2418,7 @@ export type InfiniteNames<L> =
 /**
  * The names of the `queryMany` queries.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2432,7 +2432,7 @@ export type KeyedNames<L> =
  * The services a component's queries add to its requirements: the queries
  * themselves, never what their fetchers use.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2453,7 +2453,7 @@ type ServiceOf<D> = D extends { readonly query: { readonly Identifier: infer Sel
  * the last Success with `waiting: true`, unless `dropPrevious` is set.
  * Otherwise it returns `Initial`, waiting only while enabled.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2472,7 +2472,7 @@ export type QueryResultOf<D> = D extends QueryMany<infer R> ? KeyedResults<R>
  * definition `key`. `pages` is the page array. `more` is `Loading` while a
  * load more runs or is queued, and `Failed` with the last load-more error.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2487,7 +2487,7 @@ export interface InfiniteData<R extends Query.InfiniteQuery.Any> {
  * the query, the opened result and whether the value includes an
  * unconfirmed patch.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2507,7 +2507,7 @@ export interface KeyedEntry<R extends Query.Query.Any> {
  * for args the query doesn't currently return. Entries carry no key: write
  * each row's `.key(...)` by hand.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2519,7 +2519,7 @@ export interface KeyedResults<R extends Query.Query.Any> extends ReadonlyArray<K
  * One key of a `queryMany` query whose result changed, as its `onChange`
  * gets it.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2533,7 +2533,7 @@ export interface KeyedChange<R extends Query.Query.Any> {
  * `undefined` to disable it, and an array of args for a `queryMany`, empty
  * to watch nothing.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2545,7 +2545,7 @@ export type ArgsFor<S, M> = M extends Query.Query.Any ? ReadonlyArray<Query.Args
  * and a `queryMany`'s gets its entries and the keys whose result changed.
  * Return `undefined` to send no message.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -2559,7 +2559,7 @@ export type OnChange<S, M, Msg> = M extends Query.Query.Any ? (
 /**
  * Returns `true` if `u` is a component.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -2673,7 +2673,7 @@ const makeComponent = (
 /**
  * Whether a value is a headless component.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -2800,7 +2800,7 @@ type ResolveSelf<SR, S> = {
  * of its `shares`: the Schema of one report, and the message to send when
  * the reports change, if any.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -2857,7 +2857,7 @@ type DispatchedByTag<Msg> = [Msg] extends [{ readonly _tag: string }]
  * `make` takes `init`, `update`, `view`, `subscriptions` and `head`,
  * and reads `R` off what they return.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3244,7 +3244,7 @@ export interface Definition<
  * with `Story`. Add a host view with `Html.component(logic)`,
  * `Native.component(logic)` or `OpenTui.component(logic)`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3279,7 +3279,7 @@ export interface Logic<
  * are appended to the logic's. A message both Schemas accept goes to the
  * logic first. `update` is a function when a message has no `_tag`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3379,7 +3379,7 @@ type NewFields<HModel, Model> = [keyof HModel & keyof Model] extends [never] ? u
 /**
  * Types for definitions: what a component keeps of the one it was made from.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Definition {
@@ -3393,7 +3393,7 @@ export declare namespace Definition {
    * `Definition` can't be typed exactly here, since a component is covariant
    * in its events and queries and a definition isn't.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -3446,7 +3446,7 @@ export declare namespace Definition {
   /**
    * A `Definition.Any` that keeps the name's literal type.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -3483,7 +3483,7 @@ export declare namespace Definition {
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -3510,7 +3510,7 @@ export type Helper<D> = D extends Definition<
  * vocabulary, its queries, slots and shared state, and `h.children` for a
  * definition with `children`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -3533,7 +3533,7 @@ export type ViewHelper<
  * What `h` gains in `view` for a definition with `children`: `h.children.<name>`,
  * which places the child bound under that name.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -3552,7 +3552,7 @@ export type ChildHelpers<Ch, Msg> = [keyof Ch] extends [never] ? {}
  * `false`. A `childMany` placer also returns `null` for a key it isn't
  * bound to.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -3587,7 +3587,7 @@ interface ManyPlacer<in out Msg, out R, in Sl extends string, out Result> {
  * Placement options for `h.children`: `fallback` and `slots`. The binding
  * supplies the child's key, props and event handlers.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3607,7 +3607,7 @@ export type PlaceOptions<Sl extends string, SC, Msg, Result, RF> =
  * `Msg` is what its `onEmit` and `onFailure` send, `R` what it requires,
  * `Sl` its slots, and `Result` what a placement's `fallback` is passed.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3626,7 +3626,7 @@ export interface Bound<
  * Children bound with `Component.childMany`, one per key: what an entry of
  * `children` holds.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3644,7 +3644,7 @@ export interface BoundMany<
 /**
  * Helper types for `Bound`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Bound {
@@ -3681,7 +3681,7 @@ export declare namespace Bound {
  * What the children a definition binds require. They join the component's
  * requirements, as they run whether or not its view places them.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -3695,7 +3695,7 @@ export type ChildRequirements<Ch> = {
  * current Model, props and query results of the instance. A query's `args`
  * gets the results of the other queries.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3711,7 +3711,7 @@ type QueryResults<L> = { readonly [K in keyof L]: QueryResultOf<L[K]> }
  * Options accepted by `Component.define` (minus `elements`) and by
  * vocabulary-bound component constructors typed with {@link Define}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -3959,7 +3959,7 @@ type Defined<
  * `Html.component` or `OpenTui.component`, supplying vocabulary `V`
  * automatically to `Component.define`. `Component.withElements` makes one.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -4344,7 +4344,7 @@ export interface Define<V extends View.Elements> {
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -4505,7 +4505,7 @@ export const define = <
  * export const component: Component.Define<Html.Elements> = Component.withElements(Html.vocabulary)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -4889,7 +4889,7 @@ const finish = (
 /**
  * The options of `provide`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -4919,7 +4919,7 @@ export interface ProvideOptions<in E, out Msg> {
 /**
  * The `local` and `server` options of `provide`, for Layers that can't fail.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -4932,7 +4932,7 @@ export interface LocalOption {
  * `C` with `ROut` provided and `RIn` required instead. Name, Model and message
  * are kept, so paths and story tests don't change.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -4961,7 +4961,7 @@ type Requiring<C, R> = C extends Component<
  * `Query.Cache` is excluded: `Query.layer()` can supply a cache to a
  * component subtree.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -4976,7 +4976,7 @@ export type RuntimeService =
  * What `provide` accepts: a Layer, a list of Layers and providers, a function
  * of props returning a Layer, or a keyed selection.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -5003,7 +5003,7 @@ export type ProvideInput =
  * Layer is ready the feature mounts again. If the Layer fails, the slot shows
  * the failure branch of its `fallback`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -5016,7 +5016,7 @@ export interface ProvideKeyed<in Props, in Model, K, out L> {
  * The options of the keyed form of `provide`: `onFailure` and `server`. A
  * keyed provide always builds per instance, so `local` is rejected.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -5032,7 +5032,7 @@ export interface ProvideKeyedOptions<in E, out Msg> {
 /**
  * Helper types for `provide`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace ProvideInput {
@@ -5080,7 +5080,7 @@ export declare namespace ProvideInput {
  * typed error, and otherwise a required argument with `onFailure`. `F`
  * captures the handler as given, so `provide` can check it.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -5101,7 +5101,7 @@ export type ProvideRest<L, Msg, F = unknown> = [ProvideInput.Error<L>] extends [
  * Passes unless the Layer can fail; then names the error type in the compiler
  * error.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -5114,7 +5114,7 @@ export type RequiresOnFailure<L> = [ProvideInput.Error<L>] extends [never] ? unk
  * Passes unless the Layer can fail, because the curried form has no
  * `onFailure`.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -5494,7 +5494,7 @@ type ErasedHandler<C, M, F, E> = Erased<C> extends true ? unknown extends F ? Er
  * BrowserHost.mount(App, { user: "ann" }, document.body)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category composition
  * @since 4.2.0
  */
@@ -5650,7 +5650,7 @@ export const provide: {
  * The component `provide` returns for a list of providers: `C`, no longer requiring what the providers share, and
  * requiring what they require instead. A provider reads the ones listed before it.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -5672,7 +5672,7 @@ type ProvidedBy<Ps> = Ps extends readonly [infer Head, ...infer Tail] ? Sure<Hea
 /**
  * What a list of providers requires: each one's requirements, less what the providers before it share.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -5702,7 +5702,7 @@ type Providers<L> = L extends readonly [infer Head, ...infer Tail]
  * Checks the providers of a list given to `provide`: each must be an owner, and no two may share a name. An entry
  * that fails resolves to a message naming the problem; a Layer passes.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -5726,7 +5726,7 @@ type Unique<Ps, K> = Shared<string> extends Shared.Of<Ps[K & keyof Ps]> ? unknow
  * The list `provide` takes: Layers, providers whose props are all optional, and `{ provider, props }` for a
  * provider whose props come from a function of the host's props and Model. `Es` holds each Layer and provider.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -5770,7 +5770,7 @@ type HostTakes<C, HostProps, HostModel> = [Props<C>] extends [HostProps] ? KeyTa
 /**
  * Identifies a lazy component.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -5779,7 +5779,7 @@ export const LazyTypeId = "~effect/ui/Component/Lazy" as const
 /**
  * Identifies a lazy component.
  *
- * @stability unstable
+ * @stability experimental
  * @category type ids
  * @since 4.2.0
  */
@@ -5797,7 +5797,7 @@ export type LazyTypeId = typeof LazyTypeId
  * `L` preserves the loaded component's queries for `Router.page`. It is
  * `unknown` when the component's type erases them.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -5812,7 +5812,7 @@ export interface Lazy<
 /**
  * Helper types for `Lazy`.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace Lazy {
@@ -5889,7 +5889,7 @@ type LazyProps<C> = (C extends unknown ? (props: Props<C>) => void : never) exte
 /**
  * Returns `true` if `u` is a lazy component.
  *
- * @stability unstable
+ * @stability experimental
  * @category guards
  * @since 4.2.0
  */
@@ -5964,7 +5964,7 @@ export const isLazy: (u: unknown) => u is Lazy.Any = internalLazy.isLazy
  * // })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -6002,7 +6002,7 @@ type BoundManyOf<C, Msg> = BoundMany<Msg, Bind<C>["r"], Extract<Bind<C>["sl"], s
  * Options for `Component.child`. `fallback` and `slots` belong to each
  * placement instead.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -6029,7 +6029,7 @@ export type ChildOptions<Props, Events, Msg, Tags extends string = never> =
  * The options of `childMany`: the keys to bind, and the props, `onEmit` and
  * `onFailure` of each child, which get its key.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -6153,7 +6153,7 @@ type HandlerTag<Events> = [Events] extends [{ readonly _tag: string }]
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -6197,7 +6197,7 @@ export const child: <C extends Bindable, Msg = never, Tags extends HandlerTag<Bi
  * // In the view: h.children.editors(active, { fallback: () => h.p("Loading…") })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

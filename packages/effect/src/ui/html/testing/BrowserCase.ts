@@ -2,7 +2,7 @@
  * Mounts a `Case` in a real document, as the workbench page of
  * `DevToolsVite.plugin` does.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as hot from "#ui/hot"
@@ -32,7 +32,7 @@ import type * as Html from "../Html.ts"
  * A full reload starts the case over rather than replaying messages onto
  * a saved Model. In-place hot reload still updates the mounted component.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

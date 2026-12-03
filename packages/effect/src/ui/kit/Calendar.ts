@@ -178,7 +178,7 @@
  * if (html.match(/role="grid"/g)?.length !== 2) throw new Error("not two grids")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as DateTime from "../../DateTime.ts"
@@ -230,7 +230,7 @@ import { rightToLeft, TrackDirection } from "./internal/direction.ts"
 /**
  * Short and long localized names for a day of the week in `Calendar`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -262,7 +262,7 @@ export type CalendarWeekday = CalendarWeekdayName
  * - `readOnly`: allows focus, keyboard navigation and month requests while
  *   suppressing `Picked`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -274,7 +274,7 @@ export const CalendarProps = Schema.Struct({
 /**
  * The props of a `Calendar`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -291,7 +291,7 @@ export type CalendarProps = typeof CalendarProps.Type
  *   navigates with the keyboard outside the shown months. Carries the
  *   normalized first day of the requested first `month`.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -303,7 +303,7 @@ export const CalendarEvents = UiSchema.TaggedEnum({
 /**
  * What a `Calendar` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -439,7 +439,7 @@ const navigate = ($: CalendarUpdate, move: CalendarGridKey) => {
  * History restore saves nothing of the calendar's transient focus state:
  * after Back, forward or a reload it starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

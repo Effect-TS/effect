@@ -106,7 +106,7 @@
  * if (!/<input type="hidden" name="storage" value="ssd"/.test(html)) throw new Error("the hidden input is missing")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -146,7 +146,7 @@ const itemSchema = <S extends Schema.Codec<string, string>>(value: S) =>
  * - `readOnly`: keeps this radio focusable while preventing clicks and
  *   arrow keys from picking it.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -155,7 +155,7 @@ export const RadioGroupItem = itemSchema(Schema.String)
 /**
  * One option in a `RadioGroup`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -194,7 +194,7 @@ const propsSchema = <S extends Schema.Codec<string, string>>(value: S) =>
  * - `name` and `form`: the hidden form input's attributes when a non-disabled
  *   radio is picked.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -203,7 +203,7 @@ export const RadioGroupProps = propsSchema(Schema.String)
 /**
  * The props of a `RadioGroup`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -217,7 +217,7 @@ const eventsSchema = <S extends Schema.Codec<string, string>>(value: S) => UiSch
  * `Picked` asks for the radio the user chose. Store `value` and pass it
  * back as the `value` prop to update the group.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -226,7 +226,7 @@ export const RadioGroupEvents = eventsSchema(Schema.String)
 /**
  * What a `RadioGroup` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -478,7 +478,7 @@ type KeyedButton = View.PartTarget<"button"> & {
  * if (!html.includes('aria-checked="true"')) throw new Error("no radio is checked")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */
@@ -745,7 +745,7 @@ export const makeRadioGroup = <V extends string>(
  * History restore saves nothing of the group's transient focus or indicator
  * transition state: after Back, forward or a reload it starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

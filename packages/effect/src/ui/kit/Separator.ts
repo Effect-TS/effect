@@ -50,7 +50,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as Html from "../html/Html.ts"
@@ -63,7 +63,7 @@ import { separatorAttrs } from "./internal/attributes.ts"
  *
  * - `orientation`: `"horizontal"` by default.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -75,7 +75,7 @@ export interface SeparatorProps {
  * A `<div>` builder: what `Separator` accepts as `element`, from the
  * caller's `h.div`, and what it returns.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -100,7 +100,7 @@ export type SeparatorElement<Msg, R = never> = Html.Element<
  * keeps the caller's `role="none"` or `role="presentation"`, and drops
  * `aria-orientation`. Other attributes, handlers and children stay.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

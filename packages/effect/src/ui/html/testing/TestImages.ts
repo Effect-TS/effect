@@ -44,7 +44,7 @@
  * }).pipe(Effect.provide(Layer.merge(TestHost.layer(), TestImages.layer)), Effect.scoped, Effect.runPromise)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Context from "../../../Context.ts"
@@ -55,7 +55,7 @@ import * as HtmlImages from "../HtmlImages.ts"
 /**
  * The `TestImages` service: the fake's control.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -74,7 +74,7 @@ export interface TestImages {
 /**
  * The `TestImages` service.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -96,7 +96,7 @@ const encode = (
  * Makes a fake loader and its control. `layer` provides a new one per
  * build.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -136,7 +136,7 @@ export const make = (): HtmlImages.Images & TestImages => {
 /**
  * Provides a fake `HtmlImages.Images` with its control, `TestImages`.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -152,7 +152,7 @@ export const layer: Layer.Layer<TestImages> = Layer.effectContext(
 /**
  * Settles the pending loads of `source` as `"loaded"`.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
@@ -163,7 +163,7 @@ export const load = (
 /**
  * Settles the pending loads of `source` as `"error"`.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
