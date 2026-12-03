@@ -422,9 +422,9 @@ const attempt = (
 
 // One run of a test, in a scope of its own: its services, with the shared
 // layers above it and the `each` hooks of the suites above it, the outermost
-// first; then the local layers, which only the body sees, and its body within
-// its timeout; then the `after` of its hooks, however it ended, once its
-// local layers are released
+// first; then its body within its timeout, with the layers of each node, its
+// shared then its local one, the nearest winning; then the `after` of its
+// hooks, however it ended, once its local layers are released
 const runOnce = (
   testCase: Test.Case<any, any>,
   path: Path,
@@ -434,7 +434,8 @@ const runOnce = (
 ): Effect.Effect<TestResult.Success, TestResult.Failure, any> =>
   Effect.scoped(withAfters((afters) =>
     Effect.gen(function*() {
-      let context = yield* buildServices(run, settings.live)
+      const services = yield* buildServices(run, settings.live)
+      let context = services
       for (let index = 0; index < path.length; index++) {
         context = Context.merge(context, shared[index])
         for (const hook of path[index].hooks) {
@@ -444,8 +445,12 @@ const runOnce = (
         }
       }
       const exit = yield* Effect.scoped(Effect.gen(function*() {
-        let local = context
-        for (const config of path) local = yield* buildLocal(config, local)
+        // node by node, the shared layer and then the local one, so that the
+        // nearest wins
+        let local = services
+        for (let index = 0; index < path.length; index++) {
+          local = yield* buildLocal(path[index], Context.merge(local, shared[index]))
+        }
         return yield* attempt(Effect.provide(testCase.body, local), settings.timeout)
       }))
       if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause)

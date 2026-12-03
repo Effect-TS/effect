@@ -165,7 +165,9 @@ const emptyConfig: Config = {
  *
  * The layers remove what they provide from the services the spec needs. A
  * shared layer can only need what shared layers above it provide; a local
- * one, what any layer above it or the shared layer beside it provides.
+ * one, what any layer above it or the shared layer beside it provides. A
+ * service several provide comes from the nearest, a local layer winning
+ * over the shared one beside it, and any of them over the test services.
  *
  * The nearest suite or test that sets a setting, `failing`, `ignore` or
  * `concurrency` wins; tags and layers add up, from the outermost.
