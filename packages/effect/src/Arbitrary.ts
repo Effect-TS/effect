@@ -5,6 +5,7 @@
  * @since 4.0.0
  */
 import * as Cause from "./Cause.ts"
+import type * as Context from "./Context.ts"
 import type * as Effect from "./Effect.ts"
 import type * as Filter from "./Filter.ts"
 import * as Formatter from "./Formatter.ts"
@@ -248,35 +249,57 @@ export interface CheckOptions {
 }
 
 /**
- * Independent defaults for property checking and sampling, excluding replay tokens.
+ * Context reference holding the default options for {@link checkEffect}.
  *
- * @stability unstable
- * @category models
- * @since 4.0.0
- */
-export interface GlobalOptions {
-  readonly check?: Omit<CheckOptions, "replay"> | undefined
-  readonly sample?: SampleOptions | undefined
-}
-
-/**
- * Replaces the defaults used by {@link checkEffect} and {@link sampleEffect}.
+ * **When to use**
+ *
+ * Use to change how every property check inside an Effect runs, for example more runs in CI, without passing options
+ * to each call.
  *
  * **Details**
  *
- * Options are resolved once per execution: explicit non-`undefined` values, then configured defaults, then built-in
- * defaults. The supplied configuration is copied. Pass `{}` to reset it. Replay tokens retain control of replayed checks.
+ * `checkEffect` reads the reference once, when it starts. Each option resolves to the value passed to that call, then
+ * to the value in this reference, then to the built-in default. Fields left `undefined` fall through. The default
+ * value is `{}`. Provide it with `Effect.provideService` or `Layer.succeed`. Use `Effect.updateService` to change
+ * some fields and keep the rest of the enclosing defaults. A replay token ignores these defaults.
  *
- * **Gotchas**
+ * **Example** (Raising the number of runs in CI)
  *
- * Configure defaults before starting concurrent tests. Changes affect subsequent executions, including Effects created
- * earlier, but do not affect active runs.
+ * ```ts
+ * import { Arbitrary, Effect } from "effect"
+ *
+ * const program = Arbitrary.checkEffect(Arbitrary.Constant(1), (n) => n === 1).pipe(
+ *   Effect.provideService(Arbitrary.CheckDefaults, { runs: 1000 })
+ * )
+ *
+ * Effect.runPromise(program).then(console.log)
+ * // { _tag: "Passed", runs: 1000, discards: 0 }
+ * ```
+ *
+ * @see {@link SampleDefaults} for the defaults used by {@link sampleEffect}
  *
  * @stability unstable
- * @category configuration
- * @since 4.0.0
+ * @category references
+ * @since 4.3.0
  */
-export const configureGlobal = Internal.configureGlobal
+export const CheckDefaults: Context.Reference<Omit<CheckOptions, "replay">> = Internal.CheckDefaults
+
+/**
+ * Context reference holding the default options for {@link sampleEffect}.
+ *
+ * **Details**
+ *
+ * `sampleEffect` reads the reference once, when it starts. Each option resolves to the value passed to that call, then
+ * to the value in this reference, then to the built-in default. Fields left `undefined` fall through. The default
+ * value is `{}`.
+ *
+ * @see {@link CheckDefaults} for the defaults used by {@link checkEffect}
+ *
+ * @stability unstable
+ * @category references
+ * @since 4.3.0
+ */
+export const SampleDefaults: Context.Reference<SampleOptions> = Internal.SampleDefaults
 
 /**
  * Identifies a property that returned `false`.
@@ -694,6 +717,10 @@ export function all<const Input extends Iterable<Arbitrary<any>> | Record<Proper
  *
  * Use when you need generated examples without running a property.
  *
+ * **Details**
+ *
+ * Options not passed to the call come from {@link SampleDefaults}, then from the built-in defaults.
+ *
  * @stability unstable
  * @category running
  * @since 4.0.0
@@ -718,6 +745,8 @@ export function sampleEffect<A>(
  * failure classes caused the initial falsification. Typed error values may change while shrinking and are not compared
  * for equality. Defects and interruption continue through the returned Effect instead of becoming `CheckResult`
  * values.
+ *
+ * Options not passed to the call come from {@link CheckDefaults}, then from the built-in defaults.
  *
  * **Gotchas**
  *

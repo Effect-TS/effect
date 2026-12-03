@@ -1,4 +1,4 @@
-import { it, layer, makeMethods, type TestContext } from "@effect/vitest"
+import { inject, it, layer, makeMethods, type TestContext } from "@effect/vitest"
 import { Context, Effect, Layer, Schema } from "effect"
 import * as Arbitrary from "effect/Arbitrary"
 import { describe, expect, test } from "tstyche"
@@ -127,6 +127,10 @@ describe("property testing", () => {
         expect(text).type.toBe<"a" | "b">()
       }
     )
+  })
+
+  test("types Vitest ProvidedContext for Arbitrary.CheckDefaults", () => {
+    expect(inject("effect/Arbitrary/CheckDefaults")).type.toBe<Omit<Arbitrary.CheckOptions, "replay"> | undefined>()
   })
 })
 

@@ -5,7 +5,6 @@ import type {
   CheckResult,
   Exhausted,
   GenerationDiagnostic,
-  GlobalOptions,
   Passed,
   PropertyError,
   PropertyFailure,
@@ -15,6 +14,7 @@ import type {
   SampleOptions,
   SchemaOptions
 } from "../../Arbitrary.ts"
+import * as Context from "../../Context.ts"
 import * as Effect from "../../Effect.ts"
 import * as Fiber from "../../Fiber.ts"
 import * as Option from "../../Option.ts"
@@ -35,11 +35,15 @@ import * as Compiler from "./schema.ts"
 /** @internal */
 export const TypeId = "~effect/arbitrary/Arbitrary"
 
-let globalOptions: GlobalOptions = {}
+/** @internal */
+export const CheckDefaults = Context.Reference<Omit<CheckOptions, "replay">>("effect/Arbitrary/CheckDefaults", {
+  defaultValue: () => ({})
+})
 
-export const configureGlobal = (options: GlobalOptions) => {
-  globalOptions = { check: { ...options.check }, sample: { ...options.sample } }
-}
+/** @internal */
+export const SampleDefaults = Context.Reference<SampleOptions>("effect/Arbitrary/SampleDefaults", {
+  defaultValue: () => ({})
+})
 
 type FailureTag = PropertyFailure<unknown>["_tag"]
 
@@ -477,11 +481,11 @@ export function flatMap<A, B>(self: Arbitrary<A>, f: (value: A) => Arbitrary<B>)
 
 /** @internal */
 export const sampleEffect = Effect.fnUntraced(function*<A>(self: Arbitrary<A>, options?: SampleOptions) {
-  const defaults = globalOptions.sample
-  const count = natural(options?.count ?? defaults?.count, 10, "count")
-  const size = natural(options?.size ?? defaults?.size, 10, "size")
-  const maxDiscards = natural(options?.maxDiscards ?? defaults?.maxDiscards, Math.max(100, count * 10), "maxDiscards")
-  const seedOption = options?.seed ?? defaults?.seed
+  const defaults = yield* SampleDefaults
+  const count = natural(options?.count ?? defaults.count, 10, "count")
+  const size = natural(options?.size ?? defaults.size, 10, "size")
+  const maxDiscards = natural(options?.maxDiscards ?? defaults.maxDiscards, Math.max(100, count * 10), "maxDiscards")
+  const seedOption = options?.seed ?? defaults.seed
   const maxOpsBeforeYield = yield* Scheduler.MaxOpsBeforeYield
   const seed = yield* resolveMasterSeed(seedOption)
   const seedState = hashSeed(seed)
@@ -735,17 +739,17 @@ export const checkEffect = Effect.fnUntraced(function*<A, E, R>(
     }
   }
 
-  const defaults = globalOptions.check
-  const runsTarget = positive(options?.runs ?? defaults?.runs, 100, "runs")
-  const concurrency = positive(options?.concurrency ?? defaults?.concurrency, 1, "concurrency")
-  const size = natural(options?.size ?? defaults?.size, 10, "size")
+  const defaults = yield* CheckDefaults
+  const runsTarget = positive(options?.runs ?? defaults.runs, 100, "runs")
+  const concurrency = positive(options?.concurrency ?? defaults.concurrency, 1, "concurrency")
+  const size = natural(options?.size ?? defaults.size, 10, "size")
   const maxDiscards = natural(
-    options?.maxDiscards ?? defaults?.maxDiscards,
+    options?.maxDiscards ?? defaults.maxDiscards,
     Math.max(100, runsTarget * 10),
     "maxDiscards"
   )
-  const maxShrinks = natural(options?.maxShrinks ?? defaults?.maxShrinks, 100, "maxShrinks")
-  const seedOption = options?.seed ?? defaults?.seed
+  const maxShrinks = natural(options?.maxShrinks ?? defaults.maxShrinks, 100, "maxShrinks")
+  const seedOption = options?.seed ?? defaults.seed
   const maxOpsBeforeYield = yield* Scheduler.MaxOpsBeforeYield
   const seed = yield* resolveMasterSeed(seedOption)
   const next = makeSearch(self, { runs: runsTarget, size, maxDiscards, seed, maxOpsBeforeYield })

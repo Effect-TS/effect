@@ -86,6 +86,12 @@ The Vitest `timeout` interrupts the Effect fiber running property generation, ev
 finalizers run during the interruption, which is reported as a test timeout rather than a property falsification. As
 with other Effect programs, a timeout cannot preempt a synchronous JavaScript callback that does not return.
 
+Set `test.provide["effect/Arbitrary/CheckDefaults"]` in the Vitest configuration to share check defaults across workers,
+replacing setup-file calls to `Arbitrary.configureGlobal`. Effect tests, property tests, and Effect hooks receive these
+defaults; per-test options and defaults provided inside a test take priority. Unknown keys and invalid values fail the
+tests. See the [configuration example](../effect/ARBITRARY.md#configure-project-wide-check-defaults), including the
+`@effect/vitest` import needed to type the key.
+
 ## Writing Tests with `it.effect`
 
 Here's how to use `it.effect` to write your tests:

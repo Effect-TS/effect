@@ -8,10 +8,10 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
-import { constVoid, flow, pipe } from "effect/Function"
+import { constVoid, flow, identity, pipe } from "effect/Function"
 import * as Layer from "effect/Layer"
 import * as Schedule from "effect/Schedule"
-import type * as Schema from "effect/Schema"
+import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as TestClock from "effect/testing/TestClock"
 import * as TestConsole from "effect/testing/TestConsole"
@@ -19,6 +19,36 @@ import * as V from "vitest"
 import type * as Vitest from "../index.ts"
 
 const getCurrentSuite = V.TestRunner.getCurrentSuite
+
+const checkDefaultsKey = "effect/Arbitrary/CheckDefaults"
+
+const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+
+const ProvidedCheckDefaults = Schema.Struct({
+  runs: Schema.optional(PositiveInt),
+  concurrency: Schema.optional(PositiveInt),
+  size: Schema.optional(Schema.Natural),
+  maxDiscards: Schema.optional(Schema.Natural),
+  maxShrinks: Schema.optional(Schema.Natural),
+  seed: Schema.optional(Schema.Union([Schema.String, Schema.Number]))
+})
+
+const decodeProvidedCheckDefaults = Schema.decodeUnknownEffect(ProvidedCheckDefaults, { onExcessProperty: "error" })
+
+const provideCheckDefaults = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+  Effect.suspend(() => {
+    const provided = V.inject(checkDefaultsKey)
+    return provided === undefined ? effect : Effect.provideServiceEffect(
+      effect,
+      Arbitrary.CheckDefaults,
+      decodeProvidedCheckDefaults(provided).pipe(
+        Effect.mapError((error) =>
+          new Error(`Invalid "${checkDefaultsKey}" in the Vitest provide option: ${error.message}`)
+        ),
+        Effect.orDie
+      )
+    )
+  })
 
 const runPromise = <E, A>(
   effect: Effect.Effect<A, E>,
@@ -58,7 +88,7 @@ const settleOnAbort = <A>(ctx: Vitest.TestContext, promise: Promise<A>) => {
 
 /** @internal */
 const runTest = (ctx?: Vitest.TestContext) => <E, A>(effect: Effect.Effect<A, E>) => {
-  const promise = runPromise(effect, ctx)
+  const promise = runPromise(provideCheckDefaults(effect), ctx)
   return ctx ? settleOnAbort(ctx, promise) : promise
 }
 
@@ -105,33 +135,16 @@ const makeArbitrary = (arbitraries: Arbitraries): Arbitrary.Arbitrary<any> =>
       : Object.fromEntries(Object.entries(arbitraries).map(([key, input]) => [key, compileArbitraryInput(input)]))
   )
 
-const normalizeProperty = <A, E, R>(
-  property: (value: A) => boolean | Effect.Effect<boolean, E, R>,
-  value: A
+const normalizeProperty = <E, R>(
+  evaluate: () => boolean | Effect.Effect<boolean, E, R>
 ): Effect.Effect<boolean, E | Cause.Cause<E>, R> =>
   Effect.catchCause(
     Effect.suspend(() => {
-      const output = property(value)
+      const output = evaluate()
       return Effect.isEffect(output) ? output : Effect.succeed(output)
     }),
     (cause): Effect.Effect<never, E | Cause.Cause<E>> =>
       Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.fail(cause)
-  )
-
-const runCheck = <A, E>(
-  ctx: V.TestContext,
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-  options: Arbitrary.CheckOptions | undefined
-): Promise<void> =>
-  runTest(ctx)(
-    Effect.flatMapEager(
-      Arbitrary.checkEffect(arbitrary, (value) => normalizeProperty(property, value), options),
-      (result) => {
-        const failure = Arbitrary.formatCheckFailure(result)
-        return failure === undefined ? Effect.void : Effect.die(new Error(failure))
-      }
-    )
   )
 
 // Vitest decides which fixtures to set up by parsing the source of a test
@@ -177,7 +190,7 @@ export const beforeAll: typeof V.beforeAll = (fn, timeout) => {
   V.beforeAll(() => () => dispose(), timeout)
   V.beforeAll(
     runHook(fn, (_, effect, scope) => {
-      const fiber = Effect.runFork(effect)
+      const fiber = Effect.runFork(provideCheckDefaults(effect))
       // Interrupting a setup that Vitest stopped waiting for awaits its release.
       dispose = () => runPromise(Effect.andThen(Fiber.interrupt(fiber), Scope.close(scope, Exit.void)))
       return runPromise(Fiber.join(fiber))
@@ -236,34 +249,46 @@ const runsMoreThanOnce = (task: V.TestContext["task"]) => {
   return (retry ?? 0) > 0 || (task.repeats ?? 0) > 0
 }
 
-const registerProp = <ExtraContext, A>(
+const registerProp = <ExtraContext, A, R>(
   it: V.TestAPI<ExtraContext>,
   name: string,
   arbitraries: Arbitraries,
-  property: (values: A, ctx: V.TestContext) => boolean | Effect.Effect<boolean, unknown>,
-  timeout: PropertyTimeout | undefined
+  property: (values: A, ctx: V.TestContext) => boolean | Effect.Effect<boolean, unknown, R>,
+  timeout: PropertyTimeout | undefined,
+  provide: <B, E>(effect: Effect.Effect<B, E, R>) => Effect.Effect<B, E>
 ) => {
   const arbitrary = makeArbitrary(arbitraries)
+  const options = checkOptions(timeout)
   // Property callbacks receive only the base context; the empty source requests no fixtures.
   it(
     name,
     testOptions(timeout),
     withFixturesOf(
       () => {},
-      (ctx: V.TestContext) => runCheck(ctx, arbitrary, (values) => property(values, ctx), checkOptions(timeout))
+      (ctx: V.TestContext) =>
+        pipe(
+          Arbitrary.checkEffect(arbitrary, (values) => normalizeProperty(() => property(values, ctx)), options),
+          Effect.flatMapEager((result) => {
+            const failure = Arbitrary.formatCheckFailure(result)
+            return failure === undefined ? Effect.void : Effect.die(new Error(failure))
+          }),
+          provide,
+          runTest(ctx)
+        )
     )
   )
 }
 
-const makeTester = <R, ExtraContext>(
-  mapEffect: <A, E>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, never>,
-  it: V.TestAPI<ExtraContext>
+const makeTester = <R, ExtraContext, ROuter = never>(
+  mapEffect: <A, E>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, ROuter>,
+  it: V.TestAPI<ExtraContext>,
+  provide: <A, E>(self: Effect.Effect<A, E, ROuter>) => Effect.Effect<A, E>
 ): Vitest.Vitest.Tester<R, ExtraContext> => {
   const run = <A, E, TestArgs extends Array<unknown>>(
     ctx: V.TestContext,
     args: TestArgs,
     self: Vitest.Vitest.TestFunction<A, E, R, TestArgs>
-  ) => pipe(Effect.suspend(() => self(...args)), mapEffect, runTest(ctx))
+  ) => pipe(Effect.suspend(() => self(...args)), mapEffect, provide, runTest(ctx))
 
   const register = (
     test: (name: string, options: V.TestOptions, fn: V.TestFunction<ExtraContext>) => void
@@ -287,7 +312,8 @@ const makeTester = <R, ExtraContext>(
           mapEffect(Effect.suspend(() => self(values as any, ctx))),
           (value) => (value as unknown) !== false
         ),
-      timeout
+      timeout,
+      provide
     )
 
   return Object.assign(register(it), {
@@ -301,15 +327,25 @@ const makeTester = <R, ExtraContext>(
   })
 }
 
-const makeProp =
-  <ExtraContext>(it: V.TestAPI<ExtraContext>): Vitest.Vitest.Methods["prop"] => (name, arbitraries, self, timeout) =>
-    registerProp(it, name, arbitraries, (values, ctx) => {
+const makeProp = <ExtraContext>(
+  it: V.TestAPI<ExtraContext>,
+  provide: <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<A, E>
+): Vitest.Vitest.Methods["prop"] =>
+(name, arbitraries, self, timeout) =>
+  registerProp(
+    it,
+    name,
+    arbitraries,
+    (values, ctx) => {
       const result = self(values as any, ctx)
       if (result !== undefined && typeof result !== "boolean") {
         throw new TypeError("it.prop callbacks must return boolean or void. Use it.effect.prop for Effect callbacks.")
       }
       return result !== false
-    }, timeout)
+    },
+    timeout,
+    provide
+  )
 
 const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
 <R, E>(
@@ -359,8 +395,8 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
     perTest: boolean
   ): Vitest.Vitest.MethodsNonLive<R, ExtraContext> =>
     makeItProxy(it, {
-      effect: makeTester<R | Scope.Scope, ExtraContext>((effect) => provide(Effect.scoped(effect)), it),
-      prop: makeProp<ExtraContext>(it),
+      effect: makeTester<R | Scope.Scope, ExtraContext, R>(Effect.scoped, it, provide),
+      prop: makeProp<ExtraContext>(it, provide),
       flakyTest,
       layer<R2, E2>(nestedLayer: Layer.Layer<R2, E2, R>, nestedOptions?: {
         readonly concurrent?: boolean
@@ -398,7 +434,7 @@ const makeLayer = <ExtraContext>(it: V.TestAPI<ExtraContext>) =>
   }
 
   const scope = Effect.runSync(Scope.make())
-  const contextEffect = Layer.buildWithMemoMap(blockLayer, memoMap, scope).pipe(
+  const contextEffect = provideCheckDefaults(Layer.buildWithMemoMap(blockLayer, memoMap, scope)).pipe(
     Effect.orDie,
     Effect.cached,
     Effect.runSync
@@ -510,11 +546,11 @@ export const flakyTest = <A, E, R>(
 /** @internal */
 export const makeMethods = <ExtraContext>(it: V.TestAPI<ExtraContext>): Vitest.Vitest.Methods<never, ExtraContext> =>
   makeItProxy(it, {
-    effect: makeTester<Scope.Scope, ExtraContext>(flow(Effect.scoped, Effect.provide(TestEnv)), it),
-    live: makeTester<Scope.Scope, ExtraContext>(Effect.scoped, it),
+    effect: makeTester<Scope.Scope, ExtraContext>(flow(Effect.scoped, Effect.provide(TestEnv)), it, identity),
+    live: makeTester<Scope.Scope, ExtraContext>(Effect.scoped, it, identity),
     flakyTest,
     layer: makeLayer<ExtraContext>(it),
-    prop: makeProp<ExtraContext>(it)
+    prop: makeProp<ExtraContext>(it, identity)
   })
 
 /** @internal */

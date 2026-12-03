@@ -221,7 +221,15 @@ export default defineConfig({
         }
       ),
       ...project("@effect/platform-node-shared", "packages/platform/node-shared", isNode),
-      ...project("@effect/vitest", "packages/vitest"),
+      ...project("@effect/vitest", "packages/vitest", true, {
+        test: { exclude: [...exclude, "test/arbitrary-configuration.test.ts"] }
+      }),
+      ...project("@effect/vitest-provide", "packages/vitest", true, {
+        test: {
+          include: ["test/arbitrary-configuration.test.ts"],
+          provide: { "effect/Arbitrary/CheckDefaults": { runs: 7, size: undefined } }
+        }
+      }),
       ...project("@effect/sql-clickhouse", "packages/sql/clickhouse"),
       ...project("@effect/sql-d1", "packages/sql/d1", !isDeno),
       ...project("@effect/sql-libsql", "packages/sql/libsql"),
