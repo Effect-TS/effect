@@ -20,6 +20,7 @@ codecs.json             31 named codecs: options over the defaults, and the feat
 cases/decode/*.jsonl    texts, and what each codec reads from them: one case per line
 cases/encode/*.jsonl    quantities, and what each codec writes for them: one case per line
 cases/vocabulary.jsonl  vocabularies made or refused, and pairs merged in either order
+cases/operations.jsonl  arithmetic on quantities: each operation's exact outcome, or its refusal
 cases/categories.json   what each case file holds
 cases/complexity.jsonl  families of inputs over a size, each with an upper bound on its time
 conformance/            features, levels, and check.mjs (Node 18+, no dependencies)
@@ -80,46 +81,46 @@ compared.
 
 A codec's options (`codecs.json`) override the defaults in `options.json`:
 
-| option      | values                                                                             | meaning                                                                                                                                  |
-| ----------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `decimal`   | `.` `,`                                                                            | the decimal mark                                                                                                                         |
-| `group`     | `""`, space, no-break space, narrow no-break space, thin space, `.`, `,`, `'`, `’` | the digit group mark; `""` for none                                                                                                      |
-| `grouping`  | `thousands`, `indian`                                                              | groups of three, or three then twos (`12,34,567`)                                                                                        |
-| `space`     | `""`, space, no-break space, narrow no-break space                                 | between amount and unit                                                                                                                  |
-| `position`  | `after`, `before`                                                                  | the unit after (`5 m`) or before (`m 5`) the amount                                                                                      |
-| `negative`  | `minus`, `parentheses`                                                             | `-5 m`, or `(5 m)`                                                                                                                       |
-| `fractions` | boolean                                                                            | write amounts with no finite decimal as fractions (`1/60 h`), and read them                                                              |
-| `precision` | `{ scale, mode, minimum? }`                                                        | round written amounts to `scale` decimals by `mode`; `minimum` decimals kept                                                             |
-| `unit`      | `as-is`, `base`, `compact`, or `{ dimension: unit }`                               | the unit written: the quantity's own, the base unit, the largest prefix keeping the amount at least 1, or a preferred unit per dimension |
-| `read`      | `lenient`, `strict`, or flags                                                      | what is read besides what is written                                                                                                     |
+| option | values | meaning |
+| --- | --- | --- |
+| `decimal` | `.` `,` | the decimal mark |
+| `group` | `""`, space, no-break space, narrow no-break space, thin space, `.`, `,`, `'`, `’` | the digit group mark; `""` for none |
+| `grouping` | `thousands`, `indian` | groups of three, or three then twos (`12,34,567`) |
+| `space` | `""`, space, no-break space, narrow no-break space | between amount and unit |
+| `position` | `after`, `before` | the unit after (`5 m`) or before (`m 5`) the amount |
+| `negative` | `minus`, `parentheses` | `-5 m`, or `(5 m)` |
+| `fractions` | boolean | write amounts with no finite decimal as fractions (`1/60 h`), and read them |
+| `precision` | `{ scale, mode, minimum? }` | round written amounts to `scale` decimals by `mode`; `minimum` decimals kept |
+| `unit` | `as-is`, `base`, `compact`, or `{ dimension: unit }` | the unit written: the quantity's own, the base unit, the largest prefix keeping the amount at least 1, or a preferred unit per dimension |
+| `read` | `lenient`, `strict`, or flags | what is read besides what is written |
 
 ### Readings
 
 A reading is a set of flags, either one of the two named readings or flags overriding `lenient`:
 
-| flag              | accepts                                                                                                                                                                            |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `scientific`      | `5e10`, `5E-2`                                                                                                                                                                     |
-| `timesTen`        | `1.5×10^3`, `1.5×10³`                                                                                                                                                              |
-| `plus`            | a leading `+`                                                                                                                                                                      |
-| `unicodeMinus`    | `−` (U+2212) as a minus sign                                                                                                                                                       |
-| `bareFraction`    | `.5`                                                                                                                                                                               |
-| `trailingPoint`   | `5.`                                                                                                                                                                               |
-| `leadingZeros`    | `007`                                                                                                                                                                              |
-| `extraSpace`      | spaces around the text, and repeated between amount and unit                                                                                                                       |
-| `attachedUnit`    | `5m` when the codec writes `5 m`                                                                                                                                                   |
-| `lookalikes`      | any space for a space group mark, `’` for `'` and back, `–` (en dash) as a minus sign                                                                                              |
-| `ungrouped`       | integer digits without group marks when the codec groups them                                                                                                                      |
-| `unitless`        | an amount alone, read as dimensionless                                                                                                                                             |
-| `unitBefore`      | a unit before the amount when the codec writes it after                                                                                                                            |
-| `parentheses`     | a negative amount in parentheses, around the whole text or the amount alone: `(5 m)`, `(5) m`                                                                                      |
-| `anyCase`         | units in any letter case (the SI vocabulary has symbols differing only by case: that codec is refused)                                                                             |
-| `compound`        | `1 h 30 min`, `5 ft 10 in`: parts of one dimension, units decreasing, each later part less than one of the unit before, a sign only in front                                       |
-| `fractions`       | `1/3 h`, `1 1/2 h`, `½ h`, `1½ h`: proper fractions after a whole part                                                                                                             |
-| `spaceProduct`    | a space between units as their product: `9.81 m s^-2`                                                                                                                              |
-| `excessDecimals`  | `keep`, `reject` or `round` decimals beyond the precision                                                                                                                          |
+| flag | accepts |
+| --- | --- |
+| `scientific` | `5e10`, `5E-2` |
+| `timesTen` | `1.5×10^3`, `1.5×10³` |
+| `plus` | a leading `+` |
+| `unicodeMinus` | `−` (U+2212) as a minus sign |
+| `bareFraction` | `.5` |
+| `trailingPoint` | `5.` |
+| `leadingZeros` | `007` |
+| `extraSpace` | spaces around the text, and repeated between amount and unit |
+| `attachedUnit` | `5m` when the codec writes `5 m` |
+| `lookalikes` | any space for a space group mark, `’` for `'` and back, `–` (en dash) as a minus sign |
+| `ungrouped` | integer digits without group marks when the codec groups them |
+| `unitless` | an amount alone, read as dimensionless |
+| `unitBefore` | a unit before the amount when the codec writes it after |
+| `parentheses` | a negative amount in parentheses, around the whole text or the amount alone: `(5 m)`, `(5) m` |
+| `anyCase` | units in any letter case (the SI vocabulary has symbols differing only by case: that codec is refused) |
+| `compound` | `1 h 30 min`, `5 ft 10 in`: parts of one dimension, units decreasing, each later part less than one of the unit before, a sign only in front |
+| `fractions` | `1/3 h`, `1 1/2 h`, `½ h`, `1½ h`: proper fractions after a whole part |
+| `spaceProduct` | a space between units as their product: `9.81 m s^-2` |
+| `excessDecimals` | `keep`, `reject` or `round` decimals beyond the precision |
 | `maximumExponent` | the largest exponent read in `e` or `×10` form; also the largest power of ten of a unit read, past the vocabulary's own (a unit's exponents are at most 1000 whatever the reading) |
-| `maximumLength`   | the longest text read, in characters; a writer refuses to write a longer one                                                                                                       |
+| `maximumLength` | the longest text read, in characters; a writer refuses to write a longer one |
 
 A codec always reads what it writes: a unit before the amount if it writes one there, negatives in parentheses if
 it writes them so, and fractions if it writes them.
@@ -191,26 +192,69 @@ written, or null) for encode families. `conformance/check.mjs` reports the measu
 - **Units are composed from symbols** of one dimension each. `km/h^2` is written `km/h^2`, never `m·s^-2×1/12960`.
   A unit whose factor is a power of ten is never written as a negative power of a prefix (`mm^-2`).
 
+## Operations
+
+`cases/operations.jsonl` holds arithmetic on quantities. The `args` are read with the `plain` codec, and `expect` is
+the exact outcome:
+
+```jsonl
+{"about": "1 mi + 1 ft", "op": "sum", "args": ["1 mi", "1 ft"], "features": ["operations"], "expect": {"dimension": "m", "value": "2012061/1250"}}
+{"about": "1 km ÷ 3 min", "op": "divide", "args": ["1 km", "3 min"], "features": ["operations"], "expect": "non-terminating"}
+{"about": "-10 m split in 3 parts in quanta of 1 m", "op": "split", "args": ["-10 m", "1 m"], "parts": 3, "features": ["operations"], "expect": [{"dimension": "m", "value": "-4"}, {"dimension": "m", "value": "-3"}, {"dimension": "m", "value": "-3"}]}
+```
+
+An outcome is one of:
+
+- a value, as decoded quantities are given (see Values);
+- a reason the result does not exist: `division-by-zero`, `non-terminating` (no finite decimal form: round it
+  explicitly), `out-of-domain` (an argument outside the operation's domain, such as a quantum that is not
+  positive), `out-of-range`;
+- `refused` when the arguments' dimensions do not allow the operation (`1 m + 1 s`), which typed implementations
+  refuse before running it;
+- `-1`, `0` or `1` for `compare`, and a list of values for `allocate` and `split`.
+
+What the operations mean:
+
+- **Values are exact.** A quantity is an amount, a decimal, times its unit's exact factor. A product, quotient or
+  power is in the product, quotient or power of the units, so only its amount must be a decimal: `1 km ÷ 4 h` is
+  `0.25 km/h`, exactly `5/72 m/s`, while `1 km ÷ 3 min` is `non-terminating`. A `ratio` is a plain number and must
+  be a decimal itself.
+- **Nothing is rounded unless asked.** `convert` is exact or `non-terminating`. `convertRounded` keeps `scale`
+  decimals of the unit, rounded by `mode`. `round` rounds to a whole number of `quantum`s.
+- **Allocation is by largest remainder.** `allocate` gives each ratio a whole number of `quantum`s: the floor of
+  its exact share, then one more to the largest remainders, ties to the first. The sign is set aside first, so
+  `-10 m` in 3 parts is `-4, -3, -3`. The quantity must be a whole number of quanta, else `out-of-domain`.
+- **Equal values, same outcome.** Each case is run again with its quantities written in other units: `1 km` as
+  `1000 m`, `1 h` as `3600000 ms`. The outcome must not change. Exception, under review: the outcome of `divide`
+  and `pow` depends today on the units the arguments are written in (`1 km ÷ 4 h` is `0.25 km/h`, while
+  `1000 m ÷ 14400 s` is `non-terminating`), so their cases are not rewritten.
+- **Sums are the same in every order.** A `sumAll` case is run in every order of its terms. An implementation
+  whose total depends on the order reports `order-dependent`.
+
 ## Using the data
 
 1. Build each codec of `codecs.json` over `vocabulary/si.json`. A codec marked `"valid": false` must be refused.
 2. For each decode case and codec, read `text`. Compare the dimension and the exact value, or expect a refusal.
 3. For each encode case and codec, read `quantity` with the `plain` codec, write it with the codec, and compare
    the text, or expect a refusal.
+4. For each operation case, read the `args` with the `plain` codec, run the operation, and compare the outcome.
 
-The cases were produced and cross-checked by two independent implementations. They agree on every case.
+The cases were produced and cross-checked by two independent implementations. They agree on every case. The
+operation cases' outcomes come from a third, independent of both: an exact oracle over Python fractions
+(`tools/operations.py`), regenerated with `python3 tools/operations.py . cases/operations.jsonl`.
 
 ## Conformance
 
 Not every implementation needs every notation. Conformance is graded in levels, separately for reading
-(`decode`) and writing (`encode`), so a parser that only reads is conformant at its level.
+(`decode`) and writing (`encode`), so a parser that only reads is conformant at its level. Operations are graded
+apart: level 1 when every operation case passes.
 
-| level | name      | features (`conformance/features.json`)                                                                                                                              |
-| ----- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1     | strict    | the strict reading, decimal and group marks                                                                                                                         |
-| 2     | lenient   | + the lenient reading, length and exponent bounds                                                                                                                   |
-| 3     | notations | + Indian grouping, units before the amount, parentheses, no space, precision, base and compact units, preferred units, composed units, vocabularies made and merged |
-| 4     | full      | + fractions, compound amounts, space products, any-case reading                                                                                                     |
+| level | name | features (`conformance/features.json`) |
+| --- | --- | --- |
+| 1 | strict | the strict reading, decimal and group marks |
+| 2 | lenient | + the lenient reading, length and exponent bounds |
+| 3 | notations | + Indian grouping, units before the amount, parentheses, no space, precision, base and compact units, preferred units, composed units, vocabularies made and merged |
+| 4 | full | + fractions, compound amounts, space products, any-case reading |
 
 Each codec lists the features its options need, and each case lists the features it needs: its codec's, plus
 `composed-units` for encode cases in composed units. A level is reached when every case those features cover passes,
@@ -222,10 +266,12 @@ To check an implementation:
    `{"codec":"fr","made":"made"}` (or `refused`, `unsupported`), and one line per case run, the case's input
    and codec with what came out in `got`: `{"text":"1,5 km","codec":"fr","got":{"dimension":"m","value":"1500"}}`,
    `{"quantity":"1500 m","codec":"fr","got":"1 500 m"}`, `null` when refused; for a vocabulary case, its
-   `vocabulary` or `merge` with `got` set to `valid`, `refused` or (a merge differing by order) `order-dependent`.
+   `vocabulary` or `merge` with `got` set to `valid`, `refused` or (a merge differing by order) `order-dependent`;
+   for an operation case, `{"operation":"1 km + 500 m","got":{"dimension":"m","value":"1500"}}`, its `about`
+   with the outcome.
    Leave out what you do not run.
-2. Run `node conformance/check.mjs results.jsonl`. It prints the level reached in each direction and the
-   failures blocking the next level.
+2. Run `node conformance/check.mjs results.jsonl`. It prints the level reached in each direction, and for
+   operations, and the failures blocking the next level.
 
 Registered implementations live in `implementations/`, where CI checks their claimed levels against their
 results whenever cases or results change. To register yours, see `implementations/README.md`.
