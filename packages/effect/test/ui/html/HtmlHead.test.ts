@@ -156,6 +156,10 @@ describe("HtmlHead", () => {
       a.json,
       "{\"b\":3}"
     ])
+    assert.strictEqual(
+      HtmlHead.jsonLd(JSON.parse(`{"b":1,"__proto__":{"a":1}}`)).json,
+      `{"__proto__":{"a":1},"b":1}`
+    )
   })
 
   it("reports what JSON can't hold, with its path", () => {

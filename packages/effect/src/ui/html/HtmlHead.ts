@@ -49,6 +49,7 @@
  * @stability unstable
  * @since 4.2.0
  */
+import * as InternalRecord from "../../internal/record.ts"
 import * as Head from "../Head.ts"
 import * as headFold from "../internal/headFold.ts"
 import * as heads from "../internal/heads.ts"
@@ -504,7 +505,7 @@ const canonical = (value: unknown, path: string): unknown => {
     for (const key of Object.keys(value).sort()) {
       const item = (value as Record<string, unknown>)[key]
       if (item === undefined) continue
-      out[key] = canonical(item, pathOf(path, key))
+      InternalRecord.assignProperty(out, key, canonical(item, pathOf(path, key)))
     }
     return out
   }

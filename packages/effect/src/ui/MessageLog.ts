@@ -29,6 +29,7 @@ import * as Cause from "../Cause.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import { memoize } from "../Function.ts"
+import * as InternalRecord from "../internal/record.ts"
 import * as Layer from "../Layer.ts"
 import * as Queue from "../Queue.ts"
 import * as Redacted from "../Redacted.ts"
@@ -2074,9 +2075,13 @@ const encodeObject = (
     // Under two Schemas, either one's redaction could apply, so it's a placeholder. Otherwise the
     // parser's output is kept: the property's, or else the last index signature's.
     const type = properties.has(key) ? types[0]! : types[types.length - 1]!
-    out[key] = types.length > 1 && types.some(holdsRedacted)
-      ? redacted
-      : guarded(() => encodeAt(type, value[key], walk))
+    InternalRecord.assignProperty(
+      out,
+      key,
+      types.length > 1 && types.some(holdsRedacted)
+        ? redacted
+        : guarded(() => encodeAt(type, value[key], walk))
+    )
   }
   return out
 }
@@ -2121,7 +2126,11 @@ export const encodeArgs = (schema: Schema.Top, value: unknown): Schema.Json => {
       const out: Record<string, Schema.Json> = {}
       for (const key of Object.keys(fields)) {
         if (!Object.hasOwn(value, key)) continue
-        out[key] = guarded(() => encodeAt((fields[key] as Schema.Top).ast, value[key], walk))
+        InternalRecord.assignProperty(
+          out,
+          key,
+          guarded(() => encodeAt((fields[key] as Schema.Top).ast, value[key], walk))
+        )
       }
       return out
     })
