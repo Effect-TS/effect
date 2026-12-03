@@ -509,6 +509,17 @@ describe("parseMarkdown", () => {
     }
   })
 
+  it("rejects nesting past 100 levels, counting blocks and inlines together", () => {
+    const emphasis = (depth: number) => "*a ".repeat(depth) + "x" + " a*".repeat(depth)
+    const tooDeep = { _tag: "ParseError", line: 3, message: expect.stringContaining("more than 100 levels") }
+
+    expect(() => parseMarkdown(">".repeat(100) + " :Badge{}")).not.toThrow()
+    expect(() => parseMarkdown("- ".repeat(60) + emphasis(40))).not.toThrow()
+    for (const deep of [">".repeat(101) + " x", ">".repeat(100) + " :Badge[x]", "- ".repeat(60) + emphasis(41)]) {
+      expect(() => parseMarkdown(lines("Fine.", "", deep))).toThrowError(expect.objectContaining(tooDeep))
+    }
+  })
+
   it("normalizes line endings in text to \\n", () => {
     expect(parseMarkdown("one\r\ntwo\rthree").blocks).toStrictEqual([
       {
@@ -728,5 +739,38 @@ describe("parseMarkdownLenient", () => {
     expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 19, 21])
     expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
     expect(() => Markdown.encodeDocument(document)).not.toThrow()
+  })
+
+  it("keeps nesting past 100 levels as text, reports its line, and round-trips the document", () => {
+    const text = (value: string) => ({ _tag: "Text", value })
+    const paragraph = (...content: ReadonlyArray<object>) => ({ _tag: "Paragraph", content })
+    let quotes: object = paragraph(text(">".repeat(1900) + " x"))
+    let emphasis: object = { _tag: "Emphasis", content: [text("a x a")] }
+    for (let depth = 1; depth < 100; depth++) {
+      emphasis = { _tag: "Emphasis", content: [text("a "), emphasis, text(" a")] }
+    }
+    for (let depth = 0; depth < 100; depth++) {
+      quotes = { _tag: "Blockquote", blocks: [quotes] }
+    }
+
+    const { document, problems } = parseMarkdownLenient(
+      lines(
+        "Fine.",
+        "",
+        ">".repeat(2000) + " x",
+        "",
+        "*a ".repeat(2000) + "x" + " a*".repeat(2000)
+      )
+    )
+
+    expect(document.blocks).toStrictEqual([
+      paragraph(text("Fine.")),
+      quotes,
+      paragraph(text("*a ".repeat(1900)), emphasis, text(" a*".repeat(1900)))
+    ])
+    expect(problems.map((problem) => problem.line)).toStrictEqual([3, 5])
+    expect(Markdown.decodeDocument(JSON.parse(JSON.stringify(Markdown.encodeDocument(document))))).toStrictEqual(
+      document
+    )
   })
 })
