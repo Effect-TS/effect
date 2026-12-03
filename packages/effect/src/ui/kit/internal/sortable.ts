@@ -409,8 +409,10 @@ const messageOf = (drag: Drag): Message => {
       return Message.DraggedOver(drag.to)
     case "Out":
       return Message.DraggedOut()
+    // A row whose element left the lists was redrawn mid-drag, so the landing
+    // index counted its new element.
     case "Dropped":
-      return Message.Dropped()
+      return drag.at === undefined ? Message.EndedDrag() : Message.Dropped()
     case "Cancelled":
       return Message.EndedDrag()
   }

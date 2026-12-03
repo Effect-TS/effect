@@ -122,6 +122,21 @@ describe("SortableGroup in a document", { concurrent: false }, () => {
         { id: "a", from: { list: "todo", index: 0 }, to: { list: "doing", index: 0 } },
         { id: "b", from: { list: "todo", index: 0 }, to: { list: "done", index: 1 } }
       ])
+
+      // The app moves "a" into "done" mid-drag, which draws a new row for it.
+      // Released where it already is, it stays put.
+      lay()
+      pointer(byId("handle-a"), "pointerdown", 270, 220)
+      pointer(byId("handle-a"), "pointermove", 270, 260)
+      const sent = { id: "a", from: { list: "doing", index: 0 }, to: { list: "done", index: 0 } }
+      root.send(Message.Moved({ move: sent }))
+      yield* tick
+      lay()
+      pointer(byId("handle-a"), "pointermove", 390, 240)
+      pointer(byId("handle-a"), "pointerup", 390, 240)
+      yield* tick
+      assert.deepStrictEqual(root.model()?.moves.at(-1), sent)
+      assert.deepStrictEqual(cards(root.model()).done, ["a", "c", "b", "d"])
     }).pipe(Effect.scoped))
 
   it.effect("keys move a row across lists with announcements and keep its handle focused; a tap on an empty list drops there", () =>
