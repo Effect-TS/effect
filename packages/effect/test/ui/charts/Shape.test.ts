@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
+import { Number } from "effect"
 import { Shape } from "effect/ui/charts"
 import * as fc from "fast-check"
 
@@ -29,11 +30,10 @@ describe("Shape", () => {
       const spans = Shape.stack(series)
       for (let i = 0; i < 3; i++) {
         const column = series.map((values) => values[i]!)
-        const sum = (values: Array<number>) => values.reduce((total, value) => total + value, 0)
         const high = Math.max(...spans.map((spans) => spans[i]![1]))
         const low = Math.min(...spans.map((spans) => spans[i]![0]))
-        assert.closeTo(high, Math.max(0, sum(column.filter((value) => value > 0))), 1e-3)
-        assert.closeTo(low, Math.min(0, sum(column.filter((value) => value < 0))), 1e-3)
+        assert.closeTo(high, Math.max(0, Number.sumAll(column.filter((value) => value > 0))), 1e-3)
+        assert.closeTo(low, Math.min(0, Number.sumAll(column.filter((value) => value < 0))), 1e-3)
         spans.forEach((spans, s) => assert.closeTo(spans[i]![1] - spans[i]![0], Math.abs(column[s]!), 1e-3))
       }
     }))
@@ -53,7 +53,7 @@ describe("Shape", () => {
         const low = Math.min(points[i]!.y, points[i + 1]!.y) - 0.01
         const high = Math.max(points[i]!.y, points[i + 1]!.y) + 0.01
         for (const pair of segment.split(" ")) {
-          const y = Number(pair.split(",")[1])
+          const y = parseFloat(pair.split(",")[1]!)
           assert.isTrue(y >= low && y <= high)
         }
       })

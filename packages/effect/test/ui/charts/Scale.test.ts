@@ -59,6 +59,8 @@ describe("Scale", () => {
     assert.deepStrictEqual(Scale.ticks([0, Infinity]), [])
     // Only two numbers are representable here, so each is one tick.
     assert.deepStrictEqual(Scale.ticks([1e16, 1e16 + 2]), [1e16, 1e16 + 2])
+    // A subnormal domain gets the smallest step, rather than one that underflows to 0.
+    assert.deepStrictEqual(Scale.ticks([-5e-324, 5e-324]), [0])
   })
 
   it("extent skips values that aren't finite", () => {

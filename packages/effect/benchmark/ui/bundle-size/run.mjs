@@ -196,38 +196,30 @@ function install(root, packed, name) {
 }
 
 const benchmark = (file) => path.join(import.meta.dirname, file)
-const single = (file) => (root) => {
-  const input = path.join(root, file)
-  fs.copyFileSync(benchmark(file), input)
-  return { root, input }
-}
 const apps = [
   {
     name: "counter",
     variant: "",
     check: checkCounter,
-    prepare: single("counter.ts")
+    file: "counter.ts"
   },
   {
     name: "features",
     variant: "",
     check: checkFeatures,
-    prepare: single("features.ts")
+    file: "features.ts"
   },
   {
     name: "menu",
     variant: "",
     check: checkMenu,
-    prepare: single("menu.ts")
+    file: "menu.ts"
   },
   {
     name: "chart",
     variant: "",
-    // A package from before this entry point skips the app, so a base without
-    // it still measures the others.
-    entry: "./ui/charts",
     check: checkChart,
-    prepare: single("chart.ts")
+    file: "chart.ts"
   }
 ].filter((app) => only === undefined || only.includes(app.name))
 for (const name of only ?? []) {
@@ -253,12 +245,19 @@ async function measure() {
     const baseline = await bundle(root, baselineInput, checkBaseline)
     const results = []
     for (const app of apps) {
-      if (app.entry !== undefined && !(app.entry in exports)) {
-        console.error("Skipping " + app.name + ": the package has no " + app.entry)
+      // An app importing an entry point the package doesn't have, such as a
+      // base from before it was added, is skipped so the others are measured.
+      const source = fs.readFileSync(benchmark(app.file), "utf8")
+      const missing = [...source.matchAll(/from "effect\/([^"]+)"/g)]
+        .map((match) => "./" + match[1])
+        .find((entry) => !(entry in exports))
+      if (missing !== undefined) {
+        console.error("Skipping " + app.name + ": the package has no " + missing)
         continue
       }
-      const { input, root: appRoot } = app.prepare(root)
-      const size = await bundle(appRoot, input, app.check)
+      const input = path.join(root, app.file)
+      fs.writeFileSync(input, source)
+      const size = await bundle(root, input, app.check)
       results.push({
         name: app.name,
         variant: app.variant,

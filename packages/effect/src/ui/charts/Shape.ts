@@ -53,7 +53,8 @@ export type Curve = (points: ReadonlyArray<Point>) => string
 
 const round = (value: number) => Math.round(value * 100) / 100
 const xy = (x: number, y: number) => round(x) + "," + round(y)
-const defined = (point: Point) => isFinite(point.x) && isFinite(point.y)
+// A point that is missing, or has a coordinate that isn't finite, is a gap.
+const defined = (point: Point | undefined) => point !== undefined && isFinite(point.x) && isFinite(point.y)
 
 // Calls `draw` for each run of indices where `has` holds, so an index
 // without a value leaves a gap.
@@ -70,7 +71,7 @@ const runs = (length: number, has: (i: number) => boolean, draw: (from: number, 
 }
 
 const curve = (draw: (points: ReadonlyArray<Point>, from: number, to: number) => string): Curve => (points) =>
-  runs(points.length, (i) => defined(points[i]!), (from, to) => draw(points, from, to))
+  runs(points.length, (i) => defined(points[i]), (from, to) => draw(points, from, to))
 
 const straight = (points: ReadonlyArray<Point>, from: number, to: number) => {
   let d = ""
@@ -123,25 +124,22 @@ export const line: Curve = curve(straight)
 export const monotone: Curve = curve((points, from, to) => {
   if (to - from < 3) return straight(points, from, to)
   const slope = (i: number) => (points[i + 1]!.y - points[i]!.y) / (points[i + 1]!.x - points[i]!.x || 1)
-  // The tangent at each point: the harmonic mean of the slopes on either
-  // side, flat at a peak or a trough, and the one slope at either end.
-  // This keeps every segment within its two points.
-  const tangent = (i: number) => {
-    if (i === from) return slope(i)
-    if (i === to - 1) return slope(i - 1)
-    const a = slope(i - 1)
-    const b = slope(i)
-    return a * b > 0 ? 2 * a * b / (a + b) : 0
-  }
   let d = "M" + xy(points[from]!.x, points[from]!.y)
-  let t0 = tangent(from)
+  let a = slope(from)
+  let t0 = a
   for (let i = from; i < to - 1; i++) {
     const p = points[i]!
     const q = points[i + 1]!
-    const t1 = tangent(i + 1)
+    // The tangent at each point is the harmonic mean of the slopes on either
+    // side, flat at a peak or a trough, and the one slope at either end.
+    // This keeps every segment within its two points.
+    const last = i + 2 === to
+    const b = last ? a : slope(i + 1)
+    const t1 = last ? a : a * b > 0 ? 2 * a * b / (a + b) : 0
     const dx = (q.x - p.x) / 3
     d += "C" + xy(p.x + dx, p.y + dx * t0) + " " + xy(q.x - dx, q.y - dx * t1) + " " + xy(q.x, q.y)
     t0 = t1
+    a = b
   }
   return d
 })
@@ -178,9 +176,7 @@ export const area = (
 ): string =>
   runs(
     points.length,
-    (i) =>
-      defined(points[i]!) &&
-      (typeof baseline === "number" ? isFinite(baseline) : i < baseline.length && defined(baseline[i]!)),
+    (i) => defined(points[i]) && (typeof baseline === "number" ? isFinite(baseline) : defined(baseline[i])),
     (from, to) => {
       const top = points.slice(from, to)
       // The bottom edge runs backwards, and its `M` becomes an `L` to join it
@@ -240,17 +236,16 @@ export const arc = (options: ArcOptions): string => {
   const end = Math.min(options.end, start + TAU)
   if (!(end > start)) return ""
   const at = (radius: number, angle: number) => xy(x + radius * Math.sin(angle), y - radius * Math.cos(angle))
-  // Arcs longer than half a turn are drawn in two halves, so a full turn
-  // doesn't start and end on the same point, which SVG would skip.
-  const sweep = (radius: number, from: number, to: number, clockwise: 0 | 1) => {
-    const segment = (angle: number) =>
-      "A" + round(radius) + "," + round(radius) + " 0 0 " + clockwise + " " + at(radius, angle)
-    return (end - start > Math.PI ? segment((from + to) / 2) : "") + segment(to)
+  // Clockwise along the outer edge, back along the inner one. Arcs longer
+  // than half a turn are drawn in two halves, so a full turn doesn't start
+  // and end on the same point, which SVG would skip.
+  const sweep = (radius: number, clockwise: 0 | 1) => {
+    const segment = (angle: number) => "A" + xy(radius, radius) + " 0 0 " + clockwise + " " + at(radius, angle)
+    return (end - start > Math.PI ? segment((start + end) / 2) : "") + segment(clockwise ? end : start)
   }
   const full = end - start > TAU - 1e-9
-  return "M" + at(outer, start) + sweep(outer, start, end, 1) +
-    (full ? (inner > 0 ? "ZM" + at(inner, end) : "") : "L" + (inner > 0 ? at(inner, end) : xy(x, y))) +
-    (inner > 0 ? sweep(inner, end, start, 0) : "") + "Z"
+  return "M" + at(outer, start) + sweep(outer, 1) +
+    (inner > 0 ? (full ? "ZM" : "L") + at(inner, end) + sweep(inner, 0) : full ? "" : "L" + xy(x, y)) + "Z"
 }
 
 /**
@@ -289,7 +284,7 @@ export const pie = (values: ReadonlyArray<number>): ReadonlyArray<Slice> => {
   for (const value of values) total += weight(value)
   let sum = 0
   // Dividing the running sum, so the last slice ends at exactly a full turn.
-  const angle = () => total > 0 ? sum / total * TAU : 0
+  const angle = () => sum / (total || 1) * TAU
   return values.map((value) => {
     const start = angle()
     sum += weight(value)
@@ -328,7 +323,7 @@ export const stack = (
     values.map((value, i) => {
       const tops = value < 0 ? down : up
       const from = tops[i] ?? 0
-      const to = tops[i] = value ? from + value : from
+      const to = tops[i] = from + (value || 0)
       return value < 0 ? [to, from] as const : [from, to] as const
     })
   )

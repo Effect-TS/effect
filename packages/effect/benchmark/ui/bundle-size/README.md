@@ -14,7 +14,7 @@ Each bundle must pass its happy-dom checks before its size is reported. The fixt
 - `menu.ts`: an `effect/ui/kit` menu with a trigger, positioner, popup, and item.
 - `chart.ts`: an `effect/ui/charts` bar chart with a value axis, and a smoothed line with an area.
 
-All four UI apps are measured by default. An app is skipped when the package doesn't export its entry point, such as `chart` against a package from before `effect/ui/charts`, so its deltas are `n/a`. `Added gzip B` is each app's gzip size minus the separately bundled Effect-only client. The `Δ` columns compare the app with an earlier measurement supplied by `--base`.
+All four UI apps are measured by default. An app is skipped when the package doesn't export an entry point it imports, such as `chart` against a package from before `effect/ui/charts`, so its deltas are `n/a`. `Added gzip B` is each app's gzip size minus the separately bundled Effect-only client. The `Δ` columns compare the app with an earlier measurement supplied by `--base`.
 
 | Option          | Effect                                                                                    |
 | --------------- | ----------------------------------------------------------------------------------------- |

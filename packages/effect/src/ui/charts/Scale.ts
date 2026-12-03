@@ -77,12 +77,11 @@ export interface Linear {
 export const linear = (domain: Interval, range: Interval): Linear => {
   const [d0, d1] = domain
   const [r0, r1] = range
-  const k = (r1 - r0) / (d1 - d0)
-  const scale = isFinite(k)
-    ? (value: number) => r0 + (value - d0) * k
-    // A value that isn't finite stays `NaN`, so a gap stays a gap.
-    : (value: number) => isFinite(value) ? (r0 + r1) / 2 : NaN
-  return Object.assign(scale, { domain, range })
+  let k = (r1 - r0) / (d1 - d0)
+  // A zero-width domain maps to the middle with a slope of 0. A value that
+  // isn't finite still gives `NaN`, as `Infinity * 0` is `NaN`.
+  const origin = isFinite(k) ? r0 : (k = 0, (r0 + r1) / 2)
+  return Object.assign((value: number) => origin + (value - d0) * k, { domain, range })
 }
 
 /**
@@ -122,11 +121,11 @@ export const invert = (scale: Linear, position: number): number => linear(scale.
 export const extent: {
   (values: ReadonlyArray<number>): Interval
   <A>(items: ReadonlyArray<A>, f: (item: A, index: number) => number): Interval
-} = <A>(items: ReadonlyArray<A>, f?: (item: A, index: number) => number): Interval => {
+} = <A>(items: ReadonlyArray<A>, f: (item: A, index: number) => number = Number): Interval => {
   let min = Infinity
   let max = -Infinity
   for (let i = 0; i < items.length; i++) {
-    const value = f ? f(items[i]!, i) : items[i] as number
+    const value = f(items[i]!, i)
     if (isFinite(value)) {
       if (value < min) min = value
       if (value > max) max = value
@@ -142,7 +141,9 @@ export const extent: {
 // index at or past it in the given direction.
 const grid = (min: number, max: number, count: number) => {
   const raw = (max - min) / Math.max(1, count)
-  const power = Math.floor(Math.log10(raw))
+  // At least 1e-307, so neither the step nor its reciprocal leaves the range
+  // of a double on a subnormal domain.
+  const power = Math.max(-307, Math.floor(Math.log10(raw)))
   const error = raw / 10 ** power
   const factor = error >= 7.07 ? 10 : error >= 3.16 ? 5 : error >= 1.41 ? 2 : 1
   const inverse = power < 0 ? 10 ** -power / factor : 0
@@ -187,9 +188,9 @@ export const ticks = (domain: Interval, count = 5): ReadonlyArray<number> => {
   const first = snap(min, true)
   const out: Array<number> = []
   // Counting from zero, so a domain far from zero, where `first + 1` may equal
-  // `first`, still ends.
-  // Far from zero, neighbouring ticks can round to the same number. Keep one.
-  for (let i = 0; i <= snap(max, false) - first; i++) {
+  // `first`, still ends. There, neighbouring ticks can also round to the same
+  // number, so each is kept once.
+  for (let i = 0, last = snap(max, false) - first; i <= last; i++) {
     const tick = at(first + i)
     if (tick !== out[out.length - 1]) out.push(tick)
   }
@@ -227,15 +228,14 @@ export const nice = (domain: Interval, count = 5): Interval => {
   let max = reversed ? domain[0] : domain[1]
   if (!(max > min) || !isFinite(max - min)) return domain
   // Widening can change the spacing, so repeat until the ends settle. With
-  // one tick, each pass only picks a coarser spacing, so stop after the first.
-  for (let i = 0; i < 10; i++) {
+  // one tick, each pass only picks a coarser spacing, so widen once.
+  for (let i = count > 1 ? 10 : 1; i--;) {
     const [at, snap] = grid(min, max, count)
     const low = at(snap(min, false))
     const high = at(snap(max, true))
     if (low === min && high === max) break
     min = low
     max = high
-    if (count <= 1) break
   }
   return reversed ? [max, min] : [min, max]
 }
@@ -314,8 +314,8 @@ export const band = (count: number, range: Interval, options?: {
 export const nearest: {
   (values: ArrayLike<number>, value: number): number
   <A>(items: ArrayLike<A>, value: number, f: (item: A) => number): number
-} = <A>(items: ArrayLike<A>, value: number, f?: (item: A) => number): number => {
-  const get = (index: number) => f ? f(items[index]!) : items[index] as number
+} = <A>(items: ArrayLike<A>, value: number, f: (item: A) => number = Number): number => {
+  const get = (index: number) => f(items[index]!)
   let low = 0
   let high = items.length - 1
   while (high - low > 1) {
