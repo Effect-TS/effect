@@ -379,21 +379,26 @@ describe("PgPool connection spans", () => {
   it.effect("opens a session without a connection span only for untraced checkouts", () => {
     const { named, tracer } = recording()
     return Effect.gen(function*() {
-      const untraced = (pool: PgPool.PgPool) => pool.use(() => Effect.void).pipe(Effect.withTracerEnabled(false))
-      const cold = yield* PgPool.make({ username: "test", stream: emptyQueryStream })
-      yield* untraced(cold)
+      const pool = yield* PgPool.make({ username: "test", maxConnections: 1, stream: emptyQueryStream })
+      const held = yield* Latch.make()
+      const retire = yield* Latch.make()
+      const holder = yield* Effect.forkChild(
+        pool.use((connection) => Effect.andThen(held.open, Effect.andThen(retire.await, pool.invalidate(connection))))
+          .pipe(Effect.withTracerEnabled(false))
+      )
+      yield* held.await
       assert.strictEqual(named("sql.connect").length, 0)
 
-      // A connect started while a traced checkout waits may serve it, so it keeps its span.
-      const server = yield* heldServer
-      const mixed = yield* PgPool.make({ username: "test", maxConnections: 2, stream: server.stream })
-      const fibers = yield* Effect.forkChild(
-        Effect.all([untraced(mixed), mixed.use(() => Effect.void)], { concurrency: "unbounded" })
-      )
-      yield* Effect.flatten(Queue.take(server.startups))
-      yield* Effect.flatten(Queue.take(server.startups))
-      yield* Fiber.join(fibers)
-      assert.strictEqual(named("sql.connect").length, 2)
+      // A traced borrower queued behind an untraced one may receive the replacement.
+      const borrowers = yield* Effect.forkChild(Effect.all([
+        pool.use(() => Effect.void).pipe(Effect.withTracerEnabled(false)),
+        pool.use(() => Effect.void)
+      ], { concurrency: "unbounded" }))
+      while ((yield* pool.stats).pending < 2) yield* Effect.yieldNow
+      yield* retire.open
+      yield* Fiber.join(holder)
+      yield* Fiber.join(borrowers)
+      assert.strictEqual(named("sql.connect").length, 1)
     }).pipe(Effect.withTracer(tracer))
   })
 

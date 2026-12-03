@@ -9,6 +9,7 @@ import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import { constVoid } from "effect/Function"
 import * as Option from "effect/Option"
 import * as Pool from "effect/Pool"
 import { TracerTimingEnabled } from "effect/References"
@@ -238,31 +239,40 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
   const openConnection = Effect.provideService(PgConnection.make(options), rootConnectSpan, true)
   const openUntraced = Effect.withTracerEnabled(openConnection, false)
 
-  // Untraced checkouts in progress, and those of them inside `Pool.get`. The
-  // pool hands a new session to whichever borrower is first in its queue, so an
-  // attempt only drops its span when every queued borrower is untraced.
-  // Startup and background refills have no checkout and keep the pool's setting.
-  const untraced = { checkouts: 0, queued: 0 }
-  const countUntraced = <A, E, R>(
-    key: keyof typeof untraced,
-    effect: Effect.Effect<A, E, R>
+  // An attempt drops its span while an untraced borrower is in progress and
+  // no traced borrower may be queued: the pool hands a new session to whichever
+  // borrower is first in its queue. Both counts can only err high. A traced
+  // borrower counts from before it joins the queue until after it leaves it, an
+  // untraced one for its whole checkout, which covers replacing a session it
+  // rejects. Startup and background refills keep the pool's setting.
+  const borrowers = { traced: 0, untraced: 0 }
+  // Counts the fiber if its kind is `counted`, until `leave` or exit.
+  const borrow = <A, E, R>(
+    counted: "traced" | "untraced" | "any",
+    f: (leave: () => void) => Effect.Effect<A, E, R>
   ): Effect.Effect<A, E, R> =>
-    Effect.withFiber((fiber) =>
-      fiber.cache.tracerEnabled ? effect : Effect.uninterruptibleMask((restore) => {
-        untraced[key]++
-        return Effect.onExit(restore(effect), () => Effect.sync(() => untraced[key]--))
+    Effect.withFiber((fiber) => {
+      const kind = fiber.cache.tracerEnabled ? "traced" : "untraced"
+      if (counted !== "any" && counted !== kind) return f(constVoid)
+      return Effect.uninterruptibleMask((restore) => {
+        let counting = true
+        const leave = () => {
+          if (counting) {
+            counting = false
+            borrowers[kind]--
+          }
+        }
+        borrowers[kind]++
+        return Effect.ensuring(restore(f(kind === "traced" ? leave : constVoid)), Effect.sync(leave))
       })
-    )
+    })
   const acquire = Effect.uninterruptibleMask((restore) => {
     // Closed once: on connect failure/interruption or when the transport closes.
     const permit = Scope.makeUnsafe()
     return Effect.onError(
       Effect.flatMap(restore(Scope.provide(transports.takeScoped(1), permit)), () => {
         const startTime = clock.currentTimeNanosUnsafe()
-        // `pool` is unassigned during startup, which no checkout can be waiting on.
-        const open = untraced.checkouts > 0 && pool.state.waiters.size <= untraced.queued
-          ? openUntraced
-          : openConnection
+        const open = borrowers.untraced > 0 && borrowers.traced === 0 ? openUntraced : openConnection
         return Effect.map(restore(open), (connection) => {
           const internals = connectionInternals(connection)
           const connectSpan = internals.connectSpan
@@ -297,7 +307,13 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
     timeToLive: options.idleTimeout ?? Duration.seconds(60),
     timeToLiveStrategy: "usage"
   })
-  const poolGet = countUntraced("queued", Pool.get(pool))
+  const poolGet = borrow("traced", () => Pool.get(pool))
+  const poolUse = <A, E, R>(f: (connection: PgConnection.PgConnection) => Effect.Effect<A, E, R>) =>
+    borrow("any", (leave) =>
+      Pool.use(pool, (connection) => {
+        leave()
+        return f(connection)
+      }))
 
   const expired = (connection: PgConnection.PgConnection): boolean => {
     if (connectionInternals(connection).deadError() !== undefined) return true
@@ -356,9 +372,9 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
       expired(connection)
         ? Effect.andThen(Pool.invalidate(pool, connection), retry)
         : Effect.succeed(connection))
-  const checkout: Effect.Effect<PgConnection.PgConnection, SqlError, Scope.Scope> = countUntraced(
-    "checkouts",
-    Effect.suspend(() => deadConnections.size > 0 ? retry : first)
+  const checkout: Effect.Effect<PgConnection.PgConnection, SqlError, Scope.Scope> = borrow(
+    "untraced",
+    () => deadConnections.size > 0 ? retry : first
   )
 
   const acquireTimedOut = () =>
@@ -400,28 +416,25 @@ export const make = Effect.fnUntraced(function*(options: Config): Effect.fn.Retu
 
   // `Pool.use` cannot retry checkout without wrapping `f` or bound its wait,
   // so it is used only when neither applies and no connection awaits retirement.
-  // Untraced checkouts take `get` so their tracing setting reaches `acquire`.
   const use = <A, E, R>(
     f: (connection: PgConnection.PgConnection) => Effect.Effect<A, E, R>
   ): Effect.Effect<A, E | SqlError, R> =>
-    Effect.withFiber((fiber) => {
-      if (
-        !fiber.cache.tracerEnabled || connectRetry !== undefined || acquireTimeout !== undefined ||
-        deadConnections.size > 0
-      ) {
+    Effect.suspend(() => {
+      if (connectRetry !== undefined || acquireTimeout !== undefined || deadConnections.size > 0) {
         return Effect.scoped(Effect.flatMap(get, f))
       }
       const run = (connection: PgConnection.PgConnection) =>
         connects.has(connection) ? Effect.andThen(reportConnect(connection), f(connection)) : f(connection)
-      if (connectionTTL === undefined) return Pool.use(pool, run)
+      if (connectionTTL === undefined) return poolUse(run)
       // An expired session is rejected inside the lease and replaced after it:
       // requesting the replacement while holding the lease can deadlock a
       // size-one pool. The callback keeps its own scope, as on the scoped path.
       return Effect.flatMap(
-        Pool.use(pool, (connection): Effect.Effect<A | typeof rejected, E, R> =>
+        poolUse((connection): Effect.Effect<A | typeof rejected, E, R> =>
           expired(connection)
             ? Effect.as(Pool.invalidate(pool, connection), rejected)
-            : Effect.scoped(run(connection))),
+            : Effect.scoped(run(connection))
+        ),
         (a): Effect.Effect<A, E | SqlError, R> =>
           a === rejected ? Effect.scoped(Effect.flatMap(get, f)) : Effect.succeed(a)
       )
