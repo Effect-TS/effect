@@ -128,7 +128,7 @@ describe("Sink", () => {
           }
         })
         const fiber = yield* Stream.fromReadableStream({ evaluate: () => readable, onError: (cause) => cause }).pipe(
-          Stream.run(Sink.fromWritableStream({ evaluate: () => writable, onError: (cause) => cause })),
+          Stream.run(Sink.fromWritableStream({ evaluate: () => writable, onError: (cause) => ({ cause }) })),
           Effect.forkChild
         )
 
@@ -136,7 +136,7 @@ describe("Sink", () => {
         controller.error(error)
         const exit = yield* Fiber.await(fiber)
 
-        assertExitFailure(exit, Cause.fail(error))
+        assertExitFailure(exit, Cause.fail({ cause: error }))
         strictEqual(cancels, 1)
         strictEqual(readable.locked, false)
         strictEqual(writable.locked, false)
