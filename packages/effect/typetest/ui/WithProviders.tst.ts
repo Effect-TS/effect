@@ -134,6 +134,14 @@ describe("Component.withProviders", () => {
     expect<Component.Requirements<ReturnType<typeof ordered>>>().type.toBe<Component.Shared<"Sidebar">>()
   })
 
+  it("keeps what the providers of a widened array require", () => {
+    const Empty = Html.component({ name: "Empty", model: Schema.Null, message: Schema.Never })
+      .make({ init: () => null, update: ($) => $.model, view: (h) => h.div() })
+    const providers: ReadonlyArray<typeof Theme> = [Theme]
+    const App = Empty.pipe(Component.withProviders(providers))
+    expect<Component.Requirements<typeof App>>().type.toBe<Component.Shared<"Sidebar">>()
+  })
+
   it("rejects a duplicate, required props, and a component that isn't an owner", () => {
     expect(Component.withProviders).type.not.toBeCallableWith([Sidebar, Sidebar])
     expect(Component.withProviders).type.not.toBeCallableWith([Required])

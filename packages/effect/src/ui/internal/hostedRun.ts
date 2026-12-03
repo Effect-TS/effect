@@ -93,14 +93,16 @@ interface Host extends Kernel.Runnable {
 
 /**
  * A host's `~sync` when it gives a provider props: after its `init`, each update and each change of its own props,
- * the providers take the props its props and Model give them now, then the `~sync` it had before runs.
+ * the providers take the props its props and Model give them now, then the `~sync` it had before runs. Behind a
+ * keyed `Component.provide` the props wait for its Layer: a new key starts the providers again with them.
  *
  * @internal
  */
 export const sync: NonNullable<Kernel.Runnable["~sync"]> = function(this: Host, host, next, seq) {
-  const hosted = host.hosted
   const given = this.hostProps!
-  if (hosted !== undefined) {
+  const apply = (): void => {
+    const hosted = host.hosted
+    if (hosted === undefined || host.closed) return
     for (let index = 0; index < hosted.length; index++) {
       const props = given[index]
       if (props === undefined) continue
@@ -114,7 +116,8 @@ export const sync: NonNullable<Kernel.Runnable["~sync"]> = function(this: Host, 
       if (host.closed) return
     }
   }
-  this["~unsynced"]?.(host, next, seq)
+  if (!host.hold?.(apply)) apply()
+  if (!host.closed) this["~unsynced"]?.(host, next, seq)
 }
 
 /**

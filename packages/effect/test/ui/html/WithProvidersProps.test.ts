@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -248,5 +248,35 @@ describe("Component.withProviders props", () => {
         root.log().filter((entry) => entry._tag === "Mounted").map((entry) => entry.path),
         ["/App", "/App/Outer[%provider]", "/App/Inner[%provider]"]
       )
+    })))
+  it.effect("a keyed provide's new key gives the new props only to the provider that replaces the retiring one", () =>
+    provideHost(Effect.gen(function*() {
+      // Its Model starts as the tenant it was given, and it shares only while the two agree.
+      const Tenant = Component.define({
+        name: "Tenant",
+        props: Schema.Struct({ tenant: Schema.String }),
+        model: Schema.String,
+        message: Schema.Never,
+        shares: ({ model, props }) => {
+          if (model !== props.tenant) throw new Error(`${model} was given ${props.tenant}`)
+          return model
+        }
+      }).make({ init: ($) => $.props.tenant, update: ($) => $.model })
+      const Shell = Html.component({
+        name: "App",
+        model: Schema.String,
+        message: Schema.String,
+        reads: { tenant: Tenant }
+      }).make({ init: () => "a", update: (_, tenant) => tenant, view: (h) => h.p(`tenant:${h.reads.tenant}`) })
+      const App = Shell.pipe(
+        Component.withProviders([[Tenant, (_: {}, model: string) => ({ tenant: model })]]),
+        Component.provide({ key: (_: {}, model: string) => model, layer: () => Layer.empty })
+      )
+      const root = yield* TestHost.mount(App, {})
+      yield* TestHost.settle
+      assert.include(root.text(), "tenant:a")
+      root.send("b")
+      yield* TestHost.settle
+      assert.include(root.text(), "tenant:b")
     })))
 })
