@@ -5557,7 +5557,7 @@ export const StopReason = Schema.Literals([
   "model_context_window_exceeded"
 ]).annotate({ "identifier": "StopReason" })
 
-export type RefusalCategory = "cyber" | "bio" | "frontier_llm" | "reasoning_extraction" | "general_harms"
+export type RefusalCategory = "cyber" | "bio" | "frontier_llm" | "reasoning_extraction" | "general_harms" | string
 
 export const RefusalCategory = Schema.Union([
   Schema.Literal("cyber").annotate({
@@ -5579,7 +5579,8 @@ export const RefusalCategory = Schema.Union([
   Schema.Literal("general_harms").annotate({
     "description":
       "The request could be related to an area that was determined as harmful. Benign work might sometimes trigger this category."
-  })
+  }),
+  Schema.String
 ]).annotate({
   "title": "RefusalCategory",
   "description": "The policy category that triggered a refusal.",
@@ -14391,7 +14392,7 @@ export const BetaResponseFallbackHopInfo = Schema.Struct({ "model": Model }).ann
   "identifier": "BetaResponseFallbackHopInfo"
 })
 
-export type BetaRefusalCategory = "cyber" | "bio" | "frontier_llm" | "reasoning_extraction" | "general_harms"
+export type BetaRefusalCategory = "cyber" | "bio" | "frontier_llm" | "reasoning_extraction" | "general_harms" | string
 
 export const BetaRefusalCategory = Schema.Union([
   Schema.Literal("cyber").annotate({
@@ -14413,7 +14414,8 @@ export const BetaRefusalCategory = Schema.Union([
   Schema.Literal("general_harms").annotate({
     "description":
       "The request could be related to an area that was determined as harmful. Benign work might sometimes trigger this category."
-  })
+  }),
+  Schema.String
 ]).annotate({
   "title": "RefusalCategory",
   "description": "The policy category that triggered a refusal.",
