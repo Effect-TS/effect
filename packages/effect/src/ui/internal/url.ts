@@ -1,9 +1,32 @@
 /**
- * Search-param helpers shared by Route, the Router and the server render.
+ * URL helpers shared by Route, the Router and the HTML renderers.
  *
  * @internal
  */
 import type * as Route from "../Route.ts"
+
+// oxlint-disable-next-line no-control-regex
+const ignored = /[\u0000-\u0020]/g
+const schemePattern = /^[a-zA-Z][a-zA-Z0-9+.-]*$/
+
+/**
+ * The lowercase scheme of `url`, ignoring ASCII controls and spaces, or
+ * `undefined` when no scheme is recognized.
+ *
+ * @internal
+ */
+export const scheme = (url: string): string | undefined => {
+  const colon = url.indexOf(":")
+  if (colon === -1) return undefined
+  const found = url.slice(0, colon).replace(ignored, "")
+  return schemePattern.test(found) ? found.toLowerCase() : undefined
+}
+
+/** @internal */
+export const isScriptUrl = (url: string): boolean => {
+  const found = scheme(url)
+  return found === "javascript" || found === "vbscript"
+}
 
 /**
  * `text` percent-decoded, or `undefined` if it isn't valid percent-encoding.

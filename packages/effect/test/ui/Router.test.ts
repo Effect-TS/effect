@@ -1237,6 +1237,24 @@ describe("Router", { concurrent: false }, () => {
     )
   })
 
+  it.effect("does not load script URLs", () => {
+    const { history, layer } = setup()
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        yield* router.load("javascript:")
+        yield* router.navigate("javascript:")
+        yield* router.load(" Java\tScript:")
+        yield* router.retry({ _tag: "Load", href: "vbscript:" })
+        assert.deepStrictEqual(history.loaded(), [])
+
+        yield* router.navigate("https://example.com/")
+        assert.deepStrictEqual(history.loaded(), ["https://example.com/"])
+      })
+    )
+  })
+
   it.effect("settles with the head of the live tree when a title template fails its layout", () => {
     const { layer, settled } = setup()
     const Page = Component.define({

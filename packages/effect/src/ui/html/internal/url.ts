@@ -1,27 +1,6 @@
-/** URL scheme rules shared by `Markdown` and the HTML renderers. */
+/** URL filtering shared by the HTML renderers. */
+import { isScriptUrl } from "../../internal/url.ts"
 import { asciiLower, isCustomTag } from "./elements.ts"
-
-// oxlint-disable-next-line no-control-regex
-const ignored = /[\u0000-\u0020]/g
-const schemePattern = /^[a-zA-Z][a-zA-Z0-9+.-]*$/
-
-/**
- * The lowercase scheme of `url`, ignoring ASCII controls and spaces, or
- * `undefined` when no scheme is recognized.
- *
- * @internal
- */
-export const scheme = (url: string): string | undefined => {
-  const colon = url.indexOf(":")
-  if (colon === -1) return undefined
-  const found = url.slice(0, colon).replace(ignored, "")
-  return schemePattern.test(found) ? found.toLowerCase() : undefined
-}
-
-const isScript = (url: string): boolean => {
-  const found = scheme(url)
-  return found === "javascript" || found === "vbscript"
-}
 
 const attributes: ReadonlySet<string> = new Set([
   "href",
@@ -56,11 +35,11 @@ export const blockedAttribute = (
 ): boolean => {
   const lower = asciiLower(name)
   return attributes.has(lower)
-    ? isScript(value)
+    ? isScriptUrl(value)
     : lower === "values"
-    ? animation.test(tag) && value.split(";").some(isScript)
+    ? animation.test(tag) && value.split(";").some(isScriptUrl)
     : (lower === "to" || lower === "from" || lower === "by") &&
-      animation.test(tag) && isScript(value)
+      animation.test(tag) && isScriptUrl(value)
 }
 
 /**
@@ -74,4 +53,4 @@ export const blockedProperty = (
   value: unknown
 ): boolean =>
   typeof value === "string" && properties.has(name) && !isCustomTag(tag) &&
-  isScript(value)
+  isScriptUrl(value)

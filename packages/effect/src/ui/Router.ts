@@ -104,7 +104,7 @@ import * as prefetchWalk from "./internal/prefetch.ts"
 import * as queryCore from "./internal/queryCore.ts"
 import * as routeRun from "./internal/routeRun.ts"
 import * as services from "./internal/services.ts"
-import { canonical, pairsWithout, withPairs } from "./internal/url.ts"
+import { canonical, isScriptUrl, pairsWithout, withPairs } from "./internal/url.ts"
 import type * as Query from "./Query.ts"
 import type * as Route from "./Route.ts"
 import * as Subscription from "./Subscription.ts"
@@ -2538,6 +2538,7 @@ const build = (
     }
     const load = (href: string): Outcome => {
       if (holds.length > 0) return stopped({ _tag: "Load", href })
+      if (isScriptUrl(href)) return "navigated"
       flush()
       history.load(href)
       return "navigated"
