@@ -11,8 +11,7 @@ struct EffectUiApp: App {
   var body: some Scene {
     Window("Tasks", id: "main") {
       ReactNativeView(factory: appDelegate.reactNativeFactory)
-        .effectUIWindow(backdrop: .glass, toolbar: .unifiedInset, blurOnOutsideClick: true)
-        .ignoresSafeArea()
+        .effectUIWindow(backdrop: .glass, toolbar: .unifiedInset)
         .preferredColorScheme(.dark)
     }
     .windowStyle(.hiddenTitleBar)

@@ -26,6 +26,9 @@ final class EffectUISegmentedView: NSView, EffectUIHostedView {
     self.context = context
     container = control
     super.init(frame: .zero)
+    #if compiler(>=6.4)
+    if #available(macOS 27.0, *) { control.role = .tabs }
+    #endif
     control.segmentDistribution = .fill
     control.target = self
     control.action = #selector(changed)
@@ -48,6 +51,9 @@ final class EffectUISegmentedView: NSView, EffectUIHostedView {
   func update(_ changed: [String: Any]) {
     if changed.keys.contains("momentary") {
       control.trackingMode = kitBool(changed["momentary"]) ? .momentary : .selectOne
+      #if compiler(>=6.4)
+      if #available(macOS 27.0, *) { control.role = momentary ? .automatic : .tabs }
+      #endif
     }
     if let segments = changed["segments"] as? [Any] {
       control.segmentCount = segments.count

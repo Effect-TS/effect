@@ -23,8 +23,9 @@ The sidebar, SF Symbols, progress indicators and interactive controls come from 
 ## What to check
 
 - The sidebar is glass, and the desktop shows through the window behind the task list.
-- Clicking a checkbox, or a task's text in the note, completes the task in both the list and the note. The sidebar's Tasks count and the notes' progress pies follow. In an inactive window the first click on a checkbox only activates it, as in other Mac apps.
+- Clicking a checkbox, or a task's text in the note, completes the task in both the list and the note. The sidebar's Tasks count and the notes' progress pies follow.
 - All, Today and Upcoming filter the list by due date. Notebooks, tags, Inbox, Pinned and Archive select which notes it shows, and the search field narrows them.
+- Pressing Escape or clicking outside the search field ends editing.
 - Quick Note adds a note to the Inbox and opens it. Typing in "Add a task" and pressing Return adds a task.
 - The list's ⋯ button and the note's checklist button hide completed tasks. Aa cycles the text size, the window button hides the sidebar, and the pin button pins the note.
 - Dragging an empty part of a header row moves the window, and double clicking follows the macOS title bar setting.

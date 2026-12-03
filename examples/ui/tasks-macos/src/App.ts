@@ -108,10 +108,10 @@ const button = (h: H, symbol: string, label: string, onPress: Message, plain = f
       accessibilityLabel: label,
       bezel: plain ? "plain" : "glass",
       size: "large",
-      tint: "rgba(115,115,115,0.4)"
+      tint: plain ? undefined : "rgba(115,115,115,0.4)"
     },
     onActivate: onPress
-  }).key(label)
+  }).key(label).style({ width: 34, height: 34 })
 
 const progress = (h: H, tasks: ReadonlyArray<Task>, size: number) =>
   Progress(h, {
@@ -558,7 +558,7 @@ const taskRow = (
     Switch(h, {
       props: { checked: task.done, appearance: "checkbox" },
       onToggle: () => Message.Toggled({ note, task: task.id })
-    }).prop("accessibilityLabel", task.text),
+    }).prop("accessibilityLabel", task.text).style({ alignSelf: "center", width: 22, height: 22 }),
     Pressable(h, {
       onPress: options.onPress ?? Message.Toggled({ note, task: task.id })
     }).style({
