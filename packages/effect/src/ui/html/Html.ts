@@ -1171,8 +1171,9 @@ export class VoidElement<
   style(style: Style): this {
     const declarations: Array<string> = []
     for (const [name, value] of Object.entries(style)) {
+      if (!value) continue
       const property = cssProperty(name)
-      if (!value || !cssPropertyName.test(property)) continue
+      if (!cssPropertyName.test(property)) continue
       declarations.push(property + ":" + value)
     }
     return this.attr(
