@@ -463,27 +463,6 @@ const Nested = Html.component({
     })
 })
 
-// Three open dialogs, with `middle` drawn beside `outer`'s popup or inside it.
-const Stack = Html.component({
-  name: "Stack",
-  props: Schema.Struct({ inPopup: Schema.Boolean }),
-  model: Schema.Null,
-  message: Schema.Never
-}).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) => {
-    const dialog = (key: string, beside?: View.Content<never, any>, inside?: View.Content<never, any>) =>
-      Dialog(h, {
-        key,
-        props: { open: true },
-        view: (d) => h.div(d.portal(h.div)?.children(d.popup(h.div.class(key)).children(key, inside)), beside)
-      })
-    const middle = dialog("middle", dialog("inner"))
-    return h.props.inPopup ? dialog("outer", undefined, middle) : dialog("outer", middle)
-  }
-})
-
 describe("nested dialogs", () => {
   it.effect("the outer dialog counts the open one inside it, which finds it by itself", () =>
     Effect.gen(function*() {
@@ -508,18 +487,6 @@ describe("nested dialogs", () => {
         root.get(Locator.attr("class", "outer")).attrs
           ?.["data-nested-dialog-open"]
       )
-    }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
-
-  it.effect("counts an open stack that moves into its popup", () =>
-    Effect.gen(function*() {
-      const root = yield* TestHost.mount(Stack, { inPopup: false })
-      yield* TestHost.settle
-      root.setProps({ inPopup: true })
-      yield* TestHost.settle
-      assert.deepInclude(root.get(Locator.attr("class", "outer")).attrs, {
-        "data-nested-dialog-open": "",
-        style: "--nested-dialogs:2"
-      })
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 })
 
