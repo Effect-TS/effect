@@ -61,7 +61,7 @@
  * if (!html.includes('<main dir="rtl">')) throw new Error("the region isn't right-to-left")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -70,7 +70,7 @@ import * as Html from "../html/Html.ts"
 /**
  * The reading direction of text: left-to-right or right-to-left.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -79,7 +79,7 @@ export const DirectionProviderDirection = Schema.Literals(["ltr", "rtl"])
 /**
  * The reading direction of text.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -93,7 +93,7 @@ export type DirectionProviderDirection = typeof DirectionProviderDirection.Type
  * - `direction`: the reading direction the components inside follow,
  *   `"ltr"` by default.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -104,7 +104,7 @@ export const DirectionProviderProps = Schema.Struct({
 /**
  * The props of a `DirectionProvider`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -120,7 +120,7 @@ export type DirectionProviderProps = typeof DirectionProviderProps.Type
  * `view` closure gets `direction`, and the components inside it read the
  * same value as shared state.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

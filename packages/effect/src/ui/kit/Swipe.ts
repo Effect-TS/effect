@@ -111,7 +111,7 @@
  * if (!html.includes("class=\"banner\"")) throw new Error("the banner isn't drawn")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -124,7 +124,7 @@ import { swipe, SwipeDirection, SwipeOptions, type SwipeReport, touchActionOf } 
 /**
  * The directions a swipe can dismiss in.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -133,7 +133,7 @@ export const Direction = SwipeDirection
 /**
  * A direction a swipe can dismiss in.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -144,7 +144,7 @@ export type Direction = typeof Direction.Type
  * `Cancelled` when the swipe ends without dismissal or `Dismissed` with
  * the exit direction.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -157,7 +157,7 @@ export const Event = Schema.Union([
 /**
  * What `TrackSwipe` reports about a swipe.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -178,7 +178,7 @@ export type Event = typeof Event.Type
  *   `d / (stiffness + |d| / limit)` against allowed directions; defaults to
  *   square-root damping.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -187,7 +187,7 @@ export const TrackSwipeArgs = SwipeOptions
 /**
  * The args of `TrackSwipe`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -208,7 +208,7 @@ const movementY = "--swipe-movement-y"
  * An element takes one mount. To combine swipe tracking with other behavior,
  * merge this stream with your own inside a `Mount.makeStream` body.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */
@@ -288,7 +288,7 @@ export const trackSwipe = (
  *
  * In a `Scene`, simulate a swipe event with `mounted(Swipe.TrackSwipe, event)`.
  *
- * @stability unstable
+ * @stability experimental
  * @category mounts
  * @since 4.2.0
  */

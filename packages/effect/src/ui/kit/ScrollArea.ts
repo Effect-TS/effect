@@ -106,7 +106,7 @@
  * }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 
@@ -148,7 +148,7 @@ const overflowVars = [
 /**
  * The orientation of a scrollbar.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -157,7 +157,7 @@ export const ScrollAreaOrientation = Schema.Literals(["vertical", "horizontal"])
 /**
  * The orientation of a scrollbar.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -181,7 +181,7 @@ const thumbAttr = (orientation: ScrollAreaOrientation): string =>
  * attributes are applied. Pass a single number for all four edges or an object
  * to configure them individually.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -199,7 +199,7 @@ export const ScrollAreaOverflowEdgeThreshold = Schema.Union([
  * The threshold in pixels that must be passed before the overflow edge
  * attributes are applied.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -208,7 +208,7 @@ export type ScrollAreaOverflowEdgeThreshold = typeof ScrollAreaOverflowEdgeThres
 /**
  * Schema for {@link ScrollAreaProps}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -219,7 +219,7 @@ export const ScrollAreaProps = Schema.Struct({
 /**
  * The props of a {@link ScrollArea}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -924,7 +924,7 @@ const overflowData = <B extends Attributed<B>>(
  * History restore saves nothing of it: after Back, forward or a reload it
  * starts from `init`.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

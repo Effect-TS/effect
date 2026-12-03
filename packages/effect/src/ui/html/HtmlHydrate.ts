@@ -3,7 +3,7 @@
  * rendered of it, adopting the server's nodes and the Model each instance
  * rendered with. An app that mounts with `BrowserHost.mount` doesn't carry it.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Effect from "../../Effect.ts"
@@ -758,7 +758,7 @@ export const adopt: hydrateRun.Adopt<Node> = (base, container, path) => {
  * It mounts, checks the root and hydrates exactly as `hydrate` does, and
  * fails with the props Effect's error.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -877,7 +877,7 @@ export const hydrateEffect = <
  * Effect.runFork(Layer.launch(HtmlHydrate.hydrate(App, {}, document.getElementById("app")!, state)))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -952,7 +952,7 @@ export const hydrate = <
  * Effect.runFork(Layer.launch(app))
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category utils
  * @since 4.2.0
  */

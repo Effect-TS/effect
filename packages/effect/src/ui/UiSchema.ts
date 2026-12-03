@@ -22,7 +22,7 @@
  * Message.Reset() // => { _tag: "Reset" }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Predicate from "../Predicate.ts"
@@ -38,7 +38,7 @@ import type * as Types from "../Types.ts"
  * The schema members come from {@link TaggedEnum.Base} and the constructors from
  * {@link TaggedEnum.Constructors}.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -49,7 +49,7 @@ export type TaggedEnum<Cases extends Record<string, Schema.Constraint>> =
 /**
  * Types that make up a {@link TaggedEnum}.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 export declare namespace TaggedEnum {
@@ -62,7 +62,7 @@ export declare namespace TaggedEnum {
    * `match`, plus `is`. `annotate`, `check` and `rebuild`
    * return a {@link TaggedEnum}, so the constructors survive them.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -84,7 +84,7 @@ export declare namespace TaggedEnum {
    * A constructor takes the case's `Type` without `_tag`, or no argument when
    * the case has no other fields, and returns it with `_tag` added.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -104,7 +104,7 @@ export declare namespace TaggedEnum {
    * Keys that can't be tags because they collide with schema, function or
    * object members.
    *
-   * @stability unstable
+   * @stability experimental
    * @category models
    * @since 4.2.0
    */
@@ -178,7 +178,7 @@ type TagOf<K> = K extends number ? `${K}` : Extract<K, string>
  * Schema.decodeUnknownSync(Shape)({ _tag: "Rect", width: 2, height: 3 }) // => { _tag: "Rect", width: 2, height: 3 }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */

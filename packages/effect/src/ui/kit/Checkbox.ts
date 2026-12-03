@@ -115,7 +115,7 @@
  * if (!/<button class="checkbox"[^>]* role="checkbox"/.test(html)) throw new Error("the root isn't a styled checkbox")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
@@ -162,7 +162,7 @@ import { field } from "./internal/field.ts"
  *   and `Checkbox` so both the label and parent reference the control.
  *   Outside a group, the root writes `id` only when this prop is set.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -182,7 +182,7 @@ export const CheckboxProps = Schema.Struct({
 /**
  * The props of a `Checkbox`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -194,7 +194,7 @@ export type CheckboxProps = typeof CheckboxProps.Type
  * `CheckboxGroup`, a member and the parent emit it too, and the group's
  * `Updated` carries the list to store.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -205,7 +205,7 @@ export const CheckboxEvents = UiSchema.TaggedEnum({
 /**
  * What a `Checkbox` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -330,7 +330,7 @@ const state = <B extends Attributed<B>>(
  *
  * The checkbox reads the nearest `CheckboxGroup` above it, if there is one.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

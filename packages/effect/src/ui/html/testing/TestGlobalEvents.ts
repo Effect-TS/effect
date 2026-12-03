@@ -43,7 +43,7 @@
  * }).pipe(Effect.provide(Layer.merge(TestHost.layer(), TestGlobalEvents.layer)), Effect.scoped, Effect.runPromise)
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Context from "../../../Context.ts"
@@ -56,7 +56,7 @@ import * as globalEvents from "../internal/globalEvents.ts"
 /**
  * The events `fire` takes for each target, with their payloads.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -68,7 +68,7 @@ export interface Targets {
 /**
  * The `TestGlobalEvents` service: the fake's control.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -102,7 +102,7 @@ export interface TestGlobalEvents {
 /**
  * The `TestGlobalEvents` service.
  *
- * @stability unstable
+ * @stability experimental
  * @category services
  * @since 4.2.0
  */
@@ -124,7 +124,7 @@ interface Entry {
  * Makes a fake source and its control. `layer` provides a new one per
  * build.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -177,7 +177,7 @@ export const make = (): HtmlSubscription.GlobalEvents & TestGlobalEvents => {
  * Provides a fake `HtmlSubscription.GlobalEvents` with its control,
  * `TestGlobalEvents`.
  *
- * @stability unstable
+ * @stability experimental
  * @category layers
  * @since 4.2.0
  */
@@ -194,7 +194,7 @@ export const layer: Layer.Layer<TestGlobalEvents> = Layer.effectContext(
  * Fires `event` on `target` through the fake, and returns whether a
  * listener cancelled the default.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */
@@ -209,7 +209,7 @@ export const fire = <T extends keyof Targets, K extends keyof Targets[T]>(
  * Fires a custom `event` on the document through the fake, and returns
  * whether a listener cancelled the default.
  *
- * @stability unstable
+ * @stability experimental
  * @category testing
  * @since 4.2.0
  */

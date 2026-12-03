@@ -153,7 +153,7 @@
  * if (!/<button[^>]* aria-haspopup="dialog" aria-expanded="false"/.test(html)) throw new Error("the trigger doesn't name its popup")
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import type * as DateTime from "../../DateTime.ts"
@@ -205,7 +205,7 @@ import * as Positioning from "./Positioning.ts"
  * - `side`, `align` and the other positioning options: as `Positioning`
  *   describes them. `side` is `"bottom"` and `align` `"start"` by default.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -220,7 +220,7 @@ export const DatePickerProps = Schema.Struct({
 /**
  * The props of a `DatePicker`.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -237,7 +237,7 @@ export type DatePickerProps = typeof DatePickerProps.Type
  * - `"focus-out"`: focus left the input, the trigger and the popup
  * - `"day-press"`: a day was picked
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -252,7 +252,7 @@ export const DatePickerChangeReason = Schema.Literals([
 /**
  * Why a `DatePicker` asks to open or close its popup.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -272,7 +272,7 @@ export type DatePickerChangeReason = typeof DatePickerChangeReason.Type
  *   `Picked` whose date is outside the shown months, so the popup opens on
  *   it as the first month.
  *
- * @stability unstable
+ * @stability experimental
  * @category schemas
  * @since 4.2.0
  */
@@ -286,7 +286,7 @@ export const DatePickerEvents = UiSchema.TaggedEnum({
 /**
  * What a `DatePicker` emits.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -429,7 +429,7 @@ const TrackDatePicker = Mount.makeStream(
  *
  * Internal placement state is not restored from history.
  *
- * @stability unstable
+ * @stability experimental
  * @category components
  * @since 4.2.0
  */

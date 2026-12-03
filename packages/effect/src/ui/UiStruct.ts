@@ -18,7 +18,7 @@
  * reset({ code: "TEN", status: "Applied" }) // => { code: "TEN", status: "Idle" }
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import { dual } from "../Function.ts"
@@ -41,7 +41,7 @@ import type * as Types from "../Types.ts"
  * member), an array, a primitive or function, or unknown, as for a
  * data-last `evolve` with nowhere to take its type from.
  *
- * @stability unstable
+ * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
@@ -142,7 +142,7 @@ const applyFields = (self: any, fields: Record<PropertyKey, unknown>) => {
  * })
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category combinators
  * @since 4.2.0
  */

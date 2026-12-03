@@ -57,7 +57,7 @@
  * answers 404s and redirects, and renders the page with
  * `Router.props(routes)` as the props.
  *
- * @stability unstable
+ * @stability experimental
  * @since 4.2.0
  */
 import * as Context from "../../Context.ts"
@@ -91,7 +91,7 @@ import * as server from "./internal/server.ts"
  * `bodyAttributes` the attributes for `<html ${htmlAttributes}>` and
  * `<body ${bodyAttributes}>`. All of them are escaped.
  *
- * @stability unstable
+ * @stability experimental
  * @category models
  * @since 4.2.0
  */
@@ -110,7 +110,7 @@ export interface Rendered<out Model> {
  * `options.static` is omitted. Defaults to `false`. `HtmlServerVite` sets it
  * to `true` for prerenders, whose query entries hydrate stale.
  *
- * @stability unstable
+ * @stability experimental
  * @category references
  * @since 4.2.0
  */
@@ -179,7 +179,7 @@ export const Static: Context.Reference<boolean> = Context.Reference<boolean>(
  * one, even when it's also `redirected`. `HtmlServerHttp.layerHttp` does
  * this for an app served through `HttpRouter`.
  *
- * @stability unstable
+ * @stability experimental
  * @category constructors
  * @since 4.2.0
  */
@@ -236,7 +236,7 @@ export const renderToHtml = <
  * The state as JSON that is safe inside `<script type="application/json">`:
  * `<` and the line separators are escaped, so the script can't end early.
  *
- * @stability unstable
+ * @stability experimental
  * @category utils
  * @since 4.2.0
  */
@@ -287,7 +287,7 @@ export const serializeState = (state: Renderer.State): string =>
  * page // => '<html lang="en"><head><title>Home</title></head><body><div id="app"><h1>Home</h1></div><script type="application/json" id="state">{}</script></body></html>'
  * ```
  *
- * @stability unstable
+ * @stability experimental
  * @category utils
  * @since 4.2.0
  */
