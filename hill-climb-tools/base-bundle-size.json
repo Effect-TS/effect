@@ -1,0 +1,1 @@
+{"vite":"8.4.0","effect":"4.2.0","node":"v26.13.0","development":false,"baselineGzip":27576,"apps":[{"name":"counter","variant":"","chunks":1,"raw":176280,"gzip":60936,"addedGzip":33360},{"name":"features","variant":"","chunks":1,"raw":185934,"gzip":64404,"addedGzip":36828},{"name":"menu","variant":"","chunks":1,"raw":290721,"gzip":98924,"addedGzip":71348}]}
