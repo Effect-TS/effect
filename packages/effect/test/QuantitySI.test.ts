@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
 import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { BigDecimal, Duration, Equal, Quantity, QuantityPoint, QuantitySI, Result } from "effect"
+import { BigDecimal, Duration, Equal, Quantity, QuantityCompiler, QuantityPoint, QuantitySI, Result } from "effect"
 import * as fc from "fast-check"
 import { assertUndefined, defined } from "./utils/outcome.ts"
 
@@ -164,5 +164,85 @@ describe("Quantity.decompose", () => {
     deepStrictEqual(parts.map((p) => Result.getOrThrow(Quantity.encode(p, QuantitySI.vocabulary))), ["5 ft", "10 in"])
     assertTrue(!Quantity.isDefined(Quantity.decompose(Quantity.make(BigDecimal.fromBigInt(70n), inch), [inch, ft])))
     assertTrue(!Quantity.isDefined(Quantity.decompose(Quantity.make(BigDecimal.fromBigInt(1n), u.m), [ft, inch]))) // 1 m is 3 ft and 428/127 in
+  })
+
+  it("writes a unit read as powers, products or quotients of symbols in that unit, in every layout", () => {
+    const codecs = {
+      plain: {},
+      fr: Quantity.notations.fr,
+      before: { ...Quantity.notations.en, position: "before" },
+      parentheses: { negative: "parentheses" },
+      tight: { space: "" },
+      fractionsBefore: { ...Quantity.notations.de, fractions: true, position: "before", negative: "parentheses" },
+      base: { unit: "base" },
+      kmh: { unit: { "m·s^-1": "km/h" } },
+      cents: { precision: { scale: 2, mode: "half-even" } }
+    } as const
+    // input, then the text each codec writes (undefined: refused, no finite decimal in the unit chosen)
+    const cases: ReadonlyArray<readonly [string, { readonly [K in keyof typeof codecs]?: string | undefined }]> = [
+      ["5 km/h^2", {
+        plain: "5 km/h^2",
+        before: "km/h^2 5",
+        tight: "5km/h^2",
+        fractionsBefore: "km/h^2 5",
+        base: undefined,
+        cents: "5.00 km/h^2"
+      }],
+      ["5 km/h²", { plain: "5 km/h^2" }],
+      ["-5 km/h^2", {
+        plain: "-5 km/h^2",
+        before: "-km/h^2 5",
+        parentheses: "(5 km/h^2)",
+        fractionsBefore: "(km/h^2 5)"
+      }],
+      ["1234567.5 km/h", {
+        plain: "1234567.5 km/h",
+        fr: "1\u202F234\u202F567,5 km/h",
+        before: "km/h 1,234,567.5",
+        fractionsBefore: "km/h 1.234.567,5",
+        base: undefined
+      }],
+      ["0.5 mi/h", { plain: "0.5 mi/h", base: "0.22352 m·s^-1", kmh: "0.804672 km/h" }],
+      ["60 km/min", { plain: "60 km/min", base: "1000 m·s^-1", kmh: "3600 km/h" }],
+      ["3 km^2", { plain: "3 km^2", base: "3000000 m^2" }],
+      ["1 km^3", { plain: "1 km^3", base: "1000000000 m^3" }],
+      ["2.5 mol/L", { plain: "2.5 mol/L", fr: "2,5 mol/L", base: "2500 m^-3·mol" }],
+      ["1 ft/s^2", { plain: "1 ft/s^2", base: "0.3048 m·s^-2" }],
+      ["1 ft^3/min", { plain: "1 ft^3/min", base: "0.0004719474432 m^3·s^-1" }],
+      ["1 ha/h", { plain: "1 ha/h", base: undefined }],
+      ["1 h^-1", { plain: "1 h^-1", base: undefined }],
+      // a symbol of the unit itself first; never two symbols of one dimension (`k€^2/€`, `J/N`)
+      ["7 N/mm^2", { plain: "7 MPa", base: "7000000 Pa" }],
+      ["9.81 kg·m/s^2", { plain: "9.81 N" }],
+      ["4 J/N", { plain: "4 m" }],
+      // the same unit: the plainest symbols
+      ["12 kWh/km", { plain: "12 Wh/m", base: "43200 N" }],
+      // a coherent unit keeps its normal form
+      ["1 m/s^2", { plain: "1 m·s^-2" }],
+      ["2 W/m^2", { plain: "2 kg·s^-3" }],
+      ["25 m·s^-1", { plain: "25 m·s^-1", kmh: "90 km/h" }],
+      // no finite decimal and two symbols of one dimension: an exact fraction, after the unit too
+      ["1 yd^-1·m^-2", { plain: undefined, fractionsBefore: "m^-3 1250/1143" }],
+      ["-1 yd^-1·m^-2", { fractionsBefore: "(m^-3 1250/1143)" }]
+    ]
+    for (const [name, options] of Object.entries(codecs)) {
+      const plain = Quantity.codec(QuantitySI.vocabulary, options as Quantity.CodecOptions)
+      const compiled = Quantity.codec(QuantitySI.vocabulary, options as Quantity.CodecOptions)
+      QuantityCompiler.compile(compiled)
+      for (const [input, expected] of cases) {
+        if (!Object.hasOwn(expected, name)) continue
+        const written = expected[name as keyof typeof codecs]
+        const x = read(input)
+        for (const codec of [plain, compiled]) {
+          const result = Quantity.encode(x, codec)
+          if (written === undefined) {
+            assertTrue(Result.isFailure(result), `${input} (${name}) is refused, never rounded`)
+            continue
+          }
+          strictEqual(Result.getOrThrow(result), written, `${input} (${name})`)
+          assertTrue(Equal.equals(Quantity.decodeUnsafe(written, codec), x), `${written} (${name}) reads back`)
+        }
+      }
+    }
   })
 })

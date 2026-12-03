@@ -99,7 +99,7 @@ describe("Quantity", () => {
     }
     const write = Quantity.encode(finance)
     strictEqual(Result.getOrThrow(write(q("2 k€"))), "2 k€")
-    strictEqual(Result.getOrThrow(write(q("1.5 k€/seat"))), "1500 EUR·seat^-1")
+    strictEqual(Result.getOrThrow(write(q("1.5 k€/seat"))), "1.5 k€/seat")
     strictEqual(Result.getOrThrow(write(q("25 bp"))), "25 bp")
     strictEqual(
       Result.getOrThrow(write(Quantity.make(BigDecimal.fromBigInt(5n), Quantity.makeUnit(EUR, 6)))),

@@ -943,6 +943,8 @@ class Lexicon extends internal.Value {
   recent: Array<unknown> | undefined = undefined
   // Tokens by their lower case, for codecs reading units in any case; made on first use
   folded: Map<string, Unit> | undefined = undefined
+  // The powers of its symbols (`a^j`, `j` in ±1, ±2, ±3) by unit, for writing composite units; made on first use
+  powers: Map<string, Array<readonly [string, number]>> | undefined = undefined
   // How numbers are written and read, and its pattern for amounts
   readonly notation: Notation
   readonly largestScale: number
@@ -1516,8 +1518,12 @@ const roundingModes: ReadonlyArray<BigDecimal.RoundingMode> = [
  *   precision for every dimension, or one per dimension, keyed as in `unit`.
  *   Dimensions without one are written exactly.
  * - `unit`: which unit to write in: `"as-is"` (the default), `"compact"`
- *   (as `toCompact`), `"base"` (the dimension's base unit), or a symbol to
- *   prefer per dimension, such as `{ EUR: "k€" }`.
+ *   (as `toCompact`), `"base"` (the dimension's base unit), or a unit to
+ *   prefer per dimension, a symbol or symbols combined, such as
+ *   `{ EUR: "k€", "m·s^-1": "km/h" }`. As it is, a unit the vocabulary has
+ *   no symbol for is written as a power, product or quotient of its symbols
+ *   when one is exact (`5 km/h^2`, `3 km^2`, `2.5 mol/L`), the plainest
+ *   first; a coherent unit keeps its dimension's normal form (`m·s^-2`).
  * - `fractions`: an amount with no finite decimal in the unit written, and
  *   no precision to round it, is written as an exact fraction of integers
  *   (`1/60 h`, `-5/18 m/s`) rather than failing; the codec reads such
@@ -1906,9 +1912,16 @@ const buildCodec = (lexicon: Lexicon, options: CodecOptions): Lexicon => {
   const unit = notation.unit
   if (typeof unit === "object") {
     for (const [dimension, token] of Object.entries(unit)) {
-      const preferred = lexicon.tokens.get(token)
+      const preferred = namedUnit(lexicon, token)
       if (preferred === undefined) fail(`unknown unit ${JSON.stringify(token)}`)
-      const expected = dimension === dimensionlessKey ? Dimension.dimensionless : dimensionNamed(dimension)
+      // a dimension in its normal form (`m·s^-1`), as units are keyed when written
+      const parsed = dimension === dimensionlessKey ? undefined : Dimension.parse(dimension)
+      if (parsed !== undefined && (Result.isFailure(parsed) || Dimension.format(parsed.success) !== dimension)) {
+        fail(`invalid dimension ${JSON.stringify(dimension)} in unit`)
+      }
+      const expected = parsed === undefined
+        ? Dimension.dimensionless
+        : (parsed as Result.Success<Dimension.Dimension, unknown>).success
       if (!Dimension.Equivalence(preferred!.dimension, expected)) {
         fail(`${JSON.stringify(token)} is not a unit of ${JSON.stringify(dimension)}`)
       }
@@ -2520,16 +2533,16 @@ const negateImpl = (self: QuantityImpl): QuantityImpl =>
 const readSingle = (lexicon: Lexicon, input: string): Quantity => {
   const notation = lexicon.notation
   const read = notation.read
+  // Only codecs that read these forms pay for looking for them; a fraction is read after the unit too (`h 1/3`)
+  const text =
+    read.unitBefore || read.parentheses || notation.position === "before" || notation.negative === "parentheses"
+      ? rearranged(notation, input)
+      : input
   if (read.fractions || notation.fractions) {
-    const fraction = readFraction(lexicon, input)
+    const fraction = readFraction(lexicon, input) ?? (text === input ? undefined : readFraction(lexicon, text))
     if (fraction !== undefined) return fraction
   }
-  // Only codecs that read these forms pay for looking for them
-  if (read.unitBefore || read.parentheses || notation.position === "before" || notation.negative === "parentheses") {
-    const text = rearranged(notation, input)
-    if (text !== input) return readMatched(lexicon, text, input)
-  }
-  return readMatched(lexicon, input, input)
+  return readMatched(lexicon, text, input)
 }
 
 // `n/d unit`: `n` of the unit divided by `d`, exactly; undefined when the text is not a fraction
@@ -5354,10 +5367,92 @@ const writeQuantity = (lexicon: Lexicon, self: Quantity): string =>
 const interpretedWriter = (lexicon: Lexicon): (self: QuantityImpl) => string =>
   lexicon.interpreted ??= makeWriter(lexicon)
 
-// The unit to write `unit` in and its token: its own, else the base unit's, else the dimension's normal form
+// A unit's identity as a key: units equal by `UnitEquivalence` have equal keys
+const unitKey = (unit: Unit): string =>
+  `${dimensionKey(unit.dimension)}|${unit.scale}|${unit.numerator}/${unit.denominator}`
+
+const powerExponents = [1, -1, 2, -2, 3, -3] as const
+
+// Each symbol's powers by unit, in the vocabulary's order; plain numbers left out
+const powerIndex = (lexicon: Lexicon): Map<string, Array<readonly [string, number]>> => {
+  if (lexicon.powers !== undefined) return lexicon.powers
+  const index = new Map<string, Array<readonly [string, number]>>()
+  for (const [symbol, unit] of lexicon.names) {
+    if (Dimension.isDimensionless(unit.dimension)) continue
+    for (const j of powerExponents) {
+      const key = unitKey(raiseUnit(unit, j))
+      const entries = index.get(key)
+      if (entries === undefined) index.set(key, [[symbol, j]])
+      else entries.push([symbol, j])
+    }
+  }
+  return lexicon.powers = index
+}
+
+const sameNames = (a: Unit, b: Unit): boolean => {
+  let count = 0
+  for (const [name] of a.dimension.exponents) {
+    count++
+    let found = false
+    for (const [other] of b.dimension.exponents) if (other === name) found = true
+    if (!found) return false
+  }
+  for (const _ of b.dimension.exponents) count--
+  return count === 0
+}
+
+const power = (symbol: string, exponent: number): string => exponent === 1 ? symbol : `${symbol}^${exponent}`
+
+// A unit written as a power of one symbol or a product or quotient of two (`km^2`, `km/h^2`, `N·m`), each symbol of
+// dimensions all the unit's, the two of different dimensions; a coherent unit keeps its normal form. Lookups in the symbols' powers: linear
+const composedToken = (lexicon: Lexicon, unit: Unit): string | undefined => {
+  if (unit.scale === 0 && (unit as UnitImpl).decimal) return undefined
+  const names = new Set<string>()
+  for (const [name] of unit.dimension.exponents) names.add(name)
+  const within = (other: Unit): boolean => {
+    for (const [name] of other.dimension.exponents) if (!names.has(name)) return false
+    return true
+  }
+  const index = powerIndex(lexicon)
+  for (const [symbol, j] of index.get(unitKey(unit)) ?? []) {
+    if (j !== 1 && within(lexicon.tokens.get(symbol)!)) return power(symbol, j)
+  }
+  // Of the pairs, the plainest: smallest exponents, then no inverse symbol (`ft/s^2`, not `ft·Hz^2`), then coherent
+  // symbols (`mol/L`, not `mmol/cm^3`); the vocabulary's order last
+  let best: string | undefined = undefined
+  let bestScore = Infinity
+  const cost = (other: Unit): number => {
+    let inverse = 1
+    for (const [, exponent] of other.dimension.exponents) if (exponent > 0) inverse = 0
+    return inverse * 10 + (other.scale === 0 && (other as UnitImpl).decimal ? 0 : 1)
+  }
+  for (const [first, a] of lexicon.names) {
+    if (Dimension.isDimensionless(a.dimension) || !within(a)) continue
+    for (let i = 1; i <= 3; i++) {
+      const rest = index.get(unitKey(divideUnit(unit, raiseUnit(a, i))))
+      if (rest === undefined) continue
+      for (const [second, j] of rest) {
+        const b = lexicon.tokens.get(second)!
+        // two symbols of one set of dimensions say nothing one alone could not (`k€^2/€`, `J/N`): never
+        if (second === first || !within(b) || sameNames(a, b)) continue
+        const score = (i + Math.abs(j)) * 100 + cost(a) + cost(b)
+        if (score < bestScore) {
+          bestScore = score
+          best = j < 0 ? `${power(first, i)}/${power(second, -j)}` : `${power(first, i)}·${power(second, j)}`
+        }
+      }
+    }
+  }
+  return best
+}
+
+// The unit to write `unit` in and its token: its own, else a power, product or quotient of symbols, else the base
+// unit's, else the dimension's normal form
 const resolveUnit = (lexicon: Lexicon, unit: Unit): readonly [Unit, string | undefined] => {
   const token = tokenOf(lexicon, unit)
   if (token !== undefined) return [unit, token]
+  const composed = composedToken(lexicon, unit)
+  if (composed !== undefined) return [unit, composed]
   const base = uncheckedUnit(unit.dimension, 0)
   const baseToken = tokenOf(lexicon, base)
   if (baseToken !== undefined || Dimension.isDimensionless(base.dimension)) return [base, baseToken]
@@ -5392,12 +5487,20 @@ const plainAmount = (decimal: string) => (digits: Digits, exponent: number): str
     : sign + "0" + decimal + "0".repeat(-whole) + text
 }
 
+// A symbol's unit, or a unit written of symbols (`km/h`), as the vocabulary reads it
+const namedUnit = (lexicon: Lexicon, token: string): Unit | undefined => {
+  const unit = lexicon.tokens.get(token)
+  if (unit !== undefined) return unit
+  const parsed = parseUnit(token, lexicon)
+  return Result.isSuccess(parsed) ? parsed.success : undefined
+}
+
 // The unit a codec prefers for the dimension of `unit`, else `unit` itself
 const preferredUnit = (lexicon: Lexicon, choice: { readonly [dimension: string]: string }, unit: Unit): Unit => {
   const key = dimensionKey(unit.dimension)
   // Own properties only: a dimension may be named like a prototype property
   // A symbol the codec does not read (a paired decoder may lack it): the unit as it is
-  return Object.hasOwn(choice, key) ? lexicon.tokens.get(choice[key]) ?? unit : unit
+  return Object.hasOwn(choice, key) ? namedUnit(lexicon, choice[key]) ?? unit : unit
 }
 
 // The symbol chosen for the unit's dimension, when the codec writes the unit with it
@@ -5409,9 +5512,8 @@ const chosenToken = (
   const key = dimensionKey(unit.dimension)
   if (!Object.hasOwn(choice, key)) return undefined
   const token = choice[key]
-  return lexicon.names.some(([name, named]) => name === token && (named === unit || UnitEquivalence(named, unit)))
-    ? token
-    : undefined
+  const named = namedUnit(lexicon, token)
+  return named !== undefined && (named === unit || UnitEquivalence(named, unit)) ? token : undefined
 }
 
 // A writer assembled once per codec from the pieces its options need

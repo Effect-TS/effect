@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
 import { assertTrue } from "@effect/vitest/utils"
-import { BigDecimal, Equal, Quantity, Result } from "effect"
+import { BigDecimal, Equal, Quantity, QuantityCompiler, QuantitySI, Result } from "effect"
 import * as fc from "fast-check"
 
 const runs = { numRuns: Number(process.env.QUANTITY_RUNS ?? 10000) }
@@ -477,4 +477,58 @@ describe("Quantity reading, against an independent reader", () => {
       assertTrue(elapsed < 500, `${elapsed.toFixed(0)} ms on ${JSON.stringify(input.slice(0, 20))}…`)
     }
   })
+
+  it("writes every unit built of up to three symbols, in any notation, so that it reads back, compiled or not", () => {
+    const symbols = Object.keys(QuantitySI.units)
+    const layouts: ReadonlyArray<Quantity.CodecOptions> = [
+      {},
+      Quantity.notations.fr,
+      Quantity.notations.de,
+      { ...Quantity.notations.en, position: "before" },
+      { ...Quantity.notations.ch, space: "" },
+      { ...Quantity.notations.in, negative: "parentheses" },
+      { unit: "compact" },
+      { unit: "base" },
+      { fractions: true },
+      { ...Quantity.notations.fr, unit: { "m·s^-1": "km/h" } as never },
+      { ...Quantity.notations.de, fractions: true, position: "before", negative: "parentheses" }
+    ]
+    const pairs = layouts.map((options) => {
+      const plain = Quantity.codec(QuantitySI.vocabulary, options)
+      const compiled = Quantity.codec(QuantitySI.vocabulary, options)
+      QuantityCompiler.compile(compiled)
+      return [plain, compiled] as const
+    })
+    const factor = fc.tuple(fc.constantFrom(...symbols), fc.constantFrom(1, 2, 3, -1, -2, -3))
+    fc.assert(
+      fc.property(
+        fc.array(factor, { minLength: 1, maxLength: 3 }),
+        fc.bigInt({ min: -(10n ** 15n), max: 10n ** 15n }),
+        fc.integer({ min: -3, max: 8 }),
+        fc.nat(pairs.length - 1),
+        (factors, digits, scale, layout) => {
+          const text = factors.map(([s, e]) => `${s}^${e}`).join("·")
+          const unit = Quantity.parseUnit(text, QuantitySI.vocabulary)
+          if (Result.isFailure(unit)) return
+          const x = Quantity.make(BigDecimal.make(digits, scale), unit.success)
+          const [plain, compiled] = pairs[layout]
+          const written = Quantity.encode(x, plain)
+          const again = Quantity.encode(x, compiled)
+          assertTrue(
+            Result.isSuccess(written) === Result.isSuccess(again) &&
+              (Result.isFailure(written) || written.success === (again as typeof written).success),
+            `${text} (layout ${layout}): plain and compiled differ`
+          )
+          // a quantity with no finite decimal in any unit the codec can name is refused, never rounded
+          if (Result.isFailure(written)) return
+          const back = Quantity.decode(written.success, plain)
+          assertTrue(
+            Result.isSuccess(back) && Equal.equals(back.success, x),
+            `${text} (layout ${layout}): ${JSON.stringify(written.success)} reads back otherwise`
+          )
+        }
+      ),
+      { numRuns: Number(process.env.QUANTITY_UNIT_RUNS ?? 3000) }
+    )
+  }, 600_000)
 })
