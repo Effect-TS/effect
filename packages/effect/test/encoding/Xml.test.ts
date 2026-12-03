@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
+import { assertNone, assertSome } from "@effect/vitest/utils"
 import { Channel, Effect, Ref, Result, Stream } from "effect"
 import { Xml } from "effect/encoding"
 
@@ -607,17 +608,49 @@ describe("Xml", () => {
         assert.deepStrictEqual(yield* names("{*}item"), ["x:item", "y:item", "item"])
         assert.deepStrictEqual(yield* names("{}item"), ["item"])
         assert.deepStrictEqual(yield* names("x:item"), ["x:item"])
+        const namespaces: Xml.Namespaces = { declarations: { x: "urn:a}b", y: "urn:a}b" }, parent: undefined }
         assert.deepStrictEqual(yield* collect("{urn:a}b}item"), [
           {
             name: "x:item",
             namespace: "urn:a}b",
             localName: "item",
+            namespaces,
             attributes: {},
-            children: [{ name: "y:child", namespace: "urn:a}b", localName: "child", attributes: {}, children: [] }]
+            children: [
+              { name: "y:child", namespace: "urn:a}b", localName: "child", namespaces, attributes: {}, children: [] }
+            ]
           },
-          { name: "y:item", namespace: "urn:a}b", localName: "item", attributes: {}, children: [] }
+          { name: "y:item", namespace: "urn:a}b", localName: "item", namespaces, attributes: {}, children: [] }
         ])
         assert.strictEqual((yield* Effect.flip(elements("<r/>", ["other", "{}item"]))).kind, "InvalidEvent")
+      }))
+
+    it.effect("resolves names against the namespaces in scope", () =>
+      Effect.gen(function*() {
+        const xsi = "http://www.w3.org/2001/XMLSchema-instance"
+        const xml = `<r xmlns:i="${xsi}" xmlns:t="urn:t">` +
+          `<a xmlns="urn:d" i:type="t:Order" xml:lang="en" n="1"><c xmlns="" xmlns:t="urn:u"/><b/></a></r>`
+        const [a] = yield* elements(xml, ["r", "a"], { namespaces: "strict" })
+        const [c, b] = a.children as ReadonlyArray<Xml.Element>
+        // Inherit bindings from outside the collected tree
+        assertSome(Xml.resolveQName(b, " t:Item\n"), { namespace: "urn:t", localName: "Item" })
+        assertSome(Xml.resolveQName(b, "Item"), { namespace: "urn:d", localName: "Item" })
+        assertSome(Xml.resolveQName(c, "t:Item"), { namespace: "urn:u", localName: "Item" })
+        assertSome(Xml.resolveQName(c, "Item"), { namespace: "", localName: "Item" })
+        assertNone(Xml.resolveQName(b, "p:Item"))
+        // Match attributes by namespace URI
+        assertSome(Xml.attribute(a, xsi, "type"), "t:Order")
+        assertSome(Xml.attribute(a, "http://www.w3.org/XML/1998/namespace", "lang"), "en")
+        assertSome(Xml.attribute(a, "", "n"), "1")
+        assertNone(Xml.attribute(a, "urn:d", "n"))
+        // Read only element-local declarations in the xmlns namespace
+        const xmlns = "http://www.w3.org/2000/xmlns/"
+        assertSome(Xml.attribute(a, xmlns, "xmlns"), "urn:d")
+        assertSome(Xml.attribute(c, xmlns, "t"), "urn:u")
+        assertNone(Xml.attribute(a, xmlns, "t"))
+        const plain: Xml.Element = { name: "a", attributes: { n: "1" }, children: [] }
+        assert.throws(() => Xml.attribute(plain, "", "n"))
+        assert.throws(() => Xml.resolveQName(plain, "a"))
       }))
 
     it.effect("fails on oversized elements and unbalanced events", () =>
@@ -676,7 +709,9 @@ describe("Xml", () => {
           Stream.pipeThroughChannel(Xml.elements(["{urn:p}r", "{}c"])),
           Stream.runCollect
         )
-        assert.deepStrictEqual(collected, [{ name: "c", namespace: "", localName: "c", attributes: {}, children: [] }])
+        assert.deepStrictEqual(collected, [
+          { name: "c", namespace: "", localName: "c", namespaces: tree.namespaces, attributes: {}, children: [] }
+        ])
       }))
 
     it("converts deep trees without overflowing the stack", () => {
