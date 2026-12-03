@@ -66,7 +66,7 @@ const Shell = Component.define({
     h.el("div", h.el("button").on("click", AppMessage.Go({ route: AppRoute.Home() })).children("Home"), Reader(h, {}))
 })
 
-const App = Component.withProviders(Shell, [Kept, Fresh, [Place, (_, route) => ({ at: route._tag })]])
+const App = Component.provide(Shell, [Kept, Fresh, { provider: Place, props: (_, route) => ({ at: route._tag }) }])
 
 const click = (root: TestHost.TestRoot<unknown, never, unknown>, text: string) =>
   Locator.fire(root.get(Locator.text(text, { exact: true })), "click")
@@ -162,7 +162,7 @@ describe("restore of a hosted provider", () => {
           init: () => null,
           update: ($, message) => $.send(Count, message),
           view: (h) => h.el("button").on("click", Bump.Bumped()).children(`count ${h.reads.count}`)
-        }).pipe(Component.withProviders([Count]))
+        }).pipe(Component.provide([Count]))
         const Outer = Component.define({ name: "Outer", model: Schema.Null, message: Schema.Never }).make({
           init: () => null,
           update: ($) => $.model,
@@ -217,7 +217,7 @@ describe("restore of a hosted provider", () => {
         init: () => null,
         update: ($) => $.model,
         view: (h) => h.el("main", Toggle(h, {}))
-      }).pipe(Component.withProviders([Group]))
+      }).pipe(Component.provide([Group]))
       const [text, log] = yield* twice(Host, state, (app) => {
         click(app, "on false")
         return TestHost.settle

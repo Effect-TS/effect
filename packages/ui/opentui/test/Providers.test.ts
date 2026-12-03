@@ -29,10 +29,13 @@ const Shell = OpenTui.component({
   message: AppMessage
 }).make({ init: () => "acme", update: () => "globex", view: (h) => h.box(Reader(h, {})) })
 
-describe("Component.withProviders", () => {
+describe("Component.provide with providers", () => {
   it.effect("a provider takes props from an OpenTUI host's props and Model", () =>
     Effect.gen(function*() {
-      const App = Component.withProviders(Shell, [[Session, (props, model) => ({ user: props.user, tenant: model })]])
+      const App = Component.provide(Shell, [{
+        provider: Session,
+        props: (props, model) => ({ user: props.user, tenant: model })
+      }])
       const app = yield* OpenTuiTest.mount(App, { user: "u1" }, { width: 30, height: 4 })
       expect(app.captureFrame()).toContain("session:acme/u1")
       app.root.send(AppMessage.Switched())

@@ -10,5 +10,5 @@ State that many components read has an owner in one of two places:
 
 - Rendered in the tree, around the components that read it: state for one
   subtree, which goes when the subtree does.
-- Hosted on the root with `Component.withProviders`: app-wide state, such
+- Hosted on the root with `Component.provide`: app-wide state, such
   as the theme, the session or a collapsed sidebar.

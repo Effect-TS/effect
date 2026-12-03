@@ -346,7 +346,8 @@ export type SharedTypeId = typeof SharedTypeId
  * in `reads` to read its value, or that calls `$.send(Owner, message)`,
  * carries `Shared.Of<typeof Owner>`. Declaring the reader inside the owner's
  * `view` closure removes it, so a reader with no owner above it doesn't
- * compile. `provide` never removes it.
+ * compile. Listing the owner as a provider in `provide` removes it; a Layer
+ * never does.
  *
  * Names are the type-level key. At runtime a reader still needs the exact
  * owner, or the `SharedKey` it adopts, not just a component with the same
@@ -4955,9 +4956,10 @@ type Requiring<C, R> = C extends Component<
   : Mountable<Props<C>, Events<C>, R, Slots<C>>
 
 /**
- * Services that `provide` cannot remove from a component's requirements because
- * the runtime owns them or reads them once at mount. `Query.Cache` is excluded:
- * `Query.layer()` can supply a cache to a component subtree.
+ * Services that a Layer given to `provide` cannot remove from a component's
+ * requirements because the runtime owns them or reads them once at mount.
+ * `Query.Cache` is excluded: `Query.layer()` can supply a cache to a
+ * component subtree.
  *
  * @stability experimental
  * @category utility types
@@ -4971,8 +4973,8 @@ export type RuntimeService =
   | Shared.Any
 
 /**
- * What `provide` accepts: a Layer, an array of them, or a function of props
- * returning a Layer.
+ * What `provide` accepts: a Layer, a list of Layers and providers, a function
+ * of props returning a Layer, or a keyed selection.
  *
  * @stability experimental
  * @category models
@@ -4980,7 +4982,7 @@ export type RuntimeService =
  */
 export type ProvideInput =
   | Layer.Any
-  | ReadonlyArray<Layer.Any>
+  | ReadonlyArray<ProvideEntry<any, any>>
   | ((props: any) => Layer.Any)
   | ProvideKeyed<any, any, any, Layer.Any>
 
@@ -5037,7 +5039,7 @@ export declare namespace ProvideInput {
    * @since 4.2.0
    */
   export type LayerOf<L> = L extends (props: any) => infer R ? R
-    : L extends ReadonlyArray<infer E> ? E
+    : L extends ReadonlyArray<infer E> ? Extract<E, Layer.Any>
     : L extends ProvideKeyed<any, any, any, infer R> ? R
     : L
 
@@ -5152,6 +5154,29 @@ const isKeyed = (
   typeof u === "object" && u !== null && !Array.isArray(u) &&
   !Layer.isLayer(u) && "key" in u
 
+// Providers from this call start before previously hosted providers, which can read them.
+const hostProviders = (component: Any & Kernel.Runnable, entries: ReadonlyArray<any>): Any => {
+  const hosts: NonNullable<Kernel.Runnable["hosts"]> = [
+    ...entries.map((entry) =>
+      "provider" in entry ? [entry.provider, entry.props] as const : [entry, undefined] as const
+    ),
+    ...(component.hosts ?? [])
+  ]
+  const names = new Set<string>()
+  for (const [{ definition: { name } }] of hosts) {
+    if (names.has(name)) throw new Error(`Component.provide: two providers are named ${name}`)
+    names.add(name)
+  }
+  return makeComponent(Object.getPrototypeOf(component), {
+    ...component,
+    hosts,
+    "~sync": hosts.some(([, props]) => props !== undefined) ? hostedRun.sync : component["~sync"],
+    "~decode": hostedRun.decode,
+    "~restore": hostedRun.restore,
+    "~first": hostedRun.first
+  })
+}
+
 const mergeAll = Layer.mergeAll as (
   ...layers: ReadonlyArray<Layer.Any>
 ) => Layer.Layer<any, any, any>
@@ -5189,18 +5214,18 @@ type ErasedHandler<C, M, F, E> = Erased<C> extends true ? unknown extends F ? Er
   : unknown
 
 /**
- * Provides services to a component and everything below it, like
- * `Effect.provide`.
+ * Returns a component with services supplied by Layers and shared state hosted
+ * by providers, available to the component and its descendants.
  *
  * **When to use**
  *
  * Use to give a component its Command Layers and feature implementations where
  * the context they need lives: the page, the feature or the app. A test
- * provides fakes the same way.
+ * provides fakes the same way. List providers to host app-wide state, such as
+ * a theme, session or sidebar flag, on the root.
  *
  * **Details**
  *
- * It returns the same component, with `R` changed to `Exclude<R, ROut> | RIn`.
  * A Layer passed as a value is built once per Env plus Layer identity,
  * reference-counted, and shared between the instances that resolve from it;
  * `{ local: true }` or a function of props builds once per instance, at mount.
@@ -5213,8 +5238,8 @@ type ErasedHandler<C, M, F, E> = Erased<C> extends true ? unknown extends F ? Er
  * dependency; `Layer.fresh` builds it again. A stateful service belongs to
  * the component that owns its lifetime, usually the root: provide it there,
  * and the provides below that name it get that instance.
- * An array of Layers is merged once with `Layer.mergeAll`, so the elements
- * don't see each other. Nothing is rebuilt when props change: re-key instead.
+ * Layers in a list are merged once with `Layer.mergeAll`, so they cannot use
+ * each other's services. Nothing is rebuilt when props change: re-key instead.
  * Nested provides let the inner one win, and the inner one can use the outer
  * one's services.
  *
@@ -5261,6 +5286,44 @@ type ErasedHandler<C, M, F, E> = Erased<C> extends true ? unknown extends F ? Er
  * `{ server: false }`: the server never builds it and renders the component
  * like one whose Layer missed the budget, and the client builds the instance
  * fresh.
+ *
+ * A list can also hold providers: headless components with `shares`. The host
+ * and its descendants can read their shared values and send them messages
+ * without rendering them. Hosting a provider removes its shared-state
+ * requirement from the host. List a provider alone when all its props are optional.
+ * For required or derived props, list
+ * `{ provider: Session, props: (props, model) => ({ user: props.user }) }`.
+ * The `props` function receives the host's props and Model at initialization,
+ * after each update and when the host's props change. The provider keeps its
+ * Model when its props change. Define a provider with `Component.define` and no
+ * `elements` to use it under either an HTML or OpenTUI host.
+ *
+ * Providers start after the host's `init`, in list order, before the host
+ * binds its reads. A provider can read the ones listed before it. Each
+ * lives as long as the host and runs its Commands and Subscriptions on the
+ * host's services, including Layers from the same call in any list position.
+ * `onFailure`, `local` and `server` apply to the Layers.
+ * Each provider has its own path, such as `Sidebar[%provider]` under the
+ * host, in the message log, server state and history snapshots; the host's
+ * children keep their paths. Hydration adopts a provider's server state.
+ * History restores its saved Model when it mounts, unless `restore: false`,
+ * and Back and forward leave it unchanged while its host stays mounted.
+ *
+ * **Gotchas**
+ *
+ * - Providers go in a list, even one: `provide(Shell, [Sidebar])`.
+ * - List providers with the Layers they need. With separate calls in a pipe,
+ *   provide the providers first, then the Layers. Reversing those calls leaves
+ *   the providers' service requirements in the type, though the services are
+ *   available at runtime.
+ * - When a keyed provide on the host switches services, its providers start
+ *   again from `init`, as its children do.
+ * - A provider failure or a throwing `props` function also fails the host.
+ * - In a pipe, annotate a `props` function's parameters: only
+ *   `provide(component, list)` infers them.
+ * - An owner with the same key rendered in the view wins below it.
+ * - `collects` works on a provider, but every reader in the app reporting to
+ *   one owner is costly.
  *
  * **Example** (Sharing Command Layers across rows, and a per-instance store)
  *
@@ -5347,6 +5410,83 @@ type ErasedHandler<C, M, F, E> = Erased<C> extends true ? unknown extends F ? Er
  * })
  * ```
  *
+ * **Example** (Hosting a sidebar flag on the root)
+ *
+ * ```ts
+ * import { Schema } from "effect"
+ * import { Component, UiSchema } from "effect/ui"
+ * import { BrowserHost, Html } from "effect/ui/html"
+ *
+ * const SidebarMessage = UiSchema.TaggedEnum({ Toggled: {} })
+ *
+ * const Sidebar = Component.define({
+ *   name: "Sidebar",
+ *   model: Schema.Struct({ collapsed: Schema.Boolean }),
+ *   message: SidebarMessage,
+ *   shares: { value: ({ model }) => model, receives: ["Toggled"] }
+ * }).make({
+ *   init: () => ({ collapsed: false }),
+ *   update: ($) => $.evolve({ collapsed: (collapsed) => !collapsed })
+ * })
+ *
+ * const Toggle = Html.component({
+ *   name: "Toggle",
+ *   model: Schema.Null,
+ *   message: SidebarMessage,
+ *   reads: { sidebar: Sidebar }
+ * }).make({
+ *   init: () => null,
+ *   update: ($, message) => $.send(Sidebar, message),
+ *   view: (h) =>
+ *     h.button.on("click", SidebarMessage.Toggled())
+ *       .children(h.reads.sidebar.collapsed ? "Expand" : "Collapse")
+ * })
+ *
+ * const Shell = Html.component({ name: "Shell", model: Schema.Null, message: Schema.Never }).make({
+ *   init: () => null,
+ *   update: ($) => $.model,
+ *   view: (h) => h.main(Toggle(h, {}))
+ * })
+ *
+ * const App = Shell.pipe(Component.provide([Sidebar]))
+ *
+ * BrowserHost.mount(App, {}, document.body)
+ * ```
+ *
+ * **Example** (Giving a provider the host's props)
+ *
+ * ```ts
+ * import { Schema } from "effect"
+ * import { Component } from "effect/ui"
+ * import { BrowserHost, Html } from "effect/ui/html"
+ *
+ * const Session = Component.define({
+ *   name: "Session",
+ *   props: Schema.Struct({ user: Schema.String }),
+ *   model: Schema.Null,
+ *   message: Schema.Never,
+ *   shares: ({ props }) => props.user
+ * }).make({ init: () => null, update: ($) => $.model })
+ *
+ * const Greeting = Html.component({
+ *   name: "Greeting",
+ *   model: Schema.Null,
+ *   message: Schema.Never,
+ *   reads: { session: Session }
+ * }).make({ init: () => null, update: ($) => $.model, view: (h) => h.p(`Hello, ${h.reads.session}`) })
+ *
+ * const Shell = Html.component({
+ *   name: "Shell",
+ *   props: Schema.Struct({ user: Schema.String }),
+ *   model: Schema.Null,
+ *   message: Schema.Never
+ * }).make({ init: () => null, update: ($) => $.model, view: (h) => h.main(Greeting(h, {})) })
+ *
+ * const App = Component.provide(Shell, [{ provider: Session, props: (props) => ({ user: props.user }) }])
+ *
+ * BrowserHost.mount(App, { user: "ann" }, document.body)
+ * ```
+ *
  * @stability experimental
  * @category composition
  * @since 4.2.0
@@ -5363,12 +5503,21 @@ export const provide: {
   ): <C extends Mountable.Members<Props, any, any, never>>(
     component: C & KeyTakes<C, Model>
   ) => Provided<C, CommonSuccess<L>, AnyServices<L>>
-  <const L extends Layer.Any | ReadonlyArray<Layer.Any>>(
+  // A list whose providers all take optional props is its own overload, so a union of lists is still inferred.
+  <const L extends Layer.Any | ReadonlyArray<Layer.Any | Headless.Any> & Hostable<L> & Plain<Providers<L>>>(
     layer: L & CurriedCantFail<L>,
     options?: LocalOption
-  ): <C extends Mountable.Any>(
-    component: C
-  ) => Provided<C, ProvideInput.Success<L>, ProvideInput.Services<L>>
+  ): <C extends Mountable.Any>(component: C) => ProvidedList<C, L>
+  // `Hostable` is a constraint, as checking the list itself stops it from being inferred around a props function.
+  <
+    const Es extends ReadonlyArray<Layer.Any | Headless.Any> & Hostable<Es> & CurriedCantFail<Es>,
+    HostProps = unknown,
+    HostModel = unknown
+  >(
+    // The intersection infers the parameters of each props function, annotated by hand here.
+    entries: ProvideEntries<HostProps, HostModel, Es> & ReadonlyArray<ProvideEntry<HostProps, HostModel>>,
+    options?: LocalOption
+  ): <C extends Mountable.Any>(component: C & HostTakes<C, HostProps, HostModel>) => ProvidedList<C, Es>
   <
     C extends Mountable.Any,
     L extends Layer.Layer<never, never, any>
@@ -5399,28 +5548,48 @@ export const provide: {
   ): Provided<C, CommonSuccess<L>, AnyServices<L>>
   <
     C extends Mountable.Any,
-    const L extends Layer.Any | ReadonlyArray<Layer.Any>,
+    const L extends Layer.Any | ReadonlyArray<Layer.Any | Headless.Any> & Hostable<L> & Plain<Providers<L>>,
     M = never,
     F = unknown
   >(
     component: C & ErasedHandler<C, M, NoInfer<F>, ProvideInput.Error<L>>,
     layer: L,
     ...options: ProvideRest<L, ProvideMessage<C, M>, F>
-  ): Provided<C, ProvideInput.Success<L>, ProvideInput.Services<L>>
+  ): ProvidedList<C, L>
+  <
+    C extends Mountable.Any,
+    const Es extends ReadonlyArray<Layer.Any | Headless.Any> & Hostable<Es>,
+    M = never,
+    F = unknown
+  >(
+    component: C & ErasedHandler<C, M, NoInfer<F>, ProvideInput.Error<Es>>,
+    entries: ProvideEntries<Props<C>, Model<C>, Es>,
+    ...options: ProvideRest<Es, ProvideMessage<C, M>, F>
+  ): ProvidedList<C, Es>
   // Fallback diagnostic: name the Layer error when required options are missing.
   <
     C extends Mountable.Any,
-    const L extends Layer.Any | ReadonlyArray<Layer.Any>
+    const L extends Layer.Any | ReadonlyArray<Layer.Any | Headless.Any> & Hostable<L> & Plain<Providers<L>>
   >(
     component: C,
     layer: L & RequiresOnFailure<L>
-  ): Provided<C, ProvideInput.Success<L>, ProvideInput.Services<L>>
+  ): ProvidedList<C, L>
 } = ((...args: Array<any>) => {
   const go = (
     component: Any,
     given: ProvideInput,
     options?: Partial<ProvideOptions<any, any>>
   ): Any => {
+    if (Array.isArray(given)) {
+      const layers: Array<Layer.Any> = []
+      const providers: Array<unknown> = []
+      for (const entry of given) (Layer.isLayer(entry) ? layers : providers).push(entry as never)
+      if (providers.length > 0) {
+        component = hostProviders(component as Any & Kernel.Runnable, providers)
+        if (layers.length === 0) return component
+        given = layers
+      }
+    }
     type Built = Layer.Layer<any, any, any>
     const innerKeys = component.layerKeys
     let layer: Built | undefined
@@ -5471,23 +5640,6 @@ export const provide: {
     : go(args[0], args[1], args[2])
 }) as any
 
-/**
- * The component `withProviders` returns: `C`, no longer requiring what the providers share, and requiring
- * what they require instead. A provider reads the ones listed before it.
- *
- * @stability experimental
- * @category utility types
- * @since 4.2.0
- */
-export type Hosting<C, Ps extends ReadonlyArray<unknown>> = C extends unknown
-  ? Requiring<C, Remaining<Requirements<C>, Ps>>
-  : never
-
-// Distribute over list unions so each alternative retains its requirements.
-type Remaining<R, Ps extends ReadonlyArray<unknown>> = Ps extends unknown
-  ? Exclude<R, ProvidedBy<Ps>> | HostedRequirements<Ps>
-  : never
-
 // An entry typed as a union of owners provides only what every one of them shares.
 type Sure<P> = Exclude<Shared.Of<P>, Unshared<P, Shared.Of<P>>>
 type Unshared<P, All> = P extends unknown ? Exclude<All, Shared.Of<P>> : never
@@ -5507,15 +5659,55 @@ export type HostedRequirements<Ps extends ReadonlyArray<unknown>, Above = never,
   : R | Exclude<Headless.Requirements<Ps[number]>, Above>
 
 /**
- * Checks a list of providers: each must be an owner, and no two may share a name. An entry that fails resolves
- * to a message naming the problem.
+ * The result of `provide(C, list)`. Removes shared-state requirements satisfied by
+ * listed providers and service requirements guaranteed by listed Layers, except
+ * `RuntimeService`. Retains unmet requirements of the host, providers and Layers;
+ * providers can read earlier entries in the list.
  *
  * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
-export type Hostable<Ps extends ReadonlyArray<unknown>> = {
-  readonly [K in keyof Ps]: [Unowned<Ps[K]>] extends [never] ? Unique<Ps, K> : Unowned<Ps[K]>
+export type ProvidedList<C, L> = C extends unknown ? Requiring<C, ListRequirements<Requirements<C>, L>> : never
+
+// Per alternative of a union of lists, so a Layer in one never discharges a provider in another.
+type ListRequirements<R, L> = L extends unknown ?
+    | Exclude<
+      Exclude<R, ProvidedBy<Providers<L>>> | HostedRequirements<Providers<L>>,
+      Exclude<LayersProvide<L>, RuntimeService>
+    >
+    | ProvideInput.Services<L>
+  : never
+
+// Count only guaranteed services: spreads may be empty, and union entries supply only common outputs.
+// Accumulate in `A` to keep recursion in tail position for long lists.
+type LayersProvide<L, A = never> = L extends readonly [infer Head, ...infer Tail] ?
+  LayersProvide<Tail, A | CommonSuccess<Head>>
+  : L extends readonly [...infer Init, infer Last] ? LayersProvide<Init, A | CommonSuccess<Last>>
+  : L extends ReadonlyArray<unknown> ? A
+  : A | ProvideInput.Success<L>
+
+// Extract providers in list order and unwrap `{ provider, props }` entries.
+type Providers<L> = L extends readonly [infer Head, ...infer Tail]
+  ? [Head] extends [Layer.Any] ? Providers<Tail> : [Unwrap<Head>, ...Providers<Tail>]
+  : L extends ReadonlyArray<infer E> ?
+    [Exclude<E, Layer.Any>] extends [never] ? [] : ReadonlyArray<Unwrap<Exclude<E, Layer.Any>>>
+  : []
+
+type Unwrap<E> = E extends { readonly provider: infer P } ? P : E
+
+/**
+ * Checks that each provider has `shares` and a unique name. Invalid entries
+ * resolve to diagnostic messages; Layers are accepted.
+ *
+ * @stability experimental
+ * @category utility types
+ * @since 4.2.0
+ */
+export type Hostable<Ps> = {
+  readonly [K in keyof Ps]: [Ps[K]] extends [Layer.Any] ? unknown
+    : [Unowned<Ps[K]>] extends [never] ? Unique<Ps, K>
+    : Unowned<Ps[K]>
 }
 
 // Checked per member, so an entry typed as a union fails when any of its owners would.
@@ -5523,29 +5715,30 @@ type Unowned<P> = P extends unknown ? [Shared.Of<P>] extends [never] ? "A provid
   : never
 
 // A name widened to `string` can't be told apart: the runtime throws for a duplicate.
-type Unique<Ps extends ReadonlyArray<unknown>, K> = Shared<string> extends Shared.Of<Ps[K & keyof Ps]> ? unknown
-  : Shared.Of<Ps[K & keyof Ps]> extends { readonly [J in keyof Ps]: J extends K ? never : Sure<Ps[J]> }[number]
-    ? "Two providers have this name"
+type Unique<Ps, K> = Shared<string> extends Shared.Of<Ps[K & keyof Ps]> ? unknown
+  : Shared.Of<Ps[K & keyof Ps]> extends
+    { readonly [J in keyof Ps]: J extends K ? never : Sure<Ps[J]> }[number & keyof Ps] ? "Two providers have this name"
   : unknown
 
 /**
- * The list `withProviders` takes: each provider, or a provider and a function of the host's props and Model that
- * returns its props. A provider with a required prop is listed with a function.
+ * Maps the Layers and providers in `Es` to entries accepted by `provide`.
+ * Providers whose props are all optional can appear alone; `{ provider, props }` derives
+ * provider props from the host's props and Model.
  *
  * @stability experimental
  * @category utility types
  * @since 4.2.0
  */
-export type HostedEntries<HostProps, HostModel, Ps> = {
+export type ProvideEntries<HostProps, HostModel, Es> = {
   readonly [
-    // `Ps` has no constraint: with one, the list isn't inferred around a props function.
-    K in keyof Ps
-  ]: OptionalProps<Ps[K]> | HostedWith<HostProps, HostModel, Ps[K]>
+    // `Es` has no constraint: with one, the list isn't inferred around a props function.
+    K in keyof Es
+  ]: (Es[K] & Layer.Any) | OptionalProps<Es[K]> | HostedWith<HostProps, HostModel, Es[K]>
 }
 
 // Per member, so a props function for an entry typed as a union gives props every one of its owners takes.
-type HostedWith<HostProps, HostModel, P> = P extends unknown
-  ? readonly [P, (props: HostProps, model: HostModel) => Props<P>]
+type HostedWith<HostProps, HostModel, P> = P extends unknown ? [P] extends [Layer.Any] ? never
+  : { readonly provider: P; readonly props: (props: HostProps, model: HostModel) => Props<P> }
   : never
 
 // `P` when every member's props are all optional, else `never`. The checked type holds no `P`, or inference
@@ -5554,9 +5747,10 @@ type OptionalProps<P> = [RequiredProps<P>] extends [never] ? P : never
 
 type RequiredProps<P> = P extends unknown ? {} extends Props<P> ? never : true : never
 
-type HostedEntry<HostProps, HostModel> =
+type ProvideEntry<HostProps, HostModel> =
+  | Layer.Any
   | Headless.Any
-  | readonly [Headless.Any, (props: HostProps, model: HostModel) => unknown]
+  | { readonly provider: Headless.Any; readonly props: (props: HostProps, model: HostModel) => unknown }
 
 // A plain list: every provider is an owner whose props are all optional. Checked over the whole list, so a union
 // of lists fails when any of them would.
@@ -5565,175 +5759,11 @@ type Plain<Ps extends ReadonlyArray<unknown>> = [Unplain<Ps[number]>] extends [n
 type Unplain<P> =
   | Unowned<P>
   | ([RequiredProps<P>] extends [never] ? never
-    : "A provider's props are all optional, or it is listed with a function that returns them")
+    : "A provider's props are all optional, or it is listed as { provider, props }")
 
 // The curried form: the props functions, annotated by hand, must take the component's props and Model.
 type HostTakes<C, HostProps, HostModel> = [Props<C>] extends [HostProps] ? KeyTakes<C, HostModel>
   : { readonly "A provider's props parameter doesn't take this component's props": Props<C> }
-
-/**
- * Returns a component that hosts the given shared-state owners. The host and its descendants can read
- * their shared values and send them messages without rendering the owners in a view.
- *
- * **When to use**
- *
- * Use to host app-wide state, such as a theme, session or sidebar flag, on the root. For state shared by one
- * subtree, render the owner around that subtree.
- *
- * **Details**
- *
- * A provider is a headless component with `shares`. Define it with `Component.define` and no `elements`
- * to use it under either an HTML or OpenTUI host. List it alone when its props are all optional.
- * For required or derived props, use `[Session, (props, model) => ({ user: props.user })]`.
- * The function receives the host's props and Model at initialization, after each update and when
- * the host's props change. The provider keeps its Model when its props change.
- *
- * Providers start after the host's `init`, in list order, before the host binds its reads.
- * A provider can read providers listed before it. Each provider lives as long as the host and runs
- * its Commands and Subscriptions with the host's services. Changes to its shared value re-render
- * its readers, including the host if it reads that value.
- *
- * Each provider has its own path, such as `Sidebar[%provider]` under the host, in the message log,
- * server state and history snapshots. The host's children keep their paths. Hydration adopts the
- * provider's server state. History restores its saved Model when it mounts, unless `restore: false`;
- * Back and forward leave a provider unchanged while its host stays mounted.
- *
- * **Gotchas**
- *
- * - Apply it before `Component.provide` in a pipe. Applied after, the providers still run with the Layer's
- *   services, but the type still requires what the Layer provides.
- * - When a keyed `Component.provide` on the host switches services, the providers start again from `init`,
- *   as the host's children do.
- * - A provider that fails fails its host, and so does a props function that throws.
- * - In a pipe, annotate a props function's parameters: only `withProviders(component, providers)` infers them.
- * - An owner with the same key rendered in the view wins below it.
- * - `collects` works, but every reader in the app reporting to one owner is costly.
- *
- * **Example** (Hosting a sidebar flag on the root)
- *
- * ```ts
- * import { Schema } from "effect"
- * import { Component, UiSchema } from "effect/ui"
- * import { BrowserHost, Html } from "effect/ui/html"
- *
- * const SidebarMessage = UiSchema.TaggedEnum({ Toggled: {} })
- *
- * const Sidebar = Component.define({
- *   name: "Sidebar",
- *   model: Schema.Struct({ collapsed: Schema.Boolean }),
- *   message: SidebarMessage,
- *   shares: { value: ({ model }) => model, receives: ["Toggled"] }
- * }).make({
- *   init: () => ({ collapsed: false }),
- *   update: ($) => $.evolve({ collapsed: (collapsed) => !collapsed })
- * })
- *
- * const Toggle = Html.component({
- *   name: "Toggle",
- *   model: Schema.Null,
- *   message: SidebarMessage,
- *   reads: { sidebar: Sidebar }
- * }).make({
- *   init: () => null,
- *   update: ($, message) => $.send(Sidebar, message),
- *   view: (h) =>
- *     h.button.on("click", SidebarMessage.Toggled())
- *       .children(h.reads.sidebar.collapsed ? "Expand" : "Collapse")
- * })
- *
- * const Shell = Html.component({ name: "Shell", model: Schema.Null, message: Schema.Never }).make({
- *   init: () => null,
- *   update: ($) => $.model,
- *   view: (h) => h.main(Toggle(h, {}))
- * })
- *
- * const App = Shell.pipe(Component.withProviders([Sidebar]))
- *
- * BrowserHost.mount(App, {}, document.body)
- * ```
- *
- * **Example** (Giving a provider the host's props)
- *
- * ```ts
- * import { Schema } from "effect"
- * import { Component } from "effect/ui"
- * import { BrowserHost, Html } from "effect/ui/html"
- *
- * // Required props must be supplied by a props function.
- * const Session = Component.define({
- *   name: "Session",
- *   props: Schema.Struct({ user: Schema.String }),
- *   model: Schema.Null,
- *   message: Schema.Never,
- *   shares: ({ props }) => props.user
- * }).make({ init: () => null, update: ($) => $.model })
- *
- * const Greeting = Html.component({
- *   name: "Greeting",
- *   model: Schema.Null,
- *   message: Schema.Never,
- *   reads: { session: Session }
- * }).make({ init: () => null, update: ($) => $.model, view: (h) => h.p(`Hello, ${h.reads.session}`) })
- *
- * const Shell = Html.component({
- *   name: "Shell",
- *   props: Schema.Struct({ user: Schema.String }),
- *   model: Schema.Null,
- *   message: Schema.Never
- * }).make({ init: () => null, update: ($) => $.model, view: (h) => h.main(Greeting(h, {})) })
- *
- * // Session shares the user supplied to Shell.
- * const App = Component.withProviders(Shell, [[Session, (props) => ({ user: props.user })]])
- *
- * BrowserHost.mount(App, { user: "ann" }, document.body)
- * ```
- *
- * @stability experimental
- * @category composition
- * @since 4.2.0
- */
-export const withProviders: {
-  // `Hostable` is a constraint, as checking the list itself stops it from being inferred around a props function.
-  // A plain list is its own overload, so a union of lists is still inferred.
-  <const Ps extends ReadonlyArray<Headless.Any> & Hostable<Ps> & Plain<Ps>>(
-    providers: Ps
-  ): <C extends Mountable.Any>(component: C) => Hosting<C, Ps>
-  <const Ps extends ReadonlyArray<Headless.Any> & Hostable<Ps>, HostProps = unknown, HostModel = unknown>(
-    // The intersection infers the parameters of each props function, annotated by hand here.
-    providers: HostedEntries<HostProps, HostModel, Ps> & ReadonlyArray<HostedEntry<HostProps, HostModel>>
-  ): <C extends Mountable.Any>(component: C & HostTakes<C, HostProps, HostModel>) => Hosting<C, Ps>
-  <C extends Mountable.Any, const Ps extends ReadonlyArray<Headless.Any> & Hostable<Ps> & Plain<Ps>>(
-    component: C,
-    providers: Ps
-  ): Hosting<C, Ps>
-  <C extends Mountable.Any, const Ps extends ReadonlyArray<Headless.Any> & Hostable<Ps>>(
-    component: C,
-    providers: HostedEntries<Props<C>, Model<C>, Ps>
-  ): Hosting<C, Ps>
-} = ((...args: ReadonlyArray<any>): any => {
-  if (args.length === 1) return (component: Any) => (withProviders as any)(component, args[0])
-  const component = args[0] as Any & Kernel.Runnable
-  // Applied again, the new providers start first, so the ones applied before can read them, as with `provide`.
-  const hosts: NonNullable<Kernel.Runnable["hosts"]> = [
-    ...(args[1] as ReadonlyArray<any>).map((entry) =>
-      Array.isArray(entry) ? entry as never : [entry, undefined] as const
-    ),
-    ...(component.hosts ?? [])
-  ]
-  const names = new Set<string>()
-  for (const [{ definition: { name } }] of hosts) {
-    if (names.has(name)) throw new Error(`Component.withProviders: two providers are named ${name}`)
-    names.add(name)
-  }
-  return makeComponent(Object.getPrototypeOf(component), {
-    ...component,
-    hosts,
-    "~sync": hosts.some(([, props]) => props !== undefined) ? hostedRun.sync : component["~sync"],
-    "~decode": hostedRun.decode,
-    "~restore": hostedRun.restore,
-    "~first": hostedRun.first
-  })
-}) as never
 
 /**
  * Identifies a lazy component.
