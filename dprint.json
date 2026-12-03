@@ -1,11 +1,21 @@
 {
   "$schema": "https://dprint.dev/schemas/v0.json",
-  "incremental": false,
+  "incremental": true,
   "includes": ["**/*.{ts,tsx,js,jsx,json,md}"],
   "indentWidth": 2,
   "lineWidth": 120,
   "newLineKind": "lf",
+  "exec": {
+    "cwd": "${configDir}",
+    "associations": ["**/examples/ui/**/*.{ts,tsx}", "!**/*.test.{ts,tsx}"],
+    "commands": [{
+      "command": "node scripts/stack-chains.mjs {{ext}}",
+      "associations": ["**/examples/ui/**/*.{ts,tsx}"],
+      "cacheKeyFiles": ["scripts/stack-chains.mjs"]
+    }]
+  },
   "typescript": {
+    "associations": ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
     "semiColons": "asi",
     "quoteStyle": "alwaysDouble",
     "trailingCommas": "never",
@@ -38,6 +48,7 @@
     "!.vscode/**/*"
   ],
   "plugins": [
+    "https://plugins.dprint.dev/exec-0.9.0.json@939c28cce4022e2676ac9596585448c16abee12b8ccb0320a9eb9596ade1c219",
     "https://plugins.dprint.dev/typescript-0.93.4.wasm",
     "https://plugins.dprint.dev/markdown-0.20.0.wasm",
     "https://plugins.dprint.dev/json-0.21.1.wasm"
