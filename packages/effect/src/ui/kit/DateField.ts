@@ -250,11 +250,8 @@ const localeOf = (locale: LocaleOption): LocaleInfo =>
       minimumIntegerDigits: 4,
       useGrouping: false
     })
-    // A `yyyy-dd-mm` date would read as ISO, so show it with "/".
-    const slashes = order.join() !== "year,month,day" &&
-      isoDate.test(
-        formatter.format(sampleDate).replace(formatControls, "")
-      )
+    // Use slashes so the parser won't mistake `yyyy-dd-mm` for ISO input.
+    const slashes = pattern === "yyyy-dd-mm"
     return {
       formatter,
       year,
