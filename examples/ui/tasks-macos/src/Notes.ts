@@ -33,13 +33,13 @@ export const Note = Schema.Struct({
 export type Note = typeof Note.Type
 
 export const notebooks = [
-  { name: "Itineraries", icon: "map", color: "#6ee7a0" },
-  { name: "Naples", icon: "sun", color: "#fcd34d" },
-  { name: "Cinque Terre", icon: "waves", color: "#7dd3d8" },
-  { name: "Turin", icon: "tram", color: "#f0abfc" },
-  { name: "Mont Blanc", icon: "mountain", color: "#f5f5f5" },
-  { name: "Milan", icon: "building", color: "#fb7185" },
-  { name: "Zermatt", icon: "snowflake", color: "#93c5fd" }
+  { name: "Itineraries", symbol: "map", color: "#6ee7a0" },
+  { name: "Naples", symbol: "sun.max", color: "#fcd34d" },
+  { name: "Cinque Terre", symbol: "water.waves", color: "#7dd3d8" },
+  { name: "Turin", symbol: "tram", color: "#f0abfc" },
+  { name: "Mont Blanc", symbol: "mountain.2", color: "#f5f5f5" },
+  { name: "Milan", symbol: "building.columns", color: "#fb7185" },
+  { name: "Zermatt", symbol: "snowflake", color: "#93c5fd" }
 ] as const
 
 export const isoDate = (date: Date) =>
@@ -71,11 +71,11 @@ const addDays = (today: Date, days: number) =>
     new Date(today.getFullYear(), today.getMonth(), today.getDate() + days)
   )
 
-const note = (
+export const note = (
   fields: Pick<Note, "id" | "title" | "notebook" | "tags"> & Partial<Note>
 ): Note => ({ pinned: false, archived: false, tasks: [], body: [], ...fields })
 
-const task = (
+export const task = (
   id: string,
   text: string,
   done: boolean,

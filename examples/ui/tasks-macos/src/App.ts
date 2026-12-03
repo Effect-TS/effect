@@ -8,14 +8,15 @@ import {
   Pressable,
   Progress,
   Segmented,
+  SFSymbol,
   Switch,
   WindowDragArea
 } from "@effect/ui-native/kit"
 import * as Native from "@effect/ui-native/Native"
+import * as Equal from "effect/Equal"
 import * as Schema from "effect/Schema"
 import * as UiSchema from "effect/ui/UiSchema"
-import { icon, type IconName } from "./Icons.ts"
-import { type Block, formatDue, isoDate, Note, notebooks, seed, type Task } from "./Notes.ts"
+import { type Block, formatDue, isoDate, Note, note, notebooks, seed, type Task, task } from "./Notes.ts"
 
 const Scope = UiSchema.TaggedEnum({
   Inbox: {},
@@ -113,6 +114,9 @@ const button = (h: H, symbol: string, label: string, onPress: Message, plain = f
     onActivate: onPress
   }).key(label).style({ width: 34, height: 34 })
 
+const icon = (h: H, symbol: string, color: Native.Color, size = 18) =>
+  SFSymbol(h, { props: { name: symbol, size: size * 0.75, tint: color } }).style({ width: size, height: size })
+
 const progress = (h: H, tasks: ReadonlyArray<Task>, size: number) =>
   Progress(h, {
     props: {
@@ -120,10 +124,6 @@ const progress = (h: H, tasks: ReadonlyArray<Task>, size: number) =>
       value: tasks.length === 0 ? 0 : tasks.filter((task) => task.done).length / tasks.length
     }
   }).style({ width: size, height: size })
-
-const sameScope = (a: Scope, b: Scope) =>
-  a._tag === b._tag &&
-  (a._tag !== "Notebook" && a._tag !== "Tag" || a.name === (b as typeof a).name)
 
 const scopeTitle = (scope: Scope) =>
   scope._tag === "Notebook"
@@ -151,14 +151,11 @@ const inScope = (note: Note, scope: Scope) => {
 
 const blockText = (block: Block) => block._tag === "Tasks" ? block.title : block.text
 
+// `query` is trimmed and lower case.
 const matches = (note: Note, query: string) => {
-  const q = query.trim().toLowerCase()
-  return q === "" ||
-    [
-      note.title,
-      ...note.tasks.map((task) => task.text),
-      ...note.body.map(blockText)
-    ].some((text) => text.toLowerCase().includes(q))
+  const hit = (text: string) => text.toLowerCase().includes(query)
+  return query === "" || hit(note.title) || note.tasks.some((task) => hit(task.text)) ||
+    note.body.some((block) => hit(blockText(block)))
 }
 
 const visibleTask = (model: Model, task: Task) =>
@@ -205,16 +202,7 @@ export const App = Native.component({
       return $.evolve({
         notes: (notes) => [
           ...notes,
-          {
-            id,
-            title: "Quick note",
-            notebook: null,
-            tags: [],
-            pinned: false,
-            archived: false,
-            tasks: [],
-            body: [{ _tag: "Tasks", title: "To do" }]
-          }
+          note({ id, title: "Quick note", notebook: null, tags: [], body: [{ _tag: "Tasks", title: "To do" }] })
         ],
         scope: Scope.Inbox(),
         filter: "All",
@@ -256,12 +244,7 @@ export const App = Native.component({
         notes: (notes) =>
           updateNote(notes, open, (n) => ({
             ...n,
-            tasks: [...n.tasks, {
-              id: `task-${$.model.created}`,
-              text,
-              done: false,
-              due: null
-            }]
+            tasks: [...n.tasks, task(`task-${$.model.created}`, text, false)]
           })),
         draft: "",
         created: (n) => n + 1
@@ -296,15 +279,15 @@ const sidebar = (h: H, model: Model) => {
   const tags = [...new Set(notes.flatMap((note) => note.tags))].sort()
   const row = (
     scope: Scope,
-    name: IconName,
+    symbol: string,
     tint: string,
     label: string,
     count?: number
   ) =>
     sidebarRow(h, {
       onPress: Message.Selected({ scope }),
-      selected: sameScope(scope, model.scope),
-      name,
+      selected: Equal.equals(scope, model.scope),
+      symbol,
       tint,
       label,
       count
@@ -332,7 +315,7 @@ const sidebar = (h: H, model: Model) => {
         borderRadius: 8,
         backgroundColor: "rgba(255,255,255,0.1)"
       }).children(
-        icon(h, "search", color.tertiary, 16),
+        icon(h, "magnifyingglass", color.tertiary, 16),
         h.input.value(model.query).placeholder("Search trip notes...")
           .prop("placeholderTextColor", color.tertiary)
           .style({ flex: 1, fontSize: 13, color: color.text, padding: 0 })
@@ -343,19 +326,19 @@ const sidebar = (h: H, model: Model) => {
           sidebarRow(h, {
             onPress: Message.ClickedQuickNote(),
             selected: false,
-            name: "compose",
+            symbol: "square.and.pencil",
             tint: color.text,
             label: "Quick Note"
           }),
-          row(Scope.Inbox(), "inbox", color.text, "Inbox"),
+          row(Scope.Inbox(), "tray", color.text, "Inbox"),
           row(Scope.Tasks(), "checklist", color.text, "Tasks", openTasks),
           row(Scope.Pinned(), "pin", color.text, "Pinned"),
-          row(Scope.Archive(), "archive", color.text, "Archive"),
+          row(Scope.Archive(), "archivebox", color.text, "Archive"),
           sectionLabel(h, "Travel notebook"),
           ...notebooks.map((notebook) =>
             row(
               Scope.Notebook({ name: notebook.name }),
-              notebook.icon,
+              notebook.symbol,
               notebook.color,
               notebook.name,
               notes.filter((n) => n.notebook === notebook.name).length
@@ -379,7 +362,7 @@ const sidebar = (h: H, model: Model) => {
 const sidebarRow = (h: H, options: {
   readonly onPress: Message
   readonly selected: boolean
-  readonly name: IconName
+  readonly symbol: string
   readonly tint: string
   readonly label: string
   readonly count?: number | undefined
@@ -396,7 +379,7 @@ const sidebarRow = (h: H, options: {
     borderRadius: 8,
     backgroundColor: options.selected ? "rgba(255,255,255,0.2)" : "transparent"
   }).children(
-    icon(h, options.name, options.tint),
+    icon(h, options.symbol, options.tint),
     h.text.prop("numberOfLines", 1).style({
       flex: 1,
       fontSize: 14,
@@ -424,8 +407,9 @@ const sectionLabel = (h: H, text: string) =>
 // Task list
 
 const list = (h: H, model: Model, detailOpen: boolean) => {
+  const query = model.query.trim().toLowerCase()
   const groups = model.notes
-    .filter((note) => inScope(note, model.scope) && matches(note, model.query))
+    .filter((note) => inScope(note, model.scope) && matches(note, query))
     .map((note) => ({
       note,
       tasks: note.tasks.filter((t) => visibleTask(model, t))
