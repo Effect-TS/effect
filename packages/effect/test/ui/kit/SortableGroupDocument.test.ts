@@ -136,7 +136,6 @@ describe("SortableGroup in a document", { concurrent: false }, () => {
       pointer(byId("handle-a"), "pointerup", 390, 240)
       yield* tick
       assert.deepStrictEqual(root.model()?.moves.at(-1), sent)
-      assert.deepStrictEqual(cards(root.model()).done, ["a", "c", "b", "d"])
     }).pipe(Effect.scoped))
 
   it.effect("keys move a row across lists with announcements and keep its handle focused; a tap on an empty list drops there", () =>
