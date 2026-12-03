@@ -290,6 +290,20 @@ describe("Client", { concurrent: false }, () => {
       })
   )
 
+  it.effect("fails a fiber that outlives its transaction and client with a typed error", () =>
+    Effect.gen(function*() {
+      const go = yield* Deferred.make<void>()
+      const stale = yield* Effect.scoped(Effect.gen(function*() {
+        const sql = yield* SqliteClient.make({ filename: ":memory:" }).pipe(Effect.provide(Reactivity.layer))
+        return yield* sql.withTransaction(
+          Effect.forkDetach(Effect.andThen(Deferred.await(go), Effect.flip(sql`SELECT 1`)))
+        )
+      }))
+      yield* Deferred.succeed(go, undefined)
+      const error = yield* Fiber.join(stale)
+      assert.strictEqual(error.reason.message, "SqlClient: the transaction has already ended")
+    }))
+
   it.effect.each(["missing savepoint", "unrelated cleanup error"] as const)(
     "keeps a %s as a defect and rolls back the outer transaction",
     (mode) =>

@@ -375,8 +375,11 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
   // The database can end a transaction by itself, as SQLite does on an
   // `ON CONFLICT ROLLBACK` failure. A later statement would then autocommit.
   const endedByDatabase = (conn: Connection.Connection) => isTransaction !== undefined && !isTransaction(conn)
+  // Checks Effect's lifetime first: the connection of an ended transaction may already be closed.
   const transactionConnection = (transaction: TransactionConnection.Service) =>
-    endedByDatabase(transaction[0]) ? transactionEnded : activeTransactionConnection(transaction)
+    hasEnded(afterCommitBuffers.get(transaction)) || endedByDatabase(transaction[0])
+      ? transactionEnded
+      : Effect.succeed(transaction[0])
   const getConnection = Effect.flatMap(
     Effect.serviceOption(transactionService),
     Option.match({
