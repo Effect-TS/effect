@@ -4892,9 +4892,12 @@ export interface LocalOption {
  * @category utility types
  * @since 4.2.0
  */
-export type Provided<C, ROut, RIn> = Requiring<C, Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn>
+export type Provided<C, ROut, RIn> = C extends unknown
+  ? Requiring<C, Exclude<Requirements<C>, Exclude<ROut, RuntimeService>> | RIn>
+  : never
 
-// `C` requiring `R` instead, with everything else kept.
+// `C` requiring `R` instead, with everything else kept. Callers distribute over `C` first, so each member of a
+// union keeps its own requirements.
 type Requiring<C, R> = C extends Component<
   infer N,
   infer P,
@@ -5433,7 +5436,9 @@ export const provide: {
  * @category utility types
  * @since 4.2.0
  */
-export type Hosting<C, Ps extends ReadonlyArray<unknown>> = Requiring<C, Remaining<Requirements<C>, Ps>>
+export type Hosting<C, Ps extends ReadonlyArray<unknown>> = C extends unknown
+  ? Requiring<C, Remaining<Requirements<C>, Ps>>
+  : never
 
 // A union of lists is one list or another: what each leaves, together.
 type Remaining<R, Ps extends ReadonlyArray<unknown>> = Ps extends unknown

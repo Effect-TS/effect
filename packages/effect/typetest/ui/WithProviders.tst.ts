@@ -1,4 +1,4 @@
-import { type Effect, Schema, type Scope } from "effect"
+import { type Effect, Layer, Schema, type Scope } from "effect"
 import { Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { describe, expect, it } from "tstyche"
@@ -140,6 +140,18 @@ describe("Component.withProviders", () => {
     const providers: ReadonlyArray<typeof Theme> = [Theme]
     const App = Empty.pipe(Component.withProviders(providers))
     expect<Component.Requirements<typeof App>>().type.toBe<Component.Shared<"Sidebar">>()
+  })
+
+  it("keeps each component of a union to its own requirements", () => {
+    const Empty = Html.component({ name: "Empty", model: Schema.Null, message: Schema.Never })
+      .make({ init: () => null, update: ($) => $.model, view: (h) => h.div() })
+    const either = Math.random() > 0.5 ? Empty : Reader
+    expect(Component.provide(either, Layer.empty)).type.toBeAssignableTo<
+      Component.Provided<typeof Empty, never, never> | Component.Provided<typeof Reader, never, never>
+    >()
+    expect(Component.withProviders(either, [Sidebar])).type.toBeAssignableTo<
+      Component.Hosting<typeof Empty, [typeof Sidebar]> | Component.Hosting<typeof Reader, [typeof Sidebar]>
+    >()
   })
 
   it("rejects a duplicate, required props, and a component that isn't an owner", () => {
