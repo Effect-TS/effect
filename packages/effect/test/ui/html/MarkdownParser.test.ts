@@ -742,7 +742,7 @@ describe("parseMarkdownLenient", () => {
   })
 
   it("parses long runs of one construct in linear time", () => {
-    // Quadratic parsing takes minutes at these lengths, so the default timeout catches it.
+    // These lengths make quadratic regressions exceed the default timeout.
     const n = 200_000
     const text = (value: string) => ({ _tag: "Text", value })
     const link = (url: string, value: string) => ({ _tag: "Link", url, title: Option.none(), content: [text(value)] })
@@ -750,7 +750,7 @@ describe("parseMarkdownLenient", () => {
     const paragraph = (content: ReadonlyArray<object>) => [{ _tag: "Paragraph", content }]
     const prose = (source: string) => [source, paragraph([text(source)])] as const
     const spaces = " ".repeat(n)
-    // Each link or literal autolink once walked the open brackets or emphasis delimiters before it.
+    // Catch repeated scans of open brackets and emphasis delimiters for each link.
     const open = "[".repeat(2 * n)
     const stars = "*a ".repeat(n / 2)
     const cases: ReadonlyArray<readonly [source: string, blocks: ReadonlyArray<object>]> = [

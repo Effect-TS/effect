@@ -74,7 +74,6 @@ const reEscapedOrEntity = new RegExp("\\\\(" + ESCAPABLE + ")|" + ENTITY, "g")
 const reEscapable = new RegExp("^" + ESCAPABLE)
 const TAG_NAME = "[A-Za-z][A-Za-z0-9-]*"
 const ATTRIBUTE = "(?:\\s+[a-zA-Z_:][a-zA-Z0-9:._-]*(?:\\s*=\\s*(?:[^\"'=<>`\\x00-\\x20]+|'[^']*'|\"[^\"]*\"))?)"
-// Comments, processing instructions, declarations and CDATA are found by `angle`.
 const reHtmlTag = new RegExp("^(?:<" + TAG_NAME + ATTRIBUTE + "*\\s*/?>|</" + TAG_NAME + "\\s*>)")
 const reHtmlBlock =
   /^<(?:(?:script|pre|textarea|style)(?:\s|>|$)|!--|[?]|![A-Za-z]|!\[CDATA\[|\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$))/i
@@ -88,7 +87,6 @@ const reDirective = new RegExp(
   "^(:{2,})(" + NAME + ")(?:\\[(" + LABEL + ")\\])?(" + ATTRIBUTES + ")?[ \\t]*$",
   "u"
 )
-// The attribute block that may follow an inline island is scanned by `attributesEnd`.
 const reInlineIsland = new RegExp("^:(" + NAME + ")", "u")
 const reLoneInlineIsland = new RegExp("^:(" + NAME + ")[ \\t]*(?:\\n|$)", "u")
 const reMisplacedIsland = new RegExp("^:{2,}(" + NAME + ")(\\[" + LABEL + "\\])?", "u")
@@ -98,7 +96,7 @@ const reText = /(?:[^\n\\`*_~[\]!<&:hw]+|(?!https?:\/\/|www\.)[hw])+/iy
 const reScheme = /https?:\/\/|www\./iy
 const reAutolinkBody = /(?:[^\s<\]]|\](?![([:\s]|$))*/y
 const reDomain = /(?:[^\s\p{P}\p{S}]|[-._])*/uy
-// Punctuation running to the end of an autolink's body, all of which is trimmed from it.
+// Trailing punctuation and entity references are excluded from autolinks.
 const TRAILING = "&[A-Za-z0-9]+;|[!\"&',.:>?*_~;)]"
 const reTrailing = new RegExp(`(?:${TRAILING}|\\](?![([:\\s]|$))*(?=[\\s<]|\\](?=[([:\\s]|$)|$)`, "y")
 const reIslandTrailing = new RegExp(`(?:${TRAILING})*(?=[\\s<\\]]|$)`, "y")
@@ -232,8 +230,7 @@ interface BlockNode {
   line: number
   text: string
   /**
-   * The last line of a paragraph, a table header candidate. Reading it back
-   * from `text` would flatten the concatenated string on every line.
+   * Cached table header candidate; reading it from `text` would flatten the string on every line.
    */
   lastLine: string
   level: Markdown.HeadingLevel
@@ -367,7 +364,6 @@ const emails = (node: RawInline): Array<RawInline> => {
   const out: Array<RawInline> = []
   const value = node.value
   let index = 0
-  // Where the search for the next address resumes.
   let from = 0
   for (let at = value.indexOf("@"); at !== -1; at = value.indexOf("@", Math.max(at + 1, from))) {
     let start = at
@@ -1048,7 +1044,7 @@ export const parse = (
     let delimiters: Delimiter | null = null
     let brackets: Bracket | null = null
     let hardBreak = false
-    // The offsets of the subject's newlines, found on first use.
+    // Index newlines once to avoid rescanning the prefix for each diagnostic.
     let newlines: Array<number> | undefined
     const lineAt = (index: number) => {
       newlines ??= Array.from(subject.matchAll(/\n/g), (found) => found.index)
@@ -1064,8 +1060,7 @@ export const parse = (
       }
       return startLine + low
     }
-    // Finds the next `needle` at or after `from`. Callers only move `from` forward,
-    // so a found needle stays valid until passed and a missing one stays missing.
+    // Callers move forward, so cached matches remain valid until passed; misses remain valid.
     const sought: Record<string, number> = {}
     const seek = (needle: string, from: number): number => {
       const found = sought[needle] ?? -2
@@ -1075,10 +1070,8 @@ export const parse = (
       pattern.lastIndex = index
       return pattern.exec(subject)
     }
-    // Attribute block ends, or -1, by each position a scan passed outside quotes.
-    // Scans that reach the same position end alike, so none is scanned twice.
+    // Cache each unquoted position's block end (or -1) to avoid rescanning overlapping blocks.
     const attributeEnds = new Map<number, number>()
-    // The end of the attribute block opening at `start`, whose quoted values may hold `}`, or -1.
     const attributesEnd = (start: number): number => {
       const scanned: Array<number> = []
       let at = start + 1
@@ -1104,8 +1097,7 @@ export const parse = (
       }
       return end
     }
-    // An inline island's attribute block. One whose quote does not close ends at
-    // its first `}`, for `parseAttributes` to report as malformed.
+    // With an unclosed quote, stop at the first `}` so `parseAttributes` can report the error.
     const islandAttributes = (start: number): string | undefined => {
       if (subject[start] !== "{") {
         return undefined
@@ -1136,7 +1128,7 @@ export const parse = (
     let linkEnd = -1
     // Open inline island labels.
     let islands = 0
-    // A literal autolink candidate up to this index is inside a domain already rejected.
+    // Candidates at or before this index share an already rejected domain suffix.
     let rejectedDomain = -1
     const text = (value: string, literal = false): RawText => {
       const node: RawText = literal ? { _tag: "Text", value, literal } : { _tag: "Text", value }
@@ -1212,7 +1204,7 @@ export const parse = (
       if (delimiters === bottom) {
         return
       }
-      // Nodes return to `nodes` as closers reach them, so that each wrap happens at its end.
+      // Restore nodes up to each closer so wrapping only splices the end of the array.
       const pending = nodes.splice(base)
       let read = 0
       const openersBottom: Record<string, Delimiter | null> = {}
@@ -1322,7 +1314,7 @@ export const parse = (
         if (char === "\\" && reEscapable.test(subject[pos + 1] ?? "")) {
           pos++
         } else if (char === "(") {
-          // Like cmark, stops past 32 nested parentheses instead of scanning on.
+          // Bound repeated scans of nested destinations with a 32-level limit.
           if (++open > 32) {
             break
           }
@@ -1511,7 +1503,7 @@ export const parse = (
           lastRuns.set(run[0].length, run.index)
         }
       }
-      // Without a run of this length ahead there is no closer, so every scan below finds one.
+      // Skip the scan if no matching closer remains.
       if ((lastRuns.get(ticks.length) ?? -1) < pos) {
         text(ticks)
         return
@@ -1588,8 +1580,7 @@ export const parse = (
       pos++
       text("<")
     }
-    // Rejects a candidate by its domain alone, since scanning its body first
-    // would rescan the rest of the run for every candidate in it.
+    // Reject invalid domains before scanning bodies to avoid overlapping scans.
     const validDomain = (scheme: string, start: number, inIsland: boolean): boolean => {
       const www = scheme.length === 4
       const before = subject[start - scheme.length - 1]
@@ -1605,7 +1596,7 @@ export const parse = (
       if (execAt(trailing, start + domain.length) !== null) {
         domain = trimEnd(domain, "._")
       }
-      // The last two segments, where `www` has no `_`.
+      // Underscores are forbidden in the last two domain segments; `www` adds none.
       const tail = domain.lastIndexOf(".", domain.lastIndexOf(".") - 1)
       if (domain !== "" && !domain.includes("_", tail + 1)) {
         return true
