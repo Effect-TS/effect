@@ -1111,6 +1111,38 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(document.activeElement).toBe(other)
       }).pipe(Effect.scoped))
 
+    it.effect("a new element that moves itself into the document and takes focus while it is built keeps the focus", () =>
+      Effect.gen(function*() {
+        // Its attribute callback runs before the element it is built into is placed.
+        if (customElements.get("x-takes-focus") === undefined) {
+          customElements.define(
+            "x-takes-focus",
+            class extends HTMLElement {
+              static observedAttributes = ["data-go"]
+              attributeChangedCallback() {
+                this.tabIndex = 0
+                document.body.append(this)
+                this.focus()
+              }
+            }
+          )
+        }
+        const Page = Html.component({
+          name: "TakesFocus",
+          model: Schema.Null,
+          message: ListMessage
+        }).make({
+          init: () => null,
+          update: () => null,
+          view: (h) => h.div(h.el("x-takes-focus").attr("data-go", ""))
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Page, {}, app)
+        const element = app.querySelector("x-takes-focus")
+        expect(element?.parentElement?.parentElement).toBe(app)
+        expect(document.activeElement).toBe(element)
+      }).pipe(Effect.scoped))
+
     it.effect("a keyed reorder uses moveBefore when the parent supports it", () =>
       Effect.gen(function*() {
         const app = yield* container
