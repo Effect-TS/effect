@@ -999,7 +999,7 @@ describe("AnthropicLanguageModel", () => {
           type: "fallback",
           from: { model: "claude-opus-5-5" },
           to: { model: "claude-opus-4-8" },
-          trigger: { type: "refusal", category: "cyber" }
+          trigger: { type: "refusal", category: "some_new_category" }
         } as const
         const layer = AnthropicClient.layer({ apiKey: Redacted.make("sk-test-key") }).pipe(
           Layer.provide(Layer.succeed(
@@ -1061,7 +1061,7 @@ describe("AnthropicLanguageModel", () => {
 
     it.effect("exposes refusal stop details on the finish part", () =>
       Effect.gen(function*() {
-        const stopDetails = { type: "refusal", category: "cyber", explanation: "Declined." } as const
+        const stopDetails = { type: "refusal", category: "some_new_category", explanation: "Declined." } as const
         const layer = AnthropicClient.layer({ apiKey: Redacted.make("sk-test-key") }).pipe(
           Layer.provide(Layer.succeed(
             HttpClient.HttpClient,
@@ -1097,6 +1097,7 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
         const finish = parts.find((part) => part.type === "finish")
+        assert.strictEqual(finish?.reason, "content-filter")
         assert.deepStrictEqual(finish?.metadata.anthropic?.stopDetails, stopDetails)
       }))
   })
