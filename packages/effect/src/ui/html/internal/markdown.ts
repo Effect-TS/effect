@@ -100,8 +100,6 @@ const reMisplacedIsland = new RegExp(
 )
 const reWordCharacter = /[^\s\p{P}\p{S}]/u
 const reAutolink = /^(https?:\/\/|www\.)((?:[^\s<\]]|\](?![([:\s]|$))*)/i
-// Keeps `[...]` pairs and ends at the `]` that closes the label.
-const reIslandAutolink = /^(https?:\/\/|www\.)((?:[^\s<[\]]|\[[^\s<[\]]*\]|\[)*)/i
 const reFootnoteDefinition = /^\[\^([^\]\s]+)\]:[^\n]*(?:\n|$)/
 const reDefinition =
   /^\[((?:[^\\[\]]|\\[\s\S]){1,999})\]:[ \t]*\n?[ \t]*(?:<((?:[^<>\n\\]|\\.)*)>|([^\s<][^\s]*))(?:(?:[ \t]+|[ \t]*\n[ \t]*)("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\))[ \t]*(?:\n|$)|[ \t]*(?:\n|$))/
@@ -1372,12 +1370,28 @@ export const parse = (
       pos++
       text("<")
     }
+    // Keeps nested `[...]` pairs and ends at the unmatched `]` that closes the label.
+    const islandAutolink = () => {
+      const scheme = /^(?:https?:\/\/|www\.)/i.exec(subject.slice(pos))?.[0]
+      if (scheme === undefined) {
+        return null
+      }
+      let end = pos + scheme.length
+      for (let depth = 0; end < subject.length && !/[\s<]/.test(subject[end]); end++) {
+        if (subject[end] === "[") {
+          depth++
+        } else if (subject[end] === "]" && depth-- === 0) {
+          break
+        }
+      }
+      return [subject.slice(pos, end), scheme, subject.slice(pos + scheme.length, end)] as const
+    }
     const literalAutolink = () => {
       let inIsland = false
       for (let bracket = brackets; bracket !== null && !inIsland; bracket = bracket.previous) {
         inIsland = bracket.island !== undefined
       }
-      const found = (inIsland ? reIslandAutolink : reAutolink).exec(subject.slice(pos))
+      const found = inIsland ? islandAutolink() : reAutolink.exec(subject.slice(pos))
       if (found === null) {
         return
       }

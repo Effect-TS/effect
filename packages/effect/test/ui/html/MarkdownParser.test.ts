@@ -106,7 +106,7 @@ describe("parseMarkdown", () => {
           "| --- | --- |",
           "| :ZombieTooltip[the *mangler*]{zombie=\"mangler\"} | Fire |",
           "",
-          ":Kbd[https://example.com]{} :Kbd[https://example.com/?ids[]=1]{}"
+          ":Kbd[https://example.com]{} :Kbd[https://example.com/?f[a[b]]=1]{}"
         ),
         {
           inlineIslands: {
@@ -159,7 +159,7 @@ describe("parseMarkdown", () => {
         content: [
           island("Kbd", {}, url("https://example.com")),
           text(" "),
-          island("Kbd", {}, url("https://example.com/?ids[]=1"))
+          island("Kbd", {}, url("https://example.com/?f[a[b]]=1"))
         ]
       }
     ])
