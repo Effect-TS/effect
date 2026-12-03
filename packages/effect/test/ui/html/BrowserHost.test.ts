@@ -1047,6 +1047,88 @@ describe("BrowserHost", { concurrent: false }, () => {
         expect(kept?.isConnected).toBe(false)
       }).pipe(Effect.scoped))
 
+    it.effect("rows built alike each keep their own nodes, texts and events, and an svg row keeps its namespace", () =>
+      Effect.gen(function*() {
+        const RowMessage = UiSchema.TaggedEnum({
+          Set: { rows: Schema.Array(Schema.String) },
+          Picked: { row: Schema.String }
+        })
+        const Rows = Html.component({
+          name: "AlikeRows",
+          model: Schema.Struct({ rows: Schema.Array(Schema.String), picked: Schema.String }),
+          message: RowMessage
+        }).make({
+          init: () => ({ rows: ["a", "b", "c", "d"], picked: "" }),
+          update: ($, message) =>
+            message._tag === "Set"
+              ? { ...$.model, rows: message.rows }
+              : { ...$.model, picked: message.row },
+          view: (h, { picked, rows }) =>
+            h.div(
+              h.p(picked),
+              h.ul(rows.map((row) =>
+                h.li.key(row).class("row").children(
+                  h.a.on("click", RowMessage.Picked({ row })).children(row),
+                  h.span.attr("aria-hidden", "true")
+                )
+              )),
+              // An svg link alike the last two links before it is still made in the svg namespace.
+              h.p(h.a.class("x"), h.a.class("x")),
+              h.svg(h.el("a").attr("class", "x"))
+            )
+        })
+        const app = yield* container
+        const root = yield* BrowserHost.mountEffect(Rows, {}, app)
+        const row = (name: string) => `<li class="row"><a>${name}</a><span aria-hidden="true"></span></li>`
+        const list = app.querySelector("ul")!
+        expect(list.innerHTML).toBe(["a", "b", "c", "d"].map(row).join(""))
+        const links = [...list.querySelectorAll("a")]
+        expect(new Set(links).size).toBe(4)
+        for (const link of app.querySelectorAll("svg a")) {
+          expect(link.namespaceURI).toBe("http://www.w3.org/2000/svg")
+        }
+        links[3]!.click()
+        yield* tick
+        expect(app.querySelector("p")!.textContent).toBe("d")
+        root.send(RowMessage.Set({ rows: ["a", "b", "c", "e", "f"] }))
+        yield* tick
+        expect(list.innerHTML).toBe(["a", "b", "c", "e", "f"].map(row).join(""))
+        expect(list.querySelectorAll("a")[2]).toBe(links[2])
+        list.querySelectorAll("a")[4]!.click()
+        yield* tick
+        expect(app.querySelector("p")!.textContent).toBe("f")
+      }).pipe(Effect.scoped))
+
+    it.effect("custom elements in rows built alike are each made, so their constructors run before their attributes are set", () =>
+      Effect.gen(function*() {
+        const seen: Array<boolean> = []
+        if (customElements.get("x-sees-attributes") === undefined) {
+          customElements.define(
+            "x-sees-attributes",
+            class extends HTMLElement {
+              constructor() {
+                super()
+                seen.push(this.hasAttribute("data-row"))
+              }
+            }
+          )
+        }
+        const Rows = Html.component({
+          name: "CustomRows",
+          model: Schema.Null,
+          message: Schema.Never
+        }).make({
+          init: () => null,
+          update: ($) => $.model,
+          view: (h) =>
+            h.ul(["a", "b", "c", "d"].map((row) => h.li(h.el("x-sees-attributes").attr("data-row", ""), row)))
+        })
+        const app = yield* container
+        yield* BrowserHost.mountEffect(Rows, {}, app)
+        expect(app.querySelectorAll("x-sees-attributes[data-row]").length).toBe(4)
+        expect(seen).toEqual([false, false, false, false])
+      }).pipe(Effect.scoped))
+
     it.effect("an element's only child keeps its node until its key or its tag changes", () =>
       Effect.gen(function*() {
         // The rows are the child's tag, its key and its text.
