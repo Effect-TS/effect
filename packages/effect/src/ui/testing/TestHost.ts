@@ -1354,6 +1354,8 @@ const formatEntry = (entry: MessageLog.Entry): string => {
         ? `shared ${source.name} from ${source.path}`
         : source._tag === "Collected"
         ? "collected"
+        : source._tag === "Props"
+        ? "props"
         : source._tag === "Mount"
         ? `mount ${source.name}`
         : "dispatch"

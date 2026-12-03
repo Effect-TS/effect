@@ -2898,6 +2898,8 @@ export interface Definition<
   readonly sharedKey: SharedKey.Any | undefined
   /** What history restore saves of an instance: `false` for nothing, or the Model to save. */
   readonly restore: false | ((model: Model, props: Props) => Model) | undefined
+  /** The message for new props: the `onPropsChange` of `define`. */
+  readonly onPropsChange: ((props: Props, previous: Props) => Msg | undefined) | undefined
   /** The children bound to each instance, from its Model, props and query results: the `children` of `define`. */
   readonly children: (($: Current<Model, Props, QueryResults<L>>) => Ch) | undefined
   /** An init function, with the definition's Model, message, events and props. */
@@ -3421,6 +3423,8 @@ export declare namespace Definition {
     readonly sharedKey: SharedKey.Any | undefined
     /** What history restore saves of an instance: `false` for nothing, or the Model to save. */
     readonly restore: false | ((model: any, props: any) => unknown) | undefined
+    /** The message for new props, or `undefined` when new props send none. */
+    readonly onPropsChange: ((props: any, previous: any) => unknown) | undefined
     /** The children bound to each instance, or `undefined` when it binds none. */
     readonly children?:
       | (($: {
@@ -3729,6 +3733,15 @@ export interface DefineOptions<
   readonly model: Schema.Codec<Model, any>
   readonly message: Schema.Codec<Msg, any>
   readonly events?: Schema.Codec<Events, any> | undefined
+  /**
+   * The message to send when a mounted instance gets new props, from the new props and the previous
+   * ones, or `undefined` to send none. Its `update` sees the new props with the Model they found,
+   * and the instance renders once, with the Model it returns. Queries, Subscriptions and bound
+   * children follow the props after it. Mounting sends none: `init` has the first props.
+   */
+  readonly onPropsChange?:
+    | ((props: NoInfer<Props>, previous: NoInfer<Props>) => NoInfer<Msg> | undefined)
+    | undefined
   /**
    * The queries the component shows, by name. `args` can access `$.reads` and reruns
    * when a provider's shared value changes.
@@ -4444,6 +4457,7 @@ export const define = <
       : undefined,
     sharedKey: (shares as { readonly key?: SharedKey.Any } | undefined)?.key,
     restore: options.restore,
+    onPropsChange: options.onPropsChange,
     children: options.children,
     init: (init) => init,
     // A slice is the function given, with `$` bound to the message it's called with.

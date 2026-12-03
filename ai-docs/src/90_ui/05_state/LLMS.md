@@ -14,8 +14,8 @@ State that many components read lives in a provider, in one of two places:
   Choose between a controlled prop, the Model and an `initial*` seed, and
   which channel carries what.
 - **[Resetting a draft when its value changes](./20_resetting-a-draft.ts)**:
-  Keep a draft beside the value it follows, and react to a prop change, which
-  sends no message.
+  Keep a draft beside the value it follows, and reset it with `onPropsChange`
+  when a new value arrives in props.
 - **[Choosing a popup or modal by who closes it](./30_popups-and-modals.ts)**: Choose a popover or dialog mode by who decides when it closes.
 - **[Sharing state with descendants](./40_shared-state.ts)**:
   Share a provider's state with its descendants with `shares`, `reads` and

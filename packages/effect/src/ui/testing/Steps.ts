@@ -450,8 +450,9 @@ export interface Steps<C extends AnyComponent> extends Pipeable {
     value: Component.Shared.Value<O>
   ): this
   /**
-   * Changes the props. A props change never reaches `update`: it changes the
-   * view, the queries' args and the Subscription keys.
+   * Changes the props: the view, the queries' args and the Subscription
+   * keys follow them. When they differ from the current props, the message
+   * `onPropsChange` returns is sent, and the step is a message step.
    */
   props(
     next:

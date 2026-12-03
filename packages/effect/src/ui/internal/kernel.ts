@@ -112,7 +112,10 @@ export type HostedProps = (props: any, model: any) => unknown
 
 /** @internal */
 export interface Runnable {
-  readonly definition: { readonly name: string }
+  readonly definition: {
+    readonly name: string
+    readonly onPropsChange?: ((props: any, previous: any) => unknown) | undefined
+  }
   readonly init: (props: any) => Next
   readonly update: (
     model: any,
@@ -352,6 +355,8 @@ export interface Tree {
     | undefined
   transitions?: Transitions | undefined
   shared?: unknown
+  /** How many times each instance's `onPropsChange` sent a message in this flush. */
+  propsSent?: Map<Instance, number> | undefined
   drew?: boolean | undefined
   holds?:
     | ((child: Instance, inst: Instance, view: View.Child<any, any>) => boolean)
@@ -776,7 +781,15 @@ const receive = (
     return transitions.wait(() => send(inst, message, source))
   }
   renderAbove(inst)
-  if (inst.closed) return
+  if (!inst.closed) deliver(inst, message, source)
+}
+
+// Runs `update` and applies its step. Returns whether `applied` synced `inst`.
+const deliver = (
+  inst: Instance,
+  message: unknown,
+  source: unknown
+): boolean => {
   const slow = inst.tree.slow
   const from = slow?.update && slow.now()
   let next: Next | undefined
@@ -790,10 +803,11 @@ const receive = (
       inst.providing?.collected
     )
   } catch (error) {
-    return fail(inst, "update", Cause.die(error), { message, source })
+    fail(inst, "update", Cause.die(error), { message, source })
+    return false
   }
   if (from !== undefined) slow!.update!(from, inst, message)
-  if (next === undefined) return
+  if (next === undefined) return false
   const seq = inst.tree.log?.(inst, {
     _tag: "Update",
     source,
@@ -811,10 +825,11 @@ const receive = (
     markDirty(inst)
   }
   if (next.viewTransition !== undefined) {
-    transitions?.request(next.viewTransition)
+    inst.tree.transitions?.request(next.viewTransition)
   }
   if (next.commands.length > 0) issueAll(inst, next, seq, messageTag(message))
   applied(inst, next, seq)
+  return true
 }
 
 const messageTag = (message: unknown): string | undefined => {
@@ -970,6 +985,7 @@ const flushNow = (tree: Tree, from: bigint | undefined): void => {
     }
   }
   tree.scheduled = tree.flushing = false
+  tree.propsSent = undefined
   // A host commit can trigger another render with its own callbacks.
   const committed = tree.committed
   tree.committed = undefined
@@ -1758,10 +1774,56 @@ const patch = (inst: Instance, old: Rec, view: View.Node<any, any>): Rec => {
 /** @internal */
 export const applyProps = (inst: Instance, props: unknown): boolean => {
   if (inst.closed || propsEqual(inst.props, props)) return false
+  const previous = inst.props
   inst.props = props
   inst.tree.log?.(inst, { _tag: "PropsChanged", props })
-  inst.component["~sync"]?.(inst)
+  const onPropsChange = inst.component.definition.onPropsChange
+  if (onPropsChange === undefined) inst.component["~sync"]?.(inst)
+  else propsChanged(inst, onPropsChange, previous)
   return !inst.closed
+}
+
+// Sends before the sync, so queries and Subscriptions key from the Model that answered the props. The
+// owner is mid-render or mid-sync, so nothing above needs rendering first.
+const propsChanged = (
+  inst: Instance,
+  onPropsChange: (props: unknown, previous: unknown) => unknown,
+  previous: unknown
+): void => {
+  let message: unknown
+  try {
+    message = onPropsChange(inst.props, previous)
+  } catch (error) {
+    return fail(inst, "props", Cause.die(error))
+  }
+  const tree = inst.tree
+  tree.entered++
+  try {
+    if (message !== undefined && countProps(inst) && deliver(inst, message, propsSource)) return
+    if (!inst.closed) inst.component["~sync"]?.(inst)
+  } finally {
+    leave(tree)
+  }
+}
+
+const propsSource = { _tag: "Props" } as const
+
+const countProps = (inst: Instance): boolean => {
+  const sent = inst.tree.propsSent ??= new Map()
+  const count = (sent.get(inst) ?? 0) + 1
+  sent.set(inst, count)
+  if (count <= 100) return true
+  fail(
+    inst,
+    "props",
+    Cause.die(
+      new Error(
+        inst.path +
+          " sent an onPropsChange message 100 times in one flush. A message that makes the parent change the props again loops: answer with a Model that settles."
+      )
+    )
+  )
+  return false
 }
 
 /** @internal */

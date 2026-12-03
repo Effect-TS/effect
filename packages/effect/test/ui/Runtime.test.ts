@@ -3053,6 +3053,95 @@ describe("Runtime", () => {
         yield* TestHost.settle
         assert.strictEqual(root.log().length, before + added.length)
       })))
+
+    it.effect("onPropsChange sends its message before the first render with the new props, and syncs once", () =>
+      provideHost(Effect.gen(function*() {
+        const Props = Schema.Struct({ value: Schema.String, label: Schema.String })
+        const Message = UiSchema.TaggedEnum({ Reset: { value: Schema.String, from: Schema.String } })
+        const drawn: Array<string> = []
+        const Draft = Component.define({
+          name: "Draft",
+          props: Props,
+          model: Schema.String,
+          message: Message,
+          onPropsChange: (props, previous) =>
+            props.value === previous.value ? undefined : Message.Reset({ value: props.value, from: previous.value })
+        }).make({
+          init: ($) => $.props.value,
+          update: (_, { from, value }) => `${from}>${value}`,
+          view: (h, model) => {
+            drawn.push(`${h.props.value} ${model}`)
+            return h.el("span", model)
+          },
+          // Keyed on props and Model, so a sync before the Update would restart it twice.
+          subscriptions: ({ model, props }) => [
+            Subscription.make("draft", `${props.label} ${props.value} ${model}`, () => Stream.never)
+          ]
+        })
+        const Host = Component.define({ name: "Host", model: Props, message: Props }).make({
+          init: () => ({ value: "a", label: "x" }),
+          update: (_, next) => next,
+          view: (h, model) => h.el("div", Draft(h, { key: "d", props: model }))
+        })
+        const root = yield* TestHost.mount(Host, {})
+        yield* TestHost.settle
+        const at = root.log().length
+        const added = () => root.log().slice(at).filter((entry) => "path" in entry && entry.path === "/Host/Draft[d]")
+
+        root.send({ value: "b", label: "x" })
+        yield* TestHost.settle
+        // Never drawn with the new props and the old Model.
+        assert.deepStrictEqual(drawn, ["a a", "b a>b"])
+        assert.deepStrictEqual(added().map((entry) => entry._tag), [
+          "PropsChanged",
+          "Update",
+          "SubscriptionStopped",
+          "SubscriptionStarted"
+        ])
+        const update = added()[1]
+        assert.deepStrictEqual(update._tag === "Update" ? update.source : undefined, { _tag: "Props" })
+
+        // `undefined` sends nothing, and the instance still syncs.
+        root.send({ value: "b", label: "y" })
+        yield* TestHost.settle
+        assert.deepStrictEqual(added().slice(4).map((entry) => entry._tag), [
+          "PropsChanged",
+          "SubscriptionStopped",
+          "SubscriptionStarted"
+        ])
+      })))
+
+    it.effect("an onPropsChange whose message changes the props again fails the child", () =>
+      provideHost(Effect.gen(function*() {
+        const Echo = Component.define({
+          name: "Echo",
+          props: Schema.Struct({ count: Schema.Number }),
+          model: Schema.Null,
+          message: Schema.Literal("Changed"),
+          events: Schema.Literal("Bumped"),
+          onPropsChange: () => "Changed" as const
+        }).make({
+          init: () => null,
+          update: ($) => $.set(null).emit("Bumped"),
+          view: (h) => h.el("span", String(h.props.count))
+        })
+        const Loop = Component.define({ name: "Loop", model: Schema.Number, message: Schema.Literal("Bump") }).make({
+          init: () => 0,
+          update: ($) => $.model + 1,
+          view: (h, count) =>
+            h.el(
+              "div",
+              Echo(h, { key: "e", props: { count }, onEmit: () => "Bump", fallback: () => h.text("looped") })
+            )
+        })
+        const root = yield* TestHost.mount(Loop, {})
+        root.send("Bump")
+        yield* TestHost.settle
+        assert.strictEqual(root.text(), "looped")
+        const failed = root.log().filter((entry): entry is MessageLog.Failed => entry._tag === "Failed")
+        assert.deepStrictEqual(failed.map((entry) => [entry.path, entry.in]), [["/Loop/Echo[e]", "props"]])
+        assert.include(Cause.pretty(failed[0].cause), "100 times in one flush")
+      })))
   })
 
   describe("provided Layers", () => {
