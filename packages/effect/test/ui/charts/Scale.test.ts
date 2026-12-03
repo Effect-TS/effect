@@ -50,6 +50,8 @@ describe("Scale", () => {
     assert.deepStrictEqual(Scale.ticks([0, NaN]), [])
     assert.deepStrictEqual(Scale.ticks([0, Infinity]), [])
     assert.deepStrictEqual(Scale.ticks([1e16, 1e16 + 2]), [1e16, 1e16 + 2])
+    const tiny = Scale.ticks([1e-308, 5e-308], 4)
+    assert.deepStrictEqual([tiny.length, tiny[0], tiny[4]], [5, 1e-308, 5e-308])
     assert.deepStrictEqual(Scale.ticks([1e-312, 5e-312], 4), [1e-312, 2e-312, 3e-312, 4e-312, 5e-312])
     assert.deepStrictEqual(Scale.ticks([-5e-324, 5e-324]), [-5e-324, 0, 5e-324])
     const [min, max] = [1.9999999999999982, 1.9999999999999987]

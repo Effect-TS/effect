@@ -173,11 +173,12 @@ const grid = (min: number, max: number, count: number) => {
   const power = Math.floor(log)
   const error = 10 ** (log - power)
   const factor = error >= 7.07 ? 10 : error >= 3.16 ? 5 : error >= 1.41 ? 2 : 1
-  // Scale tiny steps to keep their reciprocals finite.
+  // Scale tiny steps to keep their reciprocals finite, and parse decimal
+  // exponents so large powers stay exact across JS engines.
   const shift = power < -308 ? 300 : 0
-  const scale = 10 ** shift
-  const inverse = power < 0 ? 10 ** (-power - shift) / factor : 0
-  const step = factor * 10 ** power
+  const scale = shift ? 1e300 : 1
+  const inverse = power < 0 ? +("1e" + (-power - shift)) / factor : 0
+  const step = +(factor + "e" + power)
   const at = (index: number) => inverse ? index / inverse / scale : index * step
   // Rounding first, then up to two steps, absorbs the error in `value / step`.
   const snap = (value: number, up: boolean) => {
