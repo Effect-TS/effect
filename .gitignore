@@ -6,6 +6,7 @@
 !/.agents/
 !/.changeset/
 !/.envrc
+!/.git-blame-ignore-revs
 !/.github/
 !/.gitignore
 !/.oxlintrc.json
