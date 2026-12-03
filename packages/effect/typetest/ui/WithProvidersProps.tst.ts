@@ -92,6 +92,30 @@ describe("Component.withProviders props", () => {
     ])
   })
 
+  it("a props function for a union entry gives props every member takes", () => {
+    const ById = Component.define({
+      name: "ById",
+      props: Schema.Struct({ id: Schema.String }),
+      model: Schema.Null,
+      message: Schema.Never,
+      shares: ({ props }) => props.id
+    }).make({ init: () => null, update: ($) => $.model })
+    const ByAmount = Component.define({
+      name: "ByAmount",
+      props: Schema.Struct({ amount: Schema.Number }),
+      model: Schema.Null,
+      message: Schema.Never,
+      shares: ({ props }) => props.amount
+    }).make({ init: () => null, update: ($) => $.model })
+    const flag = Math.random() > 0.5
+    expect(Component.withProviders).type.not.toBeCallableWith(Shell, [
+      [flag ? ById : ByAmount, () => ({ id: "a" })]
+    ])
+    expect(Component.withProviders).type.toBeCallableWith(Shell, [
+      flag ? [ById, () => ({ id: "a" })] as const : [ByAmount, () => ({ amount: 1 })] as const
+    ])
+  })
+
   it("rejects the same provider listed twice", () => {
     expect(Component.withProviders).type.not.toBeCallableWith(Shell, [
       Flag,

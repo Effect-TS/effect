@@ -5479,7 +5479,7 @@ type ProvidedBy<Ps> = Ps extends readonly [infer Head, ...infer Tail] ? Sure<Hea
 export type HostedRequirements<Ps extends ReadonlyArray<unknown>, Above = never, R = never> = Ps extends
   readonly [infer Head, ...infer Tail]
   ? HostedRequirements<Tail, Above | Sure<Head>, R | Exclude<Headless.Requirements<Head>, Above>>
-  : R
+  : R | Exclude<Headless.Requirements<Ps[number]>, Above>
 
 /**
  * Checks a list of providers: each must be an owner, and no two may share a name. An entry that fails resolves
@@ -5515,10 +5515,13 @@ export type HostedEntries<HostProps, HostModel, Ps> = {
   readonly [
     // `Ps` has no constraint: with one, the list isn't inferred around a props function.
     K in keyof Ps
-  ]:
-    | OptionalProps<Ps[K]>
-    | readonly [Ps[K], (props: HostProps, model: HostModel) => Props<Ps[K]>]
+  ]: OptionalProps<Ps[K]> | HostedWith<HostProps, HostModel, Ps[K]>
 }
+
+// Per member, so a props function for an entry typed as a union gives props every one of its owners takes.
+type HostedWith<HostProps, HostModel, P> = P extends unknown
+  ? readonly [P, (props: HostProps, model: HostModel) => Props<P>]
+  : never
 
 // `P` when every member's props are all optional, else `never`. The checked type holds no `P`, or inference
 // would read the entry into it.
