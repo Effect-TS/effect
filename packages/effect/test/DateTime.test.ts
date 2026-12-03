@@ -561,8 +561,14 @@ describe("DateTime", () => {
   it("makeZonedUnsafe uses the host offset when no options are given", { concurrent: false }, () => {
     vi.stubEnv("TZ", "America/New_York")
     try {
-      const dt = DateTime.makeZonedUnsafe(new Date("2026-01-27T17:14:06.000Z"))
-      deepStrictEqual(dt.zone, DateTime.zoneMakeOffset(-5 * 60 * 60 * 1000))
+      deepStrictEqual(
+        DateTime.makeZonedUnsafe(new Date("2026-01-27T17:14:06.000Z")).zone,
+        DateTime.zoneMakeOffset(-5 * 60 * 60 * 1000)
+      )
+      deepStrictEqual(
+        DateTime.makeZonedUnsafe(new Date("2026-07-27T17:14:06.000Z")).zone,
+        DateTime.zoneMakeOffset(-4 * 60 * 60 * 1000)
+      )
     } finally {
       vi.unstubAllEnvs()
     }
