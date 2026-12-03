@@ -5571,7 +5571,7 @@ export const format = (self: Quantity): string => {
 const writeWith = (lexicon: Lexicon, self: Quantity): Result.Result<string, QuantityError> => {
   // A direct try: no closure or options object on the way
   try {
-    const text = writeQuantity(lexicon, self)
+    const text = lexicon.notation.fractions ? settledText(lexicon, self) : writeQuantity(lexicon, self)
     // Never a text the codec's own reader refuses for its length
     const maximum = lexicon.notation.read.maximumLength
     return text.length > maximum
@@ -5590,6 +5590,21 @@ const writeWith = (lexicon: Lexicon, self: Quantity): Result.Result<string, Quan
     }
     throw error
   }
+}
+
+// A fraction is read in its unit divided by its denominator (`1000/3 m` is 1000 of `m/3`), which the vocabulary may
+// name (`1000 third`): the text written is the fixed point of writing what is read, reached from the first text
+// written; reading keeps the value, so every step writes the same value
+const settledText = (lexicon: Lexicon, self: Quantity): string => {
+  let text = writeQuantity(lexicon, self)
+  for (let step = 0; step < 3; step++) {
+    const read = decode(text, lexicon as unknown as Decoder)
+    if (Result.isFailure(read)) return text
+    const again = writeQuantity(lexicon, read.success)
+    if (again === text) return text
+    text = again
+  }
+  return invalid(`${format(self)} has no text that reads back as written`)
 }
 
 const tokenOf = (lexicon: Lexicon, unit: Unit): string | undefined => {
@@ -5830,7 +5845,7 @@ const makeWriter = (lexicon: Lexicon): (self: QuantityImpl) => string => {
         const again = signDigits((rounded as QuantityImpl).digits) === 0
           ? uncheckedUnit(chosen.dimension, 0)
           : compactUnit(lexicon, rounded as QuantityImpl) ?? uncheckedUnit(chosen.dimension, 0)
-        if ((again as UnitImpl).scale === (chosen as UnitImpl).scale) break
+        if (UnitEquivalence(again, chosen)) break
         chosen = again
       }
     }

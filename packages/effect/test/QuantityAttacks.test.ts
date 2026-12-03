@@ -293,3 +293,27 @@ describe("Quantity under attack, round 5", () => {
 function deepStrictEqualText(a: string, b: string) {
   assertTrue(a === b, `${JSON.stringify(a)} !== ${JSON.stringify(b)}`)
 }
+
+describe("Quantity under attack, round 6", () => {
+  const V = Quantity.vocabulary({ m: { km: 3, mm: -3, third: "1/3" } })
+  const fixedPoint = (codec: Quantity.Codec, text: string, written: string) => {
+    const first = Result.getOrThrow(Quantity.encode(Result.getOrThrow(Quantity.decode(text, codec)), codec))
+    deepStrictEqualText(first, written)
+    const again = Result.getOrThrow(Quantity.encode(Result.getOrThrow(Quantity.decode(first, codec)), codec))
+    deepStrictEqualText(again, first)
+  }
+
+  it("a compact zero is written in the base unit, whatever the factor of the unit chosen", () => {
+    const whole = Result.getOrThrow(
+      Quantity.makeCodec(V, { unit: "compact", precision: { scale: 0, mode: "half-even" } })
+    )
+    fixedPoint(whole, "0.1 third", "0 m")
+  })
+
+  it("fractions are written as the fixed point of writing what is read", () => {
+    const fractions = Result.getOrThrow(Quantity.makeCodec(V, { fractions: true }))
+    fixedPoint(fractions, "1/3 km", "1000 third")
+    fixedPoint(fractions, "1000/3 m", "1000 third")
+    fixedPoint(fractions, "1/7 m", "1/7 m")
+  })
+})
