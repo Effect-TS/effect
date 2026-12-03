@@ -39,20 +39,17 @@
  *
  * Dragging:
  *
- * A press on a handle, by finger, pen or mouse, becomes a drag once it moves
- * 4px. The handle has `touch-action: none`, so a finger on it drags and a
- * finger anywhere else scrolls. A mouse also drags from the rest of the row,
- * unless the press starts on a button, a link or a form control. A press
- * that doesn't move stays a click, and the click that ends a drag is
- * swallowed.
+ * Drag a handle with touch, pen or mouse, or drag a row with the mouse
+ * outside its controls. A drag starts after 4px of movement. Handles set
+ * `touch-action: none`; touch scrolling remains available outside them.
+ * A press without movement stays a click. The click after a drag is suppressed.
  *
- * The landing place comes from the pointer's position against the other
- * rows' midpoints, anywhere the list shows, padding and gaps included. A
- * release where the list is clipped or covered, or outside it, Escape, a
- * cancelled pointer, a lost pointer capture or the window losing focus
- * cancels. The dragged row captures the pointer, so a release outside the
- * window still ends the drag. Near an edge of a scrolling ancestor or the viewport, the
- * pointer scrolls it.
+ * The pointer position and row midpoints determine the insertion position,
+ * including over list padding and gaps. Releasing outside the visible,
+ * uncovered list cancels the drag. Escape, pointer cancellation, loss of
+ * pointer capture and window blur also cancel it. The row captures the
+ * pointer to receive releases outside the document. Dragging near an edge
+ * of a scrolling ancestor or the viewport scrolls it.
  *
  * The dragged row gets `--sortable-drag-x` and `--sortable-drag-y`, how far
  * it has moved, so `translate: var(--sortable-drag-x) var(--sortable-drag-y)`

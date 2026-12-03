@@ -1,15 +1,12 @@
 /**
- * Headless sortable lists that exchange rows, such as the columns of a
- * board. Rows move by pointer, keyboard or handle taps within a list and
- * between lists, including into an empty one. The consumer owns the rows:
- * `SortableGroup` emits `Moved { id, from, to }` and renders the lists supplied
- * in `lists`.
+ * Headless lists that support moving rows within and between lists by
+ * pointer, keyboard or handle taps, including into empty lists.
+ * The consumer owns the rows: handle `Moved { id, from, to }` to update
+ * `lists`.
  *
  * **Details**
  *
- * It moves rows the way `SortableList` does, so see that module for
- * dragging, styling and the keys within a list. A `SortableList` is the
- * same component with one list.
+ * See `SortableList` for dragging, styling and keyboard moves within a list.
  *
  * Anatomy:
  *
@@ -27,8 +24,7 @@
  *
  * Moving between lists:
  *
- * - An empty list takes rows because its `list` part is drawn. Give it a
- *   size, so the pointer can be over it.
+ * - Give empty `list` parts a visible size so they can receive pointer drops.
  * - The list a row would land in gets `data-drop-target`. The row it
  *   would land next to gets `data-drop-position`, `"before"` or `"after"`.
  * - With vertical lists, Right and Left (swapped in a right-to-left
@@ -191,8 +187,7 @@ export const SortableGroupEvents = UiSchema.TaggedEnum({
 export type SortableGroupEvents = typeof SortableGroupEvents.Type
 
 /**
- * The row being moved: its `id`, the place it is `from`, and the place
- * `to` it would end up at.
+ * The row being moved, its source `from`, and its proposed destination `to`.
  *
  * @stability unstable
  * @category models
@@ -205,8 +200,8 @@ export interface SortableGroupMove {
 }
 
 /**
- * What a `SortableGroup`'s `status` should say, as for `SortableList`, with
- * the `list` the row would land in while it moves and is in after.
+ * Announcement data for the `status` part. During a move, `list` is the
+ * proposed destination; afterward, it is the row's current list.
  * `position` is 1-based and `count` includes the moved row.
  *
  * @stability unstable

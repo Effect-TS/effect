@@ -48,8 +48,6 @@ export interface Announcement {
   readonly count: number
 }
 
-// The dragging pointer, where it pressed, and the row's box when the drag
-// started.
 const Start = {
   pointer: Schema.Number,
   x: Schema.Number,
@@ -372,7 +370,6 @@ const maxScroll = 20
 
 const closestOf = (element: Element | null, selector: string): Element | null => element?.closest(selector) ?? null
 
-// The list a row, or anything else, sits directly in.
 const listAround = (element: Element): Element | null => closestOf(element.parentElement, listSelector)
 
 // A list belongs to the node unless it sits in one of the node's rows, as
@@ -408,8 +405,7 @@ const listAt = (node: Element, hit: Element | undefined): Element | undefined =>
   return undefined
 }
 
-// The element above `node`, past the host of a shadow root, so a scroller
-// outside the root counts.
+// Cross shadow roots so scrolling includes the host and its ancestors.
 const above = (node: Element): Element | null => {
   for (let at = composedParent(node); at !== null; at = composedParent(at)) {
     if (isElement(at)) return at
@@ -437,8 +433,7 @@ const overflows = (element: Element): boolean => {
     (scrolls(style?.overflowX) && element.scrollWidth > element.clientWidth)
 }
 
-// How far to scroll toward an edge the pointer at `at` is near, faster
-// nearer. In a short scroller each edge gets half.
+// Scroll faster near an edge; cap each zone at half the span to avoid overlap.
 const toward = (start: number, end: number, at: number): number => {
   const zone = Math.min(edge, (end - start) / 2)
   return at - start < zone
@@ -534,11 +529,7 @@ const TrackDragArgs = {
   css: Schema.Boolean
 }
 
-// Presses on rows, the drag that follows, clicks in lists during a move by
-// handle, and the CSS `direction`. A finger or a pen drags from a handle,
-// which has `touch-action: none`, and a mouse from anywhere in the row but
-// its controls. The landing place comes from the pointer's position against
-// row midpoints, since a touch's events all go to the pressed element.
+// Hit-test the pointer position: captured touch events still target the pressed element.
 const TrackDrag = Mount.makeStream(
   "SortableTrackDrag",
   { args: TrackDragArgs },
@@ -602,7 +593,7 @@ const TrackDrag = Mount.makeStream(
             landing = { list, index }
             send(Message.DraggedOver({ list, index }))
           }
-          // Reads the layout before moving the row, so a move lays out once.
+          // Read layout before writing the row's offset.
           const follow = () => {
             land()
             const now = scrolled(element)
@@ -658,16 +649,13 @@ const TrackDrag = Mount.makeStream(
             element.style.removeProperty(dragX)
             element.style.removeProperty(dragY)
           }
-          // Cancels the drag while the press is still down, listening on for
-          // its release to swallow the click it makes.
+          // Keep listening after cancellation to suppress the release's click.
           const abandon = () => {
             if (self.phase !== "dragging") return
             self.phase = "escaped"
             settle()
             send(Message.EndedDrag())
           }
-          // Stops listening, and ends a drag still running: `dropped` drops it
-          // where it landed, otherwise it cancels.
           const end = (dropped: boolean) => {
             listening.abort()
             if (element.hasPointerCapture?.(down.pointerId) === true) {
@@ -681,8 +669,7 @@ const TrackDrag = Mount.makeStream(
 
           document.addEventListener("pointermove", (moved) => {
             if (moved.pointerId !== down.pointerId) return
-            // A move with no button down means the document missed the
-            // release, so where the drag last landed may not be where it ended.
+            // A missed release leaves the last landing position unreliable.
             if (moved.buttons === 0) return end(false)
             if (self.phase === "escaped") return
             x = moved.clientX
@@ -811,7 +798,6 @@ const previewBox = (drag: NonNullable<NonNullable<Model["moving"]>["drag"]>): st
   "left:" + drag.left + "px;top:" + drag.top + "px;width:" + drag.width + "px;height:" + drag.height +
   "px;translate:var(" + dragX + ",0px) var(" + dragY + ",0px)"
 
-// Adds `id` to `seen`, failing if it's there already.
 const add = (name: string, what: string, seen: Set<string>, id: string): void => {
   if (seen.has(id)) throw new Error(name + ": two " + what + " have the id " + JSON.stringify(id))
   seen.add(id)

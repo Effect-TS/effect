@@ -1070,7 +1070,6 @@ const pictures: Record<Module, Picture> = {
         )
     }),
   SortableGroup: (h, on) => {
-    // The accent card moves to the other column.
     const lists = [
       { id: "todo", items: on ? ["b"] : ["a", "b"] },
       { id: "done", items: on ? ["a", "c"] : ["c"] }
