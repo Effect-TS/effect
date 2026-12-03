@@ -607,6 +607,9 @@ const compareRank = (a: Entry, b: Entry): number => {
   return a.order - b.order
 }
 
+const encodePathSegment = (part: string): string =>
+  part === "." ? "%2E" : part === ".." ? "%2E%2E" : encodeURIComponent(part)
+
 const matchShape = (
   segments: ReadonlyArray<Segment>,
   input: ReadonlyArray<string>
@@ -615,7 +618,16 @@ const matchShape = (
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index]!
     if (segment._tag === "Rest") {
-      params["*"] = input.slice(index).join("/")
+      const rest = input.slice(index)
+      if (
+        rest.some((part) =>
+          part.startsWith("/") ||
+          part.split("/").some((sub) => sub === "." || sub === "..")
+        )
+      ) {
+        return undefined
+      }
+      params["*"] = rest.join("/")
       return params
     }
     const part = input[index]
@@ -798,13 +810,13 @@ const build = (
     const encodeSearch = Schema.encodeUnknownSync(searchCodec)
     pathPrinters[tag] = (value) => {
       const params = encodeParams(value.params ?? {}) as Record<string, string>
-      const path = segments.map((segment) =>
+      const path = segments.flatMap((segment) =>
         segment._tag === "Static"
-          ? segment.value
+          ? [segment.value]
           : segment._tag === "Param"
-          ? encodeURIComponent(params[segment.name]!)
-          : (params["*"] ?? "").split("/").map(encodeURIComponent).join("/")
-      ).filter((part, index, all) => !(part === "" && index === all.length - 1 && index > 0)).join("/")
+          ? [encodePathSegment(params[segment.name]!)]
+          : (params["*"] ?? "").split("/").filter((part) => part !== "").map(encodePathSegment)
+      ).filter((part) => part !== "").join("/")
       const base = baseRef.value
       if (base === "#") return `#/${path}`
       if (path === "") return base || "/"
@@ -865,8 +877,13 @@ const build = (
     const trimmed = path.slice(0, end)
     const input: Array<string> = []
     let malformedPath = false
+    let collapsed = false
     if (trimmed !== "/") {
       for (const part of trimmed.slice(1).split("/")) {
+        if (part === "") {
+          collapsed = true
+          continue
+        }
         const decoded = decodeComponent(part)
         if (decoded === undefined) malformedPath = true
         input.push(decoded ?? part)
@@ -910,7 +927,7 @@ const build = (
           params: params.value,
           search: decodedSearch.value.value
         },
-        redirected: trimmed !== path || (trimmed === "/" && !atBase),
+        redirected: collapsed || trimmed !== path || (trimmed === "/" && !atBase),
         notFound: route.tag === notFound,
         invalid: decodedSearch.value.invalid
       })
