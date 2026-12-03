@@ -925,8 +925,7 @@ export const viewBlocks = <Msg, R = never, InlineR = R>(
   config: ViewConfig<Msg, R, InlineR> = {}
 ): Array<View.Content<Msg, R | InlineR>> => {
   const views: Views<Msg, R> = { ...defaultViews, ...config.views }
-  // Services are only tracked in the result type, so the inline island views
-  // can render as if they needed `R`.
+  // The return type preserves both service requirements as `R | InlineR`.
   const inlineIslands = config.inlineIslands as Islands<Msg, any> | undefined
   const occurrences = new Map<string, number>()
   const nextOccurrence = (key: string): number => {

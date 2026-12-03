@@ -1470,7 +1470,6 @@ export const parse = (
         bracketAfter: false
       }
     }
-    // An island that fails its check keeps its source, from `start` to `pos`, as text.
     // Only a labelled island, with `content`, counts toward the nesting budget.
     const inlineIsland = (
       name: string,
@@ -1688,7 +1687,6 @@ export const parse = (
         ? null
         : { name: found[1], source: attributes === -1 ? found[0] : subject.slice(start, attributes) }
     }
-    // Reports a mistyped island and keeps its source as text.
     const mistyped = (source: string, message: (line: number) => string) => {
       const line = lineAt(pos)
       problems.push({ line, column: pos, message: message(line) })
