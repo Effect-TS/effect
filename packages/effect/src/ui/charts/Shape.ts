@@ -279,9 +279,15 @@ export interface Slice {
  * @since 4.3.0
  */
 export const pie = (values: ReadonlyArray<number>): ReadonlyArray<Slice> => {
-  const weight = (value: number) => value > 0 && value < Infinity ? value : 0
-  let total = 0
-  for (const value of values) total += weight(value)
+  const weight = (value: number) => value > 0 && value < Infinity ? value * scale : 0
+  let scale = 2
+  let total = Infinity
+  // Halving every weight until the total is finite keeps their ratios.
+  while (total === Infinity) {
+    scale /= 2
+    total = 0
+    for (const value of values) total += weight(value)
+  }
   let sum = 0
   // Dividing the running sum, so the last slice ends at exactly a full turn.
   const angle = () => sum / (total || 1) * TAU

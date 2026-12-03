@@ -59,8 +59,21 @@ describe("Scale", () => {
     assert.deepStrictEqual(Scale.ticks([0, Infinity]), [])
     // Only two numbers are representable here, so each is one tick.
     assert.deepStrictEqual(Scale.ticks([1e16, 1e16 + 2]), [1e16, 1e16 + 2])
-    // A subnormal domain gets the smallest step, rather than one that underflows to 0.
-    assert.deepStrictEqual(Scale.ticks([-5e-324, 5e-324]), [0])
+  })
+
+  it("handles a domain only a few doubles wide, or of subnormal numbers", () => {
+    const ticks = Scale.ticks([1e-308, 5e-308], 4)
+    assert.deepStrictEqual([ticks.length, ticks[0], ticks[4]], [5, 1e-308, 5e-308])
+    assert.deepStrictEqual(Scale.ticks([1e-312, 5e-312], 4), [1e-312, 2e-312, 3e-312, 4e-312, 5e-312])
+    assert.deepStrictEqual(Scale.nice([1e-312, 5e-312]), [1e-312, 5e-312])
+    assert.deepStrictEqual(Scale.ticks([-5e-324, 5e-324]), [-5e-324, 0, 5e-324])
+    const scale = Scale.linear([1e-308, 5e-308], [0, 400])
+    assert.deepStrictEqual([scale(1e-308), scale(5e-308)], [0, 400])
+    // A tick spacing finer than the doubles here would put ticks outside the domain.
+    const [min, max] = [1.9999999999999982, 1.9999999999999987]
+    assert.isTrue(Scale.ticks([min, max], 18).every((tick) => tick >= min && tick <= max))
+    const [low, high] = Scale.nice([min, max], 18)
+    assert.isTrue(low <= min && high >= max)
   })
 
   it("extent skips values that aren't finite", () => {
@@ -75,6 +88,11 @@ describe("Scale", () => {
     assert.deepStrictEqual([flush.step, flush.width], [20, 10])
     const inset = Scale.band(2, [0, 100], { inner: 0.5, outer: 0.25 })
     assert.deepStrictEqual([inset(0), inset(1), inset.width], [12.5, 62.5, 25])
+    const reversed = Scale.band(2, [100, 0], { inner: 0, outer: 0 })
+    assert.deepStrictEqual([reversed(0), reversed(1), reversed.width], [50, 0, 50])
+    // One band with no outer gap fills the range, as there's no neighbour to leave a gap for.
+    const single = Scale.band(1, [0, 100], { inner: 0.5, outer: 0 })
+    assert.deepStrictEqual([single(0), single.width], [0, 100])
   })
 
   it("nearest finds the closest sorted value", () => {

@@ -23,6 +23,8 @@ describe("Shape", () => {
       { start: Math.PI, end: Math.PI },
       { start: Math.PI, end: TAU }
     ])
+    // A total that overflows is rescaled.
+    assert.deepStrictEqual(Shape.pie([1e308, 1e308]), [{ start: 0, end: Math.PI }, { start: Math.PI, end: TAU }])
   })
 
   it("stack totals match, with negative values stacked below zero", () => {

@@ -77,11 +77,14 @@ export interface Linear {
 export const linear = (domain: Interval, range: Interval): Linear => {
   const [d0, d1] = domain
   const [r0, r1] = range
-  let k = (r1 - r0) / (d1 - d0)
-  // A zero-width domain maps to the middle with a slope of 0. A value that
-  // isn't finite still gives `NaN`, as `Infinity * 0` is `NaN`.
-  const origin = isFinite(k) ? r0 : (k = 0, (r0 + r1) / 2)
-  return Object.assign((value: number) => origin + (value - d0) * k, { domain, range })
+  const span = r1 - r0
+  let width = d1 - d0
+  // Dividing by the width, rather than multiplying by a slope, works for a
+  // domain too narrow for the slope to be a finite number. A zero-width domain
+  // maps to the middle, and a value that isn't finite still gives `NaN`, as
+  // `Infinity / Infinity` is `NaN`.
+  const origin = width ? r0 : (width = Infinity, (r0 + r1) / 2)
+  return Object.assign((value: number) => origin + (value - d0) / width * span, { domain, range })
 }
 
 /**
@@ -140,19 +143,25 @@ export const extent: {
 // Returns the tick value at an integer index, and a snap from a value to the
 // index at or past it in the given direction.
 const grid = (min: number, max: number, count: number) => {
-  const raw = (max - min) / Math.max(1, count)
-  // At least 1e-307, so neither the step nor its reciprocal leaves the range
-  // of a double on a subnormal domain.
-  const power = Math.max(-307, Math.floor(Math.log10(raw)))
-  const error = raw / 10 ** power
+  // No finer than the doubles around the domain, so an index stays below
+  // 2 ** 53, and never 0, so a domain of a few subnormals still gets a step.
+  const raw = Math.max((max - min) / Math.max(1, count), Math.max(-min, max) * 2 ** -52, Number.MIN_VALUE)
+  const log = Math.log10(raw)
+  const power = Math.floor(log)
+  const error = 10 ** (log - power)
   const factor = error >= 7.07 ? 10 : error >= 3.16 ? 5 : error >= 1.41 ? 2 : 1
-  const inverse = power < 0 ? 10 ** -power / factor : 0
+  // Below 1e-308 the reciprocal would overflow, so it is kept 1e300 times
+  // smaller and `scale` makes up the difference.
+  const shift = power < -308 ? 300 : 0
+  const scale = 10 ** shift
+  const inverse = power < 0 ? 10 ** (-power - shift) / factor : 0
   const step = factor * 10 ** power
-  const at = (index: number) => inverse ? index / inverse : index * step
-  // Rounding first, then one step, absorbs the error in `value / step`.
+  const at = (index: number) => inverse ? index / inverse / scale : index * step
+  // Rounding first, then up to two steps, absorbs the error in `value / step`.
   const snap = (value: number, up: boolean) => {
-    const index = Math.round(inverse ? value * inverse : value / step)
-    return up ? index + +(at(index) < value) : index - +(at(index) > value)
+    let index = Math.round(inverse ? value * inverse * scale : value / step)
+    for (let i = 2; i-- && (up ? at(index) < value : at(index) > value);) index += up ? 1 : -1
+    return index
   }
   return [at, snap] as const
 }
@@ -185,13 +194,11 @@ export const ticks = (domain: Interval, count = 5): ReadonlyArray<number> => {
   if (!isFinite(max - min)) return []
   if (min === max) return [min]
   const [at, snap] = grid(min, max, count)
-  const first = snap(min, true)
   const out: Array<number> = []
-  // Counting from zero, so a domain far from zero, where `first + 1` may equal
-  // `first`, still ends. There, neighbouring ticks can also round to the same
-  // number, so each is kept once.
-  for (let i = 0, last = snap(max, false) - first; i <= last; i++) {
-    const tick = at(first + i)
+  // With a step close to the gap between doubles, neighbouring ticks can
+  // round to the same number, so each is kept once.
+  for (let i = snap(min, true), last = snap(max, false); i <= last; i++) {
+    const tick = at(i)
     if (tick !== out[out.length - 1]) out.push(tick)
   }
   return out
@@ -253,7 +260,10 @@ export interface Band {
   (index: number): number
   /** The width of one band. */
   readonly width: number
-  /** The distance from the start of one band to the start of the next. */
+  /**
+   * The distance from the start of one band to the start of the next,
+   * negative for a reversed range.
+   */
   readonly step: number
 }
 
@@ -271,6 +281,8 @@ export interface Band {
  * `inner` is the gap between bands and `outer` the gap before the first and
  * after the last, both as a fraction of `step`. `inner` defaults to `0.2` and
  * `outer` to `inner`. The centre of band `i` is `scale(i) + scale.width / 2`.
+ * A reversed range, such as `[height, 0]`, puts the first band at its high
+ * end, and each band still runs from `scale(i)` to `scale(i) + scale.width`.
  *
  * @see {@link linear}
  *
@@ -284,10 +296,13 @@ export const band = (count: number, range: Interval, options?: {
 }): Band => {
   const inner = options?.inner ?? 0.2
   const outer = options?.outer ?? inner
-  const step = (range[1] - range[0]) / Math.max(1, count - inner + 2 * outer)
-  const start = range[0] + step * outer
+  const step = (range[1] - range[0]) / (Math.max(count, 1) - inner + 2 * outer)
+  const width = step * (1 - inner)
+  // In a reversed range, each band starts one band width lower, so it still
+  // runs from `scale(i)` up to `scale(i) + width`.
+  const start = range[0] + step * outer + Math.min(0, width)
   return Object.assign((index: number) => start + step * index, {
-    width: step * (1 - inner),
+    width: Math.abs(width),
     step
   })
 }
