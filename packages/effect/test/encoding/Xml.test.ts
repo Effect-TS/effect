@@ -649,7 +649,14 @@ describe("Xml", () => {
         assert.strictEqual(Xml.attribute(a, "http://www.w3.org/XML/1998/namespace", "lang"), "en")
         assert.strictEqual(Xml.attribute(a, "", "n"), "1")
         assert.isUndefined(Xml.attribute(a, "urn:d", "n"))
-        assert.throws(() => Xml.resolveQName({ name: "a", attributes: {}, children: [] }, "a"))
+        // Declarations are in the xmlns namespace, and inherited ones are not attributes
+        const xmlns = "http://www.w3.org/2000/xmlns/"
+        assert.strictEqual(Xml.attribute(a, xmlns, "xmlns"), "urn:d")
+        assert.strictEqual(Xml.attribute(c, xmlns, "t"), "urn:u")
+        assert.isUndefined(Xml.attribute(a, xmlns, "t"))
+        const plain: Xml.Element = { name: "a", attributes: { n: "1" }, children: [] }
+        assert.throws(() => Xml.attribute(plain, "", "n"))
+        assert.throws(() => Xml.resolveQName(plain, "a"))
       }))
 
     it.effect("fails on oversized elements and unbalanced events", () =>

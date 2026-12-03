@@ -629,14 +629,16 @@ export const elements = <IE = never, Done = unknown>(
  * **Details**
  *
  * With `namespace` `""`, finds the attribute without a prefix, since such an
- * attribute is in no namespace whatever the default namespace. Otherwise finds
- * the attribute whose prefix is bound to `namespace` where the element is.
- * Returns `undefined` when there is none.
+ * attribute is in no namespace whatever the default namespace. With
+ * `http://www.w3.org/2000/xmlns/`, finds a namespace declaration of the
+ * element itself, under the local name `xmlns` for the default namespace.
+ * Otherwise finds the attribute whose prefix is bound to `namespace` where
+ * the element is. Returns `undefined` when there is none.
  *
  * **Gotchas**
  *
- * - Reading a namespaced attribute of an element without `namespaces` throws:
- *   collect it from events decoded with `namespaces: "strict"`.
+ * - An element without `namespaces` throws: collect it from events decoded
+ *   with `namespaces: "strict"`.
  *
  * **Example** (Reading `xsi:type`)
  *
@@ -664,14 +666,18 @@ export const elements = <IE = never, Done = unknown>(
  * @since 4.2.1
  */
 export const attribute = (element: Element, namespace: string, localName: string): string | undefined => {
+  const namespaces = namespacesOf(element, "attribute")
   const attributes = element.attributes
+  if (namespace === xmlnsNamespace) {
+    const name = localName === "xmlns" ? localName : `xmlns:${localName}`
+    return Object.hasOwn(attributes, name) ? attributes[name] : undefined
+  }
   if (namespace === "") {
     // A default namespace declaration is in the xmlns namespace, not in no namespace
     return localName !== "xmlns" && !localName.includes(":") && Object.hasOwn(attributes, localName)
       ? attributes[localName]
       : undefined
   }
-  const namespaces = namespacesOf(element, "attribute")
   for (const name in attributes) {
     if (!Object.hasOwn(attributes, name)) continue
     const colon = name.length - localName.length - 1
