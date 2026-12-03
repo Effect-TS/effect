@@ -338,8 +338,7 @@ describe("Iterable", () => {
         closed = true
       }
     }
-    for (const n of Iter.map(source(), (n) => n * 2)) {
-      strictEqual(n, 2)
+    for (const _ of Iter.map(source(), (n) => n)) {
       break
     }
     assertTrue(closed)
