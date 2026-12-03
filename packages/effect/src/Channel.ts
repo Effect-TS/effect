@@ -1790,7 +1790,7 @@ export const pullIntoWritableStream = <A, IE, E>(options: {
   Effect.acquireUseRelease(
     Effect.sync(() => options.writable.getWriter()),
     (writer) => {
-      const loop = options.pull.pipe(
+      const writeLoop = options.pull.pipe(
         Effect.flatMap((chunk) =>
           Effect.forEach(
             chunk,
@@ -1803,6 +1803,13 @@ export const pullIntoWritableStream = <A, IE, E>(options: {
           )
         ),
         Effect.forever({ disableYield: true })
+      )
+      // Fail on a destination error even while an upstream pull is pending.
+      const loop = Effect.raceFirst(
+        writeLoop,
+        Effect.callback<never, E>((resume) => {
+          writer.closed.catch((error) => resume(Effect.failSync(() => options.onError(error))))
+        })
       )
       const withClose = options.closeOnDone !== false
         ? Pull.catchDone(loop, (done) =>
