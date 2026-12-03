@@ -1508,6 +1508,10 @@ export const map: {
           return { done: true, value: undefined }
         }
         return { done: false, value: f(result.value, i++) }
+      },
+      return() {
+        iterator.return?.()
+        return { done: true, value: undefined }
       }
     }
   }
