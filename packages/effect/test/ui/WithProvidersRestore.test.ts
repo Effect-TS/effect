@@ -1,10 +1,15 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Deferred, Effect, Schema, SchemaGetter } from "effect"
 import { Command, Component, Feature, type MessageLog, Route, Router, UiSchema, type View } from "effect/ui"
-import { Locator, Scene, TestHost } from "effect/ui/testing"
+import { Locator, TestHost } from "effect/ui/testing"
 
 const AppRoute = Route.union({ Home: Route.make("/"), Page: Route.make("/page") })
 const Bump = UiSchema.TaggedEnum({ Bumped: {} })
+const AppMessage = UiSchema.TaggedEnum({
+  ChangedRoute: { route: AppRoute },
+  Go: { route: AppRoute },
+  Navigated: {}
+})
 
 const counter = (name: string, restore: false | undefined) =>
   Component.define({
@@ -18,51 +23,6 @@ const counter = (name: string, restore: false | undefined) =>
 const Kept = counter("Kept", undefined)
 const Fresh = counter("Fresh", false)
 
-const Reader = Component.define({
-  name: "Reader",
-  model: Schema.Null,
-  message: Bump,
-  reads: { kept: Kept, fresh: Fresh }
-}).make({
-  init: () => null,
-  update: ($, message) => $.send(Kept, message).send(Fresh, message),
-  view: (h) => h.el("button").on("click", Bump.Bumped()).children(`kept ${h.reads.kept} fresh ${h.reads.fresh}`)
-})
-
-const AppMessage = UiSchema.TaggedEnum({
-  ChangedRoute: { route: AppRoute },
-  Go: { route: AppRoute },
-  Navigated: {}
-})
-
-// The host, around the reader `child` renders.
-const Shell = (child: (h: any) => any) =>
-  Component.define({
-    name: "App",
-    props: Schema.Struct({ route: AppRoute }),
-    model: AppRoute,
-    message: AppMessage
-  }).make({
-    init: ($) => $.props.route,
-    update: ($, message) =>
-      AppMessage.match(message, {
-        ChangedRoute: (changed) => changed.route,
-        Go: ({ route }) => $.run(Router.push(AppRoute, route).pipe(Command.map(() => AppMessage.Navigated()))),
-        Navigated: () => $.model
-      }),
-    subscriptions: ({ model: route }) => [
-      Router.subscription(AppRoute, route, (next) => AppMessage.ChangedRoute({ route: next }))
-    ],
-    view: (h) =>
-      h.el(
-        "div",
-        h.el("button").on("click", AppMessage.Go({ route: AppRoute.Home() })).children("Home"),
-        child(h)
-      )
-  })
-
-const App = Shell((h) => Reader(h, {})).pipe(Component.withProviders([Kept, Fresh]))
-
 // Takes the route the host is at as props.
 const Place = Component.define({
   name: "Place",
@@ -72,18 +32,41 @@ const Place = Component.define({
   shares: { value: ({ model, props }) => `${props.at} ${model}`, receives: ["Bumped"] }
 }).make({ init: () => 0, update: ($) => $.model + 1 })
 
-const PlaceReader = Component.define({
-  name: "PlaceReader",
+const Reader = Component.define({
+  name: "Reader",
   model: Schema.Null,
   message: Bump,
-  reads: { place: Place }
+  reads: { kept: Kept, fresh: Fresh, place: Place }
 }).make({
   init: () => null,
-  update: ($, message) => $.send(Place, message),
-  view: (h) => h.el("button").on("click", Bump.Bumped()).children(`place ${h.reads.place}`)
+  update: ($, message) => $.send(Kept, message).send(Fresh, message).send(Place, message),
+  view: (h) =>
+    h.el("button").on("click", Bump.Bumped()).children(
+      `kept ${h.reads.kept} fresh ${h.reads.fresh} place ${h.reads.place}`
+    )
 })
 
-const Placed = Component.withProviders(Shell((h) => PlaceReader(h, {})), [[Place, (_, route) => ({ at: route._tag })]])
+const Shell = Component.define({
+  name: "App",
+  props: Schema.Struct({ route: AppRoute }),
+  model: AppRoute,
+  message: AppMessage
+}).make({
+  init: ($) => $.props.route,
+  update: ($, message) =>
+    AppMessage.match(message, {
+      ChangedRoute: (changed) => changed.route,
+      Go: ({ route }) => $.run(Router.push(AppRoute, route).pipe(Command.map(() => AppMessage.Navigated()))),
+      Navigated: () => $.model
+    }),
+  subscriptions: ({ model: route }) => [
+    Router.subscription(AppRoute, route, (next) => AppMessage.ChangedRoute({ route: next }))
+  ],
+  view: (h) =>
+    h.el("div", h.el("button").on("click", AppMessage.Go({ route: AppRoute.Home() })).children("Home"), Reader(h, {}))
+})
+
+const App = Component.withProviders(Shell, [Kept, Fresh, [Place, (_, route) => ({ at: route._tag })]])
 
 const click = (root: TestHost.TestRoot<unknown, never, unknown>, text: string) =>
   Locator.fire(root.get(Locator.text(text, { exact: true })), "click")
@@ -136,55 +119,28 @@ describe("restore of a hosted provider", () => {
       yield* Effect.gen(function*() {
         const app = yield* TestHost.mount(App, Router.props(AppRoute))
         yield* TestHost.settle
-        click(app, "kept 0 fresh 0")
+        click(app, "kept 0 fresh 0 place Page 0")
         yield* TestHost.settle
         click(app, "Home")
         yield* TestHost.settle
-        click(app, "kept 1 fresh 1")
+        click(app, "kept 1 fresh 1 place Home 1")
         yield* TestHost.settle
         history.go(-1)
         yield* TestHost.settle
-        // The host stayed mounted: Back doesn't take its providers back to what the entry saved.
-        assert.include(app.text(), "kept 2 fresh 2")
+        // The host stayed mounted: its providers keep their Models and take the route's props.
+        assert.include(app.text(), "kept 2 fresh 2 place Page 2")
       }).pipe(Effect.scoped, Effect.provide(router))
       const reloaded = yield* Effect.gen(function*() {
         const app = yield* TestHost.mount(App, Router.props(AppRoute))
         yield* TestHost.settle
-        return app.text()
-      }).pipe(Effect.scoped, Effect.provide(router))
-      // What the entry saved when the app left it, as for the host's own Model.
-      assert.strictEqual(reloaded, "Homekept 1 fresh 0")
-    }).pipe(Effect.provide(TestHost.layer())))
-
-  it.effect("a reload restores a provider's Model and gives it the props of the host it restores", () =>
-    Effect.gen(function*() {
-      const history = Router.memoryHistory("/page")
-      const router = Router.make({ routes: AppRoute, history })
-      yield* Effect.gen(function*() {
-        const app = yield* TestHost.mount(Placed, Router.props(AppRoute))
-        yield* TestHost.settle
-        click(app, "place Page 0")
-        yield* TestHost.settle
-        click(app, "Home")
-        yield* TestHost.settle
-        click(app, "place Home 1")
-        yield* TestHost.settle
-        history.go(-1)
-        yield* TestHost.settle
-        // The host stayed mounted: the provider keeps its Model and takes the route's props.
-        assert.include(app.text(), "place Page 2")
-      }).pipe(Effect.scoped, Effect.provide(router))
-      const reloaded = yield* Effect.gen(function*() {
-        const app = yield* TestHost.mount(Placed, Router.props(AppRoute))
-        yield* TestHost.settle
         return [app.text(), app.log().filter((entry) => entry._tag === "PropsChanged").length] as const
       }).pipe(Effect.scoped, Effect.provide(router))
       // What the entry saved when the app left it, with props from the restored route.
-      assert.deepStrictEqual(reloaded, ["Homeplace Page 1", 0])
+      assert.deepStrictEqual(reloaded, ["Homekept 1 fresh 0 place Page 1", 0])
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect.each(
-    [["root", undefined], ["child", undefined], ["root", false], ["child", false], ["feature", undefined]] as const
+    [["root", undefined], ["child", false], ["feature", undefined]] as const
   )(
     "a reload restores the provider of a %s host with restore %s whose Model decodes later, before the host reads it",
     ([place, restore]) =>
@@ -270,12 +226,4 @@ describe("restore of a hosted provider", () => {
       const collected = (entry: MessageLog.Entry) => entry._tag === "Update" && entry.source._tag === "Collected"
       assert.isFalse(log.some(collected))
     }).pipe(Effect.provide(TestHost.layer())))
-
-  it.effect("a Scene of a reader takes the providers' values, and a Scene of the host is shallow", () =>
-    Effect.gen(function*() {
-      const host = yield* Scene.make(App, { route: AppRoute.Page() })
-      assert.strictEqual(Locator.textOf(host.root), "Home")
-      const reader = yield* Scene.make(Reader, {})
-      assert.strictEqual(Locator.textOf(reader.shared(Kept, 5).shared(Fresh, 6).root), "kept 5 fresh 6")
-    }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 })

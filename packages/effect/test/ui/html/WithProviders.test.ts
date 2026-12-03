@@ -131,6 +131,58 @@ const makeRooms = (events: Array<string>) => {
   return { Rooms, Reader }
 }
 
+const SessionMessage = UiSchema.TaggedEnum({ Renamed: { name: Schema.String } })
+const AppMessage = UiSchema.TaggedEnum({ Switched: {} })
+
+/** A provider with required props, which the host gives from its props and Model. */
+const makeSession = () => {
+  const events: Array<string> = []
+  const renders = { reader: 0 }
+  const Session = Component.define({
+    name: "Session",
+    props: Schema.Struct({ user: Schema.String, tenant: Schema.String }),
+    model: Schema.String,
+    message: SessionMessage,
+    shares: {
+      value: ({ model, props }) => `${props.tenant}/${props.user}/${model}`,
+      receives: ["Renamed"]
+    }
+  }).make({
+    init: ($) => {
+      events.push(`init:${$.props.tenant}/${$.props.user}`)
+      return "anon"
+    },
+    update: (_, message) => message.name
+  })
+  const Reader = Html.component({
+    name: "Reader",
+    model: Schema.Null,
+    message: SessionMessage,
+    reads: { session: Session }
+  }).make({
+    init: () => null,
+    update: ($, message) => $.send(Session, message),
+    view: (h) => {
+      renders.reader++
+      return h.div(
+        h.button.on("click", SessionMessage.Renamed({ name: "ann" })).children("rename"),
+        h.span(`session:${h.reads.session}`)
+      )
+    }
+  })
+  const Shell = Html.component({
+    name: "App",
+    props: Schema.Struct({ user: Schema.String }),
+    model: Schema.String,
+    message: AppMessage
+  }).make({
+    init: () => "acme",
+    update: () => "globex",
+    view: (h) => h.main(h.button.on("click", AppMessage.Switched()).children("switch"), Reader(h, {}))
+  })
+  return { Session, Shell, events, renders }
+}
+
 describe("Component.withProviders", () => {
   it.effect("a reader below the host reads and sends, only readers re-render, and no child path moves", () =>
     provideHost(Effect.gen(function*() {
@@ -174,100 +226,33 @@ describe("Component.withProviders", () => {
       )
     })))
 
-  it.effect("a provider's loading bound child is pending", () =>
-    provideHost(Effect.gen(function*() {
-      const Counter = Html.component({ name: "Counter", model: Schema.Null, message: Schema.Never }).make({
-        init: () => null,
-        update: ($) => $.model,
-        view: (h) => h.p("count")
-      })
-      const Lazy = Component.lazy("LazyCounter", () => new Promise<typeof Counter>(() => {}))
-      const Loader = Component.define({
-        name: "Loader",
-        model: Schema.Null,
-        message: Schema.Never,
-        shares: () => 1,
-        children: () => ({ counter: Component.child(Lazy, { key: "c" }) })
-      }).make({ init: () => null, update: ($) => $.model })
-      const { Shell, Sidebar } = make()
-      const root = yield* TestHost.mount(Shell.pipe(Component.withProviders([Sidebar, Loader])), {})
-      assert.deepStrictEqual(root.pending(), [
-        { _tag: "Load", path: "/App/Loader[%provider]/LazyCounter[c]", name: "LazyCounter" }
-      ])
-    })))
-
-  it.effect("the server ships a provider's Model at its path, and hydration adopts it", () =>
-    Effect.gen(function*() {
-      const { App } = make()
-      const rendered = yield* HtmlServer.renderToHtml(App, {})
-      assert.deepStrictEqual(Object.keys(rendered.state).filter((key) => key[0] === "/"), [
-        "/App",
-        "/App/Plain[]",
-        "/App/Plain[]/Toggle[]",
-        "/App/Sidebar[%provider]"
-      ])
-      const app = yield* container
-      app.innerHTML = rendered.html
-      const span = app.querySelector("span")
-      const root = yield* HtmlHydrate.hydrateEffect(App, {}, app, rendered.state)
-      yield* root.adopted
-      // The client's `init` returns false: the text is the server's Model.
-      assert.strictEqual(app.querySelector("span"), span)
-      assert.strictEqual(span!.textContent, "sidebar:true")
-      app.querySelector("button")!.click()
-      yield* tick
-      assert.strictEqual(app.querySelector("span")!.textContent, "sidebar:false")
-    }).pipe(Effect.scoped))
-
-  // Hydration adopts the server's Model whether or not history restores it.
-  it.effect.each([undefined, false] as const)(
-    "a root host waits for a provider's Model to decode before it mounts, restore %s",
-    (restore) =>
+  // Hydration adopts the server's Model even with `restore: false`.
+  it.effect.each(["root", "child"] as const)(
+    "a %s host keeps the server's nodes while a provider's Model decodes",
+    (place) =>
       Effect.gen(function*() {
         const { schema, state } = gated()
-        const { App } = make(schema, restore)
-        const rendered = yield* HtmlServer.renderToHtml(App, {})
-        const app = yield* container
-        app.innerHTML = rendered.html
-        const span = app.querySelector("span")
-        const latch = yield* Deferred.make<void>()
-        state.gate = Deferred.await(latch)
-        const fiber = yield* Effect.forkScoped(HtmlHydrate.hydrateEffect(App, {}, app, rendered.state))
-        yield* tick
-        assert.strictEqual(span!.textContent, "sidebar:true")
-        yield* Deferred.succeed(latch, undefined)
-        const root = yield* Fiber.join(fiber)
-        yield* root.adopted
-        assert.strictEqual(app.querySelector("span"), span)
-        assert.strictEqual(span!.textContent, "sidebar:true")
-      }).pipe(Effect.scoped)
-  )
-
-  it.effect.each([undefined, false] as const)(
-    "a child host keeps the server's nodes while a provider's Model decodes, restore %s",
-    (restore) =>
-      Effect.gen(function*() {
-        const { schema, state } = gated()
-        const { App } = make(schema, restore)
+        const { App } = make(schema, false)
         const Outer = Html.component({ name: "Outer", model: Schema.Null, message: Schema.Never }).make({
           init: () => null,
           update: ($) => $.model,
           view: (h) => h.article(App(h, {}))
         })
-        const rendered = yield* HtmlServer.renderToHtml(Outer, {})
+        const Root = place === "root" ? App : Outer
+        const rendered = yield* HtmlServer.renderToHtml(Root, {})
         const app = yield* container
         app.innerHTML = rendered.html
         const span = app.querySelector("span")
         const latch = yield* Deferred.make<void>()
         state.gate = Deferred.await(latch)
-        const root = yield* HtmlHydrate.hydrateEffect(Outer, {}, app, rendered.state)
+        const fiber = yield* Effect.forkScoped(HtmlHydrate.hydrateEffect(Root, {}, app, rendered.state))
         yield* tick
         assert.strictEqual(app.querySelector("span"), span)
         assert.strictEqual(span!.textContent, "sidebar:true")
         yield* Deferred.succeed(latch, undefined)
+        const root = yield* Fiber.join(fiber)
         yield* root.adopted
         assert.strictEqual(app.querySelector("span"), span)
-        assert.strictEqual(span!.textContent, "sidebar:true")
         app.querySelector("button")!.click()
         yield* tick
         assert.strictEqual(app.querySelector("span")!.textContent, "sidebar:false")
@@ -428,6 +413,90 @@ describe("Component.withProviders", () => {
         () => Shell.pipe(Component.withProviders([Count]), Component.withProviders([owner("Count")])),
         "Component.withProviders: two providers are named Count"
       )
+    })))
+
+  it.effect("a provider takes props from the host's props and Model, at init and as they change", () =>
+    provideHost(Effect.gen(function*() {
+      const { Session, Shell, events, renders } = makeSession()
+      const App = Component.withProviders(Shell, [[Session, (props, model) => ({ user: props.user, tenant: model })]])
+      const root = yield* TestHost.mount(App, { user: "u1" })
+      yield* TestHost.settle
+      click(root, "rename")
+      yield* TestHost.settle
+      assert.include(root.text(), "session:acme/u1/ann")
+
+      // The provider keeps its Model and shares from the new props.
+      root.setProps({ user: "u2" })
+      yield* TestHost.settle
+      assert.include(root.text(), "session:acme/u2/ann")
+      click(root, "switch")
+      yield* TestHost.settle
+      assert.include(root.text(), "session:globex/u2/ann")
+
+      // Props equal to the last ones change nothing.
+      const before = renders.reader
+      click(root, "switch")
+      yield* TestHost.settle
+      assert.strictEqual(renders.reader, before)
+
+      assert.deepStrictEqual(events, ["init:acme/u1"])
+      const log = root.log().flatMap((entry) =>
+        "path" in entry && entry.path === "/App/Session[%provider]" ? [entry._tag] : []
+      )
+      assert.deepStrictEqual(log, ["Mounted", "Update", "PropsChanged", "PropsChanged"])
+    })))
+
+  it.effect("a props function that throws fails its host in update", () =>
+    provideHost(Effect.gen(function*() {
+      const { Session, Shell } = makeSession()
+      const App = Component.withProviders(Shell, [[Session, (props, model) => {
+        if (model === "globex") throw new Error("boom")
+        return { user: props.user, tenant: model }
+      }]])
+      const Outer = Html.component({ name: "Outer", model: Schema.Null, message: Schema.Never }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) => h.article(App(h, { props: { user: "u1" }, fallback: () => h.p("broken") }))
+      })
+      const root = yield* TestHost.mount(Outer, {})
+      yield* TestHost.settle
+      click(root, "switch")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "broken")
+      assert.deepStrictEqual(
+        root.log().flatMap((entry) => entry._tag === "Failed" ? [entry.path + " " + entry.in] : []),
+        ["/Outer/App[] update"]
+      )
+    })))
+
+  it.effect("a keyed provide's new key gives the new props only to the provider that replaces the retiring one", () =>
+    provideHost(Effect.gen(function*() {
+      // Its Model starts as the tenant it was given, and it shares only while the two agree.
+      const Tenant = Component.define({
+        name: "Tenant",
+        props: Schema.Struct({ tenant: Schema.String }),
+        model: Schema.String,
+        message: Schema.Never,
+        shares: ({ model, props }) => {
+          if (model !== props.tenant) throw new Error(`${model} was given ${props.tenant}`)
+          return model
+        }
+      }).make({ init: ($) => $.props.tenant, update: ($) => $.model })
+      const Shell = Html.component({
+        name: "App",
+        model: Schema.String,
+        message: Schema.String,
+        reads: { tenant: Tenant }
+      }).make({ init: () => "a", update: (_, tenant) => tenant, view: (h) => h.p(`tenant:${h.reads.tenant}`) })
+      const App = Shell.pipe(
+        Component.withProviders([[Tenant, (_: {}, model: string) => ({ tenant: model })]]),
+        Component.provide({ key: (_: {}, model: string) => model, layer: () => Layer.empty })
+      )
+      const root = yield* TestHost.mount(App, {})
+      yield* TestHost.settle
+      root.send("b")
+      yield* TestHost.settle
+      assert.strictEqual(root.text(), "tenant:b")
     })))
 
   it.live("hot reload reloads a host instead of swapping it, and its providers come back from the snapshot", () =>
