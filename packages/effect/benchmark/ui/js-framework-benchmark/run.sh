@@ -51,7 +51,7 @@ for f in "${frameworks[@]}"; do
   entry="$dir/frameworks/keyed/$f"
   case $f in
     effect-ui)
-      # A tarball of packages/effect as `pnpm publish` would pack it, versioned with the commit.
+      # Benchmark the packed package; label results with its version and commit.
       (cd "$repo" && pnpm --filter effect build)
       rm -rf "$entry" && mkdir -p "$entry" && cp -r "$here/effect-ui/." "$entry/"
       (cd "$repo/packages/effect" && pnpm pack --out "$entry/effect.tgz")
@@ -59,7 +59,7 @@ for f in "${frameworks[@]}"; do
       (cd "$entry" && npm pkg set "js-framework-benchmark.frameworkVersion=$version" && npm install)
       ;;
     foldkit)
-      # The harness entry, moved to the latest Foldkit and the Effect release of the published results.
+      # Foldkit uses released Effect packages, independent of the local build.
       if ! git -C "$dir" diff --quiet -- frameworks/keyed/foldkit/package.json frameworks/keyed/foldkit/package-lock.json; then
         echo "error: unstaged changes in $entry/package.json or package-lock.json; stage, commit, or revert them before running" >&2
         exit 1

@@ -25,8 +25,6 @@ if (args.base !== undefined && args.profile !== undefined) {
   throw new Error("--base and --profile can't be combined")
 }
 const isReact = (variant) => variant.startsWith("react-")
-// With --base, each effect/ui variant also runs as "<variant>@<ref>": this benchmark against <ref>'s
-// effect.
 const variants = (args.profile?.split(":")[0] ?? args.variants).split(",")
   .flatMap((v) =>
     args.base === undefined || isReact(v) ? [v] : [v, v + "@" + args.base]
@@ -46,10 +44,8 @@ const bundleOf = (variant) =>
     ? bundles.base
     : bundles.effect
 if (args.base !== undefined) {
-  // <ref>'s package source with this checkout's entry.ts and harness.ts, so both sides run the same
-  // workload; esbuild fails if the entry uses an export <ref> lacks. effect has no runtime
-  // dependencies, so it bundles without an install. A directory per run, so that concurrent runs
-  // don't share one.
+  // Both revisions use this checkout's workload; missing base exports fail the build.
+  // Effect has no runtime dependencies, so the base needs no install.
   const dir = fs.mkdtempSync(path.join(tmpdir(), "effect-rows-base-"))
   process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }))
   execFileSync("tar", ["-x", "-C", dir], {
@@ -91,7 +87,7 @@ for (const bundle of new Set(variants.map(bundleOf))) {
   bundle.code = result.outputFiles[0].text
 }
 if (args.profile === undefined) {
-  // Every variant, the harness and server rendering, so compare a bundle only with the same bundle.
+  // Sizes include all variants, the harness and SSR. Compare the same bundle across revisions.
   for (const bundle of new Set(variants.map(bundleOf))) {
     const code = Buffer.from(bundle.code)
     console.log(
@@ -157,8 +153,7 @@ const stat = (values) => {
     sorted[0].toFixed(2) + "-" +
     sorted[sorted.length - 1].toFixed(2) + ")"
 }
-// One line's figures. With --base, a variant's figure is followed by its median's change against
-// its base twin.
+// Percentages compare each variant's median with its base median.
 const cells = (list, valuesOf) =>
   list.map((v) => {
     const cell = v + " " + stat(valuesOf(v))
@@ -203,7 +198,7 @@ if (args.profile !== undefined) {
     "scratchpad/rows-" + variant + "-" + op + ".cpuprofile"
   )
   fs.writeFileSync(file, JSON.stringify(profiles.at(-1)))
-  // The profile's line numbers are this bundle's.
+  // Keep the bundle for resolving profile line numbers.
   fs.writeFileSync(file.replace(/cpuprofile$/, "bundle.js"), bundleOf(variant).code)
   const self = new Map()
   let total = 0
