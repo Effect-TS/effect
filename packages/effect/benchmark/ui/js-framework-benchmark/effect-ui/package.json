@@ -6,9 +6,9 @@
   "type": "module",
   "js-framework-benchmark": {
     "frameworkVersion": "0.0.0",
-    "frameworkHomeURL": "https://github.com/Effect-TS/ui",
+    "frameworkHomeURL": "https://github.com/Effect-TS/effect",
     "language": "TypeScript",
-    "repoURL": "https://github.com/Effect-TS/ui"
+    "repoURL": "https://github.com/Effect-TS/effect"
   },
   "scripts": {
     "dev": "vite build --watch",
@@ -16,8 +16,7 @@
   },
   "license": "Apache-2.0",
   "dependencies": {
-    "effect/ui": "file:effect-ui-0.0.0.tgz",
-    "effect": "4.1.6"
+    "effect": "file:effect.tgz"
   },
   "devDependencies": {
     "vite": "8.3.5"
