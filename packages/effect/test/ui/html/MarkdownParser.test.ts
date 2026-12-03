@@ -707,7 +707,7 @@ describe("parseMarkdownLenient", () => {
       paragraph(text(":::"))
     ])
     expect(frontmatter).toStrictEqual(Option.none())
-    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 21])
+    expect(problems.map((problem) => problem.line)).toStrictEqual([1, 7, 9, 10, 14, 15, 15, 17, 17, 19, 19, 21])
     expect(() => parseMarkdown(source, options)).toThrowError(problems[0].message)
     expect(() => Markdown.encodeDocument(document)).not.toThrow()
   })

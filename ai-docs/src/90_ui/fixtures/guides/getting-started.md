@@ -7,7 +7,7 @@ Notes keep what you write. Open a note to edit it, and press **Save** when
 you're done.
 
 :::Callout{tone="tip"}
-Press `Ctrl+S` to save without leaving the keyboard.
+Press :Kbd[Ctrl+S] to save without leaving the keyboard.
 :::
 
 ```ts

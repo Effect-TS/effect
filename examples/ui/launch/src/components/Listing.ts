@@ -3,7 +3,7 @@ import { Code } from "#components/Code"
 import * as Preview from "#domain/Preview"
 import { type Snippet, textOf } from "#domain/Snippet"
 import type { View } from "effect/ui"
-import type { Html } from "effect/ui/html"
+import type { Html, Markdown } from "effect/ui/html"
 
 const listing = [
   "mx-auto max-w-(--column)",
@@ -42,7 +42,7 @@ export const Listing = <M>(
     readonly files: ReadonlyArray<Snippet>
     readonly example?: View.Content<M> | false | undefined
     readonly whole?: boolean | undefined
-    readonly caption?: ReadonlyArray<View.Content<M>> | undefined
+    readonly caption?: Markdown.InlineContent<M> | undefined
   }
 ) => {
   const previews = options.whole ? [] : options.files.map(previewOf)

@@ -16,7 +16,8 @@ export interface Options {
     | ((
       name: string,
       attributes: Readonly<Record<string, string>>,
-      line: number
+      line: number,
+      inline: boolean
     ) => string | undefined)
     | undefined
 }
@@ -49,8 +50,6 @@ const guidance = {
   yaml:
     "Frontmatter is not supported without a `frontmatter` schema in the Markdown options. Pass one to enable it, or keep document metadata in application code.",
   html: "Raw HTML is not part of the markdown vocabulary. Use an island directive to render custom views.",
-  textDirective:
-    "Inline directives are not supported. Use a leaf directive (`::Name`) on its own line, or a container directive (`:::Name`).",
   linkReference: "Reference-style links are not supported. Use an inline link (`[text](url)`).",
   imageReference: "Reference-style images are not supported. Use an inline image (`![alt](url)`).",
   definition: "Reference-style link definitions are not supported. Use inline links (`[text](url)`).",
@@ -90,15 +89,14 @@ const reDirective = new RegExp(
   "^(:{2,})(" + NAME + ")(?:\\[(" + LABEL + ")\\])?(" + ATTRIBUTES + ")?[ \\t]*$",
   "u"
 )
-const reTextDirective = new RegExp(
-  "^:" + NAME + "(?:\\[[^\\]\\n]*\\]|\\{[^}\\n]*\\})",
+const reInlineIsland = new RegExp("^:(" + NAME + ")(?:\\[|(" + ATTRIBUTES + "))", "u")
+const reAttributes = new RegExp("^" + ATTRIBUTES)
+const reLoneInlineIsland = new RegExp("^:(" + NAME + ")[ \\t]*(?:\\n|$)", "u")
+const reMisplacedIsland = new RegExp(
+  "^:{2,}(" + NAME + ")(?:\\[" + LABEL + "\\](?:" + ATTRIBUTES + ")?|" + ATTRIBUTES + ")",
   "u"
 )
-const reTextDirectiveSource = new RegExp(
-  "^:" + NAME + "(?:\\[" + LABEL + "\\])?(?:" + ATTRIBUTES + ")?",
-  "u"
-)
-const reLoneTextDirective = new RegExp("^:" + NAME + "[ \\t]*(?:\\n|$)", "u")
+const reWordCharacter = /[^\s\p{P}\p{S}]/u
 const reFootnoteDefinition = /^\[\^([^\]\s]+)\]:[^\n]*(?:\n|$)/
 const reDefinition =
   /^\[((?:[^\\[\]]|\\[\s\S]){1,999})\]:[ \t]*\n?[ \t]*(?:<((?:[^<>\n\\]|\\.)*)>|([^\s<][^\s]*))(?:(?:[ \t]+|[ \t]*\n[ \t]*)("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\))[ \t]*(?:\n|$)|[ \t]*(?:\n|$))/
@@ -267,6 +265,12 @@ type RawInline =
     readonly alt: string
     readonly title: Option.Option<string>
   }
+  | {
+    readonly _tag: "InlineIsland"
+    readonly name: string
+    readonly attributes: Readonly<Record<string, string>>
+    readonly content: Array<RawInline>
+  }
 
 interface Delimiter {
   readonly char: string
@@ -285,6 +289,8 @@ interface Bracket {
   readonly previousDelimiter: Delimiter | null
   readonly index: number
   readonly image: boolean
+  /** The name of an inline island whose label this bracket opens. */
+  readonly island: string | undefined
   active: boolean
   bracketAfter: boolean
 }
@@ -324,10 +330,7 @@ const tidy = (nodes: ReadonlyArray<RawInline>, keepLiteral = false): Array<RawIn
 }
 
 const emails = (node: RawInline): Array<RawInline> => {
-  if (
-    node._tag === "Emphasis" || node._tag === "Strong" ||
-    node._tag === "Strikethrough"
-  ) {
+  if ("content" in node && node._tag !== "Link") {
     return [{ ...node, content: node.content.flatMap(emails) }]
   }
   if (node._tag !== "Text" || node.literal) {
@@ -1189,6 +1192,15 @@ export const parse = (
         return
       }
       brackets = opener.previous
+      if (opener.island !== undefined) {
+        const attributes = match(reAttributes)?.[0]
+        const from = nodes.lastIndexOf(opener.node)
+        processEmphasis(opener.previousDelimiter)
+        const content = nodes.splice(from + 1)
+        nodes.pop()
+        inlineIsland(opener.island, attributes, opener.index, content)
+        return
+      }
       if (!opener.active) {
         text("]")
         return
@@ -1252,16 +1264,17 @@ export const parse = (
       }
       if (!opener.image) {
         for (let bracket = brackets; bracket !== null; bracket = bracket.previous) {
-          if (!bracket.image) {
+          if (!bracket.image && bracket.island === undefined) {
             bracket.active = false
           }
         }
       }
     }
-    const openBracket = (image: boolean) => {
-      const index = image ? pos + 1 : pos
-      pos = index + 1
-      const node = text(image ? "![" : "[")
+    const openBracket = (image: boolean, island?: string) => {
+      const index = pos
+      const opening = island === undefined ? image ? "![" : "[" : `:${island}[`
+      pos += opening.length
+      const node = text(opening)
       if (brackets !== null) {
         brackets.bracketAfter = true
       }
@@ -1269,10 +1282,30 @@ export const parse = (
         node,
         previous: brackets,
         previousDelimiter: delimiters,
-        index,
+        index: image ? index + 1 : index,
         image,
+        island,
         active: true,
         bracketAfter: false
+      }
+    }
+    // An island that fails its check keeps its source, from `start` to `pos`, as text.
+    const inlineIsland = (
+      name: string,
+      source: string | undefined,
+      start: number,
+      content: Array<RawInline>
+    ) => {
+      const line = lineAt(start)
+      const attributes = parseAttributes(source)
+      const problem = attributes === undefined
+        ? `Malformed attributes ${source} on inline island "${name}" (line ${line}). Write each attribute as name="value", separated by spaces.`
+        : options.island?.(name, attributes, line, true)
+      if (problem === undefined) {
+        nodes.push({ _tag: "InlineIsland", name, attributes: attributes ?? {}, content })
+      } else {
+        problems.push({ line, column: start, message: problem })
+        text(subject.slice(start, pos), true)
       }
     }
 
@@ -1398,6 +1431,55 @@ export const parse = (
       }
       text(value)
     }
+    const colon = () => {
+      const start = pos
+      const after = subject.slice(start)
+      const island = reInlineIsland.exec(after)
+      if (island !== null && island[2] === undefined) {
+        openBracket(false, island[1])
+        return
+      }
+      if (island !== null) {
+        pos += island[0].length
+        inlineIsland(island[1], island[2], start, [])
+        return
+      }
+      let lineStart = start
+      while (isSpaceOrTab(subject[lineStart - 1])) {
+        lineStart--
+      }
+      const lone = paragraph && (lineStart === 0 || subject[lineStart - 1] === "\n")
+        ? reLoneInlineIsland.exec(after)
+        : null
+      const misplaced = reWordCharacter.test(subject[start - 1] ?? "") ? null : reMisplacedIsland.exec(after)
+      const line = lineAt(start)
+      if (lone !== null) {
+        problems.push({
+          line,
+          column: start,
+          message: `A line holding only ":${lone[1]}" looks like a mistyped island (line ${line}). Write \`::${
+            lone[1]
+          }\` for a block island, or \`:${lone[1]}{}\` for an inline island.`
+        })
+        pos += lone[0].trimEnd().length
+        text(subject.slice(start, pos), true)
+      } else if (misplaced !== null) {
+        problems.push({
+          line,
+          column: start,
+          message: `Block island "${
+            misplaced[1]
+          }" is not on its own line (line ${line}). Block islands must be on their own line; write \`${
+            misplaced[0].replace(/^:+/, ":")
+          }\` for an inline island.`
+        })
+        pos += misplaced[0].length
+        text(misplaced[0], true)
+      } else {
+        pos++
+        text(":")
+      }
+    }
 
     while (pos < subject.length) {
       const char = subject[pos]
@@ -1439,26 +1521,11 @@ export const parse = (
           pos++
         }
         text(entity === null ? "&" : decodeEntity(entity[0]))
+      } else if (char === ":" && subject[pos - 1] !== ":") {
+        colon()
       } else if (char === ":" || char === "!") {
-        const after = subject.slice(pos)
-        let start = pos
-        while (isSpaceOrTab(subject[start - 1])) {
-          start--
-        }
-        const lineStart = start === 0 || subject[start - 1] === "\n"
-        if (
-          char === ":" && subject[pos - 1] !== ":" &&
-          (reTextDirective.test(after) ||
-            (paragraph && lineStart && reLoneTextDirective.test(after)))
-        ) {
-          report("textDirective", lineAt(pos), pos)
-          const source = reTextDirectiveSource.exec(after)![0]
-          pos += source.length
-          text(source, true)
-        } else {
-          pos++
-          text(char)
-        }
+        pos++
+        text(char)
       } else {
         string()
       }
@@ -1547,7 +1614,7 @@ export const parse = (
         const problem = block.problem ??
           (block.leaf && block.label !== undefined
             ? unsupported("leaf directive label", block.line)
-            : options.island?.(block.name, block.attributes, block.line))
+            : options.island?.(block.name, block.attributes, block.line, false))
         if (problem !== undefined) {
           problems.push({ line: block.line, column: 0, message: problem })
           return [

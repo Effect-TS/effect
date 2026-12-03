@@ -76,4 +76,27 @@ describe("Markdown.islandsFor", () => {
 
     expect<Component.Requirements<typeof Post>>().type.toBe<Clock>()
   })
+
+  it("combines block and inline islands that need different services", () => {
+    const Post = Html.component({
+      name: "Post",
+      model: Schema.Struct({}),
+      message: Schema.Never
+    }).make({
+      init: () => ({}),
+      update: ($) => $.model,
+      view: (h) =>
+        Markdown.view(h, document, {
+          islands: Markdown.islandsFor(definitions, {
+            Clock: () => clockChild,
+            Note: (h, _attributes, content) => h.aside.children(content)
+          }),
+          inlineIslands: Markdown.islandsFor({ Seen: Schema.Struct({}) }, {
+            Seen: () => trackerChild
+          })
+        })
+    })
+
+    expect<Component.Requirements<typeof Post>>().type.toBe<Clock | Tracker>()
+  })
 })

@@ -176,6 +176,23 @@ export interface Image {
 }
 
 /**
+ * An inline island: `:Name{key="value"}`, `:Name[label]` or
+ * `:Name[label]{key="value"}` inside a line. `content` is its parsed label.
+ * `view` renders it with the view registered for its name in
+ * `inlineIslands`.
+ *
+ * @stability unstable
+ * @category models
+ * @since 4.3.0
+ */
+export interface InlineIsland {
+  readonly _tag: "InlineIsland"
+  readonly name: string
+  readonly attributes: Readonly<Record<string, string>>
+  readonly content: ReadonlyArray<Inline>
+}
+
+/**
  * Any inline node.
  *
  * @stability unstable
@@ -191,6 +208,7 @@ export type Inline =
   | Strikethrough
   | Link
   | Image
+  | InlineIsland
 
 type Encoded<A> = A extends Option.Option<infer B> ? B | null
   : A extends object ? { readonly [K in keyof A]: Encoded<A[K]> }
@@ -440,6 +458,11 @@ export const Inline: Schema.Codec<Inline, InlineEncoded> = Schema.suspend(() =>
       url: Url,
       alt: Schema.String,
       title: OptionalString
+    }),
+    Schema.TaggedStruct("InlineIsland", {
+      name: Schema.String,
+      attributes: Schema.Record(Schema.String, Schema.String),
+      content: Schema.Array(Inline)
     })
   ])
 )
@@ -567,8 +590,8 @@ export type IslandDefinition = Schema.Struct<Schema.Struct.Fields> & {
 
 /**
  * Island attribute schemas by directive name. Pass one record to
- * `islandsFor`, and to the parser's `islands` option so that an unknown
- * island or attribute fails the build.
+ * `islandsFor`, and to the parser's `islands` or `inlineIslands` option
+ * so that an unknown island or attribute fails the build.
  *
  * @stability unstable
  * @category islands
@@ -697,9 +720,15 @@ export type DefaultViews = {
 
 /**
  * Renders one island. It receives the directive's attributes, its rendered
- * blocks (none for `::Name`), and the occurrence index of its name in
- * document order, which makes a child component's key unique.
- * `undefined` renders nothing.
+ * content (the blocks of a `:::Name` container, the label of an inline
+ * island, and nothing for `::Name`), and the occurrence index of its name
+ * in document order, counted across block and inline islands, which makes a
+ * child component's key unique. `undefined` renders nothing.
+ *
+ * **Gotchas**
+ *
+ * An inline island inside link text renders inside the `a`. A view that
+ * returns a link or another interactive element there makes invalid HTML.
  *
  * @stability unstable
  * @category islands
@@ -708,7 +737,7 @@ export type DefaultViews = {
 export type IslandView<Msg, R = never> = (
   h: Html.H<Msg>,
   attributes: Readonly<Record<string, string>>,
-  content: ReadonlyArray<View.Content<Msg, R>>,
+  content: InlineContent<Msg, R>,
   occurrenceIndex: number
 ) => View.Content<Msg, R> | undefined
 
@@ -725,16 +754,23 @@ export type Islands<Msg, R = never> = Readonly<
 
 /**
  * Overrides for `view` and `viewBlocks`. A node without an override
- * renders with `defaultViews`, and an island without a view renders
- * nothing and warns once per name.
+ * renders with `defaultViews`. `islands` renders block islands and
+ * `inlineIslands` inline ones; build either with `islandsFor`. An island
+ * without a view renders nothing and warns once per name.
+ *
+ * **Details**
+ *
+ * `InlineR` is the services the inline island views need, kept apart from
+ * `R` so that the two records can need different services.
  *
  * @stability unstable
  * @category views
  * @since 4.2.0
  */
-export interface ViewConfig<Msg, R = never> {
+export interface ViewConfig<Msg, R = never, InlineR = R> {
   readonly views?: Partial<Views<Msg, R>> | undefined
   readonly islands?: Islands<Msg, R> | undefined
+  readonly inlineIslands?: Islands<Msg, InlineR> | undefined
 }
 
 const textAlign = {
@@ -826,8 +862,9 @@ export type IslandRequirements<ViewsByName> = {
  *
  * **Details**
  *
- * Pass the same definitions to the parser's `islands` option, so that bad
- * attributes fail the build before they reach this decode.
+ * Pass the same definitions to the parser's `islands` or `inlineIslands`
+ * option, so that bad attributes fail the build before they reach this
+ * decode.
  *
  * @stability unstable
  * @category islands
@@ -840,7 +877,7 @@ export const islandsFor = <
     readonly [Name in keyof Definitions]: (
       h: Html.H<Msg>,
       attributes: Definitions[Name]["Type"],
-      content: ReadonlyArray<View.Content<Msg>>,
+      content: InlineContent<Msg>,
       occurrenceIndex: number
     ) => View.Content<Msg, any>
   }
@@ -855,7 +892,7 @@ export const islandsFor = <
     const render = views[name] as unknown as (
       h: Html.H<Msg>,
       attributes: unknown,
-      content: ReadonlyArray<View.Content<Msg, R>>,
+      content: InlineContent<Msg, R>,
       occurrenceIndex: number
     ) => View.Content<Msg, R>
     islands[name] = (h, attributes, content, occurrenceIndex) => {
@@ -882,21 +919,41 @@ export const islandsFor = <
  * @category views
  * @since 4.2.0
  */
-export const viewBlocks = <Msg, R = never>(
+export const viewBlocks = <Msg, R = never, InlineR = never>(
   h: Html.H<Msg>,
   document: Document,
-  config: ViewConfig<Msg, R> = {}
-): Array<View.Content<Msg, R>> => {
+  config: ViewConfig<Msg, R, InlineR> = {}
+): Array<View.Content<Msg, R | InlineR>> => {
   const views: Views<Msg, R> = { ...defaultViews, ...config.views }
-  const islands = config.islands ?? {}
+  // Services are only tracked in the result type, so the inline island views
+  // can render as if they needed `R`.
+  const inlineIslands = config.inlineIslands as Islands<Msg, any> | undefined
   const occurrences = new Map<string, number>()
   const nextOccurrence = (key: string): number => {
     const index = occurrences.get(key) ?? 0
     occurrences.set(key, index + 1)
     return index
   }
-  const inlines = (nodes: ReadonlyArray<Inline>): InlineContent<Msg, R> => nodes.map(inline)
-  const inline = (node: Inline): View.Content<Msg, R> | string => {
+  const island = (
+    node: Island | InlineIsland,
+    islands: Islands<Msg, R> | undefined,
+    option: "islands" | "inlineIslands",
+    content: () => InlineContent<Msg, R>
+  ): View.Content<Msg, R> | undefined => {
+    const occurrenceIndex = nextOccurrence(`Island:${node.name}`)
+    const view = islands !== undefined && Object.hasOwn(islands, node.name) ? islands[node.name] : undefined
+    if (view === undefined) {
+      warnOnce(
+        `${option}:${node.name}`,
+        () =>
+          `[effect/ui/html/Markdown] No island view registered for "${node.name}", so it renders nothing. Add it to the ${option} passed to Markdown.view.`
+      )
+      return undefined
+    }
+    return view(h, node.attributes, content(), occurrenceIndex)
+  }
+  const inlines = (nodes: ReadonlyArray<Inline>): InlineContent<Msg, R> => nodes.flatMap((node) => inline(node) ?? [])
+  const inline = (node: Inline): View.Content<Msg, R> | string | undefined => {
     switch (node._tag) {
       case "Text":
         return views.Text(h, node)
@@ -914,6 +971,8 @@ export const viewBlocks = <Msg, R = never>(
         return views.Link(h, node, inlines(node.content))
       case "Image":
         return views.Image(h, node)
+      case "InlineIsland":
+        return island(node, inlineIslands, "inlineIslands", () => inlines(node.content))
     }
   }
   const row = (table: Table, tableRow: TableRow, isHeader: boolean) =>
@@ -957,21 +1016,8 @@ export const viewBlocks = <Msg, R = never>(
           row(node, node.headerRow, true),
           node.bodyRows.map((body) => row(node, body, false))
         )
-      case "Island": {
-        const occurrenceIndex = nextOccurrence(`Island:${node.name}`)
-        const island = Object.hasOwn(islands, node.name)
-          ? islands[node.name]
-          : undefined
-        if (island === undefined) {
-          warnOnce(
-            `missing:${node.name}`,
-            () =>
-              `[effect/ui/html/Markdown] No island view registered for "${node.name}", so it renders nothing. Add it to the islands passed to Markdown.view.`
-          )
-          return undefined
-        }
-        return island(h, node.attributes, blocks(node.blocks), occurrenceIndex)
-      }
+      case "Island":
+        return island(node, config.islands, "islands", () => blocks(node.blocks))
     }
   }
   return blocks(document.blocks)
@@ -979,15 +1025,17 @@ export const viewBlocks = <Msg, R = never>(
 
 /**
  * Renders a document in a `div`. Every node renders with `defaultViews`
- * unless `config.views` overrides it, and every island with its view in
- * `config.islands`.
+ * unless `config.views` overrides it, every block island with its view in
+ * `config.islands`, and every inline island with its view in
+ * `config.inlineIslands`.
  *
  * @stability unstable
  * @category views
  * @since 4.2.0
  */
-export const view = <Msg, R = never>(
+export const view = <Msg, R = never, InlineR = never>(
   h: Html.H<Msg>,
   document: Document,
-  config?: ViewConfig<Msg, R>
-): Html.Element<Msg, R, Html.EventsOf<"div">, HTMLDivElement, "div"> => h.div.children(viewBlocks(h, document, config))
+  config?: ViewConfig<Msg, R, InlineR>
+): Html.Element<Msg, R | InlineR, Html.EventsOf<"div">, HTMLDivElement, "div"> =>
+  h.div.children(viewBlocks(h, document, config))

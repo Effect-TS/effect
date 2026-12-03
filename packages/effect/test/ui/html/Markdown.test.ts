@@ -232,7 +232,7 @@ it.layer(TestHost.layer())("view", (it) => {
       const warn = yield* spyWarn
       const definitions = { Tip: Schema.Struct({ text: Schema.String }) }
       const received: Array<number> = []
-      const tip = Markdown.islandsFor(definitions, {
+      const tip: Markdown.Islands<never> = Markdown.islandsFor(definitions, {
         Tip: (h, { text }, content, occurrenceIndex) => {
           received.push(occurrenceIndex)
           return h.abbr.attr("title", text).children(content)

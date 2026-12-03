@@ -29,7 +29,7 @@ import { NoteActivity } from "../fixtures/notes/components/NoteActivity.ts"
 //
 // An unmatched file with a frontmatter block fails the build. Files without
 // a block export `frontmatter = undefined`, even when a rule selects them.
-import { GuideIslands } from "./fixtures/guides.ts"
+import { GuideInlineIslands, GuideIslands } from "./fixtures/guides.ts"
 
 export const GuidePageNoDeps = Html.component({
   name: "GuidePage",
@@ -65,6 +65,11 @@ export const GuidePageNoDeps = Html.component({
               props: { noteId: note },
               fallback: (result) => h.p(AsyncResult.isInitial(result) ? "Loading activity…" : "No activity.")
             })
+        }),
+        // Inline islands use the same `islandsFor`. `content` is the rendered
+        // label, which may contain Markdown such as `:Kbd[**Shift**]`.
+        inlineIslands: Markdown.islandsFor(GuideInlineIslands, {
+          Kbd: (h, _attributes, content) => h.kbd.children(content)
         })
       })
     )
@@ -76,7 +81,7 @@ export const GuidePage = GuidePageNoDeps.pipe(
 )
 
 // Markdown only known at runtime, such as a note's body, goes through the same
-// parser with `MarkdownParser.parseMarkdown(body, { islands: GuideIslands })`
+// parser with `MarkdownParser.parseMarkdown(body, { islands: GuideIslands, inlineIslands: GuideInlineIslands })`
 // on the server or in the browser. It throws a `ParseError`, so wrap it in
 // `Effect.try` where users write the source.
 //
