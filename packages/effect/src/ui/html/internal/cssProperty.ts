@@ -10,9 +10,8 @@ export const cssProperty = (name: string): string =>
       .replace(/^(webkit|moz|ms)-/, "-$1-")
 
 /**
- * Only identifier characters and CSS escapes, so a name can't end itself or
- * its declaration. A hex escape takes all of its up to six digits and one CSS
- * whitespace terminator (CRLF counts as one), so each name has a single parse.
+ * Keeps names within one declaration. Hex escape boundaries prevent ambiguous
+ * matches; CRLF counts as one whitespace terminator.
  *
  * @internal
  */
