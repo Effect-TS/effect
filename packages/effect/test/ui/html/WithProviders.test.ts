@@ -3,6 +3,9 @@ import { assert, describe, it } from "@effect/vitest"
 import { Context, Deferred, Effect, Fiber, Layer, Schema, SchemaGetter } from "effect"
 import { Command, Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
+import * as Kernel from "effect/ui/internal/kernel"
+import * as runtime from "effect/ui/internal/runtime"
+import * as sharedRun from "effect/ui/internal/sharedRun"
 import { Locator, Story, TestHost } from "effect/ui/testing"
 
 const tick = Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 30)))
@@ -382,6 +385,24 @@ describe("Component.withProviders", () => {
       yield* tick
       assert.strictEqual(app.textContent, "outer:12:24 inner:21:24 ")
     }).pipe(Effect.scoped))
+  // The public lifecycle closes a host's providers together, so this closes one by hand.
+  it.effect("closing one of a host's providers leaves the others its readers' owners", () =>
+    provideHost(Effect.gen(function*() {
+      const owner = (name: string) =>
+        Component.define({ name, model: Schema.Number, message: Schema.Never, shares: ({ model }) => model })
+          .make({ init: () => 1, update: ($) => $.model })
+      const Second = owner("Second")
+      const App = Html.component({ name: "App", model: Schema.Null, message: Schema.Never })
+        .make({ init: () => null, update: ($) => $.model, view: (h) => h.p("app") })
+        .pipe(Component.withProviders([owner("First"), Second]))
+      const testHost = yield* TestHost.TestHost
+      const root = yield* runtime.mount(App, {}, testHost.host.createElement("#app", {}))
+      const host = root.instance as unknown as Kernel.Instance
+      yield* TestHost.settle
+      Kernel.close(host.hosted![0]!)
+      assert.deepStrictEqual(sharedRun.peek(host, Second.definition as never), { value: 1 })
+    })))
+
   it.effect("starts the providers of a later call first, and throws for two with one name", () =>
     provideHost(Effect.gen(function*() {
       const owner = (name: string) =>

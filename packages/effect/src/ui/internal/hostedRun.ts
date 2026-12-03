@@ -53,9 +53,9 @@ const start = (host: Inst, hosts: Host["hosts"]): void => {
       new Kernel.Rec(childView.make(provider as never, options as never, hosting), undefined, undefined, host),
       provider,
       host.env,
-      hostedPath(host.path, provider.definition.name)
+      hostedPath(host.path, provider.definition.name),
+      host.path
     )
-    child.scope = host.path
     // Its readers are the host's to replace, so a provider that fails takes the host with it.
     if (child.closed) return fail(host, child)
     hosted.push(child)
