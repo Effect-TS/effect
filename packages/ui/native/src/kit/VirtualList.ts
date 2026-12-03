@@ -792,6 +792,22 @@ export const VirtualList = Native.component({
         }))
     })
 
+    // Past every rendered row, native anchoring takes the next view, which a
+    // new window moves or deletes, and Android reads a recycled view at 0.
+    // This one spans the content from its start, so it stays in place.
+    const extent = View.toNode(
+      new Native.ViewElement<never, never, Native.ViewEvents, "view">("view")
+        .key("virtual-list:extent")
+        .style({
+          position: "absolute",
+          [horizontal ? "left" : "top"]: 0,
+          [horizontal ? "right" : "bottom"]: 0,
+          pointerEvents: "none"
+        })
+    )
+    const after = spacer("after", plan.after)
+    const end = anchored ? [extent, after] : [after]
+
     const withSpacers = <Msg, R>(
       children: ReadonlyArray<View.Node<Msg, R>>,
       owner: View.Owner | undefined
@@ -810,14 +826,9 @@ export const VirtualList = Native.component({
           k++
         }
         out.push(child)
-        // Keyed by the last row: past every row, native anchors on the first
-        // view that ends after the offset, and a new window would move this
-        // one by about the distance scrolled.
-        if (item && k === plan.items.length) {
-          out.push(spacer("after:" + plan.items[k - 1], plan.after))
-        }
+        if (item && k === plan.items.length) out.push(...end)
       }
-      if (k === 0) out.push(before, spacer("after", plan.after))
+      if (k === 0) out.push(before, ...end)
       return out
     }
 
