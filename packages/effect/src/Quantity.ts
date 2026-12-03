@@ -497,6 +497,7 @@ const uncheckedUnit = <D extends Exponents>(dimension: Dimension.Dimension<D>, s
   let units = slot[internal.unitsSlot]
   const cached = units?.get(scale)
   if (cached !== undefined) return cached as any
+  checkScale(scale)
   const self = new UnitImpl(dimension, scale, bigOne, bigOne)
   if (units === undefined) units = slot[internal.unitsSlot] = new Map()
   if (units.size < unitLimit) units.set(scale, self)
@@ -576,6 +577,9 @@ const factoredUnit = <D extends Exponents>(
     }
   }
   if (numerator === bigOne && denominator === bigOne) return uncheckedUnit(dimension, scale)
+  checkScale(scale)
+  // A fraction is written whole, its power of ten multiplied in (`5/18`): its digits are bounded with the factor's
+  if (denominator !== bigOne) checkFactorBits(bitLength(numerator) + bitLength(denominator) + Math.abs(scale) * 4)
   const key = `${scale}:${numerator}/${denominator}`
   const slot = dimension as unknown as { [internal.unitsSlot]: Map<number | string, UnitImpl> | undefined }
   let units = slot[internal.unitsSlot]
@@ -1168,8 +1172,8 @@ const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
         }
         unit = factor!
       } else {
-        if (!Number.isSafeInteger(scale)) {
-          fail(`the power of ten of ${quoted} must be a safe integer, received ${scale}`)
+        if (!Number.isSafeInteger(scale) || Math.abs(scale) > maximumExponent) {
+          fail(`the power of ten of ${quoted} must be an integer within ±${maximumExponent}, received ${scale}`)
         }
         unit = uncheckedUnit(dimension, scale)
       }

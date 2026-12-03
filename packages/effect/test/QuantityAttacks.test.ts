@@ -436,3 +436,31 @@ describe("Quantity under attack, round 11", () => {
     assertTrue(quantityError(() => Quantity.multiplyUnit(huge, m)))
   })
 })
+
+describe("Quantity under attack, round 12", () => {
+  const m = Quantity.makeUnit(Dimension.make("m"))
+  const quantityError = (f: () => unknown): boolean => {
+    try {
+      f()
+      return false
+    } catch (e) {
+      return Quantity.isQuantityError(e)
+    }
+  }
+  it("defined units keep their scale within ±2^50", () => {
+    const scale = Quantity.toScale(2 ** 50)
+    if (!Quantity.isDefined(scale)) throw new Error("2^50 is a scale")
+    const edge = Quantity.makeUnit(Dimension.make("m"), scale)
+    assertTrue(quantityError(() => Quantity.defineUnit(Quantity.make(BigDecimal.make(1n, -(2 ** 50)), edge))))
+  })
+  it("vocabulary scales stay within ±2^50", () => {
+    assertTrue(Result.isFailure(Quantity.makeVocabulary({ m: { a: 2 ** 51 } })))
+  })
+  it("a fraction's power of ten is bounded with its digits, so it is written at once", () => {
+    const third = Quantity.defineUnit(Quantity.make(BigDecimal.make(3n, 1_000_000), m))
+    if (!Quantity.isDefined(third)) throw new Error("3e-1000000 m defines a unit")
+    const start = performance.now()
+    assertTrue(quantityError(() => Quantity.invertUnit(third)))
+    assertTrue(performance.now() - start < 1000)
+  })
+})
