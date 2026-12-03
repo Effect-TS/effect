@@ -106,9 +106,8 @@ const pattern = (
   }, message]
 }
 
-// Each pattern stops at the first dot after a character, so a rejection does
-// not retry every dot and runs in linear time. The optional protocol needs no
-// pattern of its own: it is part of the text before the dot.
+// EMAIL and PERMISSIVE_URL exclude dots from the repeated prefix so rejection
+// cannot retry each dot as the separator and take quadratic time.
 const EMAIL = /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/
 const STRICT_URL = /^https?:\/\/.+/
 const PERMISSIVE_URL = /^\S[^\s.]*\.\S+$/
