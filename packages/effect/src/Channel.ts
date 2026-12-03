@@ -1802,7 +1802,12 @@ export const pullIntoWritableStream = <A, IE, E>(options: {
             { discard: true }
           )
         ),
-        Effect.forever({ disableYield: true })
+        Effect.forever({ disableYield: true }),
+        // Fail on a destination error even while an upstream pull is pending.
+        Effect.raceFirst(Effect.andThen(
+          Effect.tryPromise({ try: () => writer.closed, catch: options.onError }),
+          Effect.never
+        ))
       )
       const withClose = options.closeOnDone !== false
         ? Pull.catchDone(loop, (done) =>
