@@ -395,7 +395,7 @@ const attempt = (
   )
 
 // One run of a test, in a scope of its own: its services, then the layer and
-// the `each` hooks of the suites above it and its own, the outermost first,
+// the `each` hooks of the suites above it, the outermost first,
 // and its body within its timeout; then the `after` of its hooks, however it
 // ended, before its layers are released
 const runOnce = (
@@ -631,7 +631,7 @@ const makeDynamic = (spec: Test.Dynamic<any>, at: Position): Effect.Effect<void,
 // `after` has run. When a `before` fails, the tests beneath fail with its
 // cause without running; when an `after` fails, the suite fails.
 const runAll = (
-  hooks: ReadonlyArray<Test.Hook>,
+  hooks: ReadonlyArray<Test.Hook<any>>,
   at: Position,
   walk: (at: Position) => Effect.Effect<void, never, any>
 ): Effect.Effect<void, never, any> => {

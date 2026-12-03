@@ -43,7 +43,7 @@ import * as TestSettings from "./TestSettings.ts"
 
 const TypeId = "~effect/testing/Test/Spec"
 
-const ItemTypeId = "~effect/testing/Test/Item"
+const HookTypeId = "~effect/testing/Test/Hook"
 
 const RegisteredTypeId = "~effect/testing/Test/Registered"
 
@@ -53,7 +53,7 @@ const RegisteredTypeId = "~effect/testing/Test/Registered"
 
 /**
  * What a suite or a test says about the tests it holds: its settings, tags
- * and layer, from its options, and its hooks.
+ * and layer, from its options, and, for a suite, its hooks.
  *
  * **Details**
  *
@@ -72,11 +72,12 @@ export interface Config {
   readonly concurrency: Types.Concurrency | undefined
   readonly tags: ReadonlyArray<string>
   readonly layer: Layer.Layer<any, any, any> | undefined
-  readonly hooks: ReadonlyArray<Hook>
+  readonly hooks: ReadonlyArray<Hook<any>>
 }
 
 /**
- * What runs around the tests beneath a suite or test.
+ * What runs around the tests of a suite, as a value ({@link beforeEach},
+ * {@link aroundAll}, …), which a suite takes among its children.
  *
  * **Details**
  *
@@ -85,18 +86,48 @@ export interface Config {
  * - `All`: `before` runs once before the tests of a suite and `after` once
  *   they have all run ({@link aroundAll}).
  *
- * When `before` fails, the tests it is before fail without running; when
- * `after` fails, the test fails, or for `All` the suite.
+ * A hook applies to every test of the suite whose list or block it is in,
+ * wherever it is in it, and needs what that suite's layer provides. When
+ * `before` fails, the tests it is before fail without running; when `after`
+ * fails, the test fails, or for `All` the suite.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface Hook {
+export interface Hook<out R = never> {
+  readonly [HookTypeId]: { readonly _R: Types.Covariant<R> }
   readonly _tag: "Each" | "All"
   readonly before: Effect.Effect<unknown, unknown, any>
   readonly after: Effect.Effect<unknown, unknown, any>
+  [Symbol.iterator](): Iterator<Hook<R>, void>
 }
+
+/**
+ * Companion namespace for {@link Hook}.
+ *
+ * @stability unstable
+ * @since 4.1.8
+ */
+export declare namespace Hook {
+  /**
+   * The services a hook needs.
+   *
+   * @stability unstable
+   * @category utility types
+   * @since 4.1.8
+   */
+  export type Services<H> = H extends Hook<infer R> ? R : never
+}
+
+/**
+ * Checks whether a value is a {@link Hook}.
+ *
+ * @stability unstable
+ * @category guards
+ * @since 4.1.8
+ */
+export const isHook = (u: unknown): u is Hook<unknown> => Predicate.hasProperty(u, HookTypeId)
 
 const emptyConfig: Config = {
   settings: {},
@@ -337,131 +368,78 @@ const SpecProto = {
 const make = <S extends Spec<any>>(fields: Omit<S, keyof Spec.Proto<any>> & { readonly config: Config }): S =>
   Object.assign(Object.create(SpecProto), fields)
 
-// The same spec with its configuration changed by `f`
-const withConfig = <S extends Spec<any>>(self: S, f: (config: Config) => Config): S =>
-  Object.assign(Object.create(SpecProto), self, { config: f(self.config) })
-
 // -----------------------------------------------------------------------------
-// Items: configuration a pipe applies and a block yields
+// Children
 // -----------------------------------------------------------------------------
 
 /**
- * A hook of a suite or a test, as a value ({@link beforeEach},
- * {@link aroundAll}, …).
- *
- * **Details**
- *
- * An item is applied with `pipe`, to the spec it is piped onto, or yielded
- * in a block of {@link suite} or {@link register}, to that suite, wherever it
- * is yielded. It adds the services it needs (`RReq`).
+ * What a suite holds: specs, and hooks, which apply to all of its tests.
  *
  * @stability unstable
  * @category models
  * @since 4.1.8
  */
-export interface Item<out RReq = never> {
-  <R>(self: Spec<R>): Spec<R | RReq>
-  readonly [ItemTypeId]: { readonly _R: Types.Covariant<RReq> }
-  [Symbol.iterator](): Iterator<Item<RReq>, void>
-}
+export type Child<R = never> = Spec<R> | Hook<R>
 
 /**
- * Companion namespace for {@link Item}.
+ * Companion namespace for {@link Child}.
  *
  * @stability unstable
  * @since 4.1.8
  */
-export declare namespace Item {
+export declare namespace Child {
   /**
-   * The services an item needs.
+   * A constraint matching any child.
    *
    * @stability unstable
    * @category utility types
    * @since 4.1.8
    */
-  export type Services<I> = I extends Item<infer R> ? R : never
-}
+  export type Any = Child<any>
 
-const isItem = (u: unknown): u is Item<unknown> => Predicate.hasProperty(u, ItemTypeId)
-
-// What each item does to the configuration it is applied to
-const updates = new WeakMap<Item<any>, (config: Config) => Config>()
-
-const makeItem = <RReq = never>(update: (config: Config) => Config): Item<RReq> => {
-  const item = ((self: Spec<any>) => withConfig(self, update)) as unknown as Item<RReq>
-  updates.set(item, update)
-  return Object.assign(item, {
-    [ItemTypeId]: { _R: identity },
-    [Symbol.iterator]() {
-      return new SingleShotGen(item)
-    }
-  })
-}
-
-const hook = <RReq>(hook: Hook): Item<RReq> => makeItem((config) => ({ ...config, hooks: [...config.hooks, hook] }))
-
-// -----------------------------------------------------------------------------
-// Blocks
-// -----------------------------------------------------------------------------
-
-/**
- * Companion namespace for the blocks of {@link suite} and {@link register}.
- *
- * @stability unstable
- * @since 4.1.8
- */
-export declare namespace Block {
   /**
-   * What a block can yield: specs and items.
+   * The services of children.
    *
    * @stability unstable
    * @category utility types
    * @since 4.1.8
    */
-  export type Yieldable = Spec.Any | Item<any>
-
-  /**
-   * The services of what a block yields.
-   *
-   * @stability unstable
-   * @category utility types
-   * @since 4.1.8
-   */
-  export type Services<Y> = Spec.Services<Y> | Item.Services<Y>
+  export type Services<C> = Spec.Services<C> | Hook.Services<C>
 }
 
-type Children = ReadonlyArray<Spec.Any> | (() => Generator<Block.Yieldable, void, never>)
+type Children = ReadonlyArray<Child.Any> | (() => Generator<Child.Any, void, never>)
 
-// The specs of a list or of a block, run to its end, and the configuration
-// the items it yielded apply, in order
+// The specs and the hooks of a list or of a block, run to its end, in order
 const childrenOf = (
   caller: string,
   children: Children
-): { readonly specs: ReadonlyArray<Spec.Any>; readonly update: (config: Config) => Config } => {
-  if (typeof children !== "function") return { specs: children, update: identity }
+): { readonly specs: ReadonlyArray<Spec.Any>; readonly hooks: ReadonlyArray<Hook<any>> } => {
   const specs: Array<Spec.Any> = []
-  const updated: Array<(config: Config) => Config> = []
-  const iterator = children()
-  let state = iterator.next()
-  while (!state.done) {
-    const value: unknown = state.value
-    if (isSpec(value)) {
-      specs.push(value)
-      state = iterator.next(value as never)
-    } else if (isItem(value)) {
-      updated.push(updates.get(value)!)
-      state = iterator.next()
-    } else {
+  const hooks: Array<Hook<any>> = []
+  const add = (value: unknown) => {
+    if (isSpec(value)) specs.push(value)
+    else if (isHook(value)) hooks.push(value)
+    else {
       throw new TypeError(
-        `${caller}: a block yields specs and items only, but it yielded ${Inspectable.toStringUnknown(value)}`
+        `${caller}: a suite holds specs and hooks only, but it was given ${Inspectable.toStringUnknown(value)}`
       )
     }
   }
-  return { specs, update: (config) => updated.reduce((config, update) => update(config), config) }
+  if (typeof children !== "function") {
+    children.forEach(add)
+    return { specs, hooks }
+  }
+  const iterator = children()
+  let state = iterator.next()
+  while (!state.done) {
+    add(state.value)
+    state = iterator.next(state.value as never)
+  }
+  return { specs, hooks }
 }
 
 const makeSuite = (options: Options<any, any, any>, children: Children): Suite<any> => {
-  const { specs, update } = childrenOf(
+  const { hooks, specs } = childrenOf(
     options.label === undefined ? "Test.suite" : `Test.suite("${options.label}")`,
     children
   )
@@ -469,7 +447,7 @@ const makeSuite = (options: Options<any, any, any>, children: Children): Suite<a
     _tag: "Suite",
     label: options.label,
     children: specs,
-    config: update(configure(emptyConfig, options))
+    config: { ...configure(emptyConfig, options), hooks }
   })
 }
 
@@ -577,8 +555,8 @@ export const fn =
  * @since 4.1.8
  */
 export interface SuiteBody<ROut = never, RIn = never> {
-  <const S extends ReadonlyArray<Spec.Any>>(children: S): Spec<Provided<Spec.Services<S[number]>, ROut, RIn>>
-  <Y extends Block.Yieldable>(block: () => Generator<Y, void, never>): Spec<Provided<Block.Services<Y>, ROut, RIn>>
+  <const S extends ReadonlyArray<Child.Any>>(children: S): Spec<Provided<Child.Services<S[number]>, ROut, RIn>>
+  <Y extends Child.Any>(block: () => Generator<Y, void, never>): Spec<Provided<Child.Services<Y>, ROut, RIn>>
 }
 
 /**
@@ -587,9 +565,11 @@ export interface SuiteBody<ROut = never, RIn = never> {
  *
  * **Details**
  *
- * A block is a generator function that yields the suite's specs, in order,
- * and its hooks ({@link beforeEach}, {@link aroundAll}, …), which apply to
- * the whole suite wherever they are yielded. It runs once, when the suite is
+ * A list or a block holds the suite's specs, in order, and its hooks
+ * ({@link beforeEach}, {@link aroundAll}, …), which apply to every test of
+ * the suite wherever they are in it. A hook needs what the specs need, which
+ * the layer of the options provides. A block is a generator function that
+ * yields them. It runs once, when the suite is
  * built, so the suite is known then, as a list is: values its tests share are
  * its locals, and loops yield a test for each input. It cannot yield an
  * `Effect`: a suite that needs one to make its tests is {@link dynamic}.
@@ -603,6 +583,7 @@ export interface SuiteBody<ROut = never, RIn = never> {
  * const inputs = [1, 2, 3]
  *
  * Test.suite("math")([
+ *   Test.beforeEach(Effect.log("starting")),
  *   Test.test("adds")(Effect.void),
  *   ...inputs.map((input) => Test.test(`doubles ${input}`)(Effect.void))
  * ])
@@ -621,8 +602,8 @@ export interface SuiteBody<ROut = never, RIn = never> {
  * @since 4.1.8
  */
 export const suite: {
-  <const S extends ReadonlyArray<Spec.Any>>(children: S): Spec<Spec.Services<S[number]>>
-  <Y extends Block.Yieldable>(block: () => Generator<Y, void, never>): Spec<Block.Services<Y>>
+  <const S extends ReadonlyArray<Child.Any>>(children: S): Spec<Child.Services<S[number]>>
+  <Y extends Child.Any>(block: () => Generator<Y, void, never>): Spec<Child.Services<Y>>
   <ROut = never, E = never, RIn = never>(labelOrOptions: string | Options<ROut, E, RIn>): SuiteBody<ROut, RIn>
 } = (arg: Children | string | Options<any, any, any>): any =>
   typeof arg === "function" || Array.isArray(arg)
@@ -649,7 +630,7 @@ export interface Registered extends Suite<never> {
  * @since 4.1.8
  */
 export interface RegisterBody<ROut = never> {
-  <Y extends Spec<ROut> | Item<ROut>>(block: () => Generator<Y, void, never>): Registered
+  <Y extends Child<ROut>>(block: () => Generator<Y, void, never>): Registered
 }
 
 /**
@@ -685,22 +666,22 @@ export interface RegisterBody<ROut = never> {
  * @since 4.1.8
  */
 export const register: {
-  <Y extends Spec<never> | Item<never>>(block: () => Generator<Y, void, never>): Registered
+  <Y extends Child<never>>(block: () => Generator<Y, void, never>): Registered
   <ROut = never, E = never>(options: Omit<Options<ROut, E, never>, "label">): RegisterBody<ROut>
-} = (arg: (() => Generator<Block.Yieldable, void, never>) | Options<any, any, any>): any => {
-  const build = (options: Options<any, any, any>, block: () => Generator<Block.Yieldable, void, never>): Registered => {
-    const { specs, update } = childrenOf("Test.register", block)
+} = (arg: (() => Generator<Child.Any, void, never>) | Options<any, any, any>): any => {
+  const build = (options: Options<any, any, any>, block: () => Generator<Child.Any, void, never>): Registered => {
+    const { hooks, specs } = childrenOf("Test.register", block)
     return make<Registered>({
       _tag: "Suite",
       label: undefined,
       children: specs,
-      config: update(configure(emptyConfig, options)),
+      config: { ...configure(emptyConfig, options), hooks },
       [RegisteredTypeId]: RegisteredTypeId
     })
   }
   return typeof arg === "function" ?
     build({}, arg) :
-    (block: () => Generator<Block.Yieldable, void, never>) => build({ ...arg, label: undefined }, block)
+    (block: () => Generator<Child.Any, void, never>) => build({ ...arg, label: undefined }, block)
 }
 
 /**
@@ -876,17 +857,29 @@ export type HookServices<H> = Exclude<
 const hookEffect = (body: HookBody): Effect.Effect<unknown, unknown, any> =>
   typeof body === "function" ? Effect.gen(body) : body
 
+const HookProto = {
+  [HookTypeId]: { _R: identity },
+  [Symbol.iterator](this: Hook<unknown>) {
+    return new SingleShotGen(this)
+  }
+}
+
+const makeHook = <R>(_tag: Hook["_tag"], before: HookBody, after: HookBody): Hook<R> =>
+  Object.assign(Object.create(HookProto), { _tag, before: hookEffect(before), after: hookEffect(after) })
+
 /**
- * Runs `before` before every run of each test beneath and `after` once it
- * ends, however it ends. Each is an `Effect` or a generator function.
+ * Runs `before` before every run of each test of the suite it is in and
+ * `after` once it ends, however it ends. Each is an `Effect` or a generator
+ * function.
  *
  * **Details**
  *
- * When `before` fails, the test fails without running; when `after` fails,
- * the test fails, with the failure of its body too when it failed. Hooks run
- * after the layer of the suite or test they are on, the outermost first, and
- * in the order they were given; `after` runs in the reverse order, before the
- * layers are released.
+ * They run in the test's scope, with its services and its instance of the
+ * layers. When `before` fails, the test fails without running; when `after`
+ * fails, the test fails, with the failure of its body too when it failed.
+ * Hooks run after the layer of the suite they are in, the outermost suite's
+ * first, and in the order they were given; `after` runs in the reverse
+ * order, before the layers are released.
  *
  * @stability unstable
  * @category hooks
@@ -895,21 +888,20 @@ const hookEffect = (body: HookBody): Effect.Effect<unknown, unknown, any> =>
 export const aroundEach = <Before extends HookBody, After extends HookBody>(
   before: Before,
   after: After
-): Item<HookServices<Before> | HookServices<After>> =>
-  hook({ _tag: "Each", before: hookEffect(before), after: hookEffect(after) })
+): Hook<HookServices<Before> | HookServices<After>> => makeHook("Each", before, after)
 
 /**
- * Runs `effect` before every run of each test beneath ({@link aroundEach}).
+ * Runs `effect` before every run of each test of the suite it is in ({@link aroundEach}).
  * When it fails, the test fails without running.
  *
  * @stability unstable
  * @category hooks
  * @since 4.1.8
  */
-export const beforeEach = <H extends HookBody>(body: H): Item<HookServices<H>> => aroundEach(body, Effect.void)
+export const beforeEach = <H extends HookBody>(body: H): Hook<HookServices<H>> => aroundEach(body, Effect.void)
 
 /**
- * Runs `effect` after every run of each test beneath, however it ends
+ * Runs `effect` after every run of each test of the suite it is in, however it ends
  * ({@link aroundEach}). When it fails, the test fails: it can check what the
  * test left behind.
  *
@@ -933,10 +925,10 @@ export const beforeEach = <H extends HookBody>(body: H): Item<HookServices<H>> =
  * @category hooks
  * @since 4.1.8
  */
-export const afterEach = <H extends HookBody>(body: H): Item<HookServices<H>> => aroundEach(Effect.void, body)
+export const afterEach = <H extends HookBody>(body: H): Hook<HookServices<H>> => aroundEach(Effect.void, body)
 
 /**
- * Runs `before` once before the tests of the suite it is on, and `after`
+ * Runs `before` once before the tests of the suite it is in, and `after`
  * once they have all run, however they ended. Each is an `Effect` or a
  * generator function.
  *
@@ -956,25 +948,24 @@ export const afterEach = <H extends HookBody>(body: H): Item<HookServices<H>> =>
 export const aroundAll = <Before extends HookBody, After extends HookBody>(
   before: Before,
   after: After
-): Item<HookServices<Before> | HookServices<After>> =>
-  hook({ _tag: "All", before: hookEffect(before), after: hookEffect(after) })
+): Hook<HookServices<Before> | HookServices<After>> => makeHook("All", before, after)
 
 /**
- * Runs `effect` once before the tests of the suite it is on
+ * Runs `effect` once before the tests of the suite it is in
  * ({@link aroundAll}).
  *
  * @stability unstable
  * @category hooks
  * @since 4.1.8
  */
-export const beforeAll = <H extends HookBody>(body: H): Item<HookServices<H>> => aroundAll(body, Effect.void)
+export const beforeAll = <H extends HookBody>(body: H): Hook<HookServices<H>> => aroundAll(body, Effect.void)
 
 /**
- * Runs `effect` once after the tests of the suite it is on have all run
+ * Runs `effect` once after the tests of the suite it is in have all run
  * ({@link aroundAll}). When it fails, the suite fails.
  *
  * @stability unstable
  * @category hooks
  * @since 4.1.8
  */
-export const afterAll = <H extends HookBody>(body: H): Item<HookServices<H>> => aroundAll(Effect.void, body)
+export const afterAll = <H extends HookBody>(body: H): Hook<HookServices<H>> => aroundAll(Effect.void, body)

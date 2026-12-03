@@ -36,9 +36,10 @@ const outputOf = (event: TestEvent.TestEnded) =>
 // ids: "0" db suite (with a hook) > "0/0" a; "1" b; "2" more > "2/0" c, "2/1" d
 const tagged = (log: Array<string>) =>
   Test.suite("s")([
-    Test.suite({ label: "db", tags: ["db"] })([Test.test("a")(Effect.void)]).pipe(
-      Test.beforeEach(Effect.sync(() => log.push("db hook")))
-    ),
+    Test.suite({ label: "db", tags: ["db"] })([
+      Test.beforeEach(Effect.sync(() => log.push("db hook"))),
+      Test.test("a")(Effect.void)
+    ]),
     Test.test({ label: "b", tags: ["unit"] })(Effect.void),
     Test.suite("more")([Test.test({ label: "c", tags: ["unit"] })(Effect.void), Test.test("d")(Effect.void)])
   ])
@@ -217,7 +218,7 @@ export default Test.register(function*() {
       yield* Test.test("a live test runs its hooks with the live clock too")(function*() {
         const times: Array<number> = []
         const now = Effect.flatMap(Clock.currentTimeMillis, (millis) => Effect.sync(() => times.push(millis)))
-        const spec = Test.suite({ label: "s", live: true })([Test.test("a")(Effect.void)]).pipe(Test.beforeEach(now))
+        const spec = Test.suite({ label: "s", live: true })([Test.beforeEach(now), Test.test("a")(Effect.void)])
         const summary = yield* TestExecutor.run(spec)
         assert.strictEqual(summary.passed, 1)
         assert.isAbove(times[0], 0)
@@ -226,6 +227,7 @@ export default Test.register(function*() {
       yield* Test.test("a failing before-hook fails every test it is on, running none of them")(function*() {
         let ran = false
         const spec = Test.suite("s")([
+          Test.beforeEach(Effect.fail("setup")),
           Test.test("a")(function*() {
             ran = true
           }),
@@ -234,7 +236,7 @@ export default Test.register(function*() {
               ran = true
             })
           ])
-        ]).pipe(Test.beforeEach(Effect.fail("setup")))
+        ])
         const { events, summary, trace } = yield* runWithEvents(spec)
         assert.deepStrictEqual(trace, [
           "Discovered { 0 {1 1/0}}",
@@ -344,9 +346,11 @@ export default Test.register(function*() {
       yield* Test.test("beforeAll and afterAll run once, within the suite's start and end")(function*() {
         const log: Array<string> = []
         const note = (entry: string) => Effect.sync(() => log.push(entry))
-        const spec = Test.suite("s")([Test.test("a")(Effect.void), Test.test("b")(Effect.void)]).pipe(
-          Test.aroundAll(note("before"), note("after"))
-        )
+        const spec = Test.suite("s")([
+          Test.test("a")(Effect.void),
+          Test.aroundAll(note("before"), note("after")),
+          Test.test("b")(Effect.void)
+        ])
         yield* TestExecutor.run(spec, {
           onEvent: (event) => event._tag === "TestStarted" ? Effect.void : note(describeEvent(event))
         })
@@ -380,6 +384,7 @@ export default Test.register(function*() {
       yield* Test.test("when beforeAll fails, every test beneath fails with its cause without running")(function*() {
         let ran = false
         const spec = Test.suite("s")([
+          Test.beforeAll(Effect.fail("setup")),
           Test.test("a")(function*() {
             ran = true
           }),
@@ -388,7 +393,7 @@ export default Test.register(function*() {
               ran = true
             })
           ])
-        ]).pipe(Test.beforeAll(Effect.fail("setup")))
+        ])
         const { events, summary, trace } = yield* runWithEvents(spec)
         assert.deepStrictEqual(trace, [
           "Discovered { 0 {1 1/0}}",
@@ -405,7 +410,7 @@ export default Test.register(function*() {
       })
 
       yield* Test.test("when afterAll fails, the suite fails after its tests")(function*() {
-        const spec = Test.suite("s")([Test.test("a")(Effect.void)]).pipe(Test.afterAll(Effect.fail("teardown")))
+        const spec = Test.suite("s")([Test.afterAll(Effect.fail("teardown")), Test.test("a")(Effect.void)])
         const { summary, trace } = yield* runWithEvents(spec)
         assert.deepStrictEqual(trace.filter((entry) => !entry.startsWith("TestStarted")), [
           "Discovered { 0}",
@@ -420,7 +425,7 @@ export default Test.register(function*() {
       yield* Test.test("they do not run when nothing beneath is selected")(function*() {
         let ran = 0
         const spec = Test.suite("s")([
-          Test.suite("hooked")([Test.test("a")(Effect.void)]).pipe(Test.beforeAll(Effect.sync(() => ran++))),
+          Test.suite("hooked")([Test.beforeAll(Effect.sync(() => ran++)), Test.test("a")(Effect.void)]),
           Test.test("b")(Effect.void)
         ])
         yield* TestExecutor.run(spec, { select: { ids: ["1"] } })
@@ -432,9 +437,10 @@ export default Test.register(function*() {
         const counted = Layer.effectDiscard(Effect.sync(() => built++))
         let millis = 0
         const spec = Test.suite({ label: "s", layer: counted })([
+          Test.beforeAll(Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sync(() => millis = now))),
           Test.test("a")(Effect.void),
           Test.test("b")(Effect.void)
-        ]).pipe(Test.beforeAll(Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sync(() => millis = now))))
+        ])
         assert.strictEqual((yield* TestExecutor.run(spec)).passed, 2)
         assert.strictEqual(built, 3)
         assert.isAbove(millis, 0)
@@ -564,9 +570,10 @@ export default Test.register(function*() {
       })
 
       yield* Test.test("the output of a failing hook goes with the test it fails")(function*() {
-        const spec = Test.suite("s")([Test.test("a")(Effect.void)]).pipe(
-          Test.beforeEach(Effect.andThen(Effect.log("connecting"), Effect.fail("no database")))
-        )
+        const spec = Test.suite("s")([
+          Test.beforeEach(Effect.andThen(Effect.log("connecting"), Effect.fail("no database"))),
+          Test.test("a")(Effect.void)
+        ])
         const events = yield* Stream.runCollect(TestExecutor.stream(spec))
         const ended = endedOf(events, "0")
         assert.strictEqual(ended.result._tag, "Failed")
@@ -581,9 +588,10 @@ export default Test.register(function*() {
         const silent = Logger.layer([])
         const without = yield* Stream.runCollect(TestExecutor.stream(logs, { services: silent }))
         assert.deepStrictEqual(outputOf(endedOf(without, "")), [])
-        const hooked = Test.suite("s")([Test.test("a")(Effect.void)]).pipe(
-          Test.beforeEach(Effect.andThen(Effect.log("connecting"), Effect.fail("no database")))
-        )
+        const hooked = Test.suite("s")([
+          Test.beforeEach(Effect.andThen(Effect.log("connecting"), Effect.fail("no database"))),
+          Test.test("a")(Effect.void)
+        ])
         const failed = yield* Stream.runCollect(TestExecutor.stream(hooked, { services: silent }))
         assert.strictEqual(endedOf(failed, "0").result._tag, "Failed")
         assert.deepStrictEqual(outputOf(endedOf(failed, "0")), [])

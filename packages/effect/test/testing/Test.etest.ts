@@ -370,11 +370,14 @@ export default Test.register(function*() {
 
       yield* Test.test("runs none of the hooks and layers of an ignored test")(function*() {
         const ran: Array<string> = []
-        const spec = Test.test({
-          label: "t",
-          layer: Layer.effectDiscard(Effect.sync(() => ran.push("layer"))),
-          ignore: true
-        })(Effect.void).pipe(Test.beforeEach(Effect.sync(() => ran.push("hook"))))
+        const spec = Test.suite([
+          Test.beforeEach(Effect.sync(() => ran.push("hook"))),
+          Test.test({
+            label: "t",
+            layer: Layer.effectDiscard(Effect.sync(() => ran.push("layer"))),
+            ignore: true
+          })(Effect.void)
+        ])
         assert.strictEqual((yield* endedOf(spec)).result._tag, "Ignored")
         assert.deepStrictEqual(ran, [])
       })
@@ -435,13 +438,17 @@ export default Test.register(function*() {
         )
         const results = yield* Effect.forEach(
           [Effect.asVoid(Console.log("one")), Effect.void],
-          (body) => Effect.map(endedOf(Test.test("t")(body).pipe(Test.afterEach(wrote))), (ended) => ended.result._tag)
+          (body) =>
+            Effect.map(
+              endedOf(Test.suite([Test.afterEach(wrote), Test.test("t")(body)])),
+              (ended) => ended.result._tag
+            )
         )
         assert.deepStrictEqual(results, ["Succeeded", "Failed"])
       })
 
       yield* Test.test("fails a test that failed with both failures")(function*() {
-        const spec = Test.test("t")(Effect.fail("body")).pipe(Test.afterEach(Effect.fail("after")))
+        const spec = Test.suite([Test.afterEach(Effect.fail("after")), Test.test("t")(Effect.fail("body"))])
         const failure = failureOf(yield* resultOf(spec))
         const pretty = Cause.pretty(failure.cause)
         assert.include(pretty, "body")
@@ -450,11 +457,12 @@ export default Test.register(function*() {
 
       yield* Test.test("runs when the test is interrupted by its timeout")(function*() {
         let ran = false
-        const spec = Test.test({ label: "t", timeout: 10 })(Effect.never).pipe(
+        const spec = Test.suite([
           Test.afterEach(Effect.sync(() => {
             ran = true
-          }))
-        )
+          })),
+          Test.test({ label: "t", timeout: 10 })(Effect.never)
+        ])
         assert.strictEqual((yield* endedOf(spec)).result._tag, "Failed")
         assert.isTrue(ran)
       })
@@ -464,16 +472,20 @@ export default Test.register(function*() {
       yield* Test.test("aroundEach runs before and after each test, even when it fails")(function*() {
         const log = yield* Ref.make<Array<string>>([])
         const note = (entry: string) => Ref.update(log, (l) => [...l, entry])
-        const spec = Test.test("t")(Effect.andThen(note("body"), Effect.fail("nope"))).pipe(
-          Test.aroundEach(note("before"), note("after"))
-        )
+        const spec = Test.suite([
+          Test.aroundEach(note("before"), note("after")),
+          Test.test("t")(Effect.andThen(note("body"), Effect.fail("nope")))
+        ])
         assert.strictEqual((yield* resultOf(spec))._tag, "Failed")
         assert.deepStrictEqual(yield* Ref.get(log), ["before", "body", "after"])
       })
 
       yield* Test.test("a failing before fails the test without running it")(function*() {
         const ran = yield* Ref.make(false)
-        const spec = Test.test("t")(Ref.set(ran, true)).pipe(Test.aroundEach(Effect.fail("setup"), Effect.void))
+        const spec = Test.suite([
+          Test.aroundEach(Effect.fail("setup"), Effect.void),
+          Test.test("t")(Ref.set(ran, true))
+        ])
         assert.strictEqual(Cause.squash(failureOf(yield* resultOf(spec)).cause), "setup")
         assert.isFalse(yield* Ref.get(ran))
       })
@@ -482,15 +494,20 @@ export default Test.register(function*() {
         const log: Array<string> = []
         const note = (entry: string) => Effect.sync(() => log.push(entry))
         const spec = Test.suite("s")([
-          Test.test("t")(note("body")).pipe(Test.aroundEach(note("test before"), note("test after")))
-        ]).pipe(Test.aroundEach(note("a before"), note("a after")), Test.aroundEach(note("b before"), note("b after")))
+          Test.aroundEach(note("a before"), note("a after")),
+          Test.suite("inner")([
+            Test.test("t")(note("body")),
+            Test.aroundEach(note("inner before"), note("inner after"))
+          ]),
+          Test.aroundEach(note("b before"), note("b after"))
+        ])
         assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
         assert.deepStrictEqual(log, [
           "a before",
           "b before",
-          "test before",
+          "inner before",
           "body",
-          "test after",
+          "inner after",
           "b after",
           "a after"
         ])
@@ -499,10 +516,11 @@ export default Test.register(function*() {
       yield* Test.test("run for every run of a test, retries included")(function*() {
         const log: Array<string> = []
         const { body } = yield* failingTimes(1)
-        const spec = Test.test({ label: "t", retries: 1 })(body).pipe(
+        const spec = Test.suite([
           Test.beforeEach(Effect.sync(() => log.push("before"))),
-          Test.afterEach(Effect.sync(() => log.push("after")))
-        )
+          Test.afterEach(Effect.sync(() => log.push("after"))),
+          Test.test({ label: "t", retries: 1 })(body)
+        ])
         assert.strictEqual((yield* endedOf(spec)).result._tag, "Succeeded")
         assert.deepStrictEqual(log, ["before", "after", "before", "after"])
       })
@@ -602,7 +620,7 @@ export default Test.register(function*() {
             Test.suite("s")(function*() {
               yield* Effect.void
             } as any),
-          /a block yields specs and items only/
+          /a suite holds specs and hooks only/
         )
       })
     })
@@ -661,7 +679,7 @@ export default Test.register(function*() {
                 yield* Effect.void
               } as any
             ),
-          /Test.register: a block yields specs and items only/
+          /Test.register: a suite holds specs and hooks only/
         )
       })
     })
