@@ -236,8 +236,14 @@ describe.concurrent("Entity", () => {
           const streamClient = yield* (yield* Entity.makeTestClient(StreamEntity, streamLayer))("cart-1")
           assert.deepEqual(yield* Stream.runCollect(streamClient.Watch()), [1])
 
-          assert.strictEqual(parentSpanId(findSpan(spans, "check stock")), findSpan(spans, "AddItem", "server").spanId)
-          assert.strictEqual(parentSpanId(findSpan(spans, "emit chunk")), findSpan(spans, "Watch", "server").spanId)
+          assert.strictEqual(
+            parentSpanId(findSpan(spans, "check stock")),
+            findSpan(spans, "UnaryEntity/AddItem", "server").spanId
+          )
+          assert.strictEqual(
+            parentSpanId(findSpan(spans, "emit chunk")),
+            findSpan(spans, "StreamEntity/Watch", "server").spanId
+          )
         })
       ).pipe(Effect.provide(TestShardingConfig)))
 
@@ -263,7 +269,7 @@ describe.concurrent("Entity", () => {
           const client = yield* (yield* Entity.makeTestClient(UntracedEntity, layer))("entity-1")
           assert.strictEqual(yield* client.Untraced(), "done")
 
-          assert.isUndefined(spans.find((s) => s.name === "Untraced"))
+          assert.isUndefined(spans.find((s) => s.kind === "server"))
           assert.strictEqual(parentSpanId(findSpan(spans, "untraced work")), findSpan(spans, "mailbox").spanId)
         })
       ).pipe(Effect.provide(TestShardingConfig)))
