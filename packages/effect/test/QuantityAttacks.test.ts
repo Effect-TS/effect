@@ -190,3 +190,63 @@ describe("Quantity under attack, round 3", () => {
     }
   })
 })
+
+describe("Quantity under attack, round 4", () => {
+  const L = Quantity.vocabulary({ L: { m: 0, km: 3, ft: "0.3048", mi: "1609.344" }, T: { s: 0 } })
+  const unit = (s: string) => Result.getOrThrow(Quantity.parseUnit(s, L))
+  const q = (amount: BigDecimal.BigDecimal, s: string) => Quantity.make(amount, unit(s))
+  const one = q(BigDecimal.fromBigInt(1n), "m")
+
+  it("split refuses more parts than a result can hold, instead of exhausting memory", () => {
+    for (const parts of [50_000_000, 4294967295, 2 ** 53 - 1]) {
+      assertTrue(fast(`split ${parts}`, () => Quantity.split(one, { parts, quantum: one })) === "out-of-domain")
+    }
+  })
+
+  it("ratio and ratioRounded of amounts far apart are fast, and exact", () => {
+    const far = q(BigDecimal.make(1n, 1_000_000), "m")
+    const r = fast("ratio", () => Quantity.ratio(far, one))
+    assertTrue(Quantity.isDefined(r) && BigDecimal.equals(r, BigDecimal.make(1n, 1_000_000)))
+    const rr = fast("ratioRounded", () => Quantity.ratioRounded(far, one, { scale: 3, mode: "half-even" }))
+    assertTrue(Quantity.isDefined(rr) && BigDecimal.isZero(rr))
+    const mixed = Quantity.ratio(q(BigDecimal.fromBigInt(3n), "mi"), q(BigDecimal.fromBigInt(2n), "km"))
+    assertTrue(Quantity.isDefined(mixed) && BigDecimal.equals(mixed, BigDecimal.fromStringUnsafe("2.414016")))
+    assertTrue(
+      Quantity.ratio(q(BigDecimal.fromBigInt(1n), "km"), q(BigDecimal.fromBigInt(1n), "ft")) === "non-terminating"
+    )
+  })
+
+  it("convertRounded refuses a rounding scale past the digits it can align, whatever its sign", () => {
+    for (const scale of [1_000_001, -1_000_001, 9e15]) {
+      const r = Result.try(() => Quantity.convertRounded(one, unit("km"), { scale, mode: "floor" }))
+      assertTrue(Result.isFailure(r) && Quantity.isQuantityError(r.failure), `${scale}`)
+    }
+  })
+
+  it("bound checks fail quantities of another dimension than the bound's", () => {
+    const seconds = q(BigDecimal.fromBigInt(5n), "s")
+    for (
+      const check of [
+        Schema.isGreaterThanQuantity(one),
+        Schema.isGreaterThanOrEqualToQuantity(one),
+        Schema.isLessThanQuantity(one),
+        Schema.isLessThanOrEqualToQuantity(one),
+        Schema.isBetweenQuantity({ minimum: one, maximum: q(BigDecimal.fromBigInt(9n), "m") })
+      ]
+    ) {
+      assertTrue(!Schema.is(Schema.Quantity.check(check))(seconds))
+      assertTrue(!Schema.is(Schema.Quantity.check(check))(Quantity.negate(seconds)))
+    }
+    assertTrue(Schema.is(Schema.Quantity.check(Schema.isGreaterThanQuantity(one)))(q(BigDecimal.fromBigInt(2n), "m")))
+    const mixed = Result.try(() => Schema.isBetweenQuantity({ minimum: one, maximum: seconds }))
+    assertTrue(Result.isFailure(mixed) && Quantity.isQuantityError(mixed.failure))
+  })
+
+  it("refuses symbols and dimension names holding an invisible character", () => {
+    for (const symbol of ["m­", "m‎", "m‮", "m\u0007", "m️", "⁠m"]) {
+      assertTrue(Result.isFailure(Quantity.makeVocabulary({ L: { [symbol]: 0 } })), JSON.stringify(symbol))
+      assertTrue(Result.isFailure(Quantity.makeVocabulary({ [symbol]: { x: 0 } })), JSON.stringify(symbol))
+    }
+    assertTrue(Result.isSuccess(Quantity.makeVocabulary({ L: { "é": 0, "Å": 1 } })))
+  })
+})

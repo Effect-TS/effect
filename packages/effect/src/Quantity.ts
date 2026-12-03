@@ -1053,8 +1053,10 @@ const quantitiesCache = (lexicon: Lexicon): Map<string, Result.Result<Quantity, 
 const dimensionlessKey = "1"
 
 // A token of a vocabulary: a valid name that is not only digits, which digit groups would make ambiguous
-// Characters of numbers and their layout: digits, signs, marks, parentheses, fraction characters, spaces
-const numberCharacters = /[\p{Nd}\p{No}\s.,'’+\-−–×()\u200b\ufeff]/u
+// Characters of numbers and their layout: digits, signs, marks, parentheses, fraction characters, spaces; and the
+// invisible ones (controls, formats such as a soft hyphen or a direction mark, variation selectors), which would let
+// `m\u00ad` look like `m` yet read as another unit
+const numberCharacters = /[\p{Nd}\p{No}\s.,'’+\-−–×()\p{Cc}\p{Cf}\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u
 
 const numberLike = (symbol: string): boolean => numberCharacters.test(symbol)
 
@@ -1105,7 +1107,9 @@ const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
     if (name === dimensionlessKey || isDerivedKey(name)) continue
     if (!isToken(name)) fail(`invalid dimension name ${JSON.stringify(name)}`)
     // A dimension name is also its base unit's symbol: none reads as part of an amount
-    if (numberLike(name)) fail(`dimension name ${JSON.stringify(name)} holds a character of numbers`)
+    if (numberLike(name)) {
+      fail(`dimension name ${JSON.stringify(name)} holds a character of numbers or an invisible one`)
+    }
     dimensions.push(name)
     tokens.set(name, uncheckedUnit(dimensionNamed(name), 0))
   }
@@ -1123,7 +1127,9 @@ const buildVocabulary = (definition: VocabularyDefinition): Lexicon => {
       const quoted = JSON.stringify(symbol)
       if (!isToken(symbol)) fail(`invalid symbol ${quoted}`)
       // Next to an amount, such a symbol reads as part of it: `5e3` for 5 of `e3`, `CO2 5` with the unit before
-      if (numberLike(symbol)) fail(`symbol ${quoted} holds a character of numbers: it would read as part of an amount`)
+      if (numberLike(symbol)) {
+        fail(`symbol ${quoted} holds a character of numbers or an invisible one: it would read as part of an amount`)
+      }
       if (tokens.has(symbol)) {
         fail(
           dimensions.includes(symbol)
@@ -3411,6 +3417,29 @@ const alignQuantum = (self: QuantityImpl, quantum: QuantityImpl): number | undef
 // The exponent of `that`'s digits once expressed in `unit`
 const exponentIn = (self: QuantityImpl, unit: Unit): number => self.exponent + self.unit.scale - unit.scale
 
+let unalignedX: Digits = 0
+let unalignedY: Digits = 0
+// Both amounts' digits in one unit of their dimension, without aligning them: `self / that` is
+// `unalignedX / unalignedY × 10^gap`, with the returned gap
+const unalignedIn = (self: QuantityImpl, that: QuantityImpl): number => {
+  const unit = self.unit as UnitImpl
+  const other = that.unit as UnitImpl
+  if (unit === other || (unit.decimal && other.decimal)) {
+    if (unit !== other) assertSameDimension(unit, other)
+    unalignedX = self.digits
+    unalignedY = that.digits
+    return self.exponent - exponentIn(that, unit)
+  }
+  assertSameDimension(unit, other)
+  const target = commonUnit(unit, other)
+  // Exact by the choice of the unit
+  const xe = convertDigits(self.digits, self.exponent, unit, target)!
+  unalignedX = convertedDigits
+  const ye = convertDigits(that.digits, that.exponent, other, target)!
+  unalignedY = convertedDigits
+  return xe - ye
+}
+
 /**
  * Checks whether a value is a `Quantity`.
  *
@@ -3656,7 +3685,9 @@ export const convertRounded: {
   (self: QuantityImpl, unit: Unit, rounding: Rounding) => {
     assertSameDimension(self.unit, unit)
     checkMode(rounding.mode)
-    if (!Number.isSafeInteger(rounding.scale)) invalid(`invalid rounding scale ${rounding.scale}`)
+    if (!Number.isSafeInteger(rounding.scale) || Math.abs(rounding.scale) > maximumShift) {
+      invalid(`invalid rounding scale ${rounding.scale}: a safe integer within ±${maximumShift}`)
+    }
     return unchecked(unit, roundedIn(self, unit as UnitImpl, rounding.scale, rounding.mode), -rounding.scale || 0)
   }
 )
@@ -4181,10 +4212,11 @@ export const timesNumber: {
  * @since 4.2.1
  */
 export const ratio: Binary<"ratio"> = dual(2, (self: QuantityImpl, that: QuantityImpl) => {
-  alignIn(self, that)
-  if (signDigits(alignedY) === 0) return "division-by-zero"
-  const k = divideExactly(alignedX, alignedY)
-  return k === undefined ? "non-terminating" : BigDecimal.make(toBigInt(quotientDigits), k)
+  // The exponents' gap goes to the result's scale: aligning the amounts would cost its square in digits
+  const gap = unalignedIn(self, that)
+  if (signDigits(unalignedY) === 0) return "division-by-zero"
+  const k = divideExactly(unalignedX, unalignedY)
+  return k === undefined ? "non-terminating" : BigDecimal.make(toBigInt(quotientDigits), k - gap)
 })
 
 /**
@@ -4224,10 +4256,10 @@ export const ratioRounded: {
   ): Outcome<BigDecimal.BigDecimal, "division-by-zero" | "out-of-range"> => {
     const scale = rounding.scale
     if (!Number.isSafeInteger(scale)) return "out-of-range"
-    alignIn(self, that)
-    if (signDigits(alignedY) === 0) return "division-by-zero"
+    const gap = unalignedIn(self, that)
+    if (signDigits(unalignedY) === 0) return "division-by-zero"
     checkMode(rounding.mode)
-    return BigDecimal.make(toBigInt(divideShifted(alignedX, scale, alignedY, rounding.mode)), scale)
+    return BigDecimal.make(toBigInt(divideShifted(unalignedX, gap + scale, unalignedY, rounding.mode)), scale)
   }
 )
 
@@ -4594,6 +4626,9 @@ export const allocate: WithOptions<"allocate", "allocated"> = dual(
     allocateIn(self, options.ratios, options.quantum as QuantityImpl)
 )
 
+// The most parts `split` makes: one quantity per part, so past it the result alone would exhaust memory
+const maximumParts = 1_000_000
+
 /**
  * Splits a quantity into equal parts that are whole numbers of a quantum and
  * sum back to it exactly; the first parts take the quanta left over.
@@ -4620,7 +4655,7 @@ export const split: WithOptions<"split", "allocated"> = dual(
   2,
   (self: QuantityImpl, options: { readonly parts: number; readonly quantum: Quantity }) => {
     const parts = options.parts
-    if (!Number.isSafeInteger(parts) || parts < 1) return "out-of-domain"
+    if (!Number.isSafeInteger(parts) || parts < 1 || parts > maximumParts) return "out-of-domain"
     return allocateIn(self, Array.from({ length: parts }, () => 1), options.quantum as QuantityImpl)
   }
 )

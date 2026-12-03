@@ -17452,14 +17452,34 @@ export const Quantity: Quantity = declare(
     toFormatter: () => Quantity_.format
   }
 )
+// A bound's check, failing quantities of another dimension than the bound's: `Quantity.Order` orders dimensions
+// first, so `> 1 m` alone would hold for every time
+const ofBoundDimension = (
+  check: SchemaAST.Filter<Quantity_.Quantity>,
+  bounds: ReadonlyArray<Quantity_.Quantity>
+): SchemaAST.Filter<Quantity_.Quantity> => {
+  const dimension = bounds[0].unit.dimension
+  if (!bounds.every((b) => Dimension_.equals(b.unit.dimension, dimension))) {
+    throw new Quantity_.QuantityError({
+      message: `bounds of different dimensions: ${bounds.map((b) => Quantity_.format(b)).join(", ")}`
+    })
+  }
+  return makeFilter(
+    (input: Quantity_.Quantity, ast, options) =>
+      Dimension_.equals(input.unit.dimension, dimension)
+        ? check.run(input, ast, options) ?? true
+        : `a quantity of ${Dimension_.format(dimension) || "1"}`,
+    check.annotations
+  )
+}
+
 /**
  * Validates that a quantity is greater than the specified quantity (exclusive), in any unit of its
  * dimension.
  *
  * **Gotchas**
  *
- * Quantities of different dimensions are ordered by dimension first: refine
- * the dimension before checking a bound.
+ * A quantity of another dimension than the bound's fails the check.
  *
  * @stability unstable
  * @category validation
@@ -17468,18 +17488,17 @@ export const Quantity: Quantity = declare(
 export const isGreaterThanQuantity: (
   exclusiveMinimum: Quantity_.Quantity,
   annotations?: Annotations.Filter
-) => SchemaAST.Filter<Quantity_.Quantity> = makeIsGreaterThan({
-  order: Quantity_.Order,
-  formatter: Quantity_.format
-})
+) => SchemaAST.Filter<Quantity_.Quantity> = (bound, annotations) =>
+  ofBoundDimension(makeIsGreaterThan({ order: Quantity_.Order, formatter: Quantity_.format })(bound, annotations), [
+    bound
+  ])
 /**
  * Validates that a quantity is greater than or equal to the specified quantity (inclusive), in any unit of its
  * dimension.
  *
  * **Gotchas**
  *
- * Quantities of different dimensions are ordered by dimension first: refine
- * the dimension before checking a bound.
+ * A quantity of another dimension than the bound's fails the check.
  *
  * @stability unstable
  * @category validation
@@ -17488,18 +17507,18 @@ export const isGreaterThanQuantity: (
 export const isGreaterThanOrEqualToQuantity: (
   minimum: Quantity_.Quantity,
   annotations?: Annotations.Filter
-) => SchemaAST.Filter<Quantity_.Quantity> = makeIsGreaterThanOrEqualTo({
-  order: Quantity_.Order,
-  formatter: Quantity_.format
-})
+) => SchemaAST.Filter<Quantity_.Quantity> = (bound, annotations) =>
+  ofBoundDimension(
+    makeIsGreaterThanOrEqualTo({ order: Quantity_.Order, formatter: Quantity_.format })(bound, annotations),
+    [bound]
+  )
 /**
  * Validates that a quantity is less than the specified quantity (exclusive), in any unit of its
  * dimension.
  *
  * **Gotchas**
  *
- * Quantities of different dimensions are ordered by dimension first: refine
- * the dimension before checking a bound.
+ * A quantity of another dimension than the bound's fails the check.
  *
  * @stability unstable
  * @category validation
@@ -17508,18 +17527,15 @@ export const isGreaterThanOrEqualToQuantity: (
 export const isLessThanQuantity: (
   exclusiveMaximum: Quantity_.Quantity,
   annotations?: Annotations.Filter
-) => SchemaAST.Filter<Quantity_.Quantity> = makeIsLessThan({
-  order: Quantity_.Order,
-  formatter: Quantity_.format
-})
+) => SchemaAST.Filter<Quantity_.Quantity> = (bound, annotations) =>
+  ofBoundDimension(makeIsLessThan({ order: Quantity_.Order, formatter: Quantity_.format })(bound, annotations), [bound])
 /**
  * Validates that a quantity is less than or equal to the specified quantity (inclusive), in any unit of its
  * dimension.
  *
  * **Gotchas**
  *
- * Quantities of different dimensions are ordered by dimension first: refine
- * the dimension before checking a bound.
+ * A quantity of another dimension than the bound's fails the check.
  *
  * @stability unstable
  * @category validation
@@ -17528,10 +17544,11 @@ export const isLessThanQuantity: (
 export const isLessThanOrEqualToQuantity: (
   maximum: Quantity_.Quantity,
   annotations?: Annotations.Filter
-) => SchemaAST.Filter<Quantity_.Quantity> = makeIsLessThanOrEqualTo({
-  order: Quantity_.Order,
-  formatter: Quantity_.format
-})
+) => SchemaAST.Filter<Quantity_.Quantity> = (bound, annotations) =>
+  ofBoundDimension(
+    makeIsLessThanOrEqualTo({ order: Quantity_.Order, formatter: Quantity_.format })(bound, annotations),
+    [bound]
+  )
 /**
  * Validates that a quantity is within a range, in any unit of its dimension.
  *
@@ -17549,10 +17566,11 @@ export const isBetweenQuantity: (options: {
   readonly maximum: Quantity_.Quantity
   readonly exclusiveMinimum?: boolean | undefined
   readonly exclusiveMaximum?: boolean | undefined
-}, annotations?: Annotations.Filter) => SchemaAST.Filter<Quantity_.Quantity> = makeIsBetween({
-  order: Quantity_.Order,
-  formatter: Quantity_.format
-})
+}, annotations?: Annotations.Filter) => SchemaAST.Filter<Quantity_.Quantity> = (options, annotations) =>
+  ofBoundDimension(
+    makeIsBetween({ order: Quantity_.Order, formatter: Quantity_.format })(options, annotations),
+    [options.minimum, options.maximum]
+  )
 /**
  * Validates that a quantity is positive.
  *
