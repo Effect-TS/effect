@@ -54,6 +54,10 @@ export const blockedAttribute = (
   name: string,
   value: string
 ): boolean => {
+  // Bits 2, 3, 4, 6 and 10: the lengths of the names above and of `values`, `to`, `from` and `by`.
+  // Folding case keeps a name's length, so one of another length, as `class` is, is none of them.
+  // A shift wraps at 32, so a few longer names are checked in full too.
+  if ((0b10001011100 >> name.length & 1) === 0) return false
   const lower = asciiLower(name)
   return attributes.has(lower)
     ? isScript(value)

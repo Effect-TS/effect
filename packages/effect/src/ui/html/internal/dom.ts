@@ -186,8 +186,11 @@ export const makeHost = (
     ? (f) => view.requestAnimationFrame(f)
     : (f) => setTimeout(f, 0)
 
+  const activeIn = (node: globalThis.Node) =>
+    (node.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null
+
   const focusedState = (element: any) =>
-    element.getRootNode().activeElement === element
+    activeIn(element) === element
       ? fieldStateOf(element)
       : undefined
 
@@ -971,31 +974,21 @@ export const makeHost = (
       if (eventOptions.dragstart !== undefined) listen("dragend")
     },
     insert(parent: Node, node, before) {
-      // Most inserted nodes are new, so `isConnected` is read once for them.
-      if (node.isConnected) {
+      // Most inserted nodes are new, and a new node has no parent: quicker to read than `isConnected`.
+      if (node.parentNode !== null && node.isConnected) {
         // A connected node moves, within its parent or to another: it keeps its state and focus.
-        if (parent.isConnected) {
-          // A form control named `moveBefore` shadows the method.
-          if (typeof parent.moveBefore === "function") {
-            parent.moveBefore(node, before)
-            return
-          }
-          const focused = (node.getRootNode() as Document | ShadowRoot)
-            .activeElement as HTMLElement | null
-          parent.insertBefore(node, before)
-          // Do not override focus set by a blur handler.
-          if (
-            document.activeElement === document.body && node.contains(focused)
-          ) {
-            focused!.focus({ preventScroll: true })
-          }
+        // A form control named `moveBefore` shadows the method.
+        if (parent.isConnected && typeof parent.moveBefore === "function") {
+          parent.moveBefore(node, before)
           return
         }
-        // One moved into a new element, as one wrapped around it, takes its focus back once that element is in.
-        const focused = (node.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null
+        // Without `moveBefore`, or into a new element, as one wrapped around it, it takes its
+        // focus back once it's in.
+        const focused = activeIn(node)
         if (node.contains(focused)) refocus = focused!
       }
       parent.insertBefore(node, before)
+      // Do not override focus set by a blur handler.
       if (refocus?.isConnected) {
         if (document.activeElement === document.body) refocus.focus({ preventScroll: true })
         refocus = undefined
@@ -1003,8 +996,8 @@ export const makeHost = (
     },
     remove(parent, node) {
       if (shown.size > 0) closeShownIn(node, true)
-      const focused = (node.getRootNode() as Document | ShadowRoot).activeElement
-      if (focused !== null && node.contains(focused)) refocus = focused as HTMLElement
+      const focused = activeIn(node)
+      if (node.contains(focused)) refocus = focused!
       parent.removeChild(node)
     },
     clear(parent) {
