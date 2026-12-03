@@ -117,7 +117,7 @@ describe("evolve", () => {
   })
 
   it("keeps __proto__ as an own field, absent or built elsewhere", () => {
-    assert.deepStrictEqual(
+    assert.deepStrictEqual<object>(
       UiStruct.evolve({ name: "guest" }, JSON.parse(`{"nmae":"Ada","__proto__":{"admin":true}}`)),
       { name: "guest", nmae: "Ada", ["__proto__"]: { admin: true } }
     )
