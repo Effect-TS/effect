@@ -591,7 +591,6 @@ export const parse = (
     allClosed = true
   }
 
-  // Refuses a container past the limit, so the rest of the line stays text.
   const full = (container: BlockNode): boolean => {
     if (container.depth < maxNesting) {
       return false
@@ -990,7 +989,6 @@ export const parse = (
     paragraph = false
   ): Array<RawInline> => {
     const nodes: Array<RawInline> = []
-    // Returns the depth of a node wrapping `content[start..end)`, or reports it as too deep.
     const nest = (
       content: ReadonlyArray<RawInline>,
       index: number,
