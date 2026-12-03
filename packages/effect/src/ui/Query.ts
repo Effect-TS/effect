@@ -1343,6 +1343,9 @@ export interface StreamService<
  *   `reactivityKeys`.
  * - A typed failure is stored over the last value and closes the stream.
  *   It reopens when the entry is requested again.
+ * - A stream that retries its own transport calls `reconnecting` when it
+ *   drops: the entry keeps its last value with `waiting` until the next
+ *   element.
  * - Completion keeps the last value. The stream reopens when the entry is
  *   requested again, or immediately if the entry is watched and has a patch.
  * - A stream that ends before its first element is a defect.
@@ -1461,6 +1464,62 @@ export const StreamService: <Self>() => <
     undefined,
     liveOps
   ))
+
+/**
+ * Marks the entry of the running stream function as reconnecting: watchers see
+ * its last value with `waiting` until the stream's next element.
+ *
+ * **When to use**
+ *
+ * Use when a `StreamService` stream function retries its own transport and
+ * its connection drops, so the last value may be out of date.
+ *
+ * **Details**
+ *
+ * - The entry is back where it was while its stream opened: `waiting`, stale,
+ *   and a `get` waits for the next element. The next element settles it.
+ * - A typed failure is stored over the last value and closes the stream, as
+ *   usual. A stream that completes keeps its last value.
+ * - The stream stays open: `invalidate` restarts it, and an entry no one
+ *   watches is collected after `idleTimeToLive`.
+ * - It does nothing before the first element, in a `get` that calls the
+ *   stream function for its callers alone, and in a server render.
+ *
+ * **Gotchas**
+ *
+ * - It must run on the stream's own fibers. Called anywhere else, such as from
+ *   a connection shared through a layer, it does nothing.
+ * - Only an element clears `waiting`. A source that resumes from a cursor and
+ *   has nothing new should send its current value on reconnect.
+ *
+ * **Example** (A note that reconnects with a backoff)
+ *
+ * ```ts
+ * import { Schedule, Schema, Stream } from "effect"
+ * import { Query } from "effect/ui"
+ *
+ * class GetNote extends Query.StreamService<GetNote>()("notes/GetNote", {
+ *   args: { id: Schema.String },
+ *   success: Note
+ * }) {
+ *   static readonly layer = this.toLayer(({ id }) =>
+ *     client.watchNote({ id }).pipe(
+ *       Stream.tapError(() => Query.reconnecting),
+ *       Stream.retry(Schedule.spaced("1 second")),
+ *       // The schedule never ends, so the error never gets here.
+ *       Stream.orDie
+ *     )
+ *   )
+ * }
+ * ```
+ *
+ * @stability experimental
+ * @category utils
+ * @since 4.2.0
+ */
+export const reconnecting: Effect.Effect<void> = Effect.contextWith((context) =>
+  Effect.sync(Context.get(context, Reconnect))
+)
 
 /**
  * A declared invalidation tag. A tag is a plain name, so two
@@ -1678,6 +1737,7 @@ export const invalidatesEntry = <R extends Query.Any>(
  * - `invalidation`: an invalidation hit a watched entry.
  * - `loadMore`: an infinite query's `loadMore`.
  * - `reset`: an infinite query's `reset` hit a watched list.
+ * - `reconnect`: a stream query's open stream called `reconnecting`.
  *
  * It is also the `trigger` attribute of the fetch's span.
  *
@@ -1695,6 +1755,7 @@ export type Trigger =
   | "invalidation"
   | "loadMore"
   | "reset"
+  | "reconnect"
 
 /**
  * A boolean a host reports, with a synchronous getter and a listener. It is
@@ -4007,7 +4068,7 @@ interface Waiter {
 }
 
 interface FetchRec {
-  readonly trigger: Trigger
+  trigger: Trigger
   readonly build: Build
   fiber: Fiber.Fiber<any, any> | undefined
   /** On an infinite query: an append of one page, instead of a walk from the first. */
@@ -5047,6 +5108,11 @@ interface LiveOps {
   ) => Effect.Effect<any, any>
 }
 
+/** Set by an open stream's fiber, so `reconnecting` finds its entry. */
+const Reconnect = Context.Reference<() => void>("effect/ui/Query/Reconnect", {
+  defaultValue: () => () => {}
+})
+
 const emptyStream = (def: QueryDef, logKey: string): globalThis.Error =>
   new Error(
     "[Query] the stream of " + quote(def.name) + " at " + logKey +
@@ -5062,36 +5128,55 @@ const confirmHeld = (entry: Entry): void => {
 const liveOps: LiveOps = {
   body: (env, entry, fetch, build) => {
     const stream: Stream.Stream<any, any> = build.fetcher(entry.args) as any
-    return Effect.andThen(
-      Stream.runForEachArray(stream, (chunk) =>
+    // Back to opening: the next element settles the entry again.
+    const reconnect = (): void => {
+      if (entry.live !== fetch) return
+      entry.live = undefined
+      entry.fetch = fetch
+      fetch.trigger = "reconnect"
+      env.emitFetch(entry, "reconnect", false, true, undefined, fetch.parent)
+      env.emit(entry)
+    }
+    return Effect.provideService(
+      Effect.andThen(
+        Stream.runForEachArray(stream, (chunk) =>
+          Effect.suspend(() => {
+            const value = chunk[env.settleOnce ? 0 : chunk.length - 1]
+            const result = AsyncResult.success(value, { timestamp: env.now() })
+            if (entry.live === fetch) {
+              // Save the live value without clearing a pending invalidation.
+              env.save(entry, result)
+              entry.result = result
+              confirmHeld(entry)
+              env.emit(entry)
+              return Effect.void
+            }
+            if (entry.fetch !== fetch) return Effect.void
+            entry.kept = false
+            env.store(entry, result)
+            entry.fetch = undefined
+            if (!env.settleOnce) entry.live = fetch
+            env.resumeAll(entry.waiters, Exit.succeed(value))
+            env.afterFetch(entry, true, undefined)
+            env.fetchEnded()
+            // Settled before the unsubscribe, which the fiber still runs and teardown awaits.
+            return env.settleOnce ? Effect.interrupt : Effect.void
+          })),
         Effect.suspend(() => {
-          const value = chunk[env.settleOnce ? 0 : chunk.length - 1]
-          const result = AsyncResult.success(value, { timestamp: env.now() })
-          if (entry.live === fetch) {
-            // Save the live value without clearing a pending invalidation.
-            env.save(entry, result)
-            entry.result = result
-            confirmHeld(entry)
-            env.emit(entry)
-            return Effect.void
-          }
           if (entry.fetch !== fetch) return Effect.void
-          entry.kept = false
-          env.store(entry, result)
+          // Still opening: the stream ended before its first element.
+          if (fetch.trigger !== "reconnect") {
+            return Effect.die(emptyStream(entry.def, env.logKeyOf(entry)))
+          }
+          // Ended while reconnecting: it completes after its last element.
           entry.fetch = undefined
-          if (!env.settleOnce) entry.live = fetch
-          env.resumeAll(entry.waiters, Exit.succeed(value))
-          env.afterFetch(entry, true, undefined)
-          env.fetchEnded()
-          // Settled before the unsubscribe, which the fiber still runs and teardown awaits.
-          return env.settleOnce ? Effect.interrupt : Effect.void
-        })),
-      // Still opening: the stream ended before its first element.
-      Effect.suspend(() =>
-        entry.fetch === fetch
-          ? Effect.die(emptyStream(entry.def, env.logKeyOf(entry)))
-          : Effect.void
-      )
+          entry.live = fetch
+          env.resumeAll(entry.waiters, Exit.succeed((entry.result as AsyncResult.Success<any, any>).value))
+          return Effect.void
+        })
+      ),
+      Reconnect,
+      reconnect
     )
   },
   once: (def, stream, logKey) =>

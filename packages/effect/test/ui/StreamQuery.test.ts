@@ -37,6 +37,7 @@ interface NoteStream {
   readonly emit: (title: string) => void
   readonly fail: (error: string) => void
   readonly end: () => void
+  readonly reconnect: () => void
   closed: boolean
 }
 
@@ -62,7 +63,7 @@ const makeNotes = (options: {
     static readonly layer = this.toLayer(({ id }) =>
       Stream.callback<Note, string>((queue) =>
         Effect.acquireRelease(
-          Effect.sync(() => {
+          Effect.map(Effect.context<never>(), (context) => {
             const handle: NoteStream = {
               id,
               emit: (title) => {
@@ -73,6 +74,9 @@ const makeNotes = (options: {
               },
               end: () => {
                 Queue.endUnsafe(queue)
+              },
+              reconnect: () => {
+                Effect.runSyncWith(context)(Query.reconnecting)
               },
               closed: false
             }
@@ -189,6 +193,65 @@ describe("Stream queries", () => {
         title: "v2"
       })
       assert.strictEqual(streams.length, 1)
+    }).pipe(provide)
+  })
+
+  it.effect("reconnecting shows the last value as waiting until the next element, which a get joins, and keeps the stream open for idleTimeToLive", () => {
+    const { GetNote, provide, streams } = makeNotes({ idleTimeToLive: "10 seconds" })
+    return Effect.gen(function*() {
+      const a = yield* watch(GetNote.changes({ id: "1" }))
+      // Before the first element it does nothing.
+      streams[0].reconnect()
+      streams[0].emit("v1")
+      yield* flush
+      streams[0].reconnect()
+      yield* flush
+      assert.deepStrictEqual(a.seen, ["v1", "v1 waiting"])
+      assert.deepStrictEqual(
+        (yield* TestQuery.fetches).map((fetch) => fetch.trigger),
+        ["watch", "reconnect"]
+      )
+
+      const got = yield* Effect.forkScoped(GetNote.get({ id: "1" }))
+      yield* flush
+      assert.isUndefined(got.pollUnsafe())
+      streams[0].emit("v2")
+      yield* flush
+      assert.deepStrictEqual(a.seen, ["v1", "v1 waiting", "v2"])
+      assert.strictEqual((yield* Fiber.join(got)).title, "v2")
+
+      // The last watcher leaving a reconnecting stream doesn't close it.
+      streams[0].reconnect()
+      yield* a.stop
+      yield* advance("9 seconds")
+      assert.isFalse(streams[0].closed)
+      yield* advance("1 second")
+      assert.isTrue(streams[0].closed)
+      assert.strictEqual(streams.length, 1)
+    }).pipe(provide)
+  })
+
+  it.effect("a stream that ends while reconnecting keeps its last value and resolves a joined get, and one that fails stores the failure over it", () => {
+    const { GetNote, provide, streams } = makeNotes()
+    return Effect.gen(function*() {
+      const a = yield* watch(GetNote.changes({ id: "1" }))
+      streams[0].emit("v1")
+      yield* flush
+      streams[0].reconnect()
+      const got = yield* Effect.forkScoped(GetNote.get({ id: "1" }))
+      yield* flush
+      streams[0].end()
+      yield* flush
+      assert.deepStrictEqual(a.seen, ["v1", "v1 waiting", "v1"])
+      assert.strictEqual((yield* Fiber.join(got)).title, "v1")
+
+      const b = yield* watch(GetNote.changes({ id: "2" }))
+      streams[1].emit("v1")
+      yield* flush
+      streams[1].reconnect()
+      streams[1].fail("down")
+      yield* flush
+      assert.deepStrictEqual(b.seen, ["v1", "v1 waiting", "Failure(down) previous"])
     }).pipe(provide)
   })
 
